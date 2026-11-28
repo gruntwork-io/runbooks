@@ -226,4 +226,40 @@ test.describe("AwsAuth in the window", () => {
     await blockOf(page, "deploy").getByRole("button", { name: "Run" }).click()
     await expect(blockOf(page, "deploy").locator(".block-status")).toHaveText("Done")
   })
+
+  test("values: the form's region fills the Default Region, and its account the one an SSO sign-in selects, each as of the form's latest Submit", async ({
+    launch,
+  }) => {
+    const { page } = await launch({ args: [testdata("values")], env: DEV_MODE })
+    await trust(page)
+    const aws = blockOf(page, "aws")
+    const form = blockOf(page, "account")
+    await expect(aws.locator(".block-title")).toHaveText("Sign in to 111111111111")
+    await expect(aws.getByLabel("Default Region")).toHaveValue("eu-west-1")
+
+    // Typed but not submitted, the form's values are not yet the block's.
+    await form.getByRole("textbox", { name: "Account ID" }).fill("222222222222")
+    await form.getByRole("textbox", { name: "Region" }).fill("us-west-2")
+    await expect(aws.getByLabel("Default Region")).toHaveValue("eu-west-1")
+    await expect(aws.locator(".block-title")).toHaveText("Sign in to 111111111111")
+    await form.getByRole("button", { name: "Submit" }).click()
+    await expect(aws.locator(".block-title")).toHaveText("Sign in to 222222222222")
+    await expect(aws.getByLabel("Default Region")).toHaveValue("us-west-2")
+
+    // The account it pins is the form's: the sign-in selects it, and the role, without asking.
+    await aws.getByRole("tab", { name: "AWS SSO" }).click()
+    await aws.getByLabel(/^SSO Start URL/).fill("https://fake.awsapps.example/start")
+    await aws.getByRole("button", { name: "Sign in" }).click()
+    await expect(aws.getByText("Signed in.")).toBeVisible()
+    await expect(cardOf(page, "aws")).toHaveText([
+      "signed in as",
+      "fake-sso@example.com",
+      "account",
+      "fake-staging (222222222222)",
+      "role",
+      "Admin",
+      "expires",
+      /^\d{4}-\d\d-\d\dT/,
+    ])
+  })
 })

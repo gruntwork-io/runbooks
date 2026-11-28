@@ -16,3 +16,9 @@ tests:
       - block: misspelled
         expect: config_error
         error_contains: 'names "asume_role", and no block has that id'
+      - block: from_form
+        expect: config_error
+        error_contains: 'names <Inputs id="config">, which doesn''t run'
+      - block: from_sign_in
+        expect: config_error
+        error_contains: 'names <AwsAuth id="off">, which doesn''t run'

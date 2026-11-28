@@ -111,7 +111,7 @@ By default, the block looks for credentials in the standard AWS environment vari
 |--------|----------------|
 | `'env'` | The standard AWS environment variables |
 | `{ env: { prefix: 'PROD_' } }` | The same variables under a prefix: `PROD_AWS_ACCESS_KEY_ID`, and so on |
-| `{ block: 'block-id' }` | The outputs of a block that runs, such as a Command that assumes a role. One per AwsAuth block |
+| `{ block: 'block-id' }` | The outputs of a block that runs, such as a Command that assumes a role. Not an Inputs form or a sign-in block: see [A source must run](#a-source-must-run). One per AwsAuth block |
 
 `detectCredentials={false}` turns detection off: the user always signs in.
 
@@ -127,8 +127,23 @@ If no source has credentials that work, the user signs in, and the block says wh
 Each of these is a configuration error, which shows in the block's place:
 
 - a `{ block }` source whose id no block has, such as a misspelled one. The error names the nearest id.
-- a `{ block }` source that names a block that doesn't run.
+- a `{ block }` source that names a block that doesn't run, such as an Inputs form or a sign-in block. See [A source must run](#a-source-must-run).
 - two `{ block }` sources.
+
+### A source must run
+
+A `{ block }` source names a block that runs a script, such as a Command, and the block looks for keys in that run's outputs. A block that runs nothing can't be a source:
+
+- **An Inputs form** holds the values the user types, not a login. Keys typed into a form would be among its values, which other blocks read. Let the user type them into the block's **Static Credentials** tab instead: the block keeps them out of its outputs, and only the runs of the blocks that name it in `envFrom` get them.
+- **A sign-in block**, such as another AwsAuth, publishes identity, not keys: its outputs are its region and expiry (see [Block outputs](#block-outputs)), so they hold no login to find. Its keys reach only the runs of the blocks that name it in `envFrom`. To build on another AwsAuth block's login, name it in the `envFrom` of a Command that assumes a role and writes the new keys to its outputs, the secret ones as [sensitive](/authoring/inputs-and-outputs/#sensitive-outputs), and name that Command as the source:
+
+```mdx
+<AwsAuth id="aws" />
+
+<Command id="assume-role" envFrom={["aws"]} outputs={["AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY", "AWS_SESSION_TOKEN"]} path="assume-role.sh" />
+
+<AwsAuth id="prod" detectCredentials={[{ block: "assume-role" }]} />
+```
 
 ### Confirming detected credentials
 

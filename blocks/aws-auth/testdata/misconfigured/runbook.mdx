@@ -14,6 +14,21 @@ Each of these is a configuration error, which shows in the block's place.
 
 <AwsAuth id="off" detectCredentials={false} defaultTab="sso" ssoStartUrl="https://example.awsapps.com/start" />
 
+`from_form` names a form, and `from_sign_in` another sign-in block: neither runs, so neither has outputs that hold a login.
+
+<Inputs id="config">
+```yaml
+variables:
+  - name: Region
+    type: string
+    default: eu-west-1
+```
+</Inputs>
+
+<AwsAuth id="from_form" detectCredentials={[{ block: "config" }]} />
+
+<AwsAuth id="from_sign_in" detectCredentials={[{ block: "off" }]} />
+
 <Command id="keys" command="true" />
 
 <Command id="other_keys" command="true" />
