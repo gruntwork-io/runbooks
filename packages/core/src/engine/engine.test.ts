@@ -1,5 +1,5 @@
 import { describe, expect, it } from "bun:test"
-import { Deferred, Effect, Fiber, Redacted, Schema, Stream } from "effect"
+import { Deferred, Effect, Fiber, Option, Redacted, Schema, Stream } from "effect"
 import {
   BlockId,
   defineForm,
@@ -28,15 +28,21 @@ import { makeTestFileSystem } from "../test-utils/TestFileSystem.ts"
 import { TOY_REGISTRY, ToyField, toyFormSpec } from "../test-utils/toyRegistry.ts"
 import { Engine } from "./engine.ts"
 import {
+  type Approval,
   ApprovalId,
   Caller,
   type EventEnvelope,
+  Forbidden,
   type Origin,
   type OutputView,
+  type RunResult,
   SessionId,
   type SessionView,
+  type SettingsChange,
+  UnknownApproval,
   UnknownSequence,
 } from "./protocol.ts"
+import { SettingsStore } from "./settings.ts"
 
 const RUNBOOK = "/rb/runbook.mdx"
 const blockId = Schema.decodeSync(BlockId)
@@ -120,9 +126,11 @@ const registryWith = (scripts: Readonly<Record<string, Script>>) => {
 const withEngine = <A, E>(
   runbook: string,
   scripts: Readonly<Record<string, Script>>,
-  program: Effect.Effect<A, E, Engine | Caller>,
+  program: Effect.Effect<A, E, Engine | Caller | SettingsStore>,
   origin: Origin = "person",
   database: MemorySessionDatabase = memorySessionDatabase(),
+  /** The settings as a person set them: none, so agent access is off, by default. */
+  settings: SettingsChange = {},
 ): Promise<A> =>
   Effect.runPromise(
     program.pipe(
@@ -136,12 +144,15 @@ const withEngine = <A, E>(
         }),
       ),
       Effect.provide(testCredentialProviders({}, [])),
-      Effect.provide(testSettingsStore()),
+      Effect.provide(testSettingsStore(settings)),
       Effect.provide(testSessionStore({ database })),
       Effect.provide(makeTestFileSystem({ [RUNBOOK]: runbook })),
       Effect.provideService(Caller, { origin }),
     ),
   )
+
+/** Agents may drive the app, and their runs start without the person's approval. */
+const AGENTS_UNCONFIRMED: SettingsChange = { agentAccess: true, confirmAgentRuns: false }
 
 const open = Effect.gen(function* () {
   const engine = yield* Engine
@@ -1736,6 +1747,9 @@ describe("Engine values", () => {
         expect(everything).toContain("us-east-1")
         expect(everything).not.toContain("s3cret")
       }),
+      "person",
+      memorySessionDatabase(),
+      AGENTS_UNCONFIRMED,
     )
   })
 
@@ -1789,6 +1803,9 @@ describe("Engine values", () => {
         expect(yield* asAgent(rb.run("config"))).toEqual({ _tag: "Submitted" })
         expect(yield* rb.status("config")).toEqual({ _tag: "Done", outcome: "success" })
       }),
+      "person",
+      memorySessionDatabase(),
+      AGENTS_UNCONFIRMED,
     )
   })
 
@@ -1810,6 +1827,9 @@ describe("Engine values", () => {
           outcome: "success",
         })
       }),
+      "person",
+      memorySessionDatabase(),
+      AGENTS_UNCONFIRMED,
     )
   })
 
@@ -2045,6 +2065,9 @@ describe("Engine values", () => {
         expect((yield* asAgent(rb.set("config", { region: "eu-west-1" }))).unreviewed).toEqual([])
         expect((yield* asAgent(rb.run("deploy")))._tag).toBe("Started")
       }),
+      "person",
+      memorySessionDatabase(),
+      AGENTS_UNCONFIRMED,
     )
   })
 
@@ -2528,6 +2551,390 @@ describe("Engine values", () => {
         }),
       )
     })
+  })
+})
+
+describe("an agent's run awaiting approval", () => {
+  /** Agents may drive the app, and the person approves each run an agent starts: the default. */
+  const AGENTS: SettingsChange = { agentAccess: true }
+
+  const RUNBOOK_TEXT = [
+    CONFIG,
+    '<Run id="deploy" command="record" inputsId={["config"]} />',
+    '<Run id="other" command="ok" />',
+    '<Run id="more" command="ok" />',
+  ].join("\n\n")
+
+  /** The approval `result` waits for, failing the test if it waits for none. */
+  const awaiting = (result: RunResult) => {
+    if (result._tag !== "AwaitingApproval")
+      throw new Error(`Not awaiting: ${JSON.stringify(result)}`)
+    return result.approval
+  }
+
+  type ApprovalSeen =
+    | { readonly requested: Approval }
+    | { readonly resolved: ApprovalId; readonly approved: boolean }
+
+  /** The session's approval events, in order. */
+  const approvalsIn = (events: ReadonlyArray<EventEnvelope>): ReadonlyArray<ApprovalSeen> =>
+    events.flatMap(({ event }): ReadonlyArray<ApprovalSeen> => {
+      if (event._tag === "ApprovalRequested") return [{ requested: event.approval }]
+      if (event._tag === "ApprovalResolved")
+        return [{ resolved: event.approval, approved: event.approved }]
+      return []
+    })
+
+  const resolving = (view: SessionView) =>
+    Effect.gen(function* () {
+      const engine = yield* Engine
+      return (approval: ApprovalId, approve: boolean) =>
+        engine.resolveApproval({ session: view.session, approval, approve })
+    })
+
+  it("holds an agent's run until the person approves it, then starts the run it asked for", async () => {
+    const { script, seen } = recorder()
+    await withEngine(
+      RUNBOOK_TEXT,
+      { record: script, ok },
+      Effect.gen(function* () {
+        const view = yield* open
+        const rb = yield* commandsFor(view)
+        const resolve = yield* resolving(view)
+        const recording = yield* rb.record
+        yield* rb.trust
+        // Refused for what refuses it, before the person is asked anything.
+        const review = yield* asAgent(rb.run("deploy"))
+        expect(review._tag === "Refused" && review.reason._tag).toBe("NeedsReview")
+        yield* asAgent(rb.set("config", { region: "eu-west-1" }))
+        yield* asAgent(rb.confirm("config"))
+        // A form's Submit starts nothing on the machine: it does not wait.
+        expect(yield* asAgent(rb.run("config"))).toEqual({ _tag: "Submitted" })
+
+        const approval = awaiting(yield* asAgent(rb.run("deploy")))
+        const asked: Approval = { approval, block: blockId("deploy"), action: "run" }
+        const waiting = yield* rb.block("deploy")
+        expect([waiting.status, waiting.approval, waiting.actions]).toEqual([
+          { _tag: "Idle" },
+          asked,
+          ["run", "cancel"],
+        ])
+        expect((yield* rb.view).blocks.find((b) => b.block === "deploy")?.approval).toEqual(asked)
+        expect(seen).toEqual([])
+
+        yield* resolve(approval, true)
+        const ran = yield* rb.wait("deploy")
+        expect(ran.block.status).toEqual({ _tag: "Done", outcome: "success" })
+        expect(ran.block).not.toHaveProperty("approval")
+        expect(seen.map((values) => values.region)).toEqual(["eu-west-1"])
+        yield* rb.close
+        expect(approvalsIn(yield* Fiber.join(recording))).toEqual([
+          { requested: asked },
+          { resolved: approval, approved: true },
+        ])
+      }),
+      "person",
+      memorySessionDatabase(),
+      AGENTS,
+    )
+  })
+
+  it("starts nothing when the person denies it, and answers an approval it no longer holds as unknown", async () => {
+    await withEngine(
+      RUNBOOK_TEXT,
+      { ok },
+      Effect.gen(function* () {
+        const view = yield* open
+        const rb = yield* commandsFor(view)
+        const resolve = yield* resolving(view)
+        const recording = yield* rb.record
+        yield* rb.trust
+        const approval = awaiting(yield* asAgent(rb.run("other")))
+        yield* resolve(approval, false)
+        const denied = yield* rb.block("other")
+        expect([denied.status, denied.log, denied.approval, denied.actions]).toEqual([
+          { _tag: "Idle" },
+          undefined,
+          undefined,
+          ["run"],
+        ])
+        for (const approve of [true, false])
+          expect(yield* Effect.flip(resolve(approval, approve))).toEqual(
+            new UnknownApproval({ approval }),
+          )
+        expect((yield* rb.block("other")).status).toEqual({ _tag: "Idle" })
+        yield* rb.close
+        expect(approvalsIn(yield* Fiber.join(recording))).toEqual([
+          { requested: { approval, block: blockId("other"), action: "run" } },
+          { resolved: approval, approved: false },
+        ])
+      }),
+      "person",
+      memorySessionDatabase(),
+      AGENTS,
+    )
+  })
+
+  it("gives the same request the same approval, holds one for each block, and starts a person's run at once, withdrawing the agent's", async () => {
+    await withEngine(
+      RUNBOOK_TEXT,
+      { ok },
+      Effect.gen(function* () {
+        const view = yield* open
+        const rb = yield* commandsFor(view)
+        const resolve = yield* resolving(view)
+        const recording = yield* rb.record
+        yield* rb.trust
+        const first = awaiting(yield* asAgent(rb.run("other")))
+        expect(awaiting(yield* asAgent(rb.run("other")))).toBe(first)
+        const more = awaiting(yield* asAgent(rb.run("more")))
+        expect(more).not.toBe(first)
+
+        // A person's run is the person's choice: it does not wait.
+        expect((yield* rb.run("other"))._tag).toBe("Started")
+        expect((yield* rb.wait("other")).block).not.toHaveProperty("approval")
+        expect(yield* Effect.flip(resolve(first, true))).toEqual(
+          new UnknownApproval({ approval: first }),
+        )
+        expect((yield* rb.block("more")).approval?.approval).toBe(more)
+        yield* rb.close
+        expect(approvalsIn(yield* Fiber.join(recording))).toEqual([
+          { requested: { approval: first, block: blockId("other"), action: "run" } },
+          { requested: { approval: more, block: blockId("more"), action: "run" } },
+          { resolved: first, approved: false },
+          // Closing withdraws what is still asked.
+          { resolved: more, approved: false },
+        ])
+      }),
+      "person",
+      memorySessionDatabase(),
+      AGENTS,
+    )
+  })
+
+  it("withdraws the approval when the block is cancelled or reset", async () => {
+    await withEngine(
+      RUNBOOK_TEXT,
+      { ok },
+      Effect.gen(function* () {
+        const view = yield* open
+        const rb = yield* commandsFor(view)
+        const resolve = yield* resolving(view)
+        yield* rb.trust
+        const cancelled = awaiting(yield* asAgent(rb.run("other")))
+        expect(yield* rb.cancel("other")).toBe("cancelled")
+        expect(yield* rb.cancel("other")).toBe("notRunning")
+        const reset = awaiting(yield* asAgent(rb.run("other")))
+        expect(reset).not.toBe(cancelled)
+        yield* rb.reset("other")
+        const after = yield* rb.block("other")
+        expect([after.status, after.approval]).toEqual([{ _tag: "Idle" }, undefined])
+        for (const approval of [cancelled, reset])
+          expect((yield* Effect.flip(resolve(approval, true)))._tag).toBe("UnknownApproval")
+        expect((yield* rb.block("other")).log).toBeUndefined()
+      }),
+      "person",
+      memorySessionDatabase(),
+      AGENTS,
+    )
+  })
+
+  it("withdraws the approval when the values the run reads change, or the block can no longer start", async () => {
+    await withEngine(
+      [...RUNBOOK_TEXT.split("\n\n"), '<Run id="after" command="ok" dependsOn={["other"]} />'].join(
+        "\n\n",
+      ),
+      { record: recorder().script, ok },
+      Effect.gen(function* () {
+        const view = yield* open
+        const rb = yield* commandsFor(view)
+        const resolve = yield* resolving(view)
+        const recording = yield* rb.record
+        yield* rb.trust
+        yield* rb.run("config")
+        yield* asAgent(rb.confirm("config"))
+        const values = awaiting(yield* asAgent(rb.run("deploy")))
+        // The agent's own change counts as a person's: the run would read other values.
+        yield* asAgent(rb.set("config", { count: 4 }))
+        expect((yield* rb.block("deploy")).approval).toBeUndefined()
+
+        yield* rb.run("other")
+        yield* rb.wait("other")
+        const blocked = awaiting(yield* asAgent(rb.run("after")))
+        yield* rb.reset("other")
+        const after = yield* rb.block("after")
+        expect([after.status, after.approval]).toEqual([
+          { _tag: "Blocked", by: [waitingFor("other")] },
+          undefined,
+        ])
+        expect((yield* Effect.flip(resolve(blocked, true)))._tag).toBe("UnknownApproval")
+        // Done again, it can start, but what was asked is gone.
+        yield* rb.run("other")
+        yield* rb.wait("other")
+        expect((yield* rb.block("after")).approval).toBeUndefined()
+        yield* rb.close
+        expect(approvalsIn(yield* Fiber.join(recording)).filter((e) => "resolved" in e)).toEqual([
+          { resolved: values, approved: false },
+          { resolved: blocked, approved: false },
+        ])
+      }),
+      "person",
+      memorySessionDatabase(),
+      AGENTS,
+    )
+  })
+
+  it("withdraws the approval when a form whose outputs the run's command reads changes, though the form stays done", async () => {
+    const ship = "ship {{ .outputs.config.region }}"
+    await withEngine(
+      [CONFIG, `<Run id="ship" command="${ship}" />`].join("\n\n"),
+      { [ship]: ok },
+      Effect.gen(function* () {
+        const view = yield* open
+        const rb = yield* commandsFor(view)
+        const resolve = yield* resolving(view)
+        yield* rb.trust
+        yield* rb.run("config")
+        yield* asAgent(rb.confirm("config"))
+        const approval = awaiting(yield* asAgent(rb.run("ship")))
+        yield* rb.set("config", { region: "eu-west-1" })
+        expect(yield* rb.status("config")).toEqual({ _tag: "Done", outcome: "success" })
+        expect((yield* rb.block("ship")).approval).toBeUndefined()
+        expect((yield* Effect.flip(resolve(approval, true)))._tag).toBe("UnknownApproval")
+      }),
+      "person",
+      memorySessionDatabase(),
+      AGENTS,
+    )
+  })
+
+  it("waits through an approval in WaitForBlock, until the run it starts ends", async () => {
+    const gate = makeGate()
+    await withEngine(
+      RUNBOOK_TEXT.replace('<Run id="other" command="ok" />', '<Run id="other" command="gated" />'),
+      { ok, gated: gated(gate) },
+      Effect.gen(function* () {
+        const view = yield* open
+        const rb = yield* commandsFor(view)
+        const resolve = yield* resolving(view)
+        yield* rb.trust
+        const approval = awaiting(yield* asAgent(rb.run("other")))
+        const pending = yield* asAgent(rb.wait("other", 20))
+        expect([pending.timedOut, pending.block.approval?.approval]).toEqual([true, approval])
+        const waiting = yield* Effect.forkChild(asAgent(rb.wait("other")))
+        yield* resolve(approval, true)
+        yield* Deferred.await(gate.taken)
+        yield* Deferred.succeed(gate.open, undefined)
+        const ended = yield* Fiber.join(waiting)
+        expect([ended.timedOut, ended.block.status]).toEqual([
+          false,
+          { _tag: "Done", outcome: "success" },
+        ])
+      }),
+      "person",
+      memorySessionDatabase(),
+      AGENTS,
+    )
+  })
+
+  it("keeps an approval asked while confirmAgentRuns was on, and starts an agent's run as a person's once it is off", async () => {
+    await withEngine(
+      RUNBOOK_TEXT,
+      { ok },
+      Effect.gen(function* () {
+        const view = yield* open
+        const rb = yield* commandsFor(view)
+        const resolve = yield* resolving(view)
+        const settings = yield* SettingsStore
+        yield* rb.trust
+        const approval = awaiting(yield* asAgent(rb.run("other")))
+        yield* settings.change({ confirmAgentRuns: false })
+        expect((yield* asAgent(rb.run("more")))._tag).toBe("Started")
+        expect((yield* rb.block("other")).approval?.approval).toBe(approval)
+        yield* resolve(approval, true)
+        expect((yield* rb.wait("other")).block.status).toEqual({
+          _tag: "Done",
+          outcome: "success",
+        })
+      }),
+      "person",
+      memorySessionDatabase(),
+      AGENTS,
+    )
+  })
+
+  it("refuses an agent's run while agent access is off, and denies what agents asked for once it is turned off", async () => {
+    await withEngine(
+      RUNBOOK_TEXT,
+      { ok },
+      Effect.gen(function* () {
+        const view = yield* open
+        const rb = yield* commandsFor(view)
+        const resolve = yield* resolving(view)
+        const settings = yield* SettingsStore
+        const engine = yield* Engine
+        yield* rb.trust
+        // The engine refuses it itself, as the agent access check before it does.
+        expect(yield* Effect.flip(asAgent(rb.run("other")))).toEqual(
+          new Forbidden({ command: "RunBlock", origin: "agent" }),
+        )
+        expect((yield* rb.block("other")).log).toBeUndefined()
+
+        yield* settings.change({ agentAccess: true })
+        const approval = awaiting(yield* asAgent(rb.run("other")))
+        const { sequence } = yield* rb.view
+        yield* settings.change({ agentAccess: false })
+        const resolved = yield* Stream.runHead(
+          Stream.filter(
+            engine.events({
+              session: view.session,
+              ...(sequence === undefined ? {} : { after: sequence }),
+            }),
+            ({ event }) => event._tag === "ApprovalResolved",
+          ),
+        )
+        expect(Option.map(resolved, ({ event }) => event)).toEqual(
+          Option.some({ _tag: "ApprovalResolved", approval, approved: false }),
+        )
+        expect((yield* rb.block("other")).approval).toBeUndefined()
+        expect((yield* Effect.flip(resolve(approval, true)))._tag).toBe("UnknownApproval")
+      }),
+    )
+  })
+
+  it("holds no approval in a session it resumes: closing withdrew it, and none is saved", async () => {
+    const database = memorySessionDatabase()
+    const approval = await withEngine(
+      RUNBOOK_TEXT,
+      { ok },
+      Effect.gen(function* () {
+        const rb = yield* commandsFor(yield* open)
+        yield* rb.trust
+        return awaiting(yield* asAgent(rb.run("other")))
+      }),
+      "person",
+      database,
+      AGENTS,
+    )
+    await withEngine(
+      RUNBOOK_TEXT,
+      { ok },
+      Effect.gen(function* () {
+        const view = yield* open
+        const resolve = yield* resolving(view)
+        expect(view.resumed).toBeDefined()
+        const other = view.blocks.find((block) => block.block === "other")
+        expect([other?.status, other?.approval, other?.actions]).toEqual([
+          { _tag: "Idle" },
+          undefined,
+          ["run"],
+        ])
+        expect((yield* Effect.flip(resolve(approval, true)))._tag).toBe("UnknownApproval")
+      }),
+      "person",
+      database,
+      AGENTS,
+    )
   })
 })
 

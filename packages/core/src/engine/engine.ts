@@ -45,7 +45,6 @@ import {
   SessionId,
   type SetValues,
   type TrustSession,
-  UnknownApproval,
   UnknownSequence,
   UnknownSession,
   type WaitForBlock,
@@ -96,7 +95,11 @@ export interface EngineShape {
   readonly setValues: Command<typeof SetValues, Caller>
   /** An agent's counts every field the form shows as reviewed, defaults included; a person's changes nothing. */
   readonly confirmValues: Command<typeof ConfirmValues, Caller>
-  /** Runs a task or submits a form. An agent's is refused until every field it reads is reviewed. */
+  /**
+   * Runs a task or submits a form. An agent's is refused until every field
+   * it reads is reviewed, and its task's run waits for the person's approval
+   * while `confirmAgentRuns` is on.
+   */
   readonly runBlock: Command<typeof RunBlock, Caller>
   readonly cancelBlock: Command<typeof CancelBlock>
   readonly resetBlock: Command<typeof ResetBlock>
@@ -104,9 +107,13 @@ export interface EngineShape {
   readonly reloadFiles: Command<typeof ReloadFiles, Caller>
   readonly waitForBlock: Command<typeof WaitForBlock>
   readonly getOutputs: Command<typeof GetOutputs>
-  /** Confirm a detected login, sign in, choose a target, sign out. Refused in a state that does not take it. */
-  readonly actOnCredential: Command<typeof ActOnCredential>
-  /** Person only. */
+  /**
+   * Confirm a detected login, sign in, choose a target, sign out. Refused in
+   * a state that does not take it. An agent's that uses or forgets a login
+   * waits for the person's approval while `confirmAgentRuns` is on.
+   */
+  readonly actOnCredential: Command<typeof ActOnCredential, Caller>
+  /** Person only: approves or denies what an agent asked for. */
   readonly resolveApproval: Command<typeof ResolveApproval, Caller>
   /**
    * Not a protocol command, and no client reaches it (`serveEngine`): what
@@ -236,6 +243,13 @@ export class Engine extends Context.Service<Engine, EngineShape>()("@runbooks/co
           caBundleFile: Option.fromNullOr(caBundleFile),
           proxy: Option.fromNullOr(proxy),
         }))
+        const agents = Effect.map(
+          settings.get,
+          ({ settings: { agentAccess, confirmAgentRuns } }) => ({
+            access: agentAccess,
+            confirm: confirmAgentRuns,
+          }),
+        )
         const base = baseEnvironment(options.processEnvironment, registry)
         // The layer's context holds the layer's own scope too. A resource held
         // there would outlast its run, so a run gets a scope of its own in its
@@ -379,6 +393,7 @@ export class Engine extends Context.Service<Engine, EngineShape>()("@runbooks/co
             providerEnvironment: (envNames) =>
               providerEnvironment(base, options.processEnvironment, envNames),
             network,
+            agents,
             resume: Option.map(saved, (found) => resumeOf(document, registry, found)),
             saver,
             firstSequence,
@@ -400,6 +415,17 @@ export class Engine extends Context.Service<Engine, EngineShape>()("@runbooks/co
             concurrency: "unbounded",
             discard: true,
           }),
+        )
+
+        // Turning agent access off denies, in every session, what agents asked for.
+        yield* Effect.forkScoped(
+          Stream.runForEach(settings.watch, ({ settings: { agentAccess } }) =>
+            agentAccess
+              ? Effect.void
+              : Effect.forEach(Array.from(sessions.values()), (session) => session.denyApprovals, {
+                  discard: true,
+                }),
+          ),
         )
 
         return Engine.of({
@@ -524,17 +550,19 @@ export class Engine extends Context.Service<Engine, EngineShape>()("@runbooks/co
             block,
             action,
           }) {
-            return yield* (yield* lookup(session)).actOnCredential(block, action)
+            const { origin } = yield* Caller
+            return yield* (yield* lookup(session)).actOnCredential(block, action, origin)
           }),
 
-          resolveApproval: Effect.fn("Engine.resolveApproval")(function* ({ session, approval }) {
+          resolveApproval: Effect.fn("Engine.resolveApproval")(function* ({
+            session,
+            approval,
+            approve,
+          }) {
             const { origin } = yield* Caller
             if (origin !== "person")
               return yield* new Forbidden({ command: "ResolveApproval", origin })
-            yield* lookup(session)
-            // No session asks for an approval until the agent's run
-            // confirmation (step 3, item 7), so none is pending to resolve.
-            return yield* new UnknownApproval({ approval })
+            return yield* (yield* lookup(session)).resolveApproval(approval, approve)
           }),
 
           reloadRunbook: Effect.fn("Engine.reloadRunbook")(function* (session, from) {

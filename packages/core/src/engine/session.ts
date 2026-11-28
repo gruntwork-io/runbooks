@@ -15,9 +15,16 @@
  * credential block's, from what its provider gave (`./credentials.ts`).
  *
  * Concurrency: a command that changes a block's run or values (run, submit,
- * cancel, reset, set or confirm values, close) holds the session's lock for
- * its whole length. A run's own events and its end are recorded without the
- * lock, each in one synchronous step.
+ * cancel, reset, set or confirm values, answer an approval, close) holds the
+ * session's lock for its whole length. A run's own events and its end are
+ * recorded without the lock, each in one synchronous step.
+ *
+ * Approvals: while the settings say so, an agent's run, and its credential
+ * action that uses or forgets a login, waits for the person (`Approval`):
+ * the session holds it, at most one for each block, against what it was
+ * asked with. After every change the session withdraws each approval whose
+ * block moved since, in the same step, so the person only ever approves
+ * what the agent asked for, as it would start now. A session saves none.
  *
  * Saving: after every change the session saves each block's form, run,
  * submit and credential that changed, and its trust, through its
@@ -65,7 +72,7 @@ import { TaskCancelled, TaskFailed } from "@runbooks/blocks-core/contract"
 import type { FieldValue, FormSpec } from "@runbooks/blocks-core/form"
 import { type AnyBlock, type Registry, resolveTag } from "@runbooks/blocks-core/registry"
 import { type Blocker, BlockStatus, type Outcome } from "@runbooks/blocks-core/status"
-import { type CredentialAction, statusOf as credentialStatus } from "../credential/lifecycle.ts"
+import { CredentialAction, statusOf as credentialStatus } from "../credential/lifecycle.ts"
 import type { CredentialState } from "../credential/lifecycle.ts"
 import type { CredentialEnv } from "../credential/provider.ts"
 import { ConfigError, ConfigWarning } from "../document/configError.ts"
@@ -76,6 +83,8 @@ import { nearest } from "../document/nearest.ts"
 import { SHOWN_SHARED_PROPS, startParse } from "../document/parse.ts"
 import {
   type ActResult,
+  type Approval,
+  ApprovalId,
   type BlockAction,
   type BlockSummary,
   type BlockView,
@@ -85,6 +94,7 @@ import {
   type EventEnvelope,
   FieldView,
   type FilesOnDisk,
+  Forbidden,
   type Instruction,
   type FileChange,
   type LogLine,
@@ -104,6 +114,7 @@ import {
   type SessionView,
   type SetValuesResult,
   type TrustResult,
+  UnknownApproval,
   UnknownBlock,
   UnknownSequence,
   UnknownSession,
@@ -940,6 +951,71 @@ function keepKeyOf(node: BlockNode, registry: Registry): string | undefined {
 // The session
 // ---------------------------------------------------------------------------
 
+/** What an agent asked for that waits for the person (`Approval`), with what it was asked against. */
+interface Pending {
+  readonly approval: Approval
+  /** The block as it was asked about: a reload makes every slot anew. */
+  readonly slot: Slot
+  readonly asked:
+    | {
+        readonly _tag: "run"
+        readonly runnable: Runnable
+        /** The block's run then, if it had one. */
+        readonly run: Run | undefined
+        /** Each form the run reads, as the run would read it then. */
+        readonly reads: ReadonlyArray<Form | undefined>
+        /** Each other block the run takes env or outputs from, as it was then. */
+        readonly upstream: ReadonlyArray<Upstream>
+      }
+    | {
+        readonly _tag: "act"
+        readonly action: CredentialAction
+        readonly state: CredentialState | undefined
+      }
+}
+
+/**
+ * A block a run takes env or outputs from (`envFrom`, or its templates'
+ * `{{ .outputs }}`), as the run would take them: a credential block's
+ * state, a form as read. Each changes identity when what it gives changes,
+ * and can without the block leaving done: a login choosing another role
+ * goes Ready to Ready. A task's rerun passes through Running, which blocks
+ * the reader, so `notReady` withdraws its approval.
+ */
+interface Upstream {
+  readonly credential: CredentialState | undefined
+  readonly form: Form | undefined
+}
+
+const decodeApprovalId = Schema.decodeSync(ApprovalId)
+const sameAction = Schema.toEquivalence(CredentialAction)
+
+/**
+ * The approval an agent's `action` waits for in `state`, if any
+ * (`APPROVED_CREDENTIAL_ACTIONS`): ChooseTarget only once the block holds
+ * an identity, as a target after sign-in.
+ */
+function approvedAction(
+  action: CredentialAction,
+  state: CredentialState | undefined,
+): Approval["action"] | undefined {
+  switch (action._tag) {
+    case "Confirm":
+    case "SignIn":
+    case "SignOut":
+      return action._tag
+    case "ChooseTarget":
+      return state?._tag === "Ready" ||
+        (state?._tag === "ChoosingTarget" && state.identity !== undefined)
+        ? action._tag
+        : undefined
+    case "Decline":
+    case "Cancel":
+    case "CheckAgain":
+      return undefined
+  }
+}
+
 export interface Session {
   readonly id: SessionId
   readonly summary: () => SessionSummary
@@ -957,11 +1033,15 @@ export interface Session {
   ) => Effect.Effect<BlockView, UnknownBlock>
   /** The text of the files the block runs as scripts, as the session holds them, from the document it holds now. */
   readonly getScriptFiles: (block: BlockId) => Effect.Effect<ScriptFiles, UnknownBlock>
-  /** Runs a task or submits a form. An agent's also waits until every field it reads is reviewed. */
+  /**
+   * Runs a task or submits a form. An agent's also waits until every field
+   * it reads is reviewed, and its task's run, while the settings say so, for
+   * the person's approval. An agent's is `Forbidden` while agent access is off.
+   */
   readonly runBlock: (
     block: BlockId,
     origin: Origin,
-  ) => Effect.Effect<RunResult, UnknownSession | UnknownBlock | WrongClass>
+  ) => Effect.Effect<RunResult, UnknownSession | UnknownBlock | WrongClass | Forbidden>
   /** Enters values in a form, or a task's own form, as if typed. */
   readonly setValues: (
     block: BlockId,
@@ -1021,18 +1101,35 @@ export interface Session {
     block: BlockId,
     hash: ContentHash,
   ) => Effect.Effect<ReloadFilesResult, UnknownSession | UnknownBlock>
-  /** The block once it is not running, or as it is after `timeoutMillis`. */
+  /** The block once it is not running or awaiting approval, or as it is after `timeoutMillis`. */
   readonly waitForBlock: (
     block: BlockId,
     timeoutMillis: number,
     logOffset: number | undefined,
     logLimit: number | undefined,
   ) => Effect.Effect<{ readonly block: BlockView; readonly timedOut: boolean }, UnknownBlock>
-  /** Moves a credential block as a person or agent asks, if its state takes the action. */
+  /**
+   * Moves a credential block as a person or agent asks, if its state takes
+   * the action. An agent's that uses or forgets a login waits, while the
+   * settings say so, for the person's approval. An agent's is `Forbidden`
+   * while agent access is off.
+   */
   readonly actOnCredential: (
     block: BlockId,
     action: CredentialAction,
-  ) => Effect.Effect<ActResult, UnknownSession | UnknownBlock | WrongClass>
+    origin: Origin,
+  ) => Effect.Effect<ActResult, UnknownSession | UnknownBlock | WrongClass | Forbidden>
+  /**
+   * The person's answer to an approval the session holds: approving starts
+   * what the agent asked for, as it would have started then; denying starts
+   * nothing. Either way the session logs `ApprovalResolved`.
+   */
+  readonly resolveApproval: (
+    approval: ApprovalId,
+    approve: boolean,
+  ) => Effect.Effect<void, UnknownSession | UnknownApproval>
+  /** Denies every approval the session holds: agent access was turned off. */
+  readonly denyApprovals: Effect.Effect<void>
   /** Every done block's outputs, by block id. */
   readonly outputs: () => Record<string, Record<string, OutputView>>
   /** Interrupts every run, logs `SessionClosed` and ends every `events` stream. Idempotent. */
@@ -1066,6 +1163,12 @@ export const makeSession = Effect.fnUntraced(function* (options: {
   readonly firstSequence: number
   /** When the blocks that read a form get what is entered in it (`EngineOptions.formValues`). */
   readonly formValues: FormValues
+  /**
+   * What the settings say of agents now: whether they may drive the app
+   * (`agentAccess`), and whether the person approves what they start
+   * (`confirmAgentRuns`).
+   */
+  readonly agents: Effect.Effect<{ readonly access: boolean; readonly confirm: boolean }>
   /**
    * What watches the runbook and the files it names on disk, given the
    * session and what it holds at each named path now. It runs in the
@@ -1116,6 +1219,8 @@ export const makeSession = Effect.fnUntraced(function* (options: {
   /** Set once `SessionClosed` is logged: nothing is logged after it. */
   let closed = false
   const runs = new Map<number, Run>()
+  /** Each block's pending approval, by block id: at most one. */
+  const approvals = new Map<BlockId, Pending>()
   /** Each block's form, by block index: a form block's, or a task's own. */
   const forms = new Map(opening.forms)
   /** Each form as it starts, from its defaults: what its readers get until its first Submit. */
@@ -1618,7 +1723,7 @@ export const makeSession = Effect.fnUntraced(function* (options: {
   /** The blocks running now, as a reload counts them. */
   const runningIds = (): ReadonlyArray<BlockId> =>
     inOnePass(() =>
-      // Approvals are a later work product: a block awaiting one will count as running.
+      // A block awaiting approval is not running: a reload withdraws its approval (`holds`).
       slots.filter((slot) => statusOf(slot)?._tag === "Running").map((slot) => slot.id),
     )
 
@@ -1662,10 +1767,11 @@ export const makeSession = Effect.fnUntraced(function* (options: {
 
   /**
    * Applies `change` and logs the events it emits; starts the lifecycle of
-   * each credential block that nothing blocks now; then logs each form's
-   * and credential block's outputs that moved, and a status change for each
-   * block whose status moved, all in one synchronous step. Then it opens the
-   * started blocks' providers.
+   * each credential block that nothing blocks now; then withdraws each
+   * approval that no longer holds, and logs each form's and credential
+   * block's outputs that moved, and a status change for each block whose
+   * status moved, all in one synchronous step. Then it opens the started
+   * blocks' providers.
    */
   const update = <A>(change: (emit: (event: EngineEvent) => void) => A): Effect.Effect<A> =>
     Effect.map(updateLogged(change), ({ result }) => result)
@@ -1685,7 +1791,12 @@ export const makeSession = Effect.fnUntraced(function* (options: {
         const result = change(emit)
         const started = credentials.enter(startable, emit)
         events.push(
-          ...inOnePass(() => [...derivedOutputChanges(), ...statusChanges(), ...heldChanges()]),
+          ...inOnePass(() => [
+            ...approvalChanges(),
+            ...derivedOutputChanges(),
+            ...statusChanges(),
+            ...heldChanges(),
+          ]),
         )
         if (closed) return { result, logged: false, started, last: lastLogged() }
         const at = DateTime.makeUnsafe(clock.currentTimeMillisUnsafe())
@@ -1738,6 +1849,117 @@ export const makeSession = Effect.fnUntraced(function* (options: {
   })
 
   const isCurrent = (run: Run) => runs.get(run.slot.index) === run
+
+  /** Each form the task reads, in order, then its own, as its run would read it now. */
+  const formsReadBy = (slot: Slot): ReadonlyArray<Form | undefined> =>
+    [...slot.reads, slot].map(({ index }) => readFormAt(index))
+
+  /** Each block the task takes env or outputs from, in order, as its run would take it now. */
+  const upstreamOf = (slot: Slot): ReadonlyArray<Upstream> => {
+    const indices = new Set<number>()
+    for (const block of slot.node.shared.envFrom ?? []) {
+      const from = slots.find((candidate) => candidate.id === block)
+      if (from !== undefined) indices.add(from.index)
+    }
+    for (const { index } of slot.readsOutputs) indices.add(index)
+    return Array.from(indices, (index) => ({
+      credential: credentialSlotAt.has(index) ? credentials.stateOf(index) : undefined,
+      form: readFormAt(index),
+    }))
+  }
+
+  /**
+   * Whether an approval still holds: its block is as it was asked about,
+   * and would start now as it would have then. A task's: the same run, the
+   * same values read, the same env and outputs from the blocks it takes
+   * them from, and nothing keeping it from starting. A credential block's:
+   * the same state, which took the action when it was asked.
+   */
+  const holds = ({ slot, asked }: Pending): boolean => {
+    if (slotAt.get(slot.index) !== slot) return false
+    switch (asked._tag) {
+      case "run": {
+        const reads = formsReadBy(slot)
+        return (
+          runs.get(slot.index) === asked.run &&
+          reads.every((form, i) => form === asked.reads[i]) &&
+          upstreamOf(slot).every(
+            (now, i) =>
+              now.credential === asked.upstream[i]?.credential &&
+              now.form === asked.upstream[i]?.form,
+          ) &&
+          notReady(slot) === undefined
+        )
+      }
+      case "act":
+        return credentials.stateOf(slot.index) === asked.state
+    }
+  }
+
+  /** Withdraws `held`, as the person denying it would, in the caller's step. */
+  const withdrawn = (held: Pending): EngineEvent => {
+    approvals.delete(held.approval.block)
+    return { _tag: "ApprovalResolved", approval: held.approval.approval, approved: false }
+  }
+
+  /** `ApprovalResolved`, denied, for each approval that no longer holds. */
+  const approvalChanges = (): ReadonlyArray<EngineEvent> =>
+    Array.from(approvals.values()).flatMap((held) => (holds(held) ? [] : [withdrawn(held)]))
+
+  /** Withdraws the block's approval, if it has one: whether it had. */
+  const withdraw = (slot: Slot): Effect.Effect<boolean> =>
+    update((emit) => {
+      const held = approvals.get(slot.id)
+      if (held !== undefined) emit(withdrawn(held))
+      return held !== undefined
+    })
+
+  /** Denies every approval the session holds, in the caller's step. */
+  const denyAll = (emit: (event: EngineEvent) => void) => {
+    for (const held of Array.from(approvals.values())) emit(withdrawn(held))
+  }
+
+  /**
+   * Asks the person to approve `asked` for the block: the approval it holds
+   * for the same request, or a new one in place of any other.
+   */
+  const ask = (slot: Slot, action: Approval["action"], asked: Pending["asked"]) =>
+    Effect.map(
+      update((emit) => {
+        const held = approvals.get(slot.id)
+        const same =
+          held !== undefined &&
+          (held.asked._tag === "run"
+            ? asked._tag === "run"
+            : asked._tag === "act" && sameAction(held.asked.action, asked.action))
+        if (same) return held.approval.approval
+        if (held !== undefined) emit(withdrawn(held))
+        const approval = { approval: decodeApprovalId(crypto.randomUUID()), block: slot.id, action }
+        approvals.set(slot.id, { approval, slot, asked })
+        emit({ _tag: "ApprovalRequested", approval })
+        return approval.approval
+      }),
+      (approval) => ({ _tag: "AwaitingApproval", approval }) as const,
+    )
+
+  /**
+   * Whether what `origin` sends waits for the person's approval: an agent's,
+   * while the settings say so. The settings are read here, under the lock,
+   * so an approval asked once agent access is off is refused instead: the
+   * engine denies those asked before, as it turns off (`denyApprovals`).
+   */
+  const asksApproval = (origin: Origin, command: string): Effect.Effect<boolean, Forbidden> => {
+    switch (origin) {
+      case "person":
+        return Effect.succeed(false)
+      case "agent":
+        return Effect.flatMap(options.agents, (agents) =>
+          agents.access
+            ? Effect.succeed(agents.confirm)
+            : Effect.fail(new Forbidden({ command, origin })),
+        )
+    }
+  }
 
   /** A done block's outputs: its run's, or a form's or credential block's as last published. */
   const doneOutputs = (slot: Slot): ReadonlyMap<string, Held<string>> | undefined => {
@@ -2044,6 +2266,56 @@ export const makeSession = Effect.fnUntraced(function* (options: {
       emit({ _tag: "FieldsChanged", block: slot.id, fields })
   }
 
+  /** Starts the task's run, which nothing refuses now, or nothing changes. */
+  const start = (slot: Slot, runnable: Runnable) =>
+    Effect.gen(function* () {
+      // `notReady` refuses an untrusted session's block, so this holds the runner.
+      if (trust._tag === "Untrusted")
+        return yield* Effect.die(new Error("A block was ready in an untrusted session."))
+      const { runner } = trust
+      const previous = runs.get(slot.index)
+      const at: RunRoots = { roots, repository: repositoryFor(slot) }
+      const reads = readsFor(slot)
+      const sources = yield* envSourcesFor(slot)
+      // The run starts, or nothing changes: a RunBlock cancelled here would
+      // leave the block Running with nothing to run it. The run itself
+      // stays interruptible, as every fork starts.
+      return yield* Effect.uninterruptible(
+        Effect.gen(function* () {
+          const runScope = yield* Scope.fork(scope)
+          const run: Run = {
+            id: decodeRunId(crypto.randomUUID()),
+            slot,
+            log: makeWindow(MAX_RUN_LOG_LINES),
+            flushed: 0,
+            files: new Map(),
+            filesTruncated: false,
+            state: {
+              _tag: "Running",
+              scope: runScope,
+              outputs: new Map(),
+              env: new Map(),
+              warned: false,
+              repository: Option.none(),
+            },
+          }
+          yield* update((emit) => {
+            if (previous?.state._tag === "Done") emit({ _tag: "OutputsWithdrawn", block: slot.id })
+            runs.set(slot.index, run)
+          })
+          // Started at once, so a cancel that comes before the run's first step still ends it.
+          yield* Effect.forkIn(
+            task(run, runnable, runScope, at, reads, sources, runner),
+            runScope,
+            {
+              startImmediately: true,
+            },
+          )
+          return { _tag: "Started", run: run.id } as const
+        }),
+      )
+    })
+
   /** Submits a form, as its button does: it is done from now on while it stays valid. It has no run. */
   const submit = (slot: Slot, origin: Origin) =>
     Effect.gen(function* () {
@@ -2092,8 +2364,13 @@ export const makeSession = Effect.fnUntraced(function* (options: {
         return slot.node.nestedIn === undefined
           ? [...runActionsOf(slot, status), ...values]
           : values
+      // A run awaiting approval is withdrawn as a run is stopped (`CancelBlock`).
       case "task":
-        return [...runActionsOf(slot, status), ...values]
+        return [
+          ...runActionsOf(slot, status),
+          ...(approvals.has(slot.id) ? (["cancel"] as const) : []),
+          ...values,
+        ]
     }
   }
 
@@ -2120,12 +2397,14 @@ export const makeSession = Effect.fnUntraced(function* (options: {
   const summaryOf = (slot: Slot): BlockSummary => {
     const status = statusOf(slot)
     const title = slot.node.shared.title
+    const awaiting = approvals.get(slot.id)
     return {
       block: slot.id,
       tag: slot.node.tag,
       class: slot.node.class,
       ...(title === undefined ? {} : { title }),
       ...(status === undefined ? {} : { status }),
+      ...(awaiting === undefined ? {} : { approval: awaiting.approval }),
       actions: actionsOf(slot, status),
     }
   }
@@ -2590,6 +2869,7 @@ export const makeSession = Effect.fnUntraced(function* (options: {
       lock.withPermit(
         Effect.gen(function* () {
           yield* notClosing
+          const asks = yield* asksApproval(origin, "RunBlock")
           const slot = yield* formOrTaskSlot(block)
           if (slot.node.class === "form") return yield* submit(slot, origin)
           if (Option.isNone(slot.runnable))
@@ -2600,53 +2880,15 @@ export const makeSession = Effect.fnUntraced(function* (options: {
             return { _tag: "Refused", reason: { _tag: "AlreadyRunning" } } as const
           const reason = notReady(slot) ?? reviewFor(slot, origin)
           if (reason !== undefined) return { _tag: "Refused", reason } as const
-          // `notReady` refuses an untrusted session's block, so this holds the runner.
-          if (trust._tag === "Untrusted")
-            return yield* Effect.die(new Error("A block was ready in an untrusted session."))
-          const { runner } = trust
-
-          // Approvals are a later work product: an agent's run starts as a person's does.
-          const at: RunRoots = { roots, repository: repositoryFor(slot) }
-          const reads = readsFor(slot)
-          const sources = yield* envSourcesFor(slot)
-          // The run starts, or nothing changes: a RunBlock cancelled here would
-          // leave the block Running with nothing to run it. The run itself
-          // stays interruptible, as every fork starts.
-          return yield* Effect.uninterruptible(
-            Effect.gen(function* () {
-              const runScope = yield* Scope.fork(scope)
-              const run: Run = {
-                id: decodeRunId(crypto.randomUUID()),
-                slot,
-                log: makeWindow(MAX_RUN_LOG_LINES),
-                flushed: 0,
-                files: new Map(),
-                filesTruncated: false,
-                state: {
-                  _tag: "Running",
-                  scope: runScope,
-                  outputs: new Map(),
-                  env: new Map(),
-                  warned: false,
-                  repository: Option.none(),
-                },
-              }
-              yield* update((emit) => {
-                if (previous?.state._tag === "Done")
-                  emit({ _tag: "OutputsWithdrawn", block: slot.id })
-                runs.set(slot.index, run)
-              })
-              // Started at once, so a cancel that comes before the run's first step still ends it.
-              yield* Effect.forkIn(
-                task(run, runnable, runScope, at, reads, sources, runner),
-                runScope,
-                {
-                  startImmediately: true,
-                },
-              )
-              return { _tag: "Started", run: run.id } as const
-            }),
-          )
+          if (asks)
+            return yield* ask(slot, "run", {
+              _tag: "run",
+              runnable,
+              run: previous,
+              reads: formsReadBy(slot),
+              upstream: upstreamOf(slot),
+            })
+          return yield* start(slot, runnable)
         }),
       ),
 
@@ -2694,6 +2936,8 @@ export const makeSession = Effect.fnUntraced(function* (options: {
         Effect.gen(function* () {
           yield* notClosing
           const slot = yield* taskSlot(block)
+          // A run awaiting approval is not running, so the two never meet.
+          if (yield* withdraw(slot)) return "cancelled"
           return (yield* stop(slot)) ? "cancelled" : "notRunning"
         }),
       ),
@@ -2704,6 +2948,7 @@ export const makeSession = Effect.fnUntraced(function* (options: {
         Effect.gen(function* () {
           yield* notClosing
           const slot = yield* formOrTaskSlot(block)
+          yield* withdraw(slot)
           yield* stop(slot)
           yield* update((emit) => {
             submitted.delete(slot.index)
@@ -2721,7 +2966,8 @@ export const makeSession = Effect.fnUntraced(function* (options: {
         const settled = Effect.scoped(
           Effect.gen(function* () {
             const wake = yield* PubSub.subscribe(changed)
-            while (statusOf(slot)?._tag === "Running") yield* PubSub.take(wake)
+            while (statusOf(slot)?._tag === "Running" || approvals.has(slot.id))
+              yield* PubSub.take(wake)
           }),
         )
         const outcome = yield* Effect.timeoutOption(settled, timeoutMillis)
@@ -2732,10 +2978,11 @@ export const makeSession = Effect.fnUntraced(function* (options: {
         }
       }),
 
-    actOnCredential: (block, action) =>
+    actOnCredential: (block, action, origin) =>
       lock.withPermit(
         Effect.gen(function* () {
           yield* notClosing
+          const asks = yield* asksApproval(origin, "ActOnCredential")
           const slot = yield* byId(block)
           if (slot.node.class !== "credential")
             return yield* new WrongClass({
@@ -2746,9 +2993,51 @@ export const makeSession = Effect.fnUntraced(function* (options: {
           if (!credentialSlotAt.has(slot.index))
             return { _tag: "NotAllowed", state: "Misconfigured" } as const
           if (trust._tag === "Untrusted") return { _tag: "NotAllowed", state: "Blocked" } as const
-          return yield* credentials.act(slot.index, action, trust.runner.openProvider)
+          const state = credentials.stateOf(slot.index)
+          const approved = asks ? approvedAction(action, state) : undefined
+          if (approved === undefined)
+            return yield* credentials.act(slot.index, action, trust.runner.openProvider)
+          return (
+            credentials.refusal(slot.index, action) ??
+            (yield* ask(slot, approved, { _tag: "act", action, state }))
+          )
         }),
       ),
+
+    resolveApproval: (approval, approve) =>
+      lock.withPermit(
+        Effect.gen(function* () {
+          yield* notClosing
+          const held = Array.from(approvals.values()).find(
+            (candidate) => candidate.approval.approval === approval,
+          )
+          if (held === undefined) return yield* new UnknownApproval({ approval })
+          const { slot, asked } = held
+          // Answered and started in one go: an approval cancelled between would start nothing.
+          yield* Effect.uninterruptible(
+            Effect.gen(function* () {
+              yield* update((emit) => {
+                approvals.delete(slot.id)
+                emit({ _tag: "ApprovalResolved", approval, approved: approve })
+              })
+              if (!approve) return
+              // The approval held, so the block starts now as it would have then (`holds`).
+              switch (asked._tag) {
+                case "run":
+                  yield* start(slot, asked.runnable)
+                  return
+                case "act":
+                  if (trust._tag === "Untrusted")
+                    return yield* Effect.die(new Error("An approval held in an untrusted session."))
+                  yield* credentials.act(slot.index, asked.action, trust.runner.openProvider)
+                  return
+              }
+            }),
+          )
+        }),
+      ),
+
+    denyApprovals: lock.withPermit(update(denyAll)),
 
     outputs: () =>
       Object.fromEntries(
@@ -2765,6 +3054,8 @@ export const makeSession = Effect.fnUntraced(function* (options: {
       Effect.uninterruptible(
         Effect.gen(function* () {
           if (closing) return
+          // What agents asked for goes first: the person can no longer answer it.
+          yield* update(denyAll)
           closing = true
           // Every running script is stopped at once, each with its grace. The
           // scope's finalizers run in turn, and each run's waits for its stop.
