@@ -125,7 +125,7 @@ test.describe("Inputs in the window", () => {
     await expectOutputs(describe, { summary: "platform:10.0.0.0/16" })
   })
 
-  test("prefilled: the runbook's values over a shared file's defaults, a locked field read-only", async ({
+  test("prefilled: the runbook's values over a shared file's defaults, a locked field read-only and marked locked", async ({
     launch,
   }) => {
     const { page } = await launch({ args: [testdata("prefilled")] })
@@ -134,7 +134,7 @@ test.describe("Inputs in the window", () => {
     await trust(page)
 
     await expect(settings.getByRole("textbox", { name: "Region" })).toHaveValue("eu-west-1")
-    const environment = settings.getByRole("combobox", { name: "Environment (read-only)" })
+    const environment = settings.getByRole("combobox", { name: "Environment (locked)" })
     await expect(environment).toHaveValue("production")
     await expect(environment).toBeDisabled()
 

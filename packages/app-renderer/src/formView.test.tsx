@@ -290,12 +290,12 @@ describe("FormView", () => {
       field("Name", "string"),
       field("Region", "string", { readOnly: "inherited", value: shown("eu-west-1") }),
     ])
-    expect(box("Region (read-only)").value).toBe("eu-west-1")
+    expect(box("Region (inherited)").value).toBe("eu-west-1")
     await engine.show([field("Name", "string", { value: shown("b") }), field("Region", "string")])
     expect([box("Name").value, box("Region").value]).toEqual(["b", ""])
   })
 
-  it("shows a read-only field's value, and the engine's error on it, in a control that can't change", async () => {
+  it("says whether a read-only field is inherited or locked, and shows its value, and the engine's error on it, in a control that can't change", async () => {
     const user = userEvent.setup()
     const engine = lateEngine([
       field("Region", "string", { readOnly: "inherited", value: shown("eu-west-1") }),
@@ -307,17 +307,17 @@ describe("FormView", () => {
       field("Public", "bool", { readOnly: "locked", required: true, value: shown(true) }),
     ])
     engine.page()
-    const region = box("Region (read-only)")
+    const region = box("Region (inherited)")
     expect(region.value).toBe("eu-west-1")
     expect(region.disabled).toBe(true)
     await user.type(region, "x")
     expect(region.value).toBe("eu-west-1")
-    const replicas = screen.getByRole("spinbutton", { name: "Replicas (read-only)" })
+    const replicas = screen.getByRole("spinbutton", { name: "Replicas (locked)" })
     expect((replicas as HTMLInputElement).disabled).toBe(true)
     expect(screen.getByTestId("field-Replicas").textContent).toContain(
       "Replicas must be at least 1.",
     )
-    const visible = screen.getByRole("checkbox", { name: "Public (read-only)" }) as HTMLInputElement
+    const visible = screen.getByRole("checkbox", { name: "Public (locked)" }) as HTMLInputElement
     expect([visible.checked, visible.disabled]).toEqual([true, true])
     await user.click(visible)
     expect(engine.sent).toEqual([])
