@@ -247,6 +247,31 @@ function endedAs(view: BlockView, node: BlockNode | undefined): Ended {
   }
 }
 
+/**
+ * Each input a test case set that its field holds invalid, by its form:
+ * "The test's input cfg.tags is invalid: Expected a list."
+ */
+type InvalidInputs = ReadonlyMap<BlockId, ReadonlyArray<string>>
+
+/**
+ * `ended`, saying which inputs the test set that its form, or a form it
+ * waits for, holds invalid. SetValues takes a value its field refuses, so
+ * the form needs input and the blocks that read it wait, and neither says
+ * why.
+ */
+function withInvalidInputs(ended: Ended, block: BlockId, invalid: InvalidInputs): Ended {
+  const status = ended.view?.status
+  const forms =
+    status?._tag === "NeedsInput"
+      ? [block]
+      : status?._tag === "Blocked"
+        ? status.by.flatMap((by) => (by._tag === "WaitingFor" ? [by.block] : []))
+        : []
+  const said = forms.flatMap((form) => invalid.get(form) ?? []).join(" ")
+  if (said === "") return ended
+  return { ...ended, message: ended.message === undefined ? said : `${ended.message}. ${said}` }
+}
+
 interface Session {
   readonly client: EngineClient
   readonly session: SessionId
@@ -255,6 +280,7 @@ interface Session {
   readonly generated: string
   readonly timeout: number
   readonly stop: Deferred.Deferred<void>
+  readonly invalidInputs: InvalidInputs
 }
 
 /** Waits for the block to stop running, up to `millis`; then, or on Ctrl-C or SIGTERM, cancels it. */
@@ -453,7 +479,11 @@ const runStep = (s: Session, step: Step, target: Target | undefined, verbose: bo
         false,
         `The runbook has no block with the id "${step.block}".`,
       )
-    const ended = yield* runBlock(s, step, target, node)
+    const ended = withInvalidInputs(
+      yield* runBlock(s, step, target, node),
+      toBlockId(step.block),
+      s.invalidInputs,
+    )
     let { passed, message } = verdict(step, expect, ended, node)
     if (passed && expect === "blocked" && step.missing_outputs !== undefined) {
       const outputs = yield* s.client.GetOutputs({ session: s.session })
@@ -722,6 +752,26 @@ const runCase = <R extends Registry>(options: RunOptions<R>, loaded: Loaded, tes
       if (trusted._tag !== "Trusted")
         return yield* failedCase(test.name, started, "The runbook changed while it was opened.")
 
+      const invalidInputs = new Map<BlockId, ReadonlyArray<string>>()
+      for (const [id, values] of answers.success) {
+        const set = yield* client.SetValues({ session, block: toBlockId(id), values })
+        const refused = Object.entries(set.rejected)
+        if (refused.length > 0)
+          return yield* failedCase(
+            test.name,
+            started,
+            refused.map(([field, why]) => `inputs ${id}.${field}: ${why}`).join("\n"),
+          )
+        // Taken, but invalid: not a failure, since a step may expect the form
+        // to fail. The steps it stops say so.
+        const invalid = Object.keys(values).flatMap((field) =>
+          Object.hasOwn(set.errors, field)
+            ? [`The test's input ${id}.${field} is invalid: ${set.errors[field]}`]
+            : [],
+        )
+        if (invalid.length > 0) invalidInputs.set(toBlockId(id), invalid)
+      }
+
       const s: Session = {
         client,
         session,
@@ -730,17 +780,7 @@ const runCase = <R extends Registry>(options: RunOptions<R>, loaded: Loaded, tes
         generated: path.join(folder, "working", session, "generated"),
         timeout: timeoutMillis(loaded.testFile.settings?.timeout),
         stop: options.stop,
-      }
-
-      for (const [id, values] of answers.success) {
-        const { rejected } = yield* client.SetValues({ session, block: toBlockId(id), values })
-        const refused = Object.entries(rejected)
-        if (refused.length > 0)
-          return yield* failedCase(
-            test.name,
-            started,
-            refused.map(([field, why]) => `inputs ${id}.${field}: ${why}`).join("\n"),
-          )
+        invalidInputs,
       }
 
       const steps =
