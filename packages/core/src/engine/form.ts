@@ -423,6 +423,15 @@ const givenOf = (checked: Checked): FieldValue =>
 export const valuesOf = (form: Form): TaskValues =>
   new Map(check(form).map((checked) => [checked.field.name, Redacted.make(givenOf(checked))]))
 
+/** The values `valuesOf` gives, each held sensitive when its field is, for the engine's fill. */
+export const heldValuesOf = (form: Form): ReadonlyMap<string, Held<FieldValue>> =>
+  new Map(
+    check(form).map((checked) => [
+      checked.field.name,
+      hold(checked.field.sensitive, givenOf(checked)),
+    ]),
+  )
+
 /**
  * A submitted form's outputs: each declared output is the value of the field
  * it names, as text, as `valuesOf` gives it to a task, and sensitive when the

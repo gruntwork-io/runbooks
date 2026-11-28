@@ -69,7 +69,7 @@ import type {
   TaskValues,
 } from "@runbooks/blocks-core/contract"
 import { TaskCancelled, TaskFailed } from "@runbooks/blocks-core/contract"
-import type { FieldValue, FormSpec } from "@runbooks/blocks-core/form"
+import { type FieldValue, type FormSpec, templateText } from "@runbooks/blocks-core/form"
 import { type AnyBlock, type Registry, resolveTag } from "@runbooks/blocks-core/registry"
 import { type Blocker, BlockStatus, type Outcome } from "@runbooks/blocks-core/status"
 import { CredentialAction, statusOf as credentialStatus } from "../credential/lifecycle.ts"
@@ -78,9 +78,17 @@ import type { CredentialEnv } from "../credential/provider.ts"
 import { ConfigError, ConfigWarning } from "../document/configError.ts"
 import type { BlockNode, ContentHash, ParseResult, RunbookDocument } from "../document/document.ts"
 import type { FileFact } from "../document/files.ts"
+import {
+  type FillSources,
+  fill,
+  fillProps,
+  holdsReference,
+  jsonHoldsReference,
+} from "../document/fill.ts"
 import { markdownTree } from "../document/markdown.ts"
 import { nearest } from "../document/nearest.ts"
 import { SHOWN_SHARED_PROPS, startParse } from "../document/parse.ts"
+import { valueAt } from "../document/valueTemplate.ts"
 import {
   type ActResult,
   type Approval,
@@ -113,6 +121,7 @@ import {
   type SessionSummary,
   type SessionView,
   type SetValuesResult,
+  ShownView,
   type TrustResult,
   UnknownApproval,
   UnknownBlock,
@@ -127,6 +136,7 @@ import {
   fieldErrors,
   fieldViews,
   type Form,
+  heldValuesOf,
   inputIn,
   makeForm,
   sectionsOf,
@@ -355,6 +365,7 @@ interface Run {
 }
 
 const sameStatus = Schema.toEquivalence(BlockStatus)
+const sameShown = Schema.toEquivalence(ShownView)
 const decodeRunId = Schema.decodeSync(RunId)
 
 const sameFields = Schema.toEquivalence(Schema.Array(FieldView))
@@ -509,11 +520,14 @@ function withOutputFields(
  * that cannot encode what it decoded is a bug in the block, not in the
  * runbook; its block does not run, as the window could not show it.
  */
-function readProps(document: RunbookDocument, node: BlockNode, block: AnyBlock): BlockRead {
-  const encoded = Result.flatMap(Schema.encodeUnknownResult(block.props)(node.props), (props) =>
-    Schema.decodeUnknownResult(Schema.Json)(props),
+/** A block's own props, encoded with its schema, as a client is sent them (`DocumentBlock`). */
+const sentProps = (block: AnyBlock, props: unknown) =>
+  Result.flatMap(Schema.encodeUnknownResult(block.props)(props), (encoded) =>
+    Schema.decodeUnknownResult(Schema.Json)(encoded),
   )
-  return Result.match(encoded, {
+
+function readProps(document: RunbookDocument, node: BlockNode, block: AnyBlock): BlockRead {
+  return Result.match(sentProps(block, node.props), {
     onSuccess: (props) => ({ node, form: Option.none(), props: Option.some(props) }),
     onFailure: (error) => ({
       node: withError(
@@ -656,15 +670,30 @@ function documentViewOf(
   }
 }
 
+/** The place of the block each id names: the first block's that has it, as a later one is a duplicateId error. */
+function blockIndicesOf(document: RunbookDocument): ReadonlyMap<BlockId, number> {
+  const indices = new Map<BlockId, number>()
+  for (const node of document.blocks)
+    if (node.id !== undefined && !indices.has(node.id)) indices.set(node.id, node.index)
+  return indices
+}
+
+/**
+ * The forms `node` reads values from (`Slot.reads`): each block its
+ * `inputsId` names (`indices`), in the order written, each once. An id
+ * that names no block reads nothing.
+ */
+function inputsReadBy(node: BlockNode, indices: ReadonlyMap<BlockId, number>): Slot["reads"] {
+  return Array.from(new Set(node.shared.inputsId)).flatMap((id) => {
+    const index = indices.get(id)
+    return index === undefined ? [] : [{ index, id }]
+  })
+}
+
 function slotsOf(document: RunbookDocument, registry: Registry): ReadonlyArray<Slot> {
   const ids = new Map<number, BlockId>()
-  const indices = new Map<BlockId, number>()
-  for (const node of document.blocks) {
-    if (node.id === undefined) continue
-    ids.set(node.index, node.id)
-    // An id is the first block's that has it: a later one is a duplicateId error.
-    if (!indices.has(node.id)) indices.set(node.id, node.index)
-  }
+  for (const node of document.blocks) if (node.id !== undefined) ids.set(node.index, node.id)
+  const indices = blockIndicesOf(document)
   return document.blocks.flatMap((node) => {
     if (node.id === undefined) return []
     const walked = walkedBy(node, registry)
@@ -680,10 +709,7 @@ function slotsOf(document: RunbookDocument, registry: Registry): ReadonlyArray<S
       if (!seen)
         waits.push({ target: edge.to, blocker: { _tag: "WaitingFor", block: target, capability } })
     }
-    const reads = Array.from(new Set(node.shared.inputsId)).flatMap((id) => {
-      const index = indices.get(id)
-      return index === undefined ? [] : [{ index, id }]
-    })
+    const reads = inputsReadBy(node, indices)
     const keysRead = new Map<number, Set<string>>()
     for (const { from, to, source } of document.edges) {
       if (from !== node.index || source._tag !== "Output") continue
@@ -1206,6 +1232,8 @@ export const makeSession = Effect.fnUntraced(function* (options: {
   let unwatched: Unwatched | undefined
   let documentView = documentViewOf(document, opening.props, texts, registry)
   let slots = slotsOf(document, registry)
+  /** The place of the block each id names, as `slots` has them. */
+  let blockIndices = blockIndicesOf(document)
   const credentialSlots = credentialSlotsOf(slots, registry)
   let credentialSlotAt = new Map(credentialSlots.map((slot) => [slot.index, slot]))
   const scope = yield* Scope.make()
@@ -1618,14 +1646,98 @@ export const makeSession = Effect.fnUntraced(function* (options: {
     return state?._tag === "Done" ? state.repository : Option.none()
   }
 
-  /** The values a task runs with: each form it reads, in order, then its own, a later one winning. */
+  /**
+   * Where a block's values come from, in merge order, a later one's field
+   * winning: each form its `inputsId` names, in order, each once
+   * (`inputsReadBy`), then its own place, a form's fields or a task's own.
+   * A run's values (`valuesFor`), the forms an approval is checked against
+   * (`formsReadBy`) and a fill (`fillSourcesOf`) all take them from here,
+   * so what a block shows and what its run gets agree. A block without an
+   * id reads as one with it does.
+   */
+  const valueSourcesOf = (node: BlockNode): ReadonlyArray<number> => [
+    ...inputsReadBy(node, blockIndices).map(({ index }) => index),
+    node.index,
+  ]
+
+  /** The values a task runs with, from its value sources (`valueSourcesOf`). */
   const valuesFor = (slot: Slot): TaskValues =>
     new Map(
-      [...slot.reads, slot].flatMap(({ index }) => {
+      valueSourcesOf(slot.node).flatMap((index) => {
         const form = readFormAt(index)
         return form === undefined ? [] : Array.from(valuesOf(form))
       }),
     )
+
+  /**
+   * What a fill of the block's text or props reads (the block contract's
+   * Filling): its value sources (`valueSourcesOf`), as a run reads them
+   * (`readFormAt`), and each output as its block last published it.
+   */
+  const fillSourcesOf = (node: BlockNode): FillSources => {
+    const values = new Map<string, Held<FieldValue>>()
+    for (const index of valueSourcesOf(node)) {
+      const form = readFormAt(index)
+      if (form !== undefined) for (const [name, held] of heldValuesOf(form)) values.set(name, held)
+    }
+    return {
+      input: ([name, ...keys]) => {
+        const held = name === undefined ? undefined : values.get(name)
+        const value = held === undefined ? undefined : valueAt(reveal(held), keys)
+        if (held === undefined || value === undefined) return undefined
+        return held.sensitive ? Redacted.make(templateText(value)) : templateText(value)
+      },
+      output: (block, key) => {
+        const slot = slots.find((candidate) => candidate.id === block)
+        return (slot === undefined ? undefined : doneOutputs(slot))?.get(key)?.value
+      },
+    }
+  }
+
+  /**
+   * What the block shows now, filled, if its title or description reads a
+   * value, or a display block's props do (`ShownView`). A display block
+   * whose schema refuses its props filled shows them as written.
+   */
+  const shownOf = (node: BlockNode): ShownView | undefined => {
+    const { title, description } = node.shared
+    const sent = documentView.blocks[node.index]
+    const written = node.class === "display" && sent?._tag === "Configured" ? sent.props : undefined
+    const reads =
+      (title !== undefined && holdsReference(title)) ||
+      (description !== undefined && holdsReference(description)) ||
+      (written !== undefined && jsonHoldsReference(written))
+    if (!reads) return undefined
+    const sources = fillSourcesOf(node)
+    const props = (): Schema.Json | undefined => {
+      if (written === undefined) return undefined
+      const block = blockOf(node, registry)
+      const filled = Result.flatMap(fillProps(block.props, node.props, sources), ({ value }) =>
+        sentProps(block, value),
+      )
+      return Result.isSuccess(filled) ? filled.success : written
+    }
+    const shownProps = props()
+    return {
+      index: node.index,
+      ...(title === undefined ? {} : { title: fill(title, sources).value }),
+      ...(description === undefined ? {} : { description: fill(description, sources).value }),
+      ...(shownProps === undefined ? {} : { props: shownProps }),
+    }
+  }
+
+  /** What each block that has one shows, as the session last logged it, by its place. */
+  const shownLogged = new Map<number, ShownView>()
+
+  /** A `ShownChanged` for each block whose filled text changed since it was last logged. */
+  const shownChanges = (): ReadonlyArray<EngineEvent> =>
+    document.blocks.flatMap((node): ReadonlyArray<EngineEvent> => {
+      const shown = shownOf(node)
+      const before = shownLogged.get(node.index)
+      if (shown === undefined || (before !== undefined && sameShown(before, shown))) return []
+      shownLogged.set(node.index, shown)
+      return [{ _tag: "ShownChanged", shown }]
+    })
 
   /**
    * What a task reads from the session: its values, each output its
@@ -1821,6 +1933,7 @@ export const makeSession = Effect.fnUntraced(function* (options: {
           ...inOnePass(() => [
             ...approvalChanges(),
             ...derivedOutputChanges(),
+            ...shownChanges(),
             ...statusChanges(),
             ...heldChanges(),
           ]),
@@ -1877,9 +1990,9 @@ export const makeSession = Effect.fnUntraced(function* (options: {
 
   const isCurrent = (run: Run) => runs.get(run.slot.index) === run
 
-  /** Each form the task reads, in order, then its own, as its run would read it now. */
+  /** Each form the task reads, from its value sources (`valueSourcesOf`), as its run would read it now. */
   const formsReadBy = (slot: Slot): ReadonlyArray<Form | undefined> =>
-    [...slot.reads, slot].map(({ index }) => readFormAt(index))
+    valueSourcesOf(slot.node).map((index) => readFormAt(index))
 
   /** Each block the task takes env or outputs from, in order, as its run would take it now. */
   const upstreamOf = (slot: Slot): ReadonlyArray<Upstream> => {
@@ -2423,7 +2536,7 @@ export const makeSession = Effect.fnUntraced(function* (options: {
 
   const summaryOf = (slot: Slot): BlockSummary => {
     const status = statusOf(slot)
-    const title = slot.node.shared.title
+    const title = shownLogged.get(slot.index)?.title ?? slot.node.shared.title
     const awaiting = approvals.get(slot.id)
     return {
       block: slot.id,
@@ -2648,7 +2761,10 @@ export const makeSession = Effect.fnUntraced(function* (options: {
           document = read.document
           texts = next.texts
           documentView = documentViewOf(read.document, read.props, next.texts, registry)
+          // Every place is new: each block that has one logs what it shows again.
+          shownLogged.clear()
           slots = nextSlots
+          blockIndices = blockIndicesOf(read.document)
           slotAt = nextSlotAt
           credentialSlotAt = new Map(nextCredentialSlots.map((slot) => [slot.index, slot]))
           fileHashes = nextFileHashes
@@ -2765,8 +2881,7 @@ export const makeSession = Effect.fnUntraced(function* (options: {
       ...lastLogged(),
       trust: { trusted: trust._tag === "Trusted", hash: document.hash.combined },
       blocks: inOnePass(() => slots.map(summaryOf)),
-      // No block shows filled text yet.
-      shown: [],
+      shown: Array.from(shownLogged.values()).sort((a, b) => a.index - b.index),
       warnings: document.warnings,
       ...(resume === undefined ? {} : { resumed: resume.resumed }),
       ...(heldShown === undefined ? {} : { reloadHeld: heldShown }),

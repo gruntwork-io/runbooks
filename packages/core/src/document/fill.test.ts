@@ -1,0 +1,141 @@
+import { describe, expect, it } from "bun:test"
+import { Redacted, Result, Schema } from "effect"
+import type { OutputValue } from "../domain/exec/outputValues.ts"
+import { type FillSources, fill, fillProps, holdsReference } from "./fill.ts"
+
+/**
+ * Sources whose inputs are `inputs` and whose outputs are `outputs`, by
+ * `block.key`. A `Redacted` value is a sensitive one.
+ */
+const sources = (
+  inputs: Readonly<Record<string, OutputValue>> = {},
+  outputs: Readonly<Record<string, OutputValue>> = {},
+): FillSources => ({
+  input: (path) => inputs[path.join(".")],
+  output: (block, key) => outputs[`${block}.${key}`],
+})
+
+const filled = (text: string, from: FillSources = sources()) => fill(text, from).value
+
+// The title docs/src/content/docs/authoring/inputs-and-outputs.mdx gives.
+const MERGED =
+  'Check the {{ if eq .outputs.git_auth.GIT_PROVIDER "gitlab" }}Merge Request{{ else }}Pull Request{{ end }} Is Merged'
+
+describe("a fill", () => {
+  it("puts each reference's value in, and leaves one with no value as written, naming it", () => {
+    const from = sources({ name: "Ada", "tags.env": "prod" }, { "build.path": "/out" })
+    expect(
+      fill("Hi {{ .inputs.name }} ({{ .inputs.tags.env }}): {{ .outputs.build.path }}", from),
+    ).toEqual({ value: "Hi Ada (prod): /out", missing: [] })
+    expect(fill("Hi {{ .inputs.nobody }} at {{ .outputs.build.sha }}", from)).toEqual({
+      value: "Hi {{ .inputs.nobody }} at {{ .outputs.build.sha }}",
+      missing: ["{{ .inputs.nobody }}", "{{ .outputs.build.sha }}"],
+    })
+    expect(filled("[{{ .inputs.empty }}]", sources({ empty: "" }))).toBe("[]")
+  })
+
+  it("shows a sensitive value as <redacted>, and an empty one as empty, in a condition too", () => {
+    const from = sources(
+      { token: Redacted.make("tok-FAKE-1"), blank: Redacted.make("") },
+      { "keys.secret": Redacted.make("sk-FAKE-2") },
+    )
+    expect(
+      filled("{{ .inputs.token }} {{ .outputs.keys.secret }} [{{ .inputs.blank }}]", from),
+    ).toBe("<redacted> <redacted> []")
+    expect(filled('{{ if eq .inputs.token "tok-FAKE-1" }}leaks{{ else }}safe{{ end }}', from)).toBe(
+      "safe",
+    )
+    expect(filled('{{ if eq .inputs.token "<redacted>" }}set{{ end }}', from)).toBe("set")
+    expect(filled("{{ if .inputs.blank }}set{{ else }}empty{{ end }}", from)).toBe("empty")
+  })
+
+  it("chooses its text with if, else if, else and end, nested, as today's app does", () => {
+    expect(filled(MERGED)).toBe("Check the Pull Request Is Merged")
+    expect(filled(MERGED, sources({}, { "git_auth.GIT_PROVIDER": "gitlab" }))).toBe(
+      "Check the Merge Request Is Merged",
+    )
+    const nested =
+      '{{ if eq .inputs.env "prod" }}P{{ if .inputs.region }}-{{ .inputs.region }}{{ end }}{{ else if ne .inputs.env "" }}{{ .inputs.env }}{{ else }}none{{ end }}'
+    expect(filled(nested, sources({ env: "prod", region: "eu" }))).toBe("P-eu")
+    expect(filled(nested, sources({ env: "prod" }))).toBe("P")
+    expect(filled(nested, sources({ env: "dev" }))).toBe("dev")
+    expect(filled(nested, sources())).toBe("none")
+    expect(filled('{{ if "x" }}a{{ end }}{{ if "" }}b{{ end }}')).toBe("a")
+    // An `else` inside a branch not taken shows nothing either.
+    const inner = "[{{ if .inputs.a }}{{ if .inputs.b }}b{{ else }}not b{{ end }}{{ end }}]"
+    expect(filled(inner, sources())).toBe("[]")
+    expect(filled(inner, sources({ a: "1" }))).toBe("[not b]")
+  })
+
+  it("names only the references in the branch it takes as having no value", () => {
+    expect(fill("{{ if .inputs.on }}{{ .inputs.gone }}{{ else }}off{{ end }}", sources())).toEqual({
+      value: "off",
+      missing: [],
+    })
+  })
+
+  it("leaves every conditional of a text as written when one is not today's, and fills its references", () => {
+    const guarded =
+      '{{ if hasKey .outputs.b "k" }}x{{ end }} {{ if .inputs.name }}y{{ end }} {{ .inputs.name }}'
+    expect(filled(guarded, sources({ name: "Ada" }))).toBe(
+      '{{ if hasKey .outputs.b "k" }}x{{ end }} {{ if .inputs.name }}y{{ end }} Ada',
+    )
+    for (const unpaired of [
+      "{{ if .inputs.name }}y",
+      "y{{ end }}",
+      "{{ else }}y",
+      "{{ if .inputs.name }}a{{ else }}b{{ else }}c{{ end }}",
+      "{{ if .inputs.name }}a{{ else }}b{{ else if .inputs.name }}c{{ end }}",
+    ])
+      expect(filled(unpaired, sources({ name: "Ada" }))).toBe(unpaired)
+  })
+
+  it("leaves any other action as written, a pipe, a function or another tool's, and trims nothing beside it", () => {
+    for (const other of [
+      "{{ .inputs.name | upper }}",
+      "{{ printf .inputs.name }}",
+      "docker ps --format '{{.Names}}'",
+      "a {{- .Names -}} b",
+      "an unclosed {{ .inputs.name",
+    ])
+      expect(filled(other, sources({ name: "Ada" }))).toBe(other)
+  })
+
+  it("drops a comment, keeps a constant's text, and trims beside what it evaluates", () => {
+    expect(filled('{{/* note */}}{{ "{{" }}.Names}}')).toBe("{{.Names}}")
+    expect(filled("a {{- .inputs.name -}} b", sources({ name: "Ada" }))).toBe("aAdab")
+    expect(filled("a {{- .inputs.gone -}} b")).toBe("a {{- .inputs.gone -}} b")
+    expect(filled("[ {{- if .inputs.on -}} on {{- else -}} off {{- end -}} ]")).toBe("[off]")
+  })
+
+  it("fills a block's props through its schema, and fails as the schema refuses them filled", () => {
+    const Props = Schema.Struct({
+      title: Schema.NonEmptyString,
+      tags: Schema.Array(Schema.String),
+      count: Schema.optionalKey(Schema.Number),
+    })
+    const from = sources({ name: "Ada", empty: "" })
+    const props = { title: "Hi {{ .inputs.name }}", tags: ["{{ .inputs.gone }}"], count: 2 }
+    expect(fillProps(Props, props, from)).toEqual(
+      Result.succeed({
+        value: { title: "Hi Ada", tags: ["{{ .inputs.gone }}"], count: 2 },
+        missing: ["{{ .inputs.gone }}"],
+      }),
+    )
+    // Written, the title is not empty; filled, it is.
+    const refused = fillProps(Props, { ...props, title: "{{ .inputs.empty }}" }, from)
+    expect(Result.isFailure(refused) && refused.failure).toMatch(/\["title"\]/)
+  })
+
+  it("says whether a text reads a value, in an action or in a condition it evaluates", () => {
+    expect(holdsReference("Hi {{ .inputs.name }}")).toBe(true)
+    expect(holdsReference(MERGED)).toBe(true)
+    for (const none of [
+      "Hi",
+      '{{ "{{" }}',
+      "{{.Names}}",
+      '{{ if hasKey .outputs.b "k" }}{{ end }}',
+    ])
+      expect(holdsReference(none)).toBe(false)
+  })
+})

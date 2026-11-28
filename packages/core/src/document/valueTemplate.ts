@@ -5,24 +5,51 @@
  * references, template comments, string constants (`{{ "{{" }}`,
  * ``{{`{{.Names}}`}}``), and the `{{-` and `-}}` trims, which drop the white
  * space beside them. Any other action (`if`, a pipe, a function) is refused.
+ *
+ * The same reading of the actions serves the fill of the text a block shows
+ * and a credential block's props (fill.ts), which also takes today's
+ * conditionals: `if`, `else if`, `else` and `end`, with `eq` and `ne`.
  */
 import { Redacted, Result, Schema } from "effect"
 import { BlockId, type BlockOutputs, type TaskValues } from "@runbooks/blocks-core/contract"
 import { type FieldValue, templateText } from "@runbooks/blocks-core/form"
+
+/** A reference to a value, as an action or a condition holds it. */
+type Reference =
+  /** `.inputs.<name>`, or a map field's key: `.inputs.tags.env`. */
+  | { readonly _tag: "Input"; readonly path: ReadonlyArray<string> }
+  | { readonly _tag: "Output"; readonly block: BlockId; readonly key: string }
+
+/** What a condition compares: a reference's value, or a double-quoted string's text. */
+export type Operand = Reference | { readonly _tag: "Constant"; readonly text: string }
+
+/** An `if` condition as today's app evaluates it in the text a block shows. */
+export type Condition =
+  /** True when the operand is not empty. */
+  | { readonly _tag: "Set"; readonly operand: Operand }
+  /** `eq` (`equal`) or `ne` of two operands. */
+  | {
+      readonly _tag: "Compare"
+      readonly equal: boolean
+      readonly left: Operand
+      readonly right: Operand
+    }
 
 /** What an action holds. */
 export type ActionHolds =
   | { readonly _tag: "Comment" }
   /** A string constant: its text. */
   | { readonly _tag: "Constant"; readonly text: string }
-  /** `.inputs.<name>`, or a map field's key: `.inputs.tags.env`. */
-  | { readonly _tag: "Input"; readonly path: ReadonlyArray<string> }
-  | { readonly _tag: "Output"; readonly block: BlockId; readonly key: string }
-  /** Anything else: a condition, a pipe, a function, or text for another tool. */
+  | Reference
+  /** `if` or `else if` with a condition the fill evaluates (fill.ts). */
+  | { readonly _tag: "If"; readonly elseIf: boolean; readonly condition: Condition }
+  | { readonly _tag: "Else" }
+  | { readonly _tag: "End" }
+  /** Anything else: another condition, a pipe, a function, or text for another tool. */
   | { readonly _tag: "Other" }
 
 /** One `{{ }}` action in a text. */
-interface TemplateAction {
+export interface TemplateAction {
   readonly _tag: "Action"
   /** The index of its `{{`, and the index after its `}}`. */
   readonly start: number
@@ -35,7 +62,7 @@ interface TemplateAction {
 }
 
 /** A `{{` with no `}}` after it. */
-interface UnclosedAction {
+export interface UnclosedAction {
   readonly _tag: "Unclosed"
   readonly start: number
 }
@@ -45,7 +72,7 @@ interface UnclosedAction {
  * close its action, as in Go. An unclosed `{{` is followed by the actions
  * after it, as text that is not a template would read.
  */
-function* templateActions(text: string): Generator<TemplateAction | UnclosedAction> {
+export function* templateActions(text: string): Generator<TemplateAction | UnclosedAction> {
   let at = 0
   while (true) {
     const start = text.indexOf("{{", at)
@@ -123,6 +150,9 @@ export function parseValueTemplate(
         text = ""
         parts.push({ _tag: "Reference", written, at: action.start, source: holds })
         break
+      case "If":
+      case "Else":
+      case "End":
       case "Other":
         return Result.fail({
           at: action.start,
@@ -214,6 +244,11 @@ export function renderValueTemplate(
 
 const INPUT = /^\.inputs((?:\.[A-Za-z0-9_-]+)+)$/
 const OUTPUT = /^\.outputs\.([A-Za-z0-9_-]+)\.(\w+)$/
+/** An operand of a condition: a reference, or a double-quoted string, as today's app reads one. */
+const OPERAND = String.raw`(\.(?:inputs|outputs)\.[A-Za-z0-9_.-]+|"(?:[^"\\]|\\.)*")`
+const BRANCH = /^(if|else\s+if)\s+([\s\S]+)$/
+const COMPARE = new RegExp(String.raw`^(eq|ne)\s+${OPERAND}\s+${OPERAND}$`)
+const BARE = new RegExp(String.raw`^${OPERAND}$`)
 const toBlockId = Schema.decodeSync(BlockId)
 /** White space as Go's template trim markers trim it. */
 const LEADING_SPACE = /^[ \t\r\n]+/
@@ -266,9 +301,48 @@ function holdsOf(code: string): ActionHolds {
       // Not a constant JSON can read, such as one with a Go-only escape.
     }
   }
+  if (code === "else") return { _tag: "Else" }
+  if (code === "end") return { _tag: "End" }
+  const branch = BRANCH.exec(code)
+  if (branch) {
+    const condition = conditionOf(branch[2]!.trim())
+    return condition === undefined
+      ? { _tag: "Other" }
+      : { _tag: "If", elseIf: branch[1] !== "if", condition }
+  }
+  return referenceOf(code) ?? { _tag: "Other" }
+}
+
+function referenceOf(code: string): Reference | undefined {
   const input = INPUT.exec(code)
   if (input) return { _tag: "Input", path: input[1]!.slice(1).split(".") }
   const output = OUTPUT.exec(code)
   if (output) return { _tag: "Output", block: toBlockId(output[1]!), key: output[2]! }
-  return { _tag: "Other" }
+  return undefined
+}
+
+/** The condition `code` is, if it is one the fill evaluates. */
+function conditionOf(code: string): Condition | undefined {
+  const compare = COMPARE.exec(code)
+  if (compare) {
+    const left = operandOf(compare[2]!)
+    const right = operandOf(compare[3]!)
+    return left === undefined || right === undefined
+      ? undefined
+      : { _tag: "Compare", equal: compare[1] === "eq", left, right }
+  }
+  const bare = BARE.exec(code)
+  const operand = bare === null ? undefined : operandOf(bare[1]!)
+  return operand === undefined ? undefined : { _tag: "Set", operand }
+}
+
+function operandOf(code: string): Operand | undefined {
+  if (!code.startsWith('"')) return referenceOf(code)
+  try {
+    const text: unknown = JSON.parse(code)
+    return typeof text === "string" ? { _tag: "Constant", text } : undefined
+  } catch {
+    // A Go-only escape, which the fill leaves as written.
+    return undefined
+  }
 }

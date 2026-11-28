@@ -25,7 +25,8 @@ import type { Registry } from "@runbooks/blocks-core/registry"
 
 /**
  * Display, markdown children, its own `title` and `description`, which are
- * shared props too, and a `confirmationText` of its own.
+ * shared props too, and a `confirmationText` of its own, not empty, as
+ * Admonition's.
  */
 const note = defineDisplay({
   name: "Note",
@@ -35,7 +36,7 @@ const note = defineDisplay({
     type: Schema.optionalKey(Schema.Literals(["note", "info", "warning", "danger"])),
     title: Schema.optionalKey(Schema.String),
     description: Schema.optionalKey(Schema.String),
-    confirmationText: Schema.optionalKey(Schema.String),
+    confirmationText: Schema.optionalKey(Schema.NonEmptyString),
     allowPermanentHide: Schema.optionalKey(Schema.Boolean),
   }),
   children: { kind: "markdown" },
