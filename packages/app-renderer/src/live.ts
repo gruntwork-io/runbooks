@@ -334,6 +334,13 @@ export const follow = (
             `The engine has logged no event ${error.after} in this runbook's session, so the window stopped following it.`,
           ),
         ),
+      // The window is a person, whom the agent access check never refuses; this says so if it ever does.
+      Forbidden: (error) =>
+        Effect.sync(() =>
+          show(
+            `The engine doesn't take ${error.command} from this window, so it stopped following this runbook.`,
+          ),
+        ),
       RpcClientError: (error) =>
         Effect.sync(() =>
           show(

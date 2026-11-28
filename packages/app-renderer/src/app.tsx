@@ -49,6 +49,11 @@ export const ask = (engine: EngineClient): Effect.Effect<Shown> =>
           _tag: "Failed",
           message: "The runbook's session closed before the window could show it.",
         }),
+      Forbidden: (error) =>
+        Effect.succeed<Shown>({
+          _tag: "Failed",
+          message: `The engine doesn't take ${error.command} from this window, so it can't show the runbook.`,
+        }),
     }),
     Effect.catchCause((cause) =>
       Cause.hasInterruptsOnly(cause)

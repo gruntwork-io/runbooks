@@ -33,16 +33,11 @@
  */
 import path from "node:path"
 import { Cause, Effect, Queue } from "effect"
-import type { Rpc, RpcClientError, RpcServer } from "effect/rpc"
+import type { RpcClientError, RpcServer } from "effect/rpc"
 import { redactSecrets } from "@runbooks/core/domain/vcs/redact"
 import type { RemoteSourceError } from "@runbooks/core/errors"
 import { makeInProcessClient } from "@runbooks/core/inProcess"
-import type {
-  EngineCommand,
-  Forbidden,
-  RunbookUnreadable,
-  WatchMode,
-} from "@runbooks/core/protocol"
+import type { EngineServed, Forbidden, RunbookUnreadable, WatchMode } from "@runbooks/core/protocol"
 import { isRemoteSource, redactSourceCredentials } from "@runbooks/core/remote-source"
 import type { Environment } from "@runbooks/core/services/Environment"
 import { FileSystem } from "@runbooks/core/services/FileSystem"
@@ -233,7 +228,7 @@ export interface Launches {
 const openLaunch = (
   launch: Launch,
   { clones, log, watch }: Launches,
-): Effect.Effect<boolean, never, Rpc.ToHandler<EngineCommand> | FileSystem | RemoteServices> => {
+): Effect.Effect<boolean, never, EngineServed | FileSystem | RemoteServices> => {
   const say = (line: string) => log(redactSecrets(line))
   const remote = isRemoteSource(launch.argument)
   const shown = shownArgument(launch.argument)
@@ -278,7 +273,7 @@ const openLaunch = (
 export const serveLaunch = (
   protocol: RpcServer.Protocol["Service"],
   launches: Launches,
-): Effect.Effect<never, never, Rpc.ToHandler<EngineCommand> | FileSystem | RemoteServices> =>
+): Effect.Effect<never, never, EngineServed | FileSystem | RemoteServices> =>
   Effect.gen(function* () {
     if (launches.first !== undefined) yield* openLaunch(launches.first, launches)
     yield* Queue.take(launches.later).pipe(

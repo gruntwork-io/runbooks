@@ -40,9 +40,9 @@ export function makeSettingsStore(
 
 /**
  * Calls `publish` with the settings after each change. When the watch
- * fails, as the engine not answering or a defect makes it, the window keeps
- * the settings it has, and following the session goes on. Unmounting
- * interrupts.
+ * fails, as the engine not answering, refusing or a defect makes it, the
+ * window keeps the settings it has, and following the session goes on.
+ * Unmounting interrupts.
  */
 export const followSettings = (
   engine: EngineClient,
@@ -51,7 +51,7 @@ export const followSettings = (
   Stream.runForEach(engine.WatchSettings(), (view) =>
     Effect.sync(() => publish(view.settings)),
   ).pipe(
-    Effect.catchTag("RpcClientError", () => Effect.void),
+    Effect.catchTag(["RpcClientError", "Forbidden"], () => Effect.void),
     Effect.catchCause((cause) =>
       Cause.hasInterruptsOnly(cause) ? Effect.failCause(cause) : Effect.void,
     ),

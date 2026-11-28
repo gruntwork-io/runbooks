@@ -24,14 +24,13 @@
  */
 import path from "node:path"
 import { Effect, Layer } from "effect"
-import type { Rpc } from "effect/rpc"
 import { CredentialError } from "@runbooks/blocks-core/contract"
 import * as registry from "@runbooks/blocks"
 import { fakeScripts } from "@runbooks/blocks/fakes"
 import { fakeCredentialProviders } from "@runbooks/core/credential/fake"
 import { CredentialProviders } from "@runbooks/core/credential/provider"
 import { serveEngine } from "@runbooks/core/handlers"
-import type { EngineCommand } from "@runbooks/core/protocol"
+import type { EngineServed } from "@runbooks/core/protocol"
 import type { SessionCipher } from "@runbooks/core/services/SessionCipher"
 import { SessionStore } from "@runbooks/core/sessionStore"
 import { SettingsStore } from "@runbooks/core/settings"
@@ -78,7 +77,7 @@ const NoCredentialProviders = Layer.succeed(CredentialProviders, {
 })
 
 /** The engine's protocol handlers, over an engine of their own. */
-export const appEngine = (options: AppEngineOptions): Layer.Layer<Rpc.ToHandler<EngineCommand>> =>
+export const appEngine = (options: AppEngineOptions): Layer.Layer<EngineServed> =>
   serveEngine({
     registry,
     appVersion: options.appVersion,

@@ -30,11 +30,11 @@
  */
 import type { IpcMainEvent } from "electron"
 import { Deferred, Effect, FiberSet, Option, Queue, Schema, type Scope } from "effect"
-import { type Rpc, type RpcMessage, RpcSerialization, RpcServer } from "effect/rpc"
+import { type RpcMessage, RpcSerialization, RpcServer } from "effect/rpc"
 import {
   Caller,
   CallerMiddleware,
-  type EngineCommand,
+  type EngineServed,
   EngineProtocol,
 } from "@runbooks/core/protocol"
 import { FROM_PAGE, MAX_PAGE_MESSAGE, TO_PAGE } from "./bridge.ts"
@@ -279,7 +279,7 @@ export const makeIpcServerProtocol = Effect.fnUntraced(function* (
  */
 export const servePage = (
   protocol: RpcServer.Protocol["Service"],
-): Effect.Effect<never, never, Rpc.ToHandler<EngineCommand>> =>
+): Effect.Effect<never, never, EngineServed> =>
   RpcServer.make(EngineProtocol).pipe(
     Effect.provideService(RpcServer.Protocol, protocol),
     Effect.provideService(CallerMiddleware, (effect) =>
