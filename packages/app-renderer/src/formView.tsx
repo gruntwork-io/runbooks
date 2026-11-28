@@ -591,30 +591,42 @@ function ChoicesControl({ id, labelId, field, value, onChange }: ControlProps) {
   )
 }
 
-/** Entries, each with a button that removes it, unless the field is read-only. */
+/**
+ * Entries under how many there are, each with a button that removes it,
+ * unless the field is read-only. With none, `none` if the person can add one.
+ */
 function EntryList({
   entries,
   readOnly,
+  none,
   onRemove,
 }: {
   readonly entries: ReadonlyArray<{ readonly name: string; readonly shown: string }>
   readonly readOnly: boolean
+  /** What to say while there are none, as today's form says it for a map. */
+  readonly none?: string
   readonly onRemove: (index: number) => void
 }) {
-  if (entries.length === 0) return null
+  if (entries.length === 0)
+    return readOnly || none === undefined ? null : <p className="form-entries-none">{none}</p>
   return (
-    <ul className="form-entry-list">
-      {entries.map(({ name, shown }, index) => (
-        <li key={index}>
-          <span>{shown}</span>
-          {readOnly ? null : (
-            <button type="button" aria-label={`Remove ${name}`} onClick={() => onRemove(index)}>
-              Remove
-            </button>
-          )}
-        </li>
-      ))}
-    </ul>
+    <div className="form-entry-box">
+      <p className="form-entry-count">
+        {entries.length === 1 ? "1 entry" : `${entries.length} entries`}
+      </p>
+      <ul className="form-entry-list">
+        {entries.map(({ name, shown }, index) => (
+          <li key={index}>
+            <span>{shown}</span>
+            {readOnly ? null : (
+              <button type="button" aria-label={`Remove ${name}`} onClick={() => onRemove(index)}>
+                Remove
+              </button>
+            )}
+          </li>
+        ))}
+      </ul>
+    </div>
   )
 }
 
@@ -695,6 +707,7 @@ function MapControl({ id, field, value, onChange }: ControlProps) {
       <EntryList
         entries={entries.map(([name, entry]) => ({ name, shown: `${name}: ${textOf(entry)}` }))}
         readOnly={isReadOnly(field)}
+        none="No entries added yet. Add key-value pairs above to get started."
         onRemove={(index) => onChange(Object.fromEntries(entries.filter((_, at) => at !== index)))}
       />
     </div>
@@ -797,6 +810,7 @@ function EntriesControl({ id, labelId, field, value, onChange }: ControlProps) {
             : `${name}: ${textOf(entry)}`,
         }))}
         readOnly={isReadOnly(field)}
+        none='No entries added yet. Click "Add" above to get started.'
         onRemove={(index) => onChange(Object.fromEntries(entries.filter((_, at) => at !== index)))}
       />
     </div>
