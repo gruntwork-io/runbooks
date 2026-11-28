@@ -46,6 +46,9 @@
 
       // platform-node: packages/platform-node
       "@runbooks/platform-node/layers/*": ["./packages/platform-node/src/layers/*.ts"],
+      "@runbooks/platform-node/mcp/contract": ["./packages/platform-node/src/mcp/contract.ts"],
+      "@runbooks/platform-node/mcp/forward": ["./packages/platform-node/src/mcp/forward.ts"],
+      "@runbooks/platform-node/mcp/listener": ["./packages/platform-node/src/mcp/listener.ts"],
       "@runbooks/platform-node/mcp/stdio": ["./packages/platform-node/src/mcp/stdio.ts"]
     }
   }

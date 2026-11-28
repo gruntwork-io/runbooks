@@ -160,12 +160,7 @@ export const runCli = <R extends Registry>(
 > => {
   const cli = makeCli<CommandFailed | NotBuilt, FileSystem | Exclude<ServicesOf<R>, Scope.Scope>>({
     open: notBuilt("open", "phase 3, with the app frame"),
-    mcp: (args) =>
-      args.app && args.runbooks.length === 0
-        ? Effect.fail(
-            new NotBuilt({ command: "mcp --app", lands: "phase 3, with the app's listener" }),
-          )
-        : Effect.flatMap(mcp(args, options), failUnless),
+    mcp: (args) => Effect.flatMap(mcp(args, options), failUnless),
     test: (args) => Effect.flatMap(testUntilInterrupted(args, options), failUnless),
     validate: (args) => Effect.flatMap(validate(args, options), failUnless),
   })

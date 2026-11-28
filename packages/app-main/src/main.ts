@@ -78,8 +78,10 @@ import { GitLabHttpClientLive } from "@runbooks/platform-node/layers/GitLabHttpC
 import { NodeFileSystemLive } from "@runbooks/platform-node/layers/NodeFileSystem"
 import { ProcessEnvironmentLive } from "@runbooks/platform-node/layers/ProcessEnvironment"
 import { VcsCredentialsLive } from "@runbooks/platform-node/layers/VcsCredentialsLive"
+import { APP_USER_DATA, TEST_PORT_VARIABLE } from "@runbooks/platform-node/mcp/contract"
 import { contentSecurityPolicy } from "./contentSecurityPolicy.ts"
 import { appEngine, FAKE_CREDENTIALS, fakeCredentialsOn } from "./engine.ts"
+import { agentPort, serveAgentAccess } from "./agentAccess.ts"
 import { makeIpcServerProtocol } from "./ipcServer.ts"
 import {
   type Launch,
@@ -99,14 +101,6 @@ import { INSECURE_SESSION_KEY, insecureSessionKeyOn, safeStorageCipher } from ".
 /** The repository's version, set by the build (electron.vite.app.config.ts). */
 declare const __RUNBOOKS_VERSION__: string
 
-/**
- * The app's user data folder, in the OS's app data folder. The old app's is
- * `runbooks`. An app Electron starts from a file, as electron-vite and
- * Playwright start this one, is named "Electron", and every such app would
- * share that name's folder. `--user-data-dir` still chooses another.
- */
-const USER_DATA = "runbooks-rebuild"
-
 /** The window's session. A partition without the `persist:` prefix is kept in memory. */
 const PARTITION = "window"
 
@@ -116,8 +110,13 @@ const RENDERER = path.join(import.meta.dirname, "../renderer")
 /** The window's preload, built as CommonJS for the sandbox. */
 const PRELOAD = path.join(import.meta.dirname, "../preload/index.cjs")
 
+// The app's user data folder, in the OS's app data folder: APP_USER_DATA.
+// The old app's is `runbooks`. An app Electron starts from a file, as
+// electron-vite and Playwright start this one, is named "Electron", and
+// every such app would share that name's folder. `--user-data-dir` still
+// chooses another.
 if (!app.commandLine.hasSwitch("user-data-dir")) {
-  app.setPath("userData", path.join(app.getPath("appData"), USER_DATA))
+  app.setPath("userData", path.join(app.getPath("appData"), APP_USER_DATA))
 }
 
 /** Where main clones the runbooks URLs name. */
@@ -208,6 +207,11 @@ if (fakeCredentials)
     `${FAKE_CREDENTIALS}=1: credential blocks sign in against the fake providers, not AWS or any other.`,
   )
 
+if (!app.isPackaged && processEnvironment[TEST_PORT_VARIABLE] !== undefined)
+  console.warn(
+    `${TEST_PORT_VARIABLE}=${processEnvironment[TEST_PORT_VARIABLE]}: while agent access is on, the app listens for agents on port ${agentPort(false, processEnvironment)}.`,
+  )
+
 /** Whether sessions may be encrypted with Linux's hardcoded key: never in a packaged app. */
 const insecureKey = insecureSessionKeyOn(app.isPackaged, processEnvironment)
 if (insecureKey)
@@ -283,7 +287,15 @@ if (firstInstance)
           // The page asks for an asset only once the engine has answered it,
           // and serveLaunch answers it only after the handler is in place.
           return yield* Effect.andThen(
-            serveRunbookAssets(appWindow.webContents.session),
+            Effect.andThen(
+              serveRunbookAssets(appWindow.webContents.session),
+              serveAgentAccess({
+                userData: app.getPath("userData"),
+                version: __RUNBOOKS_VERSION__,
+                port: agentPort(app.isPackaged, processEnvironment),
+                log: (line) => console.warn(line),
+              }),
+            ),
             serveLaunch(ipcProtocol, {
               first: launch,
               later: laterLaunches,
