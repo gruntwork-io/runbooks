@@ -17,12 +17,12 @@
  *   the client's calls and streams, and the server's work for them.
  */
 import { Deferred, Effect, Option, Queue, type Scope } from "effect"
-import { type Rpc, RpcClient, type RpcMessage, RpcSerialization, RpcServer } from "effect/rpc"
+import { RpcClient, type RpcMessage, RpcSerialization, RpcServer } from "effect/rpc"
 import {
   Caller,
   CallerMiddleware,
   type EngineClient,
-  type EngineCommand,
+  type EngineServed,
   EngineProtocol,
   type Origin,
 } from "./protocol.ts"
@@ -38,7 +38,7 @@ const { codecFor } = RpcSerialization.json
  */
 export const makeInProcessClient = Effect.fnUntraced(function* (
   origin: Origin,
-): Effect.fn.Return<EngineClient, never, Scope.Scope | Rpc.ToHandler<EngineCommand>> {
+): Effect.fn.Return<EngineClient, never, Scope.Scope | EngineServed> {
   const toServer =
     yield* Deferred.make<
       (client: number, message: RpcMessage.FromClientEncoded) => Effect.Effect<void>

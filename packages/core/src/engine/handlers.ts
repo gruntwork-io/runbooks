@@ -1,21 +1,44 @@
 /**
  * The engine protocol's handlers: each command served by the `Engine`, and
- * the settings commands by the `SettingsStore`. Every transport serves this
- * one layer: the in-process transport here, and IPC and MCP (phase 3). A
- * transport adds only `CallerMiddleware`, which says who is calling.
+ * the settings commands by the `SettingsStore`, behind the agent access
+ * check (`AgentAccessMiddleware`). Every transport serves this one layer:
+ * the in-process transport here, and IPC and MCP (phase 3). A transport
+ * adds only `CallerMiddleware`, which says who is calling.
  */
 import { Effect, Layer } from "effect"
-import type { Rpc } from "effect/rpc"
 import type { Registry } from "@runbooks/blocks-core/registry"
 import { Engine, type EngineOptions } from "./engine.ts"
-import { type EngineCommand, EngineProtocol } from "./protocol.ts"
+import {
+  AgentAccessMiddleware,
+  Caller,
+  EngineProtocol,
+  type EngineServed,
+  Forbidden,
+} from "./protocol.ts"
 import { SettingsStore } from "./settings.ts"
 
-export const EngineHandlers: Layer.Layer<
-  Rpc.ToHandler<EngineCommand>,
-  never,
-  Engine | SettingsStore
-> = EngineProtocol.toLayer(
+/** An agent's command, while the settings say agents may not drive the app, is `Forbidden`. */
+const agentAccess = Layer.effect(
+  AgentAccessMiddleware,
+  Effect.gen(function* () {
+    const settings = yield* SettingsStore
+    return AgentAccessMiddleware.of((effect, { rpc }) =>
+      Effect.gen(function* () {
+        const { origin } = yield* Caller
+        switch (origin) {
+          case "person":
+            return yield* effect
+          case "agent":
+            if (!(yield* settings.get).settings.agentAccess)
+              return yield* new Forbidden({ command: rpc._tag, origin })
+            return yield* effect
+        }
+      }),
+    )
+  }),
+)
+
+const handlers = EngineProtocol.toLayer(
   Effect.gen(function* () {
     const engine = yield* Engine
     const settings = yield* SettingsStore
@@ -44,6 +67,11 @@ export const EngineHandlers: Layer.Layer<
       WatchSettings: () => settings.watch,
     })
   }),
+)
+
+export const EngineHandlers: Layer.Layer<EngineServed, never, Engine | SettingsStore> = Layer.merge(
+  handlers,
+  agentAccess,
 )
 
 /**

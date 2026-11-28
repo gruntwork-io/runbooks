@@ -65,9 +65,8 @@ import {
   shell,
 } from "electron"
 import { Cause, Effect, Fiber, FiberSet, Layer, type Scope, Semaphore } from "effect"
-import type { Rpc } from "effect/rpc"
 import { makeInProcessClient } from "@runbooks/core/inProcess"
-import type { EngineCommand } from "@runbooks/core/protocol"
+import type { EngineServed } from "@runbooks/core/protocol"
 import type { FileSystem } from "@runbooks/core/services/FileSystem"
 import {
   ChildProcessSpawnerLive,
@@ -407,7 +406,7 @@ const MAX_ASSET_LOOKUPS = 16
  */
 const serveRunbookAssets = (
   windowSession: Session,
-): Effect.Effect<void, never, Scope.Scope | FileSystem | Rpc.ToHandler<EngineCommand>> =>
+): Effect.Effect<void, never, Scope.Scope | FileSystem | EngineServed> =>
   Effect.gen(function* () {
     const runbookOf = sessionRunbook(yield* makeInProcessClient("person"))
     const lookups = yield* Semaphore.make(MAX_ASSET_LOOKUPS)

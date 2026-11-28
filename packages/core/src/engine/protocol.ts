@@ -180,12 +180,39 @@ export const LogPage = Schema.Struct({
 })
 export type LogPage = typeof LogPage.Type
 
-/** A run or credential action that waits for the person to approve it in the window. */
+/**
+ * The credential actions that wait, when an agent takes them, for approval:
+ * those that use or forget a login. ChooseTarget waits only while the block
+ * holds an identity (a target chosen after sign-in): before sign-in, as
+ * GitAuth's provider and host, it chooses where to sign in and uses nothing.
+ */
+export const APPROVED_CREDENTIAL_ACTIONS = [
+  "Confirm",
+  "SignIn",
+  "ChooseTarget",
+  "SignOut",
+] as const satisfies ReadonlyArray<CredentialAction["_tag"]>
+
+/**
+ * What an agent asked for that waits for the person to approve it in the
+ * window, while `Settings.confirmAgentRuns` is on: a task's run, or one of
+ * `APPROVED_CREDENTIAL_ACTIONS`. A form's Submit, and Decline, Cancel and
+ * CheckAgain, start nothing on the machine and use no login, so none
+ * waits. A block has at most one: the same request again gives the same
+ * approval, and another credential action replaces it. While a run waits,
+ * its block's actions hold `cancel`.
+ *
+ * It holds what it was asked against: the document (`DocumentView.hash`),
+ * the block's run, the values the run reads, or the credential block's
+ * state. It goes, with `ApprovalResolved { approved: false }`, once any of
+ * those changes or the block can no longer start, once `CancelBlock` or
+ * `ResetBlock` withdraws it, once agent access is turned off, and once the
+ * session closes. A session saves none, so none is resumed.
+ */
 export const Approval = Schema.Struct({
   approval: ApprovalId,
   block: BlockId,
-  /** "run", or the credential action's tag. */
-  action: Schema.String,
+  action: Schema.Literals(["run", ...APPROVED_CREDENTIAL_ACTIONS]),
 })
 export type Approval = typeof Approval.Type
 
@@ -617,7 +644,11 @@ export const RunResult = Schema.Union([
   Schema.TaggedStruct("Started", { run: RunId }),
   /** A form was submitted: it is done, with no run to follow. */
   Schema.TaggedStruct("Submitted", {}),
-  /** The person is asked to approve it in the window; it starts if they do. */
+  /**
+   * An agent's run, while `Settings.confirmAgentRuns` is on: the person is
+   * asked to approve it in the window (`Approval`), and it starts if they do.
+   * Asked only once nothing refuses it.
+   */
   Schema.TaggedStruct("AwaitingApproval", { approval: ApprovalId }),
   Schema.TaggedStruct("Refused", { reason: Refusal }),
 ])
@@ -643,6 +674,12 @@ const NotAllowedState = Schema.Literals([
 
 export const ActResult = Schema.Union([
   Schema.TaggedStruct("Accepted", {}),
+  /**
+   * An agent's action of `APPROVED_CREDENTIAL_ACTIONS`, while
+   * `Settings.confirmAgentRuns` is on: the person is asked to approve it in
+   * the window (`Approval`), and it is taken if they do. Asked only once the
+   * block's state takes it and offers what it names.
+   */
   Schema.TaggedStruct("AwaitingApproval", { approval: ApprovalId }),
   Schema.TaggedStruct("NotAllowed", { state: NotAllowedState }),
   /**
@@ -776,7 +813,10 @@ export const Settings = Schema.Struct({
   proxy: Schema.NullOr(ProxyUrl),
   /** Agents may drive the app over MCP. */
   agentAccess: Schema.Boolean,
-  /** The person approves each run an agent starts. */
+  /**
+   * The person approves each run an agent starts, and each credential
+   * action an agent takes that uses or forgets a login (`Approval`).
+   */
   confirmAgentRuns: Schema.Boolean,
   /** GitHub hosts the person signed in to, newest first. */
   recentGitHubHosts: RecentHosts,
@@ -871,7 +911,11 @@ export class WrongClass extends Schema.TaggedError<WrongClass>()("WrongClass", {
   expected: Schema.Array(BlockClass),
 }) {}
 
-/** The caller's origin may not send this command: an agent trusting a session, answering an approval or changing a setting. */
+/**
+ * The caller's origin may not send this command: an agent trusting a
+ * session, answering an approval or changing a setting, and an agent's
+ * every command while agent access is off (`AgentAccessMiddleware`).
+ */
 export class Forbidden extends Schema.TaggedError<Forbidden>()("Forbidden", {
   command: Schema.String,
   origin: Origin,
@@ -895,6 +939,12 @@ export class SettingsNotSaved extends Schema.TaggedError<SettingsNotSaved>()("Se
 const SessionError = UnknownSession
 const BlockError = Schema.Union([UnknownSession, UnknownBlock])
 const ClassError = Schema.Union([UnknownSession, UnknownBlock, WrongClass])
+/**
+ * `ClassError`, and `Forbidden` for an agent's command while agent access is
+ * off, which the session checks again as it takes it: one sent as access
+ * goes off, after `AgentAccessMiddleware` let it through, starts nothing.
+ */
+const StartError = Schema.Union([UnknownSession, UnknownBlock, WrongClass, Forbidden])
 
 // ---------------------------------------------------------------------------
 // Events
@@ -1139,17 +1189,20 @@ export class ConfirmValues extends Rpc.make("ConfirmValues", {
 export class RunBlock extends Rpc.make("RunBlock", {
   payload: block,
   success: RunResult,
-  error: ClassError,
+  error: StartError,
 }) {}
 
-/** Stops a task's run, and answers once what it started has ended or had its grace. */
+/**
+ * Stops a task's run, and answers once what it started has ended or had its
+ * grace. A run awaiting approval is withdrawn: `cancelled`.
+ */
 export class CancelBlock extends Rpc.make("CancelBlock", {
   payload: block,
   success: CancelResult,
   error: ClassError,
 }) {}
 
-/** Back to idle: start over, create another. Withdraws the block's outputs. */
+/** Back to idle: start over, create another. Withdraws the block's outputs, and a run awaiting approval. */
 export class ResetBlock extends Rpc.make("ResetBlock", {
   payload: block,
   error: ClassError,
@@ -1199,10 +1252,16 @@ export class GetOutputs extends Rpc.make("GetOutputs", {
 export class ActOnCredential extends Rpc.make("ActOnCredential", {
   payload: { ...block, action: CredentialAction },
   success: ActResult,
-  error: ClassError,
+  error: StartError,
 }) {}
 
-/** Person only. */
+/**
+ * Person only. Approving starts what the agent asked for, as it would have
+ * started then; denying starts nothing. Either way the session logs
+ * `ApprovalResolved` and the block's `approval` goes. An approval the
+ * session does not hold pending, resolved or never asked, is
+ * `UnknownApproval`.
+ */
 export class ResolveApproval extends Rpc.make("ResolveApproval", {
   payload: { ...session, approval: ApprovalId, approve: Schema.Boolean },
   error: Schema.Union([UnknownSession, UnknownApproval, Forbidden]),
@@ -1232,6 +1291,19 @@ export class WatchSettings extends Rpc.make("WatchSettings", {
   stream: true,
 }) {}
 
+/**
+ * While agent access is off (`Settings.agentAccess`), every command an
+ * agent sends is `Forbidden`, whatever the command: reads, streams and
+ * settings too. Agent access is read as each command arrives, so a command
+ * an agent sent before it was turned off runs on. The engine's handlers
+ * serve it (`EngineHandlers`), so a transport serves it with them and
+ * cannot leave it out.
+ */
+export class AgentAccessMiddleware extends RpcMiddleware.Service<
+  AgentAccessMiddleware,
+  { requires: Caller }
+>()("@runbooks/core/engine/AgentAccessMiddleware", { error: Forbidden }) {}
+
 export const EngineProtocol = RpcGroup.make(
   OpenSession,
   CloseSession,
@@ -1255,8 +1327,14 @@ export const EngineProtocol = RpcGroup.make(
   GetSettings,
   ChangeSettings,
   WatchSettings,
-).middleware(CallerMiddleware)
+)
+  // Each wraps the ones before it: CallerMiddleware runs first, and gives the next the caller.
+  .middleware(AgentAccessMiddleware)
+  .middleware(CallerMiddleware)
 export type EngineCommand = RpcGroup.Rpcs<typeof EngineProtocol>
+
+/** What a transport's server needs to serve the protocol: what `EngineHandlers` gives. */
+export type EngineServed = Rpc.ToHandler<EngineCommand> | AgentAccessMiddleware
 
 /** A client of the engine, as every transport gives one. */
 export type EngineClient = RpcClient.RpcClient<EngineCommand, RpcClientError.RpcClientError>

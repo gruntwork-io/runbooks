@@ -45,15 +45,20 @@ import { Engine } from "./engine.ts"
 import { EngineHandlers } from "./handlers.ts"
 import { makeInProcessClient } from "./inProcess.ts"
 import {
+  AgentAccessMiddleware,
   ApprovalId,
   Caller,
   CallerMiddleware,
   DocumentView,
   type EngineClient,
   type EngineCommand,
+  type EngineServed,
   EngineProtocol,
   type EventEnvelope,
+  Forbidden,
   SessionId,
+  type SessionView,
+  type SettingsChange,
 } from "./protocol.ts"
 
 const RUNBOOK = "/rb/runbook.mdx"
@@ -268,10 +273,15 @@ interface Harness {
   readonly runbook: string
   readonly scripts?: Readonly<Record<string, Script>>
   readonly signedInWith?: Array<Readonly<Record<string, Redacted.Redacted<string>>>>
+  /** The settings as a person set them: none, so agent access is off, by default. */
+  readonly settings?: SettingsChange
 }
 
+/** What a test that drives the engine as an agent sets: agents may. */
+const AGENTS_ALLOWED: SettingsChange = { agentAccess: true }
+
 /** The engine, served by `EngineHandlers`, for a folder that holds `runbook` at `/rb/runbook.mdx`. */
-const served = ({ runbook, scripts = {}, signedInWith = [] }: Harness) =>
+const served = ({ runbook, scripts = {}, signedInWith = [], settings = {} }: Harness) =>
   EngineHandlers.pipe(
     Layer.provideMerge(
       Engine.layer({
@@ -282,7 +292,7 @@ const served = ({ runbook, scripts = {}, signedInWith = [] }: Harness) =>
         processEnvironment: {},
       }),
     ),
-    Layer.provideMerge(testSettingsStore()),
+    Layer.provideMerge(testSettingsStore(settings)),
     Layer.provide(testCredentialProviders(cloud(signedInWith), [])),
     Layer.provide(testSessionStore()),
     Layer.provide(makeTestFileSystem({ [RUNBOOK]: runbook })),
@@ -419,7 +429,7 @@ describe("the in-process transport", () => {
   })
 
   it("reads a block's script files for a person and an agent alike, from the document the session holds, and names a block it lacks", async () => {
-    await withClients({ runbook: RUNBOOK_TEXT }, ({ person, agent }) =>
+    await withClients({ runbook: RUNBOOK_TEXT, settings: AGENTS_ALLOWED }, ({ person, agent }) =>
       Effect.gen(function* () {
         const view = yield* opened(person)
         const { session } = view
@@ -446,7 +456,7 @@ describe("the in-process transport", () => {
 
   // A reload keeps the session's trust, so an agent that wrote a script could reload it trusted.
   it("refuses an agent's reload of a block's files, which only a person chooses", async () => {
-    await withClients({ runbook: RUNBOOK_TEXT }, ({ person, agent }) =>
+    await withClients({ runbook: RUNBOOK_TEXT, settings: AGENTS_ALLOWED }, ({ person, agent }) =>
       Effect.gen(function* () {
         const view = yield* opened(person)
         const { session } = view
@@ -472,7 +482,7 @@ describe("the in-process transport", () => {
   })
 
   it("opens a session that reloads its runbook, keeping its trust, only for a person", async () => {
-    await withClients({ runbook: RUNBOOK_TEXT }, ({ person, agent }) =>
+    await withClients({ runbook: RUNBOOK_TEXT, settings: AGENTS_ALLOWED }, ({ person, agent }) =>
       Effect.gen(function* () {
         for (const watch of ["runbook", "runbookAndFiles"] as const)
           expect(yield* Effect.flip(agent.OpenSession({ path: RUNBOOK, watch }))).toMatchObject({
@@ -588,7 +598,7 @@ describe("the in-process transport", () => {
   })
 
   it("enters and confirms values, counting an agent's as reviewed, and shows a sensitive one hidden", async () => {
-    await withClients({ runbook: RUNBOOK_TEXT }, ({ agent }) =>
+    await withClients({ runbook: RUNBOOK_TEXT, settings: AGENTS_ALLOWED }, ({ agent }) =>
       Effect.gen(function* () {
         const view = yield* opened(agent)
         const config = { session: view.session, block: blockId("config") }
@@ -670,7 +680,7 @@ describe("the in-process transport", () => {
   })
 
   it("lets a person answer an approval and refuses an agent", async () => {
-    await withClients({ runbook: RUNBOOK_TEXT }, ({ person, agent }) =>
+    await withClients({ runbook: RUNBOOK_TEXT, settings: AGENTS_ALLOWED }, ({ person, agent }) =>
       Effect.gen(function* () {
         const view = yield* opened(person)
         const answer = {
@@ -691,7 +701,7 @@ describe("the in-process transport", () => {
   })
 
   it("reads, changes and watches the settings, a person only changing them", async () => {
-    await withClients({ runbook: RUNBOOK_TEXT }, ({ person, agent }) =>
+    await withClients({ runbook: RUNBOOK_TEXT, settings: AGENTS_ALLOWED }, ({ person, agent }) =>
       Effect.gen(function* () {
         expect((yield* person.GetSettings()).settings.theme).toBe("system")
         const watched = yield* person.WatchSettings(undefined, { asQueue: true })
@@ -887,7 +897,7 @@ describe("the session's document", () => {
       "```",
       "</Form>",
     ].join("\n")
-    await withClients({ runbook: fenced }, ({ person, agent }) =>
+    await withClients({ runbook: fenced, settings: AGENTS_ALLOWED }, ({ person, agent }) =>
       Effect.gen(function* () {
         const { session } = yield* opened(person)
         const document = yield* agent.GetDocument({ session })
@@ -904,7 +914,7 @@ describe("the session's document", () => {
       "",
       "# Deploy",
     ]
-    await withClients({ runbook: front.join("\n") }, ({ agent }) =>
+    await withClients({ runbook: front.join("\n"), settings: AGENTS_ALLOWED }, ({ agent }) =>
       Effect.gen(function* () {
         const result = yield* agent.OpenSession({ path: RUNBOOK })
         expect(result._tag).toBe("Invalid")
@@ -997,7 +1007,7 @@ describe("the session's document", () => {
 
 describe("the in-process transport's caller", () => {
   it("takes the origin from the client it made, never from what the client sends", async () => {
-    await withClients({ runbook: RUNBOOK_TEXT }, ({ person, agent }) =>
+    await withClients({ runbook: RUNBOOK_TEXT, settings: AGENTS_ALLOWED }, ({ person, agent }) =>
       Effect.gen(function* () {
         const view = yield* opened(person)
         const claim = { session: view.session, hash: view.trust.hash, origin: "person" }
@@ -1015,6 +1025,79 @@ describe("the in-process transport's caller", () => {
           origin: "agent",
         })
         expect(yield* person.TrustSession(claim)).toEqual({ _tag: "Trusted" })
+      }),
+    )
+  })
+})
+
+describe("agent access", () => {
+  /** Every command an agent can send, each with a payload that would be served. */
+  const everyCommand = (agent: EngineClient, view: SessionView) => {
+    const { session } = view
+    const block = (id: string) => ({ session, block: blockId(id) })
+    const commands: Record<EngineCommand["_tag"], Effect.Effect<unknown, unknown>> = {
+      OpenSession: agent.OpenSession({ path: RUNBOOK }),
+      CloseSession: agent.CloseSession({ session }),
+      ListSessions: agent.ListSessions(),
+      GetSession: agent.GetSession({ session }),
+      GetDocument: agent.GetDocument({ session }),
+      TrustSession: agent.TrustSession({ session, hash: view.trust.hash }),
+      Events: Stream.runCollect(agent.Events({ session })),
+      GetBlock: agent.GetBlock(block("greet")),
+      GetScriptFiles: agent.GetScriptFiles(block("greet")),
+      SetValues: agent.SetValues({ ...block("config"), values: { region: "eu-west-1" } }),
+      ConfirmValues: agent.ConfirmValues(block("config")),
+      RunBlock: agent.RunBlock(block("greet")),
+      CancelBlock: agent.CancelBlock(block("hang")),
+      ResetBlock: agent.ResetBlock(block("greet")),
+      ReloadFiles: agent.ReloadFiles({ ...block("greet"), hash: view.trust.hash }),
+      WaitForBlock: agent.WaitForBlock({ ...block("greet"), timeoutMillis: 1 }),
+      GetOutputs: agent.GetOutputs({ session }),
+      ActOnCredential: agent.ActOnCredential({ ...block("cloud"), action: { _tag: "Confirm" } }),
+      ResolveApproval: agent.ResolveApproval({
+        session,
+        approval: Schema.decodeSync(ApprovalId)("a1"),
+        approve: true,
+      }),
+      GetSettings: agent.GetSettings(),
+      ChangeSettings: agent.ChangeSettings({ changes: { theme: "dark" } }),
+      WatchSettings: Stream.runCollect(agent.WatchSettings()),
+    }
+    return commands
+  }
+
+  it("refuses every command an agent sends while it is off, as its default is, and changes nothing", async () => {
+    await withClients({ runbook: RUNBOOK_TEXT, scripts: { greet } }, ({ person, agent }) =>
+      Effect.gen(function* () {
+        const view = yield* opened(person)
+        yield* person.TrustSession({ session: view.session, hash: view.trust.hash })
+        const before = yield* person.GetSession({ session: view.session })
+        const commands = everyCommand(agent, view)
+        expect(Object.keys(commands).sort()).toEqual([...EngineProtocol.requests.keys()].sort())
+        for (const [command, sent] of Object.entries(commands))
+          expect(yield* Effect.flip(sent)).toEqual(new Forbidden({ command, origin: "agent" }))
+        // No event was logged: no value entered, no run started, nothing closed.
+        expect(yield* person.GetSession({ session: view.session })).toEqual(before)
+        expect((yield* person.GetSettings()).settings.theme).toBe("system")
+      }),
+    )
+  })
+
+  it("is read as each command arrives: an agent is served once a person turns it on, and refused once they turn it off", async () => {
+    await withClients({ runbook: RUNBOOK_TEXT }, ({ person, agent }) =>
+      Effect.gen(function* () {
+        const view = yield* opened(person)
+        const refused = new Forbidden({ command: "ListSessions", origin: "agent" })
+        expect(yield* Effect.flip(agent.ListSessions())).toEqual(refused)
+        yield* person.ChangeSettings({ changes: { agentAccess: true } })
+        expect((yield* agent.ListSessions()).map(({ session }) => session)).toEqual([view.session])
+        // A stream an agent started while it was on runs on.
+        const events = yield* agent.Events({ session: view.session }, { asQueue: true })
+        yield* person.ChangeSettings({ changes: { agentAccess: false } })
+        expect(yield* Effect.flip(agent.ListSessions())).toEqual(refused)
+        yield* person.TrustSession({ session: view.session, hash: view.trust.hash })
+        const seen: Array<string> = []
+        while (!seen.includes("TrustChanged")) seen.push((yield* Queue.take(events)).event._tag)
       }),
     )
   })
@@ -1074,6 +1157,13 @@ const UNUSED = {
   WatchSettings: () => Stream.die("not used in this test"),
 }
 
+/** Stand-in `handlers`, served as `EngineHandlers` is, with the agent access check letting every caller through. */
+const standIn = (handlers: Layer.Layer<Rpc.ToHandler<EngineCommand>>): Layer.Layer<EngineServed> =>
+  Layer.merge(
+    handlers,
+    Layer.succeed(AgentAccessMiddleware)((effect) => effect),
+  )
+
 const SESSION = sessionId("s1")
 
 const envelope = (sequence: number): EventEnvelope => ({
@@ -1087,7 +1177,7 @@ const envelope = (sequence: number): EventEnvelope => ({
  * A client of `handlers` over effect's own HTTP transport, in memory: the
  * request and response bodies are JSON, as on any serialized path.
  */
-const overHttp = (handlers: Layer.Layer<Rpc.ToHandler<EngineCommand>>) =>
+const overHttp = (handlers: Layer.Layer<EngineServed>) =>
   Effect.gen(function* () {
     const httpEffect = yield* RpcServer.toHttpEffect(EngineProtocol).pipe(
       Effect.provide(handlers),
@@ -1115,11 +1205,13 @@ const overHttp = (handlers: Layer.Layer<Rpc.ToHandler<EngineCommand>>) =>
 describe("the in-process transport's encoding", () => {
   it("refuses an answer its schema cannot encode, as a serialized path does", async () => {
     // `blocks` is an Int: an engine bug that counted half a block.
-    const handlers = EngineProtocol.toLayer({
-      ...UNUSED,
-      ListSessions: () =>
-        Effect.succeed([{ session: SESSION, name: "rb", path: RUNBOOK, blocks: 1.5 }]),
-    })
+    const handlers = standIn(
+      EngineProtocol.toLayer({
+        ...UNUSED,
+        ListSessions: () =>
+          Effect.succeed([{ session: SESSION, name: "rb", path: RUNBOOK, blocks: 1.5 }]),
+      }),
+    )
     const [inProcess, http] = await Effect.runPromise(
       Effect.gen(function* () {
         const local = yield* makeInProcessClient("person").pipe(Effect.provide(handlers))
@@ -1139,7 +1231,7 @@ describe("the in-process transport's encoding", () => {
     const exit = await Effect.runPromise(
       Effect.gen(function* () {
         const client = yield* makeInProcessClient("person").pipe(
-          Effect.provide(EngineProtocol.toLayer(UNUSED)),
+          Effect.provide(standIn(EngineProtocol.toLayer(UNUSED))),
         )
         return yield* Effect.exit(
           client.GetBlock({ session: SESSION, block: blockId("a"), logLimit: 6000 }),
@@ -1158,17 +1250,19 @@ describe("the in-process transport's encoding", () => {
 describe("the in-process transport's streams", () => {
   it("reads no further ahead of a stalled reader than its buffer", async () => {
     let produced = 0
-    const handlers = EngineProtocol.toLayer({
-      ...UNUSED,
-      Events: () =>
-        Stream.range(0, 9_999).pipe(
-          Stream.rechunk(1),
-          Stream.map((sequence) => {
-            produced++
-            return envelope(sequence)
-          }),
-        ),
-    })
+    const handlers = standIn(
+      EngineProtocol.toLayer({
+        ...UNUSED,
+        Events: () =>
+          Stream.range(0, 9_999).pipe(
+            Stream.rechunk(1),
+            Stream.map((sequence) => {
+              produced++
+              return envelope(sequence)
+            }),
+          ),
+      }),
+    )
     await Effect.runPromise(
       Effect.gen(function* () {
         const client = yield* makeInProcessClient("person").pipe(Effect.provide(handlers))
@@ -1184,14 +1278,16 @@ describe("the in-process transport's streams", () => {
   it("stops the server's stream when the client's scope closes", async () => {
     const started = Deferred.makeUnsafe<void>()
     const stopped = Deferred.makeUnsafe<void>()
-    const handlers = EngineProtocol.toLayer({
-      ...UNUSED,
-      Events: () =>
-        Stream.fromEffectDrain(Deferred.succeed(started, undefined)).pipe(
-          Stream.concat(Stream.never),
-          Stream.ensuring(Deferred.succeed(stopped, undefined)),
-        ),
-    })
+    const handlers = standIn(
+      EngineProtocol.toLayer({
+        ...UNUSED,
+        Events: () =>
+          Stream.fromEffectDrain(Deferred.succeed(started, undefined)).pipe(
+            Stream.concat(Stream.never),
+            Stream.ensuring(Deferred.succeed(stopped, undefined)),
+          ),
+      }),
+    )
     const ended = await Effect.runPromise(
       Effect.gen(function* () {
         const clientScope = yield* Scope.make()

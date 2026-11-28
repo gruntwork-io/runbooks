@@ -3,13 +3,20 @@ import { Cause, Context, DateTime, Effect, Exit, Layer, Option, Schema, Stream }
 import { Rpc, type RpcClient, RpcTest } from "effect/rpc"
 import { BlockId, type Instruction as ContractInstruction } from "@runbooks/blocks-core/contract"
 import { MAX_VALUE_DEPTH } from "@runbooks/blocks-core/form"
-import { type CredentialStateTag, TRANSITIONS } from "../credential/lifecycle.ts"
+import {
+  type CredentialAction,
+  type CredentialStateTag,
+  TRANSITIONS,
+} from "../credential/lifecycle.ts"
 import { ConfigError } from "../document/configError.ts"
 import { ContentHash } from "../document/document.ts"
 import { RUNBOOK_FILE_LIMITS } from "../document/files.ts"
 import { MAX_SETTINGS_BYTES } from "../services/SettingsFile.ts"
 import {
   ActResult,
+  AgentAccessMiddleware,
+  Approval,
+  ApprovalId,
   BASELINE_MCP_TOOLS,
   BlockView,
   Caller,
@@ -120,6 +127,9 @@ const Handlers = EngineProtocol.toLayer({
 const callerIs = (origin: Origin) =>
   Layer.succeed(CallerMiddleware)((effect) => Effect.provideService(effect, Caller, { origin }))
 
+/** The engine's agent access check, letting every caller through: its own tests are inProcess.test.ts's. */
+const everyoneThrough = Layer.succeed(AgentAccessMiddleware)((effect) => effect)
+
 const withClient = <A, E>(
   origin: Origin,
   use: (client: RpcClient.RpcClient<EngineCommand>) => Effect.Effect<A, E>,
@@ -128,7 +138,7 @@ const withClient = <A, E>(
     RpcTest.makeClient(EngineProtocol).pipe(
       Effect.flatMap(use),
       Effect.scoped,
-      Effect.provide(Layer.merge(Handlers, callerIs(origin))),
+      Effect.provide(Layer.mergeAll(Handlers, callerIs(origin), everyoneThrough)),
     ),
   )
 
@@ -798,6 +808,20 @@ describe("engine protocol", () => {
     }
     expect(Schema.decodeUnknownSync(json)(notOffered)).toEqual(notOffered)
     expect(() => Schema.decodeUnknownSync(json)({ ...notOffered, field: "fields" })).toThrow()
+  })
+
+  it("asks approval for a run and for a credential action that uses or forgets a login, and for nothing else, through JSON", () => {
+    const json = Schema.toCodecJson(Approval)
+    const approval = Schema.decodeUnknownSync(ApprovalId)("a1")
+    for (const action of ["run", "Confirm", "SignIn", "ChooseTarget", "SignOut"]) {
+      const asked = { approval, block: greet, action }
+      const decoded: unknown = Schema.decodeUnknownSync(json)(asked)
+      expect(decoded).toEqual(asked)
+    }
+    // None starts anything on the machine or uses a login.
+    for (const action of ["Submit", "Decline", "Cancel", "CheckAgain", "approve"])
+      expect(() => Schema.decodeUnknownSync(json)({ approval, block: greet, action })).toThrow()
+    expectTypeOf<Exclude<Approval["action"], "run">>().toExtend<CredentialAction["_tag"]>()
   })
 
   it("says which state refused an action: a credential state, Blocked or Misconfigured, and nothing else", () => {

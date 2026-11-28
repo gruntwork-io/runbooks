@@ -348,6 +348,7 @@ const answered = <A>(
         Effect.succeed(failed(`The engine has no block ${block} in this runbook's session.`)),
       WrongClass: (error) =>
         Effect.succeed(failed(`The engine doesn't take that for a ${error.class} block.`)),
+      Forbidden: () => Effect.succeed(failed("The engine doesn't take that from this window.")),
       RpcClientError: (error) =>
         Effect.succeed(failed(`The engine did not answer: ${clientErrorText(error)}`)),
     }),

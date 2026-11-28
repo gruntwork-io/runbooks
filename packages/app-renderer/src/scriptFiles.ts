@@ -176,6 +176,8 @@ const readScriptFiles = (
         failed(
           `The engine has no block ${block} in this runbook's session, so it can't show its script files.`,
         ),
+      Forbidden: () =>
+        failed("The engine doesn't take that from this window, so the script can't be shown."),
       RpcClientError: (error) =>
         failed(
           `The engine did not answer, so the script can't be shown: ${clientErrorText(error)}`,
