@@ -496,6 +496,8 @@ export interface Credentials {
     emit: (event: EngineEvent) => void,
   ) => ReadonlyArray<number>
   readonly begin: (started: ReadonlyArray<number>, open: OpenProvider) => Effect.Effect<void>
+  /** What `act` would refuse `action` with now, before it moves the block: undefined if it takes it. */
+  readonly refusal: (index: number, action: CredentialAction) => ActResult | undefined
   /** Takes an action from a client. Holds the session lock: a sign-out waits for the provider. */
   readonly act: (
     index: number,
@@ -1099,6 +1101,105 @@ export function makeCredentials(
 
   const accepted: ActResult = { _tag: "Accepted" }
 
+  /** The target `id` names at the level being chosen, or none at an optional level; or why it is not offered. */
+  const offeredChoice = (
+    state: ChoosingTarget,
+    level: string,
+    id: string | null,
+  ): { readonly refused: ActResult } | { readonly option: Target | null } => {
+    if (level !== state.level.name)
+      return { refused: notOffered("level", level, [state.level.name]) }
+    const offered = state.options.map((candidate) => candidate.id)
+    if (id === null)
+      return state.level.optional === true
+        ? { option: null }
+        : { refused: notOffered("id", id, offered) }
+    const option = state.options.find((candidate) => candidate.id === id)
+    return option === undefined ? { refused: notOffered("id", id, offered) } : { option }
+  }
+
+  /**
+   * The level after sign-in, which the block does not pin, that a Ready
+   * block may choose another target at, or none at if it is optional; or
+   * why not. Which targets it offers there, only the provider says.
+   */
+  const changeableLevel = (
+    credential: Credential,
+    opened: Opened,
+    name: string,
+    id: string | null,
+  ): { readonly refused: ActResult } | { readonly level: Level } => {
+    const { pins } = credential.slot.request
+    const changeable = opened.info.levels.filter(
+      (level) => level.chosen === "afterSignIn" && !Object.hasOwn(pins, level.name),
+    )
+    const level = changeable.find((candidate) => candidate.name === name)
+    if (level === undefined)
+      return {
+        refused: notOffered(
+          "level",
+          name,
+          changeable.map((candidate) => candidate.name),
+        ),
+      }
+    return id === null && level.optional !== true
+      ? { refused: notOffered("id", id, []) }
+      : { level }
+  }
+
+  /** The sign-in method the provider offers by `name`, or what it does offer. */
+  const offeredMethod = (
+    opened: Opened,
+    name: string,
+  ): { readonly refused: ActResult } | { readonly method: MethodView } => {
+    const offered = available(opened.methods)
+    const method = offered.find((candidate) => candidate.name === name)
+    return method === undefined
+      ? {
+          refused: notOffered(
+            "method",
+            name,
+            offered.map((candidate) => candidate.name),
+          ),
+        }
+      : { method }
+  }
+
+  /**
+   * What `act` refuses `action` with before it moves the block: a state that
+   * does not take it, or a method, level or target it does not offer.
+   * Undefined when it takes it. A target at a Ready block's level is checked
+   * only once the provider lists them, after.
+   */
+  const refusalOf = (credential: Credential, action: CredentialAction): ActResult | undefined => {
+    const { state, opened } = credential
+    // Waiting for a source's block, it shows no state, as a block that has not started.
+    if (credential.waiting !== undefined)
+      return action._tag === "CheckAgain" ? undefined : { _tag: "NotAllowed", state: "Blocked" }
+    if (state === undefined || !takes(state, action._tag, credential.slot.request))
+      return { _tag: "NotAllowed", state: state?._tag ?? "Blocked" }
+    if (Option.isNone(opened)) return undefined
+    const refused = (checked: { readonly refused: ActResult } | object) =>
+      "refused" in checked ? checked.refused : undefined
+    switch (action._tag) {
+      case "SignIn":
+        return refused(offeredMethod(opened.value, action.method))
+      case "ChooseTarget":
+        // `takes` lets ChooseTarget through in these two states alone.
+        if (state._tag === "ChoosingTarget")
+          return refused(offeredChoice(state, action.level, action.id))
+        if (state._tag === "Ready")
+          return refused(changeableLevel(credential, opened.value, action.level, action.id))
+        return undefined
+      case "Confirm":
+      case "Decline":
+      case "Cancel":
+      case "CheckAgain":
+      case "SignOut":
+        return undefined
+    }
+  }
+
   /**
    * Chooses the target offered at the level being chosen, or none at an
    * optional level, then goes on to the next level, a sign-in or Ready.
@@ -1111,12 +1212,9 @@ export function makeCredentials(
     id: string | null,
   ) =>
     Effect.gen(function* () {
-      if (level !== state.level.name) return notOffered("level", level, [state.level.name])
-      const offered = state.options.map((candidate) => candidate.id)
-      if (id === null && state.level.optional !== true) return notOffered("id", id, offered)
-      const option = id === null ? null : state.options.find((candidate) => candidate.id === id)
-      if (option === undefined) return notOffered("id", id, offered)
-      const chosen = { ...state.chosen, [level]: option }
+      const choice = offeredChoice(state, level, id)
+      if ("refused" in choice) return choice.refused
+      const chosen = { ...state.chosen, [level]: choice.option }
       const choosing = credential.choosing
       yield* stop(credential)
       if (Option.isNone(choosing))
@@ -1150,17 +1248,9 @@ export function makeCredentials(
     Effect.gen(function* () {
       const { pins } = credential.slot.request
       const { levels } = opened.info
-      const changeable = levels.filter(
-        (level) => level.chosen === "afterSignIn" && !Object.hasOwn(pins, level.name),
-      )
-      const level = changeable.find((candidate) => candidate.name === name)
-      if (level === undefined)
-        return notOffered(
-          "level",
-          name,
-          changeable.map((candidate) => candidate.name),
-        )
-      if (id === null && level.optional !== true) return notOffered("id", id, [])
+      const changeable = changeableLevel(credential, opened, name, id)
+      if ("refused" in changeable) return changeable.refused
+      const { level } = changeable
       const { identity, source } = state
       const before = Object.fromEntries(
         levels.slice(0, levels.indexOf(level)).flatMap((earlier) => {
@@ -1229,6 +1319,8 @@ export function makeCredentials(
   return {
     stateOf: (index) => at(index).state,
 
+    refusal: (index, action) => refusalOf(at(index), action),
+
     waitingFor: (index) => at(index).waiting,
 
     enter: (startable, emit) =>
@@ -1252,19 +1344,15 @@ export function makeCredentials(
     act: (index, action, open) =>
       Effect.gen(function* () {
         const credential = at(index)
-        const { state, opened } = credential
-        // Waiting for a source's block, it shows no state, as a block that has not started.
-        if (credential.waiting !== undefined)
-          return action._tag === "CheckAgain"
-            ? yield* checkAgain(credential, open)
-            : ({ _tag: "NotAllowed", state: "Blocked" } as const)
-        if (state === undefined || !takes(state, action._tag, credential.slot.request))
-          return { _tag: "NotAllowed", state: state?._tag ?? "Blocked" } as const
+        const refused = refusalOf(credential, action)
+        if (refused !== undefined) return refused
         if (action._tag === "CheckAgain") return yield* checkAgain(credential, open)
-        // Every state but Unavailable was reached with the provider open, and Unavailable takes CheckAgain alone.
-        if (Option.isNone(opened))
+        const { state, opened } = credential
+        // `refusalOf` takes no other action in a block with no state. Every state but
+        // Unavailable was reached with the provider open, and Unavailable takes CheckAgain alone.
+        if (state === undefined || Option.isNone(opened))
           return yield* Effect.die(
-            new Error(`${credential.slot.id} has no provider in ${state._tag}.`),
+            new Error(`${credential.slot.id} has no provider in ${state?._tag ?? "no state"}.`),
           )
         const provider = opened.value
         switch (action._tag) {
@@ -1280,14 +1368,9 @@ export function makeCredentials(
             yield* host.update((emit) => move(credential, signedOut(credential, provider), emit))
             return accepted
           case "SignIn": {
-            const offered = available(provider.methods)
-            const method = offered.find((candidate) => candidate.name === action.method)
-            if (method === undefined)
-              return notOffered(
-                "method",
-                action.method,
-                offered.map((candidate) => candidate.name),
-              )
+            const offered = offeredMethod(provider, action.method)
+            if ("refused" in offered) return offered.refused
+            const { method } = offered
             yield* stop(credential)
             yield* host.update((emit) => move(credential, signingIn(method.name), emit))
             yield* signIn(

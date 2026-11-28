@@ -40,7 +40,13 @@ import { testSessionStore } from "../test-utils/TestSessionStore.ts"
 import { testSettingsStore } from "../test-utils/TestSettingsFile.ts"
 import { TOY_REGISTRY } from "../test-utils/toyRegistry.ts"
 import { Engine } from "./engine.ts"
-import { Caller, type EventEnvelope, type SessionView } from "./protocol.ts"
+import {
+  Caller,
+  type EventEnvelope,
+  type SessionView,
+  type SettingsChange,
+  UnknownApproval,
+} from "./protocol.ts"
 
 const RUNBOOK = "/rb/runbook.mdx"
 const blockId = Schema.decodeSync(BlockId)
@@ -140,12 +146,15 @@ const withEngine = <A, E>(
     providers = providersOf({}),
     database = memorySessionDatabase(),
     files = {},
+    settings = {},
   }: {
     readonly scripts?: Readonly<Record<string, Script>>
     readonly providers?: Providers
     readonly database?: MemorySessionDatabase
     /** More files in the runbook's folder, by absolute path. */
     readonly files?: Readonly<Record<string, string>>
+    /** The settings as a person set them: none, so agent access is off, by default. */
+    readonly settings?: SettingsChange
   } = {},
 ): Promise<A> =>
   Effect.runPromise(
@@ -160,7 +169,7 @@ const withEngine = <A, E>(
         }),
       ),
       Effect.provide(providers.layer),
-      Effect.provide(testSettingsStore()),
+      Effect.provide(testSettingsStore(settings)),
       Effect.provide(testSessionStore({ database })),
       Effect.provide(
         Layer.succeed(FileSystem, testFileSystem({ [RUNBOOK]: runbook, ...files }, ["/rb"])),
@@ -364,6 +373,40 @@ describe("reloading a runbook with two blocks of one id", () => {
 })
 
 describe("reloading a session's runbook", () => {
+  it("withdraws what an agent asked to run, in a block it keeps too: the person was asked about another runbook", () =>
+    withEngine(
+      BEFORE,
+      Effect.gen(function* () {
+        const rb = yield* opened
+        const engine = yield* Engine
+        const recording = yield* rb.record
+        yield* rb.trust
+        const asked = yield* Effect.provideService(rb.start("kept"), Caller, { origin: "agent" })
+        if (asked._tag !== "AwaitingApproval") throw new Error(JSON.stringify(asked))
+        const { approval } = asked
+        // Only `changed` changes: `kept` keeps its place, with no run and nothing it reads.
+        const changed = BEFORE.replace('command="changed"', 'command="changed" args={["--now"]}')
+        expect(yield* rb.save(changed)).toEqual({ _tag: "Reloaded" })
+        const kept = yield* rb.block("kept")
+        expect([kept.status, kept.approval]).toEqual([{ _tag: "Idle" }, undefined])
+        const resolved = engine.resolveApproval({
+          session: rb.view.session,
+          approval,
+          approve: true,
+        })
+        expect(yield* Effect.flip(resolved)).toEqual(new UnknownApproval({ approval }))
+        expect((yield* rb.block("kept")).log).toBeUndefined()
+        yield* rb.close
+        const events = yield* Fiber.join(recording)
+        const tags = after(events, undefined)
+        expect(tags.indexOf("ApprovalResolved")).toBeGreaterThan(tags.indexOf("DocumentChanged"))
+        expect(
+          events.flatMap(({ event }) => (event._tag === "ApprovalResolved" ? [event] : [])),
+        ).toEqual([{ _tag: "ApprovalResolved", approval, approved: false }])
+      }),
+      { scripts: SCRIPTS, settings: { agentAccess: true } },
+    ))
+
   it("keeps each block that is as it was, starts over each that changed, drops each that went, and adds each new one", () =>
     withEngine(
       BEFORE,

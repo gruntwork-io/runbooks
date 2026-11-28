@@ -42,7 +42,14 @@ import {
   SIGN_IN_TIMEOUT_MILLIS,
 } from "./credentials.ts"
 import { Engine } from "./engine.ts"
-import { EventEnvelope, type EventEnvelope as Envelope } from "./protocol.ts"
+import {
+  type ActResult,
+  type ApprovalId,
+  Caller,
+  EventEnvelope,
+  type EventEnvelope as Envelope,
+  Forbidden,
+} from "./protocol.ts"
 import { SettingsStore } from "./settings.ts"
 
 const RUNBOOK = "/rb/runbook.mdx"
@@ -2686,5 +2693,271 @@ describe("the credential store", () => {
     theirs.set(blockId("cloud"), cloudEnv("theirs"))
     theirs.delete(blockId("cloud"))
     expect(mine.get(blockId("cloud"))).toEqual(cloudEnv("mine"))
+  })
+})
+
+// ---------------------------------------------------------------------------
+// An agent's action, awaiting the person's approval
+// ---------------------------------------------------------------------------
+
+describe("an agent's credential action awaiting approval", () => {
+  /** Agents may drive the app, and the person approves what an agent does with a login: the default. */
+  const AGENTS = { settings: testSettingsStore({ agentAccess: true }) }
+
+  const asAgent = <A, E, R>(command: Effect.Effect<A, E, R>) =>
+    Effect.provideService(command, Caller, { origin: "agent" })
+
+  /** The approval `result` waits for, failing the test if it waits for none. */
+  const awaiting = (result: ActResult) => {
+    if (result._tag !== "AwaitingApproval")
+      throw new Error(`Not awaiting: ${JSON.stringify(result)}`)
+    return result.approval
+  }
+
+  /** The person's answer to `approval`, in the one session open. */
+  const resolve = (approval: ApprovalId, approve: boolean) =>
+    Effect.gen(function* () {
+      const engine = yield* Engine
+      const [open] = yield* engine.listSessions
+      if (open === undefined) throw new Error("No session is open.")
+      return yield* engine.resolveApproval({ session: open.session, approval, approve })
+    })
+
+  /** What the session logged of approvals, in order. */
+  const approvals = () =>
+    log.flatMap(({ event }) => {
+      if (event._tag === "ApprovalRequested")
+        return [`asked ${event.approval.action} ${event.approval.approval}`]
+      if (event._tag === "ApprovalResolved")
+        return [`${event.approved ? "approved" : "denied"} ${event.approval}`]
+      return []
+    })
+
+  it("holds an agent's Confirm of a found login until the person approves it, and takes it then", async () => {
+    let approval: ApprovalId | undefined
+    await withCloud(
+      '<CloudLogin id="cloud" />',
+      { cloud: cloud({ detect: () => found(who("111")) }) },
+      (rb) =>
+        Effect.gen(function* () {
+          yield* rb.until("cloud", "Found")
+          approval = awaiting(yield* asAgent(rb.act("cloud", { _tag: "Confirm" })))
+          const view = yield* rb.view("cloud")
+          expect([view.credential?._tag, view.approval, view.actions]).toEqual([
+            "Found",
+            { approval, block: blockId("cloud"), action: "Confirm" },
+            ["credential"],
+          ])
+          yield* resolve(approval, true)
+          yield* rb.until("cloud", "Ready")
+          expect((yield* rb.view("cloud")).approval).toBeUndefined()
+        }),
+      AGENTS,
+    )
+    expect(approvals()).toEqual([`asked Confirm ${approval}`, `approved ${approval}`])
+    expect(callsOf("cloud")).toEqual(["open", "describe", "detect", "env"])
+  })
+
+  it("takes an agent's Decline at once, and a target it chooses before sign-in, which uses no login", async () => {
+    await withCloud(
+      '<CloudLogin id="cloud" />',
+      { cloud: cloud({ detect: () => found(who("111")) }) },
+      (rb) =>
+        Effect.gen(function* () {
+          yield* rb.until("cloud", "Found")
+          expect(yield* asAgent(rb.act("cloud", { _tag: "Decline" }))).toEqual({
+            _tag: "Accepted",
+          })
+          yield* rb.until("cloud", "SignedOut")
+        }),
+      AGENTS,
+    )
+    await withCloud(
+      '<GitLogin id="git" />',
+      {
+        git: () => ({
+          info: GIT_INFO,
+          targets: () => Effect.succeed(HOSTS),
+          signIn: () => Stream.concat(Stream.make(WAITING), Stream.never),
+        }),
+      },
+      (rb) =>
+        Effect.gen(function* () {
+          yield* rb.until("git", "SignedOut")
+          const fields = { token: Redacted.make("glpat-SECRET") }
+          yield* rb.act("git", { _tag: "SignIn", method: "token", fields })
+          expect(yield* rb.until("git", "ChoosingTarget")).not.toHaveProperty("identity")
+          expect(
+            yield* asAgent(
+              rb.act("git", { _tag: "ChooseTarget", level: "host", id: "gitlab.com" }),
+            ),
+          ).toEqual({ _tag: "Accepted" })
+          yield* rb.until("git", "SigningIn")
+        }),
+      AGENTS,
+    )
+    expect(approvals()).toEqual([])
+  })
+
+  it("refuses what the state does not take or the block does not offer before asking, gives the same action the same approval, and replaces it with another", async () => {
+    const asked: Array<ApprovalId> = []
+    await withCloud(
+      '<CloudLogin id="cloud" detect={false} />',
+      { cloud: cloud() },
+      (rb) =>
+        Effect.gen(function* () {
+          yield* rb.until("cloud", "SignedOut")
+          expect(yield* asAgent(rb.act("cloud", { _tag: "Confirm" }))).toEqual({
+            _tag: "NotAllowed",
+            state: "SignedOut",
+          })
+          expect(
+            yield* asAgent(rb.act("cloud", { _tag: "SignIn", method: "nope", fields: {} })),
+          ).toMatchObject({ _tag: "NotOffered", field: "method", value: "nope" })
+          const sso = { _tag: "SignIn", method: "sso", fields: {} } as const
+          asked.push(awaiting(yield* asAgent(rb.act("cloud", sso))))
+          expect(awaiting(yield* asAgent(rb.act("cloud", sso)))).toBe(asked[0]!)
+          const keys = {
+            _tag: "SignIn",
+            method: "keys",
+            fields: { accessKey: Redacted.make("AKIA"), secretKey: Redacted.make("keys-SECRET") },
+          } as const
+          asked.push(awaiting(yield* asAgent(rb.act("cloud", keys))))
+          expect(asked[1]).not.toBe(asked[0])
+          expect((yield* rb.view("cloud")).approval).toMatchObject({ approval: asked[1] })
+          yield* resolve(asked[1]!, false)
+          expect((yield* rb.view("cloud")).credential?._tag).toBe("SignedOut")
+          expect((yield* Effect.flip(resolve(asked[0]!, true)))._tag).toBe("UnknownApproval")
+        }),
+      AGENTS,
+    )
+    expect(approvals()).toEqual([
+      `asked SignIn ${asked[0]}`,
+      `denied ${asked[0]}`,
+      `asked SignIn ${asked[1]}`,
+      `denied ${asked[1]}`,
+    ])
+    expect(callsOf("cloud")).not.toContain("signIn")
+  })
+
+  it("withdraws the approval once the block's state moves, as when the person signs in themselves", async () => {
+    let approval: ApprovalId | undefined
+    await withCloud(
+      '<CloudLogin id="cloud" detect={false} />',
+      { cloud: cloud({ signIn: () => Stream.concat(Stream.make(WAITING), Stream.never) }) },
+      (rb) =>
+        Effect.gen(function* () {
+          yield* rb.until("cloud", "SignedOut")
+          const sso = { _tag: "SignIn", method: "sso", fields: {} } as const
+          approval = awaiting(yield* asAgent(rb.act("cloud", sso)))
+          expect(yield* rb.act("cloud", sso)).toEqual({ _tag: "Accepted" })
+          yield* rb.until("cloud", "SigningIn")
+          expect((yield* rb.view("cloud")).approval).toBeUndefined()
+          expect((yield* Effect.flip(resolve(approval, true)))._tag).toBe("UnknownApproval")
+        }),
+      AGENTS,
+    )
+    expect(approvals()).toEqual([`asked SignIn ${approval}`, `denied ${approval}`])
+    expect(argsOf("cloud", "signIn")).toHaveLength(1)
+  })
+
+  it("asks for a target chosen after sign-in, and another for a Ready login, and for a sign-out", async () => {
+    const asked: Array<ApprovalId> = []
+    await withCloud(
+      '<CloudLogin id="cloud" account="111" />',
+      { cloud: selecting(CLOUD_INFO, roleNotChosen) },
+      (rb) =>
+        Effect.gen(function* () {
+          expect(yield* rb.until("cloud", "ChoosingTarget")).toHaveProperty("identity")
+          const role = { _tag: "ChooseTarget", level: "role", id: "Admin" } as const
+          asked.push(awaiting(yield* asAgent(rb.act("cloud", role))))
+          yield* resolve(asked[0]!, true)
+          yield* rb.until("cloud", "Ready")
+          const another = { _tag: "ChooseTarget", level: "role", id: "ReadOnly" } as const
+          asked.push(awaiting(yield* asAgent(rb.act("cloud", another))))
+          // Another action in its place: the person is asked about the last.
+          asked.push(awaiting(yield* asAgent(rb.act("cloud", { _tag: "SignOut" }))))
+          yield* resolve(asked[2]!, false)
+          expect((yield* rb.view("cloud")).credential).toMatchObject({
+            _tag: "Ready",
+            identity: who("111", "Admin"),
+          })
+        }),
+      AGENTS,
+    )
+    expect(approvals()).toEqual([
+      `asked ChooseTarget ${asked[0]}`,
+      `approved ${asked[0]}`,
+      `asked ChooseTarget ${asked[1]}`,
+      `denied ${asked[1]}`,
+      `asked SignOut ${asked[2]}`,
+      `denied ${asked[2]}`,
+    ])
+    expect(callsOf("cloud")).not.toContain("signOut")
+    expect(argsOf("cloud", "select")).toEqual([[{ account: "111", role: "Admin" }]])
+  })
+
+  it.each([
+    ["takes env from", DEPLOY],
+    [
+      "reads the outputs of",
+      '<Run id="deploy" command="deploy" args={["{{ .outputs.cloud.account }}"]} />',
+    ],
+  ])(
+    "withdraws a run's approval once a login it %s changes, as when the person chooses another role",
+    async (_, run) => {
+      let approval: ApprovalId | undefined
+      await withCloud(
+        runbookOf('<CloudLogin id="cloud" account="111" />', run),
+        { cloud: selecting(CLOUD_INFO, roleNotChosen) },
+        (rb) =>
+          Effect.gen(function* () {
+            yield* rb.until("cloud", "ChoosingTarget")
+            yield* rb.act("cloud", { _tag: "ChooseTarget", level: "role", id: "ReadOnly" })
+            yield* rb.until("cloud", "Ready")
+            const engine = yield* Engine
+            const [open] = yield* engine.listSessions
+            if (open === undefined) throw new Error("No session is open.")
+            const asked = yield* asAgent(
+              engine.runBlock({ session: open.session, block: blockId("deploy") }),
+            )
+            if (asked._tag !== "AwaitingApproval") throw new Error(`Not awaiting: ${asked._tag}`)
+            approval = asked.approval
+            // The person's own work, under another role: the agent asked to run under ReadOnly.
+            yield* rb.act("cloud", { _tag: "ChooseTarget", level: "role", id: "Admin" })
+            expect((yield* rb.view("cloud")).credential).toMatchObject({
+              _tag: "Ready",
+              identity: who("111", "Admin"),
+            })
+            expect((yield* rb.view("deploy")).approval).toBeUndefined()
+            expect((yield* Effect.flip(resolve(approval, true)))._tag).toBe("UnknownApproval")
+          }),
+        AGENTS,
+      )
+      expect(approvals()).toEqual([`asked run ${approval}`, `denied ${approval}`])
+      expect(spawns).toEqual([])
+    },
+  )
+
+  it("takes an agent's action at once while confirmAgentRuns is off, and refuses it while agent access is off", async () => {
+    await withCloud(
+      '<CloudLogin id="cloud" />',
+      { cloud: cloud({ detect: () => found(who("111")) }) },
+      (rb) =>
+        Effect.gen(function* () {
+          yield* rb.until("cloud", "Found")
+          expect(yield* asAgent(rb.act("cloud", { _tag: "Confirm" }))).toEqual({
+            _tag: "Accepted",
+          })
+          yield* rb.until("cloud", "Ready")
+          yield* (yield* SettingsStore).change({ agentAccess: false })
+          expect(yield* Effect.flip(asAgent(rb.act("cloud", { _tag: "SignOut" })))).toEqual(
+            new Forbidden({ command: "ActOnCredential", origin: "agent" }),
+          )
+          expect((yield* rb.view("cloud")).credential?._tag).toBe("Ready")
+        }),
+      { settings: testSettingsStore({ agentAccess: true, confirmAgentRuns: false }) },
+    )
+    expect(approvals()).toEqual([])
   })
 })
