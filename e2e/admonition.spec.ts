@@ -5,6 +5,8 @@
  * takes all of it off the page until the runbook opens again. Confirmed
  * with "Don't show me this again" ticked, it stays hidden when the runbook
  * opens again, in that runbook only: the settings file keeps the hide.
+ * Its text, and a task's title, show the values of the form they read,
+ * a sensitive one as <redacted>.
  *
  * The old app's Admonition checks run on the `types` runbook:
  * electron/e2e/kitchen-sink.spec.ts ("renders all admonition types",
@@ -18,7 +20,7 @@
 import fs from "node:fs"
 import path from "node:path"
 import type { Page } from "@playwright/test"
-import { expect, test } from "./fixtures.ts"
+import { expect, test, trust } from "./fixtures.ts"
 
 const testdata = (name: string) =>
   fs.realpathSync(path.join(import.meta.dirname, "..", "blocks", "admonition", "testdata", name))
@@ -205,5 +207,32 @@ test.describe("Admonition in the window", () => {
       page.locator("#runbook-block-no_hide").getByLabel("Configuration errors"),
     ).toContainText("it names a hide, so it does nothing without allowPermanentHide={true}")
     await expect(noteOf(page, "fine")).toContainText("The runbook's other blocks still work.")
+  })
+
+  test("values: a note's text and a task's title show the form's values, its starting ones until Submit, a sensitive one as <redacted>", async ({
+    launch,
+  }) => {
+    const { page } = await launch({ args: [testdata("values")] })
+    await trust(page)
+    const note = noteOf(page, "heads_up")
+    const ship = page.locator("#runbook-block-ship .block-title")
+    const form = page.locator("#runbook-block-deploy")
+
+    await expect(note.locator("p")).toHaveText([
+      "You are about to deploy to dev",
+      "Only the team sees this change. Token: <redacted>",
+    ])
+    await expect(ship).toHaveText("Deploy to dev")
+
+    // Typed but not submitted: readers still get the starting value.
+    await form.getByRole("textbox", { name: "Environment" }).fill("prod")
+    await expect(ship).toHaveText("Deploy to dev")
+    await form.getByRole("button", { name: "Submit" }).click()
+    await expect(note.locator("p")).toHaveText([
+      "You are about to deploy to prod",
+      "Customers see this change at once. Token: <redacted>",
+    ])
+    await expect(ship).toHaveText("Deploy to prod")
+    await expect(page.getByText("tok-FAKE-e2e-41")).toHaveCount(0)
   })
 })

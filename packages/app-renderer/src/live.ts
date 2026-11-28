@@ -23,6 +23,10 @@
  *   each `ReloadHeldChanged`'s, which clears it when it has no `held`.
  *   That the session stopped watching is its view's `unwatched`, or the
  *   `Unwatched` event's, and nothing clears it.
+ * - What a block shows, filled (its title and description, and a display
+ *   block's props), is its view's `shown`, then each `ShownChanged`'s, by
+ *   the block's place in the runbook. A block with none shows its text as
+ *   the runbook has it.
  * - The session's trust is its view's, then each `TrustChanged`'s. Each
  *   block whose status trust changes has a `BlockStatusChanged` of its own,
  *   which reads it again.
@@ -31,7 +35,8 @@
  *   (`GetDocument`), and every block with a lifecycle the session has now
  *   (`GetSession`), in place of the ones it had: a block the runbook no
  *   longer has goes, and every other block is read again, since a block
- *   that starts over may keep its status. At the start, a session whose
+ *   that starts over may keep its status, and what each block shows is
+ *   the session's again, as places moved. At the start, a session whose
  *   hash is not the opened runbook's reloaded it between the two reads,
  *   which logs no event after its view, so the window reads it again then
  *   too.
@@ -56,6 +61,7 @@ import {
   type ReloadHeld,
   type SessionId,
   type SessionView,
+  type ShownView,
   type TrustState,
   type Unwatched,
 } from "@runbooks/core/protocol"
@@ -79,6 +85,11 @@ export interface Live {
    * each block's instruction for. Absent in a store no follower publishes to.
    */
   readonly instructionMode?: boolean
+  /**
+   * What each block that reads a value shows, filled, by its place in the
+   * runbook (`SessionView.shown`). Absent in a store no follower publishes to.
+   */
+  readonly shown?: ReadonlyMap<number, ShownView>
   /** The session's trust, as the engine had it after the last batch. Absent until the session is read. */
   readonly trust?: TrustState
   /** Why the session holds back a reload of its runbook, while it does. */
@@ -96,6 +107,8 @@ interface Stale {
   readers: boolean
   /** The instruction mode the batch's last change of it gives, if one does. */
   instructionMode: boolean | undefined
+  /** What the batch's `ShownChanged`s give, in order: a later one for a place replaces an earlier. */
+  readonly shown: ShownView[]
   /** The trust the batch's last `TrustChanged` gives, if one does. */
   trust: TrustState | undefined
   /** The session reloaded its runbook, so every block may have changed. */
@@ -158,9 +171,11 @@ function mark(
     case "Unwatched":
       stale.unwatched = { message: event.message }
       return
-    // The session's warnings are not drawn yet, nor what a block shows filled.
-    case "Warning":
     case "ShownChanged":
+      stale.shown.push(event.shown)
+      return
+    // The session's warnings are not drawn yet.
+    case "Warning":
       return
     default: {
       const unhandled: never = event
@@ -172,6 +187,10 @@ function mark(
 /** The blocks in `view` that have a lifecycle, which the window follows. */
 const withLifecycle = (view: SessionView): ReadonlyArray<BlockId> =>
   view.blocks.flatMap((block) => (block.status === undefined ? [] : [block.block]))
+
+/** What each block in `view` shows, by its place. */
+const shownOf = (view: SessionView): ReadonlyMap<number, ShownView> =>
+  new Map(view.shown.map((one) => [one.index, one]))
 
 /** A block's view, with its latest run's last page of log. */
 const readBlock = (engine: EngineClient, session: SessionId, block: BlockId) =>
@@ -242,6 +261,7 @@ export const follow = (
   const approvalFor = (approval: string) =>
     [...blocks.values()].find((view) => view.approval?.approval === approval)?.block
   let instructionMode = false
+  let shown: ReadonlyMap<number, ShownView> = new Map()
   let trust: TrustState | undefined
   let document = opened
   let held: ReloadHeld | undefined
@@ -251,6 +271,7 @@ export const follow = (
       blocks: new Map(blocks),
       document,
       instructionMode,
+      shown,
       ...(trust === undefined ? {} : { trust }),
       ...(held === undefined ? {} : { reloadHeld: held }),
       ...(unwatched === undefined ? {} : { unwatched }),
@@ -259,6 +280,7 @@ export const follow = (
   return Effect.gen(function* () {
     instructionMode = instructionModeOf(settings)
     const view = yield* engine.GetSession({ session })
+    shown = shownOf(view)
     trust = view.trust
     held = view.reloadHeld
     unwatched = view.unwatched
@@ -295,6 +317,7 @@ export const follow = (
           blocks: new Set(),
           readers: false,
           instructionMode: undefined,
+          shown: [],
           trust: undefined,
           document: false,
           held: undefined,
@@ -309,8 +332,11 @@ export const follow = (
           const now = yield* engine.GetSession({ session })
           document = yield* engine.GetDocument({ session })
           blocks.clear()
+          shown = shownOf(now)
           yield* read(withLifecycle(now))
         } else {
+          if (stale.shown.length > 0)
+            shown = new Map([...shown, ...stale.shown.map((one) => [one.index, one] as const)])
           // Out of the mode no instruction shows. One the window holds may be stale when the mode turns on.
           if (mode && (stale.readers || !instructionMode))
             for (const [, known] of blocks)

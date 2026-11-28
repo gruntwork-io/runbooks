@@ -6,10 +6,9 @@
  * - `type` is one of the four, and every Admonition sets it.
  * - Its `title` and `description` are its own props as well as the shared
  *   ones, since its view draws all of it (the frame's `drawsItself`).
- * - Its text shows as written: no `{{ }}` is filled in. The parser ignores
- *   an `inputsId` on it, and warns of each `{{ .inputs }}` and
- *   `{{ .outputs }}` in its props: the contract gives a display block no
- *   values to read.
+ * - It takes `inputsId`, and the engine fills its props from the forms
+ *   that names and other blocks' outputs, as a display block's (the block
+ *   contract's Filling).
  * - `closable` adds a close button, and `confirmationText` a button that
  *   dismisses it. Either holds until the runbook is drawn again.
  * - `allowPermanentHide` adds "Don't show me this again" under the

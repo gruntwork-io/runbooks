@@ -37,9 +37,9 @@ const runbooksTest = (runbook: string) => {
 }
 
 describe("runbooks test, on Admonition's testdata", () => {
-  const RUNBOOKS = ["misconfigured", "permanent-hide", "types"]
+  const RUNBOOKS = ["misconfigured", "permanent-hide", "types", "values"]
 
-  it("finds the three runbooks", () => {
+  it("finds the four runbooks", () => {
     expect(nodeFs.readdirSync(TESTDATA).sort()).toEqual(RUNBOOKS)
   })
 

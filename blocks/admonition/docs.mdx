@@ -25,6 +25,7 @@ The `<Admonition>` block renders a callout box for a note, info, warning, or dan
 ### Optional props
 
 - `id` (string): an identifier, which a [runbook test](/authoring/testing/) uses to name the admonition. Nothing else refers to an admonition, so it needs none otherwise.
+- `inputsId` (string or array): the [Inputs](/authoring/blocks/inputs/) blocks whose values its text reads. See [Values in the text](#values-in-the-text).
 - `title` (string): the heading of the callout box. Without one, or with an empty one, the heading is the type's name: "Note", "Info", "Warning" or "Danger".
 - `description` (string): the message, shown above any markdown written inside the block.
 - `closable` (boolean): adds a close button (×) that hides the admonition. Default `false`.
@@ -32,11 +33,35 @@ The `<Admonition>` block renders a callout box for a note, info, warning, or dan
 - `allowPermanentHide` (boolean): with `confirmationText` and `storageKey`, adds a "Don't show me this again" checkbox under the button. See [Don't show again](#dont-show-again).
 - `storageKey` (string): the name the hide is kept under, up to 64 characters. It goes with `allowPermanentHide`: either one without the other, or `allowPermanentHide` without `confirmationText`, is a configuration error.
 
-The `title` and `description` show as written. Markdown in them isn't formatted, and neither `{{ .inputs.name }}` nor `{{ .outputs.<id>.<key> }}` is filled in: Runbooks warns of each. To format the message, write it as markdown inside the block.
+Markdown in the `title` and `description` isn't formatted. To format the message, write it as markdown inside the block.
 
-<Aside type="caution">
-`inputsId` doesn't work on an admonition: Runbooks ignores it, with a warning, and shows the admonition's text as written. Earlier versions filled in `{{ .inputs.name }}` and `{{ .outputs.<id>.<key> }}` in its `title`, `description` and `confirmationText`.
-</Aside>
+## Values in the text
+
+The `title`, `description` and `confirmationText` can show a form's values and other blocks' outputs. `{{ .inputs.name }}` is a field of an Inputs block that `inputsId` names, and `{{ .outputs.<id>.<key> }}` is an output of the block with that id:
+
+`````mdx
+<Inputs id="deploy">
+```yaml
+variables:
+  - name: Environment
+    type: enum
+    options: [dev, prod]
+```
+</Inputs>
+
+<Admonition
+    type="warning"
+    inputsId="deploy"
+    title="You are about to deploy to {{ .inputs.Environment }}"
+    description='{{ if eq .inputs.Environment "prod" }}Customers see this change at once.{{ else }}Only the team sees this change.{{ end }}'
+/>
+`````
+
+Until the form is first submitted, the admonition shows the values it started with, as other blocks get them, and then each change as the user makes it. A list of ids reads each form in turn, a later one's field over an earlier one's. A value that isn't there yet, such as an output of a block that hasn't run, shows as written, and an empty one as empty. The admonition waits for nothing: it shows its text at once and fills it in as the values come. An `{{ if }}` chooses its text, as in [Choosing a prop's text](/authoring/inputs-and-outputs/#choosing-a-props-text).
+
+A [sensitive](/authoring/boilerplate/#variable-properties) field or output shows `<redacted>` in its place, and an `{{ if }}` on it sees `<redacted>`, not the value. Earlier versions showed a sensitive field's value.
+
+The other props are filled in too. One that its value would make invalid, such as a `confirmationText` that fills in empty, leaves the admonition's text as written.
 
 ## Types
 

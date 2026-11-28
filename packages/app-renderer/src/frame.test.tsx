@@ -557,6 +557,58 @@ describe("a block's frame, as the engine has the block", () => {
     expect(shown({ autoCollapse: false }, done)).not.toContain('data-folded="true"')
     expect(shown({ autoCollapse: true, class: "form" }, done)).not.toContain('data-folded="true"')
   })
+
+  it("draws each block's title and description, and a display block's props, as the engine filled them, and as written where it filled none", () => {
+    const Toy: View<Schema.Json> = ({ props }) => <div className="toy">{JSON.stringify(props)}</div>
+    const live = makeLiveStore()
+    live.set({
+      blocks: new Map(
+        [view("ship", { _tag: "Idle" }), view("plain", { _tag: "Idle" })].map((v) => [v.block, v]),
+      ),
+      shown: new Map([
+        [0, { index: 0, props: { kind: "Hi Ada" } }],
+        [1, { index: 1, title: "Ship /out", description: "Key <redacted>" }],
+      ]),
+    })
+    const following = { ...followingViews(), live }
+    const shown = renderToStaticMarkup(
+      <ViewsContext value={{ Note: Toy }}>
+        <FollowingContext value={following}>
+          <Markdown
+            document={{
+              tree: {
+                type: "root",
+                children: [0, 1, 2].map((index) => ({ type: "block", index, children: [] })),
+              },
+              blocks: [
+                placed({
+                  block: "Note",
+                  class: "display",
+                  step: false,
+                  props: { kind: "Hi {{ .inputs.name }}" },
+                }),
+                placed({
+                  index: 1,
+                  id: "ship",
+                  title: "Ship {{ .outputs.build.path }}",
+                  description: "Key {{ .outputs.keys.secret }}",
+                }),
+                placed({ index: 2, id: "plain", title: "Plain {{.Names}}", description: "As is" }),
+              ],
+            }}
+            runbook={RUNBOOK}
+            session={SESSION}
+          />
+        </FollowingContext>
+      </ViewsContext>,
+    )
+    expect(shown).toContain('<div class="toy">{&quot;kind&quot;:&quot;Hi Ada&quot;}</div>')
+    expect(shown).toContain('<span class="block-title">Ship /out</span>')
+    expect(shown).toContain('<p class="block-description">Key &lt;redacted&gt;</p>')
+    expect(shown).toContain('<span class="block-title">Plain {{.Names}}</span>')
+    expect(shown).toContain('<p class="block-description">As is</p>')
+    expect(shown).not.toContain(".outputs")
+  })
 })
 
 describe("a task's default view", () => {
