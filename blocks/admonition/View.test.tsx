@@ -4,7 +4,7 @@ import type { AdmonitionProps } from "./block.ts"
 import { AdmonitionView } from "./View.tsx"
 
 // What Admonition's view draws from its props. Closing and confirming,
-// which need a page to click in, are e2e/admonition.spec.ts's.
+// and the fade, which need a page to click in, are e2e/admonition.spec.ts's.
 
 /** Nothing hidden in the runbook, and hiding asks nothing. */
 const NOTHING_HIDDEN: Parameters<typeof AdmonitionView>[0]["hidden"] = {
@@ -12,9 +12,16 @@ const NOTHING_HIDDEN: Parameters<typeof AdmonitionView>[0]["hidden"] = {
   hide: () => {},
 }
 
-const drawn = (props: AdmonitionProps, children?: string, hidden = NOTHING_HIDDEN) =>
+type Markdown = Parameters<typeof AdmonitionView>[0]["markdown"]
+
+const drawn = (
+  props: AdmonitionProps,
+  children?: string,
+  hidden = NOTHING_HIDDEN,
+  markdown: Markdown = {},
+) =>
   renderToStaticMarkup(
-    <AdmonitionView props={props} hidden={hidden}>
+    <AdmonitionView props={props} markdown={markdown} hidden={hidden}>
       {children === undefined ? null : <p>{children}</p>}
     </AdmonitionView>,
   )
@@ -25,12 +32,27 @@ describe("Admonition's view", () => {
     expect(drawn({ type: "info" })).toContain('aria-label="Info"')
     expect(drawn({ type: "warning" })).toContain('aria-label="Warning"')
     expect(drawn({ type: "danger" })).toContain('aria-label="Danger"')
-    expect(drawn({ type: "warning" })).toContain('<p class="mb-2 font-semibold">Warning</p>')
+    expect(drawn({ type: "warning" })).toContain('<div class="mb-2 font-semibold">Warning</div>')
     expect(drawn({ type: "warning", title: "" })).toContain(
-      '<p class="mb-2 font-semibold">Warning</p>',
+      '<div class="mb-2 font-semibold">Warning</div>',
     )
     expect(drawn({ type: "warning", title: "Careful" })).toContain(
-      '<p class="mb-2 font-semibold">Careful</p>',
+      '<div class="mb-2 font-semibold">Careful</div>',
+    )
+  })
+
+  it("draws its title and description as the window draws their markdown, and as text where it has none", () => {
+    const formatted = { title: <strong>Careful</strong>, description: <em>It costs.</em> }
+    const both = { type: "warning", title: "**Careful**", description: "_It costs._" } as const
+    expect(drawn(both, undefined, NOTHING_HIDDEN, formatted)).toContain(
+      '<div class="mb-2 font-semibold"><strong>Careful</strong></div><div><em>It costs.</em></div>',
+    )
+    expect(drawn(both)).toContain(
+      '<div class="mb-2 font-semibold">**Careful**</div><div>_It costs._</div>',
+    )
+    // An empty title, filled or written, is the type's name, whatever its tree.
+    expect(drawn({ type: "warning", title: "" }, undefined, NOTHING_HIDDEN, formatted)).toContain(
+      '<div class="mb-2 font-semibold">Warning</div>',
     )
   })
 
@@ -41,10 +63,17 @@ describe("Admonition's view", () => {
     expect(drawn({ type: "danger" })).toContain("border-red-300 bg-red-50")
   })
 
-  it("shows its description, then the markdown written inside it", () => {
-    expect(
-      drawn({ type: "info", description: "It costs money." }, "Read the pricing page."),
-    ).toContain("<p>It costs money.</p><p>Read the pricing page.</p>")
+  it("shows its description in place of the markdown written inside it, as today's app, and the markdown without one", () => {
+    const both = drawn({ type: "info", description: "It costs money." }, "Read the pricing page.")
+    expect(both).toContain("<div>It costs money.</div>")
+    expect(both).not.toContain("pricing")
+    expect(drawn({ type: "info" }, "Read the pricing page.")).toContain(
+      '<div class="mb-2 font-semibold">Info</div><p>Read the pricing page.</p>',
+    )
+    // An empty description, filled or written, shows the markdown.
+    expect(drawn({ type: "info", description: "" }, "Read the pricing page.")).toContain(
+      '<div class="mb-2 font-semibold">Info</div><p>Read the pricing page.</p>',
+    )
   })
 
   it("offers a close button only when closable", () => {
@@ -62,6 +91,16 @@ describe("Admonition's view", () => {
     expect(button("info")).toContain("bg-sky-700")
     expect(button("warning")).toContain("bg-red-700")
     expect(button("danger")).toContain("bg-red-700")
+    // Confirmed, it is disabled, as today's, and looks it.
+    expect(button("note")).toContain("disabled:cursor-not-allowed disabled:opacity-50")
+  })
+
+  it("is drawn in full, ready to fade out over a second once confirmed", () => {
+    const box = /<div role="note" aria-label="Note" class="([^"]*)">/.exec(
+      drawn({ type: "note", confirmationText: "OK" }),
+    )?.[1]
+    expect(box).toContain("transition-opacity duration-1000")
+    expect(box).not.toContain("opacity-0")
   })
 
   const forGood = {

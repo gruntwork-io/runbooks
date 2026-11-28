@@ -4,7 +4,9 @@ import { BlockId } from "@runbooks/blocks-core/contract"
 import type { ConfigError } from "@runbooks/core/document/configError"
 import { serveEngine } from "@runbooks/core/handlers"
 import { makeInProcessClient } from "@runbooks/core/inProcess"
-import type { BlockView, DocumentView } from "@runbooks/core/protocol"
+import type { BlockView, DocumentView, SessionView } from "@runbooks/core/protocol"
+
+type TreeNode = DocumentView["tree"]
 import { FileSystem } from "@runbooks/core/services/FileSystem"
 import { testCredentialProviders } from "@runbooks/core/test-utils/TestCredentialProviders"
 import { testFileSystem } from "@runbooks/core/test-utils/TestFileSystem"
@@ -26,6 +28,8 @@ interface Opened {
   readonly document: DocumentView
   /** What the window is sent for the block with id `block`. */
   readonly view: (block: string) => Effect.Effect<BlockView, unknown>
+  /** The session as the window is sent it. */
+  readonly session: Effect.Effect<SessionView, unknown>
 }
 
 /** An untrusted session of `runbook`: a display block needs no trust to be drawn. */
@@ -41,6 +45,7 @@ const opened = <A>(runbook: string, use: (s: Opened) => Effect.Effect<A, unknown
         return yield* use({
           document,
           view: (block) => client.GetBlock({ session, block: blockId(block) }),
+          session: client.GetSession({ session }),
         })
       }).pipe(
         Effect.provide(
@@ -201,5 +206,61 @@ describe("Admonition", () => {
       _tag: "Configured",
       props: { type: "info", title: "Hello {{ .inputs.name }}" },
     })
+  })
+
+  it("sends its title and description as markdown trees, written and filled, a filled value text in them, and its confirmation as text", async () => {
+    const runbook = [
+      '<Admonition id="careful" type="warning" inputsId="config" title="**Deploy** to {{ .inputs.env }}" description="See [the docs](https://example.com)." confirmationText="**OK**" />',
+      "",
+      '<Form id="config">',
+      "```yaml",
+      "- name: env",
+      "  type: string",
+      "  default: '[prod](https://evil.example) <img src=x>'",
+      "```",
+      "</Form>",
+    ].join("\n")
+    const paragraph = (...children: ReadonlyArray<TreeNode>): TreeNode => ({
+      type: "root",
+      children: [{ type: "paragraph", children }],
+    })
+    const deploy = (env: string): TreeNode =>
+      paragraph(
+        { type: "strong", children: [{ type: "text", value: "Deploy" }] },
+        { type: "text", value: ` to ${env}` },
+      )
+    const docs = paragraph(
+      { type: "text", value: "See " },
+      {
+        type: "link",
+        url: "https://example.com",
+        title: null,
+        children: [{ type: "text", value: "the docs" }],
+      },
+      { type: "text", value: "." },
+    )
+    const { block, shown } = await opened(runbook, ({ document, session }) =>
+      Effect.map(session, (got) => ({ block: document.blocks[0], shown: got.shown })),
+    )
+    expect(block).toMatchObject({
+      markdown: { title: deploy("{{ .inputs.env }}"), description: docs },
+    })
+    expect(block).not.toHaveProperty("markdown.confirmationText")
+    // The shared title and description are filled as text: the frame shows no header for it.
+    const filledTitle = "**Deploy** to [prod](https://evil.example) <img src=x>"
+    expect(shown).toEqual([
+      {
+        index: 0,
+        title: filledTitle,
+        description: "See [the docs](https://example.com).",
+        props: {
+          type: "warning",
+          title: filledTitle,
+          description: "See [the docs](https://example.com).",
+          confirmationText: "**OK**",
+        },
+        markdown: { title: deploy("[prod](https://evil.example) <img src=x>"), description: docs },
+      },
+    ])
   })
 })

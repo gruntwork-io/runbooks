@@ -26,14 +26,24 @@ The `<Admonition>` block renders a callout box for a note, info, warning, or dan
 
 - `id` (string): an identifier, which a [runbook test](/authoring/testing/) uses to name the admonition. Nothing else refers to an admonition, so it needs none otherwise.
 - `inputsId` (string or array): the [Inputs](/authoring/blocks/inputs/) blocks whose values its text reads. See [Values in the text](#values-in-the-text).
-- `title` (string): the heading of the callout box. Without one, or with an empty one, the heading is the type's name: "Note", "Info", "Warning" or "Danger".
-- `description` (string): the message, shown above any markdown written inside the block.
-- `closable` (boolean): adds a close button (×) that hides the admonition. Default `false`.
-- `confirmationText` (string): adds a button with this label that hides the admonition. An empty label is a configuration error.
+- `title` (string): the heading of the callout box, in markdown. Without one, or with an empty one, the heading is the type's name: "Note", "Info", "Warning" or "Danger".
+- `description` (string): the message, in markdown. It takes the place of any markdown written inside the block: an admonition with a `description` doesn't show its [markdown content](#markdown-content).
+- `closable` (boolean): adds a close button (×) that fades the admonition out over a second. Default `false`.
+- `confirmationText` (string): adds a button with this label that hides the admonition. See [Confirmation button](#confirmation-button). The label is plain text: markdown in it isn't formatted. An empty label is a configuration error.
 - `allowPermanentHide` (boolean): with `confirmationText` and `storageKey`, adds a "Don't show me this again" checkbox under the button. See [Don't show again](#dont-show-again).
 - `storageKey` (string): the name the hide is kept under, up to 64 characters. It goes with `allowPermanentHide`: either one without the other, or `allowPermanentHide` without `confirmationText`, is a configuration error.
 
-Markdown in the `title` and `description` isn't formatted. To format the message, write it as markdown inside the block.
+The `title` and `description` are inline markdown, such as `**bold**`, `` `code` `` or a `[link](https://example.com)`:
+
+```mdx
+<Admonition
+    type="info"
+    title="Install `tofu` first"
+    description="See the [install guide](https://opentofu.org/docs/intro/install/). It takes **a minute**."
+/>
+```
+
+Their paragraphs run together, so for lists, code blocks or more than one paragraph, write the message as markdown inside the block instead. HTML in them shows as text, as it does elsewhere in a runbook.
 
 ## Values in the text
 
@@ -60,6 +70,8 @@ variables:
 Until the form is first submitted, the admonition shows the values it started with, as other blocks get them, and then each change as the user makes it. A list of ids reads each form in turn, a later one's field over an earlier one's. A value that isn't there yet, such as an output of a block that hasn't run, shows as written, and an empty one as empty. The admonition waits for nothing: it shows its text at once and fills it in as the values come. An `{{ if }}` chooses its text, as in [Choosing a prop's text](/authoring/inputs-and-outputs/#choosing-a-props-text).
 
 A [sensitive](/authoring/boilerplate/#variable-properties) field or output shows `<redacted>` in its place, and an `{{ if }}` on it sees `<redacted>`, not the value. Earlier versions showed a sensitive field's value.
+
+A value shows as text in the `title`'s and `description`'s markdown: markdown or HTML in a field or an output isn't formatted, so a value can't add a link, an image or emphasis. The markdown the runbook's author wrote around it is formatted, and an `{{ if }}` can choose it. Earlier versions formatted the markdown in a value too.
 
 The other props are filled in too. One that its value would make invalid, such as a `confirmationText` that fills in empty, leaves the admonition's text as written.
 
@@ -109,7 +121,7 @@ A warning's or a danger's confirmation button is red.
 
 ## Markdown content
 
-Write markdown inside the block, such as lists, code blocks, and links. It shows under the `description`, when the admonition has one:
+Write markdown inside the block, such as lists, code blocks, and links. It shows when the admonition has no `description`:
 
 ````mdx
 <Admonition type="info" title="Prerequisites">
@@ -157,7 +169,7 @@ Ask readers to acknowledge the message before it goes away:
 />
 ```
 
-A closed or confirmed admonition stays hidden until the runbook is shown again: when it's reloaded, or opened again.
+Confirming disables the button, and a quarter of a second later the admonition fades out over a second, as a closed one does at once. A closed or confirmed admonition stays hidden until the runbook is shown again: when it's reloaded, or opened again.
 
 ## Don't show again
 

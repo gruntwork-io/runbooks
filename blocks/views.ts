@@ -51,7 +51,7 @@ export type ViewRequest = ViewRpc extends infer R
  * What the person asked the block's runbook not to show again, by key, as a
  * note's "Don't show me this again" asks. It lasts across launches, and a
  * key hides only in the runbook it was hidden in. The window may not keep a
- * hide, so a view that hides itself also stops drawing itself at once.
+ * hide, so a view that hides itself also stops drawing itself.
  */
 export interface Hidden {
   readonly has: (key: string) => boolean

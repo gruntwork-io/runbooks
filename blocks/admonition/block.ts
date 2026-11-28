@@ -6,11 +6,15 @@
  * - `type` is one of the four, and every Admonition sets it.
  * - Its `title` and `description` are its own props as well as the shared
  *   ones, since its view draws all of it (the frame's `drawsItself`).
+ *   They are inline markdown (`markdown`), as today's app draws them; its
+ *   `confirmationText` is plain text. A description takes the place of
+ *   the markdown written inside it, as today's.
  * - It takes `inputsId`, and the engine fills its props from the forms
  *   that names and other blocks' outputs, as a display block's (the block
- *   contract's Filling).
+ *   contract's Filling), a filled value text in its markdown.
  * - `closable` adds a close button, and `confirmationText` a button that
- *   dismisses it. Either holds until the runbook is drawn again.
+ *   disables itself once pressed. Either fades it out over a second, and
+ *   it stays hidden until the runbook is drawn again.
  * - `allowPermanentHide` adds "Don't show me this again" under the
  *   confirmation, which hides it for good under `storageKey`, in its own
  *   runbook only (the view's `hidden`). The two go together, with
@@ -29,7 +33,7 @@ const AdmonitionProps = Schema.Struct({
   type: AdmonitionType,
   /** The callout's heading. Absent or empty: the type's name, as "Warning". */
   title: Schema.optionalKey(Schema.String),
-  /** Its message, shown above the markdown written inside it. */
+  /** Its message, shown in place of the markdown written inside it. */
   description: Schema.optionalKey(Schema.String),
   closable: Schema.optionalKey(Schema.Boolean),
   /** The label of a button that dismisses it. */
@@ -73,4 +77,5 @@ export const admonition = defineDisplay({
   runbookFiles: () => [],
   provides: [],
   effects: [],
+  markdown: ["title", "description"],
 })
