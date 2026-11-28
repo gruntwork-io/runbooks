@@ -2765,6 +2765,8 @@ export const makeSession = Effect.fnUntraced(function* (options: {
       ...lastLogged(),
       trust: { trusted: trust._tag === "Trusted", hash: document.hash.combined },
       blocks: inOnePass(() => slots.map(summaryOf)),
+      // No block shows filled text yet.
+      shown: [],
       warnings: document.warnings,
       ...(resume === undefined ? {} : { resumed: resume.resumed }),
       ...(heldShown === undefined ? {} : { reloadHeld: heldShown }),

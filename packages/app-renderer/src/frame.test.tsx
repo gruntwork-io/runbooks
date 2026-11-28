@@ -961,6 +961,7 @@ describe("a block's frame, following the engine", () => {
             sequence: 2,
             trust: { trusted: true, hash: `sha256:${"0".repeat(64)}` },
             blocks: [greet],
+            shown: [],
             warnings: [],
           }
         : tag === "GetBlock"
@@ -1320,6 +1321,7 @@ describe("instruction mode", () => {
             sequence: 2,
             trust: { trusted: true, hash: `sha256:${"0".repeat(64)}` },
             blocks: [deploy],
+            shown: [],
             warnings: [],
           }
         : tag === "GetBlock"
@@ -1381,6 +1383,7 @@ describe("instruction mode", () => {
             path: RUNBOOK,
             trust: { trusted: true, hash: `sha256:${"0".repeat(64)}` },
             blocks: [deploy],
+            shown: [],
             warnings: [],
           }
         : tag === "GetBlock"

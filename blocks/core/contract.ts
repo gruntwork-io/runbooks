@@ -403,10 +403,49 @@ export const endWithExitCode = (exitCode: number): Stream.Stream<TaskEvent<never
 }
 
 // ---------------------------------------------------------------------------
+// Filling
+// ---------------------------------------------------------------------------
+//
+// The engine fills a display block's props, a credential block's props,
+// and every block's title and description, before a view or the block
+// gets them. It reads the forms the block's `inputsId` names, in order,
+// then a task's own form (a form's starting values until its first
+// Submit), and each output the text names, as its block last published
+// it. It evaluates what today's app evaluates in the text a block shows
+// (web/src/lib/templateUtils.ts, `resolveTemplateReferences`):
+//
+// - `{{ .inputs.<path> }}` and `{{ .outputs.<id>.<key> }}`: the value. A
+//   List or a Map field's value is its JSON.
+// - `{{ if C }}`, `{{ else if C }}`, `{{ else }}` and `{{ end }}`, nested,
+//   where C is a reference, true when its value is not empty, or `eq` or
+//   `ne` of two operands, each a reference or a double-quoted string. A
+//   reference with no value is empty in C.
+// - And, as the value grammar does (packages/core/src/document/
+//   valueTemplate.ts), comments, string constants and the `{{-` and `-}}`
+//   trims, which today's app leaves as written.
+//
+// A sensitive value, a field's or an output's, is `<redacted>`, in C too,
+// as `maskOutput` shows a sensitive output: an empty one is empty. So no
+// secret reaches the window through what a block shows or a credential
+// request makes (its instruction, its sign-in fields' defaults), and no
+// block has to tell a secret. Anything else in `{{ }}` stays as written:
+// a pipe, a function, another tool's `{{.Names}}`. A text with an
+// `{{ if }}` whose condition is none of these, or whose `{{ if }}` and
+// `{{ end }}` do not pair, keeps every `{{ if }}`, `{{ else }}` and
+// `{{ end }}` in it as written, and its references still fill. A
+// reference with no value stays as written in text a block shows; in a
+// credential block's own props it fails the block (`CredentialBlock`).
+
+// ---------------------------------------------------------------------------
 // The four block types
 // ---------------------------------------------------------------------------
 
-/** Gives the runbook nothing. Never a progress step; nothing saved. */
+/**
+ * Gives the runbook nothing. Never a progress step; nothing saved. Its view
+ * draws its props filled (Filling, above). It has no status, so nothing it
+ * reads is waited for: a reference with no value yet shows as written
+ * until it has one.
+ */
 export interface DisplayBlock<P> extends BlockBase<P> {
   readonly class: "display"
   readonly provides: readonly []
@@ -573,6 +612,25 @@ export class CredentialError extends Schema.TaggedError<CredentialError>()("Cred
  * obtained through a sign-in method. The block does no I/O: it names a
  * provider and turns its props into one request. The engine runs the
  * lifecycle.
+ *
+ * `request` and `instruction` get its props filled (Filling, above).
+ *
+ * - It waits, Blocked, for each block whose outputs its own props read to
+ *   be done, and for each field they read to hold a value, as a task does;
+ *   never for what its title and description read. Its lifecycle starts
+ *   with the request its props make then.
+ * - A reference that has no value once nothing blocks it (a field no form
+ *   it reads has, an output its block did not give), or props its schema
+ *   refuses once filled, fail it with `PropError`, until what it reads
+ *   changes.
+ * - When the request its props make changes, or something blocks it
+ *   again, its lifecycle starts over as a reloaded block's does: its call
+ *   stops, its login is withdrawn, and its first detection tries that
+ *   login again. The session logs `CredentialStartedOver`.
+ * - An agent's SignIn or Confirm while a form its `inputsId` names is not
+ *   yet Submitted is refused, naming the form (`ActResult`'s `Refused`),
+ *   as an agent's run of a task is: the request was made from the form's
+ *   starting values.
  */
 export interface CredentialBlock<P> extends BlockBase<P> {
   readonly class: "credential"
@@ -591,8 +649,11 @@ export interface CredentialBlock<P> extends BlockBase<P> {
    * starting the provider, unlike its `describe` answer.
    */
   readonly envNames: ReadonlyArray<string>
+  /** Its props as written: what another block may read of it is known when the runbook is parsed. */
   readonly outputs: (p: P) => OutputDecls<string>
+  /** Its props filled. */
   readonly request: (p: P) => CredentialRequest
+  /** Its props filled, as `request` gets them. */
   readonly instruction: (p: P) => Instruction
 }
 

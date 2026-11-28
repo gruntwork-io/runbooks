@@ -665,6 +665,7 @@ describe("engine protocol", () => {
       name: "rb",
       path: "/rb/runbook.mdx",
       blocks: [],
+      shown: [],
       trust: { trusted: false, hash },
       warnings: [],
       resumed: {
@@ -834,6 +835,26 @@ describe("engine protocol", () => {
     expect(() => Schema.decodeUnknownSync(json)({ _tag: "NotAllowed", state: "Asleep" })).toThrow()
     type State = Extract<ActResult, { _tag: "NotAllowed" }>["state"]
     expectTypeOf<State>().toEqualTypeOf<CredentialStateTag | "Blocked" | "Misconfigured">()
+  })
+
+  it("refuses an agent's credential action for a form not yet Submitted as it refuses a run, through JSON", () => {
+    const form = Schema.decodeUnknownSync(BlockId)("config")
+    const reason = {
+      _tag: "Blocked",
+      by: [{ _tag: "WaitingFor", block: form, capability: "values" }],
+    } as const
+    const json = Schema.toCodecJson(ActResult)
+    const refused: ActResult = { _tag: "Refused", reason }
+    const wire = JSON.parse(JSON.stringify(Schema.encodeSync(json)(refused)))
+    // The shape of a refused run, so an agent reads the two alike.
+    const run: RunResult = { _tag: "Refused", reason }
+    expect(wire).toEqual(Schema.encodeSync(Schema.toCodecJson(RunResult))(run))
+    expect(Schema.decodeUnknownSync(json)(wire)).toEqual(refused)
+    // Only what blocks it: a credential block has no fields of its own, and no run.
+    for (const other of [{ _tag: "NeedsInput", fields: ["region"] }, { _tag: "AlreadyRunning" }])
+      expect(() => Schema.decodeUnknownSync(json)({ _tag: "Refused", reason: other })).toThrow(
+        /at \["reason"\]/,
+      )
   })
 
   it("refuses a setting it does not have, naming each one, and a value a setting does not take", () => {
@@ -1053,6 +1074,7 @@ describe("engine protocol", () => {
       name: "rb",
       path: "/rb/runbook.mdx",
       blocks: [],
+      shown: [],
       trust: { trusted: true, hash },
       warnings: [],
       reloadHeld: { _tag: "Running", blocks: [greet] },
@@ -1082,6 +1104,7 @@ describe("engine protocol", () => {
       name: "rb",
       path: "/rb/runbook.mdx",
       blocks: [],
+      shown: [],
       trust: { trusted: true, hash },
       warnings: [],
       unwatched: { message },
@@ -1089,6 +1112,70 @@ describe("engine protocol", () => {
     const viewWire = JSON.parse(JSON.stringify(Schema.encodeSync(view)(unwatched)))
     expect(viewWire.unwatched).toEqual({ message })
     expect(Schema.decodeUnknownSync(view)(viewWire)).toEqual(unwatched)
+  })
+
+  it("carries what a block shows, filled, keyed by its place in the document, through JSON", () => {
+    // A display block written without an id has only its place; a task has both.
+    const note = {
+      index: 0,
+      title: "Deploying to prod",
+      props: { type: "info", title: "Deploying to prod", description: "Key <redacted>" },
+    }
+    const task = {
+      index: 2,
+      title: "Deploy prod",
+      description: "Waits for {{ .outputs.make.url }}",
+    }
+    const view = Schema.toCodecJson(SessionView)
+    const shown: SessionView = {
+      session,
+      name: "rb",
+      path: "/rb/runbook.mdx",
+      blocks: [],
+      trust: { trusted: true, hash },
+      warnings: [],
+      shown: [note, task],
+    }
+    const wire = JSON.parse(JSON.stringify(Schema.encodeSync(view)(shown)))
+    expect(wire.shown).toEqual([note, task])
+    expect(Schema.decodeUnknownSync(view)(wire)).toEqual(shown)
+    // The window draws from the list whatever it holds, so a view always has one.
+    const { shown: _, ...none } = wire
+    expect(() => Schema.decodeUnknownSync(view)(none)).toThrow(/at \["shown"\]/)
+
+    const json = Schema.toCodecJson(EventEnvelope)
+    const changed: EventEnvelope = {
+      session,
+      sequence: 0,
+      at,
+      event: { _tag: "ShownChanged", shown: note },
+    }
+    const eventWire = JSON.parse(JSON.stringify(Schema.encodeSync(json)(changed)))
+    expect(eventWire.event).toEqual({ _tag: "ShownChanged", shown: note })
+    expect(Schema.decodeUnknownSync(json)(eventWire)).toEqual(changed)
+    expect(() =>
+      Schema.decodeUnknownSync(json)({
+        ...eventWire,
+        event: { _tag: "ShownChanged", shown: { index: -1, title: "x" } },
+      }),
+    ).toThrow(/at \["event"\]\["shown"\]\["index"\]/)
+  })
+
+  it("says a credential block's lifecycle started over, naming the block, through JSON", () => {
+    const json = Schema.toCodecJson(EventEnvelope)
+    const block = Schema.decodeUnknownSync(BlockId)("aws")
+    const over: EventEnvelope = {
+      session,
+      sequence: 3,
+      at,
+      event: { _tag: "CredentialStartedOver", block },
+    }
+    const wire = JSON.parse(JSON.stringify(Schema.encodeSync(json)(over)))
+    expect(wire.event).toEqual({ _tag: "CredentialStartedOver", block: "aws" })
+    expect(Schema.decodeUnknownSync(json)(wire)).toEqual(over)
+    expect(() =>
+      Schema.decodeUnknownSync(json)({ ...wire, event: { _tag: "CredentialStartedOver" } }),
+    ).toThrow(/at \["event"\]\["block"\]/)
   })
 
   it("serves every baseline MCP tool with a command (decision 12)", () => {

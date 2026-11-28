@@ -81,6 +81,7 @@ const sessionView = (engine: Engine, fields: Record<string, unknown> = {}) => ({
     })),
     { block: "note", tag: "Note", class: "display", actions: [] },
   ],
+  shown: [],
   warnings: [],
   ...fields,
 })

@@ -62,6 +62,7 @@ const untrusted = (answer: (tag: string, payload: unknown) => unknown) =>
           path: "/runbooks/deploy/runbook.mdx",
           trust: { trusted: false, hash: SHOWN },
           blocks: [],
+          shown: [],
           warnings: [],
         }
       : answer(tag, payload),

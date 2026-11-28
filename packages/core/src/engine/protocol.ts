@@ -9,7 +9,9 @@
  *   blocked) are closed unions in the success channel.
  * - Who is calling, a person or an agent, comes from the transport through
  *   `CallerMiddleware`, never from the payload.
- * - Every event carries its session, and every block event its block id.
+ * - Every event carries its session, and every block event its block id,
+ *   but `ShownChanged`, which names its block by its place in the
+ *   document: a display block may have no id.
  * - No secret leaves the engine: sensitive values are `Hidden`, and a
  *   secret a person types travels one way, in.
  * - Settings belong to no session. The engine holds the only copy; a
@@ -233,6 +235,7 @@ export const BlockSummary = Schema.Struct({
   /** The MDX tag as written, which may be an alias. */
   tag: Schema.String,
   class: BlockClass,
+  /** Its `title`, filled as `ShownView.title` is. */
   title: Schema.optionalKey(Schema.String),
   /** Absent for a display block, which has no lifecycle. */
   status: Schema.optionalKey(BlockStatus),
@@ -391,6 +394,40 @@ export const BlockView = Schema.Struct({
 })
 export type BlockView = typeof BlockView.Type
 
+/**
+ * What a block shows, its text filled from what it reads now, as the
+ * block contract's Filling says (blocks/core/contract.ts): references,
+ * `{{ if }}` with `eq` and `ne`, and a sensitive value as `<redacted>`.
+ * The engine fills it; the window has neither the values nor the grammar.
+ *
+ * - A reference with no value yet stays as written: an output of a block
+ *   not done, a field no form the block reads has. An empty field fills
+ *   as empty.
+ * - A display block whose schema refuses its props once filled, as when
+ *   a value leaves a prop empty that may not be, shows them as written.
+ *
+ * Only a block whose title or description holds a reference has one, or
+ * a display block whose props do. Any other block shows them as
+ * `DocumentBlock` has them, which never changes while the document
+ * doesn't.
+ */
+export const ShownView = Schema.Struct({
+  /**
+   * The block's place in `DocumentView.blocks`, since a display block may
+   * have no id. A reload's `DocumentChanged` renews every place.
+   */
+  index: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
+  title: Schema.optionalKey(Schema.String),
+  description: Schema.optionalKey(Schema.String),
+  /**
+   * A display block's own props, filled, encoded with its own schema as
+   * `DocumentBlock.props` are: what its view draws in their place. Absent
+   * for any other class, whose view gets no props.
+   */
+  props: Schema.optionalKey(Schema.Json),
+})
+export type ShownView = typeof ShownView.Type
+
 export const TrustState = Schema.Struct({
   trusted: Schema.Boolean,
   /**
@@ -489,6 +526,11 @@ export const SessionView = Schema.Struct({
   sequence: Schema.optionalKey(Sequence),
   trust: TrustState,
   blocks: Schema.Array(BlockSummary),
+  /**
+   * What each block that reads values in its shown text shows now, in
+   * document order. Each `ShownChanged` then replaces its block's.
+   */
+  shown: Schema.Array(ShownView),
   warnings: Schema.Array(ConfigWarning),
   /** Present when the engine resumed the runbook's saved session. */
   resumed: Schema.optionalKey(Resumed),
@@ -512,7 +554,11 @@ const placedBlock = {
   id: Schema.optionalKey(BlockId),
   /** Where the block is written in the runbook. */
   span: Span,
-  /** Shared props the block's frame shows: its header, and whether it folds once done. */
+  /**
+   * Shared props the block's frame shows: its header, and whether it folds
+   * once done. The title and description are as written: one that reads
+   * values shows filled (`SessionView.shown`).
+   */
   title: Schema.optionalKey(Schema.String),
   description: Schema.optionalKey(Schema.String),
   autoCollapse: Schema.optionalKey(Schema.Boolean),
@@ -545,7 +591,8 @@ export const DocumentBlock = Schema.Union([
      * what the author wrote. Sent for a display block, and for a task with no
      * form of its own. Any other block's props can hold a default the engine
      * hides (a sensitive field's, a secret sign-in field's), so its view
-     * draws from `BlockView.fields` or `BlockView.credential` instead.
+     * draws from `BlockView.fields` or `BlockView.credential` instead. A
+     * display block whose props read values draws `ShownView.props`.
      */
     props: Schema.optionalKey(Schema.Json),
     /**
@@ -577,7 +624,9 @@ export type DocumentBlock = typeof DocumentBlock.Type
 
 /**
  * The session's runbook as a window renders it. It changes only when the
- * session reloads the runbook (`DocumentChanged`).
+ * session reloads the runbook (`DocumentChanged`): it holds what the person
+ * trusts, as written. What a block shows filled is the session's
+ * (`SessionView.shown`).
  */
 export const DocumentView = Schema.Struct({
   /**
@@ -624,15 +673,18 @@ export const TrustResult = Schema.Union([
 ])
 export type TrustResult = typeof TrustResult.Type
 
+/**
+ * What keeps the block from starting, as its `Blocked` status says. An
+ * agent's run also waits for each form it reads that is not yet
+ * Submitted, whose readers get its starting values: `WaitingFor { block:
+ * <the form>, capability: "values" }`, which the block's status, the same
+ * for everyone, does not show. So does an agent's SignIn or Confirm of a
+ * credential block (`ActResult`'s `Refused`).
+ */
+const BlockedRefusal = Schema.TaggedStruct("Blocked", { by: Schema.Array(Blocker) })
+
 export const Refusal = Schema.Union([
-  /**
-   * What keeps the block from starting, as its `Blocked` status says. An
-   * agent's run also waits for each form it reads that is not yet
-   * Submitted, whose readers get its starting values: `WaitingFor { block:
-   * <the form>, capability: "values" }`, which the block's status, the same
-   * for everyone, does not show.
-   */
-  Schema.TaggedStruct("Blocked", { by: Schema.Array(Blocker) }),
+  BlockedRefusal,
   /** The block's own fields are empty or invalid. */
   Schema.TaggedStruct("NeedsInput", { fields: Schema.Array(Schema.String) }),
   /** An agent has not set or confirmed every field of a form the block reads. */
@@ -700,6 +752,15 @@ export const ActResult = Schema.Union([
     value: Schema.NullOr(Schema.String),
     offered: Schema.Array(Schema.String),
   }),
+  /**
+   * An agent's SignIn or Confirm while a form the block's `inputsId` names
+   * is not yet Submitted: its request was made from the form's starting
+   * values. `reason` names the first such form, as RunBlock's refusal of an
+   * agent's run does, in the same shape. Asked once the block's state takes
+   * the action and offers what it names, before an approval. A person's
+   * action, and an agent's of any other kind, is not refused so.
+   */
+  Schema.TaggedStruct("Refused", { reason: BlockedRefusal }),
 ])
 export type ActResult = typeof ActResult.Type
 
@@ -1004,11 +1065,30 @@ export const EngineEvent = Schema.Union([
   }),
   Schema.TaggedStruct("OutputsWithdrawn", { block: BlockId }),
   Schema.TaggedStruct("FieldsChanged", { block: BlockId, fields: Schema.Array(FieldView) }),
+  /**
+   * What a block shows changed, as a value or an output its text reads
+   * did: `shown` replaces its block's `SessionView.shown`. It names the
+   * block by its place, since a display block may have no id.
+   */
+  Schema.TaggedStruct("ShownChanged", { shown: ShownView }),
   /** What a run just touched. The block's view keeps the run's list. */
   Schema.TaggedStruct("FilesChanged", { block: BlockId, files: Schema.Array(FileChange) }),
   /** The block's `filesOnDisk` changed, came or went: its view has it. */
   Schema.TaggedStruct("FilesOnDiskChanged", { block: BlockId }),
+  /**
+   * The credential block's lifecycle moved, as lifecycle.ts `TRANSITIONS`
+   * allows; its first move is to Detecting.
+   */
   Schema.TaggedStruct("CredentialChanged", { block: BlockId, state: CredentialState }),
+  /**
+   * The credential block's lifecycle stopped, to start over: the request
+   * its props make changed, or something blocks it again (the block
+   * contract's CredentialBlock). It has no state now, its outputs went, and
+   * its next `CredentialChanged` is to Detecting, a new lifecycle's first
+   * move. A reload's `DocumentChanged` says as much of every block it
+   * starts over.
+   */
+  Schema.TaggedStruct("CredentialStartedOver", { block: BlockId }),
   Schema.TaggedStruct("ApprovalRequested", { approval: Approval }),
   Schema.TaggedStruct("ApprovalResolved", { approval: ApprovalId, approved: Schema.Boolean }),
   Schema.TaggedStruct("Warning", { warning: ConfigWarning }),

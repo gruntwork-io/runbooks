@@ -444,6 +444,9 @@ function acted(result: ActResult): string | undefined {
       return `It can't do that while it is ${result.state}.`
     case "NotOffered":
       return `It doesn't offer ${result.value ?? "no choice"} for its ${result.field}. It offers: ${result.offered.join(", ")}.`
+    // Only an agent's action is refused so, and the window is a person.
+    case "Refused":
+      return "It didn't go ahead: a form it reads is not Submitted yet."
     default: {
       const unhandled: never = result
       throw new Error(`The window has no words for ${JSON.stringify(unhandled)}.`)
