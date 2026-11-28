@@ -5,8 +5,9 @@
  * trust the session (`trust.ts`) or to reload a block's files
  * (`reload.ts`), the script files of each block whose source view is open
  * (`scriptFiles.ts`), and a way to ask the engine to act on a block, enter a
- * form's values, trust the session, reload a block's files, or keep a key
- * hidden in a runbook (`hidden.ts`). The app provides it (`app.tsx`).
+ * form's values, answer what an agent asked of a block, trust the session,
+ * reload a block's files, or keep a key hidden in a runbook (`hidden.ts`).
+ * The app provides it (`app.tsx`).
  * With none, as a page rendered on its own, no block has a view, no trust
  * or setting is read, and nothing is asked.
  */
@@ -15,6 +16,7 @@ import { createContext, useContext, useSyncExternalStore } from "react"
 import type { Hidden, ViewRequest } from "@runbooks/blocks/views"
 import type {
   ActResult,
+  ApprovalId,
   BlockView,
   DocumentView,
   EngineClient,
@@ -88,6 +90,18 @@ export interface Following {
     values: Extract<ViewRequest, { readonly _tag: "SetValues" }>["values"],
   ) => Effect.Effect<Entered>
   /**
+   * Answers, as the person, `approval`: what an agent asked of `block`,
+   * which waits for them (`BlockView.approval`). Approving starts what the
+   * agent asked; denying starts nothing. It goes in turn with `act`'s
+   * requests, and gives what to tell the person about the answer, if
+   * anything.
+   */
+  readonly resolve: (
+    block: BlockView["block"],
+    approval: ApprovalId,
+    approve: boolean,
+  ) => Effect.Effect<string | undefined>
+  /**
    * Asks the engine to trust the session for the hash of what the prompt
    * shows: the runbook the page draws (`DocumentView.hash`), or what the
    * engine said the runbook holds now, after it said it changed since the
@@ -118,6 +132,7 @@ export const FollowingContext = createContext<Following>({
   scriptFiles: NO_SCRIPT_FILES,
   act: () => Effect.succeed(undefined),
   enter: () => Effect.succeed({ said: undefined, sequence: undefined }),
+  resolve: () => Effect.succeed(undefined),
   trust: () => Effect.void,
   reload: () => Effect.void,
   hide: () => Effect.void,
@@ -241,6 +256,14 @@ export function followingOf(
     scriptFiles,
     act: (block, request) => inTurn.withPermit(ask(engine, session, block, request)),
     enter: (block, values) => inTurn.withPermit(enterValues(engine, session, block, values)),
+    resolve: (block, approval, approve) =>
+      inTurn.withPermit(
+        answered(
+          Effect.as(engine.ResolveApproval({ session, approval, approve }), undefined),
+          block,
+          (said) => said,
+        ),
+      ),
     trust: () => {
       const { document } = live.get()
       if (document === undefined) return Effect.void
@@ -332,8 +355,11 @@ const enterValues = (
     (said) => ({ said, sequence: undefined }),
   )
 
-/** What asking the engine for a view's request fails with: what it refuses, and a call it never answered. */
-type AskFailure = Effect.Error<ReturnType<EngineClient[ViewRequest["_tag"]]>>
+/**
+ * What asking the engine for a view's request, or to answer an agent's,
+ * fails with: what it refuses, and a call it never answered.
+ */
+type AskFailure = Effect.Error<ReturnType<EngineClient[ViewRequest["_tag"] | "ResolveApproval"]>>
 
 /** What `asked` gives, or, when it failed, what to tell the person, as `failed` gives it. */
 const answered = <A>(
@@ -349,6 +375,10 @@ const answered = <A>(
       WrongClass: (error) =>
         Effect.succeed(failed(`The engine doesn't take that for a ${error.class} block.`)),
       Forbidden: () => Effect.succeed(failed("The engine doesn't take that from this window.")),
+      UnknownApproval: () =>
+        Effect.succeed(
+          failed("The engine no longer holds the agent's request: it was answered or withdrawn."),
+        ),
       RpcClientError: (error) =>
         Effect.succeed(failed(`The engine did not answer: ${clientErrorText(error)}`)),
     }),

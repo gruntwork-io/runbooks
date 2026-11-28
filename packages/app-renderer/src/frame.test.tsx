@@ -3,6 +3,7 @@ import { Effect, Fiber, Queue, Schema } from "effect"
 import { renderToStaticMarkup } from "react-dom/server"
 import type { View, ViewRequest } from "@runbooks/blocks/views"
 import {
+  ApprovalId,
   BlockView,
   DocumentBlock,
   DocumentView,
@@ -338,6 +339,7 @@ const followingViews = (...views: BlockView[]): Following => {
     scriptFiles: NO_SCRIPT_FILES,
     act: () => Effect.succeed(undefined),
     enter: () => Effect.succeed({ said: undefined, sequence: undefined }),
+    resolve: () => Effect.succeed(undefined),
     trust: () => Effect.void,
     reload: () => Effect.void,
     hide: () => Effect.void,
@@ -831,6 +833,7 @@ describe("the window asking the engine for a block", () => {
     const main = fakeMain((tag, payload) => {
       if (tag === "GetSession" || tag === "GetBlock") return undefined
       if (tag === "RunBlock") return { _tag: "Submitted" }
+      if (tag === "ResolveApproval") return null
       const values = JSON.stringify(payload)
       // The first values wait until the test answers them.
       return answered.length > 0
@@ -851,11 +854,12 @@ describe("the window asking the engine for a block", () => {
             settings: Schema.decodeUnknownSync(Settings)(SETTINGS),
           })
           const block = Schema.decodeSync(BlockView.fields.block)("config")
-          // A form's values (`enter`) wait their turn with a view's requests.
+          // A form's values (`enter`), and an answer to an agent's request, wait their turn with a view's requests.
           const asks = [
             following.act(block, { _tag: "SetValues", values: { region: "e" } }),
             following.enter(block, { region: "eu" }),
             following.act(block, { _tag: "RunBlock" }),
+            following.resolve(block, Schema.decodeSync(ApprovalId)("a-1"), false),
           ]
           const all = yield* Effect.forkChild(Effect.all(asks, { concurrency: "unbounded" }))
           yield* Effect.sleep("50 millis")
@@ -865,8 +869,54 @@ describe("the window asking the engine for a block", () => {
         }),
       ).pipe(Effect.timeout("2 seconds")),
     )
-    expect(main.asked.map(({ tag }) => tag)).toEqual(["SetValues", "SetValues", "RunBlock"])
+    expect(main.asked.map(({ tag }) => tag)).toEqual([
+      "SetValues",
+      "SetValues",
+      "RunBlock",
+      "ResolveApproval",
+    ])
     expect(answered.map((values) => JSON.parse(values).values.region)).toEqual(["e", "eu"])
+  })
+
+  it("answers an agent's request as the person, and says when the engine no longer holds it", async () => {
+    const resolving = async (answer: unknown, approve: boolean) => {
+      const main = fakeMain((tag) => (tag === "ResolveApproval" ? answer : undefined))
+      const said = await Effect.runPromise(
+        Effect.scoped(
+          Effect.flatMap(makeEngineClient(main.bridge), (engine) =>
+            followingOf(engine, Schema.decodeSync(SessionId)(SESSION), {
+              document: OPENED,
+              settings: Schema.decodeUnknownSync(Settings)(SETTINGS),
+            }).resolve(
+              Schema.decodeSync(BlockView.fields.block)("setup"),
+              Schema.decodeSync(ApprovalId)("a-1"),
+              approve,
+            ),
+          ),
+        ).pipe(Effect.timeout("2 seconds")),
+      )
+      return { said, asked: main.asked }
+    }
+    expect(await resolving(null, true)).toEqual({
+      said: undefined,
+      asked: [
+        { tag: "ResolveApproval", payload: { session: SESSION, approval: "a-1", approve: true } },
+      ],
+    })
+    expect((await resolving(null, false)).asked).toEqual([
+      { tag: "ResolveApproval", payload: { session: SESSION, approval: "a-1", approve: false } },
+    ])
+    expect((await resolving(fails({ _tag: "UnknownApproval", approval: "a-1" }), true)).said).toBe(
+      "The engine no longer holds the agent's request: it was answered or withdrawn.",
+    )
+    expect(
+      (
+        await resolving(
+          fails({ _tag: "Forbidden", command: "ResolveApproval", origin: "agent" }),
+          true,
+        )
+      ).said,
+    ).toBe("The engine doesn't take that from this window.")
   })
 
   it("says the engine failed when the call dies, rather than saying nothing", async () => {
@@ -929,6 +979,7 @@ describe("a block's frame, following the engine", () => {
           scriptFiles: NO_SCRIPT_FILES,
           act: () => Effect.never,
           enter: () => Effect.succeed({ said: undefined, sequence: undefined }),
+          resolve: () => Effect.succeed(undefined),
           trust: () => Effect.void,
           reload: () => Effect.void,
           hide: () => Effect.void,

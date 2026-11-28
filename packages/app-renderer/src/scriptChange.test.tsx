@@ -126,6 +126,7 @@ const page = (
     scriptFiles: NO_SCRIPT_FILES,
     act: () => Effect.succeed(undefined),
     enter: () => Effect.succeed({ said: undefined, sequence: undefined }),
+    resolve: () => Effect.succeed(undefined),
     trust: () => Effect.void,
     reload: () => Effect.void,
     hide: () => Effect.void,

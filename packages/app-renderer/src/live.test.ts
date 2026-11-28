@@ -1,6 +1,12 @@
 import { describe, expect, it } from "bun:test"
 import { Effect, Fiber, Queue, Schema } from "effect"
-import { DocumentView, type Instruction, SessionId, Settings } from "@runbooks/core/protocol"
+import {
+  Approval,
+  DocumentView,
+  type Instruction,
+  SessionId,
+  Settings,
+} from "@runbooks/core/protocol"
 import { makeEngineClient } from "./engine.ts"
 import { dies, type FakeMain, fails, fakeMain } from "./fakeMain.ts"
 import { EVENTS_AHEAD, follow, type Live } from "./live.ts"
@@ -373,6 +379,39 @@ describe("the window following a session", () => {
           "aws",
           "other",
           "aws",
+        ])
+      }),
+    )
+  })
+
+  it("re-reads the block an agent's request waits on as ApprovalRequested says, and again once ApprovalResolved, which names the approval alone, answers it", async () => {
+    const engine: Engine = { deploy: task("deploy"), other: task("other") }
+    const main = fakeMain(answering(engine))
+    const approval = { approval: "a-1", block: "deploy", action: "run" }
+    await following(main, (next) =>
+      Effect.gen(function* () {
+        expect((yield* next).blocks.get("deploy")?.approval).toBeUndefined()
+        engine.deploy = task("deploy", { approval, actions: ["run", "cancel"] })
+        main.stream("Events", [event({ _tag: "ApprovalRequested", approval })])
+        expect((yield* next).blocks.get("deploy")?.approval).toEqual(
+          Schema.decodeUnknownSync(Approval)(approval),
+        )
+        engine.deploy = task("deploy")
+        main.stream("Events", [
+          event({ _tag: "ApprovalResolved", approval: "a-1", approved: false }),
+        ])
+        expect((yield* next).blocks.get("deploy")?.approval).toBeUndefined()
+        // An approval no block the window holds waits on reads nothing.
+        main.stream("Events", [
+          event({ _tag: "ApprovalResolved", approval: "a-2", approved: true }),
+        ])
+        yield* next
+        const reads = main.asked.filter(({ tag }) => tag === "GetBlock")
+        expect(reads.map(({ payload }) => (payload as { block: string }).block)).toEqual([
+          "deploy",
+          "other",
+          "deploy",
+          "deploy",
         ])
       }),
     )

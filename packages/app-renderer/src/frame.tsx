@@ -8,6 +8,9 @@
  *   task's say what it waits for. A configured display block has neither:
  *   its view draws all of it (`drawsItself`), so it can take itself off
  *   the page;
+ * - what an agent asked of the block that waits for the person to approve
+ *   it (`BlockView.approval`), with Approve and Deny (`approvalRequest.tsx`),
+ *   under the header, on a folded block too;
  * - the "Script changed" notice, while files the block names differ on disk
  *   from the text the session holds (`scriptChange.tsx`), whatever the
  *   block's class or configuration;
@@ -59,6 +62,7 @@ import type {
   LogPage,
   OutputView,
 } from "@runbooks/core/protocol"
+import { ApprovalRequest } from "./approvalRequest.tsx"
 import { AuthView } from "./authView.tsx"
 import { BlockLink, frameId } from "./blockLink.tsx"
 import { FollowingContext, useBlockView, useHidden, useInstructionMode } from "./following.ts"
@@ -250,6 +254,9 @@ export function BlockFrame({
             </button>
           ) : null}
         </header>
+      )}
+      {view?.approval === undefined ? null : (
+        <ApprovalRequest key={view.approval.approval} block={view.block} approval={view.approval} />
       )}
       {folded ? null : (
         <>
