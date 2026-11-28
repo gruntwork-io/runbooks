@@ -1,0 +1,159 @@
+/**
+ * The MCP tools over an engine client, as contract.ts says: each in
+ * `TOOLS`, with its command's payload as its input schema and its
+ * command's success as its result. The client's origin is the caller's;
+ * nothing here chooses one.
+ */
+import {
+  type CallToolResult,
+  McpServer,
+  type StandardSchemaWithJSON,
+} from "@modelcontextprotocol/server"
+import { Cause, Effect, Exit, Schema } from "effect"
+import { RpcSchema } from "effect/rpc"
+import { type EngineClient, EngineProtocol } from "@runbooks/core/protocol"
+import { type AgentCommand, MCP_LIMITS, type McpFault, TOOLS } from "./contract.ts"
+
+/** What an agent reads first: how the tools fit together. */
+const INSTRUCTIONS = [
+  "Runbooks runs a runbook's blocks on the person's machine: forms, tasks that run scripts, and sign-in blocks.",
+  "list_sessions shows the open sessions; open_session opens a runbook. get_session lists a session's blocks, each with its status and the `actions` it takes now.",
+  "Fill a form with set_inputs or confirm_inputs, then run_block submits it. run_block runs a task.",
+  "A run may await the person's approval: tell them to answer in the Runbooks window, then wait_for_block.",
+  "read_events follows a session from get_session's `sequence`. Sensitive values are Hidden.",
+].join(" ")
+
+/** What a tool reads of its command: its schemas, none of which needs a service. */
+interface Schemas {
+  readonly payloadSchema: Schema.Codec<unknown, unknown>
+  readonly successSchema: Schema.Codec<unknown, unknown>
+  readonly errorSchema: Schema.Codec<unknown, unknown>
+}
+
+/** Every problem at its path, and a key the payload does not have refused by name. */
+const PARSE_OPTIONS = { errors: "all", onExcessProperty: "error" } as const
+
+/**
+ * `document` with every struct closed: Effect's JSON Schema lets a struct
+ * have any key it does not name, and the decoder refuses one. A record's
+ * `additionalProperties` is its values' schema, and stays.
+ */
+const closed = (document: unknown): unknown => {
+  if (Array.isArray(document)) return document.map(closed)
+  if (typeof document !== "object" || document === null) return document
+  const entries = Object.entries(document).map(([key, value]) => [key, closed(value)] as const)
+  const node = Object.fromEntries(entries)
+  return node.type === "object" &&
+    node.properties !== undefined &&
+    node.additionalProperties === true
+    ? { ...node, additionalProperties: false }
+    : node
+}
+
+/** A schema's JSON codec as the SDK takes one: its validation and its JSON Schema. */
+function standardOf(
+  schema: Schema.Codec<unknown, unknown>,
+  input: boolean,
+): StandardSchemaWithJSON {
+  const codec = Schema.toCodecJson(schema)
+  const validate = Schema.toStandardSchemaV1(codec, { parseOptions: PARSE_OPTIONS })["~standard"]
+  const { jsonSchema } = Schema.toStandardJSONSchemaV1(codec)["~standard"]
+  const close = (document: Record<string, unknown>) =>
+    input ? (closed(document) as Record<string, unknown>) : document
+  return {
+    "~standard": {
+      ...validate,
+      jsonSchema: {
+        input: (options) => close(jsonSchema.input(options)),
+        output: (options) => close(jsonSchema.output(options)),
+      },
+    },
+  }
+}
+
+/** A command with no payload, as `ListSessions`, takes `{}` and nothing else: an empty struct takes anything. */
+const payloadOf = (rpc: Schemas): Schema.Codec<unknown, unknown> =>
+  rpc.payloadSchema.ast._tag === "Void"
+    ? Schema.Record(Schema.String, Schema.Never)
+    : rpc.payloadSchema
+
+const answer = (structured: Record<string, unknown>, isError: boolean): CallToolResult => {
+  const text = JSON.stringify(structured)
+  if (text.length > MCP_LIMITS.maxResultChars) {
+    const fault: McpFault = {
+      _tag: "ResultTooLarge",
+      chars: text.length,
+      limit: MCP_LIMITS.maxResultChars,
+    }
+    return answer({ error: fault }, true)
+  }
+  return {
+    content: [{ type: "text", text }],
+    structuredContent: structured,
+    ...(isError ? { isError: true } : {}),
+  }
+}
+
+/**
+ * One tool's call: the command, sent by `client`, its success encoded as
+ * the protocol encodes it, and its typed error as a tool error. Anything
+ * else is a defect, which the SDK answers as a tool error with its text.
+ */
+function callOf(client: EngineClient, rpc: Schemas, tag: AgentCommand) {
+  // Each method of the client is the command of its name, as RpcClient makes them.
+  const send = client[tag] as (payload: unknown) => Effect.Effect<unknown, unknown>
+  const noPayload = rpc.payloadSchema.ast._tag === "Void"
+  const encodeSuccess = Schema.encodeUnknownEffect(Schema.toCodecJson(rpc.successSchema))
+  const encodeError = Schema.encodeUnknownEffect(Schema.toCodecJson(rpc.errorSchema))
+  const isTypedError = Schema.is(rpc.errorSchema)
+  return (args: unknown, signal: AbortSignal): Promise<CallToolResult> =>
+    Effect.runPromise(
+      Effect.exit(send(noPayload ? undefined : args)).pipe(
+        Effect.flatMap((exit) => {
+          if (Exit.isSuccess(exit))
+            return Effect.map(encodeSuccess(exit.value), (result) => answer({ result }, false))
+          const error = Cause.findErrorOption(exit.cause)
+          if (error._tag === "Some" && isTypedError(error.value))
+            return Effect.map(encodeError(error.value), (encoded) =>
+              answer({ error: encoded }, true),
+            )
+          return Effect.failCause(exit.cause)
+        }),
+      ),
+      { signal },
+    )
+}
+
+/**
+ * An MCP server with every tool, each sending its command with `client`.
+ * Connect it to one transport.
+ */
+export function makeMcpServer(client: EngineClient, version: string): McpServer {
+  const server = new McpServer(
+    { name: "runbooks", version },
+    {
+      capabilities: { tools: {} },
+      instructions: INSTRUCTIONS,
+      maxToolInputElements: MCP_LIMITS.maxArgumentElements,
+    },
+  )
+  for (const tag of Object.keys(TOOLS) as Array<AgentCommand>) {
+    const rpc: Schemas | undefined = EngineProtocol.requests.get(tag)
+    if (rpc === undefined || RpcSchema.isStreamSchema(rpc.successSchema))
+      throw new Error(`TOOLS names ${tag}, which is not a unary command of EngineProtocol`)
+    const { name, title, description, hints } = TOOLS[tag]
+    const call = callOf(client, rpc, tag)
+    server.registerTool(
+      name,
+      {
+        title,
+        description,
+        inputSchema: standardOf(payloadOf(rpc), true),
+        outputSchema: standardOf(Schema.Struct({ result: rpc.successSchema }), false),
+        annotations: { title, ...hints },
+      },
+      (args, ctx) => call(args, ctx.mcpReq.signal),
+    )
+  }
+  return server
+}

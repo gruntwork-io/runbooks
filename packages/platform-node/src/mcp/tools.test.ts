@@ -1,0 +1,348 @@
+import { describe, expect, it } from "bun:test"
+import { Client, InMemoryTransport } from "@modelcontextprotocol/client"
+import { Effect, Layer, Schema, Stream } from "effect"
+import { BlockId, defineTask, type TaskError, type TaskEvent } from "@runbooks/blocks-core/contract"
+import { serveEngine } from "@runbooks/core/handlers"
+import { makeInProcessClient } from "@runbooks/core/inProcess"
+import { type EngineClient, type SettingsChange } from "@runbooks/core/protocol"
+import { testCredentialProviders } from "@runbooks/core/test-utils/TestCredentialProviders"
+import { makeTestFileSystem } from "@runbooks/core/test-utils/TestFileSystem"
+import { testSessionStore } from "@runbooks/core/test-utils/TestSessionStore"
+import { testSettingsStore } from "@runbooks/core/test-utils/TestSettingsFile"
+import { TOY_REGISTRY } from "@runbooks/core/test-utils/toyRegistry"
+import { MCP_LIMITS, TOOLS } from "./contract.ts"
+import { makeMcpServer } from "./tools.ts"
+
+const RUNBOOK = "/rb/runbook.mdx"
+const SECRET_FIELD = "s3cr3t-field-value"
+const SECRET_OUTPUT = "s3cr3t-output-value"
+const SECRET_TYPED = "s3cr3t-typed-in-a-wrong-place"
+
+type Script = () => Stream.Stream<TaskEvent<string>, TaskError>
+
+/** 200 lines of 16,000 characters: a log page of all of them is over MCP_LIMITS.maxResultChars. */
+const LOUD = Array.from({ length: 200 }, (_, i) => `${i} `.padEnd(16_000, "x"))
+
+const SCRIPTS: Readonly<Record<string, Script>> = {
+  greet: () =>
+    Stream.make(
+      { _tag: "Log", stream: "stdout", line: "hello" },
+      { _tag: "Output", key: "greeting", value: "hi" },
+      { _tag: "Output", key: "secret_token", value: SECRET_OUTPUT },
+    ),
+  loud: () =>
+    Stream.fromIterable(LOUD.map((line) => ({ _tag: "Log", stream: "stdout", line }) as const)),
+}
+
+/** The toy registry, with `<Run>` running the script its `command` names; an output named `secret…` is sensitive. */
+const REGISTRY = {
+  ...TOY_REGISTRY,
+  Run: defineTask({
+    ...TOY_REGISTRY.Run,
+    outputs: (p) =>
+      Object.fromEntries(
+        (p.outputs ?? []).map((key) => [key, { sensitive: key.startsWith("secret") }]),
+      ),
+    run: (p) => SCRIPTS[p.command ?? ""]?.() ?? Stream.empty,
+  }),
+}
+
+const RUNBOOK_TEXT = [
+  [
+    '<Form id="config">',
+    "```yaml",
+    "- name: region",
+    "  type: string",
+    "  default: us-east-1",
+    "- name: password",
+    "  type: string",
+    "  sensitive: true",
+    `  default: ${SECRET_FIELD}-default`,
+    "```",
+    "</Form>",
+  ].join("\n"),
+  '<Run id="greet" command="greet" outputs={["greeting", "secret_token"]} />',
+  '<Run id="loud" command="loud" />',
+].join("\n\n")
+
+const served = (settings: SettingsChange) =>
+  serveEngine({
+    registry: REGISTRY,
+    appVersion: "0.31.0",
+    workingFolders: "/work",
+    stateFolders: "/state",
+    processEnvironment: {},
+  }).pipe(
+    Layer.provideMerge(testSettingsStore(settings)),
+    Layer.provide(testCredentialProviders({}, [])),
+    Layer.provide(testSessionStore()),
+    Layer.provide(makeTestFileSystem({ [RUNBOOK]: RUNBOOK_TEXT })),
+  )
+
+/** Agents may drive the app; their runs wait for the person's approval, as the setting's default has it. */
+const AGENTS: SettingsChange = { agentAccess: true }
+
+interface Harness {
+  readonly mcp: Client
+  /** The person's own client, for what only a person does: open, trust, type a secret. */
+  readonly person: <A, E>(command: (client: EngineClient) => Effect.Effect<A, E>) => Promise<A>
+}
+
+/** Runs `use` with an MCP client of the tools over an agent's engine client, and a person's client. */
+const withTools = (settings: SettingsChange, use: (harness: Harness) => Promise<void>) =>
+  Effect.runPromise(
+    Effect.gen(function* () {
+      const person = yield* makeInProcessClient("person")
+      const agent = yield* makeInProcessClient("agent")
+      const [clientSide, serverSide] = InMemoryTransport.createLinkedPair()
+      yield* Effect.promise(() => makeMcpServer(agent, "0.31.0").connect(serverSide))
+      const mcp = new Client({ name: "test", version: "0.0.0" })
+      yield* Effect.acquireRelease(
+        Effect.promise(() => mcp.connect(clientSide)),
+        () => Effect.promise(() => mcp.close()),
+      )
+      yield* Effect.tryPromise(() =>
+        use({ mcp, person: (command) => Effect.runPromise(command(person)) }),
+      )
+    }).pipe(Effect.scoped, Effect.provide(served(settings))),
+  )
+
+/** Opens the runbook as the person and trusts it: what the CLI does with the runbooks it is given. */
+const openTrusted = (client: EngineClient) =>
+  Effect.gen(function* () {
+    const result = yield* client.OpenSession({ path: RUNBOOK })
+    if (result._tag !== "Opened") throw new Error("the runbook did not open")
+    const { session } = result.session
+    yield* client.TrustSession({ session, hash: result.session.trust.hash })
+    return session
+  })
+
+const call = async (mcp: Client, name: string, args: Record<string, unknown>) => {
+  const result = await mcp.callTool({ name, arguments: args })
+  const content = result.content as ReadonlyArray<{ readonly type: string; readonly text: string }>
+  return {
+    isError: result.isError === true,
+    text: content.map((part) => part.text).join("\n"),
+    structured: result.structuredContent as Record<string, any> | undefined,
+  }
+}
+
+const blockId = Schema.decodeSync(BlockId)
+
+describe("the MCP tools", () => {
+  it("lists one tool per agent command, each taking no key its payload lacks and answering a result", async () => {
+    await withTools(AGENTS, async ({ mcp }) => {
+      const { tools } = await mcp.listTools()
+      const described = Object.values(TOOLS)
+      expect(tools.map((tool) => tool.name).sort()).toEqual(described.map((t) => t.name).sort())
+      for (const tool of tools) {
+        const descriptor = described.find((t) => t.name === tool.name)
+        expect(tool.title).toBe(descriptor?.title)
+        expect(tool.description).toBe(descriptor?.description)
+        expect(tool.inputSchema.additionalProperties).toBe(false)
+        // No struct, however deep, takes a key it does not name.
+        expect(JSON.stringify(tool.inputSchema)).not.toContain('"additionalProperties":true')
+        expect(tool.outputSchema?.required).toEqual(["result"])
+        expect(tool.annotations?.readOnlyHint).toBe(descriptor?.hints.readOnlyHint)
+        expect(tool.annotations?.destructiveHint).toBe(descriptor?.hints.destructiveHint)
+      }
+      // A command that answers nothing answers null.
+      const reset = tools.find((tool) => tool.name === "reset_block")
+      expect(reset?.outputSchema?.properties).toEqual({ result: { type: "null" } })
+    })
+  })
+
+  it("answers a success as { result }, its text the same JSON, and a typed error as { error }", async () => {
+    await withTools(AGENTS, async ({ mcp, person }) => {
+      const session = await person(openTrusted)
+      const listed = await call(mcp, "list_sessions", {})
+      expect(listed.isError).toBe(false)
+      expect(listed.structured).toEqual({
+        result: [{ session, name: "rb", path: RUNBOOK, blocks: 3 }],
+      })
+      expect(JSON.parse(listed.text)).toEqual(listed.structured)
+      expect(await call(mcp, "get_session", { session: "nope" })).toMatchObject({
+        isError: true,
+        structured: { error: { _tag: "UnknownSession", session: "nope" } },
+      })
+      expect(await call(mcp, "close_session", { session })).toMatchObject({
+        isError: true,
+        structured: {
+          error: { _tag: "Forbidden", command: "CloseSession", reason: "openedByPerson" },
+        },
+      })
+      expect((await call(mcp, "reset_block", { session, block: "greet" })).structured).toEqual({
+        result: null,
+      })
+    })
+  })
+
+  it("sends every call as an agent: with confirmAgentRuns on, a run waits for the person's approval", async () => {
+    await withTools(AGENTS, async ({ mcp, person }) => {
+      const session = await person(openTrusted)
+      const run = await call(mcp, "run_block", { session, block: "greet" })
+      expect(run.structured?.result._tag).toBe("AwaitingApproval")
+      const view = await call(mcp, "get_session", { session })
+      const greet = view.structured?.result.blocks.find(
+        (b: { block: string }) => b.block === "greet",
+      )
+      expect(greet?.approval).toEqual({
+        approval: run.structured?.result.approval,
+        block: "greet",
+        action: "run",
+      })
+      // No argument chooses who calls.
+      const claimed = await call(mcp, "run_block", { session, block: "greet", origin: "person" })
+      expect(claimed.isError).toBe(true)
+      expect(claimed.text).toContain("origin")
+    })
+  })
+
+  it("refuses arguments that do not decode before the engine sees them, naming each path and quoting no value", async () => {
+    await withTools(AGENTS, async ({ mcp, person }) => {
+      const session = await person(openTrusted)
+      const before = await person((client) => client.GetSession({ session }))
+      const malformed = await call(mcp, "set_inputs", {
+        session,
+        block: "config",
+        values: SECRET_TYPED,
+        token: SECRET_TYPED,
+      })
+      expect(malformed.isError).toBe(true)
+      expect(malformed.text).toContain("Input validation error")
+      expect(malformed.text).toContain("values")
+      expect(malformed.text).toContain("token")
+      const nested = await call(mcp, "act_on_block", {
+        session,
+        block: "config",
+        action: { _tag: "Cancel", password: SECRET_TYPED },
+      })
+      expect(nested.isError).toBe(true)
+      expect(nested.text).toContain("password")
+      const tooMany = await call(mcp, "set_inputs", {
+        session,
+        block: "config",
+        values: Object.fromEntries(Array.from({ length: 257 }, (_, i) => [`f${i}`, SECRET_TYPED])),
+      })
+      expect(tooMany.isError).toBe(true)
+      expect(tooMany.text).toContain("Expected at most 256 values, got 257.")
+      // A value of more elements than MCP_LIMITS.maxArgumentElements is refused before it is decoded.
+      const wide = await call(mcp, "set_inputs", {
+        session,
+        block: "config",
+        values: {
+          region: Array.from({ length: MCP_LIMITS.maxArgumentElements }, () => SECRET_TYPED),
+        },
+      })
+      expect(wide.isError).toBe(true)
+      expect(wide.text).toContain(
+        `more than the maximum of ${MCP_LIMITS.maxArgumentElements} elements`,
+      )
+      for (const refused of [malformed, nested, tooMany, wide]) {
+        expect(refused.text).not.toContain(SECRET_TYPED)
+        expect(JSON.stringify(refused.structured ?? {})).not.toContain(SECRET_TYPED)
+      }
+      expect(await person((client) => client.GetSession({ session }))).toEqual(before)
+    })
+  })
+
+  it("answers a result over MCP_LIMITS.maxResultChars as ResultTooLarge, naming its size", async () => {
+    await withTools(AGENTS, async ({ mcp, person }) => {
+      const session = await person(openTrusted)
+      await person((client) =>
+        Effect.andThen(client.RunBlock({ session, block: blockId("loud") }), () =>
+          client.WaitForBlock({ session, block: blockId("loud"), timeoutMillis: 10_000 }),
+        ),
+      )
+      const whole = await call(mcp, "get_block", { session, block: "loud", logLimit: 200 })
+      expect(whole.isError).toBe(true)
+      expect(whole.structured?.error).toMatchObject({
+        _tag: "ResultTooLarge",
+        limit: MCP_LIMITS.maxResultChars,
+      })
+      expect(whole.structured?.error.chars).toBeGreaterThan(MCP_LIMITS.maxResultChars)
+      const page = await call(mcp, "get_block", { session, block: "loud", logLimit: 10 })
+      expect(page.structured?.result.log.lines).toHaveLength(10)
+    })
+  })
+
+  it("holds no sensitive value in any result: a field's value and default, and an output, read through every tool", async () => {
+    await withTools({ agentAccess: true, confirmAgentRuns: false }, async ({ mcp, person }) => {
+      const session = await person(openTrusted)
+      await person((client) =>
+        Effect.gen(function* () {
+          yield* client.SetValues({
+            session,
+            block: blockId("config"),
+            values: { password: SECRET_FIELD },
+          })
+          yield* client.RunBlock({ session, block: blockId("config") })
+        }),
+      )
+      expect(
+        (await call(mcp, "run_block", { session, block: "greet" })).structured?.result,
+      ).toMatchObject({ _tag: "Started" })
+      const reads: Array<[string, Record<string, unknown>]> = [
+        ["list_sessions", {}],
+        ["get_session", { session }],
+        ["get_document", { session }],
+        ["get_outputs", { session }],
+        ["read_events", { session, limit: 1000 }],
+        ["get_settings", {}],
+        ["wait_for_block", { session, block: "greet", timeoutMillis: 10_000 }],
+        ...["config", "greet", "loud"].flatMap(
+          (block): Array<[string, Record<string, unknown>]> => [
+            ["get_block", { session, block, logLimit: 10 }],
+            ["get_script_files", { session, block }],
+          ],
+        ),
+        ["confirm_inputs", { session, block: "config" }],
+      ]
+      const seen: Array<string> = []
+      for (const [name, args] of reads) {
+        const { text, structured } = await call(mcp, name, args)
+        seen.push(text, JSON.stringify(structured ?? {}))
+      }
+      const all = seen.join("\n")
+      expect(all).toContain("greeting")
+      expect(all).toContain('"hi"')
+      for (const secret of [SECRET_FIELD, SECRET_OUTPUT]) expect(all).not.toContain(secret)
+    })
+  })
+
+  it("stops a command when the agent cancels its call, and answers a defect as a tool error", async () => {
+    let stopped = false
+    // Only the two commands this test sends; the tools reach no other.
+    const client = {
+      WaitForBlock: () =>
+        Effect.never.pipe(Effect.onInterrupt(() => Effect.sync(() => (stopped = true)))),
+      GetSettings: () => Effect.die(new Error("the settings store broke")),
+    } as unknown as EngineClient
+    const [clientSide, serverSide] = InMemoryTransport.createLinkedPair()
+    await makeMcpServer(client, "0.31.0").connect(serverSide)
+    const mcp = new Client({ name: "test", version: "0.0.0" })
+    await mcp.connect(clientSide)
+    try {
+      const cancel = new AbortController()
+      const waiting = mcp.callTool(
+        { name: "wait_for_block", arguments: { session: "s", block: "b" } },
+        { signal: cancel.signal },
+      )
+      await Bun.sleep(50)
+      cancel.abort()
+      expect(
+        await waiting.then(
+          () => "answered",
+          () => "cancelled",
+        ),
+      ).toBe("cancelled")
+      for (let i = 0; i < 100 && !stopped; i++) await Bun.sleep(10)
+      expect(stopped).toBe(true)
+      const broke = await call(mcp, "get_settings", {})
+      expect(broke.isError).toBe(true)
+      expect(broke.text).toContain("the settings store broke")
+    } finally {
+      await mcp.close()
+    }
+  })
+})
