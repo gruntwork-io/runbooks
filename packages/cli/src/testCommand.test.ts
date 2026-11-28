@@ -493,6 +493,24 @@ tests:
     expect(seen.runs).toBe(0)
   })
 
+  it("fails a fuzz value whose size is over its cap as its runbook's config test, at its line, drawing and running nothing", async () => {
+    runbook(
+      BUILD,
+      `version: 1\ntests:\n  - name: long\n    inputs:\n      config.region:\n        fuzz: { type: string, length: 1000000 }\n`,
+    )
+    const { code, stdout } = await runTest(["rb", "--output", "json"])
+    expect(code).toBe(1)
+    const report = decodeReport(JSON.parse(stdout))
+    expect(report.runbooks[0]?.tests.map((test) => [test.name, test.outcome])).toEqual([
+      ["config", "failed"],
+    ])
+    expect(report.runbooks[0]?.tests[0]?.message).toContain(
+      'rb/runbook_test.yml:6:31: tests[0].inputs["config.region"].fuzz.length: at most 1024',
+    )
+    expect(report.fuzzSeed).toBeUndefined()
+    expect(seen.runs).toBe(0)
+  })
+
   it("goes on to the other runbooks after one whose test file can't be loaded, and says so in JUnit", async () => {
     runbook(DEPLOY, "version: 1\ntests: nope\n", "a-broken")
     runbook(BUILD, BUILD_TEST, "b-good")
