@@ -51,6 +51,7 @@ import {
   SessionId,
   SessionView,
   SetValues,
+  ShownView,
   Settings,
   SettingsView,
   UnknownSequence,
@@ -1265,6 +1266,82 @@ describe("engine protocol", () => {
         event: { _tag: "ShownChanged", shown: { index: -1, title: "x" } },
       }),
     ).toThrow(/at \["event"\]\["shown"\]\["index"\]/)
+  })
+
+  it("carries a display block's markdown props as trees, written and filled, a value as text, through JSON", () => {
+    const span = { start: { line: 3, column: 1 }, end: { line: 3, column: 60 } }
+    // `**Deploy** to {{ .inputs.env }}`, filled with `[x](https://evil)`: the value is one text node's text.
+    const filled = {
+      type: "root",
+      children: [
+        {
+          type: "paragraph",
+          children: [
+            { type: "strong", children: [{ type: "text", value: "Deploy" }] },
+            { type: "text", value: " to [x](https://evil)" },
+          ],
+        },
+      ],
+    }
+    const written = {
+      type: "root",
+      children: [
+        {
+          type: "paragraph",
+          children: [
+            { type: "strong", children: [{ type: "text", value: "Deploy" }] },
+            { type: "text", value: " to {{ .inputs.env }}" },
+          ],
+        },
+      ],
+    }
+    const note = {
+      _tag: "Configured",
+      index: 0,
+      tag: "Note",
+      block: "Note",
+      class: "display",
+      span,
+      step: false,
+      effects: [],
+      props: { title: "**Deploy** to {{ .inputs.env }}" },
+      markdown: { title: written },
+    }
+    const block = Schema.toCodecJson(DocumentBlock)
+    const wire = JSON.parse(
+      JSON.stringify(Schema.encodeSync(block)(Schema.decodeUnknownSync(block)(note))),
+    )
+    expect(wire).toEqual(note)
+    // Only a display block draws markdown props.
+    expect(() =>
+      Schema.decodeUnknownSync(block)({
+        ...note,
+        class: "task",
+        tag: "Run",
+        block: "Run",
+        step: true,
+      }),
+    ).toThrow(/Expected markdown trees on a display block only/)
+    expect(() =>
+      Schema.decodeUnknownSync(block)({ ...note, markdown: { title: "**Deploy**" } }),
+    ).toThrow(/at \["markdown"\]\["title"\]/)
+
+    const shown = Schema.toCodecJson(ShownView)
+    const view = {
+      index: 0,
+      title: "**Deploy** to [x](https://evil)",
+      props: { title: "**Deploy** to [x](https://evil)" },
+      markdown: { title: filled },
+    }
+    const shownWire = JSON.parse(
+      JSON.stringify(Schema.encodeSync(shown)(Schema.decodeUnknownSync(shown)(view))),
+    )
+    expect(shownWire).toEqual(view)
+    // Trees go with the props they are of: props shown as written show their trees as written.
+    const { props: _, ...treesAlone } = view
+    expect(() => Schema.decodeUnknownSync(shown)(treesAlone)).toThrow(
+      /Expected markdown trees only with the props they are of/,
+    )
   })
 
   it("says a credential block's lifecycle started over, naming the block, through JSON", () => {

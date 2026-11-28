@@ -436,6 +436,22 @@ export const endWithExitCode = (exitCode: number): Stream.Stream<TaskEvent<never
 // `{{ end }}` in it as written, and its references still fill. A
 // reference with no value stays as written in text a block shows; in a
 // credential block's own props it fails the block (`CredentialBlock`).
+//
+// Markdown. A display block's markdown props (`DisplayBlock.markdown`)
+// reach the window as trees, which the core parses as it parses a field's
+// description (`markdownTree`): plain markdown, not MDX, where a tag is
+// text. A value filled into one is text in the tree, never markdown. The
+// fill chooses the author's text by its conditionals as for any text, and
+// leaves in each reference's place one character the author's text does
+// not hold (a hole), not its value. The parser reads that, each hole as a
+// letter, so the tree is the author's markdown alone. Then each hole in a
+// node's text, code, URL or label becomes its value, as it is. So a value
+// cannot open a link, an image, emphasis, a list or HTML, nor close the
+// author's: `[x](https://evil)`, `![](x.png)`, `**`, `<img>` and a blank
+// line are their characters. A value in the URL of the author's link or
+// image is part of that URL, which the window's link and asset rules
+// check as any URL. A reference with no value is a hole for its text as
+// written, so the tree has one shape with the value and without.
 
 // ---------------------------------------------------------------------------
 // The four block types
@@ -451,7 +467,19 @@ export interface DisplayBlock<P> extends BlockBase<P> {
   readonly class: "display"
   readonly provides: readonly []
   readonly effects: readonly []
+  /**
+   * The props whose text is markdown, each a string prop: the window draws
+   * each from its tree, with a filled value as text (Filling, above), not
+   * from the string. Every other prop shows as text. Absent: none.
+   */
+  readonly markdown?: ReadonlyArray<StringPropOf<P>>
 }
+
+/** A prop of `P` whose value, when it has one, is text. */
+export type StringPropOf<P> = {
+  readonly [K in keyof P]-?: NonNullable<P[K]> extends string ? K : never
+}[keyof P] &
+  string
 
 /**
  * Gives the runbook values. Edited by the person; done when submitted and

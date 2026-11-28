@@ -424,6 +424,20 @@ export const BlockView = Schema.Struct({
 export type BlockView = typeof BlockView.Type
 
 /**
+ * A display block's markdown props (`DisplayBlock.markdown` in the block
+ * contract), each as the tree the window walks, by prop name: the
+ * core parses it (`markdownTree`), as plain markdown, not MDX, as a
+ * field's description and an instruction's text step are, and the
+ * window only walks it. A value filled into one is text in the tree,
+ * never markdown (the contract's Filling): it adds no link, image or
+ * HTML. A prop the block's props leave out has none, and so does one
+ * that nests more than `MAX_NESTING` levels deep, which the window shows
+ * as its text in `props`.
+ */
+export const MarkdownTrees = Schema.Record(Schema.String, TreeNode)
+export type MarkdownTrees = typeof MarkdownTrees.Type
+
+/**
  * What a block shows, its text filled from what it reads now, as the
  * block contract's Filling says (blocks/core/contract.ts): references,
  * `{{ if }}` with `eq` and `ne`, and a sensitive value as `<redacted>`.
@@ -454,7 +468,20 @@ export const ShownView = Schema.Struct({
    * for any other class, whose view gets no props.
    */
   props: Schema.optionalKey(Schema.Json),
-})
+  /**
+   * With `props`, for a display block that names markdown props: their
+   * trees, filled (`MarkdownTrees`), which its view draws in place of
+   * `DocumentBlock.markdown`'s. Absent when `props` is: props its schema
+   * refuses filled show as written, their trees too.
+   */
+  markdown: Schema.optionalKey(MarkdownTrees),
+}).check(
+  Schema.makeFilter((shown: { readonly props?: unknown; readonly markdown?: unknown }) =>
+    shown.markdown === undefined || shown.props !== undefined
+      ? undefined
+      : "Expected markdown trees only with the props they are of.",
+  ),
+)
 export type ShownView = typeof ShownView.Type
 
 export const TrustState = Schema.Struct({
@@ -625,6 +652,12 @@ export const DocumentBlock = Schema.Union([
      */
     props: Schema.optionalKey(Schema.Json),
     /**
+     * For a display block that names markdown props, their trees as
+     * written (`MarkdownTrees`), which its view draws, or `ShownView`'s
+     * when its props read values. No other class has any.
+     */
+    markdown: Schema.optionalKey(MarkdownTrees),
+    /**
      * The files a task runs as scripts (the `File` sources of its block's
      * `scripts(props)`), in its block's order: names only, never their text,
      * which `GetScriptFiles` reads. Absent for a block with none. An inline
@@ -633,10 +666,17 @@ export const DocumentBlock = Schema.Union([
     scriptFiles: Schema.optionalKey(Schema.Array(RunbookPath)),
   }).check(
     Schema.makeFilter(
-      (block: { readonly class: BlockClass; readonly step: boolean; readonly nestedIn?: number }) =>
-        block.nestedIn === undefined || (block.class === "form" && !block.step)
-          ? undefined
-          : "Expected a form nested in a task to be a form that is no step.",
+      (block: {
+        readonly class: BlockClass
+        readonly step: boolean
+        readonly nestedIn?: number
+        readonly markdown?: MarkdownTrees
+      }) =>
+        block.nestedIn !== undefined && (block.class !== "form" || block.step)
+          ? "Expected a form nested in a task to be a form that is no step."
+          : block.markdown !== undefined && block.class !== "display"
+            ? "Expected markdown trees on a display block only."
+            : undefined,
     ),
   ),
   /**
