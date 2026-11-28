@@ -222,6 +222,8 @@ interface Walk {
   readonly framed: ReadonlySet<string>
   /** The key of each block's frame, by the block's index, for a block with an id. */
   readonly frameKeys: ReadonlyMap<number, string>
+  /** Whether paragraphs are drawn unwrapped, as in a prop's markdown (`InlineMarkdown`). */
+  readonly inline: boolean
 }
 
 function definitionsIn(tree: TreeNode): Walk["definitions"] {
@@ -290,8 +292,37 @@ export function Markdown({
     session,
     framed: framedIn(document.tree, document.blocks),
     frameKeys: frameKeysOf(document.blocks),
+    inline: false,
   }
   return render(document.tree, 0, walk)
+}
+
+/**
+ * A display block's markdown prop (`DisplayBlock.markdown`): `tree`, as
+ * `Markdown` draws a runbook's, its paragraphs unwrapped, as today's app's
+ * `InlineMarkdown` draws a prop's text. A prop's markdown holds no blocks.
+ */
+export function InlineMarkdown({
+  tree,
+  runbook,
+  session,
+}: {
+  readonly tree: TreeNode
+  /** The runbook file. */
+  readonly runbook: string
+  /** The id of the session that has it open. */
+  readonly session: string
+}) {
+  const walk: Walk = {
+    blocks: [],
+    definitions: definitionsIn(tree),
+    runbook,
+    session,
+    framed: new Set(),
+    frameKeys: new Map(),
+    inline: true,
+  }
+  return render(tree, 0, walk)
 }
 
 function children(tree: TreeNode, walk: Walk): ReactNode[] {
@@ -306,7 +337,11 @@ function render(tree: TreeNode, key: number, walk: Walk): ReactNode {
     case "tableCell":
       return <Fragment key={key}>{children(tree, walk)}</Fragment>
     case "paragraph":
-      return <p key={key}>{children(tree, walk)}</p>
+      return walk.inline ? (
+        <Fragment key={key}>{children(tree, walk)}</Fragment>
+      ) : (
+        <p key={key}>{children(tree, walk)}</p>
+      )
     case "heading":
       return createElement(`h${part.depth}`, { key }, children(tree, walk))
     case "blockquote":

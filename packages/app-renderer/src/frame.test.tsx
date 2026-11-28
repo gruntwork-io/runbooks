@@ -1,5 +1,6 @@
 import { afterAll, describe, expect, it } from "bun:test"
 import { Effect, Fiber, Queue, Schema } from "effect"
+import type { ReactNode } from "react"
 import { renderToStaticMarkup } from "react-dom/server"
 import type { View, ViewRequest } from "@runbooks/blocks/views"
 import {
@@ -9,6 +10,7 @@ import {
   DocumentView,
   SessionId,
   Settings,
+  type ShownView,
 } from "@runbooks/core/protocol"
 import { makeEngineClient } from "./engine.ts"
 import { dies, fails, fakeMain } from "./fakeMain.ts"
@@ -617,6 +619,108 @@ describe("a block's frame, as the engine has the block", () => {
     expect(shown).toContain('<span class="block-title">Plain {{.Names}}</span>')
     expect(shown).toContain('<p class="block-description">As is</p>')
     expect(shown).not.toContain(".outputs")
+  })
+
+  it("gives a display block's view each of its markdown props drawn inline: the engine's filled trees, the written ones where it filled none, and none where its shown props have none", () => {
+    const Toy: View<Schema.Json> = ({ markdown }) => (
+      <div className="toy">
+        {Object.entries<ReactNode>(markdown).map(([name, drawn]) => (
+          <span key={name} data-prop={name}>
+            {drawn}
+          </span>
+        ))}
+      </div>
+    )
+    const plain = (value: string): TreeNode => ({ type: "text", value })
+    const root = (...children: ReadonlyArray<TreeNode>): TreeNode => ({ type: "root", children })
+    const paragraph = (...children: ReadonlyArray<TreeNode>): TreeNode => ({
+      type: "paragraph",
+      children,
+    })
+    const strong = { type: "strong", children: [plain("Hi")] }
+    const note = (index: number, kind: string, tree: TreeNode) =>
+      placed({
+        index,
+        block: "Note",
+        class: "display",
+        step: false,
+        props: { kind },
+        markdown: { kind: tree },
+      })
+    const live = makeLiveStore()
+    live.set({
+      blocks: new Map(),
+      shown: new Map<number, ShownView>([
+        [
+          0,
+          {
+            index: 0,
+            props: { kind: "**Hi** [Ada](https://evil)" },
+            markdown: { kind: root(paragraph(strong, plain(" [Ada](https://evil)"))) },
+          },
+        ],
+        [2, { index: 2, props: { kind: "Refused" } }],
+      ]),
+    })
+    const following = { ...followingViews(), live }
+    const shown = renderToStaticMarkup(
+      <ViewsContext value={{ Note: Toy }}>
+        <FollowingContext value={following}>
+          <Markdown
+            document={{
+              tree: root(...[0, 1, 2].map((index) => ({ type: "block", index, children: [] }))),
+              blocks: [
+                note(
+                  0,
+                  "**Hi** {{ .inputs.name }}",
+                  root(paragraph(strong, plain(" {{ .inputs.name }}"))),
+                ),
+                note(
+                  1,
+                  "_As_ [written](https://example.com)\n\n[Twice][ref]\n\n[ref]: https://example.com/ref",
+                  root(
+                    paragraph({ type: "emphasis", children: [plain("As")] }, plain(" "), {
+                      type: "link",
+                      url: "https://example.com",
+                      children: [plain("written")],
+                    }),
+                    paragraph({
+                      type: "linkReference",
+                      identifier: "ref",
+                      label: "ref",
+                      referenceType: "full",
+                      children: [plain("Twice")],
+                    }),
+                    {
+                      type: "definition",
+                      identifier: "ref",
+                      label: "ref",
+                      url: "https://example.com/ref",
+                      title: null,
+                    },
+                  ),
+                ),
+                note(2, "{{ .inputs.refused }}", root(paragraph(plain("{{ .inputs.refused }}")))),
+              ],
+            }}
+            runbook={RUNBOOK}
+            session={SESSION}
+          />
+        </FollowingContext>
+      </ViewsContext>,
+    )
+    // The engine's tree: a value is text, however it reads as markdown.
+    expect(shown).toContain(
+      '<div class="toy"><span data-prop="kind"><strong>Hi</strong> [Ada](https://evil)</span></div>',
+    )
+    // As written, the author's links links, a reference one too, each paragraph unwrapped.
+    expect(shown).toContain(
+      '<div class="toy"><span data-prop="kind"><em>As</em> <a href="https://example.com/">written</a><a href="https://example.com/ref">Twice</a></span></div>',
+    )
+    // Props shown without a tree: the view draws the prop's text itself.
+    expect(shown).toContain('<div class="toy"></div>')
+    expect(shown).not.toContain("<p>")
+    expect(shown).not.toContain(".inputs")
   })
 })
 

@@ -77,7 +77,7 @@ import {
 } from "./following.ts"
 import { FormView } from "./formView.tsx"
 import { fieldLabel } from "./label.ts"
-import { linkTarget, Markdown } from "./markdown.tsx"
+import { InlineMarkdown, linkTarget, Markdown } from "./markdown.tsx"
 import { place } from "./place.ts"
 import { ScriptChange } from "./scriptChange.tsx"
 import { SourceView } from "./sourceView.tsx"
@@ -97,7 +97,8 @@ export const ViewsContext =
 
 /**
  * The block as it shows now: its title and description, and a display
- * block's props, as the engine filled them (`shown`), or as written.
+ * block's props and the trees of its markdown props, as the engine filled
+ * them (`shown`), or as written.
  */
 function filled(block: DocumentBlock, shown: ShownView | undefined): DocumentBlock {
   if (shown === undefined) return block
@@ -105,9 +106,24 @@ function filled(block: DocumentBlock, shown: ShownView | undefined): DocumentBlo
     ...(shown.title === undefined ? {} : { title: shown.title }),
     ...(shown.description === undefined ? {} : { description: shown.description }),
   }
-  return block._tag === "Configured" && shown.props !== undefined
-    ? { ...block, ...text, props: shown.props }
-    : { ...block, ...text }
+  if (block._tag !== "Configured" || shown.props === undefined) return { ...block, ...text }
+  // The trees the engine sent are of the props it sent: a prop it sent none for draws as text.
+  const shownProps = { ...text, props: shown.props, markdown: shown.markdown ?? {} }
+  return { ...block, ...shownProps }
+}
+
+/** Each of `block`'s markdown props that has a tree, drawn, for its own view (`ViewProps.markdown`). */
+function markdownOf(
+  block: Configured,
+  runbook: string,
+  session: string,
+): Readonly<Record<string, ReactNode>> {
+  return Object.fromEntries(
+    Object.entries(block.markdown ?? {}).map(([name, tree]) => [
+      name,
+      <InlineMarkdown key={name} tree={tree} runbook={runbook} session={session} />,
+    ]),
+  )
 }
 
 /** Whether instruction mode shows a block of `kind` as its instruction. */
@@ -323,6 +339,8 @@ export function BlockFrame({
                     fields={fields}
                     offers={!instructionMode}
                     onPage={onPage}
+                    runbook={runbook}
+                    session={session}
                   >
                     {children}
                   </Body>
@@ -536,6 +554,8 @@ function Body({
   fields,
   offers,
   onPage,
+  runbook,
+  session,
   children,
 }: {
   readonly block: Configured
@@ -549,13 +569,23 @@ function Body({
   readonly offers: boolean
   /** The ids of the blocks on the page, which a link to one scrolls to. */
   readonly onPage: ReadonlySet<string>
+  /** The runbook file. */
+  readonly runbook: string
+  /** The id of the session that has it open. */
+  readonly session: string
   readonly children: ReactNode
 }) {
   const Own = useContext(ViewsContext)[block.block]
   if (Own !== undefined && block.props !== undefined)
     return (
       <div className="block-body">
-        <Own props={block.props} status={view?.status} act={act} hidden={hidden}>
+        <Own
+          props={block.props}
+          markdown={markdownOf(block, runbook, session)}
+          status={view?.status}
+          act={act}
+          hidden={hidden}
+        >
           {children}
         </Own>
       </div>

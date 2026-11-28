@@ -21,6 +21,7 @@ import {
   isAlias,
   type TagsOfClass,
 } from "@runbooks/blocks-core/registry"
+import type { StringPropOf } from "@runbooks/blocks-core/contract"
 import type { BlockStatus } from "@runbooks/blocks-core/status"
 import type {
   ActOnCredential,
@@ -59,6 +60,13 @@ export interface Hidden {
 
 export interface ViewProps<P> {
   readonly props: P
+  /**
+   * Each of a display block's markdown props (`DisplayBlock.markdown`)
+   * that has a tree, rendered by the window's walk inline, its paragraphs
+   * unwrapped, as today's app's `InlineMarkdown` draws them. A view draws
+   * the prop's text from `props` where this has none.
+   */
+  readonly markdown: Readonly<Partial<Record<StringPropOf<P>, ReactNode>>>
   /** Absent for a display block, which has no lifecycle. */
   readonly status: BlockStatus | undefined
   readonly act: (request: ViewRequest) => void
