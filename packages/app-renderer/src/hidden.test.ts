@@ -207,7 +207,12 @@ describe("the window asking the engine to hide a key in a runbook", () => {
     ],
     [
       "it takes this window for an agent",
-      fails({ _tag: "Forbidden", command: "ChangeSettings", origin: "agent" }),
+      fails({
+        _tag: "Forbidden",
+        command: "ChangeSettings",
+        origin: "agent",
+        reason: "personOnly",
+      }),
     ],
     ["the call dies", dies({ name: "Error", message: "the settings could not be written" })],
   ])("keeps the settings it has, and fails nothing, when %s", async (_, answer) => {

@@ -209,7 +209,12 @@ describe("the settings store", () => {
         }).pipe(Effect.flip),
       "agent",
     )
-    expect(refused).toMatchObject({ _tag: "Forbidden", command: "ChangeSettings", origin: "agent" })
+    expect(refused).toMatchObject({
+      _tag: "Forbidden",
+      command: "ChangeSettings",
+      origin: "agent",
+      reason: "personOnly",
+    })
     expect(file.replaced).toEqual([])
   })
 

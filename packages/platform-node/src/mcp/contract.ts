@@ -1,0 +1,249 @@
+/**
+ * The MCP tools' contract. There is one tool per command of the engine
+ * protocol that an agent may send and that answers once, and the same tools
+ * whichever way an agent reaches the engine: `runbooks mcp` with the engine
+ * in its own process, over stdio; `runbooks mcp --app`, which forwards each
+ * call to the running app; and the app's own listener.
+ *
+ * - A tool's arguments are its command's payload, and its input schema is
+ *   the payload's, as JSON Schema, refusing a key the payload does not have.
+ *   A call whose arguments do not decode is refused before the engine sees
+ *   it, with every problem at its path, and no value under `values` quoted.
+ * - A result's `structuredContent` is `{ result }`, the command's success as
+ *   the protocol encodes it, and its output schema is that, so a field or an
+ *   event the protocol gains reaches the tools with no edit here. Its text
+ *   is the same JSON.
+ * - A command's error is a tool error, `isError` with `{ error }`: the
+ *   protocol's tagged error as it encodes it, or an `McpFault`. An expected
+ *   outcome, such as `Refused` or `AwaitingApproval`, is a result.
+ * - The transport, never the arguments, makes the caller an agent: each
+ *   server's engine client is made with origin "agent".
+ * - A command in `PERSON_ONLY`, and a stream, has no tool. `ReadEvents`
+ *   reads what `Events` streams, and `GetSettings` what `WatchSettings` does.
+ */
+import { Schema } from "effect"
+import type { Rpc, RpcSchema } from "effect/rpc"
+import {
+  APPROVED_CREDENTIAL_ACTIONS,
+  type EngineCommand,
+  type PersonOnly,
+  type ReadEvents,
+} from "@runbooks/core/protocol"
+
+/** The tag of each command in `R` that answers once. */
+type UnaryTag<R> =
+  R extends Rpc.Rpc<infer Tag, infer _P, infer Success, infer _E, infer _M, infer _R>
+    ? Success extends RpcSchema.Stream<infer _A, infer _X>
+      ? never
+      : Tag
+    : never
+
+/** The commands an agent's tools send. `ReadEvents` joins `EngineProtocol` with its engine. */
+export type AgentCommand = Exclude<UnaryTag<EngineCommand | typeof ReadEvents>, PersonOnly>
+
+/** MCP's tool annotations: hints a client may show the person or act on. */
+interface ToolHints {
+  readonly readOnlyHint: boolean
+  readonly destructiveHint: boolean
+  readonly idempotentHint: boolean
+  readonly openWorldHint: boolean
+}
+
+export interface ToolDescriptor {
+  /** The tool's name: decision 12's for the ten baseline commands, the tag in snake case for the rest. */
+  readonly name: string
+  readonly title: string
+  /** What an agent reads to choose the tool and its arguments. */
+  readonly description: string
+  readonly hints: ToolHints
+}
+
+const READ: ToolHints = {
+  readOnlyHint: true,
+  destructiveHint: false,
+  idempotentHint: true,
+  openWorldHint: false,
+}
+const ENTER: ToolHints = { ...READ, readOnlyHint: false }
+const RUNS: ToolHints = {
+  readOnlyHint: false,
+  destructiveHint: true,
+  idempotentHint: false,
+  openWorldHint: true,
+}
+
+const RUNS_FOR_REAL =
+  "It runs the block's scripts on the person's machine, with their environment and credentials: they can create, change or destroy real resources."
+
+/**
+ * What every tool whose command answers a union says of it, so that a
+ * variant the protocol gains needs no edit here: the output schema lists
+ * each.
+ */
+const TAGGED_RESULT = "The result's `_tag` says what happened; the output schema lists each."
+const AWAITING_APPROVAL =
+  "AwaitingApproval means the person approves or denies it in the window: follow with wait_for_block, or read_events for its ApprovalResolved."
+
+/** Every agent's tool. A command the protocol gains fails the build here until it has one. */
+export const TOOLS: { readonly [C in AgentCommand]: ToolDescriptor } = {
+  ListSessions: {
+    name: "list_sessions",
+    title: "List sessions",
+    description:
+      "The sessions open in the engine, in the order they were opened: each one's id, name, runbook path, title and number of blocks. Pass a session's id as `session` to the other tools.",
+    hints: READ,
+  },
+  OpenSession: {
+    name: "open_session",
+    title: "Open a runbook",
+    description:
+      "Opens the runbook at an absolute `path` in a session, or resumes its saved session. Nothing in a session runs until the person trusts the runbook as it is now, in the window: one you open is untrusted, unless they trusted this runbook, unchanged since, in a session saved before. `watch` is `off` (the default) or `notice`: a mode that reloads the runbook keeps its trust, so only the person chooses one.",
+    hints: ENTER,
+  },
+  CloseSession: {
+    name: "close_session",
+    title: "Close a session",
+    description:
+      "Closes a session you opened with open_session: it denies the approvals it holds, stops its runs, each with its grace, and ends its events. A session the person opened, in the window or for you, is theirs to close: yours is Forbidden, `openedByPerson`.",
+    hints: { ...ENTER, destructiveHint: true },
+  },
+  GetSession: {
+    name: "get_session",
+    title: "Show a session",
+    description:
+      "A session: whether it is trusted, its `sequence` (the `after` for read_events), and each block in order with its class, status, the approval it awaits, and the `actions` you may take on it now.",
+    hints: READ,
+  },
+  GetDocument: {
+    name: "get_document",
+    title: "Show a session's runbook",
+    description:
+      "The session's runbook as written, as the window draws it: its hash, its markdown as a tree, and each block in document order, with its index, tag, id, class and where it is written. It changes only with a DocumentChanged event, which renews every index.",
+    hints: READ,
+  },
+  GetBlock: {
+    name: "get_block",
+    title: "Show a block",
+    description:
+      "One block: its status, the approval it awaits, a page of its latest run's log (from `logOffset`, at most `logLimit` lines; `total` counts them), its outputs, a form's fields with their values, defaults, validations and whether you reviewed them, a credential block's state, and the files its run touched. Sensitive values are Hidden.",
+    hints: READ,
+  },
+  GetScriptFiles: {
+    name: "get_script_files",
+    title: "Show a block's scripts",
+    description:
+      "The text of the files a task runs as scripts, as the session holds them: what a run would run.",
+    hints: READ,
+  },
+  SetValues: {
+    name: "set_inputs",
+    title: "Fill in a form",
+    description:
+      "Enters `values` in a form, or a task's own form, by field name, as if typed. Each value you enter counts as reviewed. Returns each field's error, the values not entered and why, and the fields you have still not reviewed. Runs nothing: a form's values reach the blocks that read it once you run_block it, as its Submit button does.",
+    hints: ENTER,
+  },
+  ConfirmValues: {
+    name: "confirm_inputs",
+    title: "Confirm a form",
+    description:
+      "Accepts a form's values as shown, defaults included, as reviewed. Read each field's description first: a default can have consequences it explains. Runs nothing.",
+    hints: ENTER,
+  },
+  RunBlock: {
+    name: "run_block",
+    title: "Run a block",
+    description: `Runs a task, or submits a form: the block's main button. ${TAGGED_RESULT} A Refused result's \`reason\` says why, and what to do first. ${AWAITING_APPROVAL} ${RUNS_FOR_REAL}`,
+    hints: RUNS,
+  },
+  CancelBlock: {
+    name: "cancel_block",
+    title: "Stop a block",
+    description:
+      "Stops a task's run, and answers once it has ended, or withdraws a run that awaits approval.",
+    hints: ENTER,
+  },
+  ResetBlock: {
+    name: "reset_block",
+    title: "Reset a block",
+    description:
+      "Puts a block back to idle: withdraws its outputs, and a run that awaits approval.",
+    hints: ENTER,
+  },
+  WaitForBlock: {
+    name: "wait_for_block",
+    title: "Wait for a block",
+    description:
+      "Waits until a block is neither running nor awaiting approval, or `timeoutMillis` pass (at most 120000, 30000 if not given), then returns it as get_block does, with `timedOut`. Call it again while `timedOut` is true, with `logOffset` past the lines you have.",
+    hints: READ,
+  },
+  GetOutputs: {
+    name: "get_outputs",
+    title: "Show outputs",
+    description: "Every block's outputs so far, by block id. Sensitive outputs are Hidden.",
+    hints: READ,
+  },
+  ActOnCredential: {
+    name: "act_on_block",
+    title: "Act on a sign-in block",
+    description: `Takes an \`action\` on a credential block, one whose get_session \`actions\` hold \`credential\`: the input schema lists each action, and get_block's \`credential\` the block's state. ${APPROVED_CREDENTIAL_ACTIONS.join(", ")} (ChooseTarget once signed in) use or forget a login, so an agent's may await the person's approval. ${TAGGED_RESULT} ${AWAITING_APPROVAL} ${RUNS_FOR_REAL}`,
+    hints: RUNS,
+  },
+  ReadEvents: {
+    name: "read_events",
+    title: "Read a session's events",
+    description:
+      "The session's events after `after` (get_session's `sequence`, or a page's `next`), at most `limit`. With none yet, waits up to `timeoutMillis` for the next. An event names its block by id, or, for a block that may have none, by its index in get_document's `blocks`. ApprovalResolved says whether what you asked for was approved; `approved: false` means it did not start, whether the person denied it or it was withdrawn. The output schema lists every event.",
+    hints: READ,
+  },
+  GetSettings: {
+    name: "get_settings",
+    title: "Show settings",
+    description:
+      "The app's settings, among them `confirmAgentRuns` (whether your runs await the person's approval) and `instructionMode` (blocks show instructions and run nothing).",
+    hints: READ,
+  },
+}
+
+/** A fault of the MCP layer, not of the command. */
+export const McpFault = Schema.Union([
+  /** The result's JSON is longer than `MCP_LIMITS.maxResultChars`. Ask for less: a smaller `logLimit` or `limit`, one block. */
+  Schema.TaggedStruct("ResultTooLarge", { chars: Schema.Int, limit: Schema.Int }),
+  /** `runbooks mcp --app` found no app serving agents: it is not running, or agent access is off. */
+  Schema.TaggedStruct("AppUnavailable", { message: Schema.String }),
+])
+export type McpFault = typeof McpFault.Type
+
+export const MCP_LIMITS = {
+  /** The characters of a result's JSON. The message carries it twice, as structured content and as text. */
+  maxResultChars: 2_097_152,
+  /** The bytes of a request: an HTTP body, or a line on stdin. Today's server's and the SDK's default. */
+  maxRequestBytes: 4_194_304,
+  /** The values, keys and items of one call's arguments, as the SDK counts them. */
+  maxArgumentElements: 10_000,
+} as const
+
+/**
+ * Where the app listens while agent access is on: loopback only, as today.
+ * An app that is not packaged listens on `TEST_PORT_VARIABLE`'s port instead,
+ * 0 for any free one, so tests on one machine do not collide.
+ */
+export const DEFAULT_PORT = 47821
+export const MCP_PATH = "/mcp"
+export const TEST_PORT_VARIABLE = "RUNBOOKS_TEST_AGENT_PORT"
+
+/**
+ * The files the app writes in its user data folder while it listens, each
+ * readable by its owner only from the moment it is created, and removes when
+ * it stops listening and when it starts. `HEADERS_FILE` is today's, which a
+ * client's `headersHelper` reads; `ENDPOINT_FILE` is what `runbooks mcp
+ * --app` reads.
+ */
+export const HEADERS_FILE = "agent-mcp-headers.json"
+export const ENDPOINT_FILE = "agent-mcp.json"
+
+/** `ENDPOINT_FILE`: the URL the app listens on, and the headers a request carries. */
+export const AgentEndpoint = Schema.Struct({
+  url: Schema.String,
+  headers: Schema.Struct({ Authorization: Schema.String }),
+})
+export type AgentEndpoint = typeof AgentEndpoint.Type

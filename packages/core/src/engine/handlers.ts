@@ -30,7 +30,7 @@ const agentAccess = Layer.effect(
             return yield* effect
           case "agent":
             if (!(yield* settings.get).settings.agentAccess)
-              return yield* new Forbidden({ command: rpc._tag, origin })
+              return yield* new Forbidden({ command: rpc._tag, origin, reason: "agentAccessOff" })
             return yield* effect
         }
       }),

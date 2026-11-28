@@ -37,6 +37,7 @@ import {
   type ConfirmValues,
   type ListSessions,
   type OpenSession,
+  type Origin,
   type ReloadFiles,
   type ResetBlock,
   type ResolveApproval,
@@ -77,8 +78,8 @@ export interface EngineShape {
    * open already (open decision 18: one window); otherwise starts one.
    */
   readonly openSession: Command<typeof OpenSession, Caller>
-  /** Interrupts the session's runs and ends its event streams. */
-  readonly closeSession: Command<typeof CloseSession>
+  /** Interrupts the session's runs and ends its event streams. An agent closes only a session an agent opened. */
+  readonly closeSession: Command<typeof CloseSession, Caller>
   readonly listSessions: Effect.Effect<Rpc.Success<typeof ListSessions>>
   readonly getSession: Command<typeof GetSession>
   /** The document the session holds, with the errors the engine found in it. */
@@ -291,6 +292,8 @@ export class Engine extends Context.Service<Engine, EngineShape>()("@runbooks/co
             ),
         }
         const sessions = new Map<SessionId, Session>()
+        /** Who opened each open session: an agent closes only one an agent opened. */
+        const openers = new Map<SessionId, Origin>()
         /** Saved sessions an open is resuming now, so a second open at once starts a new one. */
         const resuming = new Set<SessionId>()
 
@@ -365,6 +368,7 @@ export class Engine extends Context.Service<Engine, EngineShape>()("@runbooks/co
           saved: Option.Option<SavedSession>,
           id: SessionId,
           watch: WatchMode,
+          opener: Origin,
         ) {
           const { document } = loaded
           const firstSequence = Option.match(saved, {
@@ -403,6 +407,7 @@ export class Engine extends Context.Service<Engine, EngineShape>()("@runbooks/co
             ...watcherOf(file, watch),
           })
           sessions.set(session.id, session)
+          openers.set(session.id, opener)
           // Trust comes back only for the content it was given for: `trust` refuses another hash.
           const trusted = Option.flatMap(saved, (found) => found.trusted)
           if (Option.isSome(trusted)) yield* session.trust(trusted.value, runner)
@@ -433,7 +438,11 @@ export class Engine extends Context.Service<Engine, EngineShape>()("@runbooks/co
             const { origin } = yield* Caller
             // A reload keeps the session's trust, so only a person chooses a mode that reloads.
             if (origin !== "person" && (watch === "runbook" || watch === "runbookAndFiles"))
-              return yield* new Forbidden({ command: "OpenSession", origin })
+              return yield* new Forbidden({
+                command: "OpenSession",
+                origin,
+                reason: "watchReloads",
+              })
             // A transport decodes the payload; an in-process caller may not.
             if (!isAbsolute(file))
               return yield* unreadable(file, `${file} is not an absolute path.`)
@@ -452,19 +461,29 @@ export class Engine extends Context.Service<Engine, EngineShape>()("@runbooks/co
               onSome: (found) => found.id,
             })
             return yield* Effect.ensuring(
-              opened(file, result, saved, id, watch ?? "off"),
+              opened(file, result, saved, id, watch ?? "off", origin),
               Effect.sync(() => resuming.delete(id)),
             )
           }),
 
           closeSession: Effect.fn("Engine.closeSession")(function* ({ session }) {
+            const { origin } = yield* Caller
             const found = yield* lookup(session)
+            if (origin === "agent" && openers.get(session) !== "agent")
+              return yield* new Forbidden({
+                command: "CloseSession",
+                origin,
+                reason: "openedByPerson",
+              })
             // Forgotten once its close begins, however this call ends. One cancelled
             // before it began leaves the session open, to be closed again.
             yield* Effect.ensuring(
               found.close,
               Effect.sync(() => {
-                if (found.closing()) sessions.delete(session)
+                if (found.closing()) {
+                  sessions.delete(session)
+                  openers.delete(session)
+                }
               }),
             )
           }),
@@ -482,7 +501,7 @@ export class Engine extends Context.Service<Engine, EngineShape>()("@runbooks/co
           trustSession: Effect.fn("Engine.trustSession")(function* ({ session, hash }) {
             const { origin } = yield* Caller
             if (origin !== "person")
-              return yield* new Forbidden({ command: "TrustSession", origin })
+              return yield* new Forbidden({ command: "TrustSession", origin, reason: "personOnly" })
             return yield* (yield* lookup(session)).trust(hash, runner)
           }),
 
@@ -527,7 +546,8 @@ export class Engine extends Context.Service<Engine, EngineShape>()("@runbooks/co
 
           reloadFiles: Effect.fn("Engine.reloadFiles")(function* ({ session, block, hash }) {
             const { origin } = yield* Caller
-            if (origin !== "person") return yield* new Forbidden({ command: "ReloadFiles", origin })
+            if (origin !== "person")
+              return yield* new Forbidden({ command: "ReloadFiles", origin, reason: "personOnly" })
             return yield* (yield* lookup(session)).reloadFiles(block, hash)
           }),
 
@@ -561,7 +581,11 @@ export class Engine extends Context.Service<Engine, EngineShape>()("@runbooks/co
           }) {
             const { origin } = yield* Caller
             if (origin !== "person")
-              return yield* new Forbidden({ command: "ResolveApproval", origin })
+              return yield* new Forbidden({
+                command: "ResolveApproval",
+                origin,
+                reason: "personOnly",
+              })
             return yield* (yield* lookup(session)).resolveApproval(approval, approve)
           }),
 

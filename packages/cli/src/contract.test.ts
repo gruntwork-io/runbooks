@@ -201,8 +201,42 @@ describe("runbooks validate and mcp", () => {
     ])
   })
 
-  it("serves MCP headless by default", async () => {
-    expect((await run(["mcp"])).calls[0]).toEqual({ command: "mcp", args: { app: false } })
+  it("serves MCP headless by default, with the runbooks it is given", async () => {
+    expect((await run(["mcp"])).calls[0]).toEqual({
+      command: "mcp",
+      args: { runbooks: [], app: false, userDataDir: Option.none() },
+    })
+    expect((await run(["mcp", "./a/runbook.mdx", "./b/runbook.mdx"])).calls[0]).toEqual({
+      command: "mcp",
+      args: {
+        runbooks: ["./a/runbook.mdx", "./b/runbook.mdx"],
+        app: false,
+        userDataDir: Option.none(),
+      },
+    })
+  })
+
+  it("attaches to the app with --app or RUNBOOKS_APP, the flag winning", async () => {
+    const app = async (argv: ReadonlyArray<string>, env?: Record<string, string>) =>
+      (await run(["mcp", ...argv], env)).calls[0]?.args
+    expect(await app([], { RUNBOOKS_APP: "true" })).toMatchObject({ app: true })
+    expect(await app(["--app=false"], { RUNBOOKS_APP: "true" })).toMatchObject({ app: false })
+    expect(await app([], { RUNBOOKS_APP: "false" })).toMatchObject({ app: false })
+  })
+
+  it("attaches to the app with --app, in the user data folder --user-data-dir or its variable names", async () => {
+    expect((await run(["mcp", "--app", "--user-data-dir", "/tmp/ud"])).calls[0]).toEqual({
+      command: "mcp",
+      args: { runbooks: [], app: true, userDataDir: Option.some("/tmp/ud") },
+    })
+    const env = { RUNBOOKS_USER_DATA_DIR: "/tmp/env" }
+    expect((await run(["mcp", "--app"], env)).calls[0]).toEqual({
+      command: "mcp",
+      args: { runbooks: [], app: true, userDataDir: Option.some("/tmp/env") },
+    })
+    expect(
+      (await run(["mcp", "--app", "--user-data-dir", "/tmp/flag"], env)).calls[0],
+    ).toMatchObject({ args: { userDataDir: Option.some("/tmp/flag") } })
   })
 })
 

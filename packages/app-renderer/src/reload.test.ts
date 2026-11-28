@@ -143,7 +143,7 @@ describe("the window asking the engine to reload a block's files", () => {
     ],
     [
       "it takes this window for an agent",
-      fails({ _tag: "Forbidden", command: "ReloadFiles", origin: "agent" }),
+      fails({ _tag: "Forbidden", command: "ReloadFiles", origin: "agent", reason: "personOnly" }),
       "The engine doesn't take reloads from this window, so nothing was reloaded.",
     ],
     [
