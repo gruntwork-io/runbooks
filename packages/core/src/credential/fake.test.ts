@@ -666,16 +666,16 @@ describe("the engine, against the fake", () => {
   })
 })
 
-/** The fake in memory, with a filesystem of its own for each case. */
+/** The fake in memory, with a filesystem of its own for each case, and a HOME in it. */
 const openFake = async () => {
-  const fs = testFileSystem({}, [])
+  const fs = testFileSystem({}, ["/home/contract"])
   return {
     layer: Layer.merge(
       fakeCredentialProviders({ fake: FAKE_SCRIPT }),
       Layer.succeed(FileSystem, fs),
     ).pipe(Layer.provide(Layer.succeed(FileSystem, fs))),
     provider: "fake",
-    config: config(),
+    config: config({ HOME: "/home/contract" }),
     release: async () => {},
   }
 }

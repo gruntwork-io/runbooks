@@ -13,18 +13,29 @@
  * tagged `[account]` in its name; a subject without account scenarios
  * does not register it, so a job without credentials runs the rest. The
  * refresh case there also needs the `refreshable` scenario, and the
- * requirement case the `requirementNotMet` one.
+ * requirement case the `requirementNotMet` one. Each entry of
+ * `detections` registers `[account] detects <name>`, and each of
+ * `signIns` the sign-in cases `signIn` has.
+ *
+ * A scenario holds secrets: the suite checks the scenarios before it
+ * registers a case, naming each problem at its path and quoting no value
+ * (a test's name may hold none of them), and it hides every value the
+ * scenarios give from what any case reports or throws (`hiddenIn`).
  */
 import { describe, expect, it } from "bun:test"
+import path from "node:path"
 import {
+  Cause,
   Clock,
   DateTime,
   Effect,
+  Exit,
   type Layer,
   Option,
   Redacted,
   Result,
   Schema,
+  SchemaIssue,
   type Scope,
   Stream,
 } from "effect"
@@ -32,22 +43,261 @@ import { type CredentialError, Requirement } from "@runbooks/blocks-core/contrac
 import { EXPIRY_WARNING_MILLIS } from "../credential/lifecycle.ts"
 import {
   type Constraints,
+  type CredentialEnv,
   type CredentialProvider,
   CredentialProviders,
   type ProviderConfig,
+  type ProviderInfo,
+  type ResolvedSource,
 } from "../credential/provider.ts"
 import { stringsIn } from "../credential/plugin.ts"
 import { isOwnerOnly, prepareStateDir } from "../credential/stateDir.ts"
 import { FileSystem, type FileSystemShape } from "../services/FileSystem.ts"
 
+/** A name a shell can set. */
+const ENV_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/
+
+/** The shortest value the suite hides from what it reports, as the credential client looks for a secret. */
+const MIN_HIDDEN = 8
+/** A run of the characters tokens, keys and paths are made of. */
+const TOKEN_RUN = new RegExp(`[A-Za-z0-9+/=_.~-]{${MIN_HIDDEN},}`, "g")
+/** What stands for a hidden value in a report. */
+const HIDDEN = "[hidden]"
+/** What `${HOME}` in a scenario stands for: the case's HOME. */
+const HOME_VARIABLE = "${HOME}"
+
+/** A case's name, printed as part of a test's: one line, no space at either end. */
+const CaseName = Schema.String.check(
+  Schema.makeFilter((name) =>
+    name !== "" && name.trim() === name && !/[\r\n]/.test(name)
+      ? undefined
+      : "a name on one line, with no space at either end",
+  ),
+)
+
+/** A record of strings whose every key `check` takes, each refused at its key. */
+const KeyedStrings = (check: (key: string) => string | undefined) =>
+  Schema.Record(Schema.String, Schema.String).check(
+    Schema.makeFilter((record: { readonly [key: string]: string }) =>
+      Object.keys(record).flatMap((key) => {
+        const issue = check(key)
+        return issue === undefined ? [] : [{ path: [key], issue }]
+      }),
+    ),
+  )
+
+/** A variable a case sets. HOME is the case's own: a value names a path under it as `${HOME}/…`. */
+const envNameIssue = (name: string) =>
+  !ENV_NAME.test(name)
+    ? "a name a shell can set"
+    : name === "HOME"
+      ? "a name other than HOME, which is the case's own: name a path under it as ${HOME}/..."
+      : undefined
+
+/** A file under the case's HOME: relative, its parts split by `/`, none of them empty, `.` or `..`. */
+const homePathIssue = (file: string) =>
+  !file.startsWith("/") &&
+  !/^[A-Za-z]:/.test(file) &&
+  !file.includes("\\") &&
+  file.split("/").every((part) => part !== "" && part !== "." && part !== "..")
+    ? undefined
+    : "a path relative to the case's HOME, its parts split by /, none of them empty, . or .."
+
+/** What a case sets up before its provider starts. */
+const setupFields = {
+  /**
+   * Merged over the case's environment, the one the provider runs with.
+   * `${HOME}` in a value is the case's HOME.
+   */
+  environment: Schema.optionalKey(KeyedStrings(envNameIssue)),
+  /**
+   * Written under the case's HOME, by path, owner-only, before the
+   * provider is configured, `${HOME}` in the text being the case's HOME.
+   * signOut must leave each byte for byte.
+   */
+  files: Schema.optionalKey(KeyedStrings(homePathIssue)),
+}
+
 /** One sign-in: a method, what is typed into its fields, and the block's pins and requirements. */
 export const ContractSignIn = Schema.Struct({
   method: Schema.String,
+  /** `${HOME}` in a field is the case's HOME, as in `environment`. */
   fields: Schema.Record(Schema.String, Schema.String),
   pins: Schema.optionalKey(Schema.Record(Schema.String, Schema.String)),
   requirements: Schema.optionalKey(Schema.Array(Requirement)),
 })
 export type ContractSignIn = typeof ContractSignIn.Type
+
+/**
+ * A detection source as the engine resolves it (`ResolvedSource`), in
+ * JSON: an `env` source's prefix is absent for none, and a `values`
+ * entry is its value and whether it is a secret. `${HOME}` in a value is
+ * the case's HOME.
+ */
+const ContractSource = Schema.Union([
+  Schema.Struct({ kind: Schema.Literal("env"), prefix: Schema.optionalKey(Schema.String) }),
+  Schema.Struct({
+    kind: Schema.Literal("values"),
+    values: Schema.Record(
+      Schema.String,
+      Schema.Struct({ value: Schema.String, secret: Schema.Boolean }),
+    ),
+    from: Schema.NonEmptyString,
+  }),
+  Schema.Struct({ kind: Schema.Literal("named"), name: Schema.NonEmptyString }),
+])
+type ContractSource = typeof ContractSource.Type
+
+/** The values a scenario entry gives that may be secret: what the suite hides of it. */
+interface Given {
+  readonly fields?: { readonly [name: string]: string }
+  readonly environment?: { readonly [name: string]: string }
+  readonly files?: { readonly [file: string]: string }
+  readonly sources?: ReadonlyArray<ContractSource>
+}
+
+/** Every value `entry` gives that may be secret, whole: fields, variables, files, secret values. */
+const givenBy = (entry: Given): ReadonlyArray<string> => [
+  ...Object.values(entry.fields ?? {}),
+  ...Object.values(entry.environment ?? {}),
+  ...Object.values(entry.files ?? {}),
+  ...(entry.sources ?? []).flatMap((source) =>
+    source.kind === "values"
+      ? Object.values(source.values).flatMap(({ value, secret }) => (secret ? [value] : []))
+      : [],
+  ),
+]
+
+/** Every value `entry` gives, in which `${HOME}` is the case's HOME: `givenBy`'s, and a values source's values that are not secret. */
+const expandedBy = (entry: Given): ReadonlyArray<string> => [
+  ...givenBy(entry),
+  ...(entry.sources ?? []).flatMap((source) =>
+    source.kind === "values" ? Object.values(source.values).map(({ value }) => value) : [],
+  ),
+]
+
+/**
+ * What the suite hides in what it reports of a case: each of `given` and
+ * each run of token characters in it, of 8 characters or more, longest
+ * first. A provider may quote a part of a file, a key from an ini or a
+ * token from a JSON document, so the runs go too.
+ */
+const hiddenIn = (given: ReadonlyArray<string>): ReadonlyArray<string> =>
+  [...new Set(given.flatMap((text) => [text, ...(text.match(TOKEN_RUN) ?? [])]))]
+    .filter((text) => text.length >= MIN_HIDDEN)
+    .sort((a, b) => b.length - a.length)
+
+const hide = (text: string, hidden: ReadonlyArray<string>) =>
+  hidden.reduce((shown, value) => shown.replaceAll(value, HIDDEN), text)
+
+/** The scenarios as the name check reads them. */
+interface GivenScenarios {
+  readonly invalidSignIns: ReadonlyArray<Given>
+  readonly waitingSignIn: Given
+  readonly account?: {
+    readonly signIn: Given
+    readonly pinMismatch: Given
+    readonly requirementNotMet?: Given
+    readonly expired: Given
+    readonly refreshable?: Given
+    readonly detections?: ReadonlyArray<Given & { readonly name: string }>
+    readonly signIns?: ReadonlyArray<Given & { readonly name: string }>
+  }
+}
+
+/** Every value any entry of the scenarios gives that may be secret. */
+const givenByScenarios = (scenarios: GivenScenarios): ReadonlyArray<string> => {
+  const { account } = scenarios
+  return [
+    ...scenarios.invalidSignIns,
+    scenarios.waitingSignIn,
+    account?.signIn,
+    account?.pinMismatch,
+    account?.requirementNotMet,
+    account?.expired,
+    account?.refreshable,
+    ...(account?.signIns ?? []),
+    ...(account?.detections ?? []),
+  ].flatMap((entry) => (entry === undefined ? [] : givenBy(entry)))
+}
+
+/**
+ * A name is printed with its test: it may hold none of the values any
+ * entry of the scenarios gives, nor a run of token characters in one.
+ */
+const namesHoldNoValue = Schema.makeFilter((scenarios: GivenScenarios) => {
+  const { account } = scenarios
+  if (account === undefined) return undefined
+  const hidden = hiddenIn(givenByScenarios(scenarios))
+  return (["detections", "signIns"] as const).flatMap((list) =>
+    (account[list] ?? []).flatMap(({ name }, index) =>
+      hidden.some((value) => name.includes(value))
+        ? [
+            {
+              path: ["account", list, index, "name"],
+              issue:
+                "a name holding none of the scenarios' values, nor a run of 8 or more token characters in one, since the test's name is printed",
+            },
+          ]
+        : [],
+    ),
+  )
+})
+
+/** Each entry's name once, since each names a test. */
+const namesOnce = Schema.makeFilter((entries: ReadonlyArray<{ readonly name: string }>) =>
+  entries.flatMap(({ name }, index) =>
+    entries.findIndex((other) => other.name === name) < index
+      ? [{ path: [index, "name"], issue: "a name no entry before it has" }]
+      : [],
+  ),
+)
+
+/** A login's source when found in `source`, as `Detected.source` says: env, a named source's name, or a values source's `from`. */
+const foundIn = (source: ContractSource) =>
+  source.kind === "env" ? "env" : source.kind === "named" ? source.name : source.from
+
+/** `expect.source` is one its sources gives, so a provider that answers another fails its case. */
+const expectsAGivenSource = Schema.makeFilter(
+  (detection: {
+    readonly sources: ReadonlyArray<ContractSource>
+    readonly expect: { readonly source: string }
+  }) =>
+    detection.sources.some((source) => foundIn(source) === detection.expect.source)
+      ? []
+      : [
+          {
+            path: ["expect", "source"],
+            issue:
+              "a source it gives: env for an env source, whatever its prefix, a named source's name, or a values source's from",
+          },
+        ],
+)
+
+/** A detection path: the sources detect is given, what is set up for it, and what it must find. */
+export const ContractDetection = Schema.Struct({
+  /** Its case is `[account] detects <name>`. */
+  name: CaseName,
+  /** In order, as the engine passes them. */
+  sources: Schema.Array(ContractSource).check(Schema.isMinLength(1)),
+  pins: Schema.optionalKey(Schema.Record(Schema.String, Schema.String)),
+  requirements: Schema.optionalKey(Schema.Array(Requirement)),
+  ...setupFields,
+  /** The source the login must be found in, and its identity's method when given. */
+  expect: Schema.Struct({
+    source: Schema.NonEmptyString,
+    method: Schema.optionalKey(Schema.NonEmptyString),
+  }),
+}).check(expectsAGivenSource)
+export type ContractDetection = typeof ContractDetection.Type
+
+/** A sign-in beside `signIn`, with what is set up for it: its cases are `signIn`'s, named for it. */
+export const ContractNamedSignIn = Schema.Struct({
+  name: CaseName,
+  ...ContractSignIn.fields,
+  ...setupFields,
+})
+export type ContractNamedSignIn = typeof ContractNamedSignIn.Type
 
 /** What the suite signs in with, for one provider. */
 export const ContractScenarios = Schema.Struct({
@@ -82,10 +332,46 @@ export const ContractScenarios = Schema.Struct({
       refreshable: Schema.optionalKey(ContractSignIn),
       /** The names env returns that hold secrets: each must be marked sensitive. */
       secretNames: Schema.Array(Schema.String),
+      /** Each detection path the provider reads: each registers `[account] detects <name>`. */
+      detections: Schema.optionalKey(Schema.Array(ContractDetection).check(namesOnce)),
+      /** More sign-ins, each checked as `signIn` is. */
+      signIns: Schema.optionalKey(Schema.Array(ContractNamedSignIn).check(namesOnce)),
     }),
   ),
-})
+}).check(namesHoldNoValue)
 export type ContractScenarios = typeof ContractScenarios.Type
+
+const formatIssue = SchemaIssue.makeFormatterStandardSchemaV1()
+
+/** `account.detections[0].expect`, for a path the formatter gives. */
+const pathText = (at: ReadonlyArray<PropertyKey | { readonly key: PropertyKey }>) =>
+  at
+    .map((segment) => (typeof segment === "object" ? segment.key : segment))
+    .map((key, index) =>
+      typeof key === "number" ? `[${key}]` : `${index === 0 ? "" : "."}${String(key)}`,
+    )
+    .join("")
+
+/**
+ * `input` decoded by `schema`, keys closed, or an error that names each
+ * problem at its path, `where` first. It quotes no value: a scenario
+ * holds secrets.
+ */
+export function decodeScenarios<S>(
+  schema: Schema.Codec<S, unknown>,
+  input: unknown,
+  where: string,
+): S {
+  const decoded = Schema.decodeUnknownResult(schema)(input, {
+    errors: "all",
+    onExcessProperty: "error",
+  })
+  if (Result.isSuccess(decoded)) return decoded.success
+  const problems = formatIssue(decoded.failure.issue).issues.map(
+    ({ path: at = [], message }) => `${at.length === 0 ? "(the file)" : pathText(at)}: ${message}`,
+  )
+  throw new Error(`${where} holds scenarios the contract suite refuses:\n${problems.join("\n")}`)
+}
 
 /** One provider for one case, and how to release what it used. */
 export interface OpenedSubject {
@@ -111,10 +397,10 @@ export interface CredentialSubject {
   readonly scenarios: ContractScenarios
 }
 
-/** A name a shell can set. */
-const ENV_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/
-
-const constraintsOf = (signIn: ContractSignIn): Constraints => ({
+const constraintsOf = (signIn: {
+  readonly pins?: ContractSignIn["pins"]
+  readonly requirements?: ContractSignIn["requirements"]
+}): Constraints => ({
   pins: signIn.pins ?? {},
   requirements: signIn.requirements ?? [],
 })
@@ -137,45 +423,389 @@ const kindOf = <A>(effect: Effect.Effect<A, CredentialError>) =>
 const duplicatesOf = (names: ReadonlyArray<string>) =>
   names.filter((name, index) => names.indexOf(name) !== index)
 
-export function credentialProviderContract(name: string, subject: CredentialSubject): void {
+/** What a case set up, for the case to use and check. */
+interface CaseContext {
+  readonly provider: CredentialProvider
+  readonly files: FileSystemShape
+  readonly stateDir: string
+  /** `text` with `${HOME}` as the case's HOME. */
+  readonly expand: (text: string) => string
+  /** A problem for each file the case wrote under HOME that is not there byte for byte as written. */
+  readonly homeChanged: Effect.Effect<ReadonlyArray<string>>
+  /** `text` with every value the scenarios give hidden (`hiddenIn`). */
+  readonly hide: (text: string) => string
+}
+
+/**
+ * Runs `use` on a fresh provider of `subject`: the case's environment
+ * with `setup`'s over it, `setup`'s files written under the case's HOME
+ * owner-only, and the state folder made owner-only, before the provider
+ * is configured. A failure fails the promise with what it said, and
+ * every value the scenarios give hidden, as given and with `${HOME}` as
+ * the case's HOME (`hiddenIn`).
+ */
+export const withCase = async <A>(
+  subject: CredentialSubject,
+  reach: Reach,
+  use: (context: CaseContext) => Effect.Effect<A, unknown, Scope.Scope>,
+  setup: Given = {},
+): Promise<A> => {
+  const opened = await subject.open(reach)
+  const home = Option.map(
+    Option.fromUndefinedOr(opened.config.environment.get("HOME")),
+    Redacted.value,
+  )
+  const expand = (text: string) =>
+    Option.match(home, { onNone: () => text, onSome: (dir) => text.replaceAll(HOME_VARIABLE, dir) })
+  const environment = Object.entries(setup.environment ?? {})
+  const written = Object.entries(setup.files ?? {})
+  const given = givenByScenarios(subject.scenarios)
+  const hidden = hiddenIn([...given, ...given.map(expand)])
+  const hideAll = (text: string) => hide(text, hidden)
+  try {
+    if (
+      Option.isNone(home) &&
+      (written.length > 0 || expandedBy(setup).some((text) => text.includes(HOME_VARIABLE)))
+    )
+      throw new Error("The subject gives the case no HOME, which its files and ${HOME} need.")
+    const exit = await Effect.runPromiseExit(
+      Effect.scoped(
+        Effect.gen(function* () {
+          const files = yield* FileSystem
+          const homeDir = Option.getOrElse(home, () => "")
+          for (const [file, content] of written) {
+            const at = path.join(homeDir, file)
+            yield* files.mkdir(path.dirname(at), { recursive: true, mode: 0o700 })
+            yield* files.writeFile(at, expand(content), { mode: 0o600 })
+          }
+          const homeChanged = Effect.map(
+            Effect.forEach(written, ([file, content]) =>
+              Effect.match(files.readFileBuffer(path.join(homeDir, file)), {
+                onFailure: () => [`${file} under HOME is gone`],
+                onSuccess: (bytes) =>
+                  bytes.equals(Buffer.from(expand(content), "utf8"))
+                    ? []
+                    : [`${file} under HOME is not as the case wrote it`],
+              }),
+            ),
+            (problems) => problems.flat(),
+          )
+          const { stateDir } = opened.config
+          yield* prepareStateDir(stateDir)
+          const providers = yield* CredentialProviders
+          const provider = yield* providers.open(opened.provider, {
+            ...opened.config,
+            environment: new Map([
+              ...opened.config.environment,
+              ...environment.map(([name, value]) => [name, Redacted.make(expand(value))] as const),
+            ]),
+          })
+          return yield* use({ provider, files, stateDir, expand, homeChanged, hide: hideAll })
+        }),
+      ).pipe(Effect.provide(opened.layer)),
+    )
+    if (Exit.isSuccess(exit)) return exit.value
+    throw new Error(hideAll(Cause.pretty(exit.cause)))
+  } finally {
+    await opened.release()
+  }
+}
+
+/** The problems an account case found, each with every value the scenarios give hidden. */
+const problemsOf = (
+  subject: CredentialSubject,
+  setup: Given,
+  use: (context: CaseContext) => Effect.Effect<ReadonlyArray<string>, unknown, Scope.Scope>,
+): Promise<ReadonlyArray<string>> =>
+  withCase(
+    subject,
+    "account",
+    (context) => Effect.map(use(context), (problems) => problems.map(context.hide)),
+    setup,
+  )
+
+/** The problem a call's typed failure is, or what it succeeded with. */
+const answerOf = <A>(what: string, effect: Effect.Effect<A, CredentialError>) =>
+  Effect.map(Effect.result(effect), (result) =>
+    Result.isSuccess(result)
+      ? Result.succeed(result.success)
+      : Result.fail(`${what} answered ${result.failure.kind}: ${result.failure.message}`),
+  )
+
+/** The secrets a sign-in types: what it puts in its method's secret fields. */
+const typedSecrets = (provider: CredentialProvider, signIn: ContractSignIn) =>
+  Effect.map(provider.describe, (info) => {
+    const method = info.methods.find((offered) => offered.name === signIn.method)
+    return (method?.fields ?? []).flatMap((field) => {
+      const value = signIn.fields[field.name]
+      return field.secret && value !== undefined && value !== "" ? [value] : []
+    })
+  })
+
+/**
+ * What is wrong with what env gave: a name the provider did not declare,
+ * a secret not marked sensitive (a name in `secretNames`, or one of
+ * `secrets`), a value given to nothing, a file outside the state folder or
+ * that others can read.
+ */
+const envProblems = (
+  info: ProviderInfo,
+  env: CredentialEnv,
+  secretNames: ReadonlyArray<string>,
+  secrets: ReadonlyArray<string>,
+  files: FileSystemShape,
+  stateDir: string,
+) =>
+  Effect.map(
+    Effect.forEach(env.values, (value) =>
+      Effect.gen(function* () {
+        const problems: Array<string> = []
+        if (!info.names.includes(value.name))
+          problems.push(`env gave ${value.name}, which describe does not declare`)
+        const secret =
+          secretNames.includes(value.name) || secrets.includes(Redacted.value(value.value))
+        if (secret && !value.sensitive)
+          problems.push(`env gave ${value.name}, a secret, not marked sensitive`)
+        if (value.to.length === 0)
+          problems.push(`env gave ${value.name} to neither env nor outputs`)
+        if (value.file) {
+          const file = Redacted.value(value.value)
+          if (!(yield* files.isContainedInReal(file, stateDir)))
+            problems.push(`env named ${value.name} a file outside the state folder`)
+          const owned = yield* Effect.match(files.stat(file), {
+            onFailure: () => false,
+            onSuccess: (stat) => isOwnerOnly(stat.mode),
+          })
+          if (!owned) problems.push(`env named ${value.name} a file that is not owner-only`)
+        }
+        return problems
+      }),
+    ),
+    (problems) => problems.flat(),
+  )
+
+/** What is wrong once the provider signs out: files left in its state folder, a login still held, HOME's files changed. */
+const signedOutProblems = (context: CaseContext) =>
+  Effect.gen(function* () {
+    const { provider, files, stateDir } = context
+    const out = yield* answerOf("signOut", provider.signOut)
+    if (Result.isFailure(out)) return [out.failure]
+    const problems: Array<string> = []
+    const left = yield* files.readdir(stateDir)
+    if (left.length > 0) problems.push(`signOut left ${left.join(", ")} in the state folder`)
+    const after = yield* kindOf(provider.env)
+    if (after !== "notSignedIn")
+      problems.push(`env answered ${after} after signOut, not notSignedIn`)
+    return [...problems, ...(yield* context.homeChanged)]
+  })
+
+/** `signIn` with `${HOME}` in its fields as the case's HOME. */
+const expandedSignIn = (signIn: ContractSignIn, expand: (text: string) => string) => ({
+  ...signIn,
+  fields: Object.fromEntries(
+    Object.entries(signIn.fields).map(([name, value]) => [name, expand(value)]),
+  ),
+})
+
+/** A sign-in's cases: it signs in and env keeps the rules; no typed secret is shown; it signs out cleanly. */
+const signInCases = (
+  subject: CredentialSubject,
+  account: NonNullable<ContractScenarios["account"]>,
+  signIn: ContractSignIn | ContractNamedSignIn,
+) => {
+  const named = "name" in signIn ? signIn.name : undefined
+  const setup: Given = signIn
+  return [
+    {
+      name:
+        named === undefined
+          ? "signs in, and env gives declared names only, its secrets sensitive and its files owner-only in the state folder"
+          : `signs in with ${named}, and env gives declared names only, its secrets sensitive and its files owner-only in the state folder`,
+      problems: () =>
+        problemsOf(subject, setup, (context) =>
+          Effect.gen(function* () {
+            const { provider } = context
+            const typing = expandedSignIn(signIn, context.expand)
+            const info = yield* provider.describe
+            const secrets = yield* typedSecrets(provider, typing)
+            const events = yield* answerOf(
+              "signIn",
+              Stream.runCollect(signInWith(provider, typing)),
+            )
+            if (Result.isFailure(events)) return [events.failure]
+            const last = events.success.at(-1)?._tag
+            if (last !== "SignedIn")
+              return [`the sign-in ended with ${last ?? "nothing"}, not SignedIn`]
+            const env = yield* answerOf("env", provider.env)
+            if (Result.isFailure(env)) return [env.failure]
+            return yield* envProblems(
+              info,
+              env.success,
+              account.secretNames,
+              secrets,
+              context.files,
+              context.stateDir,
+            )
+          }),
+        ),
+    },
+    {
+      name:
+        named === undefined
+          ? "shows no secret typed into a sign-in in its prompts or its identity"
+          : `shows no secret typed into the sign-in with ${named} in its prompts or its identity`,
+      problems: () =>
+        problemsOf(subject, setup, (context) =>
+          Effect.gen(function* () {
+            const typing = expandedSignIn(signIn, context.expand)
+            const secrets = yield* typedSecrets(context.provider, typing)
+            const events = yield* Stream.runCollect(signInWith(context.provider, typing))
+            const strings = stringsIn(events)
+            return secrets.flatMap((secret, index) =>
+              strings.some((text) => text.includes(secret))
+                ? [`the sign-in showed the secret typed into its field ${index + 1}`]
+                : [],
+            )
+          }),
+        ),
+    },
+    {
+      name:
+        named === undefined
+          ? "signs out, deleting every file it wrote, and env answers notSignedIn"
+          : `signs out after signing in with ${named}, deleting every file it wrote and leaving HOME's as written, and env answers notSignedIn`,
+      problems: () =>
+        problemsOf(subject, setup, (context) =>
+          Effect.gen(function* () {
+            const typing = expandedSignIn(signIn, context.expand)
+            yield* Stream.runDrain(signInWith(context.provider, typing))
+            yield* context.provider.env
+            return yield* signedOutProblems(context)
+          }),
+        ),
+    },
+  ]
+}
+
+/** A detection source as the engine passes it. */
+const resolvedSource = (
+  source: ContractSource,
+  expand: (text: string) => string,
+): ResolvedSource => {
+  switch (source.kind) {
+    case "env":
+      return { kind: "env", prefix: Option.fromUndefinedOr(source.prefix) }
+    case "values":
+      return {
+        kind: "values",
+        from: source.from,
+        values: Object.fromEntries(
+          Object.entries(source.values).map(([name, { value, secret }]) => [
+            name,
+            { value: Redacted.make(expand(value)), secret },
+          ]),
+        ),
+      }
+    case "named":
+      return { kind: "named", name: source.name }
+  }
+}
+
+/**
+ * A detection path's case: detect finds a login in the source and by the
+ * method it expects, env then keeps the rules, and signOut deletes the
+ * provider's files, drops the login and leaves the case's files as written.
+ */
+const detectionCase = (
+  subject: CredentialSubject,
+  account: NonNullable<ContractScenarios["account"]>,
+  detection: ContractDetection,
+) => ({
+  name: `detects ${detection.name}`,
+  problems: () =>
+    problemsOf(subject, detection, (context) =>
+      Effect.gen(function* () {
+        const { provider } = context
+        const info = yield* provider.describe
+        const found = yield* answerOf(
+          "detect",
+          provider.detect(
+            detection.sources.map((source) => resolvedSource(source, context.expand)),
+            constraintsOf(detection),
+          ),
+        )
+        if (Result.isFailure(found)) return [found.failure]
+        if (Option.isNone(found.success)) return ["detect found no login in its sources"]
+        const { source, identity } = found.success.value
+        const problems: Array<string> = []
+        const expected = detection.expect
+        if (source !== expected.source)
+          problems.push(`detect found the login in ${source}, not ${expected.source}`)
+        if (expected.method !== undefined && identity.method !== expected.method)
+          problems.push(`detect found the login by ${identity.method}, not ${expected.method}`)
+        const env = yield* answerOf("env", provider.env)
+        if (Result.isFailure(env)) return [...problems, env.failure]
+        const secrets = detection.sources.flatMap((each) =>
+          each.kind === "values"
+            ? Object.values(each.values).flatMap(({ value, secret }) => (secret ? [value] : []))
+            : [],
+        )
+        return [
+          ...problems,
+          ...(yield* envProblems(
+            info,
+            env.success,
+            account.secretNames,
+            secrets,
+            context.files,
+            context.stateDir,
+          )),
+          ...(yield* signedOutProblems(context)),
+        ]
+      }),
+    ),
+})
+
+/**
+ * The account cases that report problems, by name under the `[account]`
+ * group: each sign-in's, then each detection path's. Each answers the
+ * problems it found, with every value the scenarios give hidden; none is a
+ * pass.
+ */
+export const accountCases = (
+  subject: CredentialSubject,
+): ReadonlyArray<{
+  readonly name: string
+  readonly problems: () => Promise<ReadonlyArray<string>>
+}> => {
+  const account = subject.scenarios.account
+  if (account === undefined) return []
+  return [
+    ...[account.signIn, ...(account.signIns ?? [])].flatMap((signIn) =>
+      signInCases(subject, account, signIn),
+    ),
+    ...(account.detections ?? []).map((detection) => detectionCase(subject, account, detection)),
+  ]
+}
+
+export function credentialProviderContract(name: string, given: CredentialSubject): void {
+  const subject: CredentialSubject = {
+    ...given,
+    scenarios: decodeScenarios(ContractScenarios, given.scenarios, `The scenarios for ${name}`),
+  }
   const { scenarios } = subject
   const giveUpAfter = scenarios.giveUpAfterMillis ?? 1_000
 
   /** Runs `use` on a fresh provider, its state folder made owner-only first. */
-  const withProvider = async <A>(
+  const withProvider = <A>(
     reach: Reach,
     use: (
       provider: CredentialProvider,
       files: FileSystemShape,
       stateDir: string,
     ) => Effect.Effect<A, unknown, Scope.Scope>,
-  ): Promise<A> => {
-    const opened = await subject.open(reach)
-    try {
-      return await Effect.runPromise(
-        Effect.scoped(
-          Effect.gen(function* () {
-            yield* prepareStateDir(opened.config.stateDir)
-            const providers = yield* CredentialProviders
-            const provider = yield* providers.open(opened.provider, opened.config)
-            return yield* use(provider, yield* FileSystem, opened.config.stateDir)
-          }),
-        ).pipe(Effect.provide(opened.layer)),
-      )
-    } finally {
-      await opened.release()
-    }
-  }
-
-  /** The secrets a sign-in types: what it puts in its method's secret fields. */
-  const typedSecrets = (provider: CredentialProvider, signIn: ContractSignIn) =>
-    Effect.map(provider.describe, (info) => {
-      const method = info.methods.find((offered) => offered.name === signIn.method)
-      return (method?.fields ?? []).flatMap((field) => {
-        const value = signIn.fields[field.name]
-        return field.secret && value !== undefined && value !== "" ? [value] : []
-      })
-    })
+  ): Promise<A> =>
+    withCase(subject, reach, ({ provider, files, stateDir }) => use(provider, files, stateDir))
 
   describe(`credential provider contract: ${name}`, () => {
     it("describes itself consistently: unique names, a shell's env names, sources and levels once each", async () => {
@@ -274,62 +904,10 @@ export function credentialProviderContract(name: string, subject: CredentialSubj
   if (account === undefined) return
 
   describe(`credential provider contract: ${name} [account]`, () => {
-    it("signs in, and env gives declared names only, its secrets sensitive and its files owner-only in the state folder", async () => {
-      const result = await withProvider("account", (provider, files, stateDir) =>
-        Effect.gen(function* () {
-          const info = yield* provider.describe
-          const secrets = yield* typedSecrets(provider, account.signIn)
-          const events = yield* Stream.runCollect(signInWith(provider, account.signIn))
-          const env = yield* provider.env
-          const filesOk = yield* Effect.forEach(
-            env.values.filter((value) => value.file),
-            (value) =>
-              Effect.gen(function* () {
-                const file = Redacted.value(value.value)
-                const inside = yield* files.isContainedInReal(file, stateDir)
-                const stat = yield* files.stat(file)
-                return [value.name, inside, isOwnerOnly(stat.mode)] as const
-              }),
-          )
-          return { info, secrets, events, env, filesOk }
-        }),
-      )
-      expect(result.events.at(-1)?._tag).toBe("SignedIn")
-      const names = result.env.values.map((value) => value.name)
-      expect(names.filter((envName) => !result.info.names.includes(envName))).toEqual([])
-      for (const value of result.env.values) {
-        const isSecret =
-          account.secretNames.includes(value.name) ||
-          result.secrets.includes(Redacted.value(value.value))
-        if (isSecret) expect([value.name, value.sensitive]).toEqual([value.name, true])
-        expect(value.to.length).toBeGreaterThan(0)
-      }
-      expect(result.filesOk.filter(([, inside, owned]) => !(inside && owned))).toEqual([])
-    })
-
-    it("shows no secret typed into a sign-in in its prompts or its identity", async () => {
-      const shown = await withProvider("account", (provider) =>
-        Effect.gen(function* () {
-          const secrets = yield* typedSecrets(provider, account.signIn)
-          const events = yield* Stream.runCollect(signInWith(provider, account.signIn))
-          const strings = stringsIn(events)
-          return secrets.filter((secret) => strings.some((text) => text.includes(secret))).length
-        }),
-      )
-      expect(shown).toBe(0)
-    })
-
-    it("signs out, deleting every file it wrote, and env answers notSignedIn", async () => {
-      const result = await withProvider("account", (provider, files, stateDir) =>
-        Effect.gen(function* () {
-          yield* Stream.runDrain(signInWith(provider, account.signIn))
-          yield* provider.env
-          yield* provider.signOut
-          return { left: yield* files.readdir(stateDir), env: yield* kindOf(provider.env) }
-        }),
-      )
-      expect(result).toEqual({ left: [], env: "notSignedIn" })
-    })
+    for (const each of accountCases(subject))
+      it(each.name, async () => {
+        expect(await each.problems()).toEqual([])
+      })
 
     it("answers pinMismatch for a pin the login cannot reach", async () => {
       const kind = await withProvider("account", (provider) =>
@@ -412,5 +990,54 @@ export const FAKE_SCENARIOS: ContractScenarios = {
     expired: { method: "token", fields: { token: "fake-expired-token-0001" } },
     refreshable: { method: "token", fields: { token: "fake-refresh-token-0001" } },
     secretNames: ["FAKE_TOKEN"],
+    signIns: [
+      { name: "the browser", method: "browser", fields: {} },
+      {
+        name: "a token, beside a token file in HOME",
+        method: "token",
+        fields: { token: "fake-cli-token-0001" },
+        environment: { FAKE_TOKEN_FILE: "${HOME}/.fake/token" },
+        files: { ".fake/token": "fake-token-0001-secret\n" },
+      },
+    ],
+    detections: [
+      {
+        name: "the token in the environment",
+        sources: [{ kind: "env" }],
+        environment: { FAKE_TOKEN: "fake-token-0001-secret" },
+        expect: { source: "env", method: "env" },
+      },
+      {
+        name: "the token file the environment names",
+        sources: [{ kind: "env" }],
+        environment: { FAKE_TOKEN_FILE: "${HOME}/.fake/token" },
+        files: { ".fake/token": "fake-token-0001-secret\n" },
+        expect: { source: "env", method: "tokenFile" },
+      },
+      {
+        name: "the token under a prefix",
+        sources: [{ kind: "env", prefix: "CI_" }],
+        environment: { CI_FAKE_TOKEN: "fake-browser-token-0001" },
+        pins: { account: "111111111111" },
+        expect: { source: "env" },
+      },
+      {
+        name: "the CLI's login",
+        sources: [{ kind: "named", name: "cli" }],
+        expect: { source: "cli", method: "cli" },
+      },
+      {
+        name: "a block's outputs, after a source with none",
+        sources: [
+          { kind: "env", prefix: "NONE_" },
+          {
+            kind: "values",
+            from: "keys",
+            values: { FAKE_TOKEN: { value: "fake-token-0001-secret", secret: true } },
+          },
+        ],
+        expect: { source: "keys" },
+      },
+    ],
   },
 }
