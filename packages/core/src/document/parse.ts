@@ -140,23 +140,13 @@ const SHARED_REFERENCES = [
   ["envFrom", "env"],
 ] as const satisfies ReadonlyArray<readonly [SharedKey, Capability]>
 
-/**
- * Whether the contract gives `block` no reads: a display block's text, and
- * a credential block's `request` and `instruction`, take its props as
- * written, so nothing fills in a `{{ }}` in them.
- */
-const getsNoReads = (block: AnyBlock): boolean =>
-  block.class === "display" || block.class === "credential"
-
 /** Whether `block` takes the shared prop `key`: it depends on its class and its effects. */
 function takes(block: AnyBlock, key: SharedKey): boolean {
   switch (key) {
     case "title":
     case "description":
-      return true
-    // Nothing would fill in the block's props with the values.
     case "inputsId":
-      return !getsNoReads(block)
+      return true
     case "autoCollapse":
       return block.class !== "display"
     case "dependsOn":
@@ -712,29 +702,17 @@ class Parse {
     // A task whose props were refused cannot say which are its scripts, so none of its own props is read.
     const ownRead =
       block.class === "task" && block.scripts !== undefined && Result.isFailure(props) ? {} : input
-    // The inputs its run is given, from its own props and the shared ones it doesn't only show.
+    // The inputs the block's run or request is given: from the props it doesn't only show.
     const inputs = new Set<string>()
-    // A block may own a shared prop, so the prop is read twice: it is warned of once.
-    const unfilled = new Set<string>()
-    const readFrom = (
-      values: Readonly<Record<string, unknown>>,
-      given: (prop: string) => boolean,
-    ) => {
-      for (const [prop, value] of Object.entries(values)) {
-        if (scriptProps.has(prop)) continue
-        const at = written.get(prop)?.span ?? span
-        // The contract gives the block no reads, so nothing fills in its props.
-        if (getsNoReads(block)) {
-          if (!unfilled.has(prop)) this.unfilledReads(where, block.class, prop, value, at)
-          unfilled.add(prop)
-          continue
-        }
-        const reads = this.templateReads(index, prop, value, at)
-        if (given(prop)) for (const path of reads) inputs.add(path)
-      }
+    // A block may own a shared prop, as a display block its title: each prop is read once.
+    const read = new Set<string>()
+    for (const [prop, value] of [...Object.entries(ownRead), ...Object.entries(shared)]) {
+      if (scriptProps.has(prop) || read.has(prop)) continue
+      read.add(prop)
+      const shown = block.class === "display" || SHOWN_SHARED_PROPS.has(prop)
+      const reads = this.templateReads(index, prop, value, written.get(prop)?.span ?? span, shown)
+      if (!shown) for (const path of reads) inputs.add(path)
     }
-    readFrom(ownRead, () => true)
-    readFrom(shared, (prop) => !SHOWN_SHARED_PROPS.has(prop))
 
     this.blocks[index] = {
       index,
@@ -961,13 +939,15 @@ class Parse {
 
   /**
    * Each `{{ .outputs.<id>.<key> }}` in the strings of one prop, as a
-   * reference. Returns the path of each `{{ .inputs.<path> }}` in them.
+   * reference, `shown` when the block only shows the prop. Returns the
+   * path of each `{{ .inputs.<path> }}` in them.
    */
   private templateReads(
     from: number,
     prop: string,
     value: unknown,
     span: Span,
+    shown: boolean,
   ): ReadonlyArray<string> {
     const inputs: string[] = []
     for (const text of strings(value)) {
@@ -983,45 +963,11 @@ class Parse {
           targetAsWritten: reference.blockAsWritten,
           source: { _tag: "Output", key: reference.key, guarded: reference.guarded },
           span,
+          ...(shown ? { shown } : {}),
         })
       }
     }
     return inputs
-  }
-
-  /**
-   * A warning for the `{{ .inputs }}` and `{{ .outputs }}` references in a
-   * prop of a block the contract gives no reads (`getsNoReads`): nothing
-   * fills them in, so the block uses them as written, and none is a
-   * reference in the graph.
-   */
-  private unfilledReads(
-    where: { readonly tag: string; readonly id?: string },
-    blockClass: AnyBlock["class"],
-    prop: string,
-    value: unknown,
-    span: Span,
-  ): void {
-    const named = strings(value).flatMap((text) =>
-      templateReferences(text).map((reference) =>
-        reference._tag === "Input"
-          ? `{{ .inputs.${reference.path} }}`
-          : `{{ .outputs.${reference.blockAsWritten}.${reference.key} }}`,
-      ),
-    )
-    if (named.length === 0) return
-    const block = where.id === undefined ? `<${where.tag}>` : `<${where.tag} id="${where.id}">`
-    this.warn(
-      "unfilledReference",
-      `\`${prop}\` on ${block} reads ${named.join(", ")}, which nothing fills in: ${
-        blockClass === "display"
-          ? "a display block's text shows as written"
-          : "a credential block's props are used as written"
-      }.`,
-      span,
-      where,
-      prop,
-    )
   }
 
   /**

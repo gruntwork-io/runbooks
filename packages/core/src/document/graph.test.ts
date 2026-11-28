@@ -61,54 +61,59 @@ describe("the reference graph", () => {
     ])
   })
 
-  it("makes no edge for a display block's inputsId, which it does not take", () => {
+  it("makes an edge for a display block's inputsId", () => {
     const doc = parsed(['<Note inputsId={["config"]} />', INPUTS])
-    expect(edges(doc)).toEqual([])
-    expect(doc.warnings.map((w) => w.code)).toEqual(["unknownProp"])
+    expect(edges(doc)).toEqual([[0, 1, { _tag: "Prop", prop: "inputsId", capability: "values" }]])
+    expect(doc.warnings).toEqual([])
   })
 
-  it("makes no edge for an output a display block's text names, and warns that nothing fills it in", () => {
+  it("makes no edge for an output that text a block only shows names, so nothing waits for it", () => {
     const doc = parsed([
       '<Run id="build" command="make" outputs={["path"]} />',
-      '<Note title="Built {{ .outputs.build.path }}" description="See {{ .outputs.build.path }}" />',
+      '<Note title="Built {{ .outputs.build.path }}" description="See {{ .outputs.build.path }}" confirmationText="Got {{ .outputs.build.path }}" />',
+      // A task's title, and one that shows the task's own output, which waits for nothing.
+      '<Run id="ship" title="Ship {{ .outputs.build.path }}" description="Shipped {{ .outputs.ship.path }}" command="ship" outputs={["path"]} />',
     ])
     expect(edges(doc)).toEqual([])
-    expect(doc.warnings.map((w) => [w.code, w.message, w.location.prop])).toEqual([
+    expect(doc.warnings).toEqual([])
+  })
+
+  it("checks an output that text a block only shows names, as any reference", () => {
+    expect(
+      brief(
+        errors([
+          '<Run id="build" command="make" outputs={["path"]} />',
+          '<Note title="Built {{ .outputs.biuld.path }}" />',
+          '<Run id="ship" title="Ship {{ .outputs.build.pth }}" command="ship" />',
+        ]),
+      ),
+    ).toEqual([
       [
-        "unfilledReference",
-        "`title` on <Note> reads {{ .outputs.build.path }}, which nothing fills in: a display block's text shows as written.",
-        "title",
+        "missingReference",
+        3,
+        '`title` on <Note> reads {{ .outputs.biuld.path }}, and no block has the id "biuld".',
       ],
       [
-        "unfilledReference",
-        "`description` on <Note> reads {{ .outputs.build.path }}, which nothing fills in: a display block's text shows as written.",
-        "description",
+        "undeclaredOutput",
+        5,
+        '`title` on <Run id="ship"> reads {{ .outputs.build.pth }}, and <Run id="build"> doesn\'t declare `pth`. It declares: path.',
       ],
     ])
   })
 
-  it("makes no edge for a credential block's inputsId or the values its props name, and keeps its reference props' edges", () => {
+  it("makes an edge for a credential block's inputsId and each output its own props read, beside its reference props'", () => {
     const doc = parsed([
       '<Run id="build" command="make" outputs={["path"]} />',
       INPUTS,
-      '<CloudLogin id="cloud" keysFrom="build" account="{{ .outputs.build.path }}" role="{{ .inputs.region }}" inputsId={["config"]} />',
+      '<CloudLogin id="cloud" keysFrom="build" title="For {{ .outputs.build.path }}" account="{{ .outputs.build.path }}" role="{{ .inputs.region }}" inputsId={["config"]} />',
     ])
-    // keysFrom is the block's own reference prop, not a value it reads.
-    expect(edges(doc)).toEqual([[2, 0, { _tag: "Prop", prop: "keysFrom", capability: "run" }]])
-    expect(doc.blocks[2]?.inputs).toEqual([])
-    expect(doc.warnings.map((w) => [w.code, w.message, w.location.prop])).toEqual([
-      [
-        "unfilledReference",
-        '`account` on <CloudLogin id="cloud"> reads {{ .outputs.build.path }}, which nothing fills in: a credential block\'s props are used as written.',
-        "account",
-      ],
-      [
-        "unfilledReference",
-        '`role` on <CloudLogin id="cloud"> reads {{ .inputs.region }}, which nothing fills in: a credential block\'s props are used as written.',
-        "role",
-      ],
-      ["unknownProp", "<CloudLogin> has no `inputsId` prop, so it is ignored.", "inputsId"],
+    expect(edges(doc)).toEqual([
+      [2, 1, { _tag: "Prop", prop: "inputsId", capability: "values" }],
+      [2, 0, { _tag: "Prop", prop: "keysFrom", capability: "run" }],
+      [2, 0, { _tag: "Output", key: "path", guarded: false }],
     ])
+    expect(doc.blocks[2]?.inputs).toEqual(["region"])
+    expect(doc.warnings).toEqual([])
   })
 
   it("makes an edge for each block a prop names inside its value, in the value's order, at the prop", () => {

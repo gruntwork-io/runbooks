@@ -23,7 +23,10 @@ import {
 } from "@runbooks/blocks-core/form"
 import type { Registry } from "@runbooks/blocks-core/registry"
 
-/** Display, markdown children, its own `title` and `description`, which are shared props too. */
+/**
+ * Display, markdown children, its own `title` and `description`, which are
+ * shared props too, and a `confirmationText` of its own.
+ */
 const note = defineDisplay({
   name: "Note",
   since: "0.1.0",
@@ -32,6 +35,7 @@ const note = defineDisplay({
     type: Schema.optionalKey(Schema.Literals(["note", "info", "warning", "danger"])),
     title: Schema.optionalKey(Schema.String),
     description: Schema.optionalKey(Schema.String),
+    confirmationText: Schema.optionalKey(Schema.String),
     allowPermanentHide: Schema.optionalKey(Schema.Boolean),
   }),
   children: { kind: "markdown" },

@@ -775,46 +775,38 @@ describe("parseRunbook", () => {
       expect(doc.warnings[0]).not.toHaveProperty("suggestion")
     })
 
-    it("ignores a display block's inputsId: nothing fills in a display block's text", () => {
+    it("takes a display block's inputsId, and gives the block no inputs: it only shows its text", () => {
       const doc = parsed(
-        '<Note title="Hello {{ .inputs.name }}" inputsId="config" />\n\n<Form id="config">\n```yaml\n- name: name\n  type: string\n```\n</Form>',
+        '<Note title="Hello {{ .inputs.name }}" confirmationText="Yes, {{ .inputs.name }}" inputsId="config" />\n\n<Form id="config">\n```yaml\n- name: name\n  type: string\n```\n</Form>',
       )
-      // In file order: `title` is written before `inputsId`.
-      expect(brief(doc.warnings)).toEqual([
-        [
-          "unfilledReference",
-          1,
-          "`title` on <Note> reads {{ .inputs.name }}, which nothing fills in: a display block's text shows as written.",
-        ],
-        ["unknownProp", 1, "<Note> has no `inputsId` prop, so it is ignored."],
-      ])
-      expect(doc.blocks[0]?.shared).toEqual({ title: "Hello {{ .inputs.name }}" })
-      expect(doc.edges).toEqual([])
-    })
-
-    it("ignores a credential block's inputsId, and keeps its title as written: nothing fills in a credential block's props", () => {
-      const doc = parsed(
-        '<GitLogin id="git" title="Sign in as {{ .inputs.name }}" description="For {{ .inputs.name }} and {{ .inputs.team }}" inputsId="config" />\n\n<Form id="config">\n```yaml\n- name: name\n  type: string\n```\n</Form>',
-      )
-      expect(brief(doc.warnings)).toEqual([
-        [
-          "unfilledReference",
-          1,
-          '`title` on <GitLogin id="git"> reads {{ .inputs.name }}, which nothing fills in: a credential block\'s props are used as written.',
-        ],
-        [
-          "unfilledReference",
-          1,
-          '`description` on <GitLogin id="git"> reads {{ .inputs.name }}, {{ .inputs.team }}, which nothing fills in: a credential block\'s props are used as written.',
-        ],
-        ["unknownProp", 1, "<GitLogin> has no `inputsId` prop, so it is ignored."],
-      ])
+      expect(doc.warnings).toEqual([])
       expect(doc.blocks[0]?.shared).toEqual({
-        title: "Sign in as {{ .inputs.name }}",
-        description: "For {{ .inputs.name }} and {{ .inputs.team }}",
+        title: "Hello {{ .inputs.name }}",
+        inputsId: [id("config")],
+      })
+      // The engine fills its text as it shows it; nothing waits for `name`.
+      expect(doc.blocks[0]?.props).toEqual({
+        title: "Hello {{ .inputs.name }}",
+        confirmationText: "Yes, {{ .inputs.name }}",
       })
       expect(doc.blocks[0]?.inputs).toEqual([])
-      expect(doc.edges).toEqual([])
+      expect(doc.edges.map((edge) => [edge.from, edge.to, edge.source])).toEqual([
+        [0, 1, { _tag: "Prop", prop: "inputsId", capability: "values" }],
+      ])
+    })
+
+    it("takes a credential block's inputsId, and gives it the inputs its own props read, not its title's or description's", () => {
+      const doc = parsed(
+        '<CloudLogin id="cloud" title="Sign in as {{ .inputs.name }}" description="For {{ .inputs.team }}" account="{{ .inputs.account }}" inputsId="config" />\n\n<Form id="config">\n```yaml\n- name: name\n  type: string\n- name: account\n  type: string\n```\n</Form>',
+      )
+      expect(doc.warnings).toEqual([])
+      expect(doc.blocks[0]?.shared).toEqual({
+        title: "Sign in as {{ .inputs.name }}",
+        description: "For {{ .inputs.team }}",
+        inputsId: [id("config")],
+      })
+      expect(doc.blocks[0]?.props).toEqual({ account: "{{ .inputs.account }}" })
+      expect(doc.blocks[0]?.inputs).toEqual(["account"])
     })
 
     it("gives a shared prop to the block as well when the block has its own", () => {
