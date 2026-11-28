@@ -11,7 +11,7 @@ describe("the MCP tools' contract", () => {
       .filter((rpc) => !RpcSchema.isStreamSchema(rpc.successSchema))
       .map((rpc) => rpc._tag)
     const personOnly: ReadonlyArray<string> = PERSON_ONLY
-    const expected = [...unary.filter((tag) => !personOnly.includes(tag)), "ReadEvents"]
+    const expected = unary.filter((tag) => !personOnly.includes(tag))
     expect(Object.keys(TOOLS).sort()).toEqual(expected.sort())
     expectTypeOf<AgentCommand>().toEqualTypeOf<keyof typeof TOOLS>()
     expectTypeOf<"Events" | "WatchSettings" | "TrustSession">().not.toExtend<AgentCommand>()

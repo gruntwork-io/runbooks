@@ -38,6 +38,7 @@ import {
   type ListSessions,
   type OpenSession,
   type Origin,
+  type ReadEvents,
   type ReloadFiles,
   type ResetBlock,
   type ResolveApproval,
@@ -89,6 +90,7 @@ export interface EngineShape {
   readonly events: (
     payload: Rpc.Payload<typeof Events>,
   ) => Stream.Stream<EventEnvelope, UnknownSession | UnknownSequence>
+  readonly readEvents: Command<typeof ReadEvents>
   readonly getBlock: Command<typeof GetBlock>
   /** A person's and an agent's alike, as `getBlock`. */
   readonly getScriptFiles: Command<typeof GetScriptFiles>
@@ -507,6 +509,19 @@ export class Engine extends Context.Service<Engine, EngineShape>()("@runbooks/co
 
           events: ({ session, after }) =>
             Stream.unwrap(Effect.map(lookup(session), (found) => found.events(after))),
+
+          readEvents: Effect.fn("Engine.readEvents")(function* ({
+            session,
+            after,
+            limit,
+            timeoutMillis,
+          }) {
+            return yield* (yield* lookup(session)).readEvents(
+              after,
+              limit ?? LIMITS.defaultEventPage,
+              timeoutMillis ?? 0,
+            )
+          }),
 
           getBlock: Effect.fn("Engine.getBlock")(function* ({
             session,

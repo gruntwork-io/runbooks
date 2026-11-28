@@ -81,6 +81,7 @@ const Handlers = EngineProtocol.toLayer({
         return yield* new Forbidden({ command: "TrustSession", origin, reason: "personOnly" })
       return { _tag: "Trusted" as const }
     }),
+  ReadEvents: unused,
   Events: () =>
     Stream.make(
       {

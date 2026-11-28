@@ -27,7 +27,6 @@ import {
   APPROVED_CREDENTIAL_ACTIONS,
   type EngineCommand,
   type PersonOnly,
-  type ReadEvents,
 } from "@runbooks/core/protocol"
 
 /** The tag of each command in `R` that answers once. */
@@ -38,8 +37,8 @@ type UnaryTag<R> =
       : Tag
     : never
 
-/** The commands an agent's tools send. `ReadEvents` joins `EngineProtocol` with its engine. */
-export type AgentCommand = Exclude<UnaryTag<EngineCommand | typeof ReadEvents>, PersonOnly>
+/** The commands an agent's tools send. */
+export type AgentCommand = Exclude<UnaryTag<EngineCommand>, PersonOnly>
 
 /** MCP's tool annotations: hints a client may show the person or act on. */
 interface ToolHints {

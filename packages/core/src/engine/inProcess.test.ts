@@ -12,6 +12,7 @@ import {
   Option,
   Queue,
   Redacted,
+  Result,
   Schema,
   SchemaGetter,
   SchemaIssue,
@@ -56,6 +57,7 @@ import {
   EngineProtocol,
   type EventEnvelope,
   Forbidden,
+  PERSON_ONLY,
   SessionId,
   type SessionView,
   type SettingsChange,
@@ -1069,6 +1071,7 @@ describe("agent access", () => {
       GetDocument: agent.GetDocument({ session }),
       TrustSession: agent.TrustSession({ session, hash: view.trust.hash }),
       Events: Stream.runCollect(agent.Events({ session })),
+      ReadEvents: agent.ReadEvents({ session }),
       GetBlock: agent.GetBlock(block("greet")),
       GetScriptFiles: agent.GetScriptFiles(block("greet")),
       SetValues: agent.SetValues({ ...block("config"), values: { region: "eu-west-1" } }),
@@ -1133,6 +1136,26 @@ describe("agent access", () => {
       }),
     )
   })
+
+  it("refuses an agent, with access on, exactly the commands PERSON_ONLY lists, as personOnly", async () => {
+    await withClients(
+      { runbook: RUNBOOK_TEXT, scripts: { greet, hang }, settings: AGENTS_ALLOWED },
+      ({ person, agent }) =>
+        Effect.gen(function* () {
+          const view = yield* opened(person)
+          const refusedAsPersonOnly: Array<string> = []
+          for (const [command, sent] of Object.entries(everyCommand(agent, view))) {
+            const rpc = EngineProtocol.requests.get(command)
+            if (rpc === undefined || RpcSchema.isStreamSchema(rpc.successSchema)) continue
+            const result = yield* Effect.result(sent)
+            const error: unknown = Result.isFailure(result) ? result.failure : undefined
+            if (error instanceof Forbidden && error.reason === "personOnly")
+              refusedAsPersonOnly.push(command)
+          }
+          expect(refusedAsPersonOnly.sort()).toEqual([...PERSON_ONLY].sort())
+        }),
+    )
+  })
 })
 
 describe("the in-process transport's lifetime", () => {
@@ -1172,6 +1195,7 @@ const UNUSED = {
   GetDocument: unused,
   TrustSession: unused,
   Events: () => Stream.die("not used in this test"),
+  ReadEvents: unused,
   GetBlock: unused,
   GetScriptFiles: unused,
   SetValues: unused,

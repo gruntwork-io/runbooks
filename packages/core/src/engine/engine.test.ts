@@ -31,8 +31,9 @@ import {
   type Approval,
   ApprovalId,
   Caller,
-  type EventEnvelope,
+  EventEnvelope,
   Forbidden,
+  LIMITS,
   type Origin,
   type OutputView,
   type RunResult,
@@ -3507,6 +3508,169 @@ describe("what a block shows, filled", () => {
       Effect.gen(function* () {
         const rb = yield* commandsFor(yield* open)
         expect((yield* rb.view).shown).toEqual([])
+      }),
+    )
+  })
+})
+
+describe("a session's events, bounded", () => {
+  /** 20 lines of 16,000 characters, which arrive together: more than one batch holds. */
+  const LOUD = Array.from({ length: 20 }, (_, i) => `${i} `.padEnd(16_000, "x"))
+  const loud: Script = () =>
+    Stream.fromIterable(LOUD.map((line) => ({ _tag: "Log", stream: "stdout", line }) as const))
+  const jsonChars = (items: ReadonlyArray<unknown>) =>
+    items.reduce<number>((total, item) => total + JSON.stringify(item).length, 0)
+
+  it("sends a flush of more log than LIMITS.maxLogBatchChars as several LogLines, in order, each within it", async () => {
+    await withEngine(
+      '<Run id="a" command="loud" />',
+      { loud },
+      Effect.gen(function* () {
+        const rb = yield* commandsFor(yield* open)
+        const recording = yield* rb.record
+        yield* rb.trust
+        yield* rb.run("a")
+        yield* rb.wait("a")
+        yield* rb.close
+        const batches = (yield* Fiber.join(recording)).flatMap(({ event }) =>
+          event._tag === "LogLines" ? [event] : [],
+        )
+        expect(batches.length).toBeGreaterThan(1)
+        expect(batches.flatMap((batch) => batch.lines.map((line) => line.text))).toEqual(LOUD)
+        let offset = 0
+        for (const batch of batches) {
+          expect(batch.offset).toBe(offset)
+          offset += batch.lines.length
+          expect(jsonChars(batch.lines)).toBeLessThanOrEqual(LIMITS.maxLogBatchChars)
+        }
+      }),
+    )
+  })
+
+  it("streams a backlog in chunks of at most LIMITS.maxEventPage events", async () => {
+    await withEngine(
+      CONFIG,
+      {},
+      Effect.gen(function* () {
+        const engine = yield* Engine
+        const view = yield* open
+        const rb = yield* commandsFor(view)
+        for (let count = 0; count <= LIMITS.maxEventPage; count++)
+          yield* rb.set("config", { count })
+        const logged = ((yield* rb.view).sequence ?? 0) + 1
+        expect(logged).toBeGreaterThan(LIMITS.maxEventPage)
+        const chunks = yield* Stream.runCollect(
+          Stream.chunks(engine.events({ session: view.session })).pipe(Stream.take(2)),
+        )
+        expect(chunks.map((chunk) => chunk.length)).toEqual([
+          LIMITS.maxEventPage,
+          logged - LIMITS.maxEventPage,
+        ])
+      }),
+    )
+  })
+
+  it("reads events a page at a time, at most `limit`, each page's `next` the after of the one after it", async () => {
+    await withEngine(
+      CONFIG,
+      {},
+      Effect.gen(function* () {
+        const engine = yield* Engine
+        const view = yield* open
+        const rb = yield* commandsFor(view)
+        for (const count of [1, 2, 3, 4]) yield* rb.set("config", { count })
+        const last = (yield* rb.view).sequence
+        if (last === undefined) throw new Error("the session logged nothing")
+        const read: Array<number> = []
+        let after: number | undefined
+        for (;;) {
+          const page = yield* engine.readEvents({
+            session: view.session,
+            limit: 2,
+            ...(after === undefined ? {} : { after }),
+          })
+          expect(page.events.length).toBeLessThanOrEqual(2)
+          if (page.events.length === 0) {
+            expect(page).toEqual({ events: [], next: last })
+            break
+          }
+          read.push(...page.events.map((envelope) => envelope.sequence))
+          expect(page.next).toBe(page.events.at(-1)?.sequence)
+          after = page.next
+        }
+        expect(read).toEqual(Array.from({ length: last + 1 }, (_, i) => i))
+        expect(
+          (yield* engine.readEvents({ session: view.session })).events.map((e) => e.sequence),
+        ).toEqual(read.slice(0, LIMITS.defaultEventPage))
+      }),
+    )
+  })
+
+  it("waits up to `timeoutMillis` for the next event, and answers an empty page when none comes", async () => {
+    await withEngine(
+      CONFIG,
+      {},
+      Effect.gen(function* () {
+        const engine = yield* Engine
+        const view = yield* open
+        const rb = yield* commandsFor(view)
+        yield* rb.set("config", { count: 1 })
+        const after = (yield* rb.view).sequence ?? 0
+        const session = view.session
+        expect(yield* engine.readEvents({ session, after, timeoutMillis: 20 })).toEqual({
+          events: [],
+          next: after,
+        })
+        const waiting = yield* Effect.forkChild(
+          engine.readEvents({ session, after, timeoutMillis: 10_000 }),
+        )
+        yield* Effect.sleep("50 millis")
+        expect(waiting.pollUnsafe()).toBeUndefined()
+        yield* rb.set("config", { count: 2 })
+        const page = yield* Fiber.join(waiting)
+        expect(page.events[0]?.sequence).toBe(after + 1)
+        expect(page.next).toBe(page.events.at(-1)?.sequence)
+        expect(yield* Effect.flip(engine.readEvents({ session, after: after + 1_000 }))).toEqual(
+          new UnknownSequence({ session, after: after + 1_000, next: (page.next ?? 0) + 1 }),
+        )
+      }),
+    )
+  })
+
+  it("cuts a page at LIMITS.maxEventPageChars, keeping its first event", async () => {
+    await withEngine(
+      '<Run id="a" command="loud" />',
+      { loud },
+      Effect.gen(function* () {
+        const engine = yield* Engine
+        const view = yield* open
+        const rb = yield* commandsFor(view)
+        yield* rb.trust
+        yield* rb.run("a")
+        yield* rb.wait("a")
+        const session = view.session
+        const lines: Array<string> = []
+        let after: number | undefined
+        // Fewer events than one page's `limit`: only the characters cut a page.
+        let pages = 0
+        for (;;) {
+          const page = yield* engine.readEvents({
+            session,
+            limit: LIMITS.maxEventPage,
+            ...(after === undefined ? {} : { after }),
+          })
+          if (page.events.length === 0) break
+          pages++
+          const chars = jsonChars(
+            page.events.map((e) => Schema.encodeSync(Schema.toCodecJson(EventEnvelope))(e)),
+          )
+          if (page.events.length > 1) expect(chars).toBeLessThanOrEqual(LIMITS.maxEventPageChars)
+          for (const { event } of page.events)
+            if (event._tag === "LogLines") lines.push(...event.lines.map((line) => line.text))
+          after = page.next
+        }
+        expect(pages).toBeGreaterThan(1)
+        expect(lines).toEqual(LOUD)
       }),
     )
   })
