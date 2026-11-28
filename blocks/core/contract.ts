@@ -410,8 +410,9 @@ export const endWithExitCode = (exitCode: number): Stream.Stream<TaskEvent<never
 // and every block's title and description, before a view or the block
 // gets them. It reads the forms the block's `inputsId` names, in order,
 // then a task's own form (a form's starting values until its first
-// Submit), and each output the text names, as its block last published
-// it. It evaluates what today's app evaluates in the text a block shows
+// Submit, then each change, but a credential block's props each form as
+// of its latest Submit: CredentialBlock), and each output the text names,
+// as its block last published it. It evaluates what today's app evaluates in the text a block shows
 // (web/src/lib/templateUtils.ts, `resolveTemplateReferences`):
 //
 // - `{{ .inputs.<path> }}` and `{{ .outputs.<id>.<key> }}`: the value. A
@@ -619,6 +620,12 @@ export class CredentialError extends Schema.TaggedError<CredentialError>()("Cred
  *   be done, and for each field they read to hold a value, as a task does;
  *   never for what its title and description read. Its lifecycle starts
  *   with the request its props make then.
+ * - Its props, and what it waits for, read each form as of that form's
+ *   latest Submit, and as it starts before the first: what it signs in
+ *   with changes only when the person submits, so an edit typed a key at
+ *   a time neither starts it over nor blocks it. A form with no Submit (a
+ *   task's own, or any under the test runner's live form values) is read
+ *   as it is. Its title and description read each change, as any block's.
  * - A reference that has no value once nothing blocks it (a field no form
  *   it reads has, an output its block did not give), or props its schema
  *   refuses once filled, fail it with `PropError`, until what it reads

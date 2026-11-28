@@ -119,13 +119,16 @@ export const SIGN_IN_TIMEOUT_MILLIS = CREDENTIAL_CALL_BOUNDS.signIn + START_MARG
  */
 const EXPIRY_CHECK_MILLIS = 60_000
 
-/** A credential block with no configuration errors, and the request its props make. */
+/**
+ * A credential block with no configuration errors. The request its props
+ * make, filled, is the session's to give when its lifecycle starts
+ * (`Credentials.enter`): it changes as the values they read do.
+ */
 export interface CredentialSlot {
   readonly index: number
   readonly id: BlockId
   readonly block: CredentialBlock<unknown>
-  readonly request: CredentialRequest
-  /** The outputs the block declares, from its props. */
+  /** The outputs the block declares, from its props as written. */
   readonly outputs: OutputDecls<string>
 }
 
@@ -212,10 +215,12 @@ type Choosing =
 interface Credential {
   /**
    * Its block as it was made. A reload keeps it only for a block whose
-   * props are as they were, so its request and outputs still hold; its
-   * index may be its old one, which nothing here reads.
+   * props are as they were, so its outputs still hold; its index may be
+   * its old one, which nothing here reads.
    */
   readonly slot: CredentialSlot
+  /** The request its lifecycle started with: none until it starts. */
+  readonly request: CredentialRequest | undefined
   /** None until its lifecycle starts. */
   state: CredentialState | undefined
   opened: Option.Option<Opened>
@@ -488,13 +493,25 @@ export interface Credentials {
   /** The block a detection source names that the block's detection waits for, while it waits. */
   readonly waitingFor: (index: number) => BlockId | undefined
   /**
-   * Starts, at Detecting, the lifecycle of each block `startable` allows that
-   * has none yet, in the caller's step. `begin` then opens their providers.
+   * Starts, at Detecting, the lifecycle of each block that has none yet and
+   * that `startWith` gives a request, with that request, in the caller's
+   * step. `begin` then opens their providers.
    */
   readonly enter: (
-    startable: (index: number) => boolean,
+    startWith: (index: number) => CredentialRequest | undefined,
     emit: (event: EngineEvent) => void,
   ) => ReadonlyArray<number>
+  /** The request the block's lifecycle started with, or none before it starts. */
+  readonly requestOf: (index: number) => CredentialRequest | undefined
+  /**
+   * Starts the block over, in the caller's step, as `reload` starts over a
+   * block it does not keep: nothing it was doing moves it again, its
+   * outputs go, its Ready login is tried again at its first detection, and
+   * it has no state until `enter` starts it. Returns what closes its
+   * provider, which signs nothing out, for the caller to run before it
+   * starts again: its state folder is the same.
+   */
+  readonly restart: (index: number) => Effect.Effect<void>
   readonly begin: (started: ReadonlyArray<number>, open: OpenProvider) => Effect.Effect<void>
   /** What `act` would refuse `action` with now, before it moves the block: undefined if it takes it. */
   readonly refusal: (index: number, action: CredentialAction) => ActResult | undefined
@@ -532,8 +549,9 @@ export function makeCredentials(
 ): Credentials {
   /** The session's credential blocks: its document's, until it reloads. */
   let slots = first
-  const fresh = (slot: CredentialSlot): Credential => ({
+  const fresh = (slot: CredentialSlot, request?: CredentialRequest): Credential => ({
     slot,
+    request,
     state: undefined,
     opened: Option.none(),
     call: undefined,
@@ -548,6 +566,12 @@ export function makeCredentials(
     // The session asks only of the blocks it made a slot for.
     if (credential === undefined) throw new Error(`Block ${index} is not a credential block.`)
     return credential
+  }
+  /** The request the block's lifecycle started with: every call is made in a state, so after it started. */
+  const requestOf = (credential: Credential): CredentialRequest => {
+    if (credential.request === undefined)
+      throw new Error(`${credential.slot.id} has no request: its lifecycle has not started.`)
+    return credential.request
   }
 
   /** The one place a block's state changes. */
@@ -584,7 +608,7 @@ export function makeCredentials(
 
   /** The sign-in methods, the block's default if it is one available, and why the last attempt failed. */
   const signedOut = (credential: Credential, opened: Opened, lastError?: CredentialError): Move => {
-    const preferred = Option.filter(credential.slot.request.defaultMethod, (name) =>
+    const preferred = Option.filter(requestOf(credential).defaultMethod, (name) =>
       available(opened.methods).some((method) => method.name === name),
     )
     return {
@@ -654,7 +678,8 @@ export function makeCredentials(
       onNone: () =>
         Effect.gen(function* () {
           const scope = yield* Scope.fork(host.scope)
-          const { block, request, id } = credential.slot
+          const { block, id } = credential.slot
+          const request = requestOf(credential)
           const network = yield* host.network
           const config: ProviderConfig = {
             stateDir: stateDirOf(host.stateFolder, id),
@@ -738,7 +763,7 @@ export function makeCredentials(
     turn: number,
   ): Effect.Effect<Option.Option<Detected>, CredentialError> =>
     Effect.gen(function* () {
-      const { request } = credential.slot
+      const request = requestOf(credential)
       let unmet: CredentialError | undefined
       let refused: CredentialError | undefined
       for (const source of request.detect) {
@@ -784,7 +809,7 @@ export function makeCredentials(
     chosen: Chosen = identity.targets,
   ): Effect.Effect<Move, CredentialError> =>
     Effect.gen(function* () {
-      const { pins } = credential.slot.request
+      const { pins } = requestOf(credential)
       const { levels } = opened.info
       const optional = new Set(
         levels.flatMap((level) => (level.optional === true ? [level.name] : [])),
@@ -893,7 +918,8 @@ export function makeCredentials(
     source: string,
     targets: Chosen,
   ): Effect.Effect<Option.Option<ToReady>> => {
-    const { id, request } = credential.slot
+    const { id } = credential.slot
+    const request = requestOf(credential)
     return bounded(
       opened.provider.detect([{ kind: "values", values, from: id }], constraintsOf(request)),
     ).pipe(
@@ -1003,7 +1029,7 @@ export function makeCredentials(
         const opened = yield* opening
         if (Option.isNone(found)) return signedOut(credential, opened)
         const { identity, source } = found.value
-        if (confirmsDetected(credential.slot.request)) return { _tag: "Found", identity, source }
+        if (confirmsDetected(requestOf(credential))) return { _tag: "Found", identity, source }
         return yield* accept(credential, opened, identity, source)
       }),
     )
@@ -1022,7 +1048,7 @@ export function makeCredentials(
   ) =>
     start(credential, (turn) =>
       Effect.gen(function* () {
-        const { pins, requirements } = credential.slot.request
+        const { pins, requirements } = requestOf(credential)
         const { levels } = opened.info
         const level = nextLevel(levels, "beforeSignIn", chosen, pins)
         if (level !== undefined) {
@@ -1129,7 +1155,7 @@ export function makeCredentials(
     name: string,
     id: string | null,
   ): { readonly refused: ActResult } | { readonly level: Level } => {
-    const { pins } = credential.slot.request
+    const { pins } = requestOf(credential)
     const changeable = opened.info.levels.filter(
       (level) => level.chosen === "afterSignIn" && !Object.hasOwn(pins, level.name),
     )
@@ -1176,7 +1202,7 @@ export function makeCredentials(
     // Waiting for a source's block, it shows no state, as a block that has not started.
     if (credential.waiting !== undefined)
       return action._tag === "CheckAgain" ? undefined : { _tag: "NotAllowed", state: "Blocked" }
-    if (state === undefined || !takes(state, action._tag, credential.slot.request))
+    if (state === undefined || !takes(state, action._tag, requestOf(credential)))
       return { _tag: "NotAllowed", state: state?._tag ?? "Blocked" }
     if (Option.isNone(opened)) return undefined
     const refused = (checked: { readonly refused: ActResult } | object) =>
@@ -1246,7 +1272,7 @@ export function makeCredentials(
     id: string | null,
   ) =>
     Effect.gen(function* () {
-      const { pins } = credential.slot.request
+      const { pins } = requestOf(credential)
       const { levels } = opened.info
       const changeable = changeableLevel(credential, opened, name, id)
       if ("refused" in changeable) return changeable.refused
@@ -1310,6 +1336,31 @@ export function makeCredentials(
       return accepted
     })
 
+  /**
+   * Stops `credential`, which the block no longer is: no call it made
+   * records a move from now on, a run's handle to it finds it signed out,
+   * and its outputs go. Its Ready login is kept for the block's first
+   * detection (`resumed`) when the block `goesOn`. Returns what interrupts
+   * its call and closes its provider, which signs nothing out.
+   */
+  const retire = (credential: Credential, goesOn: boolean): Effect.Effect<void> => {
+    const { slot, state, call, opened } = credential
+    const env = host.store.get(slot.id)
+    if (state?._tag === "Ready" && env !== undefined && goesOn)
+      resuming.set(slot.id, savedLoginOf(slot, state, env))
+    host.store.delete(slot.id)
+    credential.turn += 1
+    credential.call = undefined
+    credential.opened = Option.none()
+    return Effect.andThen(
+      call === undefined ? Effect.void : Fiber.interrupt(call),
+      Option.match(opened, {
+        onNone: () => Effect.void,
+        onSome: ({ scope }) => Scope.close(scope, Exit.void),
+      }),
+    )
+  }
+
   const noLongerReady = (credential: Credential) =>
     new CredentialError({
       kind: "notSignedIn",
@@ -1323,22 +1374,37 @@ export function makeCredentials(
 
     waitingFor: (index) => at(index).waiting,
 
-    enter: (startable, emit) =>
+    enter: (startWith, emit) =>
       slots.flatMap((slot) => {
-        const credential = at(slot.index)
-        if (credential.state !== undefined || !startable(slot.index)) return []
+        if (at(slot.index).state !== undefined) return []
+        const request = startWith(slot.index)
+        if (request === undefined) return []
+        // With no state it holds nothing, so it is made again, with the request it starts with.
+        const credential = fresh(slot, request)
+        credentials.set(slot.index, credential)
         move(credential, { _tag: "Detecting" }, emit)
         return [slot.index]
       }),
+
+    requestOf: (index) => at(index).request,
+
+    restart: (index) => {
+      const credential = at(index)
+      credentials.set(index, fresh(credential.slot))
+      return retire(credential, true)
+    },
 
     begin: (started, open) =>
       Effect.forEach(started, (index) => detect(at(index), open), { discard: true }),
 
     acts: (index) => {
-      const { state, slot, waiting } = at(index)
+      const credential = at(index)
+      const { state, waiting } = credential
       // Waiting for a source's block, it takes CheckAgain.
       if (waiting !== undefined) return true
-      return state !== undefined && ACTIONS.some((action) => takes(state, action, slot.request))
+      return (
+        state !== undefined && ACTIONS.some((action) => takes(state, action, requestOf(credential)))
+      )
     },
 
     act: (index, action, open) =>
@@ -1464,24 +1530,10 @@ export function makeCredentials(
         before.delete(slot.id)
       }
       slots = next
-      // Each block left in `before` stops: no call it made records a move from now on.
-      const stopped = Array.from(before.values(), (credential) => {
-        const { slot, state, call, opened } = credential
-        const env = host.store.get(slot.id)
-        if (state?._tag === "Ready" && env !== undefined && still.has(slot.id))
-          resuming.set(slot.id, savedLoginOf(slot, state, env))
-        host.store.delete(slot.id)
-        credential.turn += 1
-        credential.call = undefined
-        credential.opened = Option.none()
-        return Effect.andThen(
-          call === undefined ? Effect.void : Fiber.interrupt(call),
-          Option.match(opened, {
-            onNone: () => Effect.void,
-            onSome: ({ scope }) => Scope.close(scope, Exit.void),
-          }),
-        )
-      })
+      // Each block left in `before` stops.
+      const stopped = Array.from(before.values(), (credential) =>
+        retire(credential, still.has(credential.slot.id)),
+      )
       return Effect.all(stopped, { discard: true })
     },
 

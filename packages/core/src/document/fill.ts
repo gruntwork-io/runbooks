@@ -16,7 +16,7 @@
  * other action, and every conditional of a text whose conditionals do not
  * pair. An action left as written trims nothing beside it.
  */
-import { Result, Schema } from "effect"
+import { Result, Schema, SchemaIssue } from "effect"
 import type { BlockId } from "@runbooks/blocks-core/contract"
 import { maskOutput, type OutputValue } from "../domain/exec/outputValues.ts"
 import {
@@ -140,24 +140,63 @@ export function fillJson(value: Schema.Json, sources: FillSources): Filled<Schem
   return { value: walk(value), missing }
 }
 
+/** A reference a block's prop left as written for want of a value: the prop, and the reference as written. */
+export interface MissingIn {
+  readonly prop: string
+  readonly written: string
+}
+
+export interface FilledProps<P> {
+  readonly value: P
+  /** Each reference left as written for want of a value, in the order met. */
+  readonly missing: ReadonlyArray<MissingIn>
+}
+
+/** The prop a block's schema refused once filled, and why, as the schema says of that prop. */
+export interface RefusedProp {
+  readonly prop: string
+  readonly message: string
+}
+
+const formatIssue = SchemaIssue.makeFormatterStandardSchemaV1()
+
 /**
  * A block's props, decoded with its schema `props`, filled: encoded, each
- * string filled, and decoded again. Fails with the schema's message when it
- * refuses them filled.
+ * string filled, and decoded again. Fails naming the first prop the schema
+ * refuses filled.
  */
 export function fillProps<P>(
   props: Schema.Codec<P, unknown>,
   value: P,
   sources: FillSources,
-): Result.Result<Filled<P>, string> {
+): Result.Result<FilledProps<P>, RefusedProp> {
   const encoded = Result.flatMap(Schema.encodeUnknownResult(props)(value), (written) =>
     Schema.decodeUnknownResult(Schema.Json)(written),
   )
-  if (Result.isFailure(encoded)) return Result.fail(encoded.failure.message)
-  const filled = fillJson(encoded.success, sources)
-  return Result.match(Schema.decodeUnknownResult(props)(filled.value), {
-    onSuccess: (decoded) => Result.succeed({ value: decoded, missing: filled.missing }),
-    onFailure: (error) => Result.fail(error.message),
+  // The props decoded with this schema, so they encode with it.
+  if (Result.isFailure(encoded)) return Result.fail({ prop: "", message: encoded.failure.message })
+  const missing: MissingIn[] = []
+  const filled = (at: Schema.Json, prop: string) => {
+    const done = fillJson(at, sources)
+    missing.push(...done.missing.map((written) => ({ prop, written })))
+    return done.value
+  }
+  const written = encoded.success
+  const entries =
+    written !== null && typeof written === "object" && !Array.isArray(written)
+      ? Object.fromEntries(Object.entries(written).map(([prop, at]) => [prop, filled(at, prop)]))
+      : filled(written, "")
+  return Result.match(Schema.decodeUnknownResult(props)(entries), {
+    onSuccess: (decoded) => Result.succeed({ value: decoded, missing }),
+    onFailure: (error) => {
+      const [first] = formatIssue(error.issue).issues
+      const [head] = first?.path ?? []
+      const prop = typeof head === "object" ? head.key : head
+      return Result.fail({
+        prop: prop === undefined ? "" : String(prop),
+        message: first?.message ?? error.message,
+      })
+    },
   })
 }
 

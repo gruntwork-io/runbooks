@@ -846,6 +846,42 @@ describe("resuming a credential", () => {
     expect(detectedIn(calls)).toEqual([["values"]])
   })
 
+  it("reads a form as the session saved it once submitted, so an edit not submitted after a resume starts nothing over", async () => {
+    const on = machine(
+      [
+        FORM,
+        '<CloudLogin id="cloud" account="111" role="Admin" region="{{ .inputs.region }}" inputsId="form" />',
+      ].join("\n\n"),
+    )
+    await start(
+      on,
+      Effect.gen(function* () {
+        const rb = yield* open
+        yield* rb.trust
+        yield* rb.set("form", { region: "eu-west-1" })
+        yield* rb.run("form")
+        yield* rb.until("cloud", "Ready")
+      }),
+      { providers: { cloud: inEnvironment } },
+    )
+    const log = await start(
+      on,
+      Effect.gen(function* () {
+        const rb = yield* open
+        yield* rb.until("cloud", "Ready")
+        yield* rb.set("form", { region: "us-" })
+        const resumed = yield* rb.block("cloud")
+        expect(resumed.status).toEqual({ _tag: "Done", outcome: "success" })
+        expect(resumed.instruction).toEqual([
+          { kind: "text", markdown: "Signs in to eu-west-1.", tree: expect.anything() },
+        ])
+        return yield* rb.close
+      }),
+      { providers: { cloud: inSavedValues } },
+    )
+    expect(log.filter(({ event }) => event._tag === "CredentialStartedOver")).toEqual([])
+  })
+
   it("brings back with no click a login the person confirmed for a block that pins nothing (open decision 7)", async () => {
     const on = machine('<CloudLogin id="cloud" />')
     await start(

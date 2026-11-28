@@ -38,6 +38,7 @@ import {
   Cause,
   DateTime,
   Effect,
+  Equal,
   Exit,
   Option,
   PubSub,
@@ -52,10 +53,10 @@ import type {
   BlockId,
   BlockOutputs,
   CredentialBlock,
+  CredentialRequest,
   FormOutputDecls,
   OutputDecls,
   PathOutsideRoot,
-  PropError,
   RepositoryRef,
   RootedPath,
   Roots,
@@ -68,7 +69,7 @@ import type {
   TaskReads,
   TaskValues,
 } from "@runbooks/blocks-core/contract"
-import { TaskCancelled, TaskFailed } from "@runbooks/blocks-core/contract"
+import { PropError, TaskCancelled, TaskFailed } from "@runbooks/blocks-core/contract"
 import { type FieldValue, type FormSpec, templateText } from "@runbooks/blocks-core/form"
 import { type AnyBlock, type Registry, resolveTag } from "@runbooks/blocks-core/registry"
 import { type Blocker, BlockStatus, type Outcome } from "@runbooks/blocks-core/status"
@@ -700,7 +701,9 @@ function slotsOf(document: RunbookDocument, registry: Registry): ReadonlyArray<S
     const waits: Wait[] = []
     for (const edge of document.edges) {
       const target = ids.get(edge.to)
-      if (edge.from !== node.index || target === undefined || walked.has(target)) continue
+      if (edge.from !== node.index || target === undefined) continue
+      // Detection walks a source's block itself; an output its props read, it waits for.
+      if (walked.has(target) && edge.source._tag !== "Output") continue
       // Reading a block's outputs needs it to have run, as `dependsOn` does.
       const capability = edge.source._tag === "Prop" ? edge.source.capability : "run"
       const seen = waits.some(
@@ -736,8 +739,10 @@ function slotsOf(document: RunbookDocument, registry: Registry): ReadonlyArray<S
 
 /**
  * The blocks a credential block's detection sources name: its detection
- * walks them in order (`makeCredentials`), so its edges to them are not
- * waits. None for any other block, or one with configuration errors.
+ * walks them in order (`makeCredentials`), so the edges its sources make
+ * to them are not waits; an output its props read is. None for any other
+ * block, or one with configuration errors. Sources name blocks by id, as
+ * written: the props are not filled for them.
  */
 function walkedBy(node: BlockNode, registry: Registry): ReadonlySet<BlockId> {
   if (node.class !== "credential" || node.errors.length > 0) return new Set()
@@ -752,7 +757,7 @@ function walkedBy(node: BlockNode, registry: Registry): ReadonlySet<BlockId> {
   )
 }
 
-/** The credential blocks with no configuration errors, and the request each one's props make. */
+/** The credential blocks with no configuration errors. */
 function credentialSlotsOf(
   slots: ReadonlyArray<Slot>,
   registry: Registry,
@@ -769,7 +774,6 @@ function credentialSlotsOf(
         index,
         id,
         block: credential,
-        request: credential.request(node.props),
         outputs: credential.outputs(node.props),
       },
     ]
@@ -1260,6 +1264,11 @@ export const makeSession = Effect.fnUntraced(function* (options: {
    * live. A reset undoes a submit, not this, so it holds `submitted`.
    */
   const released = new Set<number>()
+  /**
+   * Each form block as its latest Submit took it: what a credential block
+   * reads of it once it is released (`signInFormAt`). A reset leaves it.
+   */
+  const lastSubmits = new Map<number, Form>()
   /** Each done form's and credential block's outputs, as last published. */
   const published = new Map<number, ReadonlyMap<string, Held<string>>>()
   const statuses = new Map<number, BlockStatus>()
@@ -1267,6 +1276,15 @@ export const makeSession = Effect.fnUntraced(function* (options: {
   /** The last event the session has logged, as a view's `sequence`: none while it has logged none. */
   const lastLogged = (): { readonly sequence?: number } =>
     log.end() === 0 ? {} : { sequence: log.end() - 1 }
+
+  /**
+   * Takes the form at `index` as its latest Submit. A resumed session saved
+   * the form as it was, not as it was submitted, so that is what it takes.
+   */
+  function lastSubmitted(index: number) {
+    const form = forms.get(index)
+    if (form !== undefined) lastSubmits.set(index, form)
+  }
 
   for (const slot of slots) {
     const values = resume?.values.get(slot.id)
@@ -1280,9 +1298,11 @@ export const makeSession = Effect.fnUntraced(function* (options: {
         case "Submitted":
           submitted.add(slot.index)
           released.add(slot.index)
+          lastSubmitted(slot.index)
           break
         case "ResetAfterSubmit":
           released.add(slot.index)
+          lastSubmitted(slot.index)
           break
         case "Running":
         case "Done":
@@ -1496,6 +1516,22 @@ export const makeSession = Effect.fnUntraced(function* (options: {
   const readFormAt = (index: number): Form | undefined =>
     readsLive(index) ? forms.get(index) : starts.get(index)
 
+  /**
+   * The form at `index` as a credential block reads it: as of its latest
+   * Submit, so what it signs in with changes only when the person submits,
+   * and an edit typed a key at a time never starts it over (CredentialBlock
+   * in the block contract). Until the first Submit, and for a form with no
+   * Submit, as `readFormAt` gives it.
+   */
+  const signInFormAt = (index: number): Form | undefined =>
+    options.formValues === "live"
+      ? readFormAt(index)
+      : (lastSubmits.get(index) ?? readFormAt(index))
+
+  /** How a block of `kind` reads a form: a credential block as of its latest Submit, any other as `readFormAt`. */
+  const formReaderOf = (kind: BlockNode["class"]): ((index: number) => Form | undefined) =>
+    kind === "credential" ? signInFormAt : readFormAt
+
   /** Whether a block that reads the form at `index` gets it as it is (`readFormAt`), not as it starts. */
   const readsLive = (index: number): boolean => {
     const node = slotAt.get(index)?.node
@@ -1530,11 +1566,14 @@ export const makeSession = Effect.fnUntraced(function* (options: {
       : { _tag: "Blocked", by: [{ _tag: "WaitingFor", block: form.id, capability: "values" }] }
   }
 
-  /** A block that reads values waits for a form without errors, as it reads it; any other reference, for a done block. */
-  const isSatisfied = ({ target, blocker }: Wait): boolean => {
+  /** A block that reads values waits for a form without errors, as it reads it (`formAt`); any other reference, for a done block. */
+  const isSatisfied = (
+    { target, blocker }: Wait,
+    formAt: (index: number) => Form | undefined,
+  ): boolean => {
     switch (blocker.capability) {
       case "values": {
-        const form = readFormAt(target)
+        const form = formAt(target)
         return form !== undefined && fieldErrors(form).length === 0
       }
       case "run":
@@ -1552,8 +1591,9 @@ export const makeSession = Effect.fnUntraced(function* (options: {
    * it reads has holds nothing: its run fails, naming it.
    */
   const emptyInputsOf = (slot: Slot): ReadonlyArray<Blocker> => {
+    const formAt = formReaderOf(slot.node.class)
     const lastFirst = [...slot.reads, slot].reverse().flatMap((read) => {
-      const form = readFormAt(read.index)
+      const form = formAt(read.index)
       return form === undefined ? [] : [{ block: read.id, form }]
     })
     return slot.node.inputs.flatMap((input) => {
@@ -1600,7 +1640,9 @@ export const makeSession = Effect.fnUntraced(function* (options: {
 
   const blockersOf = (slot: Slot): ReadonlyArray<Blocker> => [
     ...(trust._tag === "Trusted" ? [] : [{ _tag: "Untrusted" as const }]),
-    ...slot.waits.filter((wait) => !isSatisfied(wait)).map((wait) => wait.blocker),
+    ...slot.waits
+      .filter((wait) => !isSatisfied(wait, formReaderOf(slot.node.class)))
+      .map((wait) => wait.blocker),
     ...emptyInputsOf(slot),
     ...exclusiveOf(slot),
   ]
@@ -1671,13 +1713,17 @@ export const makeSession = Effect.fnUntraced(function* (options: {
 
   /**
    * What a fill of the block's text or props reads (the block contract's
-   * Filling): its value sources (`valueSourcesOf`), as a run reads them
-   * (`readFormAt`), and each output as its block last published it.
+   * Filling): its value sources (`valueSourcesOf`), as `formAt` gives
+   * them (a run's `readFormAt`, unless a credential block's props), and
+   * each output as its block last published it.
    */
-  const fillSourcesOf = (node: BlockNode): FillSources => {
+  const fillSourcesOf = (
+    node: BlockNode,
+    formAt: (index: number) => Form | undefined = readFormAt,
+  ): FillSources => {
     const values = new Map<string, Held<FieldValue>>()
     for (const index of valueSourcesOf(node)) {
-      const form = readFormAt(index)
+      const form = formAt(index)
       if (form !== undefined) for (const [name, held] of heldValuesOf(form)) values.set(name, held)
     }
     return {
@@ -1740,6 +1786,60 @@ export const makeSession = Effect.fnUntraced(function* (options: {
     })
 
   /**
+   * A credential block's props filled, or the PropError that fails the
+   * block (the block contract's CredentialBlock): a reference with no
+   * value, or props its schema refuses filled. Its message follows the
+   * prop's name, as the window says it: "`region` reads ...".
+   */
+  const credentialPropsOf = (
+    slot: Slot,
+    credential: CredentialSlot,
+  ): Result.Result<unknown, PropError> => {
+    const filled = fillProps(
+      credential.block.props,
+      slot.node.props,
+      fillSourcesOf(slot.node, signInFormAt),
+    )
+    if (Result.isFailure(filled)) {
+      const { prop, message } = filled.failure
+      return Result.fail(new PropError({ prop, message: `is refused once filled: ${message}` }))
+    }
+    const [missing] = filled.success.missing
+    return missing === undefined
+      ? Result.succeed(filled.success.value)
+      : Result.fail(
+          new PropError({
+            prop: missing.prop,
+            message: `reads ${missing.written}, which has no value.`,
+          }),
+        )
+  }
+
+  /** The request a credential block's props make now, filled, or the PropError that fails it. */
+  const credentialRequestOf = (slot: Slot): Result.Result<CredentialRequest, PropError> => {
+    const credential = credentialSlotAt.get(slot.index)
+    // The session asks only of a credential block with no configuration errors.
+    if (credential === undefined) throw new Error(`${slot.id} is not a credential block.`)
+    return Result.map(credentialPropsOf(slot, credential), (props) =>
+      credential.block.request(props),
+    )
+  }
+
+  /** The instruction a credential block's props make, filled as far as they fill, else as written. */
+  const credentialInstructionOf = (slot: Slot): Instruction | undefined => {
+    const credential = credentialSlotAt.get(slot.index)
+    if (credential === undefined) return undefined
+    const filled = fillProps(
+      credential.block.props,
+      slot.node.props,
+      fillSourcesOf(slot.node, signInFormAt),
+    )
+    return credential.block.instruction(
+      Result.isSuccess(filled) ? filled.success.value : slot.node.props,
+    )
+  }
+
+  /**
    * What a task reads from the session: its values, each output its
    * templates name as its block last published it, and the files it names
    * as they were hashed when the runbook opened. An output its block has
@@ -1800,8 +1900,9 @@ export const makeSession = Effect.fnUntraced(function* (options: {
 
   /**
    * A credential block's lifecycle decides its status once it has started,
-   * which it does once nothing blocks it, unless its detection waits for
-   * the block a source names.
+   * which it does once nothing blocks it and its props fill, unless its
+   * detection waits for the block a source names. Props that do not fill
+   * fail it, with no lifecycle.
    */
   const credentialStatusOf = (slot: Slot): BlockStatus => {
     if (slot.node.errors.length > 0) return { _tag: "Misconfigured" }
@@ -1814,7 +1915,9 @@ export const makeSession = Effect.fnUntraced(function* (options: {
     ]
     if (by.length > 0) return { _tag: "Blocked", by }
     const state = credentials.stateOf(slot.index)
-    return state === undefined ? { _tag: "Idle" } : credentialStatus(state)
+    if (state !== undefined) return credentialStatus(state)
+    const request = credentialRequestOf(slot)
+    return Result.isFailure(request) ? { _tag: "Failed", error: request.failure } : { _tag: "Idle" }
   }
 
   /** What a done form or credential block publishes: a form's from its values, a credential's from its provider. */
@@ -1898,11 +2001,46 @@ export const makeSession = Effect.fnUntraced(function* (options: {
    */
   let reloading = false
 
-  /** A credential block may start its lifecycle: the session is trusted and nothing blocks it. */
-  const startable = (index: number): boolean => {
+  /**
+   * Each credential block whose lifecycle stopped (`restarts`) until its
+   * provider is closed: none starts again before, as its state folder is
+   * the one it had.
+   */
+  const startingOver = new Set<BlockId>()
+
+  /**
+   * The request a credential block's lifecycle may start with now: the
+   * session is trusted, nothing blocks it, and its props fill.
+   */
+  const startWith = (index: number): CredentialRequest | undefined => {
     const slot = slotAt.get(index)
-    return !closing && !reloading && slot !== undefined && blockersOf(slot).length === 0
+    if (closing || reloading || slot === undefined || startingOver.has(slot.id)) return undefined
+    if (blockersOf(slot).length > 0) return undefined
+    const request = credentialRequestOf(slot)
+    return Result.isSuccess(request) ? request.success : undefined
   }
+
+  /**
+   * Starts over, in the caller's step, each credential block whose
+   * lifecycle started with a request its props no longer make: what they
+   * read changed, something blocks it again, or they no longer fill. Logs
+   * `CredentialStartedOver` for each, and returns, by block, what closes
+   * each one's provider.
+   */
+  const restarts = (
+    emit: (event: EngineEvent) => void,
+  ): ReadonlyArray<readonly [BlockId, Effect.Effect<void>]> =>
+    slots.flatMap((slot) => {
+      if (!credentialSlotAt.has(slot.index) || startingOver.has(slot.id)) return []
+      const started = credentials.requestOf(slot.index)
+      if (started === undefined) return []
+      const now = blockersOf(slot).length > 0 ? undefined : credentialRequestOf(slot)
+      if (now !== undefined && Result.isSuccess(now) && Equal.equals(now.success, started))
+        return []
+      startingOver.add(slot.id)
+      emit({ _tag: "CredentialStartedOver", block: slot.id })
+      return [[slot.id, credentials.restart(slot.index)] as const]
+    })
 
   /**
    * Applies `change` and logs the events it emits; starts the lifecycle of
@@ -1928,7 +2066,8 @@ export const makeSession = Effect.fnUntraced(function* (options: {
         const events: EngineEvent[] = []
         const emit = (event: EngineEvent) => events.push(event)
         const result = change(emit)
-        const started = credentials.enter(startable, emit)
+        const restarted = restarts(emit)
+        const started = credentials.enter(startWith, emit)
         events.push(
           ...inOnePass(() => [
             ...approvalChanges(),
@@ -1938,15 +2077,33 @@ export const makeSession = Effect.fnUntraced(function* (options: {
             ...heldChanges(),
           ]),
         )
-        if (closed) return { result, logged: false, started, last: lastLogged() }
+        if (closed) return { result, logged: false, started, restarted, last: lastLogged() }
         const at = DateTime.makeUnsafe(clock.currentTimeMillisUnsafe())
         const first = log.end()
         log.push(events.map((event, i) => ({ session: id, sequence: first + i, at, event })))
-        return { result, logged: events.length > 0, started, last: lastLogged() }
+        return { result, logged: events.length > 0, started, restarted, last: lastLogged() }
       }),
     ).pipe(
       Effect.tap(({ logged }) => (logged ? PubSub.publish(changed, undefined) : Effect.void)),
       Effect.tap(() => persist),
+      // Each block started over starts again once its provider is closed. Apart
+      // from this step, as a call that moved another block may have stopped it.
+      Effect.tap(({ restarted }) =>
+        Effect.forEach(
+          restarted,
+          ([block, close]) =>
+            Effect.forkIn(
+              Effect.andThen(
+                close,
+                update(() => {
+                  startingOver.delete(block)
+                }),
+              ),
+              scope,
+            ),
+          { discard: true },
+        ),
+      ),
       Effect.tap(({ started }) =>
         // `startable` holds only in a trusted session.
         started.length === 0 || trust._tag === "Untrusted"
@@ -2466,6 +2623,7 @@ export const makeSession = Effect.fnUntraced(function* (options: {
       yield* update(() => {
         submitted.add(slot.index)
         released.add(slot.index)
+        lastSubmitted(slot.index)
       })
       return { _tag: "Submitted" } as const
     })
@@ -2561,7 +2719,7 @@ export const makeSession = Effect.fnUntraced(function* (options: {
   const instructionOf = (slot: Slot): Instruction | undefined => {
     const written = Option.isSome(slot.runnable)
       ? slot.runnable.value.block.instruction(slot.node.props, readsFor(slot))
-      : credentialSlotAt.get(slot.index)?.block.instruction(slot.node.props)
+      : credentialInstructionOf(slot)
     return written?.map((step) => {
       if (step.kind !== "text") return step
       const tree = markdownTree(step.markdown)
@@ -2746,6 +2904,7 @@ export const makeSession = Effect.fnUntraced(function* (options: {
           for (const slot of stillSubmitted) submitted.add(slot.index)
           released.clear()
           for (const slot of stillReleased) released.add(slot.index)
+          moveTo(lastSubmits, before, nextSlots, isKept)
           // Moved for every block the document still has, so the derived changes compare against them.
           moveTo(published, before, nextSlots, () => true)
           moveTo(statuses, before, nextSlots, () => true)
@@ -3137,14 +3296,19 @@ export const makeSession = Effect.fnUntraced(function* (options: {
           if (!credentialSlotAt.has(slot.index))
             return { _tag: "NotAllowed", state: "Misconfigured" } as const
           if (trust._tag === "Untrusted") return { _tag: "NotAllowed", state: "Blocked" } as const
+          const untaken = credentials.refusal(slot.index, action)
+          if (untaken !== undefined) return untaken
+          // Its request was made from a form's starting values the agent may not have seen.
+          const unsubmitted =
+            action._tag === "SignIn" || action._tag === "Confirm"
+              ? unsubmittedFor(slot, origin)
+              : undefined
+          if (unsubmitted !== undefined) return { _tag: "Refused", reason: unsubmitted } as const
           const state = credentials.stateOf(slot.index)
           const approved = asks ? approvedAction(action, state) : undefined
           if (approved === undefined)
             return yield* credentials.act(slot.index, action, trust.runner.openProvider)
-          return (
-            credentials.refusal(slot.index, action) ??
-            (yield* ask(slot, approved, { _tag: "act", action, state }))
-          )
+          return yield* ask(slot, approved, { _tag: "act", action, state })
         }),
       ),
 

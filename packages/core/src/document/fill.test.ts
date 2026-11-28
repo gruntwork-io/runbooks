@@ -119,12 +119,16 @@ describe("a fill", () => {
     expect(fillProps(Props, props, from)).toEqual(
       Result.succeed({
         value: { title: "Hi Ada", tags: ["{{ .inputs.gone }}"], count: 2 },
-        missing: ["{{ .inputs.gone }}"],
+        missing: [{ prop: "tags", written: "{{ .inputs.gone }}" }],
       }),
     )
     // Written, the title is not empty; filled, it is.
-    const refused = fillProps(Props, { ...props, title: "{{ .inputs.empty }}" }, from)
-    expect(Result.isFailure(refused) && refused.failure).toMatch(/\["title"\]/)
+    expect(fillProps(Props, { ...props, title: "{{ .inputs.empty }}" }, from)).toEqual(
+      Result.fail({
+        prop: "title",
+        message: "Expected a value with a length of at least 1",
+      }),
+    )
   })
 
   it("says whether a text reads a value, in an action or in a condition it evaluates", () => {

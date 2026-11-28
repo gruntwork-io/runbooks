@@ -256,7 +256,8 @@ const cloudLogin = defineCredential({
     keysFrom: Schema.optionalKey(BlockId),
     sources: Schema.optionalKey(Schema.Array(CloudSource)),
     scopes: Schema.optionalKey(Schema.Array(Schema.String)),
-    region: Schema.optionalKey(Schema.String),
+    /** Never empty, as AwsAuth's region. */
+    region: Schema.optionalKey(Schema.NonEmptyString),
     method: Schema.optionalKey(Schema.String),
     defaults: Schema.optionalKey(
       Schema.Record(Schema.String, Schema.Record(Schema.String, Schema.String)),
@@ -298,7 +299,8 @@ const cloudLogin = defineCredential({
     defaultMethod: Option.fromUndefinedOr(p.method),
     methodDefaults: p.defaults ?? {},
   }),
-  instruction: () => [],
+  instruction: (p) =>
+    p.region === undefined ? [] : [{ kind: "text", markdown: `Signs in to ${p.region}.` }],
 })
 
 const gitHubLogin: Alias<typeof GitLoginProps.Type> = {
