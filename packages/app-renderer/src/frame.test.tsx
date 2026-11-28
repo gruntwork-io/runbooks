@@ -372,7 +372,11 @@ const page = (following: Following, ...blocks: DocumentBlock[]) =>
 describe("a block's frame, as the engine has the block", () => {
   it.each([
     [{ _tag: "Idle" }, "Ready"],
-    [{ _tag: "NeedsInput", fields: ["region", "token"] }, "Needs input: region, token"],
+    // Each field by its label, as the form shows it.
+    [
+      { _tag: "NeedsInput", fields: ["aws_region", "apiToken"] },
+      "Needs input: AWS Region, API Token",
+    ],
     [{ _tag: "Running" }, "Running"],
     [{ _tag: "Done", outcome: "success" }, "Done"],
     [{ _tag: "Done", outcome: "warning" }, "Done, with warnings"],
@@ -659,7 +663,7 @@ describe("a task's default view", () => {
       ),
       placed({ id: "config", class: "form" }),
     )
-    expect(waiting).toContain('<p class="block-status">Needs input: region</p>')
+    expect(waiting).toContain('<p class="block-status">Needs input: Region</p>')
     expect(waiting).not.toContain("<button")
   })
 
@@ -826,10 +830,19 @@ describe("the window asking the engine for a block", () => {
       { _tag: "RunBlock" },
       "It is already running.",
     ],
+    // Each field by its label, as the form shows it.
     [
-      { _tag: "Refused", reason: { _tag: "NeedsInput", fields: ["region"] } },
+      { _tag: "Refused", reason: { _tag: "NeedsInput", fields: ["aws_region", "apiToken"] } },
       { _tag: "RunBlock" },
-      "It didn't run: it needs region.",
+      "It didn't run: it needs AWS Region, API Token.",
+    ],
+    [
+      {
+        _tag: "Refused",
+        reason: { _tag: "NeedsReview", form: "config", fields: [], unreviewed: ["aws_region"] },
+      },
+      { _tag: "RunBlock" },
+      "It didn't run: AWS Region in config are not reviewed.",
     ],
     [
       { _tag: "AwaitingApproval", approval: "a-1" },

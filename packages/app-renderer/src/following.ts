@@ -32,6 +32,7 @@ import type {
 } from "@runbooks/core/protocol"
 import { clientErrorText, defectText } from "./defect.ts"
 import { askToHide, hiddenKeysIn } from "./hidden.ts"
+import { fieldLabel } from "./label.ts"
 import { follow, type LiveStore, makeLiveStore } from "./live.ts"
 import { askToReload, makeReloadingStore, type Reloading, type ReloadingStore } from "./reload.ts"
 import {
@@ -417,14 +418,15 @@ function ran(result: RunResult): string | undefined {
   }
 }
 
+/** Why the engine didn't run a block, each field by its label, as the form shows it. */
 function refused(reason: Refusal): string {
   switch (reason._tag) {
     case "Blocked":
       return "It didn't run: it is waiting, as it says above."
     case "NeedsInput":
-      return `It didn't run: it needs ${reason.fields.join(", ")}.`
+      return `It didn't run: it needs ${reason.fields.map(fieldLabel).join(", ")}.`
     case "NeedsReview":
-      return `It didn't run: ${reason.unreviewed.join(", ")} in ${reason.form} are not reviewed.`
+      return `It didn't run: ${reason.unreviewed.map(fieldLabel).join(", ")} in ${reason.form} are not reviewed.`
     case "AlreadyRunning":
       return "It is already running."
     case "Misconfigured":

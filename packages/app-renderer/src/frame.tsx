@@ -76,6 +76,7 @@ import {
   useShown,
 } from "./following.ts"
 import { FormView } from "./formView.tsx"
+import { fieldLabel } from "./label.ts"
 import { linkTarget, Markdown } from "./markdown.tsx"
 import { place } from "./place.ts"
 import { ScriptChange } from "./scriptChange.tsx"
@@ -364,7 +365,10 @@ function Status({
     case "Blocked":
       return <Blockers by={status.by} onPage={onPage} />
     case "NeedsInput":
-      return <p className="block-status">{`Needs input: ${status.fields.join(", ")}`}</p>
+      // Each field by its label, as the form shows it.
+      return (
+        <p className="block-status">{`Needs input: ${status.fields.map(fieldLabel).join(", ")}`}</p>
+      )
     case "Running":
       return <p className="block-status">Running</p>
     case "Done":
