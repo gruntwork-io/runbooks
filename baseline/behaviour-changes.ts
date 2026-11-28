@@ -1,7 +1,9 @@
 /**
- * The twelve behaviour changes the rulings make (nine on 2026-11-23, open
- * decision 9's, the refused `<style>` of 2026-11-26, and watch mode's
- * `--disable-live-file-reload` of 2026-11-27), applied to the
+ * The fourteen behaviour changes the rulings make (nine on 2026-11-23, open
+ * decision 9's, the refused `<style>` of 2026-11-26, watch mode's
+ * `--disable-live-file-reload` of 2026-11-27, and decision 12's MCP tools
+ * and ruling 4's agent run of an unsubmitted form's reader, both of
+ * 2026-11-28), applied to the
  * baseline fixtures and e2e specs that rely on the old behaviour. Each
  * patch in `behaviour-changes/` rewrites one fixture or spec. Today's app
  * still runs the originals, so the patches stay out of the tree until the
@@ -28,6 +30,8 @@ export type BehaviourChange =
   | "scriptTemplates"
   | "metadataElements"
   | "inlineCommandReloads"
+  | "agentTools"
+  | "unsubmittedReader"
 
 interface Change {
   readonly before: string
@@ -95,8 +99,9 @@ export const CHANGES: Record<BehaviourChange, Change> = {
   },
   /**
    * A runbook's `<style>` applies to the whole window, and today's CSP allows
-   * inline styles, so one can hide the trust banner. `<meta>`, `<base>` and
-   * `<link>` hand the window another document to load.
+   * inline styles, so one can hide the trust banner. `<meta>` and `<link>`
+   * hand the window another document to load, and `<base>` moves where every
+   * relative URL in the window resolves.
    */
   metadataElements: {
     before: "A runbook's <style>, <link>, <meta> and <base> reach the window",
@@ -112,6 +117,26 @@ export const CHANGES: Record<BehaviourChange, Change> = {
     before:
       "With --watch --disable-live-file-reload, a reload shows an edited inline command but runs the one opened",
     after: "Runs the edited one; only script files keep their text until reloaded from their block",
+  },
+  /**
+   * Decision 12, ruled 2026-11-28 ("Break, generated"): each tool is
+   * generated from the engine command it sends, with no adapter.
+   */
+  agentTools: {
+    before:
+      "The ten MCP tools take a block_id and answer today's shapes, such as { started, needsReview }",
+    after:
+      "They keep their names, take the engine command's payload (session, block) and answer { result }, its success",
+  },
+  /**
+   * Ruling 4 of 2026-11-28: an agent's run of a block that reads a form
+   * nobody has submitted is refused, naming the form, before any review
+   * of its values is asked.
+   */
+  unsubmittedReader: {
+    before:
+      "An agent's run of a reader of an unsubmitted form answers needsReview, naming the form's fields",
+    after: "It is Refused: Blocked, waiting for the form's values",
   },
 }
 
@@ -132,6 +157,7 @@ export const PATCHES: Record<string, ReadonlyArray<BehaviourChange>> = {
   "e2e-concurrent-runs.patch": ["scriptTemplates"],
   "e2e-files-panel.patch": ["generateButton", "repository"],
   "e2e-watch-mode.patch": ["inlineCommandReloads"],
+  "e2e-agent-access.patch": ["agentTools", "unsubmittedReader"],
 }
 
 /** The patch files on disk. */
