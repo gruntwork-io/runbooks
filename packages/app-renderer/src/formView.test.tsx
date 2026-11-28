@@ -33,7 +33,6 @@ const field = (
   description: NO_DESCRIPTION,
   required: false,
   sensitive: false,
-  readOnly: false,
   validations: [],
   reviewed: false,
   unresolved: [],
@@ -289,7 +288,7 @@ describe("FormView", () => {
     // The engine holds no value in an emptied field, and imports the region from another block.
     await engine.show([
       field("Name", "string"),
-      field("Region", "string", { readOnly: true, value: shown("eu-west-1") }),
+      field("Region", "string", { readOnly: "inherited", value: shown("eu-west-1") }),
     ])
     expect(box("Region (read-only)").value).toBe("eu-west-1")
     await engine.show([field("Name", "string", { value: shown("b") }), field("Region", "string")])
@@ -299,13 +298,13 @@ describe("FormView", () => {
   it("shows a read-only field's value, and the engine's error on it, in a control that can't change", async () => {
     const user = userEvent.setup()
     const engine = lateEngine([
-      field("Region", "string", { readOnly: true, value: shown("eu-west-1") }),
+      field("Region", "string", { readOnly: "inherited", value: shown("eu-west-1") }),
       field("Replicas", "int", {
-        readOnly: true,
+        readOnly: "locked",
         value: shown(0),
         error: "Replicas must be at least 1.",
       }),
-      field("Public", "bool", { readOnly: true, required: true, value: shown(true) }),
+      field("Public", "bool", { readOnly: "locked", required: true, value: shown(true) }),
     ])
     engine.page()
     const region = box("Region (read-only)")
@@ -554,11 +553,11 @@ describe("FormView's lists and maps", () => {
     const user = userEvent.setup()
     const engine = lateEngine([
       field("Endpoint", "list", {
-        readOnly: true,
+        readOnly: "locked",
         schema: { "0": "string" },
         value: shown(["db"]),
       }),
-      field("Regions", "list", { readOnly: true, options: ["us-east-1"], value: shown([]) }),
+      field("Regions", "list", { readOnly: "locked", options: ["us-east-1"], value: shown([]) }),
     ])
     engine.page()
     const host = screen.getByRole("textbox", { name: "Enter a string" }) as HTMLInputElement
@@ -571,10 +570,10 @@ describe("FormView's lists and maps", () => {
 
   it("shows a read-only list's and map's entries with nothing to add or remove", () => {
     lateEngine([
-      field("AllowedIPs", "list", { readOnly: true, value: shown(["10.0.0.0/8"]) }),
-      field("Tags", "map", { readOnly: true, value: shown({ team: "core" }) }),
+      field("AllowedIPs", "list", { readOnly: "locked", value: shown(["10.0.0.0/8"]) }),
+      field("Tags", "map", { readOnly: "locked", value: shown({ team: "core" }) }),
       field("AWSAccounts", "map", {
-        readOnly: true,
+        readOnly: "locked",
         schema: { email: "string" },
         value: shown({ prod: { email: "ops@example.com" } }),
       }),
@@ -627,7 +626,7 @@ describe("FormView's sections and resets", () => {
       field("Replicas", "int", { default: 2 }),
       field("Region", "string", {
         default: "us-east-1",
-        readOnly: true,
+        readOnly: "locked",
         value: shown("eu-west-1"),
       }),
       field("Owner", "string", { value: shown("me") }),

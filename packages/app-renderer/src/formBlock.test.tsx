@@ -40,7 +40,6 @@ const regionField = (value?: string) => ({
   description: { type: "root", children: [] },
   required: true,
   sensitive: false,
-  readOnly: false,
   validations: [],
   reviewed: false,
   unresolved: [],
