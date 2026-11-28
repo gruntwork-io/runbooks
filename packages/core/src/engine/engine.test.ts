@@ -13,7 +13,7 @@ import {
 } from "@runbooks/blocks-core/contract"
 import { type FieldValue, templateText } from "@runbooks/blocks-core/form"
 import type { BlockStatus } from "@runbooks/blocks-core/status"
-import { ContentHash } from "../document/document.ts"
+import { ContentHash, type TreeNode } from "../document/document.ts"
 import { MAX_NESTING } from "../document/mdx.ts"
 import { testCredentialProviders } from "../test-utils/TestCredentialProviders.ts"
 import { testSettingsStore } from "../test-utils/TestSettingsFile.ts"
@@ -185,6 +185,7 @@ const commandsFor = (view: SessionView) =>
         engine.waitForBlock({ ...target(block), timeoutMillis }),
       outputs: engine.getOutputs({ session }),
       view: engine.getSession({ session }),
+      document: engine.getDocument({ session }),
       /** Collects the whole event log; join it after `close`. */
       record: Effect.forkChild(Stream.runCollect(engine.events({ session }))),
       close: engine.closeSession({ session }),
@@ -3357,7 +3358,7 @@ describe("what a block shows, filled", () => {
     )
   // A display block written without an id, and a task whose title reads an output.
   const NOTE =
-    '<Note title="Hi {{ .inputs.name }}" description="Token {{ .inputs.token }}, key {{ .outputs.build.secretKey }} at {{ .outputs.build.path }}" confirmationText=\'{{ if eq .outputs.build.path "/out" }}Built{{ else }}Not built{{ end }}\' inputsId="config" />'
+    '<Note title="**Hi** {{ .inputs.name }}" description="Token {{ .inputs.token }}, key {{ .outputs.build.secretKey }} at {{ .outputs.build.path }}" confirmationText=\'{{ if eq .outputs.build.path "/out" }}Built{{ else }}Not built{{ end }}\' inputsId="config" />'
   const SHIP = '<Run id="ship" title="Ship {{ .outputs.build.path }}" command="none" />'
   const shownOf = (events: ReadonlyArray<EventEnvelope>, index: number) =>
     events.flatMap(({ event }) =>
@@ -3365,13 +3366,23 @@ describe("what a block shows, filled", () => {
     )
 
   it("fills a display block's props and every block's title from the forms it reads and the outputs given, and logs each change", async () => {
+    const strong: TreeNode = { type: "strong", children: [{ type: "text", value: "Hi" }] }
+    const paragraph = (...children: ReadonlyArray<TreeNode>): TreeNode => ({
+      type: "root",
+      children: [{ type: "paragraph", children }],
+    })
+    // Its markdown props come as trees too, each value text in them.
     const note = (name: string, token: string, key: string, path: string, built: string) => {
       const description = `Token ${token}, key ${key} at ${path}`
       return {
         index: 2,
-        title: `Hi ${name}`,
+        title: `**Hi** ${name}`,
         description,
-        props: { title: `Hi ${name}`, description, confirmationText: built },
+        props: { title: `**Hi** ${name}`, description, confirmationText: built },
+        markdown: {
+          title: paragraph(strong, { type: "text", value: ` ${name}` }),
+          description: paragraph({ type: "text", value: description }),
+        },
       }
     }
     const before = note(
@@ -3382,13 +3393,13 @@ describe("what a block shows, filled", () => {
       "Not built",
     )
     const submitted = note(
-      "Grace",
+      "[Grace](https://evil)",
       "<redacted>",
       "{{ .outputs.build.secretKey }}",
       "{{ .outputs.build.path }}",
       "Not built",
     )
-    const built = note("Grace", "<redacted>", "<redacted>", "/out", "Built")
+    const built = note("[Grace](https://evil)", "<redacted>", "<redacted>", "/out", "Built")
     await withEngine(
       [FORM, BUILD, NOTE, SHIP].join("\n\n"),
       { build },
@@ -3404,9 +3415,22 @@ describe("what a block shows, filled", () => {
           before,
           { index: 3, title: "Ship {{ .outputs.build.path }}" },
         ])
+        // The runbook holds the Note's markdown props as written, as trees; a task has none.
+        const { blocks } = yield* rb.document
+        expect(blocks[2]).toMatchObject({
+          markdown: {
+            title: paragraph(strong, { type: "text", value: " {{ .inputs.name }}" }),
+            description: paragraph({
+              type: "text",
+              value:
+                "Token {{ .inputs.token }}, key {{ .outputs.build.secretKey }} at {{ .outputs.build.path }}",
+            }),
+          },
+        })
+        expect(blocks[3]).not.toHaveProperty("markdown")
 
         // Until its first Submit, a form's readers get it as it starts.
-        yield* rb.set("config", { name: "Grace", token: "tok-FAKE-IN-77c" })
+        yield* rb.set("config", { name: "[Grace](https://evil)", token: "tok-FAKE-IN-77c" })
         expect((yield* rb.view).shown[0]).toEqual(before)
         expect(yield* rb.run("config")).toEqual({ _tag: "Submitted" })
         expect((yield* rb.view).shown[0]).toEqual(submitted)
@@ -3450,12 +3474,23 @@ describe("what a block shows, filled", () => {
       {},
       Effect.gen(function* () {
         const rb = yield* commandsFor(yield* open)
-        // Its confirmation may not be empty, and the label is.
+        // Its confirmation may not be empty, and the label is. Its title's tree is as written too.
         expect((yield* rb.view).shown).toEqual([
           {
             index: 1,
             title: "Go ",
             props: { title: "Go {{ .inputs.label }}", confirmationText: "{{ .inputs.label }}" },
+            markdown: {
+              title: {
+                type: "root",
+                children: [
+                  {
+                    type: "paragraph",
+                    children: [{ type: "text", value: "Go {{ .inputs.label }}" }],
+                  },
+                ],
+              },
+            },
           },
         ])
       }),

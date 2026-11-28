@@ -77,11 +77,18 @@ import { CredentialAction, statusOf as credentialStatus } from "../credential/li
 import type { CredentialState } from "../credential/lifecycle.ts"
 import type { CredentialEnv } from "../credential/provider.ts"
 import { ConfigError, ConfigWarning } from "../document/configError.ts"
-import type { BlockNode, ContentHash, ParseResult, RunbookDocument } from "../document/document.ts"
+import type {
+  BlockNode,
+  ContentHash,
+  ParseResult,
+  RunbookDocument,
+  TreeNode,
+} from "../document/document.ts"
 import type { FileFact } from "../document/files.ts"
 import {
   type FillSources,
   fill,
+  fillMarkdown,
   fillProps,
   holdsReference,
   jsonHoldsReference,
@@ -98,6 +105,7 @@ import {
   type BlockSummary,
   type BlockView,
   type DocumentBlock,
+  type MarkdownTrees,
   type DocumentView,
   type EngineEvent,
   EventEnvelope,
@@ -661,6 +669,27 @@ function scriptLanguageOf(node: BlockNode, block: AnyBlock, text: string): strin
   return (block.class === "task" ? block.scriptLanguage?.(node.props, text) : undefined) ?? "text"
 }
 
+/**
+ * A display block's markdown props (`DisplayBlock.markdown`), each in
+ * `props` as `tree` gives its text: those `props` hold as text, and
+ * `tree` makes a tree of. Undefined when there are none.
+ */
+function markdownOf(
+  block: AnyBlock,
+  props: Schema.Json | undefined,
+  tree: (text: string) => TreeNode | undefined,
+): MarkdownTrees | undefined {
+  if (block.class !== "display" || props === null || typeof props !== "object") return undefined
+  // An array's entries are named by number, which no prop is.
+  const entries = new Map(Object.entries(props))
+  const trees = (block.markdown ?? []).flatMap((name) => {
+    const text = entries.get(name)
+    const made = typeof text === "string" ? tree(text) : undefined
+    return made === undefined ? [] : [[name, made] as const]
+  })
+  return trees.length === 0 ? undefined : Object.fromEntries(trees)
+}
+
 /** The session's document as a window renders it, each block's props as `readBlocks` encoded them. */
 function documentViewOf(
   document: RunbookDocument,
@@ -691,6 +720,7 @@ function documentViewOf(
       const sent = props.get(node.index)
       const block = blockOf(node, registry)
       const scriptFiles = heldScriptFiles(node, block, texts.get(node.index) ?? NO_FILES)
+      const markdown = markdownOf(block, sent, markdownTree)
       return {
         _tag: "Configured",
         ...placed,
@@ -698,6 +728,7 @@ function documentViewOf(
         ...(node.nestedIn === undefined ? {} : { nestedIn: node.nestedIn }),
         effects: block.effects,
         ...(sent === undefined ? {} : { props: sent }),
+        ...(markdown === undefined ? {} : { markdown }),
         ...(scriptFiles.length === 0 ? {} : { scriptFiles: scriptFiles.map((held) => held.path) }),
       }
     }),
@@ -1798,20 +1829,29 @@ export const makeSession = Effect.fnUntraced(function* (options: {
       (written !== undefined && jsonHoldsReference(written))
     if (!reads) return undefined
     const sources = fillSourcesOf(node)
-    const props = (): Schema.Json | undefined => {
-      if (written === undefined) return undefined
-      const block = blockOf(node, registry)
-      const filled = Result.flatMap(fillProps(block.props, node.props, sources), ({ value }) =>
-        sentProps(block, value),
-      )
-      return Result.isSuccess(filled) ? filled.success : written
-    }
-    const shownProps = props()
+    const block = blockOf(node, registry)
+    // Props its schema refuses filled show as written, their trees too.
+    const filled =
+      written === undefined
+        ? undefined
+        : Result.flatMap(fillProps(block.props, node.props, sources), ({ value }) =>
+            sentProps(block, value),
+          )
+    const shownProps = filled === undefined ? undefined : Result.getOrElse(filled, () => written)
+    const markdown =
+      filled === undefined
+        ? undefined
+        : markdownOf(
+            block,
+            written,
+            Result.isSuccess(filled) ? (text) => fillMarkdown(text, sources).value : markdownTree,
+          )
     return {
       index: node.index,
       ...(title === undefined ? {} : { title: fill(title, sources).value }),
       ...(description === undefined ? {} : { description: fill(description, sources).value }),
       ...(shownProps === undefined ? {} : { props: shownProps }),
+      ...(markdown === undefined ? {} : { markdown }),
     }
   }
 

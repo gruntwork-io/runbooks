@@ -44,6 +44,7 @@ const note = defineDisplay({
   runbookFiles: () => [],
   provides: [],
   effects: [],
+  markdown: ["title", "description"],
 })
 
 const RunProps = Schema.Struct({
