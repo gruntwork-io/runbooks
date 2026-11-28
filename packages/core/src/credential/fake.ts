@@ -35,7 +35,11 @@ import type { CredentialProviders } from "./provider.ts"
 
 /** A login the fake knows, by the token that signs in as it. */
 export interface FakeLogin {
-  /** Typed into a method's token field, or found by a detection source under the token's name. */
+  /**
+   * Typed into a method's token field, or found by a detection source
+   * under the token's name: an `env` source in the variable, or else in
+   * the file the variable with `_FILE` after its name names.
+   */
   readonly token: string
   readonly principal: string
   readonly kind: Wire.Identity["kind"]
@@ -393,6 +397,28 @@ export const fakeCredentialPlugin =
       const loginOf = (script: FakeScript, token: string) =>
         script.logins.find((login) => login.token === token)
 
+      /**
+       * The token an `env` source finds: in the variable named for it, or
+       * in the file `<that name>_FILE` names, as a web identity token file
+       * is, its last newline dropped. A variable naming no file it can read
+       * is refused.
+       */
+      const fromEnv = (name: string) =>
+        Effect.gen(function* () {
+          const token = environment[name]
+          if (token !== undefined) return { token, method: "env" }
+          const file = environment[`${name}_FILE`]
+          if (file === undefined) return { token: undefined, method: "env" }
+          const files = yield* FileSystem
+          const text = yield* files.readFile(file).pipe(
+            Effect.mapError(() => ({
+              kind: "accessDenied",
+              message: `The token file ${name}_FILE names cannot be read.`,
+            })),
+          )
+          return { token: text.replace(/\r?\n$/, ""), method: "tokenFile" }
+        })
+
       const detect = (script: FakeScript, params: unknown) =>
         Effect.gen(function* () {
           const wire = yield* decodeParams(Wire.DetectParams, params, "detect")
@@ -405,19 +431,16 @@ export const fakeCredentialPlugin =
               return yield* invalid(`The fake names no source ${source.name}.`)
             const found =
               source.kind === "env"
-                ? {
-                    token:
-                      tokenName === undefined
-                        ? undefined
-                        : environment[`${source.prefix ?? ""}${tokenName}`],
-                    source: "env",
-                  }
+                ? tokenName === undefined
+                  ? { token: undefined, source: "env", method: "env" }
+                  : { ...(yield* fromEnv(`${source.prefix ?? ""}${tokenName}`)), source: "env" }
                 : source.kind === "values"
                   ? {
                       token: tokenName === undefined ? undefined : source.values[tokenName],
                       source: source.from,
+                      method: source.from,
                     }
-                  : { token: named[source.name], source: source.name }
+                  : { token: named[source.name], source: source.name, method: source.name }
             if (found.token === undefined) continue
             const login = loginOf(script, found.token)
             if (login === undefined)
@@ -426,7 +449,7 @@ export const fakeCredentialPlugin =
                 `The token in ${found.source} is not one the fake knows.`,
               )
             const selected = yield* accept(script, login, wire.pins, wire.requirements)
-            const state = yield* signInWith(login, found.source, selected)
+            const state = yield* signInWith(login, found.method, selected)
             return { found: true, identity: identityOf(state), source: found.source }
           }
           return { found: false }
