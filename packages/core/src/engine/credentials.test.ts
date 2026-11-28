@@ -555,25 +555,24 @@ describe("detecting a credential", () => {
     expect(callsOf("cloud")).not.toContain("env")
   })
 
-  it("starts at trust though its props name a block's outputs and a form's values: nothing fills them in, so it waits for neither", async () => {
+  it("waits, as a task does, for the block whose outputs its props read, but not for what its title reads", async () => {
     await withCloud(
       runbookOf(
         KEYS,
-        '<Form id="config">\n```yaml\n- name: role\n  type: string\n```\n</Form>',
-        '<CloudLogin id="cloud" account="{{ .outputs.keys.accessKey }}" role="{{ .inputs.role }}" inputsId="config" />',
+        '<Script id="later" label="later" writesOutput={["name=later"]} declares={["name"]} />',
+        '<Form id="config">\n```yaml\n- name: role\n  type: string\n  default: Admin\n```\n</Form>',
+        '<CloudLogin id="cloud" title="For {{ .outputs.later.name }}" account="{{ .outputs.keys.accessKey }}" role="{{ .inputs.role }}" inputsId="config" />',
       ),
       { cloud: cloud() },
       (rb) =>
         Effect.gen(function* () {
+          expect(yield* rb.status("cloud")).toEqual(WAITING_FOR_KEYS)
+          expect(callsOf("cloud")).toEqual([])
+          expect(yield* rb.run("keys")).toEqual(done)
           yield* rb.until("cloud", "SignedOut")
-          expect(yield* rb.status("cloud")).toEqual({ _tag: "Idle" })
+          expect(yield* rb.status("later")).toEqual({ _tag: "Idle" })
         }),
     )
-    // Its request takes its props as written.
-    const [, constraints] = argsOf("cloud", "detect")[0] ?? []
-    expect(constraints).toMatchObject({
-      pins: { account: "{{ .outputs.keys.accessKey }}", role: "{{ .inputs.role }}" },
-    })
   })
 
   // useGoogleAuth.test.ts. The environment comes first, and holds no login.

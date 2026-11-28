@@ -191,19 +191,14 @@ describe("Admonition", () => {
     ])
   })
 
-  it("ignores inputsId, and warns of the references in its text: nothing fills them in", async () => {
+  it("takes inputsId, and the document keeps its text as written for the session to fill", async () => {
     const parsed = await opened(
-      '<Admonition type="info" title="Hello {{ .inputs.name }}" inputsId="config" />',
+      '<Admonition type="info" title="Hello {{ .inputs.name }}" inputsId="config" />\n\n<Form id="config">\n```yaml\n- name: name\n  type: string\n```\n</Form>',
       ({ document }) => Effect.succeed(document),
     )
-    expect(parsed.warnings.map((w) => [w.code, w.message])).toEqual([
-      [
-        "unfilledReference",
-        "`title` on <Admonition> reads {{ .inputs.name }}, which nothing fills in: a display block's text shows as written.",
-      ],
-      ["unknownProp", "<Admonition> has no `inputsId` prop, so it is ignored."],
-    ])
+    expect(parsed.warnings).toEqual([])
     expect(parsed.blocks[0]).toMatchObject({
+      _tag: "Configured",
       props: { type: "info", title: "Hello {{ .inputs.name }}" },
     })
   })

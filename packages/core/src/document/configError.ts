@@ -140,12 +140,6 @@ export const ConfigWarningCode = Schema.Literals([
   "envConflict",
   /** A prop the block does not take. It is ignored, as today. */
   "unknownProp",
-  /**
-   * A `{{ .inputs }}` or `{{ .outputs }}` reference in a display block's
-   * text or a credential block's props, which nothing fills in: the block
-   * uses it as written.
-   */
-  "unfilledReference",
 ])
 export type ConfigWarningCode = typeof ConfigWarningCode.Type
 

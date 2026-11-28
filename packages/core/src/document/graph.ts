@@ -26,6 +26,11 @@ export interface WrittenReference {
   readonly source: EdgeSource
   /** In the runbook, or in `inFile` when there is one. */
   readonly span: Span
+  /**
+   * In text the block only shows: checked as any reference is, but making
+   * no edge, so nothing waits for it.
+   */
+  readonly shown?: true
   /** A file a block names, when the reference is written in it. */
   readonly inFile?: {
     /** Relative to the runbook's folder, for messages. */
@@ -60,8 +65,9 @@ const DOES: Record<Capability, string> = {
 
 /**
  * The edges `references` make between `blocks`, each reference that fails
- * reported and left out. Two references with the same source between the
- * same blocks make one edge, at the first.
+ * reported and left out, and each `shown` one checked alone. Two
+ * references with the same source between the same blocks make one edge,
+ * at the first.
  */
 export function referenceGraph(
   blocks: ReadonlyArray<BlockNode>,
@@ -98,6 +104,7 @@ export function referenceGraph(
     }
     const block = resolveTag(registry, target.tag)?.block
     if (block !== undefined && !fits(reference, from, target, block, registry, report)) continue
+    if (reference.shown) continue
     const key = `${reference.from} ${target.index} ${JSON.stringify(reference.source)}`
     if (seen.has(key)) continue
     seen.add(key)
