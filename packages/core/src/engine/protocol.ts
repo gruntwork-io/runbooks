@@ -625,6 +625,13 @@ export const TrustResult = Schema.Union([
 export type TrustResult = typeof TrustResult.Type
 
 export const Refusal = Schema.Union([
+  /**
+   * What keeps the block from starting, as its `Blocked` status says. An
+   * agent's run also waits for each form it reads that is not yet
+   * Submitted, whose readers get its starting values: `WaitingFor { block:
+   * <the form>, capability: "values" }`, which the block's status, the same
+   * for everyone, does not show.
+   */
   Schema.TaggedStruct("Blocked", { by: Schema.Array(Blocker) }),
   /** The block's own fields are empty or invalid. */
   Schema.TaggedStruct("NeedsInput", { fields: Schema.Array(Schema.String) }),
