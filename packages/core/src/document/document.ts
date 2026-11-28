@@ -111,11 +111,17 @@ const OneOrMoreIds = Schema.Union([BlockId, Schema.Array(BlockId)]).pipe(
 )
 
 export const SharedProps = Schema.Struct({
+  /**
+   * Text the block shows in its header, filled (the block contract's
+   * Filling). Each reference in it is checked as any reference is, but
+   * nothing waits for it, and it shows as written until it has a value.
+   */
   title: Schema.optionalKey(Schema.String),
+  /** As `title`, under it. */
   description: Schema.optionalKey(Schema.String),
   /** Fold the block to its header once it is done. */
   autoCollapse: Schema.optionalKey(Schema.Boolean),
-  /** Any block but a display or credential block: the forms whose values it reads (capability `values`). */
+  /** Any block: the forms whose values its props, its title and its description read (capability `values`). */
   inputsId: Schema.optionalKey(OneOrMoreIds),
   /** Task: blocks that must be done first (capability `run`). */
   dependsOn: Schema.optionalKey(OneOrMoreIds),
@@ -146,8 +152,10 @@ export type EdgeSource = typeof EdgeSource.Type
 /**
  * One reference between two blocks, each named by its index in
  * `RunbookDocument.blocks`, as the tree's `block` nodes are. A display
- * block makes none, and a credential block only those its reference props
- * name: nothing fills in a `{{ }}` in either's props.
+ * block makes only those its `inputsId` names. A `{{ }}` reference in text
+ * a block only shows (a display block's props, any block's `title` and
+ * `description`) makes none: it is checked as any reference is, but
+ * nothing waits for it.
  */
 export const Edge = Schema.Struct({
   /** The block that reads. */

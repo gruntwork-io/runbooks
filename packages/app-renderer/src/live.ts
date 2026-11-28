@@ -126,6 +126,7 @@ function mark(
     case "FilesChanged":
     case "FilesOnDiskChanged":
     case "CredentialChanged":
+    case "CredentialStartedOver":
       stale.blocks.add(event.block)
       return
     case "OutputsPublished":
@@ -157,8 +158,9 @@ function mark(
     case "Unwatched":
       stale.unwatched = { message: event.message }
       return
-    // The session's warnings are not drawn yet.
+    // The session's warnings are not drawn yet, nor what a block shows filled.
     case "Warning":
+    case "ShownChanged":
       return
     default: {
       const unhandled: never = event

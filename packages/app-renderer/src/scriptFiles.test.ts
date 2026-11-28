@@ -65,6 +65,7 @@ const mainFor = (engine: Engine) =>
           sequence: 4,
           trust: { trusted: true, hash: DRAWN },
           blocks: [],
+          shown: [],
           warnings: [],
         }
       case "GetDocument":

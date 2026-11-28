@@ -56,6 +56,7 @@ const reloadingWith = (answer: unknown) =>
           path: "/runbooks/deploy/runbook.mdx",
           trust: { trusted: true, hash: DRAWN },
           blocks: [],
+          shown: [],
           warnings: [],
         }
       case "ReloadFiles":
