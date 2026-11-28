@@ -302,6 +302,39 @@
     color: var(--color-red-700);
   }
 
+  /* What an agent asked of a block, with Approve and Deny (approvalRequest.tsx). */
+  .block-approval {
+    margin-top: calc(var(--spacing) * 2);
+    padding: calc(var(--spacing) * 3) calc(var(--spacing) * 4);
+    border: 1px solid var(--color-amber-300);
+    border-radius: var(--radius-md);
+    background: var(--color-amber-50);
+  }
+  .block-approval > * + * {
+    margin-top: calc(var(--spacing) * 2);
+  }
+  .block-approval-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: calc(var(--spacing) * 3);
+    align-items: baseline;
+  }
+  .block-approval-actions button {
+    padding: calc(var(--spacing) * 1) calc(var(--spacing) * 3);
+    border: 1px solid var(--color-zinc-300);
+    border-radius: var(--radius-md);
+    background: var(--color-white);
+  }
+  .block-approval-actions .block-approve {
+    font-weight: var(--font-weight-semibold);
+  }
+  .block-approval-actions button:disabled {
+    color: var(--color-zinc-400);
+  }
+  .block-approval-said {
+    color: var(--color-zinc-600);
+  }
+
   /* A block's "Script changed" notice (scriptChange.tsx). */
   .script-change {
     margin-top: calc(var(--spacing) * 2);

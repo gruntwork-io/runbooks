@@ -1,0 +1,111 @@
+/**
+ * What an agent asked of a block that waits for the person to approve it
+ * (`BlockView.approval`), drawn in the block's frame with Approve and Deny,
+ * which answer it as the person (`Following.resolve`, the engine's
+ * `ResolveApproval`): approving starts what the agent asked, and denying
+ * starts nothing. The engine holds the request, whichever client the agent
+ * came through, and the frame shows it for as long as the block's view
+ * holds it: the engine withdraws one that no longer holds (`Approval`).
+ *
+ * It shows on a block folded once done too, since nothing else answers it.
+ * Instruction mode runs nothing, so there it offers Deny alone and says to
+ * turn the mode off to approve. Both buttons are off while the engine is
+ * asked, and once it took the answer, until the request goes from the
+ * view. An ask that failed says why under them, and turns them on again.
+ */
+import { Effect } from "effect"
+import { useContext, useState } from "react"
+import type { Approval, BlockView } from "@runbooks/core/protocol"
+import { FollowingContext, useInstructionMode } from "./following.ts"
+
+/** Where the person's answer is: not given, sent and not yet answered, or taken. */
+type Answering = "open" | "asking" | "taken"
+
+export function ApprovalRequest({
+  block,
+  approval,
+}: {
+  readonly block: BlockView["block"]
+  readonly approval: Approval
+}) {
+  const following = useContext(FollowingContext)
+  const instructionMode = useInstructionMode()
+  const [answering, setAnswering] = useState<Answering>("open")
+  const [said, setSaid] = useState<string>()
+  const answer = (approve: boolean) => {
+    setAnswering("asking")
+    Effect.runFork(
+      Effect.flatMap(following.resolve(block, approval.approval, approve), (line) =>
+        Effect.sync(() => {
+          setSaid(line)
+          setAnswering(line === undefined ? "taken" : "open")
+        }),
+      ),
+    )
+  }
+  const off = answering !== "open"
+  return (
+    <section className="block-approval" aria-label="An agent's request">
+      <p>
+        <strong>{asked(approval.action)}</strong>
+      </p>
+      <p>{consequence(approval.action)}</p>
+      <div className="block-approval-actions">
+        {instructionMode ? (
+          <p>Turn off instruction mode to approve it.</p>
+        ) : (
+          <button
+            type="button"
+            className="block-approve"
+            disabled={off}
+            onClick={() => answer(true)}
+          >
+            Approve
+          </button>
+        )}
+        <button type="button" disabled={off} onClick={() => answer(false)}>
+          Deny
+        </button>
+      </div>
+      {said === undefined ? null : <p className="block-approval-said">{said}</p>}
+    </section>
+  )
+}
+
+/** What the agent asks, in the person's words. */
+function asked(action: Approval["action"]): string {
+  switch (action) {
+    case "run":
+      return "An AI agent asks to run this block."
+    case "Confirm":
+      return "An AI agent asks to use the login found here."
+    case "SignIn":
+      return "An AI agent asks to sign in here."
+    case "ChooseTarget":
+      return "An AI agent asks to choose what this login works on, such as an account or a role."
+    case "SignOut":
+      return "An AI agent asks to sign out of this login."
+    default: {
+      const unhandled: never = action
+      throw new Error(`The window has no words for an agent asking ${String(unhandled)}.`)
+    }
+  }
+}
+
+/** What comes of approving `action`, as today's app's confirmation said it. */
+function consequence(action: Approval["action"]): string {
+  switch (action) {
+    case "run":
+      return "It runs on this machine with your credentials, and can change real things, such as a repository or a cloud account."
+    case "Confirm":
+    case "SignIn":
+    case "ChooseTarget":
+      return "The blocks that use this login then run with your credentials, and can change real things, such as a repository or a cloud account."
+    case "SignOut":
+      return "The blocks that use this login can't run until someone signs in again."
+    default: {
+      const unhandled: never = action
+      throw new Error(`The window has no words for an agent asking ${String(unhandled)}.`)
+    }
+  }
+}

@@ -102,6 +102,7 @@ function page(view: BlockView, instructionMode = false, said?: string) {
         logged += 1
         return { said, sequence: logged }
       }),
+    resolve: () => Effect.succeed(undefined),
     trust: () => Effect.void,
     reload: () => Effect.void,
     hide: () => Effect.void,
