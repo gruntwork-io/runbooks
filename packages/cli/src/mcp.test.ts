@@ -1,0 +1,207 @@
+import { afterEach, beforeEach, describe, expect, it } from "bun:test"
+import { spawn, spawnSync } from "node:child_process"
+import { cpSync, mkdirSync, readdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs"
+import path from "node:path"
+import { Client } from "@modelcontextprotocol/client"
+import { StdioClientTransport } from "@modelcontextprotocol/client/stdio"
+import * as registry from "@runbooks/blocks"
+import { runCliForTest, tempFolder } from "./test-utils/runCliForTest.ts"
+
+// `runbooks mcp` as an agent's host starts it: the binary, over the
+// registry it ships with, the fake credential providers and the Node
+// layers, speaking MCP on its stdin and stdout. It gets PATH from this
+// process's environment, and a home and a temporary folder of its own.
+//
+// The runbook is a copy of AwsAuth's `mcp` testdata: a form with a
+// sensitive field, an AwsAuth, and two Commands, one reading its keys.
+
+const MAIN = path.join(import.meta.dirname, "main.ts")
+const FIXTURE = path.resolve(import.meta.dirname, "../../../blocks/aws-auth/testdata/mcp")
+
+/** The fixture's sensitive default, the value an agent types into it, and the fake AWS provider's secret key. */
+const SECRET_DEFAULT = "s3cr3t-default-never-shown"
+const SECRET_FIELD = "s3cr3t-typed-never-shown"
+const SECRET_KEY = "fake-aws-secret-0001"
+
+let folder: ReturnType<typeof tempFolder>
+let runbook: string
+let home: string
+
+beforeEach(() => {
+  folder = tempFolder()
+  const root = realpathSync(folder.path)
+  runbook = path.join(root, "headless")
+  home = path.join(root, "home")
+  cpSync(FIXTURE, runbook, { recursive: true })
+  mkdirSync(home)
+})
+
+afterEach(() => {
+  folder.remove()
+})
+
+const ENV = () => ({
+  PATH: process.env["PATH"] ?? "",
+  HOME: home,
+  TMPDIR: home,
+  BUN_RUNTIME_TRANSPILER_CACHE_PATH: "0",
+})
+
+/** `runbooks mcp <argv>`, its stdin `input`, then closed. */
+const mcpWith = (argv: ReadonlyArray<string>, input: string) =>
+  spawnSync(process.execPath, [MAIN, "mcp", ...argv], {
+    env: ENV(),
+    cwd: folder.path,
+    input,
+    encoding: "utf8",
+    timeout: 20_000,
+  })
+
+describe("runbooks mcp, headless", () => {
+  it("runs on a fixture with the sensitive default it names", () => {
+    expect(readFileSync(path.join(FIXTURE, "runbook.mdx"), "utf8")).toContain(SECRET_DEFAULT)
+  })
+
+  it("opens and trusts each runbook it is given, as you, and ends with 0 when the agent closes stdin", () => {
+    const ran = mcpWith(["headless"], "")
+    expect(ran.stderr).toContain("Opened and trusted, as you: headless/runbook.mdx")
+    expect(ran.stderr).toContain("Serving the Runbooks MCP tools on stdio.")
+    expect(ran.stdout).toBe("")
+    expect(ran.status).toBe(0)
+    const [made] = readdirSync(home).filter((name) => name.startsWith("runbooks-mcp-"))
+    expect(made).toBeDefined()
+    expect(ran.stderr).toContain(`Working folders, kept: ${path.join(home, made ?? "", "working")}`)
+  })
+
+  it("closes the connection on a message over 4 MiB, saying so on stderr", () => {
+    const ran = mcpWith(["headless"], `${"x".repeat(4 * 1024 * 1024 + 1)}\n`)
+    expect(ran.stderr).toContain(
+      "MCP over stdio: ReadBuffer exceeded maximum size of 4194304 bytes",
+    )
+    expect(ran.stdout).toBe("")
+  })
+
+  it("holds no secret in any tool's result: a sensitive field's default and value, and a key typed into AwsAuth", async () => {
+    const transport = new StdioClientTransport({
+      command: process.execPath,
+      args: [MAIN, "mcp", "headless"],
+      env: ENV(),
+      cwd: folder.path,
+      stderr: "pipe",
+    })
+    const mcp = new Client({ name: "test", version: "0.0.0" })
+    await mcp.connect(transport)
+    const stderr: string[] = []
+    transport.stderr?.on("data", (chunk: Buffer) => stderr.push(chunk.toString()))
+    const seen: string[] = []
+    const call = async (name: string, args: Record<string, unknown>) => {
+      const result = await mcp.callTool({ name, arguments: args })
+      seen.push(JSON.stringify(result))
+      expect(result.isError ?? false).toBe(false)
+      return (result.structuredContent as { result: any }).result
+    }
+    try {
+      const [listed] = await call("list_sessions", {})
+      const session: string = listed.session
+      expect(listed.path).toBe(path.join(runbook, "runbook.mdx"))
+
+      // The agent types a secret into the form, and another into AwsAuth.
+      await call("set_inputs", { session, block: "config", values: { password: SECRET_FIELD } })
+      await call("confirm_inputs", { session, block: "config" })
+      expect((await call("run_block", { session, block: "config" }))._tag).toBe("Submitted")
+      await call("act_on_block", {
+        session,
+        block: "keys",
+        action: {
+          _tag: "SignIn",
+          method: "credentials",
+          fields: { accessKeyId: "AKIAFAKE", secretAccessKey: SECRET_KEY },
+        },
+      })
+      // No approval is asked headless: each run starts, and a key of the secret's length reaches deploy's script.
+      for (const block of ["greet", "deploy"]) {
+        expect((await call("run_block", { session, block }))._tag).toBe("Started")
+        const waited = await call("wait_for_block", { session, block, timeoutMillis: 30_000 })
+        expect(waited.block.status).toEqual({ _tag: "Done", outcome: "success" })
+      }
+
+      await call("get_session", { session })
+      await call("get_document", { session })
+      await call("get_outputs", { session })
+      await call("get_settings", {})
+      await call("read_events", { session, limit: 1000 })
+      for (const block of ["config", "keys", "greet", "deploy"]) {
+        await call("get_block", { session, block, logLimit: 100 })
+        await call("get_script_files", { session, block })
+      }
+
+      // Every call is the agent's: the session the command line opened is the person's to close.
+      const close = await mcp.callTool({ name: "close_session", arguments: { session } })
+      expect(close.structuredContent).toMatchObject({
+        error: { _tag: "Forbidden", command: "CloseSession", reason: "openedByPerson" },
+      })
+    } finally {
+      await mcp.close()
+    }
+    // Closing stdin ended it, and took the credential state with it; the working folders stay.
+    expect(stderr.join("")).not.toContain("Stopped at once")
+    const [made] = readdirSync(home).filter((name) => name.startsWith("runbooks-mcp-"))
+    expect(readdirSync(path.join(home, made ?? ""))).toEqual(["working"])
+    const all = seen.join("\n")
+    expect(all).toContain('"greeting"')
+    for (const secret of [SECRET_DEFAULT, SECRET_FIELD, SECRET_KEY])
+      expect(all).not.toContain(secret)
+  }, 60_000)
+
+  it("stops serving at the first SIGTERM, with 0", async () => {
+    const child = spawn(process.execPath, [MAIN, "mcp", "headless"], {
+      env: ENV(),
+      cwd: folder.path,
+    })
+    let stderr = ""
+    const serving = new Promise<void>((resolve) => {
+      child.stderr.on("data", (chunk: Buffer) => {
+        stderr += chunk.toString()
+        if (stderr.includes("Serving the Runbooks MCP tools on stdio.")) resolve()
+      })
+    })
+    const exited = new Promise<number | null>((resolve) => {
+      child.on("exit", (code) => resolve(code))
+    })
+    await Promise.race([serving, exited])
+    expect(stderr).toContain("Serving the Runbooks MCP tools on stdio.")
+    child.kill("SIGTERM")
+    expect(await exited).toBe(0)
+    expect(stderr).not.toContain("Stopped at once")
+  }, 60_000)
+})
+
+describe("runbooks mcp, refused", () => {
+  it("refuses runbooks with --app: the app's sessions are the person's", async () => {
+    const ran = await runCliForTest(["mcp", "--app", runbook], { registry, cwd: folder.path })
+    expect(ran.stderr).toContain(
+      "runbooks mcp --app serves the app's own sessions and opens no runbook",
+    )
+    expect(ran.code).toBe(1)
+  })
+
+  it("says --app is not built yet", async () => {
+    const ran = await runCliForTest(["mcp", "--app"], { registry, cwd: folder.path })
+    expect(ran.stderr).toContain("runbooks mcp --app is not built yet")
+    expect(ran.code).toBe(1)
+  })
+
+  it("serves nothing when a runbook it is given does not open, saying why, with exit 1", async () => {
+    writeFileSync(path.join(runbook, "runbook.mdx"), '<Nope id="x" />\n')
+    const missing = await runCliForTest(["mcp", "elsewhere"], { registry, cwd: folder.path })
+    expect(missing.stderr).toContain("elsewhere")
+    expect(missing.code).toBe(1)
+    const invalid = mcpWith(["headless"], "")
+    expect(invalid.stderr).toContain("headless/runbook.mdx did not open:")
+    expect(invalid.stderr).toContain("headless/runbook.mdx:1:1: error")
+    expect(invalid.stderr).not.toContain("Serving")
+    expect(invalid.status).toBe(1)
+    // Nothing ran, so nothing is kept.
+    expect(readdirSync(home)).toEqual([])
+  })
+})
