@@ -99,7 +99,7 @@ test.describe("Watch mode", () => {
 
   async function runGreet(page: Page) {
     const block = page.locator('[data-testid="greet"]')
-    await block.getByRole("button", { name: "Run" }).click()
+    await block.getByRole("button", { name: "Run", exact: true }).click()
     await expect(block.locator('[data-testid="icon-success"]')).toBeVisible({ timeout: 30_000 })
     return block
   }
@@ -175,7 +175,7 @@ test.describe("Watch mode", () => {
         await block.getByRole("button", { name: "Reload script" }).click()
         await expect(block.getByText("Script changed")).toHaveCount(0)
 
-        await block.getByRole("button", { name: "Run" }).click()
+        await block.getByRole("button", { name: "Run", exact: true }).click()
         await expect(output(/^script-after$/)).toBeVisible({ timeout: 30_000 })
       } finally {
         await app.close()

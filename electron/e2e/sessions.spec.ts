@@ -162,7 +162,7 @@ test.describe("Saved sessions", () => {
 
   async function run(page: Page, id: string) {
     const block = page.locator(`[data-testid="${id}"]`)
-    await block.getByRole("button", { name: "Run" }).click()
+    await block.getByRole("button", { name: "Run", exact: true }).click()
     await expect(block.locator('[data-testid="icon-success"]')).toBeVisible({ timeout: 30_000 })
     return block
   }
@@ -351,7 +351,7 @@ test.describe("Saved sessions", () => {
       await expectHistoryRunbook(first.page)
       const reply = first.page.locator('[data-testid="reply"]')
       // Nothing has published the output the second script reads.
-      await expect(reply.getByRole("button", { name: "Run" })).toBeDisabled()
+      await expect(reply.getByRole("button", { name: "Run", exact: true })).toBeDisabled()
 
       await greetingField(first.page).fill("bonjour")
       await first.page
@@ -398,7 +398,7 @@ test.describe("Saved sessions", () => {
       await expect(greetingField(second.page)).toHaveValue("hello")
       await expect(greet.locator('[data-testid="icon-success"]')).toHaveCount(0)
       await expect(
-        second.page.locator('[data-testid="reply"]').getByRole("button", { name: "Run" }),
+        second.page.locator('[data-testid="reply"]').getByRole("button", { name: "Run", exact: true }),
       ).toBeDisabled()
     } finally {
       await second.app.close()
@@ -484,7 +484,7 @@ test.describe("Saved sessions", () => {
       await expect(block.getByRole("button", { name: "Stop using this repo" })).toHaveCount(0)
       // Its outputs went with it.
       await expect(
-        third.page.locator('[data-testid="where"]').getByRole("button", { name: "Run" }),
+        third.page.locator('[data-testid="where"]').getByRole("button", { name: "Run", exact: true }),
       ).toBeDisabled()
     } finally {
       await third.app.close()
@@ -567,7 +567,7 @@ test.describe("Saved sessions", () => {
 
       // A running script makes the switch ask first.
       const wait = page.locator('[data-testid="wait"]')
-      await wait.getByRole("button", { name: "Run" }).click()
+      await wait.getByRole("button", { name: "Run", exact: true }).click()
       await expect(wait.getByText("waiting", { exact: true })).toBeVisible({ timeout: 30_000 })
       dialog = await openSessions(page)
       await sessionButton(dialog, secondName).click()

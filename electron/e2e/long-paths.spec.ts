@@ -314,7 +314,7 @@ test("the command box and separator never sit under the block ID label", async (
     .soft(pending.underLabel, "pending untitled Command: command box under the ID label")
     .toBe(false)
   const block = page.getByTestId("cmd-untitled")
-  await block.getByRole("button", { name: "Run" }).click()
+  await block.getByRole("button", { name: "Run", exact: true }).click()
   await expect(block.getByTestId("icon-success")).toBeVisible({ timeout: 30_000 })
   const ran = await commandBox("cmd-untitled", "echo untitled")
   expect

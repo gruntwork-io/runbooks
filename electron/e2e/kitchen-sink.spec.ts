@@ -227,7 +227,7 @@ test.describe("Commands", () => {
   test("inline command has a Run button", async () => {
     // Find the simple inline command section and its Run button
     const cmdSection = page.locator('[data-testid="simple-inline-cmd"]')
-    const runButton = cmdSection.getByRole("button", { name: "Run" })
+    const runButton = cmdSection.getByRole("button", { name: "Run", exact: true })
     await expect(runButton).toBeVisible()
   })
 
@@ -614,7 +614,7 @@ test.describe("Command Execution", () => {
 
     const cmdSection = page.locator('[data-testid="simple-inline-cmd"]')
     await cmdSection.scrollIntoViewIfNeeded()
-    const runButton = cmdSection.getByRole("button", { name: "Run" })
+    const runButton = cmdSection.getByRole("button", { name: "Run", exact: true })
     await runButton.click()
 
     // Wait for the command to complete with a success message

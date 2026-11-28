@@ -302,7 +302,7 @@ test.describe("Find in page", () => {
     await launch(LOG_RUNBOOK, "Log search", "logs")
     await page.getByRole("button", { name: "I trust this Runbook" }).click()
     const block = page.getByTestId("print-lines")
-    await block.getByRole("button", { name: "Run" }).click()
+    await block.getByRole("button", { name: "Run", exact: true }).click()
     await expect(block.getByTestId("icon-success")).toBeVisible({ timeout: 30_000 })
 
     await block.getByRole("button", { name: "Maximize logs" }).click()
