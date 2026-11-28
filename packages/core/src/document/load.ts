@@ -9,14 +9,39 @@ import type { RunbookPath } from "@runbooks/blocks-core/contract"
 import type { Registry } from "@runbooks/blocks-core/registry"
 import type { FileNotFoundError, FileReadError } from "../errors/index.ts"
 import { FileSystem } from "../services/FileSystem.ts"
+import { ConfigError } from "./configError.ts"
 import type { ParseResult } from "./document.ts"
 import { type FileFact, readRunbookFile } from "./files.ts"
 import { startParse } from "./parse.ts"
 
 /**
+ * The most a runbook file may hold, in bytes: 256 KiB, as the human ruled
+ * (2026-11-28). The MDX parser's time grows faster than the file on an
+ * expression attribute that holds many braces: one `env` of about 150 KB
+ * took 9 s.
+ */
+const MAX_RUNBOOK_BYTES = 256 * 1024
+
+/** The `tooLarge` error that refuses the runbook at `file`, which is `size` bytes. */
+const tooLarge = (file: string, size: number): ParseResult => ({
+  _tag: "Invalid",
+  errors: [
+    new ConfigError({
+      code: "tooLarge",
+      message: `The runbook is ${size} bytes, over the ${MAX_RUNBOOK_BYTES} bytes (${MAX_RUNBOOK_BYTES / 1024} KiB) a runbook file may hold. Move long scripts and templates into files its blocks name, or split it into more than one runbook.`,
+      location: { file, span: { start: { line: 1, column: 1 }, end: { line: 1, column: 1 } } },
+      expected: `at most ${MAX_RUNBOOK_BYTES} bytes`,
+    }),
+  ],
+  warnings: [],
+})
+
+/**
  * The runbook at `file`, parsed, with the files its blocks name read from
  * its folder. Fails only when the runbook itself can't be read; every
- * problem in it is a configuration error in the result.
+ * problem in it is a configuration error in the result. It reads at most
+ * one byte past `MAX_RUNBOOK_BYTES` of it, and refuses a larger one
+ * unparsed.
  */
 export const loadRunbook = (
   file: string,
@@ -25,8 +50,9 @@ export const loadRunbook = (
 ): Effect.Effect<ParseResult, FileNotFoundError | FileReadError, FileSystem> =>
   Effect.gen(function* () {
     const fs = yield* FileSystem
-    const source = yield* fs.readFile(file)
-    const parse = startParse(source, registry, { file, appVersion: options.appVersion })
+    const head = yield* fs.readFileUpTo(file, MAX_RUNBOOK_BYTES)
+    if (head.truncated) return tooLarge(file, (yield* fs.stat(file)).size)
+    const parse = startParse(head.text, registry, { file, appVersion: options.appVersion })
     const folder = path.dirname(file)
     const facts = new Map<RunbookPath, FileFact>()
     for (const named of parse.files) facts.set(named, yield* readRunbookFile(folder, named))

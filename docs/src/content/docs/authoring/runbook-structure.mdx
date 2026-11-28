@@ -8,6 +8,8 @@ import { FileTree } from '@astrojs/starlight/components';
 
 A runbook lives in its own folder and must contain a file named `runbook.mdx`. The file is MDX (Markdown plus JSX), so it mixes [standard markdown](/authoring/markdown) (headers, paragraphs, lists, code blocks, images, links) with [blocks](/authoring/blocks) such as `<Check>`, `<Command>`, `<Inputs>`, and `<Template>`.
 
+`runbook.mdx` may hold at most 256 KiB (262,144 bytes). Runbooks doesn't open a larger one, and says how large it is and what the limit is. [Runbook tests](/authoring/testing/#running-tests) fail the same way. A runbook that is open and is saved larger than that doesn't reload: Runbooks keeps showing it as it was, and says why. To shorten a runbook, move long scripts and templates into files its blocks name with `path`, or split it into more than one runbook.
+
 ### Common structure
 
 You can organize `runbook.mdx` however you like. A common pattern:

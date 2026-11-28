@@ -54,6 +54,8 @@ export const RunbookErrorCode = Schema.Literals([
    * walks it.
    */
   "tooDeep",
+  /** The runbook file holds more than `MAX_RUNBOOK_BYTES` (load.ts), so it is not parsed. At its first line. */
+  "tooLarge",
 ])
 export type RunbookErrorCode = typeof RunbookErrorCode.Type
 

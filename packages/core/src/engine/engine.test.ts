@@ -1133,6 +1133,31 @@ describe("Engine", () => {
       }),
     )
   })
+
+  it("does not open a runbook file over 256 KiB, naming its size and the cap at its first line", async () => {
+    const cap = 256 * 1024
+    await withEngine(
+      `<Run id="build" command="ok" />\n\n${"a".repeat(cap)}`,
+      {},
+      Effect.gen(function* () {
+        const engine = yield* Engine
+        const result = yield* engine.openSession({ path: RUNBOOK })
+        expect(result).toMatchObject({
+          _tag: "Invalid",
+          errors: [
+            {
+              code: "tooLarge",
+              location: { file: RUNBOOK, span: { start: { line: 1, column: 1 } } },
+            },
+          ],
+        })
+        if (result._tag !== "Invalid") throw new Error("the runbook opened")
+        expect(result.errors[0].message).toContain(`${cap + 33} bytes`)
+        expect(result.errors[0].message).toContain(`${cap} bytes (256 KiB)`)
+        expect(yield* engine.listSessions).toEqual([])
+      }),
+    )
+  })
 })
 
 describe("Engine exclusive runs", () => {

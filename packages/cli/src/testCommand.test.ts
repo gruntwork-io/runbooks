@@ -740,6 +740,18 @@ tests:
     expect(stdout).toContain("The runbook does not open")
   })
 
+  it("fails every test case of a runbook file over 256 KiB, naming its size and the cap", async () => {
+    const cap = 256 * 1024
+    const big = `# Big\n\n${"a".repeat(cap)}\n`
+    runbook(big, DEPLOY_TEST)
+    const { code, stdout } = await runTest(["rb"])
+    expect(code).toBe(1)
+    expect(stdout).toContain(
+      `rb/runbook.mdx:1:1: error tooLarge: The runbook is ${big.length} bytes, over the ${cap} bytes (256 KiB)`,
+    )
+    expect(stdout).toContain("✗ deploys")
+  })
+
   it("skips a runbook named alone that has no test file, with a warning", async () => {
     runbook(BUILD, BUILD_TEST)
     mkdirSync(path.join(folder.path, "bare"))

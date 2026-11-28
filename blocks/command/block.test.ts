@@ -686,7 +686,9 @@ describe("a command that cannot run", () => {
       { trusted: false },
     )
     expect(refusal).toMatchObject({ _tag: "Refused" })
-    expect(calls).toEqual([{ service: "FileSystem", method: "readFile", args: [RUNBOOK] }])
+    expect(calls).toEqual([
+      { service: "FileSystem", method: "readFileUpTo", args: [RUNBOOK, 256 * 1024] },
+    ])
     expect(providerCalls).toEqual([])
   })
 })

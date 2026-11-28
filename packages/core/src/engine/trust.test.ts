@@ -130,7 +130,8 @@ const FileSystemCall = (method: string, ...args: ReadonlyArray<unknown>): Servic
 
 /** Reading the runbook, then each file it names: is it there, is it inside the folder, its bytes to hash. */
 const READING_THE_RUNBOOK: ServiceCall[] = [
-  FileSystemCall("readFile", RUNBOOK),
+  // At most 256 KiB of it, and one byte more to know whether it holds more.
+  FileSystemCall("readFileUpTo", RUNBOOK, 256 * 1024),
   ...["/rb/vars.yml", "/rb/deploy.sh"].flatMap((file) => [
     FileSystemCall("stat", file),
     FileSystemCall("realpath", file),

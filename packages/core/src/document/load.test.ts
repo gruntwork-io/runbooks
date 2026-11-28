@@ -12,6 +12,8 @@ import { loadRunbook } from "./load.ts"
 import { parseRunbook } from "./parse.ts"
 
 const RUNBOOK = "/rb/runbook.mdx"
+/** The most a runbook file may hold, as the human ruled it (2026-11-28): 256 KiB. */
+const CAP = 256 * 1024
 
 /** Loads `/rb/runbook.mdx` from an in-memory folder holding `files`, with `dirs` as folders. */
 const load = (
@@ -196,6 +198,32 @@ describe("loadRunbook", () => {
         message: `\`path\` on <Run id="a"> names ${path}, which is outside the runbook's folder. A block can only name files in its runbook's folder.`,
       },
     ])
+  })
+
+  it("refuses a runbook file over 256 KiB at its first line, naming its size and the cap, before reading a file its blocks name", async () => {
+    const block = '<Run id="a" path="a.sh" />\n\n'
+    const over = `${block}${"a".repeat(CAP + 1 - block.length)}`
+    const result = await load({ [RUNBOOK]: over })
+    expect(result).toMatchObject({ _tag: "Invalid", warnings: [] })
+    expect(await refused({ [RUNBOOK]: over })).toEqual([
+      expect.objectContaining({ code: "tooLarge", file: RUNBOOK, line: 1, prop: undefined }),
+    ])
+    const [error] = configErrors(result)
+    expect(error?.message).toContain(`${CAP + 1} bytes`)
+    expect(error?.message).toContain(`${CAP} bytes (256 KiB)`)
+    expect(error?.expected).toBe(`at most ${CAP} bytes`)
+  })
+
+  it("counts the cap in bytes, not characters, and takes a runbook file of exactly 256 KiB", async () => {
+    // Two bytes each in UTF-8: half the cap and one more is over it.
+    const wide = "é".repeat(CAP / 2 + 1)
+    expect((await refused({ [RUNBOOK]: wide })).map((e) => e.code)).toEqual(["tooLarge"])
+    expect((await refused({ [RUNBOOK]: wide })).map((e) => e.message)).toEqual([
+      expect.stringContaining(`${CAP + 2} bytes`),
+    ])
+    const heading = "# Big\n\n"
+    const full = await loaded({ [RUNBOOK]: `${heading}${"a".repeat(CAP - heading.length)}` })
+    expect(String(full.hash.runbook)).toBe(sha256(`${heading}${"a".repeat(CAP - heading.length)}`))
   })
 
   it("fails only when the runbook itself can't be read", async () => {

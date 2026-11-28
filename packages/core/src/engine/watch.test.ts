@@ -115,9 +115,9 @@ const withWatch = async <A, E>(
   const watching: Watching = { calls: [], open: 0, runbookReads: 0, reads: [] }
   const files: FileSystemShape = {
     ...inner,
-    readFile: (file) => {
+    readFileUpTo: (file, maxBytes) => {
       if (file === RUNBOOK) watching.runbookReads += 1
-      return inner.readFile(file)
+      return inner.readFileUpTo(file, maxBytes)
     },
     readFileBuffer: (file) => {
       watching.reads.push(file)

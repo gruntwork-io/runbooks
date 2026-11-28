@@ -759,6 +759,29 @@ describe("reloading a session's runbook", () => {
       }),
     ))
 
+  it("holds a runbook that grew past 256 KiB, naming its size and the cap, and keeps running the one it holds", () =>
+    withEngine(
+      BEFORE,
+      Effect.gen(function* () {
+        const rb = yield* opened
+        yield* rb.trust
+        const grown = `${BEFORE}\n\n${"a".repeat(256 * 1024)}`
+        const refused = yield* rb.save(grown)
+        expect(refused).toMatchObject({
+          _tag: "Invalid",
+          errors: [{ code: "tooLarge", location: { file: RUNBOOK } }],
+        })
+        if (refused._tag !== "Invalid") throw new Error("the runbook was not refused")
+        expect(refused.errors[0].message).toContain(`${grown.length} bytes`)
+        expect((yield* rb.session).reloadHeld).toEqual(refused)
+        expect((yield* rb.document).hash).toBe(rb.view.trust.hash)
+        expect((yield* rb.run("kept")).block.status).toEqual(DONE)
+        expect(yield* rb.save(BEFORE)).toEqual({ _tag: "Unchanged" })
+        expect((yield* rb.session).reloadHeld).toBeUndefined()
+      }),
+      { scripts: SCRIPTS },
+    ))
+
   it("holds a runbook it cannot read, saying why, until it takes one", () =>
     withEngine(
       BEFORE,
