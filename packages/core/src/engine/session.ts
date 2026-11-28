@@ -1465,14 +1465,41 @@ export const makeSession = Effect.fnUntraced(function* (options: {
    * values when it appears; then as it is, each change live. A task's own
    * form, and a form nested in a task, have no Submit: they are always live.
    */
-  const readFormAt = (index: number): Form | undefined => {
+  const readFormAt = (index: number): Form | undefined =>
+    readsLive(index) ? forms.get(index) : starts.get(index)
+
+  /** Whether a block that reads the form at `index` gets it as it is (`readFormAt`), not as it starts. */
+  const readsLive = (index: number): boolean => {
     const node = slotAt.get(index)?.node
-    const live =
+    return (
       options.formValues === "live" ||
       node?.class !== "form" ||
       node.nestedIn !== undefined ||
       released.has(index)
-    return live ? forms.get(index) : starts.get(index)
+    )
+  }
+
+  /**
+   * The first form the block reads that its readers get as it starts, not
+   * yet Submitted, as what an agent's run waits for: the agent set or saw
+   * values the run would not get. A person's runs with the starting values,
+   * as today's app does (H1); the human ruled an agent's refused
+   * (2026-11-28).
+   */
+  const unsubmittedFor = (
+    slot: Slot,
+    origin: Origin,
+  ): Extract<Refusal, { readonly _tag: "Blocked" }> | undefined => {
+    switch (origin) {
+      case "person":
+        return undefined
+      case "agent":
+        break
+    }
+    const form = slot.reads.find(({ index }) => !readsLive(index))
+    return form === undefined
+      ? undefined
+      : { _tag: "Blocked", by: [{ _tag: "WaitingFor", block: form.id, capability: "values" }] }
   }
 
   /** A block that reads values waits for a form without errors, as it reads it; any other reference, for a done block. */
@@ -2321,7 +2348,7 @@ export const makeSession = Effect.fnUntraced(function* (options: {
     Effect.gen(function* () {
       if (slot.node.errors.length > 0)
         return { _tag: "Refused", reason: { _tag: "Misconfigured" } } as const
-      const reason = notReady(slot) ?? reviewFor(slot, origin)
+      const reason = notReady(slot) ?? unsubmittedFor(slot, origin) ?? reviewFor(slot, origin)
       if (reason !== undefined) return { _tag: "Refused", reason } as const
       yield* update(() => {
         submitted.add(slot.index)
@@ -2878,7 +2905,7 @@ export const makeSession = Effect.fnUntraced(function* (options: {
           const previous = runs.get(slot.index)
           if (previous?.state._tag === "Running")
             return { _tag: "Refused", reason: { _tag: "AlreadyRunning" } } as const
-          const reason = notReady(slot) ?? reviewFor(slot, origin)
+          const reason = notReady(slot) ?? unsubmittedFor(slot, origin) ?? reviewFor(slot, origin)
           if (reason !== undefined) return { _tag: "Refused", reason } as const
           if (asks)
             return yield* ask(slot, "run", {

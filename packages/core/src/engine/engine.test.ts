@@ -1721,6 +1721,8 @@ describe("Engine values", () => {
         const rb = yield* commandsFor(yield* open)
         const recording = yield* rb.record
         yield* rb.trust
+        // Submitted, so its readers get its values as they are, which an agent's run waits for.
+        yield* rb.run("config")
         const review = yield* asAgent(rb.run("deploy"))
         expect(review._tag === "Refused" && review.reason._tag).toBe("NeedsReview")
 
@@ -1769,6 +1771,8 @@ describe("Engine values", () => {
       Effect.gen(function* () {
         const rb = yield* commandsFor(yield* open)
         yield* rb.trust
+        // Submitted, so its readers get its values as they are, which an agent's run waits for.
+        yield* rb.run("config")
         const first = yield* asAgent(rb.run("deploy"))
         expect(first).toMatchObject({
           _tag: "Refused",
@@ -1816,6 +1820,8 @@ describe("Engine values", () => {
       Effect.gen(function* () {
         const rb = yield* commandsFor(yield* open)
         yield* rb.trust
+        // Submitted, so its readers get its values as they are, which an agent's run waits for.
+        yield* rb.run("config")
         expect(yield* asAgent(rb.run("deploy"))).toMatchObject({
           _tag: "Refused",
           reason: { _tag: "NeedsReview", form: "config", unreviewed: ["region", "count"] },
@@ -2045,6 +2051,8 @@ describe("Engine values", () => {
       Effect.gen(function* () {
         const rb = yield* commandsFor(yield* open)
         yield* rb.trust
+        // Submitted, so its readers get its values as they are, which an agent's run waits for.
+        yield* rb.run("config")
         const reviewed = Effect.map(rb.fields("config"), (fields) =>
           fields?.map((f) => [f.name, f.reviewed]),
         )
@@ -2603,9 +2611,9 @@ describe("an agent's run awaiting approval", () => {
         const resolve = yield* resolving(view)
         const recording = yield* rb.record
         yield* rb.trust
-        // Refused for what refuses it, before the person is asked anything.
-        const review = yield* asAgent(rb.run("deploy"))
-        expect(review._tag === "Refused" && review.reason._tag).toBe("NeedsReview")
+        // Refused for what refuses it, before the person is asked anything: the form not Submitted.
+        const unsubmitted = yield* asAgent(rb.run("deploy"))
+        expect(unsubmitted._tag === "Refused" && unsubmitted.reason._tag).toBe("Blocked")
         yield* asAgent(rb.set("config", { region: "eu-west-1" }))
         yield* asAgent(rb.confirm("config"))
         // A form's Submit starts nothing on the machine: it does not wait.
@@ -3043,6 +3051,117 @@ describe("a form's readers", () => {
         expect(yield* rb.run("extra")).toEqual({ _tag: "Submitted" })
         expect(yield* rb.status("use")).toEqual({ _tag: "Idle" })
       }),
+    )
+  })
+})
+
+describe("an agent's run of a block that reads a form not yet Submitted", () => {
+  /** Waits for `form`'s values: what an agent's run is refused with until the form is Submitted. */
+  const notSubmitted = (form: string): RunResult => ({
+    _tag: "Refused",
+    reason: {
+      _tag: "Blocked",
+      by: [{ _tag: "WaitingFor", block: blockId(form), capability: "values" }],
+    },
+  })
+
+  it("is refused, naming the form, while a person's runs with the form's starting values (H1)", async () => {
+    const { script, seen } = recorder()
+    await withEngine(
+      `${CONFIG}\n\n<Run id="deploy" command="record" inputsId={["config"]} />`,
+      { record: script },
+      Effect.gen(function* () {
+        const rb = yield* commandsFor(yield* open)
+        yield* rb.trust
+        yield* asAgent(rb.set("config", { region: "eu-west-1" }))
+        yield* asAgent(rb.confirm("config"))
+        expect(yield* asAgent(rb.run("deploy"))).toEqual(notSubmitted("config"))
+        // The block's status is a person's: nothing waits for the form.
+        expect(yield* rb.status("deploy")).toEqual({ _tag: "Idle" })
+        expect((yield* rb.run("deploy"))._tag).toBe("Started")
+        yield* rb.wait("deploy")
+        expect(seen.map((values) => values.region)).toEqual(["us-east-1"])
+
+        expect(yield* asAgent(rb.run("config"))).toEqual({ _tag: "Submitted" })
+        expect((yield* asAgent(rb.run("deploy")))._tag).toBe("Started")
+        yield* rb.wait("deploy")
+        expect(seen.map((values) => values.region)).toEqual(["us-east-1", "eu-west-1"])
+      }),
+      "person",
+      memorySessionDatabase(),
+      AGENTS_UNCONFIRMED,
+    )
+  })
+
+  it("names the first such form a block reads, and lets it run once a form was Submitted, even after a reset", async () => {
+    const OTHER = withFields('<Form id="other">', [
+      "- name: zone",
+      "  type: string",
+      "  default: a",
+    ])
+    await withEngine(
+      [CONFIG, OTHER, '<Run id="deploy" command="ok" inputsId={["other", "config"]} />'].join(
+        "\n\n",
+      ),
+      { ok },
+      Effect.gen(function* () {
+        const rb = yield* commandsFor(yield* open)
+        yield* rb.trust
+        for (const form of ["config", "other"]) yield* asAgent(rb.confirm(form))
+        expect(yield* asAgent(rb.run("deploy"))).toEqual(notSubmitted("other"))
+        yield* rb.run("other")
+        expect(yield* asAgent(rb.run("deploy"))).toEqual(notSubmitted("config"))
+        yield* rb.run("config")
+        // Reset after its Submit, a form's readers still get its values as they are.
+        yield* rb.reset("config")
+        expect((yield* asAgent(rb.run("deploy")))._tag).toBe("Started")
+      }),
+      "person",
+      memorySessionDatabase(),
+      AGENTS_UNCONFIRMED,
+    )
+  })
+
+  it("refuses an agent's Submit of a form that reads a form not yet Submitted, as a run", async () => {
+    const SECOND = withFields('<Form id="second" inputsId={["config"]}>', [
+      "- name: name",
+      "  type: string",
+      "  default: x",
+    ])
+    await withEngine(
+      `${CONFIG}\n\n${SECOND}`,
+      {},
+      Effect.gen(function* () {
+        const rb = yield* commandsFor(yield* open)
+        yield* rb.trust
+        for (const form of ["config", "second"]) yield* asAgent(rb.confirm(form))
+        expect(yield* asAgent(rb.run("second"))).toEqual(notSubmitted("config"))
+        expect(yield* asAgent(rb.run("config"))).toEqual({ _tag: "Submitted" })
+        expect(yield* asAgent(rb.run("second"))).toEqual({ _tag: "Submitted" })
+      }),
+      "person",
+      memorySessionDatabase(),
+      AGENTS_UNCONFIRMED,
+    )
+  })
+
+  it("waits for nothing of a task's own form, which has no Submit", async () => {
+    await withEngine(
+      withFields(
+        '<Ask id="ask" command="ok">',
+        ["- name: target", "  type: string", "  default: prod"],
+        "</Ask>",
+      ),
+      { ok },
+      Effect.gen(function* () {
+        const rb = yield* commandsFor(yield* open)
+        yield* rb.trust
+        yield* asAgent(rb.confirm("ask"))
+        expect((yield* asAgent(rb.run("ask")))._tag).toBe("Started")
+      }),
+      "person",
+      memorySessionDatabase(),
+      AGENTS_UNCONFIRMED,
     )
   })
 })
