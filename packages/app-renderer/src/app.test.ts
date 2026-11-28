@@ -1,7 +1,13 @@
-import { describe, expect, it } from "bun:test"
+import { afterAll, describe, expect, it } from "bun:test"
 import { Effect } from "effect"
-import { ask } from "./app.tsx"
 import { type EngineBridge, makeEngineClient } from "./engine.ts"
+import { installDom } from "./testDom.ts"
+
+// The window's modules load in a page, as in the app: some of what they
+// import decides as it loads whether there is one (testDom.ts).
+const uninstall = installDom()
+afterAll(uninstall)
+const { ask } = await import("./app.tsx")
 
 // What the window shows, from what main answers over the bridge: each
 // answer below is the JSON main sends.

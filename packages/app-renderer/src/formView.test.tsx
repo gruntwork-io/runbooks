@@ -426,7 +426,7 @@ describe("FormView's lists and maps", () => {
     ])
   })
 
-  it("chooses a list's options with a box each, kept in the options' order", async () => {
+  it("chooses a list's options in a popover that searches their labels and values, kept in the options' order, and shows each chosen as a chip", async () => {
     const user = userEvent.setup()
     const engine = lateEngine([
       field("AllowedRegions", "list", {
@@ -436,23 +436,93 @@ describe("FormView's lists and maps", () => {
       }),
     ])
     engine.page()
+    const sent = () => engine.sent.map((values) => values["AllowedRegions"])
+    const picker = screen.getByRole("combobox", { name: "Allowed Regions" })
+    expect([picker.textContent, picker.getAttribute("aria-expanded")]).toEqual([
+      "1 selected",
+      "false",
+    ])
+    expect(entries("AllowedRegions")).toEqual(["Ireland×"])
+    // The picker and the chips are one group, the field's label its name.
     const group = screen.getByRole("group", { name: "Allowed Regions" })
-    const choice = (name: string) => screen.getByRole("checkbox", { name }) as HTMLInputElement
-    expect(group.contains(choice("Ireland"))).toBe(true)
+    expect([group.contains(picker), group.querySelectorAll("li").length]).toEqual([true, 1])
+    expect(screen.queryByRole("option")).toBeNull()
+
+    await user.click(picker)
+    const dialog = screen.getByRole("dialog", { name: "Allowed Regions" })
+    const search = screen.getByRole("combobox", { name: "Search Allowed Regions" })
+    expect(document.activeElement).toBe(search)
+    expect(search.getAttribute("placeholder")).toBe("Search options...")
+    const options = () =>
+      screen
+        .getAllByRole("option")
+        .map((option) => [option.textContent, option.getAttribute("aria-checked")])
+    expect(options()).toEqual([
+      ["us-east-1", "false"],
+      ["✓Ireland", "true"],
+      ["ap-south-1", "false"],
+    ])
+    expect(screen.getByRole("listbox", { name: "Allowed Regions" })).toBeTruthy()
+    // The search matches a label, or a value.
+    await user.type(search, "irel")
+    expect(options()).toEqual([["✓Ireland", "true"]])
+    await user.clear(search)
+    await user.type(search, "south")
+    expect(options()).toEqual([["ap-south-1", "false"]])
+    await user.click(screen.getByRole("option", { name: "ap-south-1" }))
+    await user.clear(search)
+    await user.type(search, "nowhere")
+    expect(screen.queryByRole("option")).toBeNull()
+    expect(dialog.textContent).toContain("No match found.")
+    // By keyboard: the search's best match is the one Enter chooses.
+    await user.clear(search)
+    await user.type(search, "us-east{Enter}")
+    expect(sent()).toEqual([
+      ["eu-west-1", "ap-south-1"],
+      ["us-east-1", "eu-west-1", "ap-south-1"],
+    ])
+    expect(picker.textContent).toBe("3 selected")
+    expect(entries("AllowedRegions")).toEqual(["us-east-1×", "Ireland×", "ap-south-1×"])
+    // Escape closes it, and the picker has the focus again.
+    await user.keyboard("{Escape}")
+    expect(screen.queryByRole("dialog")).toBeNull()
+    expect(document.activeElement).toBe(picker)
+    await user.click(screen.getByRole("button", { name: "Remove Ireland" }))
+    expect(sent().at(-1)).toEqual(["us-east-1", "ap-south-1"])
+    // Opened again, it searches for nothing: every option shows.
+    await user.click(picker)
     expect(
-      [choice("us-east-1"), choice("Ireland"), choice("ap-south-1")].map((input) => input.checked),
-    ).toEqual([false, true, false])
-    await user.click(choice("ap-south-1"))
-    await user.click(choice("us-east-1"))
-    await user.click(choice("Ireland"))
-    expect(engine.sent).toEqual([
-      { AllowedRegions: ["eu-west-1", "ap-south-1"] },
-      { AllowedRegions: ["us-east-1", "eu-west-1", "ap-south-1"] },
-      { AllowedRegions: ["us-east-1", "ap-south-1"] },
+      (screen.getByRole("combobox", { name: "Search Allowed Regions" }) as HTMLInputElement).value,
+    ).toBe("")
+    expect(options()).toEqual([
+      ["✓us-east-1", "true"],
+      ["Ireland", "false"],
+      ["✓ap-south-1", "true"],
     ])
   })
 
-  it("shows a chosen value the options don't list, keeps it, and removes it when unticked", async () => {
+  it("opens the options from the keyboard, and chooses one with the arrow keys and Enter", async () => {
+    const user = userEvent.setup()
+    const engine = lateEngine([
+      field("AllowedRegions", "list", { options: ["us-east-1", "eu-west-1"], value: shown([]) }),
+    ])
+    engine.page()
+    const picker = screen.getByRole("combobox", { name: "Allowed Regions" })
+    expect(picker.textContent).toBe("Select options...")
+    await user.tab()
+    expect(document.activeElement).toBe(picker)
+    await user.keyboard("{Enter}")
+    expect(document.activeElement).toBe(
+      screen.getByRole("combobox", { name: "Search Allowed Regions" }),
+    )
+    await user.keyboard("{ArrowDown}{Enter}")
+    expect(engine.sent).toEqual([{ AllowedRegions: ["eu-west-1"] }])
+    expect(screen.getByRole("option", { name: "eu-west-1" }).getAttribute("aria-checked")).toBe(
+      "true",
+    )
+  })
+
+  it("shows a chosen value the options don't list as a chip, keeps it, and removes it", async () => {
     const user = userEvent.setup()
     const engine = lateEngine([
       field("Regions", "list", {
@@ -461,11 +531,15 @@ describe("FormView's lists and maps", () => {
       }),
     ])
     engine.page()
-    const choice = (name: string) => screen.getByRole("checkbox", { name }) as HTMLInputElement
-    const unlisted = choice("ap-south-1 (not an option)")
-    expect(unlisted.checked).toBe(true)
-    await user.click(choice("eu-west-1"))
-    await user.click(unlisted)
+    expect(entries("Regions")).toEqual(["ap-south-1 (not an option)×", "us-east-1×"])
+    await user.click(screen.getByRole("combobox", { name: "Regions" }))
+    expect(screen.getAllByRole("option").map((option) => option.textContent)).toEqual([
+      "✓us-east-1",
+      "eu-west-1",
+    ])
+    await user.click(screen.getByRole("option", { name: "eu-west-1" }))
+    await user.keyboard("{Escape}")
+    await user.click(screen.getByRole("button", { name: "Remove ap-south-1" }))
     expect(engine.sent).toEqual([
       { Regions: ["us-east-1", "eu-west-1", "ap-south-1"] },
       { Regions: ["us-east-1", "eu-west-1"] },
@@ -583,7 +657,7 @@ describe("FormView's lists and maps", () => {
     expect(port.value).toBe("1")
   })
 
-  it("shows a read-only tuple's and options list's values in controls that can't change", async () => {
+  it("shows a read-only tuple's values in controls that can't change, and an options list's as chips with no picker", async () => {
     const user = userEvent.setup()
     const engine = lateEngine([
       field("Endpoint", "list", {
@@ -591,14 +665,22 @@ describe("FormView's lists and maps", () => {
         schema: { "0": "string" },
         value: shown(["db"]),
       }),
-      field("Regions", "list", { readOnly: "locked", options: ["us-east-1"], value: shown([]) }),
+      field("Regions", "list", {
+        readOnly: "locked",
+        options: ["us-east-1", "eu-west-1"],
+        value: shown(["us-east-1"]),
+      }),
     ])
     engine.page()
     const host = screen.getByRole("textbox", { name: "Enter a string" }) as HTMLInputElement
-    const region = screen.getByRole("checkbox", { name: "us-east-1" }) as HTMLInputElement
-    expect([host.value, host.disabled, region.disabled]).toEqual(["db", true, true])
+    expect([host.value, host.disabled]).toEqual(["db", true])
     await user.type(host, "x")
-    await user.click(region)
+    expect(entries("Regions")).toEqual(["us-east-1"])
+    expect(screen.getByRole("group", { name: "Regions (locked)" }).textContent).toBe(
+      "1 entryus-east-1",
+    )
+    expect(screen.queryByRole("combobox")).toBeNull()
+    expect(screen.queryAllByRole("button")).toEqual([])
     expect(engine.sent).toEqual([])
   })
 

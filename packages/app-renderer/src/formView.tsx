@@ -21,6 +21,8 @@
  *
  * Field types are a closed set: the switch over them names every one.
  */
+import { Popover, PopoverContent, PopoverPortal, PopoverTrigger } from "@radix-ui/react-popover"
+import { CommandEmpty, CommandInput, CommandItem, CommandList, CommandRoot } from "cmdk"
 import { Effect, Equal, Exit } from "effect"
 import { type ReactNode, useId, useState } from "react"
 import type { BlockView, FieldView, SetValuesResult } from "@runbooks/core/protocol"
@@ -557,36 +559,93 @@ function EnumControl({ id, field, value, onChange }: ControlProps) {
 }
 
 /**
- * A list with `x-options`: a box for each option, then a ticked box for each
- * chosen value the options don't list (from a default, an agent, or a runbook
- * since edited), so none is dropped unseen. The choices keep that order.
+ * A list with `x-options`, as today's form draws one: a picker that opens a
+ * popover of the options, which a search narrows by label or value, each
+ * chosen or not with a click or Enter; then each chosen value as a chip that
+ * removes it. A chosen value the options don't list (from a default, an
+ * agent, or a runbook since edited) is a chip too, so none is dropped
+ * unseen. The choices keep the options' order, then the unlisted ones'. The
+ * picker and the chips are a group the field's label names.
+ *
+ * The popover is not modal: a modal one locks the page's scroll with a
+ * `<style>` element, which the CSP refuses. It is drawn at the end of the
+ * page's body, outside the runbook's box, as the window's own.
  */
 function ChoicesControl({ id, labelId, field, value, onChange }: ControlProps) {
   const options = field.options ?? []
+  const labelOf = (option: string) => field.optionLabels?.[option] ?? option
+  const listed = (each: FieldValue): each is string =>
+    typeof each === "string" && options.includes(each)
   const chosen = isList(value) ? value : []
-  const unlisted = chosen.filter((each) => typeof each !== "string" || !options.includes(each))
-  const boxes: ReadonlyArray<FieldValue> = [...options, ...unlisted]
+  const unlisted = chosen.filter((each) => !listed(each))
+  const [open, setOpen] = useState(false)
+  const [search, setSearch] = useState("")
+  const toggle = (option: string) =>
+    onChange([
+      ...options.filter((each) => (each === option) !== chosen.includes(each)),
+      ...unlisted,
+    ])
+  const name = fieldLabel(field.name)
   return (
-    <div id={id} className="form-choices" role="group" aria-labelledby={labelId}>
-      {boxes.map((box, index) => (
-        <label key={index}>
-          <input
-            type="checkbox"
-            checked={chosen.includes(box)}
-            disabled={isReadOnly(field)}
-            onChange={(event) =>
-              onChange(
-                boxes.filter((each) =>
-                  each === box ? event.target.checked : chosen.includes(each),
-                ),
-              )
-            }
-          />
-          {index < options.length && typeof box === "string"
-            ? (field.optionLabels?.[box] ?? box)
-            : `${textOf(box)} (not an option)`}
-        </label>
-      ))}
+    <div className="form-choices" role="group" aria-labelledby={labelId}>
+      {isReadOnly(field) ? null : (
+        <Popover
+          open={open}
+          onOpenChange={(opened) => {
+            setOpen(opened)
+            if (!opened) setSearch("")
+          }}
+        >
+          <PopoverTrigger asChild>
+            <button type="button" id={id} role="combobox" className="form-choices-picker">
+              {chosen.length > 0 ? `${chosen.length} selected` : "Select options..."}
+            </button>
+          </PopoverTrigger>
+          <PopoverPortal>
+            <PopoverContent
+              className="form-choices-popover"
+              align="start"
+              sideOffset={4}
+              aria-label={name}
+            >
+              <CommandRoot label={`Search ${name}`}>
+                <CommandInput
+                  placeholder="Search options..."
+                  value={search}
+                  onValueChange={setSearch}
+                />
+                <CommandList label={name}>
+                  <CommandEmpty>No match found.</CommandEmpty>
+                  {options.map((option) => (
+                    <CommandItem
+                      key={option}
+                      value={option}
+                      keywords={[labelOf(option)]}
+                      aria-checked={chosen.includes(option)}
+                      onSelect={() => toggle(option)}
+                    >
+                      <span className="form-choices-mark" aria-hidden="true">
+                        {chosen.includes(option) ? "✓" : ""}
+                      </span>
+                      {labelOf(option)}
+                    </CommandItem>
+                  ))}
+                </CommandList>
+              </CommandRoot>
+            </PopoverContent>
+          </PopoverPortal>
+        </Popover>
+      )}
+      <EntryList
+        entries={chosen.map((each) =>
+          listed(each)
+            ? { name: labelOf(each), shown: labelOf(each) }
+            : { name: textOf(each), shown: `${textOf(each)} (not an option)` },
+        )}
+        readOnly={isReadOnly(field)}
+        chips
+        onRemove={(index) => onChange(chosen.filter((_, at) => at !== index))}
+      />
     </div>
   )
 }
@@ -594,17 +653,20 @@ function ChoicesControl({ id, labelId, field, value, onChange }: ControlProps) {
 /**
  * Entries under how many there are, each with a button that removes it,
  * unless the field is read-only. With none, `none` if the person can add one.
+ * As `chips`, side by side, each removed with a ×.
  */
 function EntryList({
   entries,
   readOnly,
   none,
+  chips = false,
   onRemove,
 }: {
   readonly entries: ReadonlyArray<{ readonly name: string; readonly shown: string }>
   readonly readOnly: boolean
   /** What to say while there are none, as today's form says it for a map. */
   readonly none?: string
+  readonly chips?: boolean
   readonly onRemove: (index: number) => void
 }) {
   if (entries.length === 0)
@@ -614,13 +676,13 @@ function EntryList({
       <p className="form-entry-count">
         {entries.length === 1 ? "1 entry" : `${entries.length} entries`}
       </p>
-      <ul className="form-entry-list">
+      <ul className={chips ? "form-entry-list form-chips" : "form-entry-list"}>
         {entries.map(({ name, shown }, index) => (
           <li key={index}>
             <span>{shown}</span>
             {readOnly ? null : (
               <button type="button" aria-label={`Remove ${name}`} onClick={() => onRemove(index)}>
-                Remove
+                {chips ? "×" : "Remove"}
               </button>
             )}
           </li>

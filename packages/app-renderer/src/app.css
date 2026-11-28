@@ -541,11 +541,6 @@
     display: grid;
     gap: calc(var(--spacing) * 2);
   }
-  .form-choices label {
-    display: flex;
-    gap: calc(var(--spacing) * 2);
-    align-items: center;
-  }
   .form-entry-add,
   .form-entry-actions,
   .form-tuple {
@@ -618,5 +613,98 @@
     border: none;
     color: var(--color-zinc-500);
     font-family: var(--font-sans);
+  }
+  /* A list's options (formView.tsx's ChoicesControl): a picker as wide as a box, then the chosen ones as chips. */
+  .form-choices-picker {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    padding: calc(var(--spacing) * 1) calc(var(--spacing) * 2);
+    border: 1px solid var(--color-zinc-300);
+    border-radius: var(--radius-md);
+    background: var(--color-white);
+    text-align: left;
+  }
+  .form-choices-picker:hover {
+    background: var(--color-zinc-50);
+  }
+  /* A chevron drawn with borders: generated text would join what the picker reads out. */
+  .form-choices-picker::after {
+    content: "";
+    width: 0.45em;
+    height: 0.45em;
+    margin: 0 calc(var(--spacing) * 1) 0.2em calc(var(--spacing) * 2);
+    border-right: 1.5px solid currentColor;
+    border-bottom: 1.5px solid currentColor;
+    opacity: 0.5;
+    transform: rotate(45deg);
+  }
+  .form-entry-list.form-chips {
+    display: flex;
+    flex-wrap: wrap;
+    gap: calc(var(--spacing) * 1.5);
+    padding: calc(var(--spacing) * 2);
+  }
+  .form-entry-list.form-chips li {
+    gap: calc(var(--spacing) * 1);
+    align-items: center;
+    padding: calc(var(--spacing) * 0.5) calc(var(--spacing) * 2);
+    border: 1px solid var(--color-zinc-200);
+    border-radius: var(--radius-sm);
+  }
+  .form-entry-list.form-chips button:hover {
+    color: var(--color-red-700);
+  }
+  /*
+   * The options' popover, drawn at the end of the page's body (Radix's
+   * portal), so the runbook's box doesn't clip it; cmdk names its parts with
+   * attributes.
+   */
+  .form-choices-popover {
+    z-index: 50;
+    width: 25rem;
+    max-width: calc(100vw - 2rem);
+    border: 1px solid var(--color-zinc-200);
+    border-radius: var(--radius-md);
+    background: var(--color-white);
+    box-shadow:
+      0 4px 6px -1px rgb(0 0 0 / 0.1),
+      0 2px 4px -2px rgb(0 0 0 / 0.1);
+    color: var(--color-zinc-900);
+  }
+  .form-choices-popover [cmdk-input] {
+    width: 100%;
+    padding: calc(var(--spacing) * 2) calc(var(--spacing) * 3);
+    border-bottom: 1px solid var(--color-zinc-200);
+    border-radius: var(--radius-md) var(--radius-md) 0 0;
+    font-size: var(--text-sm);
+  }
+  .form-choices-popover [cmdk-list] {
+    max-height: 18rem;
+    overflow-y: auto;
+    padding: calc(var(--spacing) * 1);
+  }
+  .form-choices-popover [cmdk-item] {
+    display: flex;
+    gap: calc(var(--spacing) * 2);
+    align-items: center;
+    padding: calc(var(--spacing) * 1) calc(var(--spacing) * 2);
+    border-radius: var(--radius-sm);
+    font-family: var(--font-mono);
+    font-size: var(--text-sm);
+    cursor: pointer;
+  }
+  .form-choices-popover [cmdk-item][data-selected="true"] {
+    background: var(--color-zinc-100);
+  }
+  .form-choices-popover [cmdk-empty] {
+    padding: calc(var(--spacing) * 3);
+    color: var(--color-zinc-500);
+    font-size: var(--text-sm);
+    text-align: center;
+  }
+  .form-choices-mark {
+    width: 1em;
+    flex-shrink: 0;
   }
 }
