@@ -258,6 +258,14 @@ inputs:
       # Additional fields depend on the fuzz type
 ```
 
+A run that draws any names the seed it drew them from, after the results:
+
+```text
+Fuzz seed: 2715100578 (--fuzz-seed 2715100578 draws the same values)
+```
+
+To draw the same values again, pass that seed with `--fuzz-seed`, or set it in `RUNBOOKS_FUZZ_SEED` (the flag wins). An empty `--fuzz-seed` is refused, and an empty `RUNBOOKS_FUZZ_SEED` counts as unset. That line is ready to paste: a seed a shell would split or expand is quoted, and one that starts with `-` follows `--fuzz-seed=`. The JSON report names it in `fuzzSeed`, and the JUnit report in a `fuzzSeed` property of each test suite.
+
 #### Variables a test doesn't set
 
 A test only needs to set the variables it cares about. Every other variable of an `<Inputs>` or `<Template>` block gets the value the app's form starts it with, with the two exceptions below, so a field a user can leave untouched in the app can be left out of the test too:

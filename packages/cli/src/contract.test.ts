@@ -139,6 +139,15 @@ describe("runbooks test", () => {
       fuzzSeed: Option.some("flag"),
     })
   })
+
+  it("refuses an empty --fuzz-seed, and takes an empty RUNBOOKS_FUZZ_SEED as unset", async () => {
+    const refused = await run(["test", "./x", "--fuzz-seed", ""], { RUNBOOKS_FUZZ_SEED: "7" })
+    expect(refused.errors).toEqual(["InvalidValue:fuzz-seed"])
+    expect(refused.calls).toEqual([])
+    expect((await run(["test", "./x"], { RUNBOOKS_FUZZ_SEED: "" })).calls[0]?.args).toMatchObject({
+      fuzzSeed: Option.none(),
+    })
+  })
 })
 
 describe("runbooks open", () => {

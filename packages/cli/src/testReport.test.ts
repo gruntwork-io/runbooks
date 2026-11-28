@@ -69,9 +69,26 @@ describe("the fuzz seed", () => {
 
   it("follows the results in text, with how to draw the same values, and is absent with none", () => {
     expect(renderTestReport(fuzzed, "text", options)).toEndWith(
-      "Results: 0 passed, 1 failed, 0 skipped (total: 1.50s)\nFuzz seed: a&b (--fuzz-seed a&b draws the same values)\n",
+      "Results: 0 passed, 1 failed, 0 skipped (total: 1.50s)\nFuzz seed: a&b (--fuzz-seed 'a&b' draws the same values)\n",
     )
     expect(renderTestReport(report("one", "deploys"), "text", options)).not.toContain("Fuzz seed")
+  })
+
+  it.each([
+    ["2715100578", "--fuzz-seed 2715100578 draws"],
+    ["v1.2_release-3", "--fuzz-seed v1.2_release-3 draws"],
+    ["4 2", "--fuzz-seed '4 2' draws"],
+    ["it's", "--fuzz-seed 'it'\\''s' draws"],
+    ["$HOME", "--fuzz-seed '$HOME' draws"],
+    // zsh expands a word that starts with =.
+    ["=ls", "--fuzz-seed '=ls' draws"],
+    // The parser takes a next argument that starts with - as a flag.
+    ["-x", "--fuzz-seed=-x draws"],
+    ["-it's", "--fuzz-seed='-it'\\''s' draws"],
+  ])("writes the seed %j in text as a shell passes it to --fuzz-seed", (seed, line) => {
+    expect(renderTestReport({ ...fuzzed, fuzzSeed: seed }, "text", options)).toContain(
+      `Fuzz seed: ${seed} (${line} the same values)`,
+    )
   })
 
   it("is in the json report", () => {
