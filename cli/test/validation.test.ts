@@ -12,6 +12,7 @@ import {
   parseTemplateInlineBlocks,
   parseTemplateBlocks,
 } from "./validation.ts"
+import { run } from "../runtime.ts"
 
 let tmp: string
 beforeEach(() => {
@@ -32,7 +33,7 @@ function writeRunbook(content: string): string {
 // ---------------------------------------------------------------------------
 
 describe("parseTemplateInlineBlocks", () => {
-  it("captures id, outputPath, inputsId, target, and content", () => {
+  it("captures id, outputPath, inputsId, target, and content", async () => {
     const p = writeRunbook(`
 # Demo
 
@@ -42,7 +43,7 @@ hello
 \`\`\`
 </TemplateInline>
 `)
-    const blocks = parseTemplateInlineBlocks(p)
+    const blocks = await run(parseTemplateInlineBlocks(p))
     const b = blocks.get("tpl1")
     expect(b).toBeDefined()
     expect(b!.outputPath).toBe("out.txt")
@@ -51,7 +52,7 @@ hello
     expect(b!.content.trim()).toBe("hello")
   })
 
-  it("reads generateFile as the block does: on for any truthy value", () => {
+  it("reads generateFile as the block does: on for any truthy value", async () => {
     const p = writeRunbook(`
 <TemplateInline id="a" outputPath="a" generateFile="true">x</TemplateInline>
 <TemplateInline id="b" outputPath="b" generateFile={true}>y</TemplateInline>
@@ -59,7 +60,7 @@ hello
 <TemplateInline id="d" outputPath="d" generateFile>w</TemplateInline>
 <TemplateInline id="e" outputPath="e" generateFile={false}>v</TemplateInline>
 `)
-    const blocks = parseTemplateInlineBlocks(p)
+    const blocks = await run(parseTemplateInlineBlocks(p))
     expect(blocks.get("a")?.generateFile).toBe(true)
     expect(blocks.get("b")?.generateFile).toBe(true)
     expect(blocks.get("c")?.generateFile).toBe(false)
@@ -67,20 +68,20 @@ hello
     expect(blocks.get("e")?.generateFile).toBe(false)
   })
 
-  it("reads props written as JSX expressions", () => {
+  it("reads props written as JSX expressions", async () => {
     const p = writeRunbook(
       '<TemplateInline id={"tpl"} outputPath={`out.txt`} inputsId={\'i1\'} target={"worktree"}>x</TemplateInline>\n',
     )
-    const b = parseTemplateInlineBlocks(p).get("tpl")
+    const b = (await run(parseTemplateInlineBlocks(p))).get("tpl")
     expect([b?.outputPath, b?.inputsId, b?.target]).toEqual(["out.txt", "i1", "worktree"])
   })
 
-  it("ignores TemplateInline blocks without an id", () => {
+  it("ignores TemplateInline blocks without an id", async () => {
     const p = writeRunbook(`<TemplateInline outputPath="x">content</TemplateInline>`)
-    expect(parseTemplateInlineBlocks(p).size).toBe(0)
+    expect((await run(parseTemplateInlineBlocks(p))).size).toBe(0)
   })
 
-  it("keeps the real block when a later fenced example reuses its id", () => {
+  it("keeps the real block when a later fenced example reuses its id", async () => {
     const p = writeRunbook(`
 <TemplateInline id="cfg" outputPath="real.txt">
 \`\`\`
@@ -96,12 +97,12 @@ example content
 </TemplateInline>
 \`\`\`\`
 `)
-    const b = parseTemplateInlineBlocks(p).get("cfg")
+    const b = (await run(parseTemplateInlineBlocks(p))).get("cfg")
     expect(b?.content).toBe("real content\n")
     expect(b?.outputPath).toBe("real.txt")
     // The executor looks this map up by the id of the block the validator lists
     const v = new InputValidator(p)
-    v.init()
+    await run(v.init())
     const comps = v.getComponents()
     expect(comps).toHaveLength(1)
     expect(comps[0]!.props.outputPath).toBe("real.txt")
@@ -113,11 +114,11 @@ example content
 // ---------------------------------------------------------------------------
 
 describe("parseTemplateBlocks", () => {
-  it("captures self-closing Template blocks", () => {
+  it("captures self-closing Template blocks", async () => {
     const p = writeRunbook(
       `<Template id="t1" path="./tpls/foo" inputsId="i1" target="${"${worktree}"}" />`,
     )
-    const blocks = parseTemplateBlocks(p)
+    const blocks = await run(parseTemplateBlocks(p))
     const b = blocks.get("t1")
     expect(b).toBeDefined()
     expect(b!.templatePath).toBe("./tpls/foo")
@@ -125,30 +126,30 @@ describe("parseTemplateBlocks", () => {
     expect(b!.target).toBe("${worktree}")
   })
 
-  it("captures every id of an inputsId list, in order, and none without the prop", () => {
+  it("captures every id of an inputsId list, in order, and none without the prop", async () => {
     const p = writeRunbook(`
 <Template id="list" path="./tpls/foo" inputsId={["base", 'env']} />
 <Template id="none" path="./tpls/foo" />
 `)
-    const blocks = parseTemplateBlocks(p)
+    const blocks = await run(parseTemplateBlocks(p))
     expect(blocks.get("list")?.inputsIds).toEqual(["base", "env"])
     expect(blocks.get("none")?.inputsIds).toEqual([])
   })
 
-  it("captures container Template blocks", () => {
+  it("captures container Template blocks", async () => {
     const p = writeRunbook(`<Template id="t2" path="./tpls/bar"></Template>`)
-    expect(parseTemplateBlocks(p).get("t2")?.templatePath).toBe("./tpls/bar")
+    expect((await run(parseTemplateBlocks(p))).get("t2")?.templatePath).toBe("./tpls/bar")
   })
 
-  it("ignores Template blocks missing id or path", () => {
+  it("ignores Template blocks missing id or path", async () => {
     const p = writeRunbook(`
 <Template path="./without-id" />
 <Template id="without-path" />
 `)
-    expect(parseTemplateBlocks(p).size).toBe(0)
+    expect((await run(parseTemplateBlocks(p))).size).toBe(0)
   })
 
-  it("keeps the real block when a later fenced example reuses its id", () => {
+  it("keeps the real block when a later fenced example reuses its id", async () => {
     const p = writeRunbook(`
 <Template id="vpc" path="./tpls/real" />
 
@@ -156,7 +157,7 @@ describe("parseTemplateBlocks", () => {
 <Template id="vpc" path="./tpls/example" />
 \`\`\`
 `)
-    expect(parseTemplateBlocks(p).get("vpc")?.templatePath).toBe("./tpls/real")
+    expect((await run(parseTemplateBlocks(p))).get("vpc")?.templatePath).toBe("./tpls/real")
   })
 })
 
@@ -165,14 +166,14 @@ describe("parseTemplateBlocks", () => {
 // ---------------------------------------------------------------------------
 
 describe("parseRunDependencies", () => {
-  it("reads a single id and a list of ids from dependsOn", () => {
+  it("reads a single id and a list of ids from dependsOn", async () => {
     const p = writeRunbook(`
 <Command id="login" command="true" />
 <Check id="preflight" command="true" dependsOn="login" />
 <Command id="deploy" command="true" dependsOn={["login", 'preflight']} />
 `)
 
-    const deps = parseRunDependencies(p)
+    const deps = await run(parseRunDependencies(p))
 
     expect([...deps]).toEqual([
       ["preflight", ["login"]],
@@ -180,20 +181,20 @@ describe("parseRunDependencies", () => {
     ])
   })
 
-  it("ignores a block inside a fenced code block", () => {
+  it("ignores a block inside a fenced code block", async () => {
     const p = writeRunbook(`
 \`\`\`mdx
 <Command id="example" command="true" dependsOn="login" />
 \`\`\`
 `)
 
-    expect(parseRunDependencies(p).size).toBe(0)
+    expect((await run(parseRunDependencies(p))).size).toBe(0)
   })
 
-  it("reads an id and dependsOn written as JSX expressions", () => {
+  it("reads an id and dependsOn written as JSX expressions", async () => {
     const p = writeRunbook('<Command id={"deploy"} command="true" dependsOn={`login`} />\n')
 
-    expect([...parseRunDependencies(p)]).toEqual([["deploy", ["login"]]])
+    expect([...(await run(parseRunDependencies(p)))]).toEqual([["deploy", ["login"]]])
   })
 })
 
@@ -202,27 +203,27 @@ describe("parseRunDependencies", () => {
 // ---------------------------------------------------------------------------
 
 describe("showWhenBlock", () => {
-  const configErrors = (content: string) => {
+  const configErrors = async (content: string) => {
     const v = new InputValidator(writeRunbook(content))
-    v.init()
+    await run(v.init())
     return v.getConfigErrors()
   }
 
-  it("reads each block's condition", () => {
+  it("reads each block's condition", async () => {
     const p = writeRunbook(`
 <Check id="check-plan" command="true" />
 <Command id="rerun-plan" command="true" showWhenBlock={{ id: "check-plan", status: "fail" }} />
 <Finish id="done" showWhenBlock={{ id: "check-plan", status: ["success", "warn"] }} />
 `)
 
-    expect([...parseShowWhenBlocks(p)]).toEqual([
+    expect([...(await run(parseShowWhenBlocks(p)))]).toEqual([
       ["rerun-plan", { id: "check-plan", statuses: ["fail"] }],
       ["done", { id: "check-plan", statuses: ["success", "warn"] }],
     ])
   })
 
-  it("accepts a block that names a Check, Command, Finish or Prerequisites block", () => {
-    const errors = configErrors(`
+  it("accepts a block that names a Check, Command, Finish or Prerequisites block", async () => {
+    const errors = await configErrors(`
 <Check id="check-plan" command="true" />
 <Command id="rerun-plan" command="true" showWhenBlock={{ id: "check_plan", status: "fail" }} />
 `)
@@ -230,8 +231,8 @@ describe("showWhenBlock", () => {
     expect(errors).toEqual([])
   })
 
-  it("reports an id that no block with runs has", () => {
-    const errors = configErrors(`
+  it("reports an id that no block with runs has", async () => {
+    const errors = await configErrors(`
 <Inputs id="config">
 \`\`\`yaml
 variables: []
@@ -257,8 +258,8 @@ variables: []
     ])
   })
 
-  it("reports a block that names itself, and a prop that isn't valid", () => {
-    const errors = configErrors(`
+  it("reports a block that names itself, and a prop that isn't valid", async () => {
+    const errors = await configErrors(`
 <Check id="check-plan" command="true" showWhenBlock={{ id: "check-plan", status: "fail" }} />
 <Command id="rerun-plan" command="true" showWhenBlock={{ id: "check-plan", status: "failed" }} />
 `)
@@ -275,17 +276,17 @@ variables: []
 // ---------------------------------------------------------------------------
 
 describe("inputsIdsOf", () => {
-  const inputsIdsByBlock = (content: string): Map<string, string[]> => {
+  const inputsIdsByBlock = async (content: string): Promise<Map<string, string[]>> => {
     const validator = new InputValidator(writeRunbook(content))
-    validator.init()
+    await run(validator.init())
     return new Map(validator.getComponents().map((block) => [block.id, inputsIdsOf(block)]))
   }
 
   const nestedInputs = (id: string) =>
     `<Inputs id="${id}">\n\`\`\`yaml\nvariables:\n  - name: x\n    type: string\n\`\`\`\n</Inputs>`
 
-  it("reads the ids inputsId names, in order, and none without the prop", () => {
-    const ids = inputsIdsByBlock(`
+  it("reads the ids inputsId names, in order, and none without the prop", async () => {
+    const ids = await inputsIdsByBlock(`
 <Command id="list" command="true" inputsId={["base", 'env']} />
 
 <TemplateInline id="inline" inputsId="env" outputPath="out.txt">x</TemplateInline>
@@ -298,8 +299,8 @@ describe("inputsIdsOf", () => {
     expect(ids.get("clone")).toEqual([])
   })
 
-  it("adds an <Inputs> nested in a Check or Command last, but not one in a Finish", () => {
-    const ids = inputsIdsByBlock(`
+  it("adds an <Inputs> nested in a Check or Command last, but not one in a Finish", async () => {
+    const ids = await inputsIdsByBlock(`
 <Check id="check" command="true" inputsId="base">
 
 ${nestedInputs("check-inputs")}
@@ -324,8 +325,8 @@ ${nestedInputs("next-steps")}
     expect(ids.get("finish")).toEqual(["base"])
   })
 
-  it("gives a Template itself, since its own values start from what it imports", () => {
-    const ids = inputsIdsByBlock(`<Template id="vpc" path="./tpls/vpc" inputsId="config" />`)
+  it("gives a Template itself, since its own values start from what it imports", async () => {
+    const ids = await inputsIdsByBlock(`<Template id="vpc" path="./tpls/vpc" inputsId="config" />`)
 
     expect(ids.get("vpc")).toEqual(["vpc"])
   })
@@ -336,7 +337,7 @@ ${nestedInputs("next-steps")}
 // ---------------------------------------------------------------------------
 
 describe("parseShowWhens", () => {
-  it("finds each ShowWhen's condition and the span it holds", () => {
+  it("finds each ShowWhen's condition and the span it holds", async () => {
     const source = `<GitAuth id="git-auth" />
 
 <ShowWhen output="git_auth.GIT_PROVIDER" in={["github", "gitlab"]}>
@@ -345,7 +346,7 @@ Text
 
 </ShowWhen>
 `
-    const { spans, errors } = parseShowWhens(writeRunbook(source))
+    const { spans, errors } = await run(parseShowWhens(writeRunbook(source)))
     expect(errors).toEqual([])
     expect(spans).toEqual([
       {
@@ -362,15 +363,17 @@ Text
     ])
   })
 
-  it("reports a ShowWhen with props it can't read, or that reads a block not on the page", () => {
-    const { spans, errors } = parseShowWhens(
-      writeRunbook(`
+  it("reports a ShowWhen with props it can't read, or that reads a block not on the page", async () => {
+    const { spans, errors } = await run(
+      parseShowWhens(
+        writeRunbook(`
 <Command id="pick" command="echo pick" />
 
 <ShowWhen output="pick.GIT_PROVIDER">Text</ShowWhen>
 
 <ShowWhen output="nowhere.GIT_PROVIDER" equals="gitlab">Text</ShowWhen>
 `),
+      ),
     )
     expect(spans).toEqual([])
     expect(errors).toEqual([
@@ -385,43 +388,41 @@ Text
 // ---------------------------------------------------------------------------
 
 describe("parseAuthDependencies", () => {
-  const refs = (p: string, blockId: string) =>
-    parseAuthDependencies(p)
-      .get(blockId)
-      ?.map((d) => [d.prop, d.authBlockId])
+  const refs = async (p: string, blockId: string) =>
+    (await run(parseAuthDependencies(p))).get(blockId)?.map((d) => [d.prop, d.authBlockId])
 
-  it("links a block to its AwsAuth dependency", () => {
+  it("links a block to its AwsAuth dependency", async () => {
     const p = writeRunbook(`
 <AwsAuth id="aws1" />
 <Command id="cmd1" awsAuthId="aws1">echo hi</Command>
 `)
-    expect(refs(p, "cmd1")).toEqual([["awsAuthId", "aws1"]])
+    expect(await refs(p, "cmd1")).toEqual([["awsAuthId", "aws1"]])
   })
 
-  it("links a block to its GoogleAuth dependency via googleAuthId", () => {
+  it("links a block to its GoogleAuth dependency via googleAuthId", async () => {
     const p = writeRunbook(`
 <GoogleAuth id="gcp1" />
 <Command id="cmd1" googleAuthId="gcp1">gcloud projects list</Command>
 `)
-    expect(refs(p, "cmd1")).toEqual([["googleAuthId", "gcp1"]])
+    expect(await refs(p, "cmd1")).toEqual([["googleAuthId", "gcp1"]])
   })
 
-  it("keeps googleAuthId and awsAuthId dependencies distinct", () => {
+  it("keeps googleAuthId and awsAuthId dependencies distinct", async () => {
     const p = writeRunbook(`
 <AwsAuth id="aws1" />
 <GoogleAuth id="gcp1" />
 <Command id="aws-cmd" awsAuthId="aws1">echo aws</Command>
 <Check id="gcp-check" googleAuthId="gcp1">echo gcp</Check>
 `)
-    expect(refs(p, "aws-cmd")).toEqual([["awsAuthId", "aws1"]])
-    expect(refs(p, "gcp-check")).toEqual([["googleAuthId", "gcp1"]])
+    expect(await refs(p, "aws-cmd")).toEqual([["awsAuthId", "aws1"]])
+    expect(await refs(p, "gcp-check")).toEqual([["googleAuthId", "gcp1"]])
   })
 
-  it("lists every auth block a script block names, in the order the app merges their env", () => {
+  it("lists every auth block a script block names, in the order the app merges their env", async () => {
     const p = writeRunbook(`
 <Finish id="done" azureAuthId="az" gitAuthId="git" googleAuthId="gcp" githubAuthId="gh" awsAuthId="aws">echo</Finish>
 `)
-    expect(refs(p, "done")).toEqual([
+    expect(await refs(p, "done")).toEqual([
       ["awsAuthId", "aws"],
       ["githubAuthId", "gh"],
       ["gitAuthId", "git"],
@@ -430,41 +431,41 @@ describe("parseAuthDependencies", () => {
     ])
   })
 
-  it("links a block to its GitHubAuth dependency via githubAuthId", () => {
+  it("links a block to its GitHubAuth dependency via githubAuthId", async () => {
     const p = writeRunbook(`
 <GitHubAuth id="gh1" />
 <GitClone id="gc1" githubAuthId="gh1" url="https://github.com/x/y" />
 `)
-    expect(refs(p, "gc1")).toEqual([["githubAuthId", "gh1"]])
+    expect(await refs(p, "gc1")).toEqual([["githubAuthId", "gh1"]])
   })
 
-  it("links a GitClone or pull request block to its gitAuthId block only, when githubAuthId is set too", () => {
+  it("links a GitClone or pull request block to its gitAuthId block only, when githubAuthId is set too", async () => {
     const p = writeRunbook(`
 <GitClone id="gc1" githubAuthId="gh1" gitAuthId="git1" url="https://github.com/x/y" />
 <GitPullRequest id="pr1" githubAuthId="gh1" gitAuthId="git1" />
 `)
-    expect(refs(p, "gc1")).toEqual([["gitAuthId", "git1"]])
-    expect(refs(p, "pr1")).toEqual([["gitAuthId", "git1"]])
+    expect(await refs(p, "gc1")).toEqual([["gitAuthId", "git1"]])
+    expect(await refs(p, "pr1")).toEqual([["gitAuthId", "git1"]])
   })
 
-  it("ignores auth references inside fenced code blocks", () => {
+  it("ignores auth references inside fenced code blocks", async () => {
     const p = writeRunbook(
       "```mdx\n" + `<Command id="cmd-in-fence" awsAuthId="aws1">echo</Command>\n` + "```\n",
     )
-    expect(parseAuthDependencies(p).has("cmd-in-fence")).toBe(false)
+    expect((await run(parseAuthDependencies(p))).has("cmd-in-fence")).toBe(false)
   })
 
-  it("returns an empty map when no auth-dependent blocks exist", () => {
+  it("returns an empty map when no auth-dependent blocks exist", async () => {
     const p = writeRunbook(`<AwsAuth id="aws1" />`)
-    expect(parseAuthDependencies(p).size).toBe(0)
+    expect((await run(parseAuthDependencies(p))).size).toBe(0)
   })
 
-  it("reads a JSX expression reference after a block whose command holds an escaped quote", () => {
+  it("reads a JSX expression reference after a block whose command holds an escaped quote", async () => {
     const p = writeRunbook(String.raw`<AwsAuth id="aws1" />
 <Command id="first" command={'echo it\'s > out.txt'} />
 <Command id={"cmd1"} awsAuthId={"aws1"} command="aws sts get-caller-identity" />
 `)
-    expect(refs(p, "cmd1")).toEqual([["awsAuthId", "aws1"]])
+    expect(await refs(p, "cmd1")).toEqual([["awsAuthId", "aws1"]])
   })
 })
 
@@ -473,23 +474,23 @@ describe("parseAuthDependencies", () => {
 // ---------------------------------------------------------------------------
 
 describe("InputValidator", () => {
-  it("reports unknown block types as config errors", () => {
+  it("reports unknown block types as config errors", async () => {
     const p = writeRunbook(`<MysteryBlock id="x" />`)
     const v = new InputValidator(p)
-    v.init()
+    await run(v.init())
     expect(v.hasConfigErrors()).toBe(true)
     const err = v.getConfigErrors().find((e) => e.componentType === "MysteryBlock")
     expect(err?.message).toContain("<MysteryBlock>, a block that Runbooks")
   })
 
-  it("recognizes GoogleAuth as a known block type", () => {
+  it("recognizes GoogleAuth as a known block type", async () => {
     const p = writeRunbook(`<GoogleAuth id="gcp1" project="my-project" />`)
     const v = new InputValidator(p)
-    v.init()
+    await run(v.init())
     expect(v.hasConfigErrors()).toBe(false)
   })
 
-  it("recognizes Chapter, and finds the blocks in each chapter in document order", () => {
+  it("recognizes Chapter, and finds the blocks in each chapter in document order", async () => {
     const p = writeRunbook(`
 <Chapter title="Set up">
 
@@ -506,12 +507,12 @@ describe("InputValidator", () => {
 </Chapter>
 `)
     const v = new InputValidator(p)
-    v.init()
+    await run(v.init())
     expect(v.hasConfigErrors()).toBe(false)
     expect(v.getComponents().map((c) => c.id)).toEqual(["first", "between", "last"])
   })
 
-  it("recognizes ShowWhen, and finds the blocks in it", () => {
+  it("recognizes ShowWhen, and finds the blocks in it", async () => {
     const p = writeRunbook(`
 <Command id="pick" command="echo pick" />
 
@@ -522,69 +523,69 @@ describe("InputValidator", () => {
 </ShowWhen>
 `)
     const v = new InputValidator(p)
-    v.init()
+    await run(v.init())
     expect(v.hasConfigErrors()).toBe(false)
     expect(v.getComponents().map((c) => c.id)).toEqual(["pick", "inside"])
   })
 
-  it("parses GoogleAuth blocks into the component list", () => {
+  it("parses GoogleAuth blocks into the component list", async () => {
     const p = writeRunbook(`
 <GoogleAuth id="gcp1" />
 <Command id="cmd1" googleAuthId="gcp1">echo hi</Command>
 `)
     const v = new InputValidator(p)
-    v.init()
+    await run(v.init())
     const comp = v.getComponents().find((c) => c.type === "GoogleAuth")
     expect(comp).toBeDefined()
     expect(comp!.id).toBe("gcp1")
   })
 
-  it("flags a GoogleAuth block with no id", () => {
+  it("flags a GoogleAuth block with no id", async () => {
     const p = writeRunbook(`<GoogleAuth project="my-project" />`)
     const v = new InputValidator(p)
-    v.init()
+    await run(v.init())
     const err = v.getConfigErrors().find((e) => e.componentType === "GoogleAuth")
     expect(err?.componentId).toBe("(missing)")
     expect(err?.message).toContain("The 'id' prop is required")
   })
 
   describe("a <Prerequisites> block", () => {
-    const configErrors = (content: string) => {
+    const configErrors = async (content: string) => {
       const v = new InputValidator(writeRunbook(content))
-      v.init()
+      await run(v.init())
       return v.getConfigErrors().filter((e) => e.componentType === "Prerequisites")
     }
 
-    it("is a step with a valid tool list, and no config error", () => {
+    it("is a step with a valid tool list, and no config error", async () => {
       const v = new InputValidator(
         writeRunbook(
           '<Prerequisites id="tools">\n```yaml\ntools:\n  - git\n```\n</Prerequisites>\n',
         ),
       )
-      v.init()
+      await run(v.init())
       expect(v.getConfigErrors()).toEqual([])
       expect(v.getComponents().map((c) => [c.type, c.id])).toEqual([["Prerequisites", "tools"]])
     })
 
-    it("has the config error the block shows without a code fence, or with text beside it", () => {
+    it("has the config error the block shows without a code fence, or with text beside it", async () => {
       const fenceError =
         "The block needs its tool list in a code fence. Put a YAML code fence (```yaml ... ```) with a `tools:` list inside the block, and nothing else."
-      expect(configErrors('<Prerequisites id="tools" />')).toEqual([
+      expect(await configErrors('<Prerequisites id="tools" />')).toEqual([
         { componentType: "Prerequisites", componentId: "tools", message: fenceError },
       ])
       expect(
-        configErrors('<Prerequisites id="tools">\n\ntools: [git]\n\n</Prerequisites>'),
+        await configErrors('<Prerequisites id="tools">\n\ntools: [git]\n\n</Prerequisites>'),
       ).toEqual([{ componentType: "Prerequisites", componentId: "tools", message: fenceError }])
       expect(
-        configErrors(
+        await configErrors(
           '<Prerequisites id="tools">\n\nYou need:\n\n```yaml\ntools: [git]\n```\n</Prerequisites>',
         ),
       ).toEqual([{ componentType: "Prerequisites", componentId: "tools", message: fenceError }])
     })
 
-    it("has the parser's error for an invalid tool list", () => {
+    it("has the parser's error for an invalid tool list", async () => {
       expect(
-        configErrors(
+        await configErrors(
           '<Prerequisites id="tools">\n```yaml\ntools:\n  - git\n  - git\n```\n</Prerequisites>',
         ),
       ).toEqual([
@@ -596,23 +597,23 @@ describe("InputValidator", () => {
       ])
     })
 
-    it("needs an id", () => {
-      const errors = configErrors(
+    it("needs an id", async () => {
+      const errors = await configErrors(
         '<Prerequisites title="Tools">\n```yaml\ntools: [git]\n```\n</Prerequisites>',
       )
       expect(errors.map((e) => e.message)).toEqual(["The 'id' prop is required"])
     })
   })
 
-  it("ignores unknown blocks inside fenced code", () => {
+  it("ignores unknown blocks inside fenced code", async () => {
     const p = writeRunbook('```mdx\n<MysteryBlock id="x" />\n```\n')
     const v = new InputValidator(p)
-    v.init()
+    await run(v.init())
     const errs = v.getConfigErrors().filter((e) => e.componentType === "MysteryBlock")
     expect(errs).toEqual([])
   })
 
-  it("ignores unknown blocks in inline code or a comment, and reports a nested one", () => {
+  it("ignores unknown blocks in inline code or a comment, and reports a nested one", async () => {
     const p = writeRunbook(
       [
         "Write `<InlineBlock />` to add one.",
@@ -625,29 +626,29 @@ describe("InputValidator", () => {
       ].join("\n"),
     )
     const v = new InputValidator(p)
-    v.init()
+    await run(v.init())
     expect(v.getConfigErrors().map((e) => e.componentType)).toEqual(["NestedBlock"])
   })
 
-  it("throws, with the line it fails on, for a runbook that isn't valid MDX", () => {
+  it("fails, with the line it fails on, for a runbook that isn't valid MDX", async () => {
     const p = writeRunbook('# Title\n\n<Command id="c" command="echo \\"x\\"" />\n')
     const v = new InputValidator(p)
-    expect(() => v.init()).toThrow(
+    await expect(run(v.init())).rejects.toThrow(
       "runbook.mdx is not a valid runbook: Line 3: Unexpected character",
     )
   })
 
-  it("flags Inputs missing both 'path' and inline content", () => {
+  it("flags Inputs missing both 'path' and inline content", async () => {
     const p = writeRunbook(`<Inputs id="i1" />`)
     const v = new InputValidator(p)
-    v.init()
+    await run(v.init())
     const err = v
       .getConfigErrors()
       .find((e) => e.componentType === "Inputs" && e.componentId === "i1")
     expect(err?.message).toContain("Either 'path' prop or inline YAML content is required")
   })
 
-  it("validates inline-YAML inputs schema and enforces enum option", () => {
+  it("validates inline-YAML inputs schema and enforces enum option", async () => {
     const p = writeRunbook(`
 <Inputs id="i1">
 \`\`\`yaml
@@ -659,7 +660,7 @@ variables:
 </Inputs>
 `)
     const v = new InputValidator(p)
-    v.init()
+    await run(v.init())
     expect(v.hasConfigErrors()).toBe(false)
     const errs = v.validateInputValues({ "i1.env": "production" })
     expect(errs).toHaveLength(1)
@@ -669,7 +670,7 @@ variables:
     expect(ok).toHaveLength(0)
   })
 
-  it("leaves a linked enum value to the render, which resolves it to an option", () => {
+  it("leaves a linked enum value to the render, which resolves it to an option", async () => {
     const p = writeRunbook(`
 <Inputs id="i1">
 \`\`\`yaml
@@ -683,7 +684,7 @@ variables:
 </Inputs>
 `)
     const v = new InputValidator(p)
-    v.init()
+    await run(v.init())
     expect(
       v.validateInputValues({ "i1.provider": "{{ .outputs.git_auth.GIT_PROVIDER }}" }),
     ).toEqual([])
@@ -704,9 +705,9 @@ variables:
     ["one line of YAML between the tags", '<Inputs id="i1">\nvariables: []\n</Inputs>\n'],
   ])(
     "reports unfenced inline YAML (%s) as the app's code-fence config error",
-    (_label, runbook) => {
+    async (_label, runbook) => {
       const v = new InputValidator(writeRunbook(runbook))
-      v.init()
+      await run(v.init())
       const err = v.getConfigErrors().find((e) => e.componentId === "i1")
       expect(err?.message).toContain("Invalid inline boilerplate configuration format")
       expect(err?.message).toContain("code fence")
@@ -714,24 +715,24 @@ variables:
     },
   )
 
-  it("accepts inline YAML on the same line as the tags, which the app passes through as text", () => {
+  it("accepts inline YAML on the same line as the tags, which the app passes through as text", async () => {
     const v = new InputValidator(writeRunbook('<Inputs id="i1">variables: []</Inputs>\n'))
-    v.init()
+    await run(v.init())
     expect(v.getConfigErrors()).toEqual([])
   })
 
-  it("accepts inline YAML in a fence with any language hint, as the app does", () => {
+  it("accepts inline YAML in a fence with any language hint, as the app does", async () => {
     const v = new InputValidator(
       writeRunbook(
         '<Inputs id="i1">\n```json\n{"variables": [{"name": "Region"}]}\n```\n</Inputs>\n',
       ),
     )
-    v.init()
+    await run(v.init())
     expect(v.getConfigErrors()).toEqual([])
     expect([...v.getAllSchemas().get("i1")!.variables.keys()]).toEqual(["Region"])
   })
 
-  it("lists components in document order, not grouped by type", () => {
+  it("lists components in document order, not grouped by type", async () => {
     const p = writeRunbook(`
 # Order
 
@@ -754,7 +755,7 @@ hello
 <Check id="verify-setup" command="echo verify" />
 `)
     const v = new InputValidator(p)
-    v.init()
+    await run(v.init())
     expect(v.getComponents().map((c) => c.id)).toEqual([
       "check-first",
       "inline-tpl",
@@ -770,18 +771,18 @@ hello
 // ---------------------------------------------------------------------------
 
 describe("InputValidator.validateInputValues", () => {
-  function validatorFor(variablesYaml: string): InputValidator {
+  async function validatorFor(variablesYaml: string): Promise<InputValidator> {
     const p = writeRunbook(
       `<Inputs id="i1">\n\`\`\`yaml\nvariables:\n${variablesYaml}\n\`\`\`\n</Inputs>\n`,
     )
     const v = new InputValidator(p)
-    v.init()
+    await run(v.init())
     expect(v.getConfigErrors()).toEqual([])
     return v
   }
 
-  it("enforces {type: regex, regex}", () => {
-    const v = validatorFor(`
+  it("enforces {type: regex, regex}", async () => {
+    const v = await validatorFor(`
   - name: code
     validations:
       - type: regex
@@ -793,8 +794,8 @@ describe("InputValidator.validateInputValues", () => {
     expect(v.validateInputValues({ "i1.code": "ABC" })).toEqual([])
   })
 
-  it("enforces {type: length, min, max} on the value's string length", () => {
-    const v = validatorFor(`
+  it("enforces {type: length, min, max} on the value's string length", async () => {
+    const v = await validatorFor(`
   - name: short
     validations:
       - type: length
@@ -818,8 +819,8 @@ describe("InputValidator.validateInputValues", () => {
     expect(v.validateInputValues({ "i1.port": 42 })).toEqual([])
   })
 
-  it("enforces string shorthands such as alpha", () => {
-    const v = validatorFor(`
+  it("enforces string shorthands such as alpha", async () => {
+    const v = await validatorFor(`
   - name: letters
     validations:
       - alpha`)
@@ -830,8 +831,8 @@ describe("InputValidator.validateInputValues", () => {
     expect(v.validateInputValues({ "i1.letters": "abc" })).toEqual([])
   })
 
-  it("treats {type: required, message} as required", () => {
-    const v = validatorFor(`
+  it("treats {type: required, message} as required", async () => {
+    const v = await validatorFor(`
   - name: owner
     validations:
       - type: required
@@ -843,8 +844,8 @@ describe("InputValidator.validateInputValues", () => {
     expect(v.validateInputValues({ "i1.owner": "team-a" })).toEqual([])
   })
 
-  it("rejects emails and URLs the form rejects", () => {
-    const v = validatorFor(`
+  it("rejects emails and URLs the form rejects", async () => {
+    const v = await validatorFor(`
   - name: email
     validations:
       - email
@@ -867,8 +868,8 @@ describe("InputValidator.validateInputValues", () => {
     expect(v.validateInputValues({ "i1.site": "https://example.com" })).toEqual([])
   })
 
-  it("leaves the value out of the message for sensitive variables", () => {
-    const v = validatorFor(`
+  it("leaves the value out of the message for sensitive variables", async () => {
+    const v = await validatorFor(`
   - name: token
     sensitive: true
     validations:
@@ -880,8 +881,8 @@ describe("InputValidator.validateInputValues", () => {
     ])
   })
 
-  it("keeps the int and bool type checks", () => {
-    const v = validatorFor(`
+  it("keeps the int and bool type checks", async () => {
+    const v = await validatorFor(`
   - name: count
     type: int
   - name: enabled
@@ -895,10 +896,10 @@ describe("InputValidator.validateInputValues", () => {
     expect(v.validateInputValues({ "i1.count": 3, "i1.enabled": false })).toEqual([])
   })
 
-  it("reports malformed inline YAML as a config error", () => {
+  it("reports malformed inline YAML as a config error", async () => {
     const p = writeRunbook('<Inputs id="i1">\n```yaml\nvariables: [\n```\n</Inputs>\n')
     const v = new InputValidator(p)
-    v.init()
+    await run(v.init())
     const err = v.getConfigErrors().find((e) => e.componentId === "i1")
     expect(err?.message).toContain("Failed to parse inline YAML")
   })
@@ -929,9 +930,9 @@ variables:
 </Inputs>
 `
 
-  it("skips validating a hidden variable", () => {
+  it("skips validating a hidden variable", async () => {
     const v = new InputValidator(writeRunbook(conditional))
-    v.init()
+    await run(v.init())
     expect(v.getConfigErrors()).toEqual([])
     expect(v.validateInputValues({ "i1.Layout": "single", "i1.Identity": "" })).toEqual([])
 
@@ -939,9 +940,9 @@ variables:
     expect(errs.map((e) => e.inputKey)).toEqual(["i1.Identity"])
   })
 
-  it("gives a hidden variable its default, or an empty value", () => {
+  it("gives a hidden variable its default, or an empty value", async () => {
     const v = new InputValidator(writeRunbook(conditional))
-    v.init()
+    await run(v.init())
     expect(
       v.withHiddenDefaults({ "i1.Layout": "single", "i1.Identity": "x", "i1.Sku": "Premium" }),
     ).toEqual({ "i1.Layout": "single", "i1.Identity": "", "i1.Sku": "Standard" })
@@ -950,7 +951,7 @@ variables:
     ).toEqual({ "i1.Layout": "caf", "i1.Identity": "x", "i1.Sku": "Premium" })
   })
 
-  it("reports a condition on an unknown variable or an option the enum doesn't have", () => {
+  it("reports a condition on an unknown variable or an option the enum doesn't have", async () => {
     const v = new InputValidator(
       writeRunbook(`
 <Inputs id="i1">
@@ -969,7 +970,7 @@ variables:
 </Inputs>
 `),
     )
-    v.init()
+    await run(v.init())
     expect(v.getConfigErrors().map((e) => [e.componentId, e.message])).toEqual([
       [
         "i1",

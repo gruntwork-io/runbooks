@@ -3,6 +3,7 @@ import * as fs from "node:fs"
 import * as path from "node:path"
 import * as os from "node:os"
 import { JUnitReporter, TextReporter, reportToFile } from "./reporter.ts"
+import { run } from "../runtime.ts"
 import type { RunbookTestSuite, TestResult } from "./config.ts"
 
 // Characters XML 1.0 forbids anywhere in a document, escaped or not.
@@ -42,30 +43,32 @@ afterEach(() => {
 // ---------------------------------------------------------------------------
 
 describe("reportToFile", () => {
-  it("has written the full report by the time it returns", () => {
+  it("has written the full report by the time it completes", async () => {
     // The CLI calls process.exit(1) right after this on a failing run, so the
     // file must be complete without waiting for any stream to flush.
     const suites = [makeSuite([{ status: "failed", error: "boom" }])]
     const file = path.join(tmp, "results.xml")
 
-    reportToFile(new JUnitReporter(), suites, file)
+    await run(reportToFile(new JUnitReporter(), suites, file))
 
     expect(fs.readFileSync(file, "utf-8")).toBe(new JUnitReporter().render(suites))
     expect(fs.readFileSync(file, "utf-8")).toContain('<testsuites tests="1" failures="1"')
   })
 
-  it("throws synchronously when the file cannot be opened", () => {
-    // The caller falls back to stdout on a throw; an async stream 'error'
-    // would bypass that and crash the process instead.
+  it("fails when the file cannot be opened", async () => {
+    // The caller falls back to stdout on a failure; an unawaited stream
+    // 'error' would bypass that and crash the process instead.
     const file = path.join(tmp, "missing-dir", "results.xml")
-    expect(() => reportToFile(new JUnitReporter(), [makeSuite([{}])], file)).toThrow(/ENOENT/)
+    await expect(run(reportToFile(new JUnitReporter(), [makeSuite([{}])], file))).rejects.toThrow(
+      /ENOENT/,
+    )
   })
 
-  it("writes the text report without ANSI escapes", () => {
+  it("writes the text report without ANSI escapes", async () => {
     const suites = [makeSuite([{ status: "failed", error: "\x1b[31mred output\x1b[0m" }])]
     const file = path.join(tmp, "results.txt")
 
-    reportToFile(new TextReporter(true), suites, file)
+    await run(reportToFile(new TextReporter(true), suites, file))
 
     const text = fs.readFileSync(file, "utf-8")
     expect(text).toContain("red output")

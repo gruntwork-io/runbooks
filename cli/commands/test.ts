@@ -1,10 +1,9 @@
 /**
  * Test command: discovers runbooks, runs tests, reports results.
  */
-import * as fs from "node:fs"
 import * as path from "node:path"
-import * as os from "node:os"
 import type { Command } from "commander"
+import { Effect, Option } from "effect"
 import {
   loadConfig,
   getTimeout,
@@ -17,6 +16,8 @@ import {
 import { TestExecutor } from "../test/executor.ts"
 import { TextReporter, JUnitReporter, reportToFile, type Reporter } from "../test/reporter.ts"
 import { errorMessage } from "../../src/errors/message.ts"
+import { FileSystem } from "../../src/services/FileSystem.ts"
+import { run } from "../runtime.ts"
 
 // ---------------------------------------------------------------------------
 // Options
@@ -55,7 +56,7 @@ export function registerTestCommand(program: Command): void {
 // ---------------------------------------------------------------------------
 
 async function runTestCommand(paths: string[], opts: TestOptions): Promise<void> {
-  const runbooks = discoverRunbooks(paths)
+  const runbooks = await discoverRunbooks(paths)
   if (runbooks.length === 0) {
     console.error(`No runbooks found matching ${paths.join(", ")}`)
     process.exit(1)
@@ -63,7 +64,7 @@ async function runTestCommand(paths: string[], opts: TestOptions): Promise<void>
 
   const suites = await runTestSuites(runbooks, opts)
 
-  reportResults(suites, opts)
+  await reportResults(suites, opts)
 
   // Exit with failure code if any tests failed
   const totalFailed = suites.reduce((n, s) => n + s.failed, 0)
@@ -82,9 +83,10 @@ async function runTestCommand(paths: string[], opts: TestOptions): Promise<void>
 // Runbook discovery
 // ---------------------------------------------------------------------------
 
-function discoverRunbooks(paths: string[]): string[] {
+async function discoverRunbooks(paths: string[]): Promise<string[]> {
   const runbooks: string[] = []
   const seen = new Set<string>()
+  const exists = (p: string) => run(Effect.flatMap(FileSystem, (fs) => fs.exists(p)))
 
   for (const pattern of paths) {
     // Handle recursive glob: path/...
@@ -92,40 +94,35 @@ function discoverRunbooks(paths: string[]): string[] {
       let basePath = pattern.slice(0, -4)
       if (!basePath || basePath === ".") basePath = "."
 
-      walkDir(basePath, (filePath) => {
-        if (path.basename(filePath) === "runbook.mdx") {
-          const dir = path.dirname(filePath)
-          const testConfig = path.join(dir, "runbook_test.yml")
-          if (fs.existsSync(testConfig)) {
-            const abs = path.resolve(filePath)
-            if (!seen.has(abs)) {
-              seen.add(abs)
-              runbooks.push(abs)
-            }
+      for (const filePath of await run(findRunbookFiles(basePath))) {
+        const testConfig = path.join(path.dirname(filePath), "runbook_test.yml")
+        if (await exists(testConfig)) {
+          const abs = path.resolve(filePath)
+          if (!seen.has(abs)) {
+            seen.add(abs)
+            runbooks.push(abs)
           }
         }
-      })
+      }
       continue
     }
 
     // Handle direct path
-    let runbookPath: string
-    try {
-      const stat = fs.statSync(pattern)
-      runbookPath = stat.isDirectory() ? path.join(pattern, "runbook.mdx") : pattern
-    } catch {
+    const stat = await run(Effect.flatMap(FileSystem, (fs) => Effect.option(fs.stat(pattern))))
+    if (Option.isNone(stat)) {
       console.error(`Path not found: ${pattern}`)
       process.exit(1)
     }
+    const runbookPath = stat.value.isDirectory ? path.join(pattern, "runbook.mdx") : pattern
 
-    if (!fs.existsSync(runbookPath)) {
+    if (!(await exists(runbookPath))) {
       console.error(`Runbook not found: ${runbookPath}`)
       process.exit(1)
     }
 
     const dir = path.dirname(runbookPath)
     const testConfig = path.join(dir, "runbook_test.yml")
-    if (!fs.existsSync(testConfig)) {
+    if (!(await exists(testConfig))) {
       console.warn(`Warning: no runbook_test.yml found for ${runbookPath}, skipping`)
       continue
     }
@@ -140,20 +137,19 @@ function discoverRunbooks(paths: string[]): string[] {
   return runbooks
 }
 
-function walkDir(dir: string, callback: (path: string) => void): void {
-  try {
-    const entries = fs.readdirSync(dir, { withFileTypes: true })
+/** Every runbook.mdx under `dir`. A directory that can't be read is skipped. */
+function findRunbookFiles(dir: string): Effect.Effect<string[], never, FileSystem> {
+  return Effect.gen(function* () {
+    const fs = yield* FileSystem
+    const entries = yield* fs.readdirWithTypes(dir).pipe(Effect.orElseSucceed(() => []))
+    const found: string[] = []
     for (const entry of entries) {
       const full = path.join(dir, entry.name)
-      if (entry.isDirectory()) {
-        walkDir(full, callback)
-      } else {
-        callback(full)
-      }
+      if (entry.isDirectory) found.push(...(yield* findRunbookFiles(full)))
+      else if (entry.name === "runbook.mdx") found.push(full)
     }
-  } catch {
-    // Skip unreadable directories
-  }
+    return found
+  })
 }
 
 // ---------------------------------------------------------------------------
@@ -167,7 +163,7 @@ async function runTestSuites(runbooks: string[], opts: TestOptions): Promise<Run
 
   for (const runbook of runbooks) {
     try {
-      const config = loadTestConfig(runbook)
+      const config = await loadTestConfig(runbook)
       if (isParallelizable(config.settings)) {
         parallel.push(runbook)
       } else {
@@ -209,7 +205,7 @@ async function runTestSuite(runbookPath: string, opts: TestOptions): Promise<Run
 
   let config
   try {
-    config = loadTestConfig(runbookPath)
+    config = await loadTestConfig(runbookPath)
   } catch (e: unknown) {
     suite.results.push({
       testCase: "config",
@@ -292,9 +288,9 @@ async function runTestSuite(runbookPath: string, opts: TestOptions): Promise<Run
     let result: TestResult
     try {
       if (useTempWorkDir) {
-        tempWorkDir = fs.mkdtempSync(path.join(os.tmpdir(), "runbook-workdir-"))
+        tempWorkDir = await run(Effect.flatMap(FileSystem, (fs) => fs.mkdtemp("runbook-workdir-")))
       }
-      result = runner.runTest(tc, tempWorkDir ?? workDir)
+      result = await runner.runTest(tc, tempWorkDir ?? workDir)
     } catch (e: unknown) {
       // An unexpected throw fails this test case only; the remaining test
       // cases and runbooks still run and are reported.
@@ -308,9 +304,12 @@ async function runTestSuite(runbookPath: string, opts: TestOptions): Promise<Run
       }
     } finally {
       if (tempWorkDir) {
-        try {
-          fs.rmSync(tempWorkDir, { recursive: true, force: true })
-        } catch {}
+        const dir = tempWorkDir
+        await run(
+          Effect.flatMap(FileSystem, (fs) => fs.rm(dir, { recursive: true, force: true })).pipe(
+            Effect.ignore,
+          ),
+        )
       }
     }
     suite.results.push(result)
@@ -335,14 +334,14 @@ async function runTestSuite(runbookPath: string, opts: TestOptions): Promise<Run
 function loadTestConfig(runbookPath: string) {
   const dir = path.dirname(runbookPath)
   const configPath = path.join(dir, "runbook_test.yml")
-  return loadConfig(configPath)
+  return run(loadConfig(configPath))
 }
 
 // ---------------------------------------------------------------------------
 // Result reporting
 // ---------------------------------------------------------------------------
 
-function reportResults(suites: RunbookTestSuite[], opts: TestOptions): void {
+async function reportResults(suites: RunbookTestSuite[], opts: TestOptions): Promise<void> {
   let reporter: Reporter
 
   switch (opts.output) {
@@ -356,7 +355,7 @@ function reportResults(suites: RunbookTestSuite[], opts: TestOptions): void {
 
   if (opts.outputFile) {
     try {
-      reportToFile(reporter, suites, opts.outputFile)
+      await run(reportToFile(reporter, suites, opts.outputFile))
     } catch (e: unknown) {
       console.error(`Error writing to output file: ${errorMessage(e)}`)
       process.stdout.write(reporter.render(suites))

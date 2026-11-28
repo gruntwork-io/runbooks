@@ -1,8 +1,9 @@
 /**
  * Test result reporters: human-readable text and JUnit XML.
  */
-import * as fs from "node:fs"
 import * as path from "node:path"
+import { Effect } from "effect"
+import { FileSystem } from "../../src/services/FileSystem.ts"
 import type { RunbookTestSuite } from "./config.ts"
 
 // ---------------------------------------------------------------------------
@@ -199,17 +200,10 @@ export class JUnitReporter implements Reporter {
 // Write results to file
 // ---------------------------------------------------------------------------
 
-/**
- * Write the report to `filePath` synchronously, so the file is complete
- * before the caller exits and any open/write error throws to the caller.
- */
-export function reportToFile(
-  reporter: Reporter,
-  suites: RunbookTestSuite[],
-  filePath: string,
-): void {
+/** Write the report to `filePath`. Fails when the file can't be written. */
+export function reportToFile(reporter: Reporter, suites: RunbookTestSuite[], filePath: string) {
   const fileReporter = reporter instanceof TextReporter ? new TextReporter(false, false) : reporter
-  fs.writeFileSync(filePath, fileReporter.render(suites))
+  return Effect.flatMap(FileSystem, (fs) => fs.writeFile(filePath, fileReporter.render(suites)))
 }
 
 // ---------------------------------------------------------------------------
