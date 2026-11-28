@@ -29,6 +29,7 @@ import {
   type Scope,
   Stream,
 } from "effect"
+import type { Rpc } from "effect/rpc"
 import { BlockId } from "@runbooks/blocks-core/contract"
 import type { FieldValue } from "@runbooks/blocks-core/form"
 import { type Registry, resolveTag, type ServicesOf } from "@runbooks/blocks-core/registry"
@@ -36,7 +37,13 @@ import type { CredentialProviders } from "@runbooks/core/credential/provider"
 import type { BlockNode, RunbookDocument } from "@runbooks/core/document/document"
 import { serveEngine } from "@runbooks/core/handlers"
 import { makeInProcessClient } from "@runbooks/core/inProcess"
-import { type BlockView, type EngineClient, LIMITS, type SessionId } from "@runbooks/core/protocol"
+import {
+  type BlockView,
+  type EngineClient,
+  type EngineCommand,
+  LIMITS,
+  type SessionId,
+} from "@runbooks/core/protocol"
 import { FileSystem } from "@runbooks/core/services/FileSystem"
 import { NoSavedSessions } from "@runbooks/core/sessionStore"
 import type { AssertionReport, ExpectedStatus, StepReport, TestCaseReport } from "./contract.ts"
@@ -54,22 +61,67 @@ import {
   type TestFile,
 } from "./testFile.ts"
 
-interface RunOptions<R extends Registry> {
+/** What a test case needs, however its session is opened. */
+interface CaseOptions<R extends Registry> {
   readonly registry: R
-  readonly appVersion: string
-  /** The environment `runbooks test` was started with. Each test case's `env` goes on top. */
-  readonly env: Readonly<Record<string, string>>
-  /** Stream every log line as it arrives, through `log`. */
+  /** Report each step's log, whether it passed or not. */
   readonly verbose: boolean
-  /** Where streamed log lines go: stderr. */
-  readonly log: (line: string) => Effect.Effect<void>
   /** Completes on the first Ctrl-C or SIGTERM. */
   readonly stop: Deferred.Deferred<void>
   /** What fuzz inputs are drawn from. */
   readonly fuzzSeed: string
+}
+
+interface RunOptions<R extends Registry> extends CaseOptions<R> {
+  readonly appVersion: string
+  /** The environment `runbooks test` was started with. Each test case's `env` goes on top. */
+  readonly env: Readonly<Record<string, string>>
+  /** With `verbose`, where each log line goes as it arrives: stderr. */
+  readonly log: (line: string) => Effect.Effect<void>
   /** What each test case's credential blocks sign in with. */
   readonly credentialProviders: Layer.Layer<CredentialProviders, never, FileSystem>
 }
+
+/** The commands a test case sends once its session is open and trusted: each one an agent may send too. */
+type CaseCommand =
+  | "SetValues"
+  | "RunBlock"
+  | "WaitForBlock"
+  | "CancelBlock"
+  | "GetBlock"
+  | "GetOutputs"
+  | "ActOnCredential"
+
+type CommandOf<Tag extends CaseCommand> = Rpc.ExtractTag<EngineCommand, Tag>
+
+/** Why a command got no answer from the engine: its transport's failure, or a middleware's refusal. */
+interface Undelivered {
+  readonly _tag: string
+}
+
+/** How a test case sends each of its commands, and gets the engine's answer. */
+type CaseClient = {
+  readonly [Tag in CaseCommand]: (
+    payload: Rpc.PayloadConstructor<CommandOf<Tag>>,
+  ) => Effect.Effect<Rpc.Success<CommandOf<Tag>>, Rpc.Error<CommandOf<Tag>> | Undelivered>
+}
+
+/** A test case's session, open and trusted. */
+interface CaseSession {
+  readonly client: CaseClient
+  readonly session: SessionId
+  /** The session's `generated/` folder, where a file assertion's relative path resolves. */
+  readonly generated: string
+}
+
+/**
+ * Opens the runbook for one test case and trusts it, in an engine of its
+ * own whose environment has `env` on top, for as long as the scope lasts:
+ * the session, or why it did not open.
+ */
+type OpenCase<E, R> = (
+  env: Readonly<Record<string, string>>,
+) => Effect.Effect<Result.Result<CaseSession, string>, E, R | Scope.Scope>
 
 /** A runbook ready to test: its document, and its blocks as the test file binds them. */
 export interface Loaded {
@@ -273,7 +325,7 @@ function withInvalidInputs(ended: Ended, block: BlockId, invalid: InvalidInputs)
 }
 
 interface Session {
-  readonly client: EngineClient
+  readonly client: CaseClient
   readonly session: SessionId
   readonly registry: Registry
   readonly document: RunbookDocument
@@ -714,24 +766,35 @@ const failedCase = (name: string, started: number, message: string) =>
     assertions: [],
   }))
 
-const runCase = <R extends Registry>(options: RunOptions<R>, loaded: Loaded, test: TestCase) =>
-  Effect.gen(function* () {
-    const started = yield* Clock.currentTimeMillis
-    const notBuilt = notBuiltForFile(loaded.testFile) ?? notBuiltForCase(test)
-    if (notBuilt !== undefined) return yield* failedCase(test.name, started, notBuilt)
-    // As today's runner: every input is drawn before anything runs.
-    const answers = yield* Effect.result(answersOf(options.fuzzSeed, loaded, test))
-    if (Result.isFailure(answers)) return yield* failedCase(test.name, started, answers.failure)
+/** The in-process client, as the commands a test case sends. */
+const caseClientOf = (client: EngineClient): CaseClient => ({
+  SetValues: (payload) => client.SetValues(payload),
+  RunBlock: (payload) => client.RunBlock(payload),
+  WaitForBlock: (payload) => client.WaitForBlock(payload),
+  CancelBlock: (payload) => client.CancelBlock(payload),
+  GetBlock: (payload) => client.GetBlock(payload),
+  GetOutputs: (payload) => client.GetOutputs(payload),
+  ActOnCredential: (payload) => client.ActOnCredential(payload),
+})
 
-    const fs = yield* FileSystem
-    const folder = yield* Effect.acquireRelease(fs.mkdtemp("runbooks-test-"), (dir) =>
-      Effect.ignore(fs.rm(dir, { recursive: true, force: true })),
-    )
-    const body = Effect.gen(function* () {
-      const client = yield* makeInProcessClient("person")
+/**
+ * Opens a test case's session as `runbooks test` does: in an engine of its
+ * own over a temporary folder, removed when the scope closes, through the
+ * in-process client, as the person.
+ */
+const openInProcess =
+  <R extends Registry>(options: RunOptions<R>, loaded: Loaded) =>
+  (env: Readonly<Record<string, string>>) =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem
+      const folder = yield* Effect.acquireRelease(fs.mkdtemp("runbooks-test-"), (dir) =>
+        Effect.ignore(fs.rm(dir, { recursive: true, force: true })),
+      )
+      const engine = yield* Layer.build(engineFor(options, folder, env))
+      const client = yield* makeInProcessClient("person").pipe(Effect.provide(engine))
       const opened = yield* client.OpenSession({ path: loaded.file })
       if (opened._tag === "Invalid")
-        return yield* failedCase(test.name, started, opened.errors.map((e) => e.message).join("\n"))
+        return Result.fail(opened.errors.map((e) => e.message).join("\n"))
       const { session, trust } = opened.session
       // Closing the session cancels what still runs, and ends the log stream
       // once its last lines are printed.
@@ -749,84 +812,105 @@ const runCase = <R extends Registry>(options: RunOptions<R>, loaded: Loaded, tes
           ),
       )
       const trusted = yield* client.TrustSession({ session, hash: trust.hash })
-      if (trusted._tag !== "Trusted")
-        return yield* failedCase(test.name, started, "The runbook changed while it was opened.")
-
-      const invalidInputs = new Map<BlockId, ReadonlyArray<string>>()
-      for (const [id, values] of answers.success) {
-        const set = yield* client.SetValues({ session, block: toBlockId(id), values })
-        const refused = Object.entries(set.rejected)
-        if (refused.length > 0)
-          return yield* failedCase(
-            test.name,
-            started,
-            refused.map(([field, why]) => `inputs ${id}.${field}: ${why}`).join("\n"),
-          )
-        // Taken, but invalid: not a failure, since a step may expect the form
-        // to fail. The steps it stops say so.
-        const invalid = Object.keys(values).flatMap((field) =>
-          Object.hasOwn(set.errors, field)
-            ? [`The test's input ${id}.${field} is invalid: ${set.errors[field]}`]
-            : [],
-        )
-        if (invalid.length > 0) invalidInputs.set(toBlockId(id), invalid)
-      }
-
-      const s: Session = {
-        client,
+      if (trusted._tag !== "Trusted") return Result.fail("The runbook changed while it was opened.")
+      return Result.succeed({
+        client: caseClientOf(client),
         session,
-        registry: options.registry,
-        document: loaded.document,
         generated: path.join(folder, "working", session, "generated"),
-        timeout: timeoutMillis(loaded.testFile.settings?.timeout),
-        stop: options.stop,
-        invalidInputs,
-      }
-
-      const steps =
-        test.steps === undefined || test.steps === null || test.steps.length === 0
-          ? everyBlock(loaded)
-          : test.steps
-      const reports: StepReport[] = []
-      let failure: string | undefined
-      for (const step of steps) {
-        if (yield* Deferred.isDone(options.stop)) {
-          failure = "Stopped by Ctrl-C or SIGTERM."
-          break
-        }
-        const report = yield* runStep(s, step, loaded.targets.get(step.block), options.verbose)
-        const assertions =
-          report.passed && step.assertions ? yield* checkAll(s, step.assertions) : []
-        reports.push({ ...report, assertions })
-        if (!report.passed) {
-          failure = `${step.block}: ${report.message ?? `expected ${report.expected}, got ${report.actual}`}`
-          break
-        }
-        const failed = assertions.find((a) => !a.passed)
-        if (failed !== undefined) {
-          failure = `${step.block}: ${failed.type}: ${failed.message ?? "failed"}`
-          break
-        }
-      }
-      const assertions =
-        failure === undefined && test.assertions ? yield* checkAll(s, test.assertions) : []
-      const failedAssertion = assertions.find((a) => !a.passed)
-      if (failure === undefined && failedAssertion !== undefined)
-        failure = `${failedAssertion.type}: ${failedAssertion.message ?? "failed"}`
-      const now = yield* Clock.currentTimeMillis
-      return {
-        name: test.name,
-        outcome: failure === undefined ? "passed" : "failed",
-        durationMillis: now - started,
-        ...(failure === undefined ? {} : { message: failure }),
-        steps: reports,
-        assertions,
-      } satisfies TestCaseReport
+      })
     })
-    return yield* body.pipe(
-      Effect.scoped,
-      Effect.provide(engineFor(options, folder, test.env ?? {})),
-    )
+
+/**
+ * One test case, in the session `open` gives it: its inputs entered, then
+ * each step in order, then its assertions. However it ends, its report
+ * says how; the session closes with the scope.
+ */
+const runCase = <R extends Registry, E, Q>(
+  options: CaseOptions<R>,
+  loaded: Loaded,
+  test: TestCase,
+  open: OpenCase<E, Q>,
+): Effect.Effect<TestCaseReport, never, FileSystem | Exclude<Q, Scope.Scope>> =>
+  Effect.gen(function* () {
+    const started = yield* Clock.currentTimeMillis
+    const notBuilt = notBuiltForFile(loaded.testFile) ?? notBuiltForCase(test)
+    if (notBuilt !== undefined) return yield* failedCase(test.name, started, notBuilt)
+    // As today's runner: every input is drawn before anything runs.
+    const answers = yield* Effect.result(answersOf(options.fuzzSeed, loaded, test))
+    if (Result.isFailure(answers)) return yield* failedCase(test.name, started, answers.failure)
+
+    const opened = yield* open(test.env ?? {})
+    if (Result.isFailure(opened)) return yield* failedCase(test.name, started, opened.failure)
+    const { client, session, generated } = opened.success
+    const invalidInputs = new Map<BlockId, ReadonlyArray<string>>()
+    for (const [id, values] of answers.success) {
+      const set = yield* client.SetValues({ session, block: toBlockId(id), values })
+      const refused = Object.entries(set.rejected)
+      if (refused.length > 0)
+        return yield* failedCase(
+          test.name,
+          started,
+          refused.map(([field, why]) => `inputs ${id}.${field}: ${why}`).join("\n"),
+        )
+      // Taken, but invalid: not a failure, since a step may expect the form
+      // to fail. The steps it stops say so.
+      const invalid = Object.keys(values).flatMap((field) =>
+        Object.hasOwn(set.errors, field)
+          ? [`The test's input ${id}.${field} is invalid: ${set.errors[field]}`]
+          : [],
+      )
+      if (invalid.length > 0) invalidInputs.set(toBlockId(id), invalid)
+    }
+
+    const s: Session = {
+      client,
+      session,
+      registry: options.registry,
+      document: loaded.document,
+      generated,
+      timeout: timeoutMillis(loaded.testFile.settings?.timeout),
+      stop: options.stop,
+      invalidInputs,
+    }
+
+    const steps =
+      test.steps === undefined || test.steps === null || test.steps.length === 0
+        ? everyBlock(loaded)
+        : test.steps
+    const reports: StepReport[] = []
+    let failure: string | undefined
+    for (const step of steps) {
+      if (yield* Deferred.isDone(options.stop)) {
+        failure = "Stopped by Ctrl-C or SIGTERM."
+        break
+      }
+      const report = yield* runStep(s, step, loaded.targets.get(step.block), options.verbose)
+      const assertions = report.passed && step.assertions ? yield* checkAll(s, step.assertions) : []
+      reports.push({ ...report, assertions })
+      if (!report.passed) {
+        failure = `${step.block}: ${report.message ?? `expected ${report.expected}, got ${report.actual}`}`
+        break
+      }
+      const failed = assertions.find((a) => !a.passed)
+      if (failed !== undefined) {
+        failure = `${step.block}: ${failed.type}: ${failed.message ?? "failed"}`
+        break
+      }
+    }
+    const assertions =
+      failure === undefined && test.assertions ? yield* checkAll(s, test.assertions) : []
+    const failedAssertion = assertions.find((a) => !a.passed)
+    if (failure === undefined && failedAssertion !== undefined)
+      failure = `${failedAssertion.type}: ${failedAssertion.message ?? "failed"}`
+    const now = yield* Clock.currentTimeMillis
+    return {
+      name: test.name,
+      outcome: failure === undefined ? "passed" : "failed",
+      durationMillis: now - started,
+      ...(failure === undefined ? {} : { message: failure }),
+      steps: reports,
+      assertions,
+    } satisfies TestCaseReport
   }).pipe(
     Effect.scoped,
     // Anything the engine or the file system refuses fails this test case, not the run.
@@ -864,7 +948,7 @@ export const runTests = <R extends Registry>(
         })
         continue
       }
-      reports.push(yield* runCase(options, loaded, test))
+      reports.push(yield* runCase(options, loaded, test, openInProcess(options, loaded)))
     }
     return reports
   })
