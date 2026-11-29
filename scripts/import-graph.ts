@@ -7,7 +7,9 @@
  * imports, which load nothing. An `import()` of anything but a string is
  * not followed: no-computed-import keeps those out of the core and the
  * blocks. With `types`, type-only imports are followed too, read from the
- * text, as what the compiler needs to check a file.
+ * text, as what the compiler needs to check a file. A relative `.js` path
+ * names the `.ts` or `.tsx` file beside it when there is no `.js` file, as
+ * the compiler resolves it.
  */
 import { existsSync, readFileSync } from "node:fs"
 import path from "node:path"
@@ -55,6 +57,13 @@ function resolveAlias(root: string, paths: Paths, spec: string): string | undefi
 }
 
 const LOADERS = { ".ts": "ts", ".tsx": "tsx", ".js": "js" } as const
+
+/** The file a relative import's resolved path names: a `.js` file, else the `.ts` or `.tsx` beside it. */
+function fileOf(target: string): string {
+  if (!target.endsWith(".js") || existsSync(target)) return target
+  const stem = target.slice(0, -".js".length)
+  return [".ts", ".tsx"].map((ext) => stem + ext).find((file) => existsSync(file)) ?? target
+}
 
 /**
  * The forms of a type-only import, which Bun's scan leaves out as they load
@@ -129,7 +138,7 @@ export function importGraph(
     ]) {
       const target =
         spec.startsWith("./") || spec.startsWith("../")
-          ? path.resolve(path.dirname(file), spec)
+          ? fileOf(path.resolve(path.dirname(file), spec))
           : resolveAlias(root, paths, spec)
       if (target === undefined) {
         if (!modules.has(spec)) modules.set(spec, { name: spec, via: chain })
