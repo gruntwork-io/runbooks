@@ -1,0 +1,39 @@
+version: 1
+settings:
+  use_temp_working_dir: true
+  timeout: 1m
+tests:
+  - name: misconfigured
+    steps:
+      - block: untitled
+        expect: config_error
+        error_contains: "<GitAuth> needs the `title` prop."
+      - block: blank
+        expect: config_error
+        error_contains: "the `title` prop of <GitHubAuth>: it holds no text"
+      - block: bad_host
+        expect: config_error
+        error_contains: "not a GitHub host"
+      - block: instance_on_github
+        expect: config_error
+        error_contains: "instanceUrl names a GitLab instance"
+      - block: bad_instance
+        expect: config_error
+        error_contains: "not a GitLab instance URL"
+      - block: locked
+        expect: config_error
+        error_contains: "provider"
+      - block: two_blocks
+        expect: config_error
+        error_contains: "it names more than one block"
+      - block: bad_prefix
+        expect: config_error
+        error_contains: "a prefix is upper-case letters"
+      - block: misspelled
+        expect: config_error
+        error_contains: "mint_token"
+      - block: from_sign_in
+        expect: config_error
+        error_contains: "off"
+      - block: off
+        expect: skip
