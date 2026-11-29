@@ -8,9 +8,10 @@
  *
  * A secret access key typed into the Static Credentials tab signs the block
  * in and reaches the run of a block that names it in `envFrom`; a wrong
- * one is refused. Neither is in a message main sends the window, in the
- * page, in what main writes to its output, or in a file the app leaves in
- * its user data folder.
+ * one is refused. Neither is in a message the window's page gets from main,
+ * recorded where its preload gets it (`recordReceivedByPage`), in the page,
+ * in what main writes to its output, or in a file the app leaves in its
+ * user data folder.
  *
  * The old app's AwsAuth checks run on the `sign-in` runbook:
  * electron/e2e/kitchen-sink.spec.ts ("AwsAuth block renders", "AwsAuth
@@ -27,7 +28,7 @@
 import fs from "node:fs"
 import path from "node:path"
 import type { Page } from "@playwright/test"
-import { expect, recordSentToPage, test, trust } from "./fixtures.ts"
+import { expect, recordReceivedByPage, test, trust } from "./fixtures.ts"
 
 const testdata = (name: string) =>
   fs.realpathSync(path.join(import.meta.dirname, "..", "blocks", "aws-auth", "testdata", name))
@@ -75,9 +76,10 @@ test.describe("AwsAuth in the window", () => {
   test("sign-in: a wrong secret key is refused and the right one signs the block in and reaches the run; neither is in a message the window gets, main's output or the user data folder", async ({
     launch,
     userDataDir,
-  }) => {
-    const { app, page, output } = await launch({ args: [testdata("sign-in")], env: DEV_MODE })
-    const sent = await recordSentToPage(app)
+  }, testInfo) => {
+    const launched = await launch({ args: [testdata("sign-in")], env: DEV_MODE })
+    const { app, page, output } = launched
+    const read = await recordReceivedByPage(launched, testInfo.outputPath())
     await trust(page)
     const keys = blockOf(page, "keys")
 
@@ -141,9 +143,19 @@ test.describe("AwsAuth in the window", () => {
     await deploy.getByRole("button", { name: "Run" }).click()
     await expect(deploy.locator(".block-status")).toHaveText("Done")
 
-    // Done when: no message main sent the window holds a secret; they hold the sign-in and its error.
+    // Done when: no message the window's page got holds a secret; they hold the sign-in and its error.
     const secrets = [WRONG_SECRET, SECRET]
-    const messages = await sent()
+    const { received, unwrapped } = await read()
+    // Every listener in the preload was the recorder's, and each message was text on no port: none passed it unread.
+    expect(unwrapped).toEqual([])
+    expect(
+      received.filter(
+        ({ ports, args }) => ports > 0 || args.some((arg) => typeof arg !== "string"),
+      ),
+    ).toEqual([])
+    const messages = received.flatMap(({ args }) =>
+      args.filter((arg): arg is string => typeof arg === "string"),
+    )
     expect(messages.some((message) => message.includes("user/fake-dev"))).toBe(true)
     expect(messages.some((message) => message.includes("not one the fake knows"))).toBe(true)
     expect(messages.filter((message) => secretsIn(message, secrets).length > 0)).toEqual([])

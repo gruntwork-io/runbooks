@@ -220,3 +220,122 @@ export async function recordSentToPage(app: ElectronApplication): Promise<() => 
   return () =>
     readFromMain(app, () => [...(Reflect.get(globalThis, "sentToPage") as string[])], undefined)
 }
+
+/** A message the page's preload got from main, as `recordReceivedByPage` records it. */
+export interface Received {
+  /** How it came: to a listener on a channel, or as the reply to an `invoke` or a `sendSync`. */
+  readonly via: "message" | "invoke" | "sendSync"
+  readonly channel: string
+  /** The MessagePorts it carried: a port would bring further messages past the recorder. */
+  readonly ports: number
+  /** Each of its arguments, or the reply: a string, or what kind of value it was instead. */
+  readonly args: ReadonlyArray<string | { readonly notAString: string }>
+}
+
+/** What the page's preload got from main, and each listener on `ipcRenderer` the recorder did not wrap. */
+export interface ReceivedByPage {
+  readonly received: ReadonlyArray<Received>
+  /** The channel of each such listener: a message to it would reach the preload unrecorded. */
+  readonly unwrapped: ReadonlyArray<string>
+}
+
+/**
+ * The recorder, as a preload of the window's session: it runs in the
+ * preload's world before the app's preload, on the same `ipcRenderer`.
+ * Electron hands a message on a public channel, whatever sent it
+ * (`webContents.send`, `sendToFrame`, a frame's `send`, `postMessage`), to
+ * the listeners on `ipcRenderer` for that channel, so the recorder wraps
+ * every way to add one, and the two ways a preload gets a reply, `invoke`
+ * and `sendSync`. It does not wrap `ipcRenderer.emit`: Electron's
+ * dispatch does not call it.
+ */
+const RECORDER = `"use strict"
+const { contextBridge, ipcRenderer } = require("electron")
+const received = []
+const wrappers = new WeakSet()
+const wrapped = new Map()
+const asText = (value) =>
+  typeof value === "string" ? value : { notAString: Object.prototype.toString.call(value) }
+const record = (via, channel, ports, args) =>
+  received.push({ via, channel: String(channel), ports, args: args.map(asText) })
+const wrapperOf = (channel, listener) => {
+  if (!wrapped.has(channel)) wrapped.set(channel, new WeakMap())
+  const made = wrapped.get(channel)
+  if (!made.has(listener)) {
+    const wrapper = function (event, ...args) {
+      const ports = event !== null && typeof event === "object" && Array.isArray(event.ports) ? event.ports.length : 0
+      record("message", channel, ports, args)
+      return listener.call(this, event, ...args)
+    }
+    wrappers.add(wrapper)
+    made.set(listener, wrapper)
+  }
+  return made.get(listener)
+}
+for (const name of ["on", "addListener", "once", "prependListener", "prependOnceListener"]) {
+  const add = ipcRenderer[name]
+  ipcRenderer[name] = function (channel, listener) {
+    return add.call(this, channel, typeof listener === "function" ? wrapperOf(channel, listener) : listener)
+  }
+}
+for (const name of ["off", "removeListener"]) {
+  const remove = ipcRenderer[name]
+  ipcRenderer[name] = function (channel, listener) {
+    return remove.call(this, channel, wrapped.get(channel)?.get(listener) ?? listener)
+  }
+}
+const invoke = ipcRenderer.invoke
+ipcRenderer.invoke = function (channel, ...args) {
+  return invoke.call(this, channel, ...args).then((reply) => {
+    record("invoke", channel, 0, [reply])
+    return reply
+  })
+}
+const sendSync = ipcRenderer.sendSync
+ipcRenderer.sendSync = function (channel, ...args) {
+  const reply = sendSync.call(this, channel, ...args)
+  record("sendSync", channel, 0, [reply])
+  return reply
+}
+contextBridge.exposeInMainWorld("receivedByPage", {
+  read: () => ({
+    received: received.slice(),
+    unwrapped: ipcRenderer
+      .eventNames()
+      .flatMap((channel) =>
+        ipcRenderer.listeners(channel).filter((listener) => !wrappers.has(listener)).map(() => String(channel)),
+      ),
+  }),
+})
+`
+
+/**
+ * Has the window's page record every message it gets from main, where its
+ * preload gets it, and returns a reader of them. The page has no
+ * `ipcRenderer` (sandbox and context isolation), so what main sends reaches
+ * it only through its preload. This registers the recorder as a preload of
+ * the window's session, in `folder`, and reloads the page; main keeps its
+ * sessions across the reload.
+ */
+export async function recordReceivedByPage(
+  launched: Launched,
+  folder: string,
+): Promise<() => Promise<ReceivedByPage>> {
+  const filePath = path.join(folder, "record-received.cjs")
+  fs.writeFileSync(filePath, RECORDER)
+  await runInMain(
+    launched.app,
+    ({ BrowserWindow }, file) => {
+      const [appWindow] = BrowserWindow.getAllWindows()
+      if (!appWindow) throw new Error("the app has no window")
+      appWindow.webContents.session.registerPreloadScript({ type: "frame", filePath: file })
+    },
+    filePath,
+  )
+  await launched.page.reload()
+  await expect(launched.page.getByRole("banner")).toHaveText("Runbooks")
+  return () =>
+    launched.page.evaluate(() =>
+      (Reflect.get(window, "receivedByPage") as { read: () => ReceivedByPage }).read(),
+    )
+}

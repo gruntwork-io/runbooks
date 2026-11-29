@@ -9,7 +9,7 @@
 import path from "node:path"
 import type { Page } from "@playwright/test"
 import { runInMain } from "../electron/e2e/main-process.ts"
-import { expect, PAGE, recordSentToPage, test } from "./fixtures.ts"
+import { expect, PAGE, recordReceivedByPage, recordSentToPage, test } from "./fixtures.ts"
 
 /** The window's preload in the build. */
 const PRELOAD = path.join(import.meta.dirname, "..", "app-out", "preload", "index.cjs")
@@ -274,5 +274,42 @@ test.describe("the engine over IPC", () => {
       process: "undefined",
       electronGlobals: [],
     })
+  })
+
+  test("lets a recorder in the page's preload hear what main sends it, however main sends it", async ({
+    launch,
+  }, testInfo) => {
+    const launched = await launch()
+    const read = await recordReceivedByPage(launched, testInfo.outputPath())
+    await expect(launched.page.getByRole("heading", { name: "Open a runbook" })).toBeVisible()
+    // The engine's answers to the page, as it asked for its settings once it loaded again.
+    await expect.poll(async () => (await read()).received.length).toBeGreaterThan(0)
+    // To the bridge's channel in each other way main can send: to a frame by id, by the frame, with a port.
+    await runInMain(
+      launched.app,
+      ({ BrowserWindow, MessageChannelMain }, channel) => {
+        const [appWindow] = BrowserWindow.getAllWindows()
+        if (!appWindow) throw new Error("the app has no window")
+        const contents = appWindow.webContents
+        contents.sendToFrame(contents.mainFrame.routingId, channel, "probe: by sendToFrame")
+        contents.mainFrame.send(channel, "probe: by the frame")
+        const { port1 } = new MessageChannelMain()
+        contents.postMessage(channel, "probe: by postMessage", [port1])
+      },
+      "engine:to-page",
+    )
+    await expect
+      .poll(async () =>
+        (await read()).received.filter(({ args }) =>
+          args.some((arg) => typeof arg === "string" && arg.startsWith("probe:")),
+        ),
+      )
+      .toEqual([
+        { via: "message", channel: "engine:to-page", ports: 0, args: ["probe: by sendToFrame"] },
+        { via: "message", channel: "engine:to-page", ports: 0, args: ["probe: by the frame"] },
+        { via: "message", channel: "engine:to-page", ports: 1, args: ["probe: by postMessage"] },
+      ])
+    // Every listener on the preload's ipcRenderer is one the recorder wrapped.
+    expect((await read()).unwrapped).toEqual([])
   })
 })
