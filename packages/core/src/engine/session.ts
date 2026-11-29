@@ -19,6 +19,11 @@
  * session's lock for its whole length. A run's own events and its end are
  * recorded without the lock, each in one synchronous step.
  *
+ * Finishing: the first run of a task that finishes the session
+ * (`TaskBlock.finishesSession`) to end Done with outcome `success`
+ * finishes it, once, in the step its end is recorded in. The session stays
+ * open; nothing after undoes it.
+ *
  * Approvals: while the settings say so, an agent's run, and its credential
  * action that uses or forgets a login, waits for the person (`Approval`):
  * the session holds it, at most one for each block, against what it was
@@ -125,6 +130,7 @@ import {
   Forbidden,
   type Instruction,
   type FileChange,
+  type Finished,
   type LogLine,
   type LogPage,
   LIMITS,
@@ -1373,6 +1379,10 @@ export const makeSession = Effect.fnUntraced(function* (options: {
   let heldShown: ReloadHeld | undefined
   /** Why the session watches nothing, once its watcher stopped. */
   let unwatched: Unwatched | undefined
+  /** The run that finished the session, once one did (`TaskBlock.finishesSession`). */
+  let finished: Finished | undefined
+  /** Whether `SessionFinished` is logged: it comes once, in the step `finished` is set in. */
+  let finishedLogged = false
   let documentView = documentViewOf(document, opening.props, texts, registry)
   let slots = slotsOf(document, registry)
   /** The place of the block each id names, as `slots` has them. */
@@ -2186,6 +2196,13 @@ export const makeSession = Effect.fnUntraced(function* (options: {
   const sameHeld = (a: ReloadHeld | undefined, b: ReloadHeld | undefined): boolean =>
     a?._tag === "Running" && b?._tag === "Running" ? a.blocks.join() === b.blocks.join() : a === b
 
+  /** `SessionFinished`, in the step a run finished the session, after its block's status. */
+  const finishedChanges = (): ReadonlyArray<EngineEvent> => {
+    if (finished === undefined || finishedLogged) return []
+    finishedLogged = true
+    return [{ _tag: "SessionFinished", block: finished.block }]
+  }
+
   /** `ReloadHeldChanged`, when why the session holds back a reload moved. */
   const heldChanges = (): ReadonlyArray<EngineEvent> => {
     const now = heldNow()
@@ -2326,12 +2343,14 @@ export const makeSession = Effect.fnUntraced(function* (options: {
    * Applies `change` and logs the events it emits; starts the lifecycle of
    * each credential block that nothing blocks now; then withdraws each
    * approval that no longer holds, and logs each form's and credential
-   * block's outputs that moved, and a status change for each block whose
-   * status moved, all in one synchronous step. Then it opens the started
-   * blocks' providers.
+   * block's outputs that moved, a status change for each block whose
+   * status moved, and that the session finished, if it just did, all in one
+   * synchronous step. Then it opens the started blocks' providers. `change`
+   * gets the step's time, which its events are logged at.
    */
-  const update = <A>(change: (emit: (event: EngineEvent) => void) => A): Effect.Effect<A> =>
-    Effect.map(updateLogged(change), ({ result }) => result)
+  const update = <A>(
+    change: (emit: (event: EngineEvent) => void, at: DateTime.Utc) => A,
+  ): Effect.Effect<A> => Effect.map(updateLogged(change), ({ result }) => result)
 
   /**
    * As `update`, and gives with `change`'s result the last event the session
@@ -2339,13 +2358,14 @@ export const makeSession = Effect.fnUntraced(function* (options: {
    * the step, before it returns, are not its.
    */
   const updateLogged = <A>(
-    change: (emit: (event: EngineEvent) => void) => A,
+    change: (emit: (event: EngineEvent) => void, at: DateTime.Utc) => A,
   ): Effect.Effect<{ readonly result: A; readonly sequence?: number }> =>
     Effect.clockWith((clock) =>
       Effect.sync(() => {
         const events: EngineEvent[] = []
         const emit = (event: EngineEvent) => events.push(event)
-        const result = change(emit)
+        const at = DateTime.makeUnsafe(clock.currentTimeMillisUnsafe())
+        const result = change(emit, at)
         const restarted = restarts(emit)
         const started = credentials.enter(startWith, emit)
         const relist = foldersToList(emit)
@@ -2355,12 +2375,12 @@ export const makeSession = Effect.fnUntraced(function* (options: {
             ...derivedOutputChanges(),
             ...shownChanges(),
             ...statusChanges(),
+            ...finishedChanges(),
             ...heldChanges(),
           ]),
         )
         if (closed)
           return { result, logged: false, started, restarted, relist: [], last: lastLogged() }
-        const at = DateTime.makeUnsafe(clock.currentTimeMillisUnsafe())
         const first = log.end()
         log.push(events.map((event, i) => ({ session: id, sequence: first + i, at, event })))
         return {
@@ -2664,13 +2684,23 @@ export const makeSession = Effect.fnUntraced(function* (options: {
       touched(run, changes, emit)
     })
 
-  /** Ends a run: publishes its outputs if it ended well, or records why it did not. */
+  /**
+   * Ends a run: publishes its outputs if it ended well, or records why it
+   * did not. A clean success of a task that finishes the session finishes
+   * it, if nothing has.
+   */
   const finish = (run: Run, exit: Exit.Exit<void, TaskError>) =>
-    update((emit) => {
+    update((emit, at) => {
       const state = run.state
       if (state._tag !== "Running") return
       flush(run, emit)
       if (Exit.isSuccess(exit)) {
+        if (
+          finished === undefined &&
+          !state.warned &&
+          Option.exists(run.slot.runnable, ({ block }) => block.finishesSession === true)
+        )
+          finished = { at, block: run.slot.id }
         run.state = {
           _tag: "Done",
           outcome: state.warned ? "warning" : "success",
@@ -3350,6 +3380,7 @@ export const makeSession = Effect.fnUntraced(function* (options: {
       ...(resume === undefined ? {} : { resumed: resume.resumed }),
       ...(heldShown === undefined ? {} : { reloadHeld: heldShown }),
       ...(unwatched === undefined ? {} : { unwatched }),
+      ...(finished === undefined ? {} : { finished }),
     }),
 
     documentView: () => documentView,

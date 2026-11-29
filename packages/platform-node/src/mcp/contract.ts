@@ -110,7 +110,7 @@ export const TOOLS: { readonly [C in AgentCommand]: ToolDescriptor } = {
     name: "get_session",
     title: "Show a session",
     description:
-      "A session: whether it is trusted, its `sequence` (the `after` for read_events), and each block in order with its class, status, the approval it awaits, and the `actions` you may take on it now.",
+      "A session: whether it is trusted, its `sequence` (the `after` for read_events), each block in order with its class, status, the approval it awaits, and the `actions` you may take on it now, and, once a run finished the session, which block's and when (`finished`).",
     hints: READ,
   },
   GetDocument: {

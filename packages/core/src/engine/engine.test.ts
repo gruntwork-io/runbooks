@@ -52,9 +52,9 @@ const blockId = Schema.decodeSync(BlockId)
 type Script = (input: TaskInput) => Stream.Stream<TaskEvent<string>, TaskError>
 
 /**
- * The toy registry, with `<Run>`, `<Solo>`, `<Quiet>` and `<Ask>` running the script
- * their `command` names (nothing, for a command with no script). An output
- * whose key starts with `secret` is sensitive.
+ * The toy registry, with `<Run>`, `<Solo>`, `<Quiet>`, `<Wrap>` and `<Ask>`
+ * running the script their `command` names (nothing, for a command with no
+ * script). An output whose key starts with `secret` is sensitive.
  */
 const registryWith = (scripts: Readonly<Record<string, Script>>) => {
   const scripted = defineTask({
@@ -72,6 +72,16 @@ const registryWith = (scripts: Readonly<Record<string, Script>>) => {
     Solo: defineTask({ ...scripted, name: "Solo", exclusive: (p) => p.shell !== "beside" }),
     /** A `<Run>` that runs no commands: it declares no `process` effect. */
     Quiet: defineTask({ ...scripted, name: "Quiet", effects: [] }),
+    /**
+     * A `<Run>` whose run finishes the session (`TaskBlock.finishesSession`),
+     * as Finish's does. With `shell="timed"`, its time limit is 20 milliseconds.
+     */
+    Wrap: defineTask({
+      ...scripted,
+      name: "Wrap",
+      finishesSession: true,
+      timeLimit: (p) => (p.shell === "timed" ? 20 : undefined),
+    }),
     /** A `<Run>` whose instruction shows the values it reads: `name=value`, in their order. */
     Show: defineTask({
       ...scripted,
@@ -3862,6 +3872,111 @@ describe("a session's events, bounded", () => {
         }
         expect(pages).toBeGreaterThan(1)
         expect(lines).toEqual(LOUD)
+      }),
+    )
+  })
+})
+
+describe("a task that finishes the session", () => {
+  const warns: Script = () =>
+    Stream.make({ _tag: "Warning", message: "one service is still starting" })
+  const fails: Script = () => Stream.fail(new TaskFailed({ message: "the final check failed" }))
+  const never: Script = () => Stream.never
+
+  /** The session's `SessionFinished` events, and the step each came in. */
+  const finishedEvents = (events: ReadonlyArray<EventEnvelope>) =>
+    events.flatMap((envelope) => (envelope.event._tag === "SessionFinished" ? [envelope] : []))
+
+  it("finishes it with its first clean success, once: no warning, failure, cancel, time limit or other task does, and no re-run or reset moves it", async () => {
+    const gate = makeGate()
+    const runbook = [
+      '<Wrap id="warned" command="warns" />',
+      '<Wrap id="failed" command="fails" />',
+      '<Wrap id="cancelled" command="gated" />',
+      '<Wrap id="timed" shell="timed" command="never" />',
+      '<Run id="plain" command="ok" />',
+      '<Wrap id="done" command="ok" />',
+      '<Wrap id="later" command="ok" />',
+    ].join("\n\n")
+    await withEngine(
+      runbook,
+      { warns, fails, gated: gated(gate), never, ok },
+      Effect.gen(function* () {
+        const rb = yield* commandsFor(yield* open)
+        const recording = yield* rb.record
+        yield* rb.trust
+        const unfinished = () =>
+          Effect.map(rb.view, (view) => expect(view.finished).toBeUndefined())
+
+        yield* rb.run("warned")
+        expect((yield* rb.wait("warned")).block.status).toEqual({
+          _tag: "Done",
+          outcome: "warning",
+        })
+        yield* unfinished()
+        yield* rb.run("failed")
+        expect(failedWith((yield* rb.wait("failed")).block.status)).toBe("TaskFailed")
+        yield* unfinished()
+        yield* rb.run("cancelled")
+        yield* Deferred.await(gate.taken)
+        yield* rb.cancel("cancelled")
+        expect(failedWith((yield* rb.wait("cancelled")).block.status)).toBe("TaskCancelled")
+        yield* unfinished()
+        yield* rb.run("timed")
+        expect(failedWith((yield* rb.wait("timed")).block.status)).toBe("TaskTimedOut")
+        yield* unfinished()
+        // A task that does not finish the session.
+        yield* rb.run("plain")
+        expect((yield* rb.wait("plain")).block.status).toEqual({ _tag: "Done", outcome: "success" })
+        yield* unfinished()
+
+        yield* rb.run("done")
+        expect((yield* rb.wait("done")).block.status).toEqual({ _tag: "Done", outcome: "success" })
+        const finished = (yield* rb.view).finished
+        expect(finished?.block).toBe(blockId("done"))
+        // Neither a re-run, another one's success nor a reset moves it.
+        yield* rb.run("done")
+        yield* rb.wait("done")
+        yield* rb.run("later")
+        expect((yield* rb.wait("later")).block.status).toEqual({ _tag: "Done", outcome: "success" })
+        yield* rb.reset("done")
+        expect(yield* rb.status("done")).toEqual({ _tag: "Idle" })
+        expect((yield* rb.view).finished).toEqual(finished)
+        yield* rb.close
+
+        const events = yield* Fiber.join(recording)
+        const [once, ...again] = finishedEvents(events)
+        expect(again).toEqual([])
+        expect(once?.event).toEqual({ _tag: "SessionFinished", block: blockId("done") })
+        // Logged at the run's end, in its step, after the status it ended with.
+        expect(once?.at).toEqual(finished?.at)
+        const done = events.findIndex(
+          ({ event }) =>
+            event._tag === "BlockStatusChanged" &&
+            event.block === blockId("done") &&
+            event.status._tag === "Done",
+        )
+        expect(events[done]?.at).toEqual(once?.at)
+        expect(events.indexOf(once!)).toBeGreaterThan(done)
+      }),
+    )
+  })
+
+  it("is not finished by a task that warns, and a later clean success of it finishes it", async () => {
+    let runs = 0
+    const warnsFirst: Script = (input) => (runs++ === 0 ? warns(input) : Stream.empty)
+    await withEngine(
+      '<Wrap id="done" command="once" />',
+      { once: warnsFirst },
+      Effect.gen(function* () {
+        const rb = yield* commandsFor(yield* open)
+        yield* rb.trust
+        yield* rb.run("done")
+        expect((yield* rb.wait("done")).block.status).toEqual({ _tag: "Done", outcome: "warning" })
+        expect((yield* rb.view).finished).toBeUndefined()
+        yield* rb.run("done")
+        expect((yield* rb.wait("done")).block.status).toEqual({ _tag: "Done", outcome: "success" })
+        expect((yield* rb.view).finished?.block).toBe(blockId("done"))
       }),
     )
   })

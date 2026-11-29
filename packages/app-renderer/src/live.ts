@@ -178,6 +178,10 @@ function mark(
     // The session's warnings are not drawn yet.
     case "Warning":
       return
+    // Nothing draws that the session finished yet. The run that finished it
+    // has its own `BlockStatusChanged`, in the same step, which reads its block.
+    case "SessionFinished":
+      return
     default: {
       const unhandled: never = event
       throw new Error(`The window has no reading for ${JSON.stringify(unhandled)}.`)

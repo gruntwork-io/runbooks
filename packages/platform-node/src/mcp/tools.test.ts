@@ -45,6 +45,8 @@ const REGISTRY = {
       ),
     run: (p) => SCRIPTS[p.command ?? ""]?.() ?? Stream.empty,
   }),
+  /** A toy `<Run>` whose clean success finishes the session (`TaskBlock.finishesSession`). */
+  Wrap: defineTask({ ...TOY_REGISTRY.Run, name: "Wrap", finishesSession: true }),
 }
 
 const RUNBOOK_TEXT = [
@@ -65,6 +67,9 @@ const RUNBOOK_TEXT = [
   '<Run id="loud" command="loud" />',
 ].join("\n\n")
 
+/** A runbook whose one block finishes the session. */
+const FINISHING = "/rb/finishing.mdx"
+
 const served = (settings: SettingsChange) =>
   serveEngine({
     registry: REGISTRY,
@@ -76,7 +81,9 @@ const served = (settings: SettingsChange) =>
     Layer.provideMerge(testSettingsStore(settings)),
     Layer.provide(testCredentialProviders({}, [])),
     Layer.provide(testSessionStore()),
-    Layer.provide(makeTestFileSystem({ [RUNBOOK]: RUNBOOK_TEXT })),
+    Layer.provide(
+      makeTestFileSystem({ [RUNBOOK]: RUNBOOK_TEXT, [FINISHING]: '<Wrap id="done" />' }),
+    ),
   )
 
 /** Agents may drive the app; their runs wait for the person's approval, as the setting's default has it. */
@@ -108,9 +115,9 @@ const withTools = (settings: SettingsChange, use: (harness: Harness) => Promise<
   )
 
 /** Opens the runbook as the person and trusts it: what the CLI does with the runbooks it is given. */
-const openTrusted = (client: EngineClient) =>
+const openTrusted = (client: EngineClient, path = RUNBOOK) =>
   Effect.gen(function* () {
-    const result = yield* client.OpenSession({ path: RUNBOOK })
+    const result = yield* client.OpenSession({ path })
     if (result._tag !== "Opened") throw new Error("the runbook did not open")
     const { session } = result.session
     yield* client.TrustSession({ session, hash: result.session.trust.hash })
@@ -243,6 +250,34 @@ describe("the MCP tools", () => {
         expect(JSON.stringify(refused.structured ?? {})).not.toContain(SECRET_TYPED)
       }
       expect(await person((client) => client.GetSession({ session }))).toEqual(before)
+    })
+  })
+
+  it("says, through each tool's schema, which run finished the session: get_session's `finished` and read_events' SessionFinished", async () => {
+    await withTools(AGENTS, async ({ mcp, person }) => {
+      const session = await person((client) => openTrusted(client, FINISHING))
+      expect((await call(mcp, "get_session", { session })).structured?.result).not.toHaveProperty(
+        "finished",
+      )
+      await person((client) =>
+        Effect.andThen(client.RunBlock({ session, block: blockId("done") }), () =>
+          client.WaitForBlock({ session, block: blockId("done"), timeoutMillis: 10_000 }),
+        ),
+      )
+      const view = await call(mcp, "get_session", { session })
+      expect(view.isError).toBe(false)
+      const finished = view.structured?.result.finished
+      expect(finished).toEqual({ at: expect.any(String), block: "done" })
+      const read = await call(mcp, "read_events", { session, limit: 1000 })
+      const ended = read.structured?.result.events.filter(
+        (envelope: { event: { _tag: string } }) => envelope.event._tag === "SessionFinished",
+      )
+      expect(ended).toEqual([
+        expect.objectContaining({
+          at: finished.at,
+          event: { _tag: "SessionFinished", block: "done" },
+        }),
+      ])
     })
   })
 
