@@ -166,22 +166,25 @@ describe("the cold render, against the vendored boilerplate CLI", () => {
     // escapes the output folder": the CLI joins a dependency's output-folder
     // to its parent's and writes there, wherever that is.
     /**
-     * A template whose one dependency, `dep`, beside it (as today's fixtures
-     * keep theirs), writes into `outputFolder`.
+     * A template whose one dependency, `dep`, writes into `outputFolder`. It
+     * is inside the template's folder, as the `<Template>` block's copy of
+     * that folder holds it, and the template's own render skips it.
      */
     const withDependency = (outputFolder: string, more: Record<string, string> = {}) => ({
       "boilerplate.yml": [
         "variables:",
         "  - name: Folder",
         "    default: x",
+        "skip_files:",
+        '  - path: "parts/**"',
         "dependencies:",
         "  - name: dep",
-        '    template-url: "{{ templateFolder }}/../dep"',
+        '    template-url: "{{ templateFolder }}/parts/dep"',
         `    output-folder: ${JSON.stringify(outputFolder)}`,
       ].join("\n"),
       "a.txt": "a\n",
-      "../dep/boilerplate.yml": "variables: []\n",
-      "../dep/d.txt": "d\n",
+      "parts/dep/boilerplate.yml": "variables: []\n",
+      "parts/dep/d.txt": "d\n",
       ...more,
     })
 
@@ -220,15 +223,15 @@ describe("the cold render, against the vendored boilerplate CLI", () => {
 
     it("refuses a dependency's own dependency that leaves", async () => {
       const files = withDependency("./sub", {
-        "../dep/boilerplate.yml": [
+        "parts/dep/boilerplate.yml": [
           "variables: []",
           "dependencies:",
           "  - name: deeper",
           '    template-url: "{{ templateFolder }}/../deeper"',
           '    output-folder: "../../escaped"',
         ].join("\n"),
-        "../deeper/boilerplate.yml": "variables: []\n",
-        "../deeper/e.txt": "e\n",
+        "parts/deeper/boilerplate.yml": "variables: []\n",
+        "parts/deeper/e.txt": "e\n",
       })
       const { root, out, result } = await render(files)
       expect(Result.isFailure(result)).toBe(true)
@@ -251,17 +254,11 @@ describe("the cold render, against the vendored boilerplate CLI", () => {
       expect([existsSync(out), existsSync(path.join(root, "escaped"))]).toEqual([false, false])
     })
 
-    /**
-     * `withDependency`'s template, writing into `./src`, with its dependency
-     * rendered from `url`, and a copy of `dep` inside the template's folder too.
-     */
+    /** `withDependency`'s template, writing into `./src`, with its dependency rendered from `url`. */
     const fromUrl = (url: string) => {
-      const files = withDependency("./src", {
-        "parts/dep/boilerplate.yml": "variables: []\n",
-        "parts/dep/d.txt": "d\n",
-      })
+      const files = withDependency("./src")
       files["boilerplate.yml"] = files["boilerplate.yml"].replace(
-        '"{{ templateFolder }}/../dep"',
+        '"{{ templateFolder }}/parts/dep"',
         JSON.stringify(url),
       )
       return files
@@ -301,7 +298,78 @@ describe("the cold render, against the vendored boilerplate CLI", () => {
       expect(existsSync(out)).toBe(false)
     })
 
-    it.each(["{{ templateFolder }}/../dep", "../dep", "./parts/dep", "parts/dep"])(
+    /**
+     * `fromUrl`'s template, and another `dep` beside the template's folder:
+     * outside it, where the `<Template>` block's copy of the folder has none.
+     */
+    const besideIt = (url: string) => ({
+      ...fromUrl(url),
+      "../dep/boilerplate.yml": "variables: []\n",
+      "../dep/d.txt": "outside\n",
+    })
+
+    it.each([
+      ["{{ templateFolder }}/../dep", "beside the template's folder, from `{{ templateFolder }}`"],
+      ["../dep", "beside it, relative"],
+      ["parts/../../dep", "beside it, by a `..` after a folder inside"],
+    ])("refuses %p, a folder %s, before rendering", async (url) => {
+      const { out, result } = await render(besideIt(url))
+      expect(filesIn(out)).toEqual({})
+      expect(Result.isFailure(result) ? result.failure.message : "rendered").toContain(
+        `renders "${url}", a folder outside the template's folder`,
+      )
+    })
+
+    it("refuses an absolute template-url outside the template's folder", async () => {
+      // A folder name with no `.`, which the CLI reads as local.
+      const elsewhere = mkdtempSync(path.join(os.tmpdir(), "boilerplate-outside-"))
+      roots.push(elsewhere)
+      writeFileSync(path.join(elsewhere, "boilerplate.yml"), "variables: []\n")
+      writeFileSync(path.join(elsewhere, "d.txt"), "outside\n")
+      const { out, result } = await render(fromUrl(elsewhere))
+      expect(filesIn(out)).toEqual({})
+      expect(Result.isFailure(result) ? result.failure.message : "rendered").toContain(
+        "a folder outside the template's folder",
+      )
+    })
+
+    it("refuses a template-url that leaves the template's folder through a symbolic link in it", async () => {
+      const files = {
+        ...fromUrl("parts/link/inner"),
+        "../dep/inner/boilerplate.yml": "variables: []\n",
+        "../dep/inner/d.txt": "outside\n",
+      }
+      const { out, result } = await render(files, {}, (root) =>
+        symlinkSync(path.join(root, "dep"), path.join(root, "template", "parts", "link")),
+      )
+      expect(filesIn(out)).toEqual({})
+      expect(Result.isFailure(result) ? result.failure.message : "rendered").toContain(
+        'renders "parts/link/inner", a folder outside the template\'s folder',
+      )
+    })
+
+    it("renders a dependency's own dependency, its template-url read from that dependency's folder", async () => {
+      const files = withDependency("./src", {
+        "parts/dep/boilerplate.yml": [
+          "variables: []",
+          "dependencies:",
+          "  - name: deeper",
+          "    template-url: ../deeper",
+          "    output-folder: deeper",
+        ].join("\n"),
+        "parts/deeper/boilerplate.yml": "variables: []\n",
+        "parts/deeper/e.txt": "e\n",
+      })
+      const { out, result } = await render(files)
+      if (Result.isFailure(result)) throw new Error(result.failure.message)
+      expect(filesIn(out)).toEqual({
+        "a.txt": "a\n",
+        "src/d.txt": "d\n",
+        "src/deeper/e.txt": "e\n",
+      })
+    })
+
+    it.each(["{{ templateFolder }}/parts/dep", "./parts/dep", "parts/dep", "parts/../parts/dep"])(
       "renders a local dependency written %p",
       async (url) => {
         const { out, result } = await render(fromUrl(url))
