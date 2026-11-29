@@ -12,9 +12,16 @@
  *   environment (`"env"`), the environment under a prefix, and a block's
  *   outputs (`{ block }`, at most one). `false` turns detection off. By
  *   default it looks in the environment. A `{ block }` source is a
- *   reference: an id no block has is a configuration error, and detection
- *   waits there for that block to run unless a source before it has a
- *   login.
+ *   reference: an id no block has is a configuration error, and so is a
+ *   block that runs nothing, such as a form, whose outputs are what the
+ *   person typed, or another sign-in block, whose outputs hold no keys.
+ *   Detection waits there for that block to run unless a source before it
+ *   has a login. It names its block as written: it fills no template.
+ * - It takes `inputsId`, and the engine fills its props from the forms
+ *   that names and other blocks' outputs (the block contract's Filling),
+ *   each form as of its latest Submit. A change to a value a sign-in prop
+ *   reads starts the block over; one only its title or description reads
+ *   does not.
  * - `ssoAccountId` with `ssoRoleName` pins the account and role: a login
  *   that cannot reach them is refused, and one that can needs no
  *   confirmation. `ssoAccountId` alone pins nothing, as today.

@@ -39,7 +39,7 @@ const runbooksTest = (runbook: string) => {
 }
 
 describe("runbooks test, on AwsAuth's testdata", () => {
-  const RUNBOOKS = ["detect", "mcp", "misconfigured", "sign-in"]
+  const RUNBOOKS = ["detect", "mcp", "misconfigured", "sign-in", "values"]
 
   it("finds its runbooks", () => {
     expect(nodeFs.readdirSync(TESTDATA).sort()).toEqual(RUNBOOKS)

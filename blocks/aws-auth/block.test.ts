@@ -225,6 +225,19 @@ const once = (s: Opened, block: string, tag: string) =>
     }
   })
 
+/**
+ * The block's view once `done` holds of it, or as it is after 500 looks.
+ * A look returns as soon as the block changes, or is not running.
+ */
+const viewWhen = (s: Opened, block: string, done: (view: BlockView) => boolean) =>
+  Effect.gen(function* () {
+    for (let tries = 1; ; tries++) {
+      const view = yield* s.view(block)
+      if (done(view) || tries === 500) return view
+      yield* s.client.WaitForBlock({ session: s.session, block: blockId(block), timeoutMillis: 50 })
+    }
+  })
+
 describe("AwsAuth against the fake", () => {
   it("signs in with a typed secret key, and no event, view or output holds the key", async () => {
     const { ready, sent } = await trusted('<AwsAuth id="aws" detectCredentials={false} />', (s) =>
@@ -396,13 +409,15 @@ describe("AwsAuth against the fake", () => {
     expect(fromBlock.after.credential).toMatchObject({ _tag: "Found", source: "assume_role" })
   })
 
-  it("refuses a source whose block id no block has, with the nearest id, or whose block doesn't run", async () => {
+  it("refuses a source whose block id no block has, with the nearest id, or whose block doesn't run: a form, or another sign-in block", async () => {
     const { errors, status } = await trusted(
       [
         '<AssumeRole id="assume_role" />',
         '<AwsAuth id="aws" detectCredentials={[{ block: "asume_role" }]} />',
         '<Form id="config">\n```yaml\n- name: region\n  type: string\n```\n</Form>',
         '<AwsAuth id="from_form" detectCredentials={[{ block: "config" }]} />',
+        '<AwsAuth id="other" detectCredentials={false} />',
+        '<AwsAuth id="from_sign_in" detectCredentials={[{ block: "other" }]} />',
       ].join("\n\n"),
       (s) =>
         Effect.gen(function* () {
@@ -428,8 +443,75 @@ describe("AwsAuth against the fake", () => {
         ),
         location: { block: { tag: "AwsAuth", id: "from_form" }, prop: "detectCredentials" },
       },
+      {
+        code: "missingCapability",
+        message: expect.stringContaining(
+          '`detectCredentials` on <AwsAuth id="from_sign_in"> names <AwsAuth id="other">, which doesn\'t run.',
+        ),
+        location: { block: { tag: "AwsAuth", id: "from_sign_in" }, prop: "detectCredentials" },
+      },
     ])
     expect(status).toEqual({ _tag: "Misconfigured" })
+  })
+
+  it("fills its sign-in props from the form it reads, as of its latest Submit: each tab's region, and the account and role it selects after an SSO sign-in", async () => {
+    const runbook = [
+      '<Form id="account">\n```yaml\n- name: AccountId\n  type: string\n  default: "111111111111"\n- name: Region\n  type: string\n  default: eu-west-1\n```\n</Form>',
+      '<AwsAuth id="aws" inputsId="account" detectCredentials={false} ssoStartUrl="https://example.awsapps.com/start" ssoAccountId="{{ .inputs.AccountId }}" ssoRoleName="Admin" defaultRegion="{{ .inputs.Region }}" />',
+    ].join("\n\n")
+    const regionOf = (view: BlockView) =>
+      view.credential?._tag === "SignedOut"
+        ? view.credential.methods.map((method) => method.defaults?.["defaultRegion"])
+        : undefined
+    const seen = await trusted(runbook, (s) =>
+      Effect.gen(function* () {
+        const before = regionOf(yield* once(s, "aws", "SignedOut"))
+        const account = { session: s.session, block: blockId("account") }
+        yield* s.client.SetValues({
+          ...account,
+          values: { AccountId: "222222222222", Region: "us-west-2" },
+        })
+        const typed = regionOf(yield* s.view("aws"))
+        yield* s.client.RunBlock(account)
+        const after = regionOf(
+          yield* viewWhen(s, "aws", (view) => regionOf(view)?.[0] === "us-west-2"),
+        )
+        // Typed again, after a Submit, not yet submitted.
+        yield* s.client.SetValues({ ...account, values: { Region: "ap-south-1" } })
+        const edited = regionOf(yield* s.view("aws"))
+        yield* s.client.ActOnCredential({
+          session: s.session,
+          block: blockId("aws"),
+          action: {
+            _tag: "SignIn",
+            method: "sso",
+            fields: { ssoStartUrl: Redacted.make("https://example.awsapps.com/start") },
+          },
+        })
+        const ready = yield* viewWhen(s, "aws", (view) => view.credential?._tag === "Ready")
+        return { before, typed, after, edited, ready }
+      }),
+    )
+    const everyTab = (region: string) => [region, region, region]
+    expect(seen.before).toEqual(everyTab("eu-west-1"))
+    // Typed, not yet submitted: it has the form as it starts, then as its latest Submit took it.
+    expect(seen.typed).toEqual(everyTab("eu-west-1"))
+    expect(seen.after).toEqual(everyTab("us-west-2"))
+    expect(seen.edited).toEqual(everyTab("us-west-2"))
+    // The account the form gives is pinned: the sign-in selects it without asking.
+    expect(seen.ready.credential).toMatchObject({
+      _tag: "Ready",
+      identity: {
+        targets: {
+          account: { id: "222222222222", name: "fake-staging" },
+          role: { id: "Admin", name: "Admin" },
+        },
+      },
+    })
+    // Its instruction, for the reader who signs in by hand, has the form's account.
+    expect(seen.ready.instruction?.[0]).toMatchObject({
+      markdown: "Log into AWS in the `222222222222` account.",
+    })
   })
 
   it("selects the account and role it pins after an SSO sign-in, without asking", async () => {
