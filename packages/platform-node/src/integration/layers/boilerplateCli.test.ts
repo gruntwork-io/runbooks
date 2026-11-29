@@ -164,6 +164,36 @@ describe("the cold render, against the vendored boilerplate CLI", () => {
     expect(readdirSync(root).sort()).toEqual(["out", "template"])
   })
 
+  it("never runs a local dependency's hooks, before or after", async () => {
+    const files = {
+      "boilerplate.yml": [
+        "variables: []",
+        "skip_files:",
+        '  - path: "parts/**"',
+        "dependencies:",
+        "  - name: dep",
+        "    template-url: ./parts/dep",
+        "    output-folder: sub",
+      ].join("\n"),
+      "a.txt": "a\n",
+      "parts/dep/boilerplate.yml": [
+        "variables: []",
+        "hooks:",
+        "  before:",
+        "    - command: touch",
+        '      args: ["{{ outputFolder }}/dep-before"]',
+        "  after:",
+        "    - command: touch",
+        '      args: ["{{ outputFolder }}/../dep-after"]',
+      ].join("\n"),
+      "parts/dep/d.txt": "d\n",
+    }
+    const { out, result } = await render(files)
+    if (Result.isFailure(result)) throw new Error(result.failure.message)
+    // Each hook would make its marker: sub/dep-before and dep-after.
+    expect(filesIn(out)).toEqual({ "a.txt": "a\n", "sub/d.txt": "d\n" })
+  })
+
   describe("keeps every file a dependency writes inside the output folder", () => {
     // Audit 2026-11-19, finding "a dependency's `output-folder: ../x`
     // escapes the output folder": the CLI joins a dependency's output-folder
