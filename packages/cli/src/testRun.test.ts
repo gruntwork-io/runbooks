@@ -1,0 +1,80 @@
+import { describe, expect, it } from "bun:test"
+import { Deferred, Effect, Result, Schema } from "effect"
+import { parseRunbook } from "@runbooks/core/document/parse"
+import { BlockView, RunResult, SessionId } from "@runbooks/core/protocol"
+import { TOY_REGISTRY } from "@runbooks/core/test-utils/toyRegistry"
+import { NodeFileSystemLive } from "@runbooks/platform-node/layers/NodeFileSystem"
+import { boundTestFile, parseTestFile, targetsOf } from "./testFile.ts"
+import { type CaseClient, type Loaded, runCase } from "./testRun.ts"
+
+// One test case through `runCase`, over a client that answers as the
+// engine would at a moment a real session can't be made to hit on cue:
+// what testCommand.test.ts can't reach through the real engine.
+
+const FILE = "/rb/runbook.mdx"
+
+/** `mdx` and its `runbook_test.yml`, loaded as `runbooks test` loads them. */
+const loadedOf = (mdx: string, yaml: string) =>
+  Effect.gen(function* () {
+    const parsed = parseRunbook(mdx, TOY_REGISTRY, { file: FILE, appVersion: "0.31.0" })
+    if (parsed._tag !== "Parsed") return yield* Effect.die("the runbook did not parse")
+    const targets = targetsOf(parsed.document, TOY_REGISTRY)
+    const testFile = yield* parseTestFile("/rb/runbook_test.yml", yaml, boundTestFile(targets))
+    const loaded: Loaded = { file: FILE, label: FILE, document: parsed.document, targets, testFile }
+    return loaded
+  })
+
+/** A command the test case must not send. */
+const unsent = (command: string) => () => Effect.die(`${command} was sent`)
+
+describe("a test case's step, as the engine answers", () => {
+  it("is hidden, not failed, when its task hid between the look and the run", async () => {
+    // The look saw it shown, with Run; the engine then refused the run, as it had hidden by then.
+    const shown = Schema.decodeUnknownSync(BlockView)({
+      block: "fix",
+      tag: "Run",
+      class: "task",
+      status: { _tag: "Idle" },
+      actions: ["run"],
+      outputs: {},
+    })
+    const client: CaseClient = {
+      GetBlock: () => Effect.succeed(shown),
+      RunBlock: () =>
+        Effect.succeed(
+          Schema.decodeUnknownSync(RunResult)({ _tag: "Refused", reason: { _tag: "Hidden" } }),
+        ),
+      SetValues: unsent("SetValues"),
+      WaitForBlock: unsent("WaitForBlock"),
+      CancelBlock: unsent("CancelBlock"),
+      GetOutputs: unsent("GetOutputs"),
+      ActOnCredential: unsent("ActOnCredential"),
+    }
+    const report = await Effect.runPromise(
+      Effect.gen(function* () {
+        const loaded = yield* loadedOf(
+          '<Run id="fix" command="fix" />',
+          "version: 1\ntests:\n  - name: race\n    steps:\n      - block: fix\n",
+        )
+        const stop = yield* Deferred.make<void>()
+        return yield* runCase(
+          { registry: TOY_REGISTRY, verbose: false, stop, fuzzSeed: "race" },
+          loaded,
+          loaded.testFile.tests[0]!,
+          () =>
+            Effect.succeed(
+              Result.succeed({
+                client,
+                session: Schema.decodeSync(SessionId)("1b9d6bcd-bbfd-4b2d-9b5d-ab8dfbbd4bed"),
+                generated: "/rb/generated",
+              }),
+            ),
+        )
+      }).pipe(Effect.provide(NodeFileSystemLive)),
+    )
+    expect(report.steps.map((step) => [step.block, step.actual, step.message])).toEqual([
+      ["fix", "hidden", "Expected success, got hidden: The block is hidden."],
+    ])
+    expect(report.message).toBe("fix: Expected success, got hidden: The block is hidden.")
+  })
+})
