@@ -37,6 +37,7 @@ import {
   type CredentialRequest,
   defineCredential,
   type DetectSource,
+  requiredTitle,
   type InstructionStep,
 } from "@runbooks/blocks-core/contract"
 
@@ -66,6 +67,8 @@ const Source = Schema.Union([
 ])
 
 const AwsAuthProps = Schema.Struct({
+  /** Its heading, which it must have (`requiredTitle`): today's default, "AWS Authentication", is gone. */
+  title: requiredTitle('name it, such as title="Sign in to AWS"'),
   ssoStartUrl: Schema.optionalKey(Schema.String),
   ssoRegion: Schema.optionalKey(Schema.String),
   ssoAccountId: Schema.optionalKey(Schema.String),

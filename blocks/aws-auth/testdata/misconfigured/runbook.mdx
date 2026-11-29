@@ -2,17 +2,17 @@
 
 Each of these is a configuration error, which shows in the block's place.
 
-<AwsAuth id="two_blocks" detectCredentials={[{ block: "keys" }, { block: "other_keys" }]} />
+<AwsAuth title="Sign in to AWS" id="two_blocks" detectCredentials={[{ block: "keys" }, { block: "other_keys" }]} />
 
-<AwsAuth id="no_detection" detectCredentials={true} />
+<AwsAuth title="Sign in to AWS" id="no_detection" detectCredentials={true} />
 
 `misspelled` names `asume_role`, and the block is `assume_role`.
 
-<AwsAuth id="misspelled" detectCredentials={[{ block: "asume_role" }]} />
+<AwsAuth title="Sign in to AWS" id="misspelled" detectCredentials={[{ block: "asume_role" }]} />
 
 `off` turns detection off, so it waits for the person to sign in.
 
-<AwsAuth id="off" detectCredentials={false} defaultTab="sso" ssoStartUrl="https://example.awsapps.com/start" />
+<AwsAuth title="Sign in to AWS" id="off" detectCredentials={false} defaultTab="sso" ssoStartUrl="https://example.awsapps.com/start" />
 
 `from_form` names a form, and `from_sign_in` another sign-in block: neither runs, so neither has outputs that hold a login.
 
@@ -25,9 +25,9 @@ variables:
 ```
 </Inputs>
 
-<AwsAuth id="from_form" detectCredentials={[{ block: "config" }]} />
+<AwsAuth title="Sign in to AWS" id="from_form" detectCredentials={[{ block: "config" }]} />
 
-<AwsAuth id="from_sign_in" detectCredentials={[{ block: "off" }]} />
+<AwsAuth title="Sign in to AWS" id="from_sign_in" detectCredentials={[{ block: "off" }]} />
 
 <Command id="keys" command="true" />
 

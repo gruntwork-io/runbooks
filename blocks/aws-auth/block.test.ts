@@ -23,10 +23,12 @@ import { AWS_FAKE } from "./fake.ts"
 const RUNBOOK = "/rb/runbook.mdx"
 const SECRET = "fake-aws-secret-0001"
 const blockId = Schema.decodeSync(BlockId)
-const props = Schema.decodeUnknownSync(awsAuth.props)
+const TITLE = { title: "Sign in to AWS" }
+/** Its props, decoded, with the title every AwsAuth must have. */
+const props = (p: object) => Schema.decodeUnknownSync(awsAuth.props)({ ...TITLE, ...p })
 
 describe("AwsAuth's request", () => {
-  it("looks in the environment, opens Static Credentials, and fills in us-east-1, with no props", () => {
+  it("looks in the environment, opens Static Credentials, and fills in us-east-1, with no props but its title", () => {
     expect(request(props({}))).toEqual({
       detect: [{ kind: "env", prefix: Option.none() }],
       pins: {},
@@ -93,7 +95,8 @@ describe("AwsAuth's request", () => {
   })
 
   it("refuses two block sources, and takes any prefix, as today's block does", () => {
-    const refused = (p: unknown) => Schema.decodeUnknownResult(awsAuth.props)(p)._tag
+    const refused = (p: object) =>
+      Schema.decodeUnknownResult(awsAuth.props)({ ...TITLE, ...p })._tag
     expect(refused({ detectCredentials: [{ block: "a" }, { block: "b" }] })).toBe("Failure")
     expect(refused({ detectCredentials: [{ block: "a" }, "env"] })).toBe("Success")
     for (const prefix of ["prod_", "PROD", "my-app."])
@@ -104,8 +107,8 @@ describe("AwsAuth's request", () => {
 })
 
 describe("AwsAuth's instruction", () => {
-  const text = (p: AwsAuthProps) =>
-    instruction(p).map((step) => (step.kind === "text" ? step.markdown : ""))
+  const text = (p: Omit<AwsAuthProps, "title">) =>
+    instruction({ ...TITLE, ...p }).map((step) => (step.kind === "text" ? step.markdown : ""))
 
   it("says to log into AWS, in the account it names, with the SSO details to sign in by hand", () => {
     expect(text({})).toEqual(["Log into AWS."])
@@ -240,24 +243,26 @@ const viewWhen = (s: Opened, block: string, done: (view: BlockView) => boolean) 
 
 describe("AwsAuth against the fake", () => {
   it("signs in with a typed secret key, and no event, view or output holds the key", async () => {
-    const { ready, sent } = await trusted('<AwsAuth id="aws" detectCredentials={false} />', (s) =>
-      Effect.gen(function* () {
-        const signedOut = yield* once(s, "aws", "SignedOut")
-        yield* s.client.ActOnCredential({
-          session: s.session,
-          block: blockId("aws"),
-          action: {
-            _tag: "SignIn",
-            method: "credentials",
-            fields: {
-              accessKeyId: Redacted.make("AKIAFAKE0001"),
-              secretAccessKey: Redacted.make(SECRET),
+    const { ready, sent } = await trusted(
+      '<AwsAuth title="Sign in to AWS" id="aws" detectCredentials={false} />',
+      (s) =>
+        Effect.gen(function* () {
+          const signedOut = yield* once(s, "aws", "SignedOut")
+          yield* s.client.ActOnCredential({
+            session: s.session,
+            block: blockId("aws"),
+            action: {
+              _tag: "SignIn",
+              method: "credentials",
+              fields: {
+                accessKeyId: Redacted.make("AKIAFAKE0001"),
+                secretAccessKey: Redacted.make(SECRET),
+              },
             },
-          },
-        })
-        const signedIn = yield* once(s, "aws", "Ready")
-        return { ready: signedIn, sent: [signedOut, signedIn, ...(yield* s.sent())] }
-      }),
+          })
+          const signedIn = yield* once(s, "aws", "Ready")
+          return { ready: signedIn, sent: [signedOut, signedIn, ...(yield* s.sent())] }
+        }),
     )
     expect(ready.credential).toMatchObject({
       _tag: "Ready",
@@ -284,9 +289,9 @@ describe("AwsAuth against the fake", () => {
   it("asks to confirm a login it finds in the environment, and needs none when it pins what the login reaches", async () => {
     const states = await trusted(
       [
-        '<AwsAuth id="aws" />',
-        '<AwsAuth id="prod" detectCredentials={[{ env: { prefix: "PROD_" } }]} ssoAccountId="111111111111" ssoRoleName="Admin" />',
-        '<AwsAuth id="other" detectCredentials={[{ env: { prefix: "PROD_" } }]} ssoAccountId="222222222222" ssoRoleName="Admin" />',
+        '<AwsAuth title="Sign in to AWS" id="aws" />',
+        '<AwsAuth title="Sign in to AWS" id="prod" detectCredentials={[{ env: { prefix: "PROD_" } }]} ssoAccountId="111111111111" ssoRoleName="Admin" />',
+        '<AwsAuth title="Sign in to AWS" id="other" detectCredentials={[{ env: { prefix: "PROD_" } }]} ssoAccountId="222222222222" ssoRoleName="Admin" />',
       ].join("\n\n"),
       (s) =>
         Effect.gen(function* () {
@@ -308,7 +313,7 @@ describe("AwsAuth against the fake", () => {
     const states = await trusted(
       [
         '<AssumeRole id="assume_role" />',
-        '<AwsAuth id="aws" detectCredentials={[{ block: "assume_role" }, "env"]} />',
+        '<AwsAuth title="Sign in to AWS" id="aws" detectCredentials={[{ block: "assume_role" }, "env"]} />',
       ].join("\n\n"),
       (s) =>
         Effect.gen(function* () {
@@ -337,7 +342,7 @@ describe("AwsAuth against the fake", () => {
     const states = await trusted(
       [
         '<AssumeRole id="assume_role" exitCode={1} />',
-        '<AwsAuth id="aws" detectCredentials={[{ block: "assume_role" }, "env"]} />',
+        '<AwsAuth title="Sign in to AWS" id="aws" detectCredentials={[{ block: "assume_role" }, "env"]} />',
       ].join("\n\n"),
       (s) =>
         Effect.gen(function* () {
@@ -376,7 +381,7 @@ describe("AwsAuth against the fake", () => {
   it("looks in the environment first, and waits for the block a source lists after it only if the environment has no login", async () => {
     const runbook = [
       '<AssumeRole id="assume_role" />',
-      '<AwsAuth id="aws" detectCredentials={["env", { block: "assume_role" }]} />',
+      '<AwsAuth title="Sign in to AWS" id="aws" detectCredentials={["env", { block: "assume_role" }]} />',
     ].join("\n\n")
     const fromEnv = await trusted(
       runbook,
@@ -413,11 +418,11 @@ describe("AwsAuth against the fake", () => {
     const { errors, status } = await trusted(
       [
         '<AssumeRole id="assume_role" />',
-        '<AwsAuth id="aws" detectCredentials={[{ block: "asume_role" }]} />',
+        '<AwsAuth title="Sign in to AWS" id="aws" detectCredentials={[{ block: "asume_role" }]} />',
         '<Form id="config">\n```yaml\n- name: region\n  type: string\n```\n</Form>',
-        '<AwsAuth id="from_form" detectCredentials={[{ block: "config" }]} />',
-        '<AwsAuth id="other" detectCredentials={false} />',
-        '<AwsAuth id="from_sign_in" detectCredentials={[{ block: "other" }]} />',
+        '<AwsAuth title="Sign in to AWS" id="from_form" detectCredentials={[{ block: "config" }]} />',
+        '<AwsAuth title="Sign in to AWS" id="other" detectCredentials={false} />',
+        '<AwsAuth title="Sign in to AWS" id="from_sign_in" detectCredentials={[{ block: "other" }]} />',
       ].join("\n\n"),
       (s) =>
         Effect.gen(function* () {
@@ -454,10 +459,35 @@ describe("AwsAuth against the fake", () => {
     expect(status).toEqual({ _tag: "Misconfigured" })
   })
 
+  it('needs a title with text in it, as today\'s default, "AWS Authentication", is gone', async () => {
+    const errors = await trusted(
+      [
+        '<AwsAuth id="untitled" detectCredentials={false} />',
+        '<AwsAuth id="blank" title="  " detectCredentials={false} />',
+      ].join("\n\n"),
+      (s) =>
+        Effect.map(s.document(), ({ blocks }) =>
+          blocks.flatMap((block) =>
+            block._tag === "Misconfigured"
+              ? block.errors.map((error) => [block.id, error.code, error.message])
+              : [],
+          ),
+        ),
+    )
+    expect(errors).toEqual([
+      ["untitled", "badProp", "<AwsAuth> needs the `title` prop."],
+      [
+        "blank",
+        "badProp",
+        'the `title` prop of <AwsAuth>: it holds no text: name it, such as title="Sign in to AWS"',
+      ],
+    ])
+  })
+
   it("fills its sign-in props from the form it reads, as of its latest Submit: each tab's region, and the account and role it selects after an SSO sign-in", async () => {
     const runbook = [
       '<Form id="account">\n```yaml\n- name: AccountId\n  type: string\n  default: "111111111111"\n- name: Region\n  type: string\n  default: eu-west-1\n```\n</Form>',
-      '<AwsAuth id="aws" inputsId="account" detectCredentials={false} ssoStartUrl="https://example.awsapps.com/start" ssoAccountId="{{ .inputs.AccountId }}" ssoRoleName="Admin" defaultRegion="{{ .inputs.Region }}" />',
+      '<AwsAuth title="Sign in to AWS" id="aws" inputsId="account" detectCredentials={false} ssoStartUrl="https://example.awsapps.com/start" ssoAccountId="{{ .inputs.AccountId }}" ssoRoleName="Admin" defaultRegion="{{ .inputs.Region }}" />',
     ].join("\n\n")
     const regionOf = (view: BlockView) =>
       view.credential?._tag === "SignedOut"
@@ -516,7 +546,7 @@ describe("AwsAuth against the fake", () => {
 
   it("selects the account and role it pins after an SSO sign-in, without asking", async () => {
     const ready = await trusted(
-      '<AwsAuth id="aws" detectCredentials={false} ssoAccountId="222222222222" ssoRoleName="Admin" />',
+      '<AwsAuth title="Sign in to AWS" id="aws" detectCredentials={false} ssoAccountId="222222222222" ssoRoleName="Admin" />',
       (s) =>
         Effect.gen(function* () {
           yield* once(s, "aws", "SignedOut")
@@ -545,7 +575,7 @@ describe("AwsAuth against the fake", () => {
 
   it("lets the person choose an account, then a role, after an SSO sign-in", async () => {
     const chosen = await trusted(
-      '<AwsAuth id="aws" detectCredentials={false} ssoStartUrl="https://example.awsapps.com/start" />',
+      '<AwsAuth title="Sign in to AWS" id="aws" detectCredentials={false} ssoStartUrl="https://example.awsapps.com/start" />',
       (s) =>
         Effect.gen(function* () {
           const act = (action: Parameters<EngineClient["ActOnCredential"]>[0]["action"]) =>

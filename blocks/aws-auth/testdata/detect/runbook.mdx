@@ -9,6 +9,7 @@
 `prod` reads only the `PROD_` variables, and pins its account and role, so a login that reaches them needs no confirmation.
 
 <AwsAuth
+  title="Sign in to AWS"
   id="prod"
   detectCredentials={[{ env: { prefix: "PROD_" } }]}
   ssoAccountId="111111111111"
