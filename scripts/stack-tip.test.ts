@@ -1,4 +1,5 @@
 import { describe, expect, it } from "bun:test"
+import { readFileSync } from "node:fs"
 import path from "node:path"
 import {
   below,
@@ -10,6 +11,7 @@ import {
   parseJobs,
   parsePullRequests,
   parseRuns,
+  ROOTS,
   type RunJob,
   runCancelBelow,
   runDecide,
@@ -383,6 +385,52 @@ describe("runCancelBelow", () => {
       "0 pull request(s) below",
     )
     expect(fake.cancelled()).toEqual([])
+  })
+})
+
+describe("the roots: test.yml's push branches, main and rebuild/main", () => {
+  // The cutover: rebuild/main's own pull request into main, under every stack off rebuild/main.
+  const TREE = [...STACK, pr(50, "rebuild/main", "main")]
+
+  it("are test.yml's on.push.branches", () => {
+    const workflow = readFileSync(
+      path.join(import.meta.dir, "../.github/workflows/test.yml"),
+      "utf8",
+    )
+    const branches = /^ {2}push:\n {4}branches: \[([^\]]*)\]$/m.exec(workflow)?.[1]
+    expect(branches?.split(",").map((branch) => branch.trim())).toEqual([...ROOTS])
+  })
+
+  it("test a pull request whose head is one, though stacks sit on it", () => {
+    expect(decide(TREE, "rebuild/main", always)).toEqual({ run: true })
+    const fake = fakeGh({ prs: TREE, compare: { "sha-rebuild/main...sha-c": "ahead" } })
+    expect(runDecide(fake.gh, "o/r", "rebuild/main", "sha-rebuild/main").lines).toEqual([
+      "run=true",
+    ])
+  })
+
+  it("end the walk below before a pull request whose head is one", () => {
+    expect(numbers(below(TREE, "b"))).toEqual([2, 1])
+    expect(numbers(below(TREE, "rebuild/main"))).toEqual([])
+  })
+
+  it("leave the testing run of a pull request whose head is one, though the tip holds its head", () => {
+    const cutover: FakeRun = {
+      databaseId: 50,
+      headBranch: "rebuild/main",
+      headSha: "sha-rebuild/main",
+      status: "in_progress",
+      jobs: TESTING,
+    }
+    const compare = { "sha-rebuild/main...sha-c": "ahead", "sha-rebuild/main...sha-d": "ahead" }
+    for (const [base, tip] of [
+      ["b", "sha-c"],
+      ["rebuild/main", "sha-d"],
+    ] as const) {
+      const fake = fakeGh({ prs: TREE, runs: [cutover], compare })
+      runCancelBelow(fake.gh, "o/r", "CI", base, tip, false)
+      expect(fake.cancelled()).toEqual([])
+    }
   })
 })
 

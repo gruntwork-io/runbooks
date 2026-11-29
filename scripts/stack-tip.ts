@@ -36,6 +36,12 @@ export interface WorkflowRun {
 
 const RUN_FIELDS = "databaseId,headBranch,headSha"
 
+/**
+ * test.yml's push branches (`on.push.branches`), the roots every stack sits
+ * on: a pull request whose head is one always tests, and none is below one.
+ */
+export const ROOTS: ReadonlySet<string> = new Set(["main", "rebuild/main"])
+
 /** A job of a run, as the REST API's jobs list gives it. */
 export interface RunJob {
   readonly name: string
@@ -141,13 +147,15 @@ export type Decision =
 /**
  * Whether the run of the pull request whose head is `head` tests. It
  * doesn't when a tip above it holds its head commit (`holds`): that tip's
- * run tests it. A tip not yet restacked onto it doesn't.
+ * run tests it. A tip not yet restacked onto it doesn't, and a root's own
+ * pull request, such as the cutover of rebuild/main into main, always tests.
  */
 export const decide = (
   prs: ReadonlyArray<OpenPullRequest>,
   head: string,
   holds: (tip: OpenPullRequest) => boolean,
 ): Decision => {
+  if (ROOTS.has(head)) return { run: true }
   const covering = tipsAbove(prs, head).filter(holds)
   return covering.length === 0
     ? { run: true }
@@ -160,14 +168,14 @@ export const coveredSentence = (tips: ReadonlyArray<number>): string =>
     ? `Not the stack's tip: #${tips[0]}'s run covers this pull request.`
     : `Not the stack's tip: the runs of ${tips.map((tip) => `#${tip}`).join(", ")} cover this pull request.`
 
-/** The pull requests below `base`, nearest first: the one whose head it is, the one that one is based on, and on down. */
+/** The pull requests below `base`, nearest first: the one whose head it is, the one that one is based on, and on down to a root. */
 export const below = (
   prs: ReadonlyArray<OpenPullRequest>,
   base: string,
 ): ReadonlyArray<OpenPullRequest> => {
   const chain: OpenPullRequest[] = []
   const seen = new Set<string>()
-  for (let branch = base; !seen.has(branch);) {
+  for (let branch = base; !ROOTS.has(branch) && !seen.has(branch);) {
     seen.add(branch)
     const pr = prs.find((p) => !p.isCrossRepository && p.headRefName === branch)
     if (pr === undefined) break
