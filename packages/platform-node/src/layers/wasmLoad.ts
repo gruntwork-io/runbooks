@@ -10,6 +10,7 @@ import { promises as fs } from "node:fs"
 import path from "node:path"
 import { promisify } from "node:util"
 import { brotliDecompress } from "node:zlib"
+import { Schema } from "effect"
 import { errorMessage } from "@runbooks/core/errors/message"
 
 const decompress = promisify(brotliDecompress)
@@ -46,7 +47,8 @@ export interface BoilerplateExports {
     varsJSON: string,
   ): string | Error
   boilerplateReleaseBundle(handle: string): void
-  boilerplateRenderTemplate(templateStr: string, varsJSON: string): string | Error
+  /** Undefined once Go's program has stopped during a call, as it does when it runs out of memory. */
+  boilerplateRenderTemplate(templateStr: string, varsJSON: string): string | Error | undefined
   /** The bytes of the module's linear memory now: what Go's heap holds, which never shrinks. */
   memoryBytes(): number
 }
@@ -130,25 +132,38 @@ export async function loadWasm({
   }
 }
 
+// The messages between the main thread and the worker. Each side decodes
+// what it receives: a message crosses a thread, and its type does not.
+
 /** What the main thread asks the worker: one template's render. */
-export interface RenderRequest {
-  readonly template: string
-  readonly varsJSON: string
-}
+export const RenderRequest = Schema.Struct({
+  template: Schema.String,
+  varsJSON: Schema.String,
+})
+export type RenderRequest = typeof RenderRequest.Type
 
 /** What the worker says once, when it starts: whether it loaded the WASM, and it asks for no request before. */
-export type WorkerStarted =
-  | { readonly _tag: "Loaded" }
+export const WorkerStarted = Schema.Union([
+  Schema.TaggedStruct("Loaded", {}),
   /** The WASM could not load: the folder, and what to do. */
-  | { readonly _tag: "LoadFailed"; readonly message: string }
+  Schema.TaggedStruct("LoadFailed", { message: Schema.String }),
+])
+export type WorkerStarted = typeof WorkerStarted.Type
 
 /** What the worker answers each request with. */
-export type RenderReply =
-  | {
-      readonly _tag: "Rendered"
-      readonly text: string
-      /** The WASM's memory once it rendered (`memoryBytes`). */
-      readonly memoryBytes: number
-    }
+export const RenderReply = Schema.Union([
+  Schema.TaggedStruct("Rendered", {
+    text: Schema.String,
+    /** The WASM's memory once it rendered (`memoryBytes`). */
+    memoryBytes: Schema.Number,
+  }),
   /** boilerplate refused the template: a missing key, a parse error, an unknown function. */
-  | { readonly _tag: "Failed"; readonly message: string }
+  Schema.TaggedStruct("Failed", { message: Schema.String }),
+  /**
+   * The render gave no text: Go's program stopped while it rendered, as it
+   * does when it runs out of memory, and renders nothing after. The worker
+   * ends.
+   */
+  Schema.TaggedStruct("Stopped", { message: Schema.String }),
+])
+export type RenderReply = typeof RenderReply.Type

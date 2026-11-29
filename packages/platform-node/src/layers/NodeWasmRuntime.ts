@@ -15,7 +15,7 @@
  * so no two calls re-enter the bridge at once.
  */
 import { Worker } from "node:worker_threads"
-import { Effect, Layer, Option, Semaphore } from "effect"
+import { Effect, Layer, Option, Schema, Semaphore } from "effect"
 import { WasmRuntime } from "@runbooks/core/services/WasmRuntime"
 import type { WasmRuntimeShape, WasmRenderFilesResult } from "@runbooks/core/services/WasmRuntime"
 import { WasmError } from "@runbooks/core/errors"
@@ -24,9 +24,9 @@ import {
   type BoilerplateExports,
   type BoilerplateWasm,
   loadWasm,
-  type RenderReply,
+  RenderReply,
   type RenderRequest,
-  type WorkerStarted,
+  WorkerStarted,
 } from "./wasmLoad.ts"
 
 export type { BoilerplateWasm } from "./wasmLoad.ts"
@@ -59,6 +59,10 @@ const failedWorker = (error: unknown): string =>
   `The boilerplate WASM's worker failed: ${errorMessage(error)}`
 const endedWorker = (code: number): string =>
   `The boilerplate WASM's worker ended (exit code ${code}).`
+/** A message the worker does not send: its text is left out, as it may hold a rendered file. */
+const UNREADABLE = "The boilerplate WASM's worker answered with a message it does not send."
+const decodeStarted = Schema.decodeUnknownOption(WorkerStarted)
+const decodeReply = Schema.decodeUnknownOption(RenderReply)
 
 /**
  * Renders single templates in a worker thread over `wasm`: one worker at a
@@ -69,7 +73,8 @@ const endedWorker = (code: number): string =>
  * while the worker loads leaves it loading for the next. One interrupted
  * while it renders ends the worker, and the next render starts a fresh one,
  * as does one after the worker ended on its own, could not load the WASM,
- * or grew its memory past `WORKER_RETIRE_BYTES`. `end` ends it.
+ * stopped Go's program, answered with something it does not send, or grew
+ * its memory past `WORKER_RETIRE_BYTES`. `end` ends it.
  */
 const workerRenderer = (wasm: BoilerplateWasm, lock: Semaphore.Semaphore) => {
   let current: Running | undefined
@@ -87,14 +92,21 @@ const workerRenderer = (wasm: BoilerplateWasm, lock: Semaphore.Semaphore) => {
     worker.unref()
     const started = new Promise<Started>((resolve) => {
       const settle = (answer: Started) => {
-        worker.off("message", settle)
+        worker.off("message", onMessage)
         worker.off("error", onError)
         worker.off("exit", onExit)
         resolve(answer)
       }
+      const onMessage = (message: unknown) =>
+        settle(
+          Option.getOrElse(decodeStarted(message), (): Started => ({
+            _tag: "Ended",
+            message: UNREADABLE,
+          })),
+        )
       const onError = (error: Error) => settle({ _tag: "Ended", message: failedWorker(error) })
       const onExit = (code: number) => settle({ _tag: "Ended", message: endedWorker(code) })
-      worker.once("message", settle)
+      worker.once("message", onMessage)
       worker.on("error", onError)
       worker.on("exit", onExit)
     })
@@ -114,13 +126,25 @@ const workerRenderer = (wasm: BoilerplateWasm, lock: Semaphore.Semaphore) => {
       }
       // One render at a time, and a worker whose render was given up is
       // ended: any answer is this render's.
-      const onMessage = (reply: RenderReply) => {
-        done()
-        if (reply._tag === "Failed") {
-          return resume(Effect.fail(new WasmError({ message: reply.message, kind: "internal" })))
+      const onMessage = (message: unknown) => {
+        const decoded = decodeReply(message)
+        if (Option.isNone(decoded)) return ended(UNREADABLE)
+        const reply = decoded.value
+        switch (reply._tag) {
+          case "Rendered":
+            done()
+            if (reply.memoryBytes > WORKER_RETIRE_BYTES) retire(running)
+            return resume(Effect.succeed(reply.text))
+          case "Failed":
+            done()
+            return resume(Effect.fail(new WasmError({ message: reply.message, kind: "internal" })))
+          case "Stopped":
+            return ended(reply.message)
+          default: {
+            const unhandled: never = reply
+            throw new Error(`Unhandled render reply ${JSON.stringify(unhandled)}`)
+          }
         }
-        if (reply.memoryBytes > WORKER_RETIRE_BYTES) retire(running)
-        resume(Effect.succeed(reply.text))
       }
       const ended = (message: string) => {
         done()
