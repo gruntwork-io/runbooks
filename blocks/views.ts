@@ -5,8 +5,10 @@
  * type comes from the registry: a view for a tag the registry lacks, or with
  * the wrong props, fails the build, and so does a display block with no
  * view, since that class has no default. Form, task and credential blocks
- * without one get their class's view. A form's own view draws above its
- * class's, which still draws its fields and actions.
+ * without one get their class's view. A form's or a task's own view takes
+ * the place of its markdown children, and its class's view still draws
+ * below it: a form's fields and actions, a task's fields, actions, log and
+ * outputs.
  *
  * The engine sends a block's props as JSON (`DocumentBlock.props`), so the map
  * the frame draws from gives each view its props decoded with its block's
@@ -90,7 +92,12 @@ export interface ViewProps<P> {
   readonly fields?: ReadonlyArray<FieldView>
   /** A form's folders (`FormBlock.folders`), once the engine listed them. */
   readonly folders?: FolderView
-  /** The block's markdown children, rendered. A form's view gets none: the frame draws them above it. */
+  /**
+   * The block's markdown children, rendered. The frame draws them only
+   * through the view, which draws them where it chooses, or not at all,
+   * except in instruction mode, where a task's or a credential block's view
+   * is not drawn and the frame draws its children above its instruction.
+   */
   readonly children?: ReactNode
 }
 
