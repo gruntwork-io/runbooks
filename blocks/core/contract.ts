@@ -452,6 +452,22 @@ export interface TaskReads {
   readonly files: RunbookTexts
 }
 
+/**
+ * What a task's instruction is drawn with that its props and reads don't
+ * say (`TaskBlock.instruction`). Not part of `TaskReads`, which a run's
+ * input extends: a run draws nothing.
+ */
+export interface InstructionView {
+  /**
+   * Whether the window draws the block's preview (`ShownView.preview`)
+   * above the instruction, as the frame does in instruction mode. It is
+   * true exactly when the engine renders that preview: the session is
+   * trusted, and the block declares `preview` and has no configuration
+   * errors (which a block with an instruction never has).
+   */
+  readonly previewed: boolean
+}
+
 /** What the engine resolves before a task runs. `N` names the task's `paths`. */
 export interface TaskInput<N extends string = never> extends TaskReads {
   readonly env: RunEnv
@@ -819,9 +835,12 @@ export interface TaskBlock<
    * What instruction mode shows the person in place of a run, built before
    * trust. Its values and outputs are redacted, as a run's are, and it
    * unwraps none: it cannot tell a sensitive one, and the person sees what
-   * it returns.
+   * it returns. The engine passes `view` (`InstructionView`), which a
+   * block that draws nothing above its instruction ignores. A caller that
+   * builds an instruction alone, as a block's test does, may leave it out:
+   * nothing is drawn above it then.
    */
-  readonly instruction: (p: P, reads: TaskReads) => Instruction
+  readonly instruction: (p: P, reads: TaskReads, view?: InstructionView) => Instruction
   /**
    * Its own words for its run (`TaskLabels`), or a function of its props
    * that gives them, as a pull request block's provider picks "Create

@@ -772,6 +772,14 @@ function withLabels(block: AnyBlock, props: unknown): { readonly labels?: TaskLa
   return labels === undefined ? {} : { labels }
 }
 
+/**
+ * `block`'s `preview` (`preview` in the block contract): a display or task
+ * block's, when it declares one.
+ */
+function previewOfBlock(block: AnyBlock) {
+  return block.class === "display" || block.class === "task" ? block.preview : undefined
+}
+
 /** The session's document as a window renders it, each block's props as `readBlocks` encoded them. */
 function documentViewOf(
   document: RunbookDocument,
@@ -822,9 +830,7 @@ function documentViewOf(
         ...(block.class === "task" && block.finishesSession === true
           ? { finishesSession: true }
           : {}),
-        ...((block.class === "display" || block.class === "task") && block.preview !== undefined
-          ? { previews: true }
-          : {}),
+        ...(previewOfBlock(block) === undefined ? {} : { previews: true }),
         ...(sent === undefined ? {} : { props: sent }),
         ...(markdown === undefined ? {} : { markdown }),
         ...(scriptFiles.length === 0 ? {} : { scriptFiles: scriptFiles.map((held) => held.path) }),
@@ -2505,6 +2511,17 @@ export const makeSession = Effect.fnUntraced(function* (options: {
     })
 
   /**
+   * Whether the session renders `node`'s preview (`ShownView.preview`): it
+   * is trusted, and the block declares `preview` and has no configuration
+   * errors. A task's instruction is told the same (`InstructionView`), so
+   * the two can't differ.
+   */
+  const rendersPreview = (node: BlockNode): boolean =>
+    trust._tag === "Trusted" &&
+    node.errors.length === 0 &&
+    previewOfBlock(blockOf(node, registry)) !== undefined
+
+  /**
    * What `node`'s preview is short of a render (`preview` in the block
    * contract): none outside a trusted session, for a block that declares
    * none, or one with configuration errors; `Waiting` while a field its
@@ -2515,11 +2532,9 @@ export const makeSession = Effect.fnUntraced(function* (options: {
   const previewOf = (
     node: BlockNode,
   ): PreviewView | { readonly _tag: "Render"; readonly request: PreviewRequest } | undefined => {
-    if (trust._tag === "Untrusted" || node.errors.length > 0) return undefined
-    const block = blockOf(node, registry)
-    if ((block.class !== "display" && block.class !== "task") || block.preview === undefined)
-      return undefined
-    const { file: name, template } = block.preview(node.props)
+    const preview = rendersPreview(node) ? previewOfBlock(blockOf(node, registry)) : undefined
+    if (preview === undefined) return undefined
+    const { file: name, template } = preview(node.props)
     const file = fill(name, fillSourcesOf(node)).value
     const reads = [
       ...inputsReadBy(node, blockIndices),
@@ -3401,7 +3416,9 @@ export const makeSession = Effect.fnUntraced(function* (options: {
    */
   const instructionOf = (slot: Slot): Instruction | undefined => {
     const written = Option.isSome(slot.runnable)
-      ? slot.runnable.value.block.instruction(slot.node.props, readsFor(slot))
+      ? slot.runnable.value.block.instruction(slot.node.props, readsFor(slot), {
+          previewed: rendersPreview(slot.node),
+        })
       : credentialInstructionOf(slot)
     return written?.map((step) => {
       if (step.kind !== "text") return step
