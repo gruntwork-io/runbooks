@@ -64,6 +64,9 @@ function blankOf(type: FieldView["type"]): FieldValue {
   }
 }
 
+/** Whether nobody may change `field`: `FieldView.readOnly` says why. */
+const isReadOnly = (field: FieldView): boolean => field.readOnly !== undefined
+
 /** The engine's value of `field`, when it shows one. */
 const shownBy = (field: FieldView): FieldValue | undefined =>
   field.value?._tag === "Shown" ? field.value.value : undefined
@@ -109,7 +112,7 @@ function settled(
     if (
       field === undefined ||
       field.sensitive ||
-      field.readOnly ||
+      isReadOnly(field) ||
       draft.answered === undefined ||
       (sequence !== undefined && sequence >= draft.answered) ||
       Equal.equals(shownBy(field) ?? blankOf(field.type), draft.value)
@@ -140,7 +143,7 @@ const resettable = (
   value: FieldValue | undefined,
 ): field is FieldView & { readonly default: FieldValue } =>
   field.default !== undefined &&
-  !field.readOnly &&
+  !isReadOnly(field) &&
   !field.sensitive &&
   !Equal.equals(value ?? blankOf(field.type), field.default)
 
@@ -298,8 +301,8 @@ function FormField({
   const label = (
     <label htmlFor={id} id={labelId} className="form-label">
       {fieldLabel(field.name)}
-      {field.required && !field.readOnly ? <span className="form-required">*</span> : null}
-      {field.readOnly ? (
+      {field.required && !isReadOnly(field) ? <span className="form-required">*</span> : null}
+      {isReadOnly(field) ? (
         <>
           {" "}
           <span className="form-read-only">(read-only)</span>
@@ -351,7 +354,7 @@ function FormField({
 function Control(props: ControlProps) {
   const { id, field, value, onChange } = props
   if (field.sensitive) return <SecretControl {...props} />
-  const disabled = field.readOnly
+  const disabled = isReadOnly(field)
   switch (field.type) {
     case "string":
       return (
@@ -470,7 +473,7 @@ function SecretControl({ id, field, onChange }: ControlProps) {
           value={typed}
           placeholder={held ? "Hidden: it is sensitive." : undefined}
           autoComplete="off"
-          disabled={field.readOnly}
+          disabled={isReadOnly(field)}
           onChange={(event) => {
             const text = event.target.value
             setTyped(text)
@@ -508,7 +511,7 @@ function EnumControl({ id, field, value, onChange }: ControlProps) {
     <select
       id={id}
       value={current}
-      disabled={field.readOnly}
+      disabled={isReadOnly(field)}
       onChange={(event) => onChange(event.target.value)}
     >
       {current === "" && (value === undefined || !options.includes("")) ? (
@@ -547,7 +550,7 @@ function ChoicesControl({ id, labelId, field, value, onChange }: ControlProps) {
           <input
             type="checkbox"
             checked={chosen.includes(box)}
-            disabled={field.readOnly}
+            disabled={isReadOnly(field)}
             onChange={(event) =>
               onChange(
                 boxes.filter((each) =>
@@ -604,7 +607,7 @@ function ListControl({ id, field, value, onChange }: ControlProps) {
   }
   return (
     <div className="form-entries">
-      {field.readOnly ? null : (
+      {isReadOnly(field) ? null : (
         <div className="form-entry-add">
           <input
             type="text"
@@ -625,7 +628,7 @@ function ListControl({ id, field, value, onChange }: ControlProps) {
       )}
       <EntryList
         entries={items.map((item) => ({ name: textOf(item), shown: textOf(item) }))}
-        readOnly={field.readOnly}
+        readOnly={isReadOnly(field)}
         onRemove={(index) => onChange(items.filter((_, at) => at !== index))}
       />
     </div>
@@ -646,7 +649,7 @@ function MapControl({ id, field, value, onChange }: ControlProps) {
   const entries = Object.entries(map)
   return (
     <div className="form-entries">
-      {field.readOnly ? null : (
+      {isReadOnly(field) ? null : (
         <div className="form-entry-add">
           <input
             type="text"
@@ -668,7 +671,7 @@ function MapControl({ id, field, value, onChange }: ControlProps) {
       )}
       <EntryList
         entries={entries.map(([name, entry]) => ({ name, shown: `${name}: ${textOf(entry)}` }))}
-        readOnly={field.readOnly}
+        readOnly={isReadOnly(field)}
         onRemove={(index) => onChange(Object.fromEntries(entries.filter((_, at) => at !== index)))}
       />
     </div>
@@ -704,7 +707,7 @@ function EntriesControl({ id, labelId, field, value, onChange }: ControlProps) {
   }
   return (
     <div id={id} className="form-entries" role="group" aria-labelledby={labelId}>
-      {field.readOnly ? null : adding === undefined ? (
+      {isReadOnly(field) ? null : adding === undefined ? (
         <button type="button" onClick={() => setAdding({ key: "", values: {} })}>
           Add
         </button>
@@ -770,7 +773,7 @@ function EntriesControl({ id, labelId, field, value, onChange }: ControlProps) {
                 .join(", ")}`
             : `${name}: ${textOf(entry)}`,
         }))}
-        readOnly={field.readOnly}
+        readOnly={isReadOnly(field)}
         onRemove={(index) => onChange(Object.fromEntries(entries.filter((_, at) => at !== index)))}
       />
     </div>
@@ -803,14 +806,14 @@ function TupleControl({ id, labelId, field, value, onChange }: ControlProps) {
                 value={typeof item === "number" ? item : ""}
                 parse={type === "int" ? (text) => parseInt(text, 10) : parseFloat}
                 step={type === "float" ? "any" : undefined}
-                disabled={field.readOnly}
+                disabled={isReadOnly(field)}
                 onChange={(number) => set(index, number)}
               />
             ) : type === "bool" ? (
               <select
                 id={elementId}
                 value={String(item === true)}
-                disabled={field.readOnly}
+                disabled={isReadOnly(field)}
                 onChange={(event) => set(index, event.target.value === "true")}
               >
                 <option value="true">true</option>
@@ -821,7 +824,7 @@ function TupleControl({ id, labelId, field, value, onChange }: ControlProps) {
                 type="text"
                 id={elementId}
                 value={textOf(item)}
-                disabled={field.readOnly}
+                disabled={isReadOnly(field)}
                 onChange={(event) => set(index, event.target.value)}
               />
             )}

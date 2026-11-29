@@ -84,8 +84,8 @@ describe("a hidden field", () => {
     )
     expect(fieldErrors(form)).toEqual([["token", "token is required"]])
     expect(fieldViews(form).map((view) => [view.name, view.readOnly, view.reviewed])).toEqual([
-      ["token", true, true],
-      ["name", false, false],
+      ["token", "locked", true],
+      ["name", undefined, false],
     ])
     expect(unreviewedOf(form)).toEqual(["name"])
     expect(enter(form, { token: "t", account: "9" }, "agent").rejected).toEqual({

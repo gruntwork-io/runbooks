@@ -398,7 +398,7 @@ export const fieldViews = (form: Form): ReadonlyArray<FieldView> =>
         : { schemaInstanceLabel: field.schemaInstanceLabel }),
       ...(value === undefined ? {} : { value: visible(value) }),
       ...(field.default === undefined || field.sensitive ? {} : { default: field.default }),
-      readOnly: isLocked(field),
+      ...(isLocked(field) ? { readOnly: "locked" as const } : {}),
       ...(error === undefined ? {} : { error }),
       validations: field.validations,
       reviewed: reviewed || isLocked(field),

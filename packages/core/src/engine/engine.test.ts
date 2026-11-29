@@ -1898,8 +1898,8 @@ describe("Engine values", () => {
         expect(result.unreviewed).toEqual([])
         const fields = (yield* rb.fields("config")) ?? []
         expect(fields.map((f) => [f.name, f.value, f.readOnly, f.reviewed])).toEqual([
-          ["region", shown("eu-west-2"), false, true],
-          ["account", shown("123"), true, true],
+          ["region", shown("eu-west-2"), undefined, true],
+          ["account", shown("123"), "locked", true],
         ])
 
         yield* rb.run("config")

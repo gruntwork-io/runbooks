@@ -697,7 +697,6 @@ describe("engine protocol", () => {
       description: { type: "root", children: [] },
       required: false,
       sensitive: false,
-      readOnly: false,
       validations: [],
       reviewed: false,
       unresolved: [],
@@ -708,6 +707,31 @@ describe("engine protocol", () => {
     expect(Schema.decodeUnknownSync(json)(empty)).toEqual(field({}))
     const blank = field({ type: "string", value: { _tag: "Shown", value: "" } })
     expect(Schema.decodeUnknownSync(json)(Schema.encodeSync(json)(blank))).toEqual(blank)
+  })
+
+  it("says why nobody may change a field, locked or inherited, and nothing for one that can be changed", () => {
+    const json = Schema.toCodecJson(FieldView)
+    const field = (value: Partial<FieldView>): FieldView => ({
+      name: "region",
+      type: "string",
+      description: { type: "root", children: [] },
+      required: false,
+      sensitive: false,
+      validations: [],
+      reviewed: false,
+      unresolved: [],
+      ...value,
+    })
+    const wire = (view: FieldView) => JSON.parse(JSON.stringify(Schema.encodeSync(json)(view)))
+    expect("readOnly" in wire(field({}))).toBe(false)
+    for (const readOnly of ["locked", "inherited"] as const) {
+      expect(wire(field({ readOnly })).readOnly).toBe(readOnly)
+      expect(Schema.decodeUnknownSync(json)(wire(field({ readOnly })))).toEqual(field({ readOnly }))
+    }
+    expect(() => Schema.decodeUnknownSync(json)({ ...wire(field({})), readOnly: true })).toThrow()
+    expect(() =>
+      Schema.decodeUnknownSync(json)({ ...wire(field({})), readOnly: "imported" }),
+    ).toThrow()
   })
 
   it("carries a form's sections in order, each saying whether it starts folded, and a field's description tree and entry schema, through JSON", () => {
@@ -730,7 +754,6 @@ describe("engine protocol", () => {
       required: false,
       sensitive: false,
       section: "Accounts",
-      readOnly: false,
       validations: [],
       reviewed: false,
       unresolved: [],

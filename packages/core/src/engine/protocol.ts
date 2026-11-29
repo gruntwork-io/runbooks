@@ -153,8 +153,15 @@ export const FieldView = Schema.Struct({
   value: Schema.optionalKey(Visible(FieldValue)),
   /** The runbook's default. Left out for a sensitive field. */
   default: Schema.optionalKey(FieldValue),
-  /** Imported from another block, or locked. */
-  readOnly: Schema.Boolean,
+  /**
+   * Why nobody may change it, when nobody may. `locked`: the runbook locks
+   * it (`x-locked`), or hides it (`x-hidden`) and it shows only for its
+   * error. `inherited`: its value comes from a form its block reads
+   * (`inputsId`), which shows the field's error; no block in the registry
+   * inherits a field yet, so the engine sends only `locked`. Absent when a
+   * person or an agent may change it.
+   */
+  readOnly: Schema.optionalKey(Schema.Literals(["locked", "inherited"])),
   error: Schema.optionalKey(Schema.String),
   validations: Schema.Array(Validation),
   /** An agent set or confirmed it. A default nobody looked at is unreviewed. */
