@@ -30,6 +30,18 @@ export const CLONE_DEADLINE_MS = 10 * 60_000
  */
 export const CLONE_MAX_BYTES = 2 * 1024 ** 3
 
+/**
+ * How many entries (files, folders and links) a cloneSimple's folder may
+ * hold before Runbooks stops it: 100,000. An empty file costs its bytes
+ * nothing, but each entry takes space on disk and a read in each measure
+ * of the folder, so a clone of many empty files needs a bound of its own.
+ * The largest real checkout testdata opens as a remote runbook, a fresh
+ * clone of gruntwork-io/runbooks main, holds 1,881 (1,500 files and 381
+ * folders); this is about 50 times that. A measure walks 100,000 entries
+ * in under half a second.
+ */
+export const CLONE_MAX_FILES = 100_000
+
 export interface PushOptions {
   readonly token?: string
   /** Basic-auth username sent with `token` (see gitCredentialUsername); defaults to `x-access-token`. */
@@ -92,7 +104,7 @@ export interface GitClientShape {
   /**
    * Clones `url` into `dest`, for a remote runbook. Fails with a GitError
    * when it runs past CLONE_DEADLINE_MS or `dest` holds more than
-   * CLONE_MAX_BYTES, having stopped git; git's error text is the first and
+   * CLONE_MAX_BYTES or CLONE_MAX_FILES, having stopped git; git's error text is the first and
    * last lines ERROR_TEXT_BOUNDS keeps.
    */
   readonly cloneSimple: (
