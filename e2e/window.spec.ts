@@ -72,13 +72,23 @@ test.describe("the rebuilt app's window", () => {
     await expect(page).toHaveTitle("Runbooks")
   })
 
-  test("refuses to run a string as code: eval, Function and an inline script", async ({
+  test("refuses to run a string as code: eval, Function and an inline script, under the one policy main sends, which has no 'unsafe-eval'", async ({
     launch,
   }) => {
     const { app } = await launch()
     const refused = await runAsPage(
       app,
       `(() => {
+        // Each refusal, as the page is told of it: what was refused, and under which policy, as the page got it.
+        window.violations = []
+        document.addEventListener("securitypolicyviolation", (event) =>
+          window.violations.push({
+            blocked: event.blockedURI,
+            directive: event.effectiveDirective,
+            disposition: event.disposition,
+            policy: event.originalPolicy,
+          }),
+        )
         const run = (code) => { try { code(); return "ran" } catch (error) { return error.constructor.name } }
         const inline = document.createElement("script")
         inline.textContent = "window.inlineRan = true"
@@ -87,10 +97,38 @@ test.describe("the rebuilt app's window", () => {
           eval: run(() => eval("1")),
           Function: run(() => new Function("return 1")),
           inlineScript: window.inlineRan === true ? "ran" : "refused",
+          policiesInMarkup: document.querySelectorAll('meta[http-equiv="Content-Security-Policy" i]').length,
         }
       })()`,
     )
-    expect(refused).toEqual({ eval: "EvalError", Function: "EvalError", inlineScript: "refused" })
+    expect(refused).toEqual({
+      eval: "EvalError",
+      Function: "EvalError",
+      inlineScript: "refused",
+      policiesInMarkup: 0,
+    })
+    // The page is told of each refusal in a task of its own, after it.
+    await expect.poll(() => runAsPage(app, "window.violations.length")).toBe(3)
+    const violations = (await runAsPage(app, "window.violations")) as ReadonlyArray<{
+      readonly blocked: string
+      readonly directive: string
+      readonly disposition: string
+      readonly policy: string
+    }>
+    expect(
+      violations
+        .map(({ blocked, directive, disposition }) => ({ blocked, directive, disposition }))
+        .sort((a, b) => a.blocked.localeCompare(b.blocked)),
+    ).toEqual([
+      { blocked: "eval", directive: "script-src", disposition: "enforce" },
+      { blocked: "eval", directive: "script-src", disposition: "enforce" },
+      { blocked: "inline", directive: "script-src-elem", disposition: "enforce" },
+    ])
+    // Done when: the policy the window got, main's header and the page's only one, has no 'unsafe-eval'.
+    const [policy, ...others] = new Set(violations.map((violation) => violation.policy))
+    expect({ others }).toEqual({ others: [] })
+    expect(policy).toMatch(/(^|; )script-src 'self'(;|$)/)
+    expect(policy).not.toContain("'unsafe-eval'")
   })
 
   test("styles its page from its own stylesheet, and refuses an inline one", async ({ launch }) => {
