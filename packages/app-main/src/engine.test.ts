@@ -63,6 +63,9 @@ interface ClientOptions {
   readonly startsAt?: number
 }
 
+/** The boilerplate CLI each engine here is given: a path in the test's folder, with nothing there. */
+const missingBoilerplate = () => path.join(folder, "no-boilerplate", "boilerplate")
+
 /** Runs `use` with a client of an app engine on the user data folder, which closes once it is done. */
 const withClient = <A>(
   use: (client: EngineClient) => Effect.Effect<A, unknown>,
@@ -72,7 +75,7 @@ const withClient = <A>(
   const program = Effect.scoped(Effect.flatMap(makeInProcessClient("person"), use)).pipe(
     Effect.provide(
       appEngine({
-        boilerplateBinary: "/app/resources/bin/boilerplate",
+        boilerplateBinary: missingBoilerplate(),
         userData: userData(),
         appVersion: "0.31.0",
         processEnvironment: { PATH: process.env["PATH"] ?? "/usr/bin:/bin", ...env },
@@ -99,6 +102,12 @@ const INPUTS_FIXTURE = path.resolve(
   "../../../blocks/inputs/testdata/end-to-end",
 )
 const CONFIG = Schema.decodeSync(BlockId)("config")
+
+/** Template's testdata: `vpc` renders a template folder with the boilerplate CLI. */
+const TEMPLATE_FIXTURE = path.resolve(
+  import.meta.dirname,
+  "../../../blocks/template/testdata/generate",
+)
 
 /** Opens the runbook in `fixture`, and trusts it as a person does. */
 const openTrusted = (client: EngineClient, fixture: string) =>
@@ -158,6 +167,21 @@ describe("the app's engine", () => {
     expect(await stateOf(false)).toMatchObject({
       _tag: "Unavailable",
       error: { kind: "providerFailed" },
+    })
+  })
+
+  it("renders a template with the boilerplate CLI it is given, never one on PATH", async () => {
+    const status = await withClient((client) =>
+      Effect.gen(function* () {
+        const session = yield* openTrusted(client, TEMPLATE_FIXTURE)
+        const target = { session, block: Schema.decodeSync(BlockId)("vpc") }
+        yield* client.RunBlock(target)
+        return (yield* client.WaitForBlock({ ...target, timeoutMillis: 10_000 })).block.status
+      }),
+    )
+    expect(status).toMatchObject({
+      _tag: "Failed",
+      error: { _tag: "TaskFailed", message: expect.stringContaining(`"${missingBoilerplate()}"`) },
     })
   })
 
