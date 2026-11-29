@@ -99,11 +99,10 @@ export const formOf = (p: GitPullRequestProps): FormSpec => {
         required: true,
         ...startingWith(p.prefilledPullRequestTitle),
       }),
-      field(
-        names.description,
-        `The ${noun.lower}'s description, in markdown.`,
-        startingWith(p.prefilledPullRequestDescription),
-      ),
+      field(names.description, `The ${noun.lower}'s description, in markdown.`, {
+        multiline: true,
+        ...startingWith(p.prefilledPullRequestDescription),
+      }),
       field(
         names.labels,
         `Labels to apply to the ${noun.lower}. They must already exist in the repository.`,

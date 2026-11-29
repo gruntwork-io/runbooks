@@ -159,7 +159,11 @@ describe("GitPullRequest's form", () => {
     )
     const byName = new Map(form.fields.map((f) => [f.name, f]))
     expect(byName.get("PRTitle")).toMatchObject({ default: "Add the VPC", required: true })
-    expect(byName.get("PRDescription")?.default).toBe("## Summary\n- a VPC")
+    expect(byName.get("PRDescription")).toMatchObject({
+      default: "## Summary\n- a VPC",
+      multiline: true,
+    })
+    expect(byName.get("PRTitle")).not.toHaveProperty("multiline")
     expect(byName.get("labels")).toMatchObject({ type: "list", default: ["infra", "vpc"] })
     expect(byName.get("branchName")).toMatchObject({
       default: "add-vpc",

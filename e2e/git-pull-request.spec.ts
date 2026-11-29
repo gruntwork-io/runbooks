@@ -161,6 +161,10 @@ test.describe("GitPullRequest in the window", () => {
       // The form: the request, then the commit's settings, folded.
       await expect(pr.locator(".form-label")).toHaveText(["PR Title*", "PR Description", "Labels"])
       await expect(pr.getByRole("textbox", { name: "PR Title" })).toHaveValue("Add the VPC module")
+      // The description is a box of several lines, which keeps the prop's \n.
+      await expect(pr.getByRole("textbox", { name: "PR Description" })).toHaveValue(
+        "## Summary\n- Adds the VPC module",
+      )
       await expect(pr.getByRole("button", { name: "Customize commit" })).toHaveAttribute(
         "aria-expanded",
         "false",
