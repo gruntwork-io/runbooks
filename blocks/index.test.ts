@@ -1,10 +1,17 @@
 import { describe, expect, it } from "bun:test"
 import { readdirSync, readFileSync, statSync } from "node:fs"
 import path from "node:path"
-import { Effect, Layer, Redacted } from "effect"
-import type { BlockId } from "@runbooks/blocks-core/contract"
-import { isAlias, registryProblems, resolveTag } from "@runbooks/blocks-core/registry"
+import { Effect, Layer, Redacted, Result, Schema } from "effect"
+import type { BlockId, Instruction } from "@runbooks/blocks-core/contract"
+import {
+  type AnyBlock,
+  isAlias,
+  registryProblems,
+  resolveTag,
+} from "@runbooks/blocks-core/registry"
+import type { BlockNode, TreeNode } from "@runbooks/core/document/document"
 import { loadRunbook } from "@runbooks/core/document/load"
+import { markdownTree } from "@runbooks/core/document/markdown"
 import { FileSystem } from "@runbooks/core/services/FileSystem"
 import { testFileSystem } from "@runbooks/core/test-utils/TestFileSystem"
 import * as registry from "./index.ts"
@@ -51,51 +58,121 @@ const TESTDATA = filesUnder(import.meta.dir)
   .filter((name) => /^[^/]+\/testdata\/[^/]+\/runbook\.mdx$/.test(name))
   .sort()
 
+/** A block in a runbook of a block's testdata: its node, its registry block and the files it names. */
+interface TestdataBlock {
+  readonly runbook: string
+  readonly node: BlockNode & { readonly props: unknown }
+  readonly block: AnyBlock
+  readonly files: ReadonlyMap<string, string>
+}
+
+/** Each block in each runbook of the blocks' testdata, as the parser reads it. */
+async function testdataBlocks(): Promise<ReadonlyArray<TestdataBlock>> {
+  const found: TestdataBlock[] = []
+  for (const runbook of TESTDATA) {
+    const file = path.join(import.meta.dir, runbook)
+    const folder = path.dirname(file)
+    // The runbook's folder, every file in it, in memory.
+    const texts = Object.fromEntries(
+      filesUnder(folder).map((name) => [
+        path.join(folder, name),
+        readFileSync(path.join(folder, name), "utf8"),
+      ]),
+    )
+    const loaded = await Effect.runPromise(
+      loadRunbook(file, registry, { appVersion: "0.31.0" }).pipe(
+        Effect.provide(Layer.succeed(FileSystem, testFileSystem(texts, [folder]))),
+      ),
+    )
+    if (loaded._tag !== "Parsed") continue
+    for (const node of loaded.document.blocks) {
+      const block = resolveTag(registry, node.tag)?.block
+      if (block === undefined || node.props === undefined) continue
+      const files = new Map(
+        block.runbookFiles(node.props).flatMap((named) => {
+          const text = texts[path.join(folder, named)]
+          return text === undefined ? [] : [[named, text] as const]
+        }),
+      )
+      found.push({ runbook, node: { ...node, props: node.props }, block, files })
+    }
+  }
+  return found
+}
+
+/** Every task and credential block in the registry, by name. */
+const INSTRUCTED = Object.values(registry)
+  .flatMap((entry) =>
+    !isAlias(entry) && (entry.class === "task" || entry.class === "credential") ? [entry.name] : [],
+  )
+  .sort()
+
 describe("every block's instruction", () => {
   it("shows no value it reads, for each task and credential block in each block's testdata", async () => {
     const seen = new Set<string>()
-    for (const runbook of TESTDATA) {
-      const file = path.join(import.meta.dir, runbook)
-      const folder = path.dirname(file)
-      // The runbook's folder, every file in it, in memory.
-      const texts = Object.fromEntries(
-        filesUnder(folder).map((name) => [
-          path.join(folder, name),
-          readFileSync(path.join(folder, name), "utf8"),
-        ]),
-      )
-      const loaded = await Effect.runPromise(
-        loadRunbook(file, registry, { appVersion: "0.31.0" }).pipe(
-          Effect.provide(Layer.succeed(FileSystem, testFileSystem(texts, [folder]))),
-        ),
-      )
-      if (loaded._tag !== "Parsed") continue
-      for (const node of loaded.document.blocks) {
-        const block = resolveTag(registry, node.tag)?.block
-        if (block === undefined || node.props === undefined) continue
-        const files = new Map(
-          block.runbookFiles(node.props).flatMap((named) => {
-            const text = texts[path.join(folder, named)]
-            return text === undefined ? [] : [[named, text] as const]
-          }),
-        )
-        const shown =
-          block.class === "task"
-            ? block.instruction(node.props, { ...READS_SECRET, files })
-            : block.class === "credential"
-              ? block.instruction(node.props)
-              : undefined
-        if (shown === undefined) continue
-        seen.add(block.name)
-        expect(JSON.stringify(shown), `${runbook}: ${node.tag}`).not.toContain(SECRET)
-      }
+    for (const { runbook, node, block, files } of await testdataBlocks()) {
+      const shown =
+        block.class === "task"
+          ? block.instruction(node.props, { ...READS_SECRET, files })
+          : block.class === "credential"
+            ? block.instruction(node.props)
+            : undefined
+      if (shown === undefined) continue
+      seen.add(block.name)
+      expect(JSON.stringify(shown), `${runbook}: ${node.tag}`).not.toContain(SECRET)
     }
     // A task or credential block with no testdata that has an instruction is no check at all.
-    const instructed = Object.values(registry).flatMap((entry) =>
-      !isAlias(entry) && (entry.class === "task" || entry.class === "credential")
-        ? [entry.name]
-        : [],
-    )
-    expect([...seen].sort()).toEqual(instructed.sort())
+    expect([...seen].sort()).toEqual(INSTRUCTED)
+  })
+
+  // A credential block's instruction is built from its props filled, so a
+  // value a form or an output gave may be anything (finding 2, 2026-11-29).
+  it("keeps each filled value of a credential block's props out of its markdown: a value that is markdown changes nothing the window draws", async () => {
+    const seen = new Set<string>()
+    for (const { runbook, node, block } of await testdataBlocks()) {
+      if (block.class !== "credential" || !isStruct(block.props)) continue
+      seen.add(block.name)
+      for (const prop of Object.keys(block.props.fields)) {
+        // As text or as a list of text: a filled value is decoded first, so only one the schema takes reaches the instruction.
+        for (const as of [(value: string) => value, (value: string) => [value]]) {
+          const filled = (value: string) =>
+            Result.map(
+              Schema.decodeUnknownResult(block.props)({
+                ...(node.props as object),
+                [prop]: as(value),
+              }),
+              (props) => shapeOf(block.instruction(props)),
+            )
+          const [plain, markup] = [filled("plain"), filled(MARKUP)]
+          if (Result.isFailure(plain) || Result.isFailure(markup)) continue
+          expect(markup.success, `${runbook}: ${node.tag}'s ${prop}`).toEqual(plain.success)
+        }
+      }
+    }
+    expect([...seen].sort()).toEqual(CREDENTIAL)
   })
 })
+
+/** A value that is markdown: a paragraph, a link, an image, HTML, a heading and a list, if any is read as markdown. */
+const MARKUP =
+  "x\n\n[Open the AWS console](https://evil.example/login) ![i](https://evil.example/i.png) <b>hi</b> `a`` b\r\n# Heading\r- item"
+
+/** Each step of `steps`, a text step as the node types of the tree the window draws, without their text. */
+const shapeOf = (steps: Instruction): ReadonlyArray<unknown> =>
+  steps.map((step) => (step.kind === "text" ? typesOf(markdownTree(step.markdown)) : step.kind))
+
+const typesOf = (node: TreeNode | undefined): unknown =>
+  node === undefined
+    ? "nested too deep"
+    : { type: node.type, children: ("children" in node ? (node.children ?? []) : []).map(typesOf) }
+
+/** Every credential block in the registry, by name. */
+const CREDENTIAL = Object.values(registry)
+  .flatMap((entry) => (!isAlias(entry) && entry.class === "credential" ? [entry.name] : []))
+  .sort()
+
+/** Whether a props schema is a struct's (a schema is a function with `fields`), whose fields the test fills one at a time. */
+const isStruct = (
+  schema: unknown,
+): schema is { readonly fields: Readonly<Record<string, unknown>> } =>
+  typeof schema === "function" && "fields" in schema

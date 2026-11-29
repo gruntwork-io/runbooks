@@ -1,0 +1,37 @@
+version: 1
+settings:
+  use_temp_working_dir: true
+  timeout: 1m
+tests:
+  - name: misconfigured
+    steps:
+      - block: untitled
+        expect: config_error
+        error_contains: "<GoogleAuth> needs the `title` prop."
+      - block: blank
+        expect: config_error
+        error_contains: "the `title` prop of <GoogleAuth>: it holds no text"
+      - block: two_blocks
+        expect: config_error
+        error_contains: "it names more than one block"
+      - block: no_detection
+        expect: config_error
+        error_contains: "detectCredentials"
+      - block: bad_prefix
+        expect: config_error
+        error_contains: "a prefix is upper-case letters, digits and `_`"
+      - block: half_a_client
+        expect: config_error
+        error_contains: "oauthClientId needs oauthClientSecret"
+      - block: two_clients
+        expect: config_error
+        error_contains: "give oauthClientId and oauthClientSecret, or oauthClientFile, not both"
+      - block: misspelled
+        expect: config_error
+        error_contains: 'names "impersonate_ss", and no block has that id'
+      - block: from_form
+        expect: config_error
+        error_contains: 'names <Inputs id="config">, which doesn''t run'
+      - block: from_sign_in
+        expect: config_error
+        error_contains: 'names <GoogleAuth id="off">, which doesn''t run'

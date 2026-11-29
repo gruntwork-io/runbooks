@@ -38,6 +38,7 @@ import {
   defineCredential,
   type DetectSource,
   requiredTitle,
+  inlineCode,
   type InstructionStep,
 } from "@runbooks/blocks-core/contract"
 
@@ -123,26 +124,18 @@ export const request = (p: AwsAuthProps): CredentialRequest => {
   }
 }
 
-/** `text` as inline code, in a fence longer than any run of backticks in it. */
-const code = (text: string): string => {
-  const longest = Math.max(0, ...Array.from(text.matchAll(/`+/g), (run) => run[0].length))
-  const fence = "`".repeat(longest + 1)
-  const pad = text.startsWith("`") || text.endsWith("`") ? " " : ""
-  return `${fence}${pad}${text}${pad}${fence}`
-}
-
 /** Instruction mode's "Log into AWS", with the SSO details to sign in by hand. */
 export const instruction = (p: AwsAuthProps): ReadonlyArray<InstructionStep> => {
   const hints = [
     ["SSO start URL", p.ssoStartUrl],
     ["SSO region", p.ssoRegion],
     ["Role", p.ssoRoleName],
-  ].flatMap(([label, value]) => (value ? [`- ${label}: ${code(value)}`] : []))
+  ].flatMap(([label, value]) => (value ? [`- ${label}: ${inlineCode(value)}`] : []))
   return [
     {
       kind: "text",
       markdown: p.ssoAccountId
-        ? `Log into AWS in the ${code(p.ssoAccountId)} account.`
+        ? `Log into AWS in the ${inlineCode(p.ssoAccountId)} account.`
         : "Log into AWS.",
     },
     ...(hints.length === 0 ? [] : [{ kind: "text" as const, markdown: hints.join("\n") }]),

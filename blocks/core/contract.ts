@@ -227,6 +227,22 @@ export type InstructionStep =
   | { readonly kind: "link"; readonly label: string; readonly url: string }
 export type Instruction = ReadonlyArray<InstructionStep>
 
+/**
+ * `written` as inline code in a text step's markdown: on one line, in a
+ * fence longer than any run of backticks in it. A value filled into an
+ * instruction may hold line breaks, and a blank line would end the code and
+ * start a paragraph of the value's own markdown, such as a link: each line
+ * ending becomes a space. Every block that puts a value in a text step
+ * uses it.
+ */
+export const inlineCode = (written: string): string => {
+  const text = written.replace(/\r\n|\r|\n/g, " ")
+  const longest = Math.max(0, ...Array.from(text.matchAll(/`+/g), (run) => run[0].length))
+  const fence = "`".repeat(longest + 1)
+  const pad = text.startsWith("`") || text.endsWith("`") ? " " : ""
+  return `${fence}${pad}${text}${pad}${fence}`
+}
+
 interface BlockBase<P> {
   /** The MDX tag. */
   readonly name: string
