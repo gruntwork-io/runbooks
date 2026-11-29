@@ -2,7 +2,7 @@
 
 `runbooks test` and the app's dev mode (RUNBOOKS_FAKE_CREDENTIALS=1) sign these blocks in against the fake Google provider (`blocks/google-auth/fake.ts`). None looks for credentials, so the person signs in.
 
-`key` opens on the **Service Account Key** tab. The fake's key, `fake-google-key-0001`, signs it in as a service account that comes with its project.
+`key` opens on the **Service Account Key** tab, its project filled in. The fake's service account key signs it in as a service account that comes with that project. The window's tests check that no message the window gets holds the key, so this page doesn't name it.
 
 <GoogleAuth
   id="key"
