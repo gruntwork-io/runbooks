@@ -53,6 +53,11 @@ interface Checkout {
   readonly top?: string
   /** What `git rev-parse --show-toplevel` finds: nothing, for a folder that is no checkout. */
   readonly repository?: false
+  /**
+   * The config git reads there, each entry's scope, key and value, as
+   * `git config --list --show-scope` gives them, or a config git can't read.
+   */
+  readonly config?: ReadonlyArray<readonly [string, string, string]> | "unreadable"
 }
 
 /** What the fake git is: the version it says, the remotes it reaches, the checkouts already there. */
@@ -92,7 +97,7 @@ const fakeGit = (fs: ReturnType<typeof testFileSystem>, world: World) => {
     exitCode = 0,
     stderr: ReadonlyArray<string> = [],
   ) => ({ stdout, stderr, exitCode }) as const
-  const respond = (args: ReadonlyArray<string>) =>
+  const respond = (args: ReadonlyArray<string>, cwd: string | undefined) =>
     Effect.gen(function* () {
       if (args[0] === "--version") return answer([world.version ?? "git version 2.54.0"])
       if (args[0] === "clone") {
@@ -113,7 +118,14 @@ const fakeGit = (fs: ReturnType<typeof testFileSystem>, world: World) => {
         cloned.set(dest, remote)
         return answer([], 0, [`Cloning into '${dest}'...`])
       }
-      if (args[0] === "config") return answer([], 1)
+      if (args[0] === "config") {
+        // `--list --show-scope -z`: `<scope>\0<key>\n<value>\0` each, read back as lines.
+        const config = world.checkouts?.[fromWorking(cwd ?? "")]?.config ?? []
+        if (config === "unreadable")
+          return answer([], 128, ["fatal: bad config line 1 in file .git/config"])
+        const text = config.map(([scope, key, value]) => `${scope}\0${key}\n${value}\0`).join("")
+        return answer(text === "" ? [] : text.split("\n"))
+      }
       if (args[0] !== "-C") return answer([], 0)
       const folder = args[1] ?? ""
       const rest = args.slice(2).join(" ")
@@ -152,7 +164,7 @@ const fakeGit = (fs: ReturnType<typeof testFileSystem>, world: World) => {
       Effect.gen(function* () {
         if (command !== "git") return yield* Effect.die(new Error(`spawned ${command}, not git`))
         spawns.push({ args, env: options?.env ?? {}, cwd: options?.cwd })
-        const { stdout, stderr, exitCode } = yield* respond(args)
+        const { stdout, stderr, exitCode } = yield* respond(args, options?.cwd)
         const stopped = yield* Deferred.make<number>()
         const lines: OutputLine[] = [
           ...stdout.map((line) => ({ line, source: "stdout" as const })),
@@ -910,6 +922,40 @@ describe("a local checkout", () => {
     }
   })
 
+  it("runs the checkout's git with no hook, filter or credential helper its own config names", async () => {
+    const spawns = await withSession(
+      LOCAL,
+      (s) => Effect.andThen(made(s), Effect.as(s.run("c"), s.spawns)),
+      {
+        checkouts: {
+          "infra-live": {
+            remotes: { origin: REPO_URL },
+            config: [
+              ["global", "user.name", "You"],
+              ["local", "core.hookspath", ".githooks"],
+              ["local", "filter.planted.clean", "./clean.sh"],
+              ["local", "credential.helper", "!./helper.sh"],
+            ],
+          },
+        },
+      },
+    )
+    // The checkout's config is read in it before any git runs there.
+    const read = spawns.findIndex((g) => g.args[0] === "config")
+    const first = spawns.findIndex((g) => g.args[0] === "-C")
+    expect(read).toBeGreaterThanOrEqual(0)
+    expect(spawns[read]?.cwd).toEndWith("/infra-live")
+    expect(read).toBeLessThan(first)
+    const inside = spawns.filter((g) => g.args[0] === "-C")
+    expect(inside.length).toBeGreaterThanOrEqual(4)
+    for (const { args, env } of inside) {
+      expect(lastValue(env, "core.hooksPath"), args.join(" ")).toBe("/dev/null")
+      expect(lastValue(env, "filter.planted.clean"), args.join(" ")).toBe("")
+      expect(lastValue(env, "filter.planted.required"), args.join(" ")).toBe("true")
+      expect(lastValue(env, "credential.helper"), args.join(" ")).toBe("")
+    }
+  })
+
   it("refuses a folder that isn't there, a file, a folder that is no checkout, and one inside a checkout", async () => {
     for (const [setup, checkout, message] of [
       ["none", {}, "There is no folder infra-live in the session's working folder"],
@@ -920,6 +966,11 @@ describe("a local checkout", () => {
         "infra-live is not a git checkout: git finds no repository there.",
       ],
       ["folder", { top: "infra" }, "infra-live is a folder inside the checkout at"],
+      [
+        "folder",
+        { config: "unreadable" },
+        "git could not read the config in infra-live, so Runbooks can't run git there.",
+      ],
     ] as const) {
       const ended = await withSession(
         LOCAL,
