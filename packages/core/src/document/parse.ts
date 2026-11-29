@@ -665,13 +665,14 @@ class Parse {
       index,
       block,
       children,
-      this.decodeShared(index, shared, aliases, written, span, where),
+      this.decodeShared(index, shared, aliases, written, span, where, own),
     )
     // Every problem, so an author fixes them all at once.
     const props = Schema.decodeUnknownResult(block.props)(input, { errors: "all" })
     if (Result.isFailure(props)) {
       // YAML that did not parse is already reported; its prop's absence is not news.
-      const skip = yamlRead ? undefined : childrenProp
+      const skip =
+        yamlRead || childrenProp === undefined ? new Set<string>() : new Set([childrenProp])
       this.badProps(index, props.failure.issue, written, span, where, childrenProp, skip)
     } else {
       for (const file of block.runbookFiles(props.success)) {
@@ -1029,10 +1030,12 @@ class Parse {
     written: ReadonlyMap<string, Written>,
     span: Span,
     where: { readonly tag: string; readonly id?: string },
+    own: ReadonlySet<string> | undefined,
   ): SharedProps {
     const decoded = Schema.decodeUnknownResult(SharedProps)(shared)
     if (Result.isFailure(decoded)) {
-      this.badProps(index, decoded.failure.issue, written, span, where, undefined)
+      // A shared prop the block has its own of is reported with the block's own props, once.
+      this.badProps(index, decoded.failure.issue, written, span, where, undefined, own)
       return {}
     }
     for (const [key, capability] of SHARED_REFERENCES) {
@@ -1075,7 +1078,7 @@ class Parse {
     fallback: Span,
     where: { readonly tag: string; readonly id?: string },
     childrenProp: string | undefined,
-    skip?: string,
+    skip: ReadonlySet<string> = new Set(),
   ): void {
     const byProp = new Map<string, string[]>()
     const yaml = this.yamlRead.get(index)
@@ -1085,7 +1088,7 @@ class Parse {
       const prop = head ?? ""
       const at = rest.length > 0 ? ` (at ${rest.join(".")})` : ""
       // In YAML children, each problem is an error of its own, at its own line.
-      if (prop === childrenProp && yaml !== undefined && prop !== skip) {
+      if (prop === childrenProp && yaml !== undefined && !skip.has(prop)) {
         const offset = nodeAt(yaml.doc.contents, keys.slice(1))?.range?.[0] ?? 0
         const { line, col } = yaml.lines.linePos(offset)
         this.error(
@@ -1099,7 +1102,7 @@ class Parse {
       byProp.set(prop, [...(byProp.get(prop) ?? []), `${message}${at}`])
     }
     for (const [prop, messages] of byProp) {
-      if (prop === skip) continue
+      if (skip.has(prop)) continue
       // The YAML children's prop written as an attribute is ignored, so it is not written.
       const value = prop === childrenProp ? undefined : written.get(prop)
       const missing = value === undefined && messages.every((m) => m === "Missing key")

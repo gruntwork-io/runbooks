@@ -366,6 +366,21 @@ describe("parseRunbook", () => {
       ])
     })
 
+    it("reports a refused prop once when the block has its own and it is a shared prop too", () => {
+      expect(brief(errors('<Note description={42} type="nope" />'))).toEqual([
+        ["badProp", 1, "the `description` prop of <Note>: Expected string"],
+        [
+          "badProp",
+          1,
+          'the `type` prop of <Note>: Expected "note" | "info" | "warning" | "danger"',
+        ],
+      ])
+      // A block without its own reports it from the shared props.
+      expect(brief(errors('<Run id="a" command="ls" title={42} />'))).toEqual([
+        ["badProp", 1, "the `title` prop of <Run>: Expected string"],
+      ])
+    })
+
     it("refuses a duplicate id, and names the first block's line", () => {
       const found = brief(
         errors(
