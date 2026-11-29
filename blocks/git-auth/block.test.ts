@@ -317,6 +317,12 @@ describe("GitAuth's props, as the parser reports them", () => {
     ).toEqual([])
   })
 
+  it("checks a host with an unclosed {{ as written: it reads no value", () => {
+    const errors = errorsIn('<GitHubAuth id="gh" title="t" host="{{ .inputs.Host" />')
+    expect(errors.map(({ prop }) => prop)).toEqual(["host"])
+    expect(errors[0]?.message).toContain("not a GitHub host")
+  })
+
   it("refuses two block sources, and a prefix the provider can't read", () => {
     expect(
       errorsIn(

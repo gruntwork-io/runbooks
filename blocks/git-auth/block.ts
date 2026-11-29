@@ -42,6 +42,7 @@ import {
   type OutputDecls,
   requiredTitle,
 } from "@runbooks/blocks-core/contract"
+import { isTemplateString } from "@runbooks/core/domain/boilerplate/templateString"
 import { ENV_PREFIX_PATTERN } from "@runbooks/core/domain/env-prefix"
 import {
   DEFAULT_GITHUB_HOST,
@@ -89,13 +90,6 @@ const Source = Schema.Union([
   Schema.Struct({ env: Schema.Struct({ prefix: Schema.optionalKey(Prefix) }) }),
   Schema.Struct({ block: BlockId }),
 ])
-
-/**
- * Whether a prop as written reads a value, `{{ .inputs.Host }}`: it is
- * checked once filled, when the engine decodes the filled props, and a
- * value that fails is the block's PropError, not a configuration error.
- */
-const reads = (text: string): boolean => text.includes("{{")
 
 /** Text with something in it, trimmed, or undefined for none: a blank prop sets nothing, as today. */
 const given = (text: string | undefined): string | undefined => {
@@ -170,7 +164,10 @@ const GitAuthProps = Schema.Struct({
             },
           ]
         : instanceUrl !== undefined &&
-            !reads(instanceUrl) &&
+            // A prop that reads a value, `{{ .inputs.Host }}`, is checked once
+            // filled, when the engine decodes the filled props: a value that
+            // fails is the block's PropError, not a configuration error.
+            !isTemplateString(instanceUrl) &&
             normalizeHost("gitlab", instanceUrl) === undefined
           ? [
               {
@@ -181,7 +178,7 @@ const GitAuthProps = Schema.Struct({
           : []),
       ...(instanceUrl === undefined &&
       host !== undefined &&
-      !reads(host) &&
+      !isTemplateString(host) &&
       normalizeHost(start, host) === undefined
         ? [
             {
