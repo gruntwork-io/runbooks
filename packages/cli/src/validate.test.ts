@@ -383,9 +383,16 @@ describe("the runbooks command line", () => {
     expect(run.stdout).toContain("--output")
   })
 
-  it("fails open, which is not built yet", async () => {
-    const run = await runCliForTest(["open"], { registry: TOY_REGISTRY, cwd: folder.path })
-    expect(run.code).toBe(EXIT.failure)
-    expect(run.stderr).toContain("runbooks open is not built yet")
+  // Review of rebuild/main at ea085423, finding 46: it said open "lands with phase 3".
+  it("fails open, which is not built yet, saying how to open a runbook instead", async () => {
+    for (const argv of [["open"], ["open", "./runbook"], ["./runbook"]]) {
+      const run = await runCliForTest(argv, { registry: TOY_REGISTRY, cwd: folder.path })
+      expect({ argv, code: run.code, stderr: run.stderr.trim() }).toEqual({
+        argv,
+        code: EXIT.failure,
+        stderr:
+          "runbooks open is not built yet: start the Runbooks app with the runbook's path on its command line.",
+      })
+    }
   })
 })
