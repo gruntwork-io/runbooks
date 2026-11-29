@@ -1,6 +1,11 @@
 /**
  * `runbooks mcp [<runbook>...]`, headless: an engine of its own, and the
- * MCP tools served on stdio, each call sent as an agent.
+ * MCP tools served on stdio, each call sent as an agent. With `--app`, the
+ * same tools, each call forwarded to the running app (`serveAppOnStdio`),
+ * found by its user data folder: `--user-data-dir`, or the folder the app
+ * keeps when started without one.
+ *
+ * Headless:
  *
  * - The runbooks named are opened and trusted as the person who ran the
  *   command: the command line is their approval, so the agent may run their
@@ -23,6 +28,7 @@ import { serveEngine } from "@runbooks/core/handlers"
 import { makeInProcessClient } from "@runbooks/core/inProcess"
 import { FileSystem } from "@runbooks/core/services/FileSystem"
 import { NoSavedSessions } from "@runbooks/core/sessionStore"
+import { defaultAppUserData, serveAppOnStdio } from "@runbooks/platform-node/mcp/forward"
 import { serveOnStdio, type StdioStreams } from "@runbooks/platform-node/mcp/stdio"
 import { describeFailure } from "./cliFailure.ts"
 import { problemLines, shownPath } from "./configProblems.ts"
@@ -100,9 +106,28 @@ const openTrusted = <R extends Registry>(runbooks: ReadonlyArray<string>, option
   })
 
 /**
- * Runs `runbooks mcp` headless. True when it served until the agent closed
- * stdin or Ctrl-C; false, with why on stderr, when it could not start or
- * the engine failed.
+ * `runbooks mcp --app`: forwards to the app until the agent closes stdin
+ * or Ctrl-C. With the app not running, or agent access off, it serves all
+ * the same, and each call says so.
+ */
+const forwardToApp = <R extends Registry>(args: McpArgs, options: McpOptions<R>) =>
+  Effect.gen(function* () {
+    const userData =
+      args.userDataDir._tag === "Some"
+        ? path.resolve(options.cwd, args.userDataDir.value)
+        : defaultAppUserData(options.env)
+    yield* Console.error(`Serving the Runbooks MCP tools on stdio, for the app in ${userData}.`)
+    yield* Effect.raceFirst(
+      serveAppOnStdio(userData, options.appVersion, options.stdio),
+      options.interrupted,
+    )
+    return true
+  })
+
+/**
+ * Runs `runbooks mcp`. True when it served until the agent closed stdin or
+ * Ctrl-C; false, with why on stderr, when it could not start or the engine
+ * failed.
  */
 export const mcp = <R extends Registry>(
   args: McpArgs,
@@ -110,8 +135,14 @@ export const mcp = <R extends Registry>(
 ): Effect.Effect<boolean, never, Services<R>> =>
   Effect.gen(function* () {
     if (args.app)
+      return args.runbooks.length > 0
+        ? yield* notStarted(
+            "runbooks mcp --app serves the app's own sessions and opens no runbook: open these in the app.",
+          )
+        : yield* forwardToApp(args, options)
+    if (args.userDataDir._tag === "Some")
       return yield* notStarted(
-        "runbooks mcp --app serves the app's own sessions and opens no runbook: open these in the app.",
+        "runbooks mcp --user-data-dir names the app's folder, so it goes with --app.",
       )
     const runbooks =
       args.runbooks.length === 0

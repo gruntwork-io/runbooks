@@ -1,8 +1,9 @@
 /**
- * The MCP tools over an engine client, as contract.ts says: each in
- * `TOOLS`, with its command's payload as its input schema and its
- * command's success as its result. The client's origin is the caller's;
- * nothing here chooses one.
+ * The MCP tools, as contract.ts says: each in `TOOLS`, with its command's
+ * payload as its input schema and its command's success as its result.
+ * `makeMcpServer` answers each call with an engine client, whose origin
+ * is the caller's: nothing here chooses one. `makeToolServer` answers them
+ * another way, as `runbooks mcp --app` does with the app's answers.
  */
 import {
   type CallToolResult,
@@ -94,6 +95,24 @@ const answer = (structured: Record<string, unknown>, isError: boolean): CallTool
   }
 }
 
+/** The tool error for `fault`. */
+export const faultAnswer = (fault: McpFault): CallToolResult => answer({ error: fault }, true)
+
+/** How a server answers a tool's call, by the command it names. */
+export type ToolCall = (
+  tag: AgentCommand,
+  args: unknown,
+  signal: AbortSignal,
+) => Promise<CallToolResult>
+
+/** Each tool's command and schemas, from EngineProtocol. */
+const COMMANDS = (Object.keys(TOOLS) as Array<AgentCommand>).map((tag) => {
+  const rpc: Schemas | undefined = EngineProtocol.requests.get(tag)
+  if (rpc === undefined || RpcSchema.isStreamSchema(rpc.successSchema))
+    throw new Error(`TOOLS names ${tag}, which is not a unary command of EngineProtocol`)
+  return [tag, rpc] as const
+})
+
 /**
  * One tool's call: the command, sent by `client`, its success encoded as
  * the protocol encodes it, and its typed error as a tool error. Anything
@@ -129,6 +148,15 @@ function callOf(client: EngineClient, rpc: Schemas, tag: AgentCommand) {
  * Connect it to one transport.
  */
 export function makeMcpServer(client: EngineClient, version: string): McpServer {
+  const calls = new Map(COMMANDS.map(([tag, rpc]) => [tag, callOf(client, rpc, tag)]))
+  return makeToolServer((tag, args, signal) => calls.get(tag)!(args, signal), version)
+}
+
+/**
+ * An MCP server with every tool, each call answered by `call` once its
+ * arguments decode. Connect it to one transport.
+ */
+export function makeToolServer(call: ToolCall, version: string): McpServer {
   const server = new McpServer(
     { name: "runbooks", version },
     {
@@ -137,12 +165,8 @@ export function makeMcpServer(client: EngineClient, version: string): McpServer 
       maxToolInputElements: MCP_LIMITS.maxArgumentElements,
     },
   )
-  for (const tag of Object.keys(TOOLS) as Array<AgentCommand>) {
-    const rpc: Schemas | undefined = EngineProtocol.requests.get(tag)
-    if (rpc === undefined || RpcSchema.isStreamSchema(rpc.successSchema))
-      throw new Error(`TOOLS names ${tag}, which is not a unary command of EngineProtocol`)
+  for (const [tag, rpc] of COMMANDS) {
     const { name, title, description, hints } = TOOLS[tag]
-    const call = callOf(client, rpc, tag)
     server.registerTool(
       name,
       {
@@ -152,7 +176,7 @@ export function makeMcpServer(client: EngineClient, version: string): McpServer 
         outputSchema: standardOf(Schema.Struct({ result: rpc.successSchema }), false),
         annotations: { title, ...hints },
       },
-      (args, ctx) => call(args, ctx.mcpReq.signal),
+      (args, ctx) => call(tag, args, ctx.mcpReq.signal),
     )
   }
   return server

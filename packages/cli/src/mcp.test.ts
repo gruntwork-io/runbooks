@@ -4,7 +4,12 @@ import { cpSync, mkdirSync, readdirSync, readFileSync, realpathSync, writeFileSy
 import path from "node:path"
 import { Client } from "@modelcontextprotocol/client"
 import { StdioClientTransport } from "@modelcontextprotocol/client/stdio"
+import { Effect, Exit, Scope } from "effect"
 import * as registry from "@runbooks/blocks"
+import type { EngineClient, SettingsView } from "@runbooks/core/protocol"
+import { DEFAULT_SETTINGS } from "@runbooks/core/settings"
+import { ENDPOINT_FILE } from "@runbooks/platform-node/mcp/contract"
+import { listen } from "@runbooks/platform-node/mcp/listener"
 import { runCliForTest, tempFolder } from "./test-utils/runCliForTest.ts"
 
 // `runbooks mcp` as an agent's host starts it: the binary, over the
@@ -176,6 +181,72 @@ describe("runbooks mcp, headless", () => {
   }, 60_000)
 })
 
+describe("runbooks mcp --app", () => {
+  /** An MCP client of `runbooks mcp` started with `args` and `env`, and what it writes to stderr. */
+  const agentOf = async (args: ReadonlyArray<string>, env: Record<string, string> = {}) => {
+    const transport = new StdioClientTransport({
+      command: process.execPath,
+      args: [MAIN, "mcp", ...args],
+      env: { ...ENV(), ...env },
+      cwd: folder.path,
+      stderr: "pipe",
+    })
+    const stderr: string[] = []
+    transport.stderr?.on("data", (chunk: Buffer) => stderr.push(chunk.toString()))
+    const mcp = new Client({ name: "test", version: "0.0.0" })
+    await mcp.connect(transport)
+    return { mcp, stderr: () => stderr.join("") }
+  }
+
+  it("serves the tools with no app serving agents, each call saying so", async () => {
+    const appFolder = path.join(realpathSync(folder.path), "app data")
+    mkdirSync(appFolder)
+    const agent = await agentOf([], { RUNBOOKS_APP: "1", RUNBOOKS_USER_DATA_DIR: appFolder })
+    try {
+      const { tools } = await agent.mcp.listTools()
+      expect(tools.map((tool) => tool.name)).toContain("run_block")
+      const settings = await agent.mcp.callTool({ name: "get_settings", arguments: {} })
+      expect(settings.isError).toBe(true)
+      expect(settings.structuredContent).toMatchObject({ error: { _tag: "AppUnavailable" } })
+      expect(JSON.stringify(settings.structuredContent)).toContain(
+        path.join(appFolder, ENDPOINT_FILE),
+      )
+      expect(agent.stderr()).toContain(
+        `Serving the Runbooks MCP tools on stdio, for the app in ${appFolder}.`,
+      )
+    } finally {
+      await agent.mcp.close()
+    }
+  }, 30_000)
+
+  it("forwards each call to the app whose folder --user-data-dir names", async () => {
+    const appFolder = path.join(realpathSync(folder.path), "app data")
+    mkdirSync(appFolder)
+    const view: SettingsView = { settings: DEFAULT_SETTINGS, file: "/settings.json", problems: [] }
+    const app = { GetSettings: () => Effect.succeed(view) } as unknown as EngineClient
+    const scope = Effect.runSync(Scope.make())
+    await Effect.runPromise(
+      Scope.provide(
+        listen({ port: 0, token: "t0ken", client: app, version: "0.31.0", userData: appFolder }),
+        scope,
+      ),
+    )
+    try {
+      const agent = await agentOf(["--app", "--user-data-dir", "app data"])
+      try {
+        const settings = await agent.mcp.callTool({ name: "get_settings", arguments: {} })
+        expect(settings.isError ?? false).toBe(false)
+        expect(settings.structuredContent).toEqual({ result: view })
+        expect(agent.stderr()).toContain(`for the app in ${appFolder}.`)
+      } finally {
+        await agent.mcp.close()
+      }
+    } finally {
+      await Effect.runPromise(Scope.close(scope, Exit.void))
+    }
+  }, 30_000)
+})
+
 describe("runbooks mcp, refused", () => {
   it("refuses runbooks with --app: the app's sessions are the person's", async () => {
     const ran = await runCliForTest(["mcp", "--app", runbook], { registry, cwd: folder.path })
@@ -185,9 +256,12 @@ describe("runbooks mcp, refused", () => {
     expect(ran.code).toBe(1)
   })
 
-  it("says --app is not built yet", async () => {
-    const ran = await runCliForTest(["mcp", "--app"], { registry, cwd: folder.path })
-    expect(ran.stderr).toContain("runbooks mcp --app is not built yet")
+  it("refuses --user-data-dir without --app: it names the app's folder", async () => {
+    const ran = await runCliForTest(["mcp", "--user-data-dir", "elsewhere"], {
+      registry,
+      cwd: folder.path,
+    })
+    expect(ran.stderr).toContain("runbooks mcp --user-data-dir names the app's folder")
     expect(ran.code).toBe(1)
   })
 

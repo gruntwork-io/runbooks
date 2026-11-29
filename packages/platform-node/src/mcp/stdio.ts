@@ -1,9 +1,10 @@
 /**
  * The MCP tools over a pair of streams: `runbooks mcp` serves them on its
- * stdin and stdout. The entry point passes the streams in, so a test can
- * give its own.
+ * stdin and stdout, headless or forwarding to the app (`forward.ts`). The
+ * entry point passes the streams in, so a test can give its own.
  */
 import type { Readable, Writable } from "node:stream"
+import type { McpServer } from "@modelcontextprotocol/server"
 import { serveStdio, StdioServerTransport } from "@modelcontextprotocol/server/stdio"
 import { Effect } from "effect"
 import type { EngineClient } from "@runbooks/core/protocol"
@@ -46,6 +47,12 @@ export const serveOnStdio = (
   client: EngineClient,
   version: string,
   streams: StdioStreams,
+): Effect.Effect<void> => serveServerOnStdio(() => makeMcpServer(client, version), streams)
+
+/** Serves the tools `server` makes on `streams`, as `serveOnStdio` does. */
+export const serveServerOnStdio = (
+  server: () => McpServer,
+  streams: StdioStreams,
 ): Effect.Effect<void> =>
   Effect.gen(function* () {
     const context = yield* Effect.context<never>()
@@ -54,10 +61,7 @@ export const serveOnStdio = (
     }
     yield* Effect.callback<void>((resume) => {
       const transport = new EndingTransport(streams, () => resume(Effect.void))
-      const served = serveStdio(() => makeMcpServer(client, version), {
-        transport,
-        onerror: report,
-      })
+      const served = serveStdio(server, { transport, onerror: report })
       return Effect.promise(() => served.close())
     })
   })

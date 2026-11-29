@@ -240,9 +240,25 @@ export const TEST_PORT_VARIABLE = "RUNBOOKS_TEST_AGENT_PORT"
 export const HEADERS_FILE = "agent-mcp-headers.json"
 export const ENDPOINT_FILE = "agent-mcp.json"
 
-/** `ENDPOINT_FILE`: the URL the app listens on, and the headers a request carries. */
+/**
+ * The app's user data folder, in the OS's app data folder, unless it was
+ * started with `--user-data-dir`: where `runbooks mcp --app` looks for
+ * `ENDPOINT_FILE`. Today's app's is `runbooks`.
+ */
+export const APP_USER_DATA = "runbooks-rebuild"
+
+/**
+ * `ENDPOINT_FILE`: the URL the app listens on, and the headers a request
+ * carries. The URL is the loopback address and `MCP_PATH`, as the app
+ * writes it, so a file planted in a user data folder others can write
+ * can't send the token, and every call, to another host.
+ */
 export const AgentEndpoint = Schema.Struct({
-  url: Schema.String,
+  url: Schema.String.check(
+    Schema.isPattern(new RegExp(`^http://127\\.0\\.0\\.1:[0-9]{1,5}${MCP_PATH}$`), {
+      expected: `http://127.0.0.1:<port>${MCP_PATH}`,
+    }),
+  ),
   headers: Schema.Struct({ Authorization: Schema.String }),
 })
 export type AgentEndpoint = typeof AgentEndpoint.Type

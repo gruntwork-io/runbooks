@@ -22,7 +22,7 @@
     "packages/cli/src/testFile.ts",
     "packages/platform-node/src/layers/**/*.ts",
     "packages/cli/src/contract.ts",
-    "packages/platform-node/src/mcp/{contract,stdio}.ts",
+    "packages/platform-node/src/mcp/{contract,forward,listener,stdio}.ts",
     "packages/core/src/plugin/transport.ts",
     "packages/platform-node/src/fixtures/*.ts"
   ],
