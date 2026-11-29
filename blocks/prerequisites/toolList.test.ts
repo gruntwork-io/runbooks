@@ -1,0 +1,287 @@
+import { describe, expect, it } from "bun:test"
+import { Result, Schema, SchemaIssue } from "effect"
+import {
+  checkCommands,
+  DEFAULT_VERSION_ARGS,
+  type ToolList,
+  ToolListYaml,
+  toolOutputKey,
+  toolOutputs,
+  versionCommand,
+} from "./toolList.ts"
+
+// The tool list's YAML as the parser hands it over: data, after YAML has
+// read it. Where each problem shows in the runbook (its YAML line) is
+// block.test.ts's, through the parser.
+
+const formatIssue = SchemaIssue.makeFormatterStandardSchemaV1()
+
+/** The list `data` decodes to, failing the test if it does not. */
+function read(data: unknown): ToolList {
+  const decoded = Schema.decodeUnknownResult(ToolListYaml)(data, { errors: "all" })
+  if (Result.isFailure(decoded)) throw new Error(String(decoded.failure))
+  return decoded.success
+}
+
+/** Each problem in `data`, as its path joined with dots, then its message. */
+function problems(data: unknown): ReadonlyArray<readonly [string, string]> {
+  const decoded = Schema.decodeUnknownResult(ToolListYaml)(data, { errors: "all" })
+  if (Result.isSuccess(decoded)) throw new Error("expected the tool list to be refused")
+  return formatIssue(decoded.failure.issue).issues.map(({ path, message }) => [
+    (path ?? [])
+      .map((segment) => String(typeof segment === "object" ? segment.key : segment))
+      .join("."),
+    message,
+  ])
+}
+
+describe("a tool list", () => {
+  it("reads a bare name as a required tool whose version it doesn't read", () => {
+    expect(read({ tools: ["git"] })).toEqual({
+      requirements: [{ _tag: "Tool", tool: { name: "git", optional: false } }],
+    })
+  })
+
+  it("reads every field of a tool", () => {
+    const list = read({
+      tools: [
+        {
+          name: "kubectl",
+          description: "Talks to the cluster.",
+          version: ">= 1.28",
+          versionArgs: ["version", "--client"],
+          install: "Run `brew install kubectl`.",
+          optional: true,
+        },
+      ],
+    })
+    expect(list.requirements).toEqual([
+      {
+        _tag: "Tool",
+        tool: {
+          name: "kubectl",
+          description: "Talks to the cluster.",
+          version: ">= 1.28",
+          versionArgs: ["version", "--client"],
+          install: "Run `brew install kubectl`.",
+          optional: true,
+        },
+      },
+    ])
+  })
+
+  it("reads a version with --version when it gives no versionArgs, and splits versionArgs written as one string", () => {
+    const list = read({
+      tools: [
+        { name: "tofu", version: "~> 1.8" },
+        { name: "kubectl", versionArgs: "version  --client" },
+      ],
+    })
+    expect(list.requirements.map((r) => (r._tag === "Tool" ? r.tool.versionArgs : []))).toEqual([
+      DEFAULT_VERSION_ARGS,
+      ["version", "--client"],
+    ])
+  })
+
+  it("reads an anyOf list as one requirement, whose tools take its optional", () => {
+    const list = read({
+      tools: [
+        "git",
+        {
+          anyOf: ["gh", { name: "glab", install: "brew install glab" }],
+          optional: true,
+          description: "Opens the pull request.",
+        },
+      ],
+    })
+    expect(list.requirements[1]).toEqual({
+      _tag: "AnyOf",
+      tools: [
+        { name: "gh", optional: true },
+        { name: "glab", install: "brew install glab", optional: true },
+      ],
+      description: "Opens the pull request.",
+      optional: true,
+    })
+  })
+
+  it("keeps a template in versionArgs that reads no value, which is the tool's own", () => {
+    const list = read({
+      tools: [{ name: "docker", versionArgs: ["version", "--format", "{{ .Client.Version }}"] }],
+    })
+    expect(list.requirements).toEqual([
+      {
+        _tag: "Tool",
+        tool: {
+          name: "docker",
+          versionArgs: ["version", "--format", "{{ .Client.Version }}"],
+          optional: false,
+        },
+      },
+    ])
+  })
+
+  it("encodes to YAML that reads back to the same list", () => {
+    const list = read({
+      tools: [
+        { name: "tofu", version: ">= 1.6", optional: true },
+        "git",
+        { anyOf: ["gh", { name: "glab", versionArgs: ["version"] }], description: "Either CLI." },
+      ],
+    })
+    const written = Schema.encodeSync(ToolListYaml)(list)
+    expect(read(written)).toEqual(list)
+  })
+})
+
+describe("a tool list that cannot be read", () => {
+  it("needs a non-empty `tools:` list and nothing else", () => {
+    expect(problems("tools")).toEqual([["", "list the tools under a `tools:` key"]])
+    expect(problems({ tools: [] })).toEqual([
+      ["tools", "`tools:` must be a list with at least one tool"],
+    ])
+    expect(problems({ tools: ["git"], tool: ["gh"] })).toEqual([
+      ["tool", 'unknown key "tool": the YAML has only a `tools:` list'],
+    ])
+  })
+
+  it("says what is wrong with each tool, at its path, all at once", () => {
+    const found = problems({
+      tools: [
+        "git",
+        { name: "tofu", verison: ">= 1.6" },
+        { description: "no name" },
+        "../bin/tofu",
+        { name: "gh", optional: "yes", install: 3 },
+        42,
+      ],
+    })
+    expect(found).toEqual([
+      ["tools.1.verison", expect.stringContaining('"tofu" has an unknown key "verison"')],
+      ["tools.2", "Tool 3 needs a `name`: the command to look for on PATH"],
+      ["tools.3", expect.stringContaining('"../bin/tofu" isn\'t a command name')],
+      ["tools.4.install", '"gh": `install` must be text'],
+      ["tools.4.optional", '"gh": `optional` must be true or false'],
+      ["tools.5", "Tool 6 must be a name, or a map with a `name`"],
+    ])
+  })
+
+  it("refuses an unquoted version, which YAML reads as a number, and a constraint it can't read", () => {
+    expect(problems({ tools: [{ name: "tofu", version: 1.1 }] })).toEqual([
+      ["tools.0.version", expect.stringContaining("quote the version")],
+    ])
+    expect(problems({ tools: [{ name: "tofu", version: ">= one" }] })).toEqual([
+      ["tools.0.version", expect.stringContaining('">= one" isn\'t a version condition')],
+    ])
+  })
+
+  it("refuses versionArgs that are no list of text, or that read a value, which would reach the tool as written", () => {
+    expect(problems({ tools: [{ name: "kubectl", versionArgs: [1] }] })).toEqual([
+      ["tools.0.versionArgs", expect.stringContaining("must be a list of arguments")],
+    ])
+    expect(
+      problems({ tools: [{ name: "kubectl", versionArgs: ["--context", "{{ .inputs.ctx }}"] }] }),
+    ).toEqual([
+      [
+        "tools.0.versionArgs",
+        expect.stringContaining("a value they read would reach the tool as `{{ }}` text"),
+      ],
+    ])
+  })
+
+  it("refuses a tool listed twice, and two tools whose outputs would have the same names", () => {
+    expect(problems({ tools: ["git", "git"] })).toEqual([["tools", '"git" is listed twice']])
+    expect(problems({ tools: ["docker-compose", "docker_compose"] })).toEqual([
+      ["tools", expect.stringContaining("would publish the same outputs (docker_compose_path)")],
+    ])
+    expect(problems({ tools: ["gh", { anyOf: ["gh", "glab"] }] })).toEqual([
+      ["tools", '"gh" is listed twice'],
+    ])
+  })
+
+  it("needs an anyOf list of two or more tools, with only its own keys, none optional itself and none a list", () => {
+    expect(problems({ tools: [{ anyOf: ["gh"] }] })).toEqual([
+      ["tools.0.anyOf", expect.stringContaining("must be a list of two or more tools")],
+    ])
+    expect(
+      problems({
+        tools: [
+          {
+            name: "gh",
+            anyOf: [{ name: "glab", optional: true }, { anyOf: ["a", "b"] }],
+            version: ">= 2",
+          },
+        ],
+      }),
+    ).toEqual([
+      ["tools.0", expect.stringContaining("has both a `name` and an `anyOf` list")],
+      ["tools.0.name", expect.stringContaining('unknown key "name"')],
+      ["tools.0.version", expect.stringContaining('unknown key "version"')],
+      ["tools.0.anyOf.0.optional", expect.stringContaining("set `optional` on its `anyOf` list")],
+      ["tools.0.anyOf.1", expect.stringContaining("They can't be nested")],
+    ])
+  })
+})
+
+describe("what a tool list declares and runs", () => {
+  const list = read({
+    tools: [
+      "git",
+      { name: "tofu", version: ">= 1.6" },
+      { name: "session-manager-plugin" },
+      { name: "7z", versionArgs: [] },
+      { anyOf: [{ name: "kubectl", versionArgs: ["version", "--client"] }, "oc"] },
+      { name: "bash", versionArgs: ["-c", "echo it's $HOME"] },
+      { name: "docker", versionArgs: ["version", "--format", "{{ .Client.Version }}"] },
+    ],
+  })
+
+  it("names each tool's outputs from its name, a version and an error only for a tool whose version it reads", () => {
+    expect(toolOutputKey("session-manager-plugin")).toBe("session_manager_plugin")
+    expect(toolOutputKey("7z")).toBe("_7z")
+    expect(Object.keys(toolOutputs(list))).toEqual([
+      "git_path",
+      "tofu_path",
+      "tofu_version",
+      "tofu_error",
+      "session_manager_plugin_path",
+      "_7z_path",
+      "_7z_version",
+      "_7z_error",
+      "kubectl_path",
+      "kubectl_version",
+      "kubectl_error",
+      "oc_path",
+      "bash_path",
+      "bash_version",
+      "bash_error",
+      "docker_path",
+      "docker_version",
+      "docker_error",
+    ])
+    expect(Object.values(toolOutputs(list)).every(({ sensitive }) => !sensitive)).toBe(true)
+  })
+
+  it("says each version command as bash would need it typed, and checks the others with command -v, an anyOf list's on one line", () => {
+    const tools = list.requirements.flatMap((r) => (r._tag === "Tool" ? [r.tool] : r.tools))
+    expect(tools.map(versionCommand)).toEqual([
+      undefined,
+      "tofu --version",
+      undefined,
+      "7z",
+      "kubectl version --client",
+      undefined,
+      `bash -c 'echo it'\\''s $HOME'`,
+      `docker version --format '{{ .Client.Version }}'`,
+    ])
+    expect(checkCommands(list).split("\n")).toEqual([
+      "command -v git",
+      "tofu --version",
+      "command -v session-manager-plugin",
+      "7z",
+      "kubectl version --client || command -v oc",
+      `bash -c 'echo it'\\''s $HOME'`,
+      `docker version --format '{{ .Client.Version }}'`,
+    ])
+  })
+})
