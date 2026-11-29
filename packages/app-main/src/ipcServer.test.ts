@@ -19,7 +19,13 @@ import { NodeFileSystemLive } from "@runbooks/platform-node/layers/NodeFileSyste
 import { ProcessEnvironmentLive } from "@runbooks/platform-node/layers/ProcessEnvironment"
 import { FROM_PAGE, MAX_PAGE_MESSAGE, TO_PAGE } from "./bridge.ts"
 import { appEngine } from "./engine.ts"
-import { DROPPED, isAppPage, makeIpcServerProtocol, MAX_QUEUED, servePage } from "./ipcServer.ts"
+import {
+  DROPPED,
+  isAppPage,
+  makeIpcServerProtocol,
+  MAX_QUEUED,
+  serveEngineToPage,
+} from "./ipcServer.ts"
 import {
   type Launch,
   type Launches,
@@ -125,7 +131,7 @@ const withServer = <A>(use: (seen: Seen) => Effect.Effect<A, unknown, Scope.Scop
             return protocol.send(client, response, transferables)
           },
         }
-        yield* servePage(watched).pipe(
+        yield* serveEngineToPage(watched).pipe(
           Effect.provide(
             appEngine({
               boilerplate: {

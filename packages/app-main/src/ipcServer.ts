@@ -274,10 +274,10 @@ export const makeIpcServerProtocol = Effect.fnUntraced(function* (
 })
 
 /**
- * Serves the handlers in context over `protocol`, every command as a
- * person's. It runs until interrupted.
+ * Serves the engine's handlers in context to the page over `protocol`,
+ * every command as a person's. It runs until interrupted.
  */
-export const servePage = (
+export const serveEngineToPage = (
   protocol: RpcServer.Protocol["Service"],
 ): Effect.Effect<never, never, EngineServed> =>
   RpcServer.make(EngineProtocol).pipe(
