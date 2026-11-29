@@ -1,0 +1,32 @@
+version: 1
+settings:
+  use_temp_working_dir: true
+  timeout: 1m
+# `azure` isn't stepped: it pins nothing, so it waits for the person to
+# confirm the login it finds. The blocks stepped pin their tenant and
+# subscription, so they need no confirmation.
+tests:
+  - name: found
+    env:
+      CI_ARM_CLIENT_SECRET: fake-azure-secret-0001
+    steps:
+      - block: ci
+        expect: success
+      - block: owner
+        expect: success
+      - block: as_owner
+        expect: success
+      - block: create_sp
+        expect: success
+      - block: created
+        expect: success
+      - block: deploy
+        expect: success
+      - block: subscription
+        expect: success
+  - name: nothing in the environment
+    steps:
+      - block: ci
+        expect: skip
+      - block: deploy
+        expect: blocked
