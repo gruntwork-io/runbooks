@@ -70,8 +70,12 @@ export interface FakeMethod {
   readonly label: string
   /** The field `tokenField` names holds the token it signs in with. */
   readonly fields: ReadonlyArray<Wire.Field>
-  /** The field that holds the token: `token` unless it says otherwise. */
-  readonly tokenField?: string
+  /**
+   * The field that holds the token, `token` unless it says otherwise; or
+   * the fields of a `oneOf` group, of which the one filled holds it, as a
+   * service principal signs in with a secret or a federated token.
+   */
+  readonly tokenField?: string | ReadonlyArray<string>
   readonly oneOf?: ReadonlyArray<ReadonlyArray<string>>
   /** Why it cannot be used: signing in with it answers this. */
   readonly unavailable?: { readonly kind: Wire.ErrorKind; readonly message: string }
@@ -483,7 +487,7 @@ export const fakeCredentialPlugin =
               return yield* invalid(`Give exactly one of ${group.join(", ")}.`)
           yield* checkConstraints(script, wire.pins, wire.requirements)
 
-          const token = wire.fields[method.tokenField ?? "token"] ?? method.signsInAs ?? ""
+          const token = tokenOf(method, wire.fields)
           for (const kind of method.prompts ?? []) {
             const code = faulty("secretInPrompt") ? token : "FAKE-CODE"
             yield* notify(
@@ -669,6 +673,19 @@ export const fakeCredentialPlugin =
           }),
       }
     })
+
+/**
+ * The token a sign-in with `method` gives: the one its token field holds,
+ * or the one of its token fields that is filled, else the one it signs in
+ * as. An empty field holds none.
+ */
+const tokenOf = (method: FakeMethod, fields: { readonly [name: string]: string }): string => {
+  const names =
+    typeof method.tokenField === "string" ? [method.tokenField] : (method.tokenField ?? ["token"])
+  return (
+    names.map((name) => fields[name] ?? "").find((value) => value !== "") ?? method.signsInAs ?? ""
+  )
+}
 
 /** When the credential expires, in epoch milliseconds: never without a lifetime. */
 const expiryOf = (state: SignedIn): Option.Option<number> =>
