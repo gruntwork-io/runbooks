@@ -114,6 +114,14 @@ export const deleteBranch = (repoPath: string, branch: string) =>
 // ---------------------------------------------------------------------------
 
 /**
+ * `rel`, a path git lists with `/` between its parts, in `repoPath`. Not
+ * node:path, which a block's code may not load (a block opens a pull
+ * request with this module).
+ */
+const inRepo = (repoPath: string, rel: string) =>
+  repoPath.endsWith("/") ? `${repoPath}${rel}` : `${repoPath}/${rel}`
+
+/**
  * Find untracked entries that are embedded git repositories (a nested `.git`).
  * `git status --porcelain` reports these as a single directory entry with a
  * trailing slash; `git add -A` would stage each as a broken submodule gitlink
@@ -123,14 +131,6 @@ export const deleteBranch = (repoPath: string, branch: string) =>
  * Best-effort: any failure (status error, fs error) resolves to an empty list
  * so detection never blocks MR/PR creation.
  */
-/**
- * `rel`, a path git lists with `/` between its parts, in `repoPath`. Not
- * node:path, which a block's code may not load (a block opens a pull
- * request with this module).
- */
-const inRepo = (repoPath: string, rel: string) =>
-  repoPath.endsWith("/") ? `${repoPath}${rel}` : `${repoPath}/${rel}`
-
 const detectEmbeddedRepos = (repoPath: string) =>
   Effect.gen(function* () {
     const git = yield* GitClient
