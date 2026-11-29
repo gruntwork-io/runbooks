@@ -1,0 +1,678 @@
+import { describe, expect, it } from "bun:test"
+import { Effect, Exit, Layer, Option, Redacted, Schema, Stream } from "effect"
+import { BlockId, labelsOf, type TaskInput } from "@runbooks/blocks-core/contract"
+import type { FieldValue } from "@runbooks/blocks-core/form"
+import { registryProblems } from "@runbooks/blocks-core/registry"
+import { configErrors } from "@runbooks/core/document/document"
+import { parseRunbook } from "@runbooks/core/document/parse"
+import { GitError, GitHubApiError, GitLabApiError } from "@runbooks/core/errors"
+import { FileSystem } from "@runbooks/core/services/FileSystem"
+import type { StatusEntry } from "@runbooks/core/services/GitClient"
+import type { CreatePRParams } from "@runbooks/core/services/GitHubClient"
+import type { CreateMRParams } from "@runbooks/core/services/GitLabClient"
+import { testFileSystem } from "@runbooks/core/test-utils/TestFileSystem"
+import {
+  makeTestGitClient,
+  makeTestGitHubClient,
+  makeTestGitLabClient,
+} from "@runbooks/core/test-utils/TestLayer"
+import { makeRecordingSpawner } from "@runbooks/core/test-utils/TestSpawner"
+import { TOY_REGISTRY } from "@runbooks/core/test-utils/toyRegistry"
+import { formOf, gitPullRequest, type GitPullRequestProps, instructionOf } from "./block.ts"
+import { branchProblem } from "./branch.ts"
+import { runPullRequest } from "./run.ts"
+
+const RUNBOOK = "/rb/runbook.mdx"
+const REGISTRY = { ...TOY_REGISTRY, GitPullRequest: gitPullRequest }
+const blockId = Schema.decodeSync(BlockId)
+const decodeProps = Schema.decodeUnknownSync(gitPullRequest.props)
+
+/** Fake tokens: they never leave the test. */
+const GITHUB = "fake-github-token-5d1e"
+const GITLAB = "fake-gitlab-token-77b0"
+
+const parse = (runbook: string) =>
+  parseRunbook(runbook, REGISTRY, { file: RUNBOOK, appVersion: "0.31.0" })
+const errorsOf = (runbook: string) => configErrors(parse(runbook)).map((e) => e.message)
+const CLONE = '<Clone id="infra" url="https://github.com/acme/infra" />\n\n'
+
+describe("GitPullRequest's props", () => {
+  it("needs a title, and one that holds text", () => {
+    expect(errorsOf(`${CLONE}<GitPullRequest id="pr" repository="infra" />`)).toEqual([
+      "<GitPullRequest> needs the `title` prop.",
+    ])
+    expect(errorsOf(`${CLONE}<GitPullRequest id="pr" title=" " repository="infra" />`)).toEqual([
+      expect.stringContaining('it holds no text: name it, such as title="Open a pull request"'),
+    ])
+  })
+
+  it("needs the repository it opens the request from, named in `repository`", () => {
+    expect(errorsOf(`${CLONE}<GitPullRequest id="pr" title="Open" />`)).toEqual([
+      expect.stringContaining(
+        'name the block that clones the repository in `repository`, such as repository="infra"',
+      ),
+    ])
+    expect(errorsOf(`${CLONE}<GitPullRequest id="pr" title="Open" repository="infra" />`)).toEqual(
+      [],
+    )
+  })
+
+  it("takes github or gitlab as its provider, and nothing else", () => {
+    const withProvider = (provider: string) =>
+      errorsOf(
+        `${CLONE}<GitPullRequest id="pr" title="Open" repository="infra" provider="${provider}" />`,
+      )
+    expect(withProvider("github")).toEqual([])
+    expect(withProvider("gitlab")).toEqual([])
+    expect(withProvider("bitbucket")).not.toEqual([])
+  })
+
+  it("names a git credential with gitAuthId, and reads githubAuthId as it", () => {
+    const parsed = parse(
+      `<GitLogin id="gh" />\n\n${CLONE}<GitPullRequest id="pr" title="Open" repository="infra" githubAuthId="gh" />`,
+    )
+    expect(configErrors(parsed)).toEqual([])
+    expect(parsed._tag === "Parsed" ? parsed.document.warnings.map((w) => w.message) : []).toEqual([
+      expect.stringContaining(
+        '`githubAuthId` still works, and `gitAuthId` replaces it: gitAuthId="gh"',
+      ),
+    ])
+    expect(
+      errorsOf(
+        `${CLONE}<GitPullRequest id="pr" title="Open" repository="infra" gitAuthId="nobody" />`,
+      ),
+    ).not.toEqual([])
+  })
+
+  it("is in a registry with nothing wrong", () => {
+    expect(registryProblems(REGISTRY)).toEqual([])
+  })
+
+  it("refuses a prefilledBranchName git takes for no branch, naming why", () => {
+    const branch = (name: string) =>
+      errorsOf(
+        `${CLONE}<GitPullRequest id="pr" title="Open" repository="infra" prefilledBranchName=${JSON.stringify(name)} />`,
+      )
+    expect(branch("runbook/add-vpc")).toEqual([])
+    expect(branch("")).toEqual([])
+    expect(branch("--receive-pack=evil")).toEqual([expect.stringContaining("it starts with -")])
+    expect(branch("a..b")).toEqual([expect.stringContaining("it holds ..")])
+  })
+})
+
+describe("branchProblem", () => {
+  it("takes the names git takes for a new branch", () => {
+    for (const name of ["main", "runbook/1764400000", "feat/add-vpc_2", "a.b", "x@y"])
+      expect(branchProblem(name)).toBeUndefined()
+  })
+
+  it("refuses each name git refuses, saying why", () => {
+    for (const [name, why] of [
+      ["", "it is empty"],
+      ["-f", "it starts with -"],
+      ["HEAD", "git keeps HEAD for itself"],
+      ["@", "git keeps @ for itself"],
+      ["has space", "it holds a space"],
+      ["tab\there", "it holds a space"],
+      ["del\u007f", "it holds a space"],
+      ["a~1", "~ ^ : ? * [ \\"],
+      ["a^", "~ ^ : ? * [ \\"],
+      ["a:b", "~ ^ : ? * [ \\"],
+      ["a?", "~ ^ : ? * [ \\"],
+      ["a*", "~ ^ : ? * [ \\"],
+      ["a[b", "~ ^ : ? * [ \\"],
+      ["a\\b", "~ ^ : ? * [ \\"],
+      ["a..b", "it holds .."],
+      ["a@{1}", "it holds @{"],
+      ["/a", "it starts or ends with /"],
+      ["a/", "it starts or ends with /"],
+      ["a//b", "it starts or ends with /"],
+      ["a.", "it ends with ."],
+      ["a/.hidden", "its part .hidden starts with ."],
+      ["a/b.lock", "its part b.lock ends with .lock"],
+    ] as const)
+      expect(branchProblem(name)).toContain(why)
+  })
+})
+
+describe("GitPullRequest's form", () => {
+  it("names its fields for the provider's noun, as today's form labels them", () => {
+    const names = (p: Partial<GitPullRequestProps>) =>
+      formOf(decodeProps({ title: "Open", repository: "infra", ...p })).fields.map((f) => f.name)
+    const commit = ["labels", "branchName", "commitMessage", "baseBranch", "replaceExistingBranch"]
+    expect(names({})).toEqual(["PRTitle", "PRDescription", ...commit])
+    expect(names({ provider: "github" })).toEqual(["PRTitle", "PRDescription", ...commit])
+    expect(names({ provider: "gitlab" })).toEqual(["MRTitle", "MRDescription", ...commit])
+  })
+
+  it("starts from the prefilled props, each \\n a line break, and folds the commit's settings", () => {
+    const form = formOf(
+      decodeProps({
+        title: "Open",
+        repository: "infra",
+        prefilledPullRequestTitle: "Add the VPC",
+        prefilledPullRequestDescription: "## Summary\\n- a VPC",
+        prefilledPullRequestLabels: ["infra", " ", "vpc"],
+        prefilledBranchName: "add-vpc",
+        prefilledCommitMessage: "Add the VPC",
+      }),
+    )
+    const byName = new Map(form.fields.map((f) => [f.name, f]))
+    expect(byName.get("PRTitle")).toMatchObject({ default: "Add the VPC", required: true })
+    expect(byName.get("PRDescription")?.default).toBe("## Summary\n- a VPC")
+    expect(byName.get("labels")).toMatchObject({ type: "list", default: ["infra", "vpc"] })
+    expect(byName.get("branchName")).toMatchObject({
+      default: "add-vpc",
+      section: "Customize commit",
+    })
+    expect(byName.get("commitMessage")?.default).toBe("Add the VPC")
+    expect(byName.get("baseBranch")).not.toHaveProperty("default")
+    expect(byName.get("replaceExistingBranch")).toMatchObject({ type: "bool" })
+    expect(form.sections).toEqual([{ name: "Customize commit", collapsed: true }])
+  })
+
+  it("starts with no default where no prop gives one", () => {
+    const form = formOf(decodeProps({ title: "Open", repository: "infra" }))
+    expect(form.fields.filter((f) => "default" in f)).toEqual([])
+  })
+})
+
+describe("GitPullRequest's words for its run", () => {
+  it("are today's button's: Create Pull Request, or Create Merge Request on GitLab", () => {
+    const words = (p: Partial<GitPullRequestProps>) =>
+      labelsOf(gitPullRequest, decodeProps({ title: "Open", repository: "infra", ...p }))
+    const pullRequest = { run: "Create Pull Request", running: "Creating Pull Request..." }
+    expect(words({})).toEqual(pullRequest)
+    expect(words({ provider: "github" })).toEqual(pullRequest)
+    expect(words({ provider: "gitlab" })).toEqual({
+      run: "Create Merge Request",
+      running: "Creating Merge Request...",
+    })
+  })
+})
+
+describe("GitPullRequest's instruction", () => {
+  const codeOf = (p: Partial<GitPullRequestProps>) =>
+    instructionOf(decodeProps({ title: "Open", repository: "infra", ...p })).flatMap((step) =>
+      step.kind === "code" ? [step.code] : [],
+    )
+
+  it("is gh pr create with the prefilled title, body and labels, quoted", () => {
+    expect(
+      codeOf({
+        prefilledPullRequestTitle: "Add the VPC's subnets",
+        prefilledPullRequestDescription: "line one\\nline two",
+        prefilledPullRequestLabels: ["infra", "needs review"],
+      }),
+    ).toEqual([
+      [
+        "gh pr create",
+        String.raw`--title 'Add the VPC'\''s subnets'`,
+        "--body 'line one\nline two'",
+        "--label 'infra'",
+        "--label 'needs review'",
+      ].join(" \\\n  "),
+    ])
+  })
+
+  it("is glab mr create --description on GitLab, with a placeholder for a missing title", () => {
+    expect(codeOf({ provider: "gitlab" })).toEqual([
+      ["glab mr create", "--title '<merge request title>'", "--description ''"].join(" \\\n  "),
+    ])
+  })
+
+  it("asks for the branch to be pushed first, naming it", () => {
+    const steps = instructionOf(
+      decodeProps({ title: "Open", repository: "infra", prefilledBranchName: "add-vpc" }),
+    )
+    expect(steps.at(-1)).toEqual({
+      kind: "text",
+      markdown: expect.stringContaining("Commit and push your branch first (`add-vpc`)"),
+    })
+  })
+})
+
+// ---------------------------------------------------------------------------
+// The run, against a repository the test makes up and the providers' APIs
+// as stand-ins.
+// ---------------------------------------------------------------------------
+
+/** The repository the run opens the request from. */
+interface Repo {
+  /** origin's URL; none: the repository has no origin. */
+  remote?: string | undefined
+  current: string
+  changes: ReadonlyArray<StatusEntry>
+  branches: Set<string>
+  /** origin/HEAD's branch; none: not set. */
+  defaultBranch?: string
+}
+
+interface World {
+  readonly repo: Repo
+  readonly files?: Record<string, string>
+  readonly links?: Record<string, string>
+  /** What the API answers to a create, by default the request it made. */
+  readonly github?: (p: CreatePRParams) => Effect.Effect<never, GitHubApiError> | undefined
+  readonly gitlab?: (p: CreateMRParams) => Effect.Effect<never, GitLabApiError> | undefined
+}
+
+const REPO = "/work/s/infra"
+
+const run = async (
+  props: Partial<GitPullRequestProps>,
+  world: World,
+  options: {
+    readonly env?: Record<string, string>
+    readonly values?: Record<string, FieldValue>
+  } = {},
+) => {
+  const { repo } = world
+  const steps: string[] = []
+  const pushes: Array<{ branch: string; token: string | undefined; username: string | undefined }> =
+    []
+  const opened: Array<{ token: string; params: CreatePRParams | CreateMRParams; host?: string }> =
+    []
+  const git = makeTestGitClient({
+    getRemoteUrl: () =>
+      repo.remote === undefined
+        ? Effect.fail(
+            new GitError({
+              command: "git remote get-url origin",
+              stderr: "error: No such remote 'origin'",
+              exitCode: 2,
+            }),
+          )
+        : Effect.succeed(repo.remote),
+    status: () => Effect.succeed([...repo.changes]),
+    getCurrentBranch: () => Effect.succeed(repo.current),
+    // Staging makes each untracked change an added one, as `git add -A` does.
+    stageAll: () =>
+      Effect.sync(() => {
+        steps.push("stage")
+        repo.changes = repo.changes.map((c) => (c.status === "??" ? { ...c, status: "A" } : c))
+      }),
+    createBranch: (_path, branch) =>
+      repo.branches.has(branch)
+        ? Effect.fail(
+            new GitError({
+              command: `git checkout -b ${branch}`,
+              stderr: `fatal: a branch named '${branch}' already exists`,
+              exitCode: 128,
+            }),
+          )
+        : Effect.sync(() => {
+            steps.push(`branch ${branch}`)
+            repo.branches.add(branch)
+            repo.current = branch
+          }),
+    commit: (_path, message) => Effect.sync(() => void steps.push(`commit ${message}`)),
+    push: (_path, _remote, branch, push) =>
+      Effect.sync(() => void pushes.push({ branch, token: push?.token, username: push?.username })),
+    deleteBranch: (_path, branch) =>
+      Effect.sync(() => {
+        steps.push(`delete ${branch}`)
+        repo.branches.delete(branch)
+      }),
+    hasCommitsNotIn: () => Effect.succeed(false),
+    hasCommitsNotOnRemote: () => Effect.succeed(false),
+  })
+  const github = makeTestGitHubClient({
+    createPullRequest: (token, params, host) =>
+      Effect.suspend(() => {
+        opened.push({ token, params, ...(host === undefined ? {} : { host }) })
+        return (
+          world.github?.(params) ??
+          Effect.succeed({
+            url: `https://${host}/${params.owner}/${params.repo}/pull/7`,
+            number: 7,
+            branch: params.headBranch,
+          })
+        )
+      }),
+    addLabels: () => Effect.sync(() => void steps.push("labels")),
+  })
+  const gitlab = makeTestGitLabClient({
+    createMergeRequest: (token, params) =>
+      Effect.suspend(() => {
+        opened.push({ token, params })
+        return (
+          world.gitlab?.(params) ??
+          Effect.succeed({
+            url: `${params.baseUrl}/${params.owner}/${params.repo}/-/merge_requests/3`,
+            number: 3,
+            branch: params.headBranch,
+          })
+        )
+      }),
+  })
+  const spawner = makeRecordingSpawner((_command, args) => {
+    if (args.includes("symbolic-ref"))
+      return repo.defaultBranch === undefined
+        ? { lines: [], exitCode: 1 }
+        : { lines: [{ line: `origin/${repo.defaultBranch}`, source: "stdout" }], exitCode: 0 }
+    if (args.includes("rev-parse")) {
+      const ref = args.at(-1) ?? ""
+      return { lines: [], exitCode: repo.branches.has(ref.replace("refs/heads/", "")) ? 0 : 1 }
+    }
+    // git's config reads (gitSpawnEnvIn): none.
+    return { lines: [], exitCode: 0 }
+  })
+  const fs = testFileSystem(world.files ?? {}, [REPO, `${REPO}/.git`], world.links ?? {})
+  const env = { GITHUB_TOKEN: GITHUB, ...options.env }
+  const input: TaskInput = {
+    env: Object.fromEntries(Object.entries(env).map(([k, v]) => [k, Redacted.make(v)])),
+    cwd: REPO,
+    roots: { runbook: "/rb", working: "/work/s", generated: "/work/s/generated" },
+    paths: {},
+    repository: Option.some({
+      block: blockId("infra"),
+      path: REPO,
+      remoteUrl: Option.none(),
+    }),
+    gitCredential: Option.none(),
+    values: new Map(
+      Object.entries({ PRTitle: "Add the VPC", ...options.values }).map(([k, v]) => [
+        k,
+        Redacted.make<FieldValue>(v),
+      ]),
+    ),
+    outputs: new Map(),
+    files: new Map(),
+  }
+  const p = decodeProps({ title: "Open", repository: "infra", ...props })
+  const exit = await Effect.runPromiseExit(
+    Stream.runCollect(runPullRequest(p, input)).pipe(
+      Effect.provide(
+        Layer.mergeAll(git, github, gitlab, spawner.layer, Layer.succeed(FileSystem, fs)),
+      ),
+    ),
+  )
+  const events = Exit.isSuccess(exit) ? [...exit.value] : []
+  const failure = Exit.isFailure(exit)
+    ? (Option.getOrUndefined(Exit.findErrorOption(exit)) as { message?: string } | undefined)
+        ?.message
+    : undefined
+  return {
+    events,
+    failure,
+    steps,
+    pushes,
+    opened,
+    outputs: Object.fromEntries(
+      events.flatMap((e) => (e._tag === "Output" ? [[e.key, e.value]] : [])),
+    ),
+    logs: events.flatMap((e) => (e._tag === "Log" ? [e.line] : [])),
+    warnings: events.flatMap((e) => (e._tag === "Warning" ? [e.message] : [])),
+    spawns: spawner.calls,
+  }
+}
+
+const github = (): Repo => ({
+  remote: "https://github.com/acme/infra.git",
+  current: "main",
+  changes: [{ path: "vpc.tf", status: "??" }],
+  branches: new Set(["main"]),
+  defaultBranch: "main",
+})
+
+describe("GitPullRequest's run", () => {
+  it("commits the changes to a new branch, pushes it with the GitHub token, opens the pull request and gives its number and URL", async () => {
+    const result = await run(
+      {},
+      { repo: github() },
+      {
+        values: {
+          PRDescription: "Adds the VPC.",
+          labels: ["infra"],
+          branchName: "add-vpc",
+          commitMessage: "Add the VPC",
+        },
+      },
+    )
+    expect(result.failure).toBeUndefined()
+    expect(result.steps).toEqual(["stage", "branch add-vpc", "commit Add the VPC", "labels"])
+    expect(result.pushes).toEqual([
+      { branch: "add-vpc", token: GITHUB, username: "x-access-token" },
+    ])
+    expect(result.opened).toEqual([
+      {
+        token: GITHUB,
+        host: "github.com",
+        params: {
+          owner: "acme",
+          repo: "infra",
+          title: "Add the VPC",
+          body: "Adds the VPC.",
+          baseBranch: "main",
+          headBranch: "add-vpc",
+        },
+      },
+    ])
+    expect(result.outputs).toEqual({
+      PR_ID: "7",
+      PR_URL: "https://github.com/acme/infra/pull/7",
+    })
+    expect(result.logs).toContain(
+      "Opening a pull request on github.com for acme/infra, from add-vpc into main",
+    )
+    expect(result.logs.at(-1)).toBe("Opened pull request #7: https://github.com/acme/infra/pull/7")
+    expect(result.logs.join("\n")).not.toContain(GITHUB)
+  })
+
+  it("opens a merge request on the GitLab instance origin is on, with the GitLab token", async () => {
+    const repo: Repo = {
+      ...github(),
+      remote: "git@gitlab.example.com:platform/team/infra.git",
+    }
+    const result = await run(
+      { provider: "gitlab" },
+      { repo },
+      {
+        env: { GITLAB_TOKEN: GITLAB, GITLAB_HOST: "gitlab.example.com" },
+        values: { MRTitle: "Add the VPC", branchName: "add-vpc", labels: ["infra"] },
+      },
+    )
+    expect(result.failure).toBeUndefined()
+    expect(result.pushes).toEqual([{ branch: "add-vpc", token: GITLAB, username: "oauth2" }])
+    expect(result.opened).toEqual([
+      {
+        token: GITLAB,
+        params: expect.objectContaining({
+          owner: "platform/team",
+          repo: "infra",
+          baseUrl: "https://gitlab.example.com",
+          labels: ["infra"],
+          headBranch: "add-vpc",
+        }),
+      },
+    ])
+    expect(result.outputs).toEqual({
+      PR_ID: "3",
+      PR_URL: "https://gitlab.example.com/platform/team/infra/-/merge_requests/3",
+    })
+    expect(result.logs.at(-1)).toBe(
+      "Opened merge request !3: https://gitlab.example.com/platform/team/infra/-/merge_requests/3",
+    )
+  })
+
+  it("without a provider, opens the request on the provider whose token it has", async () => {
+    const repo: Repo = { ...github(), remote: "https://gitlab.com/acme/infra.git" }
+    // A GitLab token only: the form is named for a pull request, as today's is before it knows.
+    const result = await run(
+      {},
+      { repo },
+      { env: { GITHUB_TOKEN: "", GITLAB_TOKEN: GITLAB }, values: { branchName: "b" } },
+    )
+    expect(result.failure).toBeUndefined()
+    expect(result.opened).toEqual([
+      expect.objectContaining({
+        token: GITLAB,
+        params: expect.objectContaining({ repo: "infra" }),
+      }),
+    ])
+  })
+
+  it("without a provider, refuses to guess between two tokens, or with none", async () => {
+    const both = await run({}, { repo: github() }, { env: { GITLAB_TOKEN: GITLAB } })
+    expect(both.failure).toContain('Set provider="github" or provider="gitlab"')
+    const none = await run({}, { repo: github() }, { env: { GITHUB_TOKEN: "" } })
+    expect(none.failure).toContain("This block has no GITHUB_TOKEN or GITLAB_TOKEN")
+    expect([...both.pushes, ...none.pushes, ...both.opened, ...none.opened]).toEqual([])
+  })
+
+  it("sends the token only to the host it is for, and only when that is origin's host", async () => {
+    const enterprise: Repo = { ...github(), remote: "https://ghe.acme.com/acme/infra.git" }
+    const wrongHost = await run({ provider: "github" }, { repo: enterprise })
+    expect(wrongHost.failure).toBe(
+      "The GitHub token (GITHUB_TOKEN) is for github.com, but this repository's origin is on ghe.acme.com. Give this block a token for ghe.acme.com, with GITHUB_HOST=ghe.acme.com, then run it again.",
+    )
+    const bound = await run(
+      { provider: "github" },
+      { repo: { ...github(), remote: "https://ghe.acme.com/acme/infra.git" } },
+      { env: { GITHUB_HOST: "ghe.acme.com" }, values: { branchName: "b" } },
+    )
+    expect(bound.failure).toBeUndefined()
+    expect(bound.opened).toEqual([expect.objectContaining({ host: "ghe.acme.com" })])
+    const plainHttp = await run(
+      { provider: "github" },
+      { repo: { ...github(), remote: "http://github.com/acme/infra.git" } },
+    )
+    expect(plainHttp.failure).toContain(
+      "uses plain http, and the GitHub token is only sent over https",
+    )
+    const noOrigin = await run({ provider: "github" }, { repo: { ...github(), remote: undefined } })
+    expect(noOrigin.failure).toContain("has no origin remote")
+    expect([...wrongHost.pushes, ...plainHttp.pushes, ...noOrigin.pushes]).toEqual([])
+    expect([...wrongHost.opened, ...plainHttp.opened, ...noOrigin.opened]).toEqual([])
+  })
+
+  it("names a new branch runbook/<the time, in seconds> when the form leaves it empty", async () => {
+    const result = await run({}, { repo: github() })
+    expect(result.failure).toBeUndefined()
+    expect(result.pushes.map((p) => p.branch)).toEqual([expect.stringMatching(/^runbook\/\d{10}$/)])
+  })
+
+  it("refuses a typed branch git takes for no branch, before any git runs", async () => {
+    const result = await run({}, { repo: github() }, { values: { branchName: "-f" } })
+    expect(result.failure).toBe("The branch name -f is no name for a new branch: it starts with -.")
+    expect([...result.steps, ...result.pushes, ...result.spawns]).toEqual([])
+  })
+
+  it("asks for the base branch when the form leaves it empty and origin's default branch isn't known", async () => {
+    const repo: Repo = { ...github() }
+    delete repo.defaultBranch
+    const unknown = await run({}, { repo }, { values: { branchName: "b" } })
+    expect(unknown.failure).toContain("Set Base Branch to the branch the pull request merges into")
+    const typed = await run({}, { repo }, { values: { branchName: "b", baseBranch: "develop" } })
+    expect(typed.opened).toEqual([
+      expect.objectContaining({ params: expect.objectContaining({ baseBranch: "develop" }) }),
+    ])
+  })
+
+  it("refuses to commit a symbolic link into a .git folder, its target there or not, or links it can't follow (row 4u)", async () => {
+    const linked = (links: Record<string, string>) =>
+      run(
+        {},
+        {
+          repo: { ...github(), changes: [{ path: "x", status: "??" }] },
+          files: { [`${REPO}/.git/config`]: "[core]\n", [`${REPO}/README.md`]: "hi" },
+          links,
+        },
+        { values: { branchName: "b" } },
+      )
+    const intoGit = await linked({ [`${REPO}/x`]: `${REPO}/.git/config` })
+    expect(intoGit.failure).toContain("x is a symbolic link into .git, a repository's own folder")
+    const intoGitFolder = await linked({ [`${REPO}/x`]: `${REPO}/.git` })
+    expect(intoGitFolder.failure).toContain("x is a symbolic link into .git")
+    // A hook that isn't there yet: a write through the link would make it.
+    const toAHook = await linked({ [`${REPO}/x`]: `${REPO}/.git/hooks/pre-commit` })
+    expect(toAHook.failure).toContain("x is a symbolic link into .git, a repository's own folder")
+    const cycle = await linked({ [`${REPO}/x`]: `${REPO}/y`, [`${REPO}/y`]: `${REPO}/x` })
+    expect(cycle.failure).toContain(
+      "Runbooks could not follow the symbolic links in x, so it did not commit it",
+    )
+    const named = await run(
+      {},
+      { repo: { ...github(), changes: [{ path: "vendor/git~1/config", status: "??" }] } },
+      { values: { branchName: "b" } },
+    )
+    expect(named.failure).toContain("vendor/git~1/config is in git~1, which git reads as")
+    const refused = [intoGit, intoGitFolder, toAHook, cycle, named]
+    expect(refused.flatMap((result) => [...result.steps, ...result.pushes])).toEqual([])
+
+    const fine = await linked({ [`${REPO}/x`]: `${REPO}/README.md` })
+    expect(fine.failure).toBeUndefined()
+    // A link to a file not made yet, outside .git, is a fine thing to commit.
+    const later = await linked({ [`${REPO}/x`]: `${REPO}/docs/later.md` })
+    expect(later.failure).toBeUndefined()
+    expect(later.steps).toContain("commit Changes from runbook")
+    expect(later.opened).toHaveLength(1)
+  })
+
+  it("ends as a warning when a request is already open from the branch: the push gave it the new commits", async () => {
+    const repo: Repo = { ...github(), current: "add-vpc", branches: new Set(["main", "add-vpc"]) }
+    const result = await run(
+      {},
+      {
+        repo,
+        github: () =>
+          Effect.fail(
+            new GitHubApiError({
+              status: 422,
+              message: "Validation Failed: A pull request already exists for acme:add-vpc.",
+            }),
+          ),
+      },
+      { values: { branchName: "add-vpc" } },
+    )
+    expect(result.failure).toBeUndefined()
+    expect(result.pushes.map((p) => p.branch)).toEqual(["add-vpc"])
+    expect(result.warnings).toEqual([
+      expect.stringContaining(
+        "A pull request for add-vpc already exists. The commits were pushed to its branch, so they are part of it now.",
+      ),
+    ])
+    expect(result.outputs).toEqual({})
+  })
+
+  it("fails with the provider's own reason for any other refusal", async () => {
+    const result = await run(
+      {},
+      {
+        repo: github(),
+        github: () =>
+          Effect.fail(new GitHubApiError({ status: 403, message: "Resource not accessible" })),
+      },
+      { values: { branchName: "b" } },
+    )
+    expect(result.failure).toBe("Resource not accessible")
+  })
+
+  it("says how to go on when the branch is there and not checked out, and replaces it when asked", async () => {
+    const repo = (): Repo => ({ ...github(), branches: new Set(["main", "add-vpc"]) })
+    const there = await run({}, { repo: repo() }, { values: { branchName: "add-vpc" } })
+    expect(there.failure).toBe(
+      "fatal: a branch named 'add-vpc' already exists Set Replace Existing Branch to delete it first, or choose another Branch Name.",
+    )
+    const replaced = await run(
+      {},
+      { repo: repo() },
+      { values: { branchName: "add-vpc", replaceExistingBranch: true } },
+    )
+    expect(replaced.failure).toBeUndefined()
+    expect(replaced.steps.slice(0, 3)).toEqual(["delete add-vpc", "stage", "branch add-vpc"])
+    expect(replaced.logs).toContain("Deleting the local branch add-vpc…")
+  })
+
+  it("leaves the branch it is on alone when asked to replace it: the run resumes on it", async () => {
+    const result = await run(
+      {},
+      { repo: { ...github(), current: "add-vpc", branches: new Set(["main", "add-vpc"]) } },
+      { values: { branchName: "add-vpc", replaceExistingBranch: true } },
+    )
+    expect(result.failure).toBeUndefined()
+    expect(result.steps).not.toContain("delete add-vpc")
+    expect(result.logs).toContain("Resuming on existing branch add-vpc…")
+  })
+})
