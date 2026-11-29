@@ -1561,11 +1561,12 @@ export class TrustSession extends Rpc.make("TrustSession", {
 
 /**
  * Every event after `after`, then each new one as it happens. Ends when the
- * session closes. `after` is a sequence the session has logged: a later one
- * is `UnknownSequence`. The session keeps its last `LIMITS.keptEvents`
- * events, within `LIMITS.keptEventChars` characters, so an older `after` (or
- * none) starts from the oldest it keeps, and the jump in `sequence` shows
- * what was dropped.
+ * session closes, at once for an `after` of its `SessionClosed`. `after` is
+ * a sequence the session has logged: a later one is `UnknownSequence`. The
+ * session keeps its last `LIMITS.keptEvents` events, within
+ * `LIMITS.keptEventChars` characters, so an older `after` (or none) starts
+ * from the oldest it keeps, and the jump in `sequence` shows what was
+ * dropped.
  */
 export class Events extends Rpc.make("Events", {
   payload: { ...session, after: Schema.optionalKey(Sequence) },
@@ -1592,8 +1593,8 @@ export type EventPage = typeof EventPage.Type
  * stream open, as an MCP tool answers once. It answers at once with the
  * events after `after`, at most `limit` and `LIMITS.maxEventPageChars` of
  * them; when there are none yet, it waits up to `timeoutMillis` for the
- * next, and answers an empty page if none comes. `after` is as `Events`
- * takes it.
+ * next, and answers an empty page if none comes. After `SessionClosed` none
+ * comes, so it answers at once. `after` is as `Events` takes it.
  */
 export class ReadEvents extends Rpc.make("ReadEvents", {
   payload: {

@@ -717,6 +717,48 @@ describe("Engine", () => {
     )
   })
 
+  // Review of rebuild/main at ea085423, finding 32.
+  it("ends an event stream asked for after SessionClosed, and a page after it does not wait", async () => {
+    const database = memorySessionDatabase()
+    const saving = makeHold()
+    await withEngine(
+      '<Run id="a" command="ok" />',
+      { ok },
+      Effect.gen(function* () {
+        const engine = yield* Engine
+        const view = yield* open
+        const rb = yield* commandsFor(view)
+        // The close saves the session's row last, once SessionClosed is logged: held there, the session is still found.
+        database.holding.set("putSession", saving)
+        const closing = yield* Effect.forkChild(rb.close)
+        yield* Deferred.await(saving.reached)
+        const logged = yield* engine.readEvents({
+          session: view.session,
+          limit: LIMITS.maxEventPage,
+        })
+        const last = logged.events.at(-1)
+        expect(last?.event._tag).toBe("SessionClosed")
+        const after = last?.sequence ?? 0
+        const streamed = yield* Stream.runCollect(
+          engine.events({ session: view.session, after }),
+        ).pipe(Effect.timeoutOption("1 second"))
+        const page = yield* engine
+          .readEvents({ session: view.session, after, timeoutMillis: LIMITS.maxWaitMillis })
+          .pipe(Effect.timeoutOption("1 second"))
+        database.holding.delete("putSession")
+        yield* Deferred.succeed(saving.release, undefined)
+        yield* Fiber.join(closing)
+        // Each within the second: the stream ends, and the page answers at once.
+        expect({ streamed, page }).toEqual({
+          streamed: Option.some([]),
+          page: Option.some({ events: [], next: after }),
+        })
+      }),
+      "person",
+      database,
+    )
+  })
+
   it("keeps a session whose close was cancelled before it began, so it can be closed again", async () => {
     const database = memorySessionDatabase()
     const saving = makeHold()
