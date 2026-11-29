@@ -10,9 +10,14 @@
  * message props, or today's: running, passed, warned or failed. The line
  * is there in every status, empty before a run, so the list never moves.
  * The frame's task view below draws the button, the log and the outputs.
+ *
+ * It looks as today's (Prerequisites.tsx, ToolList.tsx): the line in small
+ * bold type, blue while it runs, then green, amber or red, and the list in
+ * the theme's colours, so the view follows dark mode.
  */
 import type { ReactNode } from "react"
 import type { ViewPropsOf } from "@runbooks/blocks-core/registry"
+import { cn } from "@runbooks/ui/cn"
 import type { BlockStatus } from "@runbooks/blocks-core/status"
 import type { prerequisites } from "./block.ts"
 import { type Requirement, type Tool, versionCommand } from "./toolList.ts"
@@ -46,18 +51,19 @@ export function messageFor(status: BlockStatus | undefined): Message | undefined
   }
 }
 
+/** Each message's colour, as today's. */
 const TONE: { readonly [M in Message]: string } = {
-  successMessage: "text-green-700",
-  warnMessage: "text-amber-700",
-  failMessage: "text-red-700",
-  runningMessage: "text-zinc-500",
+  successMessage: "text-success",
+  warnMessage: "text-warning",
+  failMessage: "text-destructive",
+  runningMessage: "text-info",
 }
 
 // The markup follows today's ToolList (web/src/components/mdx/Prerequisites/ToolList.tsx),
 // without its marks and result lines, which need each tool's result (the report's R1).
 
 function OptionalBadge() {
-  return <span className="rounded-sm bg-zinc-100 px-1.5 text-xs text-zinc-500">optional</span>
+  return <span className="rounded-sm bg-muted px-1.5 text-xs text-muted-foreground">optional</span>
 }
 
 /** One tool: its name, constraint and badge, then what it is for, how to install it and what the check runs. */
@@ -67,22 +73,22 @@ function ToolItem({ tool, inAnyOf = false }: { readonly tool: Tool; readonly inA
     <li data-testid={`tool-${tool.name}`} className="flex items-start gap-2">
       <div className="min-w-0 flex-1">
         <div className="flex flex-wrap items-baseline gap-x-2">
-          <code className="font-mono text-sm font-semibold text-zinc-900">{tool.name}</code>
+          <code className="font-mono text-sm font-semibold text-foreground">{tool.name}</code>
           {tool.version === undefined ? null : (
-            <span className="font-mono text-xs text-zinc-500">{tool.version}</span>
+            <span className="font-mono text-xs text-muted-foreground">{tool.version}</span>
           )}
           {tool.optional && !inAnyOf ? <OptionalBadge /> : null}
         </div>
         {tool.description === undefined ? null : (
-          <div className="text-sm text-zinc-500">{tool.description}</div>
+          <div className="text-sm text-muted-foreground">{tool.description}</div>
         )}
         {command === undefined ? null : (
-          <div className="text-xs text-zinc-500">
+          <div className="text-xs text-muted-foreground">
             Reads its version with <code className="font-mono">{command}</code>
           </div>
         )}
         {tool.install === undefined ? null : (
-          <div className="text-sm text-zinc-900">Install: {tool.install}</div>
+          <div className="text-sm text-foreground">Install: {tool.install}</div>
         )}
       </div>
     </li>
@@ -103,14 +109,14 @@ function AnyOfItem({
       <div className="min-w-0 flex-1 space-y-2">
         <div>
           <div className="flex flex-wrap items-baseline gap-x-2">
-            <span className="text-sm font-semibold text-zinc-900">Any one of these</span>
+            <span className="text-sm font-semibold text-foreground">Any one of these</span>
             {requirement.optional ? <OptionalBadge /> : null}
           </div>
           {requirement.description === undefined ? null : (
-            <div className="text-sm text-zinc-500">{requirement.description}</div>
+            <div className="text-sm text-muted-foreground">{requirement.description}</div>
           )}
         </div>
-        <ul className="space-y-2 border-l border-zinc-200 pl-3">
+        <ul className="m-0 list-none space-y-2 border-l border-border pl-3">
           {requirement.tools.map((tool) => (
             <ToolItem key={tool.name} tool={tool} inAnyOf />
           ))}
@@ -133,10 +139,13 @@ export function PrerequisitesView({
   const message = messageFor(status)
   return (
     <div className="mb-3 grid gap-3">
-      <p className={`min-h-lh ${message === undefined ? "" : TONE[message]}`} aria-live="polite">
+      <p
+        className={cn("m-0 min-h-lh text-sm font-semibold", message && TONE[message])}
+        aria-live="polite"
+      >
         {message === undefined ? null : (markdown[message] ?? props[message] ?? MESSAGES[message])}
       </p>
-      <ul className="space-y-2" aria-label="Tools">
+      <ul className="m-0 list-none space-y-2 pl-0" aria-label="Tools">
         {props.yaml.requirements.map((requirement) =>
           requirement._tag === "Tool" ? (
             <ToolItem key={requirement.tool.name} tool={requirement.tool} />

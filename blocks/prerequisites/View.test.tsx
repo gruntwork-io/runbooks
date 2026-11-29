@@ -89,12 +89,23 @@ describe("Prerequisites' view", () => {
     expect(text(drawn(FAILED, { failMessage: "Install **tofu**" }))).toStartWith("Install **tofu**")
     expect(
       drawn(FAILED, { failMessage: "Install **tofu**" }, { failMessage: <b>tofu</b> }),
-    ).toContain('<p class="min-h-lh text-red-700" aria-live="polite"><b>tofu</b></p>')
+    ).toContain(
+      '<p class="m-0 min-h-lh text-sm font-semibold text-destructive" aria-live="polite"><b>tofu</b></p>',
+    )
+  })
+
+  it("draws the line in today's colours: info while it runs, then success, warning or destructive", () => {
+    const tone = (status: BlockStatus) =>
+      /<p class="m-0 min-h-lh text-sm font-semibold ([^"]*)"/.exec(drawn(status))?.[1]
+    expect(tone({ _tag: "Running" })).toBe("text-info")
+    expect(tone({ _tag: "Done", outcome: "success" })).toBe("text-success")
+    expect(tone({ _tag: "Done", outcome: "warning" })).toBe("text-warning")
+    expect(tone(FAILED)).toBe("text-destructive")
   })
 
   it("keeps the message's line before a run, empty, so the list doesn't move", () => {
     expect(drawn({ _tag: "Idle" })).toStartWith(
-      '<div class="mb-3 grid gap-3"><p class="min-h-lh " aria-live="polite"></p>',
+      '<div class="mb-3 grid gap-3"><p class="m-0 min-h-lh text-sm font-semibold" aria-live="polite"></p>',
     )
   })
 })
