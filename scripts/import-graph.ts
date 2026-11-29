@@ -6,9 +6,10 @@
  * re-exports, `import()` of a string and `require`, and not type-only
  * imports, which load nothing. An `import()` of anything but a string is
  * not followed: no-computed-import keeps those out of the core and the
- * blocks.
+ * blocks. With `types`, type-only imports are followed too, read from the
+ * text, as what the compiler needs to check a file.
  */
-import { readFileSync } from "node:fs"
+import { existsSync, readFileSync } from "node:fs"
 import path from "node:path"
 
 /** A file or module the entry loads, and a shortest path of imports to it. */
@@ -55,25 +56,63 @@ function resolveAlias(root: string, paths: Paths, spec: string): string | undefi
 
 const LOADERS = { ".ts": "ts", ".tsx": "tsx", ".js": "js" } as const
 
-/** What `file` imports at run time, or, with `staticOnly`, as it loads: not its `import()`s. */
-function importsOf(file: string, staticOnly: boolean): ReadonlyArray<string> {
+/**
+ * The forms of a type-only import, which Bun's scan leaves out as they load
+ * nothing: `import type` and `export type ... from`, a list of types only
+ * (`import { type A } from`), and `import("...")` as a type. Each matches a
+ * runtime import of its shape too, which the scan already has.
+ */
+const TYPE_IMPORTS = [
+  /\b(?:import|export)\s+type\s+(?:\{[^}]*\}|\*\s+as\s+\w+|\*|\w+)\s+from\s*["']([^"']+)["']/g,
+  /\b(?:import|export)\s*\{[^}]*\}\s*from\s*["']([^"']+)["']/g,
+  /\bimport\s*\(\s*["']([^"']+)["']\s*\)/g,
+]
+
+/** A string, kept, or a comment, dropped: what the type forms are read from. */
+const STRING_OR_COMMENT =
+  /("(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*'|`(?:\\.|[^`\\])*`)|\/\*[\s\S]*?\*\/|\/\/[^\n]*/g
+
+/**
+ * What `file` imports: `loads`, what it loads at run time, or, with
+ * `staticOnly`, as it loads, not its `import()`s; and with `types`,
+ * `typeOnly`, what the type forms name that Bun's scan does not, read from
+ * its text without comments.
+ */
+function importsOf(
+  file: string,
+  staticOnly: boolean,
+  types: boolean,
+): { readonly loads: ReadonlyArray<string>; readonly typeOnly: ReadonlyArray<string> } {
   const loader = LOADERS[path.extname(file) as keyof typeof LOADERS] ?? "ts"
   const text = readFileSync(file, "utf8")
-  return new Bun.Transpiler({ loader })
-    .scanImports(text)
+  const scanned = new Bun.Transpiler({ loader }).scanImports(text)
+  const loads = scanned
     .filter((found) => !staticOnly || found.kind !== "dynamic-import")
     .map((found) => found.path)
+  if (!types) return { loads, typeOnly: [] }
+  const code = text.replace(STRING_OR_COMMENT, (_found: string, string?: string) => string ?? "")
+  const named = TYPE_IMPORTS.flatMap((form) => Array.from(code.matchAll(form), ([, spec]) => spec))
+  const typeOnly = new Set(
+    named.filter(
+      (spec): spec is string => spec !== undefined && !scanned.some((found) => found.path === spec),
+    ),
+  )
+  return { loads, typeOnly: [...typeOnly] }
 }
 
 /**
  * The import graph of `entry`, a file under `root`, given from the root or
  * absolute. With `staticOnly`, only what loads before the entry's own code
  * runs: no `import()` is followed, in the entry or in what it imports.
+ * With `types`, type-only imports are followed as well.
  */
 export function importGraph(
   root: string,
   entry: string,
-  { staticOnly = false }: { readonly staticOnly?: boolean } = {},
+  {
+    staticOnly = false,
+    types = false,
+  }: { readonly staticOnly?: boolean; readonly types?: boolean } = {},
 ): ImportGraph {
   const paths = pathsOf(root)
   const relative = (file: string) => path.relative(root, file).split(path.sep).join("/")
@@ -83,14 +122,19 @@ export function importGraph(
   // Breadth first, so the path kept to each file and module is a shortest one.
   for (const file of via.keys()) {
     const chain = [...(via.get(file) ?? []), relative(file)]
-    for (const spec of importsOf(file, staticOnly)) {
+    const { loads, typeOnly } = importsOf(file, staticOnly, types)
+    for (const [spec, read] of [
+      ...loads.map((loaded) => [loaded, "loaded"] as const),
+      ...typeOnly.map((typed) => [typed, "typed"] as const),
+    ]) {
       const target =
         spec.startsWith("./") || spec.startsWith("../")
           ? path.resolve(path.dirname(file), spec)
           : resolveAlias(root, paths, spec)
       if (target === undefined) {
         if (!modules.has(spec)) modules.set(spec, { name: spec, via: chain })
-      } else if (!via.has(target)) {
+      } else if (!via.has(target) && (read === "loaded" || existsSync(target))) {
+        // A type form read from text may be a string that only looks like one: followed if it names a file.
         via.set(target, chain)
       }
     }
