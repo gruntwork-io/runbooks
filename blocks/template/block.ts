@@ -21,7 +21,7 @@
  *   person or an agent runs the block, so neither an open nor a resume
  *   writes a file.
  */
-import { Effect, Result, Schema, Stream } from "effect"
+import { Array as Arr, Effect, Result, Schema, Stream } from "effect"
 import {
   BlockId,
   defineTask,
@@ -113,9 +113,16 @@ function templateForm(p: TemplateProps, files: RunbookTexts): Effect.Effect<Form
       }),
     ])
   const read = readBoilerplateFile(found.file, found.text)
-  // One error, each problem a sentence of it with its line, as an Inputs block's.
+  // Each problem is an error of its own, at its place in the file, as an
+  // Inputs block's.
   return Result.isFailure(read)
-    ? Effect.fail([new PropError({ prop: "path", message: read.failure.join(" ") })])
+    ? Effect.fail(
+        Arr.map(
+          read.failure,
+          ({ line, column, message }) =>
+            new PropError({ prop: "path", message, at: { file: found.file, line, column } }),
+        ),
+      )
     : Effect.succeed(read.success)
 }
 

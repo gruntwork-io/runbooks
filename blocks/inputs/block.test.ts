@@ -236,6 +236,71 @@ describe("Inputs", () => {
     ])
   })
 
+  // Review of rebuild/main at ea085423, finding 25.
+  it("makes each problem in the file its `path` names an error of its own, at its line in that file", async () => {
+    const placed = (files: Record<string, string>) =>
+      withSession(
+        '# Vars\n\n<Inputs id="config" path="vpc" />',
+        (s) =>
+          Effect.succeed(
+            s.blocks.flatMap((block) =>
+              block._tag === "Misconfigured"
+                ? block.errors.map(({ location: { file, span, prop }, message }) => [
+                    file,
+                    span.start.line,
+                    span.start.column,
+                    prop,
+                    message,
+                  ])
+                : [],
+            ),
+          ),
+        files,
+      )
+    expect(
+      await placed({
+        "vpc/boilerplate.yml": "variables:\n  - name: a\n    order: x\n  - name: a\n",
+      }),
+    ).toEqual([
+      [
+        "/rb/vpc/boilerplate.yml",
+        3,
+        5,
+        "path",
+        'The YAML in vpc/boilerplate.yml isn\'t valid: the `order` of the field "a" must be a whole number, such as 2.',
+      ],
+      [
+        "/rb/vpc/boilerplate.yml",
+        4,
+        5,
+        "path",
+        'The YAML in vpc/boilerplate.yml isn\'t valid: two fields are named "a": each field needs a name of its own.',
+      ],
+    ])
+    expect(
+      await placed({
+        "vpc/boilerplate.yml": "variables:\n  - name: a\n    default: x\n    default: again\n",
+      }),
+    ).toEqual([
+      [
+        "/rb/vpc/boilerplate.yml",
+        4,
+        5,
+        "path",
+        "The YAML in vpc/boilerplate.yml isn't valid: a key appears twice in one map.",
+      ],
+    ])
+    expect(await placed({ "vpc/boilerplate.yml": "loop: &l [*l]\n" })).toEqual([
+      [
+        "/rb/vpc/boilerplate.yml",
+        1,
+        11,
+        "path",
+        "The YAML in vpc/boilerplate.yml isn't valid: An alias names a node that holds it, so the data would hold itself.",
+      ],
+    ])
+  })
+
   it("starts each field `prefilledVariables` names with its value, from the YAML or a file", async () => {
     const prefilled = 'prefilledVariables={{ Region: "eu-west-1", Count: 5 }}'
     expect(
@@ -311,8 +376,18 @@ describe("Inputs", () => {
         [
           [
             "badProp",
-            1,
-            'vars.yml, line 3: the `order` of the field "Region" must be a whole number, such as 2. vars.yml, line 4: `x-locked` on the field "Region" must be true or false. vars.yml, line 5: two fields are named "Region": each field needs a name of its own.',
+            3,
+            'The YAML in vars.yml isn\'t valid: the `order` of the field "Region" must be a whole number, such as 2.',
+          ],
+          [
+            "badProp",
+            4,
+            'The YAML in vars.yml isn\'t valid: `x-locked` on the field "Region" must be true or false.',
+          ],
+          [
+            "badProp",
+            5,
+            'The YAML in vars.yml isn\'t valid: two fields are named "Region": each field needs a name of its own.',
           ],
         ],
       ],
