@@ -30,9 +30,9 @@ import type {
   TrustState,
   Unwatched,
 } from "@runbooks/core/protocol"
+import { fieldLabel } from "@runbooks/core/protocol"
 import { clientErrorText, defectText } from "./defect.ts"
 import { askToHide, hiddenKeysIn } from "./hidden.ts"
-import { fieldLabel } from "./label.ts"
 import { follow, type LiveStore, makeLiveStore } from "./live.ts"
 import { askToReload, makeReloadingStore, type Reloading, type ReloadingStore } from "./reload.ts"
 import {

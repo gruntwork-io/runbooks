@@ -49,6 +49,12 @@ export { assetUrl } from "../document/assetUrl.ts"
  */
 export { describeShowCondition } from "../document/showCondition.ts"
 
+/**
+ * A field's label, from its name: the window draws it, and the engine's
+ * messages about a field name it the same way.
+ */
+export { fieldLabel } from "./label.ts"
+
 // ---------------------------------------------------------------------------
 // Identifiers and limits
 // ---------------------------------------------------------------------------

@@ -23,6 +23,7 @@ import { hiddenVariables } from "../domain/boilerplate/showWhen.ts"
 import { isTemplateString } from "../domain/boilerplate/templateString.ts"
 import { validateVariableValue } from "../domain/boilerplate/validators.ts"
 import { type Held, hold, reveal, visible } from "./held.ts"
+import { fieldLabel } from "./label.ts"
 import type { FieldView, Origin } from "./protocol.ts"
 
 interface Entry {
@@ -224,7 +225,8 @@ function typeError(field: Field, value: FieldValue): string | undefined {
 
 /**
  * The field's error for `value`: an empty field is the required check's to
- * judge. No message holds the value, so a sensitive one stays out of it.
+ * judge. No message holds the value, so a sensitive one stays out of it. The
+ * required message names the field by its label, as the window draws it.
  */
 const fieldError = (field: Field, value: FieldValue | undefined): string | undefined =>
   (value === undefined ? undefined : typeError(field, value)) ??
@@ -240,6 +242,7 @@ const fieldError = (field: Field, value: FieldValue | undefined): string | undef
       })),
     },
     value,
+    fieldLabel(field.name),
   )
 
 interface Checked extends Entry {
