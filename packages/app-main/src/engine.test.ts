@@ -87,7 +87,11 @@ const withClient = <A>(
     Effect.provide(
       appEngine({
         boilerplate: { path: missingBoilerplate(), whenMissing: "Reinstall the test app." },
-        boilerplateWasm: { folder: missingWasm(), whenMissing: "Reinstall the test app." },
+        boilerplateWasm: {
+          folder: missingWasm(),
+          whenMissing: "Reinstall the test app.",
+          worker: path.resolve(import.meta.dirname, "../../platform-node/src/layers/wasmWorker.ts"),
+        },
         userData: userData(),
         appVersion: "0.31.0",
         processEnvironment: { PATH: process.env["PATH"] ?? "/usr/bin:/bin", ...env },

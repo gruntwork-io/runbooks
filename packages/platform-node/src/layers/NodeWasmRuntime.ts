@@ -1,131 +1,168 @@
 /**
- * Node-side live implementation of {@link WasmRuntime}.
+ * Node-side live implementation of {@link WasmRuntime}, over the vendored
+ * boilerplate WASM in the folder the entry point names (`BoilerplateWasm`):
+ * the copy in resources/wasm (`just fetch-boilerplate`), from the same
+ * release as the vendored CLI.
  *
- * Loads the boilerplate-full WASM module from the folder the entry point
- * names (`BoilerplateWasm`): the vendored copy in resources/wasm
- * (`just fetch-boilerplate`), from the same release as the vendored CLI.
- * The folder must contain:
- *   - wasm_exec.js                (Go's WASM runtime glue, sets globalThis.Go)
- *   - boilerplate-full.wasm.br    (brotli-compressed full build, ~3.7 MB)
+ * A single template's render (`renderTemplate`), which a preview runs
+ * without a click, renders in a worker thread of its own (wasmWorker.ts):
+ * a WASM call holds its thread until it returns, so only ending the thread
+ * can stop one, as the engine's time limit does. The bundle renders stay on
+ * this thread, loaded on their first call.
  *
- * Init is lazy: the first call pays the ~600-900ms cold start.
- *
- * Concurrency: the boilerplate Go runtime is single-goroutine. We serialize
- * JS-side calls through a Promise chain so two simultaneous calls don't try
- * to re-enter the bridge.
+ * Concurrency: the boilerplate Go runtime is single-goroutine. Calls on this
+ * thread go through a Promise chain, and the worker renders one at a time,
+ * so no two calls re-enter the bridge at once.
  */
-import { Effect, Layer } from "effect"
-import { promises as fs } from "node:fs"
-import path from "node:path"
-import { brotliDecompress } from "node:zlib"
-import { promisify } from "node:util"
+import { Worker } from "node:worker_threads"
+import { Effect, Layer, Semaphore } from "effect"
 import { WasmRuntime } from "@runbooks/core/services/WasmRuntime"
 import type { WasmRuntimeShape, WasmRenderFilesResult } from "@runbooks/core/services/WasmRuntime"
 import { WasmError } from "@runbooks/core/errors"
 import { errorMessage } from "@runbooks/core/errors/message"
+import {
+  type BoilerplateExports,
+  type BoilerplateWasm,
+  loadWasm,
+  type RenderReply,
+  type RenderRequest,
+  type WorkerStarted,
+} from "./wasmLoad.ts"
 
-const decompress = promisify(brotliDecompress)
-
-/**
- * The vendored boilerplate WASM, as the entry point that names it gives it,
- * beside the vendored CLI (`BoilerplateCli`): the two must be one release,
- * or a preview and a Generate render differently.
- */
-export interface BoilerplateWasm {
-  /** The folder that holds wasm_exec.js and boilerplate-full.wasm.br. */
-  readonly folder: string
-  /** What the person can do when it isn't there, or can't load: a sentence, as `BoilerplateCli.whenMissing`. */
-  readonly whenMissing: string
-}
+export type { BoilerplateWasm } from "./wasmLoad.ts"
 
 /**
- * The JS-side type of the globals the WASM module exports. These are set on
- * globalThis by the Go runtime's main() after we call go.run(instance), and
- * remain valid for the lifetime of the runtime.
+ * The JS heap a render's worker may hold, in MB: past it, the thread ends,
+ * and the render fails. The WASM's own memory, which Go's heap lives in, is
+ * not the JS heap, and no limit bounds it while it renders: the engine's
+ * time limit does, as far as two seconds of rendering can grow it.
  */
-interface BoilerplateExports {
-  boilerplateRenderFiles(bundleJSON: string, pathsJSON: string, varsJSON: string): string | Error
-  boilerplatePrepareBundle(bundleJSON: string): string | Error
-  boilerplateRenderFilesWithHandle(
-    handle: string,
-    pathsJSON: string,
-    varsJSON: string,
-  ): string | Error
-  boilerplateReleaseBundle(handle: string): void
-  boilerplateRenderTemplate(templateStr: string, varsJSON: string): string | Error
+const WORKER_HEAP_MB = 256
+
+/**
+ * The WASM memory, in bytes, past which a worker is ended once it renders:
+ * Go never gives its heap back, so a worker that rendered a large text
+ * would hold it while the app runs. The next render starts a fresh one.
+ */
+const WORKER_RETIRE_BYTES = 256 * 1024 * 1024
+
+/** A worker, and what it said once it started: whether it loaded the WASM. */
+interface Running {
+  readonly worker: Worker
+  readonly started: Promise<Started>
 }
 
-// bun-types doesn't expose WebAssembly.Imports globally; define the shape here.
-type WasmImports = Record<
-  string,
-  Record<string, Function | WebAssembly.Global | WebAssembly.Memory | WebAssembly.Table | number>
->
+/** A worker's start, as `Running.started` gives it: the worker's own answer, or its end before one. */
+type Started = WorkerStarted | { readonly _tag: "Ended"; readonly message: string }
 
-/** The Go class set by wasm_exec.js as a side effect on import. */
-interface GoCtor {
-  new (): {
-    importObject: WasmImports
-    run(instance: WebAssembly.Instance): Promise<void>
+const failedWorker = (error: unknown): string =>
+  `The boilerplate WASM's worker failed: ${errorMessage(error)}`
+const endedWorker = (code: number): string =>
+  `The boilerplate WASM's worker ended (exit code ${code}).`
+
+/**
+ * Renders single templates in a worker thread over `wasm`: one worker at a
+ * time, which renders one template at a time (`lock`). A render interrupted
+ * while the worker loads leaves it loading for the next. One interrupted
+ * while it renders ends the worker, and the next render starts a fresh one,
+ * as does one after the worker ended on its own, could not load the WASM,
+ * or grew its memory past `WORKER_RETIRE_BYTES`. `end` ends it.
+ */
+const workerRenderer = (wasm: BoilerplateWasm, lock: Semaphore.Semaphore) => {
+  let current: Running | undefined
+  const retire = (running: Running) => {
+    if (current === running) current = undefined
+    void running.worker.terminate()
   }
-}
-
-async function loadWasm({ folder, whenMissing }: BoilerplateWasm): Promise<BoilerplateExports> {
-  const wasmExecPath = path.join(folder, "wasm_exec.js")
-  const wasmPath = path.join(folder, "boilerplate-full.wasm.br")
-
-  const read = async () => {
-    // Importing wasm_exec.js sets globalThis.Go as a side effect.
-    await import(wasmExecPath)
-    return decompress(await fs.readFile(wasmPath))
+  const start = (): Running => {
+    const worker = new Worker(wasm.worker, {
+      workerData: { folder: wasm.folder, whenMissing: wasm.whenMissing },
+      resourceLimits: { maxOldGenerationSizeMb: WORKER_HEAP_MB },
+    })
+    // A thread that idles holds no process open; one a render waits on, by
+    // the render's listener on it, does.
+    worker.unref()
+    const started = new Promise<Started>((resolve) => {
+      const settle = (answer: Started) => {
+        worker.off("message", settle)
+        worker.off("error", onError)
+        worker.off("exit", onExit)
+        resolve(answer)
+      }
+      const onError = (error: Error) => settle({ _tag: "Ended", message: failedWorker(error) })
+      const onExit = (code: number) => settle({ _tag: "Ended", message: endedWorker(code) })
+      worker.once("message", settle)
+      worker.on("error", onError)
+      worker.on("exit", onExit)
+    })
+    const running: Running = { worker, started }
+    worker.once("exit", () => {
+      if (current === running) current = undefined
+    })
+    return running
   }
-  const wasmBytes = await read().catch((err: unknown) => {
-    throw new Error(
-      `Runbooks could not load the boilerplate WASM in "${folder}": ${errorMessage(err)}. ${whenMissing}`,
-      { cause: err },
+  const renderIn = (running: Running, template: string, varsJSON: string) =>
+    Effect.callback<string, WasmError>((resume) => {
+      const { worker } = running
+      const done = () => {
+        worker.off("message", onMessage)
+        worker.off("error", onError)
+        worker.off("exit", onExit)
+      }
+      // One render at a time, and a worker whose render was given up is
+      // ended: any answer is this render's.
+      const onMessage = (reply: RenderReply) => {
+        done()
+        if (reply._tag === "Failed") {
+          return resume(Effect.fail(new WasmError({ message: reply.message, kind: "internal" })))
+        }
+        if (reply.memoryBytes > WORKER_RETIRE_BYTES) retire(running)
+        resume(Effect.succeed(reply.text))
+      }
+      const ended = (message: string) => {
+        done()
+        retire(running)
+        resume(Effect.fail(new WasmError({ message, kind: "internal" })))
+      }
+      const onError = (error: Error) => ended(failedWorker(error))
+      const onExit = (code: number) => ended(endedWorker(code))
+      worker.on("message", onMessage)
+      worker.on("error", onError)
+      worker.on("exit", onExit)
+      const request: RenderRequest = { template, varsJSON }
+      worker.postMessage(request)
+      // Interrupted while Go renders: only ending the thread stops it.
+      return Effect.sync(() => {
+        done()
+        retire(running)
+      })
+    })
+  const render = (template: string, varsJSON: string): Effect.Effect<string, WasmError> =>
+    Effect.try({
+      try: () => (current ??= start()),
+      catch: (error) => new WasmError({ message: failedWorker(error), kind: "load", cause: error }),
+    }).pipe(
+      Effect.flatMap((running) =>
+        Effect.promise(() => running.started).pipe(
+          Effect.flatMap((started) => {
+            if (started._tag === "Loaded") return renderIn(running, template, varsJSON)
+            // The next render starts a worker that loads again: the folder may have been fetched since.
+            retire(running)
+            return Effect.fail(
+              new WasmError({
+                message: started.message,
+                kind: started._tag === "LoadFailed" ? "load" : "internal",
+              }),
+            )
+          }),
+        ),
+      ),
+      lock.withPermits(1),
     )
+  const end = Effect.sync(() => {
+    if (current !== undefined) retire(current)
   })
-
-  const GoConstructor = (globalThis as { Go?: GoCtor }).Go
-  if (!GoConstructor) {
-    throw new Error(
-      `wasm_exec.js at ${wasmExecPath} did not set globalThis.Go — wrong Go version or corrupted file?`,
-    )
-  }
-  const go = new GoConstructor()
-  const { instance } = await WebAssembly.instantiate(wasmBytes, go.importObject)
-
-  // Don't await: Go's main() ends with `select {}` and blocks forever to keep
-  // the runtime alive. Awaiting it would deadlock load. The unawaited promise
-  // will only ever reject if the Go runtime panics — which we let bubble.
-  void go.run(instance)
-
-  // Yield a microtask so Go's main() has a chance to register the globals
-  // before we read them. In practice they're set synchronously during run()
-  // before the blocking select, but be defensive.
-  await Promise.resolve()
-
-  const g = globalThis as Partial<BoilerplateExports>
-  if (
-    typeof g.boilerplateRenderFiles !== "function" ||
-    typeof g.boilerplatePrepareBundle !== "function" ||
-    typeof g.boilerplateRenderFilesWithHandle !== "function" ||
-    typeof g.boilerplateReleaseBundle !== "function" ||
-    typeof g.boilerplateRenderTemplate !== "function"
-  ) {
-    throw new Error(
-      "boilerplate WASM loaded but expected exports are not on globalThis. " +
-        "This usually means a lite WASM build was loaded instead of the full build, " +
-        "or the build is older than the prepared-bundle handler family.",
-    )
-  }
-
-  return {
-    boilerplateRenderFiles: g.boilerplateRenderFiles.bind(globalThis),
-    boilerplatePrepareBundle: g.boilerplatePrepareBundle.bind(globalThis),
-    boilerplateRenderFilesWithHandle: g.boilerplateRenderFilesWithHandle.bind(globalThis),
-    boilerplateReleaseBundle: g.boilerplateReleaseBundle.bind(globalThis),
-    boilerplateRenderTemplate: g.boilerplateRenderTemplate.bind(globalThis),
-  }
+  return { render, end }
 }
 
 /**
@@ -200,7 +237,9 @@ function callBridge<T>(
 export const nodeWasmRuntime = (wasm: BoilerplateWasm) =>
   Layer.effect(
     WasmRuntime,
-    Effect.sync<WasmRuntimeShape>(() => {
+    Effect.gen(function* () {
+      const inWorker = workerRenderer(wasm, yield* Semaphore.make(1))
+      yield* Effect.addFinalizer(() => inWorker.end)
       let loading: Promise<BoilerplateExports> | undefined
       let loaded = false
       const load = (): Promise<BoilerplateExports> => {
@@ -275,18 +314,10 @@ export const nodeWasmRuntime = (wasm: BoilerplateWasm) =>
             catch: () => undefined,
           }).pipe(Effect.ignore),
 
-        renderTemplate: (templateStr, varsJSON) =>
-          callBridge(
-            load,
-            (exp) => exp.boilerplateRenderTemplate(templateStr, varsJSON),
-            (out) => out,
-            // boilerplateRenderTemplate does not tag errors with "structural";
-            // any Error here is a template-level failure (missing key, parse
-            // error, etc.). Bare out.message (no method-name prefix).
-            (out) => new WasmError({ message: out.message, kind: "internal", cause: out }),
-          ),
+        renderTemplate: inWorker.render,
 
+        // The bundle renders' runtime, on this thread: the worker's is its own.
         isReady: Effect.sync(() => loaded),
-      }
+      } satisfies WasmRuntimeShape
     }),
   )

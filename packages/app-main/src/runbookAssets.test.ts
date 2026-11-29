@@ -299,6 +299,7 @@ describe("sessionRunbook", () => {
             boilerplateWasm: {
               folder: "/app/resources/wasm",
               whenMissing: "Reinstall the test app.",
+              worker: "/app/main/wasmWorker.js",
             },
             userData: path.join(root, "user data"),
             appVersion: "0.31.0",

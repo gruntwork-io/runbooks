@@ -93,6 +93,7 @@ const withApp = (
           boilerplateWasm: {
             folder: "/app/resources/wasm",
             whenMissing: "Reinstall the test app.",
+            worker: "/app/main/wasmWorker.js",
           },
           userData: userData(),
           appVersion: "0.31.0",

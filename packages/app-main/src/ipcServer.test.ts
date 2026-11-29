@@ -135,6 +135,7 @@ const withServer = <A>(use: (seen: Seen) => Effect.Effect<A, unknown, Scope.Scop
               boilerplateWasm: {
                 folder: "/app/resources/wasm",
                 whenMissing: "Reinstall the test app.",
+                worker: "/app/main/wasmWorker.js",
               },
               userData: path.join(folder, "user data"),
               appVersion: "0.31.0",
@@ -584,7 +585,11 @@ const launchEngine = (openSession?: Layer.Layer<Rpc.Handler<"OpenSession">>) => 
         path: "/app/resources/bin/boilerplate",
         whenMissing: "Reinstall the test app.",
       },
-      boilerplateWasm: { folder: "/app/resources/wasm", whenMissing: "Reinstall the test app." },
+      boilerplateWasm: {
+        folder: "/app/resources/wasm",
+        whenMissing: "Reinstall the test app.",
+        worker: "/app/main/wasmWorker.js",
+      },
       userData: path.join(folder, "user data"),
       appVersion: "0.31.0",
       fakeCredentials: false,

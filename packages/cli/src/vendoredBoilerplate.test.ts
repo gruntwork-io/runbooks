@@ -24,14 +24,14 @@ describe("the boilerplate CLI runbooks renders with", () => {
 
 describe("the boilerplate WASM runbooks previews with", () => {
   it("is the wasm folder beside the bin folder a compiled runbooks is in, and if it is missing the person reinstalls Runbooks", () => {
-    const wasm = vendoredWasm("/opt/runbooks/resources/bin/runbooks", "/src/runbooks")
+    const wasm = vendoredWasm("/opt/runbooks/resources/bin/runbooks", "/src/runbooks", "/w.ts")
     expect(wasm.folder).toBe("/opt/runbooks/resources/wasm")
     expect(wasm.whenMissing).toContain("reinstall Runbooks")
     expect(wasm.whenMissing).not.toContain("just")
   })
 
   it("is the repository's resources/wasm when Bun runs main.ts, and if it is missing the developer fetches it", () => {
-    const wasm = vendoredWasm("/usr/local/bin/bun", "/src/runbooks")
+    const wasm = vendoredWasm("/usr/local/bin/bun", "/src/runbooks", "/w.ts")
     expect(wasm.folder).toBe("/src/runbooks/resources/wasm")
     expect(wasm.whenMissing).toContain("just fetch-boilerplate")
   })

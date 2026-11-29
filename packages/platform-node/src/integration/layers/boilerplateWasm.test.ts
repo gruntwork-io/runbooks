@@ -19,6 +19,8 @@ import { wasmBoilerplate } from "../../layers/WasmBoilerplate.ts"
 const VENDORED = path.resolve(import.meta.dir, "../../../../../resources/wasm")
 const FILES = ["wasm_exec.js", "boilerplate-full.wasm.br"]
 const FETCH = "Run `just fetch-boilerplate` before these tests."
+/** The worker's script, which Bun runs as written. */
+const WORKER = path.resolve(import.meta.dir, "../../layers/wasmWorker.ts")
 
 /** The renderer over the WASM in `folder`, and that runtime; the CLI is never run here. */
 const rendererIn = (folder: string) =>
@@ -27,7 +29,7 @@ const rendererIn = (folder: string) =>
       Layer.mergeAll(
         NodeFileSystemLive,
         ChildProcessSpawnerLive,
-        nodeWasmRuntime({ folder, whenMissing: FETCH }),
+        nodeWasmRuntime({ folder, whenMissing: FETCH, worker: WORKER }),
       ),
     ),
   )
@@ -138,6 +140,15 @@ describe("the boilerplate WASM in the folder it is given", () => {
       }
       for (const file of FILES) copyFileSync(path.join(VENDORED, file), path.join(folder, file))
       expect(await once()).toEqual(Result.succeed("b"))
+      // That render ran in a worker: this thread's runtime, which the bundle
+      // renders use, loads on their first call, from the same folder.
+      expect(await ready()).toBe(false)
+      await runtime.runPromise(
+        Effect.gen(function* () {
+          const wasm = yield* WasmRuntime
+          return yield* Effect.result(wasm.prepareBundle("{}"))
+        }),
+      )
       expect(await ready()).toBe(true)
     } finally {
       await runtime.dispose()
