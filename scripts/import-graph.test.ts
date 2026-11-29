@@ -20,7 +20,7 @@
  * it denies.
  */
 import { describe, expect, it } from "bun:test"
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs"
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs"
 import { isBuiltin } from "node:module"
 import { tmpdir } from "node:os"
 import path from "node:path"
@@ -158,6 +158,20 @@ describe("importGraph", () => {
       "a.ts -> c.tsx -> react",
       "a.ts -> d.js -> ini",
     ])
+  })
+
+  it("reads a file that starts with a `#!` line, as the CLI's entry does", () => {
+    const graph = graphOf(
+      { "main.ts": '#!/usr/bin/env bun\nimport "./b.ts"\n', "b.ts": 'import "yaml"\n' },
+      {},
+      "main.ts",
+    )
+    expect(graph.modules.map(chain)).toEqual(["main.ts -> b.ts -> yaml"])
+  })
+
+  it("follows the CLI's entry, which starts with a `#!` line", () => {
+    expect(readFileSync(path.join(REPO, "packages/cli/src/main.ts"), "utf8")).toStartWith("#!")
+    expect(importGraph(REPO, "packages/cli/src/main.ts").files.length).toBeGreaterThan(1)
   })
 })
 
