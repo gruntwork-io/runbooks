@@ -19,14 +19,16 @@
  *   view;
  * - its status, as the engine has it (`following.ts`), and what it waits
  *   for: each block it waits for is a link that scrolls to that block's
- *   frame, when the page draws one;
+ *   frame, when the page draws one. A task that runs is "Running", or what
+ *   its block calls a run going (`DocumentBlock.labels`);
  * - folding: a task or credential block that asks to (`autoCollapse`)
  *   folds to its header each time it is done, and opens when the person
  *   opens it. A form never folds, nor a display block, which is never done;
  * - the body: the block's own view, when the view map has a line for it
  *   (`@runbooks/blocks/views`), or its class's default. A display block's
  *   view gets its props filled when they read a value. A task's default
- *   offers the actions the engine says it takes now (`BlockView.actions`)
+ *   offers the actions the engine says it takes now (`BlockView.actions`),
+ *   a run as Run or its block's own word for one (`DocumentBlock.labels`),
  *   and shows its latest run's log and outputs, as text; a form's draws its
  *   fields (`formView.tsx`), then offers its actions, a run as Submit. A
  *   task with its own form (`BlockView.fields`) draws its fields above its
@@ -87,6 +89,7 @@ type BlockStatus = NonNullable<BlockView["status"]>
 type Blocker = Extract<BlockStatus, { readonly _tag: "Blocked" }>["by"][number]
 type Capability = Extract<Blocker, { readonly _tag: "WaitingFor" }>["capability"]
 type Failure = Extract<BlockStatus, { readonly _tag: "Failed" }>["error"]
+type TaskLabels = NonNullable<Configured["labels"]>
 
 /**
  * The view map, by registry block. A view draws from the props the
@@ -317,7 +320,7 @@ export function BlockFrame({
           ) : (
             <>
               {status === undefined || instructed || nested || drawsState ? null : (
-                <Status status={status} onPage={onPage} />
+                <Status status={status} onPage={onPage} running={runWords(block).running} />
               )}
               {said === undefined ? null : <p className="block-said">{said}</p>}
               {instructed ? (
@@ -373,9 +376,12 @@ function StepMark({ done }: { readonly done: boolean }) {
 function Status({
   status,
   onPage,
+  running,
 }: {
   readonly status: BlockStatus
   readonly onPage: ReadonlySet<string>
+  /** What it says while the block runs (`runWords`). */
+  readonly running: string
 }) {
   switch (status._tag) {
     case "Idle":
@@ -388,7 +394,7 @@ function Status({
         <p className="block-status">{`Needs input: ${status.fields.map(fieldLabel).join(", ")}`}</p>
       )
     case "Running":
-      return <p className="block-status">Running</p>
+      return <p className="block-status">{running}</p>
     case "Done":
       return (
         <p className="block-status">
@@ -596,7 +602,7 @@ function Body({
         <div className="block-body">
           {children}
           {fields}
-          <TaskView view={view} act={act} />
+          <TaskView view={view} act={act} run={runWords(block).run} />
         </div>
       )
     // views.ts requires a view for every display block: this is one the document sent no props for.
@@ -607,7 +613,9 @@ function Body({
         <div className="block-body">
           {children}
           {fields}
-          {offers ? <Actions buttons={buttonsFor(view?.actions ?? [], "form")} act={act} /> : null}
+          {offers ? (
+            <Actions buttons={buttonsFor(view?.actions ?? [], LABELS.form)} act={act} />
+          ) : null}
         </div>
       )
     case "credential":
@@ -630,29 +638,43 @@ interface Button {
   readonly request: ViewRequest
 }
 
+/** What a task's run is called, on its button and in its status while it runs, unless its block says. */
+const RUN_WORDS: TaskLabels = { run: "Run", running: "Running" }
+
+/** What `block`'s run is called: its block's own words (`DocumentBlock.labels`), or Run and Running. */
+function runWords(block: DocumentBlock): TaskLabels {
+  return block._tag === "Configured" ? (block.labels ?? RUN_WORDS) : RUN_WORDS
+}
+
+/** What a default view's run and reset buttons say. */
+interface ButtonWords {
+  readonly run: string
+  readonly reset: string
+}
+
 /**
  * What a run and a reset do, as a task's buttons and a form's say it: a
  * form's reset undoes its submit and keeps its values (the engine's
  * `resetBlock`), so it is not called Reset beside the fields' own Resets.
  */
 const LABELS = {
-  task: { run: "Run", reset: "Reset" },
+  task: { run: RUN_WORDS.run, reset: "Reset" },
   form: { run: "Submit", reset: "Undo Submit" },
-} as const
+} as const satisfies Record<string, ButtonWords>
 
-/** The buttons a default view offers for `actions`, labelled for `kind`, and what each asks the engine. */
+/** The buttons a default view offers for `actions`, labelled with `words`, and what each asks the engine. */
 export function buttonsFor(
   actions: ReadonlyArray<BlockAction>,
-  kind: keyof typeof LABELS = "task",
+  words: ButtonWords = LABELS.task,
 ): ReadonlyArray<Button> {
   return actions.flatMap((action): ReadonlyArray<Button> => {
     switch (action) {
       case "run":
-        return [{ label: LABELS[kind].run, request: { _tag: "RunBlock" } }]
+        return [{ label: words.run, request: { _tag: "RunBlock" } }]
       case "cancel":
         return [{ label: "Cancel", request: { _tag: "CancelBlock" } }]
       case "reset":
-        return [{ label: LABELS[kind].reset, request: { _tag: "ResetBlock" } }]
+        return [{ label: words.reset, request: { _tag: "ResetBlock" } }]
       // A form's values (its fields), an agent's review, and a credential block's actions.
       case "setValues":
       case "confirmValues":
@@ -690,13 +712,16 @@ function Actions({
 function TaskView({
   view,
   act,
+  run,
 }: {
   readonly view: BlockView | undefined
   readonly act: (request: ViewRequest) => void
+  /** Its run button's label (`runWords`). */
+  readonly run: string
 }) {
   return (
     <>
-      <Actions buttons={buttonsFor(view?.actions ?? [])} act={act} />
+      <Actions buttons={buttonsFor(view?.actions ?? [], { ...LABELS.task, run })} act={act} />
       {view?.log === undefined ? null : <Log page={view.log} />}
       {view === undefined ? null : <Outputs outputs={view.outputs} />}
     </>
