@@ -315,10 +315,27 @@ function makeGitClient(spawner: ProcessSpawnerShape): GitClientShape {
 
     push: (repoPath: string, remote: string, branch: string, options?: PushOptions) =>
       Effect.gen(function* () {
-        // git's own receive-pack: a remote's `receivepack` in the
-        // repository's config is a command, and command-scope config can't
-        // replace it (git keeps the first value it reads).
-        const args = ["push", "--receive-pack=git-receive-pack"]
+        // A push that reaches only a remote off this machine, and that
+        // repository alone:
+        //  - protocol.file.allow=never refuses a remote on this machine: a
+        //    path or a `file://` URL, which the repository's config can name
+        //    (url, pushurl, pushInsteadOf). git runs that repository's
+        //    receive-pack and receive hooks here, and clears command-scope
+        //    config for them, so no override reaches them.
+        //  - --recurse-submodules=no: the repository's push.recurseSubmodules
+        //    (or submodule.recurse) would push its submodules first, each to
+        //    the remote its own config names.
+        //  - git's own receive-pack: a remote's `receivepack` in the
+        //    repository's config is the command an ssh remote runs, and
+        //    command-scope config can't replace it (git keeps the first value
+        //    it reads).
+        const args = [
+          "-c",
+          "protocol.file.allow=never",
+          "push",
+          "--recurse-submodules=no",
+          "--receive-pack=git-receive-pack",
+        ]
         if (options?.setUpstream) {
           args.push("-u")
         }

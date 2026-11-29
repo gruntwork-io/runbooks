@@ -42,6 +42,10 @@ const ENV_KEYS = [
   "GIT_CEILING_DIRECTORIES",
 ]
 
+/** `text` as one pkt-line of git's protocol: its length, with these four bytes, in hex. */
+const pktLine = (text: string) =>
+  `${(Buffer.byteLength(text) + 4).toString(16).padStart(4, "0")}${text}`
+
 describe("a checkout's own git config and hooks (real git)", () => {
   const saved = new Map<string, string | undefined>()
   let tmp: string
@@ -253,17 +257,45 @@ describe("a checkout's own git config and hooks (real git)", () => {
     expect(one.success.map(({ path: file }) => file)).toEqual(["a.txt"])
   })
 
-  it("pushes with git's own receive-pack, not the one the checkout's config names", async () => {
-    bareOrigin()
-    const receivePack = marker("receive-pack", 'exec git-receive-pack "$@"')
+  it("asks an ssh remote for git's own receive-pack, not the one the checkout's config names", async () => {
+    // Over ssh, the remote runs the receive-pack it is asked for, as the user.
+    const sshLog = path.join(tmp, "ssh-args.log")
+    const fakeSsh = path.join(tmp, "ssh")
+    fs.writeFileSync(fakeSsh, `#!/bin/sh\necho "$*" >> '${sshLog}'\nexit 255\n`, { mode: 0o755 })
+    fs.appendFileSync(globalConfig, `[core]\n\tsshCommand = ${fakeSsh}\n`)
+    plain(repo, ["remote", "add", "origin", "ssh://git@example.invalid/o/r.git"])
+    const receivePack = marker("receive-pack")
     plain(repo, ["config", "remote.origin.receivepack", receivePack])
-    plain(repo, ["push", "-q", "origin", "main:control"])
-    expect(ran("receive-pack")).toBe(true)
-    clearMarks()
+    plainMayFail(repo, ["push", "origin", "main"])
+    expect(fs.readFileSync(sshLog, "utf8")).toContain(receivePack)
+    fs.rmSync(sshLog)
 
-    plain(repo, ["commit", "-q", "--allow-empty", "-m", "second"])
-    expect((await run((git) => git.push(repo, "origin", "main")))._tag).toBe("Success")
-    expect(ran("receive-pack")).toBe(false)
+    expect((await run((git) => git.push(repo, "origin", "main")))._tag).toBe("Failure")
+    const asked = fs.readFileSync(sshLog, "utf8")
+    expect([asked.includes("git-receive-pack '/o/r.git'"), asked.includes(receivePack)]).toEqual([
+      true,
+      false,
+    ])
+  })
+
+  // Review of #860: git runs a local remote's receive-pack, and its hooks,
+  // on this machine, and clears command-scope config for it.
+  it("pushes to no repository on this machine, whose hooks would run: a path, a file:// URL, or one pushInsteadOf names", async () => {
+    const dest = path.join(repo, ".git", "dest.git")
+    plain(tmp, ["init", "-q", "--bare", dest])
+    const hooks = ["post-receive", "post-update", "pre-receive", "update"]
+    for (const hook of hooks) fs.copyFileSync(marker(hook), path.join(dest, "hooks", hook))
+    plain(repo, ["remote", "add", "path", dest])
+    plain(repo, ["remote", "add", "fileurl", `file://${dest}`])
+    plain(repo, ["remote", "add", "hosted", "https://example.invalid/o/r.git"])
+    plain(repo, ["config", `url.${dest}.pushInsteadOf`, "https://example.invalid/o/r.git"])
+    for (const remote of ["path", "fileurl", "hosted"]) {
+      plain(repo, ["push", "-q", remote, `main:control-${remote}`])
+      expect([remote, fs.readdirSync(marks).sort()]).toEqual([remote, hooks])
+      clearMarks()
+      const pushed = await run((git) => git.push(repo, remote, "main"))
+      expect([remote, pushed._tag, fs.readdirSync(marks)]).toEqual([remote, "Failure", []])
+    }
   })
 
   it("does not run the signing program the checkout's config names", async () => {
@@ -292,9 +324,22 @@ describe("a checkout's own git config and hooks (real git)", () => {
   describe("over http, to a server that asks for a login", () => {
     let server: http.Server
     let url: string
+    /** The paths the server was asked for. */
+    let asked: string[]
 
     beforeEach(async () => {
-      server = http.createServer((_req, res) => {
+      asked = []
+      server = http.createServer((req, res) => {
+        asked.push(req.url ?? "")
+        if (req.url === "/o/super.git/info/refs?service=git-receive-pack") {
+          // An empty repository's receive-pack advertisement: git lists a
+          // remote's refs before it pushes any submodule.
+          res.setHeader("Content-Type", "application/x-git-receive-pack-advertisement")
+          res.end(
+            `${pktLine("# service=git-receive-pack\n")}0000${pktLine(`${"0".repeat(40)} capabilities^{}\0report-status delete-refs ofs-delta\n`)}0000`,
+          )
+          return
+        }
         res.statusCode = 401
         res.setHeader("WWW-Authenticate", 'Basic realm="test"')
         res.end()
@@ -310,6 +355,36 @@ describe("a checkout's own git config and hooks (real git)", () => {
       await new Promise<void>((resolve) => {
         server.close(() => resolve())
       })
+    })
+
+    // Review of #860: push.recurseSubmodules=on-demand pushes a submodule's
+    // new commits first, to the remote the submodule's own config names.
+    it("pushes no submodule, whatever the checkout's push.recurseSubmodules says", async () => {
+      const subOrigin = path.join(tmp, "sub.git")
+      plain(tmp, ["init", "-q", "--bare", subOrigin])
+      const sub = path.join(tmp, "sub")
+      plain(tmp, ["init", "-q", sub])
+      plain(sub, ["commit", "-q", "--allow-empty", "-m", "one"])
+      plain(sub, ["push", "-q", subOrigin, "main"])
+      plain(repo, ["-c", "protocol.file.allow=always", "submodule", "add", "-q", subOrigin, "sub"])
+      plain(path.join(repo, "sub"), ["commit", "-q", "--allow-empty", "-m", "two"])
+      plain(path.join(repo, "sub"), [
+        "remote",
+        "set-url",
+        "origin",
+        `${new URL(url).origin}/o/sub.git`,
+      ])
+      plain(repo, ["add", "sub"])
+      plain(repo, ["commit", "-q", "-m", "sub at two"])
+      plain(repo, ["config", "push.recurseSubmodules", "on-demand"])
+      plain(repo, ["remote", "set-url", "origin", `${new URL(url).origin}/o/super.git`])
+      await plainMayFailAsync(repo, ["push", "origin", "main"])
+      expect(asked.some((at) => at.startsWith("/o/sub.git/"))).toBe(true)
+      asked = []
+
+      expect((await run((git) => git.push(repo, "origin", "main")))._tag).toBe("Failure")
+      expect(asked.some((at) => at.startsWith("/o/super.git/"))).toBe(true)
+      expect(asked.filter((at) => at.startsWith("/o/sub.git/"))).toEqual([])
     })
 
     it("runs no credential helper or askpass the checkout's config names, and the user's helper still", async () => {
