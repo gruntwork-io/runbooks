@@ -79,6 +79,11 @@ export const BlockErrorCode = Schema.Literals([
    * would never appear.
    */
   "badChildren",
+  /**
+   * A page block (`DisplayBlock.page`) written inside another block, an
+   * element, a quote or a list: a page is written at the top of the runbook.
+   */
+  "nestedPage",
   /** A block that needs an id has none. */
   "missingId",
   /** Two blocks normalize to the same id. */

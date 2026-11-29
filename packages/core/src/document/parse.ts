@@ -213,6 +213,8 @@ class Parse {
   private readonly references: WrittenReference[] = []
   /** Attribute and expression nodes the literal check refused, which have no value to read. */
   private readonly refused = new Set<MdxNode>()
+  /** The nodes at the top of the runbook, where a page is written. */
+  private topLevel: ReadonlySet<MdxNode> = new Set()
   /** Every path a block names, in file order. */
   private readonly named: NamedFile[] = []
   /** The files each task names that are its scripts, by its index: they make no edges. */
@@ -279,6 +281,7 @@ class Parse {
       })
     }
 
+    this.topLevel = topLevelOf(parsed.tree)
     const [tree] = this.node(parsed.tree)
     if (tree !== undefined) this.tree = tree
     this.duplicateIds()
@@ -599,6 +602,14 @@ class Parse {
     const written = this.written(node, tag, index)
     const id = this.id(written, tag, block, span, index)
     const where = { tag, ...(id ? { id: id.asWritten } : {}) }
+    if (block.class === "display" && block.page !== undefined && !this.topLevel.has(node)) {
+      this.error(
+        "nestedPage",
+        `A <${tag}> must be at the top level of the runbook, not inside another block or ${block.page.noun}.`,
+        span,
+        { block: where, index },
+      )
+    }
     const own = propKeys(block.props)
     const childrenProp = block.children.kind === "yaml" ? block.children.prop : undefined
     const credentialProp = Object.entries(block.references).find(
@@ -1224,6 +1235,19 @@ function spanOf(node: MdxNode): Span {
     start: { line: start.line, column: start.column },
     end: { line: end.line, column: end.column },
   }
+}
+
+/** The nodes at the top of `root`: its children, a fragment's in its place, as the tree holds them. */
+function topLevelOf(root: MdxNode): ReadonlySet<MdxNode> {
+  const top = new Set<MdxNode>()
+  const add = (nodes: ReadonlyArray<MdxNode>): void => {
+    for (const node of nodes) {
+      if (node.type === "mdxJsxFlowElement" && !node.name) add(node.children ?? [])
+      else top.add(node)
+    }
+  }
+  add(root.children ?? [])
+  return top
 }
 
 /**

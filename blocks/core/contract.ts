@@ -497,7 +497,7 @@ export interface DisplayBlock<P> extends BlockBase<P> {
    * `noun` is its word for one: lower case, as it reads in a sentence
    * ("Next chapter"), and the window capitalizes it to start one. A page
    * is written at the top of the runbook, in no other block: the parser
-   * refuses one inside another. Absent: not a page.
+   * refuses one inside another (`nestedPage`). Absent: not a page.
    */
   readonly page?: { readonly noun: string }
 }

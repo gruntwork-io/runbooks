@@ -450,6 +450,66 @@ describe("parseRunbook", () => {
       expect(found[0]?.location.prop).toBe("variables")
     })
 
+    describe("a page", () => {
+      it("is written at the top of the runbook, a fragment's included", () => {
+        const doc = parsed(
+          '# Intro\n\n<Part title="One">\n\nFirst.\n\n</Part>\n\n<>\n<Part title="Two">\n\nSecond.\n\n</Part>\n</>',
+        )
+        expect(doc.blocks.map((b) => [b.tag, b.errors])).toEqual([
+          ["Part", []],
+          ["Part", []],
+        ])
+      })
+
+      it("is an error inside a block, another page, an element, a quote or a list, at its line, and keeps its content", () => {
+        const doc = parsed(
+          [
+            '<Part title="Outer">',
+            "",
+            '<Part title="Inner">',
+            "",
+            "Inner text.",
+            "",
+            "</Part>",
+            "",
+            "</Part>",
+            "",
+            '<Run id="r" command="ls">',
+            "",
+            '<Part title="In a task" />',
+            "",
+            "</Run>",
+            "",
+            "<div>",
+            '<Part title="In an element" />',
+            "</div>",
+            "",
+            '> <Part title="In a quote" />',
+            "",
+            '- <Part title="In a list" />',
+          ].join("\n"),
+        )
+        const message =
+          "A <Part> must be at the top level of the runbook, not inside another block or part."
+        expect(doc.blocks.map((b) => [b.tag, brief(b.errors)])).toEqual([
+          ["Part", []],
+          ["Part", [["nestedPage", 3, message]]],
+          ["Run", []],
+          ["Part", [["nestedPage", 13, message]]],
+          ["Part", [["nestedPage", 18, message]]],
+          ["Part", [["nestedPage", 21, message]]],
+          ["Part", [["nestedPage", 23, message]]],
+        ])
+        expect(doc.blocks[1]?.errors[0]?.location.block).toEqual({ tag: "Part" })
+        const outer = doc.tree.children?.[0]
+        expect(outer?.children?.[0]).toMatchObject({
+          type: "block",
+          index: 1,
+          children: [{ type: "paragraph", children: [{ type: "text", value: "Inner text." }] }],
+        })
+      })
+    })
+
     describe("a block inside a block that shows no markdown", () => {
       it("is an error on the outer block, at the inner block's line, and the runbook opens", () => {
         const doc = parsed(

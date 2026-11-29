@@ -47,6 +47,23 @@ const note = defineDisplay({
   markdown: ["title", "description"],
 })
 
+/**
+ * Display, a page of the runbook (`page`), as Chapter is: markdown
+ * children, which are the page, and a `title` of its own, required.
+ */
+const part = defineDisplay({
+  name: "Part",
+  since: "0.1.0",
+  class: "display",
+  props: Schema.Struct({ title: Schema.String }),
+  children: { kind: "markdown" },
+  references: {},
+  runbookFiles: () => [],
+  provides: [],
+  effects: [],
+  page: { noun: "part" },
+})
+
 const RunProps = Schema.Struct({
   command: Schema.optionalKey(Schema.String),
   path: Schema.optionalKey(RunbookPath),
@@ -363,6 +380,7 @@ const bash: Alias<typeof RunProps.Type> = {
 
 export const TOY_REGISTRY = {
   Note: note,
+  Part: part,
   Run: run,
   Form: form,
   Publisher: publisher,
