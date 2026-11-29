@@ -11,7 +11,7 @@ import {
   confirmsDetected,
   statusOf,
 } from "./lifecycle.ts"
-import { Identity, Method, MethodField } from "./provider.ts"
+import { Identity, Level, Method, MethodField, ProviderInfo } from "./provider.ts"
 
 const decode =
   <S extends Schema.Top & { readonly DecodingServices: never }>(schema: S) =>
@@ -155,6 +155,26 @@ describe("credential wire schema", () => {
     ).toThrow()
   })
 
+  // Review of rebuild/main at ea085423, finding 17: the engine's copy of
+  // the wire's limits on `oneOf` was tested only at its least.
+  it("lets a method name at most 10 groups, each of at most 10 of its fields, on the wire and in the engine", () => {
+    const names = (count: number, from = 0) =>
+      Array.from({ length: count }, (_, i) => `f${from + i}`)
+    const method = (groups: ReadonlyArray<ReadonlyArray<string>>) => ({
+      name: "keys",
+      label: "Keys",
+      fields: names(30).map((name) => ({ name, label: name, required: false, secret: false })),
+      oneOf: groups,
+    })
+    const pairs = (count: number) => Array.from({ length: count }, (_, i) => names(2, i * 2))
+    for (const schema of [Wire.Method, Method]) {
+      expect(decode(schema)(method(pairs(10))).oneOf).toHaveLength(10)
+      expect(() => decode(schema)(method(pairs(11)))).toThrow()
+      expect(decode(schema)(method([names(10)])).oneOf).toEqual([names(10)])
+      expect(() => decode(schema)(method([names(11)]))).toThrow()
+    }
+  })
+
   it("says why a method is unavailable with an error kind and message", () => {
     const cli = { name: "cli", label: "Azure CLI", fields: [] }
     const unavailable = { kind: "toolMissing", message: "Install the Azure CLI." } as const
@@ -180,9 +200,19 @@ describe("credential wire schema", () => {
     expect(Schema.decodeUnknownSync(Schema.toCodecJson(CredentialAction))(choose)).toEqual(choose)
   })
 
-  it("rejects an identity kind and a level timing it does not define", () => {
-    expect(() => decode(Wire.Identity)({ ...identity, kind: "robot" })).toThrow()
-    expect(() => decode(Wire.Level)({ name: "a", label: "A", chosen: "never" })).toThrow()
+  // Review of rebuild/main at ea085423, finding 17: the engine's copies of
+  // these could take a name the wire does not define.
+  it("rejects an identity kind, a level timing and a requirement kind it does not define, on the wire and in the engine", () => {
+    for (const schema of [Wire.Identity, Identity])
+      expect(() => decode(schema)({ ...identity, kind: "robot" })).toThrow()
+    for (const schema of [Wire.Level, Level])
+      expect(() => decode(schema)({ name: "a", label: "A", chosen: "never" })).toThrow()
+    const info = { methods: [], levels: [], sources: [], names: [] }
+    expect(
+      decode(ProviderInfo)({ ...info, requirements: ["scopes", "roles"] }).requirements,
+    ).toEqual(["scopes", "roles"])
+    expect(() => decode(ProviderInfo)({ ...info, requirements: ["groups"] })).toThrow()
+    expect(() => decode(Wire.RequirementKind)("groups")).toThrow()
   })
 
   it("has no error kind the engine cannot name", () => {

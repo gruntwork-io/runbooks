@@ -9,6 +9,8 @@
  * values are absent rather than empty strings, and every value a provider
  * hands back for a run is `Redacted`. The credential client maps the
  * generated wire schemas (`../plugin/generated/credential.ts`) to these.
+ * A set of names the wire defines (an identity's kinds, a level's timings,
+ * the requirement kinds) is the generated schema itself, not a copy.
  */
 import type { DateTime, Effect, Option, Redacted, Scope, Stream } from "effect"
 import { Context, Schema } from "effect"
@@ -17,17 +19,12 @@ import {
   type CredentialRequest,
   Requirement,
 } from "@runbooks/blocks-core/contract"
+import * as Wire from "../plugin/generated/credential.ts"
 
 export const Target = Schema.Struct({ id: Schema.String, name: Schema.String })
 export type Target = typeof Target.Type
 
-export const IdentityKind = Schema.Literals([
-  "user",
-  "guest",
-  "servicePrincipal",
-  "serviceAccount",
-  "role",
-])
+export const IdentityKind = Wire.Identity.schema.fields.kind
 export type IdentityKind = typeof IdentityKind.Type
 
 /** The most warnings one identity carries, as the wire's `identity.warnings` allows. */
@@ -132,7 +129,7 @@ export type Method = typeof Method.Type
 export const Level = Schema.Struct({
   name: Schema.String,
   label: Schema.String,
-  chosen: Schema.Literals(["beforeSignIn", "afterSignIn"]),
+  chosen: Wire.Level.schema.fields.chosen,
   /**
    * The person may choose no target here: an Azure tenant-level sign-in has
    * no subscription. False when absent. A pin always names a target.
@@ -148,7 +145,7 @@ export const ProviderInfo = Schema.Struct({
   levels: Schema.Array(Level),
   /** The detection sources it names itself: cli, adc, gcloud. */
   sources: Schema.Array(Schema.String),
-  requirements: Schema.Array(Schema.Literals(["scopes", "roles"])),
+  requirements: Schema.Array(Wire.RequirementKind),
   /**
    * Every env and output name it may set. The base environment strips the
    * credential blocks' `envNames` instead: those are known before any
