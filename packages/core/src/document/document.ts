@@ -3,13 +3,15 @@
  * evaluated: the renderer walks `tree`, and the engine reads `blocks` and
  * `edges`. Every client gets the same document.
  */
-import { Result, Schema, SchemaGetter } from "effect"
+import { Array as Arr, Result, Schema, SchemaGetter, SchemaTransformation } from "effect"
 import {
   BlockClass,
   BlockId,
   Capability,
   RunbookPath,
   type RunbookTexts,
+  RunEnding,
+  ShowCondition,
 } from "@runbooks/blocks-core/contract"
 import { templateText } from "@runbooks/blocks-core/form"
 import { byPlace, ConfigError, ConfigWarning, Span } from "./configError.ts"
@@ -110,6 +112,62 @@ const OneOrMoreIds = Schema.Union([BlockId, Schema.Array(BlockId)]).pipe(
   }),
 )
 
+/** One of `showWhenBlock`'s `status`es. */
+const Ending = RunEnding.annotate({
+  message: 'its `status` is "success", "warn" or "fail", or a list of them',
+})
+
+/** `showWhenBlock`'s `status`: one ending or a list of them, decoded to the list. */
+const Endings = Schema.Union([Ending, Schema.Array(Ending)])
+  .annotate({ message: 'its `status` is "success", "warn" or "fail", or a list of them' })
+  .pipe(
+    Schema.decodeTo(Schema.toType(Schema.Array(RunEnding)), {
+      decode: SchemaGetter.transform((status) => (typeof status === "string" ? [status] : status)),
+      encode: SchemaGetter.transform((status) => status),
+    }),
+    Schema.refine(Arr.isReadonlyArrayNonEmpty, {
+      message: 'its `status` lists one result or more, such as status: ["warn", "fail"]',
+    }),
+  )
+
+/** The keys `showWhenBlock` takes: an author who writes another meant something it ignores. */
+const SHOW_WHEN_BLOCK_KEYS: ReadonlySet<string> = new Set(["id", "status"])
+
+/**
+ * `showWhenBlock={{ id: "check-plan", status: "fail" }}`, as today's, with
+ * no other key.
+ */
+const ShowWhenBlock = Schema.Record(Schema.String, Schema.Unknown)
+  .annotate({
+    message:
+      'it names a block and the results of its run that show this one, such as showWhenBlock={{ id: "check-plan", status: "fail" }}',
+  })
+  .check(
+    Schema.makeFilter((written) =>
+      Object.keys(written)
+        .filter((key) => !SHOW_WHEN_BLOCK_KEYS.has(key))
+        .map((key) => ({ path: [key], issue: "it takes only `id` and `status`" })),
+    ),
+  )
+  .pipe(
+    Schema.decodeTo(
+      Schema.Struct({
+        id: BlockId.pipe(
+          Schema.annotateKey({
+            messageMissingKey: "it needs the `id` of the block whose result shows this one",
+          }),
+        ),
+        status: Endings.pipe(
+          Schema.annotateKey({
+            messageMissingKey:
+              'it needs a `status`: "success", "warn" or "fail", or a list of them',
+          }),
+        ),
+      }),
+      SchemaTransformation.passthroughSupertype(),
+    ),
+  )
+
 export const SharedProps = Schema.Struct({
   /**
    * Text the block shows in its header, filled (the block contract's
@@ -132,6 +190,12 @@ export const SharedProps = Schema.Struct({
   envFrom: Schema.optionalKey(OneOrMoreIds),
   /** Task with the `process` effect: variables set last, before the reserved `RUNBOOK_*` ones. Each value's `{{ }}` is filled in when a run starts. */
   env: Schema.optionalKey(EnvProp),
+  /**
+   * Task: show only while the block `id` names last ran to one of `status`'s
+   * endings (`BlockNode.showWhen`). The block it names is checked as a
+   * reference (capability `run`), but nothing waits for it.
+   */
+  showWhenBlock: Schema.optionalKey(ShowWhenBlock),
 })
 export type SharedProps = typeof SharedProps.Type
 
@@ -210,6 +274,12 @@ export const BlockNode = Schema.Struct({
    * progress step and has no Submit: the task's run is what uses them.
    */
   nestedIn: Schema.optionalKey(Schema.Int),
+  /**
+   * When it, and every block written inside it, shows: a display block's
+   * `showWhen` of its props, or a task's `showWhenBlock`. Absent: always.
+   * The block it names is checked as any reference is, and makes no edge.
+   */
+  showWhen: Schema.optionalKey(ShowCondition),
   span: Span,
   /**
    * The configuration errors in this block, in file order, each with a code

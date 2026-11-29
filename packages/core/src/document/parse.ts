@@ -15,6 +15,7 @@ import {
   type NestedReference,
   type ReferenceValue,
   type RunbookPath,
+  type ShowCondition,
 } from "@runbooks/blocks-core/contract"
 import {
   type AnyBlock,
@@ -170,6 +171,7 @@ function takes(block: AnyBlock, key: SharedKey): boolean {
     case "autoCollapse":
       return block.class !== "display"
     case "dependsOn":
+    case "showWhenBlock":
       return block.class === "task"
     case "envFrom":
     case "env":
@@ -722,6 +724,7 @@ class Parse {
         this.refer(index, as, named.capability, alias ?? written.get(prop), named.ids, span)
       }
     }
+    const showWhen = this.showWhen(index, block, props, decodedShared, written, span)
     // A script runs as written and reads values only from its environment, so a `{{ }}` in it is no reference.
     const scripts =
       block.class === "task" && Result.isSuccess(props)
@@ -756,10 +759,58 @@ class Parse {
       props: Result.isSuccess(props) ? props.success : undefined,
       shared: decodedShared,
       inputs: [...inputs],
+      ...(showWhen !== undefined ? { showWhen } : {}),
       span,
       errors: [],
     }
     return [{ type: "block", index, children }]
+  }
+
+  /**
+   * The block's show condition (`BlockNode.showWhen`): a display block's
+   * `showWhen` of its props, or a task's `showWhenBlock`. The block it names
+   * is a `shown` reference, checked but making no edge, at the prop that
+   * names it: `showWhenBlock`, or the first of a display block's props whose
+   * text holds the id.
+   */
+  private showWhen(
+    from: number,
+    block: AnyBlock,
+    props: Result.Result<unknown, unknown>,
+    shared: SharedProps,
+    written: ReadonlyMap<string, Written>,
+    fallback: Span,
+  ): ShowCondition | undefined {
+    const named = shared.showWhenBlock
+    const condition: ShowCondition | undefined =
+      block.class === "task" && named !== undefined
+        ? { _tag: "Result", block: named.id, endings: named.status }
+        : block.class === "display" && block.showWhen !== undefined && Result.isSuccess(props)
+          ? block.showWhen(props.success)
+          : undefined
+    if (condition === undefined) return undefined
+    const [prop, at, asWritten] =
+      condition._tag === "Result"
+        ? [
+            "showWhenBlock",
+            written.get("showWhenBlock"),
+            idsAsWritten(written.get("showWhenBlock")).get(condition.block),
+          ]
+        : namingProp(condition.block, written)
+    this.references.push({
+      from,
+      ...(prop !== undefined ? { prop } : {}),
+      target: condition.block,
+      targetAsWritten: asWritten ?? condition.block,
+      source:
+        condition._tag === "Result"
+          ? { _tag: "Prop", prop: "showWhenBlock", capability: "run" }
+          : { _tag: "Output", key: condition.key, guarded: false },
+      span: at?.span ?? fallback,
+      shown: true,
+      condition: true,
+    })
+    return condition
   }
 
   /**
@@ -969,11 +1020,7 @@ class Parse {
     fallback: Span,
   ): void {
     const targets = typeof value === "string" ? [value] : value
-    const asWritten = new Map<BlockId, string>()
-    for (const text of at === undefined ? [] : strings(at.value)) {
-      const id = Option.getOrUndefined(blockIdOf(text))
-      if (id !== undefined && !asWritten.has(id)) asWritten.set(id, text)
-    }
+    const asWritten = idsAsWritten(at)
     for (const target of targets) {
       this.references.push({
         from,
@@ -1226,6 +1273,35 @@ function namedBy(
   if (value === undefined) return undefined
   if (typeof entry !== "string") return { capability: entry.capability, ids: entry.ids(value) }
   return isReferenceValue(value) ? { capability: entry, ids: value } : undefined
+}
+
+/** Each id a prop's strings are, by the id, as first written. */
+function idsAsWritten(at: Written | undefined): ReadonlyMap<BlockId, string> {
+  const asWritten = new Map<BlockId, string>()
+  for (const text of at === undefined ? [] : strings(at.value)) {
+    const id = Option.getOrUndefined(blockIdOf(text))
+    if (id !== undefined && !asWritten.has(id)) asWritten.set(id, text)
+  }
+  return asWritten
+}
+
+/**
+ * The first prop whose text holds `id` as a word of its own, as ShowWhen's
+ * `output="git-auth.GIT_PROVIDER"` holds `git_auth`, with the word as written.
+ */
+function namingProp(
+  id: BlockId,
+  written: ReadonlyMap<string, Written>,
+): readonly [string | undefined, Written | undefined, string | undefined] {
+  for (const [prop, at] of written) {
+    if (prop === "id") continue
+    for (const text of strings(at.value)) {
+      for (const word of text.match(/[A-Za-z0-9_-]+/g) ?? []) {
+        if (Option.getOrUndefined(blockIdOf(word)) === id) return [prop, at, word]
+      }
+    }
+  }
+  return [undefined, undefined, undefined]
 }
 
 /** Every string in a prop's value, at any depth. */

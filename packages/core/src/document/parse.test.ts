@@ -889,6 +889,13 @@ describe("parseRunbook", () => {
       ])
     })
 
+    // A block shows by another's result only when it has a result of its own to hide.
+    it("ignores showWhenBlock on a block that is no task", () => {
+      expect(warnings('<Note showWhenBlock={{ id: "a", status: "fail" }} />')).toEqual([
+        ["unknownProp", 1, "<Note> has no `showWhenBlock` prop, so it is ignored."],
+      ])
+    })
+
     // The frame draws a description under a block's header, and a display
     // block draws itself, with no header: only its own description shows.
     it("ignores a description on a display block that has none of its own, and takes its title", () => {
@@ -1020,6 +1027,50 @@ describe("parseRunbook", () => {
         envFrom: [id("setup")],
       })
       expect(doc.edges.filter((edge) => edge.from === 0).map((edge) => edge.to)).toEqual([2, 1, 1])
+    })
+
+    it("reads showWhenBlock's status written as one result as a list of it", () => {
+      const doc = parsed(
+        '<Run id="check" command="c" />\n\n<Run id="fix" command="f" showWhenBlock={{ id: "check", status: "fail" }} />',
+      )
+      expect(doc.blocks[1]?.shared).toEqual({
+        showWhenBlock: { id: id("check"), status: ["fail"] },
+      })
+    })
+
+    it("refuses a showWhenBlock that isn't an id and the results of its run, at the prop", () => {
+      const refused = (value: string) => {
+        const found = errors(
+          `<Run id="check" command="c" />\n\n<Run id="fix" command="f"\n  showWhenBlock={${value}} />`,
+        )
+        return found.map((e) => [e.code, e.location.span.start.line, e.location.prop, e.message])
+      }
+      const at = (message: string) => [
+        ["badProp", 4, "showWhenBlock", `the \`showWhenBlock\` prop of <Run>: ${message}`],
+      ]
+      const STATUS = 'its `status` is "success", "warn" or "fail", or a list of them'
+      expect(refused('"check"')).toEqual(
+        at(
+          'it names a block and the results of its run that show this one, such as showWhenBlock={{ id: "check-plan", status: "fail" }}',
+        ),
+      )
+      expect(refused('{ status: "fail" }')).toEqual(
+        at("it needs the `id` of the block whose result shows this one (at id)"),
+      )
+      expect(refused('{ id: "check" }')).toEqual(
+        at('it needs a `status`: "success", "warn" or "fail", or a list of them (at status)'),
+      )
+      expect(refused('{ id: "check", status: "done" }')).toEqual(at(`${STATUS} (at status)`))
+      expect(refused('{ id: "check", status: 2 }')).toEqual(at(`${STATUS} (at status)`))
+      expect(refused('{ id: "check", status: ["fail", "cancelled"] }')).toEqual(
+        at(`${STATUS} (at status.1)`),
+      )
+      expect(refused('{ id: "check", status: [] }')).toEqual(
+        at('its `status` lists one result or more, such as status: ["warn", "fail"] (at status)'),
+      )
+      expect(refused('{ id: "check", status: "fail", when: "now" }')).toEqual(
+        at("it takes only `id` and `status` (at when)"),
+      )
     })
 
     it("stops at YAML whose alias names a node that holds it, at the alias's line, and throws nothing", () => {
