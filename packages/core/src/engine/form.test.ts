@@ -95,6 +95,43 @@ describe("a hidden field", () => {
   })
 })
 
+describe("a field the block's view sets", () => {
+  const form = () =>
+    formOf(toyFormSpec([field("region", { required: true, setBy: "view" }), field("note")]))
+
+  it("takes a person's value, the window's on its view's behalf, which needs no review", () => {
+    const entered = enter(form(), { region: "eu-west-1", note: "n" }, "person")
+    expect(entered.rejected).toEqual({})
+    expect(valuesOf(entered.form).get("region")?.pipe(Redacted.value)).toBe("eu-west-1")
+    expect(
+      fieldViews(entered.form).map((view) => [view.name, view.readOnly, view.reviewed]),
+    ).toEqual([
+      ["region", "view", true],
+      ["note", undefined, false],
+    ])
+    expect(unreviewedOf(entered.form)).toEqual(["note"])
+  })
+
+  it("rejects an agent's value, naming who sets it, and keeps what the field held", () => {
+    const set = enter(form(), { region: "eu-west-1" }, "person").form
+    const entered = enter(set, { region: "us-east-1", note: "n" }, "agent")
+    expect(entered.rejected).toEqual({
+      region: '"region" is set by the block\'s view in the window, not by an agent.',
+    })
+    expect(valuesOf(entered.form).get("region")?.pipe(Redacted.value)).toBe("eu-west-1")
+    expect(valuesOf(entered.form).get("note")?.pipe(Redacted.value)).toBe("n")
+  })
+
+  it("is read-only as locked, not as set by the view, when the runbook locks it too", () => {
+    const locked = formOf(toyFormSpec([field("region", { setBy: "view", locked: true })]))
+    expect(fieldViews(locked).map((view) => view.readOnly)).toEqual(["locked"])
+    for (const origin of ["person", "agent"] as const)
+      expect(enter(locked, { region: "x" }, origin).rejected).toEqual({
+        region: '"region" is read-only.',
+      })
+  })
+})
+
 describe("the values a reader gets", () => {
   it("are what an empty field gives for a field with an error, never the value that failed", () => {
     const form = enter(

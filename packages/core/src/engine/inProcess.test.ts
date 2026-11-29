@@ -816,6 +816,34 @@ describe("the session's document", () => {
     )
   })
 
+  it("keeps a field the block's view sets from an agent: its SetValues is rejected, and its RunBlock waits for the person's value, which needs no review", async () => {
+    const runbook = '<Ask id="where" question="Region?" answers={["region"]} />'
+    await withClients({ runbook, settings: AGENTS_ALLOWED }, ({ person, agent }) =>
+      Effect.gen(function* () {
+        const view = yield* opened(person)
+        const where = { session: view.session, block: blockId("where") }
+        yield* person.TrustSession({ session: view.session, hash: view.trust.hash })
+        const field = (yield* agent.GetBlock(where)).fields?.find((f) => f.name === "region")
+        expect([field?.readOnly, field?.reviewed]).toEqual(["view", true])
+
+        const set = yield* agent.SetValues({ ...where, values: { region: "us-east-1" } })
+        expect(set.rejected).toEqual({
+          region: '"region" is set by the block\'s view in the window, not by an agent.',
+        })
+        expect(yield* agent.RunBlock(where)).toEqual({
+          _tag: "Refused",
+          reason: { _tag: "NeedsInput", fields: ["region"] },
+        })
+
+        yield* person.SetValues({ ...where, values: { region: "eu-west-1" } })
+        expect(yield* agent.RunBlock(where)).toMatchObject({ _tag: "Submitted" })
+        expect((yield* agent.GetOutputs({ session: view.session })).where).toEqual({
+          region: { _tag: "Shown", value: "eu-west-1" },
+        })
+      }),
+    )
+  })
+
   it("gives the tree with each block in place, its encoded props or its errors, and no edges", async () => {
     await withClients({ runbook: DOCUMENT }, ({ person }) =>
       Effect.gen(function* () {

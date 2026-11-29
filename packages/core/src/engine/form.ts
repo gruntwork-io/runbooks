@@ -43,6 +43,20 @@ export type Form = ReadonlyArray<Entry>
 /** A field nobody may change: a locked one, or a hidden one, which is locked too. */
 const isLocked = (field: Field): boolean => field.locked || field.hidden
 
+/** A field only the block's own view sets, in the window (`Field.setBy`). */
+const isSetByView = (field: Field): boolean => field.setBy === "view"
+
+/** A field with nothing for an agent to review: one nobody may change, or one the view sets. */
+const needsNoReview = (field: Field): boolean => isLocked(field) || isSetByView(field)
+
+/** Why `origin` may not put a value in `field`, or undefined when it may. */
+function refusalOf(field: Field, origin: Origin): string | undefined {
+  if (isLocked(field)) return `"${field.name}" is read-only.`
+  if (isSetByView(field) && origin === "agent")
+    return `"${field.name}" is set by the block's view in the window, not by an agent.`
+  return undefined
+}
+
 /**
  * What a field holds: `value`, or nothing for a blank number or choice, as a
  * cleared control sends `""`. A text field keeps `""`, which is a value.
@@ -258,7 +272,8 @@ const isShown = ({ asked, error, field }: Checked): boolean =>
 /**
  * Puts `values` in the fields they name. A value an agent enters is reviewed;
  * one a person changes is not, since the agent has not seen it. A field
- * nobody may change, or one the form lacks, keeps its value.
+ * nobody may change, one only the block's view sets that an agent sends,
+ * or one the form lacks, keeps its value, and is rejected with the reason.
  */
 export function enter(
   form: Form,
@@ -284,12 +299,13 @@ export function enter(
       const hint = near === undefined ? "" : ` Did you mean "${near}"?`
       return [[name, `The form has no field "${name}".${hint}`]]
     }
-    return isLocked(field) ? [[name, `"${name}" is read-only.`]] : []
+    const refusal = refusalOf(field, origin)
+    return refusal === undefined ? [] : [[name, refusal]]
   })
   return {
     form: form.map((entry) => {
       const sentValue = sent.get(entry.field.name)
-      if (sentValue === undefined || isLocked(entry.field)) return entry
+      if (sentValue === undefined || refusalOf(entry.field, origin) !== undefined) return entry
       const value = fill(entry.field, sentValue)
       const changed = !sameValue(revealed(entry), value === undefined ? undefined : reveal(value))
       return { ...entry, value, reviewed: reviewedAfter(entry, origin, changed) }
@@ -373,10 +389,14 @@ export function inputIn(form: Form, input: string): "absent" | "empty" | "ready"
   return value === undefined || (value === "" && !mayBeEmpty) ? "empty" : "ready"
 }
 
-/** The fields a client is shown that nobody has set or confirmed. A locked field has nothing to review. */
+/**
+ * The fields a client is shown that nobody has set or confirmed. A locked
+ * field has nothing to review, and nor has one the block's view sets: the
+ * person gave it there, and an agent could not change it.
+ */
 export const unreviewedOf = (form: Form): ReadonlyArray<string> =>
   check(form)
-    .filter((checked) => isShown(checked) && !checked.reviewed && !isLocked(checked.field))
+    .filter((checked) => isShown(checked) && !checked.reviewed && !needsNoReview(checked.field))
     .map(({ field }) => field.name)
 
 /** The fields a client is shown, sensitive values hidden. */
@@ -398,10 +418,14 @@ export const fieldViews = (form: Form): ReadonlyArray<FieldView> =>
         : { schemaInstanceLabel: field.schemaInstanceLabel }),
       ...(value === undefined ? {} : { value: visible(value) }),
       ...(field.default === undefined || field.sensitive ? {} : { default: field.default }),
-      ...(isLocked(field) ? { readOnly: "locked" as const } : {}),
+      ...(isLocked(field)
+        ? { readOnly: "locked" as const }
+        : isSetByView(field)
+          ? { readOnly: "view" as const }
+          : {}),
       ...(error === undefined ? {} : { error }),
       validations: field.validations,
-      reviewed: reviewed || isLocked(field),
+      reviewed: reviewed || needsNoReview(field),
       unresolved: [],
     }))
 

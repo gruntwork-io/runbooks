@@ -114,6 +114,7 @@ export const ToyField = Schema.Struct({
   sensitive: Schema.optionalKey(Schema.Boolean),
   locked: Schema.optionalKey(Schema.Boolean),
   hidden: Schema.optionalKey(Schema.Boolean),
+  setBy: Schema.optionalKey(Schema.Literal("view")),
   showWhen: Schema.optionalKey(Schema.Record(Schema.String, Schema.Array(Schema.String))),
 })
 
@@ -398,7 +399,10 @@ const askShown = defineDisplay({
   effects: [],
 })
 
-/** Ask with answers: a form with a field for each, as Iframe's with outputs. */
+/**
+ * Ask with answers: a form with a required field for each, which only its
+ * view sets, as Iframe's page sets its outputs.
+ */
 const askAsked = defineForm({
   name: "Ask",
   since: "0.3.0",
@@ -413,7 +417,14 @@ const askAsked = defineForm({
     Object.fromEntries((p.answers ?? []).map((answer) => [answer, { field: answer }])),
   fields: (p) =>
     Effect.succeed(
-      toyFormSpec((p.answers ?? []).map((answer) => ({ name: answer, type: "string" }))),
+      toyFormSpec(
+        (p.answers ?? []).map((answer) => ({
+          name: answer,
+          type: "string",
+          required: true,
+          setBy: "view",
+        })),
+      ),
     ),
   plugins: [],
   shown: { props: ["question"] },

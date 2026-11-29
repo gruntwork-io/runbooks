@@ -66,7 +66,7 @@ function blankOf(type: FieldView["type"]): FieldValue {
   }
 }
 
-/** Whether nobody may change `field`: `FieldView.readOnly` says why. */
+/** Whether the form takes no typing in `field`: `FieldView.readOnly` says why. */
 const isReadOnly = (field: FieldView): boolean => field.readOnly !== undefined
 
 /** The engine's value of `field`, when it shows one. */
@@ -284,13 +284,19 @@ interface ControlProps {
   readonly onChange: (value: FieldValue) => void
 }
 
-/** What a read-only field's label says of why nobody may change it, as today's form says it. */
+/**
+ * What a read-only field's label says of why it takes no typing: as today's
+ * form says it, and for a field the block's own view sets, that the view,
+ * which the frame draws above the fields, sets it.
+ */
 function readOnlyMark(readOnly: NonNullable<FieldView["readOnly"]>): string {
   switch (readOnly) {
     case "locked":
       return "(locked)"
     case "inherited":
       return "(inherited)"
+    case "view":
+      return "(set above)"
     default: {
       const unhandled: never = readOnly
       throw new Error(`The form has no words for a field read-only as ${String(unhandled)}.`)
