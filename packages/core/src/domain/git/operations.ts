@@ -611,15 +611,15 @@ export const unbornBranchName = (repoPath: string) =>
       cwd: repoPath,
       env: gitSpawnEnv(yield* (yield* Environment).getAll()),
     })
-
-    return yield* Effect.gen(function* () {
-      const lines = (yield* Stream.runCollect(wholeLines(proc.output)))
-        .filter((l) => l.source === "stdout")
-        .map((l) => l.line.trim())
-        .filter(Boolean)
-      return (yield* proc.exitCode) === 0 ? lines[0] : undefined
-    }).pipe(Effect.ensuring(proc.kill.pipe(Effect.ignore)))
-  }).pipe(Effect.orElseSucceed(() => undefined))
+    const lines = (yield* Stream.runCollect(wholeLines(proc.output)))
+      .filter((l) => l.source === "stdout")
+      .map((l) => l.line.trim())
+      .filter(Boolean)
+    return (yield* proc.exitCode) === 0 ? lines[0] : undefined
+  }).pipe(
+    Effect.scoped,
+    Effect.orElseSucceed(() => undefined),
+  )
 
 // ---------------------------------------------------------------------------
 // Path Resolution
@@ -661,7 +661,10 @@ export const countFiles = (dir: string) =>
     const code = yield* proc.exitCode
     if (code !== 0) return 0
     return lines.filter((l) => l.source === "stdout" && l.line.trim() !== "").length
-  }).pipe(Effect.catch(() => Effect.succeed(0)))
+  }).pipe(
+    Effect.scoped,
+    Effect.catch(() => Effect.succeed(0)),
+  )
 
 // ---------------------------------------------------------------------------
 // URL Parsing

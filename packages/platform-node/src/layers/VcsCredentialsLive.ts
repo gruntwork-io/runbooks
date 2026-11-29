@@ -518,7 +518,7 @@ export const VcsCredentialsLive = Layer.effect(
           stdout: lines.filter((line) => line.source === "stdout").map((line) => line.line),
           stderr: lines.filter((line) => line.source === "stderr").map((line) => line.line),
         }
-      })
+      }).pipe(Effect.scoped)
 
     /** Parse `gh api user -i` output: status line + headers + JSON body. */
     const parseGhApiUser = (output: string): CliValidation | undefined => {

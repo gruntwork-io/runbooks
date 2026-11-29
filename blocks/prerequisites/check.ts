@@ -134,11 +134,9 @@ export const runBash = (
   Effect.scoped(
     Effect.gen(function* () {
       const spawner = yield* ProcessSpawner
+      // The scope closing stops bash and what it started, unless it has ended.
       const spawned = yield* Effect.result(
-        Effect.acquireRelease(
-          spawner.spawn("bash", [...args], { cwd: input.cwd, env: revealed(input.env) }),
-          (spawnedProcess) => spawnedProcess.kill,
-        ),
+        spawner.spawn("bash", [...args], { cwd: input.cwd, env: revealed(input.env) }),
       )
       if (Result.isFailure(spawned))
         return { _tag: "CouldNotRun", code: codeOf(spawned.failure) } as const

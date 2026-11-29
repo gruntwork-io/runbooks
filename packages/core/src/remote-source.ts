@@ -488,20 +488,25 @@ export const resolveRef = (
     // A caller-supplied env must be built the same way (see
     // packages/app-main/src/remoteRunbook.ts).
     // `--` so a URL starting with `-` can never read as an option.
-    const proc = yield* spawner.spawn("git", ["ls-remote", "--refs", "--", cloneURL], {
-      env: env ?? gitSpawnEnv(app, yield* resolveSshCommand(app)),
-    })
+    const spawnEnv = env ?? gitSpawnEnv(app, yield* resolveSshCommand(app))
     const lines: string[] = []
     const stderr: string[] = []
-    yield* Stream.runForEach(wholeLines(proc.output), (line) => {
-      if (line.source === "stderr") {
-        stderr.push(line.line)
-      } else if (line.line.trim()) {
-        lines.push(line.line)
-      }
-      return Effect.void
-    })
-    const code = yield* proc.exitCode
+    const code = yield* Effect.scoped(
+      Effect.gen(function* () {
+        const proc = yield* spawner.spawn("git", ["ls-remote", "--refs", "--", cloneURL], {
+          env: spawnEnv,
+        })
+        yield* Stream.runForEach(wholeLines(proc.output), (line) => {
+          if (line.source === "stderr") {
+            stderr.push(line.line)
+          } else if (line.line.trim()) {
+            lines.push(line.line)
+          }
+          return Effect.void
+        })
+        return yield* proc.exitCode
+      }),
+    )
     if (code !== 0) {
       return yield* new GitError({
         command: "git ls-remote",

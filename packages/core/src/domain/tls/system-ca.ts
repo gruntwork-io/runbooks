@@ -133,10 +133,12 @@ export const coldReadSystemPems = (
   Effect.gen(function* () {
     const spawner = yield* ProcessSpawner
     const app = yield* (yield* Environment).getAll()
-    const proc = yield* spawner.spawn(execPath, ["-e", COLD_READ_SCRIPT], {
-      env: coldReadChildEnv(app),
-    })
-    const { exitCode, lines } = yield* collectOutput(proc, timeoutMs)
+    const { exitCode, lines } = yield* Effect.scoped(
+      Effect.flatMap(
+        spawner.spawn(execPath, ["-e", COLD_READ_SCRIPT], { env: coldReadChildEnv(app) }),
+        (proc) => collectOutput(proc, timeoutMs),
+      ),
+    )
     if (exitCode !== 0) {
       return yield* new SystemCaReadError({
         message: `cold system-CA read exited with code ${exitCode}`,

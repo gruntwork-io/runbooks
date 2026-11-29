@@ -12,12 +12,12 @@ import {
 } from "node:fs"
 import { constants } from "node:os"
 import { Cause, Effect, Layer, Stream } from "effect"
-import { ProcessSpawner } from "@runbooks/core/services/ProcessSpawner"
+import { ProcessSpawner, scopedSpawner } from "@runbooks/core/services/ProcessSpawner"
 import type {
-  ProcessSpawnerShape,
   SpawnedProcess,
   OutputLine,
   SpawnOptions,
+  StartProcess,
 } from "@runbooks/core/services/ProcessSpawner"
 import { SpawnError } from "@runbooks/core/errors"
 import { lineSplitter } from "./lineSplitter.ts"
@@ -145,281 +145,279 @@ export function openFileTail(path: string, onLine: (line: string) => void): File
   return { read, finish }
 }
 
-const impl: ProcessSpawnerShape = {
-  spawn: (command: string, args: string[], options?: SpawnOptions) =>
-    // Effect.callback, not Effect.try: Node reports a missing binary (ENOENT)
-    // asynchronously via the child's "error" event — cpSpawn itself returns
-    // normally. The effect resolves only on the "spawn"/"error" race, so a
-    // missing binary FAILS the spawn effect (as every test spawner already
-    // simulates) instead of masquerading as a successful spawn that exited 1.
-    Effect.callback<SpawnedProcess, SpawnError>((resume) => {
-      try {
-        const needsStdin = Boolean(options?.stdin)
-        const proc = cpSpawn(command, args, {
-          cwd: options?.cwd,
-          env: options?.env as NodeJS.ProcessEnv | undefined,
-          stdio: [needsStdin ? "pipe" : "ignore", "pipe", "pipe"],
-          windowsVerbatimArguments: options?.windowsVerbatimArguments,
-          // Run the child as its own process-group leader (POSIX: pid === pgid).
-          // Scripts here spawn a tree — bash → terragrunt → tofu → providers —
-          // and `kill` below signals the whole group via the negative pid. Without
-          // this, terminating only the direct child would orphan the grandchildren
-          // (terraform/tofu would keep running and hold state locks).
-          detached: true,
-        })
+const start: StartProcess = (command: string, args: string[], options?: SpawnOptions) =>
+  // Effect.callback, not Effect.try: Node reports a missing binary (ENOENT)
+  // asynchronously via the child's "error" event — cpSpawn itself returns
+  // normally. The effect resolves only on the "spawn"/"error" race, so a
+  // missing binary FAILS the spawn effect (as every test spawner already
+  // simulates) instead of masquerading as a successful spawn that exited 1.
+  Effect.callback<SpawnedProcess, SpawnError>((resume) => {
+    try {
+      const needsStdin = Boolean(options?.stdin)
+      const proc = cpSpawn(command, args, {
+        cwd: options?.cwd,
+        env: options?.env as NodeJS.ProcessEnv | undefined,
+        stdio: [needsStdin ? "pipe" : "ignore", "pipe", "pipe"],
+        windowsVerbatimArguments: options?.windowsVerbatimArguments,
+        // Run the child as its own process-group leader (POSIX: pid === pgid).
+        // Scripts here spawn a tree — bash → terragrunt → tofu → providers —
+        // and `kill` below signals the whole group via the negative pid. Without
+        // this, terminating only the direct child would orphan the grandchildren
+        // (terraform/tofu would keep running and hold state locks).
+        detached: true,
+      })
 
-        // Write stdin if provided, then close. The no-op error handler keeps a
-        // failed spawn (or an early-exiting child) from surfacing the buffered
-        // write as an uncaught stream error.
-        if (needsStdin && proc.stdin) {
-          proc.stdin.on("error", () => {})
-          proc.stdin.write(options!.stdin)
-          proc.stdin.end()
-        }
-
-        // Optional durable log file. When a path is given, every line is appended
-        // (in arrival order, both streams interleaved) as it arrives, so the file
-        // can be tailed externally and inspected after the run. Writing is
-        // best-effort: a file error must never break execution or streaming.
-        let logFile: WriteStream | null = null
-        if (options?.logFilePath) {
-          try {
-            logFile = createWriteStream(options.logFilePath, { flags: "a" })
-            logFile.on("error", () => {
-              logFile = null
-            })
-          } catch {
-            logFile = null
-          }
-        }
-
-        // Kill the entire process group, not just the direct child. `detached`
-        // above makes `proc` a group leader, so a negative pid signals every
-        // descendant that hasn't started its own group (bash, terragrunt, tofu,
-        // providers all stay in this group).
-        const killGroup = (signal: NodeJS.Signals): void => {
-          const pid = proc.pid
-          if (pid === undefined) return
-          try {
-            process.kill(-pid, signal)
-          } catch {
-            // Group already gone, or the platform lacks group signals (Windows):
-            // fall back to the direct child. A second failure means it's dead.
-            try {
-              proc.kill(signal)
-            } catch {
-              /* already exited: nothing to do */
-            }
-          }
-        }
-
-        // Lines are collected into an array and the `output` stream tails that
-        // array live (see below), dropping the lines it has handed on. We
-        // deliberately avoid Stream.callback: under Effect 3, ending the stream
-        // from a Node.js event callback did not reliably terminate it after
-        // multiple sequential invocations. Polling a plain array with a
-        // controlled "closed" flag sidesteps that entirely.
-        const collectedLines: Array<OutputLine | undefined> = []
-        let streamClosed = false
-        // Set when the direct child has closed (exited and its stdio ended).
-        // Gates `kill` below; deliberately not set on "error".
-        let exited = false
-        // Set when `kill` has sent SIGTERM: the group then stays in
-        // `unfinished` until its grace is over, however the child closes.
-        let killed = false
-        // Whether any process of the group is left: the direct child until it
-        // has closed, then any other member. Where a group can't be signalled
-        // (Windows), only the direct child counts.
-        const groupLeft = (): boolean => {
-          if (!exited) return true
-          const pid = proc.pid
-          if (pid === undefined) return false
-          try {
-            process.kill(-pid, 0)
-            return true
-          } catch {
-            return false
-          }
-        }
-
-        const pipes = [proc.stdout, proc.stderr].filter((pipe) => pipe !== null)
-        let pending = 0
-        let paused = false
-        /** Whether a reader is taking `output`: it has started and not stopped. */
-        let reading = false
-        const unpause = () => {
-          if (!paused) return
-          paused = false
-          for (const pipe of pipes) pipe.resume()
-        }
-        const record = (line: string, source: OutputLine["source"], continues = false) => {
-          collectedLines.push(continues ? { line, source, continues } : { line, source })
-          logFile?.write(continues ? line : line + "\n")
-          pending += line.length
-          if (reading && !paused && pending > PENDING_LIMIT) {
-            paused = true
-            for (const pipe of pipes) pipe.pause()
-          }
-        }
-        const taken = (line: OutputLine) => {
-          pending -= line.line.length
-          if (pending <= PENDING_LIMIT / 2) unpause()
-        }
-
-        // Log channel files (e.g. RUNBOOK_LOG): followed on a timer, and also
-        // read whenever a pipe delivers data, before it is split, so a
-        // log line written before an `echo` is recorded before it. Each read
-        // goes through the files in the order given, so lines that reach two
-        // files between reads come out grouped by file.
-        const tails = (options?.logChannels ?? []).map((channel) =>
-          openFileTail(channel.path, (line) =>
-            record(channel.formatLine ? channel.formatLine(line) : line, "file"),
-          ),
-        )
-        const readTails = () => {
-          if (paused) return
-          for (const tail of tails) tail.read()
-        }
-        const tailTimer = tails.length > 0 ? setInterval(readTails, LOG_CHANNEL_POLL_MS) : null
-        tailTimer?.unref?.()
-
-        if (proc.stdout) {
-          if (tails.length > 0) proc.stdout.on("data", readTails)
-          const stdoutLines = lineSplitter((line, continues) => record(line, "stdout", continues))
-          proc.stdout.on("data", stdoutLines.write)
-          proc.stdout.on("end", stdoutLines.end)
-        }
-
-        if (proc.stderr) {
-          if (tails.length > 0) proc.stderr.on("data", readTails)
-          const stderrLines = lineSplitter((line, continues) => record(line, "stderr", continues))
-          proc.stderr.on("data", stderrLines.write)
-          proc.stderr.on("end", stderrLines.end)
-        }
-
-        // Single exit promise — eagerly registered to never miss the event.
-        // The process "close" event fires after all stdio streams have ended, so
-        // by the time it runs every line has already been delivered into
-        // collectedLines. The log channel files are then read to
-        // the end before the stream is marked closed, so `output` carries every
-        // line the script wrote to them. A background job that writes to them
-        // after this point isn't followed. The "error" branch only matters for a
-        // post-spawn error (e.g. a failed kill): a PRE-spawn error fails the
-        // whole effect below and nobody ever consumes this promise.
-        const exitPromise = new Promise<number>((resolve) => {
-          const finish = (code: number) => {
-            if (tailTimer) clearInterval(tailTimer)
-            for (const tail of tails) tail.finish()
-            streamClosed = true
-            logFile?.end()
-            resolve(code)
-          }
-          proc.on("close", (code, signal) => {
-            exited = true
-            if (!killed) unfinished.delete(killGroup)
-            finish(code ?? exitCodeOfSignal(signal))
-          })
-          proc.on("error", () => finish(1))
-        })
-
-        // Output: tail collectedLines live. Each pull emits the next buffered
-        // line; when none are pending it polls until more arrive, and once the
-        // process has closed it drains any remaining lines and then ends.
-        let cursor = 0
-        const pullLine: Effect.Effect<OutputLine, Cause.Done> = Effect.gen(function* () {
-          reading = true
-          while (true) {
-            if (cursor < collectedLines.length) {
-              // A line handed on is let go at once; its slot goes once the
-              // slots handed on are half the array.
-              const next = collectedLines[cursor]!
-              collectedLines[cursor++] = undefined
-              taken(next)
-              if (cursor >= 1024 && cursor * 2 >= collectedLines.length) {
-                collectedLines.splice(0, cursor)
-                cursor = 0
-              }
-              return next
-            }
-            if (streamClosed) {
-              return yield* Cause.done()
-            }
-            yield* Effect.sleep("50 millis")
-          }
-        })
-        const output: Stream.Stream<OutputLine> = Stream.fromEffectRepeat(pullLine).pipe(
-          Stream.ensuring(
-            Effect.sync(() => {
-              reading = false
-              unpause()
-            }),
-          ),
-        )
-
-        const exitCode: Effect.Effect<number> = Effect.tryPromise({
-          try: () => exitPromise,
-          catch: () => new SpawnError({ command, cause: new Error("Process failed") }),
-        }) as unknown as Effect.Effect<number>
-
-        /** The stop the first `kill` started: done once the group is empty or SIGKILLed. */
-        let stop: Promise<void> | undefined
-        const startStop = (): Promise<void> => {
-          // Ask politely first so the tree can clean up (e.g. tofu releases its
-          // state lock), then force-kill whatever is still alive when the
-          // grace is over. The watch keeps this process alive until the group
-          // is empty or the grace is over, so a CLI that has finished still
-          // gives a stopped script's processes their grace, including those
-          // that outlive the direct child. If this process exits first,
-          // `killUnfinished` sends the SIGKILL then.
-          killed = true
-          killGroup("SIGTERM")
-          const graceEnds = Date.now() + STOP_GRACE_MS
-          let ended = () => {}
-          const stopped = new Promise<void>((resolve) => {
-            ended = resolve
-          })
-          stopping.add(stopped)
-          const watch = setInterval(() => {
-            const left = groupLeft()
-            if (left && Date.now() < graceEnds) return
-            clearInterval(watch)
-            if (left) killGroup("SIGKILL")
-            unfinished.delete(killGroup)
-            stopping.delete(stopped)
-            ended()
-          }, STOPPED_GROUP_POLL_MS)
-          return stopped
-        }
-        // Ends when the stop does, so what the caller releases after it (a
-        // script's folder) outlasts every process the stop is for.
-        const kill: Effect.Effect<void> = Effect.suspend(() => {
-          // Only a live run is killed (cancel or timeout). Once the direct child
-          // has closed, anything left in the group is a background job the
-          // script deliberately left running with its stdio redirected (a
-          // port-forward, a dev server), and it must survive. A grandchild that
-          // still holds stdout keeps "close" from firing, so cancel and timeout
-          // still reap it.
-          if (stop === undefined && exited) return Effect.void
-          const started = (stop ??= startStop())
-          return Effect.promise(() => started)
-        })
-
-        const spawned: SpawnedProcess = { output, exitCode, kill }
-        // Whichever fires first wins; Effect.callback ignores later resumes, so a
-        // post-spawn "error" event is handled by exitPromise above instead.
-        proc.once("spawn", () => {
-          if (!killsOnExit) {
-            process.on("exit", killUnfinished)
-            killsOnExit = true
-          }
-          unfinished.add(killGroup)
-          resume(Effect.succeed(spawned))
-        })
-        proc.once("error", (err) => resume(Effect.fail(new SpawnError({ command, cause: err }))))
-      } catch (err) {
-        resume(Effect.fail(new SpawnError({ command, cause: err })))
+      // Write stdin if provided, then close. The no-op error handler keeps a
+      // failed spawn (or an early-exiting child) from surfacing the buffered
+      // write as an uncaught stream error.
+      if (needsStdin && proc.stdin) {
+        proc.stdin.on("error", () => {})
+        proc.stdin.write(options!.stdin)
+        proc.stdin.end()
       }
-    }),
-}
 
-export const ChildProcessSpawnerLive = Layer.succeed(ProcessSpawner, impl)
+      // Optional durable log file. When a path is given, every line is appended
+      // (in arrival order, both streams interleaved) as it arrives, so the file
+      // can be tailed externally and inspected after the run. Writing is
+      // best-effort: a file error must never break execution or streaming.
+      let logFile: WriteStream | null = null
+      if (options?.logFilePath) {
+        try {
+          logFile = createWriteStream(options.logFilePath, { flags: "a" })
+          logFile.on("error", () => {
+            logFile = null
+          })
+        } catch {
+          logFile = null
+        }
+      }
+
+      // Kill the entire process group, not just the direct child. `detached`
+      // above makes `proc` a group leader, so a negative pid signals every
+      // descendant that hasn't started its own group (bash, terragrunt, tofu,
+      // providers all stay in this group).
+      const killGroup = (signal: NodeJS.Signals): void => {
+        const pid = proc.pid
+        if (pid === undefined) return
+        try {
+          process.kill(-pid, signal)
+        } catch {
+          // Group already gone, or the platform lacks group signals (Windows):
+          // fall back to the direct child. A second failure means it's dead.
+          try {
+            proc.kill(signal)
+          } catch {
+            /* already exited: nothing to do */
+          }
+        }
+      }
+
+      // Lines are collected into an array and the `output` stream tails that
+      // array live (see below), dropping the lines it has handed on. We
+      // deliberately avoid Stream.callback: under Effect 3, ending the stream
+      // from a Node.js event callback did not reliably terminate it after
+      // multiple sequential invocations. Polling a plain array with a
+      // controlled "closed" flag sidesteps that entirely.
+      const collectedLines: Array<OutputLine | undefined> = []
+      let streamClosed = false
+      // Set when the direct child has closed (exited and its stdio ended).
+      // Gates `kill` below; deliberately not set on "error".
+      let exited = false
+      // Set when `kill` has sent SIGTERM: the group then stays in
+      // `unfinished` until its grace is over, however the child closes.
+      let killed = false
+      // Whether any process of the group is left: the direct child until it
+      // has closed, then any other member. Where a group can't be signalled
+      // (Windows), only the direct child counts.
+      const groupLeft = (): boolean => {
+        if (!exited) return true
+        const pid = proc.pid
+        if (pid === undefined) return false
+        try {
+          process.kill(-pid, 0)
+          return true
+        } catch {
+          return false
+        }
+      }
+
+      const pipes = [proc.stdout, proc.stderr].filter((pipe) => pipe !== null)
+      let pending = 0
+      let paused = false
+      /** Whether a reader is taking `output`: it has started and not stopped. */
+      let reading = false
+      const unpause = () => {
+        if (!paused) return
+        paused = false
+        for (const pipe of pipes) pipe.resume()
+      }
+      const record = (line: string, source: OutputLine["source"], continues = false) => {
+        collectedLines.push(continues ? { line, source, continues } : { line, source })
+        logFile?.write(continues ? line : line + "\n")
+        pending += line.length
+        if (reading && !paused && pending > PENDING_LIMIT) {
+          paused = true
+          for (const pipe of pipes) pipe.pause()
+        }
+      }
+      const taken = (line: OutputLine) => {
+        pending -= line.line.length
+        if (pending <= PENDING_LIMIT / 2) unpause()
+      }
+
+      // Log channel files (e.g. RUNBOOK_LOG): followed on a timer, and also
+      // read whenever a pipe delivers data, before it is split, so a
+      // log line written before an `echo` is recorded before it. Each read
+      // goes through the files in the order given, so lines that reach two
+      // files between reads come out grouped by file.
+      const tails = (options?.logChannels ?? []).map((channel) =>
+        openFileTail(channel.path, (line) =>
+          record(channel.formatLine ? channel.formatLine(line) : line, "file"),
+        ),
+      )
+      const readTails = () => {
+        if (paused) return
+        for (const tail of tails) tail.read()
+      }
+      const tailTimer = tails.length > 0 ? setInterval(readTails, LOG_CHANNEL_POLL_MS) : null
+      tailTimer?.unref?.()
+
+      if (proc.stdout) {
+        if (tails.length > 0) proc.stdout.on("data", readTails)
+        const stdoutLines = lineSplitter((line, continues) => record(line, "stdout", continues))
+        proc.stdout.on("data", stdoutLines.write)
+        proc.stdout.on("end", stdoutLines.end)
+      }
+
+      if (proc.stderr) {
+        if (tails.length > 0) proc.stderr.on("data", readTails)
+        const stderrLines = lineSplitter((line, continues) => record(line, "stderr", continues))
+        proc.stderr.on("data", stderrLines.write)
+        proc.stderr.on("end", stderrLines.end)
+      }
+
+      // Single exit promise — eagerly registered to never miss the event.
+      // The process "close" event fires after all stdio streams have ended, so
+      // by the time it runs every line has already been delivered into
+      // collectedLines. The log channel files are then read to
+      // the end before the stream is marked closed, so `output` carries every
+      // line the script wrote to them. A background job that writes to them
+      // after this point isn't followed. The "error" branch only matters for a
+      // post-spawn error (e.g. a failed kill): a PRE-spawn error fails the
+      // whole effect below and nobody ever consumes this promise.
+      const exitPromise = new Promise<number>((resolve) => {
+        const finish = (code: number) => {
+          if (tailTimer) clearInterval(tailTimer)
+          for (const tail of tails) tail.finish()
+          streamClosed = true
+          logFile?.end()
+          resolve(code)
+        }
+        proc.on("close", (code, signal) => {
+          exited = true
+          if (!killed) unfinished.delete(killGroup)
+          finish(code ?? exitCodeOfSignal(signal))
+        })
+        proc.on("error", () => finish(1))
+      })
+
+      // Output: tail collectedLines live. Each pull emits the next buffered
+      // line; when none are pending it polls until more arrive, and once the
+      // process has closed it drains any remaining lines and then ends.
+      let cursor = 0
+      const pullLine: Effect.Effect<OutputLine, Cause.Done> = Effect.gen(function* () {
+        reading = true
+        while (true) {
+          if (cursor < collectedLines.length) {
+            // A line handed on is let go at once; its slot goes once the
+            // slots handed on are half the array.
+            const next = collectedLines[cursor]!
+            collectedLines[cursor++] = undefined
+            taken(next)
+            if (cursor >= 1024 && cursor * 2 >= collectedLines.length) {
+              collectedLines.splice(0, cursor)
+              cursor = 0
+            }
+            return next
+          }
+          if (streamClosed) {
+            return yield* Cause.done()
+          }
+          yield* Effect.sleep("50 millis")
+        }
+      })
+      const output: Stream.Stream<OutputLine> = Stream.fromEffectRepeat(pullLine).pipe(
+        Stream.ensuring(
+          Effect.sync(() => {
+            reading = false
+            unpause()
+          }),
+        ),
+      )
+
+      const exitCode: Effect.Effect<number> = Effect.tryPromise({
+        try: () => exitPromise,
+        catch: () => new SpawnError({ command, cause: new Error("Process failed") }),
+      }) as unknown as Effect.Effect<number>
+
+      /** The stop the first `kill` started: done once the group is empty or SIGKILLed. */
+      let stop: Promise<void> | undefined
+      const startStop = (): Promise<void> => {
+        // Ask politely first so the tree can clean up (e.g. tofu releases its
+        // state lock), then force-kill whatever is still alive when the
+        // grace is over. The watch keeps this process alive until the group
+        // is empty or the grace is over, so a CLI that has finished still
+        // gives a stopped script's processes their grace, including those
+        // that outlive the direct child. If this process exits first,
+        // `killUnfinished` sends the SIGKILL then.
+        killed = true
+        killGroup("SIGTERM")
+        const graceEnds = Date.now() + STOP_GRACE_MS
+        let ended = () => {}
+        const stopped = new Promise<void>((resolve) => {
+          ended = resolve
+        })
+        stopping.add(stopped)
+        const watch = setInterval(() => {
+          const left = groupLeft()
+          if (left && Date.now() < graceEnds) return
+          clearInterval(watch)
+          if (left) killGroup("SIGKILL")
+          unfinished.delete(killGroup)
+          stopping.delete(stopped)
+          ended()
+        }, STOPPED_GROUP_POLL_MS)
+        return stopped
+      }
+      // Ends when the stop does, so what the caller releases after it (a
+      // script's folder) outlasts every process the stop is for.
+      const kill: Effect.Effect<void> = Effect.suspend(() => {
+        // Only a live run is killed (cancel or timeout). Once the direct child
+        // has closed, anything left in the group is a background job the
+        // script deliberately left running with its stdio redirected (a
+        // port-forward, a dev server), and it must survive. A grandchild that
+        // still holds stdout keeps "close" from firing, so cancel and timeout
+        // still reap it.
+        if (stop === undefined && exited) return Effect.void
+        const started = (stop ??= startStop())
+        return Effect.promise(() => started)
+      })
+
+      const spawned: SpawnedProcess = { output, exitCode, kill }
+      // Whichever fires first wins; Effect.callback ignores later resumes, so a
+      // post-spawn "error" event is handled by exitPromise above instead.
+      proc.once("spawn", () => {
+        if (!killsOnExit) {
+          process.on("exit", killUnfinished)
+          killsOnExit = true
+        }
+        unfinished.add(killGroup)
+        resume(Effect.succeed(spawned))
+      })
+      proc.once("error", (err) => resume(Effect.fail(new SpawnError({ command, cause: err }))))
+    } catch (err) {
+      resume(Effect.fail(new SpawnError({ command, cause: err })))
+    }
+  })
+
+export const ChildProcessSpawnerLive = Layer.succeed(ProcessSpawner, scopedSpawner(start))

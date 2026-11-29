@@ -214,4 +214,7 @@ export const resolveSshCommand = (
       .join("\n")
       .trim()
     return exitCode === 0 && value ? value : undefined
-  }).pipe(Effect.orElseSucceed(() => undefined))
+  }).pipe(
+    Effect.scoped,
+    Effect.orElseSucceed(() => undefined),
+  )

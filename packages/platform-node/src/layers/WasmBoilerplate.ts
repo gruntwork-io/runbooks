@@ -163,31 +163,20 @@ export function runBoilerplateCli(
         return { stdout, stderr }
       })
 
-    // If our fiber is interrupted (e.g. a newer render superseded this one,
-    // or the bundle producer dropped a build), kill the subprocess so we
-    // stop paying for CPU/network we no longer want. Without this, a stale
-    // boilerplate CLI run would keep running in the background.
-    //
-    // Spawning and installing that kill are one uninterruptible step: the
-    // child exists once `spawn` resolves, so an interrupt landing during the
-    // spawn, or before `onInterrupt` is in place, would leave it running.
-    // Spawning only waits for the child's "spawn" event, so holding off an
-    // interrupt that long costs nothing. The interrupt then reaches the
-    // wait, which kills the child.
+    // An interrupted render (a newer one superseded it, or the bundle
+    // producer dropped a build) closes the scope, which kills the
+    // subprocess, so a stale boilerplate run stops using CPU and network.
     const tSpawn = Date.now()
-    return yield* Effect.uninterruptibleMask((restore) =>
-      spawner.spawn(binary, args).pipe(
-        Effect.mapError(
-          (err) =>
-            new RenderError({
-              message: `Failed to spawn vendored boilerplate binary "${binary}". The bundled copy is missing or not executable; run \`just fetch-boilerplate\`.`,
-              cause: err,
-            }),
-        ),
-        Effect.flatMap((proc) =>
-          restore(awaitExit(proc, Date.now() - tSpawn)).pipe(Effect.onInterrupt(() => proc.kill)),
-        ),
+    return yield* spawner.spawn(binary, args).pipe(
+      Effect.mapError(
+        (err) =>
+          new RenderError({
+            message: `Failed to spawn vendored boilerplate binary "${binary}". The bundled copy is missing or not executable; run \`just fetch-boilerplate\`.`,
+            cause: err,
+          }),
       ),
+      Effect.flatMap((proc) => awaitExit(proc, Date.now() - tSpawn)),
+      Effect.scoped,
     )
   })
 }

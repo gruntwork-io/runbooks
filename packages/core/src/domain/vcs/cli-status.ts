@@ -53,7 +53,7 @@ const runForOutput = (
         const proc = yield* spawner.spawn(command, args, env ? { env } : undefined)
         const { exitCode, lines } = yield* collectOutput(proc, PROBE_TIMEOUT_MS)
         return { exitCode, output: lines.map((line) => line.line).join("\n") }
-      }),
+      }).pipe(Effect.scoped),
     )
     return result._tag === "Failure" ? undefined : result.success
   })

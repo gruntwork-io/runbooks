@@ -10,7 +10,11 @@ import { serveEngine } from "@runbooks/core/handlers"
 import { makeInProcessClient } from "@runbooks/core/inProcess"
 import type { EngineClient, SessionId } from "@runbooks/core/protocol"
 import { FileSystem } from "@runbooks/core/services/FileSystem"
-import { ProcessSpawner, type OutputLine } from "@runbooks/core/services/ProcessSpawner"
+import {
+  ProcessSpawner,
+  scopedSpawner,
+  type OutputLine,
+} from "@runbooks/core/services/ProcessSpawner"
 import { testCredentialProviders } from "@runbooks/core/test-utils/TestCredentialProviders"
 import { testFileSystem } from "@runbooks/core/test-utils/TestFileSystem"
 import { testSessionStore } from "@runbooks/core/test-utils/TestSessionStore"
@@ -140,8 +144,10 @@ const fakeGit = (fs: ReturnType<typeof testFileSystem>, world: World) => {
       }
       return answer([], 0)
     })
-  const spawner = Layer.succeed(ProcessSpawner, {
-    spawn: (command, args, options) =>
+  // As the real spawner is: each git is killed when its scope closes.
+  const spawner = Layer.succeed(
+    ProcessSpawner,
+    scopedSpawner((command, args, options) =>
       Effect.gen(function* () {
         if (command !== "git") return yield* Effect.die(new Error(`spawned ${command}, not git`))
         spawns.push({ args, env: options?.env ?? {} })
@@ -161,7 +167,8 @@ const fakeGit = (fs: ReturnType<typeof testFileSystem>, world: World) => {
           }),
         }
       }),
-  })
+    ),
+  )
   return { spawner, spawns, killed: (): ReadonlyArray<ReadonlyArray<string>> => killed }
 }
 

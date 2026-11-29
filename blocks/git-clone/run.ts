@@ -100,14 +100,14 @@ const gitStep = (
     Effect.gen(function* () {
       const spawner = yield* ProcessSpawner
       const lastError = yield* Ref.make("")
-      const running = yield* Effect.acquireRelease(
-        spawner.spawn("git", [...args], { env }),
-        (spawned) => spawned.kill,
-      ).pipe(
-        Effect.mapError(() =>
-          failed(`Runbooks could not start git to ${what}. Install Git and try again.`),
-        ),
-      )
+      // The stream's scope closing stops git, unless it has ended.
+      const running = yield* spawner
+        .spawn("git", [...args], { env })
+        .pipe(
+          Effect.mapError(() =>
+            failed(`Runbooks could not start git to ${what}. Install Git and try again.`),
+          ),
+        )
       const lines = Stream.mapEffect(linesCut(running.output, LIMITS.maxLogLineLength), (cut) =>
         Effect.as(
           cut.source === "stderr" && cut.line.trim() !== ""
@@ -148,7 +148,7 @@ const gitQuery = (args: ReadonlyArray<string>, env: GitEnv) =>
       exitCode,
       stdout: lines.filter((l) => l.source === "stdout").map((l) => l.line.trim()),
     }
-  })
+  }).pipe(Effect.scoped)
 
 /** How many files the repository tracks, counted as git lists them, none held. */
 const trackedFiles = (folder: string, env: GitEnv) =>
@@ -159,8 +159,11 @@ const trackedFiles = (folder: string, env: GitEnv) =>
       wholeLines(proc.output),
       () => 0,
       (count, line) => (line.source === "stdout" && line.line !== "" ? count + 1 : count),
-    ).pipe(Effect.ensuring(proc.kill))
-  }).pipe(Effect.orElseSucceed(() => undefined))
+    )
+  }).pipe(
+    Effect.scoped,
+    Effect.orElseSucceed(() => undefined),
+  )
 
 /** `: 1 file`, `: 4 files`, or nothing for a count git didn't give. */
 const counted = (files: number | undefined): string =>

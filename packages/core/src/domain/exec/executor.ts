@@ -267,12 +267,6 @@ export const executeScript = (
       })),
     })
 
-    // Kill the process group when the scope closes. `kill` is a no-op once the
-    // process has closed, so in practice this only acts on interruption (Stop,
-    // or quitting mid-run); background jobs a finished script left running
-    // survive.
-    yield* Effect.addFinalizer(() => process.kill.pipe(Effect.ignore))
-
     // Timeout watchdog, armed at spawn. It races the timeout against the real
     // exit, so it ends when the process closes and can never flag or signal a
     // run that already finished. The flag is set before the kill, and exitCode

@@ -14,6 +14,7 @@ import {
   type OutputLine,
   ProcessSpawner,
   type ProcessSpawnerShape,
+  scopedSpawner,
 } from "@runbooks/core/services/ProcessSpawner"
 import { testCredentialProviders } from "@runbooks/core/test-utils/TestCredentialProviders"
 import { testFileSystem } from "@runbooks/core/test-utils/TestFileSystem"
@@ -130,68 +131,68 @@ function computer(
   let running = 0
   let most = 0
   let kills = 0
-  const spawner: ProcessSpawnerShape = {
-    spawn: (command, args, options) =>
-      Effect.suspend(() => {
-        spawns.push({ argv: [command, ...args], cwd: options?.cwd, env: options?.env ?? {} })
-        if (!bash)
-          return Effect.fail(
-            new SpawnError({
-              command,
-              cause: Object.assign(new Error("spawn bash ENOENT in /home/someone/secret"), {
-                code: "ENOENT",
-              }),
+  // As the real spawner is: each process is killed when its scope closes.
+  const spawner: ProcessSpawnerShape = scopedSpawner((command, args, options) =>
+    Effect.suspend(() => {
+      spawns.push({ argv: [command, ...args], cwd: options?.cwd, env: options?.env ?? {} })
+      if (!bash)
+        return Effect.fail(
+          new SpawnError({
+            command,
+            cause: Object.assign(new Error("spawn bash ENOENT in /home/someone/secret"), {
+              code: "ENOENT",
             }),
-          )
-        const [, script, , ...rest] = args
-        const folders = (options?.env?.["PATH"] ?? "").split(":")
-        const found = (name: string) => {
-          const tool = installed[name]
-          return tool !== undefined &&
-            folders.includes(tool.path.slice(0, tool.path.lastIndexOf("/")))
-            ? tool.path
-            : ""
-        }
-        const tool =
-          script === PROBE_SCRIPT
-            ? Object.values(installed).find(({ path }) => path === rest[0])
-            : undefined
-        const lines: OutputLine[] =
-          script === LOOKUP_SCRIPT
-            ? [
-                // A shell's own noise on standard error is no tool's path, whatever it says,
-                // and leaves room for every tool's line.
-                {
-                  line: "bash: warning: setlocale: LC_ALL: cannot change locale (en_US.UTF-8)",
-                  source: "stderr",
-                },
-                ...rest.map((name): OutputLine => ({
-                  line: `${name}\t${found(name)}`,
-                  source: "stdout",
-                })),
-                { line: `${rest[0] ?? ""}\t/tmp/not-a-path`, source: "stderr" },
-              ]
-            : (tool?.prints ?? "").split("\n").map((line) => ({ line, source: "stdout" }))
-        running++
-        most = Math.max(most, running)
-        const hangs = tool?.hangs === true
-        return Effect.succeed({
-          output: hangs ? Stream.never : Stream.fromIterable(lines),
-          exitCode: hangs
-            ? Effect.never
-            : Effect.as(
-                Effect.andThen(
-                  Effect.sleep(delayMs),
-                  Effect.sync(() => running--),
-                ),
-                tool?.exit ?? 0,
-              ),
-          kill: Effect.sync(() => {
-            kills++
           }),
-        })
-      }),
-  }
+        )
+      const [, script, , ...rest] = args
+      const folders = (options?.env?.["PATH"] ?? "").split(":")
+      const found = (name: string) => {
+        const tool = installed[name]
+        return tool !== undefined &&
+          folders.includes(tool.path.slice(0, tool.path.lastIndexOf("/")))
+          ? tool.path
+          : ""
+      }
+      const tool =
+        script === PROBE_SCRIPT
+          ? Object.values(installed).find(({ path }) => path === rest[0])
+          : undefined
+      const lines: OutputLine[] =
+        script === LOOKUP_SCRIPT
+          ? [
+              // A shell's own noise on standard error is no tool's path, whatever it says,
+              // and leaves room for every tool's line.
+              {
+                line: "bash: warning: setlocale: LC_ALL: cannot change locale (en_US.UTF-8)",
+                source: "stderr",
+              },
+              ...rest.map((name): OutputLine => ({
+                line: `${name}\t${found(name)}`,
+                source: "stdout",
+              })),
+              { line: `${rest[0] ?? ""}\t/tmp/not-a-path`, source: "stderr" },
+            ]
+          : (tool?.prints ?? "").split("\n").map((line) => ({ line, source: "stdout" }))
+      running++
+      most = Math.max(most, running)
+      const hangs = tool?.hangs === true
+      return Effect.succeed({
+        output: hangs ? Stream.never : Stream.fromIterable(lines),
+        exitCode: hangs
+          ? Effect.never
+          : Effect.as(
+              Effect.andThen(
+                Effect.sleep(delayMs),
+                Effect.sync(() => running--),
+              ),
+              tool?.exit ?? 0,
+            ),
+        kill: Effect.sync(() => {
+          kills++
+        }),
+      })
+    }),
+  )
   return { spawner, spawns, most: () => most, kills: () => kills }
 }
 

@@ -1,6 +1,6 @@
 import { describe, it, expect } from "bun:test"
 import { Cause, Effect, Fiber, Stream } from "effect"
-import { collectOutput, linesCut, wholeLines } from "./ProcessSpawner.ts"
+import { collectOutput, linesCut, scopedSpawner, wholeLines } from "./ProcessSpawner.ts"
 import type { OutputLine, SpawnedProcess } from "./ProcessSpawner.ts"
 
 /** A fake child whose output/exit are supplied by the test; counts kills. */
@@ -62,7 +62,16 @@ describe("linesCut", () => {
   })
 })
 
-describe("collectOutput", () => {
+/** `proc` spawned through `scopedSpawner` and read with `collectOutput`, in a scope of its own. */
+const collectSpawned = (proc: SpawnedProcess, timeoutMs: number) =>
+  scopedSpawner(() => Effect.succeed(proc))
+    .spawn("cli", [])
+    .pipe(
+      Effect.flatMap((spawned) => collectOutput(spawned, timeoutMs)),
+      Effect.scoped,
+    )
+
+describe("collectOutput, of a process from scopedSpawner", () => {
   it("returns every line in arrival order with its source, plus the exit code", async () => {
     const lines: OutputLine[] = [
       { line: "one", source: "stdout" },
@@ -70,15 +79,16 @@ describe("collectOutput", () => {
       { line: "two", source: "stdout" },
     ]
     const { proc, kills } = fakeProcess(Stream.fromIterable(lines), Effect.succeed(3))
-    const result = await Effect.runPromise(collectOutput(proc, 1_000))
+    const result = await Effect.runPromise(collectSpawned(proc, 1_000))
     expect(result).toEqual({ exitCode: 3, lines })
-    // Killed even on success: a CLI that closed its pipes but lingers is reaped.
+    // Killed as its scope closes, even on success. The real spawner's kill
+    // does nothing to a process that has ended.
     expect(kills()).toBe(1)
   })
 
   it("times out and kills a process whose output never ends", async () => {
     const { proc, kills } = fakeProcess(Stream.never, Effect.succeed(0))
-    const result = await Effect.runPromise(Effect.result(collectOutput(proc, 20)))
+    const result = await Effect.runPromise(Effect.result(collectSpawned(proc, 20)))
     expect(result._tag).toBe("Failure")
     if (result._tag === "Failure") expect(Cause.isTimeoutError(result.failure)).toBe(true)
     expect(kills()).toBe(1)
@@ -89,7 +99,7 @@ describe("collectOutput", () => {
       Stream.fromIterable<OutputLine>([{ line: "done", source: "stdout" }]),
       Effect.never,
     )
-    const result = await Effect.runPromise(Effect.result(collectOutput(proc, 20)))
+    const result = await Effect.runPromise(Effect.result(collectSpawned(proc, 20)))
     expect(result._tag).toBe("Failure")
     if (result._tag === "Failure") expect(Cause.isTimeoutError(result.failure)).toBe(true)
     expect(kills()).toBe(1)
@@ -97,7 +107,7 @@ describe("collectOutput", () => {
 
   it("kills the process when the reader is interrupted", async () => {
     const { proc, kills } = fakeProcess(Stream.never, Effect.never)
-    const fiber = Effect.runFork(collectOutput(proc, 60_000))
+    const fiber = Effect.runFork(collectSpawned(proc, 60_000))
     await Effect.runPromise(Fiber.interrupt(fiber))
     expect(kills()).toBe(1)
   })
