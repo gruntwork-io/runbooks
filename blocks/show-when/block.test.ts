@@ -3,6 +3,7 @@ import { Schema } from "effect"
 import { ShowCondition } from "@runbooks/blocks-core/contract"
 import { configErrors, type ParseResult } from "@runbooks/core/document/document"
 import { parseRunbook } from "@runbooks/core/document/parse"
+import { bigOverSmall } from "@runbooks/core/test-utils/linear"
 import { TOY_REGISTRY } from "@runbooks/core/test-utils/toyRegistry"
 import { showWhen } from "./block.ts"
 
@@ -194,6 +195,15 @@ describe("ShowWhen's props", () => {
     ])
     expect(errorsOf(runbook("account"))).toEqual([])
   })
+
+  // A runbook's props are read before it is trusted, so finding the prop
+  // that names the block stays linear in text an author controls.
+  it("parses in time linear in a long value before output", () => {
+    const runbook = (n: number) =>
+      withShowWhen(`id="sw" equals="${"a".repeat(n)}" output="pick-provider.PROVIDER"`)
+    expect(configErrors(parsed(runbook(3)))).toEqual([])
+    expect(bigOverSmall(parsed, runbook, 2500, 1)).toBeLessThan(4)
+  }, 60_000)
 
   it("reports what output reads at output, though another prop's value is the block's id", () => {
     const at = (props: string) => {
