@@ -1,5 +1,5 @@
 import { describe, expect, it } from "bun:test"
-import { Deferred, Effect, Layer, Redacted, Schema, Stream } from "effect"
+import { Effect, Layer, Redacted, Schema } from "effect"
 import { BlockId, RunbookPath } from "@runbooks/blocks-core/contract"
 import type { FieldValue } from "@runbooks/blocks-core/form"
 import type { BlockStatus } from "@runbooks/blocks-core/status"
@@ -9,13 +9,8 @@ import { parseRunbook } from "@runbooks/core/document/parse"
 import { serveEngine } from "@runbooks/core/handlers"
 import { makeInProcessClient } from "@runbooks/core/inProcess"
 import type { EngineClient, SessionId } from "@runbooks/core/protocol"
-import { SpawnError } from "@runbooks/core/errors"
 import { FileSystem } from "@runbooks/core/services/FileSystem"
-import {
-  type OutputLine,
-  ProcessSpawner,
-  type ProcessSpawnerShape,
-} from "@runbooks/core/services/ProcessSpawner"
+import { ProcessSpawner } from "@runbooks/core/services/ProcessSpawner"
 import {
   recordFileSystem,
   recordProcessSpawner,
@@ -25,6 +20,7 @@ import {
   type ProviderCall,
   testCredentialProviders,
 } from "@runbooks/core/test-utils/TestCredentialProviders"
+import { type BashDoes, type BashSpawn, testBash } from "@runbooks/core/test-utils/TestBash"
 import { testFileSystem } from "@runbooks/core/test-utils/TestFileSystem"
 import { testSessionStore } from "@runbooks/core/test-utils/TestSessionStore"
 import { testSettingsStore } from "@runbooks/core/test-utils/TestSettingsFile"
@@ -33,85 +29,18 @@ import { command } from "./block.ts"
 
 // Command through the engine, as a client drives it: the real parser,
 // engine, exec domain and run files, over an in-memory file system and a
-// spawner that stands in for bash. A spawned "script" does what its test
-// says: writes lines to the run files Runbooks named in its environment,
-// prints, and exits, or runs until it is stopped. Its real-bash run is in
+// spawner that stands in for bash (`testBash`). Its real-bash run is in
 // cli.test.ts.
 
 const RUNBOOK = "/rb/runbook.mdx"
 const REGISTRY = { ...TOY_REGISTRY, Command: command }
 const blockId = Schema.decodeSync(BlockId)
 
-/** One spawn: what it was asked to run, where, with what, and the script file's text. */
-interface Spawn {
-  readonly command: string
-  readonly args: ReadonlyArray<string>
-  readonly cwd: string | undefined
-  readonly env: Readonly<Record<string, string | undefined>>
-  readonly script: string
-  readonly killed: () => boolean
-}
-
-/** What a spawned script does. */
-interface Does {
-  readonly outputs?: ReadonlyArray<string>
-  readonly exports?: ReadonlyArray<string>
-  readonly prints?: ReadonlyArray<OutputLine>
-  /** Unset, it exits 0; "never", it runs until it is stopped. */
-  readonly exit?: number | "never"
-  /** Set, the spawn fails with it, as Node's does. */
-  readonly spawnFails?: Error
-}
-
-const fakeBash = (files: ReturnType<typeof testFileSystem>, does: (spawn: Spawn) => Does) => {
-  const spawns: Spawn[] = []
-  const spawner: ProcessSpawnerShape = {
-    spawn: (program, args, options) =>
-      Effect.gen(function* () {
-        const script = yield* Effect.orDie(files.readFile(args.at(-1)!))
-        const env = options?.env ?? {}
-        let exited = false
-        let killed = false
-        const spawn: Spawn = {
-          command: program,
-          args,
-          cwd: options?.cwd,
-          env,
-          script,
-          killed: () => killed,
-        }
-        spawns.push(spawn)
-        const plan = does(spawn)
-        if (plan.spawnFails !== undefined)
-          return yield* new SpawnError({ command: program, cause: plan.spawnFails })
-        const write = (name: string, lines: ReadonlyArray<string> | undefined) =>
-          lines === undefined
-            ? Effect.void
-            : Effect.orDie(files.appendFile(env[name]!, lines.map((l) => `${l}\n`).join("")))
-        yield* write("RUNBOOK_OUTPUT", plan.outputs)
-        yield* write("RUNBOOK_ENV", plan.exports)
-        const ended = yield* Deferred.make<number>()
-        if (plan.exit !== "never") yield* Deferred.succeed(ended, plan.exit ?? 0)
-        return {
-          output: Stream.fromIterable(plan.prints ?? []),
-          exitCode: Effect.tap(Deferred.await(ended), () => Effect.sync(() => (exited = true))),
-          // As the real spawner: a no-op once the script has ended.
-          kill: Effect.suspend(() => {
-            if (exited) return Effect.void
-            killed = true
-            return Deferred.succeed(ended, 1)
-          }),
-        }
-      }),
-  }
-  return { spawner, spawns }
-}
-
 interface Session {
   readonly client: EngineClient
   readonly session: SessionId
   readonly files: Record<string, string>
-  readonly spawns: ReadonlyArray<Spawn>
+  readonly spawns: ReadonlyArray<BashSpawn>
   /** Each call the engine and the block made to the file system and the spawner. */
   readonly calls: ReadonlyArray<ServiceCall>
   /** Each call to a credential provider. */
@@ -127,13 +56,13 @@ const withSession = <A>(
   use: (s: Session) => Effect.Effect<A, unknown>,
   options: {
     readonly files?: Record<string, string>
-    readonly does?: (spawn: Spawn) => Does
+    readonly does?: (spawn: BashSpawn) => BashDoes
     readonly trusted?: boolean
   } = {},
 ): Promise<A> => {
   const files: Record<string, string> = { [RUNBOOK]: runbook, ...options.files }
   const fs = testFileSystem(files, ["/rb"])
-  const bash = fakeBash(fs, options.does ?? (() => ({})))
+  const bash = testBash(fs, options.does ?? (() => ({})))
   const calls: ServiceCall[] = []
   const providerCalls: ProviderCall[] = []
   return Effect.runPromise(
