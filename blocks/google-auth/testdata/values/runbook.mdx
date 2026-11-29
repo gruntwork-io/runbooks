@@ -1,0 +1,34 @@
+# GoogleAuth, filled in from a form
+
+`runbooks test` signs this block in against the fake Google provider (`blocks/google-auth/fake.ts`), which knows the service account key `fake-google-key-0001`, a key that comes with the project `fake-project-prod`.
+
+<Inputs id="where">
+```yaml
+variables:
+  - name: Project
+    type: string
+    default: fake-project-prod
+  - name: Region
+    type: string
+    default: europe-west1
+```
+</Inputs>
+
+`google` reads the form. It pins the form's project, so a login that comes with it needs no confirmation, and one that can't reach it is refused. A run gets the form's region.
+
+<GoogleAuth
+  id="google"
+  inputsId="where"
+  title="Sign in to {{ .inputs.Project }}"
+  detectCredentials={["env"]}
+  project="{{ .inputs.Project }}"
+  defaultRegion="{{ .inputs.Region }}"
+/>
+
+`deploy` gets `google`'s key and project through `envFrom`.
+
+<Command
+  id="deploy"
+  envFrom={["google"]}
+  command={`test "$GOOGLE_CREDENTIALS" = fake-google-key-0001 && test "$GOOGLE_CLOUD_PROJECT" = fake-project-prod || exit 7`}
+/>
