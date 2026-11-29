@@ -1,0 +1,119 @@
+/**
+ * The fake `google` provider's script: Google's methods, fields, level and
+ * named sources, as the Google plugin describes them, answered from memory,
+ * for `runbooks test` and the app's dev mode (`blocks/fakes.ts`). A login
+ * is found by its token in GOOGLE_CREDENTIALS, where the plugin reads an
+ * inline key, and a run gets that, the project, and a credentials file
+ * under GOOGLE_APPLICATION_CREDENTIALS, readable by its owner only. Its
+ * logins:
+ *
+ * - Service Account Key `fake-google-key-0001`: a service account of the
+ *   project fake-project-prod, which it comes with, as a key comes with its
+ *   `project_id`. It holds every scope here, as the plugin exempts a
+ *   service account from `scopes`.
+ * - Google Sign-In, which opens a page and waits: a user who signs in with
+ *   every scope here, and chooses a project after.
+ * - gcloud Config, and the `gcloud` source: a user whose configuration
+ *   names fake-project-dev, with every scope here.
+ * - The `adc` source: a user with gcloud's default scopes only, and no
+ *   project, so a block that requires the admin scope goes past it.
+ *
+ * Unlike the plugin, it reads no key file or client file, and tells no
+ * credential type: its env gives no GOOGLE_AUTH_TYPE.
+ */
+import type { FakeScript } from "@runbooks/core/credential/fake"
+
+/** gcloud's default scopes, which Google Sign-In asks for when a block requires none. */
+const DEFAULT_SCOPES = [
+  "https://www.googleapis.com/auth/cloud-platform",
+  "https://www.googleapis.com/auth/userinfo.email",
+  "openid",
+]
+
+/** A scope Google's own gcloud client is refused, which the ADC login lacks. */
+export const ADMIN_SCOPE = "https://www.googleapis.com/auth/admin.directory.user.readonly"
+
+const EVERY_SCOPE = [...DEFAULT_SCOPES, ADMIN_SCOPE]
+
+const field = (name: string, label: string, secret = false) => ({
+  name,
+  label,
+  required: false,
+  secret,
+})
+
+export const GOOGLE_FAKE: FakeScript = {
+  prefix: "GOOGLE",
+  names: {
+    token: "GOOGLE_CREDENTIALS",
+    project: "GOOGLE_CLOUD_PROJECT",
+    credentialsFile: "GOOGLE_APPLICATION_CREDENTIALS",
+  },
+  methods: [
+    {
+      name: "service_account",
+      label: "Service Account Key",
+      tokenField: "key",
+      fields: [
+        field("key", "Service account key (JSON)", true),
+        field("keyFile", "Key file"),
+        field("project", "Project ID"),
+      ],
+    },
+    {
+      name: "oauth",
+      label: "Google Sign-In",
+      fields: [
+        field("clientId", "OAuth client ID"),
+        field("clientSecret", "OAuth client secret", true),
+        field("clientFile", "OAuth client file"),
+      ],
+      prompts: ["openUrl", "waiting"],
+      signsInAs: "fake-google-user-0001",
+    },
+    {
+      name: "gcloud",
+      label: "gcloud Config",
+      fields: [field("configuration", "gcloud configuration")],
+      signsInAs: "fake-google-gcloud-0001",
+    },
+  ],
+  levels: [{ name: "project", label: "Project", chosen: "afterSignIn" }],
+  targets: {
+    project: [
+      { id: "fake-project-dev", name: "Fake Development" },
+      { id: "fake-project-prod", name: "Fake Production" },
+    ],
+  },
+  named: { adc: "fake-google-adc-0001", gcloud: "fake-google-gcloud-0001" },
+  requirements: ["scopes"],
+  logins: [
+    {
+      token: "fake-google-key-0001",
+      principal: "fake-deployer@fake-project-prod.iam.gserviceaccount.com",
+      kind: "serviceAccount",
+      scopes: EVERY_SCOPE,
+      targets: { project: "fake-project-prod" },
+    },
+    {
+      token: "fake-google-user-0001",
+      principal: "fake-user@example.com",
+      kind: "user",
+      scopes: EVERY_SCOPE,
+    },
+    {
+      token: "fake-google-gcloud-0001",
+      principal: "fake-gcloud@example.com",
+      kind: "user",
+      scopes: EVERY_SCOPE,
+      targets: { project: "fake-project-dev" },
+    },
+    {
+      token: "fake-google-adc-0001",
+      principal: "fake-adc@example.com",
+      kind: "user",
+      scopes: DEFAULT_SCOPES,
+    },
+  ],
+  file: true,
+}
