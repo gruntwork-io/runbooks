@@ -16,8 +16,9 @@
  * - `NN-<app>.png`: each outermost block, in page order, once trusted;
  * - `index.html`: each pair side by side.
  *
- * Blocks pair up by their order on the page. Where the two apps draw a
- * different number of blocks, the extra ones have no partner.
+ * Blocks pair up by their order on the page, of those it shows: one on a
+ * chapter not shown is left out. Where the two apps draw a different number
+ * of blocks, the extra ones have no partner.
  *
  * Dark: today's app follows the OS theme by default, so the harness emulates
  * a dark OS. The rebuilt window does not follow its theme setting yet, so
@@ -80,6 +81,8 @@ function request(): Request {
   if (theme !== "light" && theme !== "dark")
     throw new Error(`The theme is light or dark, not ${JSON.stringify(theme)}.`)
   const resolved = path.resolve(given)
+  if (!fs.existsSync(resolved))
+    throw new Error(`No runbook, or folder holding one, at ${resolved}.`)
   const runbook = fs.statSync(resolved).isDirectory()
     ? path.join(resolved, "runbook.mdx")
     : resolved
@@ -94,14 +97,15 @@ async function trust(page: Page, app: App): Promise<void> {
 }
 
 /**
- * Marks each outermost block with `data-look`, its place on the page, and
- * returns how many there are. The marks are the harness's own: DevTools
- * code may change the page whatever its CSP says.
+ * Marks each outermost block the page shows with `data-look`, its place on
+ * the page, and returns how many there are: a block on a chapter not shown
+ * has no box to screenshot. The marks are the harness's own: DevTools code
+ * may change the page whatever its CSP says.
  */
 function markBlocks(page: Page, selector: string): Promise<number> {
   return page.evaluate((blocks) => {
     const found = [...document.querySelectorAll(blocks)].filter(
-      (block) => block.parentElement?.closest(blocks) === null,
+      (block) => block.parentElement?.closest(blocks) === null && block.getClientRects().length > 0,
     )
     found.forEach((block, index) => block.setAttribute("data-look", String(index + 1)))
     return found.length
