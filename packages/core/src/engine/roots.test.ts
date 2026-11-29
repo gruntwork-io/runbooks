@@ -40,6 +40,12 @@ const failedOn = (root: Root, path: string, message: string): BlockStatus => ({
 })
 const outside = (root: Root, folder: string, path: string) =>
   failedOn(root, path, `${path} is outside the ${root} folder, ${folder}.`)
+const gitFolder = (root: Root, path: string, part: string) =>
+  failedOn(
+    root,
+    path,
+    `${path} names ${part}, which git reads as a repository's own folder (.git): name another folder.`,
+  )
 const itself = (path: string) =>
   failedOn(
     "working",
@@ -148,6 +154,26 @@ describe("a path a task names", () => {
       }),
     )
   })
+
+  it("fails the run when it names a folder git reads as a repository's own, in any root, before the task runs", async () => {
+    const runbook = [
+      '<Touch id="hook" label="hook" root="working" path="infra/.git/hooks/pre-commit" />',
+      '<Touch id="short" label="short" root="generated" path="out\\GIT~1\\config" />',
+      '<Touch id="dots" label="dots" root="runbook" path=".Git. /config" />',
+    ].join("\n\n")
+    await withSession(runbook, (rb) =>
+      Effect.gen(function* () {
+        expect(yield* rb.run("hook")).toEqual(
+          gitFolder("working", "infra/.git/hooks/pre-commit", ".git"),
+        )
+        expect(yield* rb.run("short")).toEqual(
+          gitFolder("generated", "out\\GIT~1\\config", "GIT~1"),
+        )
+        expect(yield* rb.run("dots")).toEqual(gitFolder("runbook", ".Git. /config", ".Git. "))
+        expect(rb.seen.size).toBe(0)
+      }),
+    )
+  })
 })
 
 describe("a clone's target", () => {
@@ -167,6 +193,15 @@ describe("a clone's target", () => {
       expect((await cloneTo(localPath)).status).toEqual(itself(localPath))
     },
   )
+
+  it.each([
+    [".git", ".git"],
+    [".GIT", ".GIT"],
+    ["other/.git", ".git"],
+    ["git~1", "git~1"],
+  ])("rejects %p, which makes a folder above it a repository", async (localPath, part) => {
+    expect((await cloneTo(localPath)).status).toEqual(gitFolder("working", localPath, part))
+  })
 
   it("rejects the working directory's absolute path", async () => {
     const { status, working } = await cloneTo("<working>")

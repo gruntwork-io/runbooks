@@ -1,0 +1,57 @@
+version: 1
+settings:
+  use_temp_working_dir: true
+  timeout: 1m
+tests:
+  - name: end-to-end
+    steps:
+      - block: origin
+        expect: success
+      - block: clone
+        expect: success
+        assertions:
+          - type: output_matches
+            block: clone
+            output: clone_path
+            pattern: "/infra$"
+          - type: output_equals
+            block: clone
+            output: repo_owner
+            value: acme
+          - type: output_equals
+            block: clone
+            output: repo_name
+            value: infra
+          - type: output_equals
+            block: clone
+            output: repo_id
+            value: ""
+          - type: file_exists
+            path: ../infra/modules/vpc/main.tf
+      - block: after
+        expect: success
+      - block: vpc
+        expect: success
+        assertions:
+          - type: output_matches
+            block: vpc
+            output: clone_path
+            pattern: "/infra-vpc$"
+      - block: sparse
+        expect: success
+      - block: checkout
+        expect: success
+        assertions:
+          - type: output_matches
+            block: checkout
+            output: clone_path
+            pattern: "/infra$"
+          - type: output_equals
+            block: checkout
+            output: repo_name
+            value: infra
+      - block: missing
+        expect: fail
+        assertions:
+          - type: dir_not_exists
+            path: ../missing

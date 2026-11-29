@@ -1,0 +1,283 @@
+/**
+ * GitClone: brings a git repository into the runbook, by cloning it into the
+ * session's working folder or by using a checkout already there. The blocks
+ * that name it with `repository` start in the repository and get
+ * `$REPO_FILES`, as a Command does.
+ *
+ * - Its parameters are its own form (`fields`): the source, and the URL,
+ *   ref, repo path, local path and Replace Existing of a clone, or the
+ *   folder of a local checkout. The `prefilled*` props, `source` and
+ *   `hideSourceSelect` are that form's defaults and locks, so a person or
+ *   an agent changes a value as in any form, before the click.
+ * - It runs nothing before the session is trusted and its Clone is
+ *   clicked: no git looks at a folder when the runbook opens.
+ * - A clone goes in a folder inside the working folder, and so does a local
+ *   checkout: the engine refuses a path that leaves it, or is the working
+ *   folder itself (`repository`), and a `prefilledLocalPath` or
+ *   `prefilledRepoDir` that does is a configuration error, found when the
+ *   runbook opens.
+ * - It names a git credential with `gitAuthId` (`githubAuthId` is read as
+ *   it); the token goes only to that credential's host, over https. With
+ *   none, a `GITHUB_TOKEN` or `GITLAB_TOKEN` its `envFrom` sources give goes
+ *   only to its own host (`run.ts`).
+ * - Its outputs are always given, each empty where it doesn't apply:
+ *   `repo_owner` and `repo_name` for a URL or remote they can't be read
+ *   from, and `org_id` and `repo_id`, which no run can look up yet.
+ * - A repository with no commits fails the run: no output, no repository,
+ *   and nothing left in the working folder.
+ */
+import { Effect, Schema } from "effect"
+import {
+  BlockId,
+  defineTask,
+  type Instruction,
+  type RootedPath,
+  requiredTitle,
+  type TaskValues,
+} from "@runbooks/blocks-core/contract"
+import type { Field, FormSpec } from "@runbooks/blocks-core/form"
+import { normalizeRepoPath } from "@runbooks/core/domain/git/cloneSteps"
+import { gitFolderPart } from "@runbooks/core/domain/git/git-folder"
+import { gitRemoteOwnerRepo } from "@runbooks/core/domain/git/remote-url"
+import { shellQuote } from "@runbooks/core/domain/exec/blockEnv"
+import { FIELD, SOURCES, type Source, sourceOf, textOf } from "./fields.ts"
+import { OUTPUTS, runGitClone } from "./run.ts"
+
+/** The folded section a clone's optional settings are in, as today's form folds them. */
+const SETTINGS = "Additional Settings"
+
+/** The parts of a path as written, with either separator, so a check holds on Windows too. */
+const partsOf = (written: string): ReadonlyArray<string> => written.split(/[/\\]/)
+
+/** Whether a part goes up a folder: `..`, or a part Windows reads as one, such as `.. `. */
+const goesUp = (part: string): boolean => /^[. ]*\.\.[. ]*$/.test(part)
+
+/**
+ * What is wrong with `written` as a folder in the working folder, or
+ * nothing: relative, never above the working folder, not the working
+ * folder itself, since a clone may delete what is there, and naming no
+ * folder git reads as `.git`, as the engine refuses for a run.
+ */
+const notInWorkingFolder = (written: string): string | undefined => {
+  const gitFolder = gitFolderPart(written)
+  if (gitFolder !== undefined)
+    return `it names ${gitFolder}, which git reads as a repository's own folder (.git): name another folder, such as infra-live`
+  if (/^[/\\]/.test(written) || /^[A-Za-z]:/.test(written))
+    return "it is an absolute path: name a folder in the session's working folder, relative to it, such as infra-live"
+  let depth = 0
+  for (const part of partsOf(written)) {
+    if (goesUp(part)) depth -= 1
+    else if (part.trim() !== "" && part !== ".") depth += 1
+    if (depth < 0)
+      return "it leads above the session's working folder: name a folder inside it, such as infra-live"
+  }
+  return depth === 0
+    ? "it is the session's working folder itself: name a folder inside it, such as infra-live"
+    : undefined
+}
+
+/** A folder prop: empty, as today, means unset; otherwise inside the working folder. */
+const WorkingFolderPath = Schema.String.check(
+  Schema.makeFilter((written: string) =>
+    written.trim() === "" ? undefined : notInWorkingFolder(written),
+  ),
+)
+
+const GitCloneProps = Schema.Struct({
+  /** Today's default title, "Clone Repository", is gone: every GitClone names itself. */
+  title: requiredTitle('name it, such as title="Clone the infrastructure repository"'),
+  /** The git credential block whose token the clone sends to its host (capability `git-credential`). */
+  gitAuthId: Schema.optionalKey(BlockId),
+  /** The repository's URL, the form's starting Git URL. */
+  prefilledUrl: Schema.optionalKey(Schema.String),
+  /** The branch or tag to clone. Empty: the remote's default branch. */
+  prefilledRef: Schema.optionalKey(Schema.String),
+  /** One folder of the repository to check out (sparse checkout). Empty or `.`: all of it. */
+  prefilledRepoPath: Schema.optionalKey(
+    Schema.String.check(
+      Schema.makeFilter((written: string) =>
+        normalizeRepoPath(written)._tag === "Failure"
+          ? "use a folder inside the repository, relative to its root, such as modules/vpc: not an absolute path, and with no .. part"
+          : undefined,
+      ),
+    ),
+  ),
+  /** Where the clone goes, in the working folder. Empty: a folder named for the repository. */
+  prefilledLocalPath: Schema.optionalKey(WorkingFolderPath),
+  /** A checkout already in the working folder. It starts the block on the local source. */
+  prefilledRepoDir: Schema.optionalKey(WorkingFolderPath),
+  /** The source the block starts on. Absent: `local` with `prefilledRepoDir`, else `clone`. */
+  source: Schema.optionalKey(Schema.Literals(SOURCES)),
+  /** Keep the block on its starting source: the source isn't shown, and nobody can change it. */
+  hideSourceSelect: Schema.optionalKey(Schema.Boolean),
+  /**
+   * Whether the files panel shows the repository. The engine registers the
+   * repository either way, for the blocks that name it.
+   */
+  showFileTree: Schema.optionalKey(Schema.Boolean),
+})
+export type GitCloneProps = typeof GitCloneProps.Type
+
+const startingSource = (p: GitCloneProps): Source =>
+  p.source ??
+  (p.prefilledRepoDir !== undefined && p.prefilledRepoDir.trim() !== "" ? "local" : "clone")
+
+/** A text field with no default unless `start` holds text. */
+const textField = (
+  name: string,
+  description: string,
+  start: string | undefined,
+  more: Partial<Field>,
+): Field => ({
+  name,
+  type: "string",
+  description,
+  ...(start !== undefined && start !== "" ? { default: start } : {}),
+  required: false,
+  validations: [],
+  sensitive: false,
+  locked: false,
+  hidden: false,
+  ...more,
+})
+
+const onlyFor = (source: Source) => ({ showWhen: { [FIELD.source]: [source] } })
+
+const formOf = (p: GitCloneProps): FormSpec => ({
+  fields: [
+    {
+      name: FIELD.source,
+      type: "enum",
+      description: "Clone a repository, or use a checkout already in the session's working folder.",
+      default: startingSource(p),
+      options: [...SOURCES],
+      optionLabels: { clone: "Clone from remote", local: "Use local checkout" },
+      required: true,
+      validations: [],
+      sensitive: false,
+      locked: false,
+      hidden: p.hideSourceSelect === true,
+    },
+    textField(
+      FIELD.gitUrl,
+      "The repository to clone, such as `https://github.com/acme/infra` or `git@github.com:acme/infra.git`.",
+      p.prefilledUrl,
+      { required: true, ...onlyFor("clone") },
+    ),
+    textField(
+      FIELD.ref,
+      "The branch or tag to clone. Empty: the repository's default branch.",
+      p.prefilledRef,
+      { section: SETTINGS, ...onlyFor("clone") },
+    ),
+    textField(
+      FIELD.repoPath,
+      "Check out only this folder of the repository, such as `modules/vpc` (sparse checkout). Empty: all of it.",
+      p.prefilledRepoPath,
+      { section: SETTINGS, ...onlyFor("clone") },
+    ),
+    textField(
+      FIELD.localPath,
+      "Where the clone goes, in the session's working folder. Empty: a folder named for the repository.",
+      p.prefilledLocalPath,
+      { section: SETTINGS, ...onlyFor("clone") },
+    ),
+    {
+      name: FIELD.replaceExisting,
+      type: "bool",
+      description: "Delete the folder at Local Path, if one is there, and clone in its place.",
+      required: false,
+      validations: [],
+      sensitive: false,
+      locked: false,
+      hidden: false,
+      section: SETTINGS,
+      ...onlyFor("clone"),
+    },
+    textField(
+      FIELD.localCheckout,
+      "The checkout's top folder, in the session's working folder, such as `infra-live`.",
+      p.prefilledRepoDir,
+      { required: true, ...onlyFor("local") },
+    ),
+  ],
+  sections: [{ name: SETTINGS, collapsed: true }],
+})
+
+/**
+ * The folder a clone goes in when Local Path is empty: the repository's
+ * name, as today, or `repo` for a name that is no folder of its own: none,
+ * `.` or `..`, or one git reads as `.git`, such as `https://host/acme/.git.git`'s.
+ */
+const repositoryFolder = (url: string): string => {
+  const name = gitRemoteOwnerRepo(url)?.repo ?? ""
+  return name === "" || name === "." || name === ".." || gitFolderPart(name) !== undefined
+    ? "repo"
+    : name
+}
+
+/** The folder the repository is in, relative to the working folder. */
+const folderOf = (values: TaskValues): RootedPath => ({
+  root: "working",
+  path:
+    sourceOf(values) === "local"
+      ? textOf(values, FIELD.localCheckout)
+      : textOf(values, FIELD.localPath) || repositoryFolder(textOf(values, FIELD.gitUrl)),
+})
+
+/** What instruction mode shows: the clone, or the `cd` into the checkout, from the props as written. */
+const instructionOf = (p: GitCloneProps): Instruction => {
+  if (startingSource(p) === "local")
+    return [
+      { kind: "text", markdown: "Switch to your local checkout of this repository:" },
+      {
+        kind: "code",
+        language: "bash",
+        code: `cd ${p.prefilledRepoDir ? shellQuote(p.prefilledRepoDir) : "<path-to-your-checkout>"}`,
+      },
+    ]
+  const ref = p.prefilledRef?.trim()
+  const into = p.prefilledLocalPath?.trim()
+  const clone = [
+    "git clone",
+    ...(ref ? [`--branch ${shellQuote(ref)}`] : []),
+    p.prefilledUrl?.trim() ? shellQuote(p.prefilledUrl.trim()) : "<repository-url>",
+    ...(into ? [shellQuote(into)] : []),
+  ].join(" ")
+  const sparse =
+    p.prefilledRepoPath === undefined ? undefined : normalizeRepoPath(p.prefilledRepoPath)
+  const only = sparse?._tag === "Success" ? sparse.success : undefined
+  return [
+    { kind: "text", markdown: "Clone this repository:" },
+    { kind: "code", language: "bash", code: clone },
+    ...(only === undefined
+      ? []
+      : [
+          {
+            kind: "text" as const,
+            markdown: `Only the folder \`${only}\` is needed: use a [sparse checkout](https://git-scm.com/docs/git-sparse-checkout) to check out that folder instead of the whole repository.`,
+          },
+        ]),
+  ]
+}
+
+export const gitClone = defineTask({
+  name: "GitClone",
+  // It first shipped in v0.5.0 (9a47e6f4).
+  since: "0.5.0",
+  class: "task",
+  props: GitCloneProps,
+  children: { kind: "none" },
+  references: { gitAuthId: "git-credential" },
+  runbookFiles: () => [],
+  provides: ["run", "repository"],
+  effects: ["process", "network", "repository"],
+  outputs: () => OUTPUTS,
+  fields: (p) => Effect.succeed(formOf(p)),
+  paths: (_p, values) => ({ clone: folderOf(values) }),
+  repository: "clone",
+  run: (_p, input) => runGitClone(input),
+  instruction: instructionOf,
+  labels: { run: "Clone", running: "Cloning" },
+  plugins: [],
+})
