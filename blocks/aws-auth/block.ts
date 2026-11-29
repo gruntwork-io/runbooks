@@ -6,8 +6,9 @@
  * auth view draws it.
  *
  * - Its sign-in methods are the provider's: Static Credentials, AWS SSO
- *   and Local Profile. `defaultTab` names the one it opens on; any other
- *   value, or none, opens Static Credentials, as today's block does.
+ *   and Local Profile. `defaultTab` names the one it opens on, and none opens
+ *   Static Credentials. An id it has no method for is a configuration
+ *   error (`methodTab`), where today's block opened Static Credentials.
  * - `detectCredentials` lists where to look for a login first: the
  *   environment (`"env"`), the environment under a prefix, and a block's
  *   outputs (`{ block }`, at most one). `false` turns detection off. By
@@ -41,6 +42,7 @@ import {
   inlineCode,
   type InstructionStep,
 } from "@runbooks/blocks-core/contract"
+import { methodTab } from "@runbooks/core/credential/methodTab"
 
 /** Every name the provider may set for a run, the keys among them. */
 const AWS_NAMES = [
@@ -53,6 +55,13 @@ const AWS_NAMES = [
 
 /** The provider's sign-in methods, the block's tabs, in its order. */
 const METHODS = ["credentials", "sso", "profile"] as const
+
+/** The method the block opens on (`methodTab`). */
+const MethodTab = methodTab({
+  credentials: "Static Credentials",
+  sso: "AWS SSO",
+  profile: "Local Profile",
+})
 
 /** What today's block uses when the author names no region. */
 const US_EAST_1 = "us-east-1"
@@ -75,7 +84,7 @@ const AwsAuthProps = Schema.Struct({
   ssoAccountId: Schema.optionalKey(Schema.String),
   ssoRoleName: Schema.optionalKey(Schema.String),
   defaultRegion: Schema.optionalKey(Schema.String),
-  defaultTab: Schema.optionalKey(Schema.String),
+  defaultTab: Schema.optionalKey(MethodTab),
   detectCredentials: Schema.optionalKey(
     Schema.Union([Schema.Literal(false), Schema.Array(Source)]),
   ),
