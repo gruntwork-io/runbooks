@@ -1,0 +1,19 @@
+version: 1
+settings:
+  use_temp_working_dir: true
+  timeout: 1m
+tests:
+  - name: pages
+    steps:
+      - block: docs
+        expect: success
+      - block: half
+        expect: success
+      - block: dev_server
+        expect: success
+      - block: local
+        expect: success
+      - block: config
+        expect: success
+      - block: dashboard
+        expect: success
