@@ -16,12 +16,8 @@ import { Effect, Stream } from "effect"
 import crypto from "node:crypto"
 
 import { FileSystem } from "../../services/FileSystem.js"
-import {
-  containsPathTraversal,
-  isAbsolutePath,
-  isContainedIn,
-  isFilesystemRoot,
-} from "../../path-validation.js"
+import { isContainedIn, isFilesystemRoot } from "../../path-validation.js"
+import { hasUpPart, isAbsoluteAnywhere } from "../../relative-path.js"
 import { FileWriteError, PathTraversalError } from "../../errors/index.js"
 import type { ManifestEntry, TemplateManifest, ManifestDiffResult } from "../../types.js"
 
@@ -265,7 +261,7 @@ function assertSafeDiffPaths(diff: ManifestDiffResult) {
               }),
             )
           }
-          if (isAbsolutePath(p)) {
+          if (isAbsoluteAnywhere(p)) {
             return Effect.fail(
               new PathTraversalError({
                 path: p,
@@ -273,7 +269,7 @@ function assertSafeDiffPaths(diff: ManifestDiffResult) {
               }),
             )
           }
-          if (containsPathTraversal(p)) {
+          if (hasUpPart(p)) {
             return Effect.fail(
               new PathTraversalError({
                 path: p,

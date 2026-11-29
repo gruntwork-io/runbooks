@@ -26,51 +26,18 @@
 import { Effect, Schema } from "effect"
 import { BlockId, defineForm, requiredTitle } from "@runbooks/blocks-core/contract"
 import type { FormSpec } from "@runbooks/blocks-core/form"
+import { RELATIVE_NO_UP_PATTERN, pathParts, staysInside } from "@runbooks/core/relative-path"
 
 /** The field the person fills, and that `PATH` carries. */
 const PATH_FIELD = "path"
 
-/** The parts of a path as written, with either separator, so a check holds on Windows too. */
-const partsOf = (written: string): ReadonlyArray<string> => written.split(/[/\\]/)
-
-/**
- * Whether a part goes up a folder: `..`, or two dots with only dots and
- * spaces around them, as `.. `, which Windows reads as `..` since it drops
- * a part's trailing dots and spaces.
- */
-const goesUp = (part: string): boolean => /^[. ]*\.\.[. ]*$/.test(part)
-
-/**
- * Whether `written`, a folder the runbook names, stays inside the runbook's
- * folder as written: relative, and never above it, part by part.
- */
-const staysInRunbookFolder = (written: string): boolean => {
-  if (/^[/\\]/.test(written) || /^[A-Za-z]:/.test(written)) return false
-  let depth = 0
-  for (const part of partsOf(written)) {
-    if (goesUp(part)) depth -= 1
-    else if (part !== "" && part !== ".") depth += 1
-    if (depth < 0) return false
-  }
-  return true
-}
-
-/**
- * The pattern a path matches, as the engine tests a `regex` validation
- * (`RegExp.test`, no flags): not absolute (no leading `/` or `\`, no drive
- * letter such as `C:`), and no part that goes up (`goesUp`), between
- * either separator, as `staysInRunbookFolder` reads a path, but refusing
- * any.
- */
-const RELATIVE_PATH = String.raw`^(?![\\/]|[A-Za-z]:)(?![\s\S]*(?:^|[\\/])[. ]*\.\.[. ]*(?:[\\/]|$))`
-
-/** What the field says of a path that doesn't match `RELATIVE_PATH`. */
+/** What the field says of a path that doesn't match `RELATIVE_NO_UP_PATTERN`. */
 const RELATIVE_PATH_MESSAGE =
   "Must be a path inside the folder: not absolute (no leading / or \\, and no drive letter such as C:), and with no .. part"
 
 /** Whether `written` names the runbook's folder itself, as `.` or `./` do. */
 const isRunbookFolder = (written: string): boolean =>
-  partsOf(written).every((part) => part === "" || part === ".")
+  pathParts(written).every((part) => part === "" || part === ".")
 
 const DirPickerProps = Schema.Struct({
   /** Its heading, which it must have (`requiredTitle`): today's default, "Select Directory", is gone. */
@@ -79,7 +46,7 @@ const DirPickerProps = Schema.Struct({
   rootDir: Schema.optionalKey(
     Schema.NonEmptyString.check(
       Schema.makeFilter((written) =>
-        staysInRunbookFolder(written)
+        staysInside(written)
           ? undefined
           : "a folder in the runbook's folder, relative to it, such as `.` or `envs`: not an absolute path, and not above the runbook's folder",
       ),
@@ -142,7 +109,9 @@ const formOf = (p: DirPickerProps): FormSpec => ({
       type: "string",
       description: `The folder, relative to ${rootOf(p)}, such as \`production/us-east-1\`.`,
       required: true,
-      validations: [{ kind: "regex", message: RELATIVE_PATH_MESSAGE, args: [RELATIVE_PATH] }],
+      validations: [
+        { kind: "regex", message: RELATIVE_PATH_MESSAGE, args: [RELATIVE_NO_UP_PATTERN] },
+      ],
       sensitive: false,
       locked: false,
       hidden: false,

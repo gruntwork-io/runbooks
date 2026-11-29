@@ -341,6 +341,20 @@ describe("applyDiffFromContent", () => {
     { label: "orphaned with ../", bucket: "orphaned", pathValue: "../evil.txt" },
     { label: "orphaned with absolute path", bucket: "orphaned", pathValue: "/etc/passwd" },
     { label: "unchanged with ../", bucket: "unchanged", pathValue: "../evil.txt" },
+    // What leaves the folder on Windows is refused on every system.
+    { label: "created with a leading \\", bucket: "created", pathValue: "\\evil.txt" },
+    { label: "created with a drive letter", bucket: "created", pathValue: "C:\\evil.txt" },
+    { label: "created on a drive, relative", bucket: "created", pathValue: "C:evil.txt" },
+    {
+      label: "modified with `.. ` (Windows reads `..`)",
+      bucket: "modified",
+      pathValue: ".. /evil.txt",
+    },
+    {
+      label: "orphaned with `...` (Windows reads `..`)",
+      bucket: "orphaned",
+      pathValue: "...\\evil.txt",
+    },
   ]
 
   for (const { label, bucket, pathValue } of unsafeCases) {
