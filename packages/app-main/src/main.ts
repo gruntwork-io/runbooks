@@ -128,6 +128,8 @@ const RENDERER = path.join(import.meta.dirname, "../renderer")
 
 /** The window's preload, built as CommonJS for the sandbox. */
 const PRELOAD = path.join(import.meta.dirname, "../preload/index.cjs")
+/** The preload of a guest that shows a page in a runbook's assets/: the relay (`embedPreload.ts`). */
+const EMBED_PRELOAD = path.join(import.meta.dirname, "../preload/embed.cjs")
 
 // The app's user data folder, in the OS's app data folder: APP_USER_DATA.
 // The old app's is `runbooks`. An app Electron starts from a file, as
@@ -427,7 +429,7 @@ function openWindow(devServer: URL | undefined): BrowserWindow {
     },
   })
   appWindow.webContents.on("will-attach-webview", (event, webPreferences, params) => {
-    if (!vetAttach(webPreferences, params)) event.preventDefault()
+    if (!vetAttach(webPreferences, params, EMBED_PRELOAD)) event.preventDefault()
   })
   appWindow.webContents.setWindowOpenHandler(({ url }) => {
     openInBrowser(url)

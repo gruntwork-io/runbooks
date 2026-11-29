@@ -9,6 +9,9 @@
  * - a page in the runbook's assets/ folder loads in the local partition,
  *   its stylesheet and script with it, while the window's own session
  *   serves the same page only as bytes;
+ * - its relay passes the page's embed messages to the window and the
+ *   window's to the page, none from a frame inside it, and none back; a
+ *   site's page reaches the window with none;
  * - an attach whose src no guest may show makes no guest, and the tag
  *   can't choose its partition;
  * - a guest opens no window, and its main frame leaves its partition
@@ -62,6 +65,16 @@ const PAGE = `<!doctype html><title>site</title><input id="grab"><script>
   document.title = "ran"
 </script>`
 
+/** A local page that records what it gets from its own window, and posts what it is asked to. */
+const RELAY_PAGE = `<!doctype html><title>relay</title><iframe src="./nested.html"></iframe><script>
+  window.got = []
+  window.addEventListener("message", (event) => { if (event.source === window) window.got.push(event.data) })
+  window.post = (data) => parent.postMessage(data, "*")
+</script>`
+
+/** A frame inside the relay page, which posts to the page as itself. */
+const NESTED_PAGE = `<!doctype html><script>window.post = (data) => parent.postMessage(data, "*")</script>`
+
 /** A server on 127.0.0.1 that answers every path with `PAGE`, and the paths it was asked for. */
 async function startSite(): Promise<{ origin: string; asked: string[]; close: () => void }> {
   const asked: string[] = []
@@ -83,6 +96,9 @@ function embedsRunbook(testInfo: TestInfo, origin: string): string {
   fs.mkdirSync(path.join(runbook, "assets"), { recursive: true })
   fs.cpSync(SITE, path.join(runbook, "assets", "site"), { recursive: true })
   fs.writeFileSync(path.join(runbook, "assets", "pixel.png"), PNG)
+  fs.mkdirSync(path.join(runbook, "assets", "relay"))
+  fs.writeFileSync(path.join(runbook, "assets", "relay", "index.html"), RELAY_PAGE)
+  fs.writeFileSync(path.join(runbook, "assets", "relay", "nested.html"), NESTED_PAGE)
   fs.writeFileSync(
     path.join(runbook, "runbook.mdx"),
     [
@@ -101,6 +117,8 @@ function embedsRunbook(testInfo: TestInfo, origin: string): string {
       `<Iframe id="site" src="${origin}/page" title="A site" />`,
       "",
       '<Iframe id="local" src="./assets/site/index.html" title="A local page" />',
+      "",
+      '<Iframe id="relay" src="./assets/relay/index.html" title="A relay page" />',
       "",
     ].join("\n"),
   )
@@ -202,6 +220,23 @@ const shownByGuests = (app: ElectronApplication): Promise<string> =>
     undefined,
   )
 
+/** Has the window record each message a block's guest sends it, as a view's listener gets them. */
+const recordRelayed = (page: Page, block: string) =>
+  page.locator(`#runbook-block-${block} webview`).evaluate((webview) => {
+    const relayed: unknown[] = []
+    Object.assign(webview, { relayed })
+    webview.addEventListener("ipc-message", (event) => {
+      const { channel, args } = event as Event & { channel: string; args: unknown[] }
+      relayed.push([channel, args])
+    })
+  })
+
+/** What the window has recorded of a block's guest's messages (`recordRelayed`). */
+const relayedFrom = (page: Page, block: string) =>
+  page
+    .locator(`#runbook-block-${block} webview`)
+    .evaluate((webview) => (webview as HTMLElement & { relayed: unknown[] }).relayed)
+
 /** How long a test waits for a request that must not come. */
 const NOT_ASKED_WITHIN = 1_000
 
@@ -261,6 +296,61 @@ test.describe("embedded pages", () => {
         )
       expect(await typeOn("persist:embed-local")).toBe("text/html")
       expect(await typeOn(undefined)).toBe("application/octet-stream")
+    })
+  })
+
+  test("a local page's relay passes its embed messages to the window and the window's to it, none from a frame inside it and none back; a site's page has none", async ({
+    launch,
+  }, testInfo) => {
+    await withSite(launch, testInfo, async ({ app, page, origin }) => {
+      const local = `runbook-asset://${await sessionHost(page)}/relay/index.html`
+      await page.locator("#runbook-block-relay").getByRole("button", { name: "Load page" }).click()
+      const nestedReady =
+        'typeof document.querySelector("iframe").contentWindow.post === "function"'
+      await expect.poll(() => inGuest(app, local, nestedReady).catch(() => false)).toBe(true)
+      // getLastWebPreferences leaves out `preload`: what the relay does is the check.
+      await recordRelayed(page, "relay")
+
+      // The nested frame's goes first, so had it got through it would be there before the page's.
+      await inGuest(
+        app,
+        local,
+        [
+          'document.querySelector("iframe").contentWindow.post({ type: "runbooks:nested" })',
+          'post({ type: "resize" })',
+          'post({ type: "runbooks:hello", n: 1 })',
+        ].join(";"),
+      )
+      const hello = ["embed:page-message", [{ type: "runbooks:hello", n: 1 }]]
+      await expect.poll(() => relayedFrom(page, "relay")).toEqual([hello])
+
+      await page.locator("#runbook-block-relay webview").evaluate(async (webview) => {
+        const send = (webview as HTMLElement & { send(c: string, m: unknown): Promise<void> }).send
+        await send.call(webview, "embed:view-message", { type: "plain" })
+        await send.call(webview, "embed:view-message", {
+          type: "runbooks:inputs",
+          inputs: { greeting: "hi" },
+        })
+      })
+      const inputs = { type: "runbooks:inputs", inputs: { greeting: "hi" } }
+      await expect
+        .poll(() =>
+          inGuest(
+            app,
+            local,
+            'got.filter((d) => d.type === "runbooks:inputs" || d.type === "plain")',
+          ),
+        )
+        .toEqual([inputs])
+      // What the relay posted reached the page's window, and went no further.
+      expect(await relayedFrom(page, "relay")).toEqual([hello])
+
+      // A site's page posts the same, and the window gets nothing of it.
+      await loadSite(app, page, origin)
+      await recordRelayed(page, "site")
+      await inGuest(app, origin, 'parent.postMessage({ type: "runbooks:hello", n: 2 }, "*")')
+      await page.waitForTimeout(NOT_ASKED_WITHIN)
+      expect(await relayedFrom(page, "site")).toEqual([])
     })
   })
 

@@ -1,5 +1,5 @@
 /**
- * Builds the rebuilt app, packages/app-main (main and the window's preload)
+ * Builds the rebuilt app, packages/app-main (main, the window's preload and a local embed's)
  * and packages/app-renderer, into app-out/. The old app builds from electron.vite.config.ts into dist/, and
  * neither build reads the other's files. `just app-build` and `just app-dev`
  * run this config.
@@ -51,9 +51,12 @@ export default defineConfig({
     build: {
       outDir: path.join(OUT, "preload"),
       rolldownOptions: {
-        input: { index: path.join(ROOT, "packages/app-main/src/preload.ts") },
+        input: {
+          index: path.join(ROOT, "packages/app-main/src/preload.ts"),
+          embed: path.join(ROOT, "packages/app-main/src/embedPreload.ts"),
+        },
         // A sandboxed preload is a script that may require only electron:
-        // CommonJS, with bridge.ts bundled in.
+        // CommonJS, with what it imports bundled in.
         output: {
           format: "cjs",
           entryFileNames: "[name].cjs",
