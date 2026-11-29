@@ -209,6 +209,14 @@ export const testFileSystem = (
         : Effect.fail(new FileNotFoundError({ path }))
     },
 
+    // Here a link is followed at every part, as the kernel follows one, its target there or not.
+    canonicalPath: (path) =>
+      Effect.sync(() => {
+        let at = ""
+        for (const part of path.split("/")) if (part !== "") at = target(`${at}/${part}`)
+        return at === "" ? "/" : at
+      }),
+
     // Its links are followed only at the end of a path, so the paths as written are the real ones.
     isContainedInReal: (filePath, container) => Effect.succeed(isContainedIn(filePath, container)),
 

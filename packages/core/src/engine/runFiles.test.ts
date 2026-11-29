@@ -398,6 +398,8 @@ describe("the generated files", () => {
     for (const [written, links] of [
       ["repo/x/config", { "/gen/repo/x": "/gen/repo/.git" }],
       ["new/.git/hooks/post-commit", {}],
+      // A link to a hook that isn't there yet: hooks don't exist by default (runbooks-reviewer on #931).
+      ["repo/main.tf", { "/gen/repo/main.tf": "/gen/repo/.git/hooks/pre-commit" }],
     ] as const) {
       const files: Record<string, string> = {
         [`/run/files/${written}`]: "planted",
@@ -411,11 +413,37 @@ describe("the generated files", () => {
         `Runbooks did not copy ${written} from $GENERATED_FILES: it would be written into .git, which git reads as a repository's own folder.`,
       )
       expect(failed.copied.changes).toEqual([])
+      expect(Object.keys(files).filter((at) => at.startsWith("/gen/"))).toEqual([
+        "/gen/repo/.git/config",
+      ])
       expect(files["/gen/repo/.git/config"]).toBe("[core]")
-      expect(
-        Object.keys(files).filter((at) => at.startsWith("/gen/") && at.endsWith(written)),
-      ).toEqual([])
     }
+  })
+
+  it("refuses a folder named into a .git, making none", async () => {
+    const base = testFileSystem({}, ["/run/files/new/.git/hooks"])
+    const made: string[] = []
+    const fs = Layer.succeed(FileSystem, {
+      ...base,
+      // This file system's own walk lists no folders.
+      walk: () =>
+        Stream.make({
+          path: "/run/files/new/.git/hooks",
+          relativePath: "new/.git/hooks",
+          isFile: false,
+          isDirectory: true,
+          size: 0,
+        }),
+      mkdir: (at, options) => {
+        made.push(at)
+        return base.mkdir(at, options)
+      },
+    })
+    const failed = await Effect.runPromise(
+      Effect.flip(copyGenerated("/run/files", "/gen")).pipe(Effect.provide(fs)),
+    )
+    expect(failed.failure.message).toContain("it would be written into .git")
+    expect(made.filter((at) => at.includes(".git"))).toEqual([])
   })
 
   it("fails a copy that stops part way with what it had copied, which stays copied", async () => {

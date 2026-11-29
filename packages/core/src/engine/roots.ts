@@ -76,7 +76,11 @@ export const resolvePaths = Effect.fnUntraced(function* (
     // Under both readings of a `..`: as written, and after following a link.
     if (!(yield* fs.isContainedInReal(absolute, base.value)))
       return yield* outside(`${written} is outside the ${root} folder, ${base.value}.`)
-    const linked = yield* gitFolderPartReal(fs, absolute, base.value)
+    const linked = yield* gitFolderPartReal(fs, absolute, base.value).pipe(
+      Effect.catchTag("FileReadError", () =>
+        outside(`Runbooks could not follow the symbolic links in ${written}: name another folder.`),
+      ),
+    )
     if (linked !== undefined)
       return yield* outside(
         `${written} leads into ${linked} through a symbolic link, which git reads as a repository's own folder: name another folder.`,
