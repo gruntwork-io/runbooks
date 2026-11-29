@@ -19,13 +19,18 @@
  * heading that opens and closes it. A field the person can change back to
  * its default has a Reset that sends the default.
  *
+ * It looks as today's form does (BoilerplateInputsForm.tsx, FormControls.tsx),
+ * with today's Buttons (`@runbooks/ui/button`).
+ *
  * Field types are a closed set: the switch over them names every one.
  */
 import { Popover, PopoverContent, PopoverPortal, PopoverTrigger } from "@radix-ui/react-popover"
 import { CommandEmpty, CommandInput, CommandItem, CommandList, CommandRoot } from "cmdk"
 import { Effect, Equal, Exit } from "effect"
+import { ChevronsUpDown, RotateCcw, X } from "lucide-react"
 import { type ReactNode, useId, useState } from "react"
 import type { BlockView, FieldView, SetValuesResult } from "@runbooks/core/protocol"
+import { Button } from "@runbooks/ui/button"
 import { fieldLabel } from "./label.ts"
 import { Markdown } from "./markdown.tsx"
 
@@ -347,6 +352,7 @@ function FormField({
         aria-label={`Reset ${fieldLabel(field.name)} to its default`}
         onClick={onReset}
       >
+        <RotateCcw aria-hidden="true" />
         Reset
       </button>
     )
@@ -618,6 +624,7 @@ function ChoicesControl({ id, labelId, field, value, onChange }: ControlProps) {
           <PopoverTrigger asChild>
             <button type="button" id={id} role="combobox" className="form-choices-picker">
               {chosen.length > 0 ? `${chosen.length} selected` : "Select options..."}
+              <ChevronsUpDown aria-hidden="true" />
             </button>
           </PopoverTrigger>
           <PopoverPortal>
@@ -669,10 +676,17 @@ function ChoicesControl({ id, labelId, field, value, onChange }: ControlProps) {
   )
 }
 
+/** Today's Add (FormControls.tsx): a secondary Button. */
+const ADD = "text-secondary-foreground"
+
+/** Today's remove button for a list's or map's entry (FormControls.tsx's RemoveEntryButton): a ghost X, red on hover. */
+const REMOVE =
+  "ml-2 size-8 text-muted-foreground hover:text-destructive hover:bg-destructive-muted shadow-none hover:shadow-none active:shadow-none active:translate-y-0"
+
 /**
  * Entries under how many there are, each with a button that removes it,
  * unless the field is read-only. With none, `none` if the person can add one.
- * As `chips`, side by side, each removed with a ×.
+ * As `chips`, side by side, each removed with an X.
  */
 function EntryList({
   entries,
@@ -699,10 +713,21 @@ function EntryList({
         {entries.map(({ name, shown }, index) => (
           <li key={index}>
             <span>{shown}</span>
-            {readOnly ? null : (
+            {readOnly ? null : chips ? (
               <button type="button" aria-label={`Remove ${name}`} onClick={() => onRemove(index)}>
-                {chips ? "×" : "Remove"}
+                <X aria-hidden="true" />
               </button>
+            ) : (
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon"
+                className={REMOVE}
+                aria-label={`Remove ${name}`}
+                onClick={() => onRemove(index)}
+              >
+                <X aria-hidden="true" />
+              </Button>
             )}
           </li>
         ))}
@@ -737,9 +762,9 @@ function ListControl({ id, field, value, onChange }: ControlProps) {
               add()
             }}
           />
-          <button type="button" onClick={add}>
+          <Button type="button" variant="secondary" className={ADD} onClick={add}>
             Add
-          </button>
+          </Button>
         </div>
       )}
       <EntryList
@@ -780,9 +805,9 @@ function MapControl({ id, field, value, onChange }: ControlProps) {
             value={text}
             onChange={(event) => setText(event.target.value)}
           />
-          <button type="button" onClick={add}>
+          <Button type="button" variant="secondary" className={ADD} onClick={add}>
             Add
-          </button>
+          </Button>
         </div>
       )}
       <EntryList
@@ -825,9 +850,14 @@ function EntriesControl({ id, labelId, field, value, onChange }: ControlProps) {
   return (
     <div id={id} className="form-entries" role="group" aria-labelledby={labelId}>
       {isReadOnly(field) ? null : adding === undefined ? (
-        <button type="button" onClick={() => setAdding({ key: "", values: {} })}>
+        <Button
+          type="button"
+          variant="secondary"
+          className={ADD}
+          onClick={() => setAdding({ key: "", values: {} })}
+        >
           Add
-        </button>
+        </Button>
       ) : (
         <fieldset className="form-entry-new">
           <legend>New Entry</legend>
@@ -868,16 +898,16 @@ function EntriesControl({ id, labelId, field, value, onChange }: ControlProps) {
             )
           })}
           <div className="form-entry-actions">
-            <button
+            <Button
               type="button"
               disabled={adding.key.trim() === ""}
               onClick={() => save(adding.key, adding.values)}
             >
               Save Entry
-            </button>
-            <button type="button" onClick={() => setAdding(undefined)}>
+            </Button>
+            <Button type="button" variant="outline" onClick={() => setAdding(undefined)}>
               Cancel
-            </button>
+            </Button>
           </div>
         </fieldset>
       )}

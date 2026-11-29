@@ -534,142 +534,171 @@
     @apply m-0 max-h-96 overflow-auto rounded-none border-t border-border bg-muted p-3 font-mono text-xs whitespace-pre;
   }
 
-  /* The common auth view's tabs (authView.tsx): the chosen method's is underlined. */
+  /*
+   * The common auth view (authView.tsx), as today's AwsAuth: tabs over an
+   * amber rule, the chosen one amber and underlined (AuthTabs.tsx).
+   */
   .auth-tabs {
-    display: flex;
-    gap: calc(var(--spacing) * 4);
-    margin-top: calc(var(--spacing) * 2);
-    border-bottom: 1px solid var(--color-zinc-300);
+    @apply mb-4 flex gap-1 border-b border-warning/30;
+  }
+  .auth-tabs [role="tab"] {
+    @apply cursor-pointer px-4 py-2 text-sm font-medium text-muted-foreground transition-colors hover:text-foreground;
   }
   .auth-tabs [aria-selected="true"] {
-    border-bottom: 2px solid currentColor;
-    font-weight: var(--font-weight-medium);
+    @apply -mb-px border-b-2 border-warning text-warning hover:text-warning;
+  }
+  /* Today's sign-in fields (CredentialsForm.tsx): smaller labels, a red mark, typed text in mono. */
+  .auth-form {
+    @apply gap-4;
+  }
+  .auth-form .form-label {
+    @apply text-sm;
+  }
+  .auth-form .form-required {
+    @apply text-destructive;
+  }
+  .block .auth-form input {
+    @apply font-mono text-sm;
   }
   .auth-targets {
-    margin-top: calc(var(--spacing) * 2);
+    @apply space-y-2;
+  }
+  /* Today's sign-in blocks title themselves in the text colour, not the muted one. */
+  .block[data-class="credential"] > .block-header > .block-title {
+    @apply text-foreground;
+  }
+  /* What the sign-in view says, inside the block's body, in the status line's words and colours. */
+  .block-body .block-status {
+    @apply m-0 text-sm font-semibold text-muted-foreground;
+  }
+  .block[data-status="Done"] .block-body .block-status {
+    @apply text-success;
+  }
+  .block-body .block-outputs {
+    @apply mt-3;
   }
 
-  /* A form's fields (formView.tsx): each a label, a control, a description and an error. */
+  /*
+   * A form's fields (formView.tsx), as today's BoilerplateInputsForm.tsx and
+   * FormControls.tsx draw them: each a label, a control on the card colour,
+   * a description and an error. The block is named where a rule meets one
+   * of github-markdown.css's.
+   */
   .form {
-    display: grid;
-    gap: calc(var(--spacing) * 4);
-    margin-top: calc(var(--spacing) * 2);
+    @apply grid gap-5;
   }
   .form-field {
-    display: grid;
-    gap: calc(var(--spacing) * 1);
+    @apply grid gap-1;
   }
   .form-label {
-    font-weight: var(--font-weight-medium);
+    @apply font-medium text-foreground;
   }
-  .form-required,
-  .form-error {
-    color: var(--color-red-700);
+  .form-required {
+    @apply ml-1 text-muted-foreground;
   }
-  .form-read-only,
+  .block .form-error {
+    @apply m-0 text-sm text-destructive;
+  }
+  .form-read-only {
+    @apply ml-1 text-sm font-normal text-muted-foreground;
+  }
   .form-description,
-  .form-hidden {
-    color: var(--color-zinc-500);
-    font-size: var(--text-sm);
+  .block .form-hidden {
+    @apply m-0 text-sm text-muted-foreground;
+  }
+  .block .form-description p {
+    @apply m-0;
   }
   .form-hidden {
-    font-style: italic;
+    @apply italic;
   }
   .form-section {
-    display: grid;
-    gap: calc(var(--spacing) * 4);
+    @apply grid gap-4;
   }
-  .form-section-name {
-    padding-bottom: calc(var(--spacing) * 1);
-    border-bottom: 1px solid var(--color-zinc-200);
-    font-weight: var(--font-weight-semibold);
+  .block .form-section-name {
+    @apply m-0 border-b border-border pt-5 pb-1 text-lg font-semibold text-foreground;
   }
   /* No arrow as generated text: it would join the button's name. */
   .form-section-name button {
-    color: var(--color-blue-700);
-    cursor: pointer;
-  }
-  .form-section-name button:hover {
-    text-decoration: underline;
+    @apply flex w-full cursor-pointer items-center gap-1.5 text-left;
   }
   .form-section-error {
-    color: var(--color-red-700);
-    font-size: var(--text-sm);
-    font-weight: var(--font-weight-normal);
+    @apply text-sm font-normal text-destructive;
   }
   /* A Reset sits beside its label, in a row the label's height, so the form below doesn't move when it shows. */
   .form-label-row {
-    display: flex;
-    gap: calc(var(--spacing) * 2);
-    align-items: baseline;
+    @apply flex items-baseline gap-2;
   }
+  /* Today's field reset: small, muted, with its arrow. */
   .form-reset {
-    color: var(--color-blue-700);
-    font-size: var(--text-sm);
+    @apply inline-flex cursor-pointer items-center gap-1 rounded-sm text-xs text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring;
+  }
+  .form-reset > svg {
+    @apply size-3;
   }
   .form-check {
-    display: flex;
-    gap: calc(var(--spacing) * 2);
-    align-items: center;
+    @apply flex items-center gap-2;
   }
+  .form-check input[type="checkbox"] {
+    @apply size-4 rounded border-input text-primary;
+  }
+  /* Today's inputs (FormControls.tsx's getInputClassName). */
   .form-field :where(input:not([type="checkbox"]), select) {
-    padding: calc(var(--spacing) * 1) calc(var(--spacing) * 2);
-    border: 1px solid var(--color-zinc-300);
-    border-radius: var(--radius-md);
-    background: var(--color-white);
+    @apply rounded-md border border-input bg-card px-3 py-2 text-foreground outline-none placeholder:text-muted-foreground focus:ring-2 focus:ring-ring;
+  }
+  /* Today's number fields are narrow, and its picks as wide as their longest. */
+  .form-field input[type="number"] {
+    @apply max-w-24;
+  }
+  .form-field select {
+    @apply w-fit max-w-full min-w-56;
   }
   .form-field :where(input, select):disabled {
-    color: var(--color-zinc-500);
-    background: var(--color-zinc-100);
+    @apply cursor-not-allowed bg-muted text-muted-foreground;
   }
   .form-choices,
   .form-entries,
   .form-entry-new {
-    display: grid;
-    gap: calc(var(--spacing) * 2);
+    @apply grid gap-3;
   }
   .form-entry-add,
   .form-entry-actions,
   .form-tuple {
-    display: flex;
-    flex-wrap: wrap;
-    gap: calc(var(--spacing) * 2);
-    align-items: end;
+    @apply flex flex-wrap items-end gap-2;
   }
-  .form-entry-new {
-    padding: calc(var(--spacing) * 2) calc(var(--spacing) * 3);
-    border: 1px solid var(--color-zinc-200);
-    border-radius: var(--radius-md);
+  .form-entry-add > input {
+    @apply min-w-0 flex-1;
+  }
+  /* Today's new map entry: a muted box. */
+  .block .form-entry-new {
+    @apply m-0 space-y-3 rounded-md border border-border bg-muted p-4;
+  }
+  .form-entry-new legend {
+    @apply float-left mb-2 w-full text-sm font-medium text-foreground;
+  }
+  .form-entry-new > label,
+  .form-entry-field > label {
+    @apply block text-sm font-medium text-foreground;
   }
   .form-entry-field {
-    display: grid;
-    gap: calc(var(--spacing) * 1);
-    font-size: var(--text-sm);
+    @apply grid gap-1 text-sm;
+  }
+  .form-entry-field > label {
+    @apply text-xs font-normal text-muted-foreground;
   }
   /* A list's or map's entries, under their count, in a box as today's form draws them. */
   .form-entry-box {
-    border: 1px solid var(--color-zinc-200);
-    border-radius: var(--radius-md);
+    @apply rounded-md border border-border bg-card;
   }
-  .form-entry-count {
-    padding: calc(var(--spacing) * 1) calc(var(--spacing) * 3);
-    border-bottom: 1px solid var(--color-zinc-200);
-    background: var(--color-zinc-50);
-    font-size: var(--text-sm);
-    font-weight: var(--font-weight-medium);
+  .block .form-entry-count {
+    @apply rounded-t-md border-b border-border bg-muted px-3 py-2 text-sm font-medium text-foreground;
   }
-  .form-entries-none {
-    padding: calc(var(--spacing) * 3);
-    border: 1px solid var(--color-zinc-200);
-    border-radius: var(--radius-md);
-    background: var(--color-zinc-50);
-    color: var(--color-zinc-500);
-    font-size: var(--text-sm);
-    text-align: center;
+  .block .form-entries-none {
+    @apply rounded-md border border-border bg-muted p-3 text-center text-sm text-muted-foreground;
   }
   /*
    * None of the runbook text's paragraph gap or list indent: the box spaces
-   * its own parts. The block is named to outrank github-markdown.css.
+   * its own parts.
    */
   .block .form-entry-count,
   .block .form-entries-none,
@@ -677,124 +706,63 @@
     margin: 0;
   }
   .block .form-entry-list {
-    padding: 0;
+    @apply list-none p-0;
   }
-  .form-entry-list li {
-    display: flex;
-    gap: calc(var(--spacing) * 3);
-    align-items: baseline;
-    padding: calc(var(--spacing) * 1) calc(var(--spacing) * 3);
-    font-family: var(--font-mono);
-    font-size: var(--text-sm);
+  .block .form-entry-list li {
+    @apply m-0 flex items-center justify-between px-3 py-2 text-sm text-foreground transition-colors hover:bg-accent;
+  }
+  .form-entry-list li > span {
+    @apply min-w-0 flex-1 break-all;
   }
   .form-entry-list li + li {
-    border-top: 1px solid var(--color-zinc-200);
-  }
-  .form-entries button {
-    padding: calc(var(--spacing) * 1) calc(var(--spacing) * 3);
-    border: 1px solid var(--color-zinc-300);
-    border-radius: var(--radius-md);
-  }
-  .form-entries button:disabled {
-    color: var(--color-zinc-400);
-  }
-  .form-entry-list button {
-    padding: 0;
-    border: none;
-    color: var(--color-zinc-500);
-    font-family: var(--font-sans);
+    @apply border-t border-border;
   }
   /* A list's options (formView.tsx's ChoicesControl): a picker as wide as a box, then the chosen ones as chips. */
   .form-choices-picker {
-    display: flex;
-    justify-content: space-between;
-    align-items: center;
-    padding: calc(var(--spacing) * 1) calc(var(--spacing) * 2);
-    border: 1px solid var(--color-zinc-300);
-    border-radius: var(--radius-md);
-    background: var(--color-white);
-    text-align: left;
+    @apply flex h-9 w-full cursor-pointer items-center justify-between rounded-md border border-input bg-card px-3 py-2 text-left text-sm font-normal text-foreground hover:bg-accent;
   }
-  .form-choices-picker:hover {
-    background: var(--color-zinc-50);
+  .form-choices-picker > svg {
+    @apply ml-2 size-4 shrink-0 opacity-50;
   }
-  /* A chevron drawn with borders: generated text would join what the picker reads out. */
-  .form-choices-picker::after {
-    content: "";
-    width: 0.45em;
-    height: 0.45em;
-    margin: 0 calc(var(--spacing) * 1) 0.2em calc(var(--spacing) * 2);
-    border-right: 1.5px solid currentColor;
-    border-bottom: 1.5px solid currentColor;
-    opacity: 0.5;
-    transform: rotate(45deg);
+  .block .form-entry-list.form-chips {
+    @apply flex flex-wrap gap-1.5 p-2;
   }
-  .form-entry-list.form-chips {
-    display: flex;
-    flex-wrap: wrap;
-    gap: calc(var(--spacing) * 1.5);
-    padding: calc(var(--spacing) * 2);
+  .block .form-entry-list.form-chips li {
+    @apply items-center gap-1 rounded border border-border px-2 py-0.5 font-mono text-xs hover:bg-transparent;
   }
-  .form-entry-list.form-chips li {
-    gap: calc(var(--spacing) * 1);
-    align-items: center;
-    padding: calc(var(--spacing) * 0.5) calc(var(--spacing) * 2);
-    border: 1px solid var(--color-zinc-200);
-    border-radius: var(--radius-sm);
+  .form-entry-list.form-chips li + li {
+    @apply border-t;
   }
-  .form-entry-list.form-chips button:hover {
-    color: var(--color-red-700);
+  .form-entry-list.form-chips button {
+    @apply cursor-pointer rounded-sm text-muted-foreground hover:text-destructive;
+  }
+  .form-entry-list.form-chips button > svg {
+    @apply size-3;
   }
   /*
-   * The options' popover, drawn at the end of the page's body (Radix's
-   * portal), so the runbook's box doesn't clip it; cmdk names its parts with
-   * attributes.
+   * The options' popover, as today's kit Popover and Command, drawn at the end
+   * of the page's body (Radix's portal), so the runbook's box doesn't clip
+   * it; cmdk names its parts with attributes.
    */
   .form-choices-popover {
-    z-index: 50;
-    width: 25rem;
-    max-width: calc(100vw - 2rem);
-    border: 1px solid var(--color-zinc-200);
-    border-radius: var(--radius-md);
-    background: var(--color-white);
-    box-shadow:
-      0 4px 6px -1px rgb(0 0 0 / 0.1),
-      0 2px 4px -2px rgb(0 0 0 / 0.1);
-    color: var(--color-zinc-900);
+    @apply z-50 w-[400px] max-w-[calc(100vw-2rem)] overflow-hidden rounded-md border border-border bg-popover text-popover-foreground shadow-md outline-hidden;
   }
   .form-choices-popover [cmdk-input] {
-    width: 100%;
-    padding: calc(var(--spacing) * 2) calc(var(--spacing) * 3);
-    border-bottom: 1px solid var(--color-zinc-200);
-    border-radius: var(--radius-md) var(--radius-md) 0 0;
-    font-size: var(--text-sm);
+    @apply flex h-10 w-full border-b border-border bg-transparent px-3 py-3 text-sm outline-hidden placeholder:text-muted-foreground;
   }
   .form-choices-popover [cmdk-list] {
-    max-height: 18rem;
-    overflow-y: auto;
-    padding: calc(var(--spacing) * 1);
+    @apply max-h-[300px] overflow-x-hidden overflow-y-auto p-1;
   }
   .form-choices-popover [cmdk-item] {
-    display: flex;
-    gap: calc(var(--spacing) * 2);
-    align-items: center;
-    padding: calc(var(--spacing) * 1) calc(var(--spacing) * 2);
-    border-radius: var(--radius-sm);
-    font-family: var(--font-mono);
-    font-size: var(--text-sm);
-    cursor: pointer;
+    @apply relative flex cursor-default items-center gap-2 rounded-sm px-2 py-1.5 font-mono text-xs outline-hidden select-none;
   }
   .form-choices-popover [cmdk-item][data-selected="true"] {
-    background: var(--color-zinc-100);
+    @apply bg-accent text-accent-foreground;
   }
   .form-choices-popover [cmdk-empty] {
-    padding: calc(var(--spacing) * 3);
-    color: var(--color-zinc-500);
-    font-size: var(--text-sm);
-    text-align: center;
+    @apply py-6 text-center text-sm;
   }
   .form-choices-mark {
-    width: 1em;
-    flex-shrink: 0;
+    @apply w-4 shrink-0;
   }
 }

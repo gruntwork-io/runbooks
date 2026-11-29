@@ -217,7 +217,11 @@ test.describe("Inputs in the window", () => {
     // An options list is a picker, then a chip for each chosen option.
     const choices = form.getByRole("group", { name: "Choices Field" })
     await expect(choices.getByRole("combobox", { name: "Choices Field" })).toHaveText("1 selected")
-    await expect(choices.getByRole("listitem")).toHaveText(["us-east-1×"])
+    // Each chip is its option and an X that removes it, the X named for what it removes.
+    await expect(choices.getByRole("listitem")).toHaveText(["us-east-1"])
+    await expect(choices.getByRole("listitem").getByRole("button")).toHaveAccessibleName(
+      "Remove us-east-1",
+    )
     await expect(field("map_field").getByRole("listitem")).toHaveCount(0)
     // An empty map says it has no entries yet; an empty list, as today, says nothing.
     await expect(
@@ -301,11 +305,8 @@ test.describe("Inputs in the window", () => {
     await options.getByRole("option", { name: "ap-south-1" }).click()
     await options.getByRole("option", { name: "eu-west-1" }).click()
     await page.keyboard.press("Escape")
-    await expect(choices.getByRole("listitem")).toHaveText([
-      "us-east-1×",
-      "eu-west-1×",
-      "ap-south-1×",
-    ])
+    await expect(choices.getByRole("listitem")).toHaveText(["us-east-1", "eu-west-1", "ap-south-1"])
+    await expect(choices.getByRole("listitem").getByRole("button")).toHaveCount(3)
     const map = field("map_field")
     await map.getByRole("textbox", { name: "Map Field" }).fill("team")
     await map.getByRole("textbox", { name: "Value" }).fill("platform")
@@ -389,7 +390,8 @@ test.describe("Inputs in the window", () => {
     // Opening it added nothing the CSP refuses: a modal popover's scroll lock adds a <style>.
     expect(await refused()).toEqual([])
     // Drawn with the page's stylesheet, whole in the window, and beside the picker, not over it.
-    await expect(options).toHaveCSS("background-color", "rgb(255, 255, 255)")
+    // Its white is the theme's popover colour (packages/ui/src/theme.css), which the browser gives as oklch.
+    await expect(options).toHaveCSS("background-color", "oklch(1 0 0)")
     const drawn = await options.boundingBox()
     const height = await page.evaluate(() => innerHeight)
     if (at === null || drawn === null) throw new Error("no box")
@@ -417,7 +419,10 @@ test.describe("Inputs in the window", () => {
     await expect(picker).toBeFocused()
     await expect(picker).toHaveText("2 selected")
     await choices.getByRole("button", { name: "Remove us-east-1" }).click()
-    await expect(choices.getByRole("listitem")).toHaveText(["eu-west-1×"])
+    await expect(choices.getByRole("listitem")).toHaveText(["eu-west-1"])
+    await expect(choices.getByRole("listitem").getByRole("button")).toHaveAccessibleName(
+      "Remove eu-west-1",
+    )
     expect(await refused()).toEqual([])
   })
 
