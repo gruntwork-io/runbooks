@@ -28,6 +28,9 @@
  * fields, an amber Sign in, a found login in a blue box to confirm with a
  * blue button, a signed-in card tinted green, warnings in amber, and
  * today's small outline Buttons for the rest (`@runbooks/ui/button`).
+ * Signed out, Check again is today's blue text button above the tabs
+ * (DetectionHint.tsx), and a field the method doesn't need says
+ * "(optional)", as today's GoogleAuth and AwsAuth forms do.
  */
 import { DateTime, Redacted } from "effect"
 import { AlertTriangle } from "lucide-react"
@@ -90,6 +93,11 @@ export function AuthView({
           {state.lastError === undefined ? null : (
             <p className="form-error" role="alert">{`Not signed in: ${state.lastError.message}`}</p>
           )}
+          <div className="auth-check-again">
+            <button type="button" onClick={() => send({ _tag: "CheckAgain" })}>
+              Check again
+            </button>
+          </div>
           <SignIn
             methods={state.methods}
             first={state.defaultMethod}
@@ -99,7 +107,6 @@ export function AuthView({
             keep={keep}
             send={send}
           />
-          <Buttons buttons={[["Check again", { _tag: "CheckAgain" }]]} send={send} />
         </>
       )
     case "SigningIn":
@@ -328,6 +335,9 @@ function SignIn({
               key={JSON.stringify([field.name, fallback ?? null])}
               id={`${id}-${method.name}-${field.name}`}
               field={field}
+              optional={
+                !field.required && !(method.oneOf ?? []).some((group) => group.includes(field.name))
+              }
               value={
                 field.secret ? undefined : (typed.get(method.name)?.get(field.name) ?? fallback)
               }
@@ -358,11 +368,14 @@ function SignIn({
 function Field({
   id,
   field,
+  optional,
   value,
   keep,
 }: {
   readonly id: string
   readonly field: Method["fields"][number]
+  /** Whether the method signs in without it: not required, and in no `oneOf` group. */
+  readonly optional: boolean
   readonly value: string | undefined
   /** Keeps what the person typed or picked. A secret field never calls it. */
   readonly keep: (text: string) => void
@@ -371,6 +384,12 @@ function Field({
     <label htmlFor={id} className="form-label">
       {field.label}
       {field.required ? <span className="form-required">*</span> : null}
+      {optional ? (
+        <>
+          {" "}
+          <span className="form-optional">(optional)</span>
+        </>
+      ) : null}
     </label>
   )
   if (field.secret)
