@@ -11,7 +11,7 @@
  * (`@runbooks/core/domain/exec/scriptTask`), as Command and Check are.
  */
 import { Schema, Stream } from "effect"
-import { defineTask } from "@runbooks/blocks-core/contract"
+import { defineTask, type ScriptSource } from "@runbooks/blocks-core/contract"
 import {
   declaredOutputs,
   runScript,
@@ -35,12 +35,16 @@ const hasFinalCheck = (p: ScriptProps): boolean => p.command !== undefined || p.
 
 const FinishProps = Schema.Struct({
   ...scriptProps,
-  /** Shown by the view. */
+  /** Shown by the view, once the block passes (`shown`). */
   successMessage: Schema.optionalKey(Schema.String),
+  /** Not drawn yet, as a Command's and a Check's messages are not. */
   warnMessage: Schema.optionalKey(Schema.String),
   failMessage: Schema.optionalKey(Schema.String),
   runningMessage: Schema.optionalKey(Schema.String),
 }).check(atMostOneScript)
+
+/** Its props, which `scripts` names so that they, not the script task props it shares, are the block's. */
+type FinishProps = typeof FinishProps.Type
 
 export const finish = defineTask({
   name: "Finish",
@@ -51,7 +55,7 @@ export const finish = defineTask({
   children: { kind: "markdown", ownForm: false },
   references: { repository: "repository" },
   runbookFiles: scriptFiles,
-  scripts: scriptSources,
+  scripts: (p: FinishProps): ReadonlyArray<ScriptSource<FinishProps>> => scriptSources(p),
   scriptLanguage: (_p, script) => scriptLanguage(script),
   timeLimit: scriptTimeLimit,
   exclusive: (p) => p.exclusive === true,
@@ -70,5 +74,6 @@ export const finish = defineTask({
   // Today's button and running line. The frame's status line has no ellipsis, as Check's "Checking" has none.
   labels: { run: "Finish", running: "Running the final check" },
   finishesSession: true,
+  shown: { props: ["successMessage"], markdown: ["successMessage"] },
   plugins: [],
 })

@@ -3,6 +3,7 @@ import { Effect, Layer, Redacted, Schema } from "effect"
 import { BlockId, RunbookPath } from "@runbooks/blocks-core/contract"
 import type { FieldValue } from "@runbooks/blocks-core/form"
 import type { BlockStatus } from "@runbooks/blocks-core/status"
+import { viewPropsSchema } from "@runbooks/blocks-core/registry"
 import { configErrors } from "@runbooks/core/document/document"
 import { parseRunbook } from "@runbooks/core/document/parse"
 import { serveEngine } from "@runbooks/core/handlers"
@@ -253,6 +254,43 @@ describe("finishing the session", () => {
       ["Form", false, true],
     ])
     expect(status).toEqual({ _tag: "Idle" })
+  })
+})
+
+describe("what it shows", () => {
+  it("shows its successMessage filled, and no other prop to its view; nothing waits for what it reads", async () => {
+    const runbook = [
+      '<Finish id="first" command="first" outputs={["url"]} />',
+      '<Finish id="done" command="done" successMessage="Live at **{{ .outputs.first.url }}**" />',
+    ].join("\n\n")
+    const [sent, before, filled] = await withSession(
+      runbook,
+      (s) =>
+        Effect.gen(function* () {
+          const { blocks } = yield* s.client.GetDocument({ session: s.session })
+          const status = yield* s.status("done")
+          yield* s.run("first")
+          const { shown } = yield* s.client.GetSession({ session: s.session })
+          return [
+            blocks.map((b) => (b._tag === "Configured" ? b.props : undefined)),
+            status,
+            shown.find((one) => one.index === 1),
+          ] as const
+        }),
+      ({ script }) => (script.endsWith("first") ? { outputs: ["url=https://web.test"] } : {}),
+    )
+    // A task with no form of its own is sent its props whole (`DocumentBlock.props`).
+    expect(sent[1]).toEqual({
+      command: "done",
+      successMessage: "Live at **{{ .outputs.first.url }}**",
+    })
+    expect(before).toEqual({ _tag: "Idle" })
+    // The view gets its shown props alone, as the window decodes them (`viewsFromJson`).
+    const forView = viewPropsSchema(finish)
+    expect(forView && Schema.decodeUnknownSync(forView)(filled?.props)).toEqual({
+      successMessage: "Live at **https://web.test**",
+    })
+    expect(JSON.stringify(filled?.markdown?.successMessage)).toContain('"value":"https://web.test"')
   })
 })
 
