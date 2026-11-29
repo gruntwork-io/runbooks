@@ -52,7 +52,6 @@ import {
 import type {
   BlockId,
   BlockOutputs,
-  CredentialBlock,
   CredentialRequest,
   FormOutputDecls,
   OutputDecls,
@@ -834,7 +833,7 @@ function credentialSlotsOf(
     // The parser resolved this tag against the same registry, so it resolves here.
     if (block?.class !== "credential")
       throw new Error(`<${node.tag}> does not resolve to a credential block`)
-    const credential: CredentialBlock<unknown> = block
+    const credential: CredentialSlot["block"] = block
     return [
       {
         index,

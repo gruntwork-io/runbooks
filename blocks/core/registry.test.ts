@@ -61,6 +61,13 @@ const bash: Alias<typeof ShellProps.Type> = {
 const toy = { Note: note, Shell: shell, Bash: bash } satisfies Registry
 type Toy = typeof toy
 
+/** Shell, showing its `command`. */
+const shows = {
+  ...shell,
+  name: "Shows",
+  shown: { props: ["command"] },
+} satisfies TaskBlock<typeof ShellProps.Type, "at", Clock, never, "command">
+
 describe("the registry's types", () => {
   it("give each tag's props, through an alias too", () => {
     expectTypeOf<PropsOf<Toy["Note"]>>().toEqualTypeOf<{ readonly title: string }>()
@@ -75,6 +82,7 @@ describe("the registry's types", () => {
 
   it("collect the services the blocks need", () => {
     expectTypeOf<ServicesOf<Toy>>().toEqualTypeOf<Clock>()
+    expectTypeOf<ServicesOf<{ Shows: typeof shows }>>().toEqualTypeOf<Clock>()
   })
 })
 
@@ -118,6 +126,16 @@ describe("registryProblems", () => {
     expect(registryProblems(broken)).toEqual([
       "Lost: provides repository, so it names the path it makes it in",
       "Stray: names a repository path, but does not provide repository",
+    ])
+  })
+
+  it("names a block that shows props from a schema that is no struct, which a view's are picked from", () => {
+    const broken = {
+      Shows: shows,
+      Unpicked: { ...shows, name: "Unpicked", props: Schema.Union([ShellProps]) },
+    } satisfies Registry
+    expect(registryProblems(broken)).toEqual([
+      "Unpicked: shows props, but its props schema is no struct to pick them from",
     ])
   })
 

@@ -417,14 +417,16 @@ export const endWithExitCode = (exitCode: number): Stream.Stream<TaskEvent<never
 // Filling
 // ---------------------------------------------------------------------------
 //
-// The engine fills a display block's props, a credential block's props,
-// and every block's title and description, before a view or the block
-// gets them. It reads the forms the block's `inputsId` names, in order,
-// then a task's own form (a form's starting values until its first
-// Submit, then each change, but a credential block's props each form as
-// of its latest Submit: CredentialBlock), and each output the text names,
-// as its block last published it. It evaluates what today's app evaluates in the text a block shows
-// (web/src/lib/templateUtils.ts, `resolveTemplateReferences`):
+// The engine fills a display block's props, a block's shown props
+// (`ShownProps`), a credential block's props, and every block's title and
+// description, before a view or the block gets them. It reads the forms
+// the block's `inputsId` names, in order, then a task's own form (a
+// form's starting values until its first Submit, then each change, but a
+// credential block's props each form as of its latest Submit:
+// CredentialBlock), and each output the text names, as its block last
+// published it. It evaluates what today's app evaluates in the text a
+// block shows (web/src/lib/templateUtils.ts,
+// `resolveTemplateReferences`):
 //
 // - `{{ .inputs.<path> }}` and `{{ .outputs.<id>.<key> }}`: the value. A
 //   List or a Map field's value is its JSON.
@@ -493,6 +495,32 @@ export type StringPropOf<P> = {
   string
 
 /**
+ * The props a form, task or credential block only shows, as a display
+ * block shows all of its own: text its view draws, such as a label or the
+ * message a task shows once done. Its view gets these of its props and no
+ * others, so a prop that holds a sensitive field's default, or what a run
+ * is given, never reaches the window by a view's need. Absent: its view
+ * gets none of its own props.
+ *
+ * - The engine sends them filled (Filling, above), a sensitive value as
+ *   `<redacted>`, and fills them again as what they read changes.
+ * - What they read is checked when the runbook is parsed, as a title's is:
+ *   a reference to a block that does not exist, or does not give that
+ *   output, is a configuration error. But nothing waits for it: a field
+ *   one reads never makes the block need input, an output one reads never
+ *   holds it Blocked, and a credential block's request is not failed by a
+ *   reference in one with no value yet.
+ * - The block's own functions still get them, as any prop, as written,
+ *   or filled for a credential block's request and instruction.
+ */
+export interface ShownProps<P, S extends keyof P & string> {
+  /** The props its view gets. Its props schema is a struct, which the view's are picked from. */
+  readonly props: ReadonlyArray<S>
+  /** Those of them whose text is markdown, drawn as `DisplayBlock.markdown`'s are. Absent: none. */
+  readonly markdown?: ReadonlyArray<StringPropOf<Pick<P, S>>>
+}
+
+/**
  * Gives the runbook values. Edited by the person; done when submitted and
  * valid. It may not declare a machine effect, and may read a driver plugin
  * only at `read`.
@@ -502,7 +530,7 @@ export type StringPropOf<P> = {
  * elsewhere, such as an Iframe page's, still goes in a field: a client sets
  * it with `SetValues` on the page's behalf.
  */
-export interface FormBlock<P> extends BlockBase<P> {
+export interface FormBlock<P, S extends keyof P & string = never> extends BlockBase<P> {
   readonly class: "form"
   readonly provides: readonly ["values"]
   readonly effects: readonly []
@@ -512,13 +540,20 @@ export interface FormBlock<P> extends BlockBase<P> {
   readonly plugins: ReadonlyArray<PluginUse<"read">>
   /** Whether it is a progress step, for a block whose props decide. Absent means yes. */
   readonly step?: (p: P) => boolean
+  readonly shown?: ShownProps<P, S>
 }
 
 /** The capabilities a task may add to `run`. */
 export type TaskCapability = Exclude<Capability, "run" | "git-credential">
 
 /** Runs on a click and gives outputs, files, and a pass or fail. May carry a form for its own parameters. */
-export interface TaskBlock<P, K extends string, R, N extends string = never> extends BlockBase<P> {
+export interface TaskBlock<
+  P,
+  K extends string,
+  R,
+  N extends string = never,
+  S extends keyof P & string = never,
+> extends BlockBase<P> {
   readonly class: "task"
   readonly provides: readonly ["run", ...ReadonlyArray<TaskCapability>]
   readonly effects: ReadonlyArray<MachineEffect>
@@ -573,6 +608,7 @@ export interface TaskBlock<P, K extends string, R, N extends string = never> ext
   readonly labels?: TaskLabels
   readonly plugins: ReadonlyArray<PluginUse>
   readonly step?: (p: P) => boolean
+  readonly shown?: ShownProps<P, S>
 }
 
 /** The settings, pins and sources a credential block's props turn into. The provider answers it. */
@@ -680,7 +716,7 @@ export class CredentialError extends Schema.TaggedError<CredentialError>()("Cred
  *   as an agent's run of a task is: the request was made from the form's
  *   starting values.
  */
-export interface CredentialBlock<P> extends BlockBase<P> {
+export interface CredentialBlock<P, S extends keyof P & string = never> extends BlockBase<P> {
   readonly class: "credential"
   readonly provides: readonly ["env", ...ReadonlyArray<"git-credential">]
   /** What signing in may do: open a browser, reach the network, write its state directory. */
@@ -703,6 +739,7 @@ export interface CredentialBlock<P> extends BlockBase<P> {
   readonly request: (p: P) => CredentialRequest
   /** Its props filled, as `request` gets them. */
   readonly instruction: (p: P) => Instruction
+  readonly shown?: ShownProps<P, S>
 }
 
 // ---------------------------------------------------------------------------
@@ -790,11 +827,21 @@ export const BEFORE_TRUST = {
  * literal against its class.
  */
 export const defineDisplay = <P>(block: DisplayBlock<P>): DisplayBlock<P> => block
-export const defineForm = <P>(block: FormBlock<P>): FormBlock<P> => block
-export const defineTask = <P, K extends string, R = never, N extends string = never>(
-  block: TaskBlock<P, K, R, N>,
-): TaskBlock<P, K, R, N> => block
-export const defineCredential = <P>(block: CredentialBlock<P>): CredentialBlock<P> => block
+export const defineForm = <P, S extends keyof P & string = never>(
+  block: FormBlock<P, S>,
+): FormBlock<P, S> => block
+export const defineTask = <
+  P,
+  K extends string,
+  R = never,
+  N extends string = never,
+  S extends keyof P & string = never,
+>(
+  block: TaskBlock<P, K, R, N, S>,
+): TaskBlock<P, K, R, N, S> => block
+export const defineCredential = <P, S extends keyof P & string = never>(
+  block: CredentialBlock<P, S>,
+): CredentialBlock<P, S> => block
 
 /**
  * A second MDX tag for a block, with some props locked: GitHubAuth is GitAuth

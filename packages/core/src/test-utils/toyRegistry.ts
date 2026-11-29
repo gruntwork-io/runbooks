@@ -53,13 +53,14 @@ const RunProps = Schema.Struct({
   shell: Schema.optionalKey(Schema.String),
   args: Schema.optionalKey(Schema.Array(Schema.String)),
   outputs: Schema.optionalKey(Schema.Array(Schema.String)),
+  doneMessage: Schema.optionalKey(Schema.String),
 })
 
 /**
  * Task with the process effect: takes `dependsOn`, `envFrom` and `env`, and
  * gives environment to blocks that name it in `envFrom`. Outputs what
  * `outputs` lists. Takes markdown children, as Command does, so a form can
- * nest in it.
+ * nest in it. Shows `doneMessage`, markdown, as Command its `successMessage`.
  */
 const run = defineTask({
   name: "Run",
@@ -75,6 +76,7 @@ const run = defineTask({
   run: () => Stream.empty,
   instruction: (p) => [{ kind: "code", language: p.shell ?? "bash", code: p.command ?? "" }],
   plugins: [],
+  shown: { props: ["doneMessage"], markdown: ["doneMessage"] },
 })
 
 /** A field as a toy form's YAML writes it: a `Field` whose flags default to off. */
@@ -129,7 +131,7 @@ const form = defineForm({
 /**
  * Form like DirPicker: fields from fenced YAML children, and outputs from its
  * `outputs` prop, each naming the field it carries. `outputs={{ PATH: "path" }}`
- * publishes the field `path` as `PATH`.
+ * publishes the field `path` as `PATH`. Shows `label`, markdown, and `levels`.
  */
 const publisher = defineForm({
   name: "Publisher",
@@ -138,6 +140,8 @@ const publisher = defineForm({
   props: Schema.Struct({
     variables: Schema.Array(ToyField),
     outputs: Schema.Record(Schema.String, Schema.String),
+    label: Schema.optionalKey(Schema.String),
+    levels: Schema.optionalKey(Schema.Array(Schema.String)),
   }),
   children: { kind: "yaml", prop: "variables" },
   references: {},
@@ -148,6 +152,7 @@ const publisher = defineForm({
     Object.fromEntries(Object.entries(p.outputs).map(([output, field]) => [output, { field }])),
   fields: (p) => Effect.succeed(toyFormSpec(p.variables)),
   plugins: [],
+  shown: { props: ["label", "levels"], markdown: ["label"] },
 })
 
 /**
@@ -243,7 +248,7 @@ const CloudSource = Schema.Union([Schema.Literal("env"), Schema.Struct({ block: 
  * per-method field defaults. Its provider is named "cloud". `keysFrom` names
  * a block directly, a source after the environment. `sources` lists the
  * sources in place of the environment, naming its blocks inside its
- * entries, as AwsAuth's `detectCredentials` does.
+ * entries, as AwsAuth's `detectCredentials` does. Shows `note`.
  */
 const cloudLogin = defineCredential({
   name: "CloudLogin",
@@ -263,6 +268,7 @@ const cloudLogin = defineCredential({
     defaults: Schema.optionalKey(
       Schema.Record(Schema.String, Schema.Record(Schema.String, Schema.String)),
     ),
+    note: Schema.optionalKey(Schema.String),
   }),
   children: { kind: "none" },
   references: {
@@ -302,6 +308,7 @@ const cloudLogin = defineCredential({
   }),
   instruction: (p) =>
     p.region === undefined ? [] : [{ kind: "text", markdown: `Signs in to ${p.region}.` }],
+  shown: { props: ["note"] },
 })
 
 const gitHubLogin: Alias<typeof GitLoginProps.Type> = {

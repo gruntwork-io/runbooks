@@ -809,6 +809,20 @@ describe("parseRunbook", () => {
       expect(doc.blocks[0]?.inputs).toEqual(["account"])
     })
 
+    it("gives a form, task or credential block no inputs from the props it only shows, only from those it is given", () => {
+      const doc = parsed(
+        [
+          '<Run id="ship" command="echo {{ .inputs.region }}" doneMessage="Shipped to {{ .inputs.zone }}" />',
+          '<Publisher id="pick" outputs={{ PATH: "path" }} label="In {{ .inputs.zone }}" levels={["{{ .inputs.team }}"]}>\n```yaml\n- name: path\n  type: string\n```\n</Publisher>',
+          '<CloudLogin id="cloud" account="{{ .inputs.account }}" note="As {{ .inputs.who }}" />',
+        ].join("\n\n"),
+      )
+      expect(doc.warnings).toEqual([])
+      expect(doc.blocks.map((block) => block.inputs)).toEqual([["region"], [], ["account"]])
+      // They are still the block's props.
+      expect(doc.blocks[0]?.props).toMatchObject({ doneMessage: "Shipped to {{ .inputs.zone }}" })
+    })
+
     it("gives a shared prop to the block as well when the block has its own", () => {
       const doc = parsed('<Note title="Careful" />')
       expect(doc.blocks[0]?.props).toEqual({ title: "Careful" })

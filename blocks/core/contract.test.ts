@@ -5,6 +5,7 @@ import {
   BlockClass,
   BlockId,
   type CredentialBlock,
+  type DisplayBlock,
   defineCredential,
   defineDisplay,
   defineForm,
@@ -276,6 +277,44 @@ describe("what the compiler rejects", () => {
     expectTypeOf<Parameters<NonNullable<Refs["sources"]>["ids"]>[0]>().toEqualTypeOf<Sources>()
     type DependsOn = Extract<NonNullable<Refs["dependsOn"]>, NestedReference<BlockId>>
     expectTypeOf<Parameters<DependsOn["ids"]>[0]>().toEqualTypeOf<BlockId>()
+  })
+
+  it("a shown prop the block does not have, and a markdown one it does not show or that is not text", () => {
+    type Props = typeof UrlProps.Type
+    type Shown = NonNullable<FormBlock<Props, "url" | "envFrom">["shown"]>
+    expectTypeOf<{ props: readonly ["url", "envFrom"] }>().toExtend<Shown>()
+    expectTypeOf<{ props: readonly ["url"]; markdown: readonly ["url"] }>().toExtend<Shown>()
+    expectTypeOf<{ props: readonly ["dependsOn"] }>().not.toExtend<Shown>()
+    expectTypeOf<{
+      props: readonly ["url"]
+      markdown: readonly ["dependsOn"]
+    }>().not.toExtend<Shown>()
+    expectTypeOf<{
+      props: readonly ["envFrom"]
+      markdown: readonly ["envFrom"]
+    }>().not.toExtend<Shown>()
+    expectTypeOf<
+      NonNullable<TaskBlock<Props, never, never, never, "url">["shown"]>
+    >().toEqualTypeOf<NonNullable<CredentialBlock<Props, "url">["shown"]>>()
+    // Each `define*` takes the names from the literal, so a view can be typed by them.
+    const form = defineForm({
+      name: "Form",
+      since: "0.31.0",
+      class: "form",
+      props: UrlProps,
+      children: none,
+      references: {},
+      runbookFiles: () => [],
+      provides: ["values"],
+      effects: [],
+      outputs: () => ({}),
+      fields: () => Effect.succeed({ fields: [], sections: [] }),
+      plugins: [],
+      shown: { props: ["url"], markdown: ["url"] },
+    })
+    expectTypeOf(form).toEqualTypeOf<FormBlock<Props, "url">>()
+    // A display block shows every prop it has, so it names none.
+    expectTypeOf<"shown">().not.toExtend<keyof DisplayBlock<Props>>()
   })
 
   it("a script in a prop that does not hold text", () => {
