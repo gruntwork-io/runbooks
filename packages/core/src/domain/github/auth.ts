@@ -397,7 +397,7 @@ export const cliScopes = (host: string = DEFAULT_GITHUB_HOST) =>
         })
         const { lines } = yield* collectOutput(proc, GH_STATUS_TIMEOUT_MS)
         return parseGhCliScopes(lines.map((line) => line.line).join("\n"))
-      }),
+      }).pipe(Effect.scoped),
     )
 
     return result._tag === "Failure" ? undefined : result.success

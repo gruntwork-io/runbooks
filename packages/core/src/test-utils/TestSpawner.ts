@@ -1,5 +1,5 @@
 import { Effect, Layer, Stream } from "effect"
-import { ProcessSpawner } from "../services/ProcessSpawner.ts"
+import { ProcessSpawner, scopedSpawner } from "../services/ProcessSpawner.ts"
 import type { OutputLine, SpawnedProcess } from "../services/ProcessSpawner.ts"
 import { SpawnError } from "../errors/index.ts"
 
@@ -39,8 +39,9 @@ export const makeRecordingSpawner = (
   let active = 0
   let maxConcurrent = 0
 
-  const layer = Layer.succeed(ProcessSpawner, {
-    spawn: (command, args, options) =>
+  const layer = Layer.succeed(
+    ProcessSpawner,
+    scopedSpawner((command, args, options) =>
       Effect.suspend(() => {
         calls.push({ command, args, env: options?.env, stdin: options?.stdin })
         const response = respond(command, args)
@@ -64,7 +65,8 @@ export const makeRecordingSpawner = (
           kill: Effect.void,
         })
       }),
-  })
+    ),
+  )
 
   return { layer, calls, maxConcurrent: () => maxConcurrent }
 }
@@ -93,23 +95,30 @@ export const makeControlledSpawner = (opts: { deferSpawn?: boolean } = {}) => {
   const processes: ControlledProcess[] = []
   let kills = 0
 
-  const layer = Layer.succeed(ProcessSpawner, {
-    spawn: (command, args) =>
+  const layer = Layer.succeed(
+    ProcessSpawner,
+    scopedSpawner((command, args) =>
       // Like ChildProcessSpawner, the spawn effect has no canceler: an
       // interrupted caller stops waiting, but the child is already running.
       Effect.callback<SpawnedProcess>((resume) => {
         let killed = false
+        let ended = false
         let finish!: (result: { exitCode: number; lines: OutputLine[] }) => void
         const exited = new Promise<{ exitCode: number; lines: OutputLine[] }>((resolve) => {
-          finish = resolve
+          finish = (result) => {
+            ended = true
+            resolve(result)
+          }
         })
         const result = Effect.promise(() => exited)
         const spawned: SpawnedProcess = {
           output: Stream.unwrap(Effect.map(result, (r) => Stream.fromIterable(r.lines))),
           exitCode: Effect.map(result, (r) => r.exitCode),
           // A killed process exits the way ChildProcessSpawner reports a
-          // signal death: no output left, exit code 1.
+          // signal death: no output left, exit code 1. As there, killing
+          // one that has ended does nothing.
           kill: Effect.sync(() => {
+            if (ended) return
             kills++
             killed = true
             finish({ exitCode: 1, lines: [] })
@@ -125,14 +134,16 @@ export const makeControlledSpawner = (opts: { deferSpawn?: boolean } = {}) => {
         })
         if (!opts.deferSpawn) completeSpawn()
       }),
-  })
+    ),
+  )
 
   return { layer, processes, kills: () => kills }
 }
 
 export const makeTestSpawner = (expectations: SpawnExpectation[] = []) =>
-  Layer.succeed(ProcessSpawner, {
-    spawn: (command, args, _options?) => {
+  Layer.succeed(
+    ProcessSpawner,
+    scopedSpawner((command, args) => {
       const match = expectations.find((e) => {
         if (e.command !== command) return false
         if (e.args && JSON.stringify(e.args) !== JSON.stringify(args)) return false
@@ -158,5 +169,5 @@ export const makeTestSpawner = (expectations: SpawnExpectation[] = []) =>
         exitCode: Effect.succeed(match.exitCode),
         kill: Effect.void,
       })
-    },
-  })
+    }),
+  )

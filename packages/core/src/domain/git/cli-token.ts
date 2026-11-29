@@ -63,7 +63,7 @@ export const detectCliToken = (
 
         const token = firstStdout.line.trim()
         return token.length > 0 ? token : undefined
-      }),
+      }).pipe(Effect.scoped),
     )
 
     // If the command failed for any reason, return undefined

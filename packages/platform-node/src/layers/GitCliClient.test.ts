@@ -16,7 +16,7 @@ import * as http from "node:http"
 import type { AddressInfo } from "node:net"
 import * as os from "node:os"
 import * as path from "node:path"
-import { Effect, Result, Layer } from "effect"
+import { Effect, Fiber, Result, Layer } from "effect"
 import { GitClient, type GitClientShape } from "@runbooks/core/services/GitClient"
 import { ProcessSpawner } from "@runbooks/core/services/ProcessSpawner"
 import type { SpawnOptions } from "@runbooks/core/services/ProcessSpawner"
@@ -25,6 +25,12 @@ import { GitCliClientLive } from "./GitCliClient.ts"
 import { ChildProcessSpawnerLive } from "./ChildProcessSpawner.ts"
 import { buildCloneSteps } from "@runbooks/core/domain/git/cloneSteps"
 import { gitSpawnEnv } from "@runbooks/core/domain/git/env"
+import {
+  STOP_WAIT_MS,
+  stopsWithin,
+  writeStuckCommand,
+  type StuckCommand,
+} from "../test-utils/stuckCommand.ts"
 
 const layer = GitCliClientLive.pipe(Layer.provide(ChildProcessSpawnerLive))
 
@@ -910,6 +916,76 @@ describe("GitCliClientLive ssh command (real git)", () => {
     expect(args).toContain(`-i /keys/id_work ${SSH_OPTIONS}`)
     expect(args).toContain("git-upload-pack")
   })
+})
+
+describe("GitCliClientLive, interrupted (real git)", () => {
+  // An interrupted operation (a cancelled clone, a timeout) must stop the
+  // git it started, and what that git started, not leave them running.
+  const ENV_KEYS = ["GIT_SSH_COMMAND", "GIT_SSH", "GIT_CONFIG_GLOBAL", "GIT_CONFIG_SYSTEM", "PATH"]
+  const saved = new Map<string, string | undefined>()
+  let tmp: string
+
+  beforeEach(() => {
+    for (const key of ENV_KEYS) saved.set(key, process.env[key])
+    delete process.env.GIT_SSH_COMMAND
+    delete process.env.GIT_SSH
+    tmp = fs.mkdtempSync(path.join(os.tmpdir(), "runbooks-gitstop-"))
+    process.env.GIT_CONFIG_GLOBAL = path.join(tmp, "gitconfig")
+    process.env.GIT_CONFIG_SYSTEM = "/dev/null"
+  })
+
+  afterEach(() => {
+    for (const key of ENV_KEYS) restoreEnv(key, saved.get(key))
+    fs.rmSync(tmp, { recursive: true, force: true })
+  })
+
+  /**
+   * Starts `op`, waits for `stuck` to start, interrupts `op`, and says
+   * whether `stuck` stopped, and its parent too when `parentToo` (the git
+   * that started a stuck ssh; a stuck git's parent is this test).
+   */
+  const interruptOnceStarted = async (
+    op: (client: GitClientShape) => Effect.Effect<unknown, unknown>,
+    stuck: StuckCommand,
+    parentToo: boolean,
+  ) => {
+    const fiber = Effect.runFork(
+      Effect.gen(function* () {
+        return yield* op(yield* GitClient)
+      }).pipe(Effect.provide(layer)),
+    )
+    const { pid, parent } = await stuck.started()
+    await Effect.runPromise(Fiber.interrupt(fiber))
+    return stopsWithin(parentToo ? [pid, parent] : [pid], STOP_WAIT_MS)
+  }
+
+  it("stops the git and the ssh of a clone", async () => {
+    const ssh = writeStuckCommand(tmp, "ssh")
+    fs.writeFileSync(process.env.GIT_CONFIG_GLOBAL!, `[core]\n\tsshCommand = '${ssh.command}'\n`)
+    const work = path.join(tmp, "work")
+    fs.mkdirSync(work)
+
+    const stopped = await interruptOnceStarted(
+      (client) =>
+        client.cloneSimple("git@example.invalid:o/r.git", path.join(work, "r"), { repoPath: work }),
+      ssh,
+      true,
+    )
+    expect(stopped).toBe(true)
+  }, 30_000)
+
+  it("stops the git of a status read and of an ignore check", async () => {
+    const bin = path.join(tmp, "bin")
+    fs.mkdirSync(bin)
+    const stuckGit = writeStuckCommand(bin, "git")
+    process.env.PATH = `${bin}${path.delimiter}${saved.get("PATH") ?? ""}`
+
+    expect(await interruptOnceStarted((client) => client.status(tmp), stuckGit, false)).toBe(true)
+    fs.rmSync(path.join(bin, "git.pids"))
+    expect(
+      await interruptOnceStarted((client) => client.checkIgnored(tmp, ["a"]), stuckGit, false),
+    ).toBe(true)
+  }, 30_000)
 })
 
 // ---------------------------------------------------------------------------

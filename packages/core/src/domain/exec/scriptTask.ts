@@ -192,8 +192,10 @@ export const runScript = (
       ).pipe(Effect.mapError(couldNot("write the script")))
 
       const spawner = yield* ProcessSpawner
-      const running = yield* Effect.acquireRelease(
-        spawner.spawn(runner.interpreter, [...runner.args, scriptFile], {
+      // The stream's scope closing stops the script and every process it
+      // started, unless it has ended, before the folder goes.
+      const running = yield* spawner
+        .spawn(runner.interpreter, [...runner.args, scriptFile], {
           cwd: input.cwd,
           env: {
             ...revealed(input.env),
@@ -204,10 +206,8 @@ export const runScript = (
             formatLine:
               log.level === null ? undefined : (line) => tagLogLine(line, log.level!, new Date()),
           })),
-        }),
-        // Stops the script and every process it started, unless it has ended.
-        (spawned) => spawned.kill,
-      ).pipe(Effect.mapError(couldNot(`start ${runner.interpreter}`)))
+        })
+        .pipe(Effect.mapError(couldNot(`start ${runner.interpreter}`)))
 
       return Stream.concat(
         Stream.map(linesCut(running.output, LIMITS.maxLogLineLength), toEvent),

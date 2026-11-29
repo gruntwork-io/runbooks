@@ -205,7 +205,7 @@ const runGlab = (
       stdout: lines.filter((line) => line.source === "stdout").map((line) => line.line),
       stderr: lines.filter((line) => line.source === "stderr").map((line) => line.line),
     }
-  })
+  }).pipe(Effect.scoped)
 
 export const isSpawnEnoent = (err: unknown): boolean => {
   // SpawnError carries the raw cause; ENOENT shows up either as the Node

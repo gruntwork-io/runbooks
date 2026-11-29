@@ -7,10 +7,11 @@ import { describe, expect, it } from "bun:test"
 import { existsSync, mkdtempSync, rmSync } from "node:fs"
 import os from "node:os"
 import path from "node:path"
-import { Effect, Fiber, Stream } from "effect"
+import { Effect, Fiber, Option, Stream } from "effect"
 import { collectOutput, ProcessSpawner } from "@runbooks/core/services/ProcessSpawner"
 import { ChildProcessSpawnerLive, stopsEnded } from "../../layers/ChildProcessSpawner.ts"
 import { MAX_LINE_LENGTH } from "../../layers/lineSplitter.ts"
+import { STOP_WAIT_MS, stopsWithin } from "../../test-utils/stuckCommand.ts"
 
 /** Runs `script` under /bin/sh, reading its output with `each`, and gives its exit code. */
 function run(script: string, each: (line: string) => Effect.Effect<void> = () => Effect.void) {
@@ -20,11 +21,37 @@ function run(script: string, each: (line: string) => Effect.Effect<void> = () =>
       const proc = yield* spawner.spawn("/bin/sh", ["-c", script])
       yield* Stream.runForEach(proc.output, (line) => each(line.line))
       return yield* proc.exitCode
-    }).pipe(Effect.provide(ChildProcessSpawnerLive)),
+    }).pipe(Effect.scoped, Effect.provide(ChildProcessSpawnerLive)),
+  )
+}
+
+/** Runs `script` under /bin/sh in a scope of its own, and gives the number it prints first. */
+function firstNumber(script: string, wait: "exit" | "first line") {
+  return Effect.runPromise(
+    Effect.gen(function* () {
+      const spawner = yield* ProcessSpawner
+      const proc = yield* spawner.spawn("/bin/sh", ["-c", script])
+      const first = yield* Stream.runHead(proc.output)
+      if (wait === "exit") yield* proc.exitCode
+      return Number(Option.getOrThrow(first).line)
+    }).pipe(Effect.scoped, Effect.provide(ChildProcessSpawnerLive)),
   )
 }
 
 describe("the spawner, on real processes", () => {
+  it("kills a process still running when the scope it was spawned in closes", async () => {
+    const pid = await firstNumber("echo $$; exec sleep 60", "first line")
+    expect(await stopsWithin([pid], STOP_WAIT_MS)).toBe(true)
+  })
+
+  it("leaves running a background job that a process which has ended started", async () => {
+    // A port-forward or dev server a script starts and leaves: its scope
+    // closing after the script ends must not stop it.
+    const job = await firstNumber("sleep 60 </dev/null >/dev/null 2>&1 & echo $!", "exit")
+    const stopped = await stopsWithin([job], 300)
+    expect(stopped).toBe(false)
+  })
+
   it("has kill end once a killed script has used its grace to clean up, and stopsEnded wait for it too", async () => {
     const dir = mkdtempSync(path.join(os.tmpdir(), "spawner-stops-"))
     try {
@@ -44,7 +71,7 @@ describe("the spawner, on real processes", () => {
           yield* Fiber.join(first)
           yield* stopsEnded
           return { killed, after: existsSync(done) }
-        }).pipe(Effect.provide(ChildProcessSpawnerLive)),
+        }).pipe(Effect.scoped, Effect.provide(ChildProcessSpawnerLive)),
       )
       expect(waited).toEqual({ killed: true, after: true })
       // Nothing is stopping now, so it waits for nothing.
@@ -99,7 +126,7 @@ describe("the spawner, on real processes", () => {
           `process.stdout.write(JSON.stringify((${build.toString()})(3000)))`,
         ])
         return yield* collectOutput(proc, 30_000)
-      }).pipe(Effect.provide(ChildProcessSpawnerLive)),
+      }).pipe(Effect.scoped, Effect.provide(ChildProcessSpawnerLive)),
     )
     expect(exitCode).toBe(0)
     const stdout = lines.filter((l) => l.source === "stdout").map((l) => l.line)
@@ -112,7 +139,7 @@ describe("the spawner, on real processes", () => {
         const spawner = yield* ProcessSpawner
         const proc = yield* spawner.spawn("/bin/sh", ["-c", "yes 0123456789 | head -c 40000000"])
         return yield* proc.exitCode
-      }).pipe(Effect.provide(ChildProcessSpawnerLive)),
+      }).pipe(Effect.scoped, Effect.provide(ChildProcessSpawnerLive)),
     )
     expect(code).toBe(0)
   }, 30_000)
@@ -124,7 +151,7 @@ describe("the spawner, on real processes", () => {
         const proc = yield* spawner.spawn("/bin/sh", ["-c", "yes 0123456789 | head -c 40000000"])
         const taken = yield* Stream.runCollect(Stream.take(proc.output, 1))
         return [[...taken][0]?.line, yield* proc.exitCode] as const
-      }).pipe(Effect.provide(ChildProcessSpawnerLive)),
+      }).pipe(Effect.scoped, Effect.provide(ChildProcessSpawnerLive)),
     )
     expect(first).toBe("0123456789")
     expect(code).toBe(0)

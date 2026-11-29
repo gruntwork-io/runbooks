@@ -6,6 +6,7 @@
  */
 import { Deferred, Effect, Stream } from "effect"
 import { SpawnError } from "../errors/index.ts"
+import { scopedSpawner } from "../services/ProcessSpawner.ts"
 import type { OutputLine, ProcessSpawnerShape } from "../services/ProcessSpawner.ts"
 import type { testFileSystem } from "./TestFileSystem.ts"
 
@@ -40,44 +41,43 @@ export const testBash = (
   does: (spawn: BashSpawn) => BashDoes,
 ) => {
   const spawns: BashSpawn[] = []
-  const spawner: ProcessSpawnerShape = {
-    spawn: (program, args, options) =>
-      Effect.gen(function* () {
-        const script = yield* Effect.orDie(files.readFile(args.at(-1)!))
-        const env = options?.env ?? {}
-        let exited = false
-        let killed = false
-        const spawn: BashSpawn = {
-          command: program,
-          args,
-          cwd: options?.cwd,
-          env,
-          script,
-          killed: () => killed,
-        }
-        spawns.push(spawn)
-        const plan = does(spawn)
-        if (plan.spawnFails !== undefined)
-          return yield* new SpawnError({ command: program, cause: plan.spawnFails })
-        const write = (name: string, lines: ReadonlyArray<string> | undefined) =>
-          lines === undefined
-            ? Effect.void
-            : Effect.orDie(files.appendFile(env[name]!, lines.map((l) => `${l}\n`).join("")))
-        yield* write("RUNBOOK_OUTPUT", plan.outputs)
-        yield* write("RUNBOOK_ENV", plan.exports)
-        const ended = yield* Deferred.make<number>()
-        if (plan.exit !== "never") yield* Deferred.succeed(ended, plan.exit ?? 0)
-        return {
-          output: Stream.fromIterable(plan.prints ?? []),
-          exitCode: Effect.tap(Deferred.await(ended), () => Effect.sync(() => (exited = true))),
-          // As the real spawner: a no-op once the script has ended.
-          kill: Effect.suspend(() => {
-            if (exited) return Effect.void
-            killed = true
-            return Deferred.succeed(ended, 1)
-          }),
-        }
-      }),
-  }
+  const spawner: ProcessSpawnerShape = scopedSpawner((program, args, options) =>
+    Effect.gen(function* () {
+      const script = yield* Effect.orDie(files.readFile(args.at(-1)!))
+      const env = options?.env ?? {}
+      let exited = false
+      let killed = false
+      const spawn: BashSpawn = {
+        command: program,
+        args,
+        cwd: options?.cwd,
+        env,
+        script,
+        killed: () => killed,
+      }
+      spawns.push(spawn)
+      const plan = does(spawn)
+      if (plan.spawnFails !== undefined)
+        return yield* new SpawnError({ command: program, cause: plan.spawnFails })
+      const write = (name: string, lines: ReadonlyArray<string> | undefined) =>
+        lines === undefined
+          ? Effect.void
+          : Effect.orDie(files.appendFile(env[name]!, lines.map((l) => `${l}\n`).join("")))
+      yield* write("RUNBOOK_OUTPUT", plan.outputs)
+      yield* write("RUNBOOK_ENV", plan.exports)
+      const ended = yield* Deferred.make<number>()
+      if (plan.exit !== "never") yield* Deferred.succeed(ended, plan.exit ?? 0)
+      return {
+        output: Stream.fromIterable(plan.prints ?? []),
+        exitCode: Effect.tap(Deferred.await(ended), () => Effect.sync(() => (exited = true))),
+        // As the real spawner: a no-op once the script has ended.
+        kill: Effect.suspend(() => {
+          if (exited) return Effect.void
+          killed = true
+          return Deferred.succeed(ended, 1)
+        }),
+      }
+    }),
+  )
   return { spawner, spawns }
 }

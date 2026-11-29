@@ -180,6 +180,7 @@ const requireGitVersion = Effect.gen(function* () {
   const env = gitSpawnEnv(yield* (yield* Environment).getAll())
   const output = yield* spawner.spawn("git", ["--version"], { env }).pipe(
     Effect.flatMap((proc) => collectOutput(proc, GIT_VERSION_TIMEOUT_MS)),
+    Effect.scoped,
     Effect.mapError(() => fail("Could not run git. Install Git and try again.")),
   )
   const text = output.lines
@@ -264,28 +265,18 @@ const firstRemoteUrl = (repoPath: string) =>
     return urls[0]
   }).pipe(Effect.orElseSucceed(() => undefined))
 
-/**
- * Run a short git query and return its stdout lines, or none if it failed.
- *
- * `Effect.ensuring` kills the child if this effect is interrupted mid-flight.
- * On the normal path the process has already exited and the signal is a no-op,
- * so this costs nothing and leaves no orphan behind if a caller ever gains a
- * cancellation path.
- */
+/** Run a short git query and return its stdout lines, or none if it failed. */
 const readGitLines = (repoPath: string, args: string[]) =>
   Effect.gen(function* () {
     const spawner = yield* ProcessSpawner
     const env = gitSpawnEnv(yield* (yield* Environment).getAll())
     const proc = yield* spawner.spawn("git", args, { cwd: repoPath, env })
-
-    return yield* Effect.gen(function* () {
-      const lines = (yield* Stream.runCollect(wholeLines(proc.output)))
-        .filter((l) => l.source === "stdout")
-        .map((l) => l.line.trim())
-        .filter(Boolean)
-      return (yield* proc.exitCode) === 0 ? lines : []
-    }).pipe(Effect.ensuring(proc.kill.pipe(Effect.ignore)))
-  })
+    const lines = (yield* Stream.runCollect(wholeLines(proc.output)))
+      .filter((l) => l.source === "stdout")
+      .map((l) => l.line.trim())
+      .filter(Boolean)
+    return (yield* proc.exitCode) === 0 ? lines : []
+  }).pipe(Effect.scoped)
 
 /**
  * Display path for a checkout: relative to the working directory when it lives

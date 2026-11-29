@@ -68,7 +68,7 @@ function runGit(
     }
 
     return lines.filter((l) => l.source === "stdout").map((l) => l.line)
-  })
+  }).pipe(Effect.scoped)
 }
 
 /**
@@ -498,7 +498,7 @@ function makeGitClient(spawner: ProcessSpawnerShape): GitClientShape {
           .filter((l) => l.source === "stdout")
           .map((l) => l.line)
         return new Set(nulFields(lines))
-      }),
+      }).pipe(Effect.scoped),
 
     createBranch: (repoPath: string, branch: string) =>
       Effect.asVoid(runGit(spawner, ["checkout", "-b", branch], repoPath)),

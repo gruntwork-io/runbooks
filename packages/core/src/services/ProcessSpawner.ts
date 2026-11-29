@@ -1,5 +1,5 @@
 import { Context, Effect, Stream } from "effect"
-import type { Cause } from "effect"
+import type { Cause, Scope } from "effect"
 import type { SpawnError } from "../errors/index.ts"
 
 export interface SpawnOptions {
@@ -59,16 +59,40 @@ export interface SpawnedProcess {
 }
 
 export interface ProcessSpawnerShape {
+  /**
+   * Starts a process. It is killed (`kill`) when the scope it was spawned in
+   * closes, so a caller that is interrupted, times out or fails while it
+   * runs leaves none of its processes running. `kill` does nothing once the
+   * process has ended, so a background job it started survives.
+   */
   readonly spawn: (
     command: string,
     args: string[],
     options?: SpawnOptions,
-  ) => Effect.Effect<SpawnedProcess, SpawnError>
+  ) => Effect.Effect<SpawnedProcess, SpawnError, Scope.Scope>
 }
 
 export class ProcessSpawner extends Context.Service<ProcessSpawner, ProcessSpawnerShape>()(
   "ProcessSpawner",
 ) {}
+
+/** Starts a process and hands it over, with nothing to kill it: what a spawner is made from. */
+export type StartProcess = (
+  command: string,
+  args: string[],
+  options?: SpawnOptions,
+) => Effect.Effect<SpawnedProcess, SpawnError>
+
+/**
+ * The spawner over `start`, which kills each process it starts when the
+ * scope it was spawned in closes. Starting a process and adding its kill to
+ * the scope are one step an interrupt can't split, so an interrupt that
+ * lands while the process starts still kills it.
+ */
+export const scopedSpawner = (start: StartProcess): ProcessSpawnerShape => ({
+  spawn: (command, args, options) =>
+    Effect.acquireRelease(start(command, args, options), (proc) => proc.kill),
+})
 
 /**
  * `output` with each line that came in pieces joined, for a reader that
@@ -150,10 +174,10 @@ export interface CollectedOutput {
 
 /**
  * Drain a spawned process's combined output, then await its exit code, each
- * bounded by `timeoutMs`. The process is killed however this ends (success,
- * timeout, or interruption), so a hung CLI can never outlive its reader.
- * Callers keep their own spawn (argv, env) and error mapping; filter `lines`
- * by `source` to split stdout from stderr.
+ * bounded by `timeoutMs`. A process that runs past it is killed as its
+ * scope closes, as every spawned process is. Callers keep their own spawn
+ * (argv, env) and error mapping; filter `lines` by `source` to split stdout
+ * from stderr.
  */
 export const collectOutput = (
   proc: SpawnedProcess,
@@ -167,4 +191,4 @@ export const collectOutput = (
     )
     const exitCode = yield* proc.exitCode.pipe(Effect.timeout(timeoutMs))
     return { exitCode, lines }
-  }).pipe(Effect.ensuring(proc.kill.pipe(Effect.ignore)))
+  })

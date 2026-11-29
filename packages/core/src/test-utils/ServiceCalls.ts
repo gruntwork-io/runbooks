@@ -14,7 +14,11 @@ export interface ServiceCall {
 }
 
 const noter = (service: ServiceCall["service"], calls: ServiceCall[]) => ({
-  effect: <A, E>(method: string, args: ReadonlyArray<unknown>, run: () => Effect.Effect<A, E>) =>
+  effect: <A, E, R>(
+    method: string,
+    args: ReadonlyArray<unknown>,
+    run: () => Effect.Effect<A, E, R>,
+  ) =>
     Effect.suspend(() => {
       calls.push({ service, method, args })
       return run()
