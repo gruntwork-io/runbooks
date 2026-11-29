@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react"
+import { flushSync } from "react-dom"
 import { Copy, Pencil } from "lucide-react"
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "../ui/tooltip"
 import { useApi } from "@/contexts/ApiContext"
@@ -119,8 +120,12 @@ function SessionNameField({ name, onRenamed, onCancel }: SessionNameFieldProps) 
       const renamed = await api.invoke("session:rename", { name: requested })
       onRenamed(renamed.name)
     } catch (err) {
-      setError(errorMessage(err))
-      setIsSaving(false)
+      // focus() does nothing on a disabled field, and the page may have moved
+      // focus off it while saving, so the enabled field is rendered first.
+      flushSync(() => {
+        setError(errorMessage(err))
+        setIsSaving(false)
+      })
       inputRef.current?.focus()
     }
   }

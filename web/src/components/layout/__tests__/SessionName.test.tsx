@@ -204,17 +204,21 @@ describe("SessionName", () => {
   })
 
   it("lets the user edit again after the main process refuses the name", async () => {
-    testApi.handle("session:rename", () => {
-      throw new Error("Another session is already named brave-otter.")
-    })
+    const renames = testApi.hold("session:rename")
     const { field } = await startRenaming()
 
     await userEvent.keyboard("brave-otter{Enter}")
+    // The page takes focus from the disabled field at its next frame, so a
+    // main process slower than a frame answers a field without focus.
+    await waitFor(() => expect(field).not.toHaveFocus())
+    renames[0]!.reject(new Error("Another session is already named brave-otter."))
 
     await screen.findByRole("alert")
     expect(field).toBeEnabled()
+    expect(field).toHaveFocus()
     expect(field).toHaveAttribute("aria-invalid", "true")
     await userEvent.keyboard("{Backspace}")
+    expect(field).toHaveValue("brave-otte")
     expect(field).toHaveAttribute("aria-invalid", "false")
   })
 
