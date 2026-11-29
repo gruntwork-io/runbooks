@@ -101,8 +101,9 @@ const alias = (name: string, of: string, locked: AnyProps): Alias<AnyProps> => (
 })
 
 /**
- * Today's 22 tags. The plan: GitClone declares `push`, for an empty remote,
- * and GitPullRequest for its branch; GitClone makes a repository, which a
+ * Today's 22 tags. GitPullRequest declares `push`, for its branch. GitClone
+ * declares none: the plan's push to an empty remote isn't built, and a
+ * block that declares `push` is skipped in a test. GitClone makes a repository, which a
  * DirPicker's `gitCloneId` waits for; Template has a form of its own, the
  * template's variables. ShowWhen came from main after the plan (#564): it
  * shows its content by another block's output and does nothing itself, so
@@ -122,7 +123,7 @@ export const STAND_IN: Registry = {
   Template: task("Template", ["files"], { fields: true }),
   TemplateInline: task("TemplateInline", ["files"]),
   GitClone: {
-    ...task("GitClone", ["process", "network", "repository", "push"]),
+    ...task("GitClone", ["process", "network", "repository"]),
     provides: ["run", "repository"],
     paths: () => ({ clone: { root: "working", path: "." } }),
     repository: "clone",

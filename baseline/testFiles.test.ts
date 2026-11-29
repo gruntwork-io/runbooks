@@ -21,23 +21,6 @@ const PROPS: Record<string, ReadonlyArray<string>> = JSON.parse(
   readFileSync(path.join(import.meta.dir, "props.json"), "utf8"),
 )
 
-/**
- * The fixtures that do not decode, each with its problem. All three are the
- * same conflict between the plan and the fixtures: the plan has GitClone
- * declare `push`, to initialize an empty remote, and a block that declares
- * `push` is external, which a test only skips. These fixtures clone a public
- * repository and expect success. Either GitClone's push is declared apart
- * from its clone, or these steps say `skip`.
- */
-const DOES_NOT_DECODE: Record<string, string> = {
-  "testdata/feature-demos/file-workspace/runbook_test.yml":
-    'runbook_test.yml:21:9: tests[0].steps[0].expect: <GitClone> "clone-infra" declares push',
-  "testdata/feature-demos/git-clone/runbook_test.yml":
-    'runbook_test.yml:14:9: tests[0].steps[1].expect: <GitClone> "clone-subdir" declares push',
-  "testdata/feature-demos/inputs-and-outputs/runbook_test.yml":
-    'runbook_test.yml:22:9: tests[0].steps[0]: <GitClone> "clone-from-inputs" declares push',
-}
-
 /** The problems in one fixture: its runbook's that refuse it, or its test file's. */
 function problems(fixture: string): string | undefined {
   const folder = path.join(ROOT, path.dirname(fixture))
@@ -98,7 +81,7 @@ describe("the runbook_test.yml schema, against the fixtures", () => {
 
   it("stands GitClone in as a block that makes a repository, which a folder picker's root may wait for", () => {
     const runbook = [
-      '<GitClone id="repo" />',
+      '<GitClone title="Clone the repository" id="repo" />',
       '<DirPicker title="Pick the environment folder" id="target" gitCloneId="repo" />',
     ].join("\n\n")
     const parsed = parseRunbook(runbook, BLOCKS, {
@@ -136,15 +119,13 @@ describe("the runbook_test.yml schema, against the fixtures", () => {
     for (const [tag, entry] of Object.entries(registry)) expect(BLOCKS[tag]).toBe(entry)
   })
 
-  it("decodes every fixture but those it names, each for the reason it gives", () => {
+  it("decodes every fixture", () => {
     const found: Record<string, string> = {}
     for (const fixture of FIXTURES) {
       const problem = problems(fixture)
       if (problem !== undefined) found[fixture] = problem
     }
-    expect(Object.keys(found).sort()).toEqual(Object.keys(DOES_NOT_DECODE).sort())
-    for (const [fixture, reason] of Object.entries(DOES_NOT_DECODE))
-      expect(found[fixture]).toContain(reason)
+    expect(found).toEqual({})
   })
 
   it("asserts only on outputs their blocks declare, for each block the registry has", () => {
