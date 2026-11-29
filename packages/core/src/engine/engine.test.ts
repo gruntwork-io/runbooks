@@ -52,6 +52,9 @@ const blockId = Schema.decodeSync(BlockId)
 
 type Script = (input: TaskInput) => Stream.Stream<TaskEvent<string>, TaskError>
 
+/** How many times a `<Counted>` form was asked for its folders, in every session. */
+const folderAsks = { count: 0 }
+
 /**
  * The toy registry, with `<Run>`, `<Solo>`, `<Quiet>`, `<Wrap>` and `<Ask>`
  * running the script their `command` names (nothing, for a command with no
@@ -113,6 +116,19 @@ const registryWith = (scripts: Readonly<Record<string, Script>>) => {
       run: (p, input) => scripts[p.command]?.(input) ?? Stream.empty,
       instruction: () => [],
       plugins: [],
+    }),
+    /**
+     * A `<Picker>` that counts each time it is asked for its folders
+     * (`folderAsks`), which every step that derives the session's state
+     * does. Its root is a repository it waits for none of, so it lists none.
+     */
+    Counted: defineForm({
+      ...TOY_REGISTRY.Picker,
+      name: "Counted",
+      folders: () => {
+        folderAsks.count++
+        return { root: { root: "repository", path: "." }, field: "path", depth: undefined }
+      },
     }),
     /** A form whose fields cannot be read, as a template whose `boilerplate.yml` is missing. */
     BadForm: defineForm({
@@ -3712,6 +3728,82 @@ describe("what a block shows, filled", () => {
       Effect.gen(function* () {
         const rb = yield* commandsFor(yield* open)
         expect((yield* rb.view).shown).toEqual([])
+      }),
+    )
+  })
+})
+
+describe("a run's lines", () => {
+  const FIRST = { _tag: "Log", stream: "stdout", line: "first" } as const
+  /** A line; then, with `more`, a wait past two of the log's flushes and `more` lines, each its own batch. */
+  const lines =
+    (more: number): Script =>
+    () =>
+      more === 0
+        ? Stream.make(FIRST)
+        : Stream.concat(
+            Stream.make(FIRST),
+            Stream.fromEffect(Effect.sleep("600 millis")).pipe(
+              Stream.flatMap(() => Stream.range(1, more)),
+              Stream.map((n) => ({ _tag: "Log", stream: "stdout", line: `line ${n}` }) as const),
+              Stream.rechunk(1),
+            ),
+          )
+
+  it("derive no block's state again: a run of 2,001 lines over two flushes costs the other blocks what a run of one line does", async () => {
+    await withEngine(
+      '<Counted id="where" />\n\n<Run id="one" command="one" />\n\n<Run id="many" command="many" />',
+      { one: lines(0), many: lines(2_000) },
+      Effect.gen(function* () {
+        const rb = yield* commandsFor(yield* open)
+        yield* rb.trust
+        const asksDuring = (block: string) =>
+          Effect.gen(function* () {
+            const before = folderAsks.count
+            yield* rb.run(block)
+            expect((yield* rb.wait(block)).block.status).toEqual({
+              _tag: "Done",
+              outcome: "success",
+            })
+            return folderAsks.count - before
+          })
+        const one = yield* asksDuring("one")
+        const many = yield* asksDuring("many")
+        expect(one).toBeGreaterThan(0)
+        expect(many).toBe(one)
+        expect((yield* rb.block("many")).log?.total).toBe(2_001)
+      }),
+      "person",
+      memorySessionDatabase(),
+      // Agent access on: turned off, the settings' first reading denies approvals in each session, a step of its own.
+      AGENTS_UNCONFIRMED,
+    )
+  })
+
+  it("go out at each flush, waking a reader of the session's events, while the run goes on", async () => {
+    await withEngine(
+      '<Run id="slow" command="slow" />',
+      { slow: lines(1) },
+      Effect.gen(function* () {
+        const engine = yield* Engine
+        const view = yield* open
+        const rb = yield* commandsFor(view)
+        yield* rb.trust
+        yield* rb.run("slow")
+        const after = (yield* rb.view).sequence
+        const page = yield* engine.readEvents({
+          session: view.session,
+          ...(after === undefined ? {} : { after }),
+          timeoutMillis: 5_000,
+        })
+        // The first flush, as the run waits: its one line out, the next not yet written.
+        expect((yield* rb.block("slow")).log?.total).toBe(1)
+        expect(
+          page.events.map(({ event }) =>
+            event._tag === "LogLines" ? [event.offset, event.lines] : event._tag,
+          ),
+        ).toEqual([[0, [{ stream: "stdout", text: "first" }]]])
+        yield* rb.wait("slow")
       }),
     )
   })
