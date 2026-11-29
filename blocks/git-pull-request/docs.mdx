@@ -61,6 +61,23 @@ A `\n` in `prefilledPullRequestTitle` or `prefilledPullRequestDescription` start
 
 A branch name git wouldn't take for a new branch fails the run before any git runs, and the message says why: one that starts with `-`, holds a space, `..`, `~`, `^`, `:`, `?`, `*`, `[` or `\`, or ends with `.lock`, for example. In `prefilledBranchName`, such a name is a configuration error.
 
+## Values in the title and description
+
+The `title` and `description` can show a form's values and other blocks' outputs. `{{ .inputs.name }}` is a field of an [Inputs](/authoring/blocks/inputs/) block that `inputsId` names, and `{{ .outputs.<id>.<key> }}` is an output of the block with that id:
+
+```mdx
+<GitPullRequest
+  id="pr"
+  title="Open a pull request for {{ .inputs.ModuleName }}"
+  description="Opens it from the clone at {{ .outputs.infra.clone_path }}."
+  repository="infra"
+  inputsId="module"
+  envFrom={["github"]}
+/>
+```
+
+The block doesn't wait for them: a value that isn't there yet, such as an output of a block that hasn't run, shows as written, and the text fills in as the values come. A value shows as text in the markdown, as in an [Admonition](/authoring/blocks/admonition/#values-in-the-text). The `prefilled*` props don't read values yet: see [What changed](#what-changed).
+
 ## What a run does
 
 1. It checks, before changing anything: the provider and its token (see [The token](#the-token)), the branch names, and the changes it would commit. A change that is in a `.git` folder, or a symbolic link that leads into one, such as `x -> .git/config` or `x -> .git/hooks/pre-commit` before that hook exists, fails the run: a branch that carries it would let a later write through it change git's config or hooks. So does a symbolic link Runbooks can't follow, such as two links that point at each other, since where it leads can't be told. A link to a file that isn't there yet, outside `.git`, is committed.
@@ -92,7 +109,7 @@ The push sends the token as an HTTP header that lasts as long as the push: it is
 
 ## Running it again
 
-A run that opened a request is done. Running it again with an empty **Branch Name** opens another request from a new `runbook/<seconds>` branch, made from the branch that is checked out, so the new request has the first one's commits too.
+A run that opened a request is done. Running it again with an empty **Branch Name** opens another request from a new `runbook/<seconds>` branch, made from the branch that is checked out, so the new request has the first one's commits too. That needs new changes: with no file changed, the first request's commits are all on `origin` already, so the run fails and says a request from the new branch would only repeat them.
 
 To add changes to a request the block opened, run it again with the same **Branch Name**. The run picks up on that branch, commits the new changes and pushes them, so they are part of the open request. The provider then says a request for the branch already exists, and the run ends with a warning that says so, and gives no new outputs.
 
@@ -128,12 +145,12 @@ The `prefilledPullRequest*` props fill a merge request's fields too.
 ### Required props
 
 - `id` (string): unique identifier for this block. Later blocks read its outputs as `{{ .outputs.<id>.<output> }}`.
-- `title` (string): heading shown in the block. Supports inline markdown. A block without one, or with a blank one, is a configuration error, and the block can't run.
+- `title` (string): heading shown in the block. Supports inline markdown, and `{{ .inputs }}` and `{{ .outputs }}`: see [Values in the title and description](#values-in-the-title-and-description). A block without one, or with a blank one, is a configuration error, and the block can't run.
 - `repository` (string): ID of the block whose repository the request is opened from, such as a GitClone. See [The repository](#the-repository).
 
 ### Optional props
 
-- `description` (string): text shown under the title. Supports inline markdown.
+- `description` (string): text shown under the title. Supports inline markdown, and `{{ .inputs }}` and `{{ .outputs }}`, as `title` does.
 - `provider` (`"github"` | `"gitlab"`): where the request is opened. Without it, the provider whose token the block has. See [The token](#the-token).
 - `prefilledPullRequestTitle` (string): the starting **PR Title**.
 - `prefilledPullRequestDescription` (string): the starting **PR Description**.
@@ -168,13 +185,14 @@ A `<GitPullRequest>` pushes, so a [runbook test](/authoring/testing/) can only s
 - The token is the provider's from the block's variables, as GitClone's is. A credential `gitAuthId` or `githubAuthId` names isn't used yet: the block waits for that block. Before, the named block's token was used, and without one the session's token for the provider; and a named block for another provider than the locked one was a blocking error shown in the form.
 - With an empty **Base Branch**, the request merges into the repository's default branch. Before, it merged into the branch the clone checked out, which was the default branch unless the clone named a ref.
 - **PR Description** is a plain box of several lines. Before, it had Write and Preview tabs.
+- The form has no **What files will be committed?** disclosure. Before, it showed how many files the request would commit, with the lines added and removed, before the request was opened.
 - **Labels** is a list the user types. Before, it was a dropdown of the repository's labels, fetched from the provider, and hidden when the repository had none.
 - **Branch Name** starts empty, and an empty one is `runbook/<the time, in seconds>` when the run starts. Before, the form started with `runbook/<the time>` filled in.
 - An empty **Commit Message** is "Changes from runbook". Before, it was `Changes from runbook "<the runbook's name>"`.
 - A change that leads into a `.git` folder, or a symbolic link Runbooks can't follow, fails the run before anything is committed. Before, the block committed it.
 - A branch name git wouldn't take fails the run before any git runs, and in `prefilledBranchName` it is a configuration error. Before, git refused it when the user clicked.
 - **Git Push** is gone: to add changes to the request, run the block again with the same **Branch Name**. Before, **Git Push** pushed commits made since the request was opened, without committing.
-- "Delete branch and retry" is **Replace Existing Branch**, and "create another" is running the block again with an empty **Branch Name**.
+- "Delete branch and retry" is **Replace Existing Branch**, and "create another" is running the block again with an empty **Branch Name**, which needs new changes: see [Running it again](#running-it-again).
 - A request already open from the branch ends the run with a warning. Before, the block showed it as an error.
 - A `{{ }}` in a `prefilled*` prop, such as `prefilledBranchName="feature/{{ .inputs.module }}"`, is a configuration error for now, which says the form doesn't fill one yet: give the prop a plain value. Before, the block filled it in from the inputs and outputs it read.
 - A push that stalls stops after 10 minutes. Before, it waited until the user stopped it.
