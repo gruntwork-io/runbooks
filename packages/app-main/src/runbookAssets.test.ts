@@ -296,6 +296,10 @@ describe("sessionRunbook", () => {
               path: "/app/resources/bin/boilerplate",
               whenMissing: "Reinstall the test app.",
             },
+            boilerplateWasm: {
+              folder: "/app/resources/wasm",
+              whenMissing: "Reinstall the test app.",
+            },
             userData: path.join(root, "user data"),
             appVersion: "0.31.0",
             processEnvironment: {},

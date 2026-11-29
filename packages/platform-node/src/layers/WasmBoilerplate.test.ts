@@ -232,7 +232,9 @@ describe("wasmBoilerplate's single-string renders", () => {
 
   it("both fail with RenderError when the WASM runtime cannot load", async () => {
     const layer = rendererOver(() =>
-      Effect.fail(new WasmError({ message: "BOILERPLATE_WASM_DIR is not set", kind: "load" })),
+      Effect.fail(
+        new WasmError({ message: "Runbooks could not load the boilerplate WASM", kind: "load" }),
+      ),
     )
     for (const method of ["renderFile", "renderFileStrict"] as const) {
       const result = await run(layer, (r) => r[method]("{{ .inputs.X }}", {}))

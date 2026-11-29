@@ -1,4 +1,5 @@
 import path from "node:path"
+import type { BoilerplateWasm } from "@runbooks/platform-node/layers/NodeWasmRuntime"
 import type { BoilerplateCli } from "@runbooks/platform-node/layers/WasmBoilerplate"
 
 /**
@@ -22,5 +23,24 @@ export function vendoredBoilerplate(
         path: path.join(path.dirname(execPath), name),
         whenMissing:
           "Runbooks is installed with it beside runbooks: reinstall Runbooks, or put the boilerplate CLI there.",
+      }
+}
+
+/**
+ * The vendored boilerplate WASM for a `runbooks` run as `execPath`, from the
+ * CLI's release: the wasm folder beside the bin folder a compiled `runbooks`
+ * is in, as resources/ holds both, or `repository`'s resources/wasm when Bun
+ * runs main.ts.
+ */
+export function vendoredWasm(execPath: string, repository: string): BoilerplateWasm {
+  return path.basename(execPath, ".exe") === "bun"
+    ? {
+        folder: path.join(repository, "resources", "wasm"),
+        whenMissing: "Run `just fetch-boilerplate` in the repository, which puts it there.",
+      }
+    : {
+        folder: path.join(path.dirname(execPath), "..", "wasm"),
+        whenMissing:
+          "Runbooks is installed with it in the wasm folder beside runbooks' own: reinstall Runbooks.",
       }
 }

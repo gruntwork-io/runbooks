@@ -54,7 +54,10 @@ import { GitLabHttpClientLive } from "@runbooks/platform-node/layers/GitLabHttpC
 import { NodeFileSystemLive } from "@runbooks/platform-node/layers/NodeFileSystem"
 import { nodeSessionDatabase } from "@runbooks/platform-node/layers/NodeSessionDatabase"
 import { nodeSettingsFile } from "@runbooks/platform-node/layers/NodeSettingsFile"
-import { NodeWasmRuntimeLive } from "@runbooks/platform-node/layers/NodeWasmRuntime"
+import {
+  type BoilerplateWasm,
+  nodeWasmRuntime,
+} from "@runbooks/platform-node/layers/NodeWasmRuntime"
 import { ProcessEnvironmentLive } from "@runbooks/platform-node/layers/ProcessEnvironment"
 import {
   type BoilerplateCli,
@@ -74,6 +77,8 @@ export interface AppEngineOptions {
   readonly sessionCipher: Layer.Layer<SessionCipher>
   /** The vendored boilerplate CLI, which a task that renders a template runs. */
   readonly boilerplate: BoilerplateCli
+  /** The vendored boilerplate WASM, from the CLI's release, which renders a single template in process. */
+  readonly boilerplateWasm: BoilerplateWasm
 }
 
 /** The variable that asks an app that is not packaged for the fake credential providers. */
@@ -140,7 +145,11 @@ export const appEngine = (options: AppEngineOptions): Layer.Layer<EngineServed> 
         ),
       ),
     ),
-    Layer.provide(wasmBoilerplate(options.boilerplate).pipe(Layer.provide(NodeWasmRuntimeLive))),
+    Layer.provide(
+      wasmBoilerplate(options.boilerplate).pipe(
+        Layer.provide(nodeWasmRuntime(options.boilerplateWasm)),
+      ),
+    ),
     Layer.provide(
       Layer.mergeAll(
         GitCliClientLive.pipe(Layer.provide(ChildProcessSpawnerLive)),
