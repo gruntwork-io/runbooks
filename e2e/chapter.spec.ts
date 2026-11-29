@@ -1,0 +1,190 @@
+/**
+ * Chapter in the window, end to end: each of Chapter's test runbooks
+ * (blocks/chapter/testdata) opened in place, as a person reads it. The
+ * window shows one chapter at a time, with the chapter bar, Contents and
+ * links to the previous and next; each chapter draws its content as a
+ * region named by its title, its title filled from the form it reads,
+ * with no frame around it. The blocks inside a chapter are the runbook's:
+ * one in a later chapter runs with the outputs of one in an earlier
+ * chapter, and a link to a block in a hidden chapter shows that chapter
+ * first. A misconfigured chapter shows its error, with its line, and its
+ * content under it, and is still a chapter.
+ *
+ * The old app's check (web/e2e/chapters.spec.ts) runs on the `chapters`
+ * runbook, the chapters feature demo on the blocks the registry has: the
+ * bar, Contents's counts, the move by the links, and its runs across
+ * chapters.
+ *
+ * Runs against the build in app-out/: `just app-test-e2e` builds it first.
+ */
+import fs from "node:fs"
+import path from "node:path"
+import type { Page } from "@playwright/test"
+import { resizeMainWindow } from "../electron/e2e/main-process.ts"
+import { expect, test, trust } from "./fixtures.ts"
+
+const testdata = (name: string) =>
+  fs.realpathSync(path.join(import.meta.dirname, "..", "blocks", "chapter", "testdata", name))
+
+/** The frame of the block with id `id`. */
+const frameOf = (page: Page, id: string) => page.locator(`#runbook-block-${id}`)
+
+/** Runs the task with id `id` by its button, "Run" unless the task names its own, and waits until it is done. */
+const run = async (page: Page, id: string, button = "Run") => {
+  const block = frameOf(page, id)
+  await block.getByRole("button", { name: button, exact: true }).click()
+  await expect(block.locator(".block-status")).toHaveText("Done")
+}
+
+/** The chapter bar. */
+const barOf = (page: Page) => page.getByRole("navigation", { name: "Chapter bar" })
+
+/** Opens Contents and returns its items. */
+const contents = async (page: Page) => {
+  await barOf(page).getByRole("button", { name: "Contents" }).click()
+  return page.getByRole("menu", { name: "Contents" }).getByRole("menuitem")
+}
+
+test.describe("Chapter in the window", () => {
+  test("chapters: one chapter at a time, with the chapter bar, Contents and links, whose blocks use each other's outputs", async ({
+    launch,
+  }) => {
+    const { app, page } = await launch({ args: [testdata("chapters")] })
+    await trust(page)
+    const bar = barOf(page)
+
+    // web/e2e/chapters.spec.ts: the first chapter shows, and a later one is hidden.
+    await expect(bar).toContainText("Chapter 1 of 3 · Set up")
+    const setUp = page.getByRole("region", { name: "Set up", exact: true })
+    await expect(setUp.getByRole("heading", { name: "Name the app" })).toBeVisible()
+    await expect(page.getByRole("heading", { name: "Deploy the app" })).toBeHidden()
+    // Content outside every chapter shows with each.
+    const intro = page.getByText("Content outside every chapter, like this introduction")
+    await expect(intro).toBeVisible()
+
+    // The frame draws nothing around a chapter: its view draws all of it.
+    await expect(frameOf(page, "set_up").locator(":scope > .block-header")).toHaveCount(0)
+    await expect(frameOf(page, "set_up").locator(".block-tag").first()).toHaveText("<Inputs>")
+    // The blocks inside are the runbook's progress steps.
+    await expect(
+      frameOf(page, "prepare").getByRole("img", { name: "Step: not done" }),
+    ).toBeVisible()
+
+    // A link to a block in a hidden chapter shows that chapter first: the
+    // Deploy chapter's command waits for the Set up chapter's.
+    await bar.getByRole("button", { name: "Next chapter: Deploy hello-world" }).click()
+    await expect(bar).toContainText("Chapter 2 of 3 · Deploy hello-world")
+    await expect(page.locator(".runbook-page:not([hidden])")).toBeFocused()
+    await frameOf(page, "deploy").getByRole("link", { name: "prepare" }).click()
+    await expect(bar).toContainText("Chapter 1 of 3 · Set up")
+    await expect(frameOf(page, "prepare")).toBeInViewport()
+
+    // web/e2e/chapters.spec.ts: the table of contents counts each chapter's steps.
+    await frameOf(page, "app").getByRole("button", { name: "Submit" }).click()
+    await run(page, "prepare")
+    await expect(frameOf(page, "prepare").getByRole("img", { name: "Step: done" })).toBeVisible()
+    await expect(await contents(page)).toHaveText([
+      /Set up\s*2\/2/,
+      /Deploy hello-world\s*0\/1/,
+      /Verify\s*0\/1/,
+    ])
+    await expect(
+      page.getByRole("menuitem", { name: /Set up/ }).getByRole("img", { name: "Done" }),
+    ).toBeVisible()
+    await page.keyboard.press("Escape")
+
+    // web/e2e/chapters.spec.ts: the links at the chapter's end go to the next.
+    await page
+      .getByRole("navigation", { name: "Chapter pages" })
+      .getByRole("button", { name: /Deploy/ })
+      .click()
+    await expect(bar).toContainText("Chapter 2 of 3 · Deploy hello-world")
+    await expect(page.getByRole("heading", { name: "Name the app" })).toBeHidden()
+    await expect(intro).toBeVisible()
+
+    // web/e2e/chapters.spec.ts: the Deploy chapter's command gets the workspace the Set up chapter's wrote.
+    await run(page, "deploy")
+    await expect(frameOf(page, "deploy").getByLabel("Outputs").locator("dd")).toHaveText([
+      "/tmp/hello-world",
+    ])
+    await bar.getByRole("button", { name: "Next chapter: Verify" }).click()
+    // verify is a Check: its button says "Check" (`TaskBlock.labels`), not "Run".
+    await expect(frameOf(page, "verify").getByRole("button", { name: "Run" })).toHaveCount(0)
+    await run(page, "verify", "Check")
+    await expect(frameOf(page, "verify").getByLabel("Outputs").locator("dd")).toHaveText([
+      "up from /tmp/hello-world",
+    ])
+
+    // Contents goes to the chapter picked.
+    await (await contents(page)).filter({ hasText: "Set up" }).click()
+    await expect(bar).toContainText("Chapter 1 of 3 · Set up")
+
+    // The bar stays at the top of the runbook's pane as it scrolls.
+    await resizeMainWindow(app, 900, 420)
+    const pane = page.locator(".app-main")
+    await pane.evaluate((element) => {
+      element.scrollTop = element.scrollHeight
+    })
+    await expect.poll(() => pane.evaluate((element) => element.scrollTop)).toBeGreaterThan(0)
+    const paneBox = await pane.boundingBox()
+    const barBox = await bar.boundingBox()
+    if (paneBox === null || barBox === null) throw new Error("the pane or the bar has no box")
+    expect(Math.abs(barBox.y - paneBox.y)).toBeLessThanOrEqual(1)
+
+    // A move from below the page's start brings the next page's start to the pane's top.
+    await bar.getByRole("button", { name: "Next chapter: Deploy hello-world" }).click()
+    const shown = page.locator(".runbook-page:not([hidden])")
+    await expect(shown.getByRole("heading", { name: "Deploy the app" })).toBeVisible()
+    await expect
+      .poll(async () => ((await shown.boundingBox())?.y ?? Number.NaN) - paneBox.y)
+      .toBeCloseTo(0, 0)
+  })
+
+  test("misconfigured: each error with its line, and its content under it, in a chapter of its own", async ({
+    launch,
+  }) => {
+    const { page } = await launch({ args: [testdata("misconfigured")] })
+    const bar = barOf(page)
+    const next = bar.getByRole("button", { name: /^Next chapter/ })
+
+    // An untitled chapter is named by its number.
+    await expect(bar).toContainText("Chapter 1 of 4 · Chapter 1")
+    await expect(frameOf(page, "untitled").locator(".block-header")).toContainText("<Chapter>")
+    await expect(frameOf(page, "untitled").getByLabel("Configuration errors")).toHaveText(
+      "Line 7: <Chapter> needs the `title` prop.",
+    )
+    await expect(page.getByText("This chapter has no title.")).toBeVisible()
+
+    await next.click()
+    await expect(bar).toContainText("Chapter 2 of 4 · Chapter 2")
+    await expect(frameOf(page, "blank").getByLabel("Configuration errors")).toHaveText(
+      'Line 13: the `title` prop of <Chapter>: it holds no text: name the chapter, such as title="Deploy"',
+    )
+    await expect(page.getByText("This chapter's title holds no text.")).toBeVisible()
+
+    await next.click()
+    await expect(bar).toContainText("Chapter 3 of 4 · Chapter 3")
+    await expect(frameOf(page, "numbered").getByLabel("Configuration errors")).toContainText(
+      "Line 19: the `title` prop of <Chapter>: Expected string",
+    )
+    await expect(page.getByText("This chapter's title is a number, not text.")).toBeVisible()
+
+    await next.click()
+    await expect(bar).toContainText("Chapter 4 of 4 · Fine")
+    await expect(page.getByRole("region", { name: "Fine", exact: true })).toContainText(
+      "The runbook's other chapters still work.",
+    )
+    await expect(frameOf(page, "still_runs")).toBeVisible()
+    // A chapter inside another is an error, its content shown where it is.
+    await expect(frameOf(page, "nested").getByLabel("Configuration errors")).toHaveText(
+      "Line 31: A <Chapter> must be at the top level of the runbook, not inside another block or chapter.",
+    )
+    await expect(page.getByText("A chapter inside another chapter.")).toBeVisible()
+    await expect(await contents(page)).toHaveText([
+      /Chapter 1$/,
+      /Chapter 2$/,
+      /Chapter 3$/,
+      /Fine\s*0\/1$/,
+    ])
+  })
+})
