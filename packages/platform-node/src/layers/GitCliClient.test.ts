@@ -1125,6 +1125,36 @@ describe("GitCliClientLive.cloneSimple's bounds", () => {
     expect(outcome.within).toBeLessThan(CLONE_SIZE_POLL_MS * 2)
   }, 20_000)
 
+  // Review of #864 (T1-g): the live test above lets any poll under two
+  // through; this one pins the interval.
+  it(`measures each ${CLONE_SIZE_POLL_MS} ms: one over the bound from the start stops at the first, and not before`, async () => {
+    const outcome = await whileCloning(
+      (clone, cloning) =>
+        Effect.gen(function* () {
+          fill(".git/objects/pack/pack", CLONE_MAX_BYTES + 1)
+          /** Whether the clone ends within `ms`, in real time: a measure reads the disk. */
+          const endsWithin = (ms: number) =>
+            Effect.promise(async () => {
+              const deadline = Date.now() + ms
+              while (clone.pollUnsafe() === undefined && Date.now() < deadline)
+                await new Promise<void>((resolve) => {
+                  setTimeout(resolve, 20)
+                })
+              return clone.pollUnsafe() !== undefined
+            })
+          yield* TestClock.adjust(CLONE_SIZE_POLL_MS - 1)
+          const before = yield* endsWithin(500)
+          yield* TestClock.adjust(1)
+          const error = (yield* endsWithin(5_000))
+            ? yield* Effect.flip(Fiber.join(clone))
+            : "still running"
+          return { before, error, killed: cloning.killed() }
+        }),
+      "test",
+    )
+    expect(outcome).toEqual({ before: false, error: TOO_LARGE, killed: true })
+  }, 20_000)
+
   // Review of #864 (T1-g): empty files cost the byte bound nothing.
   it(`stops a clone whose folder holds more than ${CLONE_MAX_FILES} entries, each of them empty`, async () => {
     const outcome = await whileCloning(
