@@ -515,4 +515,6 @@ const unmetWords = (
 ): string =>
   unmet.kind === "scopes"
     ? `scopes ${unmet.scopes.join(", ")}`
-    : `roles ${unmet.roles.map((role) => role.role).join(", ")}`
+    : `roles ${unmet.roles
+        .map((role) => (role.scope === undefined ? role.role : `${role.role} at ${role.scope}`))
+        .join(", ")}`

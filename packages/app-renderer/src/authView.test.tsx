@@ -262,6 +262,25 @@ describe("the common auth view", () => {
     )
   })
 
+  it("names each role it lacks at its scope, and a role with no scope by its name", () => {
+    drawn({
+      _tag: "RequirementNotMet",
+      unmet: [
+        {
+          kind: "roles",
+          roles: [
+            { role: "User Access Administrator", scope: "/" },
+            { role: "Owner", scope: "/subscriptions/00000000-0000-0000-0000-00000000a001" },
+            { role: "Reader" },
+          ],
+        },
+      ],
+    })
+    expect(screen.getByRole("alert").textContent).toBe(
+      "The login lacks what the block requires: roles User Access Administrator at /, Owner at /subscriptions/00000000-0000-0000-0000-00000000a001, Reader.",
+    )
+  })
+
   it("offers Check again above the tabs while signed out", async () => {
     const sent = drawn({ _tag: "SignedOut", methods: METHODS })
     const again = screen.getByRole("button", { name: "Check again" })
