@@ -81,6 +81,8 @@ const commandsFor = (engine: Engine["Service"], session: SessionId) => {
   return {
     set: (block: string, values: Readonly<Record<string, FieldValue>>) =>
       engine.setValues({ ...target(block), values }),
+    /** A form's folders, as its view has them now. */
+    folders: (block: string) => Effect.map(engine.getBlock(target(block)), (view) => view.folders),
     /** The block's status once its run ends. */
     run: (block: string) =>
       Effect.gen(function* () {

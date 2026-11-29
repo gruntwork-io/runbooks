@@ -40,6 +40,7 @@ import {
   Effect,
   Equal,
   Exit,
+  FiberMap,
   Option,
   PubSub,
   Redacted,
@@ -119,6 +120,8 @@ import {
   type EventPage,
   FieldView,
   type FilesOnDisk,
+  type FolderLevel,
+  type FolderView,
   Forbidden,
   type Instruction,
   type FileChange,
@@ -183,6 +186,7 @@ import {
   withReserved,
 } from "./env.ts"
 import { filesOnDiskOf, sameFiles } from "./filesOnDisk.ts"
+import { folderDepth, type FolderRequest } from "./folders.ts"
 import { type Held, hold, redacted, reveal, visible } from "./held.ts"
 import type { Copied, CopyFailed, RunFiles, RunWrote } from "./runFiles.ts"
 import type { RunRoots } from "./roots.ts"
@@ -253,6 +257,8 @@ export interface Runner {
   readonly copyGenerated: (from: string, to: string) => Effect.Effect<Copied, CopyFailed>
   /** Opens a credential block's provider by its registry name, in the scope it is given. */
   readonly openProvider: OpenProvider
+  /** Lists a form's folders for its view (`listFolders`): a read, which no machine effect names. */
+  readonly listFolders: (request: FolderRequest) => Effect.Effect<ReadonlyArray<FolderLevel>>
 }
 
 /** Whether the person trusts the session. Only a trusted one can run a block. */
@@ -1343,6 +1349,13 @@ export const makeSession = Effect.fnUntraced(function* (options: {
   const disk = new Map<RunbookPath, FileFact>()
   /** Each block's `filesOnDisk`, by id, while it has one. */
   const onDisk = new Map<BlockId, FilesOnDisk>()
+  /** Each form's folders, by block index, as last listed (`BlockView.folders`). */
+  const folderViews = new Map<number, FolderView>()
+  /**
+   * The listing each form asks for now, by block index, with its request
+   * as a key: a listing that comes back for another is stale, and dropped.
+   */
+  const foldersAsked = new Map<number, { readonly key: string; readonly request: FolderRequest }>()
   /** Why the session holds back the runbook on disk, refused or unread, until a reload takes one. */
   let refused: Exclude<ReloadHeld, { readonly _tag: "Running" }> | undefined
   /** A reload that waits for the blocks running to end: the session takes it once none runs. */
@@ -1358,6 +1371,13 @@ export const makeSession = Effect.fnUntraced(function* (options: {
   const credentialSlots = credentialSlotsOf(slots, registry)
   let credentialSlotAt = new Map(credentialSlots.map((slot) => [slot.index, slot]))
   const scope = yield* Scope.make()
+  /**
+   * Each form's listing while it runs, by block index: one at most, as a new
+   * one interrupts the one before (`relist`), and the scope's close ends
+   * them all.
+   */
+  const listings = yield* Scope.provide(FiberMap.make<number>(), scope)
+  const startListing = yield* FiberMap.runtime(listings)()
   const lock = yield* Semaphore.make(1)
   /** Wakes `events` and `waitForBlock` readers. Each keeps one pending wake at most. */
   const changed = yield* PubSub.sliding<void>(1)
@@ -2216,6 +2236,84 @@ export const makeSession = Effect.fnUntraced(function* (options: {
     })
 
   /**
+   * What a form's folders are listed for now (`FormBlock.folders`): the
+   * root's folder, the start in it, its field's path and the depth. None
+   * in an untrusted session, for a form whose root is not there (the
+   * repository it waits for is not done), and for a sensitive field, whose
+   * levels would tell its value.
+   */
+  const folderRequestOf = (slot: Slot): FolderRequest | undefined => {
+    if (trust._tag === "Untrusted" || slot.node.class !== "form" || slot.node.errors.length > 0)
+      return undefined
+    const block = blockOf(slot.node, registry)
+    if (block.class !== "form" || block.folders === undefined) return undefined
+    const { root, field, depth } = block.folders(slot.node.props)
+    const base =
+      root.root === "repository"
+        ? Option.getOrUndefined(Option.map(repositoryFor(slot), (ref) => ref.path))
+        : roots[root.root]
+    const entry = forms.get(slot.index)?.find((held) => held.field.name === field)
+    if (base === undefined || entry === undefined || entry.field.sensitive) return undefined
+    const value = entry.value === undefined ? undefined : reveal(entry.value)
+    return {
+      base,
+      start: root.path,
+      path: typeof value === "string" ? value : "",
+      depth: folderDepth(depth),
+    }
+  }
+
+  /**
+   * The forms whose listing starts over, in the caller's step: each whose
+   * request (`folderRequestOf`) changed since it last asked, and each with
+   * a listing running that it asks for no more, as after a reload. A form
+   * that asks for none now drops its folders, and logs that they went.
+   */
+  const foldersToList = (emit: (event: EngineEvent) => void): ReadonlyArray<number> => {
+    const asking = slots.flatMap((slot) => {
+      const request = folderRequestOf(slot)
+      const key = request === undefined ? undefined : JSON.stringify(request)
+      if (key === foldersAsked.get(slot.index)?.key) return []
+      if (key === undefined || request === undefined) {
+        foldersAsked.delete(slot.index)
+        if (folderViews.delete(slot.index)) emit({ _tag: "FoldersChanged", block: slot.id })
+        return []
+      }
+      foldersAsked.set(slot.index, { key, request })
+      return [slot.index]
+    })
+    // Once the session is closing, its scope's close ends every listing, and
+    // a closed FiberMap cannot be iterated: its iterator throws.
+    const unasked = closing
+      ? []
+      : Array.from(listings, ([index]) => index).filter((index) => !foldersAsked.has(index))
+    return [...asking, ...unasked]
+  }
+
+  /**
+   * Lists the folders the form at `index` asks for when it starts, if any,
+   * and takes them if it still asks for them when the listing ends: one that
+   * ends as its form asks for others is stale, and dropped. What it lists is
+   * read at its start, so the last to start lists what the form asks for
+   * last, whichever step's started it.
+   */
+  const listFoldersFor = (index: number): Effect.Effect<void> =>
+    Effect.suspend(() => {
+      const asked = foldersAsked.get(index)
+      if (asked === undefined || trust._tag === "Untrusted") return Effect.void
+      return Effect.flatMap(trust.runner.listFolders(asked.request), ([first, ...rest]) =>
+        update((emit) => {
+          const slot = slotAt.get(index)
+          if (first === undefined || slot === undefined) return
+          if (foldersAsked.get(index)?.key !== asked.key) return
+          const folders: FolderView = { path: asked.request.path, levels: [first, ...rest] }
+          folderViews.set(index, folders)
+          emit({ _tag: "FoldersChanged", block: slot.id })
+        }),
+      )
+    })
+
+  /**
    * Applies `change` and logs the events it emits; starts the lifecycle of
    * each credential block that nothing blocks now; then withdraws each
    * approval that no longer holds, and logs each form's and credential
@@ -2241,6 +2339,7 @@ export const makeSession = Effect.fnUntraced(function* (options: {
         const result = change(emit)
         const restarted = restarts(emit)
         const started = credentials.enter(startWith, emit)
+        const relist = foldersToList(emit)
         events.push(
           ...inOnePass(() => [
             ...approvalChanges(),
@@ -2250,11 +2349,19 @@ export const makeSession = Effect.fnUntraced(function* (options: {
             ...heldChanges(),
           ]),
         )
-        if (closed) return { result, logged: false, started, restarted, last: lastLogged() }
+        if (closed)
+          return { result, logged: false, started, restarted, relist: [], last: lastLogged() }
         const at = DateTime.makeUnsafe(clock.currentTimeMillisUnsafe())
         const first = log.end()
         log.push(events.map((event, i) => ({ session: id, sequence: first + i, at, event })))
-        return { result, logged: events.length > 0, started, restarted, last: lastLogged() }
+        return {
+          result,
+          logged: events.length > 0,
+          started,
+          restarted,
+          relist,
+          last: lastLogged(),
+        }
       }),
     ).pipe(
       Effect.tap(({ logged }) => (logged ? PubSub.publish(changed, undefined) : Effect.void)),
@@ -2282,6 +2389,13 @@ export const makeSession = Effect.fnUntraced(function* (options: {
         started.length === 0 || trust._tag === "Untrusted"
           ? Effect.void
           : credentials.begin(started, trust.runner.openProvider),
+      ),
+      // Each form's listing starts over, interrupting the one before: once the
+      // session's scope has closed, each comes interrupted.
+      Effect.tap(({ relist }) =>
+        Effect.sync(() => {
+          for (const index of relist) startListing(index, listFoldersFor(index))
+        }),
       ),
       Effect.map(({ result, last }) => ({ result, ...last })),
     )
@@ -2949,6 +3063,7 @@ export const makeSession = Effect.fnUntraced(function* (options: {
         : undefined
     const instruction = instructionOf(slot)
     const shown = onDisk.get(slot.id)
+    const folders = folderViews.get(slot.index)
     const sections = form === undefined ? [] : sectionsOf(form)
     return {
       ...summaryOf(slot),
@@ -2964,6 +3079,7 @@ export const makeSession = Effect.fnUntraced(function* (options: {
         : { files: Array.from(run.files, ([file, change]) => ({ path: file, change })) }),
       ...(run?.filesTruncated === true ? { filesTruncated: true as const } : {}),
       ...(shown === undefined ? {} : { filesOnDisk: shown }),
+      ...(folders === undefined ? {} : { folders }),
     }
   }
 
@@ -3097,8 +3213,11 @@ export const makeSession = Effect.fnUntraced(function* (options: {
           document = read.document
           texts = next.texts
           documentView = documentViewOf(read.document, read.props, next.texts, registry)
-          // Every place is new: each block that has one logs what it shows again.
+          // Every place is new: each block that has one logs what it shows again,
+          // and each form lists its folders again, the listing before stopped.
           shownLogged.clear()
+          foldersAsked.clear()
+          folderViews.clear()
           slots = nextSlots
           blockIndices = blockIndicesOf(read.document)
           slotAt = nextSlotAt

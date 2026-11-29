@@ -53,6 +53,7 @@ import {
   type WatchMode,
 } from "./protocol.ts"
 import { baseEnvironment, providerEnvironment } from "./env.ts"
+import { listFolders } from "./folders.ts"
 import { resolvePaths, sessionRoots } from "./roots.ts"
 import { copyGenerated, makeRunFiles, readRunFiles } from "./runFiles.ts"
 import {
@@ -292,6 +293,7 @@ export class Engine extends Context.Service<Engine, EngineShape>()("@runbooks/co
               Effect.provideContext(prepareStateDir(config.stateDir), fileSystem),
               providers.open(provider, config),
             ),
+          listFolders: (request) => Effect.provideContext(listFolders(request), fileSystem),
         }
         const sessions = new Map<SessionId, Session>()
         /** Who opened each open session: an agent closes only one an agent opened. */
