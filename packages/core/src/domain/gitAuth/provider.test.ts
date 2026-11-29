@@ -711,6 +711,16 @@ describe("runbooks test's git provider, at face value", () => {
     expect(await found(provider, [prefixed("CI_")])).toMatchObject({
       principal: "the token in CI_GITLAB_TOKEN",
     })
+    for (const name of ["GITHUB_TOKEN", "GH_TOKEN"]) {
+      const github = await open({
+        faceValue: true,
+        environment: { [name]: "fake-github-token-0001" },
+      })
+      expect(await found(github.provider, [ENV])).toMatchObject({
+        provider: "github",
+        principal: `the token in ${name}`,
+      })
+    }
     const minted = {
       kind: "values" as const,
       from: "mint",
