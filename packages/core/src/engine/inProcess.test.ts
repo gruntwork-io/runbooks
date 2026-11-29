@@ -1087,6 +1087,34 @@ describe("the session's document", () => {
     )
   })
 
+  it("says which block previews a file, a display's or a task's, and no other block", async () => {
+    const runbook = [
+      FORM,
+      '<Snippet file="a.txt">\n```\na\n```\n</Snippet>',
+      '<Render id="gen" file="b.txt">\n```\nb\n```\n</Render>',
+      '<Probe id="tools" command="x" />',
+      "<Snippet />",
+    ].join("\n\n")
+    await withClients({ runbook }, ({ person }) =>
+      Effect.gen(function* () {
+        const { blocks } = yield* person.GetDocument({ session: (yield* opened(person)).session })
+        expect(
+          blocks.map((block) => [
+            block.tag,
+            block._tag,
+            block._tag === "Configured" ? block.previews : undefined,
+          ]),
+        ).toEqual([
+          ["Form", "Configured", undefined],
+          ["Snippet", "Configured", true],
+          ["Render", "Configured", true],
+          ["Probe", "Configured", undefined],
+          ["Snippet", "Misconfigured", undefined],
+        ])
+      }),
+    )
+  })
+
   it("carries no runbook text in a YAML error, to an agent or in a refusal", async () => {
     const secret = "fake-secret-yaml-9d2e"
     const fenced = [

@@ -862,6 +862,14 @@ export const DocumentBlock = Schema.Union([
      */
     finishesSession: Schema.optionalKey(Schema.Literal(true)),
     /**
+     * For a display or task block that declares `preview`, for an alias its
+     * block's: it shows a file rendered (`ShownView.preview`), which the
+     * engine renders only in a trusted session. So the block waits for
+     * trust, a display one too, and the trust prompt asks for it. Absent
+     * for every other block.
+     */
+    previews: Schema.optionalKey(Schema.Literal(true)),
+    /**
      * The block's own props, encoded with its own schema after alias locks:
      * what the author wrote. Sent whole for a display block, and for a task
      * with no form of its own. Any other block's props can hold a default
@@ -903,6 +911,7 @@ export const DocumentBlock = Schema.Union([
         readonly markdown?: MarkdownTrees
         readonly labels?: TaskLabels
         readonly finishesSession?: true
+        readonly previews?: true
         readonly page?: Page
       }) =>
         block.nestedIn !== undefined && (block.class !== "form" || block.step)
@@ -913,7 +922,11 @@ export const DocumentBlock = Schema.Union([
               ? "Expected labels on a task only."
               : block.finishesSession !== undefined && block.class !== "task"
                 ? "Expected finishesSession on a task only."
-                : pageOnDisplay(block),
+                : block.previews !== undefined &&
+                    block.class !== "display" &&
+                    block.class !== "task"
+                  ? "Expected previews on a display or task block only."
+                  : pageOnDisplay(block),
     ),
   ),
   /**
