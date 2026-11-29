@@ -474,6 +474,10 @@ const sameFields = Schema.toEquivalence(Schema.Array(FieldView))
 /** A block that names no files. */
 const NO_FILES: RunbookTexts = new Map()
 
+/** `$REPO_FILES`, for a process task's run: the repository the task names, as today's app gives it. */
+const repoFiles = (at: RunRoots): { readonly REPO_FILES?: string } =>
+  Option.match(at.repository, { onNone: () => ({}), onSome: (ref) => ({ REPO_FILES: ref.path }) })
+
 /**
  * What a task reads when it runs: what it reads from the session (`reads`);
  * its environment; the session's roots and the repository it names, and
@@ -481,10 +485,6 @@ const NO_FILES: RunbookTexts = new Map()
  * prop names (`gitCredentialFor`). It starts in the repository, or else the
  * working folder.
  */
-/** `$REPO_FILES`, for a process task's run: the repository the task names, as today's app gives it. */
-const repoFiles = (at: RunRoots): { readonly REPO_FILES?: string } =>
-  Option.match(at.repository, { onNone: () => ({}), onSome: (ref) => ({ REPO_FILES: ref.path }) })
-
 const taskInput = (
   at: RunRoots,
   reads: TaskReads,
