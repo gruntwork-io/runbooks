@@ -10,7 +10,7 @@ import { installDom } from "./testDom.ts"
 const uninstall = installDom()
 afterAll(uninstall)
 const { BlockFrame } = await import("./frame.tsx")
-const { assetUrl, linkTarget, Markdown, unknownParts } = await import("./markdown.tsx")
+const { assetUrl, framedIn, linkTarget, Markdown, unknownParts } = await import("./markdown.tsx")
 
 // The walk over trees shaped as the engine's parser makes them (mdast, with
 // `block` nodes and HTML elements as `{ name, props }`), rendered to the
@@ -388,6 +388,20 @@ describe("the walk", () => {
       block({ index: 1, id: "same" }),
     ])
     expect(new Set(twice.map((frame) => frame.key)).size).toBe(2)
+  })
+
+  it("frames the blocks inside a misconfigured display block, which shows its markdown, and none inside another misconfigured block", () => {
+    const errors = [configError(RUNBOOK, 3, "needs a title")]
+    const inside = (outer: Record<string, unknown>) =>
+      framedIn(
+        root({ type: "block", index: 0, children: [{ type: "block", index: 1, children: [] }] }),
+        [
+          block({ _tag: "Misconfigured", id: "outer", errors, ...outer }),
+          block({ index: 1, id: "inner" }),
+        ],
+      )
+    expect([...inside({ class: "display" })]).toEqual(["outer", "inner"])
+    expect([...inside({})]).toEqual(["outer"])
   })
 
   it("shows a misconfigured block's errors, each with its line, in place of its view", () => {

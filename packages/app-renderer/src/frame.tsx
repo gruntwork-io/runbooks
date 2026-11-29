@@ -16,7 +16,9 @@
  *   from the text the session holds (`scriptChange.tsx`), whatever the
  *   block's class or configuration;
  * - a misconfigured block's errors, each with its line, in place of its
- *   view;
+ *   view. A display block's markdown children show under them: only its
+ *   props are wrong, and what is written inside it is the runbook's, as a
+ *   chapter's content is;
  * - its status, as the engine has it (`following.ts`), and what it waits
  *   for: each block it waits for is a link that scrolls to that block's
  *   frame, when the page draws one. A task that runs is "Running", or what
@@ -314,11 +316,14 @@ export function BlockFrame({
             <ScriptChange block={view.block} onDisk={view.filesOnDisk} onPage={onPage} />
           )}
           {block._tag === "Misconfigured" ? (
-            <ul className="block-errors" aria-label="Configuration errors">
-              {block.errors.map((error, index) => (
-                <li key={index}>{`${place(error.location, runbook)}: ${error.message}`}</li>
-              ))}
-            </ul>
+            <>
+              <ul className="block-errors" aria-label="Configuration errors">
+                {block.errors.map((error, index) => (
+                  <li key={index}>{`${place(error.location, runbook)}: ${error.message}`}</li>
+                ))}
+              </ul>
+              {block.class === "display" ? children : null}
+            </>
           ) : (
             <>
               {status === undefined || instructed || nested || drawsState ? null : (

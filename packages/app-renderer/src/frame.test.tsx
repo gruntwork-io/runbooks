@@ -245,7 +245,7 @@ describe("a block's frame", () => {
     expect(gone).not.toContain("Its markdown.")
   })
 
-  it("draws a misconfigured display block in the frame: its header, its description and its errors", () => {
+  it("draws a misconfigured display block in the frame: its header, its description, its errors, and its markdown under them", () => {
     const shown = displayed(
       placed({
         _tag: "Misconfigured",
@@ -266,6 +266,9 @@ describe("a block's frame", () => {
     expect(shown).toContain('<span class="block-title">Careful</span>')
     expect(shown).toContain('<p class="block-description">Read this.</p>')
     expect(shown).toContain("Line 3: the `type` prop of &lt;Example&gt;: unknown")
+    // Only its props are wrong: what is written inside it shows, as today's chapter's does.
+    expect(shown).toContain("</ul><p>Its markdown.</p></section>")
+    expect(shown).not.toContain('class="note"')
   })
 
   it("gives a view what the person hid in its own runbook, and asks to hide a key there", () => {
