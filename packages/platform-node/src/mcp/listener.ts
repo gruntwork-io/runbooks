@@ -15,10 +15,11 @@
  *
  * While it listens, `HEADERS_FILE` and `ENDPOINT_FILE` in the user data
  * folder hold the token, each readable by its owner only from the moment
- * it is created. They are written once it listens, and removed before it
- * stops. Stopping ends the calls in flight.
+ * it is created, and each whole whenever a reader finds it. They are
+ * written once it listens, and removed before it stops. Stopping ends the
+ * calls in flight.
  */
-import { timingSafeEqual } from "node:crypto"
+import { randomUUID, timingSafeEqual } from "node:crypto"
 import fs from "node:fs/promises"
 import * as http from "node:http"
 import type { AddressInfo } from "node:net"
@@ -185,12 +186,23 @@ export const removeEndpointFiles = (userData: string): Effect.Effect<void> =>
     { discard: true },
   )
 
-/** Writes `text` to a file that is its owner's alone from the moment it exists. */
+/**
+ * Writes `contents` to `file` whole: first to a new file beside it, its
+ * owner's alone from the moment it exists, then renamed over `file`. A
+ * reader finds the file that was there, or none, or this one, never part
+ * of it.
+ */
 const writePrivate = (file: string, contents: string) =>
   Effect.tryPromise({
     try: async () => {
-      await fs.rm(file, { force: true })
-      await fs.writeFile(file, contents, { mode: 0o600, flag: "wx" })
+      const written = `${file}.${randomUUID()}.tmp`
+      try {
+        await fs.writeFile(written, contents, { mode: 0o600, flag: "wx" })
+        await fs.rename(written, file)
+      } catch (error) {
+        await fs.rm(written, { force: true })
+        throw error
+      }
     },
     catch: (error) =>
       new ListenFailed({ message: `${file} could not be written: ${String(error)}` }),

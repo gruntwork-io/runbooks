@@ -1,13 +1,15 @@
-import { afterAll, describe, expect, it } from "bun:test"
+import { afterAll, describe, expect, it, spyOn } from "bun:test"
 import {
   chmodSync,
   mkdirSync,
   mkdtempSync,
+  readdirSync,
   readFileSync,
   rmSync,
   statSync,
   writeFileSync,
 } from "node:fs"
+import fs from "node:fs/promises"
 import * as http from "node:http"
 import * as net from "node:net"
 import { tmpdir } from "node:os"
@@ -295,6 +297,51 @@ describe("the app's MCP listener", () => {
     }
   })
 
+  // Review of rebuild/main at ea085423, finding 35: `runbooks mcp --app`
+  // reads ENDPOINT_FILE on each call, so it may read while the app writes.
+  it("shows a reader each of its files whole or not at all while it writes them", async () => {
+    const partial: Array<{ readonly earlier: boolean; readonly text: string }> = []
+    let reads = 0
+    for (const earlier of [false, true]) {
+      const userData = userDataFolder()
+      if (earlier)
+        for (const file of [HEADERS_FILE, ENDPOINT_FILE])
+          writeFileSync(path.join(userData, file), '{"Authorization":"Bearer stale"}\n')
+      // writeFile in its two steps, as fs takes them: the file made, then
+      // filled. Between them, a reader reads each endpoint file there is.
+      const writeFile = spyOn(fs, "writeFile").mockImplementation((async (
+        file: string,
+        data: string,
+        options: { readonly mode: number; readonly flag: string },
+      ) => {
+        const handle = await fs.open(file, options.flag, options.mode)
+        try {
+          for (const name of [HEADERS_FILE, ENDPOINT_FILE]) {
+            const text = await fs.readFile(path.join(userData, name), "utf8").catch(() => undefined)
+            if (text === undefined) continue
+            reads++
+            try {
+              JSON.parse(text)
+            } catch {
+              partial.push({ earlier, text })
+            }
+          }
+          await handle.writeFile(data)
+        } finally {
+          await handle.close()
+        }
+      }) as unknown as typeof fs.writeFile)
+      try {
+        const app = await started({ userData })
+        await app.stop()
+      } finally {
+        writeFile.mockRestore()
+      }
+    }
+    expect(partial).toEqual([])
+    expect(reads).toBeGreaterThan(0)
+  })
+
   it("fails when it cannot write its files, leaving none, and stops listening", async () => {
     const free = net.createServer()
     await new Promise<void>((resolve) => {
@@ -312,7 +359,8 @@ describe("the app's MCP listener", () => {
       Effect.scoped(listen({ port, token: TOKEN, client, version: "0.31.0", userData })),
     )
     expect(Exit.isFailure(exit) && JSON.stringify(exit.cause)).toContain("could not be written")
-    expect(() => statSync(path.join(userData, HEADERS_FILE))).toThrow()
+    // Nothing else is left: not the headers file, nor the file it wrote to go where the folder is.
+    expect(readdirSync(userData)).toEqual([ENDPOINT_FILE])
     expect(await request(port, {}).catch((error: NodeJS.ErrnoException) => error.code)).toBe(
       "ECONNREFUSED",
     )
