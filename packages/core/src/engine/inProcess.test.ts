@@ -99,6 +99,33 @@ const registryWith = (scripts: Readonly<Record<string, Script>>) => ({
   }),
   /** An alias of Probe, which has its words. */
   Prober: { name: "Prober", since: "0.1.0", of: "Probe", locked: { shell: "sh" } },
+  /** A task whose words for its run come from its props, as a pull request block's provider picks them. */
+  Opens: defineTask({
+    name: "Opens",
+    since: "0.1.0",
+    class: "task",
+    props: Schema.Struct({ provider: Schema.optionalKey(Schema.Literals(["github", "gitlab"])) }),
+    children: { kind: "none" },
+    references: {},
+    runbookFiles: () => [],
+    provides: ["run"],
+    effects: [],
+    outputs: (): OutputDecls<string> => ({}),
+    run: () => Stream.empty,
+    instruction: () => [],
+    plugins: [],
+    labels: (p) =>
+      p.provider === "gitlab"
+        ? { run: "Create Merge Request", running: "Creating Merge Request..." }
+        : { run: "Create Pull Request", running: "Creating Pull Request..." },
+  }),
+  /** An alias of Opens with its provider locked, as a merge request alias locks it. */
+  OpensOnGitLab: {
+    name: "OpensOnGitLab",
+    since: "0.1.0",
+    of: "Opens",
+    locked: { provider: "gitlab" },
+  },
   /** A task whose run finishes the session, as Finish's does. */
   Wrap: defineTask({ ...TOY_REGISTRY.Run, name: "Wrap", finishesSession: true }),
   /** An alias of Wrap, whose runs finish it too. */
@@ -1003,6 +1030,29 @@ describe("the session's document", () => {
         ])
         expect(blocks[1]).toMatchObject({ labels: probing })
         expect(blocks[2]).toMatchObject({ labels: probing })
+      }),
+    )
+  })
+
+  it("says a task's words for its run that come from its props, and an alias's from the props it locks", async () => {
+    const runbook = [
+      '<Opens id="on-github" />',
+      '<Opens id="on-gitlab" provider="gitlab" />',
+      '<OpensOnGitLab id="locked" />',
+    ].join("\n\n")
+    await withClients({ runbook }, ({ person }) =>
+      Effect.gen(function* () {
+        const { blocks } = yield* person.GetDocument({ session: (yield* opened(person)).session })
+        expect(blocks.map((block) => [block.tag, block._tag])).toEqual([
+          ["Opens", "Configured"],
+          ["Opens", "Configured"],
+          ["OpensOnGitLab", "Configured"],
+        ])
+        const pullRequest = { run: "Create Pull Request", running: "Creating Pull Request..." }
+        const mergeRequest = { run: "Create Merge Request", running: "Creating Merge Request..." }
+        expect(blocks[0]).toMatchObject({ labels: pullRequest })
+        expect(blocks[1]).toMatchObject({ labels: mergeRequest })
+        expect(blocks[2]).toMatchObject({ labels: mergeRequest })
       }),
     )
   })

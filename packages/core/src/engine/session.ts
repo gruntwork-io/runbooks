@@ -71,10 +71,11 @@ import type {
   TaskError,
   TaskEvent,
   TaskInput,
+  TaskLabels,
   TaskReads,
   TaskValues,
 } from "@runbooks/blocks-core/contract"
-import { PropError, TaskCancelled, TaskFailed } from "@runbooks/blocks-core/contract"
+import { labelsOf, PropError, TaskCancelled, TaskFailed } from "@runbooks/blocks-core/contract"
 import { type FieldValue, type FormSpec, templateText } from "@runbooks/blocks-core/form"
 import {
   type AnyBlock,
@@ -748,6 +749,12 @@ function markdownOf(
   return trees.length === 0 ? undefined : Object.fromEntries(trees)
 }
 
+/** A task's own words for its run, for its decoded props (`labelsOf`): none for any other block. */
+function withLabels(block: AnyBlock, props: unknown): { readonly labels?: TaskLabels } {
+  const labels = block.class === "task" ? labelsOf(block, props) : undefined
+  return labels === undefined ? {} : { labels }
+}
+
 /** The session's document as a window renders it, each block's props as `readBlocks` encoded them. */
 function documentViewOf(
   document: RunbookDocument,
@@ -794,7 +801,7 @@ function documentViewOf(
         step: isStep(node, block),
         ...(node.nestedIn === undefined ? {} : { nestedIn: node.nestedIn }),
         effects: block.effects,
-        ...(block.class === "task" && block.labels !== undefined ? { labels: block.labels } : {}),
+        ...withLabels(block, node.props),
         ...(block.class === "task" && block.finishesSession === true
           ? { finishesSession: true }
           : {}),
