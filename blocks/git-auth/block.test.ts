@@ -307,6 +307,16 @@ describe("GitAuth's props, as the parser reports them", () => {
     expect(errors[2]?.message).toContain('set provider="gitlab"')
   })
 
+  it("checks a host or instance URL that reads a value once it is filled, not as written", () => {
+    expect(
+      errorsIn(
+        '<Run id="mint" command="make" outputs={["host"]} />',
+        '<GitHubAuth id="gh" title="t" host="{{ .outputs.mint.host }}" />',
+        '<GitLabAuth id="gl" title="t" instanceUrl="https://{{ .outputs.mint.host }}" />',
+      ),
+    ).toEqual([])
+  })
+
   it("refuses two block sources, and a prefix the provider can't read", () => {
     expect(
       errorsIn(

@@ -90,6 +90,13 @@ const Source = Schema.Union([
   Schema.Struct({ block: BlockId }),
 ])
 
+/**
+ * Whether a prop as written reads a value, `{{ .inputs.Host }}`: it is
+ * checked once filled, when the engine decodes the filled props, and a
+ * value that fails is the block's PropError, not a configuration error.
+ */
+const reads = (text: string): boolean => text.includes("{{")
+
 /** Text with something in it, trimmed, or undefined for none: a blank prop sets nothing, as today. */
 const given = (text: string | undefined): string | undefined => {
   const trimmed = text?.trim()
@@ -162,7 +169,9 @@ const GitAuthProps = Schema.Struct({
                 'instanceUrl names a GitLab instance: set provider="gitlab", or name a GitHub host in host',
             },
           ]
-        : instanceUrl !== undefined && normalizeHost("gitlab", instanceUrl) === undefined
+        : instanceUrl !== undefined &&
+            !reads(instanceUrl) &&
+            normalizeHost("gitlab", instanceUrl) === undefined
           ? [
               {
                 path: ["instanceUrl"],
@@ -172,6 +181,7 @@ const GitAuthProps = Schema.Struct({
           : []),
       ...(instanceUrl === undefined &&
       host !== undefined &&
+      !reads(host) &&
       normalizeHost(start, host) === undefined
         ? [
             {
