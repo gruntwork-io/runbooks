@@ -155,42 +155,125 @@
     font-style: italic;
   }
 
-  /* A block's frame (frame.tsx). */
+  /*
+   * A block's frame (frame.tsx), as today's blocks draw theirs
+   * (web/src/components/mdx/_shared/components/ScriptBlock.tsx,
+   * BoilerplateInputsForm.tsx, AwsAuth.tsx): a card tinted by the block's
+   * status, from the class, status and outcome the section carries. The
+   * frame sits in the runbook's markdown-body, so each rule that meets one of
+   * github-markdown.css's names the block too, to outrank it.
+   */
   .block {
-    margin-bottom: 1em;
-    padding: calc(var(--spacing) * 3) calc(var(--spacing) * 4);
-    border: 1px solid var(--color-zinc-200);
-    border-radius: var(--radius-lg);
+    @apply relative mb-5 rounded-sm border border-border bg-muted p-4;
   }
+  /* A form is today's form card. */
+  .block[data-class="form"] {
+    @apply mb-4 rounded-lg p-6 shadow-sm;
+  }
+  /* A credential block waits in amber, as today's AwsAuth. */
+  .block[data-class="credential"] {
+    @apply border-warning/30 bg-warning-muted/50;
+  }
+  .block[data-class="credential"][data-status="Running"] {
+    @apply bg-warning-muted;
+  }
+  .block[data-class="task"][data-status="Running"] {
+    @apply border-info/40 bg-info-muted;
+  }
+  .block[data-status="Done"] {
+    @apply border-success/30 bg-success-muted;
+  }
+  .block[data-status="Done"][data-outcome="warning"] {
+    @apply border-warning/30 bg-warning-muted;
+  }
+  .block[data-status="Failed"],
+  .block[data-status="Misconfigured"],
+  .block:has(> .block-errors) {
+    @apply border-destructive/30 bg-destructive-muted;
+  }
+
+  /*
+   * A task's or a credential block's status icon, in a column at the
+   * card's left with a rule beside it, as today's.
+   */
+  .block:has(> .block-header > .block-icon) {
+    padding-left: calc(var(--spacing) * 4 + 3rem + 1px);
+  }
+  .block:has(> .block-header > .block-icon)::before {
+    content: "";
+    @apply absolute top-4 bottom-4 left-12 w-px bg-border;
+  }
+  .block-icon {
+    @apply absolute top-4 left-4 size-6 text-muted-foreground;
+  }
+  .block[data-class="credential"] > .block-header > .block-icon {
+    @apply text-warning;
+  }
+  .block[data-class="task"][data-status="Running"] > .block-header > .block-icon {
+    @apply animate-spin text-info;
+  }
+  .block[data-class="credential"][data-status="Running"] > .block-header > .block-icon {
+    @apply animate-spin;
+  }
+  .block[data-status="Done"] > .block-header > .block-icon {
+    @apply text-success;
+  }
+  .block[data-status="Done"][data-outcome="warning"] > .block-header > .block-icon {
+    @apply text-warning;
+  }
+  .block[data-status="Failed"] > .block-header > .block-icon,
+  .block[data-status="Misconfigured"] > .block-header > .block-icon {
+    @apply text-destructive;
+  }
+
+  /*
+   * The header: the title at the left, in today's muted bold, and at the
+   * right, where today's ID label sits, the step mark, the tag and the id.
+   */
   .block-header {
-    display: flex;
-    flex-wrap: wrap;
-    gap: calc(var(--spacing) * 3);
-    align-items: baseline;
-  }
-  .block-tag,
-  .block-id {
-    font-family: var(--font-mono);
-    font-size: var(--text-sm);
-    color: var(--color-zinc-500);
+    @apply mb-2 flex min-h-6 flex-wrap items-center gap-x-2 gap-y-1;
   }
   .block-title {
-    font-weight: var(--font-weight-semibold);
+    @apply order-1 min-w-0 flex-1 font-bold text-muted-foreground;
   }
-  .block-description {
-    color: var(--color-zinc-600);
+  .block-step {
+    @apply order-2 ml-auto text-sm text-muted-foreground;
+  }
+  .block-step[data-done="true"] {
+    @apply text-success;
+  }
+  .block .block-tag,
+  .block-id {
+    @apply order-3 rounded bg-accent/50 px-1.5 py-0.5 font-mono text-xs whitespace-nowrap text-muted-foreground;
+  }
+  .block .block-tag {
+    @apply ml-auto;
+  }
+  .block-step ~ .block-tag {
+    @apply ml-0;
+  }
+  .block-id {
+    @apply order-4;
+  }
+  /* Today's fold button (AutoCollapse.tsx). */
+  .block-fold {
+    @apply order-5 cursor-pointer rounded px-1 text-xs text-muted-foreground outline-none hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/50;
+  }
+  .block[data-folded="true"] > .block-header {
+    @apply mb-0;
+  }
+  .block > .block-description {
+    @apply mb-3 text-muted-foreground;
     /* A long path or URL wraps inside the frame. */
     overflow-wrap: anywhere;
   }
   .block-body {
-    margin-top: calc(var(--spacing) * 2);
+    @apply space-y-3;
   }
-  .block-step {
-    color: var(--color-zinc-500);
+  .block-body:empty {
+    @apply hidden;
   }
-  .block-step[data-done="true"] {
-    color: var(--color-green-700);
-  }
+
   /*
    * A runbook's pages (pages.tsx). The bar starts the page shown and stays
    * at the top of the scrolling pane, over its top padding, so no text
@@ -338,234 +421,183 @@
 
   /* The line a view draws when the window can't draw the block (blocks/views.ts). */
   .block-no-view {
-    color: var(--color-zinc-500);
-    font-style: italic;
+    @apply text-muted-foreground italic;
   }
-  .block-status,
+
+  /*
+   * The status in words, coloured as today's status lines, and what a
+   * blocked block waits for, as today's UnmetDependenciesWarning.tsx.
+   */
+  .block > .block-status {
+    @apply mb-3 text-sm font-semibold text-muted-foreground;
+  }
+  .block[data-status="NeedsInput"] > .block-status {
+    @apply text-warning-foreground;
+  }
+  .block[data-status="Running"] > .block-status {
+    @apply text-info;
+  }
+  .block[data-status="Done"] > .block-status {
+    @apply text-success;
+  }
+  .block[data-status="Done"][data-outcome="warning"] > .block-status {
+    @apply text-warning;
+  }
+  .block[data-status="Failed"] > .block-status,
+  .block[data-status="Misconfigured"] > .block-status {
+    @apply text-destructive;
+  }
   .block-blockers {
-    margin-top: calc(var(--spacing) * 2);
-    color: var(--color-zinc-600);
+    @apply mb-3 flex items-start gap-2 text-sm text-warning-foreground;
   }
-  .block-blockers ul {
-    padding-left: 1.5em;
-    list-style: disc;
+  .block-blockers > svg {
+    @apply mt-0.5 size-4 shrink-0;
+  }
+  .block-blockers > div {
+    @apply min-w-0 space-y-1;
+  }
+  .block .block-blockers p {
+    @apply m-0 font-semibold;
+  }
+  .block .block-blockers ul {
+    @apply m-0 list-none p-0;
   }
   .block-link {
-    font-family: var(--font-mono);
+    @apply rounded bg-warning-muted px-1 font-mono text-xs;
   }
-  .block-fold {
-    margin-left: auto;
-    font-size: var(--text-sm);
-    color: var(--color-zinc-500);
+  .block a.block-link {
+    @apply cursor-pointer text-warning-foreground underline underline-offset-2;
   }
+  .block .block-blockers code:not(.block-link) {
+    @apply rounded bg-warning-muted px-1 text-xs;
+  }
+
+  /* The buttons are today's (frame.tsx's Actions); a form's sit under a rule, as today's Submit. */
   .block-actions {
-    display: flex;
-    gap: calc(var(--spacing) * 2);
-    margin-top: calc(var(--spacing) * 2);
+    @apply flex flex-wrap items-center gap-2;
   }
-  .block-actions button {
-    padding: calc(var(--spacing) * 1) calc(var(--spacing) * 3);
-    border: 1px solid var(--color-zinc-300);
-    border-radius: var(--radius-md);
+  .block[data-class="form"] .block-actions {
+    @apply mt-6 border-t border-border pt-4;
   }
-  .block-said,
-  .block-log-part {
-    margin-top: calc(var(--spacing) * 2);
-    color: var(--color-zinc-600);
+  .block .block-said,
+  .block .block-log-part {
+    @apply m-0 text-sm text-muted-foreground;
   }
-  .block-log {
-    margin-top: calc(var(--spacing) * 2);
-    max-height: 24rem;
-    overflow: auto;
-    font-family: var(--font-mono);
-    font-size: var(--text-sm);
-    white-space: pre-wrap;
+
+  /* A run's log, as today's ViewLogs.tsx draws it: light text on a dark box, whatever the theme, stderr as stdout. */
+  .block .block-log {
+    @apply m-0 max-h-64 overflow-auto rounded-sm border border-border bg-gray-900 p-3 font-mono text-xs whitespace-pre-wrap text-gray-100;
   }
-  .block-log .log-stderr {
-    color: var(--color-red-700);
+  /* A run that wrote nothing has no box: today's says so in its closed "View Logs" row. */
+  .block .block-log:empty {
+    @apply hidden;
   }
-  .block-outputs {
-    display: grid;
-    grid-template-columns: max-content 1fr;
-    gap: calc(var(--spacing) * 1) calc(var(--spacing) * 3);
-    margin-top: calc(var(--spacing) * 2);
-    font-family: var(--font-mono);
-    font-size: var(--text-sm);
+
+  /* A run's outputs, as today's ViewOutputs.tsx's table: names, then values, on muted. */
+  .block .block-outputs {
+    @apply m-0 grid grid-cols-[minmax(0,1fr)_minmax(0,2fr)] rounded-sm border border-border bg-muted p-3 font-mono text-xs;
   }
-  .block-outputs dt {
-    color: var(--color-zinc-500);
+  .block .block-outputs dt,
+  .block .block-outputs dd {
+    @apply m-0 border-b border-border px-2 py-1.5;
   }
-  .block-outputs dd {
-    overflow-wrap: anywhere;
-    white-space: pre-wrap;
+  .block .block-outputs dt {
+    @apply font-normal text-foreground not-italic;
+  }
+  .block .block-outputs dd {
+    @apply break-all whitespace-pre-wrap text-muted-foreground;
+  }
+  .block .block-outputs :is(dt, dd):nth-last-child(-n + 2) {
+    @apply border-b-0;
   }
   .block-output-hidden {
-    color: var(--color-zinc-500);
-    font-style: italic;
-  }
-  .block-instruction {
-    margin-top: calc(var(--spacing) * 2);
-  }
-  .block-command {
-    margin-block: calc(var(--spacing) * 2);
-    padding: calc(var(--spacing) * 2) calc(var(--spacing) * 3);
-    border-radius: var(--radius-md);
-    background: var(--color-zinc-100);
-    font-family: var(--font-mono);
-    font-size: var(--text-sm);
-    white-space: pre-wrap;
-    user-select: all;
-  }
-  .block-errors {
-    margin-top: calc(var(--spacing) * 2);
-    padding-left: 1.5em;
-    list-style: disc;
-    color: var(--color-red-700);
+    @apply italic;
   }
 
-  /* What an agent asked of a block, with Approve and Deny (approvalRequest.tsx). */
-  .block-approval {
-    margin-top: calc(var(--spacing) * 2);
-    padding: calc(var(--spacing) * 3) calc(var(--spacing) * 4);
-    border: 1px solid var(--color-amber-300);
-    border-radius: var(--radius-md);
-    background: var(--color-amber-50);
+  /* Instruction mode's steps (frame.tsx's InstructionBody): each command as today's code box. */
+  .block-instruction {
+    @apply space-y-3;
   }
-  .block-approval > * + * {
-    margin-top: calc(var(--spacing) * 2);
+  .block .block-command {
+    @apply m-0 rounded bg-gray-900 p-3 font-mono text-xs whitespace-pre-wrap text-gray-100 select-all;
+  }
+  .block .block-errors {
+    @apply m-0 list-none p-0 text-sm text-destructive;
+  }
+
+  /* What an agent asked of a block, with Approve and Deny (approvalRequest.tsx): a warning, as today's. */
+  .block-approval {
+    @apply mb-3 space-y-2 rounded-md border border-warning/30 bg-warning-muted p-3 text-sm text-warning-foreground;
+  }
+  .block .block-approval p {
+    @apply m-0;
   }
   .block-approval-actions {
-    display: flex;
-    flex-wrap: wrap;
-    gap: calc(var(--spacing) * 3);
-    align-items: baseline;
-  }
-  .block-approval-actions button {
-    padding: calc(var(--spacing) * 1) calc(var(--spacing) * 3);
-    border: 1px solid var(--color-zinc-300);
-    border-radius: var(--radius-md);
-    background: var(--color-white);
-  }
-  .block-approval-actions .block-approve {
-    font-weight: var(--font-weight-semibold);
-  }
-  .block-approval-actions button:disabled {
-    color: var(--color-zinc-400);
-  }
-  .block-approval-said {
-    color: var(--color-zinc-600);
+    @apply flex flex-wrap items-center gap-2;
   }
 
-  /* A block's "Script changed" notice (scriptChange.tsx). */
+  /* A block's "Script changed" notice (scriptChange.tsx): today's warning Admonition (ScriptChangeNotice.tsx). */
   .script-change {
-    margin-top: calc(var(--spacing) * 2);
-    padding: calc(var(--spacing) * 3) calc(var(--spacing) * 4);
-    border: 1px solid var(--color-amber-300);
-    border-radius: var(--radius-md);
-    background: var(--color-amber-50);
+    @apply mb-3 space-y-2 rounded-md border border-warning/30 bg-warning-muted p-3 text-sm text-warning-foreground;
   }
-  .script-change > * + * {
-    margin-top: calc(var(--spacing) * 2);
+  .block .script-change p {
+    @apply m-0;
   }
   .script-change-diff {
-    max-height: 20rem;
-    overflow: auto;
-    border: 1px solid var(--color-zinc-200);
-    border-radius: var(--radius-md);
-    background: var(--color-white);
-    font-family: var(--font-mono);
-    font-size: var(--text-sm);
+    @apply max-h-80 overflow-auto rounded-sm border border-border bg-background font-mono text-xs text-foreground;
   }
-  .diff-path {
-    padding: calc(var(--spacing) * 1) calc(var(--spacing) * 3);
-    border-bottom: 1px solid var(--color-zinc-200);
-    color: var(--color-zinc-600);
+  .block .diff-path {
+    @apply border-b border-border px-3 py-1 text-muted-foreground;
   }
-  .diff-file > p:not(.diff-path) {
-    padding: calc(var(--spacing) * 1) calc(var(--spacing) * 3);
-    color: var(--color-zinc-500);
-    font-style: italic;
+  .block .diff-file > p:not(.diff-path) {
+    @apply px-3 py-1 text-muted-foreground italic;
   }
-  .diff-hunk {
-    padding: calc(var(--spacing) * 1) calc(var(--spacing) * 3);
-    white-space: pre;
+  .block .diff-hunk {
+    @apply m-0 rounded-none bg-transparent px-3 py-1 text-xs whitespace-pre;
   }
   .script-change-actions {
-    display: flex;
-    flex-wrap: wrap;
-    gap: calc(var(--spacing) * 3);
-    align-items: baseline;
+    @apply flex flex-wrap items-center gap-3;
   }
-  .script-reload {
-    padding: calc(var(--spacing) * 1) calc(var(--spacing) * 3);
-    border: 1px solid var(--color-zinc-300);
-    border-radius: var(--radius-md);
-    background: var(--color-white);
-    font-weight: var(--font-weight-semibold);
-  }
-  .script-reload:disabled {
-    color: var(--color-zinc-400);
-  }
-  .script-change-cut,
-  .script-change-said {
-    color: var(--color-zinc-600);
-  }
-  .script-change-said ul {
-    padding-left: 1.5em;
-    list-style: disc;
+  .block .script-change-said ul {
+    @apply m-0 list-disc pl-5;
   }
 
-  /* A block's source view (sourceView.tsx): a toggle with the file's path, then its facts and text. */
+  /*
+   * A block's source view (sourceView.tsx), as today's ViewSourceCode.tsx:
+   * a bordered row that opens on the file's facts and text, on muted.
+   */
   .source-view {
-    margin-top: calc(var(--spacing) * 2);
-    border: 1px solid var(--color-zinc-200);
-    border-radius: var(--radius-md);
+    @apply mt-3 rounded-sm border border-border;
   }
   .source-view-head {
-    display: flex;
-    flex-wrap: wrap;
-    gap: calc(var(--spacing) * 3);
-    align-items: baseline;
-    padding: calc(var(--spacing) * 2) calc(var(--spacing) * 3);
+    @apply flex flex-wrap items-center gap-2 px-3 py-2 text-sm transition-colors hover:bg-accent;
   }
   .source-view-head button {
-    color: var(--color-blue-700);
-    cursor: pointer;
-  }
-  .source-view-head button:hover {
-    text-decoration: underline;
+    @apply cursor-pointer text-foreground;
   }
   .source-view-path,
   .source-view-note,
   .source-view-facts {
-    color: var(--color-zinc-600);
-    font-size: var(--text-sm);
+    @apply text-xs text-muted-foreground;
   }
-  .source-view-note,
+  .block .source-view-note,
+  .block .source-view-facts {
+    @apply m-0 px-3 pb-2;
+  }
   .source-view-facts {
-    padding: 0 calc(var(--spacing) * 3) calc(var(--spacing) * 2);
+    @apply flex flex-wrap gap-x-2 gap-y-1;
   }
-  .source-view-facts {
-    display: flex;
-    flex-wrap: wrap;
-    gap: calc(var(--spacing) * 1) calc(var(--spacing) * 2);
+  .block .source-view-facts dt {
+    @apply m-0 p-0 font-semibold not-italic;
   }
-  .source-view-facts dt {
-    font-weight: var(--font-weight-semibold);
+  .block .source-view-facts dd {
+    @apply m-0 p-0;
   }
   .source-view-facts dd + dt {
-    margin-left: calc(var(--spacing) * 2);
+    @apply ml-2;
   }
-  .source-view-code {
-    max-height: 24rem;
-    overflow: auto;
-    margin: 0;
-    padding: calc(var(--spacing) * 2) calc(var(--spacing) * 3);
-    border-top: 1px solid var(--color-zinc-200);
-    background: var(--color-zinc-100);
-    font-family: var(--font-mono);
-    font-size: var(--text-sm);
-    white-space: pre;
+  .block .source-view-code {
+    @apply m-0 max-h-96 overflow-auto rounded-none border-t border-border bg-muted p-3 font-mono text-xs whitespace-pre;
   }
 
   /* The common auth view's tabs (authView.tsx): the chosen method's is underlined. */
