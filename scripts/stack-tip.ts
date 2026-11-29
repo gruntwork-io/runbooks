@@ -210,7 +210,22 @@ export interface Report {
   readonly warnings: ReadonlyArray<string>
 }
 
-const openPullRequests = (gh: Gh, repo: string): ReadonlyArray<OpenPullRequest> => {
+/**
+ * gh's --limit on the open pull requests, and on the runs of each status.
+ * A list cut short leaves out a tip above or a run below, and either way
+ * more runs test, so reaching one is a warning.
+ */
+const PR_LIMIT = 1000
+const RUN_LIMIT = 200
+
+/** A warning when gh's list `what` returned `count` items, its `limit`. */
+const atLimit = (what: string, count: number, limit: number): ReadonlyArray<string> =>
+  count < limit ? [] : [`${what} returned ${count}, its --limit: any past it are left out`]
+
+const openPullRequests = (
+  gh: Gh,
+  repo: string,
+): { readonly prs: ReadonlyArray<OpenPullRequest>; readonly warnings: ReadonlyArray<string> } => {
   const listed = gh([
     "pr",
     "list",
@@ -219,12 +234,13 @@ const openPullRequests = (gh: Gh, repo: string): ReadonlyArray<OpenPullRequest> 
     "--state",
     "open",
     "--limit",
-    "1000",
+    String(PR_LIMIT),
     "--json",
     PR_FIELDS,
   ])
   if (listed === undefined) throw new Error("could not list the open pull requests")
-  return parsePullRequests(listed)
+  const prs = parsePullRequests(listed)
+  return { prs, warnings: atLimit("gh pr list", prs.length, PR_LIMIT) }
 }
 
 /** Whether the commit `head` holds `sha`: GitHub's compare of the two says ahead or identical. */
@@ -236,14 +252,13 @@ const holdsCommit = (gh: Gh, repo: string, sha: string, head: string): boolean =
 
 /** `decide` for the pull request whose head is `head` at `sha`: its GITHUB_OUTPUT lines. */
 export const runDecide = (gh: Gh, repo: string, head: string, sha: string): Report => {
-  const decision = decide(openPullRequests(gh, repo), head, (tip) =>
-    holdsCommit(gh, repo, sha, tip.headRefOid),
-  )
+  const { prs, warnings } = openPullRequests(gh, repo)
+  const decision = decide(prs, head, (tip) => holdsCommit(gh, repo, sha, tip.headRefOid))
   return {
     lines: decision.run
       ? ["run=true"]
       : ["run=false", `covered-by=${coveredSentence(repo, decision.coveredBy)}`],
-    warnings: [],
+    warnings,
   }
 }
 
@@ -261,12 +276,13 @@ export const runCancelBelow = (
   tipSha: string,
   dryRun: boolean,
 ): Report => {
-  const chain = below(openPullRequests(gh, repo), base)
+  const { prs, warnings: prWarnings } = openPullRequests(gh, repo)
+  const chain = below(prs, base)
   const byBranch = new Map(chain.map((pr) => [pr.headRefName, pr]))
   const lines = [
     `${chain.length} pull request(s) below: ${chain.map((pr) => `#${pr.number}`).join(" ")}`,
   ]
-  const warnings: string[] = []
+  const warnings = [...prWarnings]
   const runs = new Map<number, { readonly run: WorkflowRun; readonly pr: OpenPullRequest }>()
   for (const status of RUN_STATUSES) {
     const listed = gh([
@@ -281,11 +297,13 @@ export const runCancelBelow = (
       "--status",
       status,
       "--limit",
-      "200",
+      String(RUN_LIMIT),
       "--json",
       RUN_FIELDS,
     ])
-    for (const run of listed === undefined ? [] : parseRuns(listed)) {
+    const found = listed === undefined ? [] : parseRuns(listed)
+    warnings.push(...atLimit(`gh run list --status ${status}`, found.length, RUN_LIMIT))
+    for (const run of found) {
       const pr = byBranch.get(run.headBranch)
       if (pr !== undefined) runs.set(run.databaseId, { run, pr })
     }

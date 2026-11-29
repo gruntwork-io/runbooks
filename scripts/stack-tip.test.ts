@@ -214,13 +214,16 @@ const fakeGh = (world: World) => {
   const gh: Gh = (args) => {
     calls.push(args)
     const [group, command = ""] = args
-    if (group === "pr" && command === "list") return JSON.stringify(world.prs)
+    // Like gh, at most `--limit` items.
+    const limit = Number(flag(args, "--limit"))
+    if (group === "pr" && command === "list") return JSON.stringify(world.prs.slice(0, limit))
     if (group === "run" && command === "list") {
       // Only the fields `--json` names, as gh gives.
       const fields = (flag(args, "--json") ?? "").split(",")
       return JSON.stringify(
         (world.runs ?? [])
           .filter((run) => run.status === flag(args, "--status"))
+          .slice(0, limit)
           .map(({ databaseId, headBranch, headSha }) => {
             const all: Readonly<Record<string, unknown>> = { databaseId, headBranch, headSha }
             return Object.fromEntries(fields.filter((f) => f in all).map((f) => [f, all[f]]))
@@ -393,6 +396,47 @@ describe("runCancelBelow", () => {
       "0 pull request(s) below",
     )
     expect(fake.cancelled()).toEqual([])
+  })
+})
+
+describe("gh's list limits", () => {
+  // Pull requests on branches of their own, none above or below another of the stack.
+  const loose = (count: number) =>
+    Array.from({ length: count }, (_, i) => pr(100 + i, `loose-${i}`, "rebuild/main"))
+
+  it("warns when gh pr list returns its limit of 1000, and not below it", () => {
+    const full = runDecide(fakeGh({ prs: [...STACK, ...loose(1000)] }).gh, "o/r", "c", "sha-c")
+    expect(full.warnings).toEqual([
+      "gh pr list returned 1000, its --limit: any past it are left out",
+    ])
+    const under = runDecide(fakeGh({ prs: [...STACK, ...loose(995)] }).gh, "o/r", "c", "sha-c")
+    expect(under.warnings).toEqual([])
+    const cancel = runCancelBelow(
+      fakeGh({ prs: [...STACK, ...loose(1000)] }).gh,
+      "o/r",
+      "CI",
+      "b",
+      "sha-c",
+      true,
+    )
+    expect(cancel.warnings).toEqual([
+      "gh pr list returned 1000, its --limit: any past it are left out",
+    ])
+  })
+
+  it("warns for each status whose gh run list returns its limit of 200, and not below it", () => {
+    const runs = (status: string, count: number): ReadonlyArray<FakeRun> =>
+      Array.from({ length: count }, (_, i) => ({
+        databaseId: 1000 + i,
+        headBranch: `loose-${i}`,
+        headSha: `sha-loose-${i}`,
+        status,
+        jobs: [],
+      }))
+    const world: World = { prs: STACK, runs: [...runs("queued", 201), ...runs("in_progress", 199)] }
+    expect(runCancelBelow(fakeGh(world).gh, "o/r", "CI", "b", "sha-c", true).warnings).toEqual([
+      "gh run list --status queued returned 200, its --limit: any past it are left out",
+    ])
   })
 })
 
