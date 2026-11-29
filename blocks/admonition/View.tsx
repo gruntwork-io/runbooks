@@ -10,6 +10,7 @@
  */
 import { AlertCircle, AlertTriangle, CheckCircle, Info, type LucideIcon, X } from "lucide-react"
 import { createElement, type ReactNode, useEffect, useState } from "react"
+import { MarkdownChildren } from "@runbooks/ui/markdown-children"
 import type { AdmonitionProps, AdmonitionType } from "./block.ts"
 
 /**
@@ -69,14 +70,6 @@ const LOOK: {
 }
 
 /**
- * The markdown written inside it, as today's MarkdownChildren: its parts a
- * little apart, none spaced past the box's edges, and its lists with their
- * bullets and numbers.
- */
-const CHILDREN =
-  "space-y-2 [&>:first-child]:mt-0 [&>:last-child]:mb-0 [&_ol]:list-decimal [&_ol]:pl-6 [&_ul]:list-disc [&_ul]:pl-6"
-
-/**
  * Where a box is in its dismissal: shown; confirmed, its button disabled;
  * fading out, as a closed one does at once; or gone, until the runbook is
  * drawn again.
@@ -134,7 +127,7 @@ export function AdmonitionView({
         {described ? (
           <div>{markdown.description ?? props.description}</div>
         ) : children === undefined || children === null ? null : (
-          <div className={CHILDREN}>{children}</div>
+          <MarkdownChildren>{children}</MarkdownChildren>
         )}
         {props.confirmationText === undefined ? null : (
           <div className="mt-3">

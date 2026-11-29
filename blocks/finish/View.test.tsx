@@ -37,18 +37,19 @@ describe("Finish's view", () => {
   })
 
   it("once it passes, draws today's success message above its next steps", () => {
-    expect(drawn(PASSED)).toBe(
-      '<div class="mb-3"><p class="mb-2 font-semibold">You finished this runbook!</p><p>Next: tell your team.</p></div>',
+    // The message in today's green; the next steps in their own box, in the text colour.
+    expect(drawn(PASSED)).toMatch(
+      /^<div class="mb-3"><p class="mt-0 mb-3 text-sm font-semibold text-success">You finished this runbook!<\/p><div class="[^"]* text-foreground"><p>Next: tell your team.<\/p><\/div><\/div>$/,
     )
   })
 
   it("says its successMessage in place of today's, as markdown where the window has a tree of it", () => {
     expect(drawn(PASSED, { successMessage: "Deployed **web**" })).toContain(
-      '<p class="mb-2 font-semibold">Deployed **web**</p>',
+      '<p class="mt-0 mb-3 text-sm font-semibold text-success">Deployed **web**</p>',
     )
     expect(
       drawn(PASSED, { successMessage: "Deployed **web**" }, { successMessage: <b>web</b> }),
-    ).toContain('<p class="mb-2 font-semibold"><b>web</b></p>')
+    ).toContain('<p class="mt-0 mb-3 text-sm font-semibold text-success"><b>web</b></p>')
   })
 })
 
