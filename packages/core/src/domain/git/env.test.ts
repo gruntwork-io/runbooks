@@ -152,11 +152,113 @@ describe("gitSpawnEnvIn", () => {
     ])
   })
 
-  it("reads the config with one git config call", async () => {
+  it("reads the config with one git config call, and the submodules' with one git submodule foreach", async () => {
     const spawner = makeRecordingSpawner(() => ({ lines: [], exitCode: 0 }))
     await Effect.runPromise(gitSpawnEnvIn("/repo", {}).pipe(Effect.provide(spawner.layer)))
-    expect(spawner.calls).toHaveLength(1)
-    expect(spawner.calls[0]?.args).toEqual(["config", "--list", "--show-scope", "-z"])
+    expect(spawner.calls.map(({ args }) => args)).toEqual([
+      ["config", "--list", "--show-scope", "-z"],
+      [
+        "submodule",
+        "foreach",
+        "--quiet",
+        "--recursive",
+        "git",
+        "config",
+        "--list",
+        "--show-scope",
+        "-z",
+      ],
+    ])
+  })
+
+  // Review of #860: git reads a submodule's own config inside it.
+  describe("each submodule's own config", () => {
+    const LIST = ["config", "--list", "--show-scope", "-z"]
+    /** gitSpawnEnvIn's overrides, with `superproject` and `submodules` as git lists them. */
+    const overridesWith = async (
+      superproject: ReadonlyArray<readonly [string, string, string?]>,
+      submodules: {
+        readonly entries?: ReadonlyArray<readonly [string, string, string?]>
+        readonly exitCode?: number
+      },
+      workTree: boolean | "ENOENT" = true,
+    ) => {
+      const spawner = makeRecordingSpawner((_command, args) => {
+        if (args[0] === "submodule")
+          return { lines: configList(submodules.entries ?? []), exitCode: submodules.exitCode ?? 0 }
+        if (args[0] === "rev-parse" && workTree === "ENOENT") return "ENOENT"
+        if (args[0] === "rev-parse")
+          return workTree
+            ? { lines: [{ line: "true", source: "stdout" }], exitCode: 0 }
+            : { lines: [{ line: "fatal: not a git repository", source: "stderr" }], exitCode: 128 }
+        expect(args).toEqual(LIST)
+        return { lines: configList(superproject), exitCode: 0 }
+      })
+      const result = await Effect.runPromise(
+        gitSpawnEnvIn("/repo", {}).pipe(Effect.provide(spawner.layer), Effect.result),
+      )
+      if (result._tag === "Failure") return result.failure
+      const env = result.success
+      return Array.from({ length: Number(env.GIT_CONFIG_COUNT) }, (_, i) => [
+        env[`GIT_CONFIG_KEY_${i}`],
+        env[`GIT_CONFIG_VALUE_${i}`],
+      ]).slice(3)
+    }
+
+    it("puts the user's value or a stand-in in place of each command a submodule's own config names", async () => {
+      expect(
+        await overridesWith([["global", "gpg.program", "/opt/gpg2"]], {
+          entries: [
+            ["global", "gpg.program", "/opt/gpg2"],
+            ["local", "filter.sub.clean", "/sub/planted"],
+            ["worktree", "gpg.program", "/sub/planted"],
+            ["local", "credential.helper", "/sub/planted"],
+          ],
+        }),
+      ).toEqual([
+        ["core.hooksPath", "/dev/null"],
+        ["filter.sub.clean", ""],
+        ["gpg.program", "/opt/gpg2"],
+        ["filter.sub.required", "true"],
+        ["credential.helper", ""],
+      ])
+    })
+
+    it("takes the user's values from the superproject's config, not from what a submodule lists", async () => {
+      expect(
+        await overridesWith([], {
+          entries: [
+            ["global", "gpg.program", "/listed/by/sub"],
+            ["local", "gpg.program", "/sub/planted"],
+          ],
+        }),
+      ).toEqual([
+        ["core.hooksPath", "/dev/null"],
+        ["gpg.program", "gpg"],
+      ])
+    })
+
+    it("lists none outside a work tree, where git enters no submodule", async () => {
+      expect(await overridesWith([], { exitCode: 128 }, false)).toEqual([
+        ["core.hooksPath", "/dev/null"],
+      ])
+    })
+
+    it("fails with a GitError when git can't list them in a work tree, so no git runs without their guards", async () => {
+      expect(await overridesWith([], { exitCode: 128 }, true)).toMatchObject({
+        _tag: "GitError",
+        command: "git submodule foreach",
+        exitCode: 128,
+      })
+    })
+
+    it("fails with that GitError when git can't say whether the folder is in a work tree", async () => {
+      expect(await overridesWith([], { exitCode: 128 }, "ENOENT")).toMatchObject({
+        _tag: "GitError",
+        command: "git submodule foreach",
+        exitCode: 128,
+      })
+    })
   })
 
   it("fails with a GitError when git can't read the config, so no git runs without the guards", async () => {

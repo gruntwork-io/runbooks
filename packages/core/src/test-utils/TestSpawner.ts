@@ -151,6 +151,27 @@ export const NO_GIT_CONFIG: SpawnExpectation = {
   exitCode: 0,
 }
 
+/**
+ * git listing the submodules' config and finding no submodule: what
+ * gitSpawnEnvIn runs after NO_GIT_CONFIG.
+ */
+export const NO_GIT_SUBMODULES: SpawnExpectation = {
+  command: "git",
+  args: [
+    "submodule",
+    "foreach",
+    "--quiet",
+    "--recursive",
+    "git",
+    "config",
+    "--list",
+    "--show-scope",
+    "-z",
+  ],
+  outputLines: [],
+  exitCode: 0,
+}
+
 export const makeTestSpawner = (expectations: SpawnExpectation[] = []) =>
   Layer.succeed(
     ProcessSpawner,

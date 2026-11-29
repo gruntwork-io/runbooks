@@ -1043,8 +1043,9 @@ describe("GitCliClientLive.cloneSimple's bounds", () => {
   }
 
   /**
-   * Starts a clone into `dest`, answers git's config read with none, and
-   * gives what `then` gives once the clone's git is running.
+   * Starts a clone into `dest`, answers git's config read and its
+   * submodules' with none, and gives what `then` gives once the clone's git
+   * is running.
    */
   const whileCloning = <A, E>(
     then: (clone: Fiber.Fiber<void, unknown>, git: ControlledProcess) => Effect.Effect<A, E, never>,
@@ -1061,8 +1062,11 @@ describe("GitCliClientLive.cloneSimple's bounds", () => {
         expect(spawner.processes[0]!.args[0]).toBe("config")
         spawner.processes[0]!.finish(0)
         yield* waitFor(() => spawner.processes.length === 2)
-        expect(spawner.processes[1]!.args[0]).toBe("clone")
-        return yield* then(clone, spawner.processes[1]!)
+        expect(spawner.processes[1]!.args[0]).toBe("submodule")
+        spawner.processes[1]!.finish(0)
+        yield* waitFor(() => spawner.processes.length === 3)
+        expect(spawner.processes[2]!.args[0]).toBe("clone")
+        return yield* then(clone, spawner.processes[2]!)
       }).pipe(
         Effect.provide(GitCliClientLive.pipe(Layer.provide(spawner.layer))),
         clock === "test" ? Effect.provide(TestClock.layer()) : (effect) => effect,

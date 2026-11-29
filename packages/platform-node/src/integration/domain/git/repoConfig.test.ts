@@ -220,6 +220,100 @@ describe("a checkout's own git config and hooks (real git)", () => {
     expect(ran("user-filter")).toBe(true)
   })
 
+  // Review of #860: git runs status, diff and add again inside each
+  // initialized submodule, and that git reads the submodule's own config.
+  it("runs no filter an initialized submodule's own config names, a nested one's too", async () => {
+    /** A bare repository whose one commit holds f.txt, its filter `name` named for every file. */
+    const origin = (name: string, more: (work: string) => void = () => {}) => {
+      const work = path.join(tmp, `${name}-src`)
+      plain(tmp, ["init", "-q", work])
+      fs.writeFileSync(path.join(work, ".gitattributes"), `f.txt filter=${name}\n`)
+      fs.writeFileSync(path.join(work, "f.txt"), "one\n")
+      plain(work, ["add", "."])
+      more(work)
+      plain(work, ["commit", "-q", "-m", name])
+      const bare = path.join(tmp, `${name}.git`)
+      plain(tmp, ["clone", "-q", "--bare", work, bare])
+      return bare
+    }
+    const add = (cwd: string, url: string, at: string) =>
+      plain(cwd, ["-c", "protocol.file.allow=always", "submodule", "add", "-q", url, at])
+    const nested = origin("nested")
+    const sub = origin("sub", (work) => add(work, nested, "nest"))
+    add(repo, sub, "sub")
+    plain(repo, ["commit", "-q", "-m", "sub"])
+    plain(repo, [
+      "-c",
+      "protocol.file.allow=always",
+      "submodule",
+      "update",
+      "-q",
+      "--init",
+      "--recursive",
+    ])
+    const inSub = path.join(repo, "sub")
+    const inNest = path.join(inSub, "nest")
+    // Submodules that name no command leave Runbooks' git working.
+    expect(await run((git) => git.status(repo))).toMatchObject({ _tag: "Success" })
+    fs.writeFileSync(path.join(inSub, "f.txt"), "two\n")
+    fs.writeFileSync(path.join(inNest, "f.txt"), "two\n")
+
+    // One submodule's filter at a time: git stops at the first that refuses.
+    for (const [inside, name] of [
+      [inNest, "nested"],
+      [inSub, "sub"],
+    ] as const) {
+      plain(inside, ["config", `filter.${name}.clean`, marker(`${name}-filter`, "cat")])
+      plain(repo, ["status", "--porcelain"])
+      expect(fs.readdirSync(marks)).toEqual([`${name}-filter`])
+      clearMarks()
+
+      const results = [
+        await run((git) => git.status(repo)),
+        await run((git) => git.diff(repo)),
+        await run((git) => git.stageAll(repo)),
+      ]
+      expect(fs.readdirSync(marks)).toEqual([])
+      // Each refuses, as for the checkout's own filter, and says why.
+      for (const result of results) {
+        expect(result).toMatchObject({
+          _tag: "Failure",
+          failure: { stderr: expect.stringContaining(`clean filter '${name}' failed`) },
+        })
+      }
+      plain(inside, ["config", "--unset", `filter.${name}.clean`])
+    }
+  })
+
+  it("refuses to run in a checkout with a repository .gitmodules does not name, whose config git can't list", async () => {
+    const stray = path.join(repo, "stray")
+    plain(tmp, ["init", "-q", stray])
+    fs.writeFileSync(path.join(stray, ".gitattributes"), "f.txt filter=stray\n")
+    fs.writeFileSync(path.join(stray, "f.txt"), "one\n")
+    plain(stray, ["add", "."])
+    plain(stray, ["commit", "-q", "-m", "stray"])
+    plain(repo, ["add", "stray"])
+    plain(repo, ["commit", "-q", "-m", "stray"])
+    plain(stray, ["config", "filter.stray.clean", marker("stray-filter", "cat")])
+    fs.writeFileSync(path.join(stray, "f.txt"), "two\n")
+
+    plain(repo, ["status", "--porcelain"])
+    expect(fs.readdirSync(marks)).toEqual(["stray-filter"])
+    clearMarks()
+
+    for (const op of [
+      (git: GitClientShape) => git.status(repo),
+      (git: GitClientShape) => git.diff(repo),
+      (git: GitClientShape) => git.stageAll(repo),
+    ]) {
+      expect(await run(op)).toMatchObject({
+        _tag: "Failure",
+        failure: { command: "git submodule foreach", stderr: expect.stringContaining("'stray'") },
+      })
+    }
+    expect(fs.readdirSync(marks)).toEqual([])
+  })
+
   it("runs no diff driver or external diff the checkout's config names", async () => {
     fs.writeFileSync(path.join(repo, ".gitattributes"), "*.txt diff=planted\n")
     fs.writeFileSync(path.join(repo, "b.md"), "one\n")
