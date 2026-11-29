@@ -97,9 +97,10 @@ describe("the runbook_test.yml schema, against the fixtures", () => {
   })
 
   it("stands GitClone in as a block that makes a repository, which a folder picker's root may wait for", () => {
-    const runbook = ['<GitClone id="repo" />', '<DirPicker id="target" gitCloneId="repo" />'].join(
-      "\n\n",
-    )
+    const runbook = [
+      '<GitClone id="repo" />',
+      '<DirPicker title="Pick the environment folder" id="target" gitCloneId="repo" />',
+    ].join("\n\n")
     const parsed = parseRunbook(runbook, BLOCKS, {
       file: "/rb/runbook.mdx",
       appVersion: RUNBOOKS_VERSION,

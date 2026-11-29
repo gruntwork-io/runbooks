@@ -24,7 +24,7 @@
  *   them, and nothing waits for it. Its path is the only input.
  */
 import { Effect, Schema } from "effect"
-import { BlockId, defineForm } from "@runbooks/blocks-core/contract"
+import { BlockId, defineForm, requiredTitle } from "@runbooks/blocks-core/contract"
 import type { FormSpec } from "@runbooks/blocks-core/form"
 
 /** The field the person fills, and that `PATH` carries. */
@@ -73,6 +73,8 @@ const isRunbookFolder = (written: string): boolean =>
   partsOf(written).every((part) => part === "" || part === ".")
 
 const DirPickerProps = Schema.Struct({
+  /** Its heading, which it must have (`requiredTitle`): today's default, "Select Directory", is gone. */
+  title: requiredTitle('name it, such as title="Pick the environment folder"'),
   /** The root: a folder relative to the runbook's folder, such as `.`. */
   rootDir: Schema.optionalKey(
     Schema.NonEmptyString.check(
