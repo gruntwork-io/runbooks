@@ -13,7 +13,7 @@ import type { CreateMRParams } from "../../services/GitLabClient.ts"
 import { Environment } from "../../services/Environment.ts"
 import { ProcessSpawner, wholeLines } from "../../services/ProcessSpawner.ts"
 import { GitError, GitHubApiError, GitLabApiError } from "../../errors/index.ts"
-import { gitSpawnEnv } from "./env.ts"
+import { gitSpawnEnvIn } from "./env.ts"
 import { gitlabBaseUrlFromRemoteUrl } from "./gitlab-host.ts"
 import { gitCredentialUsername } from "./url.ts"
 import { gitRemoteOwnerRepo, parseGitRemoteUrl } from "./remote-url.ts"
@@ -609,7 +609,7 @@ export const unbornBranchName = (repoPath: string) =>
     const spawner = yield* ProcessSpawner
     const proc = yield* spawner.spawn("git", ["branch", "--show-current"], {
       cwd: repoPath,
-      env: gitSpawnEnv(yield* (yield* Environment).getAll()),
+      env: yield* gitSpawnEnvIn(repoPath, yield* (yield* Environment).getAll()),
     })
     const lines = (yield* Stream.runCollect(wholeLines(proc.output)))
       .filter((l) => l.source === "stdout")
@@ -655,7 +655,7 @@ export const resolveClonePaths = (localPath: string | undefined, url: string, wo
 export const countFiles = (dir: string) =>
   Effect.gen(function* () {
     const spawner = yield* ProcessSpawner
-    const env = gitSpawnEnv(yield* (yield* Environment).getAll())
+    const env = yield* gitSpawnEnvIn(dir, yield* (yield* Environment).getAll())
     const proc = yield* spawner.spawn("git", ["ls-files"], { cwd: dir, env })
     const lines = yield* Stream.runCollect(wholeLines(proc.output))
     const code = yield* proc.exitCode

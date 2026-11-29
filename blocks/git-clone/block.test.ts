@@ -69,6 +69,7 @@ interface World {
 interface GitSpawn {
   readonly args: ReadonlyArray<string>
   readonly env: Readonly<Record<string, string | undefined>>
+  readonly cwd: string | undefined
 }
 
 /** The path of `folder` from the working folder (`/work/<session>`). */
@@ -150,7 +151,7 @@ const fakeGit = (fs: ReturnType<typeof testFileSystem>, world: World) => {
     scopedSpawner((command, args, options) =>
       Effect.gen(function* () {
         if (command !== "git") return yield* Effect.die(new Error(`spawned ${command}, not git`))
-        spawns.push({ args, env: options?.env ?? {} })
+        spawns.push({ args, env: options?.env ?? {}, cwd: options?.cwd })
         const { stdout, stderr, exitCode } = yield* respond(args)
         const stopped = yield* Deferred.make<number>()
         const lines: OutputLine[] = [
@@ -538,8 +539,10 @@ describe("a clone", () => {
       REMOTE,
     )
     expect(ended).toEqual({ _tag: "Done", outcome: "success" })
+    // The user's ssh command is looked up where the clone lands.
+    expect(spawns[0]?.cwd).toBe(working)
     expect(spawns.map((g) => g.args)).toEqual([
-      ["-C", working, "config", "--get", "core.sshCommand"],
+      ["config", "--list", "--show-scope", "-z"],
       ["clone", "--progress", "--", REPO_URL, `${working}/infra`],
       ["-C", `${working}/infra`, "rev-parse", "--verify", "--quiet", "HEAD^{commit}"],
       ["-C", `${working}/infra`, "ls-files"],

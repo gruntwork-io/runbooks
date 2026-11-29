@@ -24,15 +24,24 @@ import {
 } from "@runbooks/core/services/ProcessSpawner"
 import { GitError } from "@runbooks/core/errors"
 import { sameHttpOrigin, stripUrlCredentials, withGitHttpAuth } from "@runbooks/core/domain/git/url"
-import { gitSpawnEnv, resolveSshCommand } from "@runbooks/core/domain/git/env"
+import { gitSpawnEnvIn } from "@runbooks/core/domain/git/env"
+
+/**
+ * The environment for a git run in `cwd`: gitSpawnEnvIn of this process's
+ * environment, so it runs no command the repository's own config names.
+ */
+function repoEnv(spawner: ProcessSpawnerShape, cwd: string) {
+  return gitSpawnEnvIn(cwd, process.env).pipe(Effect.provideService(ProcessSpawner, spawner))
+}
 
 /**
  * Run a git command, collect all output, and return stdout lines.
  * Fails with GitError if the exit code is non-zero.
  *
- * `env` overrides the spawn environment; defaults to `gitSpawnEnv(process.env)`. Callers
- * that need extra variables (e.g. a fallback committer identity) build on top of
- * `gitSpawnEnv(process.env)` so PATH/HOME/SSH_AUTH_SOCK and the no-prompt guards survive.
+ * `env` overrides the spawn environment; defaults to `repoEnv(spawner, cwd)`.
+ * Callers that need extra variables (e.g. a fallback committer identity, a
+ * token) build on top of repoEnv, so PATH/HOME/SSH_AUTH_SOCK, the no-prompt
+ * guards and the repository-config guards survive.
  */
 function runGit(
   spawner: ProcessSpawnerShape,
@@ -45,7 +54,7 @@ function runGit(
     const proc = yield* spawner.spawn("git", args, {
       cwd,
       stdin,
-      env: env ?? gitSpawnEnv(process.env),
+      env: env ?? (yield* repoEnv(spawner, cwd)),
     })
     const lines = yield* Stream.runCollect(wholeLines(proc.output))
     const code = yield* proc.exitCode
@@ -69,18 +78,6 @@ function runGit(
 
     return lines.filter((l) => l.source === "stdout").map((l) => l.line)
   }).pipe(Effect.scoped)
-}
-
-/**
- * Spawn environment for a git command that may start ssh (clone, push): the
- * no-prompt guards wrapped around the user's core.sshCommand as seen from
- * `cwd`. See gitSpawnEnv.
- */
-function sshSpawnEnv(spawner: ProcessSpawnerShape, cwd: string) {
-  return resolveSshCommand(process.env, cwd).pipe(
-    Effect.provideService(ProcessSpawner, spawner),
-    Effect.map((sshCommand) => gitSpawnEnv(process.env, sshCommand)),
-  )
 }
 
 /**
@@ -212,10 +209,10 @@ function makeGitClient(spawner: ProcessSpawnerShape): GitClientShape {
         // The token rides in the environment, never in the URL, so the clone's
         // origin (and its .git/config) stays credential-free. Every command
         // below gets the same auth, since a commit may be fetched by id.
-        // No repo exists yet, so the user's core.sshCommand is looked up from
-        // dest's parent; the follow-up commands reuse the env for the same
-        // reason they reuse the auth.
-        const sshEnv = yield* sshSpawnEnv(
+        // No repo exists yet, so its environment is read from dest's parent;
+        // the follow-up commands reuse it for the same reason they reuse the
+        // auth.
+        const sshEnv = yield* repoEnv(
           spawner,
           path.dirname(path.resolve(options?.repoPath ?? "", dest)),
         )
@@ -261,14 +258,17 @@ function makeGitClient(spawner: ProcessSpawnerShape): GitClientShape {
 
     push: (repoPath: string, remote: string, branch: string, options?: PushOptions) =>
       Effect.gen(function* () {
-        const args = ["push"]
+        // git's own receive-pack: a remote's `receivepack` in the
+        // repository's config is a command, and command-scope config can't
+        // replace it (git keeps the first value it reads).
+        const args = ["push", "--receive-pack=git-receive-pack"]
         if (options?.setUpstream) {
           args.push("-u")
         }
         // `--` keeps a branch that looks like an option (e.g.
         // `--receive-pack=<command>`, which git would run) a refspec.
         args.push("--", remote, branch)
-        const env = yield* sshSpawnEnv(spawner, repoPath)
+        const env = yield* repoEnv(spawner, repoPath)
 
         // Authenticate this one push through the environment rather than by
         // rewriting the remote URL, so the token never lands in .git/config and
@@ -373,7 +373,18 @@ function makeGitClient(spawner: ProcessSpawnerShape): GitClientShape {
         // one path per record, matching `status`. --raw adds each path's
         // status letter, so paths added relative to HEAD skip the `git show`
         // below instead of spawning one that is certain to fail.
-        const diffArgs = ["diff", "--raw", "--numstat", "-z", "--no-renames"]
+        // --no-ext-diff and --no-textconv: no external diff, diff driver or
+        // textconv the checkout's config names runs. --raw --numstat runs
+        // none of them today; the flags keep it so if the format changes.
+        const diffArgs = [
+          "diff",
+          "--no-ext-diff",
+          "--no-textconv",
+          "--raw",
+          "--numstat",
+          "-z",
+          "--no-renames",
+        ]
         if (head) diffArgs.push(head)
         diffArgs.push("--")
         if (filePath) diffArgs.push(filePath)
@@ -413,10 +424,16 @@ function makeGitClient(spawner: ProcessSpawnerShape): GitClientShape {
               // file, the new side of a staged rename) has none, so it isn't
               // read. Should `git show` still fail, treat that as "no original"
               // rather than an error so the rest of the diff still renders.
+              // --no-textconv: the blob as committed, never through a textconv
+              // the checkout's config names.
               const originalContent =
                 isBinary || !head || addedPaths.has(diffPath)
                   ? undefined
-                  : yield* runGit(spawner, ["show", `${head}:${diffPath}`], repoPath).pipe(
+                  : yield* runGit(
+                      spawner,
+                      ["show", "--no-textconv", `${head}:${diffPath}`],
+                      repoPath,
+                    ).pipe(
                       Effect.map((lines): string | undefined => lines.join("\n")),
                       Effect.orElseSucceed(() => undefined),
                     )
@@ -491,7 +508,7 @@ function makeGitClient(spawner: ProcessSpawnerShape): GitClientShape {
         const proc = yield* spawner.spawn("git", ["check-ignore", "-z", "--stdin"], {
           cwd: repoPath,
           stdin,
-          env: gitSpawnEnv(process.env),
+          env: yield* repoEnv(spawner, repoPath),
         })
         // Ignore exit code — 1 just means "no ignored files found"
         const lines = (yield* Stream.runCollect(wholeLines(proc.output)))
@@ -556,7 +573,7 @@ function makeGitClient(spawner: ProcessSpawnerShape): GitClientShape {
         if (options?.author && !(yield* hasConfiguredIdentity(spawner, repoPath))) {
           const { name, email } = options.author
           env = {
-            ...gitSpawnEnv(process.env),
+            ...(yield* repoEnv(spawner, repoPath)),
             GIT_AUTHOR_NAME: name,
             GIT_AUTHOR_EMAIL: email,
             GIT_COMMITTER_NAME: name,
