@@ -45,6 +45,7 @@ import {
   UnknownApproval,
   UnknownSequence,
 } from "./protocol.ts"
+import { MAX_RUN_LOG_CHARS, MAX_RUN_LOG_LINES } from "./session.ts"
 import { SettingsStore } from "./settings.ts"
 
 const RUNBOOK = "/rb/runbook.mdx"
@@ -3807,6 +3808,60 @@ describe("a run's lines", () => {
       }),
     )
   })
+
+  /** `count` lines at once, each `${n} ` padded with x to `chars` characters. */
+  const written =
+    (count: number, chars: number): Script =>
+    () =>
+      Stream.fromIterable(
+        Array.from(
+          { length: count },
+          (_, n) => ({ _tag: "Log", stream: "stdout", line: `${n} `.padEnd(chars, "x") }) as const,
+        ),
+      )
+
+  it(`are kept, the last ${MAX_RUN_LOG_LINES}: a page says where the kept ones start`, async () => {
+    await withEngine(
+      '<Run id="a" command="many" />',
+      { many: written(MAX_RUN_LOG_LINES + 5, 8) },
+      Effect.gen(function* () {
+        const rb = yield* commandsFor(yield* open)
+        yield* rb.trust
+        yield* rb.run("a")
+        yield* rb.wait("a")
+        expect((yield* rb.block("a", { logOffset: 0, logLimit: 2 })).log).toEqual({
+          offset: 5,
+          total: MAX_RUN_LOG_LINES + 5,
+          lines: [
+            { stream: "stdout", text: "5 xxxxxx" },
+            { stream: "stdout", text: "6 xxxxxx" },
+          ],
+        })
+      }),
+    )
+  })
+
+  it("are kept within MAX_RUN_LOG_CHARS characters of text, the oldest going first", async () => {
+    // Lines of 16,000 characters: past MAX_RUN_LOG_CHARS in far fewer than MAX_RUN_LOG_LINES.
+    const count = Math.ceil(MAX_RUN_LOG_CHARS / 16_000) + 10
+    await withEngine(
+      '<Run id="a" command="wide" />',
+      { wide: written(count, 16_000) },
+      Effect.gen(function* () {
+        const rb = yield* commandsFor(yield* open)
+        yield* rb.trust
+        yield* rb.run("a")
+        yield* rb.wait("a")
+        const log = (yield* rb.block("a", { logOffset: 0, logLimit: LIMITS.maxLogLimit })).log
+        if (log === undefined) throw new Error("the run has no log")
+        // As many as fit, and the last line written the last kept.
+        const fit = Math.floor(MAX_RUN_LOG_CHARS / 16_000)
+        expect([log.offset, log.total, log.lines.length]).toEqual([count - fit, count, fit])
+        expect(log.lines[0]?.text.startsWith(`${count - fit} x`)).toBe(true)
+        expect(log.lines.at(-1)?.text.startsWith(`${count - 1} x`)).toBe(true)
+      }),
+    )
+  })
 })
 
 describe("a session's events, bounded", () => {
@@ -3967,6 +4022,80 @@ describe("a session's events, bounded", () => {
         }
         expect(pages).toBeGreaterThan(1)
         expect(lines).toEqual(LOUD)
+      }),
+    )
+  })
+
+  it(`keeps the last LIMITS.keptEvents (${LIMITS.keptEvents}): a reader from the start gets the oldest kept`, async () => {
+    await withEngine(
+      CONFIG,
+      {},
+      Effect.gen(function* () {
+        const engine = yield* Engine
+        const view = yield* open
+        const rb = yield* commandsFor(view)
+        let count = 0
+        while (((yield* rb.view).sequence ?? 0) + 1 <= LIMITS.keptEvents)
+          yield* rb.set("config", { count: ++count })
+        const logged = ((yield* rb.view).sequence ?? 0) + 1
+        const page = yield* engine.readEvents({ session: view.session, limit: 1 })
+        expect(page.events.map(({ sequence }) => sequence)).toEqual([logged - LIMITS.keptEvents])
+      }),
+    )
+  })
+
+  it("keeps events within LIMITS.keptEventChars characters as JSON, the oldest going first", async () => {
+    // Each run's log keeps MAX_RUN_LOG_CHARS of its lines, which go out as LogLines:
+    // enough runs to log more than LIMITS.keptEventChars, in far fewer events than keptEvents.
+    const WIDE = Array.from({ length: 300 }, (_, i) => `${i} `.padEnd(16_000, "x"))
+    const runs = Math.ceil(LIMITS.keptEventChars / MAX_RUN_LOG_CHARS) + 1
+    await withEngine(
+      '<Run id="a" command="wide" />',
+      {
+        wide: () =>
+          Stream.fromIterable(
+            WIDE.map((line) => ({ _tag: "Log", stream: "stdout", line }) as const),
+          ),
+      },
+      Effect.gen(function* () {
+        const engine = yield* Engine
+        const view = yield* open
+        const rb = yield* commandsFor(view)
+        yield* rb.trust
+        for (let run = 0; run < runs; run++) {
+          yield* rb.run("a")
+          yield* rb.wait("a")
+        }
+        const kept: EventEnvelope[] = []
+        for (;;) {
+          const after = kept.at(-1)?.sequence
+          const page = yield* engine.readEvents({
+            session: view.session,
+            limit: LIMITS.maxEventPage,
+            ...(after === undefined ? {} : { after }),
+          })
+          if (page.events.length === 0) break
+          kept.push(...page.events)
+        }
+        const sizes = kept.map((e) =>
+          jsonChars([Schema.encodeSync(Schema.toCodecJson(EventEnvelope))(e)]),
+        )
+        const chars = sizes.reduce((total, size) => total + size, 0)
+        // Some went, though far fewer than keptEvents were logged, and the rest fit.
+        expect(kept[0]?.sequence).toBeGreaterThan(0)
+        expect(kept.length).toBeLessThan(LIMITS.keptEvents)
+        expect(chars).toBeLessThanOrEqual(LIMITS.keptEventChars)
+        // As many as fit: the last to go, no bigger than the biggest kept, would not.
+        expect(chars + Math.max(...sizes)).toBeGreaterThan(LIMITS.keptEventChars)
+        // The newest are kept: the last run's last line, and its end.
+        const lines = kept.flatMap(({ event }) =>
+          event._tag === "LogLines" ? event.lines.map((line) => line.text) : [],
+        )
+        expect(lines.at(-1)).toBe(WIDE.at(-1))
+        expect(kept.at(-1)?.event).toMatchObject({
+          _tag: "BlockStatusChanged",
+          status: { _tag: "Done" },
+        })
       }),
     )
   })

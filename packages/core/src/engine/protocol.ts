@@ -101,6 +101,15 @@ export const LIMITS = {
   /** The events a session keeps for `Events` to replay. Older ones are dropped. */
   keptEvents: 10_000,
   /**
+   * The characters of the events a session keeps, as JSON: past it, as
+   * past `keptEvents`, older ones are dropped. 128 full `LogLines` events
+   * (`maxLogBatchChars`) fit, or `keptEvents` of about 840 characters (a
+   * two-field form's `FieldsChanged` is about 600), so a session holds about
+   * 8 million characters of events, not 650 million. The newest is always
+   * kept, whatever its size.
+   */
+  keptEventChars: 8_388_608,
+  /**
    * The characters of one `LogLines` event's lines, as JSON: a flush with
    * more goes out as several events, in order. A line is at most
    * `maxLogLineLength`, so each event holds at least one.
@@ -1554,8 +1563,9 @@ export class TrustSession extends Rpc.make("TrustSession", {
  * Every event after `after`, then each new one as it happens. Ends when the
  * session closes. `after` is a sequence the session has logged: a later one
  * is `UnknownSequence`. The session keeps its last `LIMITS.keptEvents`
- * events, so an older `after` (or none) starts from the oldest it keeps, and
- * the jump in `sequence` shows what was dropped.
+ * events, within `LIMITS.keptEventChars` characters, so an older `after` (or
+ * none) starts from the oldest it keeps, and the jump in `sequence` shows
+ * what was dropped.
  */
 export class Events extends Rpc.make("Events", {
   payload: { ...session, after: Schema.optionalKey(Sequence) },
