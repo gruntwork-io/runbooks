@@ -1,0 +1,126 @@
+---
+title: <Finish>
+---
+
+The `<Finish>` block marks the end of a runbook. When the user clicks **Finish**, it can run a final check to confirm the runbook did its job. Once the runbook is finished, the block celebrates with a burst of confetti, shows your next steps, and marks the session finished, so Runbooks starts a new session the next time the runbook opens.
+
+Put it at the end of the runbook, after the last block the user runs.
+
+## Basic usage
+
+```mdx
+<Finish id="finish">
+
+You've set up your new service. Here's what to do next:
+
+- Open a pull request with the generated code.
+- Tell your team the service is live.
+
+</Finish>
+```
+
+Clicking **Finish** finishes the runbook straight away: there is no final check, so nothing runs. The block is done, shows the success message, and reveals the next steps.
+
+Leave a blank line after the opening tag and before the closing tag, so that the content between them is read as markdown.
+
+To keep the **Finish** button disabled until other blocks have run, name them in `dependsOn`:
+
+```mdx
+<Finish id="finish" dependsOn={["deploy", "smoke-test"]}>
+
+Your service is deployed and answering requests.
+
+</Finish>
+```
+
+## With a final check
+
+To confirm the runbook worked before celebrating, give the block a final check with `command` or `path`, exactly as you would a [Check](/authoring/blocks/check/):
+
+```mdx
+<Finish
+    id="finish"
+    command="curl --fail --silent https://my-service.example.com/health"
+    description="Checks that the new service answers its health check."
+>
+
+Your service is live. Next, [set up alerting](https://example.com/alerts).
+
+</Finish>
+```
+
+Clicking **Finish** runs the check, and the block says **Running the final check** until it ends. Its exit code decides what happens:
+
+| Exit code | Result | Outputs and `$RUNBOOK_ENV` | Blocks that name it in `dependsOn` or `envFrom` |
+|-----------|--------|----------------------------|--------------------------------------------------|
+| 0 | The runbook is finished: the block celebrates, shows `successMessage` and the next steps, and finishes the session | Kept | Can run |
+| 2 | A warning, with `warnMessage`. The runbook isn't finished, since something still needs attention | Kept | Can run |
+| Any other | The check failed, with `failMessage` and the logs. The user can fix the problem and click **Finish** again | Withdrawn | Keep waiting |
+
+A check that runs past `timeoutMs` fails too.
+
+The final check is a script like a Check's. It runs as written, with the logging helpers, and starts fresh in the session's directory, or in the repository its `repository` prop names, without a terminal or any input. Values reach it only through `env`, and variables from other blocks through `envFrom`. It writes outputs to `$RUNBOOK_OUTPUT`, variables for later blocks to `$RUNBOOK_ENV`, and files to `$GENERATED_FILES`. See [Writing scripts](/authoring/blocks/check/#writing-scripts) in the Check docs, and [Execution context](/authoring/blocks/command/#execution-context) in the Command docs.
+
+## Finishing the session
+
+Finishing the runbook marks the session it runs in as finished. A final check that ends in a warning or a failure doesn't finish the runbook, so it leaves the session as it was. A session is marked finished once: running the block again, or a later final check that fails, changes nothing.
+
+A finished session keeps its directory and files, but Runbooks doesn't resume it. The next time the runbook opens, in the running app or after a restart, it opens in a new session.
+
+An agent that runs the block over [MCP](/commands/mcp/) finishes the session the same way.
+
+A runbook can have more than one `<Finish>`, for example one at the end of each alternative path. Finishing any of them finishes the session.
+
+## Props
+
+### Required props
+
+- `id` (string): unique identifier for this block.
+
+### Optional props
+
+- `title` (string): heading shown in the block. Supports inline markdown.
+- `description` (string): text shown under the title. Supports inline markdown.
+- `autoCollapse` (boolean): whether the block folds down to its title once it's done, which hides the next steps until the user opens it again. Defaults to `false`. See [Folding done blocks](/authoring/blocks/#folding-done-blocks).
+- `command` or `path`: the final check. Set at most one, or neither for a block without a final check. Setting both is a configuration error, and the block can't run.
+  - `command` (string): the script itself.
+  - `path` (string): path to a script file, relative to the runbook's folder, such as `checks/health.sh`. The file must be inside that folder, so a path that leaves it, such as `../check.sh`, is a configuration error.
+- `outputs` (string[]): the names of the outputs the final check writes to `$RUNBOOK_OUTPUT`, such as `outputs={["url"]}`. Runbooks keeps only these, and other blocks can read only these. See [Block outputs](/authoring/blocks/check/#block-outputs) in the Check docs.
+- `inputsId` (string | string[]): ID of an [Inputs](/authoring/blocks/inputs/) block to read values from. Can be a single ID or an array of IDs. When multiple IDs are provided, values are merged in order, and later IDs override earlier ones. Pass a value to the final check with `env`.
+- `envFrom` (string | string[]): ID of a block, or an array of IDs, whose variables the final check runs with: a Command's or a Check's, from what its script wrote to `$RUNBOOK_ENV`, or an auth block's credentials. Later IDs override earlier ones. The block can't run until each one is done. See [Variables from other blocks](/authoring/blocks/command/#variables-from-other-blocks).
+- `env` (object): environment variables the final check runs with, by name, such as `env={{ URL: "{{ .outputs.deploy.url }}" }}`. Each value can read inputs and block outputs. See [Setting variables with env](/authoring/blocks/command/#setting-variables-with-env).
+- `dependsOn` (string | string[]): ID of a block, or an array of IDs, that must be done before the runbook can be finished, such as a Command or a Check. A block that ended with a warning counts. See [Run order](/authoring/blocks/command/#run-order).
+- `exclusive` (boolean): whether the final check runs alone. Defaults to `false`. While it runs, no other block that runs commands, such as a Command or a Check, can start, and it can't start while one is running. See [Run order](/authoring/blocks/command/#run-order).
+- `repository` (string): ID of a block that gives a repository, such as a [GitClone](/authoring/blocks/gitclone/) block. The final check starts in that repository, and `$REPO_FILES` holds its path. The block can't run until that block is done.
+- `timeoutMs` (number): maximum time, in milliseconds, the final check may run before it is stopped, with every process it started, and the block fails. A whole number greater than 0. Defaults to `3600000` (60 minutes). [Runbook tests](/authoring/testing/) ignore it: the test's `timeout` setting limits every script instead.
+- `successMessage` (string): message shown once the runbook is finished. Default "You finished this runbook!". Supports inline markdown.
+- `warnMessage` (string): message shown when the final check exits with code 2. Default "Warning". Supports inline markdown.
+- `failMessage` (string): message shown when the final check fails. Default "The final check failed. Check the logs, fix the problem, and run it again.". Supports inline markdown.
+- `runningMessage` (string): message shown while the final check runs. Default "Running the final check". Supports inline markdown.
+
+#### Deprecated props
+
+`awsAuthId`, `gitAuthId`, `githubAuthId`, `googleAuthId` and `azureAuthId` (string) each name an auth block, such as an [AwsAuth](/authoring/blocks/awsauth/) or [GitAuth](/authoring/blocks/gitauth/) block. They still work: each is read as one more `envFrom` source, after the ones `envFrom` names, and Runbooks shows a warning that names the `envFrom` to write instead.
+
+### Next steps
+
+The content between `<Finish>` and `</Finish>` is the author's next steps. It is hidden until the block is done with a pass (its final check exits 0, or it has none), then shown inside the block. A warning or a failure keeps it hidden. It can hold any markdown: paragraphs, lists, links and code blocks.
+
+An `<Inputs>` among the next steps is a block of its own, which appears with the rest of them: the final check doesn't read it, and the **Finish** button doesn't wait for it. To give the final check a value, put the `<Inputs>` block before the `<Finish>` and name it in `inputsId`.
+
+## The celebration
+
+When the runbook is finished, confetti bursts from the bottom corners of the window for about three seconds.
+
+- It never blocks the page: clicks go straight through it.
+- Press **Escape**, or click anywhere, to clear it at once.
+- It is skipped when the operating system is set to reduce motion (`prefers-reduced-motion`). The block still shows the success message and the next steps.
+- It happens each time the block goes from not finished to finished, including a successful re-run of the final check. It doesn't replay for a block that was already finished when the window drew it.
+
+## Instruction mode
+
+In [instruction mode](/intro/instruction-mode/), a `<Finish>` shows its title, the final check (if it has one) as a command to run by hand, and the next steps, which are always visible since nothing runs.
+
+## Testing
+
+In a [runbook test](/authoring/testing/), a `<Finish>` with a final check runs it like a `<Check>`: exit code 0 is `success`, 2 is `warn`, and anything else is `fail`. A `<Finish>` without one runs nothing, and its step succeeds. A test's session isn't saved, so finishing it changes nothing once the test ends.
