@@ -312,8 +312,17 @@ export interface Runner {
   readonly renderPreview: RenderPreview
 }
 
-/** Whether the person trusts the session. Only a trusted one can run a block. */
-type Trust = { readonly _tag: "Untrusted" } | { readonly _tag: "Trusted"; readonly runner: Runner }
+/**
+ * Whether the person trusts the session. Only a trusted one can run a block.
+ * A trusted one is `chosen` while a person trusted the document it holds
+ * (`TrustSession`, or the trust a resumed session gets back), or chose it
+ * with `ReloadFiles` over one they had: only such a document's hash is saved
+ * as trusted. A watcher's reload clears it, as the person has not read the
+ * runbook it took; the session stays trusted.
+ */
+type Trust =
+  | { readonly _tag: "Untrusted" }
+  | { readonly _tag: "Trusted"; readonly runner: Runner; readonly chosen: boolean }
 
 // ---------------------------------------------------------------------------
 // Logs
@@ -1569,14 +1578,6 @@ export const makeSession = Effect.fnUntraced(function* (options: {
   /** Where a form block is: never submitted, submitted, or reset after a Submit. */
   const submitStateOf = (index: number): SubmitState => submits.get(index) ?? "never"
 
-  /**
-   * Whether a person trusted the document the session holds
-   * (`TrustSession`, or the trust a resumed session gets back), or chose
-   * it with `ReloadFiles` over one they had. Only such a document's hash is
-   * saved as trusted. A watcher's reload clears it: the person has not read
-   * the runbook it took. Set only as trust is, so it implies trust.
-   */
-  let chosen = false
   /** Whether trust is saved for the document the session holds. */
   let savedTrust = false
   /** Whether that the session finished is saved. */
@@ -1635,7 +1636,7 @@ export const makeSession = Effect.fnUntraced(function* (options: {
           savedRunbook = document.hash.runbook
           writes.push(saver.runbookChanged(savedRunbook))
         }
-        if (chosen && !savedTrust) {
+        if (trust._tag === "Trusted" && trust.chosen && !savedTrust) {
           savedTrust = true
           writes.push(saver.trust(document.hash.combined))
         }
@@ -3583,7 +3584,7 @@ export const makeSession = Effect.fnUntraced(function* (options: {
    * again, as after a reset. Trust stays as it was, for the new hash, while
    * the session is open. What is saved keeps the hash the person trusted,
    * unless `by` is the person, choosing the new hash (`ReloadFiles`) over a
-   * document they trusted or chose (`chosen`).
+   * document they trusted or chose (`Trust`'s `chosen`).
    */
   const takeDocument = (
     next: ParsedRunbook,
@@ -3666,7 +3667,8 @@ export const makeSession = Effect.fnUntraced(function* (options: {
           // the one the person trusted, until they trust the session again.
           saved.clear()
           savedTrust = false
-          chosen = chosen && by === "person"
+          if (trust._tag === "Trusted")
+            trust = { ...trust, chosen: trust.chosen && by === "person" }
           const stopped = credentials.reload(nextCredentialSlots, kept)
           store.useBlocks(nextCredentialSlots.map((slot) => slot.id))
           document = read.document
@@ -3811,12 +3813,13 @@ export const makeSession = Effect.fnUntraced(function* (options: {
       update((emit): TrustResult => {
         const current = document.hash.combined
         if (hash !== current) return { _tag: "HashChanged", current }
-        if (trust._tag === "Untrusted") {
-          trust = { _tag: "Trusted", runner }
+        if (trust._tag === "Trusted") {
+          // A session trusted through a watcher's reload is trusted for this hash by the person now.
+          trust = { ...trust, chosen: true }
+        } else {
+          trust = { _tag: "Trusted", runner, chosen: true }
           emit({ _tag: "TrustChanged", trust: { trusted: true, hash: current } })
         }
-        // A session trusted through a watcher's reload is trusted for this hash by the person now.
-        chosen = true
         return { _tag: "Trusted" }
       }),
 
