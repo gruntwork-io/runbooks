@@ -1174,6 +1174,8 @@ describe("GitCliClientLive.cloneSimple's bounds", () => {
         }),
       "live",
     )
+    // Removing 100,000 files can take longer than afterEach's 5 s under load: this test's 60 s covers it.
+    fs.rmSync(dest, { recursive: true, force: true })
     expect(outcome).toEqual({
       error: Option.some(
         new GitError({
