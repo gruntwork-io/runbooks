@@ -510,8 +510,13 @@
     font-size: var(--text-sm);
     font-weight: var(--font-weight-normal);
   }
+  /* A Reset sits beside its label, in a row the label's height, so the form below doesn't move when it shows. */
+  .form-label-row {
+    display: flex;
+    gap: calc(var(--spacing) * 2);
+    align-items: baseline;
+  }
   .form-reset {
-    justify-self: start;
     color: var(--color-blue-700);
     font-size: var(--text-sm);
   }

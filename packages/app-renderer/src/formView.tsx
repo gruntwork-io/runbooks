@@ -296,7 +296,11 @@ function readOnlyMark(readOnly: NonNullable<FieldView["readOnly"]>): string {
   }
 }
 
-/** One field: its label, then its control (a box's after it), its Reset, its description and its error. */
+/**
+ * One field: its label and its Reset in one row, then its control, its
+ * description and its error. A check box comes first in its row, before
+ * the label and the Reset.
+ */
 function FormField({
   field,
   value,
@@ -327,6 +331,17 @@ function FormField({
   const control = (
     <Control id={id} labelId={labelId} field={field} value={value} onChange={onChange} />
   )
+  const reset =
+    onReset === undefined ? null : (
+      <button
+        type="button"
+        className="form-reset"
+        aria-label={`Reset ${fieldLabel(field.name)} to its default`}
+        onClick={onReset}
+      >
+        Reset
+      </button>
+    )
   const box = field.type === "bool" && !field.sensitive
   return (
     <div className="form-field" data-testid={`field-${field.name}`}>
@@ -334,22 +349,16 @@ function FormField({
         <div className="form-check">
           {control}
           {label}
+          {reset}
         </div>
       ) : (
         <>
-          {label}
+          <div className="form-label-row">
+            {label}
+            {reset}
+          </div>
           {control}
         </>
-      )}
-      {onReset === undefined ? null : (
-        <button
-          type="button"
-          className="form-reset"
-          aria-label={`Reset ${fieldLabel(field.name)} to its default`}
-          onClick={onReset}
-        >
-          Reset
-        </button>
       )}
       {(field.description.children ?? []).length === 0 ? null : (
         <div className="form-description">

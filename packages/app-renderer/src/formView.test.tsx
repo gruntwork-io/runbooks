@@ -647,4 +647,32 @@ describe("FormView's sections and resets", () => {
     )
     expect(engine.sent.slice(-2)).toEqual([{ BucketName: "logs" }, { Replicas: 2 }])
   })
+
+  it("puts a field's Reset in its label's row: a box's before the box, a check box's after its label", async () => {
+    const user = userEvent.setup()
+    lateEngine([
+      field("BucketName", "string", { default: "logs", value: shown("old-logs") }),
+      field("Public", "bool", { default: true, value: shown(false) }),
+    ]).page()
+    const bucket = screen.getByTestId("field-BucketName")
+    const label = (inField: HTMLElement) => inField.querySelector("label") as HTMLElement
+    const resetBucket = screen.getByRole("button", { name: "Reset Bucket Name to its default" })
+    const resetPublic = screen.getByRole("button", { name: "Reset Public to its default" })
+    // Each Reset comes right after its label, a box's in a row that holds no control.
+    expect(label(bucket).nextElementSibling).toBe(resetBucket)
+    expect(resetBucket.parentElement?.querySelector("input")).toBeNull()
+    expect(label(screen.getByTestId("field-Public")).nextElementSibling).toBe(resetPublic)
+    // So Tab reaches a box's Reset before the box, and a check box's after the check box.
+    const reached: Array<Element | null> = []
+    for (let step = 0; step < 4; step += 1) {
+      await user.tab()
+      reached.push(document.activeElement)
+    }
+    expect(reached).toEqual([
+      resetBucket,
+      box("Bucket Name"),
+      screen.getByRole("checkbox", { name: "Public" }),
+      resetPublic,
+    ])
+  })
 })

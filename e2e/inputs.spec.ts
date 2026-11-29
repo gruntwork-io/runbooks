@@ -216,6 +216,34 @@ test.describe("Inputs in the window", () => {
     await expectWaitingFor(show, ["all_types to have its values"])
   })
 
+  test("all-types: a changed field's Reset shows beside its label, moves nothing, and puts the default back", async ({
+    launch,
+  }) => {
+    const { page } = await launch({ args: [testdata("all-types")] })
+    const form = page.locator("#runbook-block-all_types")
+    const plain = form.getByTestId("field-plain_string")
+    const box = plain.getByRole("textbox", { name: "Plain String" })
+    const reset = plain.getByRole("button", { name: "Reset Plain String to its default" })
+    const below = form.getByTestId("field-required_string")
+    await trust(page)
+
+    await expect(reset).toHaveCount(0)
+    const before = { box: await box.boundingBox(), below: await below.boundingBox() }
+    await box.fill("goodbye")
+    await expect(reset).toBeVisible()
+    // In the label's row, above the box, and neither the box nor the field below it moved.
+    const [label, shown] = [await plain.locator("label").boundingBox(), await reset.boundingBox()]
+    if (label === null || shown === null || before.box === null) throw new Error("no box")
+    expect(shown.x).toBeGreaterThan(label.x + label.width - 1)
+    expect(shown.y + shown.height).toBeLessThanOrEqual(before.box.y)
+    expect(await box.boundingBox()).toEqual(before.box)
+    expect(await below.boundingBox()).toEqual(before.below)
+
+    await reset.click()
+    await expect(box).toHaveValue("hello world")
+    await expect(reset).toHaveCount(0)
+  })
+
   test("all-types: a value entered in each control, then Submit; show reads each", async ({
     launch,
   }) => {
