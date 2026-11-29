@@ -271,9 +271,16 @@ export function useGitAuth({
   // re-armed explicitly (Check again, Retry, Reload, a host pick or a
   // provider switch). State, not a ref, because it gates focusRedetectArmed.
   const [redetectSuppressed, setRedetectSuppressed] = useState(false)
-  const detectionAttemptedRef = useRef(restored !== undefined)
   // Bumped to invalidate in-flight detection loops; checked after every await.
   const detectionRunRef = useRef(0)
+  // detectionRunRef as of this render. React can run an effect still pending
+  // from the render before a provider switch or reload after the click handler
+  // bumped the ref, with the old provider and host in its closure. An effect
+  // whose detectionRun is behind the ref has nothing to start.
+  const [detectionRun, setDetectionRun] = useState(0)
+  // The run whose detection walk has started. A restored sign-in stands in for
+  // run 0's.
+  const startedRunRef = useRef(restored !== undefined ? 0 : -1)
 
   // ---------------------------------------------------------------------------
   // Host selection (GitLab can be logged into several instances via glab;
@@ -305,8 +312,6 @@ export function useGitAuth({
   // Hosts whose key icon was downgraded after a failed validation this
   // session (the dropdown must never contradict the warning chip).
   const [downgradedHosts, setDowngradedHosts] = useState<ReadonlySet<string>>(new Set())
-  // Bumped to force the detection effect to re-run (host change / manual reload).
-  const [detectionNonce, setDetectionNonce] = useState(0)
   // Bumped to force re-enumeration of glab hosts (manual "reload config").
   const [hostsReloadNonce, setHostsReloadNonce] = useState(0)
   // The enumeration whose host list is settled. Keyed to the provider and the
@@ -1068,8 +1073,13 @@ export function useGitAuth({
 
   // Run credential detection when session is ready
   useEffect(() => {
-    // Skip if detection is disabled or already attempted
-    if (detectCredentials === false || detectionAttemptedRef.current) {
+    // Skip if detection is disabled or this run's walk has started. A run
+    // re-armed since this render is the next render's to detect.
+    if (
+      detectCredentials === false ||
+      startedRunRef.current === detectionRun ||
+      detectionRunRef.current !== detectionRun
+    ) {
       return
     }
 
@@ -1084,9 +1094,9 @@ export function useGitAuth({
       return
     }
 
-    detectionAttemptedRef.current = true
-
     const runId = detectionRunRef.current
+    startedRunRef.current = runId
+
     void trySourcesInOrder(detectCredentials, runId).then((outcome) =>
       applyDetectionOutcome(outcome, runId),
     )
@@ -1094,7 +1104,7 @@ export function useGitAuth({
     detectCredentials,
     sessionReady,
     hostsReady,
-    detectionNonce,
+    detectionRun,
     trySourcesInOrder,
     applyDetectionOutcome,
   ])
@@ -1124,7 +1134,11 @@ export function useGitAuth({
   // at that block's source, so its token (or its lack of one, which falls
   // through to the sources after it) is handled exactly as in the walk.
   useEffect(() => {
-    if (!waitingForBlockId || authStatus === "authenticated") {
+    if (
+      !waitingForBlockId ||
+      authStatus === "authenticated" ||
+      detectionRunRef.current !== detectionRun
+    ) {
       return
     }
 
@@ -1147,7 +1161,14 @@ export function useGitAuth({
       runId,
       paused.warnings,
     ).then((outcome) => applyDetectionOutcome(outcome, runId))
-  }, [waitingForBlockId, authStatus, blockPending, trySourcesInOrder, applyDetectionOutcome])
+  }, [
+    waitingForBlockId,
+    authStatus,
+    blockPending,
+    detectionRun,
+    trySourcesInOrder,
+    applyDetectionOutcome,
+  ])
 
   // Handle PAT submission
   const handlePatSubmit = useCallback(async () => {
@@ -1394,13 +1415,13 @@ export function useGitAuth({
 
   // Reset detection so it re-runs for a freshly-selected provider. Setting
   // detectionStatus back to 'pending' (when detection is enabled) shows the
-  // "Checking…" state instead of flashing the manual form, and clearing
-  // detectionAttemptedRef lets the detection effect fire again. Every
-  // explicit re-detection (beginRedetect) and a provider switch pass through
-  // here, so this is also what re-arms focus re-detection after reAuthenticate.
+  // "Checking…" state instead of flashing the manual form, and the new run
+  // makes the detection effect fire again. Every explicit re-detection
+  // (beginRedetect) and a provider switch pass through here, so this is also
+  // what re-arms focus re-detection after reAuthenticate.
   const resetDetectionState = useCallback(() => {
     detectionRunRef.current += 1 // invalidate any in-flight detection loop
-    detectionAttemptedRef.current = false
+    setDetectionRun(detectionRunRef.current)
     pausedWalkRef.current = null
     setWaitingForBlockId(null)
     setRedetectSuppressed(false)
@@ -1450,7 +1471,6 @@ export function useGitAuth({
       setGitlabInstanceUrl("")
       setSelectedHost(nextHost)
       beginRedetect()
-      setDetectionNonce((n) => n + 1)
     },
     [api, provider, beginRedetect, invalidateMainCache],
   )
@@ -1479,15 +1499,11 @@ export function useGitAuth({
   // Re-read glab's config (hosts may have changed after a `glab auth login`) and
   // re-run detection for the current host. Backs the "Reload" button.
   //
-  // Bumps only hostsReloadNonce — NOT detectionNonce — which closes the hosts
-  // gate (keyed to it) in the same batch as beginRedetect. Re-enumeration
-  // reopens the gate,
-  // and that transition (with detectionAttemptedRef already cleared by
-  // beginRedetect) drives a single detection against the freshly-resolved
-  // host. With the gate still open, any re-render before the enumerate
-  // effect ran (beginRedetect's own state updates are one) would detect
-  // against the *pre-reload* host and lock detectionAttemptedRef, so a
-  // changed glab default would never be re-detected.
+  // Bumping hostsReloadNonce closes the hosts gate (keyed to it) in the same
+  // render as beginRedetect's new run, and re-enumeration reopens it, so the
+  // run detects once, against the freshly-resolved host. With the gate still
+  // open, the new run would detect against the *pre-reload* host and be
+  // spent, so a changed glab default would never be re-detected.
   const reloadDetection = useCallback(() => {
     // Reload re-enumerates, flushes the CLI token cache (via
     // vcs:invalidate-cache), resets the key-icon downgrades, and re-runs
@@ -1496,10 +1512,7 @@ export function useGitAuth({
     setDowngradedHosts(new Set())
     beginRedetect()
     // A pinned host has nothing to re-enumerate and no gate to reopen.
-    if (!hostsEnumerable) {
-      setDetectionNonce((n) => n + 1)
-      return
-    }
+    if (!hostsEnumerable) return
     setHostsReloadNonce((n) => n + 1)
   }, [beginRedetect, invalidateMainCache, hostsEnumerable])
 
@@ -1507,12 +1520,11 @@ export function useGitAuth({
   // clears the card, flushes main's CLI cache, and re-runs detection. The
   // backend re-runs the cold-read trust refresh automatically on the next
   // TLS-classified failure, so a CA installed mid-session is picked up without
-  // an app restart. Bumps detectionNonce directly (unlike reloadDetection's
-  // hostsReady round-trip) so it works for host-less providers (GitHub) too.
+  // an app restart. Unlike reloadDetection it doesn't re-enumerate hosts, so
+  // it works for host-less providers (GitHub) too.
   const retryUnreachable = useCallback(() => {
     invalidateMainCache()
     beginRedetect()
-    setDetectionNonce((n) => n + 1)
   }, [beginRedetect, invalidateMainCache])
 
   // Track which host this block authenticated against, and watch for another
@@ -1623,6 +1635,9 @@ export function useGitAuth({
   useEffect(() => {
     if (!cliRenewable || restoreCheckPending) return
     if (expiry !== "expiring" && expiry !== "expired") return
+    // Checked before the key is taken: a run re-armed since this render reset
+    // this render's sign-in, and the next render decides whether to renew.
+    if (detectionRunRef.current !== detectionRun) return
     const key = `${expiry}#${expiresAt}`
     if (lastCliRenewKeyRef.current === key) return
     lastCliRenewKeyRef.current = key
@@ -1646,6 +1661,7 @@ export function useGitAuth({
     expiry,
     expiresAt,
     userInfo,
+    detectionRun,
     requestCliRenewal,
     applyCliRenewal,
     cliRenewFailure,
@@ -1673,7 +1689,7 @@ export function useGitAuth({
     if (restoredAtMount === undefined) return
     registerOutputs(id, decodeOutputs(restoredAtMount.outputs))
     // Any sign-in, reset or re-detection since bumps one of these.
-    const runId = detectionRunRef.current
+    const runId = detectionRun
     const submit = patSubmitRef.current
     const flow = oauthFlowRef.current
     const current = () =>

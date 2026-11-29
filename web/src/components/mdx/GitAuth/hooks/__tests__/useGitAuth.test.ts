@@ -1613,13 +1613,15 @@ describe("useGitAuth — provider switch mid-validation", () => {
     { result, rerender }: ReturnType<typeof renderSwitchable>,
     options: Options,
   ) {
+    // One act, so the reset and the new provider render together, as the
+    // click handler's updates do.
     act(() => {
       result.current.cancelOAuth()
       result.current.clearRegisteredOutputs("gitlab")
       result.current.resetAuth()
       result.current.resetDetectionState()
+      rerender({ ...options, provider: PROVIDERS.gitlab })
     })
-    rerender({ ...options, provider: PROVIDERS.gitlab })
   }
 
   /** Every github:validate stays in flight until the test settles it. */

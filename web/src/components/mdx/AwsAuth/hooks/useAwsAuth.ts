@@ -88,9 +88,11 @@ export function useAwsAuth({
     null,
   )
   const [detectionWarning, setDetectionWarning] = useState<string | null>(null)
-  const detectionAttemptedRef = useRef(restored !== undefined)
   // Counter to trigger detection re-run when user clicks "Check again"
   const [detectionAttempt, setDetectionAttempt] = useState(0)
+  // The attempt whose detection has started. A restored sign-in stands in for
+  // attempt 0's.
+  const startedAttemptRef = useRef(restored !== undefined ? 0 : -1)
   // Whether the last detection run found no credentials, valid or not. Drives
   // the hint above the sign-in form.
   const [nothingDetected, setNothingDetected] = useState(false)
@@ -514,8 +516,8 @@ export function useAwsAuth({
 
   // Run credential detection when session is ready
   useEffect(() => {
-    // Skip if detection is disabled or already attempted (for this attempt)
-    if (detectCredentials === false || detectionAttemptedRef.current) {
+    // Skip if detection is disabled or already started for this attempt
+    if (detectCredentials === false || startedAttemptRef.current === detectionAttempt) {
       return
     }
 
@@ -524,10 +526,9 @@ export function useAwsAuth({
       return
     }
 
-    detectionAttemptedRef.current = true
+    startedAttemptRef.current = detectionAttempt
 
     void trySourcesInOrder(detectCredentials).then(applyDetectionOutcome)
-    // detectionAttempt is unread: bumping it is what re-runs this effect.
   }, [detectCredentials, sessionReady, trySourcesInOrder, detectionAttempt, applyDetectionOutcome])
 
   // Watch for block outputs when waiting for a block
@@ -727,9 +728,6 @@ export function useAwsAuth({
     setErrorMessage(null)
     setWarningMessage(null)
     remainingSourcesRef.current = []
-    // Reset the ref so detection effect will run again
-    detectionAttemptedRef.current = false
-    // Increment the attempt counter to trigger the effect to re-run
     setDetectionAttempt((prev) => prev + 1)
   }, [stopSsoPolling])
 
