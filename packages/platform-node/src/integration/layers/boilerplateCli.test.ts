@@ -802,7 +802,21 @@ describe("the cold render, against the vendored boilerplate CLI", () => {
   // template, and `outputs` reached it verbatim, so a value a script
   // published could call `env` or `include` any file.
   describe("gives a template every value as data, never as a template", () => {
-    const VALUES = ['{{ env "HOME" "none" }}', "a {{- b", "c }} d", '{{ "{{" }}', "plain"]
+    /** The file a `shell` value would make, were it run. */
+    const MARKER = path.join(os.tmpdir(), `runbooks-shell-marker-${process.pid}`)
+    const SHELL = `{{ shell "touch" "${MARKER}" }}`
+    const INCLUDE = '{{ include "/etc/hosts" }}'
+    afterEach(() => rmSync(MARKER, { force: true }))
+
+    const VALUES = [
+      '{{ env "HOME" "none" }}',
+      SHELL,
+      INCLUDE,
+      "a {{- b",
+      "c }} d",
+      '{{ "{{" }}',
+      "plain",
+    ]
     const TEMPLATE = {
       "boilerplate.yml": "variables: []\n",
       "v.txt": [
@@ -823,6 +837,7 @@ describe("the cold render, against the vendored boilerplate CLI", () => {
     it("renders each value as written: at the top level, under outputs, in a list, and as a map's key and value", async () => {
       const { out, result } = await render(TEMPLATE, variables)
       if (Result.isFailure(result)) throw new Error(result.failure.message)
+      expect(existsSync(MARKER)).toBe(false)
       const sorted = [...VALUES].sort()
       expect(filesIn(out)["v.txt"]).toBe(
         [
@@ -833,6 +848,25 @@ describe("the cold render, against the vendored boilerplate CLI", () => {
           "",
         ].join("\n"),
       )
+    })
+
+    // A name a value holding `{{` fills in is one the check can't know the
+    // CLI's rendering of, so it is refused before the CLI runs.
+    it.each([
+      ["{{ .A }}.txt", SHELL],
+      ["{{ .A }}.txt", INCLUDE],
+      ["{{ .outputs.b.k }}.txt", SHELL],
+      ["{{ .outputs.b.k }}.txt", INCLUDE],
+    ])("refuses the name %p filled in with %p, running nothing", async (name, value) => {
+      const { root, result } = await render(
+        { "boilerplate.yml": "variables: []\n", [name]: "x\n" },
+        { A: value, outputs: { b: { k: value } } },
+      )
+      expect(Result.isFailure(result) ? result.failure.message : "rendered").toContain(
+        "cannot check before rendering",
+      )
+      expect(readdirSync(root)).toEqual(["template"])
+      expect(existsSync(MARKER)).toBe(false)
     })
   })
 })

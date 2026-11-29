@@ -74,29 +74,15 @@ describe("wasmBoilerplate's renderTemplate", () => {
     await Effect.runPromise(Fiber.interrupt(render))
   })
 
-  it("writes a value with a shell call in it literal, and turns the shell helper off", async () => {
-    // The CLI renders every var-file value as a template, block outputs
-    // included, and auto-confirms `shell` in --non-interactive mode. The
-    // value reaches it with its `{{` escaped, so it is text
-    // (boilerplateCli.test.ts shows the CLI's round trip), and --no-shell
-    // stops a `shell` call the template itself makes.
-    const files: Record<string, string> = {}
-    const { spawner, renderer } = makeRenderer(files)
-    const title = 'Fix typo {{ shell "touch" "/tmp/runbooks-pwned" }}'
-
-    const render = Effect.runPromise(
-      renderer.renderTemplate("/tpl", "/out", { outputs: { fetch_pr: { TITLE: title } } }),
-    )
+  // A value reaches the CLI as text: boilerplateCli.test.ts renders shell
+  // and include values as typed. --no-shell stops a `shell` call the
+  // template itself makes, which --non-interactive runs without asking.
+  it("turns the CLI's shell helper off", async () => {
+    const { spawner, renderer } = makeRenderer()
+    const render = Effect.runFork(renderer.renderTemplate("/tpl", "/out", {}))
     await until(() => spawner.processes.length === 1)
-    const args = spawner.processes[0]!.args
-    const varFile = JSON.parse(files[args[args.indexOf("--var-file") + 1]!]!)
-    expect(varFile.outputs.fetch_pr.TITLE).toBe(
-      'Fix typo {{ "{{" }} shell "touch" "/tmp/runbooks-pwned" }}',
-    )
-    expect(args).toContain("--no-shell")
-
-    spawner.processes[0]!.finish(0)
-    await render
+    expect(spawner.processes[0]!.args).toContain("--no-shell")
+    await Effect.runPromise(Fiber.interrupt(render))
   })
 
   it("fails naming the CLI's path, and saying what the entry point says to do, when it can't run it", async () => {
