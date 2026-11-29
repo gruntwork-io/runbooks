@@ -22,12 +22,12 @@
  */
 import path from "node:path"
 import { Effect, Option } from "effect"
+import { ASSET_SCHEME } from "@runbooks/core/document/assetUrl"
 import type { EngineClient } from "@runbooks/core/protocol"
 import { getContentType } from "@runbooks/core/domain/workspace/file"
 import { FileSystem } from "@runbooks/core/services/FileSystem"
 import { fileResponse } from "./byteRange.ts"
 import { notFound, servedFile } from "./pathGuard.ts"
-import { ASSET_SCHEME } from "./schemes.ts"
 
 /** The folder beside a runbook file that its assets are in. */
 const ASSETS_FOLDER = "assets"

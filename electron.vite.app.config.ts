@@ -9,7 +9,7 @@ import path from "node:path"
 import tailwindcss from "@tailwindcss/vite"
 import { defineConfig } from "electron-vite"
 import type { Plugin } from "vite"
-import { DEV_SERVER_NONCE } from "./packages/app-main/src/contentSecurityPolicy.ts"
+import { DEV_SERVER_NONCE } from "./packages/app-main/src/devServerNonce.ts"
 import { reactWithCompiler } from "./scripts/vite-react.ts"
 
 const ROOT = import.meta.dirname

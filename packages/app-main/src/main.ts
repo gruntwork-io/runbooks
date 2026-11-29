@@ -71,6 +71,7 @@ import {
   shell,
 } from "electron"
 import { Cause, Effect, Fiber, FiberSet, Layer, type Scope, Semaphore } from "effect"
+import { ASSET_SCHEME } from "@runbooks/core/document/assetUrl"
 import { makeInProcessClient } from "@runbooks/core/inProcess"
 import type { EngineServed } from "@runbooks/core/protocol"
 import type { FileSystem } from "@runbooks/core/services/FileSystem"
@@ -114,7 +115,7 @@ import {
   sessionRunbook,
   windowAssetType,
 } from "./runbookAssets.ts"
-import { ASSET_SCHEME, PAGE_SCHEME } from "./schemes.ts"
+import { PAGE_SCHEME } from "./schemes.ts"
 import { INSECURE_SESSION_KEY, insecureSessionKeyOn, safeStorageCipher } from "./sessionCipher.ts"
 import { appBoilerplate } from "./vendoredBoilerplate.ts"
 

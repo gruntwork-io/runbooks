@@ -35,7 +35,7 @@
  */
 import type { WebPreferences } from "electron"
 import { isSessionHost } from "./runbookAssets.ts"
-import { ASSET_SCHEME } from "./schemes.ts"
+import { ASSET_SCHEME } from "@runbooks/core/document/assetUrl"
 
 /** The session of the guests that show a page in a runbook's assets/ folder. */
 export const LOCAL_EMBED_PARTITION = "persist:embed-local"

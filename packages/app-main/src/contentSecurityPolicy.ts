@@ -24,10 +24,8 @@
  * would refuse, and guards no more than that.
  */
 
-import { ASSET_SCHEME } from "./schemes.ts"
-
-/** The nonce Vite's dev server tags its scripts and styles with. */
-export const DEV_SERVER_NONCE = "runbooksDevServer"
+import { ASSET_SCHEME } from "@runbooks/core/document/assetUrl"
+import { DEV_SERVER_NONCE } from "./devServerNonce.ts"
 
 /** The policy for the build's page, or for the dev server's at `devServer`. */
 export function contentSecurityPolicy(devServer: URL | undefined): string {
