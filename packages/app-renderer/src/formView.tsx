@@ -31,9 +31,13 @@ import { CommandEmpty, CommandInput, CommandItem, CommandList, CommandRoot } fro
 import { Effect, Equal, Exit } from "effect"
 import { ChevronDown, ChevronRight, ChevronsUpDown, RotateCcw, X } from "lucide-react"
 import { type ReactNode, useId, useState } from "react"
-import type { BlockView, FieldView, SetValuesResult } from "@runbooks/core/protocol"
+import {
+  type BlockView,
+  type FieldView,
+  fieldLabel,
+  type SetValuesResult,
+} from "@runbooks/core/protocol"
 import { Button } from "@runbooks/ui/button"
-import { fieldLabel } from "./label.ts"
 import { Markdown } from "./markdown.tsx"
 
 /** A form value: what a field holds, and what `SetValues` takes. */

@@ -73,6 +73,25 @@ describe("a form's order", () => {
   })
 })
 
+describe("a required field's message", () => {
+  it("names the field by its label, as the window draws it", () => {
+    const form = formOf(
+      toyFormSpec([
+        field("MRTitle", { required: true }),
+        field("aws_account_name", { required: true }),
+      ]),
+    )
+    expect(fieldErrors(form)).toEqual([
+      ["MRTitle", "MR Title is required"],
+      ["aws_account_name", "AWS Account Name is required"],
+    ])
+    expect(fieldViews(form).map((view) => view.error)).toEqual([
+      "MR Title is required",
+      "AWS Account Name is required",
+    ])
+  })
+})
+
 describe("a hidden field", () => {
   it("is shown, locked, while it has an error, and is not otherwise", () => {
     const form = formOf(
@@ -82,7 +101,7 @@ describe("a hidden field", () => {
         field("name"),
       ]),
     )
-    expect(fieldErrors(form)).toEqual([["token", "token is required"]])
+    expect(fieldErrors(form)).toEqual([["token", "Token is required"]])
     expect(fieldViews(form).map((view) => [view.name, view.readOnly, view.reviewed])).toEqual([
       ["token", "locked", true],
       ["name", undefined, false],

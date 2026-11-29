@@ -98,6 +98,7 @@ import {
   type BlockAction,
   type BlockView,
   type DocumentBlock,
+  fieldLabel,
   type Instruction,
   type LogPage,
   type OutputView,
@@ -116,7 +117,6 @@ import {
   useShown,
 } from "./following.ts"
 import { FormView } from "./formView.tsx"
-import { fieldLabel } from "./label.ts"
 import { InlineMarkdown, linkTarget, Markdown } from "./markdown.tsx"
 import { place } from "./place.ts"
 import { ScriptChange } from "./scriptChange.tsx"
