@@ -720,6 +720,95 @@ describe("detecting a credential", () => {
     expect(log.filter(({ event }) => event._tag === "CredentialStartedOver")).toHaveLength(1)
   })
 
+  describe("with nothing else moving the session", () => {
+    // Agent access on, so the settings watch's first emission moves nothing
+    // (off, it denies approvals in every session, a step of its own): the
+    // step that makes the block its props read done is the one that must
+    // start it.
+    const QUIET = { settings: testSettingsStore({ agentAccess: true }) }
+
+    it("starts once the credential block whose output its props read is ready", async () => {
+      await withCloud(
+        runbookOf(
+          '<CloudLogin id="first" account="111" role="Admin" />',
+          '<CloudLogin id="second" account="{{ .outputs.first.account }}" role="Admin" />',
+        ),
+        {
+          cloud: cloud({
+            detect: (_sources, { pins }) => found(who(pins["account"] ?? "", "Admin")),
+          }),
+        },
+        (rb) =>
+          Effect.gen(function* () {
+            yield* rb.until("first", "Ready")
+            yield* rb.until("second", "Ready")
+          }),
+        QUIET,
+      )
+      expect(movesOf("second")).toEqual(["Detecting", "Ready"])
+      // Blocked while untrusted and waiting for first, then waiting for it alone.
+      expect(statusesOf("second").map((status) => status._tag)).toEqual([
+        "Blocked",
+        "Blocked",
+        "Running",
+        "Done",
+      ])
+    })
+
+    it("starts once the form whose output its props read is submitted", async () => {
+      const config = '<Form id="config">\n```yaml\n- name: account\n  type: string\n```\n</Form>'
+      await withCloud(
+        runbookOf(
+          config,
+          '<CloudLogin id="cloud" account="{{ .outputs.config.account }}" role="Admin" />',
+        ),
+        {
+          cloud: cloud({
+            detect: (_sources, { pins }) => found(who(pins["account"] ?? "", "Admin")),
+          }),
+        },
+        (rb) =>
+          Effect.gen(function* () {
+            yield* rb.set("config", { account: "222" })
+            expect(yield* rb.submit("config")).toEqual({ _tag: "Submitted" })
+            yield* rb.until("cloud", "Ready")
+          }),
+        QUIET,
+      )
+      expect(argsOf("cloud", "detect")[0]?.[1]).toMatchObject({ pins: { account: "222" } })
+      expect(statusesOf("cloud").map((status) => status._tag)).not.toContain("Failed")
+    })
+
+    it("starts, with no false failure, once the form after it whose output its props read is submitted", async () => {
+      const config = '<Form id="config">\n```yaml\n- name: account\n  type: string\n```\n</Form>'
+      await withCloud(
+        runbookOf(
+          '<CloudLogin id="cloud" account="{{ .outputs.config.account }}" role="Admin" />',
+          config,
+        ),
+        {
+          cloud: cloud({
+            detect: (_sources, { pins }) => found(who(pins["account"] ?? "", "Admin")),
+          }),
+        },
+        (rb) =>
+          Effect.gen(function* () {
+            yield* rb.set("config", { account: "222" })
+            expect(yield* rb.submit("config")).toEqual({ _tag: "Submitted" })
+            yield* rb.until("cloud", "Ready")
+          }),
+        QUIET,
+      )
+      // Blocked while untrusted and waiting for config, then waiting for it alone.
+      expect(statusesOf("cloud").map((status) => status._tag)).toEqual([
+        "Blocked",
+        "Blocked",
+        "Running",
+        "Done",
+      ])
+    })
+  })
+
   it("starts over in the step the credential block whose output its props read does, as that block no longer is done", async () => {
     const config =
       '<Form id="config">\n```yaml\n- name: role\n  type: string\n  default: Admin\n```\n</Form>'
