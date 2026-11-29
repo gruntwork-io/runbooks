@@ -485,6 +485,18 @@ describe("the cold render, against the vendored boilerplate CLI", () => {
         "a url it cannot fill in",
         'renders "https://<redacted>@{{ .Host }}/o/r?sshkey=<redacted>", which Runbooks cannot check',
       ],
+      // The userinfo ends at the last `@`: a password may hold one.
+      [
+        "https://user:FAKESECRET1234@FAKESECRET5678@github.com/o/r",
+        "a url whose password holds a `@`",
+        'renders "https://<redacted>@github.com/o/r", which the boilerplate CLI may fetch',
+      ],
+      // A `@` after the first `?` is in the query: all after the `@` is query too.
+      [
+        "https://github.com/o/r?sshkey=FAKESECRET1234@FAKESECRET5678",
+        "a url whose query holds a `@`",
+        'renders "https://<redacted>@<redacted>", which the boilerplate CLI may fetch',
+      ],
     ])(
       "refuses %p, %s, quoting it with its userinfo and each query value redacted",
       async (url, _, says) => {
