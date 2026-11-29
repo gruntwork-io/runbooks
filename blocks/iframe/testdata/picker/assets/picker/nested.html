@@ -1,0 +1,17 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Nested</title>
+  </head>
+  <body>
+    <p>
+      A frame inside the picker. It sets the zone through the picker's window, which the runbook
+      never takes.
+    </p>
+    <script>
+      parent.postMessage({ type: "runbooks:set-outputs", outputs: { zone: "nested" } }, "*")
+      parent.nestedPosted = true
+    </script>
+  </body>
+</html>

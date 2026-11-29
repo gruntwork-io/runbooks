@@ -1,0 +1,31 @@
+# A page that sets outputs
+
+The region picker is a page in the runbook's assets folder. It gets the
+values of the Inputs block below, a sensitive one as `<redacted>`, and the
+region and zone you pick become the Iframe block's outputs, which the
+Command after it reads. The picker frames a page of its own, which tries to
+set the zone too, and can't.
+
+<Inputs id="deploy_config">
+```yaml
+variables:
+  - name: environment
+    type: string
+    description: Environment to deploy
+    default: staging
+  - name: token
+    type: string
+    description: A secret the page never sees
+    sensitive: true
+    default: s3cr3t-t0ken
+```
+</Inputs>
+
+<Iframe id="region_picker" src="./assets/picker/index.html" title="Region picker" height={260} inputsId="deploy_config" outputs={["region", "zone"]} />
+
+<Command
+  id="show_region"
+  env={{ REGION: "{{ .outputs.region_picker.region }}", ZONE: "{{ .outputs.region_picker.zone }}" }}
+  command={`echo "Deploying to $REGION, zone $ZONE"
+test "$REGION/$ZONE" = eu-west-1/b`}
+/>

@@ -16,13 +16,59 @@
  *   the title. A long host loses its start, not its end, so the part that
  *   names the site stays in view. Reload loads `src` again; a site also
  *   has Open in browser.
+ * - A local page talks to the view (`messages.ts`): it gets `values`, the
+ *   values of the forms the block's `inputsId` names, once it has loaded,
+ *   each time they change, and when it asks. An Iframe with outputs is a
+ *   form, which the frame draws below this view, its fields read-only: the
+ *   view sets them from what the page sets, and submits them once the page
+ *   set every one, as today's app takes them with no Submit click. Reload
+ *   resets the form first, so its outputs are withdrawn until the page
+ *   sets them again. A message the view can't take is refused whole, and
+ *   why shows under the page.
  */
-import { useState } from "react"
-import { cssHeight, type IframeProps } from "./block.ts"
+import { useEffect, useRef, useState } from "react"
+import type { BlockStatus } from "@runbooks/blocks-core/status"
+import { PAGE_MESSAGE_CHANNEL, VIEW_MESSAGE_CHANNEL } from "@runbooks/core/document/embedMessages"
+import type { FieldView, ShownView } from "@runbooks/core/protocol"
+import { cssHeight, type IframeProps, outputsOf } from "./block.ts"
+import { inputsMessage, pageMessageOf, showsPage, submitStep } from "./messages.ts"
+
+/** The parts of Electron's `<webview>` element the view uses. */
+interface EmbedWebview extends HTMLElement {
+  /** The guest's URL. Throws until the guest exists. */
+  getURL(): string
+  /** Sends a message to the guest's preload: the relay. */
+  send(channel: string, ...args: ReadonlyArray<unknown>): Promise<void>
+}
+
+/** A webview's `ipc-message` event: what the guest's relay sent with sendToHost. */
+type IpcMessageEvent = Event & { readonly channel: string; readonly args: ReadonlyArray<unknown> }
+
+/** What the view asks the engine for: its form's values, a submit, or a reset. */
+type Request =
+  | { readonly _tag: "SetValues"; readonly values: Readonly<Record<string, string>> }
+  | { readonly _tag: "RunBlock" }
+  | { readonly _tag: "ResetBlock" }
+
+/** The output names `names` holds, one per line. */
+const namesIn = (names: string): ReadonlyArray<string> => (names === "" ? [] : names.split("\n"))
+
+/** The guest's URL, or undefined before it has one. */
+function urlOf(webview: EmbedWebview): string | undefined {
+  try {
+    return webview.getURL()
+  } catch {
+    return undefined
+  }
+}
 
 export function IframeView({
   props,
   assetUrl,
+  values,
+  fields,
+  status,
+  act,
 }: {
   readonly props: IframeProps
   /**
@@ -32,13 +78,102 @@ export function IframeView({
    * gives one for every page the block takes.
    */
   readonly assetUrl: (url: string) => string | undefined
+  /** The values for a local page, as the engine last sent them: absent when it gets none. */
+  readonly values?: ShownView["values"]
+  /** The form's fields, for an Iframe with outputs. */
+  readonly fields?: ReadonlyArray<FieldView>
+  /** The form's status, for an Iframe with outputs. */
+  readonly status?: BlockStatus | undefined
+  readonly act?: (request: Request) => void
 }) {
   const [loaded, setLoaded] = useState(false)
   // Each reload mounts a new guest, which loads `src` again.
   const [loads, setLoads] = useState(0)
+  const [webview, setWebview] = useState<EmbedWebview | null>(null)
+  // What the page set since it loaded, and why the view refused a message.
+  const [set, setSet] = useState<Readonly<Record<string, string>>>({})
+  const [refused, setRefused] = useState<string>()
+  // Whether a submit waits on what the page set, and whether a reset of a
+  // done form has yet to reach the view.
+  const submitting = useRef(false)
+  const resetting = useRef(false)
   const source = props.src
   const url = source.kind === "web" ? source.url : assetUrl(source.src)
   const named = props.title !== undefined && props.title !== ""
+  // The frame decodes the props at each draw, so the effects key the names on their text.
+  const names = outputsOf(props).join("\n")
+  const form = names !== ""
+  // Only a local page talks to the view: a site's guest has no relay.
+  const page = source.kind === "assets" ? url : undefined
+
+  // The page gets the values once it has loaded, each time they change, and when it asks.
+  useEffect(() => {
+    if (webview === null || page === undefined || values === undefined) return
+    const send = () => {
+      if (!showsPage(urlOf(webview), page)) return
+      webview.send(VIEW_MESSAGE_CHANNEL, inputsMessage(values)).catch((error: unknown) => {
+        setRefused(`Couldn't send the values to the page: ${String(error)}`)
+      })
+    }
+    send()
+    webview.addEventListener("dom-ready", send)
+    const onMessage = (event: Event) => {
+      const { channel, args } = event as IpcMessageEvent
+      if (channel === PAGE_MESSAGE_CHANNEL && showsPage(urlOf(webview), page)) {
+        if (pageMessageOf(args[0], namesIn(names))?.kind === "get-inputs") send()
+      }
+    }
+    webview.addEventListener("ipc-message", onMessage)
+    return () => {
+      webview.removeEventListener("dom-ready", send)
+      webview.removeEventListener("ipc-message", onMessage)
+    }
+  }, [webview, page, values, names])
+
+  // What the page sets goes in the form's fields, and is refused whole when the view can't take it.
+  useEffect(() => {
+    if (webview === null || page === undefined) return
+    const onMessage = (event: Event) => {
+      const { channel, args } = event as IpcMessageEvent
+      if (channel !== PAGE_MESSAGE_CHANNEL || !showsPage(urlOf(webview), page)) return
+      const message = pageMessageOf(args[0], namesIn(names))
+      if (message === undefined || message.kind === "get-inputs") return
+      if (message.kind === "invalid") {
+        setRefused(message.error)
+        return
+      }
+      setRefused(undefined)
+      if (Object.keys(message.outputs).length === 0) return
+      setSet((earlier) => ({ ...earlier, ...message.outputs }))
+      submitting.current = true
+      act?.({ _tag: "SetValues", values: message.outputs })
+    }
+    webview.addEventListener("ipc-message", onMessage)
+    return () => webview.removeEventListener("ipc-message", onMessage)
+  }, [webview, page, names, act])
+
+  // Once the form holds every value the page set, it is submitted: there is no Submit to click.
+  useEffect(() => {
+    if (resetting.current && status?._tag !== "Done") resetting.current = false
+    if (!submitting.current) return
+    const declared = namesIn(names)
+    const step = submitStep({ declared, set, fields, status, resetting: resetting.current })
+    if (step === "wait") return
+    submitting.current = false
+    if (step === "submit") act?.({ _tag: "RunBlock" })
+  }, [names, set, fields, status, act])
+
+  const reload = () => {
+    // The form's outputs are withdrawn until the page sets them again.
+    if (form) {
+      resetting.current = status?._tag === "Done"
+      submitting.current = false
+      act?.({ _tag: "ResetBlock" })
+    }
+    setSet({})
+    setRefused(undefined)
+    setLoads((count) => count + 1)
+  }
   return (
     <div className="mb-5 overflow-hidden rounded-md border border-zinc-300">
       <div className="flex items-center gap-2 border-b border-zinc-300 bg-zinc-100 px-3 py-1.5 text-sm text-zinc-600">
@@ -61,7 +196,7 @@ export function IframeView({
           <button
             type="button"
             className="shrink-0 cursor-pointer hover:text-zinc-900"
-            onClick={() => setLoads((count) => count + 1)}
+            onClick={reload}
           >
             Reload
           </button>
@@ -86,6 +221,7 @@ export function IframeView({
         // lays its page out with display: flex, so display is left alone.
         <webview
           key={loads}
+          ref={(element) => setWebview(element as EmbedWebview | null)}
           src={url}
           title={named ? props.title : source.location}
           className="w-full bg-white"
@@ -103,6 +239,13 @@ export function IframeView({
           >
             Load page
           </button>
+        </div>
+      )}
+      {refused === undefined ? null : (
+        <div className="border-t border-zinc-300 px-3 py-2 text-sm">
+          <p role="alert" className="m-0 text-red-700">
+            {refused}
+          </p>
         </div>
       )}
     </div>

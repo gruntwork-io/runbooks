@@ -11,8 +11,12 @@
  * The old app's checks, from electron/e2e/iframe.spec.ts: the gate before
  * the page loads, the location in the title bar, Reload once loaded, and
  * Open in browser. Its checks of a loaded page (focus, new windows,
- * dialogs, navigation) are embeds.spec.ts's; its messages come with a
- * page's values (row 4d2).
+ * dialogs, navigation) are embeds.spec.ts's. Those of
+ * electron/e2e/iframe-messaging.spec.ts are the picker's: the page gets
+ * the Inputs values, and again once they change; what it sets becomes the
+ * block's outputs; and a frame inside it sets none. With this version's
+ * changes: a sensitive value reaches the page `<redacted>`, the outputs
+ * come once the page set every one, and Reload withdraws them.
  *
  * Runs against the build in app-out/: `just app-test-e2e` builds it first.
  */
@@ -20,7 +24,8 @@ import fs from "node:fs"
 import path from "node:path"
 import type { ElectronApplication, Page } from "@playwright/test"
 import { readFromMain, runInMain } from "../electron/e2e/main-process.ts"
-import { expect, test } from "./fixtures.ts"
+import { inGuest } from "../electron/e2e/webview-guests.ts"
+import { expect, test, trust } from "./fixtures.ts"
 
 const testdata = (name: string) =>
   fs.realpathSync(path.join(import.meta.dirname, "..", "blocks", "iframe", "testdata", name))
@@ -179,6 +184,74 @@ test.describe("Iframe in the window", () => {
     expect(app.windows()).toHaveLength(1)
   })
 
+  test("picker: the page gets the values, a secret redacted, and sets the outputs, which come once it set each; a frame inside it sets none, and Reload withdraws them", async ({
+    launch,
+  }) => {
+    const { app, page } = await launch({ args: [testdata("picker")] })
+    await trust(page)
+    const picker = blockOf(page, "region_picker")
+    const status = picker.locator(".block-status")
+    const field = (label: string) => picker.getByRole("textbox", { name: new RegExp(`^${label}`) })
+    const inPicker = <T>(code: string) =>
+      inGuest<T>(app, /^runbook-asset:\/\/[^/]+\/picker\/index\.html$/, code)
+    const sent = () => inPicker<string>('document.getElementById("inputs").textContent')
+    const pick = (selector: string) => inPicker(`document.querySelector('${selector}').click()`)
+
+    // A form step whose fields only the page sets.
+    await expect(status).toHaveText("Needs input: Region, Zone")
+    await expect(picker.getByText("(set above)")).toHaveCount(2)
+    await picker.getByRole("button", { name: "Load page" }).click()
+    await expect.poll(sent).toBe('{"environment":"staging","token":"<redacted>"}')
+
+    // The nested frame posts first, so had it got through, its zone would be there first.
+    await expect.poll(() => inPicker("window.nestedPosted === true")).toBe(true)
+    await pick('[data-region="eu-west-1"]')
+    await expect(field("Region")).toHaveValue("eu-west-1")
+    await expect(field("Zone")).toHaveValue("")
+    await expect(status).toHaveText("Needs input: Zone")
+
+    // The last output the page sets submits the form, with no click on Submit.
+    await pick('[data-zone="b"]')
+    await expect(status).toHaveText("Done")
+    await expect(field("Zone")).toHaveValue("b")
+    const show = blockOf(page, "show_region")
+    await show.getByRole("button", { name: "Run" }).click()
+    await expect(show.locator(".block-status")).toHaveText("Done")
+    await expect(show).toContainText("Deploying to eu-west-1, zone b")
+
+    // The page gets the values again once they change.
+    const config = blockOf(page, "deploy_config")
+    await config.getByRole("textbox", { name: /^Environment/ }).fill("production")
+    await config.getByRole("button", { name: "Submit" }).click()
+    await expect.poll(sent).toBe('{"environment":"production","token":"<redacted>"}')
+    // And when it asks.
+    await inPicker(
+      'document.getElementById("inputs").textContent = "asked"; parent.postMessage({ type: "runbooks:get-inputs" }, "*")',
+    )
+    await expect.poll(sent).toBe('{"environment":"production","token":"<redacted>"}')
+
+    // A message the view can't take is refused whole, and why shows under the page.
+    await inPicker(
+      'parent.postMessage({ type: "runbooks:set-outputs", outputs: { region: "us-east-1", zone: 7 } }, "*")',
+    )
+    await expect(picker.getByRole("alert")).toHaveText(
+      'The page set output "zone" to a number. Outputs must be strings.',
+    )
+    await expect(field("Region")).toHaveValue("eu-west-1")
+
+    // Reload withdraws the outputs, keeps the values, and the new page sets them again.
+    await picker.getByRole("button", { name: "Reload" }).click()
+    await expect(status).toHaveText("Ready")
+    await expect(picker.getByRole("alert")).toHaveCount(0)
+    await expect.poll(sent).toBe('{"environment":"production","token":"<redacted>"}')
+    await pick('[data-region="us-east-1"]')
+    await expect(field("Region")).toHaveValue("us-east-1")
+    await expect(status).toHaveText("Ready")
+    await pick('[data-zone="a"]')
+    await expect(status).toHaveText("Done")
+    await expect(field("Zone")).toHaveValue("a")
+  })
+
   test("misconfigured: each error in the frame's place, and the runbook's other blocks", async ({
     launch,
   }) => {
@@ -197,7 +270,13 @@ test.describe("Iframe in the window", () => {
       "it is a URL or a path as written, and can't read a value",
     )
     await expect(errorsOf("bad_height")).toContainText("the `height` prop of <Iframe>")
-    await expect(errorsOf("with_outputs")).toContainText("a page's outputs make <Iframe> a form")
+    await expect(errorsOf("site_outputs")).toContainText(
+      "the `src` prop of <Iframe>: a page that sets outputs is one in the runbook's assets folder",
+    )
+    await expect(errorsOf("twice")).toContainText("each output named once")
+    await expect(errorsOf("not_a_list")).toContainText(
+      "a list of the names of the outputs the page sets",
+    )
     // Nothing of a misconfigured frame is drawn: no gate, no link.
     await expect(blockOf(page, "plain_http").getByText(GATE)).toHaveCount(0)
 

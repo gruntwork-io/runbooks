@@ -2,13 +2,15 @@ import { describe, expect, it } from "bun:test"
 import { Schema } from "effect"
 import { renderToStaticMarkup } from "react-dom/server"
 import { assetUrl } from "@runbooks/core/document/assetUrl"
-import { iframe } from "./block.ts"
+import { iframeForm, iframePage } from "./block.ts"
 import { IframeView } from "./View.tsx"
 
 // What Iframe's view draws from its props before the person loads the page.
-// Loading and reloading it, which need a click, are e2e/iframe.spec.ts's.
+// Loading and reloading it, which need a click, and what it says to its
+// page, are e2e/iframe.spec.ts's; the rules of what it says are
+// messages.test.ts's.
 
-const decodeProps = Schema.decodeUnknownSync(iframe.props)
+const decodeProps = Schema.decodeUnknownSync(iframePage.props)
 
 /** The window's asset URLs for the session `s1` (the frame binds the core's `assetUrl`). */
 const ASSET = (url: string) => assetUrl(url, "s1")
@@ -64,6 +66,24 @@ describe("Iframe's view", () => {
       "Runbooks serves no file at this path in the runbook&#x27;s assets folder.",
     )
     expect(html).not.toContain("Load page")
+  })
+
+  it("draws a page that sets outputs as any local page, and nothing the page has yet to refuse", () => {
+    const props = Schema.decodeUnknownSync(iframeForm.props)({
+      src: "./assets/picker/index.html",
+      title: "Picker",
+      outputs: ["region"],
+    })
+    const html = renderToStaticMarkup(
+      <IframeView
+        props={props}
+        assetUrl={ASSET}
+        status={{ _tag: "NeedsInput", fields: ["region"] }}
+        act={() => {}}
+      />,
+    )
+    expect(html).toBe(drawn({ src: "./assets/picker/index.html", title: "Picker" }))
+    expect(html).not.toContain('role="alert"')
   })
 
   it("draws no title when it has none, or an empty one", () => {

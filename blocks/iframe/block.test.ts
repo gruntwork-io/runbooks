@@ -13,12 +13,14 @@ import { testSessionStore } from "@runbooks/core/test-utils/TestSessionStore"
 import { testSettingsStore } from "@runbooks/core/test-utils/TestSettingsFile"
 import { makeTestSpawner } from "@runbooks/core/test-utils/TestSpawner"
 import { TOY_REGISTRY } from "@runbooks/core/test-utils/toyRegistry"
-import { cssHeight, iframe, type IframeProps } from "./block.ts"
+import { cssHeight, iframe, iframeForm, iframePage, type IframeProps } from "./block.ts"
 
 // Iframe through the engine, as a window sees it: the real parser and the
-// real session, over an in-memory file system. A display block gives the
-// runbook nothing and has no lifecycle, so what there is to see is what the
-// document says of it, the props it sends the view, and its errors.
+// real session, over an in-memory file system. Without outputs it is a
+// display block, which gives the runbook nothing and has no lifecycle, so
+// what there is to see is what the document says of it, the props it sends
+// the view, and its errors. With them it is a form whose fields its view
+// sets, as the window does with what the page sets.
 
 const RUNBOOK = "/rb/runbook.mdx"
 const REGISTRY = { ...TOY_REGISTRY, Iframe: iframe }
@@ -30,6 +32,11 @@ interface Opened {
   readonly view: (block: string) => Effect.Effect<BlockView, unknown>
   /** The session as the window is sent it. */
   readonly session: Effect.Effect<SessionView, unknown>
+  /** The window's client, and the session's id. */
+  readonly client: Effect.Success<ReturnType<typeof makeInProcessClient>>
+  readonly id: SessionView["session"]
+  /** Trusts the runbook, as the person does. */
+  readonly trust: Effect.Effect<void, unknown>
 }
 
 /** An untrusted session of `runbook`: a display block needs no trust to be drawn. */
@@ -46,6 +53,9 @@ const opened = <A>(runbook: string, use: (s: Opened) => Effect.Effect<A, unknown
           document,
           view: (block) => client.GetBlock({ session, block: blockId(block) }),
           session: client.GetSession({ session }),
+          client,
+          id: session,
+          trust: Effect.asVoid(client.TrustSession({ session, hash: open.session.trust.hash })),
         })
       }).pipe(
         Effect.provide(
@@ -82,7 +92,7 @@ const errorsIn = (runbook: string) =>
 const refusals = async (attributes: string) =>
   (await errorsIn(`<Iframe ${attributes} />`)).map(([, , message]) => message)
 
-const decodeProps = Schema.decodeUnknownSync(iframe.props)
+const decodeProps = Schema.decodeUnknownSync(iframePage.props)
 
 describe("Iframe", () => {
   it("sends the window its props as written, and has no status and nothing to do", async () => {
@@ -233,16 +243,152 @@ describe("Iframe", () => {
     })
   })
 
-  it("is a configuration error with outputs, which would make it a form, and checks their names", async () => {
+  it("is a form with outputs: a required field for each, which only its view sets, and each output is its field's value", async () => {
+    const runbook =
+      '<Iframe id="picker" src="./assets/picker/index.html" title="Picker" height={220} outputs={["region", "zone"]} />'
+    const { block, fields } = await opened(runbook, ({ document, view }) =>
+      Effect.map(view("picker"), (got) => ({ block: document.blocks[0], fields: got.fields })),
+    )
+    expect(block).toMatchObject({
+      _tag: "Configured",
+      tag: "Iframe",
+      block: "Iframe",
+      class: "form",
+      step: true,
+      effects: [],
+      props: {
+        src: "./assets/picker/index.html",
+        title: "Picker",
+        height: 220,
+        outputs: ["region", "zone"],
+      },
+    })
     expect(
-      await refusals('id="picker" src="./assets/picker/index.html" outputs={["region"]}'),
+      fields?.map((f) => [f.name, f.type, f.required, f.sensitive, f.readOnly, f.value]),
     ).toEqual([
-      "the `outputs` prop of <Iframe>: a page's outputs make <Iframe> a form, and this version of Runbooks shows an Iframe only as a page that gives the runbook nothing: remove `outputs`",
+      ["region", "string", true, false, "view", undefined],
+      ["zone", "string", true, false, "view", undefined],
     ])
-    expect(await refusals('src="./assets/picker/index.html" outputs={["2region"]}')).toEqual([
+    const props = Schema.decodeUnknownSync(iframeForm.props)({
+      src: "./assets/p.html",
+      outputs: ["region", "zone"],
+    })
+    expect(iframeForm.outputs(props)).toEqual({
+      region: { field: "region" },
+      zone: { field: "zone" },
+    })
+    expect(iframeForm.step).toBeUndefined()
+    // The chooser takes `[]` to the page, and the form's schema holds to it too.
+    expect(() =>
+      Schema.decodeUnknownSync(iframeForm.props)({ src: "./assets/p.html", outputs: [] }),
+    ).toThrow()
+  })
+
+  it("is a display block with outputs={[]}, or none, and a form only with a list that names one", async () => {
+    const classes = (runbook: string) =>
+      opened(runbook, ({ document }) =>
+        Effect.succeed(document.blocks.map((b) => (b._tag === "Configured" ? b.class : b._tag))),
+      )
+    expect(
+      await classes(
+        [
+          '<Iframe src="./assets/a.html" />',
+          '<Iframe src="./assets/a.html" outputs={[]} />',
+          '<Iframe id="p" src="./assets/a.html" outputs={["region"]} />',
+        ].join("\n\n"),
+      ),
+    ).toEqual(["display", "display", "form"])
+  })
+
+  it("refuses outputs for a site, a name written twice or by another rule, and outputs that are no list", async () => {
+    expect(await refusals('id="picker" src="https://example.com/" outputs={["region"]}')).toEqual([
+      "the `src` prop of <Iframe>: a page that sets outputs is one in the runbook's assets folder, whose path starts with ./assets/: a site's page can't give the runbook values",
+    ])
+    expect(
+      await refusals('id="picker" src="./assets/p.html" outputs={["region", "zone", "region"]}'),
+    ).toEqual([
+      'the `outputs` prop of <Iframe>: each output named once: "region" is written more than once',
+    ])
+    expect(await refusals('id="picker" src="./assets/p.html" outputs={["2region"]}')).toEqual([
       "the `outputs` prop of <Iframe>: an output's name is letters, digits and underscores, starting with a letter or an underscore (at 0)",
     ])
-    expect(await refusals('src="./assets/picker/index.html" outputs={[]}')).toEqual([])
+    for (const written of [`"region"`, "3", "{ region: true }"])
+      expect(await refusals(`src="./assets/p.html" outputs={${written}}`)).toEqual([
+        'the `outputs` prop of <Iframe>: a list of the names of the outputs the page sets, such as outputs={["region"]}',
+      ])
+  })
+
+  it("needs an id with outputs, as every form does, and none without", async () => {
+    const errors = await errorsIn('<Iframe src="./assets/p.html" outputs={["region"]} />')
+    expect(errors.map(([code]) => code)).toEqual(["missingId"])
+    expect(await errorsIn('<Iframe src="./assets/p.html" />')).toEqual([])
+  })
+
+  it("takes the page's values as the person's window sets them, and is done once submitted; a reset withdraws its outputs, and an agent sets none", async () => {
+    const runbook = '<Iframe id="picker" src="./assets/p.html" outputs={["region", "zone"]} />'
+    await opened(runbook, ({ client, id, trust, view }) =>
+      Effect.gen(function* () {
+        yield* trust
+        const picker = { session: id, block: blockId("picker") }
+        const outputs = Effect.map(client.GetOutputs({ session: id }), (all) => all["picker"])
+        yield* client.SetValues({ ...picker, values: { region: "eu-west-1" } })
+        expect((yield* view("picker")).status).toEqual({ _tag: "NeedsInput", fields: ["zone"] })
+        expect(yield* client.RunBlock(picker)).toEqual({
+          _tag: "Refused",
+          reason: { _tag: "NeedsInput", fields: ["zone"] },
+        })
+        // The page's empty value is no value: today's app took it as one.
+        yield* client.SetValues({ ...picker, values: { zone: "" } })
+        expect((yield* view("picker")).status).toMatchObject({ _tag: "NeedsInput" })
+        yield* client.SetValues({ ...picker, values: { zone: "b" } })
+        expect((yield* view("picker")).status).toEqual({ _tag: "Idle" })
+        expect(yield* outputs).toBeUndefined()
+        expect(yield* client.RunBlock(picker)).toMatchObject({ _tag: "Submitted" })
+        expect(yield* outputs).toEqual({
+          region: { _tag: "Shown", value: "eu-west-1" },
+          zone: { _tag: "Shown", value: "b" },
+        })
+        // Once done, what the page sets again is its outputs at once.
+        yield* client.SetValues({ ...picker, values: { zone: "c" } })
+        expect((yield* outputs)?.["zone"]).toEqual({ _tag: "Shown", value: "c" })
+        // The view's Reload resets it: its outputs go, and the values stay for the page to set again.
+        yield* client.ResetBlock(picker)
+        expect(yield* outputs).toBeUndefined()
+        const reset = yield* view("picker")
+        expect(reset.status).toEqual({ _tag: "Idle" })
+        expect(reset.fields?.map((f) => f.value)).toEqual([
+          { _tag: "Shown", value: "eu-west-1" },
+          { _tag: "Shown", value: "c" },
+        ])
+      }),
+    )
+  })
+
+  it("sends a local page's view the values of the forms it reads, a sensitive one <redacted>, and a site's none", async () => {
+    const runbook = [
+      '<Form id="config">',
+      "```yaml",
+      "- name: env",
+      "  type: string",
+      "  default: staging",
+      "- name: token",
+      "  type: string",
+      "  sensitive: true",
+      "  default: s3cr3t",
+      "```",
+      "</Form>",
+      '<Iframe src="./assets/a.html" inputsId="config" />',
+      '<Iframe src="https://example.com/" inputsId="config" />',
+      '<Iframe id="picker" src="./assets/p.html" inputsId="config" outputs={["region"]} />',
+      '<Iframe src="./assets/a.html" />',
+    ].join("\n\n")
+    const shown = await opened(runbook, ({ session }) => Effect.map(session, (got) => got.shown))
+    const sent = shown.flatMap((s) => (s.values === undefined ? [] : [[s.index, s.values]]))
+    expect(sent).toEqual([
+      [1, { env: "staging", token: "<redacted>" }],
+      [3, { env: "staging", token: "<redacted>" }],
+    ])
+    expect(JSON.stringify(shown)).not.toContain("s3cr3t")
   })
 
   it("shows nothing written inside it, so a block there is an error at that block", async () => {
@@ -314,7 +460,26 @@ describe("Iframe", () => {
       { src: "https://EXAMPLE.com/a/../b" },
     ]) {
       const decoded: IframeProps = decodeProps(props)
-      expect(Schema.encodeSync(iframe.props)(decoded)).toEqual(props)
+      expect(Schema.encodeSync(iframePage.props)(decoded)).toEqual(props)
     }
+    const form = { src: "./assets/a.html", title: "A", outputs: ["region"] }
+    expect(
+      Schema.encodeSync(iframeForm.props)(Schema.decodeUnknownSync(iframeForm.props)(form)),
+    ).toEqual(form)
+  })
+
+  it("chooses its block by the shape of outputs as written, and nothing else", () => {
+    for (const [outputs, chosen] of [
+      [undefined, iframePage],
+      [[], iframePage],
+      ["region", iframePage],
+      [{ 0: "region", length: 1 }, iframePage],
+      [["region"], iframeForm],
+      [[7], iframeForm],
+    ] as const)
+      expect([outputs, iframe.choose({ src: "https://x.example/", outputs })]).toEqual([
+        outputs,
+        chosen,
+      ])
   })
 })

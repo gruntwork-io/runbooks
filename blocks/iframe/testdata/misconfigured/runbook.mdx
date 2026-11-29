@@ -14,10 +14,14 @@ shows its error in its place.
 
 <Iframe id="bad_height" src="https://example.com/" height="calc(100vh - 10px)" />
 
-A page's outputs would make the frame a form, which this version doesn't
-show:
+Only a page in the runbook's assets folder sets outputs, each named once,
+and `outputs` is a list of their names:
 
-<Iframe id="with_outputs" src="./assets/picker/index.html" outputs={["region"]} />
+<Iframe id="site_outputs" src="https://example.com/" outputs={["region"]} />
+
+<Iframe id="twice" src="./assets/picker/index.html" outputs={["region", "region"]} />
+
+<Iframe id="not_a_list" src="./assets/picker/index.html" outputs="region" />
 
 <Inputs id="config">
 ```yaml

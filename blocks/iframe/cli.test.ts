@@ -38,9 +38,9 @@ const runbooksTest = (runbook: string) => {
 }
 
 describe("runbooks test, on Iframe's testdata", () => {
-  const RUNBOOKS = ["misconfigured", "pages"]
+  const RUNBOOKS = ["misconfigured", "pages", "picker"]
 
-  it("finds the two runbooks", () => {
+  it("finds the three runbooks", () => {
     expect(nodeFs.readdirSync(TESTDATA).sort()).toEqual(RUNBOOKS)
   })
 
