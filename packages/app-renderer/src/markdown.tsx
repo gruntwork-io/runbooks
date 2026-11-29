@@ -239,7 +239,8 @@ function definitionsIn(tree: TreeNode): Walk["definitions"] {
 
 /**
  * The ids of the blocks the walk draws a frame for: each block that is not
- * inside a misconfigured one, whose children it draws none of.
+ * inside a misconfigured one, whose children it draws none of, unless it
+ * is a display block, which shows its markdown under its errors.
  */
 export function framedIn(tree: TreeNode, blocks: DocumentView["blocks"]): ReadonlySet<string> {
   const found = new Set<string>()
@@ -248,7 +249,7 @@ export function framedIn(tree: TreeNode, blocks: DocumentView["blocks"]): Readon
     if (part.type === "block") {
       const block = blocks[part.index]
       if (block?.id !== undefined) found.add(block.id)
-      if (block?._tag === "Misconfigured") return
+      if (block?._tag === "Misconfigured" && block.class !== "display") return
     }
     node.children?.forEach(visit)
   }
