@@ -42,25 +42,36 @@ const isControl = (char: string): boolean => {
   return code < 0x20 || (code >= 0x7f && code <= 0x9f)
 }
 
-/** `text` with each whitespace character a space, and every other control character gone. */
+/** Whether `char` is a format character (`\p{Cf}`): a zero-width space, or a bidi override that reorders a line. */
+const isFormat = (char: string): boolean => /\p{Cf}/u.test(char)
+
+/** `text` with each whitespace character a space, and every other control or format character gone. */
 const withoutControls = (text: string): string =>
-  Array.from(text, (char) => (/\s/.test(char) ? " " : isControl(char) ? "" : char)).join("")
+  Array.from(text, (char) =>
+    /\s/.test(char) ? " " : isControl(char) || isFormat(char) ? "" : char,
+  ).join("")
+
+/** `text` with no whitespace, control or format character: what a secret check compares. */
+const bare = (text: string): string =>
+  Array.from(text)
+    .filter((char) => !/\s/.test(char) && !isControl(char) && !isFormat(char))
+    .join("")
 
 /**
  * An error's own words, fit to show the person. A client's error carries
  * the host's answer as it came, and `runbooks test` prints it to a
- * terminal, so its control characters go (`withoutControls`). A host can
- * echo the token it was sent (fetch, too, quotes a header it refuses), so
- * words that hold `secret` are not shown at all, each compared without
- * its controls: a control the host put inside the token, or one the
- * token held, hides nothing. Other tokens' shapes are redacted, and the
- * rest is put on one line and cut to MAX_QUOTED, after the whole was
- * scanned.
+ * terminal, so its control and format characters go (`withoutControls`).
+ * A host can echo the token it was sent (fetch, too, quotes a header it
+ * refuses), so words that hold `secret` are not shown at all, both
+ * compared `bare`: a space, line break, control or zero-width character
+ * the host put inside the token, or one the token held, hides nothing.
+ * Other tokens' shapes are redacted, and the rest is put on one line and
+ * cut to MAX_QUOTED, after the whole was scanned.
  */
 const quoted = (message: string, secret: string | undefined): string => {
   const shown = withoutControls(message)
-  const hidden = secret === undefined ? "" : withoutControls(secret)
-  if (hidden !== "" && shown.includes(hidden))
+  const hidden = secret === undefined ? "" : bare(secret)
+  if (hidden !== "" && bare(message).includes(hidden))
     return "(what it said held a secret the app sent it, so the app does not show it)"
   const line = redactSecrets(shown).replace(/\s+/g, " ").trim()
   return line.length > MAX_QUOTED ? `${line.slice(0, MAX_QUOTED)}…` : line
