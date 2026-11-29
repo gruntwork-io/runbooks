@@ -145,6 +145,7 @@ The `prefilledPullRequest*` props fill a merge request's fields too.
 - `env` (object): environment variables the block runs with, by name. See [Setting variables with env](/authoring/blocks/command/#setting-variables-with-env).
 - `inputsId` (string | string[]): ID of an [Inputs](/authoring/blocks/inputs/) block, or an array of IDs. The block waits until each one's form has no errors. Its values don't fill this block's form yet: see [What changed](#what-changed).
 - `dependsOn` (string | string[]): ID of a block, or an array of IDs, that must be done before the block can run, such as the block that makes the changes.
+- `showWhenBlock` (`{ id: string, status: string | string[] }`): show this block only while another block's latest run ended with `status`: `success`, `warn` or `fail`, or a list of them, such as `showWhenBlock={{ id: "plan", status: "success" }}`. `id` names any block that runs. It makes no wait. While it's hidden, the block isn't a step of the runbook's progress, and neither you nor an agent can run it. See [Show a block after another one's result](/authoring/blocks/showwhen/#show-a-block-after-another-ones-result).
 - `autoCollapse` (boolean): whether the block folds down to its title once it's done. Defaults to `false`. See [Folding done blocks](/authoring/blocks/#folding-done-blocks).
 
 #### Deprecated props

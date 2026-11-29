@@ -84,6 +84,14 @@ describe("GitPullRequest's props", () => {
     ).not.toEqual([])
   })
 
+  it("takes showWhenBlock, as every task does", () => {
+    expect(
+      errorsOf(
+        `${CLONE}<GitPullRequest id="pr" title="Open" repository="infra" showWhenBlock={{ id: "infra", status: "success" }} />`,
+      ),
+    ).toEqual([])
+  })
+
   it("is in a registry with nothing wrong", () => {
     expect(registryProblems(REGISTRY)).toEqual([])
   })
