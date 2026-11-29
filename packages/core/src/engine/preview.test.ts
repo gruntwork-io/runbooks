@@ -3,6 +3,7 @@ import { Effect, Fiber, Layer, Option, Schema, Stream } from "effect"
 import { BlockId } from "@runbooks/blocks-core/contract"
 import { RenderError } from "../errors/index.ts"
 import { BoilerplateRenderer } from "../services/BoilerplateRenderer.ts"
+import type { RenderBounds } from "../services/WasmRuntime.ts"
 import { FileSystem } from "../services/FileSystem.ts"
 import { testCredentialProviders } from "../test-utils/TestCredentialProviders.ts"
 import { testFileSystem } from "../test-utils/TestFileSystem.ts"
@@ -23,13 +24,13 @@ const RUNBOOK = "/rb/runbook.mdx"
 const blockId = Schema.decodeSync(BlockId)
 
 /**
- * Each render the engine asked for: its template and variables, the time
- * limit it gave, and whether the render was interrupted.
+ * Each render the engine asked for: its template and variables, the bounds
+ * it gave, and whether the render was interrupted.
  */
 interface Call {
   readonly template: string
   readonly variables: Readonly<Record<string, unknown>>
-  readonly timeLimitMillis: number | undefined
+  readonly bounds: RenderBounds
   interrupted: boolean
 }
 
@@ -50,9 +51,10 @@ const fakeRender = (template: string, variables: Readonly<Record<string, unknown
 
 /**
  * Runs `program` against an engine over `runbook` whose previews render with
- * `render` (`fakeRender` by default), each call noted in `calls`. A render
- * past the time limit the engine gives is stopped, as the WASM runtime
- * stops one (NodeWasmRuntime).
+ * `render` (`fakeRender` by default), each call noted in `calls`. Within
+ * the bounds the engine gives, as the WASM runtime does (NodeWasmRuntime),
+ * a render past the time limit is stopped, and a text is cut to the most
+ * characters given back, with its whole length.
  */
 const withPreviews = <A, E>(
   runbook: string,
@@ -64,33 +66,26 @@ const withPreviews = <A, E>(
     Effect.sync(() => fakeRender(template, variables)),
 ): Promise<A> => {
   const calls: Call[] = []
-  const noted = (
-    template: string,
-    variables: Readonly<Record<string, unknown>>,
-    timeLimitMillis?: number,
-  ): Effect.Effect<string, RenderError> =>
+  const noted: RenderPreview = (template, variables, bounds) =>
     Effect.suspend(() => {
-      const call: Call = { template, variables, timeLimitMillis, interrupted: false }
+      const call: Call = { template, variables, bounds, interrupted: false }
       calls.push(call)
-      const rendering = render(template, variables).pipe(
+      return render(template, variables).pipe(
         Effect.onInterrupt(() =>
           Effect.sync(() => {
             call.interrupted = true
           }),
         ),
+        Effect.timeoutOption(bounds.timeLimitMillis),
+        Effect.flatMap(
+          Option.match({
+            onNone: () =>
+              Effect.fail(new RenderError({ message: "took too long", tookTooLong: true })),
+            onSome: (text) =>
+              Effect.succeed({ text: text.slice(0, bounds.maxChars), length: text.length }),
+          }),
+        ),
       )
-      return timeLimitMillis === undefined
-        ? rendering
-        : rendering.pipe(
-            Effect.timeoutOption(timeLimitMillis),
-            Effect.flatMap(
-              Option.match({
-                onNone: () =>
-                  Effect.fail(new RenderError({ message: "took too long", tookTooLong: true })),
-                onSome: (text) => Effect.succeed(text),
-              }),
-            ),
-          )
     })
   return Effect.runPromise(
     program(calls).pipe(
@@ -109,7 +104,8 @@ const withPreviews = <A, E>(
       Effect.provide(
         Layer.succeed(BoilerplateRenderer, {
           renderFile: () => Effect.die("a preview renders strictly"),
-          renderFileStrict: noted,
+          renderFileStrict: () => Effect.die("a preview renders within its bounds"),
+          renderPreview: noted,
           renderTemplate: () => Effect.die("a preview renders no folder"),
         }),
       ),
@@ -358,8 +354,11 @@ describe("a block's preview", () => {
             file: "slow.txt",
           })
           expect(Date.now() - started).toBeGreaterThanOrEqual(LIMITS.previewTimeLimitMillis - 50)
-          expect(calls.map((call) => [call.timeLimitMillis, call.interrupted])).toEqual([
-            [LIMITS.previewTimeLimitMillis, true],
+          expect(calls.map((call) => [call.bounds, call.interrupted])).toEqual([
+            [
+              { timeLimitMillis: LIMITS.previewTimeLimitMillis, maxChars: LIMITS.maxPreviewChars },
+              true,
+            ],
           ])
         }),
       () => Effect.never,
@@ -445,32 +444,41 @@ describe("a block's preview", () => {
 describe("renderPreview", () => {
   const request = { file: "f.txt", template: "t", variables: {} }
 
-  it("cuts a text over `maxPreviewChars`, saying how many characters it left out, never inside a character", async () => {
-    const long = "y".repeat(LIMITS.maxPreviewChars + 10)
-    expect(await Effect.runPromise(renderPreview(() => Effect.succeed(long), request))).toEqual({
+  it("shows the text the renderer cut to `maxPreviewChars`, saying how many characters of its whole length it left out", async () => {
+    const cut = "y".repeat(LIMITS.maxPreviewChars)
+    const renderer: RenderPreview = () =>
+      Effect.succeed({ text: cut, length: LIMITS.maxPreviewChars + 10 })
+    expect(await Effect.runPromise(renderPreview(renderer, request))).toEqual({
       _tag: "Rendered",
       file: "f.txt",
-      text: "y".repeat(LIMITS.maxPreviewChars),
+      text: cut,
       cut: 10,
     })
-    // An emoji is two UTF-16 units: one that straddles the bound goes whole.
+  })
+
+  it("never cuts inside a character: an emoji, two UTF-16 units, that straddles the bound goes whole", () => {
     const straddles = "y".repeat(LIMITS.maxPreviewChars - 1) + "😀" + "z"
-    expect(cutPreview(straddles)).toEqual({ text: "y".repeat(LIMITS.maxPreviewChars - 1), cut: 3 })
+    const left = { text: "y".repeat(LIMITS.maxPreviewChars - 1), cut: 3 }
+    expect(cutPreview(straddles)).toEqual(left)
+    // As the renderer gives it: cut at the bound, inside the emoji, with the whole length.
+    expect(cutPreview(straddles.slice(0, LIMITS.maxPreviewChars), straddles.length)).toEqual(left)
     expect(cutPreview("short")).toEqual({ text: "short" })
   })
 
-  it("asks the renderer to stop the render at `previewTimeLimitMillis`, and shows one it stopped as one that took too long", async () => {
-    const limits: number[] = []
-    const stopped: RenderPreview = (_template, _variables, timeLimitMillis) =>
+  it("asks the renderer to stop the render at `previewTimeLimitMillis` and cut its text at `maxPreviewChars`, and shows one it stopped as one that took too long", async () => {
+    const asked: RenderBounds[] = []
+    const stopped: RenderPreview = (_template, _variables, bounds) =>
       Effect.suspend(() => {
-        limits.push(timeLimitMillis)
+        asked.push(bounds)
         return Effect.fail(new RenderError({ message: "stopped", tookTooLong: true }))
       })
     expect(await Effect.runPromise(renderPreview(stopped, request))).toEqual({
       _tag: "TookTooLong",
       file: "f.txt",
     })
-    expect(limits).toEqual([LIMITS.previewTimeLimitMillis])
+    expect(asked).toEqual([
+      { timeLimitMillis: LIMITS.previewTimeLimitMillis, maxChars: LIMITS.maxPreviewChars },
+    ])
   })
 
   it("shows any other failure as the renderer's message, the renderer's own among them, rendering once", async () => {
@@ -490,10 +498,10 @@ describe("renderPreview", () => {
 
   it("renders a template of `maxPreviewChars`, and none longer", async () => {
     let renders = 0
-    const counting = (template: string) =>
+    const counting: RenderPreview = (template) =>
       Effect.sync(() => {
         renders++
-        return template.slice(0, 3)
+        return { text: template.slice(0, 3), length: 3 }
       })
     const at = { ...request, template: "z".repeat(LIMITS.maxPreviewChars) }
     expect(await Effect.runPromise(renderPreview(counting, at))).toEqual({

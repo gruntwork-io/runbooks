@@ -117,6 +117,7 @@ function makeFakeWasm(options: FakeWasmOptions = {}): WasmRuntimeShape {
         if (result.ok) return Effect.succeed(result.value)
         return Effect.fail(new WasmError({ message: result.message, kind: "internal" }))
       }),
+    renderPreview: () => notImplemented("renderPreview") as never,
     renderFiles: () => notImplemented("renderFiles") as never,
     prepareBundle: () => notImplemented("prepareBundle") as never,
     renderFilesWithHandle: () => notImplemented("renderFilesWithHandle") as never,

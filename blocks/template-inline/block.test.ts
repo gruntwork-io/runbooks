@@ -101,6 +101,9 @@ const renderer = () => {
   const shape: BoilerplateRendererShape = {
     renderFile: () => Effect.die("TemplateInline renders strictly"),
     renderFileStrict: strict,
+    // The preview's render, as strict as Generate's, its text whole.
+    renderPreview: (template, variables) =>
+      Effect.map(strict(template, { ...variables }), (text) => ({ text, length: text.length })),
     renderTemplate: () => Effect.die("TemplateInline renders no folder"),
   }
   return { shape, calls }

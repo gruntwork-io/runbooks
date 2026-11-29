@@ -141,7 +141,7 @@ export class RenderError extends Data.TaggedError("RenderError")<{
   readonly cause?: unknown
   /**
    * Present when the render ran past the time limit its caller gave
-   * (`BoilerplateRenderer.renderFileStrict`), and was stopped.
+   * (`BoilerplateRenderer.renderPreview`), and was stopped.
    */
   readonly tookTooLong?: true
 }> {}
@@ -174,7 +174,7 @@ export class WasmError extends Data.TaggedError("WasmError")<{
    * kind="structural" (bad bundle JSON, empty paths, etc.). "load" when
    * loading or instantiating the WASM module itself failed. "internal" for
    * unexpected JS-side problems. "tookTooLong" when a render ran past the
-   * time limit its caller gave (`WasmRuntime.renderTemplate`), and was
+   * time limit its caller gave (`WasmRuntime.renderPreview`), and was
    * stopped.
    */
   readonly kind: "structural" | "load" | "internal" | "tookTooLong"
