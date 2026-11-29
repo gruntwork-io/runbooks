@@ -2029,13 +2029,15 @@ export const makeSession = Effect.fnUntraced(function* (options: {
     if (block.viewValues?.(node.props) !== true) return undefined
     const read = inputsReadBy(node, blockIndices)
     if (read.length === 0) return undefined
-    const values: Record<string, FieldValue> = {}
+    // A Map, then own keys: a field named `__proto__` is a key like any other.
+    const values = new Map<string, FieldValue>()
     for (const { index } of read)
       for (const [name, held] of viewValuesOf(readFormAt(index) ?? []))
-        values[name] = held.sensitive
-          ? maskOutput(Redacted.make(templateText(reveal(held))))
-          : held.value
-    return values
+        values.set(
+          name,
+          held.sensitive ? maskOutput(Redacted.make(templateText(reveal(held)))) : held.value,
+        )
+    return Object.fromEntries(values)
   }
 
   /** What each block that has one shows, as the session last logged it, by its place. */
