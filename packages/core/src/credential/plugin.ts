@@ -33,6 +33,7 @@
 import path from "node:path"
 import { Effect, Exit, Layer, Option, Redacted, Schema, Scope, Semaphore, Stream } from "effect"
 import { CredentialError, Requirement } from "@runbooks/blocks-core/contract"
+import { redactSecrets } from "../domain/vcs/redact.ts"
 import * as Wire from "../plugin/generated/credential.ts"
 import {
   type Method as WireMethod,
@@ -44,6 +45,7 @@ import {
   type StreamMethod,
 } from "../plugin/transport.ts"
 import { FileSystem } from "../services/FileSystem.ts"
+import { quoteLines } from "../services/ProcessSpawner.ts"
 import {
   type Constraints,
   type CredentialEnv,
@@ -169,7 +171,24 @@ interface Running {
   readonly scope: Scope.Closeable
 }
 
-/** The message of a transport error: what happened, never a line the plugin wrote. */
+/**
+ * What a plugin that stopped last wrote to standard error, as a failure
+ * quotes it (quoteLines), with the token shapes and registered tokens
+ * redactSecrets knows taken out. Empty when it wrote nothing. A secret the
+ * provider knows is looked for after, in the whole message.
+ */
+const lastWritten = (stderr: string): string => {
+  const written = stderr.trimEnd()
+  if (written === "") return ""
+  const lines = quoteLines(redactSecrets(written).split(/\r?\n/u))
+  return ` It last wrote to standard error:\n${lines.join("\n")}`
+}
+
+/**
+ * The message of a transport error: what happened, and for a plugin that
+ * stopped, what it last wrote to standard error. No other line the plugin
+ * wrote: one that broke the protocol may be anything.
+ */
 const transportMessage = (plugin: string, error: PluginTransportError): string => {
   const name = `The ${plugin} credential plugin`
   switch (error._tag) {
@@ -184,7 +203,7 @@ const transportMessage = (plugin: string, error: PluginTransportError): string =
     case "PluginProtocolViolation":
       return `${name} broke the protocol: ${error.message}`
     case "PluginExited":
-      return `${name} stopped${error.code === undefined ? "" : ` with exit code ${error.code}`}${error.signal === undefined ? "" : ` on ${error.signal}`}.`
+      return `${name} stopped${error.code === undefined ? "" : ` with exit code ${error.code}`}${error.signal === undefined ? "" : ` on ${error.signal}`}.${lastWritten(error.stderr)}`
     case "PluginTimedOut":
       return `${name} did not answer ${error.method} within ${Math.round(error.afterMillis / 1000)} seconds.`
     case "PluginTooLarge":
@@ -293,7 +312,7 @@ export const openPluginProvider = (
       error: PluginTransportError | PluginRemoteError<Wire.ErrorKind>,
     ): CredentialError => {
       if (error._tag !== "PluginRemoteError") {
-        // transportMessage quotes no line the plugin wrote; this holds if one ever does.
+        // A plugin that stopped is quoted: what it wrote may hold a secret the client knows.
         const message = transportMessage(plugin, error)
         return holdsSecret(message)
           ? failed(`${name} failed, and what it said held a secret, so the app does not show it.`)
