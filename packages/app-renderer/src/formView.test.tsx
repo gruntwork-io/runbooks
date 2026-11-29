@@ -330,6 +330,23 @@ describe("FormView", () => {
     expect(engine.sent).toEqual([])
   })
 
+  it("draws a field the block's view sets read-only, saying it is set above, with no Reset and no required mark", async () => {
+    const user = userEvent.setup()
+    const engine = lateEngine([
+      field("region", "string", { readOnly: "view", required: true, value: shown("eu-west-1") }),
+      field("zone", "string", { readOnly: "view", required: true }),
+    ])
+    engine.page()
+    const region = box("Region (set above)")
+    expect([region.value, region.disabled]).toEqual(["eu-west-1", true])
+    await user.type(region, "x")
+    expect(region.value).toBe("eu-west-1")
+    expect(box("Zone (set above)").value).toBe("")
+    expect(screen.getByTestId("field-zone").textContent).not.toContain("*")
+    expect(screen.queryByRole("button", { name: /reset/i })).toBeNull()
+    expect(engine.sent).toEqual([])
+  })
+
   it("never shows a sensitive field's value, and sends what the person types in it", async () => {
     const user = userEvent.setup()
     const hidden = { _tag: "Hidden" as const }

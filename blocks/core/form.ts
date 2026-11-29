@@ -118,6 +118,14 @@ export const Field = Schema.Struct({
   locked: Schema.Boolean,
   /** Not shown. A hidden field is also locked. */
   hidden: Schema.Boolean,
+  /**
+   * Who sets it, when not whoever fills in the form. `view`: the block's
+   * own view, in the window, as an Iframe's page sets its outputs. The
+   * window's form draws it read-only, an agent may not set it, and it needs
+   * no agent's review, as a locked field needs none. Absent: whoever
+   * `locked` and `hidden` allow.
+   */
+  setBy: Schema.optionalKey(Schema.Literal("view")),
   /** Shown only while each named field holds one of the listed values. */
   showWhen: Schema.optionalKey(Schema.Record(Schema.String, Schema.Array(Schema.String))),
 })

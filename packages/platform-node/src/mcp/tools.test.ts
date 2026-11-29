@@ -70,6 +70,9 @@ const RUNBOOK_TEXT = [
 /** A runbook whose one block finishes the session. */
 const FINISHING = "/rb/finishing.mdx"
 
+/** A runbook whose one block is a form with a field only its view sets (`Field.setBy`). */
+const ASKING = "/rb/asking.mdx"
+
 const served = (settings: SettingsChange) =>
   serveEngine({
     registry: REGISTRY,
@@ -82,7 +85,11 @@ const served = (settings: SettingsChange) =>
     Layer.provide(testCredentialProviders({}, [])),
     Layer.provide(testSessionStore()),
     Layer.provide(
-      makeTestFileSystem({ [RUNBOOK]: RUNBOOK_TEXT, [FINISHING]: '<Wrap id="done" />' }),
+      makeTestFileSystem({
+        [RUNBOOK]: RUNBOOK_TEXT,
+        [FINISHING]: '<Wrap id="done" />',
+        [ASKING]: '<Ask id="where" question="Region?" answers={["region"]} />',
+      }),
     ),
   )
 
@@ -250,6 +257,25 @@ describe("the MCP tools", () => {
         expect(JSON.stringify(refused.structured ?? {})).not.toContain(SECRET_TYPED)
       }
       expect(await person((client) => client.GetSession({ session }))).toEqual(before)
+    })
+  })
+
+  it("rejects an agent's value for a field the block's view sets, and says so in the field", async () => {
+    await withTools(AGENTS, async ({ mcp, person }) => {
+      const session = await person((client) => openTrusted(client, ASKING))
+      const set = await call(mcp, "set_inputs", {
+        session,
+        block: "where",
+        values: { region: "us-east-1" },
+      })
+      expect(set.structured?.result.rejected).toEqual({
+        region: '"region" is set by the block\'s view in the window, not by an agent.',
+      })
+      const block = await call(mcp, "get_block", { session, block: "where" })
+      expect(block.structured?.result.fields).toEqual([
+        expect.objectContaining({ name: "region", readOnly: "view" }),
+      ])
+      expect(block.structured?.result.fields[0]).not.toHaveProperty("value")
     })
   })
 
