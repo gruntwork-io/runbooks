@@ -1,5 +1,5 @@
 import { describe, it, expect, afterEach } from "bun:test"
-import { Effect } from "effect"
+import { Effect, Exit, Redacted } from "effect"
 import { GitHubHttpClientLive } from "./GitHubHttpClient.ts"
 import { GitHubClient, type GitHubClientShape } from "@runbooks/core/services/GitHubClient"
 import type { CreatePRParams } from "@runbooks/core/services/GitHubClient"
@@ -312,6 +312,16 @@ describe("GitHubHttpClient OAuth device flow", () => {
       ),
     )
 
+  const pollExit = () =>
+    Effect.runPromiseExit(
+      withClient(
+        Effect.gen(function* () {
+          const client = yield* GitHubClient
+          return yield* client.pollOAuthToken("client-id", "dev123")
+        }),
+      ),
+    )
+
   const deviceCode = {
     device_code: "dev123",
     user_code: "ABCD-1234",
@@ -340,13 +350,55 @@ describe("GitHubHttpClient OAuth device flow", () => {
   it("reports slow_down with GitHub's new interval instead of plain pending", async () => {
     mockFetch(() => json({ error: "slow_down", interval: 10 }))
 
-    expect(await poll()).toEqual({ pending: true, slowDown: true, interval: 10 })
+    expect(await poll()).toEqual({ _tag: "SlowDown", interval: 10 })
+  })
+
+  it("reports a slow_down without an interval as one", async () => {
+    mockFetch(() => json({ error: "slow_down" }))
+
+    expect(await poll()).toEqual({ _tag: "SlowDown" })
   })
 
   it("reports authorization_pending as plain pending", async () => {
     mockFetch(() => json({ error: "authorization_pending" }))
 
-    expect(await poll()).toEqual({ pending: true })
+    expect(await poll()).toEqual({ _tag: "Pending" })
+  })
+
+  it("answers the person's refusal (access_denied) as a value, not an error", async () => {
+    mockFetch(() => json({ error: "access_denied" }))
+
+    expect(await poll()).toEqual({ _tag: "Denied" })
+  })
+
+  it("answers an expired device code (expired_token) as a value, not an error", async () => {
+    mockFetch(() => json({ error: "expired_token" }))
+
+    expect(await poll()).toEqual({ _tag: "Expired" })
+  })
+
+  it("gives the token it was granted, redacted", async () => {
+    mockFetch(() => json({ access_token: "gho_granted" }))
+
+    const granted = await poll()
+    if (granted._tag !== "Granted") throw new Error(`expected Granted, got ${granted._tag}`)
+    expect(Redacted.value(granted.token)).toBe("gho_granted")
+    expect(JSON.stringify(granted)).not.toContain("gho_granted")
+  })
+
+  it("fails on an error code that is no terminal state, naming it", async () => {
+    mockFetch(() => json({ error: "device_flow_disabled" }))
+
+    const exit = await pollExit()
+    expect(Exit.isFailure(exit)).toBe(true)
+    expect(String(exit)).toContain("device_flow_disabled")
+  })
+
+  it("fails on an answer with neither a token nor an error", async () => {
+    mockFetch(() => json({}))
+
+    const exit = await pollExit()
+    expect(Exit.isFailure(exit)).toBe(true)
   })
 })
 
@@ -628,7 +680,7 @@ describe("GitHubHttpClient host routing", () => {
       )
       expect(start.verificationUri).toBe("https://ghes.example.com/login/device")
       const poll = await run((c) => c.pollOAuthToken("Iv1.ghes", "dc", "ghes.example.com:8443"))
-      expect(poll).toEqual({ token: "gho_new" })
+      expect(poll._tag).toBe("Granted")
       expect(calls.map((c) => [c.method, c.url])).toEqual([
         ["POST", "https://ghes.example.com:8443/login/device/code"],
         ["POST", "https://ghes.example.com:8443/login/oauth/access_token"],
@@ -643,7 +695,7 @@ describe("GitHubHttpClient host routing", () => {
       )
       await run((c) => c.startOAuthDeviceFlow("Iv1.ghec", ["repo"], "acme.ghe.com"))
       const poll = await run((c) => c.pollOAuthToken("Iv1.ghec", "dc", "acme.ghe.com"))
-      expect(poll).toEqual({ pending: true })
+      expect(poll).toEqual({ _tag: "Pending" })
       expect(calls.map((c) => c.url)).toEqual([
         "https://acme.ghe.com/login/device/code",
         "https://acme.ghe.com/login/oauth/access_token",
