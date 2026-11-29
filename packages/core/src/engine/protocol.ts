@@ -24,6 +24,7 @@ import {
   BlockId,
   MachineEffect,
   RunbookPath,
+  ShowCondition,
   TaskLabels,
 } from "@runbooks/blocks-core/contract"
 import { Field, FieldType, FieldValue, Section, Validation } from "@runbooks/blocks-core/form"
@@ -41,6 +42,12 @@ export { MarkdownPart } from "../document/document.ts"
  * image and for a block's view (`ViewProps.assetUrl`).
  */
 export { assetUrl } from "../document/assetUrl.ts"
+
+/**
+ * The window says a block's show condition (`DocumentBlock.showWhen`) in
+ * instruction mode with the core's words, as the test CLI does.
+ */
+export { describeShowCondition } from "../document/showCondition.ts"
 
 // ---------------------------------------------------------------------------
 // Identifiers and limits
@@ -519,8 +526,10 @@ export type MarkdownTrees = typeof MarkdownTrees.Type
  * Only a block whose title or description holds a reference has one, or
  * a display block whose props do, or a block whose shown props do
  * (`ShownProps` in the block contract), or one whose view is sent its
- * forms' values (`values`). Any other block shows them as `DocumentBlock`
- * has them, which never changes while the document doesn't.
+ * forms' values (`values`), or one that has a show condition or is
+ * written inside a block that has one (`hidden`). Any other block shows
+ * them as `DocumentBlock` has them, which never changes while the
+ * document doesn't.
  */
 export const ShownView = Schema.Struct({
   /**
@@ -553,6 +562,15 @@ export const ShownView = Schema.Struct({
    * for any other block, and for one that reads no form.
    */
   values: Schema.optionalKey(Schema.Record(Schema.String, FieldValue)),
+  /**
+   * The block doesn't show now: its show condition (`DocumentBlock.showWhen`)
+   * doesn't hold, or a block it is written inside is hidden. A task that
+   * runs is never hidden by its own condition, only by a block around it.
+   * Hiding changes nothing else: its status, values, outputs and run stay,
+   * and a window keeps it, drawn hidden, so it shows as it was. A hidden
+   * task can't be started (`Refusal`'s `Hidden`). Absent: it shows.
+   */
+  hidden: Schema.optionalKey(Schema.Literal(true)),
 }).check(
   Schema.makeFilter((shown: { readonly props?: unknown; readonly markdown?: unknown }) =>
     shown.markdown === undefined || shown.props !== undefined
@@ -805,6 +823,13 @@ export const DocumentBlock = Schema.Union([
      * script, such as Command's `command`, is in `props`.
      */
     scriptFiles: Schema.optionalKey(Schema.Array(RunbookPath)),
+    /**
+     * When it shows (`ShowCondition`): a display block's, from its props, or
+     * a task's `showWhenBlock`. Whether it holds now is `ShownView.hidden`.
+     * In instruction mode nothing runs, so a window shows every block, the
+     * condition said above it (`describeShowCondition`). Absent: always.
+     */
+    showWhen: Schema.optionalKey(ShowCondition),
   }).check(
     Schema.makeFilter(
       (block: {
@@ -914,6 +939,12 @@ export const Refusal = Schema.Union([
   Schema.TaggedStruct("AlreadyRunning", {}),
   /** The block's configuration has errors (its document node's `errors`), so it never runs. */
   Schema.TaggedStruct("Misconfigured", {}),
+  /**
+   * The task is hidden now (`ShownView.hidden`), so it doesn't start until
+   * it shows: its show condition doesn't hold, or a block it is written
+   * inside is hidden.
+   */
+  Schema.TaggedStruct("Hidden", {}),
 ])
 export type Refusal = typeof Refusal.Type
 

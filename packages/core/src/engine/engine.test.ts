@@ -3981,3 +3981,322 @@ describe("a task that finishes the session", () => {
     )
   })
 })
+
+describe("show conditions", () => {
+  /** The places of the blocks hidden now. */
+  const hiddenIn = (view: SessionView) =>
+    view.shown.flatMap((shown) => (shown.hidden === true ? [shown.index] : []))
+
+  /** The actions a block offers now. */
+  const actionsOf = (view: SessionView, block: string) =>
+    view.blocks.find((summary) => summary.block === blockId(block))?.actions
+
+  const shownChangedAt = (events: ReadonlyArray<EventEnvelope>, index: number) =>
+    events.flatMap(({ event }) =>
+      event._tag === "ShownChanged" && event.shown.index === index ? [event.shown] : [],
+    )
+
+  /** check-plan, then a fix shown after it fails and an apply after it passes or warns. */
+  const AFTER_A_CHECK = [
+    '<Run id="check-plan" command="check" />',
+    '<Run id="fix" command="fix" showWhenBlock={{ id: "check-plan", status: "fail" }} />',
+    '<Run id="apply" command="ok" showWhenBlock={{ id: "check-plan", status: ["success", "warn"] }} />',
+  ].join("\n\n")
+
+  /** A check that ends as `next.ending` says, each run. */
+  const checking = () => {
+    const next: { ending: "success" | "warn" | "fail" } = { ending: "fail" }
+    const script: Script = () => {
+      switch (next.ending) {
+        case "success":
+          return Stream.empty
+        case "warn":
+          return Stream.make({ _tag: "Warning", message: "careful" })
+        case "fail":
+          return Stream.fail(new TaskFailed({ message: "exit 1", exitCode: 1 }))
+      }
+    }
+    return { script, next }
+  }
+
+  it("hides a task until the block it names last ended one of the ways it shows after, and follows each run", async () => {
+    const check = checking()
+    await withEngine(
+      AFTER_A_CHECK,
+      { check: check.script, fix: ok, ok },
+      Effect.gen(function* () {
+        const rb = yield* commandsFor(yield* open)
+        const recording = yield* rb.record
+        // Before trust, and before the block it names has run, it is hidden.
+        expect(hiddenIn(yield* rb.view)).toEqual([1, 2])
+        expect((yield* rb.document).blocks[1]).toMatchObject({
+          showWhen: { _tag: "Result", block: "check_plan", endings: ["fail"] },
+        })
+        yield* rb.trust
+        yield* rb.run("check-plan")
+        yield* rb.wait("check-plan")
+        expect(hiddenIn(yield* rb.view)).toEqual([2])
+        check.next.ending = "warn"
+        yield* rb.run("check-plan")
+        yield* rb.wait("check-plan")
+        expect(hiddenIn(yield* rb.view)).toEqual([1])
+        check.next.ending = "success"
+        yield* rb.run("check-plan")
+        yield* rb.wait("check-plan")
+        expect(hiddenIn(yield* rb.view)).toEqual([1])
+        yield* rb.close
+        // Each flip is logged once; while check-plan runs, no run of it has ended, so both hide.
+        const events = yield* Fiber.join(recording)
+        expect(shownChangedAt(events, 1)).toEqual([
+          { index: 1, hidden: true },
+          { index: 1 },
+          { index: 1, hidden: true },
+        ])
+        expect(shownChangedAt(events, 2)).toEqual([
+          { index: 2, hidden: true },
+          { index: 2 },
+          { index: 2, hidden: true },
+          { index: 2 },
+        ])
+      }),
+    )
+  })
+
+  it("refuses to start a hidden task and offers no run, but a task that runs stays in view, to cancel", async () => {
+    const check = checking()
+    const fixing = makeGate()
+    await withEngine(
+      AFTER_A_CHECK,
+      { check: check.script, fix: gated(fixing), ok },
+      Effect.gen(function* () {
+        const rb = yield* commandsFor(yield* open)
+        yield* rb.trust
+        expect(yield* rb.run("fix")).toEqual({ _tag: "Refused", reason: { _tag: "Hidden" } })
+        // An agent can't start it either.
+        expect(yield* asAgent(rb.run("fix"))).toEqual({
+          _tag: "Refused",
+          reason: { _tag: "Hidden" },
+        })
+        expect(actionsOf(yield* rb.view, "fix")).toEqual([])
+        expect((yield* rb.block("fix")).actions).toEqual([])
+        yield* rb.run("check-plan")
+        yield* rb.wait("check-plan")
+        expect(actionsOf(yield* rb.view, "fix")).toEqual(["run"])
+        yield* rb.run("fix")
+        yield* Deferred.await(fixing.taken)
+        // check-plan passes while fix runs: fix stays in view, by its own condition, until it ends.
+        check.next.ending = "success"
+        yield* rb.run("check-plan")
+        yield* rb.wait("check-plan")
+        expect(hiddenIn(yield* rb.view)).toEqual([])
+        expect(actionsOf(yield* rb.view, "fix")).toEqual(["cancel", "reset"])
+        yield* Deferred.succeed(fixing.open, undefined)
+        yield* rb.wait("fix")
+        expect(hiddenIn(yield* rb.view)).toEqual([1])
+        expect(actionsOf(yield* rb.view, "fix")).toEqual(["reset"])
+        yield* rb.close
+      }),
+      "person",
+      memorySessionDatabase(),
+      AGENTS_UNCONFIRMED,
+    )
+  })
+
+  it("counts a stopped run as no ending, and a time limit as a failure", async () => {
+    const { script, started } = hanging()
+    await withEngine(
+      [
+        '<Run id="check" command="hang" />',
+        '<Run id="fix" command="ok" showWhenBlock={{ id: "check", status: ["success", "warn", "fail"] }} />',
+        '<Wrap id="timed" command="hang" shell="timed" />',
+        '<Run id="after-timeout" command="ok" showWhenBlock={{ id: "timed", status: "fail" }} />',
+      ].join("\n\n"),
+      { hang: script, ok },
+      Effect.gen(function* () {
+        const rb = yield* commandsFor(yield* open)
+        yield* rb.trust
+        yield* rb.run("check")
+        yield* started
+        yield* rb.cancel("check")
+        expect(failedWith(yield* rb.status("check"))).toBe("TaskCancelled")
+        expect(hiddenIn(yield* rb.view)).toEqual([1, 3])
+        yield* rb.run("timed")
+        yield* rb.wait("timed")
+        expect(failedWith(yield* rb.status("timed"))).toBe("TaskTimedOut")
+        expect(hiddenIn(yield* rb.view)).toEqual([1])
+        yield* rb.close
+      }),
+    )
+  })
+
+  /** A ShowWhen-like block holding another, holding a task: shown for "a" or "b", then only "b". */
+  const NESTED = [
+    '<Run id="pick" command="pick" outputs={["P"]} />',
+    '<When of="pick" key="P" is={["a", "b"]} whenUnknown="hide">',
+    '<When of="pick" key="P" is={["b"]}>',
+    '<Run id="inner" command="inner" />',
+    "</When>",
+    "</When>",
+  ].join("\n\n")
+
+  /** A pick that outputs `next.value` as P. */
+  const picking = () => {
+    const next = { value: "a" }
+    const script: Script = () => Stream.make({ _tag: "Output", key: "P", value: next.value })
+    return { script, next }
+  }
+
+  it("hides a display block's content by an output, as its condition says until there is one, and inside another that hides", async () => {
+    const pick = picking()
+    await withEngine(
+      NESTED,
+      { pick: pick.script, inner: ok },
+      Effect.gen(function* () {
+        const rb = yield* commandsFor(yield* open)
+        yield* rb.trust
+        // Until pick runs, the outer hides (whenUnknown="hide"); the inner would show, but is inside it.
+        expect(hiddenIn(yield* rb.view)).toEqual([1, 2, 3])
+        expect(yield* rb.run("inner")).toEqual({ _tag: "Refused", reason: { _tag: "Hidden" } })
+        yield* rb.run("pick")
+        yield* rb.wait("pick")
+        expect(hiddenIn(yield* rb.view)).toEqual([2, 3])
+        pick.next.value = "b"
+        yield* rb.run("pick")
+        yield* rb.wait("pick")
+        expect(hiddenIn(yield* rb.view)).toEqual([])
+        expect(yield* rb.run("inner")).toMatchObject({ _tag: "Started" })
+        yield* rb.wait("inner")
+        pick.next.value = "c"
+        yield* rb.run("pick")
+        yield* rb.wait("pick")
+        // Hiding changes nothing else: inner is still done.
+        expect(hiddenIn(yield* rb.view)).toEqual([1, 2, 3])
+        expect(yield* rb.status("inner")).toEqual({ _tag: "Done", outcome: "success" })
+        yield* rb.close
+      }),
+    )
+  })
+
+  it("hides a task that runs inside a block that hides, and still cancels it", async () => {
+    const pick = picking()
+    pick.next.value = "b"
+    const inner = hanging()
+    await withEngine(
+      NESTED,
+      { pick: pick.script, inner: inner.script },
+      Effect.gen(function* () {
+        const rb = yield* commandsFor(yield* open)
+        yield* rb.trust
+        yield* rb.run("pick")
+        yield* rb.wait("pick")
+        yield* rb.run("inner")
+        yield* inner.started
+        pick.next.value = "a"
+        yield* rb.run("pick")
+        yield* rb.wait("pick")
+        expect(hiddenIn(yield* rb.view)).toEqual([2, 3])
+        expect(yield* rb.status("inner")).toEqual({ _tag: "Running" })
+        expect(actionsOf(yield* rb.view, "inner")).toEqual(["cancel", "reset"])
+        expect(yield* rb.cancel("inner")).toBe("cancelled")
+        expect(inner.state.interrupted).toBe(true)
+        yield* rb.close
+      }),
+    )
+  })
+
+  it("compares a sensitive value as <redacted>, so nothing secret decides what shows", async () => {
+    await withEngine(
+      [
+        withFields('<Form id="login">', ["- name: token", "  type: string", "  sensitive: true"]),
+        '<When of="login" key="token" is={["sk-FAKE-31a"]} whenUnknown="hide" />',
+        '<When of="login" key="token" is={["<redacted>"]} whenUnknown="hide" />',
+      ].join("\n\n"),
+      {},
+      Effect.gen(function* () {
+        const rb = yield* commandsFor(yield* open)
+        yield* rb.trust
+        expect(hiddenIn(yield* rb.view)).toEqual([1, 2])
+        yield* rb.set("login", { token: "sk-FAKE-31a" })
+        expect(yield* rb.run("login")).toEqual({ _tag: "Submitted" })
+        expect(hiddenIn(yield* rb.view)).toEqual([1])
+        yield* rb.close
+      }),
+    )
+  })
+
+  it("shows a misconfigured block and what it holds, its condition unread", async () => {
+    await withEngine(
+      [
+        '<When of="nowhere" key="P" is={["a"]} whenUnknown="hide">',
+        '<Run id="inner" command="ok" />',
+        "</When>",
+        '<Run id="loop" command="ok" showWhenBlock={{ id: "loop", status: "fail" }} />',
+      ].join("\n\n"),
+      { ok },
+      Effect.gen(function* () {
+        const rb = yield* commandsFor(yield* open)
+        yield* rb.trust
+        expect((yield* rb.view).shown).toEqual([{ index: 1 }])
+        expect((yield* rb.document).blocks.map((block) => block._tag)).toEqual([
+          "Misconfigured",
+          "Configured",
+          "Misconfigured",
+        ])
+        expect(yield* rb.run("inner")).toMatchObject({ _tag: "Started" })
+        expect(yield* rb.run("loop")).toEqual({
+          _tag: "Refused",
+          reason: { _tag: "Misconfigured" },
+        })
+        yield* rb.close
+      }),
+    )
+  })
+
+  it("says a block is hidden beside the text it shows filled", async () => {
+    await withEngine(
+      [
+        '<Run id="build" command="build" outputs={["path"]} />',
+        '<Run id="ship" title="Ship {{ .outputs.build.path }}" command="ok" showWhenBlock={{ id: "build", status: "fail" }} />',
+      ].join("\n\n"),
+      { build: () => Stream.make({ _tag: "Output", key: "path", value: "/out" }), ok },
+      Effect.gen(function* () {
+        const rb = yield* commandsFor(yield* open)
+        yield* rb.trust
+        yield* rb.run("build")
+        yield* rb.wait("build")
+        expect((yield* rb.view).shown).toEqual([{ index: 1, title: "Ship /out", hidden: true }])
+        yield* rb.close
+      }),
+    )
+  })
+
+  it("withdraws an agent's run awaiting approval once its block hides", async () => {
+    const check = checking()
+    await withEngine(
+      AFTER_A_CHECK,
+      { check: check.script, fix: ok, ok },
+      Effect.gen(function* () {
+        const rb = yield* commandsFor(yield* open)
+        const recording = yield* rb.record
+        yield* rb.trust
+        yield* rb.run("check-plan")
+        yield* rb.wait("check-plan")
+        const asked = yield* asAgent(rb.run("fix"))
+        if (asked._tag !== "AwaitingApproval") throw new Error(JSON.stringify(asked))
+        check.next.ending = "success"
+        yield* rb.run("check-plan")
+        yield* rb.wait("check-plan")
+        expect((yield* rb.block("fix")).approval).toBeUndefined()
+        yield* rb.close
+        expect(
+          (yield* Fiber.join(recording)).flatMap(({ event }) =>
+            event._tag === "ApprovalResolved" ? [event] : [],
+          ),
+        ).toEqual([{ _tag: "ApprovalResolved", approval: asked.approval, approved: false }])
+      }),
+      "person",
+      memorySessionDatabase(),
+      { agentAccess: true },
+    )
+  })
+})

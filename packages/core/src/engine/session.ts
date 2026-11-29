@@ -111,6 +111,7 @@ import { nearest } from "../document/nearest.ts"
 import { onlyShows, SHOWN_SHARED_PROPS, startParse } from "../document/parse.ts"
 import { valueAt } from "../document/valueTemplate.ts"
 import { maskOutput } from "../domain/exec/outputValues.ts"
+import { conditionHolds, enclosingConditions } from "../document/showCondition.ts"
 import {
   type ActResult,
   type Approval,
@@ -800,6 +801,7 @@ function documentViewOf(
         ...(sent === undefined ? {} : { props: sent }),
         ...(markdown === undefined ? {} : { markdown }),
         ...(scriptFiles.length === 0 ? {} : { scriptFiles: scriptFiles.map((held) => held.path) }),
+        ...(node.showWhen === undefined ? {} : { showWhen: node.showWhen }),
       }
     }),
     warnings: document.warnings,
@@ -1396,6 +1398,8 @@ export const makeSession = Effect.fnUntraced(function* (options: {
   let slots = slotsOf(document, registry)
   /** The place of the block each id names, as `slots` has them. */
   let blockIndices = blockIndicesOf(document)
+  /** For each block written inside blocks with a show condition, their places (`hiddenAt`). */
+  let enclosing = enclosingConditions(document)
   const credentialSlots = credentialSlotsOf(slots, registry)
   let credentialSlotAt = new Map(credentialSlots.map((slot) => [slot.index, slot]))
   const scope = yield* Scope.make()
@@ -1985,11 +1989,19 @@ export const makeSession = Effect.fnUntraced(function* (options: {
     const { title, description } = node.shared
     const shows = showingOf(node)
     const values = viewValuesFor(node)
+    const hidden = mayHide(node) ? hiddenAt(node.index) : undefined
     const reads =
       (title !== undefined && holdsReference(title)) ||
       (description !== undefined && holdsReference(description)) ||
       (shows !== undefined && jsonHoldsReference(shows.showing))
-    if (!reads) return values === undefined ? undefined : { index: node.index, values }
+    if (!reads)
+      return values === undefined && hidden === undefined
+        ? undefined
+        : {
+            index: node.index,
+            ...(values === undefined ? {} : { values }),
+            ...(hidden === true ? { hidden } : {}),
+          }
     const sources = fillSourcesOf(node)
     // Props their schema refuses filled show as written, their trees too.
     const filled = shows === undefined ? undefined : filledProps(node, shows, sources)
@@ -2012,8 +2024,46 @@ export const makeSession = Effect.fnUntraced(function* (options: {
       ...(shownProps === undefined ? {} : { props: shownProps }),
       ...(markdown === undefined ? {} : { markdown }),
       ...(values === undefined ? {} : { values }),
+      ...(hidden === true ? { hidden } : {}),
     }
   }
+
+  /** Whether the block has a show condition the engine follows, or is written inside one. */
+  const mayHide = (node: BlockNode): boolean =>
+    conditionOf(node) !== undefined || enclosing.has(node.index)
+
+  /** The block's show condition, unless it is misconfigured: then it shows, its errors in place of its view. */
+  const conditionOf = (node: BlockNode) => (node.errors.length > 0 ? undefined : node.showWhen)
+
+  /**
+   * Whether the block at `index` shows by its own condition: it has none,
+   * it holds, or it is a task that runs, which stays in view until it ends.
+   */
+  const showsByOwn = (index: number): boolean => {
+    const node = document.blocks[index]
+    const condition = node === undefined ? undefined : conditionOf(node)
+    if (condition === undefined) return true
+    const slot = slotAt.get(index)
+    if (slot?.node.class === "task" && statusOf(slot)?._tag === "Running") return true
+    return conditionHolds(condition, {
+      status: ({ block }) => {
+        const target = slotAt.get(blockIndices.get(block) ?? -1)
+        return target === undefined ? undefined : statusOf(target)
+      },
+      output: ({ block, key }) => {
+        const target = slotAt.get(blockIndices.get(block) ?? -1)
+        return target === undefined ? undefined : outputsAsRead(target, readFormAt)?.get(key)?.value
+      },
+    })
+  }
+
+  /**
+   * Whether the block at `index` is hidden now (`ShownView.hidden`): by its
+   * own condition (`showsByOwn`), or because a block it is written inside
+   * is. A task that runs inside a block that hides is hidden with it.
+   */
+  const hiddenAt = (index: number): boolean =>
+    !showsByOwn(index) || (enclosing.get(index) ?? []).some((outer) => !showsByOwn(outer))
 
   /**
    * The values `node`'s view is sent (`ShownView.values`), for a display
@@ -2566,7 +2616,8 @@ export const makeSession = Effect.fnUntraced(function* (options: {
               now.credential === asked.upstream[i]?.credential &&
               now.form === asked.upstream[i]?.form,
           ) &&
-          notReady(slot) === undefined
+          notReady(slot) === undefined &&
+          !hiddenAt(slot.index)
         )
       }
       case "act":
@@ -3058,9 +3109,12 @@ export const makeSession = Effect.fnUntraced(function* (options: {
           ? [...runActionsOf(slot, status), ...values]
           : values
       // A run awaiting approval is withdrawn as a run is stopped (`CancelBlock`).
+      // A hidden task can't start (`Refusal`'s `Hidden`): it keeps cancel and reset.
       case "task":
         return [
-          ...runActionsOf(slot, status),
+          ...runActionsOf(slot, status).filter(
+            (action) => action !== "run" || !hiddenAt(slot.index),
+          ),
           ...(approvals.has(slot.id) ? (["cancel"] as const) : []),
           ...values,
         ]
@@ -3324,6 +3378,7 @@ export const makeSession = Effect.fnUntraced(function* (options: {
           folderViews.clear()
           slots = nextSlots
           blockIndices = blockIndicesOf(read.document)
+          enclosing = enclosingConditions(read.document)
           slotAt = nextSlotAt
           credentialSlotAt = new Map(nextCredentialSlots.map((slot) => [slot.index, slot]))
           fileHashes = nextFileHashes
@@ -3611,6 +3666,8 @@ export const makeSession = Effect.fnUntraced(function* (options: {
           const previous = runs.get(slot.index)
           if (previous?.state._tag === "Running")
             return { _tag: "Refused", reason: { _tag: "AlreadyRunning" } } as const
+          if (inOnePass(() => hiddenAt(slot.index)))
+            return { _tag: "Refused", reason: { _tag: "Hidden" } } as const
           const reason = notReady(slot) ?? unsubmittedFor(slot, origin) ?? reviewFor(slot, origin)
           if (reason !== undefined) return { _tag: "Refused", reason } as const
           if (asks)
