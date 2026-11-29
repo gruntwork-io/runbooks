@@ -673,6 +673,16 @@
   .form-section-name button {
     @apply flex w-full cursor-pointer items-center gap-1.5 text-left;
   }
+  /* A folding section's heading is today's CollapsibleToggle: small, muted, a chevron, no rule. */
+  .block .form-section-name.form-section-folds {
+    @apply border-0 pt-0 pb-0 text-sm font-medium text-muted-foreground;
+  }
+  .form-section-folds button {
+    @apply w-fit transition-colors hover:text-foreground;
+  }
+  .form-section-folds button > svg {
+    @apply size-3.5 shrink-0;
+  }
   .form-section-error {
     @apply text-sm font-normal text-destructive;
   }

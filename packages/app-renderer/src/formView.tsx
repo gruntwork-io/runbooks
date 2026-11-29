@@ -16,7 +16,9 @@
  *
  * Fields are drawn in runs of one section each, as the engine orders them
  * (`BlockView.sections`): a section that starts folded (`collapsed`) has a
- * heading that opens and closes it. A field the person can change back to
+ * heading that opens and closes it, today's small muted toggle with its
+ * chevron (CollapsibleToggle.tsx, as GitClone's Additional Settings); one
+ * that doesn't is a heading over a rule. A field the person can change back to
  * its default has a Reset that sends the default.
  *
  * It looks as today's form does (BoilerplateInputsForm.tsx, FormControls.tsx),
@@ -27,7 +29,7 @@
 import { Popover, PopoverContent, PopoverPortal, PopoverTrigger } from "@radix-ui/react-popover"
 import { CommandEmpty, CommandInput, CommandItem, CommandList, CommandRoot } from "cmdk"
 import { Effect, Equal, Exit } from "effect"
-import { ChevronsUpDown, RotateCcw, X } from "lucide-react"
+import { ChevronDown, ChevronRight, ChevronsUpDown, RotateCcw, X } from "lucide-react"
 import { type ReactNode, useId, useState } from "react"
 import type { BlockView, FieldView, SetValuesResult } from "@runbooks/core/protocol"
 import { Button } from "@runbooks/ui/button"
@@ -263,9 +265,10 @@ function FormSection({
   const [open, setOpen] = useState(!folds)
   return (
     <div className="form-section">
-      <h3 className="form-section-name">
+      <h3 className={folds ? "form-section-name form-section-folds" : "form-section-name"}>
         {folds ? (
           <button type="button" aria-expanded={open} onClick={() => setOpen(!open)}>
+            {open ? <ChevronDown aria-hidden="true" /> : <ChevronRight aria-hidden="true" />}
             {name}
           </button>
         ) : (
