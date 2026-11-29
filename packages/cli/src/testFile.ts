@@ -67,7 +67,8 @@ interface KindRules {
  *
  * - A display block does not run: it can only be misconfigured or skipped.
  * - A form succeeds when its values are accepted, and fails when they are not.
- * - Only a task can warn, or be hidden by `showWhenBlock`.
+ * - Only a task can warn, or be hidden: by its `showWhenBlock`, or by a
+ *   block it is written inside, as ShowWhen. A hidden one does not run.
  * - A credential can wait on a block it reads outputs from, so it can be blocked.
  * - An external block only skips, and says so.
  *
