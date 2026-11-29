@@ -649,6 +649,15 @@ export interface TaskBlock<
   readonly instruction: (p: P, reads: TaskReads) => Instruction
   /** Its own words for its run (`TaskLabels`), which an alias of it has too. Absent: "Run" and "Running". */
   readonly labels?: TaskLabels
+  /**
+   * Whether a run of it finishes the session, as Finish's does: the
+   * session's first run of such a task to end Done with outcome `success`
+   * does (the protocol's `SessionFinished`). A warning, a failure, a cancel
+   * or a time limit finishes nothing, and once the session is finished, no
+   * re-run or reset of any block changes that. Absent: its runs finish
+   * nothing.
+   */
+  readonly finishesSession?: true
   readonly plugins: ReadonlyArray<PluginUse>
   readonly step?: (p: P) => boolean
   readonly shown?: ShownProps<P, S>

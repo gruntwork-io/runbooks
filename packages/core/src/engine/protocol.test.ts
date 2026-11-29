@@ -1330,6 +1330,35 @@ describe("engine protocol", () => {
     expect(Schema.decodeUnknownSync(view)(viewWire)).toEqual(unwatched)
   })
 
+  it("says which run finished the session, and when, through JSON", () => {
+    const block = Schema.decodeSync(BlockId)("done")
+    const json = Schema.toCodecJson(EventEnvelope)
+    const envelope: EventEnvelope = {
+      session,
+      sequence: 4,
+      at,
+      event: { _tag: "SessionFinished", block },
+    }
+    const wire = JSON.parse(JSON.stringify(Schema.encodeSync(json)(envelope)))
+    expect(wire.event).toEqual({ _tag: "SessionFinished", block: "done" })
+    expect(Schema.decodeUnknownSync(json)(wire)).toEqual(envelope)
+
+    const view = Schema.toCodecJson(SessionView)
+    const finished: SessionView = {
+      session,
+      name: "rb",
+      path: "/rb/runbook.mdx",
+      blocks: [],
+      shown: [],
+      trust: { trusted: true, hash },
+      warnings: [],
+      finished: { at, block },
+    }
+    const viewWire = JSON.parse(JSON.stringify(Schema.encodeSync(view)(finished)))
+    expect(viewWire.finished).toEqual({ at: wire.at, block: "done" })
+    expect(Schema.decodeUnknownSync(view)(viewWire)).toEqual(finished)
+  })
+
   it("carries what a block shows, filled, keyed by its place in the document, through JSON", () => {
     // A display block written without an id has only its place; a task has both.
     const note = {

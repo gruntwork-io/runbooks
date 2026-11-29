@@ -273,6 +273,32 @@ describe("the window following a session", () => {
     )
   })
 
+  it("reads a block that finished the session once, by its status change, and keeps following", async () => {
+    const engine: Engine = { done: task("done"), other: task("other") }
+    const main = fakeMain(answering(engine))
+    await following(main, (next) =>
+      Effect.gen(function* () {
+        yield* next
+        const success = { _tag: "Done", outcome: "success" } as const
+        engine.done = task("done", { status: success, actions: ["run", "reset"] })
+        main.stream("Events", [
+          event({ _tag: "BlockStatusChanged", block: "done", status: success }),
+          event({ _tag: "SessionFinished", block: "done" }),
+        ])
+        const finished = yield* next
+        expect(statusOf(finished, "done")).toBe("Done")
+        expect(finished.ended).toBeUndefined()
+        const reads = (block: string) =>
+          main.asked.filter(
+            ({ tag, payload }) =>
+              tag === "GetBlock" && (payload as { block: string }).block === block,
+          )
+        expect(reads("done")).toHaveLength(2)
+        expect(reads("other")).toHaveLength(1)
+      }),
+    )
+  })
+
   it("shows the session's trust as its view gives it, then as each TrustChanged says", async () => {
     const untrusted = { _tag: "Blocked", by: [{ _tag: "Untrusted" }] }
     const engine: Engine = { greet: task("greet", { status: untrusted, actions: [] }) }
