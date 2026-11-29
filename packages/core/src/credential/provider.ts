@@ -12,8 +12,8 @@
  * A set of names the wire defines (an identity's kinds, a level's timings,
  * the requirement kinds) is the generated schema itself, not a copy.
  */
-import type { DateTime, Effect, Option, Redacted, Scope, Stream } from "effect"
-import { Context, Schema } from "effect"
+import type { DateTime, Option, Redacted, Scope, Stream } from "effect"
+import { Context, Effect, Layer, Schema } from "effect"
 import {
   CredentialError,
   type CredentialRequest,
@@ -287,3 +287,20 @@ export class CredentialProviders extends Context.Service<
     ) => Effect.Effect<CredentialProvider, CredentialError, Scope.Scope>
   }
 >()("@runbooks/core/credential/CredentialProviders") {}
+
+/**
+ * Providers none of which opens: each fails with `providerFailed`, saying
+ * that `runner`, as "runbooks test", does not run them yet. The app and
+ * the test CLI run with these until the plugin transport runs the real
+ * ones.
+ */
+export const noCredentialProviders = (runner: string): Layer.Layer<CredentialProviders> =>
+  Layer.succeed(CredentialProviders, {
+    open: (provider) =>
+      Effect.fail(
+        new CredentialError({
+          kind: "providerFailed",
+          message: `${runner} does not run credential providers yet, so ${provider} cannot sign in.`,
+        }),
+      ),
+  })

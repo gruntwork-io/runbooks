@@ -9,6 +9,7 @@
 import path from "node:path"
 import type { Page } from "@playwright/test"
 import { runInMain } from "../electron/e2e/main-process.ts"
+import { type Bridge, request } from "./bridge.ts"
 import { expect, PAGE, recordReceivedByPage, recordSentToPage, test } from "./fixtures.ts"
 
 /** The window's preload in the build. */
@@ -16,21 +17,6 @@ const PRELOAD = path.join(import.meta.dirname, "..", "app-out", "preload", "inde
 
 /** The line main logs when it drops a message from anywhere but the app's page (ipcServer.ts). */
 const REFUSED = "The engine dropped a message that did not come from the app's page."
-
-/** The preload's bridge, as the page holds it. */
-interface Bridge {
-  readonly send: (message: string) => void
-  readonly onMessage: (listener: (message: string) => void) => () => void
-}
-
-/** A request envelope, as a client encodes one. */
-const request = (id: string, tag: string, payload: unknown = null) => ({
-  _tag: "Request",
-  id,
-  tag,
-  payload,
-  headers: [],
-})
 
 /**
  * Sends `messages` through `page`'s bridge, raw, and returns what main sends

@@ -10,6 +10,7 @@ import fs from "node:fs"
 import path from "node:path"
 import type { Page, TestInfo } from "@playwright/test"
 import { readFromMain, runInMain } from "../electron/e2e/main-process.ts"
+import { call } from "./bridge.ts"
 import { expect, test } from "./fixtures.ts"
 
 /** A runbook folder: the Command block's end-to-end fixture. */
@@ -26,35 +27,12 @@ const RUNBOOK_FOLDER = path.resolve(
 const RUNBOOKS = path.join(import.meta.dirname, "runbooks")
 const WALK = path.join(RUNBOOKS, "walk")
 
-/** The preload's bridge, as the page holds it. */
-interface Bridge {
-  readonly send: (message: string) => void
-  readonly onMessage: (listener: (message: string) => void) => () => void
-}
-
 /** The runbook files of the engine's open sessions, as the page's raw `ListSessions` gets them. */
-function openRunbooks(page: Page): Promise<unknown> {
-  return page.evaluate(
-    () =>
-      new Promise((resolve) => {
-        const bridge = Reflect.get(window, "engine") as Bridge
-        const stop = bridge.onMessage((text) => {
-          const message = JSON.parse(text)
-          if (message._tag !== "Exit" || message.requestId !== "list") return
-          stop()
-          resolve(message.exit.value.map((session: { path: string }) => session.path))
-        })
-        bridge.send(
-          JSON.stringify({
-            _tag: "Request",
-            id: "list",
-            tag: "ListSessions",
-            payload: null,
-            headers: [],
-          }),
-        )
-      }),
-  )
+async function openRunbooks(page: Page): Promise<ReadonlyArray<string>> {
+  const exit = (await call(page, "list", "ListSessions")) as {
+    readonly value: ReadonlyArray<{ readonly path: string }>
+  }
+  return exit.value.map((session) => session.path)
 }
 
 /** A GitHub repository on disk, and the app's environment to clone it. */

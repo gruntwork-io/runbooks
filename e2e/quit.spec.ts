@@ -7,32 +7,8 @@
  */
 import fs from "node:fs"
 import path from "node:path"
-import type { Page } from "@playwright/test"
+import { call } from "./bridge.ts"
 import { expect, test } from "./fixtures.ts"
-
-/** The preload's bridge, as the page holds it. */
-interface Bridge {
-  readonly send: (message: string) => void
-  readonly onMessage: (listener: (message: string) => void) => () => void
-}
-
-/** Calls `tag` through the page's bridge, raw, and returns the encoded exit. */
-function call(page: Page, id: string, tag: string, payload: unknown): Promise<unknown> {
-  return page.evaluate(
-    (request) =>
-      new Promise((resolve) => {
-        const bridge = Reflect.get(window, "engine") as Bridge
-        const stop = bridge.onMessage((text) => {
-          const message = JSON.parse(text)
-          if (message._tag !== "Exit" || message.requestId !== request.id) return
-          stop()
-          resolve(message.exit)
-        })
-        bridge.send(JSON.stringify(request))
-      }),
-    { _tag: "Request", id, tag, payload, headers: [] },
-  )
-}
 
 /**
  * A script that writes `started`, runs until stopped, and on SIGTERM takes

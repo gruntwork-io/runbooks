@@ -17,8 +17,7 @@
  * test case (`testRun.ts`).
  */
 import { Effect, Layer, Option } from "effect"
-import { CredentialError } from "@runbooks/blocks-core/contract"
-import { CredentialProviders } from "@runbooks/core/credential/provider"
+import { noCredentialProviders } from "@runbooks/core/credential/provider"
 import { SettingsFile } from "@runbooks/core/services/SettingsFile"
 import { SettingsStore } from "@runbooks/core/settings"
 
@@ -37,12 +36,4 @@ export const DefaultSettings = SettingsStore.layer.pipe(
 )
 
 /** No credential provider can be opened. */
-export const NoCredentialProviders = Layer.succeed(CredentialProviders, {
-  open: (provider) =>
-    Effect.fail(
-      new CredentialError({
-        kind: "providerFailed",
-        message: `runbooks test does not run credential providers yet, so ${provider} cannot sign in.`,
-      }),
-    ),
-})
+export const NoCredentialProviders = noCredentialProviders("runbooks test")

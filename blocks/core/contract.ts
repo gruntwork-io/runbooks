@@ -162,12 +162,6 @@ export type References<P> = {
     | NestedReference<NonNullable<P[K]>>
 }
 
-/** The props of `P` whose decoded value is text. */
-export type TextProp<P> = {
-  readonly [K in keyof P]-?: NonNullable<P[K]> extends string ? K : never
-}[keyof P] &
-  string
-
 /**
  * Where a task's script is: a prop that holds its text, or a file it names
  * in `runbookFiles`. A script runs as written and reads values only from its
@@ -175,7 +169,7 @@ export type TextProp<P> = {
  * no edge, and the text is another tool's, such as docker's `{{.Names}}`.
  */
 export type ScriptSource<P> =
-  | { readonly _tag: "Prop"; readonly prop: TextProp<P> }
+  | { readonly _tag: "Prop"; readonly prop: StringPropOf<P> }
   | { readonly _tag: "File"; readonly path: RunbookPath }
 
 // ---------------------------------------------------------------------------
