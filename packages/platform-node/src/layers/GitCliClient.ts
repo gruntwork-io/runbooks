@@ -128,12 +128,11 @@ function nulFields(lines: string[]): string[] {
  */
 function resolveHead(spawner: ProcessSpawnerShape, repoPath: string) {
   return runGit(spawner, ["rev-parse", "--verify", "--quiet", "HEAD"], repoPath).pipe(
-    Effect.map((lines): string | undefined => lines[0]?.trim() || undefined),
-    // `undefined` is the "no HEAD" result callers read, and Effect.void's void does not assign to it.
-    // @effect-diagnostics-next-line effect/effectSucceedWithVoid:off
+    // Exit 1: HEAD resolves to nothing, so no line names a commit.
     Effect.catchTag("GitError", (e) =>
-      e.exitCode === 1 ? Effect.succeed(undefined) : Effect.fail(e),
+      e.exitCode === 1 ? Effect.succeed<string[]>([]) : Effect.fail(e),
     ),
+    Effect.map((lines): string | undefined => lines[0]?.trim() || undefined),
   )
 }
 
