@@ -1,7 +1,7 @@
 /**
  * Step 3's Done when: Command, AwsAuth, Inputs and Admonition pass their
- * fixtures in the test CLI and MCP (step3Fixtures.test.ts), each as its
- * `runbook_test.yml` says.
+ * fixtures in the app (e2e/step-3-fixtures.spec.ts), the test CLI and MCP
+ * (step3Fixtures.test.ts), each as its `runbook_test.yml` says.
  *
  * Their fixtures are every folder of the four blocks' own testdata, found
  * when this module loads, so a fixture added there is run with no list to
