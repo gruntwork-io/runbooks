@@ -383,6 +383,58 @@ describe("FormView", () => {
     expect(container.querySelectorAll("input").length).toBe(2)
   })
 
+  it("reads a number typed in a sensitive field as a number box reads it: nothing until it is one", async () => {
+    const user = userEvent.setup()
+    const engine = lateEngine([
+      field("Plain", "int"),
+      field("Pin", "int", { sensitive: true }),
+      field("Rate", "float", { sensitive: true }),
+      field("Big", "float", { sensitive: true }),
+      field("Code", "int", { sensitive: true }),
+    ])
+    engine.page()
+    await user.type(screen.getByLabelText("Plain"), "-5")
+    await user.type(screen.getByLabelText("Pin"), "-5")
+    await user.type(screen.getByLabelText("Rate"), "-.5e-1")
+    // Too big for a number: as the box writes it, but it reads as none.
+    await user.type(screen.getByLabelText("Big"), "2.5e999")
+    // A number after other text is not one.
+    await user.type(screen.getByLabelText("Code"), "5-5")
+    while (engine.waiting() > 0) await engine.answer()
+    // Each text as typed, then what it reads as.
+    const read = (name: string, typed: ReadonlyArray<readonly [string, number | ""]>) =>
+      typed.map(([, value]) => ({ [name]: value }))
+    expect(engine.sent).toEqual([
+      { Plain: -5 },
+      ...read("Pin", [
+        ["-", ""],
+        ["-5", -5],
+      ]),
+      ...read("Rate", [
+        ["-", ""],
+        ["-.", ""],
+        ["-.5", -0.5],
+        ["-.5e", ""],
+        ["-.5e-", ""],
+        ["-.5e-1", -0.05],
+      ]),
+      ...read("Big", [
+        ["2", 2],
+        ["2.", ""],
+        ["2.5", 2.5],
+        ["2.5e", ""],
+        ["2.5e9", 2.5e9],
+        ["2.5e99", 2.5e99],
+        ["2.5e999", ""],
+      ]),
+      ...read("Code", [
+        ["5", 5],
+        ["5-", ""],
+        ["5-5", ""],
+      ]),
+    ])
+  })
+
   it("shows an enum's empty option as chosen when the field holds it", () => {
     lateEngine([field("Suffix", "enum", { options: ["", "-dev"], value: shown("") })]).page()
     const suffix = screen.getByRole("combobox", { name: "Suffix" }) as HTMLSelectElement
