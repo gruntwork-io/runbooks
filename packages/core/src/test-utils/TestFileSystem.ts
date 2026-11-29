@@ -209,13 +209,33 @@ export const testFileSystem = (
         : Effect.fail(new FileNotFoundError({ path }))
     },
 
-    // Here a link is followed at every part, as the kernel follows one, its target there or not.
-    canonicalPath: (path) =>
-      Effect.sync(() => {
-        let at = ""
-        for (const part of path.split("/")) if (part !== "") at = target(`${at}/${part}`)
-        return at === "" ? "/" : at
-      }),
+    // Here a link is followed at every part, as the kernel follows one, its
+    // target there or not, and the target's own parts are walked the same
+    // way. Past MAX_LINKS_FOLLOWED links (a cycle) it fails, as the Node
+    // layer's walk does.
+    canonicalPath: (path) => {
+      const rest = path.split("/")
+      const at: string[] = []
+      let followed = 0
+      while (rest.length > 0) {
+        const part = rest.shift()!
+        if (part === "" || part === ".") continue
+        if (part === "..") {
+          at.pop()
+          continue
+        }
+        const link = links[`/${[...at, part].join("/")}`]
+        if (link === undefined) {
+          at.push(part)
+          continue
+        }
+        if (++followed > MAX_LINKS_FOLLOWED)
+          return Effect.fail(new FileReadError({ path, cause: "too many symbolic links" }))
+        if (link.startsWith("/")) at.length = 0
+        rest.unshift(...link.split("/"))
+      }
+      return Effect.succeed(`/${at.join("/")}`)
+    },
 
     // Its links are followed only at the end of a path, so the paths as written are the real ones.
     isContainedInReal: (filePath, container) => Effect.succeed(isContainedIn(filePath, container)),
