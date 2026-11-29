@@ -925,6 +925,54 @@ tests:
     expect(seen.runs).toBe(6)
   })
 
+  it("names the outermost block that hides a task, and a secret its condition reads as <redacted>", async () => {
+    runbook(
+      [
+        "# Nested",
+        '<Script id="pick" outputs={["P=b"]} />',
+        '<Picker id="where" secret />',
+        '<When id="outer" of="pick" key="P" is={["a"]}>',
+        '<When id="inner" of="pick" key="P" is={["c"]}>',
+        '<Script id="deep" />',
+        "</When>",
+        "</When>",
+        '<When id="secret-w" of="where" key="PATH" is={["y"]}>',
+        '<Script id="kept" />',
+        "</When>",
+      ].join("\n\n"),
+      `version: 1
+tests:
+  - name: hidden
+    inputs:
+      where.path: "."
+    steps:
+      - block: pick
+      - block: deep
+        expect: hidden
+      - block: where
+      - block: kept
+        expect: hidden
+`,
+    )
+    const { code, stdout } = await runTest(["rb", "--output", "json"])
+    const [test] = decodeReport(JSON.parse(stdout)).runbooks[0]!.tests
+    expect(test!.steps.map((step) => [step.block, step.actual, step.message])).toEqual([
+      ["pick", "success", undefined],
+      [
+        "deep",
+        "hidden",
+        'It is inside <When id="outer">, which shows only when pick.P is "a", and it is "b".',
+      ],
+      ["where", "success", undefined],
+      [
+        "kept",
+        "hidden",
+        'It is inside <When id="secret-w">, which shows only when where.PATH is "y", and it is <redacted>.',
+      ],
+    ])
+    expect(code).toBe(0)
+  })
+
   it("passes a hidden task in a test that lists no steps, as the app does not show it", async () => {
     runbook(
       [
