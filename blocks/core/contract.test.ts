@@ -15,6 +15,7 @@ import {
   requiredTitle,
   type FormBlock,
   type NestedReference,
+  type Preview,
   type PropError,
   type References,
   type RunbookPath,
@@ -375,6 +376,20 @@ describe("what the compiler rejects", () => {
     expectTypeOf(form).toEqualTypeOf<FormBlock<Props, "url">>()
     // A display block shows every prop it has, so it names none.
     expectTypeOf<"shown">().not.toExtend<keyof DisplayBlock<Props>>()
+  })
+
+  it("a preview on a form or a credential block, or one that is no pair of texts or asks for a service", () => {
+    expectTypeOf<"preview">().toExtend<keyof DisplayBlock<object>>()
+    expectTypeOf<"preview">().toExtend<keyof TaskBlock<object, never, never>>()
+    expectTypeOf<"preview">().not.toExtend<keyof FormBlock<object>>()
+    expectTypeOf<"preview">().not.toExtend<keyof CredentialBlock<object>>()
+    type Of = NonNullable<DisplayBlock<object>["preview"]>
+    expectTypeOf<() => { file: string; template: string }>().toExtend<Of>()
+    expectTypeOf<() => { file: string; template: number }>().not.toExtend<Of>()
+    expectTypeOf<() => { template: string }>().not.toExtend<Of>()
+    // The block names the file; only the engine renders it.
+    expectTypeOf<() => Effect.Effect<Preview>>().not.toExtend<Of>()
+    expectTypeOf<NonNullable<TaskBlock<object, never, never>["preview"]>>().toEqualTypeOf<Of>()
   })
 
   it("a script in a prop that does not hold text", () => {

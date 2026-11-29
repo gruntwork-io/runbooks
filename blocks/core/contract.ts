@@ -581,6 +581,40 @@ export const endWithExitCode = (exitCode: number): Stream.Stream<TaskEvent<never
 // written, so the tree has one shape with the value and without.
 
 // ---------------------------------------------------------------------------
+// Previews
+// ---------------------------------------------------------------------------
+
+/**
+ * A file a display or task block shows rendered before any run, as
+ * TemplateInline shows the file it writes: `template`, a Go template as
+ * boilerplate renders it, under the name `file`, each as its props give it.
+ * The block only names them; the engine renders, and sends the result with
+ * what the block shows:
+ *
+ * - only in a trusted session: a render runs the template's own code,
+ *   though it writes no file, starts no process and runs no shell;
+ * - with the values the block reads (`{{ .inputs }}`, from the forms it
+ *   reads, in the order a run reads them) and the outputs `template`
+ *   names, each as data, never as a template, a sensitive one as
+ *   `<redacted>`;
+ * - waiting, not rendered, while a field `file` or `template` reads is
+ *   empty or an output either reads is not published;
+ * - again when one of those changes, at most four times a second, and a
+ *   newer render stops one still going;
+ * - with `file` filled as the text a block shows is (Filling, above);
+ * - within bounds: a template over 256 KB is not rendered, a text over
+ *   256 KB is cut where it says so, and a render that takes over two
+ *   seconds is stopped, as one that took too long.
+ *
+ * What a preview reads holds up nothing but the preview: a display block's
+ * reads hold nothing, and a task's are its props' reads anyway.
+ */
+export interface Preview {
+  readonly file: string
+  readonly template: string
+}
+
+// ---------------------------------------------------------------------------
 // The four block types
 // ---------------------------------------------------------------------------
 
@@ -629,6 +663,8 @@ export interface DisplayBlock<P> extends BlockBase<P> {
    * before trust. Absent: always.
    */
   readonly showWhen?: (p: P) => ShowCondition
+  /** The file it shows rendered (`Preview`). Its props' alone, so callable before trust. Absent: none. */
+  readonly preview?: (p: P) => Preview
 }
 
 /** A prop of `P` whose value, when it has one, is text. */
@@ -807,6 +843,8 @@ export interface TaskBlock<
   readonly plugins: ReadonlyArray<PluginUse>
   readonly step?: (p: P) => boolean
   readonly shown?: ShownProps<P, S>
+  /** As a display block's: the file it shows rendered before a run (`Preview`). Absent: none. */
+  readonly preview?: (p: P) => Preview
 }
 
 /** The settings, pins and sources a credential block's props turn into. The provider answers it. */
@@ -1022,6 +1060,7 @@ export const BEFORE_TRUST = {
   folders: true,
   viewValues: true,
   showWhen: true,
+  preview: true,
   instruction: true,
   request: true,
   gitCredential: true,
