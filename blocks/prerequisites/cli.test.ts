@@ -17,20 +17,29 @@ const folder = nodeFs.realpathSync(
 )
 afterAll(() => nodeFs.rmSync(folder, { recursive: true, force: true }))
 
-/** `runbooks test` on the runbook folder `runbook`. */
-const runbooksTest = (runbook: string) => {
+/**
+ * `runbooks test` on the runbook folder `runbook`, with `first` before this
+ * process's PATH and each of `env` in its environment too.
+ */
+const runbooksTest = (
+  runbook: string,
+  first: ReadonlyArray<string> = [],
+  env: Readonly<Record<string, string>> = {},
+) => {
   const home = nodeFs.mkdtempSync(nodePath.join(folder, "home-"))
   const tmp = nodeFs.mkdtempSync(nodePath.join(folder, "tmp-"))
   const ran = spawnSync(
     "/bin/bash",
     [
       "-c",
-      'exec env -i PATH="$PATH" HOME="$1" TMPDIR="$4" BUN_RUNTIME_TRANSPILER_CACHE_PATH=0 bun "$2" test "$3"',
+      'exec env -i PATH="$5$PATH" HOME="$1" TMPDIR="$4" BUN_RUNTIME_TRANSPILER_CACHE_PATH=0 "${@:6}" bun "$2" test "$3"',
       "-",
       home,
       MAIN,
       runbook,
       tmp,
+      first.map((dir) => `${dir}:`).join(""),
+      ...Object.entries(env).map(([name, value]) => `${name}=${value}`),
     ],
     { encoding: "utf8", timeout: 60_000 },
   )
@@ -46,6 +55,21 @@ const runbookOf = (name: string, files: Record<string, string>) => {
   }
   return runbook
 }
+
+/** `text` quoted for sh, as one word. */
+const shQuoted = (text: string) => `'${text.replaceAll("'", `'\\''`)}'`
+
+/** Writes `text` to `file`, executable or not. */
+const toolFile = (file: string, text: string, executable: boolean) => {
+  nodeFs.writeFileSync(file, text)
+  nodeFs.chmodSync(file, executable ? 0o755 : 0o644)
+}
+
+/** Every file under `dir` named `name`. */
+const filesNamed = (dir: string, name: string): ReadonlyArray<string> =>
+  nodeFs
+    .readdirSync(dir, { recursive: true, encoding: "utf8" })
+    .filter((entry) => nodePath.basename(entry) === name)
 
 describe("runbooks test, on a runbook of Prerequisites", () => {
   it("runs end-to-end as its runbook_test.yml says: a tool not yet installed, then found on the PATH the install gave, a warning that gives its outputs, and a tool that doesn't run", () => {
@@ -75,6 +99,81 @@ describe("runbooks test, on a runbook of Prerequisites", () => {
     )
     expect(out).toContain("✗ tools: warn (expected success")
     expect(code).toBe(1)
+  })
+
+  it("gives a tool its versionArgs as written, through no shell, and finds only an executable file on PATH", () => {
+    // Shell syntax a shell between would run or change, each reaching the tool as written.
+    const args = ["$(touch pwned); x", `a'b"c`, "*"]
+    const first = nodeFs.mkdtempSync(nodePath.join(folder, "first-"))
+    const tools = nodeFs.mkdtempSync(nodePath.join(folder, "tools-"))
+    const check = args.map((arg, i) => `[ "$${i + 1}" = ${shQuoted(arg)} ]`).join(" && ")
+    toolFile(
+      nodePath.join(tools, "runbooks-args-tool"),
+      `#!/bin/sh\nif [ "$#" = ${args.length} ] && ${check}; then echo 1.2.3; else echo 0.0.1; fi\n`,
+      true,
+    )
+    // Earlier on PATH, a file that isn't executable; the one that is comes after.
+    toolFile(nodePath.join(first, "runbooks-exec-tool"), "#!/bin/sh\necho 9.9.9\n", false)
+    toolFile(nodePath.join(tools, "runbooks-exec-tool"), "#!/bin/sh\necho 1.2.3\n", true)
+    toolFile(nodePath.join(first, "runbooks-noexec-tool"), "#!/bin/sh\necho 1.2.3\n", false)
+    // The person's BASH_ENV, which the check's bash reads: a function is no tool.
+    const read = nodePath.join(folder, "bash-env-read")
+    const bashEnv = nodePath.join(folder, "bash-env.sh")
+    nodeFs.writeFileSync(
+      bashEnv,
+      `touch ${shQuoted(read)}\nrunbooks-function-tool() { echo 1.2.3; }\n`,
+    )
+    const runbook = runbookOf("arguments", {
+      "runbook.mdx": [
+        '<Prerequisites id="tools" title="Tools">',
+        "```yaml",
+        "tools:",
+        "  - name: runbooks-args-tool",
+        '    version: ">= 1.0"',
+        `    versionArgs: ${JSON.stringify(args)}`,
+        "  - name: runbooks-exec-tool",
+        '    version: "< 2"',
+        "  - name: runbooks-noexec-tool",
+        "    optional: true",
+        "  - name: runbooks-function-tool",
+        "    optional: true",
+        // A builtin's name: the tool is the file on PATH, not the builtin.
+        '  - name: "true"',
+        "```",
+        "</Prerequisites>",
+      ].join("\n"),
+      "runbook_test.yml": [
+        "version: 1",
+        "tests:",
+        "  - name: one",
+        "    steps:",
+        "      - block: tools",
+        "        expect: warn",
+        "        assertions:",
+        ...[
+          ["runbooks_args_tool_version", "1.2.3"],
+          ["runbooks_exec_tool_path", nodePath.join(tools, "runbooks-exec-tool")],
+          ["runbooks_exec_tool_version", "1.2.3"],
+          ["runbooks_noexec_tool_path", ""],
+          ["runbooks_function_tool_path", ""],
+        ].flatMap(([output, value]) => [
+          "          - type: output_equals",
+          "            block: tools",
+          `            output: ${output}`,
+          `            value: ${JSON.stringify(value)}`,
+        ]),
+        "          - type: output_matches",
+        "            block: tools",
+        "            output: true_path",
+        '            pattern: "^/.*/true$"',
+        "",
+      ].join("\n"),
+    })
+    const { code, out } = runbooksTest(runbook, [first, tools], { BASH_ENV: bashEnv })
+    expect(out).toContain("Results: 1 passed, 0 failed")
+    expect(code).toBe(0)
+    expect(nodeFs.existsSync(read)).toBe(true)
+    expect(filesNamed(folder, "pwned")).toEqual([])
   })
 
   it("refuses a runbook whose Prerequisites has no title", () => {
