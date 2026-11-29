@@ -91,6 +91,8 @@ The token is sent as an HTTP header that lasts as long as each git command: it i
 
 No token goes over plain HTTP, to another host, or with an SSH URL: an SSH clone uses the user's SSH keys and `~/.ssh/config`.
 
+Git runs without the token variables gh and glab read: `GH_TOKEN`, `GITHUB_TOKEN`, `GH_ENTERPRISE_TOKEN`, `GITHUB_ENTERPRISE_TOKEN`, `GITLAB_TOKEN`, `GITLAB_ACCESS_TOKEN`, `OAUTH_TOKEN` and `CI_JOB_TOKEN`. A credential helper of the user's, such as `gh auth git-credential`, may answer any host with a token from its environment, so a host the block sends no token to doesn't get one that way. The helper still answers with the login it saved. A local checkout's git runs without them too.
+
 ### SSH
 
 Git runs SSH without prompts. A host whose key isn't in `known_hosts` fails the clone, and the message says how to trust it, such as `ssh-keyscan github.com >> ~/.ssh/known_hosts`. A key with a passphrase works through the SSH agent.
@@ -172,8 +174,8 @@ For a local checkout, the block first reads the config git finds in the folder, 
 - `source` (`"clone"` | `"local"`): the source the block starts on. Defaults to `local` when `prefilledRepoDir` is set, otherwise `clone`.
 - `hideSourceSelect` (boolean): hides the source, so the block stays on its starting source. Defaults to `false`.
 - `gitAuthId` (string): ID of a git credential block, such as a [GitAuth](/authoring/blocks/gitauth/) block, whose token the clone sends to that block's host. The block can't run until that block is done.
-- `envFrom` (string | string[]): ID of a block, or an array of IDs, whose variables git runs with, such as an auth block's `GITHUB_TOKEN`. See [Private repositories](#private-repositories) and [Variables from other blocks](/authoring/blocks/command/#variables-from-other-blocks).
-- `env` (object): environment variables git runs with, by name. See [Setting variables with env](/authoring/blocks/command/#setting-variables-with-env).
+- `envFrom` (string | string[]): ID of a block, or an array of IDs, whose variables git runs with, such as an auth block's: its `GITHUB_TOKEN` or `GITLAB_TOKEN` is the token the clone sends, and not one of git's variables. See [Private repositories](#private-repositories) and [Variables from other blocks](/authoring/blocks/command/#variables-from-other-blocks).
+- `env` (object): environment variables git runs with, by name, but for a token variable (see [Private repositories](#private-repositories)). See [Setting variables with env](/authoring/blocks/command/#setting-variables-with-env).
 - `inputsId` (string | string[]): ID of an [Inputs](/authoring/blocks/inputs/) block, or an array of IDs. The block waits until each one's form has no errors. Its values don't fill this block's form yet: see [What changed](#what-changed).
 - `dependsOn` (string | string[]): ID of a block, or an array of IDs, that must be done before the block can run.
 - `autoCollapse` (boolean): whether the block folds down to its title once it's done. Defaults to `false`. See [Folding done blocks](/authoring/blocks/#folding-done-blocks).
@@ -202,6 +204,7 @@ In a [runbook test](/authoring/testing/), a `<GitClone>` runs as in the app, wit
 - A Local Path, `prefilledLocalPath` or `prefilledRepoDir` that names a `.git` folder is refused, and a repository named `.git` clones into `repo`. Before, the block cloned into such a folder.
 - A repository with no commits fails the run. Before, the block offered **Create default branch**, which pushed an empty commit to the remote.
 - A credential `gitAuthId` or `githubAuthId` names is sent only when it signed in to the clone URL's host. For another host, the block uses a `GITHUB_TOKEN` or `GITLAB_TOKEN` among its variables, as for a block that names none. Before, the named block's token was used.
+- Git runs without the token variables gh and glab read (see [Private repositories](#private-repositories)). Before, git ran with them, so a credential helper that reads one could send it to any host.
 - `org_id` and `repo_id` are always given, and always empty: the block can't ask GitHub for them yet. Before, a GitHub clone with a token gave them.
 - The GitHub and GitLab repository browsers, the ref dropdown and the path preview aren't there: the user types the URL and the ref.
 - `showFileTree` has no effect: the window has no file workspace yet.

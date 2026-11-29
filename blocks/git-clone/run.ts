@@ -1,6 +1,7 @@
 /**
  * GitClone's run, with the git Runbooks runs for it. Every git it starts
- * runs with the run's environment through `gitSpawnEnv`, so no fsmonitor
+ * runs with the run's environment, less a forge's token (`gitVariables`),
+ * through `gitSpawnEnv`, so no fsmonitor
  * command runs (`core.fsmonitor=false`), a folder that only looks like a
  * repository is never opened as one (`safe.bareRepository=explicit`), and
  * git never waits on a prompt. A clone makes a new repository, with no
@@ -84,8 +85,43 @@ const QUERY_TIMEOUT_MS = 30_000
 
 const failed = (message: string) => new TaskFailed({ message })
 
-const revealed = (env: RunEnv): Record<string, string> =>
-  Object.fromEntries(Object.entries(env).map(([name, value]) => [name, Redacted.value(value)]))
+/**
+ * The variables gh and glab read a token from, for their own commands and
+ * for the credential helper each installs (`gh auth git-credential`, `glab
+ * auth git-credential`):
+ *
+ * - gh 2.104.0, `gh help environment`: GH_TOKEN and GITHUB_TOKEN for
+ *   github.com and *.ghe.com, GH_ENTERPRISE_TOKEN and
+ *   GITHUB_ENTERPRISE_TOKEN for a GitHub Enterprise Server host;
+ * - glab 1.115.0, `glab auth login --help`: GITLAB_TOKEN,
+ *   GITLAB_ACCESS_TOKEN and OAUTH_TOKEN ahead of its stored login, and
+ *   CI_JOB_TOKEN in a GitLab CI job.
+ */
+const FORGE_TOKENS: ReadonlySet<string> = new Set([
+  "GH_TOKEN",
+  "GITHUB_TOKEN",
+  "GH_ENTERPRISE_TOKEN",
+  "GITHUB_ENTERPRISE_TOKEN",
+  "GITLAB_TOKEN",
+  "GITLAB_ACCESS_TOKEN",
+  "OAUTH_TOKEN",
+  "CI_JOB_TOKEN",
+])
+
+/**
+ * The run's variables, for the git it starts: all but FORGE_TOKENS, by
+ * name in capitals, as Windows reads them. A credential helper of the
+ * person's may answer any host that asks with a token from its
+ * environment, so a run's token would reach a host it isn't for. tokenFor
+ * reads the token from the run's variables, and the clone sends it to its
+ * host only.
+ */
+const gitVariables = (env: RunEnv): Record<string, string> =>
+  Object.fromEntries(
+    Object.entries(env)
+      .filter(([name]) => !FORGE_TOKENS.has(name.toUpperCase()))
+      .map(([name, value]) => [name, Redacted.value(value)]),
+  )
 
 const log = (line: string): Event => ({ _tag: "Log", stream: "stdout", line })
 
@@ -328,7 +364,7 @@ const clone = (
       })
       if (steps._tag === "Failure") return yield* failed(steps.failure.stderr)
 
-      const inherited = revealed(input.env)
+      const inherited = gitVariables(input.env)
       const sshCommand = yield* resolveSshCommand(inherited, input.roots.working)
       const auth = tokenFor(url, input)
       const env = withGitHttpAuth(
@@ -400,7 +436,7 @@ const checkout = (
     Effect.gen(function* () {
       const folder = input.paths.clone
       const written = textOf(input.values, FIELD.localCheckout)
-      const inherited = revealed(input.env)
+      const inherited = gitVariables(input.env)
       // Before any git looks at the folder.
       yield* requireSafeGit(gitSpawnEnv(inherited))
       const fs = yield* FileSystem
