@@ -474,6 +474,58 @@ describe("a block's frame, as the engine has the block", () => {
     )
   })
 
+  it("tints its frame by the status, and heads it with the status's icon: its kind's, a spinner, a tick, a warning or a cross", () => {
+    // The icons the head may draw, by the class lucide gives each (as frame.tsx imports it).
+    const icons = [
+      "square-terminal",
+      "key-round",
+      "loader-2",
+      "check-circle",
+      "alert-triangle",
+      "x-circle",
+    ]
+    // The stylesheet tints a frame and its icon by `data-status` and `data-outcome` (app.css).
+    const marked = (kind: "task" | "credential", status?: Record<string, unknown>) => {
+      const box = globalThis.document.createElement("div")
+      box.innerHTML = page(
+        followingViews(...(status === undefined ? [] : [view("setup", status, { class: kind })])),
+        placed({ id: "setup", class: kind }),
+      )
+      const frame = box.querySelector("section")
+      const icon = frame?.querySelector(":scope > header > svg")
+      return {
+        status: frame?.getAttribute("data-status") ?? undefined,
+        outcome: frame?.getAttribute("data-outcome") ?? undefined,
+        icon: icons.filter((name) => icon?.classList.contains(`lucide-${name}`)),
+      }
+    }
+    expect([
+      marked("task"),
+      marked("task", { _tag: "Idle" }),
+      marked("task", { _tag: "Blocked", by: [{ _tag: "Untrusted" }] }),
+      marked("task", { _tag: "NeedsInput", fields: ["region"] }),
+      marked("task", { _tag: "Running" }),
+      marked("task", { _tag: "Done", outcome: "success" }),
+      marked("task", { _tag: "Done", outcome: "warning" }),
+      marked("task", { _tag: "Failed", error: { _tag: "TaskCancelled" } }),
+      marked("task", { _tag: "Misconfigured" }),
+      marked("credential", { _tag: "Idle" }),
+      marked("credential", { _tag: "Done", outcome: "warning" }),
+    ]).toEqual([
+      { status: undefined, outcome: undefined, icon: ["square-terminal"] },
+      { status: "Idle", outcome: undefined, icon: ["square-terminal"] },
+      { status: "Blocked", outcome: undefined, icon: ["square-terminal"] },
+      { status: "NeedsInput", outcome: undefined, icon: ["square-terminal"] },
+      { status: "Running", outcome: undefined, icon: ["loader-2"] },
+      { status: "Done", outcome: "success", icon: ["check-circle"] },
+      { status: "Done", outcome: "warning", icon: ["alert-triangle"] },
+      { status: "Failed", outcome: undefined, icon: ["x-circle"] },
+      { status: "Misconfigured", outcome: undefined, icon: ["x-circle"] },
+      { status: "Idle", outcome: undefined, icon: ["key-round"] },
+      { status: "Done", outcome: "warning", icon: ["alert-triangle"] },
+    ])
+  })
+
   it("marks a step done once its block is done, and not before", () => {
     const done = followingViews(view("setup", { _tag: "Done", outcome: "success" }))
     expect(page(done, placed({ id: "setup" }))).toContain('aria-label="Step: done"')
