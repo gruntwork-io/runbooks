@@ -195,6 +195,29 @@ describe("ShowWhen's props", () => {
     expect(errorsOf(runbook("account"))).toEqual([])
   })
 
+  it("reports what output reads at output, though another prop's value is the block's id", () => {
+    const at = (props: string) => {
+      const [error, ...rest] = configErrors(parsed(withShowWhen(props)))
+      expect(rest).toEqual([])
+      return [error?.code, error?.location.prop, error?.message]
+    }
+    expect(at('id="sw" equals="pick-provider" output="pick-provider.REGION"')).toEqual([
+      "undeclaredOutput",
+      "output",
+      '`output` on <ShowWhen id="sw"> reads pick-provider.REGION, and <Run id="pick-provider"> doesn\'t declare `REGION`. It declares: PROVIDER.',
+    ])
+    // A value naming the same block with another key is not what it reads.
+    expect(at('id="sw" equals="pick-provider.PROVIDER" output="pick-provider.REGION"')[1]).toBe(
+      "output",
+    )
+    // Nor at its own id, when it names itself.
+    expect(at('id="sw" equals="sw" output="sw.K"')).toEqual([
+      "badProp",
+      "output",
+      '`output` on <ShowWhen id="sw"> reads sw.K: that is this block. A block can\'t show by its own result.',
+    ])
+  })
+
   it("reports every prop it refuses, each at its own line", () => {
     const runbook = [
       '<Run id="pick" command="pick" outputs={["PROVIDER"]} />',
