@@ -1,0 +1,22 @@
+version: 1
+settings:
+  use_temp_working_dir: true
+  timeout: 1m
+tests:
+  - name: end-to-end
+    steps:
+      - block: setup
+        expect: success
+      - block: done
+        expect: success
+      - block: checked
+        expect: success
+        assertions:
+          - type: output_equals
+            block: checked
+            output: state
+            value: ready
+      - block: warned
+        expect: warn
+      - block: failed
+        expect: fail
