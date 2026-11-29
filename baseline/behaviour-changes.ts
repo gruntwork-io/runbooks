@@ -144,13 +144,15 @@ export const CHANGES: Record<BehaviourChange, Change> = {
    * the twelve whose title today's app defaults require one. They are
    * AwsAuth, GoogleAuth, GitAuth, GitHubAuth, GitLabAuth, Finish, GitClone,
    * Prerequisites, GitPullRequest, GitHubPullRequest, GitLabMergeRequest and
-   * DirPicker. A patch gives a block the title today's app defaults it to,
+   * DirPicker. AzureAuth, whose title today's app also defaults ("Azure
+   * Authentication"), follows the same rule, for the human to confirm (row
+   * 4l). A patch gives a block the title today's app defaults it to,
    * so the window draws the same heading. A block built later gets its
    * patches with it: the test that every patched runbook decodes with each
    * block's title says which.
    */
   requiredTitle: {
-    before: 'Twelve blocks default their title, such as <Finish>\'s "Finish this runbook"',
+    before: 'Thirteen blocks default their title, such as <Finish>\'s "Finish this runbook"',
     after: "They require title; one without, or with a blank one, is a configuration error",
   },
 }
