@@ -20,7 +20,7 @@
  * template, to draw as written in instruction mode.
  */
 import type { ReactNode } from "react"
-import type { ShownView } from "@runbooks/core/protocol"
+import { LIMITS, type ShownView } from "@runbooks/core/protocol"
 import type { DisplayProps } from "./block.ts"
 
 type PreviewView = NonNullable<ShownView["preview"]>
@@ -151,14 +151,14 @@ function Shown({
       return (
         <Failure
           message="The template took too long to render."
-          details="Runbooks stops a template that takes over 2 seconds. Check it for a loop that doesn't end."
+          details={`Runbooks stops a template that takes over ${LIMITS.previewTimeLimitMillis / 1000} seconds. Check it for a loop that doesn't end.`}
         />
       )
     case "TooLarge":
       return (
         <Failure
           message="The template is too large to render."
-          details="Runbooks renders a template of up to 256 KB."
+          details={`Runbooks renders a template of up to ${LIMITS.maxPreviewChars.toLocaleString("en-US")} characters.`}
         />
       )
     default: {
