@@ -16,8 +16,92 @@ permissions:
   contents: read
 
 jobs:
+  # On a stack of pull requests only the tip tests (scripts/stack-tip.ts): a
+  # pull request below it passes on the tip's run, whose tree holds it. A push,
+  # a fork's pull request, and one whose tip doesn't hold its head test in full.
+  stack-tip:
+    name: Stack tip
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      run: ${{ steps.decide.outputs.run }}
+      covered-by: ${{ steps.decide.outputs.covered-by }}
+    steps:
+      - name: Checkout the gate's script
+        if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          sparse-checkout: |
+            scripts/stack-tip.ts
+            mise.toml
+            mise.lock
+          sparse-checkout-cone-mode: false
+
+      - if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
+        uses: jdx/mise-action@b44d12e7d0d8ee7461bb893e1b1993500433185b # v5.2.7
+        with:
+          install_args: bun
+
+      - name: Decide
+        id: decide
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EVENT: ${{ github.event_name }}
+          SAME_REPO: ${{ github.event.pull_request.head.repo.full_name == github.repository }}
+          HEAD_REF: ${{ github.event.pull_request.head.ref }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          if [ "$EVENT" != pull_request ] || [ "$SAME_REPO" != true ]; then
+            echo "run=true" >> "$GITHUB_OUTPUT"
+          elif decision=$(bun scripts/stack-tip.ts decide "$GITHUB_REPOSITORY" "$HEAD_REF" "$HEAD_SHA"); then
+            echo "$decision"
+            echo "$decision" >> "$GITHUB_OUTPUT"
+          else
+            echo "::warning::The gate could not decide, so this run tests."
+            echo "run=true" >> "$GITHUB_OUTPUT"
+          fi
+
+  # The tip's run cancels each run below it that is still testing: one from
+  # when that pull request was the tip. A fork's token can't cancel, so a
+  # fork's pull request doesn't try.
+  cancel-below:
+    name: Cancel the runs below
+    needs: stack-tip
+    if: needs.stack-tip.outputs.run == 'true' && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    permissions:
+      actions: write
+      contents: read
+      pull-requests: read
+    steps:
+      - name: Checkout the gate's script
+        if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          sparse-checkout: |
+            scripts/stack-tip.ts
+            mise.toml
+            mise.lock
+          sparse-checkout-cone-mode: false
+
+      - if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
+        uses: jdx/mise-action@b44d12e7d0d8ee7461bb893e1b1993500433185b # v5.2.7
+        with:
+          install_args: bun
+
+      - name: Cancel the runs below
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BASE_REF: ${{ github.event.pull_request.base.ref }}
+          WORKFLOW: ${{ github.workflow }}
+        run: bun scripts/stack-tip.ts cancel-below "$GITHUB_REPOSITORY" "$WORKFLOW" "$BASE_REF"
+
   lint-typecheck:
     name: Lint & Typecheck
+    needs: stack-tip
+    if: needs.stack-tip.outputs.run == 'true'
     runs-on: ubuntu-latest
     steps:
       - name: Checkout code
@@ -48,6 +132,8 @@ jobs:
 
   test-unit:
     name: Unit Tests
+    needs: stack-tip
+    if: needs.stack-tip.outputs.run == 'true'
     runs-on: ubuntu-latest
     steps:
       - name: Checkout code
@@ -74,6 +160,8 @@ jobs:
 
   test-build:
     name: Build Verification
+    needs: stack-tip
+    if: needs.stack-tip.outputs.run == 'true'
     runs-on: ubuntu-latest
     steps:
       - name: Checkout code
@@ -89,6 +177,8 @@ jobs:
 
   test-plugins:
     name: Plugin Binaries
+    needs: stack-tip
+    if: needs.stack-tip.outputs.run == 'true'
     runs-on: ubuntu-latest
     steps:
       - name: Checkout code
@@ -108,6 +198,8 @@ jobs:
 
   test-e2e:
     name: E2E Tests
+    needs: stack-tip
+    if: needs.stack-tip.outputs.run == 'true'
     runs-on: ubuntu-latest
     steps:
       - name: Checkout code
@@ -186,6 +278,8 @@ jobs:
 
   test-runbooks:
     name: Runbook Tests
+    needs: stack-tip
+    if: needs.stack-tip.outputs.run == 'true'
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -227,6 +321,8 @@ jobs:
 
   test-runbooks-app-token:
     name: Runbook Tests (GitHub App Token)
+    needs: stack-tip
+    if: needs.stack-tip.outputs.run == 'true'
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -252,6 +348,8 @@ jobs:
 
   test-docs:
     name: Documentation Tests
+    needs: stack-tip
+    if: needs.stack-tip.outputs.run == 'true'
     runs-on: ubuntu-latest
     steps:
       - name: Checkout code
@@ -266,6 +364,7 @@ jobs:
     name: CI Summary
     needs:
       [
+        stack-tip,
         lint-typecheck,
         test-unit,
         test-build,
@@ -280,6 +379,9 @@ jobs:
     steps:
       - name: Check results
         env:
+          STACK_TIP_RESULT: ${{ needs.stack-tip.result }}
+          TESTED: ${{ needs.stack-tip.outputs.run }}
+          COVERED_BY: ${{ needs.stack-tip.outputs.covered-by }}
           LINT_RESULT: ${{ needs.lint-typecheck.result }}
           UNIT_RESULT: ${{ needs.test-unit.result }}
           BUILD_RESULT: ${{ needs.test-build.result }}
@@ -289,6 +391,14 @@ jobs:
           RUNBOOKS_APP_RESULT: ${{ needs.test-runbooks-app-token.result }}
           DOCS_RESULT: ${{ needs.test-docs.result }}
         run: |
+          if [ "$STACK_TIP_RESULT" != success ]; then
+            echo "CI failed: the Stack tip job did not decide whether this run tests."
+            exit 1
+          fi
+          if [ "$TESTED" != true ]; then
+            echo "$COVERED_BY"
+            exit 0
+          fi
           for result in "$LINT_RESULT" "$UNIT_RESULT" "$BUILD_RESULT" "$PLUGINS_RESULT" "$E2E_RESULT" "$RUNBOOKS_RESULT" "$RUNBOOKS_APP_RESULT" "$DOCS_RESULT"; do
             if [ "$result" != "success" ] && [ "$result" != "skipped" ]; then
               echo "CI failed!"
