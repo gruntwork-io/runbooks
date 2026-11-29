@@ -391,6 +391,7 @@ app-test-e2e: app-build
 # writes each pair of PNGs, and an index.html that shows them side by side, into
 # the out dir. Presses, such as `1:Run,3:Check`, press a block's button by its
 # place on the page and the button's name, in both apps, before the screenshots.
+# `2:Check|Check the tools` names a button the two apps name differently.
 # It builds both apps first: today's needs the boilerplate binary, and both the
 # Electron binary.
 # Screenshot a runbook in today's app and in the rebuilt app, for a reviewer to compare
