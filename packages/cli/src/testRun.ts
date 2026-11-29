@@ -450,6 +450,8 @@ const runBlock = (
             }
           case "AlreadyRunning":
             return { actual: "fail", message: "The block is already running.", view }
+          case "Hidden":
+            return { actual: "hidden", message: "The block is hidden.", view }
         }
       }
       case "Started": {

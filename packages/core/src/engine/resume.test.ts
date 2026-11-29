@@ -568,6 +568,28 @@ describe("resuming a session", () => {
     })
   })
 
+  it("shows and hides each block as it did, from the runs and outputs it brings back", async () => {
+    const on = machine(
+      [
+        DEPLOY,
+        '<Run id="after-deploy" command="none" showWhenBlock={{ id: "deploy", status: "success" }} />',
+        '<Run id="after-warning" command="none" showWhenBlock={{ id: "deploy", status: "warn" }} />',
+        '<When of="deploy" key="url" is={["https://app"]} whenUnknown="hide">',
+        '<Run id="inside" command="none" />',
+        "</When>",
+      ].join("\n\n"),
+    )
+    await start(
+      on,
+      Effect.andThen(open, (rb) => Effect.andThen(rb.trust, rb.run("deploy"))),
+    )
+    const shown = await start(
+      on,
+      Effect.map(open, (rb) => rb.view.shown),
+    )
+    expect(shown).toEqual([{ index: 1 }, { index: 2, hidden: true }, { index: 3 }, { index: 4 }])
+  })
+
   it("saves a reset: the block comes back as it was before it ran", async () => {
     const on = machine(FORM_AND_DEPLOY)
     await start(on, fillAndDeploy)

@@ -602,6 +602,39 @@ describe("reloading a session's runbook", () => {
       }),
     ))
 
+  it("hides a block the changed runbook writes inside a condition that doesn't hold, and shows it once it no longer is", () =>
+    withEngine(
+      runbookOf(
+        '<Run id="pick" command="one" outputs={["P"]} />',
+        '<Run id="later" command="one" />',
+      ),
+      Effect.gen(function* () {
+        const rb = yield* opened
+        expect((yield* rb.session).shown).toEqual([])
+        const wrapped = runbookOf(
+          '<Run id="pick" command="one" outputs={["P"]} />',
+          '<When of="pick" key="P" is={["a"]} whenUnknown="hide">',
+          '<Run id="later" command="one" />',
+          "</When>",
+        )
+        expect(yield* rb.save(wrapped)).toEqual({ _tag: "Reloaded" })
+        expect((yield* rb.session).shown).toEqual([
+          { index: 1, hidden: true },
+          { index: 2, hidden: true },
+        ])
+        expect(
+          yield* rb.save(
+            runbookOf(
+              '<Run id="pick" command="one" outputs={["P"]} />',
+              '<Run id="later" command="one" />',
+            ),
+          ),
+        ).toEqual({ _tag: "Reloaded" })
+        expect((yield* rb.session).shown).toEqual([])
+        yield* rb.close
+      }),
+    ))
+
   it("fills what a block shows from the forms it reads at their new places, once the runbook changed", () =>
     withEngine(
       runbookOf(
