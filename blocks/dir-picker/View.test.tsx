@@ -90,7 +90,7 @@ describe("DirPicker's view", () => {
     )
     expect(markup).toContain("Only the first 2 folders are listed: type a path for another.")
     expect(markup).toContain(
-      '<p role="alert" class="text-sm text-red-700">Region: envs/prod leads outside /rb.</p>',
+      '<p role="alert" class="m-0 text-sm text-destructive">Region: envs/prod leads outside /rb.</p>',
     )
     expect(
       drawn({}, { path: "", levels: [{ _tag: "Unreadable", message: ". could not be read." }] }),
@@ -101,12 +101,12 @@ describe("DirPicker's view", () => {
   it("captions the Path box with pathLabel and pathLabelDescription, the description's markdown where it has a tree", () => {
     const both = { pathLabel: "Target Path", pathLabelDescription: "Deploys **prod**" }
     expect(drawn(both, PROD)).toContain(
-      '<p class="text-sm font-semibold">Target Path</p><p class="text-sm text-zinc-500">Deploys **prod**</p>',
+      '<p class="mt-0 mb-0.5 text-sm font-semibold text-foreground">Target Path</p><p class="mt-0 mb-1.5 text-xs text-muted-foreground">Deploys **prod**</p>',
     )
     expect(drawn(both, PROD, { pathLabelDescription: <strong>prod</strong> })).toContain(
-      '<p class="text-sm text-zinc-500"><strong>prod</strong></p>',
+      '<p class="mt-0 mb-1.5 text-xs text-muted-foreground"><strong>prod</strong></p>',
     )
-    expect(drawn({ pathLabel: "Target Path" }, PROD)).not.toContain("text-zinc-500")
+    expect(drawn({ pathLabel: "Target Path" }, PROD)).not.toContain("text-muted-foreground")
     // No caption, or an empty one: nothing over the box.
     for (const props of [{}, { pathLabel: "", pathLabelDescription: "" }])
       expect(drawn(props, PROD)).not.toContain("border-t")
