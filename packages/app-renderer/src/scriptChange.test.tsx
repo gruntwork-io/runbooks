@@ -1,4 +1,4 @@
-import { afterAll, describe, expect, it } from "bun:test"
+import { afterAll, afterEach, describe, expect, it } from "bun:test"
 import { Effect, Schema } from "effect"
 import { renderToStaticMarkup } from "react-dom/server"
 import { BlockView, DocumentBlock, DocumentView, Settings } from "@runbooks/core/protocol"
@@ -17,6 +17,9 @@ const uninstall = installDom()
 afterAll(uninstall)
 const { Markdown } = await import("./markdown.tsx")
 const { buttonVariants } = await import("@runbooks/ui/button")
+const { cleanup, render, screen } = await import("@testing-library/react")
+const { userEvent } = await import("@testing-library/user-event")
+afterEach(cleanup)
 
 // A block's "Script changed" notice, over a block whose view has files on
 // disk as the engine sends them, rendered to the markup the page would hold.
@@ -90,11 +93,15 @@ interface Shown {
   }
 }
 
-/** The page with `block` first in it, its view holding `onDisk` as its files on disk. */
-const page = (
+/**
+ * The page with `block` first in it, its view holding `onDisk` as its files
+ * on disk, whose reload does `onReload`.
+ */
+const pageOf = (
   onDisk: Record<string, unknown> | undefined,
   block: DocumentBlock = placed(),
   { status = { _tag: "Idle" }, instructionMode = false, others = [], reloaded }: Shown = {},
+  onReload: Following["reload"] = () => Effect.void,
 ) => {
   const blocks = [block, ...others]
   const drawn = Schema.decodeUnknownSync(DocumentView)({
@@ -136,15 +143,18 @@ const page = (
     enter: () => Effect.succeed({ said: undefined, sequence: undefined }),
     resolve: () => Effect.succeed(undefined),
     trust: () => Effect.void,
-    reload: () => Effect.void,
+    reload: onReload,
     hide: () => Effect.void,
   }
-  return renderToStaticMarkup(
+  return (
     <FollowingContext value={following}>
       <Markdown document={drawn} runbook={RUNBOOK} session={SESSION} />
-    </FollowingContext>,
+    </FollowingContext>
   )
 }
+
+/** `pageOf`'s page as the markup it holds. */
+const page = (...args: Parameters<typeof pageOf>) => renderToStaticMarkup(pageOf(...args))
 
 /** The text of the diff, as a test reading the page's text gets it. */
 const diffOf = (markup: string) =>
@@ -159,6 +169,23 @@ const diffOf = (markup: string) =>
     .replaceAll("&#x27;", "'")
 
 describe("a block's Script changed notice", () => {
+  // Review of rebuild/main at ea085423, finding 23: the button's click
+  // failed no test, as the trust button's did.
+  it("asks the engine to reload the block's files at the hash it shows when the person clicks Reload script", async () => {
+    const user = userEvent.setup()
+    const asked: Array<readonly [string, string]> = []
+    render(
+      pageOf({ files: [MODIFIED] }, placed(), {}, (block, hash) =>
+        Effect.sync(() => {
+          asked.push([block, hash])
+        }),
+      ),
+    )
+    expect(asked).toEqual([])
+    await user.click(screen.getByRole("button", { name: "Reload script" }))
+    expect(asked).toEqual([["greet", HASH]])
+  })
+
   it("shows how a file the block names changed on disk, each line signed as a diff signs it", () => {
     const shown = page({ files: [MODIFIED] })
     expect(shown).toContain('aria-label="Script changed"')

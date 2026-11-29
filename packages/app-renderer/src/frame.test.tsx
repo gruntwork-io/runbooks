@@ -1,4 +1,4 @@
-import { afterAll, describe, expect, it } from "bun:test"
+import { afterAll, afterEach, describe, expect, it } from "bun:test"
 import { Effect, Fiber, Queue, Schema } from "effect"
 import type { ReactNode } from "react"
 import { renderToStaticMarkup } from "react-dom/server"
@@ -32,6 +32,9 @@ afterAll(uninstall)
 const { buttonsFor, ViewsContext } = await import("./frame.tsx")
 const { buttonVariants } = await import("@runbooks/ui/button")
 const { Markdown } = await import("./markdown.tsx")
+const { act: inReact, cleanup, render, screen } = await import("@testing-library/react")
+const { userEvent } = await import("@testing-library/user-event")
+afterEach(cleanup)
 
 // The frame the walk draws each block in, over document blocks as the
 // engine sends them, rendered to the markup the page would hold.
@@ -663,6 +666,48 @@ describe("a block's frame, as the engine has the block", () => {
       expect(shown).toContain('<span class="block-id">setup</span>')
       expect(shown).not.toContain("Sets it up.")
     }
+  })
+
+  // Review of rebuild/main at ea085423, finding 23: the fold button's
+  // click failed no test.
+  it("opens a folded block on Open, folds it on Fold, and folds it again each time it is done", async () => {
+    const user = userEvent.setup()
+    const done = view("setup", { _tag: "Done", outcome: "success" })
+    const live = makeLiveStore()
+    live.set({ blocks: new Map([["setup", done]]) })
+    const block = placed({ id: "setup", autoCollapse: true, description: "Sets it up." })
+    render(
+      <FollowingContext value={{ ...followingViews(), live }}>
+        <Markdown
+          document={{
+            tree: { type: "root", children: [{ type: "block", index: 0, children: [] }] },
+            blocks: [block],
+          }}
+          runbook={RUNBOOK}
+          session={SESSION}
+        />
+      </FollowingContext>,
+    )
+    const shown = () => {
+      const frame = screen.getByRole("region", { name: "<Example> block" })
+      return {
+        folded: frame.dataset["folded"],
+        button: screen.queryByRole("button", { name: /^(Open|Fold)$/ })?.textContent,
+        described: frame.textContent?.includes("Sets it up."),
+      }
+    }
+    const folded = { folded: "true", button: "Open", described: false }
+    expect(shown()).toEqual(folded)
+    await user.click(screen.getByRole("button", { name: "Open" }))
+    expect(shown()).toEqual({ folded: "false", button: "Fold", described: true })
+    await user.click(screen.getByRole("button", { name: "Fold" }))
+    expect(shown()).toEqual(folded)
+    // Opened, then run again: it folds when it is done again.
+    await user.click(screen.getByRole("button", { name: "Open" }))
+    inReact(() => live.set({ blocks: new Map([["setup", view("setup", { _tag: "Running" })]]) }))
+    expect(shown()).toEqual({ folded: "false", button: undefined, described: true })
+    inReact(() => live.set({ blocks: new Map([["setup", done]]) }))
+    expect(shown()).toEqual(folded)
   })
 
   it("does not fold a block that is not done, one that doesn't ask to, or a form", () => {
