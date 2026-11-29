@@ -39,7 +39,7 @@ function splitSegments(p: string): string[] {
  *
  * Throws on symlink cycles / excessive indirection so callers fail closed.
  */
-async function canonicalizePath(inputPath: string): Promise<string> {
+export async function canonicalizePath(inputPath: string): Promise<string> {
   const abs = path.isAbsolute(inputPath) ? inputPath : `${process.cwd()}${path.sep}${inputPath}`
   // Stack of components still to walk, next one on top.
   const pending = splitSegments(abs).reverse()

@@ -22,7 +22,7 @@ import {
   FileWatchError,
   FileWatchLimitError,
 } from "@runbooks/core/errors"
-import { isContainedInReal } from "../path-validation.ts"
+import { canonicalizePath, isContainedInReal } from "../path-validation.ts"
 
 /**
  * How many entries a walk holds for its reader before it waits for the
@@ -193,6 +193,12 @@ const impl: FileSystemShape = {
     Effect.tryPromise({
       try: () => fs.realpath(filePath),
       catch: () => new FileNotFoundError({ path: filePath }),
+    }),
+
+  canonicalPath: (filePath: string) =>
+    Effect.tryPromise({
+      try: () => canonicalizePath(filePath),
+      catch: (cause) => new FileReadError({ path: filePath, cause }),
     }),
 
   // It answers false, never fails, when a path cannot be resolved.

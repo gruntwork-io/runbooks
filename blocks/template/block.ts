@@ -231,7 +231,17 @@ const copyRendered = (
             message: `The template's file ${entry.relativePath} would be written outside the ${root} folder, through a symbolic link.`,
           })
         // A file named into `.git`, or a link a cloned repository holds into its own.
-        const intoGit = yield* gitFolderPartReal(fs, to, into)
+        const intoGit = yield* gitFolderPartReal(fs, to, into).pipe(
+          Effect.catchTag("FileReadError", () =>
+            Effect.fail(
+              new PathOutsideRoot({
+                root,
+                path: entry.relativePath,
+                message: `Runbooks could not follow the symbolic links in the place of the template's file ${entry.relativePath}.`,
+              }),
+            ),
+          ),
+        )
         if (intoGit !== undefined)
           return yield* new PathOutsideRoot({
             root,

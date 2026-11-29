@@ -321,7 +321,15 @@ export const copyGenerated = (
             message: `Runbooks did not copy ${entry.relativePath} from $GENERATED_FILES: its place in the generated folder leads outside it.`,
           })
         // A file named into `.git`, or led there by a link a repository cloned into the folder holds.
-        const intoGit = yield* gitFolderPartReal(fs, to, generated)
+        const intoGit = yield* gitFolderPartReal(fs, to, generated).pipe(
+          Effect.catchTag("FileReadError", () =>
+            Effect.fail(
+              new TaskFailed({
+                message: `Runbooks did not copy ${entry.relativePath} from $GENERATED_FILES: it could not follow the symbolic links in its place in the generated folder.`,
+              }),
+            ),
+          ),
+        )
         if (intoGit !== undefined)
           return yield* new TaskFailed({
             message: `Runbooks did not copy ${entry.relativePath} from $GENERATED_FILES: it would be written into ${intoGit}, which git reads as a repository's own folder.`,

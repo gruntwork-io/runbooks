@@ -101,6 +101,14 @@ export interface FileSystemShape {
   readonly mkdtemp: (prefix: string) => Effect.Effect<string, FileWriteError>
   readonly realpath: (path: string) => Effect.Effect<string, FileNotFoundError>
   /**
+   * `path` with every symbolic link in it followed, part by part, as the
+   * kernel follows them for a write: a link whose target doesn't exist
+   * leads to its target, and the parts past the deepest that exists are
+   * kept as written. The walk isContainedInReal compares. Fails on a cycle,
+   * too many links in a row, or a part it can't read.
+   */
+  readonly canonicalPath: (path: string) => Effect.Effect<string, FileReadError>
+  /**
    * Whether `filePath` is inside `container` once every symbolic link in
    * either is followed, for a path that does not exist yet too. False when
    * either cannot be resolved.
