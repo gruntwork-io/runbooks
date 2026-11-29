@@ -279,9 +279,16 @@ const CREDENTIAL_HELPER = /^credential\.(?:.+\.)?helper$/
  *    as plain contents.
  *  - Credential helpers: when the repository names one, the list is reset,
  *    then the user's own helpers go back in their order.
+ *  - core.sshCommand: the user's own, or else `gitSsh` (GIT_SSH) quoted as a
+ *    command, or plain ssh. gitSpawnEnv leaves a GIT_SSH that is not ssh or
+ *    plink (a wrapper, TortoisePlink) for git to run, and git ranks
+ *    core.sshCommand above GIT_SSH, so the repository's own would run in
+ *    its place. Any other ssh gitSpawnEnv chooses is a GIT_SSH_COMMAND,
+ *    which outranks both.
  */
 const repoCommandOverrides = (
   entries: ReadonlyArray<ScopedConfigEntry>,
+  gitSsh: string | undefined,
 ): Array<readonly [string, string]> => {
   const overrides: Array<readonly [string, string]> = [
     ["core.hooksPath", userValue(entries, "core.hookspath") ?? NO_HOOKS],
@@ -302,6 +309,10 @@ const repoCommandOverrides = (
       (command) => userValue(entries, `filter.${filter}.${command}`) !== undefined,
     )
     if (!usersOwn) overrides.push([`filter.${filter}.required`, "true"])
+  }
+  if (repoKeys.has("core.sshcommand")) {
+    const standIn = gitSsh ? shellQuote(gitSsh) : "ssh"
+    overrides.push(["core.sshCommand", userValue(entries, "core.sshcommand") ?? standIn])
   }
   if ([...repoKeys].some((key) => CREDENTIAL_HELPER.test(key))) {
     overrides.push(["credential.helper", ""])
@@ -390,6 +401,6 @@ export const gitSpawnEnvIn = (
   Effect.map(readConfig(inherited, cwd), (entries) =>
     withGitConfig(
       gitSpawnEnv(inherited, userValue(entries, "core.sshcommand")),
-      repoCommandOverrides(entries),
+      repoCommandOverrides(entries, inherited.GIT_SSH),
     ),
   )

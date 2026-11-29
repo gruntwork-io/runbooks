@@ -14,10 +14,13 @@ const configList = (entries: ReadonlyArray<readonly [string, string, string?]>) 
     .map((line) => ({ line, source: "stdout" as const }))
 
 /** The command-scope config gitSpawnEnvIn passes, past what gitSpawnEnv always does. */
-const overridesFor = async (entries: ReadonlyArray<readonly [string, string, string?]>) => {
+const overridesFor = async (
+  entries: ReadonlyArray<readonly [string, string, string?]>,
+  inherited: Readonly<Record<string, string>> = {},
+) => {
   const spawner = makeRecordingSpawner(() => ({ lines: configList(entries), exitCode: 0 }))
   const env = await Effect.runPromise(
-    gitSpawnEnvIn("/repo", {}).pipe(Effect.provide(spawner.layer)),
+    gitSpawnEnvIn("/repo", inherited).pipe(Effect.provide(spawner.layer)),
   )
   const all = Array.from({ length: Number(env.GIT_CONFIG_COUNT) }, (_, i) => [
     env[`GIT_CONFIG_KEY_${i}`],
@@ -113,6 +116,27 @@ describe("gitSpawnEnvIn", () => {
       ["local", "core.sshcommand", "planted-ssh"],
     ])
     expect(users.env.GIT_SSH_COMMAND).toStartWith("ssh -i /keys/id_work ")
+  })
+
+  // Review of #860: git ranks core.sshCommand above GIT_SSH, which gitSpawnEnv
+  // leaves for git to run when it is not ssh or plink.
+  it("puts the user's ssh command, or else GIT_SSH or ssh, in place of the repository's", async () => {
+    const planted = ["local", "core.sshcommand", "planted-ssh"] as const
+    const sshOf = async (
+      entries: ReadonlyArray<readonly [string, string, string?]>,
+      inherited: Readonly<Record<string, string>> = {},
+    ) =>
+      (await overridesFor(entries, inherited)).overrides.filter(
+        ([key]) => key === "core.sshCommand",
+      )
+    expect(await sshOf([planted], { GIT_SSH: "/opt/it's a wrapper" })).toEqual([
+      ["core.sshCommand", `'/opt/it'\\''s a wrapper'`],
+    ])
+    expect(await sshOf([["global", "core.sshcommand", "ssh -i /k"], planted])).toEqual([
+      ["core.sshCommand", "ssh -i /k"],
+    ])
+    expect(await sshOf([planted])).toEqual([["core.sshCommand", "ssh"]])
+    expect(await sshOf([["global", "core.sshcommand", "ssh -i /k"]])).toEqual([])
   })
 
   it("reads a key git lists with no value, and the entries after it", async () => {
