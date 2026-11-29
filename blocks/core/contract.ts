@@ -183,10 +183,18 @@ export type FormOutputDecls = { readonly [output: string]: FormOutputDecl }
 /**
  * How a block reads its MDX children. `yaml` names the prop that receives
  * the fenced YAML, parsed, before the props are decoded.
+ *
+ * A task's markdown children may hold its own form: the first form block
+ * in them, not inside another block, as today's Command and Check take an
+ * `<Inputs>` written in them. The task reads it after the forms its
+ * `inputsId` names, and the window draws it inside the task. `ownForm:
+ * false` takes none, so such a form is a block of its own, as in a display
+ * block's children: Finish's are next steps. Absent, a task takes its own
+ * form; a block of another class never does.
  */
 export type ChildrenSpec<P> =
   | { readonly kind: "none" }
-  | { readonly kind: "markdown" }
+  | { readonly kind: "markdown"; readonly ownForm?: false }
   | { readonly kind: "yaml"; readonly prop: keyof P & string }
 
 /** A driver plugin a form or task uses, and the credential scope it runs under. */
