@@ -1,6 +1,9 @@
 import { describe, it, expect, afterEach } from "bun:test"
-import { Cause, Effect, Exit, Redacted } from "effect"
+import { Cause, Effect, Exit, Fiber, Option, Redacted } from "effect"
+import { TestClock } from "effect/testing"
+import { FORGE_HTTP } from "./forgeHttp.ts"
 import { GitHubHttpClientLive, makeGitHubHttpClient } from "./GitHubHttpClient.ts"
+import { makeHangingFetch } from "../test-utils/FakeFetch.ts"
 import { GitHubClient, type GitHubClientShape } from "@runbooks/core/services/GitHubClient"
 import type { CreatePRParams } from "@runbooks/core/services/GitHubClient"
 import { GitHubApiError } from "@runbooks/core/errors"
@@ -31,6 +34,115 @@ const json = (body: unknown, status = 200) =>
 
 const withClient = <A, E>(effect: Effect.Effect<A, E, GitHubClient>) =>
   effect.pipe(Effect.provide(GitHubHttpClientLive))
+
+// Review of rebuild/main at ea085423, finding 34.
+describe("GitHubHttpClient bounds", () => {
+  const REPO = {
+    id: 42,
+    name: "infra",
+    full_name: "acme/infra",
+    private: true,
+    default_branch: "main",
+    owner: { id: 991 },
+  }
+  const getRepo = Effect.gen(function* () {
+    const client = yield* GitHubClient
+    return yield* client.getRepo("ghp_test", "acme", "infra")
+  })
+  const listLabels = Effect.gen(function* () {
+    const client = yield* GitHubClient
+    return yield* client.listLabels("ghp_test", "acme", "infra")
+  })
+
+  it("gives up its request when the call is interrupted", async () => {
+    const hanging = makeHangingFetch()
+    globalThis.fetch = hanging.fetch
+    const result = await Effect.runPromise(withClient(Effect.timeoutOption(getRepo, 20)))
+    expect(result).toEqual(Option.none())
+    expect(hanging.signals.map((signal) => signal?.aborted)).toEqual([true])
+  })
+
+  it("fails a request with no answer within FORGE_HTTP.requestMillis, as a network failure", async () => {
+    globalThis.fetch = makeHangingFetch().fetch
+    const error = await Effect.runPromise(
+      withClient(
+        Effect.gen(function* () {
+          const call = yield* Effect.forkChild(Effect.flip(getRepo), { startImmediately: true })
+          yield* TestClock.adjust(FORGE_HTTP.requestMillis)
+          return yield* Fiber.join(call)
+        }).pipe(Effect.provide(TestClock.layer())),
+      ),
+    )
+    expect(error).toMatchObject({
+      _tag: "GitHubApiError",
+      status: 0,
+      kind: "network",
+      message: "GitHub did not answer within 30 seconds.",
+    })
+  })
+
+  it("fails an answer its schema does not take, quoting none of it", async () => {
+    mockFetch(() => json({ ...REPO, id: "plugin-text-4242" }))
+    const error = await Effect.runPromise(withClient(Effect.flip(getRepo)))
+    expect(error).toMatchObject({ _tag: "GitHubApiError", status: 0 })
+    expect(error.message).toBe("GitHub answered with a repository this app cannot read.")
+  })
+
+  it("fails an answer longer than FORGE_HTTP.maxBodyBytes", async () => {
+    mockFetch(() => json([{ name: "x".repeat(FORGE_HTTP.maxBodyBytes) }]))
+    const error = await Effect.runPromise(withClient(Effect.flip(listLabels)))
+    expect(error).toMatchObject({
+      _tag: "GitHubApiError",
+      status: 0,
+      message: "GitHub answered with more than 8 MiB.",
+    })
+  })
+
+  it("fails an answer that says it is longer than FORGE_HTTP.maxBodyBytes, reading none of it", async () => {
+    mockFetch(
+      () =>
+        new Response("[]", {
+          headers: { "Content-Length": String(FORGE_HTTP.maxBodyBytes + 1) },
+        }),
+    )
+    const error = await Effect.runPromise(withClient(Effect.flip(listLabels)))
+    expect(error).toMatchObject({ status: 0, message: "GitHub answered with more than 8 MiB." })
+  })
+
+  it("reads a character split between two chunks of an answer", async () => {
+    const bytes = new TextEncoder().encode(JSON.stringify([{ name: "café" }]))
+    const split = bytes.indexOf(0xc3) + 1
+    mockFetch(
+      () =>
+        new Response(
+          new ReadableStream({
+            start(controller) {
+              controller.enqueue(bytes.slice(0, split))
+              controller.enqueue(bytes.slice(split))
+              controller.close()
+            },
+          }),
+        ),
+    )
+    expect(await Effect.runPromise(withClient(listLabels))).toEqual(["café"])
+  })
+
+  it("fails a list longer than FORGE_HTTP.maxPages pages, having read no more", async () => {
+    let pages = 0
+    mockFetch(() => {
+      pages++
+      const full = Array.from({ length: 100 }, (_, i) => ({ name: `label-${pages}-${i}` }))
+      return json(pages > FORGE_HTTP.maxPages + 1 ? [] : full)
+    })
+    const error = await Effect.runPromise(withClient(Effect.flip(listLabels)))
+    expect(error).toMatchObject({
+      _tag: "GitHubApiError",
+      status: 0,
+      message: `GitHub listed more than ${FORGE_HTTP.maxPages} pages of labels.`,
+    })
+    expect(pages).toBe(FORGE_HTTP.maxPages)
+  })
+})
 
 describe("GitHubHttpClient immutable IDs", () => {
   it("listOrgs maps numeric org IDs from the API", async () => {
@@ -406,6 +518,17 @@ describe("GitHubHttpClient OAuth device flow", () => {
     expect([error.status, error.message]).toEqual([
       200,
       "GitHub's device flow answered with a malformed interval",
+    ])
+  })
+
+  it("fails a device flow answer that is no JSON as any unreadable answer, quoting none of it", async () => {
+    mockFetch(() => new Response("<html>device-page-0001</html>", { status: 200 }))
+    const started = failureOf(await startExit())
+    const polled = failureOf(await pollExit())
+
+    expect([started, polled].map(({ status, message }) => [status, message])).toEqual([
+      [0, "GitHub answered with a device code this app cannot read."],
+      [0, "GitHub answered with a token this app cannot read."],
     ])
   })
 

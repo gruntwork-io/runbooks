@@ -1,9 +1,11 @@
 import { describe, it, expect, afterEach } from "bun:test"
-import { Effect } from "effect"
+import { Effect, Fiber, Option } from "effect"
+import { TestClock } from "effect/testing"
+import { FORGE_HTTP } from "./forgeHttp.ts"
 import { GitLabHttpClientLive, makeGitLabHttpClient } from "./GitLabHttpClient.ts"
 import { GitLabClient } from "@runbooks/core/services/GitLabClient"
 import { GitLabApiError } from "@runbooks/core/errors"
-import { makeFakeFetch } from "../test-utils/FakeFetch.ts"
+import { makeFakeFetch, makeHangingFetch } from "../test-utils/FakeFetch.ts"
 
 const originalFetch = globalThis.fetch
 
@@ -36,6 +38,106 @@ const validate = (token: string, host?: string) =>
     const client = yield* GitLabClient
     return yield* client.validateToken(token, host)
   }).pipe(Effect.provide(GitLabHttpClientLive))
+
+// Review of rebuild/main at ea085423, finding 34.
+describe("GitLabHttpClient bounds", () => {
+  const listLabels = Effect.gen(function* () {
+    const client = yield* GitLabClient
+    return yield* client.listLabels("glpat-test", "acme", "infra")
+  }).pipe(Effect.provide(GitLabHttpClientLive))
+  const createMergeRequest = Effect.gen(function* () {
+    const client = yield* GitLabClient
+    return yield* client.createMergeRequest("glpat-test", {
+      owner: "acme",
+      repo: "infra",
+      title: "t",
+      baseBranch: "main",
+      headBranch: "topic",
+    })
+  }).pipe(Effect.provide(GitLabHttpClientLive))
+  const fullPage = (page: number) =>
+    Array.from({ length: 100 }, (_, i) => ({ name: `label-${page}-${i}` }))
+
+  it("gives up its request when the call is interrupted", async () => {
+    const hanging = makeHangingFetch()
+    globalThis.fetch = hanging.fetch
+    const result = await Effect.runPromise(Effect.timeoutOption(listLabels, 20))
+    expect(result).toEqual(Option.none())
+    expect(hanging.signals.map((signal) => signal?.aborted)).toEqual([true])
+  })
+
+  it("fails a request with no answer within FORGE_HTTP.requestMillis, as a network failure", async () => {
+    globalThis.fetch = makeHangingFetch().fetch
+    const error = await Effect.runPromise(
+      Effect.gen(function* () {
+        const call = yield* Effect.forkChild(Effect.flip(listLabels), { startImmediately: true })
+        yield* TestClock.adjust(FORGE_HTTP.requestMillis)
+        return yield* Fiber.join(call)
+      }).pipe(Effect.provide(TestClock.layer())),
+    )
+    expect(error).toMatchObject({
+      _tag: "GitLabApiError",
+      status: 0,
+      kind: "network",
+      message: "GitLab did not answer within 30 seconds.",
+    })
+  })
+
+  it("fails an answer its schema does not take, quoting none of it", async () => {
+    mockFetch(() =>
+      json({
+        web_url: "https://gitlab.com/acme/infra/-/merge_requests/7",
+        iid: "plugin-text-4242",
+      }),
+    )
+    const error = await Effect.runPromise(Effect.flip(createMergeRequest))
+    expect(error).toMatchObject({ _tag: "GitLabApiError", status: 0 })
+    expect(error.message).toBe("GitLab answered with a merge request this app cannot read.")
+  })
+
+  it("fails an answer longer than FORGE_HTTP.maxBodyBytes", async () => {
+    mockFetch(() => json([{ name: "x".repeat(FORGE_HTTP.maxBodyBytes) }]))
+    const error = await Effect.runPromise(Effect.flip(listLabels))
+    expect(error).toMatchObject({
+      _tag: "GitLabApiError",
+      status: 0,
+      message: "GitLab answered with more than 8 MiB.",
+    })
+  })
+
+  it("fails a list GitLab counts past FORGE_HTTP.maxPages pages, reading only the first", async () => {
+    let pages = 0
+    mockFetch(() => {
+      pages++
+      return new Response(JSON.stringify(fullPage(pages)), {
+        headers: { "x-total-pages": String(FORGE_HTTP.maxPages + 1) },
+      })
+    })
+    const error = await Effect.runPromise(Effect.flip(listLabels))
+    expect(error).toMatchObject({
+      _tag: "GitLabApiError",
+      status: 0,
+      message: `GitLab listed more than ${FORGE_HTTP.maxPages} pages of labels.`,
+    })
+    expect(pages).toBe(1)
+  })
+
+  it("fails a list that goes on past FORGE_HTTP.maxPages pages, having read no more", async () => {
+    let pages = 0
+    mockFetch(() => {
+      pages++
+      const next = pages > FORGE_HTTP.maxPages + 1 ? {} : { "x-next-page": String(pages + 1) }
+      return new Response(JSON.stringify(fullPage(pages)), { headers: next })
+    })
+    const error = await Effect.runPromise(Effect.flip(listLabels))
+    expect(error).toMatchObject({
+      _tag: "GitLabApiError",
+      status: 0,
+      message: `GitLab listed more than ${FORGE_HTTP.maxPages} pages of labels.`,
+    })
+    expect(pages).toBe(FORGE_HTTP.maxPages)
+  })
+})
 
 describe("GitLabHttpClient.validateToken", () => {
   it("validates Bearer-FIRST in a single round trip and reads PAT scopes from /personal_access_tokens/self", async () => {
@@ -217,6 +319,25 @@ describe("GitLabHttpClient.validateToken", () => {
     expect(result.user.login).toBe("tanuki")
     expect(result.scopes).toBeUndefined()
     expect(result.expiresAt).toBeUndefined()
+  })
+
+  it("still validates when scope introspection gets no answer, or one it cannot read", async () => {
+    const results = []
+    for (const introspection of [
+      () => Promise.reject(new TypeError("fetch failed")),
+      () => Promise.resolve(new Response("<html>not json</html>")),
+    ]) {
+      globalThis.fetch = makeFakeFetch((input) =>
+        urlOf(input).endsWith("/api/v4/user")
+          ? Promise.resolve(json({ username: "tanuki" }))
+          : introspection(),
+      )
+      results.push(await Effect.runPromise(validate("glpat-abc")))
+    }
+    expect(results.map(({ user, scopes }) => [user.login, scopes])).toEqual([
+      ["tanuki", undefined],
+      ["tanuki", undefined],
+    ])
   })
 
   it("reads a PAT's expiry date as the start of that day, UTC", async () => {
