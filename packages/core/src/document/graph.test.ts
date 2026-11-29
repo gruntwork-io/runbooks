@@ -101,6 +101,41 @@ describe("the reference graph", () => {
     ])
   })
 
+  it("makes no edge for an output the props a form, task or credential block only shows name", () => {
+    const doc = parsed([
+      '<Run id="build" command="make" outputs={["path"]} />',
+      '<Run id="ship" command="ship" doneMessage="Shipped {{ .outputs.build.path }}" />',
+      '<Publisher id="pick" outputs={{ PATH: "path" }} label="Under {{ .outputs.build.path }}" levels={["{{ .outputs.build.path }}"]}>\n```yaml\n- name: path\n  type: string\n```\n</Publisher>',
+      '<CloudLogin id="cloud" note="For {{ .outputs.build.path }}" region="{{ .outputs.build.path }}" />',
+    ])
+    // Only the credential block's region, which its request is given, waits.
+    expect(edges(doc)).toEqual([[3, 0, { _tag: "Output", key: "path", guarded: false }]])
+    expect(doc.warnings).toEqual([])
+  })
+
+  it("checks an output the props a block only shows name, as any reference", () => {
+    expect(
+      brief(
+        errors([
+          '<Run id="build" command="make" outputs={["path"]} />',
+          '<Run id="ship" command="ship" doneMessage="Shipped {{ .outputs.biuld.path }}" />',
+          '<CloudLogin id="cloud" note="For {{ .outputs.build.pth }}" />',
+        ]),
+      ),
+    ).toEqual([
+      [
+        "missingReference",
+        3,
+        '`doneMessage` on <Run id="ship"> reads {{ .outputs.biuld.path }}, and no block has the id "biuld".',
+      ],
+      [
+        "undeclaredOutput",
+        5,
+        '`note` on <CloudLogin id="cloud"> reads {{ .outputs.build.pth }}, and <Run id="build"> doesn\'t declare `pth`. It declares: path.',
+      ],
+    ])
+  })
+
   it("makes an edge for a credential block's inputsId and each output its own props read, beside its reference props'", () => {
     const doc = parsed([
       '<Run id="build" command="make" outputs={["path"]} />',

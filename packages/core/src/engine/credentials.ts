@@ -127,7 +127,8 @@ const EXPIRY_CHECK_MILLIS = 60_000
 export interface CredentialSlot {
   readonly index: number
   readonly id: BlockId
-  readonly block: CredentialBlock<unknown>
+  /** `any` as in `AnyBlock`: its own props, and the props it shows, which no other type admits. */
+  readonly block: CredentialBlock<any, any>
   /** The outputs the block declares, from its props as written. */
   readonly outputs: OutputDecls<string>
 }

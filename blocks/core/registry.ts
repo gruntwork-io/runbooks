@@ -25,9 +25,9 @@ import type {
 /** A block of any class. */
 export type AnyBlock =
   | DisplayBlock<any>
-  | FormBlock<any>
-  | TaskBlock<any, any, any, any>
-  | CredentialBlock<any>
+  | FormBlock<any, any>
+  | TaskBlock<any, any, any, any, any>
+  | CredentialBlock<any, any>
 
 /** What a registry line names: a block, or an alias of one. */
 export type Entry = AnyBlock | Alias<any>
@@ -62,7 +62,7 @@ export type TagsOfClass<R extends Registry, C extends BlockClass> = {
  * it does.
  */
 export type ServicesOf<R extends Registry> = {
-  [T in BlockTags<R>]: R[T] extends TaskBlock<any, any, infer S, any> ? S : never
+  [T in BlockTags<R>]: R[T] extends TaskBlock<any, any, infer S, any, any> ? S : never
 }[BlockTags<R>]
 
 /** A tag resolved to its block, with the props an alias locks. */
@@ -84,6 +84,10 @@ export function resolveTag(registry: Registry, tag: string): Resolved | undefine
   return { tag, block: target, locked: entry.locked as Readonly<Record<string, unknown>> }
 }
 
+/** Whether `schema` is a struct's, whose fields a block's shown props are picked from. */
+const isStruct = (schema: Schema.Top): schema is Schema.Struct<Schema.Struct.Fields> =>
+  "fields" in schema && "mapFields" in schema
+
 /** What is wrong with a registry. Empty when nothing is. */
 export function registryProblems(registry: Registry): ReadonlyArray<string> {
   return Object.entries(registry).flatMap(([tag, entry]) => {
@@ -104,6 +108,9 @@ export function registryProblems(registry: Registry): ReadonlyArray<string> {
       if (!provides && entry.repository !== undefined)
         problems.push(`${tag}: names a repository path, but does not provide repository`)
     }
+    if (!isAlias(entry) && entry.class !== "display" && entry.shown !== undefined)
+      if (!isStruct(entry.props))
+        problems.push(`${tag}: shows props, but its props schema is no struct to pick them from`)
     return problems
   })
 }
