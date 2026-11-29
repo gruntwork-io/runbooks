@@ -94,18 +94,18 @@ A push that `origin` doesn't answer, such as an SSH connection that stalls, stop
 
 ## The token
 
-The block pushes and calls the provider's API with a token from its variables, such as an auth block's that it names in `envFrom`:
+The block pushes and calls the provider's API with the token of the login `gitAuthId` names (see below), or else a token from its variables, such as an auth block's that it names in `envFrom`:
 
 - On GitHub, `GITHUB_TOKEN`. It is for `GITHUB_HOST`, or for `github.com` when that isn't set.
 - On GitLab, `GITLAB_TOKEN`. It is for `GITLAB_HOST`, or for `gitlab.com`.
 
-The provider is `provider` when the block sets it. Without it, the provider is the one whose token the block has. With both tokens, or neither, the run fails and says to set `provider`. The block never guesses the provider from the host's name: a GitHub Enterprise or self-managed GitLab host can be named anything.
+The provider is `provider` when the block sets it. Without it, the provider is the `gitAuthId` login's, or else the one whose token the block has. With both tokens, or neither, the run fails and says to set `provider`. The block never guesses the provider from the host's name: a GitHub Enterprise or self-managed GitLab host can be named anything.
 
 The token goes only to the host it is for, and only when that is the host of the repository's `origin`. The run fails before the token is sent anywhere when `origin` is on another host, uses plain `http://`, or names no host the block can read, and the message says which host the token is for. For a GitHub Enterprise Server host, the API is `https://<host>/api/v3`. A GitLab merge request is opened on the GitLab instance `origin` is on: an SSH remote such as `git@gitlab.example.com:group/infra.git` maps to `https://gitlab.example.com`.
 
 The push sends the token as an HTTP header that lasts as long as the push: it isn't in the URL, on git's command line, or in the repository's `.git/config`. It goes to GitHub as `x-access-token` and to GitLab as `oauth2`. An SSH `origin` pushes with the user's SSH keys, and the token is only sent to the API.
 
-`gitAuthId` names a git credential block, such as a [GitAuth](/authoring/blocks/gitauth/) block. Not yet used: this version waits for that block but doesn't use its credential, so name the block in `envFrom` as well.
+`gitAuthId` names a git credential block, such as a [GitAuth](/authoring/blocks/gitauth/) block. The block waits for it, then sends its login's token, for the host the login is for, in place of its variables' token. A login of another provider than the request's fails the run, and the message names the block and both providers: a `<GitHubPullRequest>` whose `gitAuthId` names a GitLab login, for example. The block doesn't fall back to its variables' token then.
 
 ## Running it again
 
@@ -157,7 +157,7 @@ The `prefilledPullRequest*` props fill a merge request's fields too.
 - `prefilledPullRequestLabels` (string[]): the starting **Labels**.
 - `prefilledBranchName` (string): the starting **Branch Name**. A name git wouldn't take for a new branch is a configuration error.
 - `prefilledCommitMessage` (string): the starting **Commit Message**.
-- `gitAuthId` (string): ID of a git credential block, such as a [GitAuth](/authoring/blocks/gitauth/) block. The block can't run until that block is done.
+- `gitAuthId` (string): ID of a git credential block, such as a [GitAuth](/authoring/blocks/gitauth/) block. The block can't run until that block is done, and then sends its login's token. See [The token](#the-token).
 - `envFrom` (string | string[]): ID of a block, or an array of IDs, whose variables the block runs with, such as an auth block's `GITHUB_TOKEN`. See [Variables from other blocks](/authoring/blocks/command/#variables-from-other-blocks).
 - `env` (object): environment variables the block runs with, by name. See [Setting variables with env](/authoring/blocks/command/#setting-variables-with-env).
 - `inputsId` (string | string[]): ID of an [Inputs](/authoring/blocks/inputs/) block, or an array of IDs. The block waits until each one's form has no errors. Its values don't fill this block's form yet: see [What changed](#what-changed).
@@ -181,8 +181,8 @@ A `<GitPullRequest>` pushes, so a [runbook test](/authoring/testing/) can only s
 
 - The block needs a `title`. Before, it defaulted to "Create Pull Request" or "Create Merge Request". The aliases need one too.
 - The block needs `repository`, naming the block whose repository it opens the request from. Before, it used the workspace's active repository, the first one a GitClone added until the user picked another.
-- Without `provider`, the provider is the one whose token the block has, and with both tokens or none the run fails. Before, it came from the `gitAuthId` block, then the host of the repository's `origin` (`github.com`, `*.ghe.com`, `gitlab.com`), then GitHub.
-- The token is the provider's from the block's variables, as GitClone's is. A credential `gitAuthId` or `githubAuthId` names isn't used yet: the block waits for that block. Before, the named block's token was used, and without one the session's token for the provider; and a named block for another provider than the locked one was a blocking error shown in the form.
+- Without `provider`, the provider is the `gitAuthId` login's, or else the one whose token the block has, and with both tokens or none the run fails. Before, it came from the `gitAuthId` block, then the host of the repository's `origin` (`github.com`, `*.ghe.com`, `gitlab.com`), then GitHub.
+- The token is the `gitAuthId` login's, or else the provider's from the block's variables, as GitClone's is. A login of another provider fails the run. Before, the named block's token was used, and without one the session's token for the provider; and a named block for another provider than the locked one was a blocking error shown in the form.
 - With an empty **Base Branch**, the request merges into the repository's default branch. Before, it merged into the branch the clone checked out, which was the default branch unless the clone named a ref.
 - **PR Description** is a plain box of several lines. Before, it had Write and Preview tabs.
 - The form has no **What files will be committed?** disclosure. Before, it showed how many files the request would commit, with the lines added and removed, before the request was opened.
