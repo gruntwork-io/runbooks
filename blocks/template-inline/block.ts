@@ -168,6 +168,8 @@ export const templateInlinePreview = defineDisplay({
   class: "display",
   props: DisplayProps,
   children: { kind: "fence", prop: "template" },
+  // In instruction mode, before trust, its view draws the template as written.
+  asWritten: ["template"],
   references: {},
   runbookFiles: () => [],
   provides: [],
