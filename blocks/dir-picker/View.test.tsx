@@ -32,6 +32,12 @@ const dropdowns = (markup: string) =>
     ([, label, , text]) => [label, text],
   )
 
+/** What the view says in paragraphs, each one's text, in order. */
+const paragraphs = (markup: string) =>
+  Array.from(markup.matchAll(/<p\b[^>]*>(.*?)<\/p>/g), ([, inner = ""]) =>
+    inner.replace(/<[^>]+>/g, ""),
+  )
+
 const PROD: FolderView = {
   path: "prod/us-east-1",
   levels: [listed("dev", "prod"), listed("us-east-1", "us-west-2"), listed("vpc")],
@@ -106,10 +112,15 @@ describe("DirPicker's view", () => {
     expect(drawn(both, PROD, { pathLabelDescription: <strong>prod</strong> })).toContain(
       '<p class="mt-0 mb-1.5 text-xs text-muted-foreground"><strong>prod</strong></p>',
     )
-    expect(drawn({ pathLabel: "Target Path" }, PROD)).not.toContain("text-muted-foreground")
-    // No caption, or an empty one: nothing over the box.
-    for (const props of [{}, { pathLabel: "", pathLabelDescription: "" }])
+    // Under the dropdowns, the caption's label, then its description, or the label alone.
+    expect(paragraphs(drawn(both, PROD))).toEqual(["Target Path", "Deploys **prod**"])
+    expect(paragraphs(drawn({ pathLabel: "Target Path" }, PROD))).toEqual(["Target Path"])
+    // No caption, or an empty one: nothing over the box, no words and no rule.
+    expect(drawn(both, PROD)).toContain("border-t")
+    for (const props of [{}, { pathLabel: "", pathLabelDescription: "" }]) {
+      expect(paragraphs(drawn(props, PROD))).toEqual([])
       expect(drawn(props, PROD)).not.toContain("border-t")
+    }
   })
 
   it("draws no dropdown before the engine lists any: untrusted, or waiting for the repository", () => {
