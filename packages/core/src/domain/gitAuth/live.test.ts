@@ -135,6 +135,31 @@ describe("the app's git provider", () => {
     expect(found).toEqual(Option.none())
   })
 
+  it("sends glab's gitlab.com token to http://gitlab.com never: glab isn't asked, and nothing is checked", async () => {
+    const spawner = makeRecordingSpawner((command, args) =>
+      command === "glab" && args.slice(0, 3).join(" ") === "config get token"
+        ? { lines: [{ line: "fake-glab-token-0001", source: "stdout" }], exitCode: 0 }
+        : { lines: [], exitCode: 1 },
+    )
+    const checked: Array<string | undefined> = []
+    const client = {
+      validateToken: (_token: string, host?: string) => {
+        checked.push(host)
+        return Effect.succeed({ user: { login: "tanuki" } })
+      },
+    } as unknown as GitLabClientShape
+    const provider = await opened({ gitlab: client }, { HOME: "/home/person" }, spawner)
+    const found = await Effect.runPromise(
+      provider.detect([{ kind: "named", name: "cli" }], {
+        pins: { provider: "gitlab", host: "http://gitlab.com" },
+        requirements: [],
+      }),
+    )
+    expect(found).toEqual(Option.none())
+    expect(spawner.calls).toEqual([])
+    expect(checked).toEqual([])
+  })
+
   it("runs gh with the provider's environment, without its token variables, and never the app's own", async () => {
     const spawner = makeRecordingSpawner((command, args) =>
       command === "gh" && args.join(" ") === "auth token --hostname github.com"

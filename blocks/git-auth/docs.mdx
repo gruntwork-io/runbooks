@@ -154,6 +154,8 @@ A token from the environment belongs to one host, and the block never sends it t
 
 A prefixed source reads the prefixed names, such as `CI_GITHUB_TOKEN` bound by `CI_GH_HOST`, and `CI_GITLAB_TOKEN` bound by `CI_GITLAB_HOST`.
 
+glab's token for a host goes only to that host, and over plain `http://` only when glab's own configuration reaches it over http (its `api_protocol`). A block with `instanceUrl="http://gitlab.com"` finds no glab login.
+
 ### Your own OAuth app
 
 **Sign in with GitHub** uses Gruntwork's OAuth app, which exists on `github.com` only. On an enterprise host it needs the client ID of an OAuth app registered on that instance, with the device flow enabled:

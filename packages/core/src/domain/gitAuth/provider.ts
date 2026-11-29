@@ -105,6 +105,18 @@ export interface GitAuthServices {
     host: string,
     environment: Readonly<Record<string, string>>,
   ) => Effect.Effect<Option.Option<Redacted.Redacted<string>>>
+  /**
+   * Whether glab's token for `host` may go to `target`, an instance URL:
+   * only to that host, and over plain http only where glab itself talks
+   * http to it (`mayAutoSendGlabToken`, as today's app gates glab's token).
+   * The target can come from a runbook, so `http://gitlab.com` never gets
+   * glab's gitlab.com token in cleartext.
+   */
+  readonly glabMaySend: (
+    target: string,
+    host: string,
+    environment: Readonly<Record<string, string>>,
+  ) => Effect.Effect<boolean>
   /** The hosts the CLI is logged into, its config found by `environment`. */
   readonly cliHosts: (
     provider: GitProvider,
@@ -400,6 +412,8 @@ export const makeGitProvider =
           for (const each of new Set(hosts)) {
             const cliHost = provider === "github" ? each : tryNormalizeGitLabHost(each)
             if (cliHost === undefined) continue
+            if (provider === "gitlab" && !(yield* services.glabMaySend(each, cliHost, environment)))
+              continue
             const token = yield* services.cliToken(provider, cliHost, environment)
             if (Option.isSome(token))
               return Option.some<Candidate>({
