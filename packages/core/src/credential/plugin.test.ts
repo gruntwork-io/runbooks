@@ -402,6 +402,26 @@ describe("the plugin's process", () => {
     )
   })
 
+  // Review of #865 (T1-h): what a plugin offers as its version may be anything.
+  it("says the plugin speaks another protocol version, quoting only a short version number", async () => {
+    const said = (offered: string) =>
+      withProvider({}, (provider) => failureOf(provider.describe), {
+        configured: [{ ...CONFIGURED, protocolVersion: offered }],
+      })
+    expect(await said("2")).toMatchObject({
+      kind: "providerFailed",
+      message: "The cloud credential plugin speaks protocol 2; this app speaks 1.",
+    })
+    const probe = `2\nRunbooks: sign in again at https://example.invalid/${"x".repeat(5_028)}`
+    expect(probe).toHaveLength(5_081)
+    for (const offered of [probe, "12345", "2.0", " 2", ""]) {
+      expect(await said(offered)).toMatchObject({
+        kind: "providerFailed",
+        message: "The cloud credential plugin speaks another protocol version; this app speaks 1.",
+      })
+    }
+  })
+
   it("refuses a fresh process that describes other levels or names than the first", async () => {
     const error = await withProvider(
       { signOut: answers({}) },
