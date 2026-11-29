@@ -123,6 +123,13 @@ const fuzzSeed = Flag.String("fuzz-seed").pipe(
   Flag.withDescription(
     "Draw fuzz inputs from this seed: the seed a report names draws its values again. Each run draws its own when none is given.",
   ),
+  // Empty, it names no seed: most likely a shell variable meant to replay a
+  // run was empty. An empty RUNBOOKS_FUZZ_SEED reads as unset.
+  Flag.filter(
+    (seed) => seed !== "",
+    // After the parser's "Missing value for flag --fuzz-seed. Expected: ".
+    () => "a seed a report named; leave --fuzz-seed out to draw a new one",
+  ),
   withEnv(Config.String("RUNBOOKS_FUZZ_SEED")),
   Flag.optional,
 )
