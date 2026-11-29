@@ -329,13 +329,47 @@ describe("the cold render, against the vendored boilerplate CLI", () => {
       expect([existsSync(out), existsSync(path.join(root, "escaped"))]).toEqual([false, false])
     })
 
-    it("refuses a for_each item that leaves, whichever item it is", async () => {
+    /**
+     * `withDependency`'s template, its dependency writing into
+     * `{{ .__each__ }}` once for each of `items`: listed in its `for_each`, or
+     * the value of the list variable `Items` its `for_each_reference` names.
+     * The template and the values to render it with.
+     */
+    const forEach = (by: "for_each" | "for_each_reference", items: ReadonlyArray<string>) => {
       const files = withDependency("{{ .__each__ }}")
-      files["boilerplate.yml"] += '\n    for_each: ["inside", "../escaped"]'
-      const { root, out, result } = await render(files)
-      expect(Result.isFailure(result)).toBe(true)
-      expect([existsSync(out), existsSync(path.join(root, "escaped"))]).toEqual([false, false])
-    })
+      if (by === "for_each") {
+        files["boilerplate.yml"] += `\n    for_each: ${JSON.stringify(items)}`
+        return { files, variables: {} }
+      }
+      files["boilerplate.yml"] =
+        files["boilerplate.yml"].replace(
+          "variables:\n",
+          "variables:\n  - name: Items\n    type: list\n    default: []\n",
+        ) + "\n    for_each_reference: Items"
+      return { files, variables: { Items: items } }
+    }
+
+    it.each(["for_each", "for_each_reference"] as const)(
+      "refuses an item %s gives that leaves, whichever item it is",
+      async (by) => {
+        const { files, variables } = forEach(by, ["inside", "../escaped"])
+        const { root, out, result } = await render(files, variables)
+        expect(Result.isFailure(result) ? result.failure.message : "rendered").toContain(
+          "outside the output folder",
+        )
+        expect([existsSync(out), existsSync(path.join(root, "escaped"))]).toEqual([false, false])
+      },
+    )
+
+    it.each(["for_each", "for_each_reference"] as const)(
+      "renders the dependency once for each item %s gives, in the folder it names",
+      async (by) => {
+        const { files, variables } = forEach(by, ["x", "y"])
+        const { out, result } = await render(files, variables)
+        if (Result.isFailure(result)) throw new Error(result.failure.message)
+        expect(filesIn(out)).toEqual({ "a.txt": "a\n", "x/d.txt": "d\n", "y/d.txt": "d\n" })
+      },
+    )
 
     /** `withDependency`'s template, writing into `./src`, with its dependency rendered from `url`. */
     const fromUrl = (url: string) => {
