@@ -982,7 +982,12 @@ describe("the window asking the engine for a block", () => {
     expect(
       (
         await resolving(
-          fails({ _tag: "Forbidden", command: "ResolveApproval", origin: "agent" }),
+          fails({
+            _tag: "Forbidden",
+            command: "ResolveApproval",
+            origin: "agent",
+            reason: "personOnly",
+          }),
           true,
         )
       ).said,

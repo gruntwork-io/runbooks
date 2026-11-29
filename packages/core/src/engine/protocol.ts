@@ -74,6 +74,22 @@ export const LIMITS = {
   maxRunFiles: 10_000,
   /** The events a session keeps for `Events` to replay. Older ones are dropped. */
   keptEvents: 10_000,
+  /** The events a `ReadEvents` page holds when it does not say, and at most. */
+  defaultEventPage: 100,
+  maxEventPage: 1_000,
+  /**
+   * The characters of a `ReadEvents` page's events, as JSON. A page holds
+   * the events that fit, and always the first, whose own size its schema
+   * bounds.
+   */
+  maxEventPageChars: 262_144,
+  /**
+   * The values one `SetValues` enters, and the characters of all of them as
+   * JSON: a window's message holds no more (`MAX_PAGE_MESSAGE`), and an
+   * agent's is refused past it, naming the limit.
+   */
+  maxValues: 256,
+  maxValuesChars: 1_048_576,
   /**
    * The characters a block's `filesOnDisk` holds: each file's path and
    * reason, and each line's text and its line ending, so a diff of empty
@@ -986,14 +1002,24 @@ export class WrongClass extends Schema.TaggedError<WrongClass>()("WrongClass", {
   expected: Schema.Array(BlockClass),
 }) {}
 
-/**
- * The caller's origin may not send this command: an agent trusting a
- * session, answering an approval or changing a setting, and an agent's
- * every command while agent access is off (`AgentAccessMiddleware`).
- */
+/** Why an agent may not send a command, for a client to branch on. */
+export const ForbiddenReason = Schema.Literals([
+  /** Every command, while agent access is off (`AgentAccessMiddleware`). */
+  "agentAccessOff",
+  /** A command in `PERSON_ONLY`. */
+  "personOnly",
+  /** `OpenSession` with a watch mode that reloads the runbook, keeping its trust. */
+  "watchReloads",
+  /** `CloseSession` of a session a person opened: an agent closes only one an agent opened. */
+  "openedByPerson",
+])
+export type ForbiddenReason = typeof ForbiddenReason.Type
+
+/** The caller's origin may not send this command; `reason` says why. */
 export class Forbidden extends Schema.TaggedError<Forbidden>()("Forbidden", {
   command: Schema.String,
   origin: Origin,
+  reason: ForbiddenReason,
 }) {}
 
 export class RunbookUnreadable extends Schema.TaggedError<RunbookUnreadable>()(
@@ -1157,9 +1183,15 @@ export class OpenSession extends Rpc.make("OpenSession", {
   error: Schema.Union([RunbookUnreadable, Forbidden]),
 }) {}
 
+/**
+ * Closes the session for every client: denies the approvals it holds, stops
+ * its runs and ends its events. A person closes any session; an agent only
+ * one an agent opened, so it cannot close the person's window or what a
+ * person opened for it (`openedByPerson`).
+ */
 export class CloseSession extends Rpc.make("CloseSession", {
   payload: session,
-  error: SessionError,
+  error: Schema.Union([UnknownSession, Forbidden]),
 }) {}
 
 /**
@@ -1209,6 +1241,48 @@ export class Events extends Rpc.make("Events", {
   success: EventEnvelope,
   error: Schema.Union([UnknownSession, UnknownSequence]),
   stream: true,
+}) {}
+
+/** One page of a session's events. */
+export const EventPage = Schema.Struct({
+  /** In sequence order, with the same jumps `Events` shows for dropped events. */
+  events: Schema.Array(EventEnvelope).check(Schema.isMaxLength(LIMITS.maxEventPage)),
+  /**
+   * The `after` that reads the page after this one: the last event's
+   * sequence, or the `after` asked with when the page is empty. Absent when
+   * neither is.
+   */
+  next: Schema.optionalKey(Sequence),
+})
+export type EventPage = typeof EventPage.Type
+
+/**
+ * The events `Events` gives, one page per call, for a client that holds no
+ * stream open, as an MCP tool answers once. It answers at once with the
+ * events after `after`, at most `limit` and `LIMITS.maxEventPageChars` of
+ * them; when there are none yet, it waits up to `timeoutMillis` for the
+ * next, and answers an empty page if none comes. `after` is as `Events`
+ * takes it.
+ */
+export class ReadEvents extends Rpc.make("ReadEvents", {
+  payload: {
+    ...session,
+    after: Schema.optionalKey(Sequence),
+    limit: Schema.optionalKey(
+      Schema.Int.check(
+        Schema.isGreaterThanOrEqualTo(1),
+        Schema.isLessThanOrEqualTo(LIMITS.maxEventPage),
+      ),
+    ),
+    timeoutMillis: Schema.optionalKey(
+      Schema.Int.check(
+        Schema.isGreaterThanOrEqualTo(0),
+        Schema.isLessThanOrEqualTo(LIMITS.maxWaitMillis),
+      ),
+    ),
+  },
+  success: EventPage,
+  error: Schema.Union([UnknownSession, UnknownSequence]),
 }) {}
 
 export class GetBlock extends Rpc.make("GetBlock", {
@@ -1265,9 +1339,26 @@ export class GetScriptFiles extends Rpc.make("GetScriptFiles", {
   error: BlockError,
 }) {}
 
+/**
+ * At most `LIMITS.maxValues` values, of at most `LIMITS.maxValuesChars`
+ * characters as JSON. The error names the limit, never a value, which may
+ * be a secret.
+ */
+const Values = Schema.Record(Schema.String, FieldValue).check(
+  Schema.makeFilter((values: Readonly<Record<string, unknown>>) => {
+    const count = Object.keys(values).length
+    if (count > LIMITS.maxValues)
+      return `Expected at most ${LIMITS.maxValues} values, got ${count}.`
+    const chars = JSON.stringify(values).length
+    return chars > LIMITS.maxValuesChars
+      ? `Expected values of at most ${LIMITS.maxValuesChars} characters as JSON, got ${chars}.`
+      : undefined
+  }),
+)
+
 /** Enters values in a form, or a task's own form, as if typed. Counts as reviewed for an agent. */
 export class SetValues extends Rpc.make("SetValues", {
-  payload: { ...block, values: Schema.Record(Schema.String, FieldValue) },
+  payload: { ...block, values: Values },
   success: SetValuesResult,
   error: ClassError,
 }) {}
@@ -1434,12 +1525,28 @@ export type EngineServed = Rpc.ToHandler<EngineCommand> | AgentAccessMiddleware
 export type EngineClient = RpcClient.RpcClient<EngineCommand, RpcClientError.RpcClientError>
 
 /**
+ * The commands only a person sends. An agent's is `Forbidden`, whatever
+ * the settings say, and MCP has no tool for it: trusting a session, taking
+ * files a block names (which keeps its trust), answering an approval, and
+ * changing a setting.
+ */
+export const PERSON_ONLY = [
+  "TrustSession",
+  "ReloadFiles",
+  "ResolveApproval",
+  "ChangeSettings",
+] as const satisfies ReadonlyArray<EngineCommand["_tag"]>
+export type PersonOnly = (typeof PERSON_ONLY)[number]
+
+/**
  * Open decision 12: the MCP baseline is the in-app server's ten tools. Each
- * maps to the command that serves it; the MCP client (phase 3) keeps the
- * tool names and result shapes the baseline e2e spec checks. Under the
- * alternative, the CLI server's ten (open_runbook, get_runbook, run_all,
- * skip_block, close_runbook and five shared names), this table changes and
- * `run_all` and `skip_block` need commands.
+ * maps to the command that serves it, and keeps its name. Its arguments and
+ * results are the command's payload and success, as every MCP tool's are,
+ * not today's: `block`, not `block_id`, and `{ _tag: "Started", run }`,
+ * not `{ started: true }`. Under the alternative, the CLI server's ten
+ * (open_runbook, get_runbook, run_all, skip_block, close_runbook and five
+ * shared names), this table changes and `run_all` and `skip_block` need
+ * commands.
  */
 export const BASELINE_MCP_TOOLS = {
   list_sessions: "ListSessions",

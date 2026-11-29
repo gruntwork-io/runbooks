@@ -22,22 +22,26 @@ import {
   Caller,
   CallerMiddleware,
   ChangeSettings,
+  CloseSession,
   DocumentBlock,
   DocumentView,
   type EngineCommand,
   type EngineEvent,
   EngineProtocol,
   EventEnvelope,
+  EventPage,
   Events,
   FieldView,
   GetScriptFiles,
   type Instruction,
   type FileChange,
   Forbidden,
+  type ForbiddenReason,
   HIDDEN_LIMITS,
   LIMITS,
   OpenSession,
   type Origin,
+  ReadEvents,
   ReloadFiles,
   ReloadFilesResult,
   RunBlock,
@@ -73,7 +77,8 @@ const Handlers = EngineProtocol.toLayer({
   TrustSession: () =>
     Effect.gen(function* () {
       const { origin } = yield* Caller
-      if (origin === "agent") return yield* new Forbidden({ command: "TrustSession", origin })
+      if (origin === "agent")
+        return yield* new Forbidden({ command: "TrustSession", origin, reason: "personOnly" })
       return { _tag: "Trusted" as const }
     }),
   Events: () =>
@@ -172,6 +177,53 @@ describe("engine protocol", () => {
     const atBound: { regions: unknown } = { regions: "x" }
     for (let level = 0; level < MAX_VALUE_DEPTH; level++) atBound.regions = [atBound.regions]
     expect(Exit.isSuccess(set({ session: "s1", block: "config", values: atBound }))).toBe(true)
+  })
+
+  it("refuses a SetValues of more values, or more characters, than LIMITS says, naming the limit and quoting no value", () => {
+    const set = Schema.decodeUnknownExit(Schema.toCodecJson(SetValues.payloadSchema))
+    const message = (values: Record<string, unknown>) => {
+      const exit = set({ session: "s1", block: "config", values })
+      return Exit.isFailure(exit) ? String(Cause.squash(exit.cause)) : "decoded"
+    }
+    const many = (count: number) =>
+      Object.fromEntries(Array.from({ length: count }, (_, i) => [`f${i}`, "x"]))
+    expect(message(many(LIMITS.maxValues))).toBe("decoded")
+    expect(message(many(LIMITS.maxValues + 1))).toContain(
+      `Expected at most ${LIMITS.maxValues} values, got ${LIMITS.maxValues + 1}.`,
+    )
+
+    const secret = "s3cr3t-value-never-shown"
+    const fill = (chars: number) => secret + "x".repeat(chars - secret.length)
+    // `{"token":"…"}` is 12 characters around the value.
+    expect(message({ token: fill(LIMITS.maxValuesChars - 12) })).toBe("decoded")
+    const over = message({ token: fill(LIMITS.maxValuesChars - 11) })
+    expect(over).toContain(`Expected values of at most ${LIMITS.maxValuesChars} characters`)
+    expect(over).toContain('at ["values"]')
+    expect(over).not.toContain(secret)
+  })
+
+  it("reads a page of events no larger than LIMITS says, waiting no longer than WaitForBlock may", () => {
+    const read = Schema.decodeUnknownSync(Schema.toCodecJson(ReadEvents.payloadSchema))
+    expect(read({ session: "s1" })).toEqual({ session })
+    expect(read({ session: "s1", after: 4, limit: LIMITS.maxEventPage, timeoutMillis: 0 })).toEqual(
+      { session, after: 4, limit: LIMITS.maxEventPage, timeoutMillis: 0 },
+    )
+    expect(() => read({ session: "s1", limit: 0 })).toThrow(/at \["limit"\]/)
+    expect(() => read({ session: "s1", limit: LIMITS.maxEventPage + 1 })).toThrow(/at \["limit"\]/)
+    expect(() => read({ session: "s1", timeoutMillis: LIMITS.maxWaitMillis + 1 })).toThrow(
+      /at \["timeoutMillis"\]/,
+    )
+    const page = Schema.decodeUnknownSync(Schema.toCodecJson(EventPage))
+    expect(page({ events: [], next: 4 })).toEqual({ events: [], next: 4 })
+    const envelope = {
+      session: "s1",
+      sequence: 5,
+      at: "2026-11-28T00:00:00.000Z",
+      event: { _tag: "SessionClosed" },
+    }
+    expect(() =>
+      page({ events: Array.from({ length: LIMITS.maxEventPage + 1 }, () => envelope) }),
+    ).toThrow(/at \["events"\]/)
   })
 
   it("takes a runbook only by an absolute path, since its folder is a root", () => {
@@ -562,12 +614,37 @@ describe("engine protocol", () => {
 
     // Person only, as TrustSession is.
     const errors = Schema.toCodecJson(ReloadFiles.errorSchema)
-    const refused = { _tag: "Forbidden", command: "ReloadFiles", origin: "agent" }
+    const refused = {
+      _tag: "Forbidden",
+      command: "ReloadFiles",
+      origin: "agent",
+      reason: "personOnly",
+    }
     expect(
       JSON.parse(
         JSON.stringify(Schema.encodeSync(errors)(Schema.decodeUnknownSync(errors)(refused))),
       ),
     ).toEqual(refused)
+  })
+
+  it("refuses an agent's close of a person's session as Forbidden, naming why, through JSON", () => {
+    const errors = Schema.toCodecJson(CloseSession.errorSchema)
+    const refused = {
+      _tag: "Forbidden",
+      command: "CloseSession",
+      origin: "agent",
+      reason: "openedByPerson",
+    }
+    expect(
+      JSON.parse(
+        JSON.stringify(Schema.encodeSync(errors)(Schema.decodeUnknownSync(errors)(refused))),
+      ),
+    ).toEqual(refused)
+    const { reason: _, ...unexplained } = refused
+    expect(() => Schema.decodeUnknownSync(errors)(unexplained)).toThrow(/at \["reason"\]/)
+    expectTypeOf<ForbiddenReason>().toEqualTypeOf<
+      "agentAccessOff" | "personOnly" | "watchReloads" | "openedByPerson"
+    >()
   })
 
   it("reads a block's script files by path, with the hash of the document they are from, through JSON", () => {
@@ -601,7 +678,12 @@ describe("engine protocol", () => {
         JSON.stringify(Schema.encodeSync(errors)(Schema.decodeUnknownSync(errors)(unknown))),
       ),
     ).toEqual(unknown)
-    const refused = { _tag: "Forbidden", command: "GetScriptFiles", origin: "agent" }
+    const refused = {
+      _tag: "Forbidden",
+      command: "GetScriptFiles",
+      origin: "agent",
+      reason: "personOnly",
+    }
     expect(Exit.isFailure(Schema.decodeUnknownExit(errors)(refused))).toBe(true)
   })
 

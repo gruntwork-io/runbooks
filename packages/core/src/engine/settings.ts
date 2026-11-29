@@ -300,7 +300,11 @@ const make = <R>(
           Effect.gen(function* () {
             const { origin } = yield* Caller
             if (origin !== "person")
-              return yield* new Forbidden({ command: "ChangeSettings", origin })
+              return yield* new Forbidden({
+                command: "ChangeSettings",
+                origin,
+                reason: "personOnly",
+              })
             // A transport decoded `changes`; an in-process caller may not have.
             // Decoding keeps only the settings the protocol has.
             const decoded = yield* Effect.orDie(Schema.decodeUnknownEffect(SettingsChange)(changes))

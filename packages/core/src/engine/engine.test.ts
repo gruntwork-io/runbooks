@@ -427,6 +427,7 @@ describe("Engine", () => {
           _tag: "Forbidden",
           command: "ResolveApproval",
           origin: "agent",
+          reason: "personOnly",
         })
       }),
     )
@@ -2909,7 +2910,7 @@ describe("an agent's run awaiting approval", () => {
         yield* rb.trust
         // The engine refuses it itself, as the agent access check before it does.
         expect(yield* Effect.flip(asAgent(rb.run("other")))).toEqual(
-          new Forbidden({ command: "RunBlock", origin: "agent" }),
+          new Forbidden({ command: "RunBlock", origin: "agent", reason: "agentAccessOff" }),
         )
         expect((yield* rb.block("other")).log).toBeUndefined()
 

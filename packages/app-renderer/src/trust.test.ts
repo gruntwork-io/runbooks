@@ -152,7 +152,7 @@ describe("the window asking the engine to trust the session", () => {
     ],
     [
       "it takes this window for an agent",
-      fails({ _tag: "Forbidden", command: "TrustSession", origin: "agent" }),
+      fails({ _tag: "Forbidden", command: "TrustSession", origin: "agent", reason: "personOnly" }),
       "The engine doesn't take trust from this window, so nothing was trusted.",
     ],
     [

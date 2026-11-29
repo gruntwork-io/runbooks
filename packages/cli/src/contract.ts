@@ -34,13 +34,14 @@ export const CLI_ALIASES = ["runbooks-test"] as const
  * for Ctrl-C, 143 for SIGTERM) and no report.
  */
 export const EXIT = {
-  /** Every test passed; every runbook is valid; the app opened. */
+  /** Every test passed; every runbook is valid; the app opened; the MCP client closed stdin. */
   success: 0,
   /**
    * A test failed or a runbook is invalid; a `runbook_test.yml` that could
    * not be loaded is a failed test, `config`, whose message says why. Or no
    * runbook matched, `--test` named no test case, or a flag was wrong:
-   * `--output json` says which, in `failure`.
+   * `--output json` says which, in `failure`. For `runbooks mcp`, a runbook
+   * it was given did not open, or runbooks were given with `--app`.
    */
   failure: 1,
 } as const
@@ -182,12 +183,34 @@ export const testConfig = {
 
 export const validateConfig = { paths, output: validateOutput }
 
+/**
+ * `runbooks mcp` serves the MCP tools on stdio until stdin closes, then
+ * exits 0. Headless, it opens and trusts each runbook it is given, as the
+ * person who started it, before it serves anything: one that does not open
+ * is a failure, on stderr, and nothing is served. With `--app`, it serves
+ * the same tools, each call forwarded to the app; runbooks are refused
+ * there, as the app opens its own.
+ */
 export const mcpConfig = {
+  runbooks: Argument.String("runbooks").pipe(
+    Argument.withDescription(
+      "Runbook files to open and trust for the agent, headless. Not with --app.",
+    ),
+    Argument.variadic,
+  ),
   app: Flag.Boolean("app").pipe(
     Flag.withDescription(
       "Attach to the running app's session instead of starting a headless one. The same tools either way.",
     ),
+    withEnv(Config.Boolean("RUNBOOKS_APP")),
     Flag.withDefault(false),
+  ),
+  userDataDir: Flag.String("user-data-dir").pipe(
+    Flag.withDescription(
+      "With --app: the app's user data folder, when the app was started with --user-data-dir",
+    ),
+    withEnv(Config.String("RUNBOOKS_USER_DATA_DIR")),
+    Flag.optional,
   ),
 }
 

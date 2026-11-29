@@ -2253,7 +2253,7 @@ export const makeSession = Effect.fnUntraced(function* (options: {
         return Effect.flatMap(options.agents, (agents) =>
           agents.access
             ? Effect.succeed(agents.confirm)
-            : Effect.fail(new Forbidden({ command, origin })),
+            : Effect.fail(new Forbidden({ command, origin, reason: "agentAccessOff" })),
         )
     }
   }

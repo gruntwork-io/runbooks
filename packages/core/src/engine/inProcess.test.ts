@@ -466,6 +466,7 @@ describe("the in-process transport", () => {
             _tag: "Forbidden",
             command: "ReloadFiles",
             origin: "agent",
+            reason: "personOnly",
           })
         expect(yield* person.GetSession({ session })).toEqual(view)
       }),
@@ -489,6 +490,7 @@ describe("the in-process transport", () => {
             _tag: "Forbidden",
             command: "OpenSession",
             origin: "agent",
+            reason: "watchReloads",
           })
         expect(yield* person.ListSessions()).toEqual([])
         for (const watch of ["off", "notice"] as const)
@@ -496,6 +498,26 @@ describe("the in-process transport", () => {
         expect((yield* person.OpenSession({ path: RUNBOOK, watch: "runbookAndFiles" }))._tag).toBe(
           "Opened",
         )
+      }),
+    )
+  })
+
+  it("lets an agent close a session an agent opened, and no other; a person closes either", async () => {
+    await withClients({ runbook: RUNBOOK_TEXT, settings: AGENTS_ALLOWED }, ({ person, agent }) =>
+      Effect.gen(function* () {
+        const persons = yield* opened(person)
+        const agents = yield* opened(agent)
+        const sessions = Effect.map(person.ListSessions(), (all) => all.map((s) => s.session))
+        expect(yield* Effect.flip(agent.CloseSession({ session: persons.session }))).toEqual(
+          new Forbidden({ command: "CloseSession", origin: "agent", reason: "openedByPerson" }),
+        )
+        expect(yield* sessions).toEqual([persons.session, agents.session])
+        yield* agent.CloseSession({ session: agents.session })
+        expect(yield* sessions).toEqual([persons.session])
+        const again = yield* opened(agent)
+        yield* person.CloseSession({ session: again.session })
+        yield* person.CloseSession({ session: persons.session })
+        expect(yield* sessions).toEqual([])
       }),
     )
   })
@@ -695,6 +717,7 @@ describe("the in-process transport", () => {
           _tag: "Forbidden",
           command: "ResolveApproval",
           origin: "agent",
+          reason: "personOnly",
         })
       }),
     )
@@ -712,6 +735,7 @@ describe("the in-process transport", () => {
           _tag: "Forbidden",
           command: "ChangeSettings",
           origin: "agent",
+          reason: "personOnly",
         })
         const changed = yield* person.ChangeSettings({ changes: { theme: "dark" } })
         expect(changed._tag).toBe("Changed")
@@ -1016,6 +1040,7 @@ describe("the in-process transport's caller", () => {
           _tag: "Forbidden",
           command: "TrustSession",
           origin: "agent",
+          reason: "personOnly",
         })
         expect((yield* person.GetSession({ session: view.session })).trust.trusted).toBe(false)
         const change = { changes: { agentAccess: true }, origin: "person" }
@@ -1023,6 +1048,7 @@ describe("the in-process transport's caller", () => {
           _tag: "Forbidden",
           command: "ChangeSettings",
           origin: "agent",
+          reason: "personOnly",
         })
         expect(yield* person.TrustSession(claim)).toEqual({ _tag: "Trusted" })
       }),
@@ -1075,7 +1101,9 @@ describe("agent access", () => {
         const commands = everyCommand(agent, view)
         expect(Object.keys(commands).sort()).toEqual([...EngineProtocol.requests.keys()].sort())
         for (const [command, sent] of Object.entries(commands))
-          expect(yield* Effect.flip(sent)).toEqual(new Forbidden({ command, origin: "agent" }))
+          expect(yield* Effect.flip(sent)).toEqual(
+            new Forbidden({ command, origin: "agent", reason: "agentAccessOff" }),
+          )
         // No event was logged: no value entered, no run started, nothing closed.
         expect(yield* person.GetSession({ session: view.session })).toEqual(before)
         expect((yield* person.GetSettings()).settings.theme).toBe("system")
@@ -1087,7 +1115,11 @@ describe("agent access", () => {
     await withClients({ runbook: RUNBOOK_TEXT }, ({ person, agent }) =>
       Effect.gen(function* () {
         const view = yield* opened(person)
-        const refused = new Forbidden({ command: "ListSessions", origin: "agent" })
+        const refused = new Forbidden({
+          command: "ListSessions",
+          origin: "agent",
+          reason: "agentAccessOff",
+        })
         expect(yield* Effect.flip(agent.ListSessions())).toEqual(refused)
         yield* person.ChangeSettings({ changes: { agentAccess: true } })
         expect((yield* agent.ListSessions()).map(({ session }) => session)).toEqual([view.session])

@@ -3363,7 +3363,11 @@ describe("an agent's credential action awaiting approval", () => {
           yield* rb.until("cloud", "Ready")
           yield* (yield* SettingsStore).change({ agentAccess: false })
           expect(yield* Effect.flip(asAgent(rb.act("cloud", { _tag: "SignOut" })))).toEqual(
-            new Forbidden({ command: "ActOnCredential", origin: "agent" }),
+            new Forbidden({
+              command: "ActOnCredential",
+              origin: "agent",
+              reason: "agentAccessOff",
+            }),
           )
           expect((yield* rb.view("cloud")).credential?._tag).toBe("Ready")
         }),

@@ -1,0 +1,29 @@
+import { describe, expect, expectTypeOf, it } from "bun:test"
+import { RpcSchema } from "effect/rpc"
+import { BASELINE_MCP_TOOLS, EngineProtocol, PERSON_ONLY } from "@runbooks/core/protocol"
+import { type AgentCommand, TOOLS } from "./contract.ts"
+
+const snakeCase = (tag: string) => tag.replace(/(?<!^)([A-Z])/g, "_$1").toLowerCase()
+
+describe("the MCP tools' contract", () => {
+  it("has a tool for each command an agent may send that answers once, and none for a person's or a stream", () => {
+    const unary = Array.from(EngineProtocol.requests.values())
+      .filter((rpc) => !RpcSchema.isStreamSchema(rpc.successSchema))
+      .map((rpc) => rpc._tag)
+    const personOnly: ReadonlyArray<string> = PERSON_ONLY
+    const expected = [...unary.filter((tag) => !personOnly.includes(tag)), "ReadEvents"]
+    expect(Object.keys(TOOLS).sort()).toEqual(expected.sort())
+    expectTypeOf<AgentCommand>().toEqualTypeOf<keyof typeof TOOLS>()
+    expectTypeOf<"Events" | "WatchSettings" | "TrustSession">().not.toExtend<AgentCommand>()
+  })
+
+  it("names the ten baseline tools as decision 12 does, and every other by its command in snake case", () => {
+    const baseline = new Map<string, string>(
+      Object.entries(BASELINE_MCP_TOOLS).map(([name, tag]) => [tag, name]),
+    )
+    for (const [tag, { name }] of Object.entries(TOOLS))
+      expect(`${tag}: ${name}`).toBe(`${tag}: ${baseline.get(tag) ?? snakeCase(tag)}`)
+    const names = Object.values(TOOLS).map(({ name }) => name)
+    expect(new Set(names).size).toBe(names.length)
+  })
+})
