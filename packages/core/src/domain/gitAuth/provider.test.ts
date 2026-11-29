@@ -64,6 +64,9 @@ const config = (options: Options): ProviderConfig => ({
   settings: options.settings ?? {},
 })
 
+/** The polls after which the fake host declines. */
+const MAX_FAKE_POLLS = 1_000
+
 /** A provider over the test's services, and what it asked of them. */
 const open = async (options: Options = {}) => {
   const seen: Seen = { checks: [], polls: [], started: [], cli: [] }
@@ -100,6 +103,8 @@ const open = async (options: Options = {}) => {
       poll: () =>
         Effect.gen(function* () {
           seen.polls.push(yield* Clock.currentTimeMillis)
+          // A host that declines once polled this often, so a loop that doesn't wait still ends.
+          if (seen.polls.length > MAX_FAKE_POLLS) return { _tag: "Denied" as const }
           return polls.shift() ?? { _tag: "Pending" }
         }),
     }),
@@ -534,18 +539,24 @@ describe("the git provider's sign-in", () => {
     expect(signedIn?._tag === "SignedIn" ? signedIn.identity.warnings : "none").toBeUndefined()
   })
 
-  /** Runs Sign in with GitHub on the test clock, moving it a minute at a time until the sign-in ends. */
-  const oauth = (provider: CredentialProvider, constraints: Constraints = NONE) =>
+  /**
+   * Runs Sign in with GitHub on the test clock, moving it a minute at a
+   * time until the sign-in ends: its result, and the minutes it took.
+   */
+  const oauthTimed = (provider: CredentialProvider, constraints: Constraints = NONE) =>
     Effect.runPromise(
       Effect.gen(function* () {
         const fiber = yield* Effect.forkChild(
           Effect.result(Stream.runCollect(signInWith(provider, "oauth", {}, constraints))),
         )
-        for (let minute = 0; minute < 20 && fiber.pollUnsafe() === undefined; minute++)
+        let minutes = 0
+        for (; minutes < 20 && fiber.pollUnsafe() === undefined; minutes++)
           yield* TestClock.adjust("1 minute")
-        return yield* Fiber.join(fiber)
+        return { result: yield* Fiber.join(fiber), minutes }
       }).pipe(Effect.provide(TestClock.layer())),
     )
+  const oauth = async (provider: CredentialProvider, constraints: Constraints = NONE) =>
+    (await oauthTimed(provider, constraints)).result
 
   it("shows GitHub's code and page, polls at the interval GitHub asks, slower when told, and signs in when the code is entered", async () => {
     const { provider, seen } = await open({
@@ -596,6 +607,44 @@ describe("the git provider's sign-in", () => {
     // A poll every 5 seconds until the 15th minute, which ends it unpolled.
     expect(seen.polls).toHaveLength(179)
     expect(seen.polls.at(-1)).toBe(895_000)
+  })
+
+  it("polls every 5 seconds when the host's interval, or a slow_down's, is no number", async () => {
+    const { provider, seen } = await open({
+      started: { interval: Number.NaN },
+      polls: [
+        { _tag: "Pending" },
+        { _tag: "SlowDown", interval: Number.NaN },
+        { _tag: "Granted", token: Redacted.make("fake-github-token-0001") },
+      ],
+    })
+    expect(await oauth(provider)).toMatchObject({ _tag: "Success" })
+    const gaps = seen.polls.map((at, index) => at - (seen.polls[index - 1] ?? 0))
+    expect(gaps).toEqual([5_000, 5_000, 10_000])
+  })
+
+  it("waits for the code 15 minutes at most when the host's expiry is no number", async () => {
+    const { provider, seen } = await open({ started: { expiresIn: Number.NaN } })
+    expect(await oauthTimed(provider)).toMatchObject({
+      result: { failure: { kind: "timedOut" } },
+      minutes: 15,
+    })
+    expect(seen.polls).toHaveLength(179)
+  })
+
+  it("ends at 15 minutes however long the host asks to wait between polls", async () => {
+    const started = await open({ started: { interval: 1e9 } })
+    expect(await oauthTimed(started.provider)).toMatchObject({
+      result: { failure: { kind: "timedOut" } },
+      minutes: 15,
+    })
+    expect(started.seen.polls).toEqual([])
+    const slowed = await open({ polls: [{ _tag: "SlowDown", interval: 1e9 }] })
+    expect(await oauthTimed(slowed.provider)).toMatchObject({
+      result: { failure: { kind: "timedOut" } },
+      minutes: 15,
+    })
+    expect(slowed.seen.polls).toEqual([5_000])
   })
 
   it("answers a declined sign-in as accessDenied, and a code that expired as timedOut", async () => {
