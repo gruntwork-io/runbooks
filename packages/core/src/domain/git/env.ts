@@ -324,34 +324,72 @@ const repoCommandOverrides = (
   return overrides
 }
 
-/** How long Runbooks waits on git reading its config, or its submodules', before giving up. */
+/** How long Runbooks waits on each git that reads config or gitlinks before giving up. */
 const CONFIG_READ_TIMEOUT_MS = 5_000
+
+/**
+ * The most gitlinks gitSpawnEnvIn looks at under one work tree, nested
+ * ones included, each costing a git or three. Past it gitSpawnEnvIn fails,
+ * since what the rest name is unknown. A work tree with hundreds of
+ * submodules is rare.
+ */
+export const MAX_GITLINKS = 1_000
+
+/**
+ * How deep gitSpawnEnvIn follows populated gitlinks inside populated
+ * gitlinks. Past it gitSpawnEnvIn fails, as past MAX_GITLINKS.
+ */
+export const MAX_GITLINK_DEPTH = 8
 
 const LIST_CONFIG = ["config", "--list", "--show-scope", "-z"]
 
 /**
- * What git prints for `args` in `cwd` (or the process's own cwd), as
- * config entries with their scopes. Fails as the git that runs there
- * would: a SpawnError when git can't start there, a GitError when it
- * exits non-zero, or not within CONFIG_READ_TIMEOUT_MS. `command` names
- * it in the error.
+ * Every entry of the index of the work tree git finds in a folder, `:/`
+ * from its top, each path from the folder: `<mode> <object> <stage>\t<path>\0`.
+ * Only the index is read: no filter or hook runs, and gitSpawnEnv turns off
+ * the fsmonitor a repository's config could name.
  */
-const listConfig = (
+const LIST_INDEX = ["ls-files", "--stage", "-z", "--", ":/"]
+
+/** An index entry that is a gitlink: a commit of another repository, as a submodule is. */
+const GITLINK = /^160000 [0-9a-f]+ \d\t/
+
+/** The gitlinks' paths in `ls-files --stage -z` output, once each (a conflict lists one at each stage). */
+const parseGitlinks = (text: string): string[] => [
+  ...new Set(
+    text.split("\0").flatMap((entry) => {
+      const found = GITLINK.exec(entry)
+      return found === null ? [] : [entry.slice(found[0].length)]
+    }),
+  ),
+]
+
+/**
+ * The exit code and output of git with `args` in `cwd` (or the process's
+ * own cwd), run with gitSpawnEnv. A SpawnError when git can't start there,
+ * a GitError when it doesn't finish within CONFIG_READ_TIMEOUT_MS.
+ * `command` names it in the error.
+ */
+const runGit = (
   inherited: Readonly<Record<string, string | undefined>>,
   args: ReadonlyArray<string>,
   command: string,
   cwd?: string,
-): Effect.Effect<ScopedConfigEntry[], GitError | SpawnError, ProcessSpawner> =>
+): Effect.Effect<
+  { readonly exitCode: number; readonly stdout: string; readonly stderr: string },
+  GitError | SpawnError,
+  ProcessSpawner
+> =>
   Effect.gen(function* () {
     const spawner = yield* ProcessSpawner
     const proc = yield* spawner.spawn("git", [...args], { cwd, env: gitSpawnEnv(inherited) })
     const { exitCode, lines } = yield* collectOutput(proc, CONFIG_READ_TIMEOUT_MS)
-    const stdout = lines.filter((l) => l.source === "stdout").map((l) => l.line)
-    if (exitCode !== 0) {
-      const stderr = lines.filter((l) => l.source === "stderr").map((l) => l.line)
-      return yield* new GitError({ command, stderr: stderr.join("\n"), exitCode })
-    }
-    return parseConfigList(stdout.join("\n"))
+    const from = (source: "stdout" | "stderr") =>
+      lines
+        .filter((l) => l.source === source)
+        .map((l) => l.line)
+        .join("\n")
+    return { exitCode, stdout: from("stdout"), stderr: from("stderr") }
   }).pipe(
     Effect.scoped,
     Effect.catchTag("TimeoutError", () =>
@@ -365,9 +403,22 @@ const listConfig = (
     ),
   )
 
-/** Every config entry git reads in `cwd` (or the process's own cwd), with its scope. Fails as listConfig does. */
+/** What git prints for `args`, as runGit runs it, or a GitError when it exits non-zero. */
+const gitStdout = (
+  inherited: Readonly<Record<string, string | undefined>>,
+  args: ReadonlyArray<string>,
+  command: string,
+  cwd?: string,
+) =>
+  Effect.flatMap(runGit(inherited, args, command, cwd), ({ exitCode, stdout, stderr }) =>
+    exitCode === 0
+      ? Effect.succeed(stdout)
+      : Effect.fail(new GitError({ command, stderr, exitCode })),
+  )
+
+/** Every config entry git reads in `cwd` (or the process's own cwd), with its scope. Fails as gitStdout does. */
 const readConfig = (inherited: Readonly<Record<string, string | undefined>>, cwd?: string) =>
-  listConfig(inherited, LIST_CONFIG, "git config --list", cwd)
+  Effect.map(gitStdout(inherited, LIST_CONFIG, "git config --list", cwd), parseConfigList)
 
 /**
  * Whether `cwd` is in a work tree, as git finds it: false outside a
@@ -375,44 +426,90 @@ const readConfig = (inherited: Readonly<Record<string, string | undefined>>, cwd
  * start there or doesn't answer within CONFIG_READ_TIMEOUT_MS.
  */
 const insideWorkTree = (inherited: Readonly<Record<string, string | undefined>>, cwd: string) =>
-  Effect.gen(function* () {
-    const spawner = yield* ProcessSpawner
-    const proc = yield* spawner.spawn("git", ["rev-parse", "--is-inside-work-tree"], {
-      cwd,
-      env: gitSpawnEnv(inherited),
-    })
-    const { exitCode, lines } = yield* collectOutput(proc, CONFIG_READ_TIMEOUT_MS)
-    return exitCode === 0 && lines.some((l) => l.source === "stdout" && l.line.trim() === "true")
-  }).pipe(Effect.scoped)
+  Effect.map(
+    runGit(inherited, ["rev-parse", "--is-inside-work-tree"], "git rev-parse", cwd),
+    ({ exitCode, stdout }) => exitCode === 0 && stdout.trim() === "true",
+  )
+
+/**
+ * Whether git enters the gitlink at `gitlink`, a path from `cwd`: whether
+ * its `.git` is a repository, or a file naming one. That is git's own test
+ * (is_submodule_populated_gently), so a folder git leaves alone (empty, as
+ * a fresh clone leaves one .gitmodules does not name, or gone) is skipped.
+ */
+const populated = (
+  inherited: Readonly<Record<string, string | undefined>>,
+  cwd: string,
+  gitlink: string,
+) =>
+  Effect.map(
+    runGit(inherited, ["rev-parse", "--resolve-git-dir", `${gitlink}/.git`], "git rev-parse", cwd),
+    ({ exitCode }) => exitCode === 0,
+  )
+
+/**
+ * `gitlink`, a path git lists with `/` between its parts, in `folder`. Not
+ * node:path, which a block's code may not load (this module is a block's).
+ */
+const inFolder = (folder: string, gitlink: string) =>
+  folder.endsWith("/") ? `${folder}${gitlink}` : `${folder}/${gitlink}`
+
+/** A GitError for a bound gitSpawnEnvIn stops at. */
+const pastBound = (stderr: string) => new GitError({ command: "git ls-files", stderr, exitCode: 1 })
 
 /**
  * The repository's own config (local and worktree scopes) of each
- * initialized submodule of the work tree `cwd` is in, nested ones too, as
- * `git submodule foreach` lists them. git runs status, diff and add again
- * inside each one, and that git reads the submodule's own config, so the
- * overrides must cover its keys too. None outside a work tree, where git
- * enters no submodule. In one, a list git can't give fails, as readConfig
- * does: a submodule's path that .gitmodules does not name is one. It fails
- * the same way when git can't say whether `cwd` is in a work tree.
+ * populated gitlink of the work tree `cwd` is in, nested ones too: those
+ * .gitmodules names (submodules) and those it doesn't alike. git runs
+ * status, diff and add again inside each, and that git reads the gitlink's
+ * own config, so the overrides must cover its keys too.
+ *
+ * The gitlinks come from the index (LIST_INDEX), and each git enters
+ * (populated) has its config read and its own gitlinks followed. None
+ * outside a work tree, where git enters no gitlink. Fails as readConfig
+ * does where the index can't be read in a work tree (or git can't say
+ * whether `cwd` is in one), where a populated gitlink's config or index
+ * can't be read, and past MAX_GITLINKS or MAX_GITLINK_DEPTH.
  */
 const readSubmoduleConfig = (
   inherited: Readonly<Record<string, string | undefined>>,
   cwd: string,
 ) =>
-  listConfig(
-    inherited,
-    ["submodule", "foreach", "--quiet", "--recursive", "git", ...LIST_CONFIG],
-    "git submodule foreach",
-    cwd,
-  ).pipe(
-    Effect.map((entries) => entries.filter((entry) => REPO_SCOPES.has(entry.scope))),
-    Effect.catchTag("GitError", (error) =>
-      insideWorkTree(inherited, cwd).pipe(
-        Effect.mapError(() => error),
-        Effect.flatMap((inside) => (inside ? Effect.fail(error) : Effect.succeed([]))),
+  Effect.gen(function* () {
+    const top = yield* gitStdout(inherited, LIST_INDEX, "git ls-files", cwd).pipe(
+      Effect.map(parseGitlinks),
+      Effect.catchTag("GitError", (error) =>
+        insideWorkTree(inherited, cwd).pipe(
+          Effect.mapError(() => error),
+          Effect.flatMap((inside) => (inside ? Effect.fail(error) : Effect.succeed([]))),
+        ),
       ),
-    ),
-  )
+    )
+    const entries: ScopedConfigEntry[] = []
+    let seen = 0
+    // Each work tree's gitlinks, with the folder they are paths from and how deep it is.
+    const pending = [{ folder: cwd, depth: 0, gitlinks: top }]
+    for (let next = pending.pop(); next !== undefined; next = pending.pop()) {
+      for (const gitlink of next.gitlinks) {
+        seen += 1
+        if (seen > MAX_GITLINKS)
+          return yield* pastBound(
+            `Runbooks reads the config of at most ${MAX_GITLINKS} gitlinks in a work tree, nested ones included, and ${cwd} holds more.`,
+          )
+        if (!(yield* populated(inherited, next.folder, gitlink))) continue
+        const folder = inFolder(next.folder, gitlink)
+        if (next.depth + 1 > MAX_GITLINK_DEPTH)
+          return yield* pastBound(
+            `Runbooks follows gitlinks at most ${MAX_GITLINK_DEPTH} deep, and ${folder} is deeper.`,
+          )
+        const config = yield* readConfig(inherited, folder)
+        entries.push(...config.filter((entry) => REPO_SCOPES.has(entry.scope)))
+        const gitlinks = yield* gitStdout(inherited, LIST_INDEX, "git ls-files", folder)
+        pending.push({ folder, depth: next.depth + 1, gitlinks: parseGitlinks(gitlinks) })
+      }
+    }
+    return entries
+  })
 
 /**
  * The user's core.sshCommand as git resolves it in `cwd`, includeIf rules
@@ -436,7 +533,7 @@ export const resolveSshCommand = (
 /**
  * The environment for a git that runs in `cwd`: gitSpawnEnv, with the user's
  * core.sshCommand, plus repoCommandOverrides of the config git reads there
- * and of each initialized submodule's own config. Every git Runbooks runs in
+ * and of each populated gitlink's own config (readSubmoduleConfig). Every git Runbooks runs in
  * a repository (or in a directory a clone lands under) is spawned with it,
  * so none runs a command the repository's own config, or a submodule's,
  * names, or a hook either keeps. Command-scope config reaches the git that

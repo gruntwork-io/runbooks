@@ -1,6 +1,7 @@
 import { describe, it, expect } from "bun:test"
 import { Effect } from "effect"
-import { gitSpawnEnvIn } from "./env.ts"
+import path from "node:path"
+import { gitSpawnEnvIn, MAX_GITLINK_DEPTH, MAX_GITLINKS } from "./env.ts"
 import { makeRecordingSpawner } from "../../test-utils/TestSpawner.ts"
 
 /** `git config --list --show-scope -z` output for these entries, split into lines as a spawner gives it. */
@@ -152,111 +153,204 @@ describe("gitSpawnEnvIn", () => {
     ])
   })
 
-  it("reads the config with one git config call, and the submodules' with one git submodule foreach", async () => {
+  it("reads the config with one git config call, and lists the index's gitlinks with one git ls-files", async () => {
     const spawner = makeRecordingSpawner(() => ({ lines: [], exitCode: 0 }))
     await Effect.runPromise(gitSpawnEnvIn("/repo", {}).pipe(Effect.provide(spawner.layer)))
     expect(spawner.calls.map(({ args }) => args)).toEqual([
       ["config", "--list", "--show-scope", "-z"],
-      [
-        "submodule",
-        "foreach",
-        "--quiet",
-        "--recursive",
-        "git",
-        "config",
-        "--list",
-        "--show-scope",
-        "-z",
-      ],
+      ["ls-files", "--stage", "-z", "--", ":/"],
     ])
   })
 
-  // Review of #860: git reads a submodule's own config inside it.
-  describe("each submodule's own config", () => {
+  // Review of #860: git reads a submodule's own config inside it. Review of
+  // #922: whether or not .gitmodules names it, and only where git enters it.
+  describe("each populated gitlink's own config", () => {
     const LIST = ["config", "--list", "--show-scope", "-z"]
-    /** gitSpawnEnvIn's overrides, with `superproject` and `submodules` as git lists them. */
-    const overridesWith = async (
-      superproject: ReadonlyArray<readonly [string, string, string?]>,
-      submodules: {
-        readonly entries?: ReadonlyArray<readonly [string, string, string?]>
-        readonly exitCode?: number
-      },
+    type Entries = ReadonlyArray<readonly [string, string, string?]>
+    /** A folder as git finds it: its config, its gitlinks, and whether git enters it. */
+    interface Folder {
+      readonly config?: Entries
+      readonly configExit?: number
+      readonly gitlinks?: ReadonlyArray<string>
+      readonly indexExit?: number
+      readonly populated?: boolean
+    }
+    const out = (text: string) =>
+      text.split("\n").map((line) => ({ line, source: "stdout" as const }))
+    /** `git ls-files --stage -z` output: `gitlinks`, with a file between them. */
+    const index = (gitlinks: ReadonlyArray<string>) =>
+      out(
+        gitlinks
+          .map((at) => `160000 ${"a".repeat(40)} 0\t${at}\x00100644 ${"b".repeat(40)} 0\tf\x00`)
+          .join(""),
+      )
+
+    /** gitSpawnEnvIn in /repo over `folders`, by path, and the folders git was asked about. */
+    const envIn = async (
+      folders: Readonly<Record<string, Folder>>,
       workTree: boolean | "ENOENT" = true,
     ) => {
-      const spawner = makeRecordingSpawner((_command, args) => {
-        if (args[0] === "submodule")
-          return { lines: configList(submodules.entries ?? []), exitCode: submodules.exitCode ?? 0 }
+      const asked: string[] = []
+      const spawner = makeRecordingSpawner((_command, args, cwd = "") => {
+        if (args[0] === "rev-parse" && args[1] === "--resolve-git-dir") {
+          const at = path.join(cwd, path.dirname(args[2]!))
+          asked.push(at)
+          return { lines: [], exitCode: folders[at]?.populated === false ? 128 : 0 }
+        }
         if (args[0] === "rev-parse" && workTree === "ENOENT") return "ENOENT"
         if (args[0] === "rev-parse")
           return workTree
-            ? { lines: [{ line: "true", source: "stdout" }], exitCode: 0 }
+            ? { lines: out("true"), exitCode: 0 }
             : { lines: [{ line: "fatal: not a git repository", source: "stderr" }], exitCode: 128 }
+        const folder = folders[cwd] ?? {}
+        if (args[0] === "ls-files")
+          return { lines: index(folder.gitlinks ?? []), exitCode: folder.indexExit ?? 0 }
         expect(args).toEqual(LIST)
-        return { lines: configList(superproject), exitCode: 0 }
+        return { lines: configList(folder.config ?? []), exitCode: folder.configExit ?? 0 }
       })
       const result = await Effect.runPromise(
         gitSpawnEnvIn("/repo", {}).pipe(Effect.provide(spawner.layer), Effect.result),
       )
-      if (result._tag === "Failure") return result.failure
+      if (result._tag === "Failure") return { failure: result.failure, asked }
       const env = result.success
-      return Array.from({ length: Number(env.GIT_CONFIG_COUNT) }, (_, i) => [
+      const overrides = Array.from({ length: Number(env.GIT_CONFIG_COUNT) }, (_, i) => [
         env[`GIT_CONFIG_KEY_${i}`],
         env[`GIT_CONFIG_VALUE_${i}`],
       ]).slice(3)
+      return { overrides, asked }
     }
 
-    it("puts the user's value or a stand-in in place of each command a submodule's own config names", async () => {
+    it("puts the user's value or a stand-in in place of each command a gitlink's own config names, a nested one's too", async () => {
       expect(
-        await overridesWith([["global", "gpg.program", "/opt/gpg2"]], {
-          entries: [
-            ["global", "gpg.program", "/opt/gpg2"],
-            ["local", "filter.sub.clean", "/sub/planted"],
-            ["worktree", "gpg.program", "/sub/planted"],
-            ["local", "credential.helper", "/sub/planted"],
-          ],
+        await envIn({
+          "/repo": { config: [["global", "gpg.program", "/opt/gpg2"]], gitlinks: ["sub"] },
+          "/repo/sub": {
+            config: [
+              ["global", "gpg.program", "/opt/gpg2"],
+              ["local", "filter.sub.clean", "/sub/planted"],
+              ["worktree", "gpg.program", "/sub/planted"],
+            ],
+            gitlinks: ["nest"],
+          },
+          "/repo/sub/nest": { config: [["local", "credential.helper", "/nest/planted"]] },
         }),
-      ).toEqual([
-        ["core.hooksPath", "/dev/null"],
-        ["filter.sub.clean", ""],
-        ["gpg.program", "/opt/gpg2"],
-        ["filter.sub.required", "true"],
-        ["credential.helper", ""],
-      ])
+      ).toEqual({
+        overrides: [
+          ["core.hooksPath", "/dev/null"],
+          ["filter.sub.clean", ""],
+          ["gpg.program", "/opt/gpg2"],
+          ["filter.sub.required", "true"],
+          ["credential.helper", ""],
+        ],
+        asked: ["/repo/sub", "/repo/sub/nest"],
+      })
     })
 
-    it("takes the user's values from the superproject's config, not from what a submodule lists", async () => {
-      expect(
-        await overridesWith([], {
-          entries: [
+    it("takes the user's values from the superproject's config, not from what a gitlink lists", async () => {
+      const { overrides } = await envIn({
+        "/repo": { gitlinks: ["sub"] },
+        "/repo/sub": {
+          config: [
             ["global", "gpg.program", "/listed/by/sub"],
             ["local", "gpg.program", "/sub/planted"],
           ],
-        }),
-      ).toEqual([
+        },
+      })
+      expect(overrides).toEqual([
         ["core.hooksPath", "/dev/null"],
         ["gpg.program", "gpg"],
       ])
     })
 
-    it("lists none outside a work tree, where git enters no submodule", async () => {
-      expect(await overridesWith([], { exitCode: 128 }, false)).toEqual([
-        ["core.hooksPath", "/dev/null"],
-      ])
+    it("reads nothing of a gitlink git does not enter, empty or gone, nor what it lists", async () => {
+      expect(
+        await envIn({
+          "/repo": { gitlinks: ["../vendored", "sub"] },
+          "/vendored": { populated: false, configExit: 128, indexExit: 128 },
+          "/repo/sub": { config: [["local", "gpg.program", "/sub/planted"]] },
+        }),
+      ).toEqual({
+        overrides: [
+          ["core.hooksPath", "/dev/null"],
+          ["gpg.program", "gpg"],
+        ],
+        asked: ["/vendored", "/repo/sub"],
+      })
     })
 
-    it("fails with a GitError when git can't list them in a work tree, so no git runs without their guards", async () => {
-      expect(await overridesWith([], { exitCode: 128 }, true)).toMatchObject({
+    it("lists none outside a work tree, where git enters no gitlink", async () => {
+      expect(await envIn({ "/repo": { indexExit: 128 } }, false)).toEqual({
+        overrides: [["core.hooksPath", "/dev/null"]],
+        asked: [],
+      })
+    })
+
+    it("fails with a GitError when git can't list the index in a work tree, so no git runs without the guards", async () => {
+      expect((await envIn({ "/repo": { indexExit: 128 } }, true)).failure).toMatchObject({
         _tag: "GitError",
-        command: "git submodule foreach",
+        command: "git ls-files",
         exitCode: 128,
       })
     })
 
     it("fails with that GitError when git can't say whether the folder is in a work tree", async () => {
-      expect(await overridesWith([], { exitCode: 128 }, "ENOENT")).toMatchObject({
+      expect((await envIn({ "/repo": { indexExit: 128 } }, "ENOENT")).failure).toMatchObject({
         _tag: "GitError",
-        command: "git submodule foreach",
+        command: "git ls-files",
         exitCode: 128,
+      })
+    })
+
+    it("fails with a GitError where git enters a gitlink whose config or index it can't read", async () => {
+      for (const sub of [{ configExit: 128 }, { indexExit: 128 }]) {
+        expect(
+          (await envIn({ "/repo": { gitlinks: ["sub"] }, "/repo/sub": sub })).failure,
+        ).toMatchObject({ _tag: "GitError", exitCode: 128 })
+      }
+    })
+
+    it(`looks at ${MAX_GITLINKS} gitlinks, nested ones included, and fails past them`, async () => {
+      /** `count` gitlinks in `folder`, none of which git enters. */
+      const unpopulated = (folder: string, count: number) => {
+        const names = Array.from({ length: count }, (_, i) => `g${i}`)
+        return {
+          names,
+          folders: Object.fromEntries(
+            names.map((name) => [`${folder}/${name}`, { populated: false }]),
+          ),
+        }
+      }
+      const top = unpopulated("/repo", MAX_GITLINKS)
+      expect(
+        (await envIn({ "/repo": { gitlinks: top.names }, ...top.folders })).failure,
+      ).toBeUndefined()
+      // One more, inside the one gitlink git enters.
+      const inSub = unpopulated("/repo/sub", MAX_GITLINKS)
+      const past = await envIn({
+        "/repo": { gitlinks: ["sub"] },
+        "/repo/sub": { gitlinks: inSub.names },
+        ...inSub.folders,
+      })
+      expect(past.asked).toHaveLength(MAX_GITLINKS)
+      expect(past.failure).toMatchObject({
+        _tag: "GitError",
+        stderr: expect.stringContaining(`at most ${MAX_GITLINKS} gitlinks`),
+      })
+    })
+
+    it(`follows gitlinks ${MAX_GITLINK_DEPTH} deep, and fails past that`, async () => {
+      /** gitlinks inside gitlinks, `depth` of them, each at `d`. */
+      const chain = (depth: number) =>
+        Object.fromEntries(
+          Array.from({ length: depth + 1 }, (_, i) => [
+            ["/repo", ...Array.from({ length: i }, () => "d")].join("/"),
+            { gitlinks: i < depth ? ["d"] : [] },
+          ]),
+        )
+      expect((await envIn(chain(MAX_GITLINK_DEPTH))).failure).toBeUndefined()
+      expect((await envIn(chain(MAX_GITLINK_DEPTH + 1))).failure).toMatchObject({
+        _tag: "GitError",
+        stderr: expect.stringContaining(`at most ${MAX_GITLINK_DEPTH} deep`),
       })
     })
   })

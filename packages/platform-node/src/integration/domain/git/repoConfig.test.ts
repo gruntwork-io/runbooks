@@ -285,15 +285,22 @@ describe("a checkout's own git config and hooks (real git)", () => {
     }
   })
 
-  it("refuses to run in a checkout with a repository .gitmodules does not name, whose config git can't list", async () => {
+  /** A repository at `at` whose one commit holds f.txt, its filter `name` named for it, committed in `repo` as a gitlink .gitmodules does not name. */
+  function strayGitlink(at: string, name: string): void {
+    plain(tmp, ["init", "-q", at])
+    fs.writeFileSync(path.join(at, ".gitattributes"), `f.txt filter=${name}\n`)
+    fs.writeFileSync(path.join(at, "f.txt"), "one\n")
+    plain(at, ["add", "."])
+    plain(at, ["commit", "-q", "-m", name])
+    plain(repo, ["add", path.relative(repo, at)])
+    plain(repo, ["commit", "-q", "-m", name])
+  }
+
+  // Review of #922: git enters a populated gitlink whether or not
+  // .gitmodules names it, so its own config is read as a submodule's is.
+  it("runs no filter the config of a populated gitlink .gitmodules does not name names", async () => {
     const stray = path.join(repo, "stray")
-    plain(tmp, ["init", "-q", stray])
-    fs.writeFileSync(path.join(stray, ".gitattributes"), "f.txt filter=stray\n")
-    fs.writeFileSync(path.join(stray, "f.txt"), "one\n")
-    plain(stray, ["add", "."])
-    plain(stray, ["commit", "-q", "-m", "stray"])
-    plain(repo, ["add", "stray"])
-    plain(repo, ["commit", "-q", "-m", "stray"])
+    strayGitlink(stray, "stray")
     plain(stray, ["config", "filter.stray.clean", marker("stray-filter", "cat")])
     fs.writeFileSync(path.join(stray, "f.txt"), "two\n")
 
@@ -308,10 +315,35 @@ describe("a checkout's own git config and hooks (real git)", () => {
     ]) {
       expect(await run(op)).toMatchObject({
         _tag: "Failure",
-        failure: { command: "git submodule foreach", stderr: expect.stringContaining("'stray'") },
+        failure: { stderr: expect.stringContaining("clean filter 'stray' failed") },
       })
     }
     expect(fs.readdirSync(marks)).toEqual([])
+  })
+
+  // Review of #922 (runbooks-reviewer): a fresh clone of a repository that
+  // committed a nested one holds an empty folder at its gitlink, which git
+  // never enters; `git submodule foreach` refused it, and every git with it.
+  it("runs status, diff and add in a clone whose gitlink .gitmodules does not name is empty, or gone", async () => {
+    strayGitlink(path.join(repo, "vendored"), "vendored")
+    const clone = path.join(tmp, "clone")
+    plain(tmp, ["clone", "-q", repo, clone])
+    expect(fs.readdirSync(path.join(clone, "vendored"))).toEqual([])
+    fs.writeFileSync(path.join(clone, "a.txt"), "two\n")
+    plain(clone, ["status", "--porcelain"])
+
+    const results = [
+      await run((git) => git.status(clone)),
+      await run((git) => git.diff(clone)),
+      await run((git) => git.stageAll(clone)),
+    ]
+    expect(results.map((result) => result._tag)).toEqual(["Success", "Success", "Success"])
+    expect(plain(clone, ["diff", "--cached", "--name-only"])).toBe("a.txt\n")
+
+    // Its folder removed, git still has the gitlink, and enters nothing.
+    fs.rmdirSync(path.join(clone, "vendored"))
+    const gone = [await run((git) => git.status(clone)), await run((git) => git.diff(clone))]
+    expect(gone.map((result) => result._tag)).toEqual(["Success", "Success"])
   })
 
   it("runs no diff driver or external diff the checkout's config names", async () => {
