@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Region picker</title>
+    <link rel="stylesheet" href="style.css" />
+  </head>
+  <body>
+    <p>The runbook sent: <code id="inputs">nothing yet</code></p>
+    <div class="choices">
+      <button type="button" data-region="us-east-1">us-east-1</button>
+      <button type="button" data-region="eu-west-1">eu-west-1</button>
+    </div>
+    <div class="choices">
+      <button type="button" data-zone="a">Zone a</button>
+      <button type="button" data-zone="b">Zone b</button>
+    </div>
+    <p id="status">Pick a region and a zone.</p>
+    <iframe src="nested.html" title="A frame inside the picker"></iframe>
+    <script src="picker.js"></script>
+  </body>
+</html>

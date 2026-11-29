@@ -1,9 +1,19 @@
 /**
  * Iframe: a web page shown in the runbook, which its view draws
  * (`View.tsx`): an external site, or an HTML page from the runbook's
- * `assets/` folder with the files it references. A display block: it gives
- * the runbook nothing, is never a progress step, and the session saves
- * nothing of it.
+ * `assets/` folder with the files it references. One tag, two blocks
+ * (`defineChooser`), by `outputs` as written:
+ *
+ * - Without outputs (`iframePage`), a display block: it gives the runbook
+ *   nothing, is never a progress step, and the session saves nothing of it.
+ * - With a non-empty list of them (`iframeForm`), a form whose page sets
+ *   them: a required field for each, which only its view sets
+ *   (`Field.setBy`), from the page's `runbooks:set-outputs` messages
+ *   (`messages.ts`). Each output is its own field's value. It is a progress
+ *   step, done once the page set every one and the view submitted them.
+ *
+ * Either way, a local page gets the values of the forms its `inputsId`
+ * names (`viewValues`), a sensitive one as `<redacted>`; a site's gets none.
  *
  * - `src` is an `https://` URL, an `http://` URL on `localhost` or
  *   `127.0.0.1`, or a path in the runbook's assets folder that starts with
@@ -13,13 +23,14 @@
  *   CSS length: a number and a unit, such as `"70vh"`.
  * - `title` names the frame in its title bar, and is filled as a display
  *   block's text is (the block contract's Filling).
- * - `outputs` names the values a page from `./assets/` gives the runbook.
- *   The plan makes an Iframe with them a form, and the block contract
- *   cannot choose a block's class by its props yet, so an Iframe with
- *   outputs is a configuration error that says so.
+ * - `outputs` names the values a page from `./assets/` gives the runbook,
+ *   each by Command's output names' rule, and each once. A site's page
+ *   sets none: an Iframe of a site with outputs is a configuration error.
+ *   `outputs={[]}` is taken as no outputs, as today's app takes it.
  */
-import { Schema, SchemaGetter } from "effect"
-import { defineDisplay } from "@runbooks/blocks-core/contract"
+import { Effect, Schema, SchemaGetter } from "effect"
+import { defineChooser, defineDisplay, defineForm } from "@runbooks/blocks-core/contract"
+import type { FormSpec } from "@runbooks/blocks-core/form"
 import { assetPath } from "@runbooks/core/document/assetUrl"
 
 /** The plain-http hosts a frame may load: their traffic never leaves the machine. */
@@ -118,46 +129,129 @@ export function cssHeight(height: typeof Height.Type | undefined): string {
   return typeof height === "number" || /^\d+(?:\.\d+)?$/.test(height) ? `${height}px` : height
 }
 
-const IframeProps = Schema.Struct({
+/** The outputs a list may name: none. The chooser takes any other list to the form. */
+const NoOutputs = Schema.Unknown.check(
+  Schema.makeFilter((written) =>
+    Array.isArray(written) && written.length === 0
+      ? undefined
+      : 'a list of the names of the outputs the page sets, such as outputs={["region"]}',
+  ),
+)
+
+/** A name an output may have. */
+const OutputName = Schema.String.check(
+  Schema.isPattern(OUTPUT_NAME, {
+    message:
+      "an output's name is letters, digits and underscores, starting with a letter or an underscore",
+  }),
+)
+
+/** The first name `names` holds twice, if any. */
+const twice = (names: ReadonlyArray<string>): string | undefined =>
+  names.find((name, index) => names.indexOf(name) !== index)
+
+/** The outputs a page sets: at least one, each named once. */
+const Outputs = Schema.NonEmptyArray(OutputName).check(
+  Schema.makeFilter((names) => {
+    const repeated = twice(names)
+    return repeated === undefined
+      ? undefined
+      : `each output named once: "${repeated}" is written more than once`
+  }),
+)
+
+/** A `src` of a page that may set outputs: one in the runbook's assets folder. */
+const LocalSrc = IframeSrc.check(
+  Schema.makeFilter((source: FrameSource) =>
+    source.kind === "assets"
+      ? undefined
+      : "a page that sets outputs is one in the runbook's assets folder, whose path starts with ./assets/: a site's page can't give the runbook values",
+  ),
+)
+
+const IframePageProps = Schema.Struct({
   src: IframeSrc,
   /** Names the frame in its title bar, and for a screen reader. */
   title: Schema.optionalKey(Schema.String),
   height: Schema.optionalKey(Height),
-  /** The outputs a page from `./assets/` may set, by name. */
-  outputs: Schema.optionalKey(
-    Schema.Array(
-      Schema.String.check(
-        Schema.isPattern(OUTPUT_NAME, {
-          message:
-            "an output's name is letters, digits and underscores, starting with a letter or an underscore",
-        }),
-      ),
-    ),
-  ),
-}).check(
-  Schema.makeFilter((p) =>
-    // Special case: stands in for an Iframe that is a form when it has
-    // outputs (the plan's class table). The block contract has no class
-    // chosen by props; the phase 4 request that adds one removes this.
-    p.outputs !== undefined && p.outputs.length > 0
-      ? {
-          path: ["outputs"],
-          issue:
-            "a page's outputs make <Iframe> a form, and this version of Runbooks shows an Iframe only as a page that gives the runbook nothing: remove `outputs`",
-        }
-      : undefined,
-  ),
-)
-export type IframeProps = typeof IframeProps.Type
+  /** `[]` only, as no outputs: an Iframe with outputs is `iframeForm`. */
+  outputs: Schema.optionalKey(NoOutputs),
+})
+export type IframePageProps = typeof IframePageProps.Type
 
-export const iframe = defineDisplay({
+const IframeFormProps = Schema.Struct({
+  src: LocalSrc,
+  title: Schema.optionalKey(Schema.String),
+  height: Schema.optionalKey(Height),
+  /** The outputs the page sets, by name: each is the value of the field of its name. */
+  outputs: Outputs,
+})
+export type IframeFormProps = typeof IframeFormProps.Type
+
+/** Either variant's props, as the view gets them. */
+export type IframeProps = IframePageProps | IframeFormProps
+
+/** The outputs a page may set: none for a page that sets none. */
+export const outputsOf = (props: IframeProps): ReadonlyArray<string> =>
+  Array.isArray(props.outputs) ? props.outputs.filter((name) => typeof name === "string") : []
+
+/** Without outputs: the page, which gives the runbook nothing. */
+export const iframePage = defineDisplay({
   name: "Iframe",
   since: "0.24.0",
   class: "display",
-  props: IframeProps,
+  props: IframePageProps,
   children: { kind: "none" },
   references: {},
   runbookFiles: () => [],
   provides: [],
   effects: [],
+  viewValues: (p) => p.src.kind === "assets",
+})
+
+/** A field per output, which only the view sets, from what the page sends. */
+const formOf = (p: IframeFormProps): FormSpec => ({
+  fields: p.outputs.map((name) => ({
+    name,
+    type: "string",
+    description: "",
+    required: true,
+    validations: [],
+    sensitive: false,
+    locked: false,
+    hidden: false,
+    setBy: "view",
+  })),
+  sections: [],
+})
+
+/** With outputs: a form whose page sets its fields. */
+export const iframeForm = defineForm({
+  name: "Iframe",
+  since: "0.24.0",
+  class: "form",
+  props: IframeFormProps,
+  children: { kind: "none" },
+  references: {},
+  runbookFiles: () => [],
+  provides: ["values"],
+  effects: [],
+  outputs: (p) => Object.fromEntries(p.outputs.map((name) => [name, { field: name }])),
+  fields: (p) => Effect.succeed(formOf(p)),
+  plugins: [],
+  shown: { props: ["src", "title", "height", "outputs"] },
+  viewValues: () => true,
+})
+
+/**
+ * The tag: a form when `outputs` is written as a non-empty list, and the
+ * page otherwise, by its shape alone. The page's schema takes `[]`, and
+ * refuses any other `outputs` that is no list, as today's app does.
+ */
+export const iframe = defineChooser({
+  name: "Iframe",
+  since: "0.24.0",
+  variants: [iframePage, iframeForm],
+  choose: (written) =>
+    Array.isArray(written["outputs"]) && written["outputs"].length > 0 ? iframeForm : iframePage,
 })

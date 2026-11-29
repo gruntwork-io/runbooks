@@ -9,7 +9,7 @@ import {
   defineForm,
   defineTask,
 } from "@runbooks/blocks-core/contract"
-import { blocksOf, isAlias, type Registry } from "@runbooks/blocks-core/registry"
+import { blocksOf, isAlias, isChooser, type Registry } from "@runbooks/blocks-core/registry"
 import * as registry from "./index.ts"
 import {
   type View,
@@ -254,19 +254,27 @@ describe("a view map drawing from the props the engine sends", () => {
 
 describe("the app's view map", () => {
   it("has a view for each display block in the registry, and others only for its blocks of another class", () => {
+    // Each block by the key the frame looks its view up under: a chooser's variant by its class.
     const blocks = Object.keys(registry).flatMap((tag) => {
       const entry = (registry as Registry)[tag]!
       return isAlias(entry)
         ? []
-        : blocksOf(registry, tag).map((block) => [tag, block.class] as const)
+        : blocksOf(registry, tag).map(
+            (block) =>
+              [
+                isChooser(entry) ? variantViewKey({ block: tag, class: block.class }) : tag,
+                block.class,
+              ] as const,
+          )
     })
     const display = blocks.flatMap(([tag, kind]) => (kind === "display" ? [tag] : []))
     expect(display.length).toBeGreaterThan(0)
     const drawn = Object.keys(views)
     expect(drawn.filter((tag) => display.includes(tag)).sort()).toEqual(display.sort())
-    // A form's or a task's own view takes the place of its markdown: one form and one task have one.
+    // A form's or a task's own view takes the place of its markdown: two forms and one task have one.
     const others = blocks.filter(([tag, kind]) => kind !== "display" && drawn.includes(tag))
     expect(others.map(([, kind]) => kind).sort((a, b) => a.localeCompare(b))).toEqual([
+      "form",
       "form",
       "task",
     ])

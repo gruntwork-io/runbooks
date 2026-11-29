@@ -20,9 +20,15 @@ tests:
       - block: bad_height
         expect: config_error
         error_contains: 'the `height` prop of <Iframe>: a number of pixels, such as {600} or "600", or a CSS length'
-      - block: with_outputs
+      - block: site_outputs
         expect: config_error
-        error_contains: "a page's outputs make <Iframe> a form"
+        error_contains: "a page that sets outputs is one in the runbook's assets folder"
+      - block: twice
+        expect: config_error
+        error_contains: 'each output named once: "region" is written more than once'
+      - block: not_a_list
+        expect: config_error
+        error_contains: "a list of the names of the outputs the page sets"
       - block: config
         expect: success
       - block: fine
