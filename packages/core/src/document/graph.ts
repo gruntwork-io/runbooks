@@ -31,6 +31,12 @@ export interface WrittenReference {
    * no edge, so nothing waits for it.
    */
   readonly shown?: true
+  /**
+   * A show condition's (`BlockNode.showWhen`), so also `shown`. It may not
+   * name its own block, nor read an output its block declares sensitive:
+   * nothing secret decides what shows.
+   */
+  readonly condition?: true
   /** A file a block names, when the reference is written in it. */
   readonly inFile?: {
     /** Relative to the runbook's folder, for messages. */
@@ -102,6 +108,15 @@ export function referenceGraph(
       })
       continue
     }
+    if (reference.condition && target.index === reference.from) {
+      report(
+        "badProp",
+        `${what(reference, from)}: that is this block. A block can't show by its own result.`,
+        reference.span,
+        at(reference, from),
+      )
+      continue
+    }
     const block = resolveNode(registry, target)?.block
     if (block !== undefined && !fits(reference, from, target, block, registry, report)) continue
     if (reference.shown) continue
@@ -130,8 +145,9 @@ function what(reference: WrittenReference, from: BlockNode): string {
       : prop === undefined
         ? blockName(from)
         : `\`${prop}\` on ${blockName(from)}`
-  return source._tag === "Prop"
-    ? `${where} names "${targetAsWritten}"`
+  if (source._tag === "Prop") return `${where} names "${targetAsWritten}"`
+  return reference.condition
+    ? `${where} reads ${targetAsWritten}.${source.key}`
     : `${where} reads {{ .outputs.${targetAsWritten}.${source.key} }}`
 }
 
@@ -178,8 +194,20 @@ function fits(
   }
   // Its props did not decode, which is reported; there is nothing to check against.
   if (target.props === undefined) return true
-  const declared = block.class === "display" ? [] : Object.keys(block.outputs(target.props))
-  if (declared.includes(source.key)) return true
+  const outputs = block.class === "display" ? {} : block.outputs(target.props)
+  const declared = Object.keys(outputs)
+  if (declared.includes(source.key)) {
+    const output = Object.entries(outputs).find(([key]) => key === source.key)?.[1]
+    if (!reference.condition || output === undefined || !("sensitive" in output)) return true
+    if (!output.sensitive) return true
+    report(
+      "badProp",
+      `${what(reference, from)}, which ${blockName(target)} declares sensitive. A show condition can't read a sensitive output, so nothing secret decides what shows.`,
+      reference.span,
+      at(reference, from),
+    )
+    return false
+  }
   const suggestion = nearest(source.key, declared)
   report(
     "undeclaredOutput",

@@ -65,6 +65,36 @@ const part = defineDisplay({
   page: { noun: "part" },
 })
 
+/**
+ * Display, markdown children, shown only while block `of`'s output `key`
+ * is one of `is` (with `not`, none of them), as ShowWhen's (`showWhen`).
+ */
+const when = defineDisplay({
+  name: "When",
+  since: "0.1.0",
+  class: "display",
+  props: Schema.Struct({
+    of: BlockId,
+    key: Schema.String,
+    is: Schema.NonEmptyArray(Schema.String),
+    not: Schema.optionalKey(Schema.Boolean),
+    whenUnknown: Schema.optionalKey(Schema.Literals(["show", "hide"])),
+  }),
+  children: { kind: "markdown" },
+  references: {},
+  runbookFiles: () => [],
+  provides: [],
+  effects: [],
+  showWhen: (p) => ({
+    _tag: "Output",
+    block: p.of,
+    key: p.key,
+    values: p.is,
+    negate: p.not ?? false,
+    whenUnknown: p.whenUnknown ?? "show",
+  }),
+})
+
 const RunProps = Schema.Struct({
   command: Schema.optionalKey(Schema.String),
   path: Schema.optionalKey(RunbookPath),
@@ -452,6 +482,7 @@ const ask = defineChooser({
 export const TOY_REGISTRY = {
   Note: note,
   Part: part,
+  When: when,
   Run: run,
   Form: form,
   Publisher: publisher,

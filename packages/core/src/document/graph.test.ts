@@ -1,4 +1,6 @@
 import { describe, expect, it } from "bun:test"
+import { Schema } from "effect"
+import { BlockId } from "@runbooks/blocks-core/contract"
 import { TOY_REGISTRY } from "../test-utils/toyRegistry.ts"
 import type { ConfigError } from "./configError.ts"
 import { configErrors, type RunbookDocument } from "./document.ts"
@@ -28,6 +30,8 @@ const brief = (found: ReadonlyArray<ConfigError>) =>
 
 /** From, to and source of each edge. */
 const edges = (doc: RunbookDocument) => doc.edges.map((edge) => [edge.from, edge.to, edge.source])
+
+const id = Schema.decodeSync(BlockId)
 
 const INPUTS = '<Form id="config">\n```yaml\n- name: region\n  type: string\n```\n</Form>'
 
@@ -350,6 +354,112 @@ describe("the reference graph", () => {
         ["unknownBlock", 3],
         ["missingReference", 5],
       ])
+    })
+  })
+
+  describe("show conditions", () => {
+    const WHEN_GITLAB =
+      '<When of="pick-provider" key="PROVIDER" is={["gitlab"]} whenUnknown="hide">\n\nOn GitLab.\n\n</When>'
+
+    it("keeps a task's showWhenBlock and a display block's showWhen on the block, and makes no edge", () => {
+      const doc = parsed([
+        '<Run id="pick-provider" command="pick" outputs={["PROVIDER"]} />',
+        '<Run id="rerun" command="rerun" showWhenBlock={{ id: "pick-provider", status: "fail" }} />',
+        '<Run id="apply" command="apply" showWhenBlock={{ id: "pick_provider", status: ["success", "warn"] }} />',
+        WHEN_GITLAB,
+      ])
+      expect(edges(doc)).toEqual([])
+      expect(doc.warnings).toEqual([])
+      expect(doc.blocks.map((block) => block.showWhen)).toEqual([
+        undefined,
+        { _tag: "Result", block: id("pick_provider"), endings: ["fail"] },
+        { _tag: "Result", block: id("pick_provider"), endings: ["success", "warn"] },
+        {
+          _tag: "Output",
+          block: id("pick_provider"),
+          key: "PROVIDER",
+          values: ["gitlab"],
+          negate: false,
+          whenUnknown: "hide",
+        },
+      ])
+    })
+
+    it("refuses a block it names that isn't there, with the nearest id, at the prop that names it", () => {
+      const found = errors([
+        '<Run id="pick-provider" command="pick" outputs={["PROVIDER"]} />',
+        '<Run id="rerun" command="rerun" showWhenBlock={{ id: "pick-providr", status: "fail" }} />',
+        '<When\n  is={["gitlab"]}\n  of="pik-provider"\n  key="PROVIDER"\n/>',
+      ])
+      expect(brief(found)).toEqual([
+        [
+          "missingReference",
+          3,
+          '`showWhenBlock` on <Run id="rerun"> names "pick-providr", and no block has that id.',
+        ],
+        [
+          "missingReference",
+          7,
+          '`of` on <When> reads pik-provider.PROVIDER, and no block has the id "pik-provider".',
+        ],
+      ])
+      expect(found.map((e) => [e.location.prop, e.suggestion])).toEqual([
+        ["showWhenBlock", "pick-provider"],
+        ["of", "pick-provider"],
+      ])
+    })
+
+    it("refuses a result of a block that doesn't run, and an output its block doesn't declare", () => {
+      const found = errors([
+        INPUTS,
+        '<Run id="pick" command="pick" outputs={["PROVIDER"]} />',
+        '<Run id="rerun" command="rerun" showWhenBlock={{ id: "config", status: "fail" }} />',
+        '<When of="pick" key="REGION" is={["eu"]} />',
+      ])
+      expect(brief(found)).toEqual([
+        [
+          "missingCapability",
+          10,
+          '`showWhenBlock` on <Run id="rerun"> names <Form id="config">, which doesn\'t run. Blocks that do: <Bash>, <Clone>, <Run>.',
+        ],
+        [
+          "undeclaredOutput",
+          12,
+          '`of` on <When> reads pick.REGION, and <Run id="pick"> doesn\'t declare `REGION`. It declares: PROVIDER.',
+        ],
+      ])
+    })
+
+    it("refuses a block that names itself", () => {
+      const [itself, ...rest] = errors([
+        '<Run id="re-run" command="rerun" outputs={["X"]} showWhenBlock={{ id: "re_run", status: "fail" }} />',
+      ])
+      expect(rest).toEqual([])
+      expect(itself).toMatchObject({
+        code: "badProp",
+        message:
+          '`showWhenBlock` on <Run id="re-run"> names "re_run": that is this block. A block can\'t show by its own result.',
+        location: { block: { tag: "Run", id: "re-run" }, prop: "showWhenBlock" },
+      })
+    })
+
+    it("refuses an output its block declares sensitive, so nothing secret decides what shows", () => {
+      const found = errors([
+        '<CloudLogin id="cloud" />',
+        '<When of="cloud" key="token" is={["x"]} />',
+        '<When of="cloud" key="account" is={["dev"]} />',
+      ])
+      expect(brief(found)).toEqual([
+        [
+          "badProp",
+          3,
+          '`of` on <When> reads cloud.token, which <CloudLogin id="cloud"> declares sensitive. A show condition can\'t read a sensitive output, so nothing secret decides what shows.',
+        ],
+      ])
+      // A template reads it as any output, filled as `<redacted>`.
+      expect(
+        edges(parsed(['<CloudLogin id="cloud" />', '<Note title="{{ .outputs.cloud.token }}" />'])),
+      ).toEqual([])
     })
   })
 })
