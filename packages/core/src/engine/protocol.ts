@@ -300,6 +300,13 @@ export const BlockSummary = Schema.Struct({
   status: Schema.optionalKey(BlockStatus),
   approval: Schema.optionalKey(Approval),
   actions: Schema.Array(BlockAction),
+  /**
+   * Present while the block is hidden: its `ShownView.hidden`, by its id,
+   * so an agent or the test CLI reading one block knows it without the
+   * document's places. A hidden task's actions lack `run`. No event
+   * carries it: a flip is logged as its place's `ShownChanged`.
+   */
+  hidden: Schema.optionalKey(Schema.Literal(true)),
 })
 export type BlockSummary = typeof BlockSummary.Type
 

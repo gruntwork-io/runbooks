@@ -3153,6 +3153,7 @@ export const makeSession = Effect.fnUntraced(function* (options: {
       ...(status === undefined ? {} : { status }),
       ...(awaiting === undefined ? {} : { approval: awaiting.approval }),
       actions: actionsOf(slot, status),
+      ...(mayHide(slot.node) && hiddenAt(slot.index) ? { hidden: true } : {}),
     }
   }
 

@@ -4078,10 +4078,15 @@ describe("show conditions", () => {
           reason: { _tag: "Hidden" },
         })
         expect(actionsOf(yield* rb.view, "fix")).toEqual([])
-        expect((yield* rb.block("fix")).actions).toEqual([])
+        // Its summary says so by its id, as its ShownView does by its place.
+        expect(yield* rb.block("fix")).toMatchObject({ actions: [], hidden: true })
+        expect(
+          (yield* rb.view).blocks.find((summary) => summary.block === blockId("fix"))?.hidden,
+        ).toBe(true)
         yield* rb.run("check-plan")
         yield* rb.wait("check-plan")
         expect(actionsOf(yield* rb.view, "fix")).toEqual(["run"])
+        expect(yield* rb.block("fix")).not.toHaveProperty("hidden")
         yield* rb.run("fix")
         yield* Deferred.await(fixing.taken)
         // check-plan passes while fix runs: fix stays in view, by its own condition, until it ends.
@@ -4172,6 +4177,31 @@ describe("show conditions", () => {
         // Hiding changes nothing else: inner is still done.
         expect(hiddenIn(yield* rb.view)).toEqual([1, 2, 3])
         expect(yield* rb.status("inner")).toEqual({ _tag: "Done", outcome: "success" })
+        yield* rb.close
+      }),
+    )
+  })
+
+  it("says by id, in GetBlock and the session's blocks, that a block inside a ShowWhen that hides is hidden, and has no hidden key once it shows", async () => {
+    const pick = picking()
+    await withEngine(
+      NESTED,
+      { pick: pick.script, inner: ok },
+      Effect.gen(function* () {
+        const rb = yield* commandsFor(yield* open)
+        yield* rb.trust
+        const summary = (view: SessionView, block: string) =>
+          view.blocks.find((each) => each.block === blockId(block))
+        expect(yield* rb.block("inner")).toMatchObject({ hidden: true })
+        expect(summary(yield* rb.view, "inner")).toMatchObject({ hidden: true })
+        // A block with no condition, and in none, never has the key.
+        expect(yield* rb.block("pick")).not.toHaveProperty("hidden")
+        expect(summary(yield* rb.view, "pick")).not.toHaveProperty("hidden")
+        pick.next.value = "b"
+        yield* rb.run("pick")
+        yield* rb.wait("pick")
+        expect(yield* rb.block("inner")).not.toHaveProperty("hidden")
+        expect(summary(yield* rb.view, "inner")).not.toHaveProperty("hidden")
         yield* rb.close
       }),
     )
