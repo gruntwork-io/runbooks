@@ -88,6 +88,10 @@ interface Read {
 export const toolsOf = (requirement: Requirement): ReadonlyArray<Tool> =>
   requirement._tag === "Tool" ? [requirement.tool] : requirement.tools
 
+/** Whether the runbook can do without `requirement`: a check that does not meet it only warns. */
+export const isOptional = (requirement: Requirement): boolean =>
+  requirement._tag === "Tool" ? requirement.tool.optional : requirement.optional
+
 /** Every tool the check looks for, each requirement's in order. */
 export const allTools = (list: ToolList): ReadonlyArray<Tool> => list.requirements.flatMap(toolsOf)
 
