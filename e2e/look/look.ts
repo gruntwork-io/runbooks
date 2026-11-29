@@ -1,0 +1,223 @@
+/**
+ * The look harness: one runbook in today's app (web/, electron/) and in the
+ * rebuilt app (packages/), screenshot the same way, so a reviewer can see
+ * whether the rebuilt blocks look like today's. Each block PR shows the
+ * pairs for its block (the human's ruling of 2026-11-29). It asserts
+ * nothing about pixels and stores no reference image: what it writes is for
+ * people to look at.
+ *
+ * It goes away with the old tree in phase 6.
+ *
+ * `just look <runbook> <out dir> [light|dark]` runs it (see the justfile for
+ * the builds it needs). It writes, into the out dir:
+ *
+ * - `window-<app>.png`: the window as it opens, before trust;
+ * - `page-<app>.png`: the whole runbook once trusted, the window as tall as it;
+ * - `NN-<app>.png`: each outermost block, in page order, once trusted;
+ * - `index.html`: each pair side by side.
+ *
+ * Blocks pair up by their order on the page. Where the two apps draw a
+ * different number of blocks, the extra ones have no partner.
+ *
+ * Dark: today's app follows the OS theme by default, so the harness emulates
+ * a dark OS. The rebuilt window does not follow its theme setting yet, so
+ * the harness sets the `dark` class on its root, which selects the dark
+ * tokens (packages/ui/src/theme.css).
+ */
+import fs from "node:fs"
+import path from "node:path"
+import { mergeTests, type Page } from "@playwright/test"
+import { deleteFilesIfPrompted, test as today } from "../../web/e2e/fixtures.ts"
+import { test as rebuilt } from "../fixtures.ts"
+
+const test = mergeTests(today, rebuilt)
+
+type App = "today" | "new"
+type Theme = "light" | "dark"
+
+/** The window's size in both apps, as the homepage screenshots use. */
+const WINDOW = { width: 1304, height: 1040 }
+
+/** The tallest the window grows to show a whole runbook. */
+const TALLEST = 12_000
+
+/** How long a page gets to settle after it draws or after trust: statuses and checks arrive after the first draw. */
+const SETTLE_MILLIS = 1_500
+
+/** What one app draws, for each part `measure` finds. */
+interface Drawn {
+  readonly runbook: string
+  readonly block: string
+  readonly trust: string
+}
+
+const DRAWN: Record<App, Drawn> = {
+  today: {
+    runbook: ".markdown-body",
+    block: ".runbook-block",
+    trust: "I trust this Runbook",
+  },
+  new: {
+    runbook: ".runbook-body",
+    block: "section.block, section.block-bare",
+    trust: "I trust this runbook",
+  },
+}
+
+interface Request {
+  readonly runbook: string
+  readonly out: string
+  readonly theme: Theme
+}
+
+/** The runbook, out dir and theme `just look` passes in the environment. */
+function request(): Request {
+  const given = process.env.LOOK_RUNBOOK
+  const out = process.env.LOOK_OUT
+  const theme = process.env.LOOK_THEME ?? "light"
+  if (given === undefined || given === "" || out === undefined || out === "")
+    throw new Error("Run the look harness with `just look <runbook> <out dir> [light|dark]`.")
+  if (theme !== "light" && theme !== "dark")
+    throw new Error(`The theme is light or dark, not ${JSON.stringify(theme)}.`)
+  const resolved = path.resolve(given)
+  const runbook = fs.statSync(resolved).isDirectory()
+    ? path.join(resolved, "runbook.mdx")
+    : resolved
+  if (!fs.existsSync(runbook)) throw new Error(`No runbook at ${runbook}.`)
+  return { runbook, out: path.resolve(out), theme }
+}
+
+/** Whether the page shows a trust button, then presses it. */
+async function trust(page: Page, app: App): Promise<void> {
+  const button = page.getByRole("button", { name: DRAWN[app].trust })
+  if ((await button.count()) > 0) await button.first().click()
+}
+
+/**
+ * Marks each outermost block with `data-look`, its place on the page, and
+ * returns how many there are. The marks are the harness's own: DevTools
+ * code may change the page whatever its CSP says.
+ */
+function markBlocks(page: Page, selector: string): Promise<number> {
+  return page.evaluate((blocks) => {
+    const found = [...document.querySelectorAll(blocks)].filter(
+      (block) => block.parentElement?.closest(blocks) === null,
+    )
+    found.forEach((block, index) => block.setAttribute("data-look", String(index + 1)))
+    return found.length
+  }, selector)
+}
+
+/** How much taller the window must be for the runbook's scroll box to hold all of it. */
+function overflowOf(page: Page, selector: string): Promise<number> {
+  return page.evaluate((runbook) => {
+    let box = document.querySelector(runbook)?.parentElement ?? null
+    while (box !== null) {
+      const { overflowY } = getComputedStyle(box)
+      if ((overflowY === "auto" || overflowY === "scroll") && box.scrollHeight > box.clientHeight)
+        return box.scrollHeight - box.clientHeight
+      box = box.parentElement
+    }
+    return document.documentElement.scrollHeight - window.innerHeight
+  }, selector)
+}
+
+/** Screenshots `page` as `app` draws it into `out`, and returns how many blocks it drew. */
+async function shoot(page: Page, app: App, { out, theme }: Request): Promise<number> {
+  const drawn = DRAWN[app]
+  await page.setViewportSize(WINDOW)
+  if (theme === "dark") {
+    if (app === "today") await page.emulateMedia({ colorScheme: "dark" })
+    else await page.evaluate(() => document.documentElement.classList.add("dark"))
+  }
+  await page.locator(drawn.runbook).first().waitFor({ state: "visible" })
+  await page.waitForTimeout(SETTLE_MILLIS)
+  await page.screenshot({ path: path.join(out, `window-${app}.png`) })
+
+  await trust(page, app)
+  if (app === "today") await deleteFilesIfPrompted(page)
+  await page.waitForTimeout(SETTLE_MILLIS)
+
+  const blocks = await markBlocks(page, drawn.block)
+  for (let index = 1; index <= blocks; index++)
+    await page
+      .locator(`[data-look="${index}"]`)
+      .screenshot({ path: path.join(out, `${String(index).padStart(2, "0")}-${app}.png`) })
+
+  const overflow = await overflowOf(page, drawn.runbook)
+  await page.setViewportSize({
+    width: WINDOW.width,
+    height: Math.min(TALLEST, WINDOW.height + Math.max(0, overflow)),
+  })
+  await page.waitForTimeout(SETTLE_MILLIS)
+  await page.screenshot({ path: path.join(out, `page-${app}.png`) })
+  return blocks
+}
+
+/** Text for HTML: the runbook's path and names come from the command line. */
+function escapeHtml(text: string): string {
+  return text
+    .replaceAll("&", "&amp;")
+    .replaceAll("<", "&lt;")
+    .replaceAll(">", "&gt;")
+    .replaceAll('"', "&quot;")
+}
+
+/** The page that shows each pair side by side. */
+function indexPage(runbook: string, theme: Theme, counts: Record<App, number>): string {
+  const cell = (file: string, exists: boolean) =>
+    exists
+      ? `<td><img src="${escapeHtml(file)}" alt="${escapeHtml(file)}"></td>`
+      : "<td>(none)</td>"
+  const row = (label: string, name: (app: App) => string, has: (app: App) => boolean) =>
+    `<tr><th colspan="2">${label}</th></tr><tr>${cell(name("today"), has("today"))}${cell(name("new"), has("new"))}</tr>`
+  const rows = [
+    row(
+      "The window, before trust",
+      (app) => `window-${app}.png`,
+      () => true,
+    ),
+    ...Array.from({ length: Math.max(counts.today, counts.new) }, (_, at) => {
+      const index = at + 1
+      const name = (app: App) => `${String(index).padStart(2, "0")}-${app}.png`
+      return row(`Block ${index}`, name, (app) => index <= counts[app])
+    }),
+    row(
+      "The whole runbook, trusted",
+      (app) => `page-${app}.png`,
+      () => true,
+    ),
+  ]
+  return `<!doctype html>
+<meta charset="utf-8">
+<style>body{font-family:system-ui;margin:16px}table{border-collapse:collapse}td{vertical-align:top;padding:8px;border:1px solid #ccc}th{text-align:left;padding-top:24px}img{max-width:640px}</style>
+<title>Look: ${escapeHtml(path.basename(path.dirname(runbook)))} (${theme})</title>
+<h1>${escapeHtml(runbook)} (${theme})</h1>
+<p>Today's app on the left, the rebuilt app on the right. Blocks pair up by their order on the page: today's draws ${counts.today}, the rebuilt app ${counts.new}.</p>
+<table>
+${rows.join("\n")}
+</table>
+`
+}
+
+test("the runbook in today's app and the rebuilt app, screenshot the same way", async ({
+  launchRunbook,
+  launch,
+}) => {
+  const asked = request()
+  fs.mkdirSync(asked.out, { recursive: true })
+
+  const todayPage = await launchRunbook(asked.runbook)
+  const todayBlocks = await shoot(todayPage, "today", asked)
+
+  const { page: newPage } = await launch({ args: [asked.runbook] })
+  const newBlocks = await shoot(newPage, "new", asked)
+
+  fs.writeFileSync(
+    path.join(asked.out, "index.html"),
+    indexPage(asked.runbook, asked.theme, { today: todayBlocks, new: newBlocks }),
+  )
+  console.log(
+    `Wrote ${asked.out}/index.html: today's app drew ${todayBlocks} blocks, the rebuilt app ${newBlocks}.`,
+  )
+})
