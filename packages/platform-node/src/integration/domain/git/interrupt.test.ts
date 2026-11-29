@@ -15,6 +15,7 @@ import type { Environment } from "@runbooks/core/services/Environment"
 import type { ProcessSpawner } from "@runbooks/core/services/ProcessSpawner"
 import { makeTestEnvironment } from "@runbooks/core/test-utils/TestEnvironment"
 import { ChildProcessSpawnerLive } from "../../../layers/ChildProcessSpawner.ts"
+import { NodeFileSystemLive } from "../../../layers/NodeFileSystem.ts"
 import {
   STOP_WAIT_MS,
   stopsWithin,
@@ -66,7 +67,9 @@ describe("core's git runs, interrupted (real processes)", () => {
   }, 30_000)
 
   it("stops the git of a file count (ls-files)", async () => {
-    expect(await interruptOnceStarted(countFiles(tmp))).toBe(true)
+    expect(
+      await interruptOnceStarted(countFiles(tmp).pipe(Effect.provide(NodeFileSystemLive))),
+    ).toBe(true)
   }, 30_000)
 })
 

@@ -32,13 +32,17 @@ import {
 import { GitError } from "@runbooks/core/errors"
 import { sameHttpOrigin, stripUrlCredentials, withGitHttpAuth } from "@runbooks/core/domain/git/url"
 import { gitSpawnEnvIn } from "@runbooks/core/domain/git/env"
+import { NodeFileSystemLive } from "./NodeFileSystem.ts"
 
 /**
  * The environment for a git run in `cwd`: gitSpawnEnvIn of this process's
  * environment, so it runs no command the repository's own config names.
  */
 function repoEnv(spawner: ProcessSpawnerShape, cwd: string) {
-  return gitSpawnEnvIn(cwd, process.env).pipe(Effect.provideService(ProcessSpawner, spawner))
+  return gitSpawnEnvIn(cwd, process.env).pipe(
+    Effect.provideService(ProcessSpawner, spawner),
+    Effect.provide(NodeFileSystemLive),
+  )
 }
 
 /**

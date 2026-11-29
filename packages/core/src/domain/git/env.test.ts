@@ -1,8 +1,13 @@
 import { describe, it, expect } from "bun:test"
-import { Effect } from "effect"
+import { Effect, Layer } from "effect"
 import path from "node:path"
 import { gitSpawnEnvIn, MAX_GITLINK_DEPTH, MAX_GITLINKS } from "./env.ts"
+import { FileSystem } from "../../services/FileSystem.ts"
+import { makeTestFileSystem, testFileSystem } from "../../test-utils/TestFileSystem.ts"
 import { makeRecordingSpawner } from "../../test-utils/TestSpawner.ts"
+
+/** An empty file system, for a gitSpawnEnvIn that finds no gitlink to look in. */
+const noFiles = makeTestFileSystem()
 
 /** `git config --list --show-scope -z` output for these entries, split into lines as a spawner gives it. */
 const configList = (entries: ReadonlyArray<readonly [string, string, string?]>) =>
@@ -21,7 +26,7 @@ const overridesFor = async (
 ) => {
   const spawner = makeRecordingSpawner(() => ({ lines: configList(entries), exitCode: 0 }))
   const env = await Effect.runPromise(
-    gitSpawnEnvIn("/repo", inherited).pipe(Effect.provide(spawner.layer)),
+    gitSpawnEnvIn("/repo", inherited).pipe(Effect.provide(Layer.merge(spawner.layer, noFiles))),
   )
   const all = Array.from({ length: Number(env.GIT_CONFIG_COUNT) }, (_, i) => [
     env[`GIT_CONFIG_KEY_${i}`],
@@ -155,7 +160,9 @@ describe("gitSpawnEnvIn", () => {
 
   it("reads the config with one git config call, and lists the index's gitlinks with one git ls-files", async () => {
     const spawner = makeRecordingSpawner(() => ({ lines: [], exitCode: 0 }))
-    await Effect.runPromise(gitSpawnEnvIn("/repo", {}).pipe(Effect.provide(spawner.layer)))
+    await Effect.runPromise(
+      gitSpawnEnvIn("/repo", {}).pipe(Effect.provide(Layer.merge(spawner.layer, noFiles))),
+    )
     expect(spawner.calls.map(({ args }) => args)).toEqual([
       ["config", "--list", "--show-scope", "-z"],
       ["ls-files", "--stage", "-z", "--", ":/"],
@@ -173,6 +180,9 @@ describe("gitSpawnEnvIn", () => {
       readonly configExit?: number
       readonly gitlinks?: ReadonlyArray<string>
       readonly indexExit?: number
+      /** Whether it holds a `.git`, folder or file (default true). */
+      readonly dotGit?: boolean
+      /** Whether git takes its `.git` for a repository (default true). */
       readonly populated?: boolean
       /** The stages the index lists each of its gitlinks at: 0, or 1 to 3 in a merge conflict. */
       readonly stages?: ReadonlyArray<number>
@@ -217,8 +227,20 @@ describe("gitSpawnEnvIn", () => {
         expect(args).toEqual(LIST)
         return { lines: configList(folder.config ?? []), exitCode: folder.configExit ?? 0 }
       })
+      // A `.git` in each folder, but those that hold none.
+      const files = Layer.succeed(FileSystem, {
+        ...testFileSystem(),
+        exists: (at) =>
+          Effect.succeed(
+            path.basename(at) === ".git" &&
+              folders[path.dirname(path.normalize(at))]?.dotGit !== false,
+          ),
+      })
       const result = await Effect.runPromise(
-        gitSpawnEnvIn("/repo", {}).pipe(Effect.provide(spawner.layer), Effect.result),
+        gitSpawnEnvIn("/repo", {}).pipe(
+          Effect.provide(Layer.merge(spawner.layer, files)),
+          Effect.result,
+        ),
       )
       if (result._tag === "Failure") return { failure: result.failure, asked }
       const env = result.success
@@ -271,7 +293,24 @@ describe("gitSpawnEnvIn", () => {
       ])
     })
 
-    it("reads nothing of a gitlink git does not enter, empty or gone, nor what it lists", async () => {
+    // Review of #930: a git per gitlink, before every git Runbooks runs.
+    it("runs no git for a gitlink with no .git: an empty folder, as a fresh clone leaves one, or none", async () => {
+      expect(
+        await envIn({
+          "/repo": { gitlinks: ["fresh", "sub"] },
+          "/repo/fresh": { dotGit: false, configExit: 128, indexExit: 128 },
+          "/repo/sub": { config: [["local", "gpg.program", "/sub/planted"]] },
+        }),
+      ).toEqual({
+        overrides: [
+          ["core.hooksPath", "/dev/null"],
+          ["gpg.program", "gpg"],
+        ],
+        asked: ["/repo/sub"],
+      })
+    })
+
+    it("reads nothing of a gitlink whose .git git takes for no repository, nor what it lists", async () => {
       expect(
         await envIn({
           "/repo": { gitlinks: ["../vendored", "sub"] },
@@ -381,7 +420,10 @@ describe("gitSpawnEnvIn", () => {
       exitCode: 128,
     }))
     const result = await Effect.runPromise(
-      gitSpawnEnvIn("/repo", {}).pipe(Effect.provide(spawner.layer), Effect.result),
+      gitSpawnEnvIn("/repo", {}).pipe(
+        Effect.provide(Layer.merge(spawner.layer, noFiles)),
+        Effect.result,
+      ),
     )
     expect(result._tag).toBe("Failure")
     if (result._tag === "Failure" && result.failure._tag === "GitError") {

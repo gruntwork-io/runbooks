@@ -16,8 +16,10 @@ import * as path from "node:path"
 import { Effect, Layer } from "effect"
 import { gitSpawnEnvIn } from "@runbooks/core/domain/git/env"
 import { GitClient, type GitClientShape } from "@runbooks/core/services/GitClient"
+import { ProcessSpawner, type SpawnOptions } from "@runbooks/core/services/ProcessSpawner"
 import { ChildProcessSpawnerLive } from "../../../layers/ChildProcessSpawner.ts"
 import { GitCliClientLive } from "../../../layers/GitCliClient.ts"
+import { NodeFileSystemLive } from "../../../layers/NodeFileSystem.ts"
 
 // Real git processes, several per test: more than bun's 5 s default under load.
 setDefaultTimeout(30_000)
@@ -122,7 +124,9 @@ describe("a checkout's own git config and hooks (real git)", () => {
   /** Git with the environment Runbooks spawns git with in `cwd`. */
   async function asRunbooks(cwd: string, args: string[]): Promise<void> {
     const env = await Effect.runPromise(
-      gitSpawnEnvIn(cwd, process.env).pipe(Effect.provide(ChildProcessSpawnerLive)),
+      gitSpawnEnvIn(cwd, process.env).pipe(
+        Effect.provide(Layer.merge(ChildProcessSpawnerLive, NodeFileSystemLive)),
+      ),
     )
     try {
       execFileSync("git", args, { cwd, env, stdio: "pipe" })
@@ -344,6 +348,54 @@ describe("a checkout's own git config and hooks (real git)", () => {
     fs.rmdirSync(path.join(clone, "vendored"))
     const gone = [await run((git) => git.status(clone)), await run((git) => git.diff(clone))]
     expect(gone.map((result) => result._tag)).toEqual(["Success", "Success"])
+  })
+
+  // Review of #930: a git for each gitlink, populated or not, before
+  // every git Runbooks runs.
+  it("runs no git for a gitlink with no .git, and git's own test for a .git that names no repository", async () => {
+    strayGitlink(path.join(repo, "vendored"), "vendored")
+    const clone = path.join(tmp, "clone")
+    plain(tmp, ["clone", "-q", repo, clone])
+    const vendored = path.join(clone, "vendored")
+    /** Whether gitSpawnEnvIn in the clone succeeds, and the git subcommands it ran. */
+    const gitSpawnEnvInClone = async () => {
+      const gits: string[] = []
+      const recording = Layer.effect(
+        ProcessSpawner,
+        Effect.map(ProcessSpawner, (live) => ({
+          spawn: (command: string, args: string[], options?: SpawnOptions) => {
+            if (command === "git") gits.push(args[0]!)
+            return live.spawn(command, args, options)
+          },
+        })),
+      ).pipe(Layer.provide(ChildProcessSpawnerLive))
+      const result = await Effect.runPromise(
+        gitSpawnEnvIn(clone, process.env).pipe(
+          Effect.provide(Layer.merge(recording, NodeFileSystemLive)),
+          Effect.result,
+        ),
+      )
+      return { result: result._tag, gits }
+    }
+    const listOnly = { result: "Success" as const, gits: ["config", "ls-files"] }
+    const revParse = { result: "Success" as const, gits: ["config", "ls-files", "rev-parse"] }
+
+    // The empty folder the clone leaves, and no folder.
+    expect(await gitSpawnEnvInClone()).toEqual(listOnly)
+    fs.rmdirSync(vendored)
+    expect(await gitSpawnEnvInClone()).toEqual(listOnly)
+
+    // A .git folder or file that names no repository: git enters neither,
+    // and refuses to run instead.
+    fs.mkdirSync(path.join(vendored, ".git"), { recursive: true })
+    expect(await gitSpawnEnvInClone()).toEqual(revParse)
+    expect(() => plain(clone, ["status", "--porcelain"])).toThrow(
+      "not recognized as a git repository",
+    )
+    fs.rmdirSync(path.join(vendored, ".git"))
+    fs.writeFileSync(path.join(vendored, ".git"), "not a gitdir line\n")
+    expect(await gitSpawnEnvInClone()).toEqual(revParse)
+    expect(() => plain(clone, ["status", "--porcelain"])).toThrow("invalid gitfile format")
   })
 
   it("runs no diff driver or external diff the checkout's config names", async () => {

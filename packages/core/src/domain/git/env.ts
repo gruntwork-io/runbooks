@@ -1,5 +1,6 @@
 import { Effect } from "effect"
 import { GitError, type SpawnError } from "../../errors/index.ts"
+import { FileSystem } from "../../services/FileSystem.ts"
 import { ProcessSpawner, collectOutput } from "../../services/ProcessSpawner.ts"
 import { withGitConfig } from "./url.ts"
 
@@ -329,7 +330,7 @@ const CONFIG_READ_TIMEOUT_MS = 5_000
 
 /**
  * The most gitlinks gitSpawnEnvIn looks at under one work tree, nested
- * ones included, each costing a git or three. Past it gitSpawnEnvIn fails,
+ * ones included, each costing up to three gits. Past it gitSpawnEnvIn fails,
  * since what the rest name is unknown. A work tree with hundreds of
  * submodules is rare.
  */
@@ -432,27 +433,36 @@ const insideWorkTree = (inherited: Readonly<Record<string, string | undefined>>,
   )
 
 /**
+ * `gitlink`, a path git lists with `/` between its parts, in `folder`. Not
+ * node:path, which a block's code may not load (this module is a block's).
+ */
+const inFolder = (folder: string, gitlink: string) =>
+  folder.endsWith("/") ? `${folder}${gitlink}` : `${folder}/${gitlink}`
+
+/**
  * Whether git enters the gitlink at `gitlink`, a path from `cwd`: whether
- * its `.git` is a repository, or a file naming one. That is git's own test
- * (is_submodule_populated_gently), so a folder git leaves alone (empty, as
- * a fresh clone leaves one .gitmodules does not name, or gone) is skipped.
+ * its `.git` is a repository, or a file naming one. With no `.git` there
+ * (the empty folder a fresh clone leaves, or no folder) git enters nothing,
+ * and no git runs to ask. Where there is one, git's own test answers
+ * (is_submodule_populated_gently): git enters no `.git` folder or file
+ * that names no repository either.
  */
 const populated = (
   inherited: Readonly<Record<string, string | undefined>>,
   cwd: string,
   gitlink: string,
 ) =>
-  Effect.map(
-    runGit(inherited, ["rev-parse", "--resolve-git-dir", `${gitlink}/.git`], "git rev-parse", cwd),
-    ({ exitCode }) => exitCode === 0,
-  )
-
-/**
- * `gitlink`, a path git lists with `/` between its parts, in `folder`. Not
- * node:path, which a block's code may not load (this module is a block's).
- */
-const inFolder = (folder: string, gitlink: string) =>
-  folder.endsWith("/") ? `${folder}${gitlink}` : `${folder}/${gitlink}`
+  Effect.gen(function* () {
+    const fs = yield* FileSystem
+    if (!(yield* fs.exists(`${inFolder(cwd, gitlink)}/.git`))) return false
+    const { exitCode } = yield* runGit(
+      inherited,
+      ["rev-parse", "--resolve-git-dir", `${gitlink}/.git`],
+      "git rev-parse",
+      cwd,
+    )
+    return exitCode === 0
+  })
 
 /** A GitError for a bound gitSpawnEnvIn stops at. */
 const pastBound = (stderr: string) => new GitError({ command: "git ls-files", stderr, exitCode: 1 })
@@ -543,7 +553,11 @@ export const resolveSshCommand = (
 export const gitSpawnEnvIn = (
   cwd: string,
   inherited: Readonly<Record<string, string | undefined>>,
-): Effect.Effect<Record<string, string | undefined>, GitError | SpawnError, ProcessSpawner> =>
+): Effect.Effect<
+  Record<string, string | undefined>,
+  GitError | SpawnError,
+  ProcessSpawner | FileSystem
+> =>
   Effect.map(
     Effect.all([readConfig(inherited, cwd), readSubmoduleConfig(inherited, cwd)]),
     ([entries, submodules]) =>

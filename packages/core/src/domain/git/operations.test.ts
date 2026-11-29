@@ -11,6 +11,7 @@ import {
   seedDefaultBranch,
 } from "./operations.ts"
 import { makeTestEnvironment } from "../../test-utils/TestEnvironment.ts"
+import { makeTestFileSystem } from "../../test-utils/TestFileSystem.ts"
 import { makeTestLayer } from "../../test-utils/TestLayer.ts"
 import { makeRecordingSpawner } from "../../test-utils/TestSpawner.ts"
 import { GitError, GitLabApiError } from "../../errors/index.ts"
@@ -293,7 +294,9 @@ describe("countFiles", () => {
     const spawner = makeRecordingSpawner(() => ({ lines: [], exitCode: 0 }))
     const environment = makeTestEnvironment({ PATH: "/test/bin" })
     await Effect.runPromise(
-      countFiles("/repo").pipe(Effect.provide(Layer.merge(spawner.layer, environment))),
+      countFiles("/repo").pipe(
+        Effect.provide(Layer.mergeAll(spawner.layer, environment, makeTestFileSystem())),
+      ),
     )
 
     expect(spawner.calls.map(({ args, env }) => [args.join(" "), env?.PATH])).toEqual([
