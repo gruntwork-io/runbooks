@@ -59,6 +59,9 @@ describe("embedPartitionFor", () => {
 })
 
 describe("vetAttach", () => {
+  /** The built relay's path, as main gives it. */
+  const RELAY = "/app/preload/embed.cjs"
+
   /** What a tag asks for, as the window's will-attach-webview gets it. */
   const asked = (): { prefs: WebPreferences; params: Record<string, string> } => ({
     prefs: {
@@ -92,11 +95,11 @@ describe("vetAttach", () => {
       "about:blank",
     ]) {
       const { prefs, params } = asked()
-      expect([src, vetAttach(prefs, { ...params, src })]).toEqual([src, false])
+      expect([src, vetAttach(prefs, { ...params, src }, RELAY)]).toEqual([src, false])
       expect(prefs.nodeIntegration).toBe(true)
     }
     const { prefs, params } = asked()
-    expect(vetAttach(prefs, params)).toBe(false)
+    expect(vetAttach(prefs, params, RELAY)).toBe(false)
   })
 
   it("puts the guest in the partition its src belongs in, whatever the tag names", () => {
@@ -107,14 +110,14 @@ describe("vetAttach", () => {
     ] as const) {
       const { prefs, params } = asked()
       const vetted: Record<string, string> = { ...params, src }
-      expect(vetAttach(prefs, vetted)).toBe(true)
+      expect(vetAttach(prefs, vetted, RELAY)).toBe(true)
       expect([src, prefs.partition, vetted.partition]).toEqual([src, partition, partition])
     }
   })
 
-  it("runs every guest sandboxed and isolated, with no Node, preload, nested guest or dialog, whatever the tag asks", () => {
+  it("runs every guest sandboxed and isolated, with no Node, nested guest or dialog, and a site's with no preload, whatever the tag asks", () => {
     const { prefs, params } = asked()
-    expect(vetAttach(prefs, { ...params, src: "https://example.com/" })).toBe(true)
+    expect(vetAttach(prefs, { ...params, src: "https://example.com/" }, RELAY)).toBe(true)
     expect(prefs).toEqual({
       partition: WEB_EMBED_PARTITION,
       sandbox: true,
@@ -132,13 +135,27 @@ describe("vetAttach", () => {
       disableDialogs: true,
     })
     const plain: WebPreferences = {}
-    expect(vetAttach(plain, { src: LOCAL_PAGE })).toBe(true)
+    expect(vetAttach(plain, { src: LOCAL_PAGE }, RELAY)).toBe(true)
     expect(plain).toMatchObject({
       partition: LOCAL_EMBED_PARTITION,
       sandbox: true,
       nodeIntegration: false,
     })
-    expect("preload" in plain).toBe(false)
+  })
+
+  it("gives a local guest the relay as its preload, in place of the one its tag asks for, and a site's none", () => {
+    const local = asked()
+    expect(vetAttach(local.prefs, { ...local.params, src: LOCAL_PAGE }, RELAY)).toBe(true)
+    expect([local.prefs.preload, local.prefs.contextIsolation, local.prefs.sandbox]).toEqual([
+      RELAY,
+      true,
+      true,
+    ])
+    for (const src of ["https://example.com/", "http://localhost:3000/"]) {
+      const site = asked()
+      expect(vetAttach(site.prefs, { ...site.params, src }, RELAY)).toBe(true)
+      expect([src, "preload" in site.prefs]).toEqual([src, false])
+    }
   })
 })
 

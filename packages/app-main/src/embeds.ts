@@ -9,8 +9,9 @@
  *   only asks. The guest's session comes from its `src`, whatever
  *   partition the tag names, and a `src` no guest may show attaches
  *   nothing. Every guest is sandboxed and context-isolated, runs no Node
- *   anywhere, keeps web security on, gets no preload, nests no guest, and
- *   opens no dialog.
+ *   anywhere, keeps web security on, nests no guest, and opens no dialog.
+ *   Only a local guest gets a preload: the relay between its page and the
+ *   view (`embedRelay.ts`). A site's gets none.
  * - Two partitions. A page in a runbook's assets/ folder
  *   (`runbook-asset://<session id>/`) is local, and only the local
  *   partition serves that scheme, so a site can't load a runbook's files.
@@ -81,13 +82,19 @@ const GUEST_PREFERENCES = {
  * `will-attach-webview`, or returns false when it may not attach. The
  * partition is the one `params.src` belongs in, set on both the guest's
  * preferences and its parameters, and its preferences are
- * `GUEST_PREFERENCES` with no preload.
+ * `GUEST_PREFERENCES`, with `relayPreload`, the path of the built relay
+ * (`embedPreload.ts`), as a local guest's preload, and none for a site's.
  */
-export function vetAttach(webPreferences: WebPreferences, params: Record<string, string>): boolean {
+export function vetAttach(
+  webPreferences: WebPreferences,
+  params: Record<string, string>,
+  relayPreload: string,
+): boolean {
   const partition = embedPartitionFor(params.src ?? "")
   if (partition === undefined) return false
   delete webPreferences.preload
   Object.assign(webPreferences, GUEST_PREFERENCES, { partition })
+  if (partition === LOCAL_EMBED_PARTITION) webPreferences.preload = relayPreload
   params.partition = partition
   return true
 }
