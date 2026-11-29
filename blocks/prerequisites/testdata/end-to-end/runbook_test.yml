@@ -1,0 +1,30 @@
+version: 1
+settings:
+  use_temp_working_dir: true
+  timeout: 1m
+tests:
+  - name: end-to-end
+    steps:
+      - block: before
+        expect: fail
+      - block: install
+        expect: success
+      - block: tools
+        expect: warn
+        assertions:
+          - type: output_equals
+            block: tools
+            output: runbooks_demo_tool_version
+            value: 1.2.3
+          - type: output_matches
+            block: tools
+            output: runbooks_demo_tool_path
+            pattern: /bin/runbooks-demo-tool$
+          - type: output_equals
+            block: tools
+            output: runbooks_optional_tool_path
+            value: ""
+      - block: uses
+        expect: success
+      - block: broken
+        expect: fail

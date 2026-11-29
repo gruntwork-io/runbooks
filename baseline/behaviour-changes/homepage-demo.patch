@@ -1,0 +1,13 @@
+diff --git a/testdata/sample-runbooks/homepage-demo/runbook.mdx b/testdata/sample-runbooks/homepage-demo/runbook.mdx
+index d072e049..779748b6 100644
+--- a/testdata/sample-runbooks/homepage-demo/runbook.mdx
++++ b/testdata/sample-runbooks/homepage-demo/runbook.mdx
+@@ -6,7 +6,7 @@ This runbook guides you through deploying a new microservice to your infrastruct
+ 
+ Before we begin, let's verify your local environment is ready.
+ 
+-<Prerequisites id="check-prereqs">
++<Prerequisites id="check-prereqs" title="Tools this runbook needs">
+ ```yaml
+ tools:
+   - name: git

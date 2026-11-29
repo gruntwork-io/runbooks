@@ -158,9 +158,11 @@ export const CHANGES: Record<BehaviourChange, Change> = {
 /** Each patch, by file name in `behaviour-changes/`, and the changes it applies. */
 export const PATCHES: Record<string, ReadonlyArray<BehaviourChange>> = {
   "runbook-execution-model.patch": ["runbookEnv", "cd"],
-  "prerequisites.patch": ["runbookEnv"],
+  "prerequisites.patch": ["runbookEnv", "requiredTitle"],
   "finish.patch": ["runbookEnv", "requiredTitle"],
   "chapters.patch": ["requiredTitle"],
+  "demo2.patch": ["requiredTitle"],
+  "homepage-demo.patch": ["requiredTitle"],
   "run-order.patch": ["runbookEnv"],
   "show-when-block.patch": ["runbookEnv"],
   "dual-clone.patch": ["cd"],
