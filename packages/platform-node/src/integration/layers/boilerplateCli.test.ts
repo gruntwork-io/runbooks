@@ -18,7 +18,7 @@ import {
 import os from "node:os"
 import path from "node:path"
 import { Effect, Layer, Result } from "effect"
-import type { RenderError } from "@runbooks/core/errors"
+import type { OutputFolderNotEmptyError, RenderError } from "@runbooks/core/errors"
 import { BoilerplateRenderer } from "@runbooks/core/services/BoilerplateRenderer"
 import { ProcessSpawner } from "@runbooks/core/services/ProcessSpawner"
 import { WasmRuntime, type WasmRuntimeShape } from "@runbooks/core/services/WasmRuntime"
@@ -98,7 +98,7 @@ interface Rendered {
   /** The temp folder that holds the template, the output folder and nothing else. */
   readonly root: string
   readonly out: string
-  readonly result: Result.Result<void, RenderError>
+  readonly result: Result.Result<void, RenderError | OutputFolderNotEmptyError>
 }
 
 /**
@@ -194,6 +194,40 @@ describe("the cold render, against the vendored boilerplate CLI", () => {
     expect(filesIn(out)).toEqual({ "a.txt": "a\n", "sub/d.txt": "d\n" })
   })
 
+  // runbooks-reviewer's probe of #900: the check reads only the names that
+  // hold `{{`, so a link already in the output folder led a plain name out.
+  describe("renders only into an output folder that is empty or not there yet", () => {
+    it("refuses one that holds a link, naming it, before a plain name is written through the link", async () => {
+      const { root, out, result } = await render(
+        { "boilerplate.yml": "variables: []\n", "link/f.txt": "f\n", "file.txt": "written\n" },
+        {},
+        (temp, folder) => {
+          mkdirSync(path.join(temp, "elsewhere"))
+          writeFileSync(path.join(temp, "elsewhere", "victim.txt"), "kept\n")
+          mkdirSync(folder)
+          symlinkSync(path.join(temp, "elsewhere"), path.join(folder, "link"))
+          symlinkSync(path.join(temp, "elsewhere", "victim.txt"), path.join(folder, "file.txt"))
+        },
+      )
+      expect(Result.isFailure(result) ? result.failure : "rendered").toMatchObject({
+        _tag: "OutputFolderNotEmptyError",
+        path: out,
+        message: expect.stringContaining(out),
+      })
+      expect(filesIn(path.join(root, "elsewhere"))).toEqual({ "victim.txt": "kept\n" })
+    })
+
+    it("renders into an empty folder that is there already", async () => {
+      const { out, result } = await render(
+        { "boilerplate.yml": "variables: []\n", "a.txt": "a\n" },
+        {},
+        (_, folder) => mkdirSync(folder),
+      )
+      if (Result.isFailure(result)) throw new Error(result.failure.message)
+      expect(filesIn(out)).toEqual({ "a.txt": "a\n" })
+    })
+  })
+
   describe("keeps every file a dependency writes inside the output folder", () => {
     // Audit 2026-11-19, finding "a dependency's `output-folder: ../x`
     // escapes the output folder": the CLI joins a dependency's output-folder
@@ -243,13 +277,15 @@ describe("the cold render, against the vendored boilerplate CLI", () => {
       expect([existsSync(out), existsSync(path.join(root, "escaped"))]).toEqual([false, false])
     })
 
-    it("refuses an output-folder that leaves through a symbolic link in the output folder", async () => {
+    it("refuses an output folder holding a link an output-folder could leave through, before rendering", async () => {
       const { root, result } = await render(withDependency("link/inside"), {}, (temp, out) => {
         mkdirSync(path.join(temp, "elsewhere"))
         mkdirSync(out)
         symlinkSync(path.join(temp, "elsewhere"), path.join(out, "link"))
       })
-      expect(Result.isFailure(result)).toBe(true)
+      expect(Result.isFailure(result) ? result.failure._tag : "rendered").toBe(
+        "OutputFolderNotEmptyError",
+      )
       expect(readdirSync(path.join(root, "elsewhere"))).toEqual([])
       expect(readdirSync(path.join(root, "out"))).toEqual(["link"])
     })
@@ -611,7 +647,7 @@ describe("the cold render, against the vendored boilerplate CLI", () => {
       expectRefused(await render(named("{{ .Name }}.txt"), { Name: "/escaped" }), "absolute path")
     })
 
-    it("refuses a name that leaves through a symbolic link in the output folder", async () => {
+    it("refuses an output folder holding a link a name could leave through, before rendering", async () => {
       const { root, result } = await render(
         named("{{ .Name }}/f.txt"),
         { Name: "link" },
@@ -622,8 +658,8 @@ describe("the cold render, against the vendored boilerplate CLI", () => {
         },
       )
       expect(readdirSync(path.join(root, "elsewhere"))).toEqual([])
-      expect(Result.isFailure(result) ? result.failure.message : "rendered").toContain(
-        "outside the output folder",
+      expect(Result.isFailure(result) ? result.failure._tag : "rendered").toBe(
+        "OutputFolderNotEmptyError",
       )
     })
 

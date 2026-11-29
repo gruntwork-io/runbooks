@@ -141,6 +141,16 @@ export class RenderError extends Data.TaggedError("RenderError")<{
   readonly cause?: unknown
 }> {}
 
+/**
+ * A template's render was given an output folder that holds something
+ * already: the renderer renders only into one that is empty or not there
+ * yet. `path` is that folder.
+ */
+export class OutputFolderNotEmptyError extends Data.TaggedError("OutputFolderNotEmptyError")<{
+  readonly path: string
+  readonly message: string
+}> {}
+
 export class BoilerplateConfigError extends Data.TaggedError("BoilerplateConfigError")<{
   readonly message: string
   readonly cause?: unknown
