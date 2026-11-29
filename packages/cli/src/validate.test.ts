@@ -118,6 +118,24 @@ describe("runbooks validate", () => {
     ])
   })
 
+  it("refuses a runbook file over 256 KiB at its first line, naming its size and the cap, and checks the next", async () => {
+    const cap = 256 * 1024
+    runbook("big", `${GOOD}\n${"a".repeat(cap)}\n`)
+    runbook("good", GOOD)
+    const text = await validate(["big", "good"])
+    expect(text.code).toBe(EXIT.failure)
+    expect(text.stdout).toMatch(
+      new RegExp(
+        `^big/runbook\\.mdx:1:1: error tooLarge: The runbook is ${GOOD.length + cap + 2} bytes, over the ${cap} bytes \\(256 KiB\\)`,
+        "m",
+      ),
+    )
+    expect(text.stdout).toContain("good/runbook.mdx: valid")
+    const json = decodeReport((await validate(["big", "good", "--output", "json"])).stdout)
+    expect(json.failure).toBeUndefined()
+    expect(json.runbooks.map((r) => r.errors.map((e) => e.code))).toEqual([["tooLarge"], []])
+  })
+
   it("passes a runbook that only warns", async () => {
     runbook("warned", '<Run id="deploy" command="make" colour="blue" />\n')
     const run = await validate(["warned"])
@@ -209,12 +227,12 @@ describe("runbooks validate", () => {
         const real = yield* FileSystem
         return {
           ...real,
-          readFile: (file: string) =>
+          readFileUpTo: (file: string, maxBytes: number) =>
             file === locked
               ? Effect.fail(
                   new FileReadError({ path: file, cause: new Error("permission denied") }),
                 )
-              : real.readFile(file),
+              : real.readFileUpTo(file, maxBytes),
         }
       }),
     ).pipe(Layer.provide(NodeFileSystemLive))
