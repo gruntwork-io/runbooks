@@ -229,14 +229,16 @@ export function IframeView({
           Runbooks serves no file at this path in the runbook&apos;s assets folder.
         </p>
       ) : loaded ? (
-        // A page that sets no background expects a white one. A webview
-        // lays its page out with display: flex, so display is left alone.
+        // A page that sets no background expects a white one. Electron
+        // makes a webview display: flex with a <style> in its shadow root,
+        // which the window's CSP refuses, so `flex` sets it from the
+        // stylesheet: laid out inline, the webview ignores its height.
         <webview
           key={loads}
           ref={(element) => setWebview(element as EmbedWebview | null)}
           src={url}
           title={named ? props.title : source.location}
-          className="w-full bg-white"
+          className="flex w-full bg-white"
           style={{ height: cssHeight(props.height) }}
         />
       ) : (
