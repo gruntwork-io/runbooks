@@ -174,11 +174,13 @@ interface Running {
 /**
  * What a plugin that stopped last wrote to standard error, as a failure
  * quotes it (quoteLines), with the token shapes and registered tokens
- * redactSecrets knows taken out. Empty when it wrote nothing. A secret the
- * provider knows is looked for after, in the whole message.
+ * redactSecrets knows taken out. Empty when it wrote nothing. Where the
+ * transport cut it (`cut`), its first line may be part of one, part of a
+ * secret too, which no scan can tell: that line is left out. A secret the
+ * provider knows is looked for after, in the message and in all it kept.
  */
-const lastWritten = (stderr: string): string => {
-  const written = stderr.trimEnd()
+const lastWritten = (stderr: string, cut: boolean): string => {
+  const written = (cut ? stderr.slice(stderr.indexOf("\n") + 1 || stderr.length) : stderr).trimEnd()
   if (written === "") return ""
   const lines = quoteLines(redactSecrets(written).split(/\r?\n/u))
   return ` It last wrote to standard error:\n${lines.join("\n")}`
@@ -213,7 +215,7 @@ const transportMessage = (plugin: string, error: PluginTransportError): string =
     case "PluginProtocolViolation":
       return `${name} broke the protocol: ${error.message}`
     case "PluginExited":
-      return `${name} stopped${error.code === undefined ? "" : ` with exit code ${error.code}`}${error.signal === undefined ? "" : ` on ${error.signal}`}.${lastWritten(error.stderr)}`
+      return `${name} stopped${error.code === undefined ? "" : ` with exit code ${error.code}`}${error.signal === undefined ? "" : ` on ${error.signal}`}.${lastWritten(error.stderr, error.stderrCut === true)}`
     case "PluginTimedOut":
       return `${name} did not answer ${error.method} within ${Math.round(error.afterMillis / 1000)} seconds.`
     case "PluginTooLarge":
@@ -323,8 +325,9 @@ export const openPluginProvider = (
     ): CredentialError => {
       if (error._tag !== "PluginRemoteError") {
         // A plugin that stopped is quoted: what it wrote may hold a secret the client knows.
+        // The quote's line bound may cut one in two, so all it kept is scanned too.
         const message = transportMessage(plugin, error)
-        return holdsSecret(message)
+        return holdsSecret([message, error._tag === "PluginExited" ? error.stderr : ""])
           ? failed(`${name} failed, and what it said held a secret, so the app does not show it.`)
           : failed(message)
       }

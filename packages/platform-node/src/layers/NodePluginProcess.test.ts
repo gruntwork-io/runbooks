@@ -620,6 +620,8 @@ describe("an exit", () => {
       expect.objectContaining({ _tag: "PluginExited", plugin: "stub", code: 3, stderr: "dying\n" }),
     )
     expect(after).toBe(exited)
+    // All it wrote is kept, so none of it was cut.
+    expect(exited).not.toHaveProperty("stderrCut")
   })
 
   it("keeps only the last maxStderrBytes of standard error", async () => {
@@ -632,6 +634,7 @@ describe("an exit", () => {
     const stderr = "stderr" in exited ? exited.stderr : ""
     expect(Buffer.byteLength(stderr)).toBe(LIMITS.maxStderrBytes)
     expect(stderr.endsWith("eeeTHE END")).toBe(true)
+    expect(exited).toHaveProperty("stderrCut", true)
   })
 })
 
