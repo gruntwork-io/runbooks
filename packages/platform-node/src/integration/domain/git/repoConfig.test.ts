@@ -348,6 +348,23 @@ describe("a checkout's own git config and hooks (real git)", () => {
     expect(ran("user-ssh")).toBe(true)
   })
 
+  // Review of #860: git ranks core.sshCommand above GIT_SSH, so a GIT_SSH
+  // that is not ssh or plink fell back to the checkout's own.
+  it("reaches an ssh remote with GIT_SSH, a wrapper, not the checkout's core.sshCommand", async () => {
+    plain(repo, ["remote", "add", "origin", "ssh://git@example.invalid/o/r.git"])
+    plain(repo, ["config", "core.sshCommand", marker("repo-ssh", "exit 255")])
+    process.env.GIT_SSH = marker("wrapper", "exit 255")
+    plainMayFail(repo, ["ls-remote", "origin"])
+    expect([ran("repo-ssh"), ran("wrapper")]).toEqual([true, false])
+    clearMarks()
+
+    await asRunbooks(repo, ["ls-remote", "origin"])
+    expect([ran("repo-ssh"), ran("wrapper")]).toEqual([false, true])
+    clearMarks()
+    expect((await run((git) => git.push(repo, "origin", "main")))._tag).toBe("Failure")
+    expect([ran("repo-ssh"), ran("wrapper")]).toEqual([false, true])
+  })
+
   it("clones over ssh into a folder inside a checkout with the user's core.sshCommand, not the checkout's", async () => {
     // A folder a clone lands in can sit inside another checkout, such as one
     // an earlier clone made by landing in `<folder>/.git`. git clone itself
