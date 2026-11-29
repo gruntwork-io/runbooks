@@ -26,6 +26,7 @@ import type {
   SessionId,
   Settings,
   SetValuesResult,
+  ShownView,
   TrustState,
   Unwatched,
 } from "@runbooks/core/protocol"
@@ -158,6 +159,16 @@ export function useInstructionMode(): boolean {
   const selectSetting = () => instructionModeOf(settings)
   const setting = useSyncExternalStore(settings.subscribe, selectSetting, selectSetting)
   return read ?? setting
+}
+
+/**
+ * What the block at `index` in the runbook shows, filled, when it reads a
+ * value (`SessionView.shown`); else none, and it shows its text as written.
+ */
+export function useShown(index: number): ShownView | undefined {
+  const { live } = useContext(FollowingContext)
+  const select = () => live.get().shown?.get(index)
+  return useSyncExternalStore(live.subscribe, select, select)
 }
 
 /** The session's runbook as the engine holds it, once the window has read the session. */

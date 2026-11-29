@@ -292,6 +292,45 @@ describe("the window following a session", () => {
     )
   })
 
+  it("shows what each block shows, filled, as the session's view gives it, then as each ShownChanged says, and the session's again once it reloads", async () => {
+    const engine: Engine = { greet: task("greet") }
+    let session: Record<string, unknown> = {
+      shown: [{ index: 0, title: "Hi Ada", props: { title: "Hi Ada" } }],
+    }
+    const main = fakeMain((tag, payload) =>
+      tag === "GetDocument"
+        ? documentOf(RELOADED, "After", ["greet"])
+        : answering(engine, session)(tag, payload),
+    )
+    const shownIn = (live: Live) => [...(live.shown ?? new Map()).values()]
+    await following(main, (next) =>
+      Effect.gen(function* () {
+        expect<unknown>(shownIn(yield* next)).toEqual([
+          { index: 0, title: "Hi Ada", props: { title: "Hi Ada" } },
+        ])
+        main.stream("Events", [
+          event({ _tag: "ShownChanged", shown: { index: 0, title: "Hi Grace" } }),
+          event({ _tag: "ShownChanged", shown: { index: 2, title: "Ship /out" } }),
+          event({ _tag: "ShownChanged", shown: { index: 0, title: "Hi Lin" } }),
+        ])
+        expect<unknown>(shownIn(yield* next)).toEqual([
+          { index: 0, title: "Hi Lin" },
+          { index: 2, title: "Ship /out" },
+        ])
+        // Places moved: what the batch said before the reload is the old runbook's.
+        session = {
+          trust: { trusted: true, hash: RELOADED },
+          shown: [{ index: 1, title: "Hi Lin" }],
+        }
+        main.stream("Events", [
+          event({ _tag: "ShownChanged", shown: { index: 0, title: "Hi Max" } }),
+          event({ _tag: "DocumentChanged", hash: RELOADED }),
+        ])
+        expect<unknown>(shownIn(yield* next)).toEqual([{ index: 1, title: "Hi Lin" }])
+      }),
+    )
+  })
+
   it("re-reads a block whose log grows, and shows the last page of a long log", async () => {
     const lines = (count: number) =>
       Array.from({ length: count }, (_, n) => ({

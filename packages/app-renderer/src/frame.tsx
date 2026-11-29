@@ -3,7 +3,8 @@
  * the block's class decides, and no block's view draws any of it:
  *
  * - the header: the progress step mark, the tag, the id and the title, and
- *   the description under it. A task's own form, written in its markdown
+ *   the description under it, each filled when it reads a value
+ *   (`SessionView.shown`), else as written. A task's own form, written in its markdown
  *   (`nestedIn`), draws inside the task with no header and no status: the
  *   task's say what it waits for. A configured display block has neither:
  *   its view draws all of it (`drawsItself`), so it can take itself off
@@ -23,7 +24,8 @@
  *   folds to its header each time it is done, and opens when the person
  *   opens it. A form never folds, nor a display block, which is never done;
  * - the body: the block's own view, when the view map has a line for it
- *   (`@runbooks/blocks/views`), or its class's default. A task's default
+ *   (`@runbooks/blocks/views`), or its class's default. A display block's
+ *   view gets its props filled when they read a value. A task's default
  *   offers the actions the engine says it takes now (`BlockView.actions`)
  *   and shows its latest run's log and outputs, as text; a form's draws its
  *   fields (`formView.tsx`), then offers its actions, a run as Submit. A
@@ -61,11 +63,18 @@ import type {
   Instruction,
   LogPage,
   OutputView,
+  ShownView,
 } from "@runbooks/core/protocol"
 import { ApprovalRequest } from "./approvalRequest.tsx"
 import { AuthView } from "./authView.tsx"
 import { BlockLink, frameId } from "./blockLink.tsx"
-import { FollowingContext, useBlockView, useHidden, useInstructionMode } from "./following.ts"
+import {
+  FollowingContext,
+  useBlockView,
+  useHidden,
+  useInstructionMode,
+  useShown,
+} from "./following.ts"
 import { FormView } from "./formView.tsx"
 import { linkTarget, Markdown } from "./markdown.tsx"
 import { place } from "./place.ts"
@@ -84,6 +93,21 @@ type Failure = Extract<BlockStatus, { readonly _tag: "Failed" }>["error"]
  */
 export const ViewsContext =
   createContext<Readonly<Partial<Record<string, View<Schema.Json>>>>>(views)
+
+/**
+ * The block as it shows now: its title and description, and a display
+ * block's props, as the engine filled them (`shown`), or as written.
+ */
+function filled(block: DocumentBlock, shown: ShownView | undefined): DocumentBlock {
+  if (shown === undefined) return block
+  const text = {
+    ...(shown.title === undefined ? {} : { title: shown.title }),
+    ...(shown.description === undefined ? {} : { description: shown.description }),
+  }
+  return block._tag === "Configured" && shown.props !== undefined
+    ? { ...block, ...text, props: shown.props }
+    : { ...block, ...text }
+}
 
 /** Whether instruction mode shows a block of `kind` as its instruction. */
 function instructedIn(kind: DocumentBlock["class"]): boolean {
@@ -161,7 +185,7 @@ function takenInInstructionMode(request: ViewRequest): boolean {
 }
 
 export function BlockFrame({
-  block,
+  block: written,
   runbook,
   session,
   onPage,
@@ -177,6 +201,7 @@ export function BlockFrame({
   /** The block's markdown children, rendered. */
   readonly children: ReactNode
 }) {
+  const block = filled(written, useShown(written.index))
   const view = useBlockView(block.id)
   const status = view?.status
   const following = useContext(FollowingContext)

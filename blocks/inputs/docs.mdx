@@ -147,7 +147,7 @@ An Inputs block [embedded in a Command or Check](#embedded-in-command-or-check) 
 
 ## Using variables in Commands and Checks
 
-Command, Check, Finish, Template and TemplateInline blocks read the values of an Inputs block through `inputsId`. A Command or Check whose `env` references `{{ .inputs.X }}` needs `inputsId` or an [embedded](#embedded-in-command-or-check) Inputs block.
+Command, Check, Finish, Template and TemplateInline blocks read the values of an Inputs block through `inputsId`, and so do [Admonition](/authoring/blocks/admonition/#values-in-the-text) and [AwsAuth](/authoring/blocks/awsauth/#values-in-the-props). Any block's `title` and `description` can show a value, and wait for nothing. A `sensitive` field shows `<redacted>` there, as a sensitive output does. A Command or Check whose `env` references `{{ .inputs.X }}` needs `inputsId` or an [embedded](#embedded-in-command-or-check) Inputs block.
 
 ### Reference by `inputsId`
 
