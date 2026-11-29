@@ -665,6 +665,64 @@ describe("a block's frame, as the engine has the block", () => {
     expect(shown).not.toContain(".outputs")
   })
 
+  it("gives a display block's and a form's view the values the engine sent it, and none to another", () => {
+    const Toy: View<Schema.Json> = ({ props, values }) => (
+      <div className="toy">{JSON.stringify([props, values ?? "none"])}</div>
+    )
+    const live = makeLiveStore()
+    live.set({
+      blocks: new Map(
+        [view("where", { _tag: "NeedsInput", fields: ["region"] })].map((v) => [v.block, v]),
+      ),
+      shown: new Map([
+        [0, { index: 0, values: { greeting: "hi", token: "<redacted>" } }],
+        [2, { index: 2, values: { greeting: "hello" } }],
+      ]),
+    })
+    const following = { ...followingViews(), live }
+    const shown = renderToStaticMarkup(
+      <ViewsContext value={{ Note: Toy, Ask: Toy }}>
+        <FollowingContext value={following}>
+          <Markdown
+            document={{
+              tree: {
+                type: "root",
+                children: [0, 1, 2].map((index) => ({ type: "block", index, children: [] })),
+              },
+              blocks: [
+                placed({ block: "Note", class: "display", step: false, props: { kind: "a" } }),
+                placed({
+                  index: 1,
+                  block: "Note",
+                  class: "display",
+                  step: false,
+                  props: { kind: "b" },
+                }),
+                placed({
+                  index: 2,
+                  id: "where",
+                  block: "Ask",
+                  class: "form",
+                  props: { kind: "c" },
+                }),
+              ],
+            }}
+            runbook={RUNBOOK}
+            session={SESSION}
+          />
+        </FollowingContext>
+      </ViewsContext>,
+    )
+    const toys = Array.from(shown.matchAll(/<div class="toy">([^<]*)<\/div>/g), (m) =>
+      JSON.parse(m[1]!.replaceAll("&quot;", '"').replaceAll("&lt;", "<").replaceAll("&gt;", ">")),
+    )
+    expect(toys).toEqual([
+      [{ kind: "a" }, { greeting: "hi", token: "<redacted>" }],
+      [{ kind: "b" }, "none"],
+      [{ kind: "c" }, { greeting: "hello" }],
+    ])
+  })
+
   it("gives a display block's view each of its markdown props drawn inline: the engine's filled trees, the written ones where it filled none, and none where its shown props have none", () => {
     const Toy: View<Schema.Json> = ({ markdown }) => (
       <div className="toy">

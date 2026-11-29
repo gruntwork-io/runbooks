@@ -518,9 +518,9 @@ export type MarkdownTrees = typeof MarkdownTrees.Type
  *
  * Only a block whose title or description holds a reference has one, or
  * a display block whose props do, or a block whose shown props do
- * (`ShownProps` in the block contract). Any other block shows them as
- * `DocumentBlock` has them, which never changes while the document
- * doesn't.
+ * (`ShownProps` in the block contract), or one whose view is sent its
+ * forms' values (`values`). Any other block shows them as `DocumentBlock`
+ * has them, which never changes while the document doesn't.
  */
 export const ShownView = Schema.Struct({
   /**
@@ -544,6 +544,15 @@ export const ShownView = Schema.Struct({
    * refuses filled show as written, their trees too.
    */
   markdown: Schema.optionalKey(MarkdownTrees),
+  /**
+   * The values of the forms the block's `inputsId` names, by field name,
+   * for a block whose `viewValues(props)` is true (the block contract's
+   * DisplayBlock and FormBlock), which its view hands on: a later form's
+   * field wins, a sensitive value is `<redacted>` (empty when empty, as a
+   * fill shows it), and a field that holds no value is left out. Absent
+   * for any other block, and for one that reads no form.
+   */
+  values: Schema.optionalKey(Schema.Record(Schema.String, FieldValue)),
 }).check(
   Schema.makeFilter((shown: { readonly props?: unknown; readonly markdown?: unknown }) =>
     shown.markdown === undefined || shown.props !== undefined

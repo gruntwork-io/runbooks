@@ -545,6 +545,15 @@ export interface DisplayBlock<P> extends BlockBase<P> {
    * refuses one inside another (`nestedPage`). Absent: not a page.
    */
   readonly page?: { readonly noun: string }
+  /**
+   * Whether its view is sent the values of the forms its `inputsId`
+   * names (`ShownView.values`), for a view that hands them on, as an
+   * Iframe's local page gets them: by field name, a later form's field
+   * winning, a sensitive value as `<redacted>`, and a field that holds
+   * none left out. The engine sends them again as they change. Its props'
+   * alone, so callable before trust. Absent: never sent.
+   */
+  readonly viewValues?: (p: P) => boolean
 }
 
 /** A prop of `P` whose value, when it has one, is text. */
@@ -605,6 +614,15 @@ export interface FormBlock<P, S extends keyof P & string = never> extends BlockB
    * so callable before trust, though the engine lists them only after.
    */
   readonly folders?: (p: P) => FolderPicker
+  /**
+   * Whether its view is sent the values of the forms its `inputsId`
+   * names (`ShownView.values`), for a view that hands them on, as an
+   * Iframe's local page gets them: by field name, a later form's field
+   * winning, a sensitive value as `<redacted>`, and a field that holds
+   * none left out. The engine sends them again as they change. Its props'
+   * alone, so callable before trust. Absent: never sent.
+   */
+  readonly viewValues?: (p: P) => boolean
 }
 
 /**
@@ -912,6 +930,7 @@ export const BEFORE_TRUST = {
   exclusive: true,
   step: true,
   folders: true,
+  viewValues: true,
   instruction: true,
   request: true,
   run: false,

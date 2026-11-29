@@ -61,6 +61,7 @@ import {
   SessionId,
   type SessionView,
   type SettingsChange,
+  type ShownView,
 } from "./protocol.ts"
 
 const RUNBOOK = "/rb/runbook.mdx"
@@ -1149,6 +1150,95 @@ describe("the session's document", () => {
             "s3cr3t-value",
           ])
             expect(text).not.toContain(secret)
+      }),
+    )
+  })
+
+  it("sends a block's view its forms' values only when its viewValues says so: a sensitive one <redacted>, an empty one left out, and again once they change", async () => {
+    const runbook = [
+      '<Form id="config">',
+      "```yaml",
+      "- name: greeting",
+      "  type: string",
+      "  default: hello",
+      "- name: replicas",
+      "  type: int",
+      "  default: 2",
+      "- name: token",
+      "  type: string",
+      "  sensitive: true",
+      `  default: ${SECRET_DEFAULT}`,
+      "- name: note",
+      "  type: string",
+      "```",
+      "</Form>",
+      '<Form id="extra">',
+      "```yaml",
+      "- name: greeting",
+      "  type: string",
+      "  default: hi",
+      "- name: empty",
+      "  type: string",
+      "  sensitive: true",
+      "```",
+      "</Form>",
+      '<Ask question="Shared?" inputsId={["config", "extra"]} shares />',
+      '<Ask question="Kept?" inputsId="config" />',
+      '<Ask id="where" question="Region?" answers={["region"]} inputsId="config" shares />',
+      '<Ask question="Alone?" shares />',
+      '<Ask question="Say {{ .inputs.greeting }}?" inputsId="config" shares />',
+    ].join("\n\n")
+    await withClients({ runbook }, ({ person }) =>
+      Effect.gen(function* () {
+        const view = yield* opened(person)
+        const { session } = view
+        const valuesAt = (shown: ReadonlyArray<ShownView>) =>
+          shown.flatMap((s) => (s.values === undefined ? [] : [[s.index, s.values] as const]))
+        expect(valuesAt(view.shown)).toEqual([
+          // A later form's field wins, and a field that holds nothing is left out.
+          [2, { greeting: "hi", replicas: 2, token: "<redacted>" }],
+          // A form's own fields are not its forms' values, once set too (below).
+          [4, { greeting: "hello", replicas: 2, token: "<redacted>" }],
+          // A block whose props read a value gets both.
+          [6, { greeting: "hello", replicas: 2, token: "<redacted>" }],
+        ])
+        expect(view.shown.find((s) => s.index === 6)?.props).toEqual({
+          question: "Say hello?",
+          shares: true,
+        })
+        for (const text of printed(view)) expect(text).not.toContain(SECRET_DEFAULT)
+
+        // A form's values reach its readers once it is submitted, as a fill has them.
+        const config = { session, block: blockId("config") }
+        yield* person.SetValues({ ...config, values: { greeting: "bonjour", note: "n" } })
+        yield* person.SetValues({
+          session,
+          block: blockId("where"),
+          values: { region: "eu-west-1" },
+        })
+        // Until then, a reader gets a form as it starts.
+        expect(valuesAt((yield* person.GetSession({ session })).shown)).toEqual(
+          valuesAt(view.shown),
+        )
+        yield* person.TrustSession({ session, hash: view.trust.hash })
+        yield* person.RunBlock(config)
+        const after = yield* person.GetSession({ session })
+        // Each change is logged, as the window follows it.
+        const page = yield* person.ReadEvents({ session, after: view.sequence ?? 0, limit: 1000 })
+        const logged = page.events.flatMap(({ event }) =>
+          event._tag === "ShownChanged" && event.shown.index === 4 ? [event.shown.values] : [],
+        )
+        expect(logged.at(-1)).toEqual({
+          greeting: "bonjour",
+          replicas: 2,
+          token: "<redacted>",
+          note: "n",
+        })
+        expect(valuesAt(after.shown)).toEqual([
+          [2, { greeting: "hi", replicas: 2, token: "<redacted>", note: "n" }],
+          [4, { greeting: "bonjour", replicas: 2, token: "<redacted>", note: "n" }],
+          [6, { greeting: "bonjour", replicas: 2, token: "<redacted>", note: "n" }],
+        ])
       }),
     )
   })

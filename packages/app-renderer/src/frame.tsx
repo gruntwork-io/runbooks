@@ -236,7 +236,8 @@ export function BlockFrame({
   /** The block's markdown children, rendered. */
   readonly children: ReactNode
 }) {
-  const block = filled(written, useShown(written.index))
+  const shown = useShown(written.index)
+  const block = filled(written, shown)
   const view = useBlockView(block.id)
   const status = view?.status
   const following = useContext(FollowingContext)
@@ -364,6 +365,7 @@ export function BlockFrame({
                     onPage={onPage}
                     runbook={runbook}
                     session={session}
+                    values={shown?.values}
                   >
                     {children}
                   </Body>
@@ -582,6 +584,7 @@ function Body({
   onPage,
   runbook,
   session,
+  values,
   children,
 }: {
   readonly block: Configured
@@ -599,6 +602,8 @@ function Body({
   readonly runbook: string
   /** The id of the session that has it open. */
   readonly session: string
+  /** The values its view is sent (`ShownView.values`), for a block whose view is sent them. */
+  readonly values: ShownView["values"]
   readonly children: ReactNode
 }) {
   const drawn = useContext(ViewsContext)
@@ -619,6 +624,7 @@ function Body({
           act={act}
           hidden={hidden}
           assetUrl={assetOf}
+          {...(values === undefined ? {} : { values })}
         >
           {children}
         </Own>
@@ -639,6 +645,7 @@ function Body({
         act={act}
         hidden={hidden}
         assetUrl={assetOf}
+        {...(values === undefined ? {} : { values })}
         {...(block.class !== "form" || view?.fields === undefined ? {} : { fields: view.fields })}
         {...(view?.folders === undefined ? {} : { folders: view.folders })}
       >

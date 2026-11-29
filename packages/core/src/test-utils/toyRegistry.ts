@@ -380,10 +380,15 @@ const bash: Alias<typeof RunProps.Type> = {
   locked: { shell: "bash" },
 }
 
-/** Ask's props: a question, and the answers it asks for, as Iframe's `outputs`. */
+/**
+ * Ask's props: a question, the answers it asks for, as Iframe's `outputs`,
+ * and whether its view is sent its forms' values (`viewValues`), as an
+ * Iframe's local page is.
+ */
 const AskProps = Schema.Struct({
   question: Schema.String,
   answers: Schema.optionalKey(Schema.NonEmptyArray(Schema.String)),
+  shares: Schema.optionalKey(Schema.Boolean),
 })
 
 /** Ask without answers: a display block that shows its question. */
@@ -391,12 +396,13 @@ const askShown = defineDisplay({
   name: "Ask",
   since: "0.3.0",
   class: "display",
-  props: Schema.Struct({ question: Schema.String }),
+  props: Schema.Struct({ question: Schema.String, shares: Schema.optionalKey(Schema.Boolean) }),
   children: { kind: "none" },
   references: {},
   runbookFiles: () => [],
   provides: [],
   effects: [],
+  viewValues: (p) => p.shares === true,
 })
 
 /**
@@ -428,6 +434,7 @@ const askAsked = defineForm({
     ),
   plugins: [],
   shown: { props: ["question"] },
+  viewValues: (p) => p.shares === true,
 })
 
 /**
