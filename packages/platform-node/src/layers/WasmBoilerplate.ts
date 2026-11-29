@@ -109,6 +109,22 @@ function writeVarFile(variables: Record<string, unknown>) {
 }
 
 /**
+ * The vendored boilerplate CLI, as the entry point that names it gives it.
+ * There is no fallback to a `boilerplate` on PATH, which could be any
+ * version: the CLI must match the vendored WASM build or render output
+ * silently diverges.
+ */
+export interface BoilerplateCli {
+  readonly path: string
+  /**
+   * What the person can do when there is none at `path`, or it can't run,
+   * a sentence. Only the entry point knows: a dev run fetches it into the
+   * repository, an installed Runbooks has it beside it.
+   */
+  readonly whenMissing: string
+}
+
+/**
  * Run the vendored boilerplate CLI with `args` and collect its output.
  *
  * Streams stdout/stderr into buffers so that, on non-zero exit, the `stderr`
@@ -118,13 +134,11 @@ function writeVarFile(variables: Record<string, unknown>) {
  * stdout, which `runbooks mcp` speaks JSON-RPC on.
  *
  * Every boilerplate subprocess goes through here: the cold render below and
- * the bundle build in NodeBundleProducer. `binary` is the vendored CLI, which
- * the entry point names (`wasmBoilerplate`): there is no fallback to a
- * `boilerplate` on PATH, which could be any version, and the CLI must match
- * the vendored WASM build or render output silently diverges.
+ * the bundle build in NodeBundleProducer, each with the CLI the entry point
+ * names.
  */
 export function runBoilerplateCli(
-  binary: string,
+  cli: BoilerplateCli,
   args: string[],
   label: string,
 ): Effect.Effect<{ stdout: string[]; stderr: string[] }, RenderError, ProcessSpawner> {
@@ -154,11 +168,11 @@ export function runBoilerplateCli(
     // An interrupted render (a newer one superseded it, or the bundle
     // producer dropped a build) closes the scope, which kills the
     // subprocess, so a stale boilerplate run stops using CPU and network.
-    return yield* spawner.spawn(binary, args).pipe(
+    return yield* spawner.spawn(cli.path, args).pipe(
       Effect.mapError(
         (err) =>
           new RenderError({
-            message: `Failed to spawn vendored boilerplate binary "${binary}". The bundled copy is missing or not executable; run \`just fetch-boilerplate\`.`,
+            message: `Runbooks could not run the boilerplate CLI at "${cli.path}": it is missing or not executable. ${cli.whenMissing}`,
             cause: err,
           }),
       ),
@@ -184,13 +198,13 @@ export function runBoilerplateCli(
  * a PR title, could run a command here.
  */
 function runBoilerplate(
-  binary: string,
+  cli: BoilerplateCli,
   templateDir: string,
   outputDir: string,
   varFilePath: string,
 ) {
   return runBoilerplateCli(
-    binary,
+    cli,
     [
       "--template-url",
       templateDir,
@@ -218,11 +232,11 @@ function runBoilerplate(
  * bundle-backed renders. See the file header for the lenient/strict split.
  *
  * `renderTemplate` shells out to the real `boilerplate` binary for full
- * feature parity (dependencies, skip_files, partials, etc), hooks aside. `binary` is the
+ * feature parity (dependencies, skip_files, partials, etc), hooks aside. `cli` is the
  * vendored copy (`just fetch-boilerplate`, resources/bin), which each entry
  * point names.
  */
-export const wasmBoilerplate = (binary: string) =>
+export const wasmBoilerplate = (cli: BoilerplateCli) =>
   Layer.effect(
     BoilerplateRenderer,
     Effect.gen(function* () {
@@ -271,7 +285,7 @@ export const wasmBoilerplate = (binary: string) =>
               ),
             )
             const { varFilePath, varFileDir } = yield* writeVarFile(variables)
-            yield* runBoilerplate(binary, templateDir, outputDir, varFilePath).pipe(
+            yield* runBoilerplate(cli, templateDir, outputDir, varFilePath).pipe(
               // Best-effort cleanup — never let a cleanup failure mask a render error.
               Effect.ensuring(
                 fs.rm(varFileDir, { recursive: true, force: true }).pipe(Effect.ignore),

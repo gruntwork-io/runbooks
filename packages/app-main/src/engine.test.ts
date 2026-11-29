@@ -75,7 +75,7 @@ const withClient = <A>(
   const program = Effect.scoped(Effect.flatMap(makeInProcessClient("person"), use)).pipe(
     Effect.provide(
       appEngine({
-        boilerplateBinary: missingBoilerplate(),
+        boilerplate: { path: missingBoilerplate(), whenMissing: "Reinstall the test app." },
         userData: userData(),
         appVersion: "0.31.0",
         processEnvironment: { PATH: process.env["PATH"] ?? "/usr/bin:/bin", ...env },

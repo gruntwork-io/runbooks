@@ -84,6 +84,7 @@ import { GitLabHttpClientLive } from "@runbooks/platform-node/layers/GitLabHttpC
 import { NodeFileSystemLive } from "@runbooks/platform-node/layers/NodeFileSystem"
 import { ProcessEnvironmentLive } from "@runbooks/platform-node/layers/ProcessEnvironment"
 import { VcsCredentialsLive } from "@runbooks/platform-node/layers/VcsCredentialsLive"
+import type { BoilerplateCli } from "@runbooks/platform-node/layers/WasmBoilerplate"
 import { APP_USER_DATA, TEST_PORT_VARIABLE } from "@runbooks/platform-node/mcp/contract"
 import { contentSecurityPolicy } from "./contentSecurityPolicy.ts"
 import {
@@ -132,15 +133,21 @@ const PRELOAD = path.join(import.meta.dirname, "../preload/index.cjs")
 const EMBED_PRELOAD = path.join(import.meta.dirname, "../preload/embed.cjs")
 
 /**
- * The vendored boilerplate CLI (`just fetch-boilerplate`): beside app.asar in
- * a packaged app (electron-builder's extraResources), else the repository's
- * resources/bin. Never a `boilerplate` on PATH, which could be any version.
+ * The vendored boilerplate CLI: beside app.asar in a packaged app
+ * (electron-builder's extraResources), else the repository's resources/bin
+ * (`just fetch-boilerplate`). Never a `boilerplate` on PATH, which could be
+ * any version.
  */
-const BOILERPLATE = path.join(
-  app.isPackaged ? process.resourcesPath : path.join(import.meta.dirname, "../../resources"),
-  "bin",
-  process.platform === "win32" ? "boilerplate.exe" : "boilerplate",
-)
+const BOILERPLATE: BoilerplateCli = {
+  path: path.join(
+    app.isPackaged ? process.resourcesPath : path.join(import.meta.dirname, "../../resources"),
+    "bin",
+    process.platform === "win32" ? "boilerplate.exe" : "boilerplate",
+  ),
+  whenMissing: app.isPackaged
+    ? "Runbooks is installed with it there: reinstall Runbooks."
+    : "Run `just fetch-boilerplate` in the repository, which puts it there.",
+}
 
 // The app's user data folder, in the OS's app data folder: APP_USER_DATA.
 // The old app's is `runbooks`. An app Electron starts from a file, as
@@ -366,7 +373,7 @@ if (firstInstance)
                   appVersion: __RUNBOOKS_VERSION__,
                   processEnvironment,
                   fakeCredentials,
-                  boilerplateBinary: BOILERPLATE,
+                  boilerplate: BOILERPLATE,
                   sessionCipher: safeStorageCipher(safeStorage, {
                     platform: process.platform,
                     insecureKey,

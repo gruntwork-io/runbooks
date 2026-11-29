@@ -9,7 +9,7 @@ import { AwsSdkClientLive } from "./AwsSdkClient.ts"
 import { GoogleSdkClientLive } from "./GoogleSdkClient.ts"
 import { GitHubHttpClientLive } from "./GitHubHttpClient.ts"
 import { GitLabHttpClientLive } from "./GitLabHttpClient.ts"
-import { wasmBoilerplate } from "./WasmBoilerplate.ts"
+import { type BoilerplateCli, wasmBoilerplate } from "./WasmBoilerplate.ts"
 import { NodeWasmRuntimeLive } from "./NodeWasmRuntime.ts"
 import { nodeBundleProducer } from "./NodeBundleProducer.ts"
 import { NodeWarmRenderDispatcherLive } from "./NodeWarmRenderDispatcher.ts"
@@ -52,9 +52,9 @@ const BaseLive = Layer.mergeAll(
  * and WasmRuntime (for the in-process renderFile / renderFileStrict paths used
  * by previews and Command/Check execution).
  */
-const boilerplateLive = (binary: string) =>
+const boilerplateLive = (cli: BoilerplateCli) =>
   Layer.provide(
-    wasmBoilerplate(binary),
+    wasmBoilerplate(cli),
     Layer.mergeAll(NodeFileSystemLive, ChildProcessSpawnerLive, NodeWasmRuntimeLive),
   )
 
@@ -62,17 +62,17 @@ const boilerplateLive = (binary: string) =>
  * Bundle producer shells out to the same boilerplate binary (just with the
  * `inputs map --include-bundle` subcommand) so it only needs ProcessSpawner.
  */
-const bundleProducerLive = (binary: string) =>
-  Layer.provide(nodeBundleProducer(binary), ChildProcessSpawnerLive)
+const bundleProducerLive = (cli: BoilerplateCli) =>
+  Layer.provide(nodeBundleProducer(cli), ChildProcessSpawnerLive)
 
 /**
  * Warm dispatcher needs BundleProducer (for bundle JSON) and WasmRuntime (to
  * actually call the WASM exports).
  */
-const warmRenderLive = (binary: string) =>
+const warmRenderLive = (cli: BoilerplateCli) =>
   Layer.provide(
     NodeWarmRenderDispatcherLive,
-    Layer.mergeAll(bundleProducerLive(binary), NodeWasmRuntimeLive),
+    Layer.mergeAll(bundleProducerLive(cli), NodeWasmRuntimeLive),
   )
 
 /**
@@ -82,17 +82,17 @@ const GitLive = Layer.provide(GitCliClientLive, ChildProcessSpawnerLive)
 
 /**
  * Full application layer with all services wired together, the boilerplate
- * ones over the vendored CLI at `boilerplateBinary`.
+ * ones over the vendored CLI `cli`.
  *
  * Usage:
- *   Effect.runPromise(myProgram.pipe(Effect.provide(appLive(binary))))
+ *   Effect.runPromise(myProgram.pipe(Effect.provide(appLive(cli))))
  */
-export const appLive = (boilerplateBinary: string) =>
+export const appLive = (cli: BoilerplateCli) =>
   Layer.mergeAll(
     BaseLive,
     GitLive,
-    boilerplateLive(boilerplateBinary),
-    bundleProducerLive(boilerplateBinary),
+    boilerplateLive(cli),
+    bundleProducerLive(cli),
     NodeWasmRuntimeLive,
-    warmRenderLive(boilerplateBinary),
+    warmRenderLive(cli),
   )

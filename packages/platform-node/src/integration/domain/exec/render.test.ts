@@ -97,7 +97,10 @@ function makeFakeWasm(): WasmRuntimeShape {
 const wasmLayer = Layer.succeed(WasmRuntime, makeFakeWasm())
 const testLayer = Layer.merge(
   Layer.provide(
-    wasmBoilerplate("/app/resources/bin/boilerplate"),
+    wasmBoilerplate({
+      path: "/app/resources/bin/boilerplate",
+      whenMissing: "Reinstall the test app.",
+    }),
     Layer.mergeAll(makeTestFileSystem(), makeTestSpawner(), wasmLayer),
   ),
   wasmLayer,

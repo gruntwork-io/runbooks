@@ -11,8 +11,9 @@ import { ERROR_TEXT_BOUNDS, type OutputLine } from "@runbooks/core/services/Proc
 import { makeControlledSpawner, makeTestSpawner } from "@runbooks/core/test-utils/TestSpawner"
 import { varFileContent, wasmBoilerplate } from "./WasmBoilerplate.ts"
 
-/** The vendored CLI the entry point names. */
+/** The vendored CLI the entry point names, and what it says to do when the CLI isn't there. */
 const BINARY = "/app/resources/bin/boilerplate"
+const CLI = { path: BINARY, whenMissing: "Reinstall the test app." }
 
 async function until(condition: () => boolean, timeoutMs = 2000): Promise<void> {
   const deadline = Date.now() + timeoutMs
@@ -30,7 +31,7 @@ describe("wasmBoilerplate's renderTemplate", () => {
   function makeRenderer(files: Record<string, string> = {}, opts: { deferSpawn?: boolean } = {}) {
     const spawner = makeControlledSpawner(opts)
     const layer = Layer.provide(
-      wasmBoilerplate(BINARY),
+      wasmBoilerplate(CLI),
       Layer.mergeAll(
         makeTestFileSystem(files),
         spawner.layer,
@@ -96,6 +97,27 @@ describe("wasmBoilerplate's renderTemplate", () => {
 
     spawner.processes[0]!.finish(0)
     await render
+  })
+
+  it("fails naming the CLI's path, and saying what the entry point says to do, when it can't run it", async () => {
+    const layer = Layer.provide(
+      wasmBoilerplate(CLI),
+      Layer.mergeAll(
+        makeTestFileSystem(),
+        // Every spawn fails, as one of a missing binary does.
+        makeTestSpawner(),
+        Layer.succeed(WasmRuntime, {} as WasmRuntimeShape),
+      ),
+    )
+    const result = await Effect.runPromise(
+      Effect.result(
+        Effect.flatMap(BoilerplateRenderer, (r) => r.renderTemplate("/tpl", "/out", {})),
+      ).pipe(Effect.provide(layer)),
+    )
+    const message = Result.isFailure(result) ? result.failure.message : "rendered"
+    expect(message).toContain(`"${BINARY}"`)
+    expect(message).toContain("Reinstall the test app.")
+    expect(message).not.toContain("just fetch-boilerplate")
   })
 
   it("fails with the CLI's stderr when boilerplate exits non-zero", async () => {
@@ -183,7 +205,7 @@ describe("wasmBoilerplate's single-string renders", () => {
       isReady: Effect.succeed(true),
     }
     return Layer.provide(
-      wasmBoilerplate(BINARY),
+      wasmBoilerplate(CLI),
       Layer.mergeAll(makeTestFileSystem(), makeTestSpawner(), Layer.succeed(WasmRuntime, wasm)),
     )
   }
