@@ -145,13 +145,18 @@ const SHARED_REFERENCES = [
   ["envFrom", "env"],
 ] as const satisfies ReadonlyArray<readonly [SharedKey, Capability]>
 
-/** Whether `block` takes the shared prop `key`: it depends on its class and its effects. */
+/**
+ * Whether `block` takes the shared prop `key`: it depends on its class and
+ * its effects. Every block's `title` names it to an agent (`BlockSummary`);
+ * a `description` shows under a block's header, and a display block draws
+ * itself with none, so it takes one only when it has its own.
+ */
 function takes(block: AnyBlock, key: SharedKey): boolean {
   switch (key) {
     case "title":
-    case "description":
     case "inputsId":
       return true
+    case "description":
     case "autoCollapse":
       return block.class !== "display"
     case "dependsOn":
@@ -608,7 +613,8 @@ class Parse {
       if (key === "id") continue
       // The prop a block's YAML children fill is read only from them.
       const ownsKey = key !== childrenProp && (own === undefined ? !isShared(key) : own.has(key))
-      if (isShared(key) && takes(block, key)) shared[key] = prop.value
+      // A shared prop the block has its own of is a shared one too, as Admonition's `description`.
+      if (isShared(key) && (ownsKey || takes(block, key))) shared[key] = prop.value
       else if (key === GIT_CREDENTIAL_ALIAS && !ownsKey && credentialProp !== undefined) {
         credentialAlias = prop
       } else if (ENV_FROM_ALIASES.has(key) && !ownsKey && takes(block, "envFrom")) {
