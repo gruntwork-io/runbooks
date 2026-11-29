@@ -8,7 +8,7 @@ import { spawnSync } from "node:child_process"
 import path from "node:path"
 import { Effect, Random, Result } from "effect"
 import { fuzzValue } from "./fuzz.ts"
-import type { FuzzConfig } from "./testFile.ts"
+import { type FuzzConfig, FUZZ_LIMITS } from "./testFile.ts"
 
 /** Seeds per range test. */
 const SAMPLES = 40
@@ -393,6 +393,20 @@ describe("list and map", () => {
     const own = draw({ type: "map", count: 1, schema: ["__proto__"] }) as Record<string, object>
     const [entry] = Object.values(own)
     expect(Object.keys(entry ?? {})).toEqual(["__proto__"])
+  })
+
+  it("fit one environment variable at the largest their capped settings draw, as text", () => {
+    // What execve takes in one `NAME=value` and its NUL on Linux (MAX_ARG_STRLEN), as the
+    // engine holds a run's env to it (`RUN_ENV_LIMITS.variableBytes`).
+    const variableBytes = 128 * 1024
+    // A lone minLength at its cap draws items up to 7 characters longer.
+    const largest = { count: FUZZ_LIMITS.count, minLength: FUZZ_LIMITS.length } as const
+    for (const seed of SEEDS.slice(0, 4))
+      for (const type of ["list", "map"] as const) {
+        const value = text({ type, ...largest }, seed)
+        expect(Object.keys(JSON.parse(value) as object)).toHaveLength(FUZZ_LIMITS.count)
+        expect(Buffer.byteLength(`REGION=${value}`) + 1).toBeLessThan(variableBytes)
+      }
   })
 
   it("refuse a maximum below its minimum", () => {

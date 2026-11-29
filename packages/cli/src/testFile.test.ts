@@ -321,6 +321,33 @@ describe("runbook_test.yml", () => {
     })
   })
 
+  it("refuses a fuzz size over its cap at its line, naming the cap, and takes one at the cap", () => {
+    const line = (settings: string) => `        fuzz: { type: string, ${settings} }`
+    const fuzzed = (settings: string) =>
+      decode(
+        `version: 1\ntests:\n  - name: a\n    inputs:\n      config.region:\n${line(settings)}\n`,
+      )
+    /** Where `key` is on line 6, and the path to it. */
+    const at = (key: string, settings: string) =>
+      `runbook_test.yml:6:${line(settings).indexOf(`${key}: `) + 1}: tests[0].inputs["config.region"].fuzz.${key}: `
+    // The caps, as row 3v chose them: 1024 characters or words, 100 items, entries or names.
+    const caps = [
+      ...["length", "minLength", "maxLength", "wordCount", "minWordCount", "maxWordCount"].map(
+        (key) => [key, 1024] as const,
+      ),
+      ...["count", "minCount", "maxCount"].map((key) => [key, 100] as const),
+    ]
+    for (const [key, cap] of caps) {
+      expect([key, fuzzed(`${key}: ${cap}`).message]).toEqual([key, undefined])
+      const over = `${key}: ${cap + 1}`
+      expect(fuzzed(over).message).toContain(`${at(key, over)}at most ${cap}`)
+    }
+    const names = (n: number) =>
+      `schema: [${Array.from({ length: n }, (_, i) => `f${i}`).join(", ")}]`
+    expect(fuzzed(names(100)).message).toBeUndefined()
+    expect(fuzzed(names(101)).message).toContain(`${at("schema", names(101))}at most 100 names`)
+  })
+
   it("refuses a value of the wrong type with its line", () => {
     const { message } = decode(
       "version: 2\nsettings:\n  timeout: 5 minutes\ntests:\n  - name: a\n    env:\n      PORT: 8080\n    inputs:\n      config.region: { fuzz: { type: strng } }\n",
@@ -443,6 +470,22 @@ describe("the JSON Schema for editors", () => {
     [
       "a fuzz configuration with a key it lacks",
       "tests: [{ name: a, inputs: { a.b: { fuzz: { type: int, step: 2 } } } }]\n",
+    ],
+    [
+      "a fuzz length over its cap",
+      "tests: [{ name: a, inputs: { a.b: { fuzz: { type: string, maxLength: 1025 } } } }]\n",
+    ],
+    [
+      "a fuzz word count over its cap",
+      "tests: [{ name: a, inputs: { a.b: { fuzz: { type: words, wordCount: 1025 } } } }]\n",
+    ],
+    [
+      "a fuzz count over its cap",
+      "tests: [{ name: a, inputs: { a.b: { fuzz: { type: list, minCount: 101 } } } }]\n",
+    ],
+    [
+      "a fuzz map schema over its cap",
+      `tests: [{ name: a, inputs: { a.b: { fuzz: { type: map, schema: [${Array.from({ length: 101 }, (_, i) => `f${i}`).join(", ")}] } } } }]\n`,
     ],
     [
       "an assertion missing a key",

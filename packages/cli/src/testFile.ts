@@ -137,12 +137,36 @@ export const FuzzType = Schema.Literals([
  */
 const mayBeEmpty = <S extends Schema.Top>(schema: S) => Schema.optionalKey(Schema.NullOr(schema))
 
+/**
+ * The most a fuzz setting may ask for, refused at its line. At these, a
+ * list as JSON text is under 104 KB and a map without a `schema` under
+ * 105 KB, so either fits the one environment variable a script reads a
+ * value from: 128 KiB on Linux (MAX_ARG_STRLEN), as the engine holds a
+ * run's `env` to it (`RUN_ENV_LIMITS.variableBytes`). Today's defaults
+ * are 8 to 18 characters, 2 to 5 words, and 2 to 5 items.
+ */
+export const FUZZ_LIMITS = {
+  /** Characters in a string, a list item or a map value: `length`, `minLength`, `maxLength`. */
+  length: 1024,
+  /** Words in a `words` value: `wordCount`, `minWordCount`, `maxWordCount`. */
+  wordCount: 1024,
+  /** Items in a list, entries in a map, and names in a map's `schema`: `count`, `minCount`, `maxCount`, `schema`. */
+  count: 100,
+} as const
+
+/** A fuzz size: a whole number from 0 to `most`. */
+const SizeUpTo = (most: number, of: string) =>
+  Count.check(Schema.isLessThanOrEqualTo(most, { message: `at most ${most}, the most ${of}` }))
+const Length = SizeUpTo(FUZZ_LIMITS.length, "characters a fuzz string, list item or map value has")
+const WordCount = SizeUpTo(FUZZ_LIMITS.wordCount, "words a fuzz words value has")
+const ItemCount = SizeUpTo(FUZZ_LIMITS.count, "items or entries a fuzz list or map has")
+
 /** How a fuzz input draws its value. A setting left empty (`max:`) is unset, as the docs say. */
 export const FuzzConfig = Schema.Struct({
   type: FuzzType,
-  length: mayBeEmpty(Count),
-  minLength: mayBeEmpty(Count),
-  maxLength: mayBeEmpty(Count),
+  length: mayBeEmpty(Length),
+  minLength: mayBeEmpty(Length),
+  maxLength: mayBeEmpty(Length),
   pattern: mayBeEmpty(Schema.String),
   prefix: mayBeEmpty(Schema.String),
   suffix: mayBeEmpty(Schema.String),
@@ -155,13 +179,19 @@ export const FuzzConfig = Schema.Struct({
   minDate: mayBeEmpty(Schema.String),
   maxDate: mayBeEmpty(Schema.String),
   format: mayBeEmpty(Schema.String),
-  wordCount: mayBeEmpty(Count),
-  minWordCount: mayBeEmpty(Count),
-  maxWordCount: mayBeEmpty(Count),
-  count: mayBeEmpty(Count),
-  minCount: mayBeEmpty(Count),
-  maxCount: mayBeEmpty(Count),
-  schema: mayBeEmpty(Schema.Array(Schema.String)),
+  wordCount: mayBeEmpty(WordCount),
+  minWordCount: mayBeEmpty(WordCount),
+  maxWordCount: mayBeEmpty(WordCount),
+  count: mayBeEmpty(ItemCount),
+  minCount: mayBeEmpty(ItemCount),
+  maxCount: mayBeEmpty(ItemCount),
+  schema: mayBeEmpty(
+    Schema.Array(Schema.String).check(
+      Schema.isMaxLength(FUZZ_LIMITS.count, {
+        message: `at most ${FUZZ_LIMITS.count} names, the most fields an entry of a fuzz map has`,
+      }),
+    ),
+  ),
 })
 export type FuzzConfig = typeof FuzzConfig.Type
 
