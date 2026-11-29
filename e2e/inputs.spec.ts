@@ -15,6 +15,8 @@ import { expect, test, trust } from "./fixtures.ts"
 
 const testdata = (name: string) =>
   path.join(import.meta.dirname, "..", "blocks", "inputs", "testdata", name)
+/** A runbook of the e2e suite's own (e2e/runbooks). */
+const runbook = (name: string) => path.join(import.meta.dirname, "runbooks", name)
 
 /** Runs a task block and waits for it to be done. */
 async function run(block: Locator) {
@@ -335,6 +337,35 @@ test.describe("Inputs in the window", () => {
       map: '{"team":"platform"}',
       secret_length: "8",
     })
+  })
+
+  test("sensitive number: an unfinished one typed in its password box is nothing yet, not an error; once typed it is the number", async ({
+    launch,
+  }) => {
+    const { page } = await launch({ args: [runbook("sensitive-number")] })
+    const form = page.locator("#runbook-block-secrets")
+    const show = page.locator("#runbook-block-show")
+    const pin = form.getByRole("textbox", { name: "Pin" })
+    const note = form.getByTestId("field-note")
+    await trust(page)
+
+    await pin.pressSequentially("-")
+    // The engine reads changes in order: once it has read the note's, it has read the pin's.
+    await note.getByRole("textbox", { name: "Note" }).fill("second")
+    await expect(note.getByRole("button", { name: "Reset Note to its default" })).toBeVisible()
+    await expect(form.getByTestId("field-pin").locator(".form-error")).toHaveCount(0)
+
+    // Focused again, the box has its caret at the start: "5" goes after the "-".
+    await pin.focus()
+    await pin.evaluate((box: HTMLInputElement) => {
+      box.setSelectionRange(box.value.length, box.value.length)
+    })
+    await page.keyboard.type("5")
+    await expect(pin).toHaveValue("-5")
+    await form.getByRole("button", { name: "Submit" }).click()
+    await expect(form.locator(".block-status")).toHaveText("Done")
+    await run(show)
+    await expectOutputs(show, { pin_plus_one: "-4" })
   })
 
   test("all-types: an options list's popover draws in the window, searches, chooses by keyboard, and the CSP refuses nothing", async ({

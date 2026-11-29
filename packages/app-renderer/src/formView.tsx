@@ -441,10 +441,22 @@ function Control(props: ControlProps) {
   }
 }
 
-/** A number as typed: nothing for an empty or unfinished one ("1.", "-"), as the box reports it. */
+/**
+ * A number as HTML writes one, the only text a number box reports: an
+ * optional "-", digits with an optional fraction or a fraction alone, and
+ * an optional exponent.
+ */
+const NUMBER_TEXT = /^-?(?:\d+(?:\.\d+)?|\.\d+)(?:[eE][-+]?\d+)?$/
+
+/**
+ * The number typed text holds, read as a number box reads it: nothing for
+ * empty text, an unfinished number ("-", "1.", "1e") or text that is not
+ * one. The one reading of typed number text, for the number box and for a
+ * sensitive number's password box, which reports what is typed as it is.
+ */
 const numberIn = (text: string, parse: (text: string) => number): number | "" => {
-  const number = text === "" ? Number.NaN : parse(text)
-  return Number.isNaN(number) ? "" : number
+  const number = NUMBER_TEXT.test(text) ? parse(text) : Number.NaN
+  return Number.isFinite(number) ? number : ""
 }
 
 /**
@@ -486,8 +498,9 @@ function NumberBox({
 
 /**
  * A sensitive field: a password box holding what the person typed, never the
- * engine's value. It says when the engine holds one. A number is sent as
- * one once it reads as one. A sensitive true/false, list or map has no box.
+ * engine's value. It says when the engine holds one. A number is read as a
+ * number box reads one (numberIn). A sensitive true/false, list or map has
+ * no box.
  */
 function SecretControl({ id, field, onChange }: ControlProps) {
   const [typed, setTyped] = useState("")
@@ -508,9 +521,9 @@ function SecretControl({ id, field, onChange }: ControlProps) {
           onChange={(event) => {
             const text = event.target.value
             setTyped(text)
-            const number = Number(text)
             const numeric = field.type === "int" || field.type === "float"
-            onChange(numeric && text.trim() !== "" && Number.isFinite(number) ? number : text)
+            // As the field's number box would read it, were it not sensitive.
+            onChange(numeric ? numberIn(text, parseFloat) : text)
           }}
         />
       )
