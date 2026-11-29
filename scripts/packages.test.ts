@@ -64,7 +64,8 @@ describe("the packages", () => {
 })
 
 /**
- * The window reads the core's protocol only, and the blocks' view map only.
+ * The window reads the core's protocol only, the blocks' view map only, and
+ * the UI kit.
  * Each line of a probe file imports one export; the probe compiles as part of
  * app-renderer, with its options and references, from a folder under
  * node_modules/.tmp, where `effect` and `react` resolve as they do for the
@@ -74,6 +75,7 @@ describe("app-renderer's imports", () => {
   const IMPORTS = [
     { line: 'export type { EventEnvelope } from "@runbooks/core/protocol"', allowed: true },
     { line: 'export type { ViewProps } from "@runbooks/blocks/views"', allowed: true },
+    { line: 'export type { Button } from "@runbooks/ui/button"', allowed: true },
     { line: 'export type { Effect } from "effect"', allowed: true },
     { line: 'export type { ReactNode } from "react"', allowed: true },
     { line: 'export type { EngineClient } from "@runbooks/core/inProcess"', allowed: false },
@@ -84,7 +86,7 @@ describe("app-renderer's imports", () => {
     },
   ]
 
-  it("compile for the protocol, the views, effect and React, and for no other package export", async () => {
+  it("compile for the protocol, the views, the kit, effect and React, and for no other package export", async () => {
     const renderer = path.join(ROOT, PACKAGES["app-renderer"].dir)
     const { references = [] } = await read(path.join(PACKAGES["app-renderer"].dir, "tsconfig.json"))
     mkdirSync(path.join(ROOT, "node_modules", ".tmp"), { recursive: true })

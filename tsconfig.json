@@ -8,6 +8,7 @@
     { "path": "./scripts/plugins" },
     { "path": "./blocks/core" },
     { "path": "./blocks" },
+    { "path": "./packages/ui" },
     { "path": "./packages/core" },
     { "path": "./packages/platform-node" },
     { "path": "./packages/cli" },
