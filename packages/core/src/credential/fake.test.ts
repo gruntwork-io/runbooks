@@ -62,9 +62,13 @@ const config = (environment: Record<string, string> = {}): ProviderConfig => ({
 /** Runs `use` on the fake's provider, with the block's state folder made, on the test clock. */
 const withFake = <A, E>(
   use: (provider: CredentialProvider, fs: FileSystemShape) => Effect.Effect<A, E, Scope.Scope>,
-  options: { readonly script?: FakeScript; readonly environment?: Record<string, string> } = {},
+  options: {
+    readonly script?: FakeScript
+    readonly environment?: Record<string, string>
+    readonly files?: Record<string, string>
+  } = {},
 ): Promise<A> => {
-  const fs = testFileSystem({}, [])
+  const fs = testFileSystem({ ...options.files }, [])
   Effect.runSync(fs.mkdir(STATE, { recursive: true, mode: 0o700 }))
   return Effect.runPromise(
     Effect.scoped(
@@ -280,6 +284,44 @@ describe("the fake credential plugin", () => {
       Option.some(["fake-cli@example.com", "cli"]),
       Option.none(),
     ])
+  })
+
+  it("detects a login in the file the environment names under the token's name with _FILE, after the token itself", async () => {
+    const env = { kind: "env", prefix: Option.none() } as const
+    const prefixed = { kind: "env", prefix: Option.some("CI_") } as const
+    const found = await withFake(
+      (provider) =>
+        Effect.all([
+          provider.detect([env], NONE),
+          provider.detect([prefixed], NONE),
+          kindOf(provider.detect([{ kind: "env", prefix: Option.some("GONE_") }], NONE)),
+        ]),
+      {
+        environment: {
+          FAKE_TOKEN_FILE: "/home/u/.fake/token",
+          CI_FAKE_TOKEN: "fake-browser-token-0001",
+          CI_FAKE_TOKEN_FILE: "/home/u/.fake/token",
+          GONE_FAKE_TOKEN_FILE: "/home/u/.fake/gone",
+        },
+        // As `echo` writes it, with a newline.
+        files: { "/home/u/.fake/token": "fake-cli-token-0001\n" },
+      },
+    )
+    const [inFile, inVariable, gone] = found
+    expect(
+      [inFile, inVariable].map((detected) =>
+        Option.map(detected, ({ identity, source }) => [
+          identity.principal,
+          identity.method,
+          source,
+        ]),
+      ),
+    ).toEqual([
+      Option.some(["fake-cli@example.com", "tokenFile", "env"]),
+      Option.some(["fake-browser@example.com", "env", "env"]),
+    ])
+    // A variable that names no file is a mistake, not a source with no login.
+    expect(gone).toBe("accessDenied")
   })
 
   it("lists the targets the login may reach at each level, under a parent, and selects one", async () => {
