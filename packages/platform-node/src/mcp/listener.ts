@@ -145,7 +145,10 @@ async function answer(
   }
 }
 
-/** Listens on 127.0.0.1 until the scope closes, which ends every call in flight. */
+/** The address the listener binds: loopback, which nothing off this machine reaches. */
+const LOOPBACK = "127.0.0.1"
+
+/** Listens on LOOPBACK until the scope closes, which ends every call in flight. */
 const serve = (options: ListenOptions) =>
   Effect.acquireRelease(
     Effect.callback<
@@ -168,7 +171,7 @@ const serve = (options: ListenOptions) =>
       server.once("error", (error) =>
         resume(Effect.fail(new ListenFailed({ message: error.message }))),
       )
-      server.listen(options.port, "127.0.0.1", () => resume(Effect.succeed({ server, close })))
+      server.listen(options.port, LOOPBACK, () => resume(Effect.succeed({ server, close })))
     }),
     ({ close }) => Effect.promise(close),
   )
@@ -204,9 +207,11 @@ export const listen = (
 ): Effect.Effect<AgentEndpoint, ListenFailed, Scope.Scope> =>
   Effect.gen(function* () {
     const { server } = yield* serve(options)
-    const { port } = server.address() as AddressInfo
+    // The address the server is bound to, not the one it was asked for, so
+    // the files name where it listens.
+    const { address, port } = server.address() as AddressInfo
     const headers = { Authorization: `Bearer ${options.token}` }
-    const endpoint: AgentEndpoint = { url: `http://127.0.0.1:${port}${MCP_PATH}`, headers }
+    const endpoint: AgentEndpoint = { url: `http://${address}:${port}${MCP_PATH}`, headers }
     yield* Effect.acquireRelease(
       Effect.andThen(
         writePrivate(path.join(options.userData, HEADERS_FILE), `${JSON.stringify(headers)}\n`),
