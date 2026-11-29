@@ -398,9 +398,14 @@ jobs:
             echo "CI failed: the Stack tip job did not decide whether this run tests."
             exit 1
           fi
-          if [ "$TESTED" != true ]; then
+          # Covered only on a whole decision: run=false and the line naming the tip.
+          if [ "$TESTED" = false ] && [ -n "$COVERED_BY" ]; then
             echo "$COVERED_BY"
             exit 0
+          fi
+          if [ "$TESTED" != true ]; then
+            echo "CI failed: the Stack tip job gave run='$TESTED', neither true nor false with a covered-by line."
+            exit 1
           fi
           for result in "$LINT_RESULT" "$UNIT_RESULT" "$BUILD_RESULT" "$PLUGINS_RESULT" "$E2E_RESULT" "$RUNBOOKS_RESULT" "$RUNBOOKS_APP_RESULT" "$DOCS_RESULT"; do
             if [ "$result" != "success" ] && [ "$result" != "skipped" ]; then
