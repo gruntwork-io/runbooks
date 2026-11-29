@@ -152,6 +152,8 @@ A repository's own config can name commands that git runs: `core.fsmonitor` is r
 
 They are passed through the environment, after any git config the block's variables pass, so they win over the folder's config and over the block's own variables.
 
+For a local checkout, the block first reads the config git finds in the folder, and turns off each command the checkout's own config names: its hooks (`core.hooksPath` is your own, or none), a filter's `clean`, `smudge` and `process` (the filter is then required, so git refuses a file that needs it rather than reading it without), a signing program, and a credential helper (yours stay). Your own global and system config still applies. If git can't read the checkout's config, the run fails before any other git runs there.
+
 ## Props
 
 ### Required props

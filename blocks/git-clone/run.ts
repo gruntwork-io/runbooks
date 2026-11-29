@@ -1,9 +1,12 @@
 /**
  * GitClone's run, with the git Runbooks runs for it. Every git it starts
- * runs with the run's environment through `gitSpawnEnv`, so a repository's
- * own config can name no command git runs (`core.fsmonitor=false`), a
- * folder that only looks like a repository is never opened as one
- * (`safe.bareRepository=explicit`), and git never waits on a prompt.
+ * runs with the run's environment through `gitSpawnEnv`, so no fsmonitor
+ * command runs (`core.fsmonitor=false`), a folder that only looks like a
+ * repository is never opened as one (`safe.bareRepository=explicit`), and
+ * git never waits on a prompt. A clone makes a new repository, with no
+ * config of its own; a local checkout's git runs through `gitSpawnEnvIn`,
+ * which reads the checkout's config first, so no hook, filter or other
+ * command that config names runs.
  *
  * - A clone: the URL is checked first, then the folder it goes in, which
  *   the engine resolved inside the working folder. A folder already there
@@ -29,6 +32,7 @@ import { buildCloneSteps, normalizeRepoPath } from "@runbooks/core/domain/git/cl
 import {
   SAFE_BARE_REPOSITORY_GIT_VERSION,
   gitSpawnEnv,
+  gitSpawnEnvIn,
   resolveSshCommand,
 } from "@runbooks/core/domain/git/env"
 import { DEFAULT_GITHUB_HOST, tryNormalizeGitHubHost } from "@runbooks/core/domain/git/github-host"
@@ -396,9 +400,9 @@ const checkout = (
     Effect.gen(function* () {
       const folder = input.paths.clone
       const written = textOf(input.values, FIELD.localCheckout)
-      const env = gitSpawnEnv(revealed(input.env))
+      const inherited = revealed(input.env)
       // Before any git looks at the folder.
-      yield* requireSafeGit(env)
+      yield* requireSafeGit(gitSpawnEnv(inherited))
       const fs = yield* FileSystem
       const stat = yield* fs
         .stat(folder)
@@ -408,6 +412,13 @@ const checkout = (
           ),
         )
       if (!stat.isDirectory) return yield* failed(`${written} is a file, not a checkout's folder.`)
+      // The checkout's config, read first: no git that runs in it runs a
+      // hook, filter or other command that config names.
+      const env = yield* gitSpawnEnvIn(folder, inherited).pipe(
+        Effect.mapError(() =>
+          failed(`git could not read the config in ${written}, so Runbooks can't run git there.`),
+        ),
+      )
       const real = yield* fs.realpath(folder).pipe(Effect.orElseSucceed(() => folder))
       const top = yield* gitQuery(["-C", folder, "rev-parse", "--show-toplevel"], env).pipe(
         Effect.map(({ exitCode, stdout }) =>
