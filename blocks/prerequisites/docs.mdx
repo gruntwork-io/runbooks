@@ -1,0 +1,251 @@
+---
+title: <Prerequisites>
+---
+
+The `<Prerequisites>` block lists the tools a runbook needs and checks that each one is installed: on PATH, at the version the runbook asks for, and able to run. It lists each tool with its install hint, and the command it runs to read the tool's version, so the user sees what the check runs before they trust the runbook.
+
+Put it near the top of the runbook, before the blocks that use the tools.
+
+## Basic usage
+
+````mdx
+<Prerequisites id="tools" title="Tools this runbook needs">
+
+```yaml
+tools:
+  - git
+  - name: tofu
+    version: ">= 1.6"
+    install: "[Install OpenTofu](https://opentofu.org/docs/intro/install/)"
+  - name: gh
+    description: Opens the pull request at the end of the runbook.
+    optional: true
+    install: Run `brew install gh`.
+```
+
+</Prerequisites>
+````
+
+The block lists the tools. When the user clicks **Check the tools**, it looks for each one, and says how the check went: every tool installed, only optional ones missing (a warning), or a required one missing or out of date (a failure). The log has a line for each tool: where it is and the version it read, or what is wrong.
+
+## vs. Check
+
+A [Check](/authoring/blocks/check/) can test anything, but you write the script, including the version comparison and the message for each tool. A Prerequisites block takes a list of tools and does the rest: it finds each one as a script would, compares versions, and logs each tool's result. It runs no script of yours: what it runs is the tool list, which the block shows.
+
+## Props
+
+### Required props
+
+- `id` (string): unique identifier for this block.
+- `title` (string): heading shown in the block. Supports inline markdown. A `<Prerequisites>` without one, or with a blank one, is a configuration error, and the block can't run.
+
+### Optional props
+
+- `description` (string): text shown under the title. Supports inline markdown.
+- `autoCollapse` (boolean): whether the block folds down to its title once it's done. Defaults to `false`. See [Folding done blocks](/authoring/blocks/#folding-done-blocks).
+- `successMessage` (string): message shown when every tool is installed. Default "The tools this runbook needs are installed." Supports inline markdown.
+- `warnMessage` (string): message shown when only optional tools are missing or out of date. Default "The required tools are installed. Some optional ones are missing or out of date." Supports inline markdown.
+- `failMessage` (string): message shown when a required tool is missing or out of date. Default "Install or update the tools the log names, then check again." Supports inline markdown.
+- `runningMessage` (string): message shown while the check runs. Default "Checking the tools...". Supports inline markdown.
+- `envFrom` (string | string[]): ID of a block, or an array of IDs, whose variables the check runs with, such as a Command that installs a tool and writes its folder to `PATH` in `$RUNBOOK_ENV`. Later IDs override earlier ones. The block can't run until each one is done. See [Tools a runbook installs](#tools-a-runbook-installs).
+- `env` (object): environment variables the check runs with, by name, such as `env={{ PATH: "/opt/tools/bin:/usr/bin:/bin" }}`. Each value can read inputs and block outputs.
+- `inputsId` (string | string[]): ID of an [Inputs](/authoring/blocks/inputs/) block whose values `env` and the tool list's text can read.
+- `dependsOn` (string | string[]): ID of a block, or an array of IDs, that must be done before the check can run.
+
+### The tool list
+
+The block's content is a YAML code fence with a `tools:` list, and nothing else. Each entry is a tool's name, a map with these keys, or an [`anyOf` list](#alternatives) of tools any one of which will do:
+
+| Key | Description |
+|-----|-------------|
+| `name` | Required. The command to look for on PATH, such as `tofu`. It starts with a letter or digit, and has only letters, digits, `.`, `_`, `+` and `-`, so it can't be a path. |
+| `description` | What the runbook uses the tool for. |
+| `version` | The versions the runbook works with, such as `">= 1.6"`. See [Version constraints](#version-constraints). Quote it: YAML reads an unquoted `1.10` as the number 1.1. |
+| `versionArgs` | The arguments that make the tool print its version, as a list such as `[version, --client]`, or a string that is split at spaces. Defaults to `--version` for a tool with a `version`. Give it to a tool without a `version` to publish the version it prints and to check that the tool runs. The arguments run as written: one that reads a value, such as `{{ .inputs.context }}`, is a configuration error. A template that is the tool's own, such as `--format "{{ .Client.Version }}"` for `docker version`, is kept as written. |
+| `install` | How to install the tool. |
+| `optional` | `true` for a tool the runbook can do without. A missing or outdated optional tool makes the check warn. Default `false`. |
+
+The block shows a tool's `description` and `install` as text. A value they read, such as `{{ .inputs.mirror }}`, is filled in, and waiting for it doesn't hold the check back.
+
+Every mistake in the list, such as a key that isn't one of these or a version constraint Runbooks can't read, is a configuration error at its own line, and the block can't run.
+
+### Alternatives
+
+When any one of several tools will do, list them under `anyOf`. A runbook that opens a pull request with `gh` on GitHub, or a merge request with `glab` on GitLab, needs only the one for the user's Git host:
+
+```yaml
+tools:
+  - git
+  - anyOf:
+      - name: gh
+        install: "[Install the GitHub CLI](https://cli.github.com/)"
+      - name: glab
+        install: "[Install the GitLab CLI](https://gitlab.com/gitlab-org/cli#installation)"
+    description: Opens the pull request on GitHub, or the merge request on GitLab.
+```
+
+The block shows the tools under **Any one of these**. The check meets the list when it finds one of them, at the right version if that tool has a `version`. The log says of the others that the tool it found is installed instead.
+
+Each tool under `anyOf` is a name or a map with the keys above, except `optional`. The `anyOf` entry itself has:
+
+| Key | Description |
+|-----|-------------|
+| `anyOf` | Required. The tools, two or more. A list can't hold another `anyOf` list. |
+| `description` | What the runbook uses the tools for. |
+| `optional` | `true` when the runbook can do without all of them. A list none of whose tools is found then makes the check warn. Default `false`. |
+
+Each tool in the list publishes its own [outputs](#outputs), so a later block can tell which one is installed from the `<tool>_path` that isn't empty:
+
+```mdx
+<Command
+  id="open-pr"
+  env={{ GH_CLI_PATH: "{{ .outputs.tools.gh_path }}" }}
+  command={`if [ -n "$GH_CLI_PATH" ]; then
+  gh pr create --fill
+else
+  glab mr create --fill
+fi`}
+/>
+```
+
+## How the check works
+
+When the user clicks **Check the tools**, Runbooks:
+
+1. Looks for each tool on PATH, with the check's environment and working directory, the way a script finds a command (`type -P` in bash). Only an executable file counts, not a shell function or alias.
+2. Runs each tool it found that has a `version` or `versionArgs`, with its version arguments, at most four at once. Each tool gets 15 seconds. A tool whose version command exits with a non-zero code, or doesn't finish, is broken, whatever it printed. A version manager's shim, such as mise's, can be on PATH and still fail to run a tool, and its error can name a version.
+3. Reads the first version number in what each tool that ran printed, on stdout or stderr. A version number is two or more numbers joined by dots, such as `1.8.2`.
+4. Compares each version with the tool's constraint.
+
+The check runs only when the user clicks **Check the tools**. Opening the runbook runs nothing, and neither does resuming its [session](/commands/sessions/). While the check runs, **Cancel** stops it.
+
+### What it runs
+
+The check runs no script of the runbook's. Bash looks the tools up with a script of Runbooks' own, which takes the tool names as its arguments, then runs each tool at the path it found with the tool's `versionArgs` as its arguments, and nothing else. So it runs only what the tool list says, which is part of the runbook you trust. The block shows each tool's version command, such as `kubectl version --client`, before you trust the runbook, and the [trust warning](/security/execution-model/#trust-warning) names each Prerequisites block among the blocks that may run commands and scripts on your computer.
+
+A tool's `versionArgs` can run more than a version check: `name: bash` with `versionArgs: [-c, "…"]` runs that script. The block shows it as `bash -c '…'`, so read the commands it shows before you trust a runbook.
+
+### The log
+
+The log has a line for each tool, tagged `[INFO]` when it's found, `[WARN]` when an optional one isn't, and `[ERROR]` when a required one isn't: where it found the tool and the version it read, or what went wrong. When a tool printed no version number, the log quotes the first line it printed. For a broken tool, it quotes the first three lines it printed. The last line sums the check up.
+
+A tool with neither `version` nor `versionArgs` is only looked for on PATH, since not every tool takes `--version`. To check that such a tool runs, give it `versionArgs`, such as `-V` for `ssh`.
+
+### Version constraints
+
+`version` takes the syntax of OpenTofu's `required_version`:
+
+| Constraint | Versions |
+|------------|----------|
+| `1.6.0` or `= 1.6.0` | Exactly 1.6.0 |
+| `!= 1.6.0` | Any but 1.6.0 |
+| `> 1.6`, `>= 1.6`, `< 2.0`, `<= 2.0` | Newer or older than the version |
+| `~> 1.6` | 1.6 or newer, up to but not including 2.0: only the last number given can go up |
+| `~> 1.6.2` | 1.6.2 or newer, up to but not including 1.7 |
+
+Separate conditions with commas to require all of them, as in `">= 1.6, < 2.0"`. Versions compare number by number, and a missing number counts as 0, so `1.6` is the same version as `1.6.0`. Only the numbers count: a tool that prints `1.7.0-beta1` is at version 1.7.0, and a constraint can't name a pre-release.
+
+### Status
+
+A tool is one of:
+
+- **Found**: on PATH, at a version that meets its constraint if it has one.
+- **Missing**: not on PATH.
+- **Wrong version**: on PATH, at a version that doesn't meet its constraint.
+- **Unknown version**: on PATH, and its version command succeeded, but it printed no version number to compare with its `version`. The log quotes what it printed.
+- **Broken**: on PATH, but its version command exited with a non-zero code, didn't finish within 15 seconds, or couldn't run. The log quotes what it printed.
+
+The block succeeds when every tool is found, counting an `anyOf` list as found when one of its tools is. It warns when only optional tools or lists aren't found. A required one that isn't found fails it, and the block's error names the tools to install or update.
+
+## Tools a runbook installs
+
+The check looks on the PATH it runs with: the environment Runbooks started with, the variables of the blocks it names in `envFrom`, and its own `env`. It doesn't read PATH again from your login shell. So when a block installs a tool, have it put the tool's folder on PATH in `$RUNBOOK_ENV`, and name that block in the Prerequisites block's `envFrom`:
+
+````mdx
+<Command
+  id="install-tools"
+  command={`mkdir -p bin
+curl -fsSL https://example.com/tool -o bin/tool && chmod +x bin/tool
+echo "PATH=$PWD/bin:$PATH" >> "$RUNBOOK_ENV"`}
+/>
+
+<Prerequisites id="tools" title="Tools this runbook needs" envFrom={["install-tools"]}>
+
+```yaml
+tools:
+  - name: tool
+    version: ">= 1.0"
+```
+
+</Prerequisites>
+````
+
+A tool you install yourself while Runbooks is open, into a folder only a new shell's PATH has, isn't found until you restart Runbooks.
+
+## Outputs
+
+A check that succeeds or warns publishes outputs for later blocks:
+
+| Output | Value |
+|--------|-------|
+| `<tool>_path` | Where the tool is, or empty when it isn't on PATH |
+| `<tool>_version` | The version the check read, or empty when it couldn't read one. Only for a tool with a `version` or `versionArgs`. |
+| `<tool>_error` | How the tool's version command failed, or empty when it ran. Only for a tool with a `version` or `versionArgs`. |
+
+Each of a tool's outputs is published, empty when it doesn't apply, so a block that reads one runs whether the tool was found or not. To tell, test it in the script, as in `[ -n "$TOFU_VERSION" ]`.
+
+`<tool>` is the tool's name with each character that isn't a letter, a digit or `_` turned into `_`, so `session-manager-plugin` publishes `session_manager_plugin_path`. A name that starts with a digit gets a `_` in front. Two tools whose names come out the same, such as `docker-compose` and `docker_compose`, are a configuration error.
+
+```mdx
+<Command
+  id="show-tofu"
+  env={{ TOFU_VERSION: "{{ .outputs.tools.tofu_version }}" }}
+  command='echo "Using tofu $TOFU_VERSION"'
+/>
+```
+
+A check that fails publishes no outputs, so the blocks that read them wait, as they do for a failed Check. See [Block outputs](/authoring/inputs-and-outputs/#block-outputs).
+
+## Run order
+
+Other blocks can name a Prerequisites block in `dependsOn`, so they can't run until its check succeeds or warns:
+
+```mdx
+<Command id="deploy" dependsOn="tools" command="tofu apply" />
+```
+
+The check runs commands, so it can't start while an `exclusive` block runs, and an `exclusive` block can't start while the check runs. See [Run order](/authoring/blocks/command/#run-order).
+
+## Instruction mode
+
+In [instruction mode](/intro/instruction-mode/), the block lists the tools with their version constraints and every install hint, and shows commands that check them: the version command of each tool the block reads a version of, and `command -v <name>` for the others. An `anyOf` list's commands are on one line, joined with `||`, so the line succeeds when any of its tools is installed.
+
+## Testing
+
+`runbooks test` checks the tools the same way, on the PATH the test runs with: the environment `runbooks test` started with, the test's `env`, and what the blocks named in `envFrom` exported. The step's status is the check's: `success` when every tool is found, `warn` when only optional ones aren't, and `fail` when a required one isn't.
+
+```yaml
+tests:
+  - name: tools
+    steps:
+      - block: tools
+        expect: success
+        assertions:
+          - type: output_matches
+            block: tools
+            output: tofu_version
+            pattern: ^1\.
+```
+
+## What changed
+
+- The block needs a `title`. Before, it defaulted to "Tools this runbook needs".
+- The check doesn't read PATH again from your login shell when a tool is missing. A block that installs a tool puts its folder on PATH through `$RUNBOOK_ENV`, and the check names it in `envFrom`. Before, the check read PATH again and added the new folders to the session's PATH.
+- The check runs with the environment Runbooks started with, the variables of the blocks it names in `envFrom`, and its own `env`. Before, it ran with the session's environment, which held every variable earlier blocks exported.
+- The block shows each tool's version command, before the runbook is trusted. Before, the commands showed only in instruction mode.
+- An argument in `versionArgs` that reads a value is a configuration error. Before, it reached the tool as text.
+- Every mistake in the tool list is reported, each at its own line. Before, the block showed the first.
+- Each of a tool's outputs is published, empty when it doesn't apply: `<tool>_version` and `<tool>_error` for each tool with a `version` or `versionArgs`. Before, `<tool>_version` was published only for a tool found on PATH, and `<tool>_error` only for a broken tool, so a block that read one waited.
+- The block lists the tools, with every install hint, and the command it runs for each, and the log says each tool's result. Before, the block marked each tool found, missing or broken, with its version and path, and showed an install hint only for a tool with a problem.
+- The button says **Check the tools**, in place of **Check** and **Check again**. The default `failMessage` points at the log, in place of the tools marked below.
+- `description` and `install` show as text. Before, they supported inline markdown.
