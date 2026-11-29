@@ -5,7 +5,9 @@
  * engine renders it (`preview`), so the view draws what the engine last
  * sent:
  *
- * - before trust, nothing is rendered: the box says so;
+ * - before trust, nothing is rendered: the box says so. Instruction mode
+ *   asks for no trust, so there it says the file renders only in a
+ *   session trusted before, and draws the template as written;
  * - waiting, it says what for, each block a link to it (`blockers`);
  * - rendering, and failed, with the template's error, the boxes today's
  *   app shows;
@@ -13,11 +15,13 @@
  * - took too long, or too large to render, a box that says so.
  *
  * A display block's view is its whole body. A task's (`generateFile`)
- * draws above its Generate button and the files it wrote. It gets none of
- * its props: everything it shows is in `preview`.
+ * draws above its Generate button and the files it wrote. Everything it
+ * shows of the file is in `preview`: of its props, it reads only the
+ * template, to draw as written in instruction mode.
  */
 import type { ReactNode } from "react"
 import type { ShownView } from "@runbooks/core/protocol"
+import type { DisplayProps } from "./block.ts"
 
 type PreviewView = NonNullable<ShownView["preview"]>
 type Blockers = Extract<PreviewView, { readonly _tag: "Waiting" }>["by"]
@@ -164,19 +168,45 @@ function Shown({
   }
 }
 
+/** Before trust: what to do to see the file, or in instruction mode, which asks for no trust, its template. */
+function Untrusted({
+  template,
+  instructionMode,
+}: {
+  readonly template: string | undefined
+  readonly instructionMode: boolean
+}) {
+  if (!instructionMode) return <Note>Trust this runbook to see this file rendered.</Note>
+  return (
+    <>
+      <Note>
+        Instruction mode renders this file only in a session you trusted before. Its template, as
+        written:
+      </Note>
+      {template === undefined ? null : <FileText text={template} />}
+    </>
+  )
+}
+
 export function TemplateInlineView({
+  props,
   preview,
   blockers,
+  instructionMode = false,
 }: {
+  /** The block's props, of which the view reads only the template (`ViewProps.props`). */
+  readonly props?: Partial<Pick<DisplayProps, "template">>
   /** The file as the engine last rendered it: `blocks/views.ts`'s `ViewProps.preview`. Absent before trust. */
   readonly preview?: ShownView["preview"]
   /** The frame's "Waiting for:" list: `ViewProps.blockers`. */
   readonly blockers?: (by: Blockers) => ReactNode
+  /** Whether the window is in instruction mode: `ViewProps.instructionMode`. */
+  readonly instructionMode?: boolean
 }) {
   return (
     <div className="template-inline">
       {preview === undefined ? (
-        <Note>Trust this runbook to see this file rendered.</Note>
+        <Untrusted template={props?.template} instructionMode={instructionMode} />
       ) : (
         <Shown preview={preview} blockers={blockers} />
       )}
