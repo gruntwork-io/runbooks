@@ -13,6 +13,7 @@ import {
   accountCases,
   type ContractDetection,
   type ContractNamedSignIn,
+  type ContractSignIn,
   ContractScenarios,
   type CredentialSubject,
   decodeScenarios,
@@ -45,6 +46,8 @@ type Fault =
   | "removesHomeFile"
   | "quotesSecret"
   | "diesQuotingSecret"
+  | "ignoresPins"
+  | "unmetUnnamed"
 
 const INFO: ProviderInfo = {
   methods: [
@@ -120,9 +123,21 @@ const scripted =
           }
           return Option.none()
         }),
-      signIn: (method, fields) =>
+      signIn: (method, fields, constraints) =>
         Stream.fromEffect(
-          Effect.sync(() => {
+          Effect.gen(function* () {
+            // Its one login is at no pin, and meets no requirement.
+            if (Object.keys(constraints.pins).length > 0 && !has("ignoresPins"))
+              return yield* new CredentialError({
+                kind: "pinMismatch",
+                message: "Its login is at no pin.",
+              })
+            if (constraints.requirements.length > 0)
+              return yield* new CredentialError({
+                kind: "requirementNotMet",
+                message: "Its login meets no requirement.",
+                ...(has("unmetUnnamed") ? {} : { unmet: constraints.requirements }),
+              })
             typed.push(
               Object.fromEntries(
                 Object.entries(fields).map(([name, value]) => [name, Redacted.value(value)]),
@@ -282,16 +297,36 @@ const WITH_FILE: ContractNamedSignIn = {
   files: { ".p/token": "another-token-0002\n" },
 }
 
+/** A sign-in at a pin the scripted provider's login is not at. */
+const PIN_MISMATCH: ContractSignIn = {
+  method: "token",
+  fields: { token: SECRET },
+  pins: { account: "999" },
+}
+
+/** A sign-in with a requirement the scripted provider's login does not meet. */
+const REQUIREMENT_NOT_MET: ContractSignIn = {
+  method: "token",
+  fields: { token: SECRET },
+  requirements: [{ kind: "scopes", scopes: ["admin"] }],
+}
+
+/** The account every scenario here has, but for the pin and requirement cases. */
+const BASE_ACCOUNT = {
+  signIn: { method: "token", fields: { token: SECRET } },
+  expired: { method: "token", fields: { token: SECRET } },
+  secretNames: ["P_TOKEN"],
+}
+
 const scenariosWith = (
   account: Partial<NonNullable<ContractScenarios["account"]>>,
 ): ContractScenarios => ({
   invalidSignIns: [],
   waitingSignIn: { method: "token", fields: {} },
   account: {
-    signIn: { method: "token", fields: { token: SECRET } },
-    pinMismatch: { method: "token", fields: { token: SECRET } },
-    expired: { method: "token", fields: { token: SECRET } },
-    secretNames: ["P_TOKEN"],
+    ...BASE_ACCOUNT,
+    pinMismatch: PIN_MISMATCH,
+    requirementNotMet: REQUIREMENT_NOT_MET,
     ...account,
   },
 })
@@ -327,6 +362,8 @@ describe("the contract suite's account cases", () => {
       "detects the variable",
       "detects the token file",
       "detects a block's outputs",
+      "answers pinMismatch for a pin the login cannot reach",
+      "answers requirementNotMet, saying what is unmet",
     ])
     const problems: Array<readonly [string, ReadonlyArray<string>]> = []
     for (const each of cases) problems.push([each.name, await each.problems()])
@@ -336,6 +373,43 @@ describe("the contract suite's account cases", () => {
       environment: { HOME, PATH: "/usr/bin", P_TOKEN_FILE: `${HOME}/.p/token` },
       files: { [`${HOME}/.p/token`]: { content: `${SECRET}\n`, mode: 0o600 } },
     })
+  })
+
+  it("register the pin case and the requirement case only when the scenarios give them", () => {
+    const namesWith = (account: {
+      readonly pinMismatch?: ContractSignIn
+      readonly requirementNotMet?: ContractSignIn
+    }) =>
+      accountCases(
+        subjectOf([], { ...scenariosWith({}), account: { ...BASE_ACCOUNT, ...account } }).subject,
+      )
+        .map((each) => each.name)
+        .filter((name) => name.startsWith("answers "))
+    expect(namesWith({})).toEqual([])
+    expect(namesWith({ pinMismatch: PIN_MISMATCH })).toEqual([
+      "answers pinMismatch for a pin the login cannot reach",
+    ])
+    expect(namesWith({ requirementNotMet: REQUIREMENT_NOT_MET })).toEqual([
+      "answers requirementNotMet, saying what is unmet",
+    ])
+  })
+
+  it("reports a provider that signs in at pins its login cannot reach, or names nothing unmet", async () => {
+    const scenarios = scenariosWith({})
+    expect(
+      await problemsOf(
+        "answers pinMismatch for a pin the login cannot reach",
+        ["ignoresPins"],
+        scenarios,
+      ),
+    ).toEqual(["the sign-in succeeded at pins its login cannot reach"])
+    expect(
+      await problemsOf(
+        "answers requirementNotMet, saying what is unmet",
+        ["unmetUnnamed"],
+        scenarios,
+      ),
+    ).toEqual(["requirementNotMet named nothing unmet"])
   })
 
   it("runs the fake's scenarios: every detection path and sign-in it has", () => {
