@@ -20,7 +20,8 @@
  * before it is fetched, and one outside the template's folder, which
  * Runbooks did not read: the `<Template>` block renders from a copy of that
  * folder's files alone. A refusal quotes what the template says, never a
- * value, which may be sensitive.
+ * value, which may be sensitive, and a template-url with its userinfo and
+ * each query value redacted (`redactedUrl`), where a credential may be.
  */
 import path from "node:path"
 import { Effect, Predicate, Stream } from "effect"
@@ -175,6 +176,39 @@ function isLocal(url: string, templateFolder: string): boolean {
 }
 
 const refused = (message: string) => new RenderError({ message })
+
+/** A forced getter (`git::`) and a scheme (`https://`), which a quoted url keeps. */
+const URL_LEAD = /^(?:[A-Za-z0-9]+::)?(?:[A-Za-z][A-Za-z0-9+.-]*:\/\/)?/
+
+/** `query`'s parameters, each value `<redacted>`: a part with no `=` is all value. */
+const redactedQuery = (query: string): string =>
+  query
+    .split("&")
+    .map((part) =>
+      part === "" ? part : part.includes("=") ? `${part.split("=")[0]}=<redacted>` : "<redacted>",
+    )
+    .join("&")
+
+/**
+ * `url`, a template-url as written, as a refusal quotes it: everything
+ * before its last `@` is `<redacted>@`, and after its first `?` each
+ * parameter's value is `<redacted>`. A token may be the userinfo
+ * (`x-access-token:…@`), and go-getter reads credentials from the query
+ * (`sshkey`, `aws_access_key_secret`, a signed URL's signature). Where a `?`
+ * comes before that `@`, all after the `@` is the query.
+ */
+function redactedUrl(url: string): string {
+  const lead = URL_LEAD.exec(url)?.[0] ?? ""
+  const rest = url.slice(lead.length)
+  const at = rest.lastIndexOf("@")
+  const after = rest.slice(at + 1)
+  const queryAt = rest.slice(0, Math.max(at, 0)).includes("?")
+    ? 0
+    : after.includes("?")
+      ? after.indexOf("?") + 1
+      : after.length
+  return `${lead}${at < 0 ? "" : "<redacted>@"}${after.slice(0, queryAt)}${redactedQuery(after.slice(queryAt))}`
+}
 
 /** The variables `list`, a config's or a dependency entry's `variables`, declares, or why it cannot be read. */
 function variablesOf(list: unknown): ReadonlyArray<Variable> | string {
@@ -376,11 +410,11 @@ export const checkWrites = (
           const from = fill(url, fills)
           if (from === undefined)
             return yield* refused(
-              `${of} renders "${url}", which Runbooks cannot check before rendering.`,
+              `${of} renders "${redactedUrl(url)}", which Runbooks cannot check before rendering.`,
             )
           if (!isLocal(from, scope.templateFolder))
             return yield* refused(
-              `${of} renders "${url}", which the boilerplate CLI may fetch from elsewhere. Runbooks renders only local templates, whose dependencies it can check before rendering: write the template-url from {{ templateFolder }}, as "{{ templateFolder }}/shared", or as a relative path whose folder names hold no "." or ":", as "./shared".`,
+              `${of} renders "${redactedUrl(url)}", which the boilerplate CLI may fetch from elsewhere. Runbooks renders only local templates, whose dependencies it can check before rendering: write the template-url from {{ templateFolder }}, as "{{ templateFolder }}/shared", or as a relative path whose folder names hold no "." or ":", as "./shared".`,
             )
           // Inside the template's folder, with `..` read as the CLI joins it and
           // as the kernel does, and through every link on the way.
@@ -391,7 +425,7 @@ export const checkWrites = (
             ))
           )
             return yield* refused(
-              `${of} renders "${url}", a folder outside the template's folder, which Runbooks didn't read, so the template can't render it. Keep the dependency inside the template's folder, as "{{ templateFolder }}/shared" or "./shared".`,
+              `${of} renders "${redactedUrl(url)}", a folder outside the template's folder, which Runbooks didn't read, so the template can't render it. Keep the dependency inside the template's folder, as "{{ templateFolder }}/shared" or "./shared".`,
             )
           yield* check(
             {

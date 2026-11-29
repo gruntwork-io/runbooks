@@ -316,29 +316,83 @@ describe("the cold render, against the vendored boilerplate CLI", () => {
 
     // The CLI fetches each of these (probed offline through a closed proxy:
     // a clone, a Bitbucket API lookup, an S3 or a GCS request). Its own
-    // dependencies cannot be read before it is fetched.
+    // dependencies cannot be read before it is fetched. The refusal quotes
+    // each as written, but for a query value (see the redaction cases below).
     it.each([
-      ["git::https://example.invalid/templates.git//dep?ref=v1", "a forced getter"],
-      ["git::parts/dep", "a forced getter, cloning a folder inside the template's"],
-      ["github.com/gruntwork-io/no-such-template-xyz", "GitHub"],
-      ["gitlab.com/x/y", "GitLab"],
-      ["bitbucket.org/x/y", "Bitbucket"],
-      ["x.s3.amazonaws.com/y", "S3"],
-      ["../x.s3.amazonaws.com/y", "S3, after a `..`"],
-      ["sub/www.googleapis.com/storage/v1/b/o", "GCS, after a plain folder name"],
+      [
+        "git::https://example.invalid/templates.git//dep?ref=v1",
+        "a forced getter",
+        "git::https://example.invalid/templates.git//dep?ref=<redacted>",
+      ],
+      [
+        "git::parts/dep",
+        "a forced getter, cloning a folder inside the template's",
+        "git::parts/dep",
+      ],
+      [
+        "github.com/gruntwork-io/no-such-template-xyz",
+        "GitHub",
+        "github.com/gruntwork-io/no-such-template-xyz",
+      ],
+      ["gitlab.com/x/y", "GitLab", "gitlab.com/x/y"],
+      ["bitbucket.org/x/y", "Bitbucket", "bitbucket.org/x/y"],
+      ["x.s3.amazonaws.com/y", "S3", "x.s3.amazonaws.com/y"],
+      ["../x.s3.amazonaws.com/y", "S3, after a `..`", "../x.s3.amazonaws.com/y"],
+      [
+        "sub/www.googleapis.com/storage/v1/b/o",
+        "GCS, after a plain folder name",
+        "sub/www.googleapis.com/storage/v1/b/o",
+      ],
       [
         "{{ templateFolder }}/../www.googleapis.com/storage/v1/b/o",
         "GCS, from the template's folder",
+        "{{ templateFolder }}/../www.googleapis.com/storage/v1/b/o",
       ],
-    ])("refuses %p, which the CLI fetches (%s), before fetching it", async (url) => {
+    ])("refuses %p, which the CLI fetches (%s), before fetching it", async (url, _, shown) => {
       const { out, result } = await render(fromUrl(url))
       expect(Result.isFailure(result)).toBe(true)
       if (Result.isFailure(result)) {
-        expect(result.failure.message).toContain(`renders "${url}"`)
+        expect(result.failure.message).toContain(`renders "${shown}"`)
         expect(result.failure.message).toContain('"{{ templateFolder }}/shared"')
       }
       expect(existsSync(out)).toBe(false)
     })
+
+    // A template-url may hold a token as its userinfo (`x-access-token:…@`),
+    // and go-getter takes credentials in the query (`sshkey`,
+    // `aws_access_key_secret`, a signed URL's signature).
+    it.each([
+      [
+        "https://user:FAKESECRET1234@github.com/o/r?sshkey=FAKESECRET5678",
+        "a url with a scheme",
+        'renders "https://<redacted>@github.com/o/r?sshkey=<redacted>", which the boilerplate CLI may fetch',
+      ],
+      [
+        "x-access-token:FAKESECRET1234@github.com/o/r?aws_access_key_secret=FAKESECRET5678",
+        "a url with no scheme",
+        'renders "<redacted>@github.com/o/r?aws_access_key_secret=<redacted>", which the boilerplate CLI may fetch',
+      ],
+      [
+        "git::https://x-access-token:FAKESECRET1234@github.com/o/r.git//dep?ref=v1&sshkey=FAKESECRET5678",
+        "a forced getter's url",
+        'renders "git::https://<redacted>@github.com/o/r.git//dep?ref=<redacted>&sshkey=<redacted>", which the boilerplate CLI may fetch',
+      ],
+      [
+        "https://user:FAKESECRET1234@{{ .Host }}/o/r?sshkey=FAKESECRET5678",
+        "a url it cannot fill in",
+        'renders "https://<redacted>@{{ .Host }}/o/r?sshkey=<redacted>", which Runbooks cannot check',
+      ],
+    ])(
+      "refuses %p, %s, quoting it with its userinfo and each query value redacted",
+      async (url, _, says) => {
+        const { out, result } = await render(fromUrl(url))
+        const message = Result.isFailure(result) ? result.failure.message : "rendered"
+        expect(message).toContain(says)
+        expect(message).not.toContain("FAKESECRET1234")
+        expect(message).not.toContain("FAKESECRET5678")
+        expect(existsSync(out)).toBe(false)
+      },
+    )
 
     it("refuses an absolute template-url outside the template's folder that the CLI fetches", async () => {
       const { out, result } = await render((root) =>
