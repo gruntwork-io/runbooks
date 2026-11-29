@@ -171,7 +171,7 @@ export const PATCHES: Record<string, ReadonlyArray<BehaviourChange>> = {
   "file-workspace.patch": ["repository"],
   "github-pull-request.patch": ["repository"],
   "next-app.patch": ["repository"],
-  "e2e-execution-flow.patch": ["runbookEnv", "cd"],
+  "e2e-execution-flow.patch": ["runbookEnv", "cd", "repository"],
   "e2e-kitchen-sink.patch": ["generateButton"],
   "e2e-sessions.patch": ["runbookEnv", "cd", "scriptTemplates", "requiredTitle"],
   "e2e-concurrent-runs.patch": ["scriptTemplates"],

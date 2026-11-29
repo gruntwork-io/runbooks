@@ -87,20 +87,22 @@ describe("the behaviour changes, against today's tree", () => {
     })
   }
 
-  it("leaves no block in a runbook they patch, or in one they don't, without the title its block requires", () => {
+  // A required `title`, and a `repository` naming the block whose repository
+  // a pull request or a worktree Template uses (`requiredTitle`, `repository`).
+  it("leaves no block in a runbook they patch, or in one they don't, without the title or repository its block requires", () => {
     const { dir, status, stderr } = apply("all", patchFiles(), RUNBOOKS)
     expect(stderr).toBe("")
     expect(status).toBe(0)
-    const untitled = RUNBOOKS.flatMap((runbook) => {
+    const unnamed = RUNBOOKS.flatMap((runbook) => {
       const file = path.join(dir, runbook)
       const parsed = parseRunbook(readFileSync(file, "utf8"), BLOCKS, {
         file,
         appVersion: RUNBOOKS_VERSION,
       })
       return configErrors(parsed)
-        .filter((error) => error.location.prop === "title")
+        .filter((error) => error.location.prop === "title" || error.location.prop === "repository")
         .map((error) => `${runbook}:${error.location.span.start.line}: ${error.message}`)
     })
-    expect(untitled).toEqual([])
+    expect(unnamed).toEqual([])
   })
 })

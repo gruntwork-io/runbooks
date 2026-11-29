@@ -1,5 +1,5 @@
 diff --git a/testdata/sample-runbooks/next-app/runbook.mdx b/testdata/sample-runbooks/next-app/runbook.mdx
-index 9279d662..13e5bc9e 100644
+index 9279d662..90aa5b93 100644
 --- a/testdata/sample-runbooks/next-app/runbook.mdx
 +++ b/testdata/sample-runbooks/next-app/runbook.mdx
 @@ -75,6 +75,7 @@ Choose your project options, then run `create-next-app` to scaffold the app into
@@ -19,3 +19,11 @@ index 9279d662..13e5bc9e 100644
  
  ## Create a Pull Request
  
+@@ -125,6 +126,7 @@ Now let's push everything to a new branch and open a pull request.
+ 
+ <GitHubPullRequest
+   id="create-pr"
++  repository="clone-repo"
+   githubAuthId="gh-auth"
+   title="Open a Pull Request"
+   description="Create a pull request with the scaffolded Next.js app and custom components"

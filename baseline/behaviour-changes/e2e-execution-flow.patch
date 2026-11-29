@@ -50,10 +50,10 @@ index ef0dbdd5..19e3c19b 100755
 -    exit 1
  fi
 diff --git a/testdata/kitchen-sink/runbook.mdx b/testdata/kitchen-sink/runbook.mdx
-index 70ac78ae..7d804b80 100644
+index 6b7992f9..f29b27db 100644
 --- a/testdata/kitchen-sink/runbook.mdx
 +++ b/testdata/kitchen-sink/runbook.mdx
-@@ -440,7 +440,7 @@ port: {{ .inputs.int_field }}
+@@ -443,7 +443,7 @@ port: {{ .inputs.int_field }}
  
  ---
  
@@ -62,7 +62,7 @@ index 70ac78ae..7d804b80 100644
  
  ### Set Environment Variables
  
-@@ -448,19 +448,20 @@ port: {{ .inputs.int_field }}
+@@ -451,19 +451,20 @@ port: {{ .inputs.int_field }}
    id="set-env"
    path="scripts/use-env-persistence.sh"
    title="Set Environment Variables"
@@ -89,7 +89,7 @@ index 70ac78ae..7d804b80 100644
  />
  
  ### Change Working Directory
-@@ -469,8 +470,8 @@ port: {{ .inputs.int_field }}
+@@ -472,8 +473,8 @@ port: {{ .inputs.int_field }}
    id="change-dir"
    path="scripts/change-workdir.sh"
    title="Change Working Directory"
@@ -100,7 +100,7 @@ index 70ac78ae..7d804b80 100644
  />
  
  ### Verify Working Directory Persistence
-@@ -479,9 +480,9 @@ port: {{ .inputs.int_field }}
+@@ -482,9 +483,9 @@ port: {{ .inputs.int_field }}
    id="verify-workdir"
    path="checks/verify-workdir.sh"
    title="Verify Working Directory"
@@ -113,6 +113,14 @@ index 70ac78ae..7d804b80 100644
  />
  
  ---
+@@ -632,6 +633,7 @@ These render the authentication UI. Skip if you don't have credentials -- the bl
+ 
+ <GitHubPullRequest
+   id="pr-test"
++  repository="clone-test"
+   githubAuthId="gh-auth-test"
+   title="Create a Pull Request"
+   description="Tests the GitHubPullRequest block rendering."
 diff --git a/testdata/kitchen-sink/scripts/use-env-persistence.sh b/testdata/kitchen-sink/scripts/use-env-persistence.sh
 index 360e5de7..9526f814 100755
 --- a/testdata/kitchen-sink/scripts/use-env-persistence.sh
