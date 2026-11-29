@@ -391,6 +391,33 @@ describe("the generated files", () => {
     expect(Object.keys(gen)).toHaveLength(LIMITS.maxRunFiles + 1)
   })
 
+  // Row 4u (runbooks-reviewer on #831): a repository cloned into the
+  // generated folder is no one's review, and a link it holds could lead a
+  // copied file into its `.git`, as config or as a hook git runs.
+  it("refuses a file that a link in the generated folder leads into a repository's .git, and one named into a .git, copying neither", async () => {
+    for (const [written, links] of [
+      ["repo/x/config", { "/gen/repo/x": "/gen/repo/.git" }],
+      ["new/.git/hooks/post-commit", {}],
+    ] as const) {
+      const files: Record<string, string> = {
+        [`/run/files/${written}`]: "planted",
+        "/gen/repo/.git/config": "[core]",
+      }
+      const fs = Layer.succeed(FileSystem, testFileSystem(files, ["/gen/repo/.git"], links))
+      const failed = await Effect.runPromise(
+        Effect.flip(copyGenerated("/run/files", "/gen")).pipe(Effect.provide(fs)),
+      )
+      expect(failed.failure.message).toBe(
+        `Runbooks did not copy ${written} from $GENERATED_FILES: it would be written into .git, which git reads as a repository's own folder.`,
+      )
+      expect(failed.copied.changes).toEqual([])
+      expect(files["/gen/repo/.git/config"]).toBe("[core]")
+      expect(
+        Object.keys(files).filter((at) => at.startsWith("/gen/") && at.endsWith(written)),
+      ).toEqual([])
+    }
+  })
+
   it("fails a copy that stops part way with what it had copied, which stays copied", async () => {
     const files: Record<string, string> = { "/run/files/a.txt": "a", "/run/files/b.txt": "b" }
     const base = testFileSystem(files)

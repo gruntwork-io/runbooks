@@ -14,7 +14,7 @@ import {
   type Roots,
   TaskFailed,
 } from "@runbooks/blocks-core/contract"
-import { gitFolderPart } from "../domain/git/git-folder.ts"
+import { gitFolderPart, gitFolderPartReal } from "../domain/git/git-folder.ts"
 import { FileSystem } from "../services/FileSystem.ts"
 
 /** The folder generated files go to, in the working folder. */
@@ -36,11 +36,12 @@ export interface RunRoots {
  * Makes the working folder, then resolves each path a task names inside its
  * root. A path that leaves its root, as written or through a symbolic link,
  * fails the run, and so does one that names a folder git reads as a
- * repository's own (`gitFolderPart`): a run that wrote there, or a clone
- * that went there, would make the folder above it a repository whose
- * config git runs. So does the path the task makes its repository in,
- * unless it is a folder inside the working folder: the task may delete
- * what is there.
+ * repository's own (`gitFolderPart`), as written or once its links are
+ * followed (`gitFolderPartReal`: a cloned repository can hold a link into
+ * its own `.git`): a run that wrote there, or a clone that went there,
+ * would make the folder above it a repository whose config git runs. So
+ * does the path the task makes its repository in, unless it is a folder
+ * inside the working folder: the task may delete what is there.
  */
 export const resolvePaths = Effect.fnUntraced(function* (
   at: RunRoots,
@@ -75,6 +76,11 @@ export const resolvePaths = Effect.fnUntraced(function* (
     // Under both readings of a `..`: as written, and after following a link.
     if (!(yield* fs.isContainedInReal(absolute, base.value)))
       return yield* outside(`${written} is outside the ${root} folder, ${base.value}.`)
+    const linked = yield* gitFolderPartReal(fs, absolute, base.value)
+    if (linked !== undefined)
+      return yield* outside(
+        `${written} leads into ${linked} through a symbolic link, which git reads as a repository's own folder: name another folder.`,
+      )
     if (name === repository) {
       if (root !== "working")
         return yield* outside(`A repository goes in the working folder, not the ${root} folder.`)

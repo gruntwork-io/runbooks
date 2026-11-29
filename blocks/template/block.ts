@@ -44,6 +44,7 @@ import {
   readBoilerplateFile,
 } from "@runbooks/core/domain/boilerplate/formSpec"
 import { shellQuote } from "@runbooks/core/domain/exec/blockEnv"
+import { gitFolderPartReal } from "@runbooks/core/domain/git/git-folder"
 import { BoilerplateRenderer } from "@runbooks/core/services/BoilerplateRenderer"
 import { FileSystem, type FileSystemShape } from "@runbooks/core/services/FileSystem"
 
@@ -228,6 +229,14 @@ const copyRendered = (
             root,
             path: entry.relativePath,
             message: `The template's file ${entry.relativePath} would be written outside the ${root} folder, through a symbolic link.`,
+          })
+        // A file named into `.git`, or a link a cloned repository holds into its own.
+        const intoGit = yield* gitFolderPartReal(fs, to, into)
+        if (intoGit !== undefined)
+          return yield* new PathOutsideRoot({
+            root,
+            path: entry.relativePath,
+            message: `The template's file ${entry.relativePath} would be written into ${intoGit}, which git reads as a repository's own folder.`,
           })
         const existed = yield* fs.exists(to)
         yield* Effect.andThen(

@@ -85,6 +85,49 @@ describe("the engine's roots, on the real filesystem", () => {
     )
   })
 
+  // Row 4u (runbooks-reviewer on #831): a link a cloned repository holds
+  // can lead a path a block names into the repository's `.git`, where a file
+  // written becomes config, or a hook git runs at the next commit.
+  it("rejects a path in a repository that a link it holds leads into its .git, the file there or not yet", async () => {
+    const file = nodePath.join(root, "rb", "runbook.mdx")
+    const written = ["x/config", "x/hooks/new", "h/new", "ok/f.txt"]
+    nodeFs.writeFileSync(
+      file,
+      [
+        '<Clone id="clone" label="clone" />',
+        ...written.map(
+          (at, i) =>
+            `<Touch id="t${i}" label="t${i}" root="repository" path="${at}" repository="clone" />`,
+        ),
+      ].join("\n\n"),
+    )
+    await withRootsSession(
+      { file, workingFolders: nodePath.join(root, "work"), fileSystem: NodeFileSystemLive },
+      (rb) =>
+        Effect.gen(function* () {
+          yield* rb.run("clone")
+          const repo = nodePath.join(rb.working, "repo")
+          nodeFs.mkdirSync(nodePath.join(repo, ".git", "hooks"), { recursive: true })
+          nodeFs.mkdirSync(nodePath.join(repo, "sub"))
+          nodeFs.symlinkSync(nodePath.join(repo, ".git"), nodePath.join(repo, "x"))
+          nodeFs.symlinkSync(nodePath.join(repo, ".git", "hooks"), nodePath.join(repo, "h"))
+          nodeFs.symlinkSync(nodePath.join(repo, "sub"), nodePath.join(repo, "ok"))
+          for (const [i, at] of written.slice(0, 3).entries())
+            expect(yield* rb.run(`t${i}`)).toEqual({
+              _tag: "Failed",
+              error: new PathOutsideRoot({
+                root: "repository",
+                path: at,
+                message: `${at} leads into .git through a symbolic link, which git reads as a repository's own folder: name another folder.`,
+              }),
+            })
+          // A link that stays out of .git is followed, as before.
+          expect(yield* rb.run("t3")).toEqual({ _tag: "Done", outcome: "success" })
+          expect([...rb.seen.keys()]).toEqual(["clone", "t3"])
+        }),
+    )
+  })
+
   it("makes the working folder in the folder the entry point names, and clones inside it", async () => {
     const file = nodePath.join(root, "rb", "runbook.mdx")
     nodeFs.writeFileSync(file, '<Clone id="clone" label="clone" />')
