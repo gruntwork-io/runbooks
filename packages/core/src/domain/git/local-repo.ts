@@ -53,8 +53,7 @@ export interface LocalRepoInfo {
 
 /**
  * Resolve a user-supplied checkout directory. Relative paths resolve against
- * the session working directory, matching how `resolveClonePaths` treats a
- * relative `localPath`.
+ * the session working directory.
  */
 export const resolveLocalRepoPath = (dir: string, workingDir: string): string =>
   path.isAbsolute(dir) ? path.resolve(dir) : path.resolve(workingDir, dir)
@@ -292,26 +291,3 @@ function relativeToWorkingDir(absolutePath: string, workingDir: string): string 
 }
 
 /** Where a clone goes: its absolute path, and as the working folder names it. */
-export interface ResolvedClonePaths {
-  readonly absolutePath: string
-  readonly relativePath: string
-}
-
-/**
- * Resolve absolute and relative clone paths from a local path, URL, and
- * working directory. If localPath is provided it is used directly; otherwise
- * the repository name is extracted from the URL.
- */
-export const resolveClonePaths = (localPath: string | undefined, url: string, workingDir: string) =>
-  Effect.sync(() => {
-    // Use the explicit localPath, else derive the dir name from the repo URL.
-    const dirName = localPath ? localPath : (parseOwnerRepoFromURL(url)?.repo ?? "repo")
-
-    const isAbsolute = path.isAbsolute(dirName)
-    const absolutePath = isAbsolute ? path.resolve(dirName) : path.resolve(workingDir, dirName)
-
-    // Compute relative path from working directory
-    const relativePath = isAbsolute ? path.relative(workingDir, absolutePath) : dirName
-
-    return { absolutePath, relativePath } as ResolvedClonePaths
-  })

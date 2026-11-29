@@ -1,6 +1,6 @@
 import { describe, it, expect } from "bun:test"
 import { Effect, Layer } from "effect"
-import { inspectLocalRepo, resolveClonePaths, resolveLocalRepoPath } from "./local-repo.ts"
+import { inspectLocalRepo, resolveLocalRepoPath } from "./local-repo.ts"
 import { makeTestLayer } from "../../test-utils/TestLayer.ts"
 import type { TestLayerOptions } from "../../test-utils/TestLayer.ts"
 import { makeRecordingSpawner } from "../../test-utils/TestSpawner.ts"
@@ -474,59 +474,5 @@ describe("inspectLocalRepo", () => {
 
   it("fails when no directory was given", async () => {
     expect(await inspectFailure("   ")).toBe("No repository directory selected.")
-  })
-})
-
-// ---------------------------------------------------------------------------
-// resolveClonePaths
-// ---------------------------------------------------------------------------
-
-describe("resolveClonePaths", () => {
-  it("uses localPath when provided", async () => {
-    const layer = makeTestLayer()
-    const result = await Effect.runPromise(
-      resolveClonePaths("my-dir", "https://github.com/o/r", "/work").pipe(Effect.provide(layer)),
-    )
-    expect(result.absolutePath).toBe("/work/my-dir")
-    expect(result.relativePath).toBe("my-dir")
-  })
-
-  it("extracts repo name from URL when no localPath", async () => {
-    const layer = makeTestLayer()
-    const result = await Effect.runPromise(
-      resolveClonePaths(undefined, "https://github.com/owner/my-repo.git", "/work").pipe(
-        Effect.provide(layer),
-      ),
-    )
-    expect(result.absolutePath).toBe("/work/my-repo")
-  })
-
-  it("extracts the repo name from an scp-like URL with any user or an IPv6 host", async () => {
-    const layer = makeTestLayer()
-    for (const url of [
-      "deploy@gitlab.example.com:group/my-repo.git",
-      "git@[::1]:owner/my-repo.git",
-    ]) {
-      const result = await Effect.runPromise(
-        resolveClonePaths(undefined, url, "/work").pipe(Effect.provide(layer)),
-      )
-      expect(result.absolutePath).toBe("/work/my-repo")
-    }
-  })
-
-  it("handles absolute localPath", async () => {
-    const layer = makeTestLayer()
-    const result = await Effect.runPromise(
-      resolveClonePaths("/abs/path", "https://github.com/o/r", "/work").pipe(Effect.provide(layer)),
-    )
-    expect(result.absolutePath).toBe("/abs/path")
-  })
-
-  it("falls back to 'repo' when URL cannot be parsed", async () => {
-    const layer = makeTestLayer()
-    const result = await Effect.runPromise(
-      resolveClonePaths(undefined, "not-a-url", "/work").pipe(Effect.provide(layer)),
-    )
-    expect(result.absolutePath).toBe("/work/repo")
   })
 })
