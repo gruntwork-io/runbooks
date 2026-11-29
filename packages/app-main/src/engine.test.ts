@@ -208,7 +208,10 @@ describe("the app's engine", () => {
     expect(await stateOf(true)).toMatchObject({ _tag: "Found", source: "env" })
     expect(await stateOf(false)).toMatchObject({
       _tag: "Unavailable",
-      error: { kind: "providerFailed" },
+      error: {
+        kind: "providerFailed",
+        message: "The app does not run credential providers yet, so aws cannot sign in.",
+      },
     })
   })
 
