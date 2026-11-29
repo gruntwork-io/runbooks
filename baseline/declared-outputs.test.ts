@@ -1,15 +1,16 @@
 /**
- * Decision 8, ruled as recommended: a Command declares the outputs its
- * script writes (`outputs`), and a template that reads an output its block
- * does not declare is a configuration error, so the block that reads it
- * never runs. The engine keeps only the outputs a block declares. No
- * testdata runbook reads an undeclared output, and each key a testdata
- * Command's script writes, as written in it, is one the Command declares.
+ * Decision 8, ruled as recommended: a Command or a Check declares the
+ * outputs its script writes (`outputs`), and a template that reads an
+ * output its block does not declare is a configuration error, so the block
+ * that reads it never runs. The engine keeps only the outputs a block
+ * declares. No testdata runbook reads an undeclared output, and each key a
+ * testdata Command's or Check's script writes, as written in it, is one the
+ * block declares.
  *
  * The read check is the new tree's own, through the registry: a block it
  * does not have yet is not checked, nor the reads inside it, until it is
- * added. The write check finds every Command, through the stand-ins for
- * the tags the registry does not have yet (`standIns.ts`).
+ * added. The write check finds every Command and Check, through the
+ * stand-ins for the tags the registry does not have yet (`standIns.ts`).
  */
 import { describe, expect, it } from "bun:test"
 import { existsSync, readFileSync } from "node:fs"
@@ -87,7 +88,10 @@ function writtenKeys(script: string): string[] {
   return [...keys]
 }
 
-/** Each key a Command in `runbook` writes to `$RUNBOOK_OUTPUT` and does not declare. */
+/** The blocks that run a script whose outputs it writes to `$RUNBOOK_OUTPUT`. */
+const SCRIPT_TASKS = [registry.Command, registry.Check]
+
+/** Each key a Command or Check in `runbook` writes to `$RUNBOOK_OUTPUT` and does not declare. */
 function undeclaredWrites(runbook: string): string[] {
   const file = path.join(ROOT, runbook)
   const parsed = parseRunbook(readFileSync(file, "utf8"), BLOCKS, {
@@ -97,18 +101,19 @@ function undeclaredWrites(runbook: string): string[] {
   if (parsed._tag === "Invalid")
     return [`${runbook}: does not parse: ${configErrors(parsed)[0]?.message ?? ""}`]
   return parsed.document.blocks.flatMap((node) => {
+    const task = SCRIPT_TASKS.find((block) => block.name === node.block)
     // Props that do not decode are a configuration error: the block never runs.
     const props = node.props
-    if (node.block !== registry.Command.name || !Schema.is(registry.Command.props)(props)) return []
+    if (task === undefined || !Schema.is(task.props)(props)) return []
     const scriptFile = path.join(path.dirname(file), props.path ?? "")
     // A script file that is not there is a `badFile` error, and writes nothing.
     const script = props.command ?? (existsSync(scriptFile) ? readFileSync(scriptFile, "utf8") : "")
-    const declared = Object.keys(registry.Command.outputs(props))
+    const declared = Object.keys(task.outputs(props))
     return writtenKeys(script)
       .filter((key) => !declared.includes(key))
       .map(
         (key) =>
-          `${runbook}: <Command id="${node.idAsWritten ?? ""}"> writes ${key}: add "${key}" to its outputs`,
+          `${runbook}: <${node.tag} id="${node.idAsWritten ?? ""}"> writes ${key}: add "${key}" to its outputs`,
       )
   })
 }
@@ -122,7 +127,7 @@ describe("declared outputs, against the testdata runbooks", () => {
     expect(reads.flat()).toEqual([])
   })
 
-  it("finds no Command that writes an output key it does not declare", () => {
+  it("finds no Command or Check that writes an output key it does not declare", () => {
     expect(RUNBOOKS.flatMap(undeclaredWrites)).toEqual([])
   })
 })
