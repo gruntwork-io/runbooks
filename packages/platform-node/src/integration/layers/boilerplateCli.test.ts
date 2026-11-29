@@ -12,6 +12,7 @@ import {
   readdirSync,
   readFileSync,
   rmSync,
+  symlinkSync,
   writeFileSync,
 } from "node:fs"
 import os from "node:os"
@@ -76,19 +77,22 @@ interface Rendered {
  * into an empty output folder, both in a temp folder of the test's own.
  */
 async function render(
-  files: Record<string, string>,
+  files: Record<string, string> | ((root: string) => Record<string, string>),
   variables: Record<string, unknown> = {},
+  /** Runs before the render, with the temp folder and the output folder's path. */
+  prepare?: (root: string, out: string) => void,
 ): Promise<Rendered> {
   if (!existsSync(BINARY))
     throw new Error(`${BINARY} is missing: run \`just fetch-boilerplate\` before these tests.`)
   const root = mkdtempSync(path.join(os.tmpdir(), "boilerplate-cli-"))
   roots.push(root)
   const template = path.join(root, "template")
-  for (const [file, text] of Object.entries(files)) {
+  for (const [file, text] of Object.entries(typeof files === "function" ? files(root) : files)) {
     mkdirSync(path.dirname(path.join(template, file)), { recursive: true })
     writeFileSync(path.join(template, file), text)
   }
   const out = path.join(root, "out")
+  prepare?.(root, out)
   const result = await Effect.runPromise(
     Effect.result(
       Effect.gen(function* () {
@@ -127,5 +131,119 @@ describe("the cold render, against the vendored boilerplate CLI", () => {
     expect(Result.isSuccess(result)).toBe(true)
     expect(filesIn(out)).toEqual({ "a.txt": "a\n" })
     expect(readdirSync(root).sort()).toEqual(["out", "template"])
+  })
+
+  describe("keeps every file a dependency writes inside the output folder", () => {
+    // Audit 2026-11-19, finding "a dependency's `output-folder: ../x`
+    // escapes the output folder": the CLI joins a dependency's output-folder
+    // to its parent's and writes there, wherever that is.
+    /**
+     * A template whose one dependency, `dep`, beside it (as today's fixtures
+     * keep theirs), writes into `outputFolder`.
+     */
+    const withDependency = (outputFolder: string, more: Record<string, string> = {}) => ({
+      "boilerplate.yml": [
+        "variables:",
+        "  - name: Folder",
+        "    default: x",
+        "dependencies:",
+        "  - name: dep",
+        '    template-url: "{{ templateFolder }}/../dep"',
+        `    output-folder: ${JSON.stringify(outputFolder)}`,
+      ].join("\n"),
+      "a.txt": "a\n",
+      "../dep/boilerplate.yml": "variables: []\n",
+      "../dep/d.txt": "d\n",
+      ...more,
+    })
+
+    it.each([
+      ["../escaped", "a `../` path"],
+      ["{{ outputFolder }}/../escaped", "a `../` after `{{ outputFolder }}`"],
+      ["{{ .Folder }}", "a value that is a `../` path"],
+    ])("refuses %p, %s, before writing anything", async (outputFolder) => {
+      const { root, out, result } = await render(withDependency(outputFolder), {
+        Folder: "../escaped",
+      })
+      expect(Result.isFailure(result)).toBe(true)
+      if (Result.isFailure(result))
+        expect(result.failure.message).toContain("outside the output folder")
+      expect([existsSync(out), existsSync(path.join(root, "escaped"))]).toEqual([false, false])
+    })
+
+    it("refuses an absolute output-folder outside the output folder", async () => {
+      const { root, out, result } = await render((temp) =>
+        withDependency(path.join(temp, "escaped")),
+      )
+      expect(Result.isFailure(result)).toBe(true)
+      expect([existsSync(out), existsSync(path.join(root, "escaped"))]).toEqual([false, false])
+    })
+
+    it("refuses an output-folder that leaves through a symbolic link in the output folder", async () => {
+      const { root, result } = await render(withDependency("link/inside"), {}, (temp, out) => {
+        mkdirSync(path.join(temp, "elsewhere"))
+        mkdirSync(out)
+        symlinkSync(path.join(temp, "elsewhere"), path.join(out, "link"))
+      })
+      expect(Result.isFailure(result)).toBe(true)
+      expect(readdirSync(path.join(root, "elsewhere"))).toEqual([])
+      expect(readdirSync(path.join(root, "out"))).toEqual(["link"])
+    })
+
+    it("refuses a dependency's own dependency that leaves", async () => {
+      const files = withDependency("./sub", {
+        "../dep/boilerplate.yml": [
+          "variables: []",
+          "dependencies:",
+          "  - name: deeper",
+          '    template-url: "{{ templateFolder }}/../deeper"',
+          '    output-folder: "../../escaped"',
+        ].join("\n"),
+        "../deeper/boilerplate.yml": "variables: []\n",
+        "../deeper/e.txt": "e\n",
+      })
+      const { root, out, result } = await render(files)
+      expect(Result.isFailure(result)).toBe(true)
+      expect([existsSync(out), existsSync(path.join(root, "escaped"))]).toEqual([false, false])
+    })
+
+    it("refuses an output-folder it cannot fill in exactly, as written", async () => {
+      const { root, out, result } = await render(withDependency('{{ printf "../escaped" }}'))
+      expect(Result.isFailure(result)).toBe(true)
+      if (Result.isFailure(result))
+        expect(result.failure.message).toContain("cannot check before rendering")
+      expect([existsSync(out), existsSync(path.join(root, "escaped"))]).toEqual([false, false])
+    })
+
+    it("refuses a for_each item that leaves, whichever item it is", async () => {
+      const files = withDependency("{{ .__each__ }}")
+      files["boilerplate.yml"] += '\n    for_each: ["inside", "../escaped"]'
+      const { root, out, result } = await render(files)
+      expect(Result.isFailure(result)).toBe(true)
+      expect([existsSync(out), existsSync(path.join(root, "escaped"))]).toEqual([false, false])
+    })
+
+    it("refuses a remote dependency, whose own dependencies it cannot read, before fetching it", async () => {
+      const files = withDependency("./src")
+      files["boilerplate.yml"] = files["boilerplate.yml"].replace(
+        '"{{ templateFolder }}/../dep"',
+        '"git::https://example.invalid/templates.git//dep?ref=v1"',
+      )
+      const { out, result } = await render(files)
+      expect(Result.isFailure(result)).toBe(true)
+      if (Result.isFailure(result)) expect(result.failure.message).toContain("is fetched from")
+      expect(existsSync(out)).toBe(false)
+    })
+
+    it.each([
+      ["./src", "src/d.txt"],
+      ["{{ outputFolder }}", "d.txt"],
+      ["{{ outputFolder }}/sub", "sub/d.txt"],
+      ["{{ .Folder }}", "x/d.txt"],
+    ])("writes %p's files where it says, inside the output folder", async (outputFolder, at) => {
+      const { out, result } = await render(withDependency(outputFolder), { Folder: "x" })
+      expect(Result.isSuccess(result)).toBe(true)
+      expect(filesIn(out)).toEqual({ "a.txt": "a\n", [at]: "d\n" })
+    })
   })
 })
