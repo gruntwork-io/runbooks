@@ -139,6 +139,11 @@ export function registryProblems(registry: Registry): ReadonlyArray<string> {
       if (target === undefined)
         problems.push(`${tag}: aliases ${entry.of}, which is not in the registry`)
       else if (isAlias(target)) problems.push(`${tag}: aliases ${entry.of}, which is an alias`)
+    } else if (entry.class === "display" && entry.page !== undefined) {
+      if (entry.children.kind !== "markdown")
+        problems.push(`${tag}: is a page, so its markdown children are the page`)
+      if (!/^[a-z]+(?: [a-z]+)*$/.test(entry.page.noun))
+        problems.push(`${tag}: a page's noun is lower-case words, as "chapter"`)
     } else if (entry.class === "task") {
       const provides = entry.provides.includes("repository")
       if (provides && entry.repository === undefined)
