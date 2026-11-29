@@ -216,6 +216,18 @@ describe("DirPicker", () => {
         "The folder, relative to envs/live, in the runbook's folder, such as production/us-east-1.",
       ],
     ])
+    // A root holding a backtick stays one code span.
+    expect(
+      await fields('<DirPicker title="Pick the environment folder" id="target" rootDir="env`s" />'),
+    ).toEqual([
+      [
+        "path",
+        "string",
+        true,
+        null,
+        "The folder, relative to env`s, in the runbook's folder, such as production/us-east-1.",
+      ],
+    ])
     expect(
       await fields(
         [

@@ -24,7 +24,7 @@
  *   them, and nothing waits for it. Its path is the only input.
  */
 import { Effect, Schema } from "effect"
-import { BlockId, defineForm, requiredTitle } from "@runbooks/blocks-core/contract"
+import { BlockId, defineForm, inlineCode, requiredTitle } from "@runbooks/blocks-core/contract"
 import type { FormSpec } from "@runbooks/blocks-core/form"
 import { RELATIVE_NO_UP_PATTERN, pathParts, staysInside } from "@runbooks/core/relative-path"
 
@@ -88,10 +88,10 @@ type DirPickerProps = typeof DirPickerProps.Type
 /** What the path is relative to, as the field's description says it. */
 const rootOf = (p: DirPickerProps): string =>
   p.gitCloneId !== undefined
-    ? `the repository \`${p.gitCloneId}\` makes`
+    ? `the repository ${inlineCode(p.gitCloneId)} makes`
     : p.rootDir === undefined || isRunbookFolder(p.rootDir)
       ? "the runbook's folder"
-      : `\`${p.rootDir}\`, in the runbook's folder`
+      : `${inlineCode(p.rootDir)}, in the runbook's folder`
 
 /**
  * How many levels the view lists: one per label, unless `dirLabelsExtra`
