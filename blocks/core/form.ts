@@ -128,6 +128,14 @@ export const Field = Schema.Struct({
   setBy: Schema.optionalKey(Schema.Literal("view")),
   /** Shown only while each named field holds one of the listed values. */
   showWhen: Schema.optionalKey(Schema.Record(Schema.String, Schema.Array(Schema.String))),
+  /**
+   * A string whose value may hold line breaks, such as a pull request's
+   * description: the window draws a box of several lines, and the value
+   * keeps the breaks typed in it. Absent: one line, as a string's box has.
+   * Only a string field takes it (the engine's form refuses it on another
+   * type), and a sensitive one is still a password box.
+   */
+  multiline: Schema.optionalKey(Schema.Literal(true)),
 })
 export type Field = typeof Field.Type
 

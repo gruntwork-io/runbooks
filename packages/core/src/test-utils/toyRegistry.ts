@@ -139,6 +139,7 @@ export const ToyField = Schema.Struct({
   optionsFrom: Schema.optionalKey(OptionsSource),
   schema: Schema.optionalKey(Schema.Record(Schema.String, FieldType)),
   schemaInstanceLabel: Schema.optionalKey(Schema.String),
+  multiline: Schema.optionalKey(Schema.Literal(true)),
   section: Schema.optionalKey(Schema.String),
   validations: Schema.optionalKey(Schema.Array(Validation)),
   sensitive: Schema.optionalKey(Schema.Boolean),

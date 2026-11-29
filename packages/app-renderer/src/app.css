@@ -708,7 +708,7 @@
     @apply size-4 rounded border-input text-primary;
   }
   /* Today's inputs (FormControls.tsx's getInputClassName). */
-  .form-field :where(input:not([type="checkbox"]), select) {
+  .form-field :where(input:not([type="checkbox"]), select, textarea) {
     @apply rounded-md border border-input bg-card px-3 py-2 text-foreground outline-none placeholder:text-muted-foreground focus:ring-2 focus:ring-ring;
   }
   /* Today's number fields are narrow, and its picks as wide as their longest. */
@@ -718,7 +718,11 @@
   .form-field select {
     @apply w-fit max-w-full min-w-56;
   }
-  .form-field :where(input, select):disabled {
+  /* Today's description box (GitPullRequest's MarkdownEditor): its text, and taller as the person drags. */
+  .form-field textarea {
+    @apply min-h-36 w-full resize-y font-sans text-sm;
+  }
+  .form-field :where(input, select, textarea):disabled {
     @apply cursor-not-allowed bg-muted text-muted-foreground;
   }
   .form-choices,

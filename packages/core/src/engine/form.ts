@@ -129,7 +129,8 @@ function readsValues(value: FieldValue): boolean {
 
 /**
  * Why the form cannot hold `field` as written: a message for each reason.
- * None quotes its default, which may be a secret.
+ * None quotes its default, which may be a secret. A field's form is a
+ * block's code, so these are the block's bugs, found when its form is made.
  */
 function problemsOf(field: Field, description: TreeNode | undefined): ReadonlyArray<string> {
   const named = `the field "${field.name}"`
@@ -150,6 +151,9 @@ function problemsOf(field: Field, description: TreeNode | undefined): ReadonlyAr
       : [
           `The options of ${named} come from the output "${field.optionsFrom.output}" of "${field.optionsFrom.block}", which is not built yet: list them in its options.`,
         ]),
+    ...(field.multiline === true && field.type !== "string"
+      ? [`The field "${field.name}" is multiline, which only a string field can be.`]
+      : []),
   ]
 }
 
@@ -419,6 +423,7 @@ export const fieldViews = (form: Form): ReadonlyArray<FieldView> =>
       ...(field.schemaInstanceLabel === undefined
         ? {}
         : { schemaInstanceLabel: field.schemaInstanceLabel }),
+      ...(field.multiline === undefined ? {} : { multiline: field.multiline }),
       ...(value === undefined ? {} : { value: visible(value) }),
       ...(field.default === undefined || field.sensitive ? {} : { default: field.default }),
       ...(isLocked(field)

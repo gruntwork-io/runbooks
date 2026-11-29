@@ -136,6 +136,23 @@ describe("FormView", () => {
     expect(screen.getByTestId("field-ProjectName").textContent).toBe("Project Name")
   })
 
+  it("draws a multiline string as a box of several lines, and sends its line breaks", async () => {
+    const user = userEvent.setup()
+    const engine = lateEngine([
+      field("PRDescription", "string", { multiline: true, value: shown("## Summary\n- a VPC") }),
+      field("PRTitle", "string", { value: shown("Add a VPC") }),
+    ])
+    engine.page()
+    const description = box("PR Description")
+    expect(description.tagName).toBe("TEXTAREA")
+    expect(description.value).toBe("## Summary\n- a VPC")
+    // A string without it is still one line.
+    expect(box("PR Title").tagName).toBe("INPUT")
+
+    await user.type(description, "{Enter}- its subnets")
+    expect(engine.sent.at(-1)).toEqual({ PRDescription: "## Summary\n- a VPC\n- its subnets" })
+  })
+
   it("sends each change as its type takes it, and shows what the engine holds", async () => {
     const user = userEvent.setup()
     const engine = lateEngine([

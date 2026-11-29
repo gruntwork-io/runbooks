@@ -73,6 +73,18 @@ describe("a form's order", () => {
   })
 })
 
+describe("a multiline field", () => {
+  it("is multiline in the view the window gets, and a string without it is not", () => {
+    const form = formOf(
+      toyFormSpec([field("PRDescription", { multiline: true }), field("PRTitle")]),
+    )
+    expect(fieldViews(form).map((view) => [view.name, view.multiline])).toEqual([
+      ["PRDescription", true],
+      ["PRTitle", undefined],
+    ])
+  })
+})
+
 describe("a required field's message", () => {
   it("names the field by its label, as the window draws it", () => {
     const form = formOf(
@@ -199,6 +211,16 @@ describe("a form's problems", () => {
     const [problem] = problemsOf(spec)
     expect(problem).toContain('"token"')
     expect(problem).not.toContain("fake-secret")
+  })
+
+  it("are a multiline field that is not a string", () => {
+    const spec = toyFormSpec([
+      field("notes", { multiline: true }),
+      field("count", { type: "int", multiline: true }),
+    ])
+    expect(problemsOf(spec)).toEqual([
+      'The field "count" is multiline, which only a string field can be.',
+    ])
   })
 
   it("are a description nested too deep for the window to draw", () => {
