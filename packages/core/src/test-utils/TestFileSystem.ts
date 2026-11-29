@@ -183,8 +183,9 @@ export const testFileSystem = (
         for (const key of removed) report("unlink", key)
       }),
 
+    // As Node's copyFile does, it copies the file a link at `src` leads to.
     copyFile: (src, dest) => {
-      const content = files[src]
+      const content = files[target(src)]
       return content !== undefined
         ? Effect.sync(() => {
             const type = dest in files ? "change" : "add"
