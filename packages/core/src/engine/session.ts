@@ -60,6 +60,7 @@ import type {
   BlockOutputs,
   CredentialRequest,
   FormOutputDecls,
+  GitCredentialRef,
   OutputDecls,
   PathOutsideRoot,
   RepositoryRef,
@@ -443,9 +444,9 @@ const NO_FILES: RunbookTexts = new Map()
 /**
  * What a task reads when it runs: what it reads from the session (`reads`);
  * its environment; the session's roots and the repository it names, and
- * each path it names, resolved. It starts in the repository, or else the
- * working folder. `gitCredential` stays empty until the engine resolves the
- * `git-credential` capability from a Ready git credential block.
+ * each path it names, resolved; and the git credential its `git-credential`
+ * prop names (`gitCredentialFor`). It starts in the repository, or else the
+ * working folder.
  */
 /** `$REPO_FILES`, for a process task's run: the repository the task names, as today's app gives it. */
 const repoFiles = (at: RunRoots): { readonly REPO_FILES?: string } =>
@@ -456,6 +457,7 @@ const taskInput = (
   reads: TaskReads,
   env: RunEnv,
   paths: Readonly<Record<string, string>>,
+  gitCredential: Option.Option<GitCredentialRef>,
 ): TaskInput<string> => ({
   ...reads,
   env,
@@ -463,7 +465,7 @@ const taskInput = (
   roots: at.roots,
   paths,
   repository: at.repository,
-  gitCredential: Option.none(),
+  gitCredential,
 })
 
 /** What the session reads of one block when it opens. */
@@ -2589,7 +2591,7 @@ export const makeSession = Effect.fnUntraced(function* (options: {
   const formsReadBy = (slot: Slot): ReadonlyArray<Form | undefined> =>
     valueSourcesOf(slot.node).map((index) => readFormAt(index))
 
-  /** Each block the task takes env or outputs from, in order, as its run would take it now. */
+  /** Each block the task takes env, outputs or its git credential from, in order, as its run would take it now. */
   const upstreamOf = (slot: Slot): ReadonlyArray<Upstream> => {
     const indices = new Set<number>()
     for (const block of slot.node.shared.envFrom ?? []) {
@@ -2597,6 +2599,8 @@ export const makeSession = Effect.fnUntraced(function* (options: {
       if (from !== undefined) indices.add(from.index)
     }
     for (const { index } of slot.readsOutputs) indices.add(index)
+    for (const { target, blocker } of slot.waits)
+      if (blocker.capability === "git-credential") indices.add(target)
     return Array.from(indices, (index) => ({
       credential: credentialSlotAt.has(index) ? credentials.stateOf(index) : undefined,
       form: readFormAt(index),
@@ -2867,6 +2871,40 @@ export const makeSession = Effect.fnUntraced(function* (options: {
         : Effect.die(new Error(`The envFrom source ${block} was not done when a run started.`))
     })
 
+  /**
+   * The git credential a run gets: from the credential block its
+   * `git-credential` prop names, through that block's handle, as the block
+   * maps the values its provider gives a run's environment
+   * (`CredentialBlock.gitCredential`). None
+   * when the task names no such block, or the values hold none. `notReady`
+   * waits for the block to be done; the handle checks it still is.
+   */
+  const gitCredentialFor = (
+    slot: Slot,
+  ): Effect.Effect<Option.Option<GitCredentialRef>, TaskFailed> => {
+    const wait = slot.waits.find(({ blocker }) => blocker.capability === "git-credential")
+    const credential = wait === undefined ? undefined : credentialSlotAt.get(wait.target)
+    const map = credential?.block.gitCredential
+    if (wait === undefined || credential === undefined || map === undefined)
+      return Effect.succeed(Option.none())
+    const block = credential.id
+    return credentials.handle(wait.target).env.pipe(
+      Effect.mapError(
+        (error) =>
+          new TaskFailed({
+            message: `${block} could not give the run its git credential: ${error.message}`,
+          }),
+      ),
+      Effect.map(({ values }) => {
+        const given = values.filter(({ to }) => to.includes("env"))
+        return Option.map(map(new Map(given.map(({ name, value }) => [name, value]))), (ref) => ({
+          block,
+          ...ref,
+        }))
+      }),
+    )
+  }
+
   /** A variable two of the block's `envFrom` sources set: the author may not know which wins. */
   const conflictWarning = (slot: Slot, { name, earlier, later }: EnvConflict) =>
     new ConfigWarning({
@@ -2940,6 +2978,7 @@ export const makeSession = Effect.fnUntraced(function* (options: {
       Effect.gen(function* () {
         yield* Effect.forkChild(flushEvery)
         const env = yield* runEnv(run, runnable, sources, reads)
+        const gitCredential = yield* gitCredentialFor(run.slot)
         const named = block.paths?.(props, reads.values) ?? {}
         const paths = yield* runner.resolve(at, named, block.repository)
         if (block.repository !== undefined && run.state._tag === "Running")
@@ -2952,6 +2991,7 @@ export const makeSession = Effect.fnUntraced(function* (options: {
           reads,
           files === undefined ? env : withReserved(env, { ...files, ...repoFiles(at) }),
           paths,
+          gitCredential,
         )
         yield* Stream.runForEachArray(runner.start(block, props, input, held), (batch) =>
           record(run, runnable, batch),

@@ -208,6 +208,14 @@ function blockProblems(tag: string, block: AnyBlock): ReadonlyArray<string> {
       problems.push(`${tag}: provides repository, so it names the path it makes it in`)
     if (!provides && block.repository !== undefined)
       problems.push(`${tag}: names a repository path, but does not provide repository`)
+  } else if (block.class === "credential") {
+    const provides = block.provides.includes("git-credential")
+    if (provides && block.gitCredential === undefined)
+      problems.push(`${tag}: provides git-credential, so it maps its values to one (gitCredential)`)
+    if (!provides && block.gitCredential !== undefined)
+      problems.push(
+        `${tag}: maps its values to a git credential, but does not provide git-credential`,
+      )
   }
   if (block.class !== "display" && block.shown !== undefined && !isStruct(block.props))
     problems.push(`${tag}: shows props, but its props schema is no struct to pick them from`)

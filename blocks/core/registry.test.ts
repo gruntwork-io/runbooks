@@ -1,8 +1,9 @@
 import { describe, expect, expectTypeOf, it } from "bun:test"
-import { Context, Effect, Schema, Stream } from "effect"
+import { Context, Effect, Option, type Redacted, Schema, Stream } from "effect"
 import {
   type Alias,
   defineChooser,
+  defineCredential,
   defineDisplay,
   defineForm,
   defineTask,
@@ -271,6 +272,51 @@ describe("registryProblems", () => {
     expect(registryProblems(broken)).toEqual([
       "Lost: provides repository, so it names the path it makes it in",
       "Stray: names a repository path, but does not provide repository",
+    ])
+  })
+
+  it("names a credential block that provides a git credential without mapping its values to one, or the reverse", () => {
+    const unmapped = defineCredential({
+      name: "Login",
+      since: "0.31.0",
+      class: "credential",
+      props: Schema.Struct({}),
+      children: none,
+      references: {},
+      runbookFiles: () => [],
+      provides: ["env", "git-credential"],
+      effects: ["network"],
+      scope: "git",
+      provider: "git",
+      envNames: ["TOKEN"],
+      outputs: () => ({}),
+      request: () => ({
+        detect: [],
+        pins: {},
+        requirements: [],
+        settings: {},
+        defaultMethod: Option.none(),
+        methodDefaults: {},
+      }),
+      instruction: () => [],
+    })
+    const login = {
+      ...unmapped,
+      gitCredential: (values: ReadonlyMap<string, Redacted.Redacted<string>>) =>
+        Option.map(Option.fromUndefinedOr(values.get("TOKEN")), (token) => ({
+          provider: "github",
+          host: "github.com",
+          token,
+        })),
+    }
+    const broken = {
+      Login: login,
+      Unmapped: { ...unmapped, name: "Unmapped" },
+      Stray: { ...login, name: "Stray", provides: ["env"] },
+    } satisfies Registry
+    expect(registryProblems(broken)).toEqual([
+      "Unmapped: provides git-credential, so it maps its values to one (gitCredential)",
+      "Stray: maps its values to a git credential, but does not provide git-credential",
     ])
   })
 

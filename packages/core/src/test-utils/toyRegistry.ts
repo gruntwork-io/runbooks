@@ -298,7 +298,11 @@ const GitLoginProps = Schema.Struct({
   provider: Schema.optionalKey(Schema.Literals(["github", "gitlab"])),
 })
 
-/** Credential: gives environment, and a git credential to blocks that name it in `gitAuthId`. */
+/**
+ * Credential: gives environment, and a git credential to blocks that name it
+ * in `gitAuthId`: GITHUB_TOKEN's for github.com, else GITLAB_TOKEN's for
+ * gitlab.com.
+ */
 const gitLogin = defineCredential({
   name: "GitLogin",
   since: "0.1.0",
@@ -322,6 +326,15 @@ const gitLogin = defineCredential({
     methodDefaults: {},
   }),
   instruction: () => [],
+  gitCredential: (values) => {
+    const github = values.get("GITHUB_TOKEN")
+    if (github !== undefined)
+      return Option.some({ provider: "github", host: "github.com", token: github })
+    const gitlab = values.get("GITLAB_TOKEN")
+    return gitlab === undefined
+      ? Option.none()
+      : Option.some({ provider: "gitlab", host: "gitlab.com", token: gitlab })
+  },
 })
 
 /** A detection source as AwsAuth's `detectCredentials` lists one: the environment, or a block's outputs. */
