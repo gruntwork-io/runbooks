@@ -40,6 +40,7 @@
 import path from "node:path"
 import type { Duration } from "effect"
 import {
+  Array as Arr,
   Cause,
   Clock,
   DateTime,
@@ -1907,7 +1908,7 @@ export const makeSession = Effect.fnUntraced(function* (options: {
     slot: Slot,
   ): Extract<BlockStatus, { readonly _tag: "Blocked" | "NeedsInput" }> | undefined => {
     const by = blockersOf(slot)
-    if (by.length > 0) return { _tag: "Blocked", by }
+    if (Arr.isReadonlyArrayNonEmpty(by)) return { _tag: "Blocked", by }
     const fields = needsInput(slot.index)
     return fields.length > 0 ? { _tag: "NeedsInput", fields } : undefined
   }
@@ -2325,7 +2326,7 @@ export const makeSession = Effect.fnUntraced(function* (options: {
         ? []
         : [{ _tag: "WaitingFor" as const, block: waiting, capability: "run" as const }]),
     ]
-    if (by.length > 0) return { _tag: "Blocked", by }
+    if (Arr.isReadonlyArrayNonEmpty(by)) return { _tag: "Blocked", by }
     const state = credentials.stateOf(slot.index)
     if (state !== undefined) return credentialStatus(state)
     const request = credentialRequestOf(slot)

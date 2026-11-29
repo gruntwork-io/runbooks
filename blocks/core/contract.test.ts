@@ -562,4 +562,17 @@ describe("BlockStatus", () => {
   it("rejects a done block without an outcome", () => {
     expect(() => Schema.decodeUnknownSync(BlockStatus)({ _tag: "Done" })).toThrow()
   })
+
+  // Review of rebuild/main at ea085423, finding 36.
+  it("names at least one blocker of a blocked block", () => {
+    expect(() => Schema.decodeUnknownSync(BlockStatus)({ _tag: "Blocked", by: [] })).toThrow(
+      /at \["by"\]/,
+    )
+    expect(
+      Schema.decodeUnknownSync(BlockStatus)({
+        _tag: "Blocked",
+        by: [{ _tag: "Untrusted" }],
+      }),
+    ).toEqual({ _tag: "Blocked", by: [{ _tag: "Untrusted" }] })
+  })
 })

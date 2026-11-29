@@ -39,7 +39,8 @@ export type Outcome = typeof Outcome.Type
 
 export const BlockStatus = Schema.Union([
   Schema.TaggedStruct("Idle", {}),
-  Schema.TaggedStruct("Blocked", { by: Schema.Array(Blocker) }),
+  /** Something keeps it from starting: at least one blocker, each named. */
+  Schema.TaggedStruct("Blocked", { by: Schema.NonEmptyArray(Blocker) }),
   /** A form, or a task's own form, has fields that are empty or invalid. */
   Schema.TaggedStruct("NeedsInput", { fields: Schema.Array(Schema.String) }),
   Schema.TaggedStruct("Running", {}),

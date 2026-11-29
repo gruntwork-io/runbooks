@@ -1010,7 +1010,7 @@ export type TrustResult = typeof TrustResult.Type
  * for everyone, does not show. So does an agent's SignIn or Confirm of a
  * credential block (`ActResult`'s `Refused`).
  */
-const BlockedRefusal = Schema.TaggedStruct("Blocked", { by: Schema.Array(Blocker) })
+const BlockedRefusal = Schema.TaggedStruct("Blocked", { by: Schema.NonEmptyArray(Blocker) })
 
 export const Refusal = Schema.Union([
   BlockedRefusal,
