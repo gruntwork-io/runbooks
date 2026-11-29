@@ -1180,6 +1180,10 @@ describe("the session's document", () => {
       "- name: empty",
       "  type: string",
       "  sensitive: true",
+      // A field whose name is a JavaScript object's own: a key, never a prototype.
+      "- name: __proto__",
+      "  type: string",
+      "  default: proto",
       "```",
       "</Form>",
       '<Ask question="Shared?" inputsId={["config", "extra"]} shares />',
@@ -1196,7 +1200,7 @@ describe("the session's document", () => {
           shown.flatMap((s) => (s.values === undefined ? [] : [[s.index, s.values] as const]))
         expect(valuesAt(view.shown)).toEqual([
           // A later form's field wins, and a field that holds nothing is left out.
-          [2, { greeting: "hi", replicas: 2, token: "<redacted>" }],
+          [2, { greeting: "hi", replicas: 2, token: "<redacted>", ["__proto__"]: "proto" }],
           // A form's own fields are not its forms' values, once set too (below).
           [4, { greeting: "hello", replicas: 2, token: "<redacted>" }],
           // A block whose props read a value gets both.
@@ -1235,7 +1239,10 @@ describe("the session's document", () => {
           note: "n",
         })
         expect(valuesAt(after.shown)).toEqual([
-          [2, { greeting: "hi", replicas: 2, token: "<redacted>", note: "n" }],
+          [
+            2,
+            { greeting: "hi", replicas: 2, token: "<redacted>", note: "n", ["__proto__"]: "proto" },
+          ],
           [4, { greeting: "bonjour", replicas: 2, token: "<redacted>", note: "n" }],
           [6, { greeting: "bonjour", replicas: 2, token: "<redacted>", note: "n" }],
         ])
