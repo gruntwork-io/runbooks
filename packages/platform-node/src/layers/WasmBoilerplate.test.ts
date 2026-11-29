@@ -73,10 +73,12 @@ describe("wasmBoilerplate's renderTemplate", () => {
     await Effect.runPromise(Fiber.interrupt(render))
   })
 
-  it("turns the CLI's shell helper off for a var file with a shell call in it", async () => {
+  it("writes a value with a shell call in it literal, and turns the shell helper off", async () => {
     // The CLI renders every var-file value as a template, block outputs
-    // included, and auto-confirms `shell` in --non-interactive mode. Only
-    // --no-shell stops this published output from running `touch`.
+    // included, and auto-confirms `shell` in --non-interactive mode. The
+    // value reaches it with its `{{` escaped, so it is text
+    // (boilerplateCli.test.ts shows the CLI's round trip), and --no-shell
+    // stops a `shell` call the template itself makes.
     const files: Record<string, string> = {}
     const { spawner, renderer } = makeRenderer(files)
     const title = 'Fix typo {{ shell "touch" "/tmp/runbooks-pwned" }}'
@@ -87,7 +89,9 @@ describe("wasmBoilerplate's renderTemplate", () => {
     await until(() => spawner.processes.length === 1)
     const args = spawner.processes[0]!.args
     const varFile = JSON.parse(files[args[args.indexOf("--var-file") + 1]!]!)
-    expect(varFile.outputs.fetch_pr.TITLE).toBe(title)
+    expect(varFile.outputs.fetch_pr.TITLE).toBe(
+      'Fix typo {{ "{{" }} shell "touch" "/tmp/runbooks-pwned" }}',
+    )
     expect(args).toContain("--no-shell")
 
     spawner.processes[0]!.finish(0)

@@ -53,9 +53,32 @@ import { checkDependencies } from "./boilerplateDependencies.ts"
  * and rejects it for a string variable. The file is written to a unique path
  * under `os.tmpdir()` and is the caller's responsibility to rm.
  */
-/** The `--var-file` text for `variables`: JSON, so every string stays a string. */
+/**
+ * The `--var-file` text for `variables`: JSON, so every string stays a
+ * string, and each text in it literal (`literal`).
+ */
 export function varFileContent(variables: Record<string, unknown> | undefined): string {
-  return `${JSON.stringify(variables ?? {}, null, 2)}\n`
+  return `${JSON.stringify(literal(variables ?? {}), null, 2)}\n`
+}
+
+/**
+ * `text` as the CLI reads it back unchanged. The CLI renders every var-file
+ * value and map key as a template, and has no flag to stop it, so each `{{`
+ * becomes `{{ "{{" }}`, an action that renders as `{{`. A value is data,
+ * never a template: a value a script published could otherwise call `env`
+ * or `include` any file (audit 2026-11-19).
+ */
+const literalText = (text: string): string => text.replaceAll("{{", '{{ "{{" }}')
+
+/** `value` with each text in it, a map's keys too, at any depth, literal. */
+function literal(value: unknown): unknown {
+  if (typeof value === "string") return literalText(value)
+  if (Array.isArray(value)) return value.map(literal)
+  if (typeof value === "object" && value !== null)
+    return Object.fromEntries(
+      Object.entries(value).map(([key, item]) => [literalText(key), literal(item)]),
+    )
+  return value
 }
 
 function writeVarFile(variables: Record<string, unknown>) {

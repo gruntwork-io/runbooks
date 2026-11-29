@@ -246,4 +246,43 @@ describe("the cold render, against the vendored boilerplate CLI", () => {
       expect(filesIn(out)).toEqual({ "a.txt": "a\n", [at]: "d\n" })
     })
   })
+
+  // Audit 2026-11-19, finding "a block output's value holding `{{ }}` is
+  // evaluated": the CLI renders every var-file value and map key as a
+  // template, and `outputs` reached it verbatim, so a value a script
+  // published could call `env` or `include` any file.
+  describe("gives a template every value as data, never as a template", () => {
+    const VALUES = ['{{ env "HOME" "none" }}', "a {{- b", "c }} d", '{{ "{{" }}', "plain"]
+    const TEMPLATE = {
+      "boilerplate.yml": "variables: []\n",
+      "v.txt": [
+        '{{ range $i, $v := .L }}top={{ index $ (printf "A%d" $i) }}|{{ end }}',
+        '{{ range $i, $v := .L }}nested={{ index $.outputs.b (printf "k%d" $i) }}|{{ end }}',
+        "{{ range .L }}list={{ . }}|{{ end }}",
+        "{{ range $k, $v := .M }}key={{ $k }} value={{ $v }}|{{ end }}",
+        "",
+      ].join("\n"),
+    }
+    const variables = {
+      ...Object.fromEntries(VALUES.map((value, i) => [`A${i}`, value])),
+      outputs: { b: Object.fromEntries(VALUES.map((value, i) => [`k${i}`, value])) },
+      L: VALUES,
+      M: Object.fromEntries(VALUES.map((value) => [value, value])),
+    }
+
+    it("renders each value as written: at the top level, under outputs, in a list, and as a map's key and value", async () => {
+      const { out, result } = await render(TEMPLATE, variables)
+      if (Result.isFailure(result)) throw new Error(result.failure.message)
+      const sorted = [...VALUES].sort()
+      expect(filesIn(out)["v.txt"]).toBe(
+        [
+          VALUES.map((value) => `top=${value}|`).join(""),
+          VALUES.map((value) => `nested=${value}|`).join(""),
+          VALUES.map((value) => `list=${value}|`).join(""),
+          sorted.map((value) => `key=${value} value=${value}|`).join(""),
+          "",
+        ].join("\n"),
+      )
+    })
+  })
 })
