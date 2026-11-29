@@ -162,11 +162,16 @@ export const decide = (
     : { run: false, coveredBy: covering.map((tip) => tip.number) }
 }
 
-/** What CI Summary says of a pull request whose run didn't test. */
-export const coveredSentence = (tips: ReadonlyArray<number>): string =>
-  tips.length === 1
-    ? `Not the stack's tip: #${tips[0]}'s run covers this pull request.`
-    : `Not the stack's tip: the runs of ${tips.map((tip) => `#${tip}`).join(", ")} cover this pull request.`
+/**
+ * What CI Summary says of a pull request whose run didn't test. Its check
+ * is green whatever the tips' runs conclude, so it links their checks.
+ */
+export const coveredSentence = (repo: string, tips: ReadonlyArray<number>): string => {
+  const checks = tips.map((tip) => `https://github.com/${repo}/pull/${tip}/checks`).join(" ")
+  return tips.length === 1
+    ? `Not the stack's tip: #${tips[0]}'s run covers this pull request. Check its result before merging: ${checks}`
+    : `Not the stack's tip: the runs of ${tips.map((tip) => `#${tip}`).join(", ")} cover this pull request. Check their results before merging: ${checks}`
+}
 
 /** The pull requests below `base`, nearest first: the one whose head it is, the one that one is based on, and on down to a root. */
 export const below = (
@@ -237,7 +242,7 @@ export const runDecide = (gh: Gh, repo: string, head: string, sha: string): Repo
   return {
     lines: decision.run
       ? ["run=true"]
-      : ["run=false", `covered-by=${coveredSentence(decision.coveredBy)}`],
+      : ["run=false", `covered-by=${coveredSentence(repo, decision.coveredBy)}`],
     warnings: [],
   }
 }

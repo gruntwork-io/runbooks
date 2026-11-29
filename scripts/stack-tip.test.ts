@@ -142,10 +142,17 @@ describe("isTesting", () => {
 })
 
 describe("coveredSentence", () => {
-  it("names the tip, or each tip, whose run covers the pull request", () => {
-    expect(coveredSentence([3])).toBe("Not the stack's tip: #3's run covers this pull request.")
-    expect(coveredSentence([3, 5])).toBe(
-      "Not the stack's tip: the runs of #3, #5 cover this pull request.",
+  it("names the tip whose run covers the pull request, and links its checks to read before merging", () => {
+    const one = coveredSentence("o/r", [3])
+    expect(one).toStartWith("Not the stack's tip: #3's run covers this pull request.")
+    expect(one).toEndWith("Check its result before merging: https://github.com/o/r/pull/3/checks")
+  })
+
+  it("names and links each tip when there are several", () => {
+    const two = coveredSentence("o/r", [3, 5])
+    expect(two).toStartWith("Not the stack's tip: the runs of #3, #5 cover this pull request.")
+    expect(two).toEndWith(
+      "Check their results before merging: https://github.com/o/r/pull/3/checks https://github.com/o/r/pull/5/checks",
     )
   })
 })
@@ -251,6 +258,7 @@ describe("runDecide", () => {
       const { lines } = runDecide(fakeGh(world(status)).gh, "o/r", "b", "sha-b2")
       expect(lines[0]).toBe("run=false")
       expect(lines[1]).toStartWith("covered-by=Not the stack's tip: #3's run")
+      expect(lines[1]).toContain("https://github.com/o/r/pull/3/checks")
     }
   })
 
