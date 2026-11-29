@@ -42,7 +42,7 @@ export function Runbook({
   const pages = usePages(document)
   return (
     <PagesContext value={pages.pages}>
-      <article className="runbook">
+      <article className="runbook markdown-body">
         <div className="runbook-name">
           <FileText />
           <h1>{document.title ?? session.name}</h1>

@@ -23,7 +23,8 @@
   /*
    * The window as today's app draws it (web/src/App.tsx, Header.tsx,
    * MDXContainer.tsx): a header bar, then a pane that scrolls, holding the
-   * runbook in a card as tall as the pane at least.
+   * runbook in a card as tall as the pane at least. The card is
+   * `markdown-body` (runbook.tsx), so github-markdown.css draws its prose.
    */
   .app {
     @apply flex h-full flex-col;
@@ -51,7 +52,7 @@
   .runbook-name > svg {
     @apply size-4 shrink-0 text-muted-foreground;
   }
-  .runbook-name > h1 {
+  .markdown-body .runbook-name > h1 {
     @apply m-0 border-b-0 p-0 text-sm font-semibold text-foreground;
   }
   .asking {
@@ -100,7 +101,7 @@
   .failed {
     @apply border-destructive/30 bg-destructive-muted text-destructive;
   }
-  .warnings {
+  .markdown-body .warnings {
     @apply list-none pl-3;
   }
 
@@ -117,10 +118,10 @@
   .trust > div {
     @apply flex min-w-0 flex-1 flex-col items-start gap-2;
   }
-  .trust h2 {
+  .markdown-body .trust h2 {
     @apply m-0 border-b-0 p-0 text-sm font-bold;
   }
-  .trust ul {
+  .markdown-body .trust ul {
     @apply list-disc pl-5;
   }
   .trust code {
@@ -133,80 +134,18 @@
     @apply mt-1 cursor-pointer rounded-md bg-destructive px-4 py-2 text-sm font-medium text-white transition-colors hover:bg-destructive/90;
   }
 
-  /* The walked markdown. */
+  /*
+   * The walked markdown: github-markdown.css draws it, as today's. These are
+   * the parts the walk draws that markdown does not have.
+   */
   .runbook-body {
     position: relative;
-    line-height: var(--leading-relaxed);
-  }
-  .runbook-body :where(h1, h2, h3, h4, h5, h6) {
-    margin: 1.5em 0 0.5em;
-    font-weight: var(--font-weight-semibold);
-    line-height: var(--leading-tight);
-  }
-  .runbook-body :where(h1) {
-    font-size: var(--text-2xl);
-  }
-  .runbook-body :where(h2) {
-    font-size: var(--text-xl);
-  }
-  .runbook-body :where(h3) {
-    font-size: var(--text-lg);
-  }
-  .runbook-body :where(p, ul, ol, pre, blockquote, table, figure, details, dl) {
-    margin-bottom: 1em;
-  }
-  .runbook-body :where(ul, ol) {
-    padding-left: 1.5em;
-  }
-  .runbook-body :where(ul) {
-    list-style: disc;
-  }
-  .runbook-body :where(ol) {
-    list-style: decimal;
   }
   .runbook-body :where(li.task) {
     list-style: none;
   }
   .runbook-body :where(li.task input) {
     margin-right: 0.5em;
-  }
-  .runbook-body :where(a) {
-    color: var(--color-blue-700);
-    text-decoration: underline;
-  }
-  .runbook-body :where(code) {
-    font-family: var(--font-mono);
-    font-size: 0.9em;
-  }
-  .runbook-body :where(:not(pre) > code) {
-    padding: 0.1em 0.3em;
-    border-radius: var(--radius-sm);
-    background: var(--color-zinc-100);
-  }
-  .runbook-body :where(pre) {
-    overflow-x: auto;
-    padding: calc(var(--spacing) * 3) calc(var(--spacing) * 4);
-    border-radius: var(--radius-md);
-    background: var(--color-zinc-100);
-  }
-  .runbook-body :where(blockquote) {
-    padding-left: 1em;
-    border-left: 3px solid var(--color-zinc-300);
-    color: var(--color-zinc-600);
-  }
-  .runbook-body :where(hr) {
-    margin: 2em 0;
-    border-color: var(--color-zinc-200);
-  }
-  .runbook-body :where(table) {
-    border-collapse: collapse;
-  }
-  .runbook-body :where(th, td) {
-    padding: 0.25em 0.75em;
-    border: 1px solid var(--color-zinc-200);
-  }
-  .runbook-body :where(th) {
-    font-weight: var(--font-weight-semibold);
   }
   .unlinked-url,
   .media {
@@ -762,13 +701,16 @@
     font-size: var(--text-sm);
     text-align: center;
   }
-  /* None of the runbook text's paragraph gap or list indent: the box spaces its own parts. */
-  .form-entry-count,
-  .form-entries-none,
-  .form-entry-list {
+  /*
+   * None of the runbook text's paragraph gap or list indent: the box spaces
+   * its own parts. The block is named to outrank github-markdown.css.
+   */
+  .block .form-entry-count,
+  .block .form-entries-none,
+  .block .form-entry-list {
     margin: 0;
   }
-  .form-entry-list {
+  .block .form-entry-list {
     padding: 0;
   }
   .form-entry-list li {
