@@ -174,14 +174,20 @@ describe("gitSpawnEnvIn", () => {
       readonly gitlinks?: ReadonlyArray<string>
       readonly indexExit?: number
       readonly populated?: boolean
+      /** The stages the index lists each of its gitlinks at: 0, or 1 to 3 in a merge conflict. */
+      readonly stages?: ReadonlyArray<number>
     }
     const out = (text: string) =>
       text.split("\n").map((line) => ({ line, source: "stdout" as const }))
-    /** `git ls-files --stage -z` output: `gitlinks`, with a file between them. */
-    const index = (gitlinks: ReadonlyArray<string>) =>
+    /** `git ls-files --stage -z` output: `gitlinks`, each at `stages`, with a file between them. */
+    const index = (gitlinks: ReadonlyArray<string>, stages: ReadonlyArray<number> = [0]) =>
       out(
         gitlinks
-          .map((at) => `160000 ${"a".repeat(40)} 0\t${at}\x00100644 ${"b".repeat(40)} 0\tf\x00`)
+          .map(
+            (at) =>
+              stages.map((stage) => `160000 ${"a".repeat(40)} ${stage}\t${at}\x00`).join("") +
+              `100644 ${"b".repeat(40)} 0\tf\x00`,
+          )
           .join(""),
       )
 
@@ -204,7 +210,10 @@ describe("gitSpawnEnvIn", () => {
             : { lines: [{ line: "fatal: not a git repository", source: "stderr" }], exitCode: 128 }
         const folder = folders[cwd] ?? {}
         if (args[0] === "ls-files")
-          return { lines: index(folder.gitlinks ?? []), exitCode: folder.indexExit ?? 0 }
+          return {
+            lines: index(folder.gitlinks ?? [], folder.stages),
+            exitCode: folder.indexExit ?? 0,
+          }
         expect(args).toEqual(LIST)
         return { lines: configList(folder.config ?? []), exitCode: folder.configExit ?? 0 }
       })
@@ -336,6 +345,17 @@ describe("gitSpawnEnvIn", () => {
         _tag: "GitError",
         stderr: expect.stringContaining(`at most ${MAX_GITLINKS} gitlinks`),
       })
+    })
+
+    it("counts a gitlink in a merge conflict once, though the index lists it at each stage", async () => {
+      const names = Array.from({ length: MAX_GITLINKS }, (_, i) => `g${i}`)
+      const conflicted = await envIn({
+        "/repo": { gitlinks: names, stages: [1, 2, 3] },
+        ...Object.fromEntries(names.map((name) => [`/repo/${name}`, { populated: false }])),
+      })
+      expect(conflicted.failure).toBeUndefined()
+      expect(new Set(conflicted.asked).size).toBe(MAX_GITLINKS)
+      expect(conflicted.asked).toHaveLength(MAX_GITLINKS)
     })
 
     it(`follows gitlinks ${MAX_GITLINK_DEPTH} deep, and fails past that`, async () => {
