@@ -7,6 +7,7 @@
 import { mkdtempSync, rmSync } from "node:fs"
 import os from "node:os"
 import path from "node:path"
+import { Readable, Writable } from "node:stream"
 import { Console, Effect, FileSystem, Layer, Path, Stdio, Terminal } from "effect"
 import { ChildProcessSpawner } from "effect/process"
 import type { Registry } from "@runbooks/blocks-core/registry"
@@ -81,6 +82,11 @@ export async function runCliForTest(
       env: options.env ?? {},
       interrupted: options.interrupted ?? Effect.never,
       credentialProviders: options.credentialProviders ?? NoCredentialProviders,
+      // stdin at its end, and stdout's protocol dropped: `runbooks mcp` stops at once.
+      stdio: {
+        input: Readable.from([]),
+        output: new Writable({ write: (_chunk, _encoding, done) => done() }),
+      },
     }).pipe(
       Effect.provide(Layer.merge(parserLayer, options.fileSystem ?? NodeFileSystemLive)),
       Effect.provideService(Console.Console, console),

@@ -25,8 +25,10 @@ import { type CliError, CliOutput, Command, TerminalCapabilities } from "effect/
 import type { Registry, ServicesOf } from "@runbooks/blocks-core/registry"
 import type { CredentialProviders } from "@runbooks/core/credential/provider"
 import type { FileSystem } from "@runbooks/core/services/FileSystem"
+import type { StdioStreams } from "@runbooks/platform-node/mcp/stdio"
 import { describeFailure } from "./cliFailure.ts"
 import { type CliFailure, EXIT, makeCli, TestReport, ValidateReport } from "./contract.ts"
+import { mcp } from "./mcp.ts"
 import { test } from "./testCommand.ts"
 import { validate } from "./validate.ts"
 
@@ -40,8 +42,9 @@ export interface CliOptions<R extends Registry = Registry> {
   readonly env: Readonly<Record<string, string>>
   /**
    * Completes on the first Ctrl-C or SIGTERM. `runbooks test` then cancels
-   * what is running and ends with its report. The entry point stops the
-   * process at once on the next one.
+   * what is running and ends with its report; `runbooks mcp` stops serving
+   * and stops what runs. The entry point stops the process at once on the
+   * next one.
    */
   readonly interrupted: Effect.Effect<void>
   /**
@@ -50,6 +53,8 @@ export interface CliOptions<R extends Registry = Registry> {
    * fake, with each provider's script from `@runbooks/blocks/fakes`.
    */
   readonly credentialProviders: Layer.Layer<CredentialProviders, never, FileSystem>
+  /** The process's stdin and stdout: `runbooks mcp` serves the agent on them. */
+  readonly stdio: StdioStreams
 }
 
 export type ExitCode = (typeof EXIT)[keyof typeof EXIT]
@@ -155,7 +160,12 @@ export const runCli = <R extends Registry>(
 > => {
   const cli = makeCli<CommandFailed | NotBuilt, FileSystem | Exclude<ServicesOf<R>, Scope.Scope>>({
     open: notBuilt("open", "phase 3, with the app frame"),
-    mcp: notBuilt("mcp", "phase 3, with the MCP tools"),
+    mcp: (args) =>
+      args.app && args.runbooks.length === 0
+        ? Effect.fail(
+            new NotBuilt({ command: "mcp --app", lands: "phase 3, with the app's listener" }),
+          )
+        : Effect.flatMap(mcp(args, options), failUnless),
     test: (args) => Effect.flatMap(testUntilInterrupted(args, options), failUnless),
     validate: (args) => Effect.flatMap(validate(args, options), failUnless),
   })

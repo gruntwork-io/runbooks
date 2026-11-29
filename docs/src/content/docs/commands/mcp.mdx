@@ -115,24 +115,16 @@ A form field whose value links to other values, such as `{{ .outputs.query_confi
 
 ## Without the app
 
-`runbooks-cli mcp` serves similar tools over stdio for runs without the desktop app, such as in CI. It runs blocks with the [test runner's](/authoring/testing/) engine, not the app's, so it shares the runner's [differences from the app](/authoring/testing/#how-tests-differ-from-the-app). Its auth blocks pick up credentials from the environment or an existing CLI sign-in without contacting the cloud, and it can't run pull request blocks. For an AWS SSO sign-in, run `aws sso login` and export `AWS_PROFILE` (for example `AWS_PROFILE=default`) before you start the agent: the cached sign-in alone doesn't name a profile, so `<AwsAuth>` would find no credentials.
-
-Build it from the [Runbooks repository](https://github.com/gruntwork-io/runbooks) with `just compile-test-cli`, then register it:
+`runbooks mcp` serves the tools over stdio, with an engine of its own and no window, for runs without the desktop app, such as in CI. Name the runbooks the agent may run:
 
 ```bash
-claude mcp add runbooks-headless -- /path/to/runbooks/resources/bin/runbooks-test mcp
+claude mcp add runbooks-headless -- runbooks mcp ./path/to/runbook
 ```
 
-The headless server has no `act_on_block`. Its auth blocks read credentials from the environment, its `<GitClone>` clones the URL the runbook gives, and it can't open pull requests. Use the app to drive those blocks.
+- **It trusts the runbooks you name, as you.** `runbooks mcp <runbook>...` opens each runbook you name and trusts it, as you would by confirming its trust banner, so the agent can run its scripts. Name only runbooks you would run yourself. A runbook the agent opens itself, with `open_session`, isn't trusted, and runs nothing.
+- **It asks no approval.** There is no window to ask in: agent access is on, **Ask me before an agent runs a block** is off, and each `run_block` starts its run at once.
+- **Its files.** Each session's working folder is under a new temporary folder, which it names on stderr and keeps. The credentials its auth blocks signed in with go when it ends.
+- **Its output.** Only MCP goes to stdout; anything it says to you goes to stderr. A message over 4 MiB closes the connection.
+- **When it ends.** It stops when the agent closes its stdin, or at Ctrl-C or SIGTERM, which stops what still runs.
 
-Its tools are `open_runbook` (a local path; runs nothing), `get_runbook`, `set_inputs` (keyed `inputsBlockId.VariableName`), `confirm_inputs`, `run_block` and `run_all` (each waits for the run to end), `skip_block`, `get_block`, `get_outputs` and `close_runbook`. Each `open_runbook` result lists the limitations of running headless.
-
-Forms are reviewed as in the app: `run_block` and `run_all` stop at each `<Inputs>` or `<Template>` form whose values haven't been set with `set_inputs` (or `open_runbook`'s `inputs`) or accepted with `confirm_inputs`, before anything that reads it runs, and return the form's fields with their descriptions, defaults and validations.
-
-`skip_block` marks a block skipped without running it or checking its configuration. It refuses:
-
-- auth blocks, since the blocks that use their credentials would stay blocked or run without them;
-- `<Inputs>` blocks, since other blocks read their values (review them instead);
-- a block that already ran to completion, since blocks after it may already use its outputs.
-
-Its answer lists the blocks that wait on the skipped block, and which of its outputs each one reads. Those blocks stay blocked unless the values come from somewhere else, for example an environment variable their scripts read.
+Its tools are `list_sessions`, `open_session`, `close_session`, `get_session`, `get_document`, `get_block`, `get_script_files`, `set_inputs`, `confirm_inputs`, `run_block`, `cancel_block`, `reset_block`, `wait_for_block`, `get_outputs`, `act_on_block`, `read_events` and `get_settings`. Each takes the arguments its input schema lists, and refuses any other. An agent may close a session it opened, but not one you opened: those `runbooks mcp` opened for you are yours.

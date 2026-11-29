@@ -19,10 +19,10 @@ import { runCli } from "./cli.ts"
 const env: Record<string, string> = {}
 for (const [name, value] of Object.entries(process.env)) if (value !== undefined) env[name] = value
 
-/** What the next Ctrl-C or SIGTERM does while `runbooks test` waits for one: stop the run. */
+/** What the next Ctrl-C or SIGTERM does while `runbooks test` or `mcp` waits for one: stop it. */
 let onStop: (() => void) | undefined
 
-/** The first Ctrl-C or SIGTERM while `runbooks test` runs. */
+/** The first Ctrl-C or SIGTERM while `runbooks test` or `mcp` runs. */
 const interrupted = Effect.callback<void>((resume) => {
   onStop = () => resume(Effect.void)
   return Effect.sync(() => {
@@ -31,8 +31,8 @@ const interrupted = Effect.callback<void>((resume) => {
 })
 
 /**
- * Ctrl-C (SIGINT) and SIGTERM. The first, while `runbooks test` runs, stops
- * the run, and a stopped script gets the spawner's grace to end. Any other
+ * Ctrl-C (SIGINT) and SIGTERM. The first, while `runbooks test` or `mcp`
+ * runs, stops it, and a stopped script gets the spawner's grace to end. Any other
  * stops the process at once: as it exits, the spawner kills every process
  * group it has not seen end. The exit code is the one the command gave, if
  * it has ended; otherwise 128 plus the signal's number, as a shell reports
@@ -58,6 +58,7 @@ process.exitCode = await Effect.runPromise(
     credentialProviders: fakeCredentialProviders(fakeScripts),
     env,
     interrupted,
+    stdio: { input: process.stdin, output: process.stdout },
   }).pipe(
     Effect.provide(
       Layer.mergeAll(NodeCliEnvironmentLive, NodeFileSystemLive, ChildProcessSpawnerLive),

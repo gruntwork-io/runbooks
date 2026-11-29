@@ -305,11 +305,9 @@ describe("the runbooks command line", () => {
     expect(run.stdout).toContain("--output")
   })
 
-  it("fails open and mcp, which are not built yet", async () => {
-    for (const command of ["open", "mcp"]) {
-      const run = await runCliForTest([command], { registry: TOY_REGISTRY, cwd: folder.path })
-      expect(run.code).toBe(EXIT.failure)
-      expect(run.stderr).toContain(`runbooks ${command} is not built yet`)
-    }
+  it("fails open, which is not built yet", async () => {
+    const run = await runCliForTest(["open"], { registry: TOY_REGISTRY, cwd: folder.path })
+    expect(run.code).toBe(EXIT.failure)
+    expect(run.stderr).toContain("runbooks open is not built yet")
   })
 })

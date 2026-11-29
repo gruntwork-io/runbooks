@@ -196,7 +196,7 @@ export const mcpConfig = {
     Argument.withDescription(
       "Runbook files to open and trust for the agent, headless. Not with --app.",
     ),
-    Argument.variadic,
+    Argument.variadic(),
   ),
   app: Flag.Boolean("app").pipe(
     Flag.withDescription(

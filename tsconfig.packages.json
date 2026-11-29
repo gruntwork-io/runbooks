@@ -45,7 +45,8 @@
       "@runbooks/cli/testFile": ["./packages/cli/src/testFile.ts"],
 
       // platform-node: packages/platform-node
-      "@runbooks/platform-node/layers/*": ["./packages/platform-node/src/layers/*.ts"]
+      "@runbooks/platform-node/layers/*": ["./packages/platform-node/src/layers/*.ts"],
+      "@runbooks/platform-node/mcp/stdio": ["./packages/platform-node/src/mcp/stdio.ts"]
     }
   }
 }
