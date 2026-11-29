@@ -24,6 +24,7 @@ import { type BashDoes, type BashSpawn, testBash } from "@runbooks/core/test-uti
 import { testFileSystem } from "@runbooks/core/test-utils/TestFileSystem"
 import { testSessionStore } from "@runbooks/core/test-utils/TestSessionStore"
 import { testSettingsStore } from "@runbooks/core/test-utils/TestSettingsFile"
+import { makeTestBoilerplate } from "@runbooks/core/test-utils/TestLayer"
 import { TOY_REGISTRY } from "@runbooks/core/test-utils/toyRegistry"
 import { command } from "./block.ts"
 
@@ -112,6 +113,7 @@ const withSession = <A>(
         ),
         Effect.provide(testCredentialProviders({}, providerCalls)),
         Effect.provide(testSettingsStore()),
+        Effect.provide(makeTestBoilerplate()),
         Effect.provide(testSessionStore()),
         Effect.provide(
           Layer.merge(

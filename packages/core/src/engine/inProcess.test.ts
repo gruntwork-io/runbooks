@@ -41,6 +41,7 @@ import { testCredentialProviders } from "../test-utils/TestCredentialProviders.t
 import { makeTestFileSystem } from "../test-utils/TestFileSystem.ts"
 import { testSessionStore } from "../test-utils/TestSessionStore.ts"
 import { testSettingsStore } from "../test-utils/TestSettingsFile.ts"
+import { makeTestBoilerplate } from "../test-utils/TestLayer.ts"
 import { TOY_REGISTRY } from "../test-utils/toyRegistry.ts"
 import { Engine } from "./engine.ts"
 import { EngineHandlers } from "./handlers.ts"
@@ -335,6 +336,7 @@ const served = ({ runbook, scripts = {}, signedInWith = [], settings = {} }: Har
       }),
     ),
     Layer.provideMerge(testSettingsStore(settings)),
+    Layer.provideMerge(makeTestBoilerplate()),
     Layer.provide(testCredentialProviders(cloud(signedInWith), [])),
     Layer.provide(testSessionStore()),
     Layer.provide(makeTestFileSystem({ [RUNBOOK]: runbook })),

@@ -18,6 +18,7 @@ import { testCredentialProviders } from "@runbooks/core/test-utils/TestCredentia
 import { testFileSystem } from "@runbooks/core/test-utils/TestFileSystem"
 import { testSessionStore } from "@runbooks/core/test-utils/TestSessionStore"
 import { testSettingsStore } from "@runbooks/core/test-utils/TestSettingsFile"
+import { makeTestBoilerplate } from "@runbooks/core/test-utils/TestLayer"
 import { makeTestSpawner } from "@runbooks/core/test-utils/TestSpawner"
 import { TOY_REGISTRY } from "@runbooks/core/test-utils/toyRegistry"
 import { dirPicker } from "./block.ts"
@@ -143,6 +144,7 @@ const withSession = <A>(
         ),
         Effect.provide(testCredentialProviders({}, [])),
         Effect.provide(testSettingsStore()),
+        Effect.provide(makeTestBoilerplate()),
         Effect.provide(testSessionStore()),
         Effect.provide(makeTestSpawner()),
         Effect.provide(Layer.succeed(FileSystem, fs)),

@@ -27,6 +27,7 @@ import {
 import type { Registry, ServicesOf } from "@runbooks/blocks-core/registry"
 import type { CredentialProviders } from "@runbooks/core/credential/provider"
 import { loadRunbook } from "@runbooks/core/document/load"
+import type { BoilerplateRenderer } from "@runbooks/core/services/BoilerplateRenderer"
 import { FileSystem } from "@runbooks/core/services/FileSystem"
 import { describeFailure } from "./cliFailure.ts"
 import { shownPath } from "./configProblems.ts"
@@ -57,7 +58,10 @@ interface TestOptions<R extends Registry> {
   readonly credentialProviders: Layer.Layer<CredentialProviders, never, FileSystem>
 }
 
-type Services<R extends Registry> = FileSystem | Exclude<ServicesOf<R>, Scope.Scope>
+type Services<R extends Registry> =
+  | FileSystem
+  | BoilerplateRenderer
+  | Exclude<ServicesOf<R>, Scope.Scope>
 
 /** A runbook found, before its tests run. `document` is undefined when it does not open. */
 interface Found extends Omit<Loaded, "document" | "testFile"> {

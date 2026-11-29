@@ -53,6 +53,7 @@ import {
   type OutputView,
   type SessionId,
 } from "@runbooks/core/protocol"
+import type { BoilerplateRenderer } from "@runbooks/core/services/BoilerplateRenderer"
 import { FileSystem } from "@runbooks/core/services/FileSystem"
 import { NoSavedSessions } from "@runbooks/core/sessionStore"
 import type { AssertionReport, ExpectedStatus, StepReport, TestCaseReport } from "./contract.ts"
@@ -1056,7 +1057,7 @@ export const runTests = <R extends Registry>(
 ): Effect.Effect<
   ReadonlyArray<TestCaseReport>,
   never,
-  FileSystem | Exclude<ServicesOf<R>, Scope.Scope>
+  FileSystem | BoilerplateRenderer | Exclude<ServicesOf<R>, Scope.Scope>
 > =>
   Effect.gen(function* () {
     const reports: TestCaseReport[] = []

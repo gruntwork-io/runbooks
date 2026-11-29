@@ -20,6 +20,7 @@ import { testCredentialProviders } from "../test-utils/TestCredentialProviders.t
 import { testFileSystem } from "../test-utils/TestFileSystem.ts"
 import { testSessionStore } from "../test-utils/TestSessionStore.ts"
 import { testSettingsStore } from "../test-utils/TestSettingsFile.ts"
+import { makeTestBoilerplate } from "../test-utils/TestLayer.ts"
 import { TOY_REGISTRY } from "../test-utils/toyRegistry.ts"
 import { Engine } from "./engine.ts"
 import { Caller, type EventEnvelope, type Origin, type WatchMode } from "./protocol.ts"
@@ -166,6 +167,7 @@ const withWatch = async <A, E>(
       ),
       Effect.provide(testCredentialProviders({}, [])),
       Effect.provide(testSettingsStore()),
+      Effect.provide(makeTestBoilerplate()),
       Effect.provide(testSessionStore()),
       Effect.provide(Layer.succeed(FileSystem, files)),
       Effect.provideService(Caller, { origin }),

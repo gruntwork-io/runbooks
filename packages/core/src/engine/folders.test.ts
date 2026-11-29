@@ -11,6 +11,7 @@ import {
 } from "../test-utils/TestSessionDatabase.ts"
 import { testSessionStore } from "../test-utils/TestSessionStore.ts"
 import { testSettingsStore } from "../test-utils/TestSettingsFile.ts"
+import { makeTestBoilerplate } from "../test-utils/TestLayer.ts"
 import { TOY_REGISTRY } from "../test-utils/toyRegistry.ts"
 import { Engine } from "./engine.ts"
 import { folderDepth } from "./folders.ts"
@@ -95,6 +96,7 @@ const withFolders = <A, E>(
       ),
       Effect.provide(testCredentialProviders({}, [])),
       Effect.provide(testSettingsStore({})),
+      Effect.provide(makeTestBoilerplate()),
       Effect.provide(testSessionStore({ database })),
       Effect.provide(Layer.succeed(FileSystem, fs)),
       Effect.provideService(Caller, { origin: "person" }),
