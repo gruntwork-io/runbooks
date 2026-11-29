@@ -24,7 +24,9 @@
  * once trusted, in that order: the block at that place on the page, the
  * button by its whole name. Where the apps name it differently, the press
  * gives both, as `2:Check|Check the tools`. The screenshots then show what
- * the runs did.
+ * the runs did. A press of a block past those the app draws fails at once.
+ * One whose button its block doesn't have, or has disabled, fails once it
+ * has waited PRESS_WAIT_MILLIS for it. Each says which press and why.
  *
  * Blocks pair up by their order on the page, of those it shows: one on a
  * chapter not shown is left out. Where the two apps draw a different number
@@ -37,7 +39,7 @@
  */
 import fs from "node:fs"
 import path from "node:path"
-import { mergeTests, type Page } from "@playwright/test"
+import { type Locator, mergeTests, type Page } from "@playwright/test"
 import { deleteFilesIfPrompted, test as today } from "../../web/e2e/fixtures.ts"
 import { test as rebuilt } from "../fixtures.ts"
 
@@ -55,12 +57,18 @@ const TALLEST = 12_000
 /** How long a page gets to settle after it draws or after trust: statuses and checks arrive after the first draw. */
 const SETTLE_MILLIS = 1_500
 
+/** How long a press waits for its button to be there and enabled: an earlier press's run may still be drawing it. */
+const PRESS_WAIT_MILLIS = 30_000
+
 /** What one app draws, for each part `measure` finds. */
 interface Drawn {
   readonly runbook: string
   readonly block: string
   readonly trust: string
 }
+
+/** Each app, as a press's errors name it. */
+const NAMED: Record<App, string> = { today: "today's app", new: "the rebuilt app" }
 
 const DRAWN: Record<App, Drawn> = {
   today: {
@@ -79,6 +87,8 @@ const DRAWN: Record<App, Drawn> = {
 interface Press {
   readonly block: number
   readonly button: string
+  /** The press as written, as `2:Check|Check the tools`. */
+  readonly given: string
 }
 
 interface Request {
@@ -100,7 +110,7 @@ function pressesOf(given: string): ReadonlyArray<Press> {
         throw new Error(
           `A press is a block's place and a button's name, as 1:Run, not ${JSON.stringify(press)}.`,
         )
-      return { block, button }
+      return { block, button, given: press.trim() }
     })
 }
 
@@ -171,19 +181,58 @@ function paneOf(
   }, selector)
 }
 
+/** The names of the buttons in `scope`, as getByRole reads them. */
+async function buttonsIn(scope: Locator): Promise<ReadonlyArray<string>> {
+  const tree = await scope.ariaSnapshot()
+  return Array.from(tree.matchAll(/- button "((?:[^"\\]|\\.)*)"/g), ([, name = ""]) => name)
+}
+
 /**
- * Presses each button `presses` names, in order, each in its block, and lets
- * the page settle after each. A name with `|` names the button in either app.
+ * Presses each button `presses` names, in order, each in its block of the
+ * `blocks` `app` drew, and lets the page settle after each. A name with `|`
+ * names the button in either app. A press of a block past `blocks` fails
+ * before any is pressed. One whose button isn't there, or is disabled,
+ * fails at its turn once it has waited for it, as an earlier press's run
+ * may still be drawing it or enabling it.
  */
-async function pressAll(page: Page, presses: ReadonlyArray<Press>): Promise<void> {
-  for (const { block, button } of presses) {
+async function pressAll(
+  page: Page,
+  app: App,
+  presses: ReadonlyArray<Press>,
+  blocks: number,
+): Promise<void> {
+  const past = presses.filter(({ block }) => block > blocks)
+  if (past.length > 0)
+    throw new Error(
+      `${past
+        .map(
+          ({ given, block }) =>
+            `Press ${given} names block ${block}, but ${NAMED[app]} draws ${blocks} blocks.`,
+        )
+        .join("\n")}\nA press names a block by its place on the page, from 1.`,
+    )
+  for (const { block, button, given } of presses) {
     const scope = page.locator(`[data-look="${block}"]`)
-    await button
-      .split("|")
+    const names = button.split("|")
+    const named = names.map((name) => JSON.stringify(name)).join(" or ")
+    const target = names
       .map((name) => scope.getByRole("button", { name, exact: true }))
       .reduce((either, next) => either.or(next))
       .first()
-      .click()
+    const waited = `after ${PRESS_WAIT_MILLIS / 1000} s`
+    await target.click({ timeout: PRESS_WAIT_MILLIS }).catch(async (error: unknown) => {
+      if ((await target.count()) === 0) {
+        const there = await buttonsIn(scope)
+        throw new Error(
+          `Press ${given}: block ${block} in ${NAMED[app]} has no button named ${named}, ${waited}. ${there.length === 0 ? "It has no buttons." : `Its buttons: ${there.map((name) => `"${name}"`).join(", ")}.`}`,
+        )
+      }
+      if (!(await target.isEnabled()))
+        throw new Error(
+          `Press ${given}: block ${block} in ${NAMED[app]} has its ${named} button disabled, ${waited}.`,
+        )
+      throw error
+    })
     await page.waitForTimeout(SETTLE_MILLIS)
   }
 }
@@ -215,7 +264,7 @@ async function shoot(page: Page, app: App, { out, theme, presses }: Request): Pr
   await page.waitForTimeout(SETTLE_MILLIS)
 
   const blocks = await markBlocks(page, drawn.block)
-  await pressAll(page, presses)
+  await pressAll(page, app, presses, blocks)
 
   // The window grows to hold the whole runbook before any block is shot: a
   // block taller than the window, in the pane that scrolls, would be cut.
