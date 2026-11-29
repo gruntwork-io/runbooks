@@ -112,11 +112,13 @@ const testCase = Flag.String("test").pipe(
 
 const maxParallel = Flag.Int("max-parallel").pipe(
   Flag.withDescription("Runbooks tested at once. Each runbook's tests still run in order."),
+  withEnv(Config.Int("RUNBOOKS_MAX_PARALLEL")),
+  // After the variable, so it is held to the bound too: below 1, the
+  // runbooks would be tested one at a time, whatever it said.
   Flag.filter(
     (n) => n >= 1,
-    (n) => `--max-parallel must be at least 1, got ${n}`,
+    (n) => `--max-parallel or RUNBOOKS_MAX_PARALLEL must be at least 1, got ${n}`,
   ),
-  withEnv(Config.Int("RUNBOOKS_MAX_PARALLEL")),
   Flag.withDefault(1),
 )
 
