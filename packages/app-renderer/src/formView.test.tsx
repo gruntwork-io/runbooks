@@ -10,7 +10,14 @@ import { installDom } from "./testDom.ts"
 // Library load once the page is there (testDom.ts).
 const uninstall = installDom()
 afterAll(uninstall)
-const { act, cleanup, fireEvent, render, screen } = await import("@testing-library/react")
+const {
+  act,
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  within: inside,
+} = await import("@testing-library/react")
 const { userEvent } = await import("@testing-library/user-event")
 const { FormView } = await import("./formView.tsx")
 afterEach(cleanup)
@@ -519,6 +526,33 @@ describe("FormView's lists and maps", () => {
     expect(
       within("AWSAccounts").contains(screen.getByRole("group", { name: "AWS Accounts" })),
     ).toBe(true)
+  })
+
+  it("counts a list's and a map's entries, and says a map that can take entries has none yet", async () => {
+    const user = userEvent.setup()
+    const NONE_YET = "No entries added yet."
+    lateEngine([
+      field("AllowedIPs", "list", { value: shown(["10.0.0.0/8", "10.1.0.0/16"]) }),
+      field("Zones", "list", { value: shown(["a"]) }),
+      field("Ports", "list"),
+      field("Tags", "map"),
+      field("AWSAccounts", "map", { schema: { email: "string" } }),
+      field("Owners", "map", { readOnly: "locked", value: shown({}) }),
+    ]).page()
+    const said = (name: string) =>
+      [...within(name).querySelectorAll("p")].map((line) => line.textContent)
+    expect(said("AllowedIPs")).toEqual(["2 entries"])
+    expect(said("Zones")).toEqual(["1 entry"])
+    // A list says nothing while empty, as today; its box asks for an entry.
+    expect(said("Ports")).toEqual([])
+    expect(said("Tags")).toEqual([`${NONE_YET} Add key-value pairs above to get started.`])
+    expect(said("AWSAccounts")).toEqual([`${NONE_YET} Click "Add" above to get started.`])
+    expect(said("Owners")).toEqual([])
+
+    await user.type(screen.getByRole("textbox", { name: "Tags" }), "team")
+    await user.type(screen.getByPlaceholderText("Value"), "core")
+    await user.click(inside(within("Tags")).getByRole("button", { name: "Add" }))
+    expect(said("Tags")).toEqual(["1 entry"])
   })
 
   it("enters a tuple's elements in position order, each as its type takes it", async () => {

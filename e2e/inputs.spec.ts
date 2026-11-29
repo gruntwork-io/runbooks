@@ -167,7 +167,7 @@ test.describe("Inputs in the window", () => {
     await expectOutputs(show, { where: "production@us-west-2" })
   })
 
-  test("all-types: a control for each type, with its default and description; the sensitive field is a password box", async ({
+  test("all-types: a control for each type, with its default and description; an empty map says it has no entries; the sensitive field is a password box", async ({
     launch,
   }) => {
     const { page } = await launch({ args: [testdata("all-types")] })
@@ -204,6 +204,13 @@ test.describe("Inputs in the window", () => {
     await expect(choices.nth(1)).not.toBeChecked()
     await expect(choices.nth(2)).not.toBeChecked()
     await expect(field("map_field").getByRole("listitem")).toHaveCount(0)
+    // An empty map says it has no entries yet; an empty list, as today, says nothing.
+    await expect(
+      field("map_field").getByText("No entries added yet.", { exact: false }),
+    ).toHaveText("No entries added yet. Add key-value pairs above to get started.")
+    await expect(
+      field("list_field").getByText("No entries added yet.", { exact: false }),
+    ).toHaveCount(0)
 
     // The sensitive field holds its default, which the window never shows, and has no Show toggle.
     const secret = form.getByRole("textbox", { name: "Secret Field" })
@@ -244,7 +251,7 @@ test.describe("Inputs in the window", () => {
     await expect(reset).toHaveCount(0)
   })
 
-  test("all-types: a value entered in each control, then Submit; show reads each", async ({
+  test("all-types: a value entered in each control, each list and map counting its entries, then Submit; show reads each", async ({
     launch,
   }) => {
     const { page } = await launch({ args: [testdata("all-types")] })
@@ -271,6 +278,7 @@ test.describe("Inputs in the window", () => {
     await list.getByRole("textbox").fill("b")
     await list.getByRole("button", { name: "Add" }).click()
     await expect(list.getByRole("listitem").locator("span")).toHaveText(["a", "b"])
+    await expect(list.getByText(/^\d+ entr/)).toHaveText("2 entries")
     // What is chosen keeps the options' order, not the order ticked.
     const choices = form.getByRole("group", { name: "Choices Field" })
     await choices.getByRole("checkbox", { name: "ap-south-1" }).check()
@@ -279,6 +287,15 @@ test.describe("Inputs in the window", () => {
     await map.getByRole("textbox", { name: "Map Field" }).fill("team")
     await map.getByRole("textbox", { name: "Value" }).fill("platform")
     await map.getByRole("button", { name: "Add" }).click()
+    await expect(map.getByText(/^\d+ entr/)).toHaveText("1 entry")
+    await expect(map.getByText("No entries added yet.", { exact: false })).toHaveCount(0)
+    // The entry sits right under the count, as wide: no list indent or paragraph gap from the runbook's text.
+    const [count, entry] = [
+      await map.getByText("1 entry").boundingBox(),
+      await map.getByRole("listitem").boundingBox(),
+    ]
+    if (count === null || entry === null) throw new Error("no box")
+    expect([entry.x, entry.y, entry.width]).toEqual([count.x, count.y + count.height, count.width])
     await form.getByRole("textbox", { name: "Secret Field" }).fill("hunter22")
 
     await form.getByRole("button", { name: "Submit" }).click()
