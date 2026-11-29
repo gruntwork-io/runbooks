@@ -120,30 +120,37 @@ function templateForm(p: TemplateProps, files: RunbookTexts): Effect.Effect<Form
 
 const failed = (message: string) => new TaskFailed({ message })
 
-/** Writes each file the template rendered in `folder` into `into`, as a `File` event with its change. */
+/**
+ * Writes each file the template rendered in `folder` into `into`, as a
+ * `File` event with its change. A message or refusal names a file's path
+ * as `shown` gives it: a value the path's name was filled with shows
+ * redacted.
+ */
 const copyRendered = (
   fs: FileSystemShape,
   folder: string,
   into: string,
   root: "generated" | "repository",
+  shown: (path: string) => string,
 ): Stream.Stream<TaskEvent<never>, TaskError> =>
   fs.walk(folder).pipe(
     Stream.mapError(() => failed("Runbooks could not read the files the template rendered.")),
     Stream.filter((entry) => !entry.isDirectory),
     Stream.mapEffect(
       Effect.fnUntraced(function* (entry): Effect.fn.Return<TaskEvent<never>, TaskError> {
+        const name = shown(entry.relativePath)
         if (!entry.isFile)
           return {
             _tag: "Log",
             stream: "stderr",
-            line: `Runbooks did not write ${entry.relativePath}: the template rendered a symbolic link.`,
+            line: `Runbooks did not write ${name}: the template rendered a symbolic link.`,
           }
         const to = joinedPath(into, entry.relativePath)
         if (!(yield* fs.isContainedInReal(to, into)))
           return yield* new PathOutsideRoot({
             root,
-            path: entry.relativePath,
-            message: `The template's file ${entry.relativePath} would be written outside the ${root} folder, through a symbolic link.`,
+            path: name,
+            message: `The template's file ${name} would be written outside the ${root} folder, through a symbolic link.`,
           })
         // A file named into `.git`, or a link a cloned repository holds into its own.
         const intoGit = yield* gitFolderPartReal(fs, to, into).pipe(
@@ -151,8 +158,8 @@ const copyRendered = (
             Effect.fail(
               new PathOutsideRoot({
                 root,
-                path: entry.relativePath,
-                message: `Runbooks could not follow the symbolic links in the place of the template's file ${entry.relativePath}.`,
+                path: name,
+                message: `Runbooks could not follow the symbolic links in the place of the template's file ${name}.`,
               }),
             ),
           ),
@@ -160,14 +167,14 @@ const copyRendered = (
         if (intoGit !== undefined)
           return yield* new PathOutsideRoot({
             root,
-            path: entry.relativePath,
-            message: `The template's file ${entry.relativePath} would be written into ${intoGit}, which git reads as a repository's own folder.`,
+            path: name,
+            message: `The template's file ${name} would be written into ${shown(intoGit)}, which git reads as a repository's own folder.`,
           })
         const existed = yield* fs.exists(to)
         yield* Effect.andThen(
           fs.mkdir(parentOf(to), { recursive: true }),
           fs.copyFile(entry.path, to),
-        ).pipe(Effect.mapError(() => failed(`Runbooks could not write ${entry.relativePath}.`)))
+        ).pipe(Effect.mapError(() => failed(`Runbooks could not write ${name}.`)))
         return { _tag: "File", path: to, change: existed ? "modified" : "created" }
       }),
     ),
@@ -220,6 +227,7 @@ const render = (
         rendered,
         input.paths.output,
         p.target === "worktree" ? "repository" : "generated",
+        (path) => withoutValues(path, input.values, input.outputs),
       )
     }),
   )

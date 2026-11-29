@@ -23,7 +23,7 @@ import { testSessionStore } from "@runbooks/core/test-utils/TestSessionStore"
 import { testSettingsStore } from "@runbooks/core/test-utils/TestSettingsFile"
 import { makeTestSpawner } from "@runbooks/core/test-utils/TestSpawner"
 import { TOY_REGISTRY } from "@runbooks/core/test-utils/toyRegistry"
-import { RenderError } from "@runbooks/core/errors"
+import { FileWriteError, RenderError } from "@runbooks/core/errors"
 import { template } from "./block.ts"
 
 // Template through the engine, as a client drives it: the real parser, the
@@ -823,7 +823,8 @@ describe("Template's Generate", () => {
     )
     expect(status).toMatchObject({
       _tag: "Failed",
-      error: { _tag: "PathOutsideRoot", root: "generated", path: ".git/hooks/post-commit" },
+      // The name's `.git` is the value Dir: it shows redacted (the next tests').
+      error: { _tag: "PathOutsideRoot", root: "generated", path: "<redacted>/hooks/post-commit" },
     })
     expect(written).toBe(false)
   })
@@ -850,6 +851,85 @@ describe("Template's Generate", () => {
       error: { _tag: "PathOutsideRoot", root: "generated", path: "link.tf" },
     })
     expect(written).toBe(false)
+  })
+
+  // A rendered file's name a value filled holds the value: a refusal shows
+  // it `<redacted>`, as the run's values don't say which one is sensitive.
+  it("shows a refused file's path with each value in it redacted, whichever check refuses it or the write fails", async () => {
+    const SECRET = "FAKESECRET1234"
+    const runbook = [
+      '<Clone id="infra" url="https://example.com/infra.git" />',
+      '<Template id="vpc" path="templates/dir" target="worktree" repository="infra" />',
+    ].join("\n\n")
+    const links: Record<string, string> = {}
+    const base = fileSystemOf(
+      runbook,
+      {
+        "templates/dir/boilerplate.yml": "variables:\n  - name: Dir\n    default: x\n",
+        "templates/dir/{{ .Dir }}/config": "a\n",
+      },
+      links,
+    )
+    const fs: FileSystemShape = {
+      ...base,
+      // As if out-<secret> were a link out of the repository.
+      isContainedInReal: (file, container) =>
+        file.includes(`out-${SECRET}`)
+          ? Effect.succeed(false)
+          : base.isContainedInReal(file, container),
+      // As if ro-<secret> were a folder no one may write in.
+      copyFile: (from, to) =>
+        to.includes(`ro-${SECRET}`)
+          ? Effect.fail(new FileWriteError({ path: to, cause: "read-only" }))
+          : base.copyFile(from, to),
+    }
+    const ran = await withSession(
+      runbook,
+      (s) =>
+        Effect.gen(function* () {
+          yield* s.run("infra")
+          const repo = `/work/${s.session}/infra`
+          yield* Effect.orDie(s.fs.mkdir(`${repo}/.git`, { recursive: true }))
+          links[`${repo}/git-${SECRET}`] = `${repo}/.git`
+          links[`${repo}/loop-${SECRET}`] = `${repo}/y`
+          links[`${repo}/y`] = `${repo}/loop-${SECRET}`
+          const runWith = (Dir: string) => Effect.andThen(s.set("vpc", { Dir }), s.run("vpc"))
+          return [
+            yield* runWith(`out-${SECRET}`),
+            yield* runWith(`git-${SECRET}`),
+            yield* runWith(`loop-${SECRET}`),
+            yield* runWith(`ro-${SECRET}`),
+          ]
+        }),
+      { fs },
+    )
+    const outside = (rule: string) => ({
+      _tag: "Failed" as const,
+      error: expect.objectContaining({
+        _tag: "PathOutsideRoot",
+        root: "repository",
+        path: "<redacted>/config",
+        message: expect.stringContaining(rule),
+      }),
+    })
+    expect(ran).toEqual([
+      outside(
+        "The template's file <redacted>/config would be written outside the repository folder",
+      ),
+      outside("The template's file <redacted>/config would be written into"),
+      outside("in the place of the template's file <redacted>/config."),
+      {
+        _tag: "Failed",
+        error: expect.objectContaining({
+          _tag: "TaskFailed",
+          message: "Runbooks could not write <redacted>/config.",
+        }),
+      },
+    ])
+    const said = ran.map(
+      (r) => `${JSON.stringify(r)} ${r?._tag === "Failed" ? r.error.message : ""}`,
+    )
+    expect(said.join("\n")).not.toContain(SECRET)
   })
 })
 
