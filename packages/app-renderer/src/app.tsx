@@ -5,11 +5,11 @@
  * (packages/app-main/src/launch.ts), so `ListSessions` finds it. A later
  * launch's runbook opens while the page is up, and main then reloads it.
  */
-import { Cause, Effect } from "effect"
+import { Effect } from "effect"
 import { useEffect, useState } from "react"
 import type { DocumentView, EngineClient, SessionSummary, Settings } from "@runbooks/core/protocol"
 import { FollowingContext, followingOf } from "./following.ts"
-import { clientErrorText, defectText } from "./defect.ts"
+import { catchUnlessInterrupted, failureLines } from "./defect.ts"
 import { Runbook } from "./runbook.tsx"
 import { Welcome } from "./welcome.tsx"
 
@@ -23,6 +23,10 @@ type Shown =
       readonly settings: Settings
     }
   | { readonly _tag: "Failed"; readonly message: string }
+
+const NOT_SHOWN = failureLines(", so the window can't show the runbook")
+
+const failed = (message: string) => Effect.succeed<Shown>({ _tag: "Failed", message })
 
 /**
  * What the engine has open, as the window shows it: the session it opened
@@ -39,30 +43,11 @@ export const ask = (engine: EngineClient): Effect.Effect<Shown> =>
     return { _tag: "Runbook", session, document, settings } as const
   }).pipe(
     Effect.catchTags({
-      RpcClientError: (error) =>
-        Effect.succeed<Shown>({
-          _tag: "Failed",
-          message: `The engine did not answer: ${clientErrorText(error)}`,
-        }),
-      UnknownSession: () =>
-        Effect.succeed<Shown>({
-          _tag: "Failed",
-          message: "The runbook's session closed before the window could show it.",
-        }),
-      Forbidden: (error) =>
-        Effect.succeed<Shown>({
-          _tag: "Failed",
-          message: `The engine doesn't take ${error.command} from this window, so it can't show the runbook.`,
-        }),
+      RpcClientError: (error) => failed(NOT_SHOWN.unanswered(error)),
+      UnknownSession: () => failed(NOT_SHOWN.closed),
+      Forbidden: (error) => failed(NOT_SHOWN.refused(error.command)),
     }),
-    Effect.catchCause((cause) =>
-      Cause.hasInterruptsOnly(cause)
-        ? Effect.failCause(cause)
-        : Effect.succeed<Shown>({
-            _tag: "Failed",
-            message: `The engine failed showing the runbook: ${defectText(cause)}`,
-          }),
-    ),
+    catchUnlessInterrupted((cause) => failed(NOT_SHOWN.failed(cause))),
   )
 
 export function App({ engine }: { readonly engine: EngineClient }) {

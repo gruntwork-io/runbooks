@@ -11,7 +11,7 @@
  * With none, as a page rendered on its own, no block has a view, no trust
  * or setting is read, and nothing is asked.
  */
-import { Cause, Effect, Semaphore } from "effect"
+import { Effect, Semaphore } from "effect"
 import { createContext, useContext, useSyncExternalStore } from "react"
 import type { Hidden, ViewRequest } from "@runbooks/blocks/views"
 import type {
@@ -31,7 +31,7 @@ import type {
   Unwatched,
 } from "@runbooks/core/protocol"
 import { fieldLabel } from "@runbooks/core/protocol"
-import { clientErrorText, defectText } from "./defect.ts"
+import { catchUnlessInterrupted, failureLines } from "./defect.ts"
 import { askToHide, hiddenKeysIn } from "./hidden.ts"
 import { follow, type LiveStore, makeLiveStore } from "./live.ts"
 import { askToReload, makeReloadingStore, type Reloading, type ReloadingStore } from "./reload.ts"
@@ -387,6 +387,9 @@ const enterValues = (
  */
 type AskFailure = Effect.Error<ReturnType<EngineClient[ViewRequest["_tag"] | "ResolveApproval"]>>
 
+/** A failed ask's lines here say only the failure: the view the person asked from shows what came of it. */
+const SAID = failureLines("")
+
 /** What `asked` gives, or, when it failed, what to tell the person, as `failed` gives it. */
 const answered = <A>(
   asked: Effect.Effect<A, AskFailure>,
@@ -395,24 +398,18 @@ const answered = <A>(
 ): Effect.Effect<A> =>
   asked.pipe(
     Effect.catchTags({
-      UnknownSession: () => Effect.succeed(failed("This runbook's session closed.")),
-      UnknownBlock: () =>
-        Effect.succeed(failed(`The engine has no block ${block} in this runbook's session.`)),
+      UnknownSession: () => Effect.succeed(failed(SAID.closed)),
+      UnknownBlock: () => Effect.succeed(failed(SAID.noBlock(block))),
       WrongClass: (error) =>
         Effect.succeed(failed(`The engine doesn't take that for a ${error.class} block.`)),
-      Forbidden: () => Effect.succeed(failed("The engine doesn't take that from this window.")),
+      Forbidden: () => Effect.succeed(failed(SAID.refused("that"))),
       UnknownApproval: () =>
         Effect.succeed(
           failed("The engine no longer holds the agent's request: it was answered or withdrawn."),
         ),
-      RpcClientError: (error) =>
-        Effect.succeed(failed(`The engine did not answer: ${clientErrorText(error)}`)),
+      RpcClientError: (error) => Effect.succeed(failed(SAID.unanswered(error))),
     }),
-    Effect.catchCause((cause) =>
-      Cause.hasInterruptsOnly(cause)
-        ? Effect.failCause(cause)
-        : Effect.succeed(failed(`The engine failed: ${defectText(cause)}`)),
-    ),
+    catchUnlessInterrupted((cause) => Effect.succeed(failed(SAID.failed(cause)))),
   )
 
 /** What a run's answer says, when the run did not start. */

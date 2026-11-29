@@ -278,12 +278,12 @@ describe("the window reading a block's script files for its source view", () => 
     [
       "the engine has no such block",
       fails({ _tag: "UnknownBlock", session: SESSION, block: "greet" }),
-      "The engine has no block greet in this runbook's session, so it can't show its script files.",
+      "The engine has no block greet in this runbook's session, so its script files can't be shown.",
     ],
     [
       "the call dies",
       dies({ name: "Error", message: "the script could not be read" }),
-      "The engine failed, so the script can't be shown: the script could not be read",
+      "The engine failed, so its script files can't be shown: the script could not be read",
     ],
   ])("says why it shows no script files when %s", async (_when, answer, line) => {
     const main = mainFor({ document: documentOf(DRAWN), files: answer })
