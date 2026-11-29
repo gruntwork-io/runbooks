@@ -44,6 +44,8 @@ The tool answers at once with `AwaitingApproval` and the request's id. The agent
 
 With `confirmAgentRuns` off, an agent's runs start at once.
 
+An agent can't run a block that reads a form nobody has submitted yet. `run_block` answers `Refused`, naming the form, and asks for no approval. Submit the form first, or have the agent set its values and submit it.
+
 ## Connect Claude Code
 
 ### Over stdio
@@ -108,7 +110,7 @@ No tool shows a sensitive value: a form field marked `sensitive`, a sensitive ou
 
 ### Changes from earlier versions
 
-`list_sessions`, `get_session`, `get_block`, `set_inputs`, `confirm_inputs`, `run_block`, `act_on_block`, `wait_for_block`, `cancel_block` and `get_outputs` keep their names, but take the engine's arguments and give its results, which differ from earlier versions'. Read each tool's input and output schemas. An agent written against the earlier tools needs changing. The other seven tools are new. An approval is asked for in the block and has no time limit, where earlier versions asked in a dialog and declined after 5 minutes.
+`list_sessions`, `get_session`, `get_block`, `set_inputs`, `confirm_inputs`, `run_block`, `act_on_block`, `wait_for_block`, `cancel_block` and `get_outputs` keep their names, but take the engine's arguments and give its results, which differ from earlier versions'. Read each tool's input and output schemas. An agent written against the earlier tools needs changing. The other seven tools are new. An approval is asked for in the block and has no time limit, where earlier versions asked in a dialog and declined after 5 minutes. A run of a block that reads a form nobody has submitted is refused, where earlier versions answered `needsReview` with the form's fields.
 
 ## Limitations
 
