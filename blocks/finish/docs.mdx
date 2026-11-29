@@ -81,7 +81,7 @@ A runbook can have more than one `<Finish>`, for example one at the end of each 
 
 - `title` (string): heading shown in the block. Supports inline markdown.
 - `description` (string): text shown under the title. Supports inline markdown.
-- `autoCollapse` (boolean): whether the block folds down to its title once it's done, which hides the next steps until the user opens it again. Defaults to `false`. See [Folding done blocks](/authoring/blocks/#folding-done-blocks).
+- `autoCollapse` (boolean): whether the block folds down to its title once it's done, which hides the next steps until the user opens it again, and skips the celebration. Defaults to `false`. See [Folding done blocks](/authoring/blocks/#folding-done-blocks).
 - `command` or `path`: the final check. Set at most one, or neither for a block without a final check. Setting both is a configuration error, and the block can't run.
   - `command` (string): the script itself.
   - `path` (string): path to a script file, relative to the runbook's folder, such as `checks/health.sh`. The file must be inside that folder, so a path that leaves it, such as `../check.sh`, is a configuration error.
@@ -116,6 +116,7 @@ When the runbook is finished, confetti bursts from the bottom corners of the win
 - Press **Escape**, or click anywhere, to clear it at once.
 - It is skipped when the operating system is set to reduce motion (`prefers-reduced-motion`). The block still shows the success message and the next steps.
 - It happens each time the block goes from not finished to finished, including a successful re-run of the final check. It doesn't replay for a block that was already finished when the window drew it.
+- A block with `autoCollapse` folds as it finishes, so it doesn't celebrate, nor when the user opens it again.
 
 ## Instruction mode
 

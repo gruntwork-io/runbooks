@@ -4,8 +4,10 @@
  * prompt, then run in the window as their runbook_test.yml runs them,
  * block by block, with the Finish button: each block's status, log and
  * outputs as the window shows them, and "Running the final check" while
- * one runs. Then the session: a warning leaves it to resume, and a clean
- * pass finishes it, so the runbook's next open is a new one.
+ * one runs. Then Finish's view: its next steps and success message only
+ * once it passes, and the confetti as it does. Then the session: a warning
+ * leaves it to resume, and a clean pass finishes it, so the runbook's next
+ * open is a new one.
  *
  * Runs against the build in app-out/: `just app-test-e2e` builds it first.
  */
@@ -22,6 +24,23 @@ const INSECURE_KEY = { RUNBOOKS_TEST_INSECURE_SESSION_KEY: "1" }
 
 /** The trust prompt, which a new session shows and a resumed trusted one does not. */
 const prompt = (page: Page) => page.getByRole("region", { name: "Trust this runbook" })
+
+/** The confetti's canvas, which the library puts in the page's body while it falls (blocks/finish/celebrate.ts). */
+const confetti = (page: Page) => page.locator("body > canvas")
+
+/**
+ * Waits two of the page's frames: what the view does as it draws, the
+ * confetti's canvas among it, is done by then, so a canvas not there is
+ * one that did not come. A check after it counts once: one that waited
+ * would pass once the confetti fell on its own, in about 3 seconds.
+ */
+const drawn = (page: Page) =>
+  page.evaluate(
+    () =>
+      new Promise<void>((resolve) => {
+        requestAnimationFrame(() => requestAnimationFrame(() => resolve()))
+      }),
+  )
 
 test.describe("Finish in the window", () => {
   test("runs end-to-end's finishes with Finish: none with no check, a pass that gives its output, a warning and a fail", async ({
@@ -115,5 +134,79 @@ test.describe("Finish in the window", () => {
     await trust(third.page)
     await expect(third.page.locator("#runbook-block-done .block-status")).toHaveText("Ready")
     await expect(third.page.locator("#runbook-block-warned .block-status")).toHaveText("Ready")
+  })
+
+  test("draws a Finish's next steps and success message only once it passes, with confetti that Escape clears; a warning draws neither and fires none", async ({
+    launch,
+  }) => {
+    const { page } = await launch({ args: [testdata("end-to-end")] })
+    const done = page.locator("#runbook-block-done")
+    const warned = page.locator("#runbook-block-warned")
+    await trust(page)
+
+    await expect(done.locator(".block-status")).toHaveText("Ready")
+    await expect(done.getByText("Next: tell your team.")).toHaveCount(0)
+    await expect(done.getByText("You finished this runbook!")).toHaveCount(0)
+
+    await done.getByRole("button", { name: "Finish", exact: true }).click()
+    await expect(done.getByText("You finished this runbook!")).toBeVisible()
+    await expect(done.getByText("Next: tell your team.")).toBeVisible()
+    await expect(confetti(page)).toHaveCount(1)
+    // Cleared at once, well before it would fall on its own.
+    await page.keyboard.press("Escape")
+    await expect(confetti(page)).toHaveCount(0, { timeout: 1000 })
+
+    await warned.getByRole("button", { name: "Finish", exact: true }).click()
+    await expect(warned.locator(".block-status")).toHaveText("Done, with warnings")
+    await drawn(page)
+    await expect(warned.getByText("Next: look at what it warned about.")).toHaveCount(0)
+    await expect(warned.getByText("You finished this runbook!")).toHaveCount(0)
+    expect(await confetti(page).count()).toBe(0)
+  })
+
+  test("fires no confetti while the system asks for less motion, nor for a Finish it draws again already passed", async ({
+    launch,
+  }, testInfo) => {
+    const folder = testInfo.outputPath("folds")
+    fs.mkdirSync(folder, { recursive: true })
+    fs.writeFileSync(
+      path.join(folder, "runbook.mdx"),
+      [
+        "# Folds",
+        "",
+        '<Finish id="calm" successMessage="Finished, calmly">',
+        "",
+        "Next: breathe.",
+        "",
+        "</Finish>",
+        "",
+        '<Finish id="folds" autoCollapse>',
+        "",
+        "Next: open it again.",
+        "",
+        "</Finish>",
+        "",
+      ].join("\n"),
+    )
+    const { page } = await launch({ args: [folder] })
+    const calm = page.locator("#runbook-block-calm")
+    const folds = page.locator("#runbook-block-folds")
+    await trust(page)
+
+    await page.emulateMedia({ reducedMotion: "reduce" })
+    await calm.getByRole("button", { name: "Finish", exact: true }).click()
+    await expect(calm.getByText("Finished, calmly")).toBeVisible()
+    await expect(calm.getByText("Next: breathe.")).toBeVisible()
+    await drawn(page)
+    expect(await confetti(page).count()).toBe(0)
+    await page.emulateMedia({ reducedMotion: "no-preference" })
+
+    // Folded as it finishes, it is drawn again, passed, when opened.
+    await folds.getByRole("button", { name: "Finish", exact: true }).click()
+    await folds.getByRole("button", { name: "Open" }).click()
+    await expect(folds.getByText("You finished this runbook!")).toBeVisible()
+    await expect(folds.getByText("Next: open it again.")).toBeVisible()
+    await drawn(page)
+    expect(await confetti(page).count()).toBe(0)
   })
 })

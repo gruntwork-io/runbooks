@@ -42,6 +42,7 @@ import type {
 import { view as admonition } from "./admonition/View.tsx"
 import { view as chapter } from "./chapter/View.tsx"
 import { view as dirPicker } from "./dir-picker/View.tsx"
+import { view as finish } from "./finish/View.tsx"
 import * as registry from "./index.ts"
 
 type ViewRpc =
@@ -157,4 +158,9 @@ export function viewsFromJson<R extends Registry>(
   )
 }
 
-export const views = viewsFromJson(registry, { ...admonition, ...chapter, ...dirPicker })
+export const views = viewsFromJson(registry, {
+  ...admonition,
+  ...chapter,
+  ...dirPicker,
+  ...finish,
+})

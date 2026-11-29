@@ -29,9 +29,13 @@ Next: open a pull request.
 
 </Finish>
 
-`warned` runs a final check script that ends in a warning, exit code 2, which doesn't finish the runbook.
+`warned` runs a final check script that ends in a warning, exit code 2, which doesn't finish the runbook, so its next steps stay hidden.
 
-<Finish id="warned" path="checks/final.sh" warnMessage="Finished, with something to look at" />
+<Finish id="warned" path="checks/final.sh" warnMessage="Finished, with something to look at">
+
+Next: look at what it warned about.
+
+</Finish>
 
 `failed` exits 1, so its final check fails.
 

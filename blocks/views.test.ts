@@ -184,9 +184,12 @@ describe("the app's view map", () => {
     expect(display.length).toBeGreaterThan(0)
     const drawn = Object.keys(views)
     expect(drawn.filter((tag) => display.includes(tag)).sort()).toEqual(display.sort())
-    // A form's own view draws above its fields: one form has one.
+    // A form's or a task's own view takes the place of its markdown: one form and one task have one.
     const others = blocks.filter(([tag, kind]) => kind !== "display" && drawn.includes(tag))
-    expect(others.map(([, kind]) => kind)).toEqual(["form"])
+    expect(others.map(([, kind]) => kind).sort((a, b) => a.localeCompare(b))).toEqual([
+      "form",
+      "task",
+    ])
     expect(drawn.sort()).toEqual([...display, ...others.map(([tag]) => tag)].sort())
   })
 })
