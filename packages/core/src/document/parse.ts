@@ -770,8 +770,8 @@ class Parse {
    * The block's show condition (`BlockNode.showWhen`): a display block's
    * `showWhen` of its props, or a task's `showWhenBlock`. The block it names
    * is a `shown` reference, checked but making no edge, at the prop that
-   * names it: `showWhenBlock`, or the first of a display block's props whose
-   * text holds the id.
+   * names it: `showWhenBlock`, or the display block's prop that names it
+   * (`namingProp`).
    */
   private showWhen(
     from: number,
@@ -796,7 +796,7 @@ class Parse {
             written.get("showWhenBlock"),
             idsAsWritten(written.get("showWhenBlock")).get(condition.block),
           ]
-        : namingProp(condition.block, written)
+        : namingProp(condition, written)
     this.references.push({
       from,
       ...(prop !== undefined ? { prop } : {}),
@@ -1286,22 +1286,31 @@ function idsAsWritten(at: Written | undefined): ReadonlyMap<BlockId, string> {
 }
 
 /**
- * The first prop whose text holds `id` as a word of its own, as ShowWhen's
- * `output="git-auth.GIT_PROVIDER"` holds `git_auth`, with the word as written.
+ * The prop of a display block that names the block its output condition
+ * reads, with the id as written: the first whose text holds `<id>.<key>`,
+ * as ShowWhen's `output="git-auth.GIT_PROVIDER"` does, so a value such as
+ * `equals="git-auth"` is never taken for it; else the first whose text
+ * holds the id as a word of its own, for a block that writes the id and
+ * the key apart. Never the block's own `id`: a block naming itself is
+ * reported at the prop that names it.
  */
 function namingProp(
-  id: BlockId,
+  condition: Extract<ShowCondition, { readonly _tag: "Output" }>,
   written: ReadonlyMap<string, Written>,
 ): readonly [string | undefined, Written | undefined, string | undefined] {
-  for (const [prop, at] of written) {
-    if (prop === "id") continue
-    for (const text of strings(at.value)) {
-      for (const word of text.match(/[A-Za-z0-9_-]+/g) ?? []) {
-        if (Option.getOrUndefined(blockIdOf(word)) === id) return [prop, at, word]
-      }
-    }
+  const props = [...written].filter(([prop]) => prop !== "id")
+  const naming = (pattern: RegExp, holds: (match: RegExpMatchArray) => boolean) => {
+    for (const [prop, at] of props)
+      for (const text of strings(at.value))
+        for (const match of text.matchAll(pattern))
+          if (Option.getOrUndefined(blockIdOf(match[1]!)) === condition.block && holds(match))
+            return [prop, at, match[1]] as const
+    return undefined
   }
-  return [undefined, undefined, undefined]
+  return (
+    naming(/([A-Za-z0-9_-]+)\.(\w+)/g, (match) => match[2] === condition.key) ??
+    naming(/([A-Za-z0-9_-]+)/g, () => true) ?? [undefined, undefined, undefined]
+  )
 }
 
 /** Every string in a prop's value, at any depth. */

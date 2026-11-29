@@ -441,6 +441,15 @@ describe("the reference graph", () => {
           '`showWhenBlock` on <Run id="re-run"> names "re_run": that is this block. A block can\'t show by its own result.',
         location: { block: { tag: "Run", id: "re-run" }, prop: "showWhenBlock" },
       })
+      // A display block that names itself: at the prop that names it, never at its own `id`.
+      const [display, ...others] = errors(['<When id="w" of="w" key="K" is={["x"]} />'])
+      expect(others).toEqual([])
+      expect(display).toMatchObject({
+        code: "badProp",
+        message:
+          '`of` on <When id="w"> reads w.K: that is this block. A block can\'t show by its own result.',
+        location: { block: { tag: "When", id: "w" }, prop: "of" },
+      })
     })
 
     it("refuses an output its block declares sensitive, so nothing secret decides what shows", () => {
