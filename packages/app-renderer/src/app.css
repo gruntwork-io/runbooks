@@ -170,6 +170,14 @@
   .block[data-class="form"] {
     @apply mb-4 rounded-lg p-6 shadow-sm;
   }
+  /*
+   * A task's own form, written inside it (frame.tsx's `nested`), has no
+   * card of its own: its fields sit in the task's column, as today's
+   * Command draws its inline Inputs.
+   */
+  .block .block[data-class="form"] {
+    @apply mx-0 mt-0 mb-4 rounded-none border-0 bg-transparent p-0 shadow-none;
+  }
   /* A credential block waits in amber, as today's AwsAuth. */
   .block[data-class="credential"] {
     @apply border-warning/30 bg-warning-muted/50;
@@ -699,6 +707,10 @@
   .form-entry-actions,
   .form-tuple {
     @apply flex flex-wrap items-end gap-2;
+  }
+  /* Today's Add sits level with the box it adds from. */
+  .form-entry-add {
+    @apply items-center;
   }
   .form-entry-add > input {
     @apply min-w-0 flex-1;
