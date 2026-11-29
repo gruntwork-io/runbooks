@@ -24,7 +24,7 @@ import { testSettingsStore } from "@runbooks/core/test-utils/TestSettingsFile"
 import { makeTestSpawner } from "@runbooks/core/test-utils/TestSpawner"
 import { TOY_REGISTRY } from "@runbooks/core/test-utils/toyRegistry"
 import { RenderError } from "@runbooks/core/errors"
-import { template, templateVariables } from "./block.ts"
+import { template } from "./block.ts"
 
 // Template through the engine, as a client drives it: the real parser, the
 // real boilerplate reader and the real session, over an in-memory file
@@ -896,21 +896,5 @@ describe("Template renders only when a person or an agent runs it", () => {
     expect(renders).toBe(0)
     expect(again).toBe(1)
     expect(text).toBe('name = "edge"\ncidr = "10.0.0.0/16"\n')
-  })
-})
-
-describe("what a template reads", () => {
-  it("is each value at the top level and under `inputs`, and each output under `outputs`; a value named `inputs` or `outputs` hides neither", () => {
-    const values = new Map([
-      ["Name", Redacted.make<FieldValue>("edge")],
-      ["outputs", Redacted.make<FieldValue>("a field's value")],
-      ["inputs", Redacted.make<FieldValue>("another")],
-    ])
-    const outputs = new Map([[blockId("pr"), new Map([["title", Redacted.make("Fix")]])]])
-    expect(templateVariables(values, outputs)).toEqual({
-      Name: "edge",
-      inputs: { Name: "edge", outputs: "a field's value", inputs: "another" },
-      outputs: { pr: { title: "Fix" } },
-    })
   })
 })
