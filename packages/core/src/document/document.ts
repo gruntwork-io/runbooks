@@ -117,7 +117,10 @@ export const SharedProps = Schema.Struct({
    * nothing waits for it, and it shows as written until it has a value.
    */
   title: Schema.optionalKey(Schema.String),
-  /** As `title`, under it. */
+  /**
+   * As `title`, under it. A display block draws itself, with no header, so
+   * it takes a description only as a prop of its own, as Admonition does.
+   */
   description: Schema.optionalKey(Schema.String),
   /** Fold the block to its header once it is done. */
   autoCollapse: Schema.optionalKey(Schema.Boolean),

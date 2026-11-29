@@ -1,7 +1,7 @@
 import { describe, expect, it } from "bun:test"
 import { createHash } from "node:crypto"
 import { Schema } from "effect"
-import { BlockId, defineTask, RunbookPath } from "@runbooks/blocks-core/contract"
+import { BlockId, defineDisplay, defineTask, RunbookPath } from "@runbooks/blocks-core/contract"
 import { MAX_VALUE_DEPTH } from "@runbooks/blocks-core/form"
 import { TOY_REGISTRY } from "../test-utils/toyRegistry.ts"
 import type { ConfigError, ConfigWarning } from "./configError.ts"
@@ -758,6 +758,37 @@ describe("parseRunbook", () => {
       expect(warnings('<Note dependsOn={["a"]} />')).toEqual([
         ["unknownProp", 1, "<Note> has no `dependsOn` prop, so it is ignored."],
       ])
+    })
+
+    // The frame draws a description under a block's header, and a display
+    // block draws itself, with no header: only its own description shows.
+    it("ignores a description on a display block that has none of its own, and takes its title", () => {
+      const rule = defineDisplay({
+        name: "Rule",
+        since: "0.1.0",
+        class: "display",
+        props: Schema.Struct({}),
+        children: { kind: "none" },
+        references: {},
+        runbookFiles: () => [],
+        provides: [],
+        effects: [],
+      })
+      const result = parseRunbook(
+        '<Rule id="r" title="Named for agents" description="Shown nowhere" />',
+        { ...TOY_REGISTRY, Rule: rule },
+        { file: "demo/runbook.mdx", appVersion: "0.31.0" },
+      )
+      if (result._tag === "Invalid") throw new Error("invalid")
+      expect(brief(result.document.warnings)).toEqual([
+        ["unknownProp", 1, "<Rule> has no `description` prop, so it is ignored."],
+      ])
+      expect(result.document.blocks[0]?.shared).toEqual({ title: "Named for agents" })
+      // One with its own takes it, as its own and as a shared prop.
+      const note = parsed('<Note description="Shown by the note" />')
+      expect(note.warnings).toEqual([])
+      expect(note.blocks[0]?.props).toEqual({ description: "Shown by the note" })
+      expect(note.blocks[0]?.shared).toEqual({ description: "Shown by the note" })
     })
 
     it("reads a block's YAML only from the fence inside it: the prop written as an attribute is ignored", () => {
