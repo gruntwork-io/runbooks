@@ -4,6 +4,10 @@
  * Bun built-in, React or a view. no-node-in-block-ts and no-react-in-block-ts
  * read block.ts's own imports; this follows the rest.
  *
+ * A block shares code with another only through blocks/core: no file in a
+ * block's folder loads one in another's, nor the registry, so a block is
+ * added or removed as one folder.
+ *
  * A window test file installs its page (testDom.ts) before it loads what
  * decides, as it loads, whether there is one: bun runs every test file in
  * one global, so what loaded without a page in one file has none in the
@@ -49,6 +53,21 @@ function forbidden({ files, modules }: ImportGraph): string[] {
     ...modules.filter(({ name }) => isBuiltin(name) || REACT.test(name)).map(chain),
     ...files.filter(({ name }) => name.endsWith(".tsx")).map(chain),
   ]
+}
+
+/**
+ * Each import path from `file`, in a block's folder, to a file under
+ * blocks/ outside that folder and blocks/core: another block's, or the
+ * registry, which loads them all.
+ */
+function otherBlocks(file: string, { files }: ImportGraph): string[] {
+  const own = `${file.split("/").slice(0, 2).join("/")}/`
+  return files
+    .filter(
+      ({ name }) =>
+        name.startsWith("blocks/") && !name.startsWith(own) && !name.startsWith("blocks/core/"),
+    )
+    .map(chain)
 }
 
 describe("importGraph", () => {
@@ -140,6 +159,48 @@ describe("each window test file", () => {
       expect(modules.filter(({ name }) => DECIDES_AS_IT_LOADS.test(name)).map(chain)).toEqual([])
     },
   )
+})
+
+describe("otherBlocks", () => {
+  it("names each path into another block's folder or the registry, and not blocks/core", () => {
+    const entry = "blocks/inline/view.ts"
+    const graph = graphOf(
+      {
+        [entry]: [
+          'import { defineTask } from "@runbooks/blocks-core/contract"',
+          'import { own } from "./own.ts"',
+          'import { shared } from "../template/block.ts"',
+          'import { registry } from "../index.ts"',
+          "export const use = [defineTask, own, shared, registry]",
+        ].join("\n"),
+        "blocks/inline/own.ts": "export const own = 1\n",
+        "blocks/core/contract.ts": "export const defineTask = 1\n",
+        "blocks/template/block.ts": "export const shared = 1\n",
+        "blocks/index.ts": "export const registry = 1\n",
+      },
+      { "@runbooks/blocks-core/contract": ["./blocks/core/contract.ts"] },
+      entry,
+    )
+    expect(otherBlocks(entry, graph)).toEqual([
+      `${entry} -> blocks/template/block.ts`,
+      `${entry} -> blocks/index.ts`,
+    ])
+  })
+})
+
+describe("each file in a block's folder", () => {
+  const files = [...new Bun.Glob("blocks/*/**/*.{ts,tsx}").scanSync({ cwd: REPO })]
+    .filter((file) => !file.startsWith("blocks/core/"))
+    .sort()
+
+  it("is found", () => {
+    expect(files).toContain("blocks/command/block.ts")
+    expect(files).toContain("blocks/show-when/View.tsx")
+  })
+
+  it.each(files)("%s loads no other block's folder and not the registry", (file) => {
+    expect(otherBlocks(file, importGraph(REPO, file))).toEqual([])
+  })
 })
 
 describe("each block's block.ts", () => {
