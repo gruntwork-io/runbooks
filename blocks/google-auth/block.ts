@@ -8,8 +8,10 @@
  * - It must have a `title` (`requiredTitle`): today's default, "Google
  *   Cloud Authentication", is gone.
  * - Its sign-in methods are the provider's: Service Account Key, Google
- *   Sign-In and gcloud Config. `defaultTab` names the one it opens on; any
- *   other value, or none, opens Service Account Key, as today's block does.
+ *   Sign-In and gcloud Config. `defaultTab` names the one it opens on,
+ *   and none opens Service Account Key. An id it has no method for is a
+ *   configuration error (`methodTab`), where today's block opened Service
+ *   Account Key.
  * - `detectCredentials` lists where to look for a login first: the
  *   environment (`"env"`), the environment under a prefix, gcloud's
  *   Application Default Credentials (`"adc"`), its active configuration
@@ -49,6 +51,7 @@ import {
   type InstructionStep,
   requiredTitle,
 } from "@runbooks/blocks-core/contract"
+import { methodTab } from "@runbooks/core/credential/methodTab"
 
 /**
  * Every name the provider may set for a run (the plugin's `names`), the
@@ -93,6 +96,13 @@ const IDENTITY_OUTPUTS = [
 /** The provider's sign-in methods, the block's tabs, in its order. */
 const METHODS = ["service_account", "oauth", "gcloud"] as const
 
+/** The method the block opens on (`methodTab`). */
+const MethodTab = methodTab({
+  service_account: "Service Account Key",
+  oauth: "Google Sign-In",
+  gcloud: "gcloud Config",
+})
+
 /** The detection sources the provider names itself. */
 const NAMED_SOURCES = ["adc", "gcloud"] as const
 
@@ -136,7 +146,7 @@ const GoogleAuthProps = Schema.Struct({
   defaultRegion: Schema.optionalKey(Schema.String),
   defaultZone: Schema.optionalKey(Schema.String),
   gcloudConfiguration: Schema.optionalKey(Schema.String),
-  defaultTab: Schema.optionalKey(Schema.String),
+  defaultTab: Schema.optionalKey(MethodTab),
   oauthClientId: Schema.optionalKey(Schema.String),
   oauthClientSecret: Schema.optionalKey(Schema.String),
   oauthClientFile: Schema.optionalKey(Schema.String),

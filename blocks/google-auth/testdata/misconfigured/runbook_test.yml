@@ -5,6 +5,9 @@ settings:
 tests:
   - name: misconfigured
     steps:
+      - block: bad_tab
+        expect: config_error
+        error_contains: '"service_account" (Service Account Key), "oauth" (Google Sign-In) or "gcloud" (gcloud Config)'
       - block: untitled
         expect: config_error
         error_contains: "<GoogleAuth> needs the `title` prop."

@@ -47,7 +47,7 @@ A service account key is long-lived. Prefer **Google Sign-In** or **gcloud Confi
 - `id` (string): the block's id, which `envFrom` names.
 - `inputsId` (string or array): the [Inputs](/authoring/blocks/inputs/) blocks whose values its props read. See [Values in the props](#values-in-the-props).
 - `description` (string): the block's text, under its heading.
-- `defaultTab` (string): the tab the block opens on: `"service_account"`, `"oauth"` or `"gcloud"`. Any other value, or none, opens **Service Account Key**.
+- `defaultTab` (string): the tab the block opens on: `"service_account"`, `"oauth"` or `"gcloud"`. With none, it opens **Service Account Key**. Any other value is a configuration error. Earlier versions opened **Service Account Key** for it.
 - `project` (string): the project to use. See [Pinning the project](#pinning-the-project). It also fills in the **Service Account Key** tab's project.
 - `defaultRegion` (string): the region a run gets, as `GOOGLE_CLOUD_REGION`, `CLOUDSDK_COMPUTE_REGION` and `GOOGLE_REGION`, over the one the login comes with, such as `us-central1`.
 - `defaultZone` (string): the zone a run gets, as `CLOUDSDK_COMPUTE_ZONE` and `GOOGLE_ZONE`, over the one the login comes with, such as `us-central1-a`. A region or zone that isn't a Compute Engine name (lower-case letters, digits and hyphens) is an error the block shows when it starts.
@@ -283,6 +283,7 @@ tests:
 
 ## Changes from earlier versions
 
+- A `defaultTab` that names no tab, such as `"keys"`, is a configuration error. The block opened **Service Account Key**. One that reads a value is checked once filled.
 - `title` is required. It was "Google Cloud Authentication" by default.
 - The credentials reach only the runs of blocks that name the block in `envFrom`, not every later block, and the block publishes identity only. See [Giving blocks the credentials](#giving-blocks-the-credentials).
 - The region and zone come from `defaultRegion` and `defaultZone`, or the login. The tabs have no region picker.

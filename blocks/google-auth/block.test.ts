@@ -103,7 +103,14 @@ describe("GoogleAuth's request", () => {
     })
   })
 
-  it("turns detection off with false, pins and sets nothing a blank prop holds, requires no scopes for an empty list, and opens Service Account Key for an unknown tab", () => {
+  it("refuses a defaultTab that names no method, naming each it can, and takes one that reads a value", () => {
+    expect(() => props({ defaultTab: "keys" })).toThrow(
+      'it is "service_account" (Service Account Key), "oauth" (Google Sign-In) or "gcloud" (gcloud Config): the method the block opens on',
+    )
+    expect(props({ defaultTab: "{{ .inputs.Tab }}" }).defaultTab).toBe("{{ .inputs.Tab }}")
+  })
+
+  it("turns detection off with false, pins and sets nothing a blank prop holds, requires no scopes for an empty list, and opens Service Account Key with no tab", () => {
     const asked = request(
       props({
         detectCredentials: false,
@@ -112,7 +119,6 @@ describe("GoogleAuth's request", () => {
         defaultZone: " ",
         gcloudConfiguration: "",
         scopes: [],
-        defaultTab: "keys",
       }),
     )
     expect(asked.detect).toEqual([])
