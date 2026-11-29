@@ -282,6 +282,20 @@ interface ControlProps {
   readonly onChange: (value: FieldValue) => void
 }
 
+/** What a read-only field's label says of why nobody may change it, as today's form says it. */
+function readOnlyMark(readOnly: NonNullable<FieldView["readOnly"]>): string {
+  switch (readOnly) {
+    case "locked":
+      return "(locked)"
+    case "inherited":
+      return "(inherited)"
+    default: {
+      const unhandled: never = readOnly
+      throw new Error(`The form has no words for a field read-only as ${String(unhandled)}.`)
+    }
+  }
+}
+
 /** One field: its label, then its control (a box's after it), its Reset, its description and its error. */
 function FormField({
   field,
@@ -302,12 +316,12 @@ function FormField({
     <label htmlFor={id} id={labelId} className="form-label">
       {fieldLabel(field.name)}
       {field.required && !isReadOnly(field) ? <span className="form-required">*</span> : null}
-      {isReadOnly(field) ? (
+      {field.readOnly === undefined ? null : (
         <>
           {" "}
-          <span className="form-read-only">(read-only)</span>
+          <span className="form-read-only">{readOnlyMark(field.readOnly)}</span>
         </>
-      ) : null}
+      )}
     </label>
   )
   const control = (
