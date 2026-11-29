@@ -50,6 +50,7 @@ const handlers = EngineProtocol.toLayer(
       GetDocument: engine.getDocument,
       TrustSession: engine.trustSession,
       Events: engine.events,
+      ReadEvents: engine.readEvents,
       GetBlock: engine.getBlock,
       GetScriptFiles: engine.getScriptFiles,
       SetValues: engine.setValues,

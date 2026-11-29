@@ -100,7 +100,8 @@ import {
   type DocumentBlock,
   type DocumentView,
   type EngineEvent,
-  type EventEnvelope,
+  EventEnvelope,
+  type EventPage,
   FieldView,
   type FilesOnDisk,
   Forbidden,
@@ -275,6 +276,39 @@ function makeWindow<A>(capacity: number, start = 0): Window<A> {
       items.slice(Math.max(from, start) - start, to === undefined ? undefined : to - start),
   }
 }
+
+/**
+ * Splits `items`, in order, into runs whose `size` adds up to at most
+ * `limit`, each with the place of its first item. An item over `limit` is
+ * a run of its own.
+ */
+function batches<A>(
+  items: ReadonlyArray<A>,
+  size: (item: A) => number,
+  limit: number,
+): Array<readonly [number, ReadonlyArray<A>]> {
+  const runs: Array<readonly [number, Array<A>]> = []
+  let total = 0
+  items.forEach((item, at) => {
+    const itemSize = size(item)
+    const current = runs.at(-1)
+    if (current === undefined || total + itemSize > limit) {
+      runs.push([at, [item]])
+      total = itemSize
+    } else {
+      current[1].push(item)
+      total += itemSize
+    }
+  })
+  return runs
+}
+
+/** A log line's characters as JSON. */
+const lineChars = (line: LogLine) => JSON.stringify(line).length
+
+const encodeEnvelope = Schema.encodeSync(Schema.toCodecJson(EventEnvelope))
+/** An event's characters as JSON, as a client receives it. */
+const envelopeChars = (envelope: EventEnvelope) => JSON.stringify(encodeEnvelope(envelope)).length
 
 // ---------------------------------------------------------------------------
 // Blocks and runs
@@ -1056,6 +1090,15 @@ export interface Session {
   readonly trust: (hash: ContentHash, runner: Runner) => Effect.Effect<TrustResult>
   /** Every event after `after`, then each new one. Ends with `SessionClosed`. */
   readonly events: (after: number | undefined) => Stream.Stream<EventEnvelope, UnknownSequence>
+  /**
+   * The events after `after`, one page, as `ReadEvents` gives them: at
+   * once, or once one is logged within `timeoutMillis`, or none.
+   */
+  readonly readEvents: (
+    after: number | undefined,
+    limit: number,
+    timeoutMillis: number,
+  ) => Effect.Effect<EventPage, UnknownSequence>
   readonly getBlock: (
     block: BlockId,
     logOffset: number | undefined,
@@ -2264,13 +2307,17 @@ export const makeSession = Effect.fnUntraced(function* (options: {
     return run?.state._tag === "Done" ? run.state.outputs : published.get(slot.index)
   }
 
-  /** Logs the run's lines that have not gone out yet. */
+  /**
+   * Logs the run's lines that have not gone out yet, in events of at most
+   * `LIMITS.maxLogBatchChars`.
+   */
   const flush = (run: Run, emit: (event: EngineEvent) => void) => {
-    const offset = Math.max(run.flushed, run.log.start())
-    const lines = run.log.slice(offset)
+    const start = Math.max(run.flushed, run.log.start())
+    const lines = run.log.slice(start)
     run.flushed = run.log.end()
-    if (lines.length > 0 && isCurrent(run))
-      emit({ _tag: "LogLines", block: run.slot.id, run: run.id, offset, lines })
+    if (!isCurrent(run)) return
+    for (const [at, batch] of batches(lines, lineChars, LIMITS.maxLogBatchChars))
+      emit({ _tag: "LogLines", block: run.slot.id, run: run.id, offset: start + at, lines: batch })
   }
 
   /**
@@ -3069,7 +3116,8 @@ export const makeSession = Effect.fnUntraced(function* (options: {
           after !== undefined && after >= log.end()
             ? Stream.fail(new UnknownSequence({ session: id, after, next: log.end() }))
             : Stream.paginate(after === undefined ? 0 : after + 1, (next: number) => {
-                const page = log.slice(next)
+                const from = Math.max(next, log.start())
+                const page = log.slice(from, from + LIMITS.maxEventPage)
                 const last = page.at(-1)
                 if (last === undefined)
                   return Effect.as(PubSub.take(wake), [[], Option.some(next)] as const)
@@ -3080,6 +3128,33 @@ export const makeSession = Effect.fnUntraced(function* (options: {
                 return Effect.succeed([page, more] as const)
               }),
         ),
+      ),
+
+    readEvents: (after, limit, timeoutMillis) =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          if (after !== undefined && after >= log.end())
+            return yield* new UnknownSequence({ session: id, after, next: log.end() })
+          // Subscribed before the first read, so an event logged after it wakes the wait.
+          const wake = yield* PubSub.subscribe(changed)
+          const read = () => {
+            const from = Math.max(after === undefined ? 0 : after + 1, log.start())
+            const page = log.slice(from, from + limit)
+            return batches(page, envelopeChars, LIMITS.maxEventPageChars)[0]?.[1] ?? []
+          }
+          let events = read()
+          if (events.length === 0 && timeoutMillis > 0) {
+            const logged = Effect.gen(function* () {
+              while (events.length === 0) {
+                yield* PubSub.take(wake)
+                events = read()
+              }
+            })
+            yield* Effect.timeoutOption(logged, timeoutMillis)
+          }
+          const next = events.at(-1)?.sequence ?? after
+          return { events, ...(next === undefined ? {} : { next }) }
+        }),
       ),
 
     getBlock: (block, logOffset, logLimit) =>

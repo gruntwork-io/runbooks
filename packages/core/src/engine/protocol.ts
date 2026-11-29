@@ -74,7 +74,13 @@ export const LIMITS = {
   maxRunFiles: 10_000,
   /** The events a session keeps for `Events` to replay. Older ones are dropped. */
   keptEvents: 10_000,
-  /** The events a `ReadEvents` page holds when it does not say, and at most. */
+  /**
+   * The characters of one `LogLines` event's lines, as JSON: a flush with
+   * more goes out as several events, in order. A line is at most
+   * `maxLogLineLength`, so each event holds at least one.
+   */
+  maxLogBatchChars: 65_536,
+  /** The events a `ReadEvents` page holds when it does not say, and at most; and an `Events` chunk at most. */
   defaultEventPage: 100,
   maxEventPage: 1_000,
   /**
@@ -1085,7 +1091,10 @@ export const EngineEvent = Schema.Union([
    */
   Schema.TaggedStruct("Unwatched", { message: Schema.String }),
   Schema.TaggedStruct("BlockStatusChanged", { block: BlockId, status: BlockStatus }),
-  /** Batched: the engine sends lines as they arrive, at most a few batches a second. */
+  /**
+   * Batched: the engine sends lines as they arrive, at most a few batches
+   * a second, each of at most `LIMITS.maxLogBatchChars`.
+   */
   Schema.TaggedStruct("LogLines", {
     block: BlockId,
     run: RunId,
@@ -1497,6 +1506,7 @@ export const EngineProtocol = RpcGroup.make(
   GetDocument,
   TrustSession,
   Events,
+  ReadEvents,
   GetBlock,
   GetScriptFiles,
   SetValues,
