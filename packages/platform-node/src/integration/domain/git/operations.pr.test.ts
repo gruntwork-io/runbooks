@@ -190,7 +190,7 @@ describe("runGitSteps", () => {
     if (result._tag === "Failure") {
       expect(result.failure).toMatchObject({
         stderr: expect.stringMatching(
-          /^Nothing to commit: .*commits on runbook\/122 that main doesn't have are already on origin.*merge request open from runbook\/122.*Git Push/,
+          /^Nothing to commit: .*commits on runbook\/122 that main doesn't have are already on origin.*merge request open from runbook\/122, make them, then run this block again with runbook\/122 as the Branch Name/,
         ),
       })
     }
@@ -659,9 +659,9 @@ describe("createPullRequest retry (real git)", () => {
       const stderr = (second.failure as GitError).stderr
       expect(stderr).toStartWith("Nothing to commit")
       expect(stderr).toContain("already on origin")
-      // Points at the open PR's branch and at Git Push.
-      expect(stderr).toContain("runbook/123")
-      expect(stderr).toContain("Git Push")
+      // Says to run the block again with the open PR's branch.
+      expect(stderr).toContain("run this block again with runbook/123 as the Branch Name")
+      expect(stderr).not.toContain("Git Push")
     }
     // No second PR, nothing pushed, and HEAD where it was.
     expect(opened).toEqual(["runbook/123"])

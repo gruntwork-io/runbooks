@@ -705,6 +705,54 @@ describe("seedDefaultBranch", () => {
 })
 
 // ---------------------------------------------------------------------------
+// Nothing new to open a request with
+// ---------------------------------------------------------------------------
+
+describe("a new branch with nothing new", () => {
+  // The block's run again with an empty Branch Name after a request was
+  // opened: HEAD is on the request's branch, every commit of it is on
+  // origin, and no file changed.
+  it("refuses, and says to run the block again with the open request's branch as the Branch Name", async () => {
+    const steps: string[] = []
+    const layer = makeTestLayer({
+      git: {
+        getRemoteUrl: () => Effect.succeed("git@github.com:acme/infra.git"),
+        getCurrentBranch: () => Effect.succeed("runbook/1"),
+        status: () => Effect.succeed([]),
+        stageAll: () => Effect.sync(() => void steps.push("stageAll")),
+        hasCommitsNotIn: () => Effect.succeed(true),
+        hasCommitsNotOnRemote: () => Effect.succeed(false),
+        createBranch: () => Effect.sync(() => void steps.push("createBranch")),
+        push: () => Effect.sync(() => void steps.push("push")),
+      },
+    })
+    const params = {
+      owner: "acme",
+      repo: "infra",
+      title: "Change",
+      baseBranch: "main",
+      headBranch: "runbook/2",
+      commitMessage: "Change",
+      repoPath: "/repo",
+    }
+
+    const result = await Effect.runPromise(
+      createPullRequest("tok", params).pipe(Effect.result, Effect.provide(layer)),
+    )
+
+    expect(result._tag).toBe("Failure")
+    if (result._tag === "Failure") {
+      expect(result.failure).toBeInstanceOf(GitError)
+      expect((result.failure as GitError).stderr).toBe(
+        "Nothing to commit: no files changed, and the commits on runbook/1 that main doesn't have are already on origin, so a pull request from runbook/2 would only repeat them. " +
+          "To add changes to the pull request open from runbook/1, make them, then run this block again with runbook/1 as the Branch Name: that also opens a pull request from runbook/1 if there is none yet.",
+      )
+    }
+    expect(steps).toEqual(["stageAll"])
+  })
+})
+
+// ---------------------------------------------------------------------------
 // Push credential username
 // ---------------------------------------------------------------------------
 
