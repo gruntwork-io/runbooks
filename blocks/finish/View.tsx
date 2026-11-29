@@ -6,12 +6,16 @@
  * the block stands. The message is `successMessage`, filled, or today's
  * "You finished this runbook!".
  *
+ * The message is today's green success line, and the next steps today's
+ * MarkdownChildren in the text colour.
+ *
  * It celebrates (`celebrate.ts`) as the block goes from a status it had to
  * done with a pass, each time it does, and never for one it first draws
  * done: a block the window finds finished, or one it draws again, as an
  * `autoCollapse` block is opened.
  */
 import { type ReactNode, useEffect, useRef } from "react"
+import { MarkdownChildren } from "@runbooks/ui/markdown-children"
 import type { BlockStatus } from "@runbooks/blocks-core/status"
 import type { ViewPropsOf } from "@runbooks/blocks-core/registry"
 import type { finish } from "./block.ts"
@@ -56,10 +60,12 @@ export function FinishView({
   if (passed !== true) return null
   return (
     <div className="mb-3">
-      <p className="mb-2 font-semibold">
+      <p className="mt-0 mb-3 text-sm font-semibold text-success">
         {markdown.successMessage ?? props.successMessage ?? FINISHED}
       </p>
-      {children}
+      {children === undefined || children === null ? null : (
+        <MarkdownChildren className="text-foreground">{children}</MarkdownChildren>
+      )}
     </div>
   )
 }
