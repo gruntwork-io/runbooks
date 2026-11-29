@@ -27,7 +27,6 @@ import {
   TaskFailed,
   type TaskInput,
 } from "@runbooks/blocks-core/contract"
-import { gitSpawnEnvIn } from "@runbooks/core/domain/git/env"
 import { gitFolderPart, gitFolderPartReal } from "@runbooks/core/domain/git/git-folder"
 import { DEFAULT_GITHUB_HOST, tryNormalizeGitHubHost } from "@runbooks/core/domain/git/github-host"
 import { gitHostFromRemoteUrl, tryNormalizeGitLabHost } from "@runbooks/core/domain/git/gitlab-host"
@@ -44,7 +43,6 @@ import { FileSystem } from "@runbooks/core/services/FileSystem"
 import { GitClient, type StatusEntry } from "@runbooks/core/services/GitClient"
 import type { GitHubClient, PullRequestResult } from "@runbooks/core/services/GitHubClient"
 import type { GitLabClient } from "@runbooks/core/services/GitLabClient"
-import { collectOutput, ProcessSpawner } from "@runbooks/core/services/ProcessSpawner"
 import type { GitPullRequestProps } from "./block.ts"
 import { branchProblem } from "./branch.ts"
 import {
@@ -66,17 +64,18 @@ export const OUTPUTS = {
 
 type OutputKey = keyof typeof OUTPUTS
 type Event = TaskEvent<OutputKey>
-/** What a run uses: git, the two providers' APIs, the file system and git's processes. */
-type RunServices = GitClient | GitHubClient | GitLabClient | FileSystem | ProcessSpawner
+/**
+ * What a run uses: git, the two providers' APIs and the file system. Every
+ * git goes through GitClient, which runs it with the app's environment, so
+ * none gets the run's variables, a provider's token among them.
+ */
+type RunServices = GitClient | GitHubClient | GitLabClient | FileSystem
 
 /** The commit message a run uses when the form leaves it empty. */
 export const DEFAULT_COMMIT_MESSAGE = "Changes from runbook"
 
 /** The GitLab host a `GITLAB_TOKEN` is for when `GITLAB_HOST` doesn't say, as GitClone reads it. */
 const DEFAULT_GITLAB_HOST = "gitlab.com"
-
-/** How long a short git query (a remote's default branch, whether a branch is there) may take. */
-const QUERY_TIMEOUT_MS = 30_000
 
 /** What each provider's token is called among the run's variables, and the host it is for. */
 const TOKEN_VARIABLES = {
@@ -93,9 +92,6 @@ const variable = (env: RunEnv, name: string): string => {
   const held = env[name]
   return held === undefined ? "" : Redacted.value(held).trim()
 }
-
-const revealed = (env: RunEnv): Record<string, string> =>
-  Object.fromEntries(Object.entries(env).map(([name, value]) => [name, Redacted.value(value)]))
 
 /** A host as `provider` names one, for comparing a token's host with a remote's. */
 const hostFor = (provider: Provider, written: string): string | undefined =>
@@ -186,38 +182,9 @@ const boundCredential = (provider: Provider, input: TaskInput, remoteUrl: string
     return { token: credential.token, host: origin }
   })
 
-/** What a short git command in `repo` printed on standard output, by line, and how it exited. */
-const gitQuery = (repo: string, args: ReadonlyArray<string>, env: Record<string, string>) =>
-  Effect.gen(function* () {
-    const spawner = yield* ProcessSpawner
-    const gitEnv = yield* gitSpawnEnvIn(repo, env)
-    const proc = yield* spawner.spawn("git", ["-C", repo, ...args], { env: gitEnv })
-    const { exitCode, lines } = yield* collectOutput(proc, QUERY_TIMEOUT_MS)
-    return {
-      exitCode,
-      stdout: lines.filter((l) => l.source === "stdout").map((l) => l.line.trim()),
-    }
-  }).pipe(
-    Effect.scoped,
-    Effect.mapError(() => failed(`Runbooks could not ask git about the repository at ${repo}.`)),
-  )
-
-/** origin's default branch, as the clone recorded it (`origin/HEAD`), or undefined. */
-const defaultBranchOf = (repo: string, env: Record<string, string>) =>
-  Effect.map(
-    gitQuery(repo, ["symbolic-ref", "--quiet", "--short", "refs/remotes/origin/HEAD"], env),
-    ({ exitCode, stdout }) => {
-      const ref = exitCode === 0 ? stdout.find((line) => line !== "") : undefined
-      return ref?.startsWith("origin/") ? ref.slice("origin/".length) : undefined
-    },
-  )
-
-/** Whether the repository has a local branch named `branch`. */
-const hasBranch = (repo: string, branch: string, env: Record<string, string>) =>
-  Effect.map(
-    gitQuery(repo, ["rev-parse", "--verify", "--quiet", `refs/heads/${branch}`], env),
-    ({ exitCode }) => exitCode === 0,
-  )
+/** A git query's failure as the run reports it. */
+const queryFailed = (repo: string) => () =>
+  failed(`Runbooks could not ask git about the repository at ${repo}.`)
 
 /**
  * Refuses a change the commit would carry that leads into a `.git` folder
@@ -294,7 +261,6 @@ const pullRequest = (p: GitPullRequestProps, input: TaskInput, say: (line: strin
         "This block names no repository: name the block that clones it in `repository`.",
       )
     const repo = repository.path
-    const env = revealed(input.env)
     const provider = yield* providerOf(p, input)
     const noun = NOUN[provider]
     const names = fieldsFor(formNoun(p.provider).abbrev)
@@ -326,7 +292,9 @@ const pullRequest = (p: GitPullRequestProps, input: TaskInput, say: (line: strin
         `Runbooks couldn't read an owner and a repository from this repository's origin, ${remoteUrl}.`,
       )
 
-    const base = textOf(values, names.baseBranch) || (yield* defaultBranchOf(repo, env))
+    const base =
+      textOf(values, names.baseBranch) ||
+      (yield* gitClient.getOriginDefaultBranch(repo).pipe(Effect.mapError(queryFailed(repo))))
     if (base === undefined)
       return yield* failed(
         `Runbooks couldn't tell origin's default branch (origin/HEAD is not set in ${repo}). Set Base Branch to the branch the ${noun.lower} merges into.`,
@@ -340,7 +308,10 @@ const pullRequest = (p: GitPullRequestProps, input: TaskInput, say: (line: strin
       .pipe(Effect.mapError((error) => failed(reasonOf(error))))
     yield* refuseLinksIntoGit(repo, changes)
 
-    if (isSet(values, names.replaceExistingBranch) && (yield* hasBranch(repo, branch, env))) {
+    if (
+      isSet(values, names.replaceExistingBranch) &&
+      (yield* gitClient.hasLocalBranch(repo, branch).pipe(Effect.mapError(queryFailed(repo))))
+    ) {
       const current = yield* gitClient.getCurrentBranch(repo).pipe(Effect.orElseSucceed(() => ""))
       if (current !== branch) {
         say(`Deleting the local branch ${branch}…`)
