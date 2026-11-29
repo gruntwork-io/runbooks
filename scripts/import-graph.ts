@@ -55,15 +55,26 @@ function resolveAlias(root: string, paths: Paths, spec: string): string | undefi
 
 const LOADERS = { ".ts": "ts", ".tsx": "tsx", ".js": "js" } as const
 
-/** What `file` imports at run time. */
-function importsOf(file: string): ReadonlyArray<string> {
+/** What `file` imports at run time, or, with `staticOnly`, as it loads: not its `import()`s. */
+function importsOf(file: string, staticOnly: boolean): ReadonlyArray<string> {
   const loader = LOADERS[path.extname(file) as keyof typeof LOADERS] ?? "ts"
   const text = readFileSync(file, "utf8")
-  return new Bun.Transpiler({ loader }).scanImports(text).map((found) => found.path)
+  return new Bun.Transpiler({ loader })
+    .scanImports(text)
+    .filter((found) => !staticOnly || found.kind !== "dynamic-import")
+    .map((found) => found.path)
 }
 
-/** The import graph of `entry`, a file under `root`, given from the root or absolute. */
-export function importGraph(root: string, entry: string): ImportGraph {
+/**
+ * The import graph of `entry`, a file under `root`, given from the root or
+ * absolute. With `staticOnly`, only what loads before the entry's own code
+ * runs: no `import()` is followed, in the entry or in what it imports.
+ */
+export function importGraph(
+  root: string,
+  entry: string,
+  { staticOnly = false }: { readonly staticOnly?: boolean } = {},
+): ImportGraph {
   const paths = pathsOf(root)
   const relative = (file: string) => path.relative(root, file).split(path.sep).join("/")
   const start = path.resolve(root, entry)
@@ -72,7 +83,7 @@ export function importGraph(root: string, entry: string): ImportGraph {
   // Breadth first, so the path kept to each file and module is a shortest one.
   for (const file of via.keys()) {
     const chain = [...(via.get(file) ?? []), relative(file)]
-    for (const spec of importsOf(file)) {
+    for (const spec of importsOf(file, staticOnly)) {
       const target =
         spec.startsWith("./") || spec.startsWith("../")
           ? path.resolve(path.dirname(file), spec)

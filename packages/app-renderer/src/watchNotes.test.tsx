@@ -1,4 +1,4 @@
-import { describe, expect, it } from "bun:test"
+import { afterAll, describe, expect, it } from "bun:test"
 import { Effect, Schema } from "effect"
 import { renderToStaticMarkup } from "react-dom/server"
 import { DocumentView, SessionSummary, SessionView } from "@runbooks/core/protocol"
@@ -6,9 +6,15 @@ import { FollowingContext } from "./following.ts"
 import { type Live, makeLiveStore } from "./live.ts"
 import { makeReloadingStore } from "./reload.ts"
 import { NO_SCRIPT_FILES } from "./scriptFiles.ts"
-import { Runbook } from "./runbook.tsx"
 import { makeSettingsStore } from "./settings.ts"
 import { makeTrustingStore } from "./trust.ts"
+import { installDom } from "./testDom.ts"
+
+// The window's modules load in a page, as in the app: some of what they
+// import decides as it loads whether there is one (testDom.ts).
+const uninstall = installDom()
+afterAll(uninstall)
+const { Runbook } = await import("./runbook.tsx")
 
 // What the runbook page says of the runbook on disk: a reload the session
 // holds back, and a watch that failed, as the engine sends them, rendered

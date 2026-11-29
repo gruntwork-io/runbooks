@@ -3,6 +3,11 @@
  * nothing it loads, through its own imports or the core's, may be a Node or
  * Bun built-in, React or a view. no-node-in-block-ts and no-react-in-block-ts
  * read block.ts's own imports; this follows the rest.
+ *
+ * A window test file installs its page (testDom.ts) before it loads what
+ * decides, as it loads, whether there is one: bun runs every test file in
+ * one global, so what loaded without a page in one file has none in the
+ * files after it.
  */
 import { describe, expect, it } from "bun:test"
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs"
@@ -19,6 +24,7 @@ function graphOf(
   files: Record<string, string>,
   paths: Record<string, ReadonlyArray<string>>,
   entry: string,
+  options?: Parameters<typeof importGraph>[2],
 ): ImportGraph {
   const root = realpathSync(mkdtempSync(path.join(tmpdir(), "runbooks-graph-")))
   try {
@@ -28,15 +34,17 @@ function graphOf(
       mkdirSync(path.dirname(path.join(root, file)), { recursive: true })
       writeFileSync(path.join(root, file), text)
     }
-    return importGraph(root, entry)
+    return importGraph(root, entry, options)
   } finally {
     rmSync(root, { recursive: true, force: true })
   }
 }
 
-/** Each import path to a built-in, React or a view, as `entry -> ... -> module`. */
+/** An import path, as `entry -> ... -> module`. */
+const chain = ({ name, via }: Loaded) => [...via, name].join(" -> ")
+
+/** Each import path to a built-in, React or a view. */
 function forbidden({ files, modules }: ImportGraph): string[] {
-  const chain = ({ name, via }: Loaded) => [...via, name].join(" -> ")
   return [
     ...modules.filter(({ name }) => isBuiltin(name) || REACT.test(name)).map(chain),
     ...files.filter(({ name }) => name.endsWith(".tsx")).map(chain),
@@ -87,6 +95,51 @@ describe("importGraph", () => {
       `${block} -> blocks/command/lazy.tsx`,
     ])
   })
+
+  it("follows no import(), anywhere, when asked for what loads before the entry runs", () => {
+    const graph = graphOf(
+      {
+        "page.test.ts": [
+          'import { view } from "./view.tsx"',
+          'const { later } = await import("./later.tsx")',
+          "export const use = [view, later]",
+        ].join("\n"),
+        "view.tsx": 'import "react"\nexport const view = () => import("cmdk")\n',
+        "later.tsx": 'export * from "@radix-ui/react-popover"\n',
+      },
+      {},
+      "page.test.ts",
+      { staticOnly: true },
+    )
+    expect(graph.files.map(({ name }) => name)).toEqual(["page.test.ts", "view.tsx"])
+    expect(graph.modules.map(chain)).toEqual(["page.test.ts -> view.tsx -> react"])
+  })
+})
+
+/**
+ * What decides, as it loads, whether there is a page: React DOM's client,
+ * which Testing Library loads, and Radix's layout effect, which Radix's
+ * popover loads, and cmdk with it. Loaded with none, Radix's popover never
+ * opens.
+ */
+const DECIDES_AS_IT_LOADS = /^(react-dom\/client|@testing-library\/react|@radix-ui\/|cmdk$)/
+
+describe("each window test file", () => {
+  const tests = [
+    ...new Bun.Glob("packages/app-renderer/src/**/*.test.{ts,tsx}").scanSync({ cwd: REPO }),
+  ].sort()
+
+  it("is found", () => {
+    expect(tests).toContain("packages/app-renderer/src/formView.test.tsx")
+  })
+
+  it.each(tests)(
+    "%s loads nothing that decides whether there is a page before it installs one",
+    (test) => {
+      const { modules } = importGraph(REPO, test, { staticOnly: true })
+      expect(modules.filter(({ name }) => DECIDES_AS_IT_LOADS.test(name)).map(chain)).toEqual([])
+    },
+  )
 })
 
 describe("each block's block.ts", () => {

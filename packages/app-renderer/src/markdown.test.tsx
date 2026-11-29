@@ -1,10 +1,16 @@
-import { describe, expect, it } from "bun:test"
+import { afterAll, describe, expect, it } from "bun:test"
 import { Schema } from "effect"
 import { isValidElement, type ReactNode } from "react"
 import { renderToStaticMarkup } from "react-dom/server"
 import { DocumentBlock, type DocumentView } from "@runbooks/core/protocol"
-import { BlockFrame } from "./frame.tsx"
-import { assetUrl, linkTarget, Markdown, unknownParts } from "./markdown.tsx"
+import { installDom } from "./testDom.ts"
+
+// The window's modules load in a page, as in the app: some of what they
+// import decides as it loads whether there is one (testDom.ts).
+const uninstall = installDom()
+afterAll(uninstall)
+const { BlockFrame } = await import("./frame.tsx")
+const { assetUrl, linkTarget, Markdown, unknownParts } = await import("./markdown.tsx")
 
 // The walk over trees shaped as the engine's parser makes them (mdast, with
 // `block` nodes and HTML elements as `{ name, props }`), rendered to the

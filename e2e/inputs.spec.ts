@@ -10,7 +10,7 @@
  * Runs against the build in app-out/: `just app-test-e2e` builds it first.
  */
 import path from "node:path"
-import type { Locator } from "@playwright/test"
+import type { Locator, Page } from "@playwright/test"
 import { expect, test, trust } from "./fixtures.ts"
 
 const testdata = (name: string) =>
@@ -26,6 +26,21 @@ async function run(block: Locator) {
 async function expectOutputs(block: Locator, outputs: Readonly<Record<string, string>>) {
   await expect(block.getByLabel("Outputs").locator("dt")).toHaveText(Object.keys(outputs))
   await expect(block.getByLabel("Outputs").locator("dd")).toHaveText(Object.values(outputs))
+}
+
+/**
+ * Records what the page's Content-Security-Policy refuses from now on, as
+ * the directive and what it blocked, and returns a reader of it.
+ */
+async function watchPolicy(page: Page): Promise<() => Promise<string[]>> {
+  await page.evaluate(() => {
+    const refused: string[] = []
+    Object.assign(globalThis, { refusedByPolicy: refused })
+    document.addEventListener("securitypolicyviolation", (event) => {
+      refused.push(`${event.effectiveDirective} ${event.blockedURI}`)
+    })
+  })
+  return () => page.evaluate(() => [...(Reflect.get(globalThis, "refusedByPolicy") as string[])])
 }
 
 /** The blocks a blocked block waits for, each with what it waits for that block to do. */
@@ -197,12 +212,10 @@ test.describe("Inputs in the window", () => {
     await expect(form.getByRole("checkbox", { name: "Bool Field" })).toBeChecked()
     await expect(form.getByRole("combobox", { name: "Enum Field" })).toHaveValue("dev")
     await expect(field("list_field").getByRole("listitem")).toHaveCount(0)
-    // An options list is a check box for each option.
-    const choices = form.getByRole("group", { name: "Choices Field" }).getByRole("checkbox")
-    await expect(choices).toHaveCount(3)
-    await expect(choices.nth(0)).toBeChecked()
-    await expect(choices.nth(1)).not.toBeChecked()
-    await expect(choices.nth(2)).not.toBeChecked()
+    // An options list is a picker, then a chip for each chosen option.
+    const choices = form.getByRole("group", { name: "Choices Field" })
+    await expect(choices.getByRole("combobox", { name: "Choices Field" })).toHaveText("1 selected")
+    await expect(choices.getByRole("listitem")).toHaveText(["us-east-1×"])
     await expect(field("map_field").getByRole("listitem")).toHaveCount(0)
     // An empty map says it has no entries yet; an empty list, as today, says nothing.
     await expect(
@@ -279,10 +292,18 @@ test.describe("Inputs in the window", () => {
     await list.getByRole("button", { name: "Add" }).click()
     await expect(list.getByRole("listitem").locator("span")).toHaveText(["a", "b"])
     await expect(list.getByText(/^\d+ entr/)).toHaveText("2 entries")
-    // What is chosen keeps the options' order, not the order ticked.
+    // What is chosen keeps the options' order, not the order chosen in the popover.
     const choices = form.getByRole("group", { name: "Choices Field" })
-    await choices.getByRole("checkbox", { name: "ap-south-1" }).check()
-    await choices.getByRole("checkbox", { name: "eu-west-1" }).check()
+    await choices.getByRole("combobox", { name: "Choices Field" }).click()
+    const options = page.getByRole("dialog", { name: "Choices Field" })
+    await options.getByRole("option", { name: "ap-south-1" }).click()
+    await options.getByRole("option", { name: "eu-west-1" }).click()
+    await page.keyboard.press("Escape")
+    await expect(choices.getByRole("listitem")).toHaveText([
+      "us-east-1×",
+      "eu-west-1×",
+      "ap-south-1×",
+    ])
     const map = field("map_field")
     await map.getByRole("textbox", { name: "Map Field" }).fill("team")
     await map.getByRole("textbox", { name: "Value" }).fill("platform")
@@ -314,6 +335,59 @@ test.describe("Inputs in the window", () => {
       map: '{"team":"platform"}',
       secret_length: "8",
     })
+  })
+
+  test("all-types: an options list's popover draws in the window, searches, chooses by keyboard, and the CSP refuses nothing", async ({
+    launch,
+  }) => {
+    const { page } = await launch({ args: [testdata("all-types")] })
+    const form = page.locator("#runbook-block-all_types")
+    const choices = form.getByRole("group", { name: "Choices Field" })
+    const picker = choices.getByRole("combobox", { name: "Choices Field" })
+    const options = page.getByRole("dialog", { name: "Choices Field" })
+    const search = options.getByRole("combobox", { name: "Search Choices Field" })
+    await trust(page)
+    const refused = await watchPolicy(page)
+
+    await picker.focus()
+    const at = await picker.boundingBox()
+    await page.keyboard.press("Enter")
+    await expect(search).toBeFocused()
+    await expect(search).toHaveAttribute("placeholder", "Search options...")
+    await expect(options.getByRole("option")).toHaveText(["✓us-east-1", "eu-west-1", "ap-south-1"])
+    // Opening it added nothing the CSP refuses: a modal popover's scroll lock adds a <style>.
+    expect(await refused()).toEqual([])
+    // Drawn with the page's stylesheet, whole in the window, and beside the picker, not over it.
+    await expect(options).toHaveCSS("background-color", "rgb(255, 255, 255)")
+    const drawn = await options.boundingBox()
+    const height = await page.evaluate(() => innerHeight)
+    if (at === null || drawn === null) throw new Error("no box")
+    // At the picker's start. Radix puts it on whole device pixels: on a 1x
+    // screen a picker at x 265.5 puts it at 266.
+    const pixel = await page.evaluate(() => 1 / devicePixelRatio)
+    expect(Math.abs(drawn.x - at.x)).toBeLessThanOrEqual(pixel / 2)
+    expect(drawn.y >= at.y + at.height || drawn.y + drawn.height <= at.y).toBe(true)
+    expect(drawn.y).toBeGreaterThanOrEqual(0)
+    expect(drawn.y + drawn.height).toBeLessThanOrEqual(height)
+
+    await search.fill("west")
+    await expect(options.getByRole("option")).toHaveText(["eu-west-1"])
+    await search.fill("nowhere")
+    await expect(options).toContainText("No match found.")
+    await search.fill("")
+    await page.keyboard.press("ArrowDown")
+    await page.keyboard.press("Enter")
+    await expect(options.getByRole("option", { name: "eu-west-1" })).toHaveAttribute(
+      "aria-checked",
+      "true",
+    )
+    await page.keyboard.press("Escape")
+    await expect(options).toHaveCount(0)
+    await expect(picker).toBeFocused()
+    await expect(picker).toHaveText("2 selected")
+    await choices.getByRole("button", { name: "Remove us-east-1" }).click()
+    await expect(choices.getByRole("listitem")).toHaveText(["eu-west-1×"])
+    expect(await refused()).toEqual([])
   })
 
   test("merge: a reader of two forms gets the later form's value for a field both have", async ({

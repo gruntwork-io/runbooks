@@ -1,4 +1,4 @@
-import { describe, expect, it } from "bun:test"
+import { afterAll, describe, expect, it } from "bun:test"
 import { Effect, Fiber, Queue, Schema } from "effect"
 import { renderToStaticMarkup } from "react-dom/server"
 import type { View, ViewRequest } from "@runbooks/blocks/views"
@@ -13,14 +13,20 @@ import {
 import { makeEngineClient } from "./engine.ts"
 import { dies, fails, fakeMain } from "./fakeMain.ts"
 import { scrollToBlock } from "./blockLink.tsx"
-import { buttonsFor, ViewsContext } from "./frame.tsx"
 import { type Following, FollowingContext, followingOf } from "./following.ts"
 import { follow, type Live, makeLiveStore } from "./live.ts"
-import { Markdown } from "./markdown.tsx"
 import { makeReloadingStore } from "./reload.ts"
 import { NO_SCRIPT_FILES } from "./scriptFiles.ts"
 import { makeSettingsStore } from "./settings.ts"
 import { makeTrustingStore } from "./trust.ts"
+import { installDom } from "./testDom.ts"
+
+// The window's modules load in a page, as in the app: some of what they
+// import decides as it loads whether there is one (testDom.ts).
+const uninstall = installDom()
+afterAll(uninstall)
+const { buttonsFor, ViewsContext } = await import("./frame.tsx")
+const { Markdown } = await import("./markdown.tsx")
 
 // The frame the walk draws each block in, over document blocks as the
 // engine sends them, rendered to the markup the page would hold.
