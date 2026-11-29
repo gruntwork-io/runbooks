@@ -1,0 +1,176 @@
+/**
+ * Iframe in the window, end to end: each of Iframe's test runbooks
+ * (blocks/iframe/testdata) opened in place, as a person reads it. A frame
+ * has no block frame around it: its own title bar names the page and where
+ * it comes from, and its Load gate holds the page back until a click. A
+ * site's Open in browser goes to the OS, through main. A page from the
+ * assets folder says this version can't show it, and so does the window:
+ * it runs no webview guest yet (the Iframe row's requests R-embed and
+ * R-asset), which the last check of "pages" pins, so that it fails when
+ * the window gets them.
+ *
+ * The old app's checks, from electron/e2e/iframe.spec.ts, that this
+ * version can keep: the gate before the page loads, the location in the
+ * title bar, Reload once loaded, and Open in browser. Its checks of the
+ * loaded page (focus, new windows, dialogs, navigation, messages) need a
+ * guest, and come with R-embed.
+ *
+ * Runs against the build in app-out/: `just app-test-e2e` builds it first.
+ */
+import fs from "node:fs"
+import path from "node:path"
+import type { ElectronApplication, Page } from "@playwright/test"
+import { readFromMain, runInMain } from "../electron/e2e/main-process.ts"
+import { expect, test } from "./fixtures.ts"
+
+const testdata = (name: string) =>
+  fs.realpathSync(path.join(import.meta.dirname, "..", "blocks", "iframe", "testdata", name))
+
+/** The block with id `id`. */
+const blockOf = (page: Page, id: string) => page.locator(`#runbook-block-${id}`)
+
+/** Has the app record each URL it would open in the browser, and returns a reader of that list. */
+async function recordBrowserOpens(app: ElectronApplication): Promise<() => Promise<unknown>> {
+  await runInMain(
+    app,
+    ({ shell }) => {
+      const opened: string[] = []
+      Object.assign(globalThis, { opened })
+      shell.openExternal = async (url) => void opened.push(url)
+    },
+    undefined,
+  )
+  return () => readFromMain(app, () => Reflect.get(globalThis, "opened"), undefined)
+}
+
+const GATE = "This page runs its own scripts. Load it only if you trust this runbook."
+
+test.describe("Iframe in the window", () => {
+  test("pages: each frame names its page and where it comes from, with no frame around it, and loads nothing until asked", async ({
+    launch,
+  }) => {
+    const { page } = await launch({ args: [testdata("pages")] })
+
+    const docs = blockOf(page, "docs")
+    await expect(docs.getByText("Command block docs", { exact: true })).toBeVisible()
+    await expect(docs.getByTestId("iframe-location")).toHaveText("runbooks.gruntwork.io")
+    await expect(docs.getByTestId("iframe-location")).toHaveAttribute(
+      "title",
+      "https://runbooks.gruntwork.io/authoring/blocks/command/",
+    )
+    await expect(docs.getByText(GATE)).toBeVisible()
+    await expect(docs.getByRole("link", { name: "Open in browser" })).toBeVisible()
+    await expect(docs.getByRole("button", { name: "Reload" })).toHaveCount(0)
+    // A display block: no header, status or tag of the frame's.
+    await expect(docs.locator(".block-header")).toHaveCount(0)
+    await expect(docs.locator(".block-tag")).toHaveCount(0)
+
+    await expect(blockOf(page, "half").getByTestId("iframe-location")).toHaveText(
+      "runbooks.gruntwork.io",
+    )
+    await expect(blockOf(page, "dev_server").getByTestId("iframe-location")).toHaveText(
+      "localhost:5173",
+    )
+    await expect(blockOf(page, "dashboard").getByText("Dashboard for staging")).toBeVisible()
+
+    // No frame loads anything, and none is a guest, until a click.
+    await expect(page.locator("webview, iframe")).toHaveCount(0)
+  })
+
+  test("pages: a page from the assets folder shows its path, and says this version can't show it", async ({
+    launch,
+  }) => {
+    const { page } = await launch({ args: [testdata("pages")] })
+    const local = blockOf(page, "local")
+    await expect(local.getByText("Local site", { exact: true })).toBeVisible()
+    await expect(local.getByTestId("iframe-location")).toHaveText("./assets/site/index.html")
+    await expect(
+      local.getByText(
+        "This version of Runbooks can't show a page from the runbook's assets folder.",
+      ),
+    ).toBeVisible()
+    await expect(local.getByRole("button", { name: "Load page" })).toHaveCount(0)
+    await expect(local.getByRole("link", { name: "Open in browser" })).toHaveCount(0)
+  })
+
+  test("pages: Load page draws the page at its height, and Reload draws it again; the window has no guest for it yet", async ({
+    launch,
+  }) => {
+    const { page } = await launch({ args: [testdata("pages")] })
+    const docs = blockOf(page, "docs")
+    await docs.getByRole("button", { name: "Load page" }).click()
+
+    const frame = docs.locator("webview")
+    await expect(frame).toHaveAttribute(
+      "src",
+      "https://runbooks.gruntwork.io/authoring/blocks/command/",
+    )
+    await expect(frame).toHaveAttribute("title", "Command block docs")
+    await expect(frame).toHaveCSS("height", "600px")
+    await expect(docs.getByText(GATE)).toHaveCount(0)
+    // The other frames are still held back.
+    await expect(blockOf(page, "half").getByText(GATE)).toBeVisible()
+
+    // Reload mounts a new frame for the same page.
+    await frame.evaluate((element) => element.setAttribute("data-first-load", ""))
+    await docs.getByRole("button", { name: "Reload" }).click()
+    await expect(frame).toHaveAttribute(
+      "src",
+      "https://runbooks.gruntwork.io/authoring/blocks/command/",
+    )
+    await expect(frame).not.toHaveAttribute("data-first-load", "")
+
+    // A frame with no title is named by its host; 50vh is half the window's height.
+    const half = blockOf(page, "half")
+    await half.getByRole("button", { name: "Load page" }).click()
+    await expect(half.locator("webview")).toHaveAttribute("title", "runbooks.gruntwork.io")
+    const viewport = await page.evaluate(() => window.innerHeight)
+    await expect(half.locator("webview")).toHaveCSS("height", `${viewport / 2}px`)
+
+    // The gap this version has: the window has webviewTag off, so the
+    // element is no guest and loads nothing (request R-embed).
+    expect(await page.evaluate(() => customElements.get("webview") === undefined)).toBe(true)
+    expect(await frame.evaluate((element) => "getWebContentsId" in element)).toBe(false)
+  })
+
+  test("pages: Open in browser hands the site to the OS, and the window stays on its page", async ({
+    launch,
+  }) => {
+    const { app, page } = await launch({ args: [testdata("pages")] })
+    const opened = await recordBrowserOpens(app)
+    const before = page.url()
+    await blockOf(page, "docs").getByRole("link", { name: "Open in browser" }).click()
+    await expect.poll(opened).toEqual(["https://runbooks.gruntwork.io/authoring/blocks/command/"])
+    expect(page.url()).toBe(before)
+    expect(app.windows()).toHaveLength(1)
+  })
+
+  test("misconfigured: each error in the frame's place, and the runbook's other blocks", async ({
+    launch,
+  }) => {
+    const { page } = await launch({ args: [testdata("misconfigured")] })
+    const errorsOf = (id: string) => blockOf(page, id).getByLabel("Configuration errors")
+
+    await expect(blockOf(page, "no_src").locator(".block-header")).toContainText("<Iframe>")
+    await expect(errorsOf("no_src")).toHaveText("Line 7: <Iframe> needs the `src` prop.")
+    await expect(errorsOf("plain_http")).toContainText(
+      "the `src` prop of <Iframe>: use an https:// URL, an http:// URL on localhost or 127.0.0.1",
+    )
+    await expect(errorsOf("outside_assets")).toContainText(
+      "the `src` prop of <Iframe>: a path in assets/ names a file below it as written",
+    )
+    await expect(errorsOf("templated")).toContainText(
+      "it is a URL or a path as written, and can't read a value",
+    )
+    await expect(errorsOf("bad_height")).toContainText("the `height` prop of <Iframe>")
+    await expect(errorsOf("with_outputs")).toContainText("a page's outputs make <Iframe> a form")
+    // Nothing of a misconfigured frame is drawn: no gate, no link.
+    await expect(blockOf(page, "plain_http").getByText(GATE)).toHaveCount(0)
+
+    const fine = blockOf(page, "fine")
+    await expect(
+      fine.getByText("The runbook's other blocks still work", { exact: true }),
+    ).toBeVisible()
+    await expect(fine.getByRole("button", { name: "Load page" })).toBeVisible()
+  })
+})
