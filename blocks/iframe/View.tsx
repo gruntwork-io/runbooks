@@ -13,9 +13,11 @@
  *   the window's fields. Main decides each guest's session and locks it
  *   down before it attaches; the tag asks for nothing.
  * - The title bar shows the site's host, or the `./assets/` path, beside
- *   the title. A long host loses its start, not its end, so the part that
- *   names the site stays in view. Reload loads `src` again; a site also
- *   has Open in browser.
+ *   the title, after today's globe or file icon. A long host loses its
+ *   start, not its end, so the part that names the site stays in view.
+ *   Reload loads `src` again; a site also has Open in browser. Both are
+ *   today's icon buttons, named for what they do. The colours are the
+ *   theme's, so the view follows dark mode.
  * - A local page talks to the view (`messages.ts`): it gets `values`, the
  *   values of the forms the block's `inputsId` names, once it has loaded,
  *   each time they change, and when it asks. An Iframe with outputs is a
@@ -26,6 +28,7 @@
  *   sets them again. A message the view can't take is refused whole, and
  *   why shows under the page.
  */
+import { ExternalLink, FileCode, Globe, RotateCw } from "lucide-react"
 import { useEffect, useRef, useState } from "react"
 import type { BlockStatus } from "@runbooks/blocks-core/status"
 import { PAGE_MESSAGE_CHANNEL, VIEW_MESSAGE_CHANNEL } from "@runbooks/core/document/embedMessages"
@@ -175,11 +178,16 @@ export function IframeView({
     setLoads((count) => count + 1)
   }
   return (
-    <div className="mb-5 overflow-hidden rounded-md border border-zinc-300">
-      <div className="flex items-center gap-2 border-b border-zinc-300 bg-zinc-100 px-3 py-1.5 text-sm text-zinc-600">
+    <div className="mb-5 overflow-hidden rounded-md border border-border">
+      <div className="flex items-center gap-2 border-b border-border bg-muted px-3 py-1.5 text-sm text-muted-foreground">
+        {source.kind === "web" ? (
+          <Globe aria-hidden="true" className="size-4 shrink-0" />
+        ) : (
+          <FileCode aria-hidden="true" className="size-4 shrink-0" />
+        )}
         <div className="flex min-w-0 flex-1 items-baseline gap-2">
           {named ? (
-            <span className="min-w-0 truncate font-medium text-zinc-900">{props.title}</span>
+            <span className="min-w-0 truncate font-medium text-foreground">{props.title}</span>
           ) : null}
           {/* rtl puts the ellipsis on the left, so the end of a host shows
               (…signin.evil.example, not console.aws.amazon.com…); bdi keeps
@@ -195,10 +203,12 @@ export function IframeView({
         {loaded && url !== undefined ? (
           <button
             type="button"
-            className="shrink-0 cursor-pointer hover:text-zinc-900"
+            className="shrink-0 cursor-pointer transition-colors hover:text-foreground"
+            aria-label="Reload"
+            title="Reload"
             onClick={reload}
           >
-            Reload
+            <RotateCw aria-hidden="true" className="size-4" />
           </button>
         ) : null}
         {source.kind === "web" ? (
@@ -206,14 +216,16 @@ export function IframeView({
             href={source.url}
             target="_blank"
             rel="noopener noreferrer"
-            className="shrink-0 hover:text-zinc-900"
+            className="shrink-0 transition-colors hover:text-foreground"
+            aria-label="Open in browser"
+            title="Open in browser"
           >
-            Open in browser
+            <ExternalLink aria-hidden="true" className="size-4" />
           </a>
         ) : null}
       </div>
       {url === undefined ? (
-        <p className="m-0 px-6 py-8 text-center text-sm text-zinc-600">
+        <p className="m-0 px-6 py-8 text-center text-sm text-muted-foreground">
           Runbooks serves no file at this path in the runbook&apos;s assets folder.
         </p>
       ) : loaded ? (
@@ -228,13 +240,13 @@ export function IframeView({
           style={{ height: cssHeight(props.height) }}
         />
       ) : (
-        <div className="flex flex-col items-center gap-3 px-6 py-8 text-center text-sm text-zinc-600">
+        <div className="flex flex-col items-center gap-3 px-6 py-8 text-center text-sm text-muted-foreground">
           <p className="m-0">
             This page runs its own scripts. Load it only if you trust this runbook.
           </p>
           <button
             type="button"
-            className="cursor-pointer rounded-md border border-zinc-300 bg-white px-4 py-2 font-medium text-zinc-900 hover:bg-zinc-100"
+            className="cursor-pointer rounded-md border border-border bg-background px-4 py-2 text-sm font-medium text-foreground transition-colors hover:bg-muted"
             onClick={() => setLoaded(true)}
           >
             Load page
@@ -242,8 +254,8 @@ export function IframeView({
         </div>
       )}
       {refused === undefined ? null : (
-        <div className="border-t border-zinc-300 px-3 py-2 text-sm">
-          <p role="alert" className="m-0 text-red-700">
+        <div className="border-t border-border px-3 py-2 text-sm">
+          <p role="alert" className="m-0 text-destructive">
             {refused}
           </p>
         </div>

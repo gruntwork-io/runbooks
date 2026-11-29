@@ -25,7 +25,7 @@ describe("Iframe's view", () => {
   it("names the page and the host it comes from, and loads nothing until asked", () => {
     const html = drawn({ src: "https://console.example.com:8443/home", title: "Console" })
     expect(html).toContain(
-      '<span class="min-w-0 truncate font-medium text-zinc-900">Console</span>',
+      '<span class="min-w-0 truncate font-medium text-foreground">Console</span>',
     )
     expect(html).toContain('title="https://console.example.com:8443/home"')
     expect(html).toContain('<bdi dir="ltr">console.example.com:8443</bdi>')
@@ -35,7 +35,7 @@ describe("Iframe's view", () => {
     expect(html).toContain(">Load page</button>")
     expect(html).not.toContain("<webview")
     expect(html).not.toContain("<iframe")
-    expect(html).not.toContain(">Reload<")
+    expect(html).not.toContain('aria-label="Reload"')
   })
 
   it("keeps a long host's end in view: its location is drawn right to left", () => {
@@ -47,10 +47,19 @@ describe("Iframe's view", () => {
   })
 
   it("offers a site in the browser, in a new window the app hands the OS", () => {
-    expect(drawn({ src: "http://localhost:3000/" })).toContain(
-      '<a href="http://localhost:3000/" target="_blank" rel="noopener noreferrer" class="shrink-0 hover:text-zinc-900">Open in browser</a>',
+    expect(drawn({ src: "http://localhost:3000/" })).toMatch(
+      /<a href="http:\/\/localhost:3000\/" target="_blank" rel="noopener noreferrer" class="[^"]*" aria-label="Open in browser" title="Open in browser"><svg [^>]*aria-hidden="true"/,
     )
     expect(drawn({ src: "./assets/site/index.html" })).not.toContain("Open in browser")
+  })
+
+  it("marks a site with today's globe and a page from the assets folder with its file icon", () => {
+    const site = drawn({ src: "https://example.com/" })
+    expect(site).toContain("lucide-globe")
+    expect(site).not.toContain("lucide-file-code")
+    const local = drawn({ src: "./assets/site/index.html" })
+    expect(local).toContain("lucide-file-code")
+    expect(local).not.toContain("lucide-globe")
   })
 
   it("shows a page from the assets folder by its path, at the URL the window gives it", () => {
