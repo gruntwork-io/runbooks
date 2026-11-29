@@ -32,12 +32,12 @@ describe("Admonition's view", () => {
     expect(drawn({ type: "info" })).toContain('aria-label="Info"')
     expect(drawn({ type: "warning" })).toContain('aria-label="Warning"')
     expect(drawn({ type: "danger" })).toContain('aria-label="Danger"')
-    expect(drawn({ type: "warning" })).toContain('<div class="mb-2 font-semibold">Warning</div>')
+    expect(drawn({ type: "warning" })).toContain('<div class="mb-2 font-bold">Warning</div>')
     expect(drawn({ type: "warning", title: "" })).toContain(
-      '<div class="mb-2 font-semibold">Warning</div>',
+      '<div class="mb-2 font-bold">Warning</div>',
     )
     expect(drawn({ type: "warning", title: "Careful" })).toContain(
-      '<div class="mb-2 font-semibold">Careful</div>',
+      '<div class="mb-2 font-bold">Careful</div>',
     )
   })
 
@@ -45,35 +45,45 @@ describe("Admonition's view", () => {
     const formatted = { title: <strong>Careful</strong>, description: <em>It costs.</em> }
     const both = { type: "warning", title: "**Careful**", description: "_It costs._" } as const
     expect(drawn(both, undefined, NOTHING_HIDDEN, formatted)).toContain(
-      '<div class="mb-2 font-semibold"><strong>Careful</strong></div><div><em>It costs.</em></div>',
+      '<div class="mb-2 font-bold"><strong>Careful</strong></div><div><em>It costs.</em></div>',
     )
     expect(drawn(both)).toContain(
-      '<div class="mb-2 font-semibold">**Careful**</div><div>_It costs._</div>',
+      '<div class="mb-2 font-bold">**Careful**</div><div>_It costs._</div>',
     )
     // An empty title, filled or written, is the type's name, whatever its tree.
     expect(drawn({ type: "warning", title: "" }, undefined, NOTHING_HIDDEN, formatted)).toContain(
-      '<div class="mb-2 font-semibold">Warning</div>',
+      '<div class="mb-2 font-bold">Warning</div>',
     )
   })
 
-  it("colors each type's box its own way", () => {
-    expect(drawn({ type: "note" })).toContain("border-zinc-300 bg-zinc-50")
-    expect(drawn({ type: "info" })).toContain("border-sky-300 bg-sky-50")
-    expect(drawn({ type: "warning" })).toContain("border-amber-300 bg-amber-50")
-    expect(drawn({ type: "danger" })).toContain("border-red-300 bg-red-50")
+  it("colors each type's box its own way, in the theme's colors, with its own icon", () => {
+    expect(drawn({ type: "note" })).toContain("border-border bg-muted")
+    expect(drawn({ type: "info" })).toContain("border-info/40 bg-info-muted")
+    expect(drawn({ type: "warning" })).toContain("border-warning/30 bg-warning-muted")
+    expect(drawn({ type: "danger" })).toContain("border-destructive/30 bg-destructive-muted")
+    // Today's icons, which name nothing: the box's label names its type.
+    const icon = (type: AdmonitionProps["type"]) =>
+      /<svg [^>]*class="lucide (lucide-[a-z-]+)[^"]*"[^>]*aria-hidden="true"/.exec(
+        drawn({ type }),
+      )?.[1]
+    expect([icon("note"), icon("info"), icon("warning"), icon("danger")]).toEqual([
+      "lucide-circle-check-big",
+      "lucide-info",
+      "lucide-triangle-exclamation-point",
+      "lucide-circle-exclamation-point",
+    ])
   })
 
   it("shows its description in place of the markdown written inside it, as today's app, and the markdown without one", () => {
     const both = drawn({ type: "info", description: "It costs money." }, "Read the pricing page.")
     expect(both).toContain("<div>It costs money.</div>")
     expect(both).not.toContain("pricing")
-    expect(drawn({ type: "info" }, "Read the pricing page.")).toContain(
-      '<div class="mb-2 font-semibold">Info</div><p>Read the pricing page.</p>',
-    )
+    // The markdown sits in a box of its own, which spaces its parts as today's.
+    const markdown =
+      /<div class="mb-2 font-bold">Info<\/div><div class="[^"]*"><p>Read the pricing page.<\/p><\/div>/
+    expect(drawn({ type: "info" }, "Read the pricing page.")).toMatch(markdown)
     // An empty description, filled or written, shows the markdown.
-    expect(drawn({ type: "info", description: "" }, "Read the pricing page.")).toContain(
-      '<div class="mb-2 font-semibold">Info</div><p>Read the pricing page.</p>',
-    )
+    expect(drawn({ type: "info", description: "" }, "Read the pricing page.")).toMatch(markdown)
   })
 
   it("offers a close button only when closable", () => {
@@ -87,10 +97,10 @@ describe("Admonition's view", () => {
       /<button type="button" class="([^"]*)">I understand<\/button>/.exec(
         drawn({ type, confirmationText: "I understand" }),
       )?.[1]
-    expect(button("note")).toContain("bg-zinc-800")
-    expect(button("info")).toContain("bg-sky-700")
-    expect(button("warning")).toContain("bg-red-700")
-    expect(button("danger")).toContain("bg-red-700")
+    expect(button("note")).toContain("bg-primary ")
+    expect(button("info")).toContain("bg-info ")
+    expect(button("warning")).toContain("bg-destructive ")
+    expect(button("danger")).toContain("bg-destructive ")
     // Confirmed, it is disabled, as today's, and looks it.
     expect(button("note")).toContain("disabled:cursor-not-allowed disabled:opacity-50")
   })
@@ -112,7 +122,7 @@ describe("Admonition's view", () => {
 
   it('offers "Don\'t show me this again" under its confirmation when it hides for good', () => {
     expect(drawn(forGood)).toContain(
-      '<label class="mt-3 flex items-center gap-2"><input type="checkbox"/>Don&#x27;t show me this again</label>',
+      '<label class="mt-3 flex cursor-pointer items-center gap-2 opacity-80 transition-opacity hover:opacity-80"><input type="checkbox" class="cursor-pointer"/><span class="text-sm text-muted-foreground">Don&#x27;t show me this again</span></label>',
     )
     expect(drawn({ type: "info", confirmationText: "Got it" })).not.toContain("show me this again")
   })
