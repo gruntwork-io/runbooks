@@ -29,6 +29,13 @@ tests:
       - block: bad_prefix
         expect: config_error
         error_contains: "a prefix is upper-case letters"
+      - block: bad_tab
+        expect: config_error
+        error_contains: 'it is "oauth" (Sign in with GitHub) or "pat"'
+      - block: tabs
+        expect: success
+      - block: tab_from_form
+        expect: fail
       - block: misspelled
         expect: config_error
         error_contains: 'names "make_token", and no block has that id'

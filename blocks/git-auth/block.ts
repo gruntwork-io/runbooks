@@ -84,6 +84,21 @@ const Prefix = Schema.String.check(
   }),
 )
 
+/**
+ * The method the block opens on, by its id. One that reads a value,
+ * `{{ .inputs.Tab }}`, is checked once filled, as `host` is: a value that
+ * fails is the block's PropError. Today's block took any text, and opened
+ * on its default for one it didn't know, so `defaultTab="PAT"` opened
+ * Sign in with GitHub.
+ */
+const MethodTab = Schema.String.check(
+  Schema.makeFilter((tab) =>
+    isTemplateString(tab) || tab === METHODS.oauth || tab === METHODS.pat
+      ? undefined
+      : 'it is "oauth" (Sign in with GitHub) or "pat" (Personal Access Token): the method the block opens on',
+  ),
+)
+
 /** Where to look for a login. */
 const Source = Schema.Union([
   Schema.Literals(["env", CLI_SOURCE]),
@@ -134,7 +149,7 @@ const GitAuthProps = Schema.Struct({
   detectCredentials: Schema.optionalKey(
     Schema.Union([Schema.Literal(false), Schema.Array(Source)]),
   ),
-  defaultTab: Schema.optionalKey(Schema.String),
+  defaultTab: Schema.optionalKey(MethodTab),
 }).check(
   Schema.makeFilter((p) => {
     const start = startOf(p)

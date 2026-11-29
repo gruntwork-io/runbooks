@@ -296,5 +296,6 @@ A test step's `env_prefix` isn't read. To test a block that reads prefixed varia
   - A lower-case `prefix`, such as `prod_`.
   - `provider` or `hideProviderSelect` on GitHubAuth or GitLabAuth, which set them. They were ignored.
   - `instanceUrl` with `provider="github"`. It was ignored.
+  - A `defaultTab` that is neither `"oauth"` nor `"pat"`, such as `"PAT"`. The block opened on its default method. One that reads a value is checked once filled, and fails the block.
 - A token whose expiry the host gives reaches no run in the five minutes before it expires, and the block asks the user to sign in again. Runs got it until the user signed in again, even once it had expired. See [Expiring tokens](#expiring-tokens).
 - A GitClone of a private `github.com` or `gitlab.com` repository needs the GitAuth block named in its `gitAuthId` or `envFrom`. It used the session's token with neither.

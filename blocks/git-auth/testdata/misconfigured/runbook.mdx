@@ -18,6 +18,21 @@ Each of these is a configuration error, which shows in the block's place.
 
 <GitAuth id="bad_prefix" title="A lower-case prefix" detectCredentials={[{ env: { prefix: "ci_" } }]} />
 
+<GitAuth id="bad_tab" title="A tab that isn't a method" defaultTab="PAT" />
+
+`tab_from_form` reads its tab from a form, so it is checked once filled: the form's `PAT` names no method, and the block fails.
+
+<Inputs id="tabs">
+```yaml
+variables:
+  - name: Tab
+    type: string
+    default: PAT
+```
+</Inputs>
+
+<GitAuth id="tab_from_form" inputsId="tabs" title="A tab from a form" defaultTab="{{ .inputs.Tab }}" />
+
 `misspelled` names `make_token`, and no block in this runbook has that id.
 
 <GitAuth id="misspelled" title="A misspelled source" detectCredentials={[{ block: "make_token" }]} />

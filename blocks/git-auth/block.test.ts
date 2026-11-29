@@ -121,7 +121,7 @@ describe("GitAuth's request", () => {
         .defaultMethod,
     ).toEqual(Option.some("oauth"))
     expect(request(props({ defaultTab: "pat" })).defaultMethod).toEqual(Option.some("pat"))
-    expect(request(props({ defaultTab: "nope" })).defaultMethod).toEqual(Option.some("oauth"))
+    expect(request(props({ defaultTab: "oauth" })).defaultMethod).toEqual(Option.some("oauth"))
   })
 
   it("declares both providers' names, publishes identity by the provider it pins, never a token", () => {
@@ -335,6 +335,24 @@ describe("GitAuth's props, as the parser reports them", () => {
       [1, "detectCredentials"],
       [3, "detectCredentials"],
     ])
+  })
+
+  it("refuses a defaultTab that names no method, naming the two it can name", () => {
+    const errors = errorsIn(
+      '<GitAuth id="upper" title="t" defaultTab="PAT" />',
+      '<GitHubAuth id="nope" title="t" defaultTab="token" />',
+      '<GitAuth id="read" title="t" defaultTab="{{ .inputs.Tab }}" />',
+      '<GitLabAuth id="pat" title="t" defaultTab="pat" />',
+    )
+    // The one that reads a value is checked once filled, as a host is.
+    expect(errors.map(({ line, prop }) => [line, prop])).toEqual([
+      [1, "defaultTab"],
+      [3, "defaultTab"],
+    ])
+    for (const { message } of errors) {
+      expect(message).toContain('"oauth"')
+      expect(message).toContain('"pat"')
+    }
   })
 
   it("locks each alias's provider: an author who sets it gets a configuration error", () => {
