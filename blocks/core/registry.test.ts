@@ -139,6 +139,24 @@ describe("registryProblems", () => {
     ])
   })
 
+  it("names a page with no markdown children, or a noun that is not lower-case words", () => {
+    const part = { ...note, name: "Part", page: { noun: "part" } }
+    const broken = {
+      Part: part,
+      Act: { ...part, name: "Act", page: { noun: "act of it" } },
+      Shut: { ...part, name: "Shut", children: none },
+      Loud: { ...part, name: "Loud", page: { noun: "Part" } },
+      Blank: { ...part, name: "Blank", page: { noun: "" } },
+      Mixed: { ...part, name: "Mixed", page: { noun: "part Two" } },
+    } satisfies Registry
+    expect(registryProblems(broken)).toEqual([
+      "Shut: is a page, so its markdown children are the page",
+      'Loud: a page\'s noun is lower-case words, as "chapter"',
+      'Blank: a page\'s noun is lower-case words, as "chapter"',
+      'Mixed: a page\'s noun is lower-case words, as "chapter"',
+    ])
+  })
+
   it("names an entry filed under another tag, a bad tag or version, and a broken alias", () => {
     const broken = {
       Shell: shell,

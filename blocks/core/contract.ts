@@ -486,6 +486,20 @@ export interface DisplayBlock<P> extends BlockBase<P> {
    * from the string. Every other prop shows as text. Absent: none.
    */
   readonly markdown?: ReadonlyArray<StringPropOf<P>>
+  /**
+   * The block is a page of the runbook, as a chapter is: its markdown
+   * children are the page. With two or more pages in a runbook, the window
+   * shows one at a time, headed by a bar that says which and lists them
+   * with the progress of each, and ended by links to the previous and
+   * next. Content outside every page shows with each, where it is
+   * written. A page is named by its shared `title`, or one without one by
+   * `noun` and its number ("Chapter 3"). The window names no block, so
+   * `noun` is its word for one: lower case, as it reads in a sentence
+   * ("Next chapter"), and the window capitalizes it to start one. A page
+   * is written at the top of the runbook, in no other block: the parser
+   * refuses one inside another. Absent: not a page.
+   */
+  readonly page?: { readonly noun: string }
 }
 
 /** A prop of `P` whose value, when it has one, is text. */
