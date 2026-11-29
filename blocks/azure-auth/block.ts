@@ -10,8 +10,9 @@
  * - Its sign-in methods are the provider's: Azure CLI, Device Code and
  *   Service Principal, each through `az`. The view draws each field the
  *   provider describes, so a Service Principal's federated token shows
- *   once the plugin offers it. `defaultTab` names the tab it opens on; any
- *   other value, or none, opens Azure CLI, as today's block does.
+ *   once the plugin offers it. `defaultTab` names the tab it opens on, and none opens
+ *   Azure CLI. An id it has no method for is a configuration
+ *   error (`methodTab`), where today's block opened Azure CLI.
  * - `detectCredentials` lists where to look for a login first: a service
  *   principal in the environment (`"env"`), the environment under a
  *   prefix, the person's own `az` login (`"cli"`), and a block's outputs
@@ -48,6 +49,7 @@ import {
   type InstructionStep,
   requiredTitle,
 } from "@runbooks/blocks-core/contract"
+import { methodTab } from "@runbooks/core/credential/methodTab"
 
 /**
  * Every name the provider may set for a run: every one is stripped from
@@ -105,6 +107,13 @@ const IDENTITY_OUTPUTS = [
 /** The provider's sign-in methods, the block's tabs, in its order. */
 const METHODS = ["cli", "device_code", "service_principal"] as const
 
+/** The method the block opens on (`methodTab`). */
+const MethodTab = methodTab({
+  cli: "Azure CLI",
+  device_code: "Device Code",
+  service_principal: "Service Principal",
+})
+
 /** Where today's block looks with no `detectCredentials`. */
 const DEFAULT_SOURCES = ["env", "cli"] as const
 
@@ -142,7 +151,7 @@ const AzureAuthProps = Schema.Struct({
   tenantId: Schema.optionalKey(Schema.String),
   subscriptionId: Schema.optionalKey(Schema.String),
   requiredRoles: Schema.optionalKey(Schema.Array(RequiredRole)),
-  defaultTab: Schema.optionalKey(Schema.String),
+  defaultTab: Schema.optionalKey(MethodTab),
   detectCredentials: Schema.optionalKey(
     Schema.Union([Schema.Literal(false), Schema.Array(Source)]),
   ),

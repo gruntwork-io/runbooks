@@ -48,7 +48,7 @@ Every tab signs in with the [Azure CLI](https://learn.microsoft.com/cli/azure/in
 - `id` (string): the block's id, which `envFrom` names.
 - `inputsId` (string or array): the [Inputs](/authoring/blocks/inputs/) blocks whose values its props read. See [Values in the props](#values-in-the-props).
 - `description` (string): the block's text, under its heading.
-- `defaultTab` (string): the tab the block opens on: `"cli"`, `"device_code"` or `"service_principal"`. Any other value, or none, opens **Azure CLI**.
+- `defaultTab` (string): the tab the block opens on: `"cli"`, `"device_code"` or `"service_principal"`. With none, it opens **Azure CLI**. Any other value is a configuration error. Earlier versions opened **Azure CLI** for it.
 - `tenantId` (string): the tenant to use, by ID or domain. See [Pinning the tenant and subscription](#pinning-the-tenant-and-subscription). It also fills in each tab's **Tenant ID**.
 - `subscriptionId` (string): the subscription to use, by ID or name.
 - `requiredRoles` (array of `{ role, scope }`): the roles the signed-in principal must hold. See [Required roles](#required-roles).
@@ -286,6 +286,7 @@ tests:
 
 ## Changes from earlier versions
 
+- A `defaultTab` that names no tab, such as `"browser"`, is a configuration error. The block opened **Azure CLI**. One that reads a value is checked once filled.
 - `title` is required. It was "Azure Authentication" by default.
 - The sign-in reaches only the runs of blocks that name the block in `envFrom`, not every later block, and the block publishes identity only. See [Giving blocks the sign-in](#giving-blocks-the-sign-in).
 - A `{ block }` source reads a service principal from an earlier block's outputs, as AwsAuth's and GoogleAuth's do. It was a configuration error.

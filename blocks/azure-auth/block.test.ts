@@ -119,14 +119,20 @@ describe("AzureAuth's request", () => {
       expect(request(props({ defaultTab: tab })).defaultMethod).toEqual(Option.some(tab))
   })
 
-  it("turns detection off with false, pins nothing a blank prop holds, requires no role with no name or for an empty list, and opens Azure CLI for an unknown tab", () => {
+  it("refuses a defaultTab that names no method, naming each it can, and takes one that reads a value", () => {
+    expect(() => props({ defaultTab: "browser" })).toThrow(
+      'it is "cli" (Azure CLI), "device_code" (Device Code) or "service_principal" (Service Principal): the method the block opens on',
+    )
+    expect(props({ defaultTab: "{{ .inputs.Tab }}" }).defaultTab).toBe("{{ .inputs.Tab }}")
+  })
+
+  it("turns detection off with false, pins nothing a blank prop holds, requires no role with no name or for an empty list, and opens Azure CLI with no tab", () => {
     const asked = request(
       props({
         detectCredentials: false,
         tenantId: "  ",
         subscriptionId: "",
         requiredRoles: [{ role: " ", scope: "/" }, { role: "" }],
-        defaultTab: "browser",
       }),
     )
     expect(asked.detect).toEqual([])
