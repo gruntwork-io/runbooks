@@ -79,13 +79,14 @@ const TOKEN = "fake-token-0001"
 const signInError = async (
   provider: Awaited<ReturnType<typeof opened>>,
   at: "github" | "gitlab",
+  token = TOKEN,
 ) => {
   const result = await Effect.runPromise(
     Effect.result(
       Stream.runDrain(
         provider.signIn(
           "pat",
-          { token: Redacted.make(TOKEN) },
+          { token: Redacted.make(token) },
           { pins: { provider: at }, requirements: [] },
         ),
       ),
@@ -161,6 +162,70 @@ describe("the app's git provider", () => {
     expect(plain?.message).toBe("GitLab at https://gitlab.com: 404 Project Not Found")
   })
 
+  it("shows a host's answer without the control characters a terminal acts on", async () => {
+    // OSC 52, which sets a terminal's clipboard, a color, a backspace, DEL and C1's 8-bit CSI.
+    const body =
+      "refused\r\n\tby\u001b]52;c;ZmFrZS1jbGlwLTAwMDE=\u0007 \u001b[31mred\u001b[0m\b\u007f\u009b2J done"
+    const error = Option.getOrThrow(
+      await signInError(
+        await opened({
+          gitlab: {
+            validateToken: () => Effect.fail(new GitLabApiError({ status: 404, message: body })),
+          } as unknown as GitLabClientShape,
+        }),
+        "gitlab",
+      ),
+    )
+    const codes = Array.from({ length: error.message.length }, (_, at) =>
+      error.message.charCodeAt(at),
+    )
+    expect(codes.filter((code) => code < 0x20 || (code >= 0x7f && code <= 0x9f))).toEqual([])
+    expect(error.message).toBe(
+      "GitLab at https://gitlab.com: refused by]52;c;ZmFrZS1jbGlwLTAwMDE= [31mred[0m2J done",
+    )
+    // A token split by a control character is still the token.
+    const split = Option.getOrThrow(
+      await signInError(
+        await opened({
+          gitlab: {
+            validateToken: (token: string) =>
+              Effect.fail(
+                new GitLabApiError({
+                  status: 404,
+                  message: `no such token: ${token.slice(0, 4)}\u0007${token.slice(4)}`,
+                }),
+              ),
+          } as unknown as GitLabClientShape,
+        }),
+        "gitlab",
+      ),
+    )
+    expect(split.message).not.toContain(TOKEN)
+    expect(split.message).toContain("held a secret the app sent it, so the app does not show it")
+    // And a token that holds one, as fetch quotes a header value it refuses.
+    const pasted = "fake-pasted\u0007token-0002"
+    const refused = Option.getOrThrow(
+      await signInError(
+        await opened({
+          github: {
+            validateToken: (token: string) =>
+              Effect.fail(
+                new GitHubApiError({
+                  status: 0,
+                  message: `Header 'authorization' has invalid value: 'Bearer ${token}'`,
+                  kind: "network",
+                }),
+              ),
+          } as unknown as GitHubClientShape,
+        }),
+        "github",
+        pasted,
+      ),
+    )
+    expect(refused.message).not.toContain("fake-pasted")
+    expect(refused.message).toContain("held a secret the app sent it, so the app does not show it")
+  })
+
   it("shows no device flow answer that echoes the device code it was polled with", async () => {
     const deviceCode = "fake-device-code-0001"
     const client = {
@@ -189,6 +254,23 @@ describe("the app's git provider", () => {
     expect(result.failure.message).toContain(
       "held a secret the app sent it, so the app does not show it",
     )
+  })
+
+  it("quotes a device flow start's refusal, a call that sends the host no secret", async () => {
+    const client = {
+      startOAuthDeviceFlow: () =>
+        Effect.fail(new GitHubApiError({ status: 404, message: "Not Found" })),
+    } as unknown as GitHubClientShape
+    const provider = await opened({ github: client })
+    const result = await Effect.runPromise(
+      Effect.result(
+        Stream.runDrain(
+          provider.signIn("oauth", {}, { pins: { provider: "github" }, requirements: [] }),
+        ),
+      ),
+    )
+    if (result._tag === "Success") throw new Error("the sign-in succeeded")
+    expect(result.failure.message).toBe("GitHub at github.com: Not Found")
   })
 
   it("takes the expiry a host gives as the login's, and refuses one that has passed", async () => {
