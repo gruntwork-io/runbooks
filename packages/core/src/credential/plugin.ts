@@ -328,7 +328,8 @@ export const openPluginProvider = (
           ? failed(`${name} failed, and what it said held a secret, so the app does not show it.`)
           : failed(message)
       }
-      if (holdsSecret([error.message, error.data]))
+      // rawKind too: a kind this app does not know is quoted in the message.
+      if (holdsSecret([error.message, error.data, error.rawKind]))
         return failed(`${name} put a secret in an error, so the app does not show it.`)
       const message =
         error.kind === "unknown"

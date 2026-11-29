@@ -690,6 +690,22 @@ describe("the secret rules", () => {
     expect(quotesNoSecret(error).kind).toBe("providerFailed")
   })
 
+  // Review of #865 (T1-h): an unknown kind is quoted in the message.
+  it("does not show an error whose kind, one this app does not know, quotes a secret env returned", async () => {
+    const error = await withProvider(
+      {
+        env: answers({ values: [value("CLOUD_TOKEN", RETURNED_SECRET, { sensitive: true })] }),
+        targets: refuse(`denied-${RETURNED_SECRET}`, "Denied."),
+      },
+      (provider) =>
+        Effect.andThen(provider.env, failureOf(provider.targets("account", Option.none()))),
+    )
+    expect(quotesNoSecret(error)).toMatchObject({
+      kind: "providerFailed",
+      message: "The cloud credential plugin put a secret in an error, so the app does not show it.",
+    })
+  })
+
   it("refuses an identity or a target that holds a secret env returned", async () => {
     const [selected, targets] = await withProvider(
       {
