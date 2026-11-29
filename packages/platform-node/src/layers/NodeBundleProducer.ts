@@ -52,10 +52,11 @@ export const BUNDLE_BUILD_TIMEOUT = Duration.minutes(3)
  * Run `boilerplate inputs map --include-bundle` for one template and parse
  * its output into a BundleArtifact.
  */
-function buildBundle(templateId: string, templatePath: string) {
+function buildBundle(binary: string, templateId: string, templatePath: string) {
   return Effect.gen(function* () {
     const t0 = Date.now()
     const { stdout } = yield* runBoilerplateCli(
+      binary,
       ["inputs", "map", "--template-url", templatePath, "--include-bundle"],
       "boilerplate inputs map",
     )
@@ -106,76 +107,77 @@ function buildBundle(templateId: string, templatePath: string) {
   })
 }
 
-export const NodeBundleProducerLive = Layer.effect(
-  BundleProducer,
-  Effect.gen(function* () {
-    const spawner = yield* ProcessSpawner
+export const nodeBundleProducer = (binary: string) =>
+  Layer.effect(
+    BundleProducer,
+    Effect.gen(function* () {
+      const spawner = yield* ProcessSpawner
 
-    /**
-     * Fork a build into a daemon fiber and register it in `inFlight`. The
-     * fork and the registration run uninterruptibly, or an interrupt between
-     * them would leave a build that nothing can join, cache or kill. The
-     * build itself is made interruptible again so `clear`/`invalidate` and
-     * the timeout can stop it.
-     */
-    const startBuild = (templateId: string, templatePath: string) =>
-      Effect.uninterruptible(
-        Effect.gen(function* () {
-          const fiber = yield* Effect.forkDetach(
-            buildBundle(templateId, templatePath).pipe(
-              Effect.timeoutOrElse({
-                duration: BUNDLE_BUILD_TIMEOUT,
-                orElse: () =>
-                  Effect.fail(
-                    new RenderError({
-                      message: `boilerplate inputs map timed out after ${Duration.format(BUNDLE_BUILD_TIMEOUT)}`,
-                    }),
-                  ),
-              }),
-              Effect.provideService(ProcessSpawner, spawner),
-              Effect.interruptible,
-            ),
-          )
-          inFlight.set(templateId, fiber)
-          // Runs right away if the build has already finished. Only the
-          // build still registered for this id may publish: `clear` and
-          // `invalidate` unregister a build before interrupting it, and a
-          // failed build drops out so the next `get` retries.
-          fiber.addObserver((exit) => {
-            if (inFlight.get(templateId) !== fiber) return
+      /**
+       * Fork a build into a daemon fiber and register it in `inFlight`. The
+       * fork and the registration run uninterruptibly, or an interrupt between
+       * them would leave a build that nothing can join, cache or kill. The
+       * build itself is made interruptible again so `clear`/`invalidate` and
+       * the timeout can stop it.
+       */
+      const startBuild = (templateId: string, templatePath: string) =>
+        Effect.uninterruptible(
+          Effect.gen(function* () {
+            const fiber = yield* Effect.forkDetach(
+              buildBundle(binary, templateId, templatePath).pipe(
+                Effect.timeoutOrElse({
+                  duration: BUNDLE_BUILD_TIMEOUT,
+                  orElse: () =>
+                    Effect.fail(
+                      new RenderError({
+                        message: `boilerplate inputs map timed out after ${Duration.format(BUNDLE_BUILD_TIMEOUT)}`,
+                      }),
+                    ),
+                }),
+                Effect.provideService(ProcessSpawner, spawner),
+                Effect.interruptible,
+              ),
+            )
+            inFlight.set(templateId, fiber)
+            // Runs right away if the build has already finished. Only the
+            // build still registered for this id may publish: `clear` and
+            // `invalidate` unregister a build before interrupting it, and a
+            // failed build drops out so the next `get` retries.
+            fiber.addObserver((exit) => {
+              if (inFlight.get(templateId) !== fiber) return
+              inFlight.delete(templateId)
+              if (Exit.isSuccess(exit)) cache.set(templateId, exit.value)
+            })
+            return fiber
+          }),
+        )
+
+      const impl: BundleProducerShape = {
+        get: (templateId, templatePath) =>
+          Effect.gen(function* () {
+            const cached = cache.get(templateId)
+            if (cached) return cached
+
+            const build = inFlight.get(templateId) ?? (yield* startBuild(templateId, templatePath))
+            return yield* Fiber.join(build)
+          }),
+
+        clear: Effect.gen(function* () {
+          const builds = [...inFlight.values()]
+          inFlight.clear()
+          cache.clear()
+          yield* Fiber.interruptAll(builds)
+        }),
+
+        invalidate: (templateId) =>
+          Effect.gen(function* () {
+            const build = inFlight.get(templateId)
             inFlight.delete(templateId)
-            if (Exit.isSuccess(exit)) cache.set(templateId, exit.value)
-          })
-          return fiber
-        }),
-      )
+            cache.delete(templateId)
+            if (build) yield* Fiber.interrupt(build)
+          }),
+      }
 
-    const impl: BundleProducerShape = {
-      get: (templateId, templatePath) =>
-        Effect.gen(function* () {
-          const cached = cache.get(templateId)
-          if (cached) return cached
-
-          const build = inFlight.get(templateId) ?? (yield* startBuild(templateId, templatePath))
-          return yield* Fiber.join(build)
-        }),
-
-      clear: Effect.gen(function* () {
-        const builds = [...inFlight.values()]
-        inFlight.clear()
-        cache.clear()
-        yield* Fiber.interruptAll(builds)
-      }),
-
-      invalidate: (templateId) =>
-        Effect.gen(function* () {
-          const build = inFlight.get(templateId)
-          inFlight.delete(templateId)
-          cache.delete(templateId)
-          if (build) yield* Fiber.interrupt(build)
-        }),
-    }
-
-    return impl
-  }),
-)
+      return impl
+    }),
+  )

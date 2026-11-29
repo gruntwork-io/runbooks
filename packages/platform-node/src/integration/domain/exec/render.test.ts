@@ -1,7 +1,7 @@
 import { describe, it, expect } from "bun:test"
 import { Effect, Result, Layer } from "effect"
 import { renderBlockEnv, renderScriptForExec } from "@runbooks/core/domain/exec/render"
-import { WasmBoilerplateLive } from "../../../layers/WasmBoilerplate.ts"
+import { wasmBoilerplate } from "../../../layers/WasmBoilerplate.ts"
 import { WasmRuntime } from "@runbooks/core/services/WasmRuntime"
 import type { WasmRuntimeShape } from "@runbooks/core/services/WasmRuntime"
 import { RenderError, WasmError } from "@runbooks/core/errors"
@@ -97,7 +97,7 @@ function makeFakeWasm(): WasmRuntimeShape {
 const wasmLayer = Layer.succeed(WasmRuntime, makeFakeWasm())
 const testLayer = Layer.merge(
   Layer.provide(
-    WasmBoilerplateLive,
+    wasmBoilerplate("/app/resources/bin/boilerplate"),
     Layer.mergeAll(makeTestFileSystem(), makeTestSpawner(), wasmLayer),
   ),
   wasmLayer,

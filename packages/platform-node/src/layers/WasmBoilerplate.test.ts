@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach, afterEach, spyOn } from "bun:test"
+import { describe, it, expect, spyOn } from "bun:test"
 import { Effect, Result, Fiber, Layer } from "effect"
 import { RenderError, WasmError } from "@runbooks/core/errors"
 import {
@@ -9,48 +9,10 @@ import { WasmRuntime, type WasmRuntimeShape } from "@runbooks/core/services/Wasm
 import { makeTestFileSystem } from "@runbooks/core/test-utils/TestFileSystem"
 import { ERROR_TEXT_BOUNDS, type OutputLine } from "@runbooks/core/services/ProcessSpawner"
 import { makeControlledSpawner, makeTestSpawner } from "@runbooks/core/test-utils/TestSpawner"
-import { resolveBoilerplateBinary, varFileContent, WasmBoilerplateLive } from "./WasmBoilerplate.ts"
+import { varFileContent, wasmBoilerplate } from "./WasmBoilerplate.ts"
 
-// The main process always points BOILERPLATE_BIN at the vendored copy before
-// any render. An unset var is a wiring bug and must fail — never fall back to
-// a `boilerplate` on PATH, which could be any version.
-describe("resolveBoilerplateBinary", () => {
-  let saved: string | undefined
-
-  beforeEach(() => {
-    saved = process.env.BOILERPLATE_BIN
-  })
-
-  afterEach(() => {
-    if (saved === undefined) {
-      delete process.env.BOILERPLATE_BIN
-    } else {
-      process.env.BOILERPLATE_BIN = saved
-    }
-  })
-
-  it("returns BOILERPLATE_BIN when set", async () => {
-    process.env.BOILERPLATE_BIN = "/app/resources/bin/boilerplate"
-    const bin = await Effect.runPromise(resolveBoilerplateBinary())
-    expect(bin).toBe("/app/resources/bin/boilerplate")
-  })
-
-  it("fails with RenderError instead of falling back to PATH when unset", async () => {
-    delete process.env.BOILERPLATE_BIN
-    const result = await Effect.runPromise(Effect.result(resolveBoilerplateBinary()))
-    expect(Result.isFailure(result)).toBe(true)
-    if (Result.isFailure(result)) {
-      expect(result.failure).toBeInstanceOf(RenderError)
-      expect(result.failure.message).toContain("BOILERPLATE_BIN is not set")
-    }
-  })
-
-  it("treats an empty BOILERPLATE_BIN as unset", async () => {
-    process.env.BOILERPLATE_BIN = ""
-    const result = await Effect.runPromise(Effect.result(resolveBoilerplateBinary()))
-    expect(Result.isFailure(result)).toBe(true)
-  })
-})
+/** The vendored CLI the entry point names. */
+const BINARY = "/app/resources/bin/boilerplate"
 
 async function until(condition: () => boolean, timeoutMs = 2000): Promise<void> {
   const deadline = Date.now() + timeoutMs
@@ -64,26 +26,11 @@ async function until(condition: () => boolean, timeoutMs = 2000): Promise<void> 
 
 // renderTemplate is the cold path: it writes a var file and shells out to
 // the boilerplate CLI. WASM is never touched.
-describe("WasmBoilerplateLive.renderTemplate", () => {
-  let savedBin: string | undefined
-
-  beforeEach(() => {
-    savedBin = process.env.BOILERPLATE_BIN
-    process.env.BOILERPLATE_BIN = "/app/resources/bin/boilerplate"
-  })
-
-  afterEach(() => {
-    if (savedBin === undefined) {
-      delete process.env.BOILERPLATE_BIN
-    } else {
-      process.env.BOILERPLATE_BIN = savedBin
-    }
-  })
-
+describe("wasmBoilerplate's renderTemplate", () => {
   function makeRenderer(files: Record<string, string> = {}, opts: { deferSpawn?: boolean } = {}) {
     const spawner = makeControlledSpawner(opts)
     const layer = Layer.provide(
-      WasmBoilerplateLive,
+      wasmBoilerplate(BINARY),
       Layer.mergeAll(
         makeTestFileSystem(files),
         spawner.layer,
@@ -116,6 +63,14 @@ describe("WasmBoilerplateLive.renderTemplate", () => {
     await interrupted
 
     expect(spawner.processes[0]!.killed()).toBe(true)
+  })
+
+  it("spawns the vendored CLI the entry point names, never a boilerplate on PATH", async () => {
+    const { spawner, renderer } = makeRenderer()
+    const render = Effect.runFork(renderer.renderTemplate("/tpl", "/out", {}))
+    await until(() => spawner.processes.length === 1)
+    expect(spawner.processes[0]!.command).toBe(BINARY)
+    await Effect.runPromise(Fiber.interrupt(render))
   })
 
   it("turns the CLI's shell helper off for a var file with a shell call in it", async () => {
@@ -210,7 +165,7 @@ describe("WasmBoilerplateLive.renderTemplate", () => {
 // renderFile is the lenient preview render; renderFileStrict backs Command/
 // Check execution and must never hand back a `[template error: ...]` marker
 // as if it were the rendered script.
-describe("WasmBoilerplateLive single-string renders", () => {
+describe("wasmBoilerplate's single-string renders", () => {
   function rendererOver(renderTemplate: WasmRuntimeShape["renderTemplate"]) {
     const notImplemented = (name: string) =>
       Effect.die(`fake WasmRuntime: ${name} not implemented in WasmBoilerplate.test`)
@@ -223,7 +178,7 @@ describe("WasmBoilerplateLive single-string renders", () => {
       isReady: Effect.succeed(true),
     }
     return Layer.provide(
-      WasmBoilerplateLive,
+      wasmBoilerplate(BINARY),
       Layer.mergeAll(makeTestFileSystem(), makeTestSpawner(), Layer.succeed(WasmRuntime, wasm)),
     )
   }

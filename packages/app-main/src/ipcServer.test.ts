@@ -128,6 +128,7 @@ const withServer = <A>(use: (seen: Seen) => Effect.Effect<A, unknown, Scope.Scop
         yield* servePage(watched).pipe(
           Effect.provide(
             appEngine({
+              boilerplateBinary: "/app/resources/bin/boilerplate",
               userData: path.join(folder, "user data"),
               appVersion: "0.31.0",
               fakeCredentials: false,
@@ -572,6 +573,7 @@ const noCredentials = Layer.succeed(VcsCredentials, {
 const launchEngine = (openSession?: Layer.Layer<Rpc.Handler<"OpenSession">>) => {
   const engine = Layer.mergeAll(
     appEngine({
+      boilerplateBinary: "/app/resources/bin/boilerplate",
       userData: path.join(folder, "user data"),
       appVersion: "0.31.0",
       fakeCredentials: false,

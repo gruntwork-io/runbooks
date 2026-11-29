@@ -43,30 +43,6 @@ import { RenderError } from "@runbooks/core/errors"
 // ---------------------------------------------------------------------------
 
 /**
- * Location of the vendored `boilerplate` binary.
- *
- * The app ships its own copy of the CLI (`just fetch-boilerplate` →
- * resources/bin) and the main process points `BOILERPLATE_BIN` at it before
- * any render can run. There is deliberately no fallback to a `boilerplate`
- * on PATH: a user-installed copy could be any version, and the CLI must
- * match the vendored WASM build or render output silently diverges. An
- * unset env var is a wiring bug, so fail with the reason rather than guess.
- *
- * The binary is invoked in non-interactive mode with `--disable-dependency-prompt`,
- * so dependencies (remote templates) are pulled in without any stdin prompts.
- */
-export function resolveBoilerplateBinary(): Effect.Effect<string, RenderError> {
-  const bin = process.env.BOILERPLATE_BIN
-  if (bin && bin.length > 0) return Effect.succeed(bin)
-  return Effect.fail(
-    new RenderError({
-      message:
-        "BOILERPLATE_BIN is not set. The main process must point it at the vendored boilerplate binary (resources/bin) before rendering.",
-    }),
-  )
-}
-
-/**
  * Write the rendered variables for `--var-file`.
  *
  * Written as JSON, which is valid YAML: every string is quoted, so boilerplate
@@ -118,15 +94,18 @@ function writeVarFile(variables: Record<string, unknown>) {
  * log.
  *
  * Every boilerplate subprocess goes through here: the cold render below and
- * the bundle build in NodeBundleProducer.
+ * the bundle build in NodeBundleProducer. `binary` is the vendored CLI, which
+ * the entry point names (`wasmBoilerplate`): there is no fallback to a
+ * `boilerplate` on PATH, which could be any version, and the CLI must match
+ * the vendored WASM build or render output silently diverges.
  */
 export function runBoilerplateCli(
+  binary: string,
   args: string[],
   label: string,
 ): Effect.Effect<{ stdout: string[]; stderr: string[] }, RenderError, ProcessSpawner> {
   return Effect.gen(function* () {
     const spawner = yield* ProcessSpawner
-    const binary = yield* resolveBoilerplateBinary()
 
     // Wait for the subprocess to finish and map its exit code.
     const awaitExit = (proc: SpawnedProcess, dSpawn: number) =>
@@ -185,8 +164,14 @@ export function runBoilerplateCli(
  * call without asking. Without the flag, a value a script published, such as
  * a PR title, could run a command here.
  */
-function runBoilerplate(templateDir: string, outputDir: string, varFilePath: string) {
+function runBoilerplate(
+  binary: string,
+  templateDir: string,
+  outputDir: string,
+  varFilePath: string,
+) {
   return runBoilerplateCli(
+    binary,
     [
       "--template-url",
       templateDir,
@@ -213,83 +198,86 @@ function runBoilerplate(templateDir: string, outputDir: string, varFilePath: str
  * bundle-backed renders. See the file header for the lenient/strict split.
  *
  * `renderTemplate` shells out to the real `boilerplate` binary for full
- * feature parity (dependencies, skip_files, hooks, partials, etc).
+ * feature parity (dependencies, skip_files, partials, etc). `binary` is the
+ * vendored copy (`just fetch-boilerplate`, resources/bin), which each entry
+ * point names.
  */
-export const WasmBoilerplateLive = Layer.effect(
-  BoilerplateRenderer,
-  Effect.gen(function* () {
-    const fs = yield* FileSystem
-    const spawner = yield* ProcessSpawner
-    const wasm = yield* WasmRuntime
+export const wasmBoilerplate = (binary: string) =>
+  Layer.effect(
+    BoilerplateRenderer,
+    Effect.gen(function* () {
+      const fs = yield* FileSystem
+      const spawner = yield* ProcessSpawner
+      const wasm = yield* WasmRuntime
 
-    const impl: BoilerplateRendererShape = {
-      renderFile: (templateContent: string, variables: Record<string, unknown>) =>
-        wasm.renderTemplate(templateContent, JSON.stringify(variables ?? {})).pipe(
-          // The WASM build hard-codes `OnMissingKey=ExitWithError`. Surface
-          // missing-key / parse-time failures inline rather than blanking
-          // the whole preview — matches the permissive UX the hand-rolled
-          // engine used to provide for previews. Never use this for
-          // content that runs: see renderFileStrict.
-          Effect.catchTag("WasmError", (err) =>
-            err.kind === "internal"
-              ? Effect.succeed(`[template error: ${err.message}]`)
-              : Effect.fail(new RenderError({ message: err.message, cause: err })),
+      const impl: BoilerplateRendererShape = {
+        renderFile: (templateContent: string, variables: Record<string, unknown>) =>
+          wasm.renderTemplate(templateContent, JSON.stringify(variables ?? {})).pipe(
+            // The WASM build hard-codes `OnMissingKey=ExitWithError`. Surface
+            // missing-key / parse-time failures inline rather than blanking
+            // the whole preview — matches the permissive UX the hand-rolled
+            // engine used to provide for previews. Never use this for
+            // content that runs: see renderFileStrict.
+            Effect.catchTag("WasmError", (err) =>
+              err.kind === "internal"
+                ? Effect.succeed(`[template error: ${err.message}]`)
+                : Effect.fail(new RenderError({ message: err.message, cause: err })),
+            ),
           ),
-        ),
 
-      renderFileStrict: (templateContent: string, variables: Record<string, unknown>) =>
-        wasm.renderTemplate(templateContent, JSON.stringify(variables ?? {})).pipe(
-          // No inline fallback: the caller executes the result, so a
-          // template error must fail rather than become the script text.
-          Effect.mapError((err) => new RenderError({ message: err.message, cause: err })),
-        ),
+        renderFileStrict: (templateContent: string, variables: Record<string, unknown>) =>
+          wasm.renderTemplate(templateContent, JSON.stringify(variables ?? {})).pipe(
+            // No inline fallback: the caller executes the result, so a
+            // template error must fail rather than become the script text.
+            Effect.mapError((err) => new RenderError({ message: err.message, cause: err })),
+          ),
 
-      renderTemplate: (
-        templateDir: string,
-        outputDir: string,
-        variables: Record<string, unknown>,
-      ) =>
-        Effect.gen(function* () {
-          const tStart = Date.now()
-          // Ensure output root exists so boilerplate doesn't trip on it.
-          const tMkdir = Date.now()
-          yield* fs.mkdir(outputDir, { recursive: true }).pipe(
-            Effect.mapError(
-              (err) =>
-                new RenderError({
-                  message: `Failed to create output directory: ${outputDir}`,
-                  cause: err,
-                }),
-            ),
-          )
-          const dMkdir = Date.now() - tMkdir
+        renderTemplate: (
+          templateDir: string,
+          outputDir: string,
+          variables: Record<string, unknown>,
+        ) =>
+          Effect.gen(function* () {
+            const tStart = Date.now()
+            // Ensure output root exists so boilerplate doesn't trip on it.
+            const tMkdir = Date.now()
+            yield* fs.mkdir(outputDir, { recursive: true }).pipe(
+              Effect.mapError(
+                (err) =>
+                  new RenderError({
+                    message: `Failed to create output directory: ${outputDir}`,
+                    cause: err,
+                  }),
+              ),
+            )
+            const dMkdir = Date.now() - tMkdir
 
-          const tVarFile = Date.now()
-          const { varFilePath, varFileDir } = yield* writeVarFile(variables)
-          const dVarFile = Date.now() - tVarFile
+            const tVarFile = Date.now()
+            const { varFilePath, varFileDir } = yield* writeVarFile(variables)
+            const dVarFile = Date.now() - tVarFile
 
-          const tSub = Date.now()
-          yield* runBoilerplate(templateDir, outputDir, varFilePath).pipe(
-            // Best-effort cleanup — never let a cleanup failure mask a render error.
-            Effect.ensuring(
-              fs.rm(varFileDir, { recursive: true, force: true }).pipe(Effect.ignore),
-            ),
-          )
-          const dSub = Date.now() - tSub
-          console.log("[boilerplate renderTemplate] timing(ms)", {
-            templateDir,
-            outputDir,
-            mkdirOutput: dMkdir,
-            varFile: dVarFile,
-            subprocess: dSub,
-            total: Date.now() - tStart,
-          })
-        }).pipe(
-          Effect.provideService(FileSystem, fs),
-          Effect.provideService(ProcessSpawner, spawner),
-        ),
-    }
+            const tSub = Date.now()
+            yield* runBoilerplate(binary, templateDir, outputDir, varFilePath).pipe(
+              // Best-effort cleanup — never let a cleanup failure mask a render error.
+              Effect.ensuring(
+                fs.rm(varFileDir, { recursive: true, force: true }).pipe(Effect.ignore),
+              ),
+            )
+            const dSub = Date.now() - tSub
+            console.log("[boilerplate renderTemplate] timing(ms)", {
+              templateDir,
+              outputDir,
+              mkdirOutput: dMkdir,
+              varFile: dVarFile,
+              subprocess: dSub,
+              total: Date.now() - tStart,
+            })
+          }).pipe(
+            Effect.provideService(FileSystem, fs),
+            Effect.provideService(ProcessSpawner, spawner),
+          ),
+      }
 
-    return impl
-  }),
-)
+      return impl
+    }),
+  )

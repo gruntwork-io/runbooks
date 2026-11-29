@@ -72,6 +72,7 @@ const withClient = <A>(
   const program = Effect.scoped(Effect.flatMap(makeInProcessClient("person"), use)).pipe(
     Effect.provide(
       appEngine({
+        boilerplateBinary: "/app/resources/bin/boilerplate",
         userData: userData(),
         appVersion: "0.31.0",
         processEnvironment: { PATH: process.env["PATH"] ?? "/usr/bin:/bin", ...env },

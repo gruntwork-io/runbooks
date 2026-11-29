@@ -4,7 +4,7 @@ import { TestClock } from "effect/testing"
 import { BundleProducer } from "@runbooks/core/services/BundleProducer"
 import type { OutputLine } from "@runbooks/core/services/ProcessSpawner"
 import { makeControlledSpawner } from "@runbooks/core/test-utils/TestSpawner"
-import { BUNDLE_BUILD_TIMEOUT, NodeBundleProducerLive } from "./NodeBundleProducer.ts"
+import { BUNDLE_BUILD_TIMEOUT, nodeBundleProducer } from "./NodeBundleProducer.ts"
 
 const VPC = "/runbook/templates/vpc"
 const DB = "/runbook/templates/db"
@@ -38,18 +38,18 @@ const settle = () =>
 function makeProducer() {
   const spawner = makeControlledSpawner()
   const producer = Effect.runSync(
-    Effect.provide(BundleProducer, Layer.provide(NodeBundleProducerLive, spawner.layer)),
+    Effect.provide(
+      BundleProducer,
+      Layer.provide(nodeBundleProducer("/app/resources/bin/boilerplate"), spawner.layer),
+    ),
   )
   return { spawner, producer }
 }
 
 describe("NodeBundleProducer", () => {
-  let savedBin: string | undefined
   let ctx: ReturnType<typeof makeProducer>
 
   beforeEach(() => {
-    savedBin = process.env.BOILERPLATE_BIN
-    process.env.BOILERPLATE_BIN = "/app/resources/bin/boilerplate"
     ctx = makeProducer()
   })
 
@@ -57,11 +57,6 @@ describe("NodeBundleProducer", () => {
     // The cache and in-flight builds are module-scope, shared by every
     // producer instance: drop whatever this test left behind.
     await Effect.runPromise(ctx.producer.clear)
-    if (savedBin === undefined) {
-      delete process.env.BOILERPLATE_BIN
-    } else {
-      process.env.BOILERPLATE_BIN = savedBin
-    }
   })
 
   it("keeps a build running when its caller is interrupted, and the next get joins it", async () => {
