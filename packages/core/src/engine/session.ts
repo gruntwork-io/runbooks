@@ -1906,9 +1906,25 @@ export const makeSession = Effect.fnUntraced(function* (options: {
       },
       output: (block, key) => {
         const slot = slots.find((candidate) => candidate.id === block)
-        return (slot === undefined ? undefined : doneOutputs(slot))?.get(key)?.value
+        return (slot === undefined ? undefined : outputsAsRead(slot, formAt))?.get(key)?.value
       },
     }
+  }
+
+  /**
+   * A block's outputs as a reader that reads forms with `formAt` gets them:
+   * once it is done, a form's from `formAt`, as that reader reads the
+   * form's values, so a credential block reads them as of the form's latest
+   * Submit (`signInFormAt`); any other block's as it last published them.
+   */
+  const outputsAsRead = (
+    slot: Slot,
+    formAt: (index: number) => Form | undefined,
+  ): ReadonlyMap<string, Held<string>> | undefined => {
+    const done = doneOutputs(slot)
+    if (done === undefined || slot.node.class !== "form") return done
+    const form = formAt(slot.index)
+    return form === undefined ? done : outputsOf(form, slot.formOutputs)
   }
 
   /**

@@ -779,6 +779,51 @@ describe("detecting a credential", () => {
       expect(statusesOf("cloud").map((status) => status._tag)).not.toContain("Failed")
     })
 
+    it("reads the form whose output its props read as of its latest Submit: an edit does not start it over, a Submit does", async () => {
+      const config = '<Form id="config">\n```yaml\n- name: account\n  type: string\n```\n</Form>'
+      await withCloud(
+        runbookOf(
+          config,
+          '<CloudLogin id="cloud" account="{{ .outputs.config.account }}" role="Admin" note="For {{ .outputs.config.account }}" />',
+        ),
+        {
+          cloud: cloud({
+            detect: (_sources, { pins }) => found(who(pins["account"] ?? "", "Admin")),
+            select: (targets) => Effect.succeed(who(targets["account"] ?? "", targets["role"])),
+          }),
+        },
+        (rb) =>
+          Effect.gen(function* () {
+            yield* rb.set("config", { account: "222" })
+            expect(yield* rb.submit("config")).toEqual({ _tag: "Submitted" })
+            yield* rb.until("cloud", "Ready")
+            yield* rb.set("config", { account: "333" })
+            // Edited, not submitted: still signed in to 222.
+            expect(yield* rb.status("cloud")).toEqual(done)
+            expect(yield* rb.submit("config")).toEqual({ _tag: "Submitted" })
+            yield* rb.until("cloud", "Detecting")
+            yield* rb.until("cloud", "Ready")
+          }),
+        QUIET,
+      )
+      // Detected with 222, then, once started over, only with 333.
+      const accounts = argsOf("cloud", "detect").map(
+        ([, args]) => (args as { readonly pins: Record<string, string> }).pins["account"],
+      )
+      expect([accounts[0], [...new Set(accounts.slice(1))]]).toEqual(["222", ["333"]])
+      expect(log.filter(({ event }) => event._tag === "CredentialStartedOver")).toHaveLength(1)
+      // What it shows reads each change, once the form is done: never its
+      // value before the first Submit, then the edit before its Submit.
+      const notes = log.flatMap(({ event }) =>
+        event._tag === "ShownChanged" && event.shown.index === 1 ? [event.shown.props] : [],
+      )
+      expect(notes).toEqual([
+        { note: "For {{ .outputs.config.account }}" },
+        { note: "For 222" },
+        { note: "For 333" },
+      ])
+    })
+
     it("starts, with no false failure, once the form after it whose output its props read is submitted", async () => {
       const config = '<Form id="config">\n```yaml\n- name: account\n  type: string\n```\n</Form>'
       await withCloud(
