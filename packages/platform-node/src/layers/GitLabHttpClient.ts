@@ -295,144 +295,156 @@ async function validateUserToken(token: string, baseUrl: string): Promise<GitLab
   }
 }
 
-const impl: GitLabClientShape = {
-  validateToken: (token: string, baseUrl?: string) =>
-    Effect.tryPromise({
-      try: (): Promise<GitLabTokenValidation> => validateUserToken(token, resolveBaseUrl(baseUrl)),
-      catch: toGitLabApiError,
-    }),
+/**
+ * The client, sending an instance's requests to `originFor(instanceUrl)`:
+ * the instance itself for the live layer, a local stand-in in a test. The
+ * resolver is given the strictly parsed instance URL (see resolveBaseUrl),
+ * gitlab.com when the caller names none, so one that doesn't parse still
+ * fails before any request.
+ */
+export const makeGitLabHttpClient = (
+  originFor: (instanceUrl: string) => string = (instanceUrl) => instanceUrl,
+): GitLabClientShape => {
+  const reach = (baseUrl?: string): string => originFor(resolveBaseUrl(baseUrl))
+  return {
+    validateToken: (token: string, baseUrl?: string) =>
+      Effect.tryPromise({
+        try: (): Promise<GitLabTokenValidation> => validateUserToken(token, reach(baseUrl)),
+        catch: toGitLabApiError,
+      }),
 
-  createMergeRequest: (token: string, params: CreateMRParams) =>
-    Effect.tryPromise({
-      try: async (): Promise<MergeRequestResult> => {
-        const apiBase = gitlabApiBase(resolveBaseUrl(params.baseUrl))
-        // `:id` is the URL-encoded full project path; encodeURIComponent turns
-        // the slashes of a nested group path (group/subgroup/project) into %2F.
-        const projectId = encodeURIComponent(`${params.owner}/${params.repo}`)
-        const body: Record<string, unknown> = {
-          source_branch: params.headBranch,
-          target_branch: params.baseBranch,
-          title: params.title,
-        }
-        if (params.body) body.description = params.body
-        // On create, `labels` is a comma-separated STRING (the response returns
-        // them as an array). Set inline — no separate add-labels round-trip.
-        if (params.labels && params.labels.length > 0) {
-          body.labels = params.labels.join(",")
-        }
-        const resp = await gitlabFetch(`${apiBase}/projects/${projectId}/merge_requests`, token, {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify(body),
-        })
-        await assertOk(resp)
-        // `iid` is the project-scoped, user-facing number (!42); `id` is the
-        // global DB id — never surface that one.
-        const data = (await resp.json()) as {
-          web_url: string
-          iid: number
-          source_branch: string
-        }
-        return { url: data.web_url, number: data.iid, branch: data.source_branch }
-      },
-      catch: toGitLabApiError,
-    }),
-
-  listLabels: (token: string, owner: string, repo: string, baseUrl?: string) =>
-    Effect.tryPromise({
-      try: async (): Promise<string[]> => {
-        const apiBase = gitlabApiBase(resolveBaseUrl(baseUrl))
-        const projectId = encodeURIComponent(`${owner}/${repo}`)
-        const labels = await paginateAll<{ name: string }>(
-          `${apiBase}/projects/${projectId}/labels?include_ancestor_groups=true`,
-          token,
-        )
-        return labels.map((l) => l.name)
-      },
-      catch: toGitLabApiError,
-    }),
-
-  listNamespaces: (token: string, baseUrl?: string) =>
-    Effect.tryPromise({
-      try: async (): Promise<GitLabNamespace[]> => {
-        const apiBase = gitlabApiBase(resolveBaseUrl(baseUrl))
-        const fetchUser = async () => {
-          const resp = await gitlabFetch(`${apiBase}/user`, token)
+    createMergeRequest: (token: string, params: CreateMRParams) =>
+      Effect.tryPromise({
+        try: async (): Promise<MergeRequestResult> => {
+          const apiBase = gitlabApiBase(reach(params.baseUrl))
+          // `:id` is the URL-encoded full project path; encodeURIComponent turns
+          // the slashes of a nested group path (group/subgroup/project) into %2F.
+          const projectId = encodeURIComponent(`${params.owner}/${params.repo}`)
+          const body: Record<string, unknown> = {
+            source_branch: params.headBranch,
+            target_branch: params.baseBranch,
+            title: params.title,
+          }
+          if (params.body) body.description = params.body
+          // On create, `labels` is a comma-separated STRING (the response returns
+          // them as an array). Set inline — no separate add-labels round-trip.
+          if (params.labels && params.labels.length > 0) {
+            body.labels = params.labels.join(",")
+          }
+          const resp = await gitlabFetch(`${apiBase}/projects/${projectId}/merge_requests`, token, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify(body),
+          })
           await assertOk(resp)
-          return (await resp.json()) as { id: number; username: string }
-        }
-        // min_access_level=10 (Guest) keeps groups the user is a member of,
-        // directly or through a parent group; all_available=false drops the
-        // public groups they merely can see.
-        const [user, groups] = await Promise.all([
-          fetchUser(),
-          paginateAll<{ id: number; full_path: string; marked_for_deletion_on?: string | null }>(
-            `${apiBase}/groups?min_access_level=10&all_available=false`,
+          // `iid` is the project-scoped, user-facing number (!42); `id` is the
+          // global DB id — never surface that one.
+          const data = (await resp.json()) as {
+            web_url: string
+            iid: number
+            source_branch: string
+          }
+          return { url: data.web_url, number: data.iid, branch: data.source_branch }
+        },
+        catch: toGitLabApiError,
+      }),
+
+    listLabels: (token: string, owner: string, repo: string, baseUrl?: string) =>
+      Effect.tryPromise({
+        try: async (): Promise<string[]> => {
+          const apiBase = gitlabApiBase(reach(baseUrl))
+          const projectId = encodeURIComponent(`${owner}/${repo}`)
+          const labels = await paginateAll<{ name: string }>(
+            `${apiBase}/projects/${projectId}/labels?include_ancestor_groups=true`,
             token,
-          ),
-        ])
-        return [
-          { id: user.id, kind: "user" as const, fullPath: user.username },
-          ...groups
-            .filter((g) => !g.marked_for_deletion_on)
-            .map((g) => ({ id: g.id, kind: "group" as const, fullPath: g.full_path }))
-            .sort((a, b) => byPath(a.fullPath, b.fullPath)),
-        ]
-      },
-      catch: toGitLabApiError,
-    }),
+          )
+          return labels.map((l) => l.name)
+        },
+        catch: toGitLabApiError,
+      }),
 
-  listProjects: (
-    token: string,
-    namespace: Pick<GitLabNamespace, "id" | "kind">,
-    search?: string,
-    baseUrl?: string,
-  ) =>
-    Effect.tryPromise({
-      try: async (): Promise<GitLabProjectList> => {
-        const apiBase = gitlabApiBase(resolveBaseUrl(baseUrl))
-        const params = new URLSearchParams({ simple: "true", order_by: "last_activity_at" })
-        if (namespace.kind === "group") {
-          // with_shared=false keeps projects from other namespaces that are
-          // only shared with the group out of its tree.
-          params.set("include_subgroups", "true")
-          params.set("with_shared", "false")
-        }
-        const query = search?.trim()
-        if (query) params.set("search", query)
-        const base =
-          namespace.kind === "group"
-            ? `${apiBase}/groups/${numericId(namespace.id, "group")}/projects`
-            : `${apiBase}/users/${numericId(namespace.id, "user")}/projects`
-        const { items, truncated } = await paginate<RawProject>(
-          `${base}?${params.toString()}`,
-          token,
-          MAX_PROJECT_PAGES,
-        )
-        const projects = items
-          .map(toProject)
-          .sort((a, b) => byPath(a.pathWithNamespace, b.pathWithNamespace))
-        return { projects, truncated }
-      },
-      catch: toGitLabApiError,
-    }),
+    listNamespaces: (token: string, baseUrl?: string) =>
+      Effect.tryPromise({
+        try: async (): Promise<GitLabNamespace[]> => {
+          const apiBase = gitlabApiBase(reach(baseUrl))
+          const fetchUser = async () => {
+            const resp = await gitlabFetch(`${apiBase}/user`, token)
+            await assertOk(resp)
+            return (await resp.json()) as { id: number; username: string }
+          }
+          // min_access_level=10 (Guest) keeps groups the user is a member of,
+          // directly or through a parent group; all_available=false drops the
+          // public groups they merely can see.
+          const [user, groups] = await Promise.all([
+            fetchUser(),
+            paginateAll<{ id: number; full_path: string; marked_for_deletion_on?: string | null }>(
+              `${apiBase}/groups?min_access_level=10&all_available=false`,
+              token,
+            ),
+          ])
+          return [
+            { id: user.id, kind: "user" as const, fullPath: user.username },
+            ...groups
+              .filter((g) => !g.marked_for_deletion_on)
+              .map((g) => ({ id: g.id, kind: "group" as const, fullPath: g.full_path }))
+              .sort((a, b) => byPath(a.fullPath, b.fullPath)),
+          ]
+        },
+        catch: toGitLabApiError,
+      }),
 
-  listRefs: (token: string, projectPath: string, baseUrl?: string) =>
-    Effect.tryPromise({
-      try: async (): Promise<GitLabRef[]> => {
-        const projectId = encodeURIComponent(projectPath)
-        const repoBase = `${gitlabApiBase(resolveBaseUrl(baseUrl))}/projects/${projectId}/repository`
-        const [branches, tags] = await Promise.all([
-          paginateAll<{ name: string }>(`${repoBase}/branches`, token),
-          paginateAll<{ name: string }>(`${repoBase}/tags`, token),
-        ])
-        return [
-          ...branches.map((b) => ({ ref: b.name, type: "branch" as const })),
-          ...tags.map((t) => ({ ref: t.name, type: "tag" as const })),
-        ]
-      },
-      catch: toGitLabApiError,
-    }),
+    listProjects: (
+      token: string,
+      namespace: Pick<GitLabNamespace, "id" | "kind">,
+      search?: string,
+      baseUrl?: string,
+    ) =>
+      Effect.tryPromise({
+        try: async (): Promise<GitLabProjectList> => {
+          const apiBase = gitlabApiBase(reach(baseUrl))
+          const params = new URLSearchParams({ simple: "true", order_by: "last_activity_at" })
+          if (namespace.kind === "group") {
+            // with_shared=false keeps projects from other namespaces that are
+            // only shared with the group out of its tree.
+            params.set("include_subgroups", "true")
+            params.set("with_shared", "false")
+          }
+          const query = search?.trim()
+          if (query) params.set("search", query)
+          const base =
+            namespace.kind === "group"
+              ? `${apiBase}/groups/${numericId(namespace.id, "group")}/projects`
+              : `${apiBase}/users/${numericId(namespace.id, "user")}/projects`
+          const { items, truncated } = await paginate<RawProject>(
+            `${base}?${params.toString()}`,
+            token,
+            MAX_PROJECT_PAGES,
+          )
+          const projects = items
+            .map(toProject)
+            .sort((a, b) => byPath(a.pathWithNamespace, b.pathWithNamespace))
+          return { projects, truncated }
+        },
+        catch: toGitLabApiError,
+      }),
+
+    listRefs: (token: string, projectPath: string, baseUrl?: string) =>
+      Effect.tryPromise({
+        try: async (): Promise<GitLabRef[]> => {
+          const projectId = encodeURIComponent(projectPath)
+          const repoBase = `${gitlabApiBase(reach(baseUrl))}/projects/${projectId}/repository`
+          const [branches, tags] = await Promise.all([
+            paginateAll<{ name: string }>(`${repoBase}/branches`, token),
+            paginateAll<{ name: string }>(`${repoBase}/tags`, token),
+          ])
+          return [
+            ...branches.map((b) => ({ ref: b.name, type: "branch" as const })),
+            ...tags.map((t) => ({ ref: t.name, type: "tag" as const })),
+          ]
+        },
+        catch: toGitLabApiError,
+      }),
+  }
 }
 
-export const GitLabHttpClientLive = Layer.succeed(GitLabClient, impl)
+export const GitLabHttpClientLive = Layer.succeed(GitLabClient, makeGitLabHttpClient())
