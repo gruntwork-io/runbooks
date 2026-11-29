@@ -250,6 +250,11 @@ export const callTimeoutsOf = <K extends string, P, C>(
 export interface PluginSession<K extends string, C> {
   /** What the plugin answered to `configure`. */
   readonly configured: C
+  /**
+   * Whether a call made now could be answered: false once the session has
+   * ended or begun to, or once the plugin has exited, even with no call open.
+   */
+  readonly isOpen: Effect.Effect<boolean>
   readonly call: <P, R>(
     method: Method<P, R>,
     params: P,

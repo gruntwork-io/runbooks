@@ -286,5 +286,6 @@ const start = <K extends string, P, C, R>(
           : error,
       ),
     )
-    return { configured, call, stream }
+    const isOpen = Effect.map(Deferred.isDone(over), (done) => !done)
+    return { configured, isOpen, call, stream }
   })

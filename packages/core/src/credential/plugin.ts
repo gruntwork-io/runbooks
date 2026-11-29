@@ -287,35 +287,40 @@ export const openPluginProvider = (
       settings: config.settings,
     })
 
-    /** The running session, or a new one: the plugin started, configured and checked. */
+    /**
+     * The running session, or a new one: the plugin started, configured and
+     * checked. A session whose plugin stopped since the last call is retired
+     * first, so the call goes to a new one, not to the one that stopped.
+     */
     const ensure: Effect.Effect<Running, CredentialError> = starting.withPermit(
-      Effect.suspend(() => {
-        if (running !== undefined) return Effect.succeed(running)
-        return Effect.gen(function* () {
-          const own = yield* Scope.fork(scope)
-          const session = yield* owner
-            .open(
-              CREDENTIAL_PROTOCOL,
-              plugin,
-              Object.fromEntries(config.environment),
-              configureParams,
-            )
-            .pipe(
-              Scope.provide(own),
-              Effect.mapError(errorOf),
-              Effect.onError(() => Scope.close(own, Exit.void)),
-            )
-          const info = yield* infoOf(session.configured).pipe(
+      Effect.gen(function* () {
+        if (running !== undefined) {
+          if (yield* running.session.isOpen) return running
+          yield* retire(running)
+        }
+        const own = yield* Scope.fork(scope)
+        const session = yield* owner
+          .open(
+            CREDENTIAL_PROTOCOL,
+            plugin,
+            Object.fromEntries(config.environment),
+            configureParams,
+          )
+          .pipe(
+            Scope.provide(own),
+            Effect.mapError(errorOf),
             Effect.onError(() => Scope.close(own, Exit.void)),
           )
-          if (described !== undefined && fixedPartOf(info) !== fixedPartOf(described)) {
-            yield* Scope.close(own, Exit.void)
-            return yield* failed(`${name} described itself differently when it started again.`)
-          }
-          described = info
-          running = { session, scope: own }
-          return running
-        })
+        const info = yield* infoOf(session.configured).pipe(
+          Effect.onError(() => Scope.close(own, Exit.void)),
+        )
+        if (described !== undefined && fixedPartOf(info) !== fixedPartOf(described)) {
+          yield* Scope.close(own, Exit.void)
+          return yield* failed(`${name} described itself differently when it started again.`)
+        }
+        described = info
+        running = { session, scope: own }
+        return running
       }),
     )
 

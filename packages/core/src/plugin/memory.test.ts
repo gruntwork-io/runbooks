@@ -129,16 +129,23 @@ describe("a plugin in memory", () => {
                     : Effect.succeed(params),
               ),
             })
+            const opened = yield* session.isOpen
             if (how === "givenUp")
               yield* session.call(echo, { word: "hang" }).pipe(Effect.timeoutOption(10))
             else yield* Effect.exit(session.call(echo, { word: "broken" }))
-            return yield* Effect.exit(session.call(echo, { word: "after" }))
+            const closed = yield* session.isOpen
+            const after = yield* Effect.exit(session.call(echo, { word: "after" }))
+            return { opened, closed, after }
           }),
         ),
       ),
     )
+    expect(exits.map(({ opened, closed }) => [opened, closed])).toEqual([
+      [true, false],
+      [true, false],
+    ])
     expect(
-      exits.map((exit) => Exit.findErrorOption(exit).pipe(Option.map((error) => error._tag))),
+      exits.map(({ after }) => Exit.findErrorOption(after).pipe(Option.map((error) => error._tag))),
     ).toEqual([Option.some("PluginExited"), Option.some("PluginProtocolViolation")])
   })
 

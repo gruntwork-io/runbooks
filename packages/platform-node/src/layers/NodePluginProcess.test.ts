@@ -609,19 +609,61 @@ describe("lines", () => {
 
 describe("an exit", () => {
   it("fails the open call, and every later one, with the code and standard error", async () => {
-    const [exited, after] = await run(
+    const [opened, exited, closed, after] = await run(
       Effect.gen(function* () {
         const session = yield* open()
+        const isOpen = yield* session.isOpen
         const first = yield* Effect.flip(session.call(exit, { code: 3, stderr: "dying\n" }))
-        return [first, yield* Effect.flip(session.call(echo, { word: "after" }))] as const
+        return [
+          isOpen,
+          first,
+          yield* session.isOpen,
+          yield* Effect.flip(session.call(echo, { word: "after" })),
+        ] as const
       }),
     )
+    expect([opened, closed]).toEqual([true, false])
     expect(exited).toEqual(
       expect.objectContaining({ _tag: "PluginExited", plugin: "stub", code: 3, stderr: "dying\n" }),
     )
     expect(after).toBe(exited)
     // All it wrote is kept, so none of it was cut.
     expect(exited).not.toHaveProperty("stderrCut")
+  })
+
+  /** Answers configure, then exits, leaving a child that holds its standard output open. */
+  const EXITS_IDLE = [
+    "#!/bin/sh",
+    'echo $$ > "$STUB_STARTED"',
+    "read -r request",
+    SHELL_CONFIGURED,
+    "sleep 30 &",
+    'echo $! > "$STUB_STARTED.child"',
+    "exit 0",
+    "",
+  ].join("\n")
+
+  // Review of rebuild/main at ea085423, finding 31: the credential client
+  // asks before each call, and starts another plugin when this is false.
+  it("with no call open leaves the session not open, though its child holds standard output", async () => {
+    writeFileSync(path.join(bin, BINARY), EXITS_IDLE)
+    let grandchild = 0
+    try {
+      const isOpen = await run(
+        Effect.gen(function* () {
+          const session = yield* open()
+          const stub = stubPid()
+          yield* Effect.promise(() => gone(stub))
+          grandchild = Number(readFileSync(`${started}.child`, "utf8"))
+          return yield* session.isOpen
+        }),
+        pinnedText(EXITS_IDLE),
+      )
+      expect(isOpen).toBe(false)
+      expect(await gone(grandchild)).toBe(true)
+    } finally {
+      if (grandchild > 0 && alive(grandchild)) process.kill(grandchild, "SIGKILL")
+    }
   })
 
   it("keeps only the last maxStderrBytes of standard error", async () => {
@@ -836,6 +878,8 @@ describe("giving up a call", () => {
           session.call(later, { word: "never", millis: 10_000 }),
           100,
         )
+        // Not open from the moment standard input closes, before the plugin exits.
+        expect(yield* session.isOpen).toBe(false)
         return [first, yield* Effect.flip(session.call(echo, { word: "after" }))] as const
       }),
     )
