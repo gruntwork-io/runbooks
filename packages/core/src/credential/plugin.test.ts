@@ -704,7 +704,10 @@ describe("the secret rules", () => {
 
   // Review of #923: the transport keeps the last 64 KiB, which may start partway through a secret.
   it("quotes no first line of standard error the transport cut, which may hold part of a secret", async () => {
-    const stopped = (stderrCut: boolean) =>
+    const stopped = (
+      stderrCut: boolean,
+      stderr = `${RETURNED_SECRET.slice(10)} was refused\nsigning in failed\n`,
+    ) =>
       withProvider(
         { env: answers({ values: [value("CLOUD_TOKEN", RETURNED_SECRET, { sensitive: true })] }) },
         (provider) =>
@@ -715,7 +718,7 @@ describe("the secret rules", () => {
             error: new PluginExited({
               plugin: "test",
               code: 1,
-              stderr: `${RETURNED_SECRET.slice(10)} was refused\nsigning in failed\n`,
+              stderr,
               ...(stderrCut ? { stderrCut } : {}),
             }),
           },
@@ -726,6 +729,10 @@ describe("the secret rules", () => {
     )
     // Not cut, its first line is whole, and quoted.
     expect((await stopped(false)).message).toContain(`${RETURNED_SECRET.slice(10)} was refused`)
+    // Cut with no line break, all of it is the cut line: nothing is quoted.
+    expect((await stopped(true, `${RETURNED_SECRET.slice(10)} was refused`)).message).toBe(
+      "The cloud credential plugin stopped with exit code 1.",
+    )
   })
 
   it("does not show an error whose data quotes a secret env returned", async () => {
