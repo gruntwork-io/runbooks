@@ -1480,10 +1480,14 @@ export const makeSession = Effect.fnUntraced(function* (options: {
   const changed = yield* PubSub.sliding<void>(1)
 
   let trust: Trust = { _tag: "Untrusted" }
-  /** Set when closing starts: no command changes the session after it. */
-  let closing = false
-  /** Set once `SessionClosed` is logged: nothing is logged after it. */
-  let closed = false
+  /**
+   * Where the session is in its close: `closing` once the close starts, and
+   * no command changes the session after it; `closed` once `SessionClosed`
+   * is logged, and nothing is logged after it.
+   */
+  let closeState: "open" | "closing" | "closed" = "open"
+  /** Whether the close has started: the session is closing or closed. */
+  const closing = () => closeState !== "open"
   const runs = new Map<number, Run>()
   /** Each block's pending approval, by block id: at most one. */
   const approvals = new Map<BlockId, Pending>()
@@ -2428,7 +2432,7 @@ export const makeSession = Effect.fnUntraced(function* (options: {
    */
   const startWith = (index: number): CredentialRequest | undefined => {
     const slot = slotAt.get(index)
-    if (closing || reloading || slot === undefined || startingOver.has(slot.id)) return undefined
+    if (closing() || reloading || slot === undefined || startingOver.has(slot.id)) return undefined
     if (blockersOf(slot).length > 0) return undefined
     const request = credentialRequestOf(slot)
     return Result.isSuccess(request) ? request.success : undefined
@@ -2505,7 +2509,7 @@ export const makeSession = Effect.fnUntraced(function* (options: {
     })
     // Once the session is closing, its scope's close ends every listing, and
     // a closed FiberMap cannot be iterated: its iterator throws.
-    const unasked = closing
+    const unasked = closing()
       ? []
       : Array.from(listings, ([index]) => index).filter((index) => !foldersAsked.has(index))
     return [...asking, ...unasked]
@@ -2667,7 +2671,7 @@ export const makeSession = Effect.fnUntraced(function* (options: {
     })
     // Once the session is closing, its scope's close ends every render, and
     // a closed FiberMap cannot be iterated: its iterator throws.
-    const unasked = closing
+    const unasked = closing()
       ? []
       : Array.from(renders, ([index]) => index).filter((index) => !previewAsked.has(index))
     return [...asking, ...unasked]
@@ -2747,7 +2751,7 @@ export const makeSession = Effect.fnUntraced(function* (options: {
             ...heldChanges(),
           ]),
         )
-        if (closed)
+        if (closeState === "closed")
           return {
             result,
             logged: false,
@@ -3274,7 +3278,7 @@ export const makeSession = Effect.fnUntraced(function* (options: {
   }
 
   const notClosing = Effect.suspend(() =>
-    closing ? Effect.fail(new UnknownSession({ session: id })) : Effect.void,
+    closing() ? Effect.fail(new UnknownSession({ session: id })) : Effect.void,
   )
 
   const taskSlot = (block: BlockId) =>
@@ -3760,7 +3764,7 @@ export const makeSession = Effect.fnUntraced(function* (options: {
       ? Effect.void
       : lock.withPermit(
           Effect.suspend(() =>
-            closing || pending === undefined
+            closing() || pending === undefined
               ? Effect.void
               : Effect.asVoid(attempt(pending.read, pending.files)),
           ),
@@ -4143,20 +4147,20 @@ export const makeSession = Effect.fnUntraced(function* (options: {
 
     // Once begun, a close ends: one cancelled halfway would leave the session
     // closing, with its `events` streams waiting for a `SessionClosed`.
-    closing: () => closing,
+    closing,
     close: lock.withPermit(
       Effect.uninterruptible(
         Effect.gen(function* () {
-          if (closing) return
+          if (closing()) return
           // What agents asked for goes first: the person can no longer answer it.
           yield* update(denyAll)
-          closing = true
+          closeState = "closing"
           // Every running script is stopped at once, each with its grace. The
           // scope's finalizers run in turn, and each run's waits for its stop.
           yield* Effect.forEach(slots, stop, { concurrency: "unbounded", discard: true })
           yield* Scope.close(scope, Exit.void)
           yield* update((emit) => emit({ _tag: "SessionClosed" }))
-          closed = true
+          closeState = "closed"
           yield* saver.close(log.end())
         }),
       ),

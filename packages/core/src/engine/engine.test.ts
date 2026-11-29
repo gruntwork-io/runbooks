@@ -768,6 +768,40 @@ describe("Engine", () => {
     )
   })
 
+  // Review of rebuild/main at ea085423, finding 36: closed is a state of the close.
+  it("logs nothing after SessionClosed, though the session takes a trust before it is forgotten", async () => {
+    const database = memorySessionDatabase()
+    const saving = makeHold()
+    await withEngine(
+      '<Run id="a" command="ok" />',
+      { ok },
+      Effect.gen(function* () {
+        const engine = yield* Engine
+        const view = yield* open
+        const rb = yield* commandsFor(view)
+        // The close saves the session's row last, once SessionClosed is logged: held there, the session is still found.
+        database.holding.set("putSession", saving)
+        const closing = yield* Effect.forkChild(rb.close)
+        yield* Deferred.await(saving.reached)
+        // A trust changes an untrusted session's trust, which would log
+        // TrustChanged. Started at once, it takes the trust, then waits
+        // until the held save is let go.
+        const trusting = yield* Effect.forkChild(rb.trust, { startImmediately: true })
+        const logged = yield* engine.readEvents({
+          session: view.session,
+          limit: LIMITS.maxEventPage,
+        })
+        database.holding.delete("putSession")
+        yield* Deferred.succeed(saving.release, undefined)
+        yield* Fiber.join(closing)
+        yield* Fiber.await(trusting)
+        expect(logged.events.at(-1)?.event).toEqual({ _tag: "SessionClosed" })
+      }),
+      "person",
+      database,
+    )
+  })
+
   it("keeps a session whose close was cancelled before it began, so it can be closed again", async () => {
     const database = memorySessionDatabase()
     const saving = makeHold()
