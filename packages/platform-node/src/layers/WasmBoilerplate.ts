@@ -114,8 +114,8 @@ function writeVarFile(variables: Record<string, unknown>) {
  * Streams stdout/stderr into buffers so that, on non-zero exit, the `stderr`
  * text can be surfaced through the resulting `RenderError` (makes
  * configuration mistakes in templates readable in the UI rather than a bare
- * "exit code 1"). `label` names the command in that error and in the timing
- * log.
+ * "exit code 1"). `label` names the command in that error. Nothing goes to
+ * stdout, which `runbooks mcp` speaks JSON-RPC on.
  *
  * Every boilerplate subprocess goes through here: the cold render below and
  * the bundle build in NodeBundleProducer. `binary` is the vendored CLI, which
@@ -132,22 +132,13 @@ export function runBoilerplateCli(
     const spawner = yield* ProcessSpawner
 
     // Wait for the subprocess to finish and map its exit code.
-    const awaitExit = (proc: SpawnedProcess, dSpawn: number) =>
+    const awaitExit = (proc: SpawnedProcess) =>
       Effect.gen(function* () {
-        const tExec = Date.now()
         // Drain output: stdout is the data asked for, stderr the error
         // detail a failure quotes, as much of it as a failure keeps.
         const { stdout, stderr } = yield* drainOutput(proc.output)
 
         const code = yield* proc.exitCode
-        const dExec = Date.now() - tExec
-        console.log("[boilerplate subprocess] timing(ms)", {
-          command: label,
-          binary,
-          spawn: dSpawn,
-          exec: dExec,
-          exitCode: code,
-        })
         if (code !== 0) {
           const stderrText = stderr.join("\n").trim()
           return yield* new RenderError({
@@ -163,7 +154,6 @@ export function runBoilerplateCli(
     // An interrupted render (a newer one superseded it, or the bundle
     // producer dropped a build) closes the scope, which kills the
     // subprocess, so a stale boilerplate run stops using CPU and network.
-    const tSpawn = Date.now()
     return yield* spawner.spawn(binary, args).pipe(
       Effect.mapError(
         (err) =>
@@ -172,7 +162,7 @@ export function runBoilerplateCli(
             cause: err,
           }),
       ),
-      Effect.flatMap((proc) => awaitExit(proc, Date.now() - tSpawn)),
+      Effect.flatMap((proc) => awaitExit(proc)),
       Effect.scoped,
     )
   })
@@ -268,11 +258,9 @@ export const wasmBoilerplate = (binary: string) =>
           variables: Record<string, unknown>,
         ) =>
           Effect.gen(function* () {
-            const tStart = Date.now()
             // Before anything is written: every dependency writes inside the output folder.
             yield* checkDependencies(fs, templateDir, outputDir, variables)
             // Ensure output root exists so boilerplate doesn't trip on it.
-            const tMkdir = Date.now()
             yield* fs.mkdir(outputDir, { recursive: true }).pipe(
               Effect.mapError(
                 (err) =>
@@ -282,28 +270,13 @@ export const wasmBoilerplate = (binary: string) =>
                   }),
               ),
             )
-            const dMkdir = Date.now() - tMkdir
-
-            const tVarFile = Date.now()
             const { varFilePath, varFileDir } = yield* writeVarFile(variables)
-            const dVarFile = Date.now() - tVarFile
-
-            const tSub = Date.now()
             yield* runBoilerplate(binary, templateDir, outputDir, varFilePath).pipe(
               // Best-effort cleanup — never let a cleanup failure mask a render error.
               Effect.ensuring(
                 fs.rm(varFileDir, { recursive: true, force: true }).pipe(Effect.ignore),
               ),
             )
-            const dSub = Date.now() - tSub
-            console.log("[boilerplate renderTemplate] timing(ms)", {
-              templateDir,
-              outputDir,
-              mkdirOutput: dMkdir,
-              varFile: dVarFile,
-              subprocess: dSub,
-              total: Date.now() - tStart,
-            })
           }).pipe(
             Effect.provideService(FileSystem, fs),
             Effect.provideService(ProcessSpawner, spawner),
