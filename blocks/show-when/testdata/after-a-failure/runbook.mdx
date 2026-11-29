@@ -1,0 +1,38 @@
+# Show a Block After Another Fails
+
+A Command, Check or Finish shows only while another block's latest run
+ended a certain way when it has a `showWhenBlock` prop: the other block's
+`id` and a `status`, `success`, `warn` or `fail`, or a list of them.
+
+## Check the plan
+
+The check fails until **Fix the plan** has run, or `PLAN_FIXED=1` is set.
+Its failure shows **Fix the plan**.
+
+<Check
+  id="check-plan"
+  title="Check the plan"
+  command='test -f .plan-fixed || test "${PLAN_FIXED:-}" = 1'
+  successMessage="The plan passed."
+  failMessage="The plan failed. Fix it below."
+/>
+
+<Command
+  id="fix-plan"
+  title="Fix the plan"
+  description="Shown only while **Check the plan** has failed."
+  showWhenBlock={{ id: "check-plan", status: "fail" }}
+  command="touch .plan-fixed"
+/>
+
+Once the plan is fixed, run **Check the plan** again. It passes, which hides
+**Fix the plan** and shows the next step.
+
+## Apply
+
+<Command
+  id="apply"
+  title="Apply the plan"
+  showWhenBlock={{ id: "check-plan", status: ["success", "warn"] }}
+  command='echo "Applying"'
+/>
