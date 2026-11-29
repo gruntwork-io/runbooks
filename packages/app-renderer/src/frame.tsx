@@ -4,7 +4,8 @@
  *
  * - the header: the progress step mark, the tag, the id and the title, and
  *   the description under it, each filled when it reads a value
- *   (`SessionView.shown`), else as written. A task's own form, written in its markdown
+ *   (`SessionView.shown`), else as written. A step is done as `stepDone`
+ *   says, as Contents counts it. A task's own form, written in its markdown
  *   (`nestedIn`), draws inside the task with no header and no status: the
  *   task's say what it waits for. A configured display block has neither:
  *   its view draws all of it (`drawsItself`), so it can take itself off
@@ -87,6 +88,7 @@ import { InlineMarkdown, linkTarget, Markdown } from "./markdown.tsx"
 import { place } from "./place.ts"
 import { ScriptChange } from "./scriptChange.tsx"
 import { SourceView } from "./sourceView.tsx"
+import { stepDone } from "./step.ts"
 
 type Configured = Extract<DocumentBlock, { readonly _tag: "Configured" }>
 type BlockStatus = NonNullable<BlockView["status"]>
@@ -288,7 +290,9 @@ export function BlockFrame({
     >
       {nested || bare ? null : (
         <header className="block-header">
-          {block._tag === "Configured" && block.step ? <StepMark done={done} /> : null}
+          {block._tag === "Configured" && block.step ? (
+            <StepMark done={stepDone(block, status)} />
+          ) : null}
           <code className="block-tag">{`<${block.tag}>`}</code>
           {block.id === undefined ? null : <span className="block-id">{block.id}</span>}
           {block.title === undefined ? null : <span className="block-title">{block.title}</span>}

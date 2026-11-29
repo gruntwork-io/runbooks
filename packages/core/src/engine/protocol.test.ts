@@ -771,6 +771,34 @@ describe("engine protocol", () => {
     )
   })
 
+  it("carries that a task's run finishes the session through JSON, on a task only", () => {
+    const json = Schema.toCodecJson(DocumentBlock)
+    const span = { start: { line: 3, column: 1 }, end: { line: 3, column: 30 } }
+    const wrap = {
+      _tag: "Configured",
+      index: 0,
+      tag: "Wrap",
+      block: "Wrap",
+      class: "task",
+      id: "done",
+      span,
+      step: true,
+      effects: ["process"],
+      finishesSession: true,
+    }
+    const wire = JSON.parse(
+      JSON.stringify(Schema.encodeSync(json)(Schema.decodeUnknownSync(json)(wrap))),
+    )
+    expect(wire).toEqual(wrap)
+    for (const kind of ["form", "credential", "display"])
+      expect(() =>
+        Schema.decodeUnknownSync(json)({ ...wrap, class: kind, effects: [], step: false }),
+      ).toThrow(/Expected finishesSession on a task only/)
+    expect(() => Schema.decodeUnknownSync(json)({ ...wrap, finishesSession: false })).toThrow(
+      /at \["finishesSession"\]/,
+    )
+  })
+
   it("names a task's script files in its document, never their text", () => {
     const json = Schema.toCodecJson(DocumentView)
     const span = { start: { line: 3, column: 1 }, end: { line: 3, column: 30 } }
