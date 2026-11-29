@@ -7,7 +7,7 @@
  * it in `status.ts` and `form.ts`.
  */
 import type { Effect, Option, Redacted } from "effect"
-import { Schema, SchemaGetter, Stream } from "effect"
+import { Predicate, Schema, SchemaGetter, Stream } from "effect"
 import type { FieldValue, FormSpec } from "./form.ts"
 
 // ---------------------------------------------------------------------------
@@ -47,6 +47,20 @@ export const TaskLabels = Schema.Struct({
   running: Schema.String,
 })
 export type TaskLabels = typeof TaskLabels.Type
+
+/**
+ * The words `block`'s run is called by, for its decoded `props`: its
+ * `labels`, or what they give for `props` when they are a function of them.
+ * Undefined when it has none, so the window says "Run" and "Running".
+ * Every reader of a task's labels calls this, so none branches on the two
+ * forms. An alias's props hold the props it locks, so an alias's words are
+ * its block's for those props.
+ */
+export const labelsOf = <P>(
+  block: { readonly labels?: TaskLabels | ((p: P) => TaskLabels) },
+  props: P,
+): TaskLabels | undefined =>
+  Predicate.isFunction(block.labels) ? block.labels(props) : block.labels
 
 /** The levels a block may use a driver plugin at. Anything beyond `read` makes a task external. */
 export const PluginLevel = Schema.Literals(["read", "create", "update", "delete"])
@@ -758,8 +772,14 @@ export interface TaskBlock<
    * it returns.
    */
   readonly instruction: (p: P, reads: TaskReads) => Instruction
-  /** Its own words for its run (`TaskLabels`), which an alias of it has too. Absent: "Run" and "Running". */
-  readonly labels?: TaskLabels
+  /**
+   * Its own words for its run (`TaskLabels`), or a function of its props
+   * that gives them, as a pull request block's provider picks "Create
+   * Pull Request" or "Create Merge Request". It is pure and called before trust,
+   * as `outputs` is. An alias of it has them too, for the props the alias
+   * locks. Read through `labelsOf`. Absent: "Run" and "Running".
+   */
+  readonly labels?: TaskLabels | ((p: P) => TaskLabels)
   /**
    * Whether a run of it finishes the session, as Finish's does: the
    * session's first run of such a task to end Done with outcome `success`

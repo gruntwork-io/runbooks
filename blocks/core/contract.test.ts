@@ -11,6 +11,7 @@ import {
   defineForm,
   defineTask,
   endWithExitCode,
+  labelsOf,
   requiredTitle,
   type FormBlock,
   type NestedReference,
@@ -90,6 +91,36 @@ describe("requiredTitle", () => {
 
   it("refuses a title that is not a string", () => {
     expect(Result.isFailure(decode(42))).toBe(true)
+  })
+})
+
+describe("labelsOf", () => {
+  const pullRequest: TaskLabels = {
+    run: "Create Pull Request",
+    running: "Creating Pull Request...",
+  }
+  const mergeRequest: TaskLabels = {
+    run: "Create Merge Request",
+    running: "Creating Merge Request...",
+  }
+  type Props = { readonly provider?: "github" | "gitlab" }
+
+  it("gives a block's static words as they are, whatever its props", () => {
+    const words = { run: "Probe", running: "Probing" }
+    expect(labelsOf<Props>({ labels: words }, {})).toBe(words)
+    expect(labelsOf<Props>({ labels: words }, { provider: "gitlab" })).toBe(words)
+  })
+
+  it("gives what a block's function of its props gives for these props", () => {
+    const block = {
+      labels: (p: Props) => (p.provider === "gitlab" ? mergeRequest : pullRequest),
+    }
+    expect(labelsOf(block, {})).toEqual(pullRequest)
+    expect(labelsOf(block, { provider: "gitlab" })).toEqual(mergeRequest)
+  })
+
+  it("gives none for a block without words of its own", () => {
+    expect(labelsOf<Props>({}, { provider: "gitlab" })).toBeUndefined()
   })
 })
 
