@@ -261,11 +261,19 @@ export type FormOutputDecls = { readonly [output: string]: FormOutputDecl }
  * false` takes none, so such a form is a block of its own, as in a display
  * block's children: Finish's are next steps. Absent, a task takes its own
  * form; a block of another class never does.
+ *
+ * `fence` names the text prop that receives the text of the last fenced
+ * code block in its children, in any language, as written: TemplateInline's
+ * template. Its other children are ignored, and a block inside it never
+ * appears or runs. With no fence, the block is a configuration error at
+ * that prop, as it is with no YAML. Its `{{ }}` reads are the prop's, as
+ * any prop's are.
  */
 export type ChildrenSpec<P> =
   | { readonly kind: "none" }
   | { readonly kind: "markdown"; readonly ownForm?: false }
   | { readonly kind: "yaml"; readonly prop: keyof P & string }
+  | { readonly kind: "fence"; readonly prop: StringPropOf<P> }
 
 /** A driver plugin a form or task uses, and the credential scope it runs under. */
 export interface PluginUse<L extends PluginLevel = PluginLevel> {
