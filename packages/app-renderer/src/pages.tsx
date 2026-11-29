@@ -1,0 +1,324 @@
+/**
+ * The runbook's pages (`DocumentBlock.page`): the page blocks the document
+ * places at the top of the runbook, in order, a misconfigured one too. With
+ * two or more, the window shows one at a time, as today's app shows its
+ * chapters:
+ *
+ * - Every page stays drawn while hidden, so its blocks keep what they
+ *   hold. Content outside every page shows with each, where it is written.
+ * - The page shown is the session's: the first when the window opens the
+ *   session, and the same one when the session reloads its runbook, or its
+ *   last when the runbook has fewer pages.
+ * - The page shown starts with a bar that stays at the top as the runbook
+ *   scrolls: Contents, a menu of every page with how many of its progress
+ *   steps are done, a mark when all are, that goes to the page picked;
+ *   where the person is ("Chapter 2 of 3 · Deploy"); and buttons to the
+ *   previous and next pages. It ends with links to the previous and next.
+ * - A page is named by its title, as it shows, or by its noun and number
+ *   when it has none: an untitled page is misconfigured, and still a page.
+ * - A move by the bar, Contents or the links puts focus on the page shown,
+ *   and brings its start into view when it is above.
+ *
+ * The window names no block: its words for a page are its block's noun.
+ * The bar and the links are the window's, drawn in the runbook's box, as a
+ * block's frame is; Contents is drawn at the end of the page's body, as the
+ * window's own, and is not modal, as the form's popover is not.
+ */
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuPortal,
+  DropdownMenuTrigger,
+} from "@radix-ui/react-dropdown-menu"
+import { type Key, type ReactNode, type Ref, useLayoutEffect, useRef, useState } from "react"
+import type { DocumentView } from "@runbooks/core/protocol"
+import { useBlockViews, useShownViews } from "./following.ts"
+import { framedBlocksIn } from "./markdown.tsx"
+
+/** A page of the runbook, as the document places it. */
+interface Page {
+  /** Its block's place in the document. */
+  readonly index: number
+  readonly noun: string
+  /** Its title as written. */
+  readonly title: string | undefined
+  /** The ids of the blocks framed in it, its own among them. */
+  readonly ids: ReadonlySet<string>
+  /** Its blocks that are progress steps, by id. */
+  readonly steps: ReadonlyArray<string>
+}
+
+/** The runbook's pages, in order. */
+function pagesOf(document: Pick<DocumentView, "tree" | "blocks">): ReadonlyArray<Page> {
+  return (document.tree.children ?? []).flatMap((node) => {
+    const index = node.type === "block" ? node["index"] : undefined
+    const block = typeof index === "number" ? document.blocks[index] : undefined
+    if (block?.page === undefined) return []
+    const framed = framedBlocksIn({ type: "root", children: [node] }, document.blocks)
+    return [
+      {
+        index: block.index,
+        noun: block.page.noun,
+        title: block.title,
+        ids: new Set(framed.flatMap((each) => each.id ?? [])),
+        steps: framed.flatMap((each) =>
+          each._tag === "Configured" && each.step && each.id !== undefined ? [each.id] : [],
+        ),
+      },
+    ]
+  })
+}
+
+/** A page as the bar, Contents and the links show it. */
+interface Entry {
+  readonly noun: string
+  readonly name: string
+  readonly done: number
+  readonly total: number
+}
+
+/** `noun` as it starts a sentence. */
+const capitalized = (noun: string): string => noun.charAt(0).toUpperCase() + noun.slice(1)
+
+/** How the page shown came to show: absent for the first, as the session opened. */
+type Move =
+  /** By the bar, Contents or a link: focus goes to the page. */
+  { readonly _tag: "Page" }
+
+interface At {
+  /** The page shown, as many pages as the runbook had when it was chosen. */
+  readonly page: number
+  readonly move?: Move
+}
+
+/**
+ * The runbook's pages for the window: `draw`, for the walk
+ * (`Markdown.page`), absent when the runbook has fewer than two.
+ */
+export function usePages(document: Pick<DocumentView, "tree" | "blocks">) {
+  const pages = pagesOf(document)
+  const views = useBlockViews()
+  const shownViews = useShownViews()
+  const [at, setAt] = useState<At>({ page: 0 })
+  const paged = pages.length > 1
+  const current = Math.min(at.page, pages.length - 1)
+
+  const shownRef = useRef<HTMLDivElement>(null)
+  useLayoutEffect(() => {
+    const { move } = at
+    const section = shownRef.current
+    if (move === undefined || section === null) return
+    const scroller = scrollParent(section)
+    if (
+      scroller !== null &&
+      section.getBoundingClientRect().top < scroller.getBoundingClientRect().top
+    )
+      section.scrollIntoView({ block: "start" })
+    section.focus({ preventScroll: true })
+  }, [at])
+
+  const entries = pages.map((page, number): Entry => {
+    const title = (shownViews?.get(page.index)?.title ?? page.title)?.trim()
+    return {
+      noun: page.noun,
+      name: title === undefined || title === "" ? `${capitalized(page.noun)} ${number + 1}` : title,
+      done: page.steps.filter((id) => views.get(id)?.status?._tag === "Done").length,
+      total: page.steps.length,
+    }
+  })
+  const goTo = (page: number) => setAt({ page, move: { _tag: "Page" } })
+
+  const draw = (index: number, frame: ReactNode, key: Key): ReactNode => {
+    const number = pages.findIndex((page) => page.index === index)
+    if (number === -1) return frame
+    const shown = number === current
+    return (
+      <PageSection key={key} number={number} shown={shown} ref={shown ? shownRef : undefined}>
+        {shown ? <PageBar entries={entries} current={current} goTo={goTo} /> : null}
+        {frame}
+        {shown ? <PageLinks entries={entries} current={current} goTo={goTo} /> : null}
+      </PageSection>
+    )
+  }
+
+  return { draw: paged ? draw : undefined }
+}
+
+/** A page: hidden unless it is the one shown, and focused when a move shows it. */
+function PageSection({
+  number,
+  shown,
+  ref,
+  children,
+}: {
+  readonly number: number
+  readonly shown: boolean
+  readonly ref: Ref<HTMLDivElement> | undefined
+  readonly children: ReactNode
+}) {
+  return (
+    <div
+      className="runbook-page"
+      data-runbook-page={number}
+      hidden={!shown}
+      tabIndex={-1}
+      ref={ref}
+    >
+      {children}
+    </div>
+  )
+}
+
+/** The bar at the start of the page shown: Contents, where the person is, and the previous and next pages. */
+function PageBar({
+  entries,
+  current,
+  goTo,
+}: {
+  readonly entries: ReadonlyArray<Entry>
+  readonly current: number
+  readonly goTo: (page: number) => void
+}) {
+  const shown = entries[current]
+  if (shown === undefined) return null
+  const previous = entries[current - 1]
+  const next = entries[current + 1]
+  const noun = capitalized(shown.noun)
+  return (
+    <nav className="page-bar" aria-label={`${noun} bar`}>
+      <Contents entries={entries} current={current} goTo={goTo} />
+      <p className="page-position">
+        <span>{`${noun} ${current + 1} of ${entries.length}`}</span>
+        <span aria-hidden="true"> · </span>
+        <span className="page-position-name">{shown.name}</span>
+      </p>
+      <button
+        type="button"
+        className="page-step"
+        disabled={previous === undefined}
+        aria-label={
+          previous === undefined
+            ? `Previous ${shown.noun}`
+            : `Previous ${previous.noun}: ${previous.name}`
+        }
+        onClick={() => goTo(current - 1)}
+      >
+        <span aria-hidden="true">‹</span>
+      </button>
+      <button
+        type="button"
+        className="page-step"
+        disabled={next === undefined}
+        aria-label={next === undefined ? `Next ${shown.noun}` : `Next ${next.noun}: ${next.name}`}
+        onClick={() => goTo(current + 1)}
+      >
+        <span aria-hidden="true">›</span>
+      </button>
+    </nav>
+  )
+}
+
+/** Contents: a menu of every page, with how many of its steps are done, that goes to the one picked. */
+function Contents({
+  entries,
+  current,
+  goTo,
+}: {
+  readonly entries: ReadonlyArray<Entry>
+  readonly current: number
+  readonly goTo: (page: number) => void
+}) {
+  return (
+    <DropdownMenu modal={false}>
+      <DropdownMenuTrigger asChild>
+        <button type="button" className="page-contents">
+          Contents
+        </button>
+      </DropdownMenuTrigger>
+      <DropdownMenuPortal>
+        <DropdownMenuContent className="page-contents-menu" align="start" sideOffset={4}>
+          {entries.map((entry, number) => {
+            const done = entry.total > 0 && entry.done === entry.total
+            return (
+              <DropdownMenuItem
+                // The pages are listed in order, so a place names one.
+                key={number}
+                className="page-contents-item"
+                data-done={done ? "" : undefined}
+                aria-current={number === current ? "page" : undefined}
+                onSelect={() => goTo(number)}
+              >
+                {done ? (
+                  <span className="page-done" role="img" aria-label="Done">
+                    ✓
+                  </span>
+                ) : (
+                  <span className="page-number">{number + 1}</span>
+                )}
+                <span className="page-name">{entry.name}</span>
+                {entry.total === 0 ? null : (
+                  <span className="page-steps">{`${entry.done}/${entry.total}`}</span>
+                )}
+              </DropdownMenuItem>
+            )
+          })}
+        </DropdownMenuContent>
+      </DropdownMenuPortal>
+    </DropdownMenu>
+  )
+}
+
+/** The links to the previous and next pages, at the end of the page shown. */
+function PageLinks({
+  entries,
+  current,
+  goTo,
+}: {
+  readonly entries: ReadonlyArray<Entry>
+  readonly current: number
+  readonly goTo: (page: number) => void
+}) {
+  const shown = entries[current]
+  if (shown === undefined) return null
+  const previous = entries[current - 1]
+  const next = entries[current + 1]
+  return (
+    <nav className="page-links" aria-label={`${capitalized(shown.noun)} pages`}>
+      {previous === undefined ? (
+        <span />
+      ) : (
+        <button type="button" className="page-link" onClick={() => goTo(current - 1)}>
+          <span className="page-link-way">
+            <span aria-hidden="true">‹ </span>Previous
+          </span>
+          <span className="page-link-name">{previous.name}</span>
+        </button>
+      )}
+      {next === undefined ? (
+        <span />
+      ) : (
+        <button
+          type="button"
+          className="page-link page-link-next"
+          onClick={() => goTo(current + 1)}
+        >
+          <span className="page-link-way">
+            Next<span aria-hidden="true"> ›</span>
+          </span>
+          <span className="page-link-name">{next.name}</span>
+        </button>
+      )}
+    </nav>
+  )
+}
+
+/** The nearest ancestor of `element` that scrolls vertically. */
+function scrollParent(element: HTMLElement): HTMLElement | null {
+  const view = element.ownerDocument.defaultView
+  for (let at = element.parentElement; at !== null; at = at.parentElement) {
+    const overflow = view?.getComputedStyle(at).overflowY
+    if (overflow === "auto" || overflow === "scroll") return at
+  }
+  return null
+}

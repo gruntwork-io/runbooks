@@ -215,6 +215,150 @@
   .block-step[data-done="true"] {
     color: var(--color-green-700);
   }
+  /*
+   * A runbook's pages (pages.tsx). The bar starts the page shown and stays
+   * at the top of the scrolling pane, over its top padding, so no text
+   * scrolls by above it; the links end the page.
+   */
+  .runbook-page:focus {
+    outline: none;
+  }
+  .page-bar {
+    position: sticky;
+    top: calc(var(--spacing) * -8);
+    z-index: 10;
+    display: flex;
+    gap: calc(var(--spacing) * 1);
+    align-items: center;
+    margin-bottom: calc(var(--spacing) * 6);
+    padding: calc(var(--spacing) * 1);
+    border: 1px solid var(--color-zinc-200);
+    border-radius: var(--radius-lg);
+    background: var(--color-white);
+    box-shadow: 0 1px 2px 0 rgb(0 0 0 / 0.05);
+  }
+  .page-contents,
+  .page-step {
+    padding: calc(var(--spacing) * 1) calc(var(--spacing) * 2);
+    border-radius: var(--radius-md);
+    font-size: var(--text-sm);
+  }
+  .page-contents:hover,
+  .page-step:hover:not(:disabled) {
+    background: var(--color-zinc-100);
+  }
+  .page-step:disabled {
+    color: var(--color-zinc-300);
+  }
+  .page-position {
+    flex: 1;
+    min-width: 0;
+    margin: 0;
+    padding-inline: calc(var(--spacing) * 2);
+    overflow: hidden;
+    color: var(--color-zinc-500);
+    font-size: var(--text-sm);
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .page-position-name {
+    color: var(--color-zinc-900);
+    font-weight: var(--font-weight-medium);
+  }
+  .page-contents-menu {
+    z-index: 50;
+    width: 20rem;
+    max-width: calc(100vw - 2rem);
+    padding: calc(var(--spacing) * 1);
+    border: 1px solid var(--color-zinc-200);
+    border-radius: var(--radius-md);
+    background: var(--color-white);
+    box-shadow:
+      0 4px 6px -1px rgb(0 0 0 / 0.1),
+      0 2px 4px -2px rgb(0 0 0 / 0.1);
+    color: var(--color-zinc-900);
+  }
+  .page-contents-item {
+    display: flex;
+    gap: calc(var(--spacing) * 3);
+    align-items: center;
+    padding: calc(var(--spacing) * 1.5) calc(var(--spacing) * 2);
+    border-radius: var(--radius-sm);
+    font-size: var(--text-sm);
+    cursor: pointer;
+    outline: none;
+  }
+  .page-contents-item[data-highlighted] {
+    background: var(--color-zinc-100);
+  }
+  .page-contents-item[aria-current="page"] {
+    font-weight: var(--font-weight-medium);
+  }
+  .page-number,
+  .page-done {
+    width: 1rem;
+    text-align: center;
+    font-variant-numeric: tabular-nums;
+  }
+  .page-number {
+    color: var(--color-zinc-500);
+    font-size: var(--text-xs);
+  }
+  .page-steps {
+    color: var(--color-zinc-500);
+  }
+  .page-done,
+  .page-contents-item[data-done] .page-steps {
+    color: var(--color-green-700);
+  }
+  .page-name {
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .page-steps {
+    font-size: var(--text-xs);
+    font-variant-numeric: tabular-nums;
+  }
+  .page-links {
+    display: flex;
+    gap: calc(var(--spacing) * 3);
+    margin-top: calc(var(--spacing) * 10);
+    padding-top: calc(var(--spacing) * 6);
+    border-top: 1px solid var(--color-zinc-200);
+  }
+  .page-links > * {
+    flex: 1;
+    min-width: 0;
+  }
+  .page-link {
+    display: flex;
+    flex-direction: column;
+    gap: calc(var(--spacing) * 0.5);
+    padding: calc(var(--spacing) * 3) calc(var(--spacing) * 4);
+    border: 1px solid var(--color-zinc-200);
+    border-radius: var(--radius-lg);
+    text-align: left;
+  }
+  .page-link:hover {
+    background: var(--color-zinc-50);
+  }
+  .page-link-next {
+    text-align: right;
+  }
+  .page-link-way {
+    color: var(--color-zinc-500);
+    font-size: var(--text-xs);
+  }
+  .page-link-name {
+    overflow: hidden;
+    font-weight: var(--font-weight-medium);
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
   /* The line a view draws when the window can't draw the block (blocks/views.ts). */
   .block-no-view {
     color: var(--color-zinc-500);

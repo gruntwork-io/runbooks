@@ -147,6 +147,13 @@ export function useBlockView(block: string | undefined): BlockView | undefined {
   return useSyncExternalStore(live.subscribe, select, select)
 }
 
+/** Each block's view the engine sent last, by id (`Live.blocks`). */
+export function useBlockViews(): ReadonlyMap<string, BlockView> {
+  const { live } = useContext(FollowingContext)
+  const select = () => live.get().blocks
+  return useSyncExternalStore(live.subscribe, select, select)
+}
+
 /**
  * Whether the window shows instructions in place of running blocks: as
  * the settings give it until the window has read the session, then the
@@ -169,6 +176,13 @@ export function useInstructionMode(): boolean {
 export function useShown(index: number): ShownView | undefined {
   const { live } = useContext(FollowingContext)
   const select = () => live.get().shown?.get(index)
+  return useSyncExternalStore(live.subscribe, select, select)
+}
+
+/** What each block that reads a value shows, filled, by its place in the runbook (`useShown`'s for every block). */
+export function useShownViews(): ReadonlyMap<number, ShownView> | undefined {
+  const { live } = useContext(FollowingContext)
+  const select = () => live.get().shown
   return useSyncExternalStore(live.subscribe, select, select)
 }
 
