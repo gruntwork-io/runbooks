@@ -31,8 +31,9 @@ export interface RecordedSpawn {
   readonly stdin?: string | undefined
 }
 
+/** A spawner that records each spawn and answers it with `respond`, given the folder it runs in. */
 export const makeRecordingSpawner = (
-  respond: (command: string, args: string[]) => SpawnResponse | "ENOENT",
+  respond: (command: string, args: string[], cwd: string | undefined) => SpawnResponse | "ENOENT",
   opts: { delayMs?: number } = {},
 ) => {
   const calls: RecordedSpawn[] = []
@@ -44,7 +45,7 @@ export const makeRecordingSpawner = (
     scopedSpawner((command, args, options) =>
       Effect.suspend(() => {
         calls.push({ command, args, env: options?.env, stdin: options?.stdin })
-        const response = respond(command, args)
+        const response = respond(command, args, options?.cwd)
         if (response === "ENOENT") {
           return Effect.fail(
             new SpawnError({
@@ -152,22 +153,12 @@ export const NO_GIT_CONFIG: SpawnExpectation = {
 }
 
 /**
- * git listing the submodules' config and finding no submodule: what
- * gitSpawnEnvIn runs after NO_GIT_CONFIG.
+ * git listing the index and finding no gitlink: what gitSpawnEnvIn runs
+ * after NO_GIT_CONFIG.
  */
-export const NO_GIT_SUBMODULES: SpawnExpectation = {
+export const NO_GITLINKS: SpawnExpectation = {
   command: "git",
-  args: [
-    "submodule",
-    "foreach",
-    "--quiet",
-    "--recursive",
-    "git",
-    "config",
-    "--list",
-    "--show-scope",
-    "-z",
-  ],
+  args: ["ls-files", "--stage", "-z", "--", ":/"],
   outputLines: [],
   exitCode: 0,
 }

@@ -108,18 +108,18 @@ describe("inspectLocalRepo", () => {
       }).pipe(Effect.provide(Layer.merge(layer, spawner.layer))),
     )
 
-    // Each git in the checkout reads its config, and its submodules', first
+    // Each git in the checkout reads its config, and lists its gitlinks, first
     // (gitSpawnEnvIn).
     expect(spawner.calls.map(({ args, env }) => [args.join(" "), env?.PATH])).toEqual([
       ["--version", "/test/bin"],
       ["config --list --show-scope -z", "/test/bin"],
-      ["submodule foreach --quiet --recursive git config --list --show-scope -z", "/test/bin"],
+      ["ls-files --stage -z -- :/", "/test/bin"],
       ["remote", "/test/bin"],
       ["config --list --show-scope -z", "/test/bin"],
-      ["submodule foreach --quiet --recursive git config --list --show-scope -z", "/test/bin"],
+      ["ls-files --stage -z -- :/", "/test/bin"],
       ["remote get-url upstream", "/test/bin"],
       ["config --list --show-scope -z", "/test/bin"],
-      ["submodule foreach --quiet --recursive git config --list --show-scope -z", "/test/bin"],
+      ["ls-files --stage -z -- :/", "/test/bin"],
       ["ls-files", "/test/bin"],
     ])
   })
