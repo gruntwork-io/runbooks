@@ -13,7 +13,8 @@
  *
  * - `window-<app>.png`: the window as it opens, before trust;
  * - `page-<app>.png`: the whole runbook once trusted, the window as tall as it;
- * - `NN-<app>.png`: each outermost block, in page order, once trusted;
+ * - `NN-<app>.png`: each outermost block, in page order, once trusted, in
+ *   that tall window, so a block taller than the window shows whole;
  * - `index.html`: each pair side by side.
  *
  * Presses, such as `1:Run,3:Check`, press a block's button in both apps
@@ -184,17 +185,19 @@ async function shoot(page: Page, app: App, { out, theme, presses }: Request): Pr
 
   const blocks = await markBlocks(page, drawn.block)
   await pressAll(page, presses)
-  for (let index = 1; index <= blocks; index++)
-    await page
-      .locator(`[data-look="${index}"]`)
-      .screenshot({ path: path.join(out, `${String(index).padStart(2, "0")}-${app}.png`) })
 
+  // The window grows to hold the whole runbook before any block is shot: a
+  // block taller than the window, in the pane that scrolls, would be cut.
   const overflow = await overflowOf(page, drawn.runbook)
   await page.setViewportSize({
     width: WINDOW.width,
     height: Math.min(TALLEST, WINDOW.height + Math.max(0, overflow)),
   })
   await page.waitForTimeout(SETTLE_MILLIS)
+  for (let index = 1; index <= blocks; index++)
+    await page
+      .locator(`[data-look="${index}"]`)
+      .screenshot({ path: path.join(out, `${String(index).padStart(2, "0")}-${app}.png`) })
   await page.screenshot({ path: path.join(out, `page-${app}.png`) })
   return blocks
 }
