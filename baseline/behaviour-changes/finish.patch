@@ -1,5 +1,5 @@
 diff --git a/testdata/feature-demos/finish/runbook.mdx b/testdata/feature-demos/finish/runbook.mdx
-index 106ae749..5538c826 100644
+index 106ae749..426ab46d 100644
 --- a/testdata/feature-demos/finish/runbook.mdx
 +++ b/testdata/feature-demos/finish/runbook.mdx
 @@ -6,11 +6,11 @@ When you click **Finish**, it runs an optional final check. If the check passes,
@@ -16,9 +16,11 @@ index 106ae749..5538c826 100644
      title="Get ready to finish"
      successMessage="Ready!"
  />
-@@ -21,7 +21,7 @@ The final check passes only once the setup block has run. Try clicking **Finish*
+@@ -20,8 +20,9 @@ This block exports `DEMO_READY=true`. The environment carries forward to later b
+ The final check passes only once the setup block has run. Try clicking **Finish** before running it to see a failed check.
  
  <Finish
++    title="Finish this runbook"
      id="finish"
 -    command='test "$DEMO_READY" = true'
 +    command='test -f .demo-ready'
