@@ -19,7 +19,9 @@
  *
  * Presses, such as `1:Run,3:Check`, press a block's button in both apps
  * once trusted, in that order: the block at that place on the page, the
- * button by its whole name. The screenshots then show what the runs did.
+ * button by its whole name. Where the apps name it differently, the press
+ * gives both, as `2:Check|Check the tools`. The screenshots then show what
+ * the runs did.
  *
  * Blocks pair up by their order on the page, of those it shows: one on a
  * chapter not shown is left out. Where the two apps draw a different number
@@ -155,12 +157,17 @@ function overflowOf(page: Page, selector: string): Promise<number> {
   }, selector)
 }
 
-/** Presses each button `presses` names, in order, each in its block, and lets the page settle after each. */
+/**
+ * Presses each button `presses` names, in order, each in its block, and lets
+ * the page settle after each. A name with `|` names the button in either app.
+ */
 async function pressAll(page: Page, presses: ReadonlyArray<Press>): Promise<void> {
   for (const { block, button } of presses) {
-    await page
-      .locator(`[data-look="${block}"]`)
-      .getByRole("button", { name: button, exact: true })
+    const scope = page.locator(`[data-look="${block}"]`)
+    await button
+      .split("|")
+      .map((name) => scope.getByRole("button", { name, exact: true }))
+      .reduce((either, next) => either.or(next))
       .first()
       .click()
     await page.waitForTimeout(SETTLE_MILLIS)
