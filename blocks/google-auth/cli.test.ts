@@ -5,11 +5,13 @@ import * as os from "node:os"
 import * as nodePath from "node:path"
 
 // GoogleAuth's testdata through the `runbooks test` entry point, as an author
-// runs it: the real registry, a real bash, the real file system. Each
-// folder's runbook_test.yml says which blocks show an error. The test runs
-// with only PATH from this process's environment, and a home and a
-// temporary folder of its own, so no Google variable or gcloud
-// configuration of the person's reaches it.
+// runs it: the real registry, the fake Google provider the entry point signs
+// in with (blocks/fakes.ts), a real bash, the real file system. Each
+// folder's runbook_test.yml says which blocks sign in, which are skipped
+// with nothing to find, and which show an error. The test runs with only
+// PATH from this process's environment, and a home and a temporary folder
+// of its own, so no Google variable or gcloud configuration of the
+// person's reaches it.
 
 const MAIN = nodePath.resolve(import.meta.dirname, "../../packages/cli/src/main.ts")
 const TESTDATA = nodePath.join(import.meta.dirname, "testdata")
@@ -38,7 +40,7 @@ const runbooksTest = (runbook: string) => {
 }
 
 describe("runbooks test, on GoogleAuth's testdata", () => {
-  const RUNBOOKS = ["misconfigured"]
+  const RUNBOOKS = ["detect", "misconfigured", "sign-in", "values"]
 
   it("finds its runbooks", () => {
     expect(nodeFs.readdirSync(TESTDATA).sort()).toEqual(RUNBOOKS)
