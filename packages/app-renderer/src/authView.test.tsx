@@ -246,6 +246,28 @@ describe("the common auth view", () => {
     expect(Object.values(fields).map((value) => Redacted.value(value))).toEqual(["one", "two"])
   })
 
+  it("draws a field's new default once the engine sends one, and keeps what the person typed over a default", async () => {
+    // A block's props fill from a form: its Submit sends the methods again, with new defaults.
+    const block = lived({ _tag: "SignedOut", methods: [CREDENTIALS, SSO], defaultMethod: "sso" })
+    await userEvent.setup().type(screen.getByLabelText("SSO Region"), "eu-north-1")
+    block.move({
+      _tag: "SignedOut",
+      methods: [
+        CREDENTIALS,
+        {
+          ...SSO,
+          defaults: { ssoStartUrl: "https://other-org.awsapps.com/start", ssoRegion: "us-east-2" },
+        },
+      ],
+      defaultMethod: "sso",
+    })
+    expect(screen.getByLabelText(/SSO Start URL/)).toHaveProperty(
+      "value",
+      "https://other-org.awsapps.com/start",
+    )
+    expect(screen.getByLabelText("SSO Region")).toHaveProperty("value", "eu-north-1")
+  })
+
   it("leaves a field the person left blank out of the sign-in", async () => {
     const sent = drawn({ _tag: "SignedOut", methods: METHODS, defaultMethod: "credentials" })
     const user = userEvent.setup()

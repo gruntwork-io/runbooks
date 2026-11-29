@@ -11,6 +11,9 @@
  * cancelled, or expires and is signed out comes back to SignedOut, which
  * draws the tabs anew from them. The engine's `defaultMethod` is the tab
  * until the person chooses one, or once a SignedOut no longer offers theirs.
+ * A field the person has not typed in shows its method's default, the one
+ * the engine last sent: a block's props fill from forms, so a form's Submit
+ * may send another.
  *
  * Secrets travel one way. A secret field is a password input the page
  * holds nothing of: its value goes into the sign-in action as a Redacted,
@@ -287,22 +290,23 @@ function SignIn({
         className="form"
         onSubmit={submit}
       >
-        {method.fields.map((field) => (
-          <Field
-            key={field.name}
-            id={`${id}-${method.name}-${field.name}`}
-            field={field}
-            value={
-              field.secret
-                ? undefined
-                : (typed.get(method.name)?.get(field.name) ??
-                  (Object.hasOwn(method.defaults, field.name)
-                    ? method.defaults[field.name]
-                    : undefined))
-            }
-            keep={(text) => keep(method.name, field.name, text)}
-          />
-        ))}
+        {method.fields.map((field) => {
+          const fallback = Object.hasOwn(method.defaults, field.name)
+            ? method.defaults[field.name]
+            : undefined
+          return (
+            <Field
+              // A control takes its value once, so a new default draws a new one.
+              key={JSON.stringify([field.name, fallback ?? null])}
+              id={`${id}-${method.name}-${field.name}`}
+              field={field}
+              value={
+                field.secret ? undefined : (typed.get(method.name)?.get(field.name) ?? fallback)
+              }
+              keep={(text) => keep(method.name, field.name, text)}
+            />
+          )
+        })}
         {(method.oneOf ?? []).map((group) => (
           <p
             key={group.join()}
