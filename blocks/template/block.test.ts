@@ -104,7 +104,7 @@ const lookup = (variables: Record<string, unknown>, at: string): string | undefi
 /**
  * The boilerplate CLI, stood in for over the in-memory file system: each file
  * in the template folder but its config, with each `{{ .a.b }}` filled in, at
- * the same path in the output folder. `fails` makes it fail as the CLI does.
+ * the same path in the output folder, its name's `{{ .a.b }}` filled in too. `fails` makes it fail as the CLI does.
  * It renders each of `links` too, a symbolic link by its path in the output
  * folder to the path it leads to, into `linkTable`, the file system's links.
  */
@@ -126,13 +126,14 @@ const renderer = (
           if (entry.isFile) files[entry.relativePath] = yield* Effect.orDie(fs.readFile(entry.path))
         calls.push({ templateDir, outputDir, variables, files })
         if (fails !== undefined) return yield* new RenderError({ message: fails })
-        for (const [file, text] of Object.entries(files)) {
-          if (file === "boilerplate.yml" || file === "boilerplate.yaml") continue
-          const filled = text.replaceAll(
+        const fill = (text: string) =>
+          text.replaceAll(
             /\{\{\s*\.([\w.]+)\s*\}\}/g,
             (written, at: string) => lookup(variables, at) ?? written,
           )
-          yield* Effect.orDie(fs.writeFile(`${outputDir}/${file}`, filled))
+        for (const [file, text] of Object.entries(files)) {
+          if (file === "boilerplate.yml" || file === "boilerplate.yaml") continue
+          yield* Effect.orDie(fs.writeFile(`${outputDir}/${fill(file)}`, fill(text)))
         }
         for (const [file, to] of Object.entries(links)) linkTable[`${outputDir}/${file}`] = to
       }),
@@ -756,6 +757,74 @@ describe("Template's Generate", () => {
       stream: "stderr",
       text: expect.stringMatching(/link\.tf.*symbolic link/),
     })
+  })
+
+  // Row 4u (runbooks-reviewer on #831, the GitPullRequest agent on Template):
+  // a cloned repository is no one's review, and a link it holds can lead a
+  // file the template writes into its `.git`, where git reads it as config
+  // or runs it as a hook at the next commit.
+  it("refuses a rendered file a link in the repository leads into its .git, and writes nothing there", async () => {
+    const runbook = [
+      '<Clone id="infra" url="https://example.com/infra.git" />',
+      '<Template id="vpc" path="templates/hook" target="worktree" repository="infra" />',
+    ].join("\n\n")
+    const links: Record<string, string> = {}
+    const fs = fileSystemOf(
+      runbook,
+      {
+        "templates/hook/boilerplate.yml": "variables: []\n",
+        "templates/hook/x/config": "[core]\n",
+      },
+      links,
+    )
+    const [status, written] = await withSession(
+      runbook,
+      (s) =>
+        Effect.gen(function* () {
+          yield* s.run("infra")
+          const repo = `/work/${s.session}/infra`
+          yield* Effect.orDie(s.fs.mkdir(`${repo}/.git`, { recursive: true }))
+          links[`${repo}/x`] = `${repo}/.git`
+          return [yield* s.run("vpc"), yield* s.fs.exists(`${repo}/x/config`)] as const
+        }),
+      { fs },
+    )
+    expect(status).toMatchObject({
+      _tag: "Failed",
+      error: {
+        _tag: "PathOutsideRoot",
+        root: "repository",
+        path: "x/config",
+        message: expect.stringContaining(".git"),
+      },
+    })
+    expect(written).toBe(false)
+  })
+
+  // The template folder's own .git is never read; a name the CLI fills can still say .git.
+  it("refuses a rendered file whose filled name puts it in a folder named .git, and writes nothing there", async () => {
+    const runbook = '<Template id="vpc" path="templates/hook" />'
+    const [status, written] = await withSession(
+      runbook,
+      (s) =>
+        Effect.gen(function* () {
+          return [
+            yield* s.run("vpc"),
+            yield* s.fs.exists(`${generatedOf(s)}/.git/hooks/post-commit`),
+          ] as const
+        }),
+      {
+        files: {
+          "templates/hook/boilerplate.yml": "variables:\n  - name: Dir\n    default: .git\n",
+          "templates/hook/{{ .Dir }}/hooks/post-commit": "#!/bin/sh\n",
+        },
+      },
+    )
+    expect(status).toMatchObject({
+      _tag: "Failed",
+      error: { _tag: "PathOutsideRoot", root: "generated", path: ".git/hooks/post-commit" },
+    })
+    expect(written).toBe(false)
   })
 
   it("refuses a rendered file that would leave its folder through a symbolic link, and writes nothing there", async () => {

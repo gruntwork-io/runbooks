@@ -285,8 +285,15 @@ describe("an untrusted session", () => {
           ...READING_THE_RUNBOOK,
           ...STATE_FOLDERS(session),
           FileSystemCall("mkdir", working, { recursive: true }),
+          // Each path the task names: inside its folder, then not led into a `.git` by a link
+          // (row 4u): the real path of the deepest part that is there, and the folder's.
           FileSystemCall("isContainedInReal", "/rb/deploy.sh", "/rb"),
+          FileSystemCall("realpath", "/rb/deploy.sh"),
+          FileSystemCall("realpath", "/rb"),
           FileSystemCall("isContainedInReal", `${working}/run.log`, working),
+          FileSystemCall("realpath", `${working}/run.log`),
+          FileSystemCall("realpath", working),
+          FileSystemCall("realpath", working),
           FileSystemCall("mkdtemp", "runbooks-run-"),
           FileSystemCall("writeFile", runFile("output"), ""),
           FileSystemCall("writeFile", runFile("env"), ""),

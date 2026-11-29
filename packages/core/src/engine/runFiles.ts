@@ -29,6 +29,7 @@ import path from "node:path"
 import { Data, Effect, Redacted, type Scope, Stream } from "effect"
 import { TaskFailed } from "@runbooks/blocks-core/contract"
 import { envNameProblem } from "../document/document.ts"
+import { gitFolderPartReal } from "../domain/git/git-folder.ts"
 import { FileSystem, type WalkEntry } from "../services/FileSystem.ts"
 import { RUN_ENV_LIMITS, utf8Bytes, variableBytes } from "./env.ts"
 import { type FileChange, LIMITS } from "./protocol.ts"
@@ -318,6 +319,12 @@ export const copyGenerated = (
         if (!(yield* fs.isContainedInReal(to, generated)))
           return yield* new TaskFailed({
             message: `Runbooks did not copy ${entry.relativePath} from $GENERATED_FILES: its place in the generated folder leads outside it.`,
+          })
+        // A file named into `.git`, or led there by a link a repository cloned into the folder holds.
+        const intoGit = yield* gitFolderPartReal(fs, to, generated)
+        if (intoGit !== undefined)
+          return yield* new TaskFailed({
+            message: `Runbooks did not copy ${entry.relativePath} from $GENERATED_FILES: it would be written into ${intoGit}, which git reads as a repository's own folder.`,
           })
         if (entry.isDirectory) return yield* fs.mkdir(to, { recursive: true })
         const existed = yield* fs.exists(to)
