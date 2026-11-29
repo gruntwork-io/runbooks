@@ -5,9 +5,10 @@ import { Effect, Layer, Redacted, Result, Schema } from "effect"
 import type { BlockId, Instruction } from "@runbooks/blocks-core/contract"
 import {
   type AnyBlock,
+  blocksOf,
   isAlias,
   registryProblems,
-  resolveTag,
+  resolveNode,
 } from "@runbooks/blocks-core/registry"
 import type { BlockNode, TreeNode } from "@runbooks/core/document/document"
 import { loadRunbook } from "@runbooks/core/document/load"
@@ -86,7 +87,7 @@ async function testdataBlocks(): Promise<ReadonlyArray<TestdataBlock>> {
     )
     if (loaded._tag !== "Parsed") continue
     for (const node of loaded.document.blocks) {
-      const block = resolveTag(registry, node.tag)?.block
+      const block = resolveNode(registry, node)?.block
       if (block === undefined || node.props === undefined) continue
       const files = new Map(
         block.runbookFiles(node.props).flatMap((named) => {
@@ -100,12 +101,20 @@ async function testdataBlocks(): Promise<ReadonlyArray<TestdataBlock>> {
   return found
 }
 
+/** Every block of `classes` in the registry, by name: a chooser's variants each. */
+const namesOf = (classes: ReadonlyArray<AnyBlock["class"]>) =>
+  Object.entries(registry)
+    .flatMap(([tag, entry]) =>
+      isAlias(entry)
+        ? []
+        : blocksOf(registry, tag).flatMap((block) =>
+            classes.includes(block.class) ? [block.name] : [],
+          ),
+    )
+    .sort()
+
 /** Every task and credential block in the registry, by name. */
-const INSTRUCTED = Object.values(registry)
-  .flatMap((entry) =>
-    !isAlias(entry) && (entry.class === "task" || entry.class === "credential") ? [entry.name] : [],
-  )
-  .sort()
+const INSTRUCTED = namesOf(["task", "credential"])
 
 describe("every block's instruction", () => {
   it("shows no value it reads, for each task and credential block in each block's testdata", async () => {
@@ -167,9 +176,7 @@ const typesOf = (node: TreeNode | undefined): unknown =>
     : { type: node.type, children: ("children" in node ? (node.children ?? []) : []).map(typesOf) }
 
 /** Every credential block in the registry, by name. */
-const CREDENTIAL = Object.values(registry)
-  .flatMap((entry) => (!isAlias(entry) && entry.class === "credential" ? [entry.name] : []))
-  .sort()
+const CREDENTIAL = namesOf(["credential"])
 
 /** Whether a props schema is a struct's (a schema is a function with `fields`), whose fields the test fills one at a time. */
 const isStruct = (

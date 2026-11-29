@@ -1,6 +1,7 @@
 /**
  * The registry's types and the checks on it. The registry itself is
- * `blocks/index.ts`: one re-export per block or alias, named by its MDX tag,
+ * `blocks/index.ts`: one re-export per block, alias or chooser, named by its
+ * MDX tag,
  *
  *   export { command as Command } from "./command/block.ts"
  *
@@ -11,6 +12,7 @@ import { Schema } from "effect"
 import type {
   Alias,
   BlockClass,
+  Chooser,
   CredentialBlock,
   DisplayBlock,
   FormBlock,
@@ -29,37 +31,51 @@ export type AnyBlock =
   | TaskBlock<any, any, any, any, any>
   | CredentialBlock<any, any>
 
-/** What a registry line names: a block, or an alias of one. */
-export type Entry = AnyBlock | Alias<any>
+/** A chooser of blocks of any class (`Chooser`). */
+export type AnyChooser = Chooser<ReadonlyArray<AnyBlock>>
+
+/** What a registry line names: a block, an alias of one, or a chooser of blocks. */
+export type Entry = AnyBlock | Alias<any> | AnyChooser
 
 /** MDX tag to entry. */
 export type Registry = { readonly [tag: string]: Entry }
 
-export const isAlias = (entry: Entry): entry is Alias<unknown> => !("class" in entry)
+export const isAlias = (entry: Entry): entry is Alias<unknown> => "of" in entry
 
-/** The decoded props of a block or alias. */
+export const isChooser = (entry: Entry): entry is AnyChooser => "variants" in entry
+
+/** The decoded props of a block or alias, or of any of a chooser's variants. */
 export type PropsOf<E> = E extends { readonly props: Schema.Codec<infer P, unknown> }
   ? P
   : E extends Alias<infer P>
     ? P
-    : never
+    : E extends { readonly variants: ReadonlyArray<infer V> }
+      ? PropsOf<V>
+      : never
 
-/** The props a block's view gets: a display block's own; another block's shown props (`ShownProps`), none when it shows none. */
-export type ViewPropsOf<B> = B extends { readonly class: "display" }
-  ? PropsOf<B>
-  : B extends { readonly shown?: { readonly props: ReadonlyArray<string> } }
-    ? Pick<PropsOf<B>, NonNullable<B["shown"]>["props"][number] & keyof PropsOf<B>>
-    : never
+/** The props a block's view gets: a display block's own; another block's shown props (`ShownProps`), none when it shows none; any of a chooser's variants'. */
+export type ViewPropsOf<B> = B extends { readonly variants: ReadonlyArray<infer V> }
+  ? ViewPropsOf<V>
+  : B extends { readonly class: "display" }
+    ? PropsOf<B>
+    : B extends { readonly shown?: { readonly props: ReadonlyArray<string> } }
+      ? Pick<PropsOf<B>, NonNullable<B["shown"]>["props"][number] & keyof PropsOf<B>>
+      : never
 
-/** The tags that name a block, not an alias. */
+/** The tags that name a block or a chooser, not an alias. */
 export type BlockTags<R extends Registry> = {
-  [T in keyof R]: R[T] extends AnyBlock ? T : never
+  [T in keyof R]: R[T] extends AnyBlock | AnyChooser ? T : never
 }[keyof R] &
   string
 
-/** The tags of `R`'s blocks of class `C`. */
+/** The variants of `E`, a block or a chooser: the block itself, or each of the chooser's. */
+type VariantsOf<E> = E extends { readonly variants: ReadonlyArray<infer V> } ? V : E
+
+/** The tags of `R`'s blocks of class `C`, and of its choosers with a variant of class `C`. */
 export type TagsOfClass<R extends Registry, C extends BlockClass> = {
-  [T in BlockTags<R>]: R[T] extends { readonly class: C } ? T : never
+  [T in BlockTags<R>]: [Extract<VariantsOf<R[T]>, { readonly class: C }>] extends [never]
+    ? never
+    : T
 }[BlockTags<R>]
 
 /**
@@ -69,7 +85,11 @@ export type TagsOfClass<R extends Registry, C extends BlockClass> = {
  * it does.
  */
 export type ServicesOf<R extends Registry> = {
-  [T in BlockTags<R>]: R[T] extends TaskBlock<any, any, infer S, any, any> ? S : never
+  [T in BlockTags<R>]: VariantsOf<R[T]> extends infer V
+    ? V extends TaskBlock<any, any, infer S, any, any>
+      ? S
+      : never
+    : never
 }[BlockTags<R>]
 
 /** A tag resolved to its block, with the props an alias locks. */
@@ -81,14 +101,62 @@ export interface Resolved {
   readonly locked: Readonly<Record<string, unknown>>
 }
 
-/** The block a tag names, through an alias if need be. `undefined` for an unknown tag. */
-export function resolveTag(registry: Registry, tag: string): Resolved | undefined {
+/**
+ * The block `tag` names, through an alias if need be, and a chooser's
+ * variant by `pick`. Undefined for an unknown tag, an alias of anything but
+ * a block, and a chooser `pick` finds no variant of.
+ */
+function resolve(
+  registry: Registry,
+  tag: string,
+  pick: (chooser: AnyChooser) => AnyBlock | undefined,
+): Resolved | undefined {
   if (!Object.hasOwn(registry, tag)) return undefined
   const entry = registry[tag]!
+  if (isChooser(entry)) {
+    const block = pick(entry)
+    return block === undefined ? undefined : { tag, block, locked: {} }
+  }
   if (!isAlias(entry)) return { tag, block: entry, locked: {} }
   const target = Object.hasOwn(registry, entry.of) ? registry[entry.of] : undefined
-  if (target === undefined || isAlias(target)) return undefined
+  if (target === undefined || isAlias(target) || isChooser(target)) return undefined
   return { tag, block: target, locked: entry.locked as Readonly<Record<string, unknown>> }
+}
+
+/**
+ * The block a tag names as the parser reads it: a chooser's variant is the
+ * one its `choose` picks from `written`, each prop as the author wrote it.
+ * `undefined` for an unknown tag.
+ */
+export function resolveTag(
+  registry: Registry,
+  tag: string,
+  written: Readonly<Record<string, unknown>>,
+): Resolved | undefined {
+  return resolve(registry, tag, (chooser) => chooser.choose(written))
+}
+
+/**
+ * The block a parsed block is (`BlockNode`), by its tag and the class the
+ * parser recorded: a chooser's variant of that class. Everything after the
+ * parser resolves a block by this, so only the parser reads the props as
+ * written.
+ */
+export function resolveNode(
+  registry: Registry,
+  node: { readonly tag: string; readonly class: BlockClass },
+): Resolved | undefined {
+  return resolve(registry, node.tag, (chooser) =>
+    chooser.variants.find((variant) => variant.class === node.class),
+  )
+}
+
+/** Every block `tag` may name: a block, an alias's block, or each of a chooser's variants. */
+export function blocksOf(registry: Registry, tag: string): ReadonlyArray<AnyBlock> {
+  const entry = Object.hasOwn(registry, tag) ? registry[tag] : undefined
+  if (entry !== undefined && isChooser(entry)) return entry.variants
+  const resolved = resolve(registry, tag, () => undefined)
+  return resolved === undefined ? [] : [resolved.block]
 }
 
 /**
@@ -126,6 +194,42 @@ export function viewPropsSchema(block: AnyBlock): Schema.Codec<unknown, unknown>
   return Schema.Struct(Object.fromEntries(shown))
 }
 
+/** What is wrong with `block`, the block `tag` names or one of its variants. */
+function blockProblems(tag: string, block: AnyBlock): ReadonlyArray<string> {
+  const problems: string[] = []
+  if (block.class === "display" && block.page !== undefined) {
+    if (block.children.kind !== "markdown")
+      problems.push(`${tag}: is a page, so its markdown children are the page`)
+    if (!/^[a-z]+(?: [a-z]+)*$/.test(block.page.noun))
+      problems.push(`${tag}: a page's noun is lower-case words, as "chapter"`)
+  } else if (block.class === "task") {
+    const provides = block.provides.includes("repository")
+    if (provides && block.repository === undefined)
+      problems.push(`${tag}: provides repository, so it names the path it makes it in`)
+    if (!provides && block.repository !== undefined)
+      problems.push(`${tag}: names a repository path, but does not provide repository`)
+  }
+  if (block.class !== "display" && block.shown !== undefined && !isStruct(block.props))
+    problems.push(`${tag}: shows props, but its props schema is no struct to pick them from`)
+  return problems
+}
+
+/** What is wrong with a chooser's variants (`Chooser`). */
+function chooserProblems(tag: string, chooser: AnyChooser): ReadonlyArray<string> {
+  const problems: string[] = []
+  if (chooser.variants.length < 2) problems.push(`${tag}: a chooser has two or more variants`)
+  const classes = new Set<BlockClass>()
+  for (const variant of chooser.variants) {
+    if (variant.name !== tag)
+      problems.push(`${tag}: its ${variant.class} variant is named ${variant.name}`)
+    if (classes.has(variant.class))
+      problems.push(`${tag}: two of its variants are ${variant.class} blocks`)
+    classes.add(variant.class)
+    problems.push(...blockProblems(`${tag} (${variant.class})`, variant))
+  }
+  return problems
+}
+
 /** What is wrong with a registry. Empty when nothing is. */
 export function registryProblems(registry: Registry): ReadonlyArray<string> {
   return Object.entries(registry).flatMap(([tag, entry]) => {
@@ -139,21 +243,9 @@ export function registryProblems(registry: Registry): ReadonlyArray<string> {
       if (target === undefined)
         problems.push(`${tag}: aliases ${entry.of}, which is not in the registry`)
       else if (isAlias(target)) problems.push(`${tag}: aliases ${entry.of}, which is an alias`)
-    } else if (entry.class === "display" && entry.page !== undefined) {
-      if (entry.children.kind !== "markdown")
-        problems.push(`${tag}: is a page, so its markdown children are the page`)
-      if (!/^[a-z]+(?: [a-z]+)*$/.test(entry.page.noun))
-        problems.push(`${tag}: a page's noun is lower-case words, as "chapter"`)
-    } else if (entry.class === "task") {
-      const provides = entry.provides.includes("repository")
-      if (provides && entry.repository === undefined)
-        problems.push(`${tag}: provides repository, so it names the path it makes it in`)
-      if (!provides && entry.repository !== undefined)
-        problems.push(`${tag}: names a repository path, but does not provide repository`)
-    }
-    if (!isAlias(entry) && entry.class !== "display" && entry.shown !== undefined)
-      if (!isStruct(entry.props))
-        problems.push(`${tag}: shows props, but its props schema is no struct to pick them from`)
+      else if (isChooser(target)) problems.push(`${tag}: aliases ${entry.of}, which is a chooser`)
+    } else if (isChooser(entry)) problems.push(...chooserProblems(tag, entry))
+    else problems.push(...blockProblems(tag, entry))
     return problems
   })
 }

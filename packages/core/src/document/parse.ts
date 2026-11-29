@@ -19,6 +19,7 @@ import {
 import {
   type AnyBlock,
   type Registry,
+  resolveNode,
   resolveTag,
   shownPropsOf,
 } from "@runbooks/blocks-core/registry"
@@ -358,7 +359,7 @@ class Parse {
   private envNameConflicts(blocks: ReadonlyArray<BlockNode>, edges: ReadonlyArray<Edge>): void {
     const byIndex = new Map(blocks.map((node) => [node.index, node]))
     const envNamesOf = (node: BlockNode) => {
-      const block = resolveTag(this.registry, node.tag)?.block
+      const block = resolveNode(this.registry, node)?.block
       return block?.class === "credential" ? block.envNames : []
     }
     for (const reader of blocks) {
@@ -594,7 +595,7 @@ class Parse {
 
   private block(node: MdxNode, tag: string): TreeNode[] {
     const span = spanOf(node)
-    const resolved = resolveTag(this.registry, tag)
+    const resolved = resolveTag(this.registry, tag, this.asWritten(node))
     if (resolved === undefined) {
       const suggestion = nearest(tag, Object.keys(this.registry))
       this.error(
@@ -785,6 +786,22 @@ class Parse {
   }
 
   /** The props as written, in order. A later duplicate wins, as in JSX. */
+  /**
+   * Each prop as written, by name, for a chooser to pick a variant by
+   * (`Chooser.choose`): the value `written` reads, without its checks,
+   * which report against the chosen block.
+   */
+  private asWritten(node: MdxNode): Readonly<Record<string, unknown>> {
+    const props: Record<string, unknown> = {}
+    for (const attribute of node.attributes ?? []) {
+      if (attribute.type !== "mdxJsxAttribute" || !attribute.name) continue
+      if (this.refused.has(attribute)) continue
+      const value = attributeValue(attribute.value)
+      if (value !== undefined) props[attribute.name] = value
+    }
+    return props
+  }
+
   private written(node: MdxNode, tag: string, index: number): Map<string, Written> {
     const written = new Map<string, Written>()
     for (const attribute of node.attributes ?? []) {
@@ -1042,7 +1059,7 @@ class Parse {
         continue
       }
       const nested = typeof node["index"] === "number" ? this.blocks[node["index"]] : undefined
-      const resolved = nested === undefined ? undefined : resolveTag(this.registry, nested.tag)
+      const resolved = nested === undefined ? undefined : resolveNode(this.registry, nested)
       if (resolved !== undefined && provides(resolved.block, "values")) return nested
     }
     return undefined

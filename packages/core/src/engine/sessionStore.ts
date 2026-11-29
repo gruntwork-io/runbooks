@@ -23,7 +23,7 @@
 import { Clock, Context, DateTime, Effect, Layer, Option, Redacted, Schema } from "effect"
 import { type BlockId, TaskError } from "@runbooks/blocks-core/contract"
 import { FieldValue } from "@runbooks/blocks-core/form"
-import { type Registry, resolveTag } from "@runbooks/blocks-core/registry"
+import { type Registry, resolveNode } from "@runbooks/blocks-core/registry"
 import { Outcome } from "@runbooks/blocks-core/status"
 import { Target } from "../credential/provider.ts"
 import { ContentHash, type RunbookDocument } from "../document/document.ts"
@@ -244,7 +244,7 @@ export function fileHashesOf(
     document.blocks.flatMap((node) => {
       if (node.id === undefined || seen.has(node.id)) return []
       seen.add(node.id)
-      const block = node.errors.length > 0 ? undefined : resolveTag(registry, node.tag)?.block
+      const block = node.errors.length > 0 ? undefined : resolveNode(registry, node)?.block
       const files = block?.runbookFiles(node.props) ?? []
       const hashes = files.flatMap((file) => {
         const hash = document.hash.files[file]

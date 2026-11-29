@@ -80,7 +80,7 @@ import {
   type AnyBlock,
   markdownPropsOf,
   type Registry,
-  resolveTag,
+  resolveNode,
   shownPropsOf,
   viewPropsSchema,
 } from "@runbooks/blocks-core/registry"
@@ -487,7 +487,7 @@ const readBlocks = Effect.fnUntraced(function* (
   texts: ReadonlyMap<number, RunbookTexts>,
 ) {
   const read = yield* Effect.forEach(document.blocks, (node): Effect.Effect<BlockRead> => {
-    const block = node.errors.length > 0 ? undefined : resolveTag(registry, node.tag)?.block
+    const block = node.errors.length > 0 ? undefined : resolveNode(registry, node)?.block
     const none: BlockRead = { node, form: Option.none(), props: Option.none() }
     switch (block?.class) {
       // The parser found errors in it: the block is Misconfigured, and nothing more is read.
@@ -668,7 +668,7 @@ const openError = (
 
 /** The registry block a node's tag resolves to. */
 function blockOf(node: BlockNode, registry: Registry): AnyBlock {
-  const block: AnyBlock | undefined = resolveTag(registry, node.tag)?.block
+  const block: AnyBlock | undefined = resolveNode(registry, node)?.block
   // The parser resolved this tag against the same registry, so it resolves here.
   if (block === undefined) throw new Error(`<${node.tag}> does not resolve to a block`)
   return block
@@ -879,7 +879,7 @@ function slotsOf(document: RunbookDocument, registry: Registry): ReadonlyArray<S
  */
 function walkedBy(node: BlockNode, registry: Registry): ReadonlySet<BlockId> {
   if (node.class !== "credential" || node.errors.length > 0) return new Set()
-  const block: AnyBlock | undefined = resolveTag(registry, node.tag)?.block
+  const block: AnyBlock | undefined = resolveNode(registry, node)?.block
   // The parser resolved this tag against the same registry, so it resolves here.
   if (block?.class !== "credential")
     throw new Error(`<${node.tag}> does not resolve to a credential block`)
@@ -897,7 +897,7 @@ function credentialSlotsOf(
 ): ReadonlyArray<CredentialSlot> {
   return slots.flatMap(({ node, index, id }) => {
     if (node.class !== "credential" || node.errors.length > 0) return []
-    const block: AnyBlock | undefined = resolveTag(registry, node.tag)?.block
+    const block: AnyBlock | undefined = resolveNode(registry, node)?.block
     // The parser resolved this tag against the same registry, so it resolves here.
     if (block?.class !== "credential")
       throw new Error(`<${node.tag}> does not resolve to a credential block`)
@@ -915,7 +915,7 @@ function credentialSlotsOf(
 
 function formOutputsOf(node: BlockNode, registry: Registry): FormOutputDecls {
   if (node.class !== "form" || node.errors.length > 0) return {}
-  const block: AnyBlock | undefined = resolveTag(registry, node.tag)?.block
+  const block: AnyBlock | undefined = resolveNode(registry, node)?.block
   // The parser resolved this tag against the same registry, so it resolves here.
   if (block?.class !== "form") throw new Error(`<${node.tag}> does not resolve to a form block`)
   return block.outputs(node.props)
@@ -923,7 +923,7 @@ function formOutputsOf(node: BlockNode, registry: Registry): FormOutputDecls {
 
 function runnableOf(node: BlockNode, registry: Registry): Option.Option<Runnable> {
   if (node.class !== "task" || node.errors.length > 0) return Option.none()
-  const block: AnyBlock | undefined = resolveTag(registry, node.tag)?.block
+  const block: AnyBlock | undefined = resolveNode(registry, node)?.block
   // The parser resolved this tag against the same registry, so it resolves here.
   if (block?.class !== "task") throw new Error(`<${node.tag}> does not resolve to a task block`)
   return Option.some({
@@ -3075,7 +3075,7 @@ export const makeSession = Effect.fnUntraced(function* (options: {
   const pathsOf = (slot: Slot): ReadonlyArray<RunbookPath> =>
     slot.node.props === undefined
       ? []
-      : (resolveTag(registry, slot.node.tag)?.block.runbookFiles(slot.node.props) ?? [])
+      : (resolveNode(registry, slot.node)?.block.runbookFiles(slot.node.props) ?? [])
 
   /**
    * Sets each block's `filesOnDisk` from the files the session holds and

@@ -32,7 +32,7 @@ import {
 import type { Rpc } from "effect/rpc"
 import { BlockId } from "@runbooks/blocks-core/contract"
 import type { FieldValue } from "@runbooks/blocks-core/form"
-import { type Registry, resolveTag, type ServicesOf } from "@runbooks/blocks-core/registry"
+import { type Registry, resolveNode, type ServicesOf } from "@runbooks/blocks-core/registry"
 import type { CredentialProviders } from "@runbooks/core/credential/provider"
 import type { BlockNode, RunbookDocument } from "@runbooks/core/document/document"
 import { serveEngine } from "@runbooks/core/handlers"
@@ -374,7 +374,7 @@ function fieldOfOutput(
   registry: Registry,
   node: BlockNode | undefined,
 ): (output: string) => string {
-  const block = node === undefined ? undefined : resolveTag(registry, node.tag)?.block
+  const block = node === undefined ? undefined : resolveNode(registry, node)?.block
   const declared =
     block?.class === "form" && node?.props !== undefined ? block.outputs(node.props) : {}
   const fields = new Map(Object.entries(declared).map(([output, { field }]) => [output, field]))

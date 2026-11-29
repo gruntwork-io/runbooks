@@ -46,6 +46,8 @@ const RUNBOOK = [
   '<GitLogin id="git" />',
   '<Publish id="publish" command="push" />',
   '<Apply id="apply" command="apply" />',
+  '<Ask id="shown" question="Shown?" />',
+  '<Ask id="asked" question="Region?" answers={["region"]} />',
 ].join("\n\n")
 
 const document = (() => {
@@ -232,6 +234,18 @@ describe("runbook_test.yml", () => {
     expect(
       decode(withSteps("- block: publish\n  expect: skip\n  assertions: []")).message,
     ).toContain('A step for <Publish> "publish" cannot have assertions')
+  })
+
+  it("holds a chooser's step to the variant its block is", () => {
+    expect(
+      decode(withSteps("- block: asked\n  set_outputs: { region: eu-west-1 }")).message,
+    ).toBeUndefined()
+    expect(decode(withSteps("- block: asked\n  set_outputs: { zone: a }")).message).toContain(
+      '"zone"',
+    )
+    expect(
+      decode(withSteps("- block: shown\n  set_outputs: { region: eu-west-1 }")).message,
+    ).toContain('A step for <Ask> "shown" cannot have set_outputs')
   })
 
   it("keeps error_contains with config_error and missing_outputs with blocked", () => {

@@ -245,6 +245,36 @@ describe("a block's frame", () => {
     expect(gone).not.toContain("Its markdown.")
   })
 
+  it("draws a chooser's block with the view for its class, which the map holds under its name and class", () => {
+    const named =
+      (name: string): View<Schema.Json> =>
+      ({ props }) => <div className={name}>{JSON.stringify(props)}</div>
+    const drawnWith = (block: DocumentBlock) =>
+      renderToStaticMarkup(
+        <ViewsContext
+          value={{
+            Example: named("own"),
+            "Example display": named("variant"),
+            "Example form": named("form"),
+          }}
+        >
+          <Markdown
+            document={{
+              tree: { type: "root", children: [{ type: "block", index: 0, children: [] }] },
+              blocks: [block],
+            }}
+            runbook={RUNBOOK}
+            session={SESSION}
+          />
+        </ViewsContext>,
+      )
+    const shown = drawnWith(placed({ class: "display", step: false, props: { a: 1 } }))
+    expect(shown).toContain('<div class="variant">{&quot;a&quot;:1}</div>')
+    expect(shown).not.toContain('class="own"')
+    // A block of a class the map has no key for is drawn by the view under its name.
+    expect(drawnWith(placed({ props: { a: 1 } }))).toContain('<div class="own">')
+  })
+
   it("draws a misconfigured display block in the frame: its header, its description, its errors, and its markdown under them", () => {
     const shown = displayed(
       placed({

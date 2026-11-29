@@ -35,6 +35,45 @@ const brief = (problems: ReadonlyArray<ConfigError | ConfigWarning>) =>
   problems.map((p) => [p.code, p.location.span.start.line, p.message] as const)
 
 describe("parseRunbook", () => {
+  describe("a chooser's tag", () => {
+    it("parses as the variant its props as written pick, which decodes them and sets its class", () => {
+      const doc = parsed(
+        [
+          '<Ask question="Shown?" />',
+          "",
+          '<Ask id="where" question="Region?" answers={["region", "zone"]} />',
+        ].join("\n"),
+      )
+      expect(doc.blocks.map((b) => [b.tag, b.class, b.id, b.props])).toEqual([
+        ["Ask", "display", undefined, { question: "Shown?" }],
+        ["Ask", "form", "where", { question: "Region?", answers: ["region", "zone"] }],
+      ])
+    })
+
+    it("reports each problem against the variant chosen, as for any block", () => {
+      expect(
+        brief(
+          errors(
+            ['<Ask question="Region?" answers={["region"]} />', "", "<Ask question={5} />"].join(
+              "\n",
+            ),
+          ),
+        ),
+      ).toEqual([
+        [
+          "missingId",
+          1,
+          '<Ask> needs an id, such as id="deploy", so other blocks and the runbook\'s tests can name it.',
+        ],
+        ["badProp", 3, "the `question` prop of <Ask>: Expected string"],
+      ])
+      // An answers prop of another shape picks the display block, which has none.
+      expect(brief(parsed('<Ask question="Shown?" answers="region" />').warnings)).toEqual([
+        ["unknownProp", 1, "<Ask> has no `answers` prop, so it is ignored."],
+      ])
+    })
+  })
+
   it("parses blocks into nodes with decoded props, ids and lines, and the tree points at them", () => {
     const doc = parsed(
       [

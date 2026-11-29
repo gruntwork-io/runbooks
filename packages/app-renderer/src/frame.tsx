@@ -63,9 +63,15 @@
  * Classes, statuses, blockers and errors are closed sets: each switch over
  * one names every member, so a new one fails the build here.
  */
-import { Effect, type Schema } from "effect"
+import { Effect } from "effect"
 import { createContext, Fragment, type ReactNode, useContext, useState } from "react"
-import { type Hidden, type View, type ViewRequest, views } from "@runbooks/blocks/views"
+import {
+  type Hidden,
+  type JsonViews,
+  type ViewRequest,
+  variantViewKey,
+  views,
+} from "@runbooks/blocks/views"
 import {
   assetUrl,
   type BlockAction,
@@ -105,8 +111,7 @@ type TaskLabels = NonNullable<Configured["labels"]>
  * The view map, by registry block. A view draws from the props the
  * document sends (`DocumentBlock.props`), as JSON. Tests give their own.
  */
-export const ViewsContext =
-  createContext<Readonly<Partial<Record<string, View<Schema.Json>>>>>(views)
+export const ViewsContext = createContext<JsonViews>(views)
 
 /**
  * The block as it shows now: its title and description, and a display
@@ -596,7 +601,8 @@ function Body({
   readonly session: string
   readonly children: ReactNode
 }) {
-  const Own = useContext(ViewsContext)[block.block]
+  const drawn = useContext(ViewsContext)
+  const Own = drawn[variantViewKey(block)] ?? drawn[block.block]
   const assetOf = (url: string) => assetUrl(url, session)
   // A display or credential block's own view is its whole body.
   if (

@@ -2,10 +2,23 @@ import { describe, expect, expectTypeOf, it } from "bun:test"
 import { Effect, Schema, Stream } from "effect"
 import { createElement } from "react"
 import { renderToStaticMarkup } from "react-dom/server"
-import { type Alias, defineDisplay, defineForm, defineTask } from "@runbooks/blocks-core/contract"
-import { isAlias, type Registry } from "@runbooks/blocks-core/registry"
+import {
+  type Alias,
+  defineChooser,
+  defineDisplay,
+  defineForm,
+  defineTask,
+} from "@runbooks/blocks-core/contract"
+import { blocksOf, isAlias, type Registry } from "@runbooks/blocks-core/registry"
 import * as registry from "./index.ts"
-import { type View, type ViewRequest, views, type ViewsFor, viewsFromJson } from "./views.ts"
+import {
+  type View,
+  type ViewRequest,
+  variantViewKey,
+  views,
+  type ViewsFor,
+  viewsFromJson,
+} from "./views.ts"
 
 const NoteProps = Schema.Struct({ title: Schema.String })
 const ShellProps = Schema.Struct({ shell: Schema.String })
@@ -182,13 +195,71 @@ describe("a view map drawing from the props the engine sends", () => {
     >
     expect(Object.keys(viewsFromJson(aliased, loose))).toEqual(["Count"])
   })
+
+  it("gives a chooser's view the props of the variant the document names, by its class", () => {
+    const shown = defineDisplay({
+      name: "Pick",
+      since: "0.31.0",
+      class: "display",
+      props: Schema.Struct({ text: Schema.String }),
+      children: { kind: "none" },
+      references: {},
+      runbookFiles: () => [],
+      provides: [],
+      effects: [],
+    })
+    const asked = defineForm({
+      name: "Pick",
+      since: "0.31.0",
+      class: "form",
+      props: Schema.Struct({ text: Schema.String, keys: Schema.Array(Schema.NumberFromString) }),
+      children: { kind: "none" },
+      references: {},
+      runbookFiles: () => [],
+      provides: ["values"],
+      effects: [],
+      outputs: () => ({}),
+      fields: () => Effect.succeed({ fields: [], sections: [] }),
+      plugins: [],
+      shown: { props: ["text", "keys"] },
+    })
+    const picked = {
+      Pick: defineChooser({
+        name: "Pick",
+        since: "0.31.0",
+        variants: [shown, asked],
+        choose: (written) => ("keys" in written ? asked : shown),
+      }),
+    } satisfies Registry
+    const PickView: View<{ readonly text: string; readonly keys?: ReadonlyArray<number> }> = ({
+      props,
+    }) => createElement("p", null, JSON.stringify(props))
+    const map = viewsFromJson(picked, { Pick: PickView })
+    expect(Object.keys(map).sort()).toEqual(["Pick display", "Pick form"])
+    // The form's own schema decodes its keys; the display block's has none.
+    const props = { text: "Region?", keys: ["1", "2"] }
+    const viewOf = (block: {
+      readonly block: string
+      readonly class: "display" | "form" | "task"
+    }) => map[variantViewKey(block)] ?? map[block.block]
+    expect(drawnFrom(viewOf({ block: "Pick", class: "form" }), props)).toBe(
+      `<p>${JSON.stringify({ text: "Region?", keys: [1, 2] }).replaceAll('"', "&quot;")}</p>`,
+    )
+    expect(drawnFrom(viewOf({ block: "Pick", class: "display" }), props)).toBe(
+      `<p>${JSON.stringify({ text: "Region?" }).replaceAll('"', "&quot;")}</p>`,
+    )
+    expect(viewOf({ block: "Pick", class: "task" })).toBeUndefined()
+  })
 })
 
 describe("the app's view map", () => {
   it("has a view for each display block in the registry, and others only for its blocks of another class", () => {
-    const blocks = Object.entries(registry as Registry).flatMap(([tag, entry]) =>
-      isAlias(entry) ? [] : [[tag, entry.class] as const],
-    )
+    const blocks = Object.keys(registry).flatMap((tag) => {
+      const entry = (registry as Registry)[tag]!
+      return isAlias(entry)
+        ? []
+        : blocksOf(registry, tag).map((block) => [tag, block.class] as const)
+    })
     const display = blocks.flatMap(([tag, kind]) => (kind === "display" ? [tag] : []))
     expect(display.length).toBeGreaterThan(0)
     const drawn = Object.keys(views)
