@@ -192,3 +192,119 @@ export const collectOutput = (
     const exitCode = yield* proc.exitCode.pipe(Effect.timeout(timeoutMs))
     return { exitCode, lines }
   })
+
+/**
+ * How much of a process's error text Runbooks holds: its first `headLines`
+ * lines and its last `tailLines`, each cut at `lineChars`.
+ */
+export interface TextBounds {
+  readonly headLines: number
+  readonly tailLines: number
+  readonly lineChars: number
+}
+
+/**
+ * The bounds of the stderr a failure quotes (in its message, the log and
+ * the window): at most 80,000 characters, however much a process writes.
+ * A remote's own text reaches it through git (`remote:` lines), so its
+ * size is the remote's to choose.
+ *
+ *  - 40 first lines: what the process set out to do, and the first error.
+ *    git prints a failure's cause in its first few lines.
+ *  - 40 last lines: git and boilerplate end with the error that stopped
+ *    them (`fatal: ...`), which the clone hints read.
+ *  - 1,000 characters a line: a URL, a path and a message fit; git's
+ *    progress, which redraws one line with carriage returns, does not.
+ */
+export const ERROR_TEXT_BOUNDS: TextBounds = { headLines: 40, tailLines: 40, lineChars: 1_000 }
+
+/**
+ * A collector of lines that holds no more than `bounds` keeps: the first
+ * `headLines`, the last `tailLines`, and a count of the lines between them,
+ * each line cut at `lineChars`. `cut` counts what was cut from a line before
+ * it came, for a line read in pieces.
+ */
+const keepHeadAndTail = (bounds: TextBounds) => {
+  const head: string[] = []
+  const tail: string[] = []
+  let left = 0
+  return {
+    add: (line: string, cutBefore = 0): void => {
+      const kept = line.slice(0, bounds.lineChars)
+      const cut = cutBefore + line.length - kept.length
+      const shown =
+        cut === 0 ? kept : `${kept} [${cut} more ${cut === 1 ? "character" : "characters"}]`
+      if (head.length < bounds.headLines) {
+        head.push(shown)
+        return
+      }
+      tail.push(shown)
+      if (tail.length > bounds.tailLines) {
+        tail.shift()
+        left += 1
+      }
+    },
+    /** The lines kept, with one between head and tail saying how many were left out, if any. */
+    lines: (): string[] => [
+      ...head,
+      ...(left === 0 ? [] : [`[${left} ${left === 1 ? "line" : "lines"} left out]`]),
+      ...tail,
+    ],
+  }
+}
+
+/** `lines` as a failure quotes them: what keepHeadAndTail(bounds) keeps of them. */
+export const quoteLines = (
+  lines: ReadonlyArray<string>,
+  bounds: TextBounds = ERROR_TEXT_BOUNDS,
+): string[] => {
+  const kept = keepHeadAndTail(bounds)
+  for (const line of lines) kept.add(line)
+  return kept.lines()
+}
+
+/** What `drainOutput` gives: every stdout line, and stderr as `bounds` keeps it. */
+export interface DrainedOutput {
+  readonly stdout: string[]
+  readonly stderr: string[]
+}
+
+/**
+ * Drains `output`: every stdout line, whole, as `wholeLines` joins them,
+ * and of stderr only what a failure quotes (quoteLines), each line cut at
+ * `bounds.lineChars` as its pieces come, so stderr of any size costs a
+ * bounded amount. Lines from a log channel are dropped. For a caller whose
+ * stdout is the data it asked for and whose stderr is text a failure
+ * quotes.
+ */
+export const drainOutput = <E, R>(
+  output: Stream.Stream<OutputLine, E, R>,
+  bounds: TextBounds = ERROR_TEXT_BOUNDS,
+): Effect.Effect<DrainedOutput, E, R> =>
+  Effect.gen(function* () {
+    const stdout: string[] = []
+    const stderr = keepHeadAndTail(bounds)
+    let out: string | undefined
+    let err: { line: string; cut: number } | undefined
+    yield* Stream.runForEach(output, (piece) =>
+      Effect.sync(() => {
+        if (piece.source === "stdout") {
+          out = (out ?? "") + piece.line
+          if (piece.continues) return
+          stdout.push(out)
+          out = undefined
+        } else if (piece.source === "stderr") {
+          const before = err ?? { line: "", cut: 0 }
+          const kept = piece.line.slice(0, Math.max(0, bounds.lineChars - before.line.length))
+          err = { line: before.line + kept, cut: before.cut + piece.line.length - kept.length }
+          if (piece.continues) return
+          stderr.add(err.line, err.cut)
+          err = undefined
+        }
+      }),
+    )
+    // As `wholeLines`: a line is left open only if output was cut short.
+    if (out !== undefined) stdout.push(out)
+    if (err !== undefined) stderr.add(err.line, err.cut)
+    return { stdout, stderr: stderr.lines() }
+  })

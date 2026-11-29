@@ -17,11 +17,21 @@ import type { AddressInfo } from "node:net"
 import * as os from "node:os"
 import * as path from "node:path"
 import { Effect, Fiber, Result, Layer } from "effect"
-import { GitClient, type GitClientShape } from "@runbooks/core/services/GitClient"
-import { ProcessSpawner } from "@runbooks/core/services/ProcessSpawner"
+import { TestClock } from "effect/testing"
+import {
+  CLONE_DEADLINE_MS,
+  CLONE_MAX_BYTES,
+  GitClient,
+  type GitClientShape,
+} from "@runbooks/core/services/GitClient"
+import {
+  type ControlledProcess,
+  makeControlledSpawner,
+} from "@runbooks/core/test-utils/TestSpawner"
+import { ERROR_TEXT_BOUNDS, ProcessSpawner } from "@runbooks/core/services/ProcessSpawner"
 import type { SpawnOptions } from "@runbooks/core/services/ProcessSpawner"
 import { GitError } from "@runbooks/core/errors"
-import { GitCliClientLive } from "./GitCliClient.ts"
+import { CLONE_SIZE_POLL_MS, GitCliClientLive } from "./GitCliClient.ts"
 import { ChildProcessSpawnerLive } from "./ChildProcessSpawner.ts"
 import { buildCloneSteps } from "@runbooks/core/domain/git/cloneSteps"
 import {
@@ -989,6 +999,185 @@ describe("GitCliClientLive, interrupted (real git)", () => {
       await interruptOnceStarted((client) => client.checkIgnored(tmp, ["a"]), stuckGit, false),
     ).toBe(true)
   }, 30_000)
+})
+
+describe("GitCliClientLive.cloneSimple's bounds", () => {
+  // git is a process the test ends (makeControlledSpawner); the folder is
+  // real, and the test fills it with sparse files, whose size is counted
+  // without their taking the space.
+  let tmp: string
+  let dest: string
+  beforeEach(() => {
+    tmp = fs.mkdtempSync(path.join(os.tmpdir(), "runbooks-clone-bounds-"))
+    dest = path.join(tmp, "r")
+  })
+  afterEach(() => {
+    fs.rmSync(tmp, { recursive: true, force: true })
+  })
+
+  const GIB = CLONE_MAX_BYTES / 1024 ** 3
+  const TOO_LARGE = new GitError({
+    command: "git clone",
+    stderr: `Runbooks stopped the clone: it holds more than ${GIB} GiB`,
+    exitCode: 1,
+  })
+
+  /** Waits, in real time, until `ready` holds. */
+  const waitFor = (ready: () => boolean) =>
+    Effect.promise(async () => {
+      const deadline = Date.now() + 10_000
+      while (!ready()) {
+        if (Date.now() > deadline) throw new Error("waited 10 seconds")
+        await new Promise((resolve) => {
+          setTimeout(resolve, 5)
+        })
+      }
+    })
+
+  /** Makes `dest/name` (or `name`, absolute) a sparse file of `bytes` bytes. */
+  const fill = (name: string, bytes: number) => {
+    const file = path.resolve(dest, name)
+    fs.mkdirSync(path.dirname(file), { recursive: true })
+    fs.writeFileSync(file, "")
+    fs.truncateSync(file, bytes)
+  }
+
+  /**
+   * Starts a clone into `dest`, answers git's config read with none, and
+   * gives what `then` gives once the clone's git is running.
+   */
+  const whileCloning = <A, E>(
+    then: (clone: Fiber.Fiber<void, unknown>, git: ControlledProcess) => Effect.Effect<A, E, never>,
+    clock: "test" | "live",
+  ) => {
+    const spawner = makeControlledSpawner()
+    return Effect.runPromise(
+      Effect.gen(function* () {
+        const client = yield* GitClient
+        const clone = yield* Effect.forkChild(
+          client.cloneSimple("https://example.invalid/o/r.git", dest),
+        )
+        yield* waitFor(() => spawner.processes.length === 1)
+        expect(spawner.processes[0]!.args[0]).toBe("config")
+        spawner.processes[0]!.finish(0)
+        yield* waitFor(() => spawner.processes.length === 2)
+        expect(spawner.processes[1]!.args[0]).toBe("clone")
+        return yield* then(clone, spawner.processes[1]!)
+      }).pipe(
+        Effect.provide(GitCliClientLive.pipe(Layer.provide(spawner.layer))),
+        clock === "test" ? Effect.provide(TestClock.layer()) : (effect) => effect,
+      ),
+    )
+  }
+
+  it(`stops a clone still running at ${CLONE_DEADLINE_MS / 60_000} minutes, and not before`, async () => {
+    const outcome = await whileCloning(
+      (clone, cloning) =>
+        Effect.gen(function* () {
+          yield* TestClock.adjust(CLONE_DEADLINE_MS - 1)
+          const before = clone.pollUnsafe()
+          yield* TestClock.adjust(1)
+          const error = yield* Effect.flip(Fiber.join(clone))
+          return { before, error, killed: cloning.killed() }
+        }),
+      "test",
+    )
+    expect(outcome).toEqual({
+      before: undefined,
+      error: new GitError({
+        command: "git clone",
+        stderr: `Runbooks stopped the clone: it was still running after ${CLONE_DEADLINE_MS / 60_000} minutes`,
+        exitCode: 1,
+      }),
+      killed: true,
+    })
+  })
+
+  it(`lets a clone that holds ${GIB} GiB run, and stops it at one byte more`, async () => {
+    const outcome = await whileCloning(
+      (clone, cloning) =>
+        Effect.gen(function* () {
+          fill(".git/objects/pack/pack", CLONE_MAX_BYTES - 10)
+          fill("file", 10)
+          yield* Effect.sleep(CLONE_SIZE_POLL_MS * 2.5)
+          const before = clone.pollUnsafe()
+          fill("file", 11)
+          const started = Date.now()
+          const error = yield* Effect.flip(Fiber.join(clone))
+          return { before, error, killed: cloning.killed(), within: Date.now() - started }
+        }),
+      "live",
+    )
+    expect(outcome.before).toBeUndefined()
+    expect(outcome.error).toEqual(TOO_LARGE)
+    expect(outcome.killed).toBe(true)
+    expect(outcome.within).toBeLessThan(CLONE_SIZE_POLL_MS * 2)
+  }, 20_000)
+
+  it("counts a link in the clone as itself, not what it points at", async () => {
+    const result = await whileCloning(
+      (clone, cloning) =>
+        Effect.gen(function* () {
+          fill(path.join(tmp, "outside"), CLONE_MAX_BYTES + 1)
+          fs.mkdirSync(dest)
+          fs.symlinkSync(path.join(tmp, "outside"), path.join(dest, "link"))
+          cloning.finish(0)
+          return yield* Effect.result(Fiber.join(clone))
+        }),
+      "live",
+    )
+    expect(result).toEqual(Result.succeed(undefined))
+  })
+
+  it("quotes the first and last lines of a failure git reports on stdout only", async () => {
+    const { headLines, tailLines } = ERROR_TEXT_BOUNDS
+    const lines = Array.from({ length: 1_000 }, (_, i) => `out ${i}`)
+    const result = await whileCloning(
+      (clone, cloning) =>
+        Effect.gen(function* () {
+          cloning.finish(
+            128,
+            lines.map((line) => ({ line, source: "stdout" as const })),
+          )
+          return yield* Effect.result(Fiber.join(clone))
+        }),
+      "live",
+    )
+    expect(result).toEqual(
+      Result.fail(
+        new GitError({
+          command: "git clone --progress -- https://example.invalid/o/r.git " + dest,
+          stderr: [
+            ...lines.slice(0, headLines),
+            `[${lines.length - headLines - tailLines} lines left out]`,
+            ...lines.slice(-tailLines),
+          ].join("\n"),
+          exitCode: 128,
+        }),
+      ),
+    )
+  })
+
+  it.each([
+    [CLONE_MAX_BYTES, "succeeds"],
+    [CLONE_MAX_BYTES + 1, "fails"],
+  ])(
+    "a clone that ends, before its folder is measured, holding %d bytes %s",
+    async (bytes, outcome) => {
+      const result = await whileCloning(
+        (clone, cloning) =>
+          Effect.gen(function* () {
+            fill(".git/objects/pack/pack", bytes)
+            cloning.finish(0)
+            return yield* Effect.result(Fiber.join(clone))
+          }),
+        "live",
+      )
+      expect(result).toEqual(
+        outcome === "succeeds" ? Result.succeed(undefined) : Result.fail(TOO_LARGE),
+      )
+    },
+  )
 })
 
 // ---------------------------------------------------------------------------

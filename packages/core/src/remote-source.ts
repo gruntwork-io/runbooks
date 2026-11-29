@@ -35,7 +35,7 @@
  */
 import { Effect, Stream } from "effect"
 import { Environment } from "./services/Environment.ts"
-import { ProcessSpawner, wholeLines } from "./services/ProcessSpawner.ts"
+import { drainOutput, ProcessSpawner } from "./services/ProcessSpawner.ts"
 import type { SpawnError } from "./errors/index.ts"
 import { GitError, RemoteSourceError } from "./errors/index.ts"
 import { gitSpawnEnv, resolveSshCommand } from "./domain/git/env.ts"
@@ -459,6 +459,15 @@ function parseUrl(raw: string): URL {
 // ---------------------------------------------------------------------------
 
 /**
+ * The most of a remote's branch and tag listing resolveRef reads: 10,000,000
+ * characters of `git ls-remote` stdout. A remote chooses what it lists, so
+ * a bound keeps one from filling memory. A listed ref costs about 70
+ * characters (an id, a tab, `refs/heads/` and the name), so this is about
+ * 140,000 branches and tags, far past any repository a runbook lives in.
+ */
+export const REF_LIST_MAX_CHARS = 10_000_000
+
+/**
  * Uses `git ls-remote` to determine the correct ref from a combined ref/path string.
  * Tries longest match first so that a ref like "feature/foo" beats "feature".
  *
@@ -489,22 +498,30 @@ export const resolveRef = (
     // packages/app-main/src/remoteRunbook.ts).
     // `--` so a URL starting with `-` can never read as an option.
     const spawnEnv = env ?? gitSpawnEnv(app, yield* resolveSshCommand(app))
-    const lines: string[] = []
-    const stderr: string[] = []
-    const code = yield* Effect.scoped(
+    const { code, stdout, stderr } = yield* Effect.scoped(
       Effect.gen(function* () {
-        const proc = yield* spawner.spawn("git", ["ls-remote", "--refs", "--", cloneURL], {
-          env: spawnEnv,
+        // Branches and tags only: a URL's ref is one of them, and the
+        // remote leaves out the rest (pull request heads, review refs).
+        const proc = yield* spawner.spawn(
+          "git",
+          ["ls-remote", "--refs", "--heads", "--tags", "--", cloneURL],
+          { env: spawnEnv },
+        )
+        let listed = 0
+        const bounded = Stream.mapEffect(proc.output, (piece) => {
+          if (piece.source === "stdout") listed += piece.line.length
+          return listed > REF_LIST_MAX_CHARS
+            ? Effect.fail(
+                new GitError({
+                  command: "git ls-remote",
+                  stderr: `the remote lists more than ${REF_LIST_MAX_CHARS} characters of branches and tags, more than Runbooks reads`,
+                  exitCode: 1,
+                }),
+              )
+            : Effect.succeed(piece)
         })
-        yield* Stream.runForEach(wholeLines(proc.output), (line) => {
-          if (line.source === "stderr") {
-            stderr.push(line.line)
-          } else if (line.line.trim()) {
-            lines.push(line.line)
-          }
-          return Effect.void
-        })
-        return yield* proc.exitCode
+        const drained = yield* drainOutput(bounded)
+        return { ...drained, code: yield* proc.exitCode }
       }),
     )
     if (code !== 0) {
@@ -514,6 +531,7 @@ export const resolveRef = (
         exitCode: code,
       })
     }
+    const lines = stdout.filter((line) => line.trim())
 
     // Build set of known ref names (strip refs/heads/ and refs/tags/)
     const knownRefs = new Set<string>()
