@@ -54,6 +54,9 @@ describe("staysInside", () => {
       ".. /live",
       "envs/.. /. ..",
       "../x/../x",
+      // A `.` or empty part goes no deeper, so the `..` after it goes above.
+      "./..",
+      ".//..",
     ])
       expect([p, staysInside(p)]).toEqual([p, false])
   })
