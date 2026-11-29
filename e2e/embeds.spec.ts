@@ -1,0 +1,382 @@
+/**
+ * The pages a view embeds, as `<webview>` guests of the window, on the real
+ * app: main vets each one before it attaches and hardens it once it exists
+ * (packages/app-main/src/embeds.ts). Each check here fails the day its
+ * piece of the hardening goes:
+ *
+ * - a site's page loads in the web partition, sandboxed, with no Node and
+ *   no preload, and runs its script;
+ * - a page in the runbook's assets/ folder loads in the local partition,
+ *   its stylesheet and script with it, while the window's own session
+ *   serves the same page only as bytes;
+ * - an attach whose src no guest may show makes no guest, and the tag
+ *   can't choose its partition;
+ * - a guest opens no window, and its main frame leaves its partition
+ *   neither by its own navigation nor by the window's;
+ * - a guest's permission requests are denied, and its dialogs return at
+ *   once;
+ * - the window's field gets what the person types while a guest tries to
+ *   take the keyboard focus.
+ *
+ * The site is a server of the test's own on 127.0.0.1, which records each
+ * path it is asked for. The window's page makes the vetting's other
+ * attaches itself, as a page with a bug, or one a script took over, could.
+ * Until the frame gives a view an asset's URL (request R-asset), so does
+ * the local page's.
+ *
+ * Runs against the build in app-out/: `just app-test-e2e` builds it first.
+ */
+import fs from "node:fs"
+import http from "node:http"
+import path from "node:path"
+import { pathToFileURL } from "node:url"
+import type { ElectronApplication, Page, TestInfo } from "@playwright/test"
+import { readFromMain } from "../electron/e2e/main-process.ts"
+import { expect, type LaunchOptions, type Launched, test, trust } from "./fixtures.ts"
+
+// A 1x1 PNG, whose URL in the window names the session's host.
+const PNG = Buffer.from(
+  "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==",
+  "base64",
+)
+
+/** The local page: Iframe's testdata's, with its stylesheet and script. */
+const SITE = path.join(
+  import.meta.dirname,
+  "..",
+  "blocks",
+  "iframe",
+  "testdata",
+  "pages",
+  "assets",
+  "site",
+)
+
+/**
+ * The site's page: it runs, records each key it gets, and tries to take the
+ * keyboard focus every 100 ms.
+ */
+const PAGE = `<!doctype html><title>site</title><input id="grab"><script>
+  window.keys = ""
+  document.addEventListener("keydown", (event) => { window.keys += event.key }, true)
+  setInterval(() => { window.focus(); document.getElementById("grab").focus() }, 100)
+  document.title = "ran"
+</script>`
+
+/** A server on 127.0.0.1 that answers every path with `PAGE`, and the paths it was asked for. */
+async function startSite(): Promise<{ origin: string; asked: string[]; close: () => void }> {
+  const asked: string[] = []
+  const server = http.createServer((request, response) => {
+    asked.push(request.url ?? "")
+    response.writeHead(200, { "Content-Type": "text/html" })
+    response.end(PAGE)
+  })
+  await new Promise<void>((listening) => {
+    server.listen(0, "127.0.0.1", listening)
+  })
+  const { port } = server.address() as { port: number }
+  return { origin: `http://127.0.0.1:${port}`, asked, close: () => server.close() }
+}
+
+/** A runbook in the test's output folder, with a form, a picture and a frame of `origin`'s page. */
+function embedsRunbook(testInfo: TestInfo, origin: string): string {
+  const runbook = testInfo.outputPath("embeds")
+  fs.mkdirSync(path.join(runbook, "assets"), { recursive: true })
+  fs.cpSync(SITE, path.join(runbook, "assets", "site"), { recursive: true })
+  fs.writeFileSync(path.join(runbook, "assets", "pixel.png"), PNG)
+  fs.writeFileSync(
+    path.join(runbook, "runbook.mdx"),
+    [
+      "# Embeds",
+      "",
+      "![pixel](./assets/pixel.png)",
+      "",
+      '<Inputs id="form">',
+      "```yaml",
+      "variables:",
+      "  - name: Secret",
+      "    type: string",
+      "```",
+      "</Inputs>",
+      "",
+      `<Iframe id="site" src="${origin}/page" title="A site" />`,
+      "",
+    ].join("\n"),
+  )
+  return runbook
+}
+
+interface Guest {
+  readonly url: string
+  /** The partition whose session the guest runs in, or "another". */
+  readonly partition: string
+  readonly preferences: Record<string, unknown> | null
+}
+
+/** The window's guests, with their sessions and preferences. */
+const guestsOf = (app: ElectronApplication): Promise<Guest[]> =>
+  readFromMain(
+    app,
+    ({ session, webContents }) =>
+      webContents
+        .getAllWebContents()
+        .filter((contents) => contents.getType() === "webview")
+        .map((contents) => ({
+          url: contents.getURL(),
+          partition:
+            ["persist:embed-local", "persist:embed-web"].find(
+              (partition) => contents.session === session.fromPartition(partition),
+            ) ?? "another",
+          preferences: contents.getLastWebPreferences() as Record<string, unknown> | null,
+        })),
+    undefined,
+  )
+
+/** Runs `code` in the guest whose URL starts with `prefix`, and returns what it gives. */
+const inGuest = (app: ElectronApplication, prefix: string, code: string): Promise<unknown> =>
+  readFromMain(
+    app,
+    ({ webContents }, [shown, script]) => {
+      const guest = webContents
+        .getAllWebContents()
+        .find((contents) => contents.getType() === "webview" && contents.getURL().startsWith(shown))
+      if (guest === undefined) throw new Error(`no guest shows ${shown}`)
+      return guest.executeJavaScript(script, true) as Promise<unknown>
+    },
+    [prefix, code] as const,
+  )
+
+/** Has the window's page add a `<webview>` with these attributes, as a page with a bug could. */
+const addWebview = (page: Page, attributes: Record<string, string>) =>
+  page.evaluate((asked) => {
+    const webview = document.createElement("webview")
+    for (const [name, value] of Object.entries(asked)) webview.setAttribute(name, value)
+    document.body.append(webview)
+  }, attributes)
+
+/** The host of the window's asset URLs: the session's id. */
+const sessionHost = async (page: Page) =>
+  new URL((await page.locator('img[alt="pixel"]').getAttribute("src")) ?? "").host
+
+/** Opens the runbook on a fresh site, and closes the site after `use`. */
+async function withSite(
+  launch: (options?: LaunchOptions) => Promise<Launched>,
+  testInfo: TestInfo,
+  use: (opened: Launched & { origin: string; asked: string[] }) => Promise<void>,
+): Promise<void> {
+  const site = await startSite()
+  try {
+    const opened = await launch({ args: [embedsRunbook(testInfo, site.origin)] })
+    await expect(opened.page.getByRole("heading", { name: "Embeds", exact: true })).toBeVisible()
+    await use({ ...opened, origin: site.origin, asked: site.asked })
+  } finally {
+    site.close()
+  }
+}
+
+/** Clicks the site frame's Load page and waits for its page to run. */
+async function loadSite(app: ElectronApplication, page: Page, origin: string): Promise<void> {
+  await page.locator("#runbook-block-site").getByRole("button", { name: "Load page" }).click()
+  await expect.poll(() => inGuest(app, origin, "document.title").catch(() => "")).toBe("ran")
+}
+
+/** What a file the window sends a guest to holds. */
+const SECRET = "SECRET-CONTENT-e2e"
+
+/** The text each guest shows, together, or "" for one that shows none. */
+const shownByGuests = (app: ElectronApplication): Promise<string> =>
+  readFromMain(
+    app,
+    async ({ webContents }) => {
+      const guests = webContents.getAllWebContents().filter((c) => c.getType() === "webview")
+      const shown = await Promise.all(
+        guests.map((guest) =>
+          (guest.executeJavaScript('document.body?.innerText ?? ""') as Promise<string>).catch(
+            () => "",
+          ),
+        ),
+      )
+      return shown.join("\n")
+    },
+    undefined,
+  )
+
+/** How long a test waits for a request that must not come. */
+const NOT_ASKED_WITHIN = 1_000
+
+test.describe("embedded pages", () => {
+  test("a site's page loads in the web partition, sandboxed, with no Node or preload, and runs", async ({
+    launch,
+  }, testInfo) => {
+    await withSite(launch, testInfo, async ({ app, page, origin, asked }) => {
+      await loadSite(app, page, origin)
+      const [guest, ...others] = await guestsOf(app)
+      expect(others).toEqual([])
+      expect(guest).toMatchObject({ url: `${origin}/page`, partition: "persist:embed-web" })
+      expect(guest?.preferences).toMatchObject({
+        sandbox: true,
+        contextIsolation: true,
+        nodeIntegration: false,
+        nodeIntegrationInSubFrames: false,
+        webSecurity: true,
+        webviewTag: false,
+        disableDialogs: true,
+      })
+      expect(guest?.preferences?.preload).toBeUndefined()
+      expect(asked).toEqual(["/page"])
+    })
+  })
+
+  test("a page in the assets folder loads in the local partition with its stylesheet and script; the window's session serves it as bytes", async ({
+    launch,
+  }, testInfo) => {
+    await withSite(launch, testInfo, async ({ app, page }) => {
+      const local = `runbook-asset://${await sessionHost(page)}/site/index.html`
+      await addWebview(page, { src: local })
+      await expect
+        .poll(() =>
+          inGuest(app, local, 'document.getElementById("status").textContent').catch(() => ""),
+        )
+        .toBe("The script ran.")
+      expect(
+        await inGuest(app, local, 'getComputedStyle(document.querySelector("h1")).color'),
+      ).toBe("rgb(37, 99, 235)")
+      expect((await guestsOf(app)).map((guest) => guest.partition)).toEqual(["persist:embed-local"])
+
+      const typeOn = (partition: string | undefined) =>
+        readFromMain(
+          app,
+          async ({ BrowserWindow, session }, [named, url]) => {
+            const [appWindow] = BrowserWindow.getAllWindows()
+            const served =
+              named === undefined ? appWindow?.webContents.session : session.fromPartition(named)
+            const response = await served?.fetch(url)
+            return response?.headers.get("content-type")
+          },
+          [partition, local] as const,
+        )
+      expect(await typeOn("persist:embed-local")).toBe("text/html")
+      expect(await typeOn(undefined)).toBe("application/octet-stream")
+    })
+  })
+
+  test("an attach whose src no guest may show makes no guest, and the tag can't choose the partition", async ({
+    launch,
+  }, testInfo) => {
+    await withSite(launch, testInfo, async ({ app, page, origin }) => {
+      for (const src of [
+        "file:///etc/hosts",
+        "http://example.com/",
+        "runbook-asset://not-a-session/index.html",
+        "runbooks-app://window/index.html",
+        "data:text/html,<p>hi</p>",
+      ])
+        await addWebview(page, { src })
+      // The window's own partition, with Node and a preload: the vetting decides.
+      await addWebview(page, {
+        src: `${origin}/tagged`,
+        partition: "window",
+        nodeintegration: "on",
+        preload: "file:///tmp/preload.js",
+        webpreferences: "contextIsolation=no, sandbox=no",
+      })
+      await expect
+        .poll(async () => (await guestsOf(app)).map((guest) => guest.url))
+        .toEqual([`${origin}/tagged`])
+      const [guest] = await guestsOf(app)
+      expect(guest).toMatchObject({ partition: "persist:embed-web" })
+      expect(guest?.preferences).toMatchObject({
+        nodeIntegration: false,
+        contextIsolation: true,
+        sandbox: true,
+      })
+      expect(guest?.preferences?.preload).toBeUndefined()
+    })
+  })
+
+  test("a guest opens no window, and its main frame leaves its partition neither by its own navigation nor the window's", async ({
+    launch,
+  }, testInfo) => {
+    await withSite(launch, testInfo, async ({ app, page, origin, asked }) => {
+      await loadSite(app, page, origin)
+      expect(await inGuest(app, origin, `String(window.open("${origin}/popup"))`)).toBe("null")
+      // A tag can ask for popups; main still opens no window for its guest.
+      await addWebview(page, { src: `${origin}/allows-popups`, allowpopups: "on" })
+      await expect
+        .poll(() => inGuest(app, `${origin}/allows-popups`, "document.title").catch(() => ""))
+        .toBe("ran")
+      expect(
+        await inGuest(app, `${origin}/allows-popups`, `String(window.open("${origin}/popup"))`),
+      ).toBe("null")
+
+      const local = `runbook-asset://${await sessionHost(page)}/site/index.html`
+      await addWebview(page, { src: local, id: "local" })
+      await expect
+        .poll(() => inGuest(app, local, "document.readyState").catch(() => ""))
+        .toBe("complete")
+      await inGuest(app, local, `location.href = "${origin}/from-the-page"; true`)
+      await page.evaluate(
+        (url) => document.getElementById("local")?.setAttribute("src", url),
+        `${origin}/from-the-window`,
+      )
+      // The window sets the site guest's src to a file: no will-navigate sees
+      // that, and a browser loads a file it is sent to.
+      const secret = testInfo.outputPath("secret.txt")
+      fs.writeFileSync(secret, SECRET)
+      await page.evaluate(
+        (url) => document.querySelector("#runbook-block-site webview")?.setAttribute("src", url),
+        pathToFileURL(secret).href,
+      )
+      await page.waitForTimeout(NOT_ASKED_WITHIN)
+      expect(await shownByGuests(app)).not.toContain(SECRET)
+
+      expect(asked).toEqual(["/page", "/allows-popups"])
+      // Playwright counts each guest as a page too, so ask main for its windows.
+      expect(
+        await readFromMain(
+          app,
+          ({ BrowserWindow }) => BrowserWindow.getAllWindows().length,
+          undefined,
+        ),
+      ).toBe(1)
+      expect((await guestsOf(app)).map((guest) => guest.partition).sort()).toEqual([
+        "persist:embed-local",
+        "persist:embed-web",
+        "persist:embed-web",
+      ])
+    })
+  })
+
+  test("a guest's permission requests are denied, and its dialogs return at once", async ({
+    launch,
+  }, testInfo) => {
+    await withSite(launch, testInfo, async ({ app, page, origin }) => {
+      await loadSite(app, page, origin)
+      expect(await inGuest(app, origin, "Notification.requestPermission()")).toBe("denied")
+      expect(
+        await inGuest(
+          app,
+          origin,
+          'navigator.permissions.query({ name: "geolocation" }).then((s) => s.state)',
+        ),
+      ).toBe("denied")
+      expect(await inGuest(app, origin, 'alert("a"); confirm("b")')).toBe(false)
+    })
+  })
+
+  test("the window's field gets what the person types while a guest tries to take the focus", async ({
+    launch,
+  }, testInfo) => {
+    await withSite(launch, testInfo, async ({ app, page, origin }) => {
+      await trust(page)
+      await loadSite(app, page, origin)
+      // Long enough for the page to try to take the focus a few times.
+      await page.waitForTimeout(500)
+      const field = page.locator("#runbook-block-form").getByRole("textbox").first()
+      await field.click()
+      await page.keyboard.type("hunter2", { delay: 50 })
+      await expect(field).toHaveValue("hunter2")
+      expect(await inGuest(app, origin, "window.keys")).toBe("")
+    })
+  })
+})

@@ -3,17 +3,17 @@
  * (blocks/iframe/testdata) opened in place, as a person reads it. A frame
  * has no block frame around it: its own title bar names the page and where
  * it comes from, and its Load gate holds the page back until a click. A
- * site's Open in browser goes to the OS, through main. A page from the
- * assets folder says this version can't show it, and so does the window:
- * it runs no webview guest yet (the Iframe row's requests R-embed and
- * R-asset), which the last check of "pages" pins, so that it fails when
- * the window gets them.
+ * site's Open in browser goes to the OS, through main. A loaded page is a
+ * guest in the web partition, which main vets and hardens: e2e/embeds.spec.ts
+ * checks those guests. A page from the assets folder says this version
+ * can't show it, until the frame gives a view an asset's URL (request
+ * R-asset).
  *
- * The old app's checks, from electron/e2e/iframe.spec.ts, that this
- * version can keep: the gate before the page loads, the location in the
- * title bar, Reload once loaded, and Open in browser. Its checks of the
- * loaded page (focus, new windows, dialogs, navigation, messages) need a
- * guest, and come with R-embed.
+ * The old app's checks, from electron/e2e/iframe.spec.ts: the gate before
+ * the page loads, the location in the title bar, Reload once loaded, and
+ * Open in browser. Its checks of a loaded page (focus, new windows,
+ * dialogs, navigation) are embeds.spec.ts's; its messages come with a
+ * page's values (row 4d2).
  *
  * Runs against the build in app-out/: `just app-test-e2e` builds it first.
  */
@@ -93,10 +93,10 @@ test.describe("Iframe in the window", () => {
     await expect(local.getByRole("link", { name: "Open in browser" })).toHaveCount(0)
   })
 
-  test("pages: Load page draws the page at its height, and Reload draws it again; the window has no guest for it yet", async ({
+  test("pages: Load page draws the page in a guest at its height, and Reload draws it in a new one", async ({
     launch,
   }) => {
-    const { page } = await launch({ args: [testdata("pages")] })
+    const { app, page } = await launch({ args: [testdata("pages")] })
     const docs = blockOf(page, "docs")
     await docs.getByRole("button", { name: "Load page" }).click()
 
@@ -127,10 +127,21 @@ test.describe("Iframe in the window", () => {
     const viewport = await page.evaluate(() => window.innerHeight)
     await expect(half.locator("webview")).toHaveCSS("height", `${viewport / 2}px`)
 
-    // The gap this version has: the window has webviewTag off, so the
-    // element is no guest and loads nothing (request R-embed).
-    expect(await page.evaluate(() => customElements.get("webview") === undefined)).toBe(true)
-    expect(await frame.evaluate((element) => "getWebContentsId" in element)).toBe(false)
+    // Each loaded frame is one guest in the web partition: the one Reload
+    // replaced is gone. Whether the site answers doesn't matter here.
+    await expect
+      .poll(() =>
+        readFromMain(
+          app,
+          ({ session, webContents }) =>
+            webContents
+              .getAllWebContents()
+              .filter((contents) => contents.getType() === "webview")
+              .map((contents) => contents.session === session.fromPartition("persist:embed-web")),
+          undefined,
+        ),
+      )
+      .toEqual([true, true])
   })
 
   test("pages: Open in browser hands the site to the OS, and the window stays on its page", async ({
