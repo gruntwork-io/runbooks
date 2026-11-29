@@ -16,3 +16,5 @@ tests:
       # It pushes, so a test only skips it.
       - block: pr
         expect: skip
+      - block: more
+        expect: success
