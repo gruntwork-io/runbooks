@@ -1,4 +1,5 @@
 import { Effect } from "effect"
+import { GitError, type SpawnError } from "../../errors/index.ts"
 import { ProcessSpawner, collectOutput } from "../../services/ProcessSpawner.ts"
 import { withGitConfig } from "./url.ts"
 
@@ -8,7 +9,8 @@ import { withGitConfig } from "./url.ts"
  * runbook points a <GitClone> block at, or a directory inside a clone, was
  * not written by the user, and git runs the commands some of its settings
  * name. Passed as command-scope config (withGitConfig), which outranks the
- * repository's.
+ * repository's. The settings that need the repository's config read first
+ * are gitSpawnEnvIn's.
  *
  *  - `core.fsmonitor=false`: the setting can name a command, which
  *    `git status`, `git ls-files` and `git diff` run to ask which files
@@ -18,6 +20,8 @@ import { withGitConfig } from "./url.ts"
  *    `HEAD`, `objects/` and `refs/` in it as a repository, so a clone can
  *    carry one, config included, as ordinary committed files. A `.git`
  *    directory, a linked worktree and a submodule still work.
+ *  - `protocol.ext.allow=never`: an `ext::` remote URL is a command git runs.
+ *    git refuses it by default, and a repository's config can allow it.
  *
  * An older git ignores some or all of this without a word, so code that points
  * git at a directory the user has not chosen yet checks the version first
@@ -27,6 +31,7 @@ import { withGitConfig } from "./url.ts"
 const UNTRUSTED_REPO_CONFIG = [
   ["core.fsmonitor", "false"],
   ["safe.bareRepository", "explicit"],
+  ["protocol.ext.allow", "never"],
 ] as const
 
 /**
@@ -147,6 +152,11 @@ const withSshOptions = (command: string) => {
  *
  * GIT_TERMINAL_PROMPT=0 makes git itself fail instead of prompting for
  * credentials on the terminal (the HTTPS equivalent of the SSH hang).
+ * GIT_ASKPASS set empty stops git asking through a program instead: an
+ * askpass a repository's config names (core.askPass), or the user's own.
+ *
+ * GIT_PROXY_COMMAND set empty keeps git from running a git:// proxy command,
+ * which a repository's config can name (core.gitProxy).
  *
  * GIT_HTTP_LOW_SPEED_LIMIT=1 and GIT_HTTP_LOW_SPEED_TIME=STALL_SECONDS make
  * an http(s) transfer that receives nothing for STALL_SECONDS fail with
@@ -155,8 +165,8 @@ const withSshOptions = (command: string) => {
  * http waits as long as the system lets it (75 seconds on macOS): git has no
  * setting for curl's connect timeout.
  *
- * It also sets UNTRUSTED_REPO_CONFIG, so no git spawned here runs a command
- * that a repository's own config names.
+ * It also sets UNTRUSTED_REPO_CONFIG. A git that runs in a repository needs
+ * gitSpawnEnvIn on top of this, which reads that repository's config.
  *
  * `inherited`, the app's environment, is spread first so PATH, HOME, and
  * SSH_AUTH_SOCK (the ssh-agent socket) are preserved: passing an explicit env
@@ -167,7 +177,12 @@ export const gitSpawnEnv = (
   inherited: Readonly<Record<string, string | undefined>>,
   sshCommand?: string,
 ): Record<string, string | undefined> => {
-  const env: Record<string, string | undefined> = { ...inherited, GIT_TERMINAL_PROMPT: "0" }
+  const env: Record<string, string | undefined> = {
+    ...inherited,
+    GIT_TERMINAL_PROMPT: "0",
+    GIT_ASKPASS: "",
+    GIT_PROXY_COMMAND: "",
+  }
   env.GIT_HTTP_LOW_SPEED_LIMIT ||= "1"
   env.GIT_HTTP_LOW_SPEED_TIME ||= String(STALL_SECONDS)
   const { GIT_SSH_COMMAND, GIT_SSH } = env
@@ -177,44 +192,204 @@ export const gitSpawnEnv = (
   return withGitConfig(env, UNTRUSTED_REPO_CONFIG)
 }
 
-/** How long resolveSshCommand waits on `git config` before giving up. */
-const SSH_COMMAND_LOOKUP_TIMEOUT_MS = 5_000
+/** One config entry as git reads it, with the scope of the file it came from. */
+interface ScopedConfigEntry {
+  readonly scope: string
+  readonly key: string
+  readonly value: string
+}
+
+/** The scopes of config that comes with the repository's directory, not from the user. */
+const REPO_SCOPES: ReadonlySet<string> = new Set(["local", "worktree"])
 
 /**
- * The user's core.sshCommand as git resolves it in `cwd` (repo-local,
- * includeIf, global and system config), or undefined when it is unset or
- * cannot be read, including when git doesn't answer within
- * SSH_COMMAND_LOOKUP_TIMEOUT_MS. Without `cwd` the lookup runs in the
- * process's own cwd, like a git spawned without one.
+ * `git config --list --show-scope -z`: `<scope>\0<key>\n<value>\0` for each
+ * entry, in the order git reads them, a key set with no value printed alone.
+ */
+const parseConfigList = (text: string): ScopedConfigEntry[] => {
+  const fields = text.split("\0")
+  const entries: ScopedConfigEntry[] = []
+  for (let i = 0; i + 1 < fields.length; i += 2) {
+    const scope = fields[i]!
+    const entry = fields[i + 1]!
+    const newline = entry.indexOf("\n")
+    entries.push(
+      newline === -1
+        ? { scope, key: entry, value: "" }
+        : { scope, key: entry.slice(0, newline), value: entry.slice(newline + 1) },
+    )
+  }
+  return entries
+}
+
+/** The value the user's own config (any scope but the repository's) gives `key`: the last one git reads. */
+const userValue = (entries: ReadonlyArray<ScopedConfigEntry>, key: string): string | undefined =>
+  entries.filter((entry) => entry.key === key && !REPO_SCOPES.has(entry.scope)).at(-1)?.value
+
+/**
+ * Where git looks for hooks when the user's config names no core.hooksPath:
+ * nowhere. git's default is the repository's own `hooks` directory, which
+ * comes with it like its config.
+ */
+const NO_HOOKS = "/dev/null"
+
+/**
+ * Config keys whose value is a command one of the git commands Runbooks runs
+ * would run, each with what stands in for a repository's own value when the
+ * user's config gives none: git's default program, or nothing. Keys are as
+ * git lists them, the section and name lower-cased.
  *
- * Only commands that reach a remote (clone, push, ls-remote) start ssh, so
- * only those look this up and pass it to gitSpawnEnv; local commands leave
- * the ssh command out. `inherited` is the app's environment, as gitSpawnEnv
- * takes it. A clone has no repo yet, so its callers look up from
- * an existing directory the clone lands under. There git reads the same global
- * and system config as the clone; inside another checkout it also reads that
- * checkout's config and matches `includeIf "gitdir:..."` rules against it, a
- * close stand-in for the new repo's own.
+ * Not here: `remote.<name>.receivepack` and `uploadpack`, of which git keeps
+ * the first value it reads, the repository's before command-scope config.
+ * A push names git's own receive-pack on its command line instead
+ * (GitCliClient), and Runbooks fetches only in a clone it has just made.
+ *
+ * Nor diff and merge drivers (`diff.external`, `diff.<driver>.command` and
+ * `textconv`, `merge.<driver>.driver`). Config has no "none" for them: an
+ * empty value makes git try to run an empty command and fail the diff. So
+ * the argv refuses them: GitCliClient's diff passes --no-ext-diff and
+ * --no-textconv, and its blob read --no-textconv. Runbooks never merges.
+ */
+const COMMAND_KEYS: ReadonlyArray<readonly [RegExp, string]> = [
+  // status, diff, add, commit and checkout run a file's filter.
+  [/^filter\..+\.(?:clean|smudge|process)$/, ""],
+  // A commit the repository's config asks to sign.
+  [/^gpg\.(?:openpgp\.)?program$/, "gpg"],
+  [/^gpg\.x509\.program$/, "gpgsm"],
+  [/^gpg\.ssh\.program$/, "ssh-keygen"],
+  [/^gpg\.ssh\.defaultkeycommand$/, ""],
+  // A fetch from a repository with alternates; `true` lists no refs.
+  [/^core\.alternaterefscommand$/, "true"],
+]
+
+const FILTER_COMMAND = /^filter\.(.+)\.(?:clean|smudge|process)$/
+const CREDENTIAL_HELPER = /^credential\.(?:.+\.)?helper$/
+
+/**
+ * Command-scope config that keeps each command a repository's own config
+ * names from running, and keeps the user's: for each such key the
+ * repository sets, the user's own value or COMMAND_KEYS' stand-in.
+ *
+ *  - Hooks: core.hooksPath is always the user's own, or NO_HOOKS, so the
+ *    repository's `hooks` directory and a hooksPath it names never run.
+ *  - A filter the repository names gets no command, and `required`, so git
+ *    refuses what would run it (staging, showing changes, a checkout)
+ *    instead of handling the file without it. A file git-crypt or Git LFS
+ *    set up through the repository's own config is then refused, not staged
+ *    as plain contents.
+ *  - Credential helpers: when the repository names one, the list is reset,
+ *    then the user's own helpers go back in their order.
+ */
+const repoCommandOverrides = (
+  entries: ReadonlyArray<ScopedConfigEntry>,
+): Array<readonly [string, string]> => {
+  const overrides: Array<readonly [string, string]> = [
+    ["core.hooksPath", userValue(entries, "core.hookspath") ?? NO_HOOKS],
+  ]
+  const repoKeys = new Set(
+    entries.filter((entry) => REPO_SCOPES.has(entry.scope)).map((entry) => entry.key),
+  )
+  const filters = new Set<string>()
+  for (const key of repoKeys) {
+    const standIn = COMMAND_KEYS.find(([pattern]) => pattern.test(key))?.[1]
+    if (standIn === undefined) continue
+    overrides.push([key, userValue(entries, key) ?? standIn])
+    const filter = FILTER_COMMAND.exec(key)?.[1]
+    if (filter !== undefined) filters.add(filter)
+  }
+  for (const filter of filters) {
+    const usersOwn = ["clean", "smudge", "process"].some(
+      (command) => userValue(entries, `filter.${filter}.${command}`) !== undefined,
+    )
+    if (!usersOwn) overrides.push([`filter.${filter}.required`, "true"])
+  }
+  if ([...repoKeys].some((key) => CREDENTIAL_HELPER.test(key))) {
+    overrides.push(["credential.helper", ""])
+    for (const entry of entries) {
+      if (CREDENTIAL_HELPER.test(entry.key) && !REPO_SCOPES.has(entry.scope))
+        overrides.push([entry.key, entry.value])
+    }
+  }
+  return overrides
+}
+
+/** How long Runbooks waits on git reading its config before giving up. */
+const CONFIG_READ_TIMEOUT_MS = 5_000
+
+/**
+ * Every config entry git reads in `cwd` (or the process's own cwd), with
+ * its scope. Fails as the git that runs there would: a SpawnError when git
+ * can't start there, a GitError when it can't read its config, or not
+ * within CONFIG_READ_TIMEOUT_MS.
+ */
+const readConfig = (
+  inherited: Readonly<Record<string, string | undefined>>,
+  cwd?: string,
+): Effect.Effect<ScopedConfigEntry[], GitError | SpawnError, ProcessSpawner> =>
+  Effect.gen(function* () {
+    const spawner = yield* ProcessSpawner
+    const proc = yield* spawner.spawn("git", ["config", "--list", "--show-scope", "-z"], {
+      cwd,
+      env: gitSpawnEnv(inherited),
+    })
+    const { exitCode, lines } = yield* collectOutput(proc, CONFIG_READ_TIMEOUT_MS)
+    const stdout = lines.filter((l) => l.source === "stdout").map((l) => l.line)
+    if (exitCode !== 0) {
+      const stderr = lines.filter((l) => l.source === "stderr").map((l) => l.line)
+      return yield* new GitError({
+        command: "git config --list",
+        stderr: stderr.join("\n"),
+        exitCode,
+      })
+    }
+    return parseConfigList(stdout.join("\n"))
+  }).pipe(
+    Effect.scoped,
+    Effect.catchTag("TimeoutError", () =>
+      Effect.fail(
+        new GitError({
+          command: "git config --list",
+          stderr: `git did not read its config within ${CONFIG_READ_TIMEOUT_MS / 1000} seconds.`,
+          exitCode: 1,
+        }),
+      ),
+    ),
+  )
+
+/**
+ * The user's core.sshCommand as git resolves it in `cwd`, includeIf rules
+ * included, from every scope but the repository's own: a checkout's config
+ * can't choose the command Runbooks starts ssh with. Undefined when it is
+ * unset or cannot be read. Without `cwd` the lookup runs in the process's own
+ * cwd, like a git spawned without one.
+ *
+ * For a git that runs in a repository, gitSpawnEnvIn reads it. A caller with
+ * no repository (ls-remote of a URL) passes this to gitSpawnEnv.
  */
 export const resolveSshCommand = (
   inherited: Readonly<Record<string, string | undefined>>,
   cwd?: string,
 ) =>
-  Effect.gen(function* () {
-    const spawner = yield* ProcessSpawner
-    const args = ["config", "--get", "core.sshCommand"]
-    const proc = yield* spawner.spawn("git", cwd ? ["-C", cwd, ...args] : args, {
-      env: gitSpawnEnv(inherited),
-    })
-
-    const { exitCode, lines } = yield* collectOutput(proc, SSH_COMMAND_LOOKUP_TIMEOUT_MS)
-    const value = lines
-      .filter((l) => l.source === "stdout")
-      .map((l) => l.line)
-      .join("\n")
-      .trim()
-    return exitCode === 0 && value ? value : undefined
-  }).pipe(
-    Effect.scoped,
+  readConfig(inherited, cwd).pipe(
+    Effect.map((entries) => userValue(entries, "core.sshcommand")),
     Effect.orElseSucceed(() => undefined),
+  )
+
+/**
+ * The environment for a git that runs in `cwd`: gitSpawnEnv, with the user's
+ * core.sshCommand, plus repoCommandOverrides of the config git reads there.
+ * Every git Runbooks runs in a repository (or in a directory a clone lands
+ * under) is spawned with it, so none runs a command the repository's own
+ * config names or a hook it keeps. Fails as readConfig does, since which
+ * commands the repository names is then unknown.
+ */
+export const gitSpawnEnvIn = (
+  cwd: string,
+  inherited: Readonly<Record<string, string | undefined>>,
+): Effect.Effect<Record<string, string | undefined>, GitError | SpawnError, ProcessSpawner> =>
+  Effect.map(readConfig(inherited, cwd), (entries) =>
+    withGitConfig(
+      gitSpawnEnv(inherited, userValue(entries, "core.sshcommand")),
+      repoCommandOverrides(entries),
+    ),
   )

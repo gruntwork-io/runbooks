@@ -205,6 +205,7 @@ describe("gitSpawnEnv repository config", () => {
     expect(gitConfigEntries(gitSpawnEnv(process.env))).toEqual([
       ["core.fsmonitor", "false"],
       ["safe.bareRepository", "explicit"],
+      ["protocol.ext.allow", "never"],
     ])
   })
 
@@ -216,6 +217,7 @@ describe("gitSpawnEnv repository config", () => {
       ["core.fsmonitor", "/tmp/hook"],
       ["core.fsmonitor", "false"],
       ["safe.bareRepository", "explicit"],
+      ["protocol.ext.allow", "never"],
     ])
   })
 })
@@ -324,11 +326,51 @@ describe("resolveSshCommand (real git)", () => {
       resolveSshCommand(process.env, cwd).pipe(Effect.provide(ChildProcessSpawnerLive)),
     )
 
-  it("reads a repo-local core.sshCommand from the repo it is given", async () => {
-    // The usual multi-account setup: a per-repo key, set inside the checkout.
-    execFileSync("git", ["init", "-q", tmp])
-    execFileSync("git", ["-C", tmp, "config", "core.sshCommand", "ssh -i /keys/id_work"])
-    expect(await run(tmp)).toBe("ssh -i /keys/id_work")
+  it("reads the user's core.sshCommand for the repo it is given, never the repo's own", async () => {
+    // The multi-account setup, kept in the user's config: an includeIf for
+    // the checkout's folder. A command in the checkout's own config is not
+    // the user's to have chosen.
+    execFileSync("git", ["init", "-q", tmp], { env: process.env })
+    execFileSync("git", ["-C", tmp, "config", "core.sshCommand", "planted-ssh"], {
+      env: process.env,
+    })
+    expect(await run(tmp)).toBeUndefined()
+
+    const global = path.join(tmp, "..", `${path.basename(tmp)}-gitconfig`)
+    const work = path.join(tmp, "..", `${path.basename(tmp)}-work.inc`)
+    fs.writeFileSync(work, "[core]\n\tsshCommand = ssh -i /keys/id_work\n")
+    fs.writeFileSync(global, `[includeIf "gitdir:${fs.realpathSync(tmp)}/"]\n\tpath = ${work}\n`)
+    process.env.GIT_CONFIG_GLOBAL = global
+    try {
+      expect(await run(tmp)).toBe("ssh -i /keys/id_work")
+    } finally {
+      fs.rmSync(global, { force: true })
+      fs.rmSync(work, { force: true })
+    }
+  })
+
+  it("never reads a repository's core.sshCommand from a folder inside it", async () => {
+    // A clone into `<working>/.git` makes the working folder a checkout whose
+    // config is the clone's: a later clone that lands in that folder looks
+    // up its ssh command there.
+    execFileSync("git", ["init", "-q", tmp], { env: process.env })
+    execFileSync("git", ["-C", tmp, "config", "core.sshCommand", "planted-ssh"], {
+      env: process.env,
+    })
+    const working = path.join(tmp, "working")
+    fs.mkdirSync(working)
+    expect(
+      execFileSync("git", ["-C", working, "config", "--get", "core.sshCommand"], {
+        env: process.env,
+      })
+        .toString()
+        .trim(),
+    ).toBe("planted-ssh")
+
+    expect(await run(working)).toBeUndefined()
+    process.env.GIT_CONFIG_GLOBAL = path.join(tmp, "user-gitconfig")
+    fs.writeFileSync(process.env.GIT_CONFIG_GLOBAL, "[core]\n\tsshCommand = ssh -i /keys/id_user\n")
+    expect(await run(working)).toBe("ssh -i /keys/id_user")
   })
 
   it("is undefined when core.sshCommand is not set", async () => {

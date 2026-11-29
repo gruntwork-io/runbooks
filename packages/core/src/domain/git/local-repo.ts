@@ -21,6 +21,7 @@ import {
   MIN_UNTRUSTED_REPO_GIT_VERSION,
   SAFE_BARE_REPOSITORY_GIT_VERSION,
   gitSpawnEnv,
+  gitSpawnEnvIn,
 } from "./env.ts"
 import { countFiles, parseOwnerRepoFromURL } from "./operations.ts"
 import { stripUrlCredentials } from "./url.ts"
@@ -269,7 +270,7 @@ const firstRemoteUrl = (repoPath: string) =>
 const readGitLines = (repoPath: string, args: string[]) =>
   Effect.gen(function* () {
     const spawner = yield* ProcessSpawner
-    const env = gitSpawnEnv(yield* (yield* Environment).getAll())
+    const env = yield* gitSpawnEnvIn(repoPath, yield* (yield* Environment).getAll())
     const proc = yield* spawner.spawn("git", args, { cwd: repoPath, env })
     const lines = (yield* Stream.runCollect(wholeLines(proc.output)))
       .filter((l) => l.source === "stdout")

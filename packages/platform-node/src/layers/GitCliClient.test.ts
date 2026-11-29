@@ -24,7 +24,6 @@ import { GitError } from "@runbooks/core/errors"
 import { GitCliClientLive } from "./GitCliClient.ts"
 import { ChildProcessSpawnerLive } from "./ChildProcessSpawner.ts"
 import { buildCloneSteps } from "@runbooks/core/domain/git/cloneSteps"
-import { gitSpawnEnv } from "@runbooks/core/domain/git/env"
 import {
   STOP_WAIT_MS,
   stopsWithin,
@@ -704,7 +703,7 @@ describe("GitCliClientLive.commit (real repo)", () => {
     // Make git ignore any *ambient* (global/system) identity so these tests
     // exercise the layer's own identity handling deterministically — the repo
     // starts with NO resolvable identity on every machine, dev laptop or clean
-    // CI runner. (GitCliClientLive runs git via gitSpawnEnv(process.env), which spreads
+    // CI runner. (GitCliClientLive runs git via gitSpawnEnvIn(cwd, process.env), which spreads
     // process.env, so these reach the real commit too.)
     savedConfigGlobal = process.env.GIT_CONFIG_GLOBAL
     savedConfigSystem = process.env.GIT_CONFIG_SYSTEM
@@ -871,14 +870,18 @@ describe("GitCliClientLive ssh command (real git)", () => {
     for (const key of ENV_KEYS) restoreEnv(key, saved.get(key))
   })
 
-  it("pushes with the repo's own core.sshCommand, in batch mode", async () => {
-    // The multi-account setup: a per-repo key set inside the checkout.
+  it("pushes with the user's core.sshCommand, in batch mode, never the repo's own", async () => {
+    // The checkout's own config names another ssh; the user's global one wins.
     const repoPath = path.join(tmp, "repo")
     fs.mkdirSync(repoPath)
     git(repoPath, "init")
     git(repoPath, "commit", "--allow-empty", "-m", "initial")
     git(repoPath, "remote", "add", "origin", "git@example.invalid:o/r.git")
-    git(repoPath, "config", "core.sshCommand", `'${fakeSsh}' -i /keys/id_work`)
+    git(repoPath, "config", "core.sshCommand", "planted-ssh")
+    fs.writeFileSync(
+      process.env.GIT_CONFIG_GLOBAL!,
+      `[core]\n\tsshCommand = '${fakeSsh}' -i /keys/id_work\n`,
+    )
 
     const result = await Effect.runPromise(
       Effect.gen(function* () {
@@ -1239,6 +1242,16 @@ describe("GitCliClientLive token auth (real git over HTTP)", () => {
 
   const tokenInAnyArg = () => spawns.some((s) => s.args.some((a) => a.includes(TOKEN)))
 
+  /** The command-scope http headers a spawn's env passes git: where a token would go. */
+  const authConfig = (env: Readonly<Record<string, string | undefined>> | undefined) =>
+    Array.from(
+      { length: Number(env?.GIT_CONFIG_COUNT ?? 0) },
+      (_, i): readonly [string, string] => [
+        env?.[`GIT_CONFIG_KEY_${i}`] ?? "",
+        env?.[`GIT_CONFIG_VALUE_${i}`] ?? "",
+      ],
+    ).filter(([key]) => /^http\..*\.extraheader$/i.test(key))
+
   it("clones with the token without writing it into the checkout's origin URL", async () => {
     const dest = path.join(root, "clone-full")
 
@@ -1357,9 +1370,9 @@ describe("GitCliClientLive token auth (real git over HTTP)", () => {
     )
 
     expect(server.seenAuthorization).not.toContain(basic("oauth2", TOKEN))
-    // No auth config appended: only what every git spawn carries.
+    // No auth config appended.
     const push = spawns.find((s) => s.args[0] === "push")
-    expect(push?.env?.GIT_CONFIG_COUNT).toBe(gitSpawnEnv(process.env).GIT_CONFIG_COUNT)
+    expect(authConfig(push?.env)).toEqual([])
   }, 30_000)
 
   it("never hands a rejected token's fallback to the user's credential helper", async () => {
@@ -1393,11 +1406,9 @@ describe("GitCliClientLive token auth (real git over HTTP)", () => {
 
     expect(spawns.some((s) => s.args.includes("set-url"))).toBe(false)
     expect(tokenInAnyArg()).toBe(false)
-    // No auth config appended: the count is what every git spawn carries, on
-    // top of whatever the environment already did (some CI/sandbox shells
-    // export their own).
+    // No auth config appended.
     const push = spawns.find((s) => s.args[0] === "push")
-    expect(push?.env?.GIT_CONFIG_COUNT).toBe(gitSpawnEnv(process.env).GIT_CONFIG_COUNT)
+    expect(authConfig(push?.env)).toEqual([])
     expect(gitOut(work, "remote", "get-url", "origin").trim()).toBe(sshUrl)
   }, 30_000)
 

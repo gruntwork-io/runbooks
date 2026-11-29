@@ -1,0 +1,409 @@
+/**
+ * A checkout someone else prepared can name commands in its own config and
+ * keep hooks in its `.git` directory. None of them runs in a git Runbooks
+ * spawns there, while the user's own config (global, system) still applies.
+ *
+ * Each test plants one command that leaves a mark when it runs, and first
+ * shows that plain git, without Runbooks' environment, does run it.
+ */
+import { describe, it, expect, beforeEach, afterEach, setDefaultTimeout } from "bun:test"
+import { execFile, execFileSync } from "node:child_process"
+import * as fs from "node:fs"
+import * as http from "node:http"
+import type { AddressInfo } from "node:net"
+import * as os from "node:os"
+import * as path from "node:path"
+import { Effect, Layer } from "effect"
+import { gitSpawnEnvIn } from "@runbooks/core/domain/git/env"
+import { GitClient, type GitClientShape } from "@runbooks/core/services/GitClient"
+import { ChildProcessSpawnerLive } from "../../../layers/ChildProcessSpawner.ts"
+import { GitCliClientLive } from "../../../layers/GitCliClient.ts"
+
+// Real git processes, several per test: more than bun's 5 s default under load.
+setDefaultTimeout(30_000)
+
+const client = GitCliClientLive.pipe(Layer.provide(ChildProcessSpawnerLive))
+
+/** Variables a test sets or clears, put back after it. */
+const ENV_KEYS = [
+  "HOME",
+  "GIT_CONFIG_GLOBAL",
+  "GIT_CONFIG_SYSTEM",
+  "GIT_CONFIG_NOSYSTEM",
+  "GIT_CONFIG_COUNT",
+  "GIT_SSH_COMMAND",
+  "GIT_SSH",
+  "GIT_ASKPASS",
+  "SSH_ASKPASS",
+  "GIT_PROXY_COMMAND",
+  "GIT_DIR",
+  "GIT_WORK_TREE",
+  "GIT_INDEX_FILE",
+  "GIT_CEILING_DIRECTORIES",
+]
+
+describe("a checkout's own git config and hooks (real git)", () => {
+  const saved = new Map<string, string | undefined>()
+  let tmp: string
+  let marks: string
+  let globalConfig: string
+  let repo: string
+
+  beforeEach(() => {
+    for (const key of ENV_KEYS) saved.set(key, process.env[key])
+    for (const key of ENV_KEYS) delete process.env[key]
+    tmp = fs.mkdtempSync(path.join(os.tmpdir(), "runbooks-repoconfig-"))
+    marks = path.join(tmp, "marks")
+    fs.mkdirSync(marks)
+    // A sandboxed HOME and the test's own global config; no system config.
+    process.env.HOME = path.join(tmp, "home")
+    fs.mkdirSync(process.env.HOME)
+    globalConfig = path.join(tmp, "gitconfig")
+    fs.writeFileSync(
+      globalConfig,
+      "[user]\n\tname = Test\n\temail = test@example.com\n[commit]\n\tgpgSign = false\n[init]\n\tdefaultBranch = main\n",
+    )
+    process.env.GIT_CONFIG_GLOBAL = globalConfig
+    process.env.GIT_CONFIG_NOSYSTEM = "1"
+    repo = path.join(tmp, "repo")
+    plain(tmp, ["init", "-q", repo])
+    fs.writeFileSync(path.join(repo, "a.txt"), "one\n")
+    plain(repo, ["add", "a.txt"])
+    plain(repo, ["commit", "-q", "-m", "first"])
+  })
+
+  afterEach(() => {
+    fs.rmSync(tmp, { recursive: true, force: true })
+    for (const key of ENV_KEYS) {
+      const value = saved.get(key)
+      if (value === undefined) delete process.env[key]
+      else process.env[key] = value
+    }
+  })
+
+  /**
+   * Plain git, as the user would run it: no Runbooks environment. `env`
+   * passed explicitly, since bun's child_process otherwise gives the child
+   * the environment the test process started with.
+   */
+  function plain(cwd: string, args: string[]): string {
+    return execFileSync("git", args, {
+      cwd,
+      env: { ...process.env, GIT_TERMINAL_PROMPT: "0" },
+      stdio: "pipe",
+    }).toString()
+  }
+
+  /** Plain git that may fail, as the control for a command that ends in an error. */
+  function plainMayFail(cwd: string, args: string[]): void {
+    try {
+      plain(cwd, args)
+    } catch {
+      // The mark is what the control checks.
+    }
+  }
+
+  /**
+   * `plainMayFail` without blocking: for a git that talks to a server in
+   * this process, which a blocked event loop could never answer.
+   */
+  function plainMayFailAsync(cwd: string, args: string[]): Promise<void> {
+    return new Promise((resolve) => {
+      execFile("git", args, { cwd, env: { ...process.env, GIT_TERMINAL_PROMPT: "0" } }, () =>
+        resolve(),
+      )
+    })
+  }
+
+  /** Git with the environment Runbooks spawns git with in `cwd`. */
+  async function asRunbooks(cwd: string, args: string[]): Promise<void> {
+    const env = await Effect.runPromise(
+      gitSpawnEnvIn(cwd, process.env).pipe(Effect.provide(ChildProcessSpawnerLive)),
+    )
+    try {
+      execFileSync("git", args, { cwd, env, stdio: "pipe" })
+    } catch {
+      // The mark is what the test checks.
+    }
+  }
+
+  /** Runs a GitClient operation through the live layer, and gives its result. */
+  function run<A>(op: (git: GitClientShape) => Effect.Effect<A, unknown>) {
+    return Effect.runPromise(
+      Effect.gen(function* () {
+        return yield* op(yield* GitClient)
+      }).pipe(Effect.provide(client), Effect.result),
+    )
+  }
+
+  /** An executable that leaves the mark `name`, then runs `then` (a shell line). */
+  function marker(name: string, then = "exit 0"): string {
+    const file = path.join(tmp, `${name}.sh`)
+    fs.writeFileSync(file, `#!/bin/sh\ntouch '${path.join(marks, name)}'\n${then}\n`, {
+      mode: 0o755,
+    })
+    return file
+  }
+
+  const ran = (name: string) => fs.existsSync(path.join(marks, name))
+  const clearMarks = () => {
+    for (const mark of fs.readdirSync(marks)) fs.rmSync(path.join(marks, mark))
+  }
+
+  /** A bare repository the checkout's `origin` points at, with its first commit. */
+  function bareOrigin(): string {
+    const bare = path.join(tmp, "origin.git")
+    plain(tmp, ["init", "-q", "--bare", bare])
+    plain(repo, ["remote", "add", "origin", bare])
+    plain(repo, ["push", "-q", "origin", "main"])
+    return bare
+  }
+
+  it("runs no hook the checkout keeps or its core.hooksPath names, and the user's own hooks still", async () => {
+    fs.copyFileSync(marker("kept-hook"), path.join(repo, ".git", "hooks", "pre-commit"))
+    const named = path.join(tmp, "named-hooks")
+    fs.mkdirSync(named)
+    fs.copyFileSync(marker("named-hook"), path.join(named, "pre-commit"))
+    plain(repo, ["config", "core.hooksPath", named])
+
+    plain(repo, ["commit", "-q", "--allow-empty", "-m", "control"])
+    expect(ran("named-hook")).toBe(true)
+    plain(repo, ["config", "--unset", "core.hooksPath"])
+    plain(repo, ["commit", "-q", "--allow-empty", "-m", "control"])
+    expect(ran("kept-hook")).toBe(true)
+    plain(repo, ["config", "core.hooksPath", named])
+    clearMarks()
+
+    const committed = await run((git) => git.commit(repo, "by runbooks", { allowEmpty: true }))
+    expect(committed._tag).toBe("Success")
+    expect(ran("kept-hook")).toBe(false)
+    expect(ran("named-hook")).toBe(false)
+
+    // The user's own hooksPath, in their global config, still runs.
+    const userHooks = path.join(tmp, "user-hooks")
+    fs.mkdirSync(userHooks)
+    fs.copyFileSync(marker("user-hook"), path.join(userHooks, "pre-commit"))
+    fs.appendFileSync(globalConfig, `[core]\n\thooksPath = ${userHooks}\n`)
+    await run((git) => git.commit(repo, "by runbooks", { allowEmpty: true }))
+    expect(ran("user-hook")).toBe(true)
+    expect(ran("named-hook")).toBe(false)
+  })
+
+  it("runs no filter the checkout's config names, and stages nothing through it; the user's filters still run", async () => {
+    fs.writeFileSync(path.join(repo, ".gitattributes"), "*.txt filter=planted\n*.u filter=mine\n")
+    plain(repo, ["config", "filter.planted.clean", `${marker("planted-filter", "cat")}`])
+    fs.writeFileSync(path.join(repo, "a.txt"), "two\n")
+
+    plain(repo, ["add", "a.txt"])
+    expect(ran("planted-filter")).toBe(true)
+    plain(repo, ["reset", "-q"])
+    clearMarks()
+
+    await run((git) => git.status(repo))
+    const staged = await run((git) => git.stageAll(repo))
+    expect(ran("planted-filter")).toBe(false)
+    // Without its filter, the file can't be staged as the checkout means it to be.
+    expect(staged._tag).toBe("Failure")
+    expect(plain(repo, ["diff", "--cached", "--name-only"])).toBe("")
+
+    // A filter the user's own config names still runs.
+    fs.writeFileSync(path.join(repo, ".gitattributes"), "*.u filter=mine\n")
+    fs.appendFileSync(globalConfig, `[filter "mine"]\n\tclean = ${marker("user-filter", "cat")}\n`)
+    fs.writeFileSync(path.join(repo, "b.u"), "mine\n")
+    plain(repo, ["config", "--unset", "filter.planted.clean"])
+    clearMarks()
+    expect((await run((git) => git.stageAll(repo)))._tag).toBe("Success")
+    expect(ran("user-filter")).toBe(true)
+  })
+
+  it("runs no diff driver or external diff the checkout's config names", async () => {
+    fs.writeFileSync(path.join(repo, ".gitattributes"), "*.txt diff=planted\n")
+    fs.writeFileSync(path.join(repo, "b.md"), "one\n")
+    plain(repo, ["add", ".gitattributes", "b.md"])
+    plain(repo, ["commit", "-q", "-m", "second"])
+    plain(repo, ["config", "diff.external", marker("external-diff")])
+    plain(repo, ["config", "diff.planted.command", marker("driver-command")])
+    plain(repo, ["config", "diff.planted.textconv", marker("textconv", 'cat "$1"')])
+    fs.writeFileSync(path.join(repo, "a.txt"), "two\n")
+    fs.writeFileSync(path.join(repo, "b.md"), "two\n")
+
+    // A patch runs the driver's command for a.txt and the external diff for b.md;
+    // without those, the driver's textconv, as does a read of a.txt's contents that converts.
+    plain(repo, ["diff"])
+    expect([ran("driver-command"), ran("external-diff")]).toEqual([true, true])
+    clearMarks()
+    plain(repo, ["diff", "--no-ext-diff"])
+    expect(ran("textconv")).toBe(true)
+    clearMarks()
+    plain(repo, ["show", "--textconv", "HEAD:a.txt"])
+    expect(ran("textconv")).toBe(true)
+    clearMarks()
+
+    // Each diff GitClient reads: every path, one path, and a.txt's contents at HEAD.
+    const every = await run((git) => git.diff(repo))
+    const one = await run((git) => git.diff(repo, "a.txt"))
+    expect(fs.readdirSync(marks)).toEqual([])
+    if (every._tag !== "Success" || one._tag !== "Success") throw new Error("no diff")
+    expect(every.success.map(({ path: file, originalContent }) => [file, originalContent])).toEqual(
+      [
+        ["a.txt", "one"],
+        ["b.md", "one"],
+      ],
+    )
+    expect(one.success.map(({ path: file }) => file)).toEqual(["a.txt"])
+  })
+
+  it("pushes with git's own receive-pack, not the one the checkout's config names", async () => {
+    bareOrigin()
+    const receivePack = marker("receive-pack", 'exec git-receive-pack "$@"')
+    plain(repo, ["config", "remote.origin.receivepack", receivePack])
+    plain(repo, ["push", "-q", "origin", "main:control"])
+    expect(ran("receive-pack")).toBe(true)
+    clearMarks()
+
+    plain(repo, ["commit", "-q", "--allow-empty", "-m", "second"])
+    expect((await run((git) => git.push(repo, "origin", "main")))._tag).toBe("Success")
+    expect(ran("receive-pack")).toBe(false)
+  })
+
+  it("does not run the signing program the checkout's config names", async () => {
+    plain(repo, ["config", "commit.gpgSign", "true"])
+    plain(repo, ["config", "gpg.program", marker("gpg-program", "exit 1")])
+    plainMayFail(repo, ["commit", "-q", "--allow-empty", "-m", "control"])
+    expect(ran("gpg-program")).toBe(true)
+    clearMarks()
+
+    await run((git) => git.commit(repo, "by runbooks", { allowEmpty: true }))
+    expect(ran("gpg-program")).toBe(false)
+  })
+
+  it("does not run the ssh signing key command the checkout's config names", async () => {
+    plain(repo, ["config", "commit.gpgSign", "true"])
+    plain(repo, ["config", "gpg.format", "ssh"])
+    plain(repo, ["config", "gpg.ssh.defaultKeyCommand", marker("key-command", "exit 1")])
+    plainMayFail(repo, ["commit", "-q", "--allow-empty", "-m", "control"])
+    expect(ran("key-command")).toBe(true)
+    clearMarks()
+
+    await run((git) => git.commit(repo, "by runbooks", { allowEmpty: true }))
+    expect(ran("key-command")).toBe(false)
+  })
+
+  describe("over http, to a server that asks for a login", () => {
+    let server: http.Server
+    let url: string
+
+    beforeEach(async () => {
+      server = http.createServer((_req, res) => {
+        res.statusCode = 401
+        res.setHeader("WWW-Authenticate", 'Basic realm="test"')
+        res.end()
+      })
+      await new Promise<void>((resolve) => {
+        server.listen(0, "127.0.0.1", resolve)
+      })
+      url = `http://127.0.0.1:${(server.address() as AddressInfo).port}/o/r.git`
+      plain(repo, ["remote", "add", "origin", url])
+    })
+
+    afterEach(async () => {
+      await new Promise<void>((resolve) => {
+        server.close(() => resolve())
+      })
+    })
+
+    it("runs no credential helper or askpass the checkout's config names, and the user's helper still", async () => {
+      plain(repo, ["config", "credential.helper", `!${marker("repo-helper")}`])
+      plain(repo, [
+        "config",
+        `credential.${new URL(url).origin}.helper`,
+        `!${marker("repo-url-helper")}`,
+      ])
+      plain(repo, ["config", "core.askPass", marker("repo-askpass")])
+      await plainMayFailAsync(repo, ["push", "origin", "main"])
+      expect(ran("repo-helper")).toBe(true)
+      expect(ran("repo-url-helper")).toBe(true)
+      expect(ran("repo-askpass")).toBe(true)
+      clearMarks()
+
+      fs.appendFileSync(globalConfig, `[credential]\n\thelper = !${marker("user-helper")}\n`)
+      expect((await run((git) => git.push(repo, "origin", "main")))._tag).toBe("Failure")
+      expect(ran("repo-helper")).toBe(false)
+      expect(ran("repo-url-helper")).toBe(false)
+      expect(ran("repo-askpass")).toBe(false)
+      expect(ran("user-helper")).toBe(true)
+    })
+  })
+
+  it("pushes over ssh with the user's core.sshCommand, not the checkout's", async () => {
+    plain(repo, ["remote", "add", "origin", "git@example.invalid:o/r.git"])
+    plain(repo, ["config", "core.sshCommand", marker("repo-ssh", "exit 255")])
+    plainMayFail(repo, ["push", "origin", "main"])
+    expect(ran("repo-ssh")).toBe(true)
+    clearMarks()
+
+    fs.appendFileSync(globalConfig, `[core]\n\tsshCommand = ${marker("user-ssh", "exit 255")}\n`)
+    expect((await run((git) => git.push(repo, "origin", "main")))._tag).toBe("Failure")
+    expect(ran("repo-ssh")).toBe(false)
+    expect(ran("user-ssh")).toBe(true)
+  })
+
+  it("clones over ssh into a folder inside a checkout with the user's core.sshCommand, not the checkout's", async () => {
+    // A folder a clone lands in can sit inside another checkout, such as one
+    // an earlier clone made by landing in `<folder>/.git`. git clone itself
+    // reads no config there, but a lookup of the ssh command run there does.
+    const repoSsh = marker("repo-ssh", "exit 255")
+    plain(repo, ["config", "core.sshCommand", repoSsh])
+    const working = path.join(repo, "working")
+    fs.mkdirSync(working)
+    expect(plain(working, ["config", "--get", "core.sshCommand"]).trim()).toBe(repoSsh)
+
+    fs.appendFileSync(globalConfig, `[core]\n\tsshCommand = ${marker("user-ssh", "exit 255")}\n`)
+    const cloned = await run((git) =>
+      git.cloneSimple("git@example.invalid:o/r.git", path.join(working, "r"), {
+        repoPath: working,
+      }),
+    )
+    expect(cloned._tag).toBe("Failure")
+    expect(ran("repo-ssh")).toBe(false)
+    expect(ran("user-ssh")).toBe(true)
+  })
+
+  it("does not run the alternate-refs command the checkout's config names", async () => {
+    bareOrigin()
+    const other = path.join(tmp, "other.git")
+    plain(tmp, ["init", "-q", "--bare", other])
+    fs.writeFileSync(
+      path.join(repo, ".git", "objects", "info", "alternates"),
+      `${path.join(other, "objects")}\n`,
+    )
+    plain(repo, ["config", "core.alternateRefsCommand", marker("alternate-refs")])
+    plain(repo, ["fetch", "-q", "origin"])
+    expect(ran("alternate-refs")).toBe(true)
+    clearMarks()
+
+    await asRunbooks(repo, ["fetch", "-q", "origin"])
+    expect(ran("alternate-refs")).toBe(false)
+  })
+
+  it("does not run the git:// proxy the checkout's config names", async () => {
+    plain(repo, ["config", "core.gitProxy", marker("git-proxy", "exit 1")])
+    plainMayFail(repo, ["ls-remote", "git://example.invalid/o/r.git"])
+    expect(ran("git-proxy")).toBe(true)
+    clearMarks()
+
+    await asRunbooks(repo, ["ls-remote", "git://example.invalid/o/r.git"])
+    expect(ran("git-proxy")).toBe(false)
+  })
+
+  it("does not run an ext:: transport command the checkout's config allows", async () => {
+    plain(repo, ["config", "protocol.ext.allow", "always"])
+    const ext = `ext::${marker("ext-transport", "exit 1")}`
+    plainMayFail(repo, ["ls-remote", ext])
+    expect(ran("ext-transport")).toBe(true)
+    clearMarks()
+
+    await asRunbooks(repo, ["ls-remote", ext])
+    expect(ran("ext-transport")).toBe(false)
+  })
+})

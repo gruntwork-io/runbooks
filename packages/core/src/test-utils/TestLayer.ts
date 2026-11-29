@@ -1,6 +1,6 @@
 import { Effect, Layer } from "effect"
 import { makeTestFileSystem } from "./TestFileSystem.ts"
-import { makeTestSpawner } from "./TestSpawner.ts"
+import { NO_GIT_CONFIG, makeTestSpawner } from "./TestSpawner.ts"
 import type { SpawnExpectation } from "./TestSpawner.ts"
 import { makeTestEnvironment } from "./TestEnvironment.ts"
 import { AwsClient } from "../services/AwsClient.ts"
@@ -357,7 +357,8 @@ export interface TestLayerOptions {
 export const makeTestLayer = (options: TestLayerOptions = {}) =>
   Layer.mergeAll(
     makeTestFileSystem(options.files),
-    makeTestSpawner(options.commands),
+    // A test's own commands first, so one can answer git's config read itself.
+    makeTestSpawner([...(options.commands ?? []), NO_GIT_CONFIG]),
     makeTestEnvironment(options.env),
     makeTestAwsClient(options.aws),
     makeTestGitHubClient(options.github),

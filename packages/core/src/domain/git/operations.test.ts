@@ -297,6 +297,7 @@ describe("countFiles", () => {
     )
 
     expect(spawner.calls.map(({ args, env }) => [args.join(" "), env?.PATH])).toEqual([
+      ["config --list --show-scope -z", "/test/bin"],
       ["ls-files", "/test/bin"],
     ])
   })

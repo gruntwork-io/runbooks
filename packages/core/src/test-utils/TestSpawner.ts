@@ -140,6 +140,17 @@ export const makeControlledSpawner = (opts: { deferSpawn?: boolean } = {}) => {
   return { layer, processes, kills: () => kills }
 }
 
+/**
+ * git reading its config and finding none: what gitSpawnEnvIn runs before
+ * each git in a folder.
+ */
+export const NO_GIT_CONFIG: SpawnExpectation = {
+  command: "git",
+  args: ["config", "--list", "--show-scope", "-z"],
+  outputLines: [],
+  exitCode: 0,
+}
+
 export const makeTestSpawner = (expectations: SpawnExpectation[] = []) =>
   Layer.succeed(
     ProcessSpawner,
