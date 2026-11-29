@@ -8,6 +8,7 @@
  */
 export { admonition as Admonition } from "./admonition/block.ts"
 export { awsAuth as AwsAuth } from "./aws-auth/block.ts"
+export { chapter as Chapter } from "./chapter/block.ts"
 export { check as Check } from "./check/block.ts"
 export { command as Command } from "./command/block.ts"
 export { dirPicker as DirPicker } from "./dir-picker/block.ts"
