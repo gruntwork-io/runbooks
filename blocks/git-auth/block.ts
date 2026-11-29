@@ -42,6 +42,7 @@ import {
   type OutputDecls,
   requiredTitle,
 } from "@runbooks/blocks-core/contract"
+import { methodTab } from "@runbooks/core/credential/methodTab"
 import { isTemplateString } from "@runbooks/core/domain/boilerplate/templateString"
 import { ENV_PREFIX_PATTERN } from "@runbooks/core/domain/env-prefix"
 import {
@@ -84,20 +85,11 @@ const Prefix = Schema.String.check(
   }),
 )
 
-/**
- * The method the block opens on, by its id. One that reads a value,
- * `{{ .inputs.Tab }}`, is checked once filled, as `host` is: a value that
- * fails is the block's PropError. Today's block took any text, and opened
- * on its default for one it didn't know, so `defaultTab="PAT"` opened
- * Sign in with GitHub.
- */
-const MethodTab = Schema.String.check(
-  Schema.makeFilter((tab) =>
-    isTemplateString(tab) || tab === METHODS.oauth || tab === METHODS.pat
-      ? undefined
-      : 'it is "oauth" (Sign in with GitHub) or "pat" (Personal Access Token): the method the block opens on',
-  ),
-)
+/** The method the block opens on (`methodTab`). */
+const MethodTab = methodTab({
+  [METHODS.oauth]: "Sign in with GitHub",
+  [METHODS.pat]: "Personal Access Token",
+})
 
 /** Where to look for a login. */
 const Source = Schema.Union([
