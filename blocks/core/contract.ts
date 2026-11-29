@@ -86,6 +86,21 @@ export const BlockId = Schema.String.check(isIdWord).pipe(
 )
 export type BlockId = typeof BlockId.Type
 
+/**
+ * The `title` of a block that must have one, as the block's own prop over
+ * the shared one (each prop is read once): a string with text in it. With
+ * none, or a blank one, the block is a configuration error, and `hint` says
+ * what to write, such as `name the chapter, such as title="Deploy"`. Chapter
+ * names a page with it, and each block that gives a default title in today's
+ * app requires one in its place (the human's ruling, 2026-11-29).
+ */
+export const requiredTitle = (hint: string) =>
+  Schema.String.check(
+    Schema.makeFilter((title: string) =>
+      title.trim() === "" ? `it holds no text: ${hint}` : undefined,
+    ),
+  )
+
 /** A path relative to the runbook's folder, checked to stay inside it. */
 export const RunbookPath = Schema.NonEmptyString.pipe(Schema.brand("RunbookPath"))
 export type RunbookPath = typeof RunbookPath.Type

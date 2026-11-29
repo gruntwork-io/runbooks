@@ -22,17 +22,11 @@
  *   (`View.tsx`).
  */
 import { Schema } from "effect"
-import { defineDisplay } from "@runbooks/blocks-core/contract"
+import { defineDisplay, requiredTitle } from "@runbooks/blocks-core/contract"
 
 const ChapterProps = Schema.Struct({
   /** The chapter's name. */
-  title: Schema.String.check(
-    Schema.makeFilter((title: string) =>
-      title.trim() === ""
-        ? 'it holds no text: name the chapter, such as title="Deploy"'
-        : undefined,
-    ),
-  ),
+  title: requiredTitle('name the chapter, such as title="Deploy"'),
 })
 export type ChapterProps = typeof ChapterProps.Type
 
