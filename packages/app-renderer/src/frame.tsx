@@ -409,7 +409,7 @@ export function BlockFrame({
                     act={act}
                     hidden={hidden}
                     fields={fields}
-                    offers={!instructionMode}
+                    instructionMode={instructionMode}
                     onPage={onPage}
                     runbook={runbook}
                     session={session}
@@ -688,7 +688,7 @@ function Body({
   act,
   hidden,
   fields,
-  offers,
+  instructionMode,
   onPage,
   runbook,
   session,
@@ -703,8 +703,8 @@ function Body({
   readonly hidden: Hidden
   /** The block's fields, a form's or a task's own, drawn. */
   readonly fields: ReactNode
-  /** Whether the frame offers the block's actions: not in instruction mode, which runs nothing. */
-  readonly offers: boolean
+  /** Whether the window is in instruction mode, where the frame offers no action: it runs nothing. */
+  readonly instructionMode: boolean
   /** The ids of the blocks on the page, which a link to one scrolls to. */
   readonly onPage: ReadonlySet<string>
   /** The runbook file. */
@@ -737,6 +737,7 @@ function Body({
           hidden={hidden}
           assetUrl={assetOf}
           blockers={blockersOf}
+          instructionMode={instructionMode}
           {...(values === undefined ? {} : { values })}
           {...(preview === undefined ? {} : { preview })}
         >
@@ -760,6 +761,7 @@ function Body({
         hidden={hidden}
         assetUrl={assetOf}
         blockers={blockersOf}
+        instructionMode={instructionMode}
         {...(values === undefined ? {} : { values })}
         {...(preview === undefined ? {} : { preview })}
         {...(block.class !== "form" || view?.fields === undefined ? {} : { fields: view.fields })}
@@ -785,7 +787,7 @@ function Body({
         <div className="block-body">
           {own}
           {fields}
-          {offers ? (
+          {!instructionMode ? (
             <Actions buttons={buttonsFor(view?.actions ?? [], LABELS.form)} act={act} form />
           ) : null}
         </div>
@@ -1055,6 +1057,8 @@ function InstructedPreview({
       hidden={hidden}
       assetUrl={(url) => assetUrl(url, session)}
       blockers={blockersOf}
+      // Drawn only in instruction mode, above the task's instruction.
+      instructionMode
       preview={preview}
       {...(values === undefined ? {} : { values })}
     />

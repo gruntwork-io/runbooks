@@ -2024,6 +2024,47 @@ describe("instruction mode", () => {
     expect(titled).not.toContain("No preview.")
   })
 
+  it("tells a block's own view whether the window is in instruction mode, a display's and a task's drawn above its instruction", () => {
+    const Says: View<Schema.Json> = ({ instructionMode }) => (
+      <p className="toy">{instructionMode ? "instruction mode" : "not instruction mode"}</p>
+    )
+    const display = (on: boolean) =>
+      renderToStaticMarkup(
+        <ViewsContext value={{ Example: Says }}>
+          <FollowingContext value={inInstructionMode(followingViews(), on)}>
+            <Markdown
+              document={{
+                tree: { type: "root", children: [{ type: "block", index: 0, children: [] }] },
+                blocks: [placed({ id: "deploy", class: "display", step: false, props: {} })],
+              }}
+              runbook={RUNBOOK}
+              session={SESSION}
+            />
+          </FollowingContext>
+        </ViewsContext>,
+      )
+    expect(display(true)).toContain('<p class="toy">instruction mode</p>')
+    expect(display(false)).toContain('<p class="toy">not instruction mode</p>')
+    expect(
+      instructedTask(Says, { preview: { _tag: "Rendered", file: "a.txt", text: "a" } }),
+    ).toContain('<p class="toy">instruction mode</p>')
+    const task = renderToStaticMarkup(
+      <ViewsContext value={{ Run: Says }}>
+        <FollowingContext value={followingViews(view("gen", { _tag: "Idle" }))}>
+          <Markdown
+            document={{
+              tree: { type: "root", children: [{ type: "block", index: 0, children: [] }] },
+              blocks: [placed({ id: "gen", block: "Run", class: "task", props: {} })],
+            }}
+            runbook={RUNBOOK}
+            session={SESSION}
+          />
+        </FollowingContext>
+      </ViewsContext>,
+    )
+    expect(task).toContain('<p class="toy">not instruction mode</p>')
+  })
+
   it("sends no Cancel and no credential action a view asks for", () => {
     const asked: string[] = []
     const Asks: View<Schema.Json> = ({ act }) => {
