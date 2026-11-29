@@ -1,0 +1,21 @@
+version: 1
+settings:
+  use_temp_working_dir: true
+  timeout: 1m
+tests:
+  - name: misconfigured
+    steps:
+      - block: no_root
+        expect: config_error
+        error_contains: "set the root to pick a folder in"
+      - block: two_roots
+        expect: config_error
+        error_contains: "set `rootDir` or `gitCloneId`, not both"
+      - block: above
+        expect: config_error
+        error_contains: "not above the runbook's folder"
+      - block: setup
+        expect: success
+      - block: not_a_repository
+        expect: config_error
+        error_contains: 'names <Command id="setup">, which doesn''t give a repository'

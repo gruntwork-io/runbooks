@@ -109,6 +109,27 @@ describe("the runbook_test.yml schema, against the fixtures", () => {
     expect(registryProblems(BLOCKS)).toEqual([])
   })
 
+  it("warns of no prop a fixture or kitchen-sink sets on a DirPicker: the four it only shows are props", () => {
+    const runbooks = [
+      ...FIXTURES.map((fixture) => path.join(path.dirname(fixture), "runbook.mdx")),
+      "testdata/kitchen-sink/runbook.mdx",
+    ]
+    // block-outputs and kitchen-sink set all four.
+    expect(runbooks).toContain("testdata/feature-demos/block-outputs/runbook.mdx")
+    const warned = runbooks.flatMap((runbook) => {
+      const file = path.join(ROOT, runbook)
+      const parsed = parseRunbook(readFileSync(file, "utf8"), BLOCKS, {
+        file,
+        appVersion: RUNBOOKS_VERSION,
+      })
+      const warnings = parsed._tag === "Invalid" ? parsed.warnings : parsed.document.warnings
+      return warnings
+        .filter((warning) => warning.message.startsWith("<DirPicker>"))
+        .map((warning) => `${runbook}: ${warning.message}`)
+    })
+    expect(warned).toEqual([])
+  })
+
   it("uses the real registry's entry for each tag it has", () => {
     expect(Object.keys(registry)).not.toHaveLength(0)
     for (const [tag, entry] of Object.entries(registry)) expect(BLOCKS[tag]).toBe(entry)
