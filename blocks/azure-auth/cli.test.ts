@@ -40,7 +40,7 @@ const runbooksTest = (runbook: string) => {
 }
 
 describe("runbooks test, on AzureAuth's testdata", () => {
-  const RUNBOOKS = ["misconfigured"]
+  const RUNBOOKS = ["detect", "misconfigured", "sign-in", "values"]
 
   it("finds its runbooks", () => {
     expect(nodeFs.readdirSync(TESTDATA).sort()).toEqual(RUNBOOKS)
