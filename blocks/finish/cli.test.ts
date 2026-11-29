@@ -56,13 +56,6 @@ describe("runbooks test, on a runbook of finishes", () => {
     expect(nodeFs.readdirSync(home)).toEqual([])
   })
 
-  it("runs waits, whose final check passes once the file it waits for is there", () => {
-    const { code, out } = runbooksTest(testdata("waits"))
-    expect(out).toContain("✓ waits")
-    expect(out).toContain("Results: 1 passed, 0 failed")
-    expect(code).toBe(0)
-  })
-
   it("fails a step that expects a finish whose final check ends in a warning to pass", () => {
     const { code, out } = runbooksTest(
       runbookOf("warns", {

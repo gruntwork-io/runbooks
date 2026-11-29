@@ -1,12 +1,16 @@
 /**
- * Step 3's Done when: Command, AwsAuth, Inputs and Admonition pass their
+ * Step 3's Done when, kept for every block since: each block passes its
  * fixtures in the app (e2e/step-3-fixtures.spec.ts), the test CLI and MCP
- * (step3Fixtures.test.ts), each as its `runbook_test.yml` says.
+ * (step3Fixtures.test.ts), each as its `runbook_test.yml` says. Step 3
+ * rebuilt Command, AwsAuth, Inputs and Admonition; each block added after
+ * is run the same way.
  *
- * Their fixtures are every folder of the four blocks' own testdata, found
- * when this module loads, so a fixture added there is run with no list to
- * edit, and the baseline's own fixture of only these blocks. Each folder
- * left out is named in `LEFT_OUT`, with why.
+ * Their fixtures are every folder of each block's own testdata, found when
+ * this module loads, so a block or a fixture added is run with no list to
+ * edit, and the baseline's own fixture of only step 3's blocks. Each folder
+ * left out is named in `LEFT_OUT`, with why. A block is a folder under
+ * blocks/ that holds a block.ts; blocks/index.test.ts checks those are the
+ * registry's blocks, each with its docs.mdx and testdata.
  *
  * Not here either: `pseudo-tty`, the baseline's other fixture of only
  * these blocks, clones github.com and runs npm, writes to fixed paths in
@@ -19,8 +23,14 @@ import path from "node:path"
 
 const ROOT = path.join(import.meta.dirname, "..")
 
-/** The blocks step 3 rebuilds, by their folders under blocks/. */
-const BLOCKS = ["admonition", "aws-auth", "command", "inputs"] as const
+/** Every block, by its folder under blocks/: each folder that holds a block.ts. */
+const BLOCKS = fs
+  .readdirSync(path.join(ROOT, "blocks"), { withFileTypes: true })
+  .filter(
+    (entry) =>
+      entry.isDirectory() && fs.existsSync(path.join(ROOT, "blocks", entry.name, "block.ts")),
+  )
+  .map((entry) => entry.name)
 
 /** The baseline's fixtures of only these blocks that step 3 runs. */
 const DEMOS = ["testdata/feature-demos/admonition"] as const
@@ -31,7 +41,43 @@ export const LEFT_OUT: Readonly<Record<string, string>> = {
     "packages/cli/src/main.test.ts's harness for stopping `runbooks test`: its script needs the SLEEPS_PIDS_FILE that test sets, and sleeps until a signal stops it",
 }
 
-/** The folders of the four blocks' testdata, in path order. A testdata folder holds only fixtures. */
+/**
+ * A test case an agent is refused over MCP, by design, by its fixture's
+ * folder and its name, with the failure `runbooks mcp` gives: a step of it
+ * does what only a person or a block's own view may. step3Fixtures.test.ts
+ * runs it over MCP and expects that failure, so the refusal stays pinned;
+ * `runbooks test` and the app pass it.
+ */
+export const AGENT_REFUSED: Readonly<Record<string, Readonly<Record<string, string>>>> = {
+  // Its step stands in for the picker page, which sets the Iframe's
+  // outputs; the engine lets only the block's view set them, not an
+  // agent (packages/core/src/engine/form.ts).
+  "blocks/iframe/testdata/picker": {
+    picked:
+      'region_picker: Expected success, got fail: set_outputs.region: "region" is set by the block\'s view in the window, not by an agent.; set_outputs.zone: "zone" is set by the block\'s view in the window, not by an agent.',
+  },
+}
+
+/**
+ * Why a fixture whose GitAuth blocks sign in is not driven over MCP.
+ * `runbooks mcp` signs in as the app does: it checks each token with its
+ * host and reads gh's and glab's logins. These fixtures' tokens are fakes,
+ * which no host takes, so over MCP they would be sent to their hosts and
+ * sign in nothing. `runbooks test` takes a token at face value and runs
+ * them; packages/cli/src/mcp.test.ts drives GitAuth over MCP with a proxy
+ * that refuses each request.
+ */
+const SIGNS_IN_WITH_FAKE_GIT_TOKENS =
+  "its GitAuth blocks sign in with fake tokens, which runbooks mcp would check with their hosts"
+
+/** A fixture folder `runbooks test` runs but MCP does not, and why. */
+export const NOT_OVER_MCP: Readonly<Record<string, string>> = {
+  "blocks/git-auth/testdata/detect": SIGNS_IN_WITH_FAKE_GIT_TOKENS,
+  "blocks/git-auth/testdata/prefixed": SIGNS_IN_WITH_FAKE_GIT_TOKENS,
+  "blocks/git-auth/testdata/values": SIGNS_IN_WITH_FAKE_GIT_TOKENS,
+}
+
+/** The folders of each block's testdata, in path order. A testdata folder holds only fixtures. */
 export const BLOCK_TESTDATA: ReadonlyArray<string> = BLOCKS.flatMap((block) =>
   fs
     .readdirSync(path.join(ROOT, "blocks", block, "testdata"))
