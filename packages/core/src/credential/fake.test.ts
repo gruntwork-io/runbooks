@@ -732,13 +732,30 @@ credentialProviderContract("the fake, in memory", { scenarios: FAKE_SCENARIOS, o
 // requirement kind) and a Google service account's, gives no
 // requirementNotMet scenario, and the rest of its account cases still run.
 const fakeAccount = FAKE_SCENARIOS.account
-if (fakeAccount === undefined) throw new Error("The fake's scenarios hold its account cases.")
+if (fakeAccount?.pinMismatch === undefined || fakeAccount.requirementNotMet === undefined)
+  throw new Error("The fake's scenarios hold its account cases, pins and requirements too.")
 credentialProviderContract("the fake, in memory, with no requirementNotMet scenario", {
   scenarios: {
     ...FAKE_SCENARIOS,
     account: {
       signIn: fakeAccount.signIn,
       pinMismatch: fakeAccount.pinMismatch,
+      expired: fakeAccount.expired,
+      secretNames: fakeAccount.secretNames,
+    },
+  },
+  open: openFake,
+})
+
+// A provider whose logins are made at their pins, as GitAuth's (it signs in
+// at the provider and host it is pinned to), gives no pinMismatch scenario,
+// and the rest of its account cases still run.
+credentialProviderContract("the fake, in memory, with no pinMismatch scenario", {
+  scenarios: {
+    ...FAKE_SCENARIOS,
+    account: {
+      signIn: fakeAccount.signIn,
+      requirementNotMet: fakeAccount.requirementNotMet,
       expired: fakeAccount.expired,
       secretNames: fakeAccount.secretNames,
     },
