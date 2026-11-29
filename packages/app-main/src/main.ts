@@ -16,6 +16,12 @@
  * - Its page gets a Content-Security-Policy response header from here, where
  *   the page can't loosen it: no 'unsafe-eval', and no inline script or style
  *   (`contentSecurityPolicy.ts`).
+ * - A page a block's view embeds runs in a `<webview>` guest, not a frame of
+ *   the window's page: main vets each one before it attaches and hardens it
+ *   once it exists, in one of two embed partitions, a runbook's assets/ or
+ *   the web (`embeds.ts`). Only the local one serves a runbook's assets to
+ *   a guest, and only it types a page, a stylesheet or a script. The
+ *   window's policy is the same: a guest is a page of its own.
  * - It never navigates away from its page and opens no other window. A link
  *   to an http or https page opens in the browser instead, and a mailto link
  *   in the mail app: the links the window's walk makes clickable.
@@ -54,7 +60,16 @@
  */
 import path from "node:path"
 import { pathToFileURL } from "node:url"
-import { app, BrowserWindow, net, protocol, safeStorage, session, shell } from "electron"
+import {
+  app,
+  BrowserWindow,
+  net,
+  protocol,
+  safeStorage,
+  type Session,
+  session,
+  shell,
+} from "electron"
 import { Cause, Effect, Fiber, FiberSet, Layer, type Scope, Semaphore } from "effect"
 import { makeInProcessClient } from "@runbooks/core/inProcess"
 import type { EngineServed } from "@runbooks/core/protocol"
@@ -71,6 +86,14 @@ import { ProcessEnvironmentLive } from "@runbooks/platform-node/layers/ProcessEn
 import { VcsCredentialsLive } from "@runbooks/platform-node/layers/VcsCredentialsLive"
 import { APP_USER_DATA, TEST_PORT_VARIABLE } from "@runbooks/platform-node/mcp/contract"
 import { contentSecurityPolicy } from "./contentSecurityPolicy.ts"
+import {
+  type EmbedPartition,
+  hardenEmbedGuest,
+  installEmbedSession,
+  LOCAL_EMBED_PARTITION,
+  vetAttach,
+  WEB_EMBED_PARTITION,
+} from "./embeds.ts"
 import { appEngine, FAKE_CREDENTIALS, fakeCredentialsOn } from "./engine.ts"
 import { agentPort, serveAgentAccess } from "./agentAccess.ts"
 import { makeIpcServerProtocol } from "./ipcServer.ts"
@@ -85,7 +108,12 @@ import {
 import { APP_PAGE, pageFile } from "./pageScheme.ts"
 import { notFound } from "./pathGuard.ts"
 import { clonesFolder, removeClones } from "./remoteRunbook.ts"
-import { serveRunbookAsset, sessionRunbook } from "./runbookAssets.ts"
+import {
+  pageAssetType,
+  serveRunbookAsset,
+  sessionRunbook,
+  windowAssetType,
+} from "./runbookAssets.ts"
 import { ASSET_SCHEME, PAGE_SCHEME } from "./schemes.ts"
 import { INSECURE_SESSION_KEY, insecureSessionKeyOn, safeStorageCipher } from "./sessionCipher.ts"
 
@@ -230,11 +258,21 @@ let engine: Fiber.Fiber<void> | undefined
 let quitting: "no" | "stopping the engine" | "stopped" = "no"
 
 /**
- * What answers the window's `runbook-asset:` requests while the engine
- * serves them (`serveRunbookAssets`). Before and after, no session is open,
- * so the window's session answers each with a 404.
+ * What answers `runbook-asset:` requests while the engine serves them
+ * (`serveRunbookAssets`), each typed by the asking session's `typeOf`: the
+ * window's (`windowAssetType`) or the local embed partition's
+ * (`pageAssetType`), which alone types a page, a stylesheet or a script.
+ * Before and after, no session is open, so each session answers a 404.
  */
-let assetServer: ((request: Request) => Promise<Response>) | undefined
+let assetServer:
+  | ((request: Request, typeOf: (file: string) => string) => Promise<Response>)
+  | undefined
+
+/** A session's `runbook-asset:` handler: `assetServer`, typed by `typeOf`, or a 404 while none serves. */
+const assetHandler =
+  (typeOf: (file: string) => string) =>
+  (request: Request): Promise<Response> =>
+    assetServer === undefined ? Promise.resolve(notFound()) : assetServer(request, typeOf)
 
 app.on("will-quit", (event) => {
   if (engine === undefined || quitting === "stopped") return
@@ -267,6 +305,7 @@ if (firstInstance)
       const devServerUrl = app.isPackaged ? undefined : process.env.ELECTRON_RENDERER_URL
       const devServer = devServerUrl === undefined ? undefined : new URL(devServerUrl)
       const page = devServer ?? APP_PAGE
+      openEmbedSessions()
       const appWindow = openWindow(devServer)
       engine = Effect.runFork(
         Effect.gen(function* () {
@@ -370,9 +409,7 @@ function openWindow(devServer: URL | undefined): BrowserWindow {
   // loader for each scheme its session handles as the frame commits its
   // page, and none for a scheme handled after (RegisterURLLoaderFactories
   // in Electron's shell/browser/protocol_registry.cc).
-  windowSession.protocol.handle(ASSET_SCHEME, (request) =>
-    assetServer === undefined ? Promise.resolve(notFound()) : assetServer(request),
-  )
+  windowSession.protocol.handle(ASSET_SCHEME, assetHandler(windowAssetType))
 
   const appWindow = new BrowserWindow({
     width: 1280,
@@ -384,8 +421,13 @@ function openWindow(devServer: URL | undefined): BrowserWindow {
       contextIsolation: true,
       nodeIntegration: false,
       webSecurity: true,
-      webviewTag: false,
+      // A view's embedded pages run in <webview> guests, each vetted
+      // before it attaches (embeds.ts).
+      webviewTag: true,
     },
+  })
+  appWindow.webContents.on("will-attach-webview", (event, webPreferences, params) => {
+    if (!vetAttach(webPreferences, params)) event.preventDefault()
   })
   appWindow.webContents.setWindowOpenHandler(({ url }) => {
     openInBrowser(url)
@@ -426,7 +468,8 @@ const serveRunbookAssets: Effect.Effect<void, never, Scope.Scope | FileSystem | 
     const runbookOf = sessionRunbook(yield* makeInProcessClient("person"))
     const lookups = yield* Semaphore.make(MAX_ASSET_LOOKUPS)
     const run = yield* FiberSet.makeRuntimePromise<FileSystem>()
-    assetServer = (request) => run(lookups.withPermits(1)(serveRunbookAsset(request, runbookOf)))
+    assetServer = (request, typeOf) =>
+      run(lookups.withPermits(1)(serveRunbookAsset(request, runbookOf, typeOf)))
     yield* Effect.addFinalizer(() =>
       Effect.sync(() => {
         assetServer = undefined
@@ -444,4 +487,27 @@ function openInBrowser(url: string): void {
   shell
     .openExternal(parsed.href)
     .catch((error: unknown) => console.error("A link could not open outside the app:", error))
+}
+
+/**
+ * Opens the two embed partitions' sessions, each denying what a guest asks
+ * for, and hardens each guest, closing one in any other session: vetAttach
+ * puts every guest it lets attach in one of the two. The local partition's
+ * session serves runbook assets, as the window's does.
+ */
+function openEmbedSessions(): void {
+  const embeds = new Map<Session, EmbedPartition>()
+  for (const partition of [LOCAL_EMBED_PARTITION, WEB_EMBED_PARTITION] as const) {
+    const embedSession = session.fromPartition(partition)
+    installEmbedSession(embedSession, partition)
+    embeds.set(embedSession, partition)
+  }
+  session
+    .fromPartition(LOCAL_EMBED_PARTITION)
+    .protocol.handle(ASSET_SCHEME, assetHandler(pageAssetType))
+  app.on("web-contents-created", (_event, contents) => {
+    if (contents.getType() !== "webview") return
+    if (embeds.has(contents.session)) hardenEmbedGuest(contents)
+    else contents.close()
+  })
 }

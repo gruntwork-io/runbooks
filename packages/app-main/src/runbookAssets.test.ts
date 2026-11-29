@@ -8,10 +8,12 @@ import { testSessionCipher } from "@runbooks/core/test-utils/TestSessionCipher"
 import { NodeFileSystemLive } from "@runbooks/platform-node/layers/NodeFileSystem"
 import { appEngine } from "./engine.ts"
 import {
+  pageAssetType,
   runbookAsset,
   type SessionRunbook,
   serveRunbookAsset,
   sessionRunbook,
+  windowAssetType,
 } from "./runbookAssets.ts"
 
 // Layout, under a realpath'd temp root (macOS' /var is a symlink):
@@ -166,11 +168,17 @@ describe("runbookAsset", () => {
 describe("serveRunbookAsset", () => {
   const runbookOf: SessionRunbook = (host) =>
     Effect.succeed(host === HOST ? path.join(work, "runbook.mdx") : undefined)
-  const serve = (asset: string, init?: RequestInit) =>
+  const serve = (
+    asset: string,
+    init?: RequestInit,
+    typeOf: (file: string) => string = windowAssetType,
+  ) =>
     Effect.runPromise(
-      serveRunbookAsset(new Request(`runbook-asset://${HOST}/${asset}`, init), runbookOf).pipe(
-        Effect.provide(NodeFileSystemLive),
-      ),
+      serveRunbookAsset(
+        new Request(`runbook-asset://${HOST}/${asset}`, init),
+        runbookOf,
+        typeOf,
+      ).pipe(Effect.provide(NodeFileSystemLive)),
     )
 
   it("answers with the whole file, its type and its size", async () => {
@@ -186,6 +194,50 @@ describe("serveRunbookAsset", () => {
     expect(res.status).toBe(206)
     expect(res.headers.get("content-range")).toBe("bytes 1-2/3")
     expect(await res.text()).toBe("ng")
+  })
+
+  it("types a page, a stylesheet and a script only for a page's session; the window's gets them as bytes", async () => {
+    for (const [file, body] of [
+      ["index.html", "<p>page</p>"],
+      ["site.htm", "<p>page</p>"],
+      ["style.css", "p {}"],
+      ["app.js", "1"],
+      ["app.mjs", "1"],
+      ["UPPER.HTML", "<p>page</p>"],
+    ] as const)
+      fs.writeFileSync(path.join(work, "assets", file), body)
+    const typed = async (typeOf: (file: string) => string) => {
+      const types: Record<string, string | null> = {}
+      for (const file of [
+        "index.html",
+        "site.htm",
+        "style.css",
+        "app.js",
+        "app.mjs",
+        "UPPER.HTML",
+        "ok.png",
+      ])
+        types[file] = (await serve(file, undefined, typeOf)).headers.get("content-type")
+      return types
+    }
+    expect(await typed(pageAssetType)).toEqual({
+      "index.html": "text/html",
+      "site.htm": "text/html",
+      "style.css": "text/css",
+      "app.js": "text/javascript",
+      "app.mjs": "text/javascript",
+      "UPPER.HTML": "text/html",
+      "ok.png": "image/png",
+    })
+    expect(await typed(windowAssetType)).toEqual({
+      "index.html": "application/octet-stream",
+      "site.htm": "application/octet-stream",
+      "style.css": "application/octet-stream",
+      "app.js": "application/octet-stream",
+      "app.mjs": "application/octet-stream",
+      "UPPER.HTML": "application/octet-stream",
+      "ok.png": "image/png",
+    })
   })
 
   it("answers a refused, missing or folder path with a 404 and no body", async () => {
