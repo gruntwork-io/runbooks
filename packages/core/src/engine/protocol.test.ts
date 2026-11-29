@@ -551,6 +551,44 @@ describe("engine protocol", () => {
     ).toEqual(changed)
   })
 
+  it("bounds a form's folders: a level's folders, and how many levels", () => {
+    const decode = Schema.decodeUnknownSync(Schema.toCodecJson(BlockView))
+    const picker = (folders: unknown) => ({
+      block: "pick",
+      tag: "Picker",
+      class: "form",
+      actions: [],
+      outputs: {},
+      folders,
+    })
+    const level = (count: number) =>
+      ({ _tag: "Listed", folders: Array.from({ length: count }, (_, i) => `f${i}`) }) as const
+    expect(LIMITS.maxFoldersPerLevel).toBe(1_000)
+    expect(LIMITS.maxFolderLevels).toBe(32)
+    expect(decode(picker({ path: "", levels: [level(1_000)] })).folders?.levels).toHaveLength(1)
+    expect(() => decode(picker({ path: "", levels: [level(1_001)] }))).toThrow(/at \["folders"\]/)
+    const levels = (count: number) => Array.from({ length: count }, () => level(1))
+    expect(decode(picker({ path: "a", levels: levels(32) })).folders?.levels).toHaveLength(32)
+    expect(() => decode(picker({ path: "a", levels: levels(33) }))).toThrow(/at \["folders"\]/)
+    // A listing has the root's level at least.
+    expect(() => decode(picker({ path: "", levels: [] }))).toThrow(/at \["folders"\]/)
+
+    // The event names the block, whose view has the folders.
+    const events = Schema.toCodecJson(EventEnvelope)
+    const pick = Schema.decodeUnknownSync(BlockId)("pick")
+    const envelope: EventEnvelope = {
+      session,
+      sequence: 7,
+      at,
+      event: { _tag: "FoldersChanged", block: pick },
+    }
+    expect(
+      Schema.decodeUnknownSync(events)(
+        JSON.parse(JSON.stringify(Schema.encodeSync(events)(envelope))),
+      ),
+    ).toEqual(envelope)
+  })
+
   it("counts every file and every line of a block's files on disk toward its limit, empty or not", () => {
     const decode = Schema.decodeUnknownSync(Schema.toCodecJson(BlockView))
     const onDisk = (files: ReadonlyArray<Record<string, unknown>>) => ({

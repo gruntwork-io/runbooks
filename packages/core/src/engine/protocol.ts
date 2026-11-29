@@ -116,6 +116,14 @@ export const LIMITS = {
    * runbook opens, as a configuration error, and never cuts one.
    */
   maxScriptChars: 1_048_576,
+  /**
+   * The levels a form's folders go (`BlockView.folders`), the root's the
+   * first, when its block sets no fewer: today's DirPicker walks a saved
+   * path this deep.
+   */
+  maxFolderLevels: 32,
+  /** The folders one level sends, the first in its order: `FolderLevel.truncated` says it held more. */
+  maxFoldersPerLevel: 1_000,
 } as const
 
 const LogLimit = Schema.Int.check(
@@ -378,6 +386,43 @@ export const FilesOnDisk = Schema.Struct({
 )
 export type FilesOnDisk = typeof FilesOnDisk.Type
 
+/**
+ * One level of a form's folders (`FormBlock.folders` in the block
+ * contract): the folders in the root, or in the folder the field's path
+ * names below the level before.
+ */
+export const FolderLevel = Schema.Union([
+  Schema.TaggedStruct("Listed", {
+    /**
+     * Each folder's name, sorted by UTF-16 code unit as today's app sorts
+     * them, none whose name starts with `.`, and no symbolic link. At most
+     * `LIMITS.maxFoldersPerLevel`, the first in that order.
+     */
+    folders: Schema.Array(Schema.String).check(Schema.isMaxLength(LIMITS.maxFoldersPerLevel)),
+    /** Present when the folder held more than `folders` lists. */
+    truncated: Schema.optionalKey(Schema.Literal(true)),
+  }),
+  /** The folder could not be listed: it is not there, or not readable. */
+  Schema.TaggedStruct("Unreadable", { message: Schema.String }),
+  /** The folder's real path leaves the root's folder, through a symbolic link: it is not listed. */
+  Schema.TaggedStruct("Outside", { message: Schema.String }),
+])
+export type FolderLevel = typeof FolderLevel.Type
+
+/**
+ * A form's folders, listed for the path its field held (`path`): the root's
+ * level, then one for each folder the path names that the level before
+ * lists, as far as the block's depth and `LIMITS.maxFolderLevels` allow. A
+ * folder with no folders in it adds no level below the root, and a level
+ * not `Listed` is the last. The engine lists them again each time the
+ * field changes, and drops a listing for a path it no longer holds.
+ */
+export const FolderView = Schema.Struct({
+  path: Schema.String,
+  levels: Schema.NonEmptyArray(FolderLevel).check(Schema.isMaxLength(LIMITS.maxFolderLevels)),
+})
+export type FolderView = typeof FolderView.Type
+
 export const BlockView = Schema.Struct({
   ...BlockSummary.fields,
   /**
@@ -426,6 +471,12 @@ export const BlockView = Schema.Struct({
    * runs the text the session holds until `ReloadFiles` takes them.
    */
   filesOnDisk: Schema.optionalKey(FilesOnDisk),
+  /**
+   * A form's folders to pick its path from (`FolderView`), once the
+   * session is trusted and its root is there: the repository it waits
+   * for, once that is done. Absent until the first listing comes.
+   */
+  folders: Schema.optionalKey(FolderView),
 })
 export type BlockView = typeof BlockView.Type
 
@@ -1179,6 +1230,12 @@ export const EngineEvent = Schema.Union([
   Schema.TaggedStruct("FilesChanged", { block: BlockId, files: Schema.Array(FileChange) }),
   /** The block's `filesOnDisk` changed, came or went: its view has it. */
   Schema.TaggedStruct("FilesOnDiskChanged", { block: BlockId }),
+  /**
+   * A form's folders were listed again, or went, as its root did: its view
+   * has them (`BlockView.folders`). The event names the block only, as the
+   * log keeps its events by count, not size, and a listing can be large.
+   */
+  Schema.TaggedStruct("FoldersChanged", { block: BlockId }),
   /**
    * The credential block's lifecycle moved, as lifecycle.ts `TRANSITIONS`
    * allows; its first move is to Detecting.

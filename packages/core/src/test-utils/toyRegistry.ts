@@ -178,6 +178,41 @@ const embed = defineForm({
   plugins: [],
 })
 
+/**
+ * Form like DirPicker: one `path` field, published as `PATH`, which its
+ * view picks from the folders it lists (`FormBlock.folders`): in `root`, a
+ * folder in the runbook's folder, or in the repository `from` names, at
+ * most `levels` deep. `secret` makes the field sensitive.
+ */
+const picker = defineForm({
+  name: "Picker",
+  since: "0.1.0",
+  class: "form",
+  props: Schema.Struct({
+    root: Schema.optionalKey(Schema.String),
+    from: Schema.optionalKey(BlockId),
+    levels: Schema.optionalKey(Schema.Int),
+    secret: Schema.optionalKey(Schema.Boolean),
+  }),
+  children: { kind: "none" },
+  references: { from: "repository" },
+  runbookFiles: () => [],
+  provides: ["values"],
+  effects: [],
+  outputs: () => ({ PATH: { field: "path" } }),
+  fields: (p) =>
+    Effect.succeed(toyFormSpec([{ name: "path", type: "string", sensitive: p.secret ?? false }])),
+  plugins: [],
+  folders: (p) => ({
+    root:
+      p.from === undefined
+        ? { root: "runbook", path: p.root ?? "." }
+        : { root: "repository", path: "." },
+    field: "path",
+    depth: p.levels,
+  }),
+})
+
 /** Task that names a credential by a reference prop of its own, and makes a repository. */
 const clone = defineTask({
   name: "Clone",
@@ -332,6 +367,7 @@ export const TOY_REGISTRY = {
   Form: form,
   Publisher: publisher,
   Embed: embed,
+  Picker: picker,
   Clone: clone,
   GitLogin: gitLogin,
   GitHubLogin: gitHubLogin,

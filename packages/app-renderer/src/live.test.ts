@@ -498,6 +498,28 @@ describe("the window following a session", () => {
     )
   })
 
+  it("re-reads a form whose folders were listed again, and shows them", async () => {
+    const form = (folders?: unknown) => ({
+      ...task("pick", folders === undefined ? {} : { folders }),
+      tag: "Picker",
+      class: "form",
+    })
+    const engine: Engine = { pick: form(), other: task("other") }
+    const main = fakeMain(answering(engine))
+    const folders = { path: "", levels: [{ _tag: "Listed", folders: ["dev", "prod"] }] }
+    await following(main, (next) =>
+      Effect.gen(function* () {
+        expect((yield* next).blocks.get("pick")?.folders).toBeUndefined()
+        engine.pick = form(folders)
+        main.stream("Events", [event({ _tag: "FoldersChanged", block: "pick" })])
+        expect<unknown>((yield* next).blocks.get("pick")?.folders).toEqual(folders)
+        engine.pick = form()
+        main.stream("Events", [event({ _tag: "FoldersChanged", block: "pick" })])
+        expect((yield* next).blocks.get("pick")?.folders).toBeUndefined()
+      }),
+    )
+  })
+
   describe("each block's instruction", () => {
     /** A task whose instruction reads the form `config`, and a task with none. */
     const instructed = (): Engine => ({

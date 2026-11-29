@@ -541,6 +541,35 @@ export interface FormBlock<P, S extends keyof P & string = never> extends BlockB
   /** Whether it is a progress step, for a block whose props decide. Absent means yes. */
   readonly step?: (p: P) => boolean
   readonly shown?: ShownProps<P, S>
+  /**
+   * The folders its view picks one from (`FolderPicker`): its props' alone,
+   * so callable before trust, though the engine lists them only after.
+   */
+  readonly folders?: (p: P) => FolderPicker
+}
+
+/**
+ * The folders a form's view picks its path from, as DirPicker's dropdowns
+ * do: the folders in `root`, then those in the folder its field's path
+ * names in it, and so on down the path. The engine lists them into the
+ * view (`BlockView.folders`), and the view sets the field.
+ *
+ * Listing is a read, so it is no `MachineEffect`: a form still declares
+ * none, and the trust prompt lists nothing for it. The engine lists only in
+ * a trusted session, as it runs a task only then, and only inside `root`'s
+ * root folder: a level whose real path leaves it, through a symbolic link,
+ * is refused, not listed. It lists no folder whose name starts with `.`,
+ * bounds the folders it sends of each level and how many levels deep it
+ * goes, and drops a listing for a path the field no longer holds. A
+ * sensitive field's path is never listed, as its levels would tell it.
+ */
+export interface FolderPicker {
+  /** The folder the levels start in. A `repository` root is the repository the form waits for. */
+  readonly root: RootedPath
+  /** The field whose value, a path relative to `root` with `/` between folders, the levels follow. */
+  readonly field: string
+  /** How many levels at most, `root`'s the first. Undefined: as deep as the engine lists. */
+  readonly depth: number | undefined
 }
 
 /** The capabilities a task may add to `run`. */
@@ -812,6 +841,7 @@ export const BEFORE_TRUST = {
   timeLimit: true,
   exclusive: true,
   step: true,
+  folders: true,
   instruction: true,
   request: true,
   run: false,
