@@ -21,7 +21,14 @@ import {
   Schema,
   type Scope,
 } from "effect"
-import { type CliError, CliOutput, Command, TerminalCapabilities } from "effect/cli"
+import {
+  CliConfig,
+  type CliError,
+  CliOutput,
+  Command,
+  GlobalFlag,
+  TerminalCapabilities,
+} from "effect/cli"
 import type { Registry, ServicesOf } from "@runbooks/blocks-core/registry"
 import type { CredentialProviders } from "@runbooks/core/credential/provider"
 import type { BoilerplateRenderer } from "@runbooks/core/services/BoilerplateRenderer"
@@ -137,6 +144,13 @@ const refusedReport = (command: "test" | "validate", failure: CliFailure): unkno
         failure,
       })
 
+/**
+ * effect/cli's built-in flags, less `--wizard`: it builds a command by reading
+ * the keyboard, which the CLI never reads, so it is a flag the CLI does not
+ * have until it is built.
+ */
+const BUILT_IN_FLAGS = GlobalFlag.BuiltIns.filter((flag) => flag !== GlobalFlag.Wizard)
+
 /** `runbooks test`, stopped by the first Ctrl-C or SIGTERM. */
 const testUntilInterrupted = <R extends Registry>(
   args: Parameters<typeof test>[0],
@@ -207,6 +221,7 @@ export const runCli = <R extends Registry>(
     Effect.provide(
       Layer.mergeAll(
         CliOutput.layerPresenter(presenter),
+        CliConfig.layer({ builtIns: BUILT_IN_FLAGS }),
         ConfigProvider.layer(ConfigProvider.fromEnvRecord(options.env)),
         Logger.layer([Logger.withConsoleError(Logger.formatSimple)]),
       ),

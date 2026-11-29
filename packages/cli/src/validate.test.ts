@@ -296,6 +296,25 @@ describe("the runbooks command line", () => {
     })
   })
 
+  // Review of rebuild/main at ea085423, finding 27.
+  it("refuses --wizard, which would read the keyboard, as a flag it does not have", async () => {
+    const asked = (argv: ReadonlyArray<string>) =>
+      runCliForTest(argv, { registry: TOY_REGISTRY, cwd: folder.path })
+    const bare = await asked(["--wizard"])
+    expect(bare.code).toBe(EXIT.failure)
+    expect(bare.stderr).toContain("--wizard")
+    const json = await asked(["test", "./x", "--wizard", "--output", "json"])
+    expect(json.code).toBe(EXIT.failure)
+    expect(JSON.parse(json.stdout)).toMatchObject({
+      outcome: "failed",
+      failure: { _tag: "BadFlag", message: "Unrecognized flag: --wizard in command runbooks test" },
+    })
+    const help = await asked(["--help"])
+    expect(help.code).toBe(EXIT.success)
+    expect(help.stdout).toContain("--version")
+    expect(help.stdout).not.toContain("--wizard")
+  })
+
   it("prints help a person asks for on stdout", async () => {
     const run = await runCliForTest(["validate", "--help"], {
       registry: TOY_REGISTRY,
