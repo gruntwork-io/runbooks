@@ -1,0 +1,83 @@
+import { describe, it, expect } from "bun:test"
+import {
+  RELATIVE_NO_UP_PATTERN,
+  hasUpPart,
+  isAbsoluteAnywhere,
+  staysInside,
+} from "./relative-path.ts"
+
+describe("hasUpPart", () => {
+  it("finds a `..` part anywhere, by either separator", () => {
+    for (const p of ["../etc/passwd", "foo/../bar", "..", "foo/..", "foo\\..\\bar"])
+      expect([p, hasUpPart(p)]).toEqual([p, true])
+  })
+
+  it("finds a part Windows reads as `..`: two dots with only dots and spaces around them", () => {
+    for (const p of [".. /x", "a\\.. \\b", "a/.. ", "...", "a/.../b"])
+      expect([p, hasUpPart(p)]).toEqual([p, true])
+  })
+
+  it("finds none in a name with two dots in it", () => {
+    for (const p of ["foo/bar", "./foo", "foo/bar/baz", "file..txt", "v1..2/x", "a../b"])
+      expect([p, hasUpPart(p)]).toEqual([p, false])
+  })
+})
+
+describe("isAbsoluteAnywhere", () => {
+  it("is true for a path absolute on some system", () => {
+    for (const p of ["/foo", "/", "\\foo", "\\\\server\\share", "C:\\x", "C:x", "c:/x"])
+      expect([p, isAbsoluteAnywhere(p)]).toEqual([p, true])
+  })
+
+  it("is false for a relative path", () => {
+    for (const p of ["foo/bar", "./foo", "", "b/c", "foo/C:"])
+      expect([p, isAbsoluteAnywhere(p)]).toEqual([p, false])
+  })
+})
+
+describe("staysInside", () => {
+  it("is true for a path that never goes above its folder, part by part", () => {
+    for (const p of [".", "./", "envs", "envs/../envs", "./live/", "a\\b\\..", "v1..2"])
+      expect([p, staysInside(p)]).toEqual([p, true])
+  })
+
+  it("is false for an absolute path, or one that goes above its folder at any point", () => {
+    for (const p of [
+      "/x",
+      "\\x",
+      "C:\\x",
+      "C:x",
+      "..",
+      "../live",
+      "envs/../..",
+      "..\\live",
+      ".. /live",
+      "envs/.. /. ..",
+      "../x/../x",
+    ])
+      expect([p, staysInside(p)]).toEqual([p, false])
+  })
+})
+
+describe("RELATIVE_NO_UP_PATTERN", () => {
+  it("matches exactly the paths neither absolute anywhere nor with a part that goes up", () => {
+    const pattern = new RegExp(RELATIVE_NO_UP_PATTERN)
+    // Refused, refused as Windows reads them, then taken.
+    const refused = [
+      "/x",
+      "\\x",
+      "C:\\x",
+      "C:x",
+      "../x",
+      "..\\x",
+      "a/../../x",
+      "a\\..\\..\\x",
+      "a/..",
+      "envs/../envs",
+    ]
+    const upOnWindows = [".. /x", "a\\.. \\b", "a/.. ", "...", "a/.../b"]
+    const taken = ["a/b", "a\\b", ".", "v1..2/x", "a../b", "", "a b/c", "foo/C:"]
+    for (const p of [...refused, ...upOnWindows, ...taken])
+      expect([p, pattern.test(p)]).toEqual([p, !isAbsoluteAnywhere(p) && !hasUpPart(p)])
+  })
+})

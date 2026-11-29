@@ -77,6 +77,22 @@ describe("writeInlineRenderedFiles", () => {
     expect(nodeFs.existsSync(nodePath.join(baseDir, "ok.txt"))).toBe(false)
   })
 
+  it("rejects a key that is absolute or leaves the base directory on Windows, on every system", async () => {
+    // A runbook is the same on every system: what would leave the folder on
+    // Windows is refused here too, before anything is written.
+    for (const key of [
+      "\\escape.txt",
+      "C:\\escape.txt",
+      "C:escape.txt",
+      ".. \\escape.txt",
+      "a/... /b",
+    ]) {
+      const exit = await run({ "ok.txt": "fine", [key]: "nope" })
+      expect([key, Exit.isFailure(exit)]).toEqual([key, true])
+      expect(nodeFs.existsSync(nodePath.join(baseDir, "ok.txt"))).toBe(false)
+    }
+  })
+
   it("rejects an absolute key", async () => {
     const outside = nodePath.join(tmp, "abs.txt")
     const exit = await run({ [outside]: "nope" })

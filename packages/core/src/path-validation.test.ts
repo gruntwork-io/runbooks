@@ -1,58 +1,11 @@
 import { describe, it, expect } from "bun:test"
 import { Effect, Exit } from "effect"
 import {
-  containsPathTraversal,
-  isAbsolutePath,
   isFilesystemRoot,
   isContainedIn,
   validateRelativePath,
   validateRelativePathIn,
 } from "./path-validation.ts"
-
-describe("containsPathTraversal", () => {
-  it("detects .. at start", () => {
-    expect(containsPathTraversal("../etc/passwd")).toBe(true)
-  })
-
-  it("detects .. in middle", () => {
-    expect(containsPathTraversal("foo/../bar")).toBe(true)
-  })
-
-  it("detects standalone ..", () => {
-    expect(containsPathTraversal("..")).toBe(true)
-  })
-
-  it("detects .. at end", () => {
-    expect(containsPathTraversal("foo/..")).toBe(true)
-  })
-
-  it("detects Windows-style backslash traversal", () => {
-    expect(containsPathTraversal("foo\\..\\bar")).toBe(true)
-  })
-
-  it("returns false for normal paths", () => {
-    expect(containsPathTraversal("foo/bar")).toBe(false)
-    expect(containsPathTraversal("./foo")).toBe(false)
-    expect(containsPathTraversal("foo/bar/baz")).toBe(false)
-  })
-
-  it("returns false for .. inside a filename", () => {
-    expect(containsPathTraversal("file..txt")).toBe(false)
-  })
-})
-
-describe("isAbsolutePath", () => {
-  it("returns true for absolute paths", () => {
-    expect(isAbsolutePath("/foo")).toBe(true)
-    expect(isAbsolutePath("/")).toBe(true)
-  })
-
-  it("returns false for relative paths", () => {
-    expect(isAbsolutePath("foo/bar")).toBe(false)
-    expect(isAbsolutePath("./foo")).toBe(false)
-    expect(isAbsolutePath("")).toBe(false)
-  })
-})
 
 describe("isFilesystemRoot", () => {
   it("returns true for /", () => {
