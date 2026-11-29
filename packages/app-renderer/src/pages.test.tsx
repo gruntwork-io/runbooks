@@ -220,7 +220,7 @@ describe("a runbook's pages", () => {
       within(screen.getByRole("navigation", { name: "Part pages" }))
         .getAllByRole("button")
         .map((button) => button.textContent),
-    ).toEqual(["Next ›Part 2"])
+    ).toEqual(["NextPart 2"])
   })
 
   it("moves with the links, the bar's buttons and Contents, and puts focus on the page shown", async () => {
@@ -244,7 +244,7 @@ describe("a runbook's pages", () => {
       within(screen.getByRole("navigation", { name: "Part pages" }))
         .getAllByRole("button")
         .map((button) => button.textContent),
-    ).toEqual(["‹ PreviousPart 2"])
+    ).toEqual(["PreviousPart 2"])
     await user.click(screen.getByRole("button", { name: "Previous part: Part 2" }))
     expect(position()).toBe("Part 2 of 3 · Part 2")
 
@@ -272,7 +272,7 @@ describe("a runbook's pages", () => {
     )
     await user.click(screen.getByRole("button", { name: "Contents" }))
     const items = within(screen.getByRole("menu", { name: "Contents" })).getAllByRole("menuitem")
-    expect(items.map((item) => item.textContent)).toEqual(["✓One1/1", "2Part 20/1", "3Three1/2"])
+    expect(items.map((item) => item.textContent)).toEqual(["One1/1", "2Part 20/1", "3Three1/2"])
     expect(items.map((item) => within(item).queryByRole("img", { name: "Done" }) !== null)).toEqual(
       [true, false, false],
     )
@@ -283,11 +283,11 @@ describe("a runbook's pages", () => {
     // A page with no steps has no count, and no mark.
     page(documentOf([at(0), at(4, at(5))]), new Map([["third", viewOf("third", done)]]))
     await user.click(screen.getByRole("button", { name: "Contents" }))
+    const listed = within(screen.getByRole("menu", { name: "Contents" })).getAllByRole("menuitem")
+    expect(listed.map((item) => item.textContent)).toEqual(["1One", "Three1/1"])
     expect(
-      within(screen.getByRole("menu", { name: "Contents" }))
-        .getAllByRole("menuitem")
-        .map((item) => item.textContent),
-    ).toEqual(["1One", "✓Three1/1"])
+      listed.map((item) => within(item).queryByRole("img", { name: "Done" }) !== null),
+    ).toEqual([false, true])
   })
 
   it("counts a step whose run finishes the session done only after a clean success, as its frame does", async () => {
@@ -312,7 +312,7 @@ describe("a runbook's pages", () => {
       return shown
     }
     expect(await contents("warning")).toEqual({ text: "1One0/1", mark: false })
-    expect(await contents("success")).toEqual({ text: "✓One1/1", mark: true })
+    expect(await contents("success")).toEqual({ text: "One1/1", mark: true })
   })
 
   it("names a page by its title as it shows, filled, and one with a blank title by its noun and number", () => {

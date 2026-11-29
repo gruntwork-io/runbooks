@@ -23,18 +23,15 @@
  *   page, then scroll to what they name. A request the window has not seen
  *   is new, one it finds as it reads the session too.
  *
+ * They look as today's chapter bar and pager do (ChapterNav.tsx), drawn
+ * with today's Button and DropdownMenu (`@runbooks/ui`).
+ *
  * The window names no block: its words for a page are its block's noun.
  * The bar and the links are the window's, drawn in the runbook's box, as a
  * block's frame is; Contents is drawn at the end of the page's body, as the
  * window's own, and is not modal, as the form's popover is not.
  */
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuPortal,
-  DropdownMenuTrigger,
-} from "@radix-ui/react-dropdown-menu"
+import { ChevronDown, ChevronLeft, ChevronRight, CircleCheck, List } from "lucide-react"
 import {
   type Key,
   type MouseEvent,
@@ -45,6 +42,13 @@ import {
   useState,
 } from "react"
 import type { DocumentBlock, DocumentView } from "@runbooks/core/protocol"
+import { Button } from "@runbooks/ui/button"
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from "@runbooks/ui/dropdown-menu"
 import { frameId, type Pages } from "./blockLink.tsx"
 import { useBlockViews, useShownViews } from "./following.ts"
 import { framedBlocksIn } from "./markdown.tsx"
@@ -263,9 +267,11 @@ function PageBar({
         <span aria-hidden="true"> · </span>
         <span className="page-position-name">{shown.name}</span>
       </p>
-      <button
+      <Button
         type="button"
-        className="page-step"
+        variant="ghost"
+        size="icon"
+        className="page-step size-8"
         disabled={previous === undefined}
         aria-label={
           previous === undefined
@@ -274,17 +280,19 @@ function PageBar({
         }
         onClick={() => goTo(current - 1)}
       >
-        <span aria-hidden="true">‹</span>
-      </button>
-      <button
+        <ChevronLeft aria-hidden="true" />
+      </Button>
+      <Button
         type="button"
-        className="page-step"
+        variant="ghost"
+        size="icon"
+        className="page-step size-8"
         disabled={next === undefined}
         aria-label={next === undefined ? `Next ${shown.noun}` : `Next ${next.noun}: ${next.name}`}
         onClick={() => goTo(current + 1)}
       >
-        <span aria-hidden="true">›</span>
-      </button>
+        <ChevronRight aria-hidden="true" />
+      </Button>
     </nav>
   )
 }
@@ -302,39 +310,39 @@ function Contents({
   return (
     <DropdownMenu modal={false}>
       <DropdownMenuTrigger asChild>
-        <button type="button" className="page-contents">
+        <Button type="button" variant="ghost" size="sm" className="page-contents h-8 gap-1.5">
+          <List aria-hidden="true" />
           Contents
-        </button>
+          <ChevronDown aria-hidden="true" className="size-3.5 text-muted-foreground" />
+        </Button>
       </DropdownMenuTrigger>
-      <DropdownMenuPortal>
-        <DropdownMenuContent className="page-contents-menu" align="start" sideOffset={4}>
-          {entries.map((entry, number) => {
-            const done = entry.total > 0 && entry.done === entry.total
-            return (
-              <DropdownMenuItem
-                // The pages are listed in order, so a place names one.
-                key={number}
-                className="page-contents-item"
-                data-done={done ? "" : undefined}
-                aria-current={number === current ? "page" : undefined}
-                onSelect={() => goTo(number)}
-              >
-                {done ? (
-                  <span className="page-done" role="img" aria-label="Done">
-                    ✓
-                  </span>
-                ) : (
-                  <span className="page-number">{number + 1}</span>
-                )}
-                <span className="page-name">{entry.name}</span>
-                {entry.total === 0 ? null : (
-                  <span className="page-steps">{`${entry.done}/${entry.total}`}</span>
-                )}
-              </DropdownMenuItem>
-            )
-          })}
-        </DropdownMenuContent>
-      </DropdownMenuPortal>
+      <DropdownMenuContent className="page-contents-menu" align="start">
+        {entries.map((entry, number) => {
+          const done = entry.total > 0 && entry.done === entry.total
+          return (
+            <DropdownMenuItem
+              // The pages are listed in order, so a place names one.
+              key={number}
+              className="page-contents-item"
+              data-done={done ? "" : undefined}
+              aria-current={number === current ? "page" : undefined}
+              onSelect={() => goTo(number)}
+            >
+              {done ? (
+                <span className="page-done" role="img" aria-label="Done">
+                  <CircleCheck aria-hidden="true" />
+                </span>
+              ) : (
+                <span className="page-number">{number + 1}</span>
+              )}
+              <span className="page-name">{entry.name}</span>
+              {entry.total === 0 ? null : (
+                <span className="page-steps">{`${entry.done}/${entry.total}`}</span>
+              )}
+            </DropdownMenuItem>
+          )
+        })}
+      </DropdownMenuContent>
     </DropdownMenu>
   )
 }
@@ -360,7 +368,8 @@ function PageLinks({
       ) : (
         <button type="button" className="page-link" onClick={() => goTo(current - 1)}>
           <span className="page-link-way">
-            <span aria-hidden="true">‹ </span>Previous
+            <ChevronLeft aria-hidden="true" />
+            Previous
           </span>
           <span className="page-link-name">{previous.name}</span>
         </button>
@@ -374,7 +383,8 @@ function PageLinks({
           onClick={() => goTo(current + 1)}
         >
           <span className="page-link-way">
-            Next<span aria-hidden="true"> ›</span>
+            Next
+            <ChevronRight aria-hidden="true" />
           </span>
           <span className="page-link-name">{next.name}</span>
         </button>

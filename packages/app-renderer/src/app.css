@@ -282,141 +282,75 @@
   .runbook-page:focus {
     outline: none;
   }
+  /* Today's chapter bar (ChapterNav.tsx): the kit's ghost buttons on a translucent bar. */
   .page-bar {
     position: sticky;
     /* The pane's top padding (.app-main). */
     top: calc(var(--spacing) * -3);
-    z-index: 10;
-    display: flex;
-    gap: calc(var(--spacing) * 1);
-    align-items: center;
-    margin-bottom: calc(var(--spacing) * 6);
-    padding: calc(var(--spacing) * 1);
-    border: 1px solid var(--color-zinc-200);
-    border-radius: var(--radius-lg);
-    background: var(--color-white);
-    box-shadow: 0 1px 2px 0 rgb(0 0 0 / 0.05);
+    @apply z-10 mb-6 flex items-center gap-1 rounded-lg border border-border bg-bg-default/95 p-1 shadow-sm backdrop-blur-sm;
   }
-  .page-contents,
-  .page-step {
-    padding: calc(var(--spacing) * 1) calc(var(--spacing) * 2);
-    border-radius: var(--radius-md);
-    font-size: var(--text-sm);
+  .markdown-body .page-position {
+    @apply m-0 min-w-0 flex-1 truncate px-2 text-sm text-muted-foreground;
   }
-  .page-contents:hover,
-  .page-step:hover:not(:disabled) {
-    background: var(--color-zinc-100);
-  }
-  .page-step:disabled {
-    color: var(--color-zinc-300);
-  }
-  .page-position {
-    flex: 1;
-    min-width: 0;
-    margin: 0;
-    padding-inline: calc(var(--spacing) * 2);
-    overflow: hidden;
-    color: var(--color-zinc-500);
-    font-size: var(--text-sm);
-    text-overflow: ellipsis;
-    white-space: nowrap;
+  .page-position > span:first-child {
+    @apply tabular-nums;
   }
   .page-position-name {
-    color: var(--color-zinc-900);
-    font-weight: var(--font-weight-medium);
+    @apply font-medium text-foreground;
   }
+  /* Contents: today's menu, wide enough for a chapter's name. */
   .page-contents-menu {
-    z-index: 50;
-    width: 20rem;
-    max-width: calc(100vw - 2rem);
-    padding: calc(var(--spacing) * 1);
-    border: 1px solid var(--color-zinc-200);
-    border-radius: var(--radius-md);
-    background: var(--color-white);
-    box-shadow:
-      0 4px 6px -1px rgb(0 0 0 / 0.1),
-      0 2px 4px -2px rgb(0 0 0 / 0.1);
-    color: var(--color-zinc-900);
+    @apply w-80 max-w-[calc(100vw-2rem)];
   }
   .page-contents-item {
-    display: flex;
-    gap: calc(var(--spacing) * 3);
-    align-items: center;
-    padding: calc(var(--spacing) * 1.5) calc(var(--spacing) * 2);
-    border-radius: var(--radius-sm);
-    font-size: var(--text-sm);
-    cursor: pointer;
-    outline: none;
-  }
-  .page-contents-item[data-highlighted] {
-    background: var(--color-zinc-100);
+    @apply gap-3;
   }
   .page-contents-item[aria-current="page"] {
-    font-weight: var(--font-weight-medium);
+    @apply bg-accent/60 font-medium;
   }
   .page-number,
   .page-done {
-    width: 1rem;
-    text-align: center;
-    font-variant-numeric: tabular-nums;
+    @apply flex w-4 shrink-0 justify-center text-center tabular-nums;
   }
   .page-number {
-    color: var(--color-zinc-500);
-    font-size: var(--text-xs);
+    @apply text-xs text-muted-foreground;
   }
-  .page-steps {
-    color: var(--color-zinc-500);
-  }
-  .page-done,
-  .page-contents-item[data-done] .page-steps {
-    color: var(--color-green-700);
+  .page-done > svg {
+    @apply text-success;
   }
   .page-name {
-    flex: 1;
-    min-width: 0;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
+    @apply min-w-0 flex-1 truncate;
   }
   .page-steps {
-    font-size: var(--text-xs);
-    font-variant-numeric: tabular-nums;
+    @apply text-xs text-muted-foreground tabular-nums;
   }
+  .page-contents-item[data-done] .page-steps {
+    @apply text-success;
+  }
+  /* Today's pager (ChapterNav.tsx's ChapterPager): a card for each way, under a rule. */
   .page-links {
-    display: flex;
-    gap: calc(var(--spacing) * 3);
-    margin-top: calc(var(--spacing) * 10);
-    padding-top: calc(var(--spacing) * 6);
-    border-top: 1px solid var(--color-zinc-200);
+    @apply mt-10 flex gap-3 border-t border-border pt-6;
   }
   .page-links > * {
-    flex: 1;
-    min-width: 0;
+    @apply min-w-0 flex-1;
   }
   .page-link {
-    display: flex;
-    flex-direction: column;
-    gap: calc(var(--spacing) * 0.5);
-    padding: calc(var(--spacing) * 3) calc(var(--spacing) * 4);
-    border: 1px solid var(--color-zinc-200);
-    border-radius: var(--radius-lg);
-    text-align: left;
-  }
-  .page-link:hover {
-    background: var(--color-zinc-50);
+    @apply flex cursor-pointer flex-col gap-0.5 rounded-lg border border-border px-4 py-3 text-left transition-colors hover:bg-accent;
   }
   .page-link-next {
-    text-align: right;
+    @apply text-right;
   }
   .page-link-way {
-    color: var(--color-zinc-500);
-    font-size: var(--text-xs);
+    @apply flex items-center gap-1 text-xs text-muted-foreground;
+  }
+  .page-link-next .page-link-way {
+    @apply justify-end;
+  }
+  .page-link-way > svg {
+    @apply size-3.5;
   }
   .page-link-name {
-    overflow: hidden;
-    font-weight: var(--font-weight-medium);
-    text-overflow: ellipsis;
-    white-space: nowrap;
+    @apply truncate font-medium;
   }
 
   /* The line a view draws when the window can't draw the block (blocks/views.ts). */
