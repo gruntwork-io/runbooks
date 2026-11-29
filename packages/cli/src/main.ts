@@ -18,20 +18,17 @@ import { NodeWasmRuntimeLive } from "@runbooks/platform-node/layers/NodeWasmRunt
 import { wasmBoilerplate } from "@runbooks/platform-node/layers/WasmBoilerplate"
 import { appVersion } from "./appVersion.ts" with { type: "macro" }
 import { runCli } from "./cli.ts"
+import { vendoredBoilerplate } from "./vendoredBoilerplate.ts"
 
 const env: Record<string, string> = {}
 for (const [name, value] of Object.entries(process.env)) if (value !== undefined) env[name] = value
 
-/**
- * The vendored boilerplate CLI (`just fetch-boilerplate`): beside a compiled
- * `runbooks`, as resources/bin holds both, or the repository's resources/bin
- * when Bun runs this file. Never a `boilerplate` on PATH.
- */
-const boilerplateName = process.platform === "win32" ? "boilerplate.exe" : "boilerplate"
-const BOILERPLATE =
-  path.basename(process.execPath, ".exe") === "bun"
-    ? path.resolve(import.meta.dir, "../../../resources/bin", boilerplateName)
-    : path.join(path.dirname(process.execPath), boilerplateName)
+/** The vendored boilerplate CLI: beside a compiled `runbooks`, or this repository's. */
+const BOILERPLATE = vendoredBoilerplate(
+  process.execPath,
+  process.platform,
+  path.resolve(import.meta.dir, "../../.."),
+)
 
 /** What the next Ctrl-C or SIGTERM does while `runbooks test` or `mcp` waits for one: stop it. */
 let onStop: (() => void) | undefined

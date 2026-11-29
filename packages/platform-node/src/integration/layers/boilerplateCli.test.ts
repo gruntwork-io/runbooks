@@ -67,7 +67,10 @@ const offlineSpawner = Layer.effect(
   }),
 ).pipe(Layer.provide(ChildProcessSpawnerLive))
 
-const renderer = wasmBoilerplate(BINARY).pipe(
+const renderer = wasmBoilerplate({
+  path: BINARY,
+  whenMissing: "Run `just fetch-boilerplate` before these tests.",
+}).pipe(
   Layer.provide(
     Layer.mergeAll(NodeFileSystemLive, offlineSpawner, Layer.succeed(WasmRuntime, noWasm)),
   ),

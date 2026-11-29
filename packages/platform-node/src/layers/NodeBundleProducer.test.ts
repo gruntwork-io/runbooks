@@ -40,7 +40,13 @@ function makeProducer() {
   const producer = Effect.runSync(
     Effect.provide(
       BundleProducer,
-      Layer.provide(nodeBundleProducer("/app/resources/bin/boilerplate"), spawner.layer),
+      Layer.provide(
+        nodeBundleProducer({
+          path: "/app/resources/bin/boilerplate",
+          whenMissing: "Reinstall the test app.",
+        }),
+        spawner.layer,
+      ),
     ),
   )
   return { spawner, producer }

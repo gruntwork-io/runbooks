@@ -16,7 +16,7 @@ import type { BundleProducerShape, BundleArtifact } from "@runbooks/core/service
 import type { BundleSnapshot, InputsMapResult } from "@runbooks/core/services/WasmRuntime"
 import { ProcessSpawner } from "@runbooks/core/services/ProcessSpawner"
 import { RenderError } from "@runbooks/core/errors"
-import { runBoilerplateCli } from "./WasmBoilerplate.ts"
+import { type BoilerplateCli, runBoilerplateCli } from "./WasmBoilerplate.ts"
 
 /**
  * In-memory cache. Module-scope so it's shared across all `get` invocations
@@ -52,11 +52,11 @@ export const BUNDLE_BUILD_TIMEOUT = Duration.minutes(3)
  * Run `boilerplate inputs map --include-bundle` for one template and parse
  * its output into a BundleArtifact.
  */
-function buildBundle(binary: string, templateId: string, templatePath: string) {
+function buildBundle(cli: BoilerplateCli, templateId: string, templatePath: string) {
   return Effect.gen(function* () {
     const t0 = Date.now()
     const { stdout } = yield* runBoilerplateCli(
-      binary,
+      cli,
       ["inputs", "map", "--template-url", templatePath, "--include-bundle"],
       "boilerplate inputs map",
     )
@@ -107,7 +107,7 @@ function buildBundle(binary: string, templateId: string, templatePath: string) {
   })
 }
 
-export const nodeBundleProducer = (binary: string) =>
+export const nodeBundleProducer = (cli: BoilerplateCli) =>
   Layer.effect(
     BundleProducer,
     Effect.gen(function* () {
@@ -124,7 +124,7 @@ export const nodeBundleProducer = (binary: string) =>
         Effect.uninterruptible(
           Effect.gen(function* () {
             const fiber = yield* Effect.forkDetach(
-              buildBundle(binary, templateId, templatePath).pipe(
+              buildBundle(cli, templateId, templatePath).pipe(
                 Effect.timeoutOrElse({
                   duration: BUNDLE_BUILD_TIMEOUT,
                   orElse: () =>

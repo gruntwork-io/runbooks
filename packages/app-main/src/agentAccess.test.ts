@@ -86,7 +86,10 @@ const withApp = (
       Effect.scoped,
       Effect.provide(
         appEngine({
-          boilerplateBinary: "/app/resources/bin/boilerplate",
+          boilerplate: {
+            path: "/app/resources/bin/boilerplate",
+            whenMissing: "Reinstall the test app.",
+          },
           userData: userData(),
           appVersion: "0.31.0",
           processEnvironment: { PATH: process.env["PATH"] ?? "/usr/bin:/bin" },
