@@ -4,10 +4,15 @@ import {
   below,
   coveredSentence,
   decide,
+  type Gh,
   isTesting,
   type OpenPullRequest,
   parseJobs,
   parsePullRequests,
+  parseRuns,
+  type RunJob,
+  runCancelBelow,
+  runDecide,
   tipsAbove,
 } from "./stack-tip.ts"
 
@@ -156,6 +161,15 @@ describe("parsing gh's answers", () => {
     expect(() => parsePullRequests("{}")).toThrow("gh pr list gave no list")
   })
 
+  it("reads gh run list's runs, and names the item that isn't one", () => {
+    const listed = JSON.stringify([{ databaseId: 11, headBranch: "b", url: "ignored" }])
+    expect(parseRuns(listed)).toEqual([{ databaseId: 11, headBranch: "b" }])
+    expect(() => parseRuns(JSON.stringify([{ databaseId: 11 }]))).toThrow(
+      "gh run list's item 0 is not a run with databaseId,headBranch",
+    )
+    expect(() => parseRuns("{}")).toThrow("gh run list gave no list")
+  })
+
   it("reads a run's jobs, and names the item that isn't one", () => {
     expect(
       parseJobs(JSON.stringify({ jobs: [{ name: "Unit Tests", status: "queued", id: 1 }] })),
@@ -164,6 +178,167 @@ describe("parsing gh's answers", () => {
       "the jobs answer's item 0 has no name and status",
     )
     expect(() => parseJobs("[]")).toThrow("the jobs answer has no jobs")
+  })
+})
+
+/** A run as the fake gh lists it: `status` is the run's, `jobs` what its jobs answer gives. */
+interface FakeRun {
+  readonly databaseId: number
+  readonly headBranch: string
+  readonly status: string
+  readonly jobs: ReadonlyArray<RunJob>
+}
+
+/** What the fake gh answers: `compare` maps `<base>...<head>` to its status, and a missing one fails. */
+interface World {
+  readonly prs: ReadonlyArray<OpenPullRequest>
+  readonly compare?: Readonly<Record<string, string>>
+  readonly runs?: ReadonlyArray<FakeRun>
+  readonly refuseCancel?: boolean
+}
+
+/** A gh that answers from `world` and records each call; it throws on a call it has no answer for. */
+const fakeGh = (world: World) => {
+  const calls: Array<ReadonlyArray<string>> = []
+  const flag = (args: ReadonlyArray<string>, name: string) => args[args.indexOf(name) + 1]
+  const gh: Gh = (args) => {
+    calls.push(args)
+    const [group, command = ""] = args
+    if (group === "pr" && command === "list") return JSON.stringify(world.prs)
+    if (group === "run" && command === "list")
+      return JSON.stringify(
+        (world.runs ?? [])
+          .filter((run) => run.status === flag(args, "--status"))
+          .map(({ databaseId, headBranch }) => ({ databaseId, headBranch })),
+      )
+    if (group === "run" && command === "cancel") return world.refuseCancel === true ? undefined : ""
+    const compare = /^repos\/o\/r\/compare\/(.+)$/.exec(command)
+    if (group === "api" && compare?.[1] !== undefined) {
+      const status = world.compare?.[compare[1]]
+      return status === undefined ? undefined : `${status}\n`
+    }
+    const jobs = /^repos\/o\/r\/actions\/runs\/(\d+)\/jobs$/.exec(command)
+    const run = world.runs?.find((r) => String(r.databaseId) === jobs?.[1])
+    if (group === "api" && run !== undefined) return JSON.stringify({ jobs: run.jobs })
+    throw new Error(`the fake gh has no answer for: gh ${args.join(" ")}`)
+  }
+  const cancelled = () =>
+    calls.filter(([group, command]) => group === "run" && command === "cancel").map((c) => c[4])
+  return { gh, calls, cancelled }
+}
+
+const job = (name: string, status: string): RunJob => ({ name, status })
+const TESTING = [job("Stack tip", "completed"), job("Unit Tests", "in_progress")]
+
+describe("runDecide", () => {
+  // b was pushed alone as sha-b2, so the tip, c at sha-c, holds it only if the compare says so.
+  const world = (status: string | undefined): World => ({
+    prs: STACK,
+    compare: status === undefined ? {} : { "sha-b2...sha-c": status },
+  })
+
+  it("is covered when the tip's head is ahead of the head or identical to it", () => {
+    for (const status of ["ahead", "identical"]) {
+      const { lines } = runDecide(fakeGh(world(status)).gh, "o/r", "b", "sha-b2")
+      expect(lines[0]).toBe("run=false")
+      expect(lines[1]).toStartWith("covered-by=Not the stack's tip: #3's run")
+    }
+  })
+
+  it("tests when the tip's head is behind the head, diverged from it, or the compare fails", () => {
+    for (const status of ["behind", "diverged", undefined])
+      expect(runDecide(fakeGh(world(status)).gh, "o/r", "b", "sha-b2").lines).toEqual(["run=true"])
+  })
+
+  it("asks no compare when the tip's head is the head", () => {
+    const fake = fakeGh({ prs: STACK })
+    expect(runDecide(fake.gh, "o/r", "c", "sha-c").lines).toEqual(["run=true"])
+    expect(runDecide(fake.gh, "o/r", "b", "sha-c").lines[0]).toBe("run=false")
+    expect(fake.calls.filter(([group]) => group === "api")).toEqual([])
+  })
+
+  it("does not count a fork's pull request above as the tip, though its head holds the head", () => {
+    const prs = [...STACK, pr(7, "f", "c", true)]
+    const fake = fakeGh({ prs, compare: { "sha-c...sha-f": "ahead" } })
+    const { lines } = runDecide(fake.gh, "o/r", "c", "sha-c")
+    expect(lines).toEqual(["run=true"])
+  })
+})
+
+describe("runCancelBelow", () => {
+  // c (#3) is the tip; its base is b. b's run 11 is testing, 12 is still deciding, 13 skipped
+  // its tests, and d's run 14 is testing but d (#4) is not below c.
+  const RUNS: ReadonlyArray<FakeRun> = [
+    { databaseId: 11, headBranch: "b", status: "in_progress", jobs: TESTING },
+    {
+      databaseId: 12,
+      headBranch: "a",
+      status: "queued",
+      jobs: [job("Stack tip", "in_progress"), job("Unit Tests", "queued")],
+    },
+    {
+      databaseId: 13,
+      headBranch: "a",
+      status: "in_progress",
+      jobs: [job("Stack tip", "completed"), job("CI Summary", "in_progress")],
+    },
+    { databaseId: 14, headBranch: "d", status: "in_progress", jobs: TESTING },
+  ]
+  const WORLD: World = { prs: STACK, runs: RUNS, compare: { "sha-b...sha-c": "ahead" } }
+
+  it("cancels each run below the tip that is testing, and no other", () => {
+    const fake = fakeGh(WORLD)
+    const { lines, warnings } = runCancelBelow(fake.gh, "o/r", "CI", "b", false)
+    expect(fake.cancelled()).toEqual(["11"])
+    expect(lines).toEqual(["2 pull request(s) below: #2 #1", "cancelled run 11 of #2"])
+    expect(warnings).toEqual([])
+  })
+
+  it("lists the workflow's pull request runs by each status a run may still test in", () => {
+    const fake = fakeGh(WORLD)
+    runCancelBelow(fake.gh, "o/r", "CI", "b", false)
+    const lists = fake.calls.filter(([group, command]) => group === "run" && command === "list")
+    const flag = (args: ReadonlyArray<string>, name: string) => args[args.indexOf(name) + 1]
+    expect(lists.map((args) => flag(args, "--status"))).toEqual([
+      "queued",
+      "in_progress",
+      "waiting",
+      "requested",
+    ])
+    for (const args of lists) {
+      expect(flag(args, "-R")).toBe("o/r")
+      expect(flag(args, "--workflow")).toBe("CI")
+      expect(flag(args, "--event")).toBe("pull_request")
+      expect(flag(args, "--json")?.split(",")).toContain("headBranch")
+    }
+  })
+
+  it("with --dry-run cancels nothing, and says what it would cancel", () => {
+    const fake = fakeGh(WORLD)
+    const { lines } = runCancelBelow(fake.gh, "o/r", "CI", "b", true)
+    expect(fake.cancelled()).toEqual([])
+    expect(lines).toContain("would cancel run 11 of #2")
+  })
+
+  it("warns, and fails nothing, when a cancel is refused", () => {
+    const { lines, warnings } = runCancelBelow(
+      fakeGh({ ...WORLD, refuseCancel: true }).gh,
+      "o/r",
+      "CI",
+      "b",
+      false,
+    )
+    expect(warnings).toEqual(["could not cancel run 11 of #2"])
+    expect(lines).toEqual(["2 pull request(s) below: #2 #1"])
+  })
+
+  it("does not walk down through a fork's pull request of a branch below", () => {
+    const prs = [pr(30, "b", "a", true), ...STACK.filter((p) => p.number !== 2)]
+    const fake = fakeGh({ ...WORLD, prs })
+    expect(runCancelBelow(fake.gh, "o/r", "CI", "b", false).lines[0]).toStartWith(
+      "0 pull request(s) below",
+    )
+    expect(fake.cancelled()).toEqual([])
   })
 })
 

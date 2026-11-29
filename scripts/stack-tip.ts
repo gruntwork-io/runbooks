@@ -26,6 +26,14 @@ export interface OpenPullRequest {
 
 const PR_FIELDS = "number,headRefName,headRefOid,baseRefName,isCrossRepository"
 
+/** A run of the workflow, as `gh run list --json` gives the fields `RUN_FIELDS` names. */
+export interface WorkflowRun {
+  readonly databaseId: number
+  readonly headBranch: string
+}
+
+const RUN_FIELDS = "databaseId,headBranch"
+
 /** A job of a run, as the REST API's jobs list gives it. */
 export interface RunJob {
   readonly name: string
@@ -34,6 +42,9 @@ export interface RunJob {
 
 /** test.yml's jobs that decide, cancel or sum up: every other job is a test. */
 const GATE_JOBS: ReadonlySet<string> = new Set(["Stack tip", "Cancel the runs below", "CI Summary"])
+
+/** The statuses cancel-below lists runs by: those of a run that may still test. */
+const RUN_STATUSES = ["queued", "in_progress", "waiting", "requested"] as const
 
 /** A run's statuses before it completes. */
 const ACTIVE: ReadonlySet<string> = new Set([
@@ -68,6 +79,21 @@ export const parsePullRequests = (json: string): ReadonlyArray<OpenPullRequest> 
         isCrossRepository: item.isCrossRepository,
       }
     throw new Error(`gh pr list's item ${index} is not a pull request with ${PR_FIELDS}`)
+  })
+}
+
+/** `json` as gh's list of runs; throws naming the first item that isn't one. */
+export const parseRuns = (json: string): ReadonlyArray<WorkflowRun> => {
+  const value: unknown = JSON.parse(json)
+  if (!Array.isArray(value)) throw new Error("gh run list gave no list")
+  return value.map((item: unknown, index): WorkflowRun => {
+    if (
+      isRecord(item) &&
+      typeof item.databaseId === "number" &&
+      typeof item.headBranch === "string"
+    )
+      return { databaseId: item.databaseId, headBranch: item.headBranch }
+    throw new Error(`gh run list's item ${index} is not a run with ${RUN_FIELDS}`)
   })
 }
 
@@ -159,15 +185,16 @@ export const isTesting = (jobs: ReadonlyArray<RunJob>): boolean => {
   return jobs.some((job) => !GATE_JOBS.has(job.name) && ACTIVE.has(job.status))
 }
 
-/** `gh` with `args`: its output, or undefined when it fails. */
-const gh = (args: ReadonlyArray<string>): string | undefined => {
-  const result = Bun.spawnSync(["gh", ...args], { stdout: "pipe", stderr: "pipe" })
-  if (result.exitCode === 0) return result.stdout.toString()
-  console.error(`gh ${args[0]} ${args[1] ?? ""} failed: ${result.stderr.toString().trim()}`)
-  return undefined
+/** gh with `args`: its output, or undefined when it fails. main passes the real one; tests pass a fake. */
+export type Gh = (args: ReadonlyArray<string>) => string | undefined
+
+/** What a command did: `lines` for stdout, `warnings` for the run's log. */
+export interface Report {
+  readonly lines: ReadonlyArray<string>
+  readonly warnings: ReadonlyArray<string>
 }
 
-const openPullRequests = (repo: string): ReadonlyArray<OpenPullRequest> => {
+const openPullRequests = (gh: Gh, repo: string): ReadonlyArray<OpenPullRequest> => {
   const listed = gh([
     "pr",
     "list",
@@ -184,28 +211,42 @@ const openPullRequests = (repo: string): ReadonlyArray<OpenPullRequest> => {
   return parsePullRequests(listed)
 }
 
-/** Whether `tip`'s head holds `sha`: GitHub's compare of the two says ahead or identical. */
-const holdsCommit = (repo: string, sha: string) => (tip: OpenPullRequest) =>
-  tip.headRefOid === sha ||
+/** Whether the commit `head` holds `sha`: GitHub's compare of the two says ahead or identical. */
+const holdsCommit = (gh: Gh, repo: string, sha: string, head: string): boolean =>
+  head === sha ||
   ["ahead", "identical"].includes(
-    gh(["api", `repos/${repo}/compare/${sha}...${tip.headRefOid}`, "--jq", ".status"])?.trim() ??
-      "",
+    gh(["api", `repos/${repo}/compare/${sha}...${head}`, "--jq", ".status"])?.trim() ?? "",
   )
 
-const runDecide = (repo: string, head: string, sha: string) => {
-  const decision = decide(openPullRequests(repo), head, holdsCommit(repo, sha))
-  console.log(`run=${decision.run}`)
-  if (!decision.run) console.log(`covered-by=${coveredSentence(decision.coveredBy)}`)
+/** `decide` for the pull request whose head is `head` at `sha`: its GITHUB_OUTPUT lines. */
+export const runDecide = (gh: Gh, repo: string, head: string, sha: string): Report => {
+  const decision = decide(openPullRequests(gh, repo), head, (tip) =>
+    holdsCommit(gh, repo, sha, tip.headRefOid),
+  )
+  return {
+    lines: decision.run
+      ? ["run=true"]
+      : ["run=false", `covered-by=${coveredSentence(decision.coveredBy)}`],
+    warnings: [],
+  }
 }
 
-const runCancelBelow = (repo: string, workflow: string, base: string, dryRun: boolean) => {
-  const chain = below(openPullRequests(repo), base)
+/** Cancels each run of `workflow` below `base` that is testing, or with `dryRun` says it would. */
+export const runCancelBelow = (
+  gh: Gh,
+  repo: string,
+  workflow: string,
+  base: string,
+  dryRun: boolean,
+): Report => {
+  const chain = below(openPullRequests(gh, repo), base)
   const byBranch = new Map(chain.map((pr) => [pr.headRefName, pr]))
-  console.log(
+  const lines = [
     `${chain.length} pull request(s) below: ${chain.map((pr) => `#${pr.number}`).join(" ")}`,
-  )
+  ]
+  const warnings: string[] = []
   const runs = new Map<number, OpenPullRequest>()
-  for (const status of ["queued", "in_progress", "waiting", "requested"]) {
+  for (const status of RUN_STATUSES) {
     const listed = gh([
       "run",
       "list",
@@ -220,48 +261,57 @@ const runCancelBelow = (repo: string, workflow: string, base: string, dryRun: bo
       "--limit",
       "200",
       "--json",
-      "databaseId,headBranch",
-      "--jq",
-      '.[] | "\\(.databaseId) \\(.headBranch)"',
+      RUN_FIELDS,
     ])
-    for (const line of (listed ?? "").split("\n")) {
-      const [id, branch] = line.split(" ")
-      const pr = branch === undefined ? undefined : byBranch.get(branch)
-      if (id !== undefined && pr !== undefined) runs.set(Number(id), pr)
+    for (const run of listed === undefined ? [] : parseRuns(listed)) {
+      const pr = byBranch.get(run.headBranch)
+      if (pr !== undefined) runs.set(run.databaseId, pr)
     }
   }
   for (const [id, pr] of runs) {
     const jobs = gh(["api", `repos/${repo}/actions/runs/${id}/jobs`])
     if (jobs === undefined || !isTesting(parseJobs(jobs))) continue
-    if (dryRun) console.log(`would cancel run ${id} of #${pr.number}`)
+    if (dryRun) lines.push(`would cancel run ${id} of #${pr.number}`)
     else if (gh(["run", "cancel", "-R", repo, String(id)]) === undefined)
       // A fork's token can't cancel; test.yml doesn't ask it to, and a refusal fails nothing.
-      console.log(`::warning::could not cancel run ${id} of #${pr.number}`)
-    else console.log(`cancelled run ${id} of #${pr.number}`)
+      warnings.push(`could not cancel run ${id} of #${pr.number}`)
+    else lines.push(`cancelled run ${id} of #${pr.number}`)
   }
+  return { lines, warnings }
 }
 
-/** Runs the command `args` name; false when they name none. */
-const run = (args: ReadonlyArray<string>): boolean => {
+/** The real gh: its output, or undefined when it fails, with gh's error on stderr. */
+const realGh: Gh = (args) => {
+  const result = Bun.spawnSync(["gh", ...args], { stdout: "pipe", stderr: "pipe" })
+  if (result.exitCode === 0) return result.stdout.toString()
+  console.error(`gh ${args[0]} ${args[1] ?? ""} failed: ${result.stderr.toString().trim()}`)
+  return undefined
+}
+
+/** Runs the command `args` name; undefined when they name none. */
+const run = (args: ReadonlyArray<string>): Report | undefined => {
   const [command, repo, second, third, flag, ...extra] = args
   if (repo === undefined || second === undefined || third === undefined || extra.length > 0)
-    return false
-  if (command === "decide" && flag === undefined) runDecide(repo, second, third)
-  else if (command === "cancel-below" && (flag === undefined || flag === "--dry-run"))
-    runCancelBelow(repo, second, third, flag !== undefined)
-  else return false
-  return true
+    return undefined
+  if (command === "decide" && flag === undefined) return runDecide(realGh, repo, second, third)
+  if (command === "cancel-below" && (flag === undefined || flag === "--dry-run"))
+    return runCancelBelow(realGh, repo, second, third, flag !== undefined)
+  return undefined
 }
 
 if (import.meta.main) {
   try {
-    if (!run(process.argv.slice(2))) {
+    const report = run(process.argv.slice(2))
+    if (report === undefined) {
       console.error(
         "usage: bun scripts/stack-tip.ts decide <repo> <head ref> <head sha>\n" +
           "       bun scripts/stack-tip.ts cancel-below <repo> <workflow> <base ref> [--dry-run]",
       )
       process.exit(2)
     }
+    for (const line of report.lines) console.log(line)
+    // The runner reads workflow commands on stderr too, and stdout stays GITHUB_OUTPUT lines.
+    for (const warning of report.warnings) console.error(`::warning::${warning}`)
   } catch (err) {
     console.error(`error: ${err instanceof Error ? err.message : String(err)}`)
     process.exit(1)
