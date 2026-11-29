@@ -1195,6 +1195,47 @@ describe("engine protocol", () => {
     ).toThrow(/at \["blocks"\]\[1\]/)
   })
 
+  it("carries a page's noun through JSON, configured or not, on a display block only", () => {
+    const json = Schema.toCodecJson(DocumentBlock)
+    const span = { start: { line: 3, column: 1 }, end: { line: 7, column: 8 } }
+    const place = { tag: "Part", block: "Part", class: "display", span } as const
+    const configured: DocumentBlock = {
+      _tag: "Configured",
+      index: 0,
+      ...place,
+      page: { noun: "part" },
+      step: false,
+      effects: [],
+      props: { title: "One" },
+    }
+    const misconfigured: DocumentBlock = {
+      _tag: "Misconfigured",
+      index: 1,
+      ...place,
+      page: { noun: "part" },
+      errors: [
+        new ConfigError({
+          code: "badProp",
+          message: "<Part> needs the `title` prop.",
+          location: { file: "/rb/runbook.mdx", span, block: { tag: "Part" }, prop: "title" },
+        }),
+      ],
+    }
+    for (const block of [configured, misconfigured]) {
+      const wire = JSON.parse(JSON.stringify(Schema.encodeSync(json)(block)))
+      expect(Schema.decodeUnknownSync(json)(wire)).toEqual(block)
+      expect(() =>
+        Schema.decodeUnknownSync(json)({
+          ...wire,
+          class: "task",
+          tag: "Run",
+          block: "Run",
+          ...(block._tag === "Configured" ? { step: true } : {}),
+        }),
+      ).toThrow(/Expected a page to be a display block/)
+    }
+  })
+
   it("carries the hash of what a document holds, and refuses one without it", () => {
     const json = Schema.toCodecJson(DocumentView)
     const document: DocumentView = {

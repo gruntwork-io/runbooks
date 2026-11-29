@@ -3195,6 +3195,44 @@ describe("an agent's run of a block that reads a form not yet Submitted", () => 
   })
 })
 
+describe("a runbook's pages", () => {
+  it("sends each page block written at the top its noun, a misconfigured one too, and no other block one", async () => {
+    await withEngine(
+      [
+        "# Intro",
+        "",
+        '<Part title="One">',
+        "",
+        '<Run id="first" command="ok" />',
+        "",
+        "</Part>",
+        "",
+        "<Part>",
+        "",
+        "Untitled.",
+        "",
+        '<Part title="Nested" />',
+        "",
+        "</Part>",
+        "",
+        '<Note title="Not a page" />',
+      ].join("\n"),
+      { ok },
+      Effect.gen(function* () {
+        const view = yield* open
+        const document = yield* (yield* Engine).getDocument({ session: view.session })
+        expect(document.blocks.map((b) => [b.tag, b._tag, b.page])).toEqual([
+          ["Part", "Configured", { noun: "part" }],
+          ["Run", "Configured", undefined],
+          ["Part", "Misconfigured", { noun: "part" }],
+          ["Part", "Misconfigured", undefined],
+          ["Note", "Configured", undefined],
+        ])
+      }),
+    )
+  })
+})
+
 describe("a task's own form", () => {
   /** A `<Run>` with a form in its markdown children: the form is its own. */
   const withOwnForm = (lines: ReadonlyArray<string>) =>
