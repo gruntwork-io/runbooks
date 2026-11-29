@@ -289,5 +289,3 @@ function relativeToWorkingDir(absolutePath: string, workingDir: string): string 
   if (relative.startsWith("..") || path.isAbsolute(relative)) return absolutePath
   return relative
 }
-
-/** Where a clone goes: its absolute path, and as the working folder names it. */
