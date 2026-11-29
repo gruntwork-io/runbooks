@@ -5,8 +5,8 @@
  * read block.ts's own imports; this follows the rest.
  *
  * A block shares code with another only through blocks/core: no file in a
- * block's folder loads one in another's, nor the registry, so a block is
- * added or removed as one folder.
+ * block's folder loads one in another's, nor the registry, or imports a
+ * type from one, so a block is added or removed as one folder.
  *
  * A window test file installs its page (testDom.ts) before it loads what
  * decides, as it loads, whether there is one: bun runs every test file in
@@ -161,6 +161,59 @@ describe("each window test file", () => {
   )
 })
 
+describe("importGraph, with types", () => {
+  it("follows each form of a type-only import as well as what loads", () => {
+    const entry = "entry.ts"
+    const graph = graphOf(
+      {
+        [entry]: [
+          'import type { A } from "./a.ts"',
+          'import { type B } from "./b.ts"',
+          'export type { C } from "./c.ts"',
+          'export type * from "./d.ts"',
+          'type E = typeof import("./e.ts")',
+          "let f: import('./f.ts').F",
+          'import { g } from "./g.ts"',
+          "export const use = [g, f]",
+        ].join("\n"),
+        ...Object.fromEntries(["a", "b", "c", "d", "e", "f", "g"].map((n) => [`${n}.ts`, ""])),
+      },
+      {},
+      entry,
+      { types: true },
+    )
+    expect(graph.files.map(({ name }) => name).sort()).toEqual(
+      [entry, "a.ts", "b.ts", "c.ts", "d.ts", "e.ts", "f.ts", "g.ts"].sort(),
+    )
+  })
+
+  it("follows no type form in a comment, nor one that names no file", () => {
+    const entry = "entry.ts"
+    const graph = graphOf(
+      {
+        [entry]: [
+          '// import type { A } from "./a.ts"',
+          '/** export type { B } from "./b.ts" */',
+          "const shown = 'import type { C } from \"./missing.ts\"'",
+          "export const use = shown",
+        ].join("\n"),
+        "a.ts": "",
+        "b.ts": "",
+      },
+      {},
+      entry,
+      { types: true },
+    )
+    expect(graph.files).toEqual([{ name: entry, via: [] }])
+  })
+
+  it("follows no type-only import without it", () => {
+    const entry = "entry.ts"
+    const graph = graphOf({ [entry]: 'import type { A } from "./a.ts"\n', "a.ts": "" }, {}, entry)
+    expect(graph.files).toEqual([{ name: entry, via: [] }])
+  })
+})
+
 describe("otherBlocks", () => {
   it("names each path into another block's folder or the registry, and not blocks/core", () => {
     const entry = "blocks/inline/view.ts"
@@ -171,19 +224,23 @@ describe("otherBlocks", () => {
           'import { own } from "./own.ts"',
           'import { shared } from "../template/block.ts"',
           'import { registry } from "../index.ts"',
+          'import type { CloneProps } from "../git-clone/block.ts"',
           "export const use = [defineTask, own, shared, registry]",
         ].join("\n"),
         "blocks/inline/own.ts": "export const own = 1\n",
         "blocks/core/contract.ts": "export const defineTask = 1\n",
         "blocks/template/block.ts": "export const shared = 1\n",
         "blocks/index.ts": "export const registry = 1\n",
+        "blocks/git-clone/block.ts": "export type CloneProps = { readonly url: string }\n",
       },
       { "@runbooks/blocks-core/contract": ["./blocks/core/contract.ts"] },
       entry,
+      { types: true },
     )
     expect(otherBlocks(entry, graph)).toEqual([
       `${entry} -> blocks/template/block.ts`,
       `${entry} -> blocks/index.ts`,
+      `${entry} -> blocks/git-clone/block.ts`,
     ])
   })
 })
@@ -198,8 +255,8 @@ describe("each file in a block's folder", () => {
     expect(files).toContain("blocks/show-when/View.tsx")
   })
 
-  it.each(files)("%s loads no other block's folder and not the registry", (file) => {
-    expect(otherBlocks(file, importGraph(REPO, file))).toEqual([])
+  it.each(files)("%s loads or imports a type from no other block's folder", (file) => {
+    expect(otherBlocks(file, importGraph(REPO, file, { types: true }))).toEqual([])
   })
 })
 
