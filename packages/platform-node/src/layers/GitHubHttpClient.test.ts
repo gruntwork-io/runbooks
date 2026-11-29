@@ -1,6 +1,6 @@
 import { describe, it, expect, afterEach } from "bun:test"
 import { Effect, Exit, Redacted } from "effect"
-import { GitHubHttpClientLive } from "./GitHubHttpClient.ts"
+import { GitHubHttpClientLive, makeGitHubHttpClient } from "./GitHubHttpClient.ts"
 import { GitHubClient, type GitHubClientShape } from "@runbooks/core/services/GitHubClient"
 import type { CreatePRParams } from "@runbooks/core/services/GitHubClient"
 
@@ -713,5 +713,58 @@ describe("GitHubHttpClient host routing", () => {
         "https://github.com/login/oauth/access_token",
       ])
     })
+  })
+})
+
+describe("GitHubHttpClient over a replaced endpoint resolver", () => {
+  // A stand-in serves the web origin and the API on origins of its own; the
+  // host the caller names stays the host (what a credential is held under).
+  const standIn = makeGitHubHttpClient((host) => ({
+    host,
+    web: "http://127.0.0.1:9/web",
+    api: "http://127.0.0.1:9/api",
+  }))
+
+  const run = <A, E>(f: (client: GitHubClientShape) => Effect.Effect<A, E>) =>
+    Effect.runPromise(f(standIn))
+
+  it("sends API calls to the resolver's API base, and the device flow to its web origin", async () => {
+    const urls: string[] = []
+    mockFetch((url) => {
+      urls.push(url)
+      if (url.endsWith("/login/device/code"))
+        return json({ device_code: "d", user_code: "U", verification_uri: "v", interval: 5 })
+      if (url.endsWith("/login/oauth/access_token")) return json({ error: "authorization_pending" })
+      return new Response(JSON.stringify({ login: "octocat" }), {
+        status: 200,
+        headers: { "Content-Type": "application/json", "X-OAuth-Scopes": "repo" },
+      })
+    })
+
+    await run((c) => c.validateToken("ghp_x", "ghes.example.com"))
+    await run((c) => c.startOAuthDeviceFlow("cid", ["repo"], "ghes.example.com"))
+    await run((c) => c.pollOAuthToken("cid", "d", "ghes.example.com"))
+
+    expect(urls).toEqual([
+      "http://127.0.0.1:9/api/user",
+      "http://127.0.0.1:9/web/login/device/code",
+      "http://127.0.0.1:9/web/login/oauth/access_token",
+    ])
+  })
+
+  it("gives the resolver the strictly parsed host, github.com when none is named", async () => {
+    const asked: string[] = []
+    const client = makeGitHubHttpClient((host) => {
+      asked.push(host)
+      return { host, web: "http://127.0.0.1:9", api: "http://127.0.0.1:9" }
+    })
+    mockFetch(() => json({ login: "octocat" }))
+
+    await Effect.runPromise(client.validateToken("ghp_x"))
+    await Effect.runPromise(client.validateToken("ghp_x", "https://GHES.example.com/org/repo"))
+    const bad = await Effect.runPromise(Effect.result(client.validateToken("ghp_x", "not a host")))
+
+    expect(asked).toEqual(["github.com", "ghes.example.com"])
+    expect(bad._tag).toBe("Failure")
   })
 })

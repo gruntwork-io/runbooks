@@ -105,11 +105,24 @@ export function githubApiBase(host: string): string {
   }
 }
 
-/** OAuth device-flow endpoints, on the web origin for every host kind. */
-export const githubDeviceCodeUrl = (host: string): string =>
-  `${githubWebBase(host)}/login/device/code`
-export const githubAccessTokenUrl = (host: string): string =>
-  `${githubWebBase(host)}/login/oauth/access_token`
+/**
+ * Where a host's GitHub is reached: its web origin (the device flow, the
+ * pages a person opens) and its REST API base, named apart because they
+ * differ for every kind but GHES's origin. `host` is what a credential is
+ * held under; the two origins are only where requests go.
+ */
+export interface GitHubEndpoints {
+  readonly host: string
+  readonly web: string
+  readonly api: string
+}
+
+/** A normalized host's endpoints, over https. */
+export const githubEndpoints = (host: string): GitHubEndpoints => ({
+  host,
+  web: githubWebBase(host),
+  api: githubApiBase(host),
+})
 
 /**
  * Provider detection: whether `host` is GitHub. github.com and `*.ghe.com`
