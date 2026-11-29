@@ -292,7 +292,13 @@ export const openPluginProvider = (
     const errorOf = (
       error: PluginTransportError | PluginRemoteError<Wire.ErrorKind>,
     ): CredentialError => {
-      if (error._tag !== "PluginRemoteError") return failed(transportMessage(plugin, error))
+      if (error._tag !== "PluginRemoteError") {
+        // transportMessage quotes no line the plugin wrote; this holds if one ever does.
+        const message = transportMessage(plugin, error)
+        return holdsSecret(message)
+          ? failed(`${name} failed, and what it said held a secret, so the app does not show it.`)
+          : failed(message)
+      }
       if (holdsSecret([error.message, error.data]))
         return failed(`${name} put a secret in an error, so the app does not show it.`)
       const message =

@@ -220,7 +220,9 @@ const start = <K extends string, P, C, R>(
               (id: number) => (name: string, raw: { readonly [field: string]: unknown }) =>
                 Effect.gen(function* () {
                   if (name !== method.notification.method)
-                    return yield* ended(violation(`a ${name} notification for ${method.name}`))
+                    return yield* ended(
+                      violation(`a notification is not one ${method.name} streams`),
+                    )
                   count++
                   if (count > LIMITS.maxStreamItems)
                     return yield* ended(

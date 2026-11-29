@@ -142,6 +142,28 @@ describe("a plugin in memory", () => {
     ).toEqual([Option.some("PluginExited"), Option.some("PluginProtocolViolation")])
   })
 
+  it("ends the session at a notification its call does not stream, quoting nothing the plugin sent", async () => {
+    const exit = await run(
+      Effect.scoped(
+        Effect.gen(function* () {
+          const session = yield* open({
+            // It sends the notification and answers nothing more, as a plugin
+            // that goes on with the call would.
+            "credential/stub": plugin((_method, _params, notify) =>
+              Effect.andThen(notify("plugin-text-4242", { i: 1 }), Effect.never),
+            ),
+          })
+          return yield* Effect.flip(Stream.runDrain(session.stream(count, { n: 1 })))
+        }),
+      ),
+    )
+    expect(Exit.isSuccess(exit) && exit.value).toMatchObject({
+      _tag: "PluginProtocolViolation",
+      message: "a notification is not one count streams",
+    })
+    expect(JSON.stringify(exit)).not.toContain("plugin-text-4242")
+  })
+
   it("gives an error kind its protocol does not know as unknown, ending only that call", async () => {
     const exit = await run(
       Effect.scoped(
