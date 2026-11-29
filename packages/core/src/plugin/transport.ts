@@ -113,12 +113,18 @@ export class PluginProtocolViolation extends Schema.TaggedError<PluginProtocolVi
   { plugin: Schema.String, message: Schema.String },
 ) {}
 
-/** The plugin exited, so its session is over. `stderr` is its last `maxStderrBytes` bytes. */
+/**
+ * The plugin exited, so its session is over. `stderr` is its last
+ * `maxStderrBytes` bytes. `stderrCut` is true when it wrote more than that,
+ * so `stderr` starts partway through what it wrote: its first line may be
+ * part of one.
+ */
 export class PluginExited extends Schema.TaggedError<PluginExited>()("PluginExited", {
   plugin: Schema.String,
   code: Schema.optionalKey(Schema.Int),
   signal: Schema.optionalKey(Schema.String),
   stderr: Schema.String,
+  stderrCut: Schema.optionalKey(Schema.Boolean),
 }) {}
 
 export class PluginTimedOut extends Schema.TaggedError<PluginTimedOut>()("PluginTimedOut", {

@@ -301,6 +301,8 @@ const start = <K extends string, P, C>(
     /** Fails with what ended the session. */
     const over = yield* Deferred.make<never, PluginTransportError>()
     let stderr = Buffer.alloc(0)
+    /** Whether the plugin wrote more standard error than `stderr` keeps. */
+    let stderrCut = false
 
     const violation = (message: string) => new PluginProtocolViolation({ plugin, message })
 
@@ -317,6 +319,7 @@ const start = <K extends string, P, C>(
         ...(exit.code === null ? {} : { code: exit.code }),
         ...(exit.signal === null ? {} : { signal: exit.signal }),
         stderr: stderrText(),
+        ...(stderrCut ? { stderrCut } : {}),
       })
 
     let killed = false
@@ -605,6 +608,7 @@ const start = <K extends string, P, C>(
       Stream.runForEach((chunk: Buffer) =>
         Effect.sync(() => {
           const kept = Buffer.concat([stderr, chunk])
+          if (kept.length > LIMITS.maxStderrBytes) stderrCut = true
           stderr = kept.subarray(Math.max(0, kept.length - LIMITS.maxStderrBytes))
         }),
       ),

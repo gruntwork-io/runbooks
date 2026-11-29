@@ -678,6 +678,56 @@ describe("the secret rules", () => {
     })
   })
 
+  // Review of #923: quoteLines cuts a line at 1,000 characters, which could cut a secret in two.
+  it("does not show what a plugin that stopped wrote, when a line's cut splits a secret it knows", async () => {
+    const error = await withProvider(
+      { env: answers({ values: [value("CLOUD_TOKEN", RETURNED_SECRET, { sensitive: true })] }) },
+      (provider) =>
+        Effect.andThen(provider.env, failureOf(provider.targets("account", Option.none()))),
+      {
+        transportFails: {
+          method: "targets",
+          error: new PluginExited({
+            plugin: "test",
+            code: 1,
+            stderr: `${"x".repeat(990)}${RETURNED_SECRET} was refused\n`,
+          }),
+        },
+      },
+    )
+    expect(quotesNoSecret(error)).toMatchObject({
+      kind: "providerFailed",
+      message:
+        "The cloud credential plugin failed, and what it said held a secret, so the app does not show it.",
+    })
+  })
+
+  // Review of #923: the transport keeps the last 64 KiB, which may start partway through a secret.
+  it("quotes no first line of standard error the transport cut, which may hold part of a secret", async () => {
+    const stopped = (stderrCut: boolean) =>
+      withProvider(
+        { env: answers({ values: [value("CLOUD_TOKEN", RETURNED_SECRET, { sensitive: true })] }) },
+        (provider) =>
+          Effect.andThen(provider.env, failureOf(provider.targets("account", Option.none()))),
+        {
+          transportFails: {
+            method: "targets",
+            error: new PluginExited({
+              plugin: "test",
+              code: 1,
+              stderr: `${RETURNED_SECRET.slice(10)} was refused\nsigning in failed\n`,
+              ...(stderrCut ? { stderrCut } : {}),
+            }),
+          },
+        },
+      )
+    expect((await stopped(true)).message).toBe(
+      "The cloud credential plugin stopped with exit code 1. It last wrote to standard error:\nsigning in failed",
+    )
+    // Not cut, its first line is whole, and quoted.
+    expect((await stopped(false)).message).toContain(`${RETURNED_SECRET.slice(10)} was refused`)
+  })
+
   it("does not show an error whose data quotes a secret env returned", async () => {
     const error = await withProvider(
       {
