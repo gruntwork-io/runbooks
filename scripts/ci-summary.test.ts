@@ -1,0 +1,124 @@
+import { describe, expect, it } from "bun:test"
+import { readFileSync } from "node:fs"
+import path from "node:path"
+
+/**
+ * test.yml's CI Summary job: the one check a pull request's merge waits
+ * on. Its Check results script is read from test.yml and run with bash
+ * under each case, with only the environment the job gives it.
+ */
+const isRecord = (value: unknown): value is Readonly<Record<string, unknown>> =>
+  typeof value === "object" && value !== null && !Array.isArray(value)
+
+/** `value`'s `key`, when `value` is a map. */
+const at = (value: unknown, key: string): unknown => (isRecord(value) ? value[key] : undefined)
+
+const workflow: unknown = Bun.YAML.parse(
+  readFileSync(path.join(import.meta.dir, "../.github/workflows/test.yml"), "utf8"),
+)
+const summary = at(at(workflow, "jobs"), "ci-summary")
+const needsOf = at(summary, "needs")
+const needs = Array.isArray(needsOf)
+  ? needsOf.filter((job): job is string => typeof job === "string")
+  : []
+const stepsOf = at(summary, "steps")
+const check = (Array.isArray(stepsOf) ? stepsOf : []).find(
+  (step: unknown) => at(step, "name") === "Check results",
+)
+const runOf = at(check, "run")
+const script = typeof runOf === "string" ? runOf : ""
+/** The step's env, each value as test.yml writes it. */
+const env = new Map<string, string>()
+const envOf = at(check, "env")
+if (isRecord(envOf))
+  for (const [name, value] of Object.entries(envOf))
+    if (typeof value === "string") env.set(name, value)
+
+/** The env names of the test jobs' results: every one but the Stack tip's. */
+const RESULTS = [...env.keys()].filter(
+  (name) => name.endsWith("_RESULT") && name !== "STACK_TIP_RESULT",
+)
+
+const allResults = (result: string) => Object.fromEntries(RESULTS.map((name) => [name, result]))
+
+/** The script's exit code and output, run with `vars` and a PATH only. */
+const run = (vars: Readonly<Record<string, string>>) => {
+  const result = Bun.spawnSync(["bash", "-e", "-c", script], {
+    env: { PATH: process.env.PATH ?? "/usr/bin:/bin", ...vars },
+    stdout: "pipe",
+    stderr: "pipe",
+  })
+  return { code: result.exitCode, out: result.stdout.toString() }
+}
+
+const COVERED = "Not the stack's tip: #3's run covers this pull request."
+const decided = { STACK_TIP_RESULT: "success" }
+
+describe("CI Summary in test.yml", () => {
+  it("has a Check results script, and gets the result of each job it needs", () => {
+    expect(script).not.toBe("")
+    // Each test job's result, from its own result: an output or another job's would pass a failure.
+    const jobs = RESULTS.map(
+      (name) => /^\$\{\{ needs\.([a-z0-9-]+)\.result \}\}$/.exec(env.get(name) ?? "")?.[1] ?? name,
+    )
+    expect([...jobs, "stack-tip"].sort()).toEqual([...needs].sort())
+    expect(env.get("STACK_TIP_RESULT")).toBe("${{ needs.stack-tip.result }}")
+    expect(env.get("TESTED")).toBe("${{ needs.stack-tip.outputs.run }}")
+    expect(env.get("COVERED_BY")).toBe("${{ needs.stack-tip.outputs.covered-by }}")
+  })
+
+  it("passes a covered pull request, saying which tip covers it", () => {
+    const { code, out } = run({
+      ...decided,
+      TESTED: "false",
+      COVERED_BY: COVERED,
+      ...allResults("skipped"),
+    })
+    expect(code).toBe(0)
+    expect(out).toContain(COVERED)
+  })
+
+  it("fails a run=false with no covered-by line, and any run but true or false", () => {
+    for (const { tested, covered } of [
+      { tested: "false", covered: "" },
+      { tested: "", covered: "" },
+      { tested: "", covered: COVERED },
+      { tested: "yes", covered: COVERED },
+      { tested: "TRUE", covered: COVERED },
+      { tested: "false ", covered: COVERED },
+    ])
+      expect({
+        tested,
+        code: run({ ...decided, TESTED: tested, COVERED_BY: covered, ...allResults("skipped") })
+          .code,
+      }).toEqual({ tested, code: 1 })
+  })
+
+  it("fails when the Stack tip job did not succeed, whatever it gave", () => {
+    for (const result of ["failure", "cancelled", "skipped", ""])
+      expect({
+        result,
+        code: run({
+          STACK_TIP_RESULT: result,
+          TESTED: "false",
+          COVERED_BY: COVERED,
+          ...allResults("skipped"),
+        }).code,
+      }).toEqual({ result, code: 1 })
+  })
+
+  it("passes a tested run whose jobs all succeeded", () => {
+    expect(run({ ...decided, TESTED: "true", ...allResults("success") }).code).toBe(0)
+  })
+
+  it("fails a tested run when any one job failed or was cancelled", () => {
+    expect(RESULTS.length).toBe(8)
+    for (const name of RESULTS)
+      for (const result of ["failure", "cancelled"])
+        expect({
+          name,
+          result,
+          code: run({ ...decided, TESTED: "true", ...allResults("success"), [name]: result }).code,
+        }).toEqual({ name, result, code: 1 })
+  })
+})
