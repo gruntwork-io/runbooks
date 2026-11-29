@@ -14,6 +14,7 @@ import {
   type Roots,
   TaskFailed,
 } from "@runbooks/blocks-core/contract"
+import { gitFolderPart } from "../domain/git/git-folder.ts"
 import { FileSystem } from "../services/FileSystem.ts"
 
 /** The folder generated files go to, in the working folder. */
@@ -34,9 +35,12 @@ export interface RunRoots {
 /**
  * Makes the working folder, then resolves each path a task names inside its
  * root. A path that leaves its root, as written or through a symbolic link,
- * fails the run. So does the path the task makes its repository in, unless
- * it is a folder inside the working folder: the task may delete what is
- * there.
+ * fails the run, and so does one that names a folder git reads as a
+ * repository's own (`gitFolderPart`): a run that wrote there, or a clone
+ * that went there, would make the folder above it a repository whose
+ * config git runs. So does the path the task makes its repository in,
+ * unless it is a folder inside the working folder: the task may delete
+ * what is there.
  */
 export const resolvePaths = Effect.fnUntraced(function* (
   at: RunRoots,
@@ -56,6 +60,11 @@ export const resolvePaths = Effect.fnUntraced(function* (
   const resolved: Record<string, string> = {}
   for (const [name, { root, path: written }] of Object.entries(named)) {
     const outside = (message: string) => new PathOutsideRoot({ root, path: written, message })
+    const gitFolder = gitFolderPart(written)
+    if (gitFolder !== undefined)
+      return yield* outside(
+        `${written} names ${gitFolder}, which git reads as a repository's own folder (.git): name another folder.`,
+      )
     const base =
       root === "repository"
         ? Option.map(at.repository, (ref) => ref.path)

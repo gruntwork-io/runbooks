@@ -283,7 +283,13 @@ export class TaskTimedOut extends Schema.TaggedError<TaskTimedOut>()("TaskTimedO
 export const Root = Schema.Literals(["runbook", "working", "generated", "repository"])
 export type Root = typeof Root.Type
 
-/** A path a task named that leaves its root, as written or through a symbolic link. */
+/**
+ * A path a task named that the engine refuses, so the run fails before
+ * the task starts: one that leaves its root, as written or through a
+ * symbolic link, names a folder git reads as a repository's own (`.git`),
+ * or, for the folder a task makes its repository in, is not a folder
+ * inside the working folder.
+ */
 export class PathOutsideRoot extends Schema.TaggedError<PathOutsideRoot>()("PathOutsideRoot", {
   root: Root,
   /** As the task named it. */
@@ -629,7 +635,8 @@ export interface TaskBlock<
   /**
    * Each path the task reads or writes, by name, inside a root. Before a run
    * the engine resolves each one and fails the run with `PathOutsideRoot` if
-   * it leaves its root; `run` gets them as `TaskInput.paths`.
+   * it leaves its root or names a folder git reads as `.git`; `run` gets
+   * them as `TaskInput.paths`.
    */
   readonly paths?: (p: P, values: TaskValues) => { readonly [Name in N]: RootedPath }
   /**
