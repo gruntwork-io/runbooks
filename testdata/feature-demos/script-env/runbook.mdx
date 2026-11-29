@@ -41,6 +41,7 @@ echo "bucket=$BUCKET" >> "$RUNBOOK_OUTPUT"`}
 
 <Check
   id="print-title"
+  outputs={["title"]}
   title="Print the title"
   env={{ TITLE: "{{ .outputs.fetch_title.title }}" }}
   path="checks/print-title.sh"
