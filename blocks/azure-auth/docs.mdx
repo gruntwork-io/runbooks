@@ -109,7 +109,7 @@ Its run gets the Azure variables the sign-in holds, of these:
 | `AZURE_PRINCIPAL_OBJECT_ID` | The principal's object ID in the tenant |
 | `AZURE_PRINCIPAL_TYPE` | `user`, `guest` or `servicePrincipal` |
 
-Its run button waits until the AzureAuth block is signed in. A block that doesn't name it gets none of these, even from the environment Runbooks started in, so a script can't pick up an Azure sign-in by accident.
+Its run button waits until the AzureAuth block is signed in. A block that doesn't name it gets none of these, even from the environment Runbooks started in, so a script can't pick up an Azure sign-in by accident. Nor does any run get a federated token from that environment: `ARM_USE_OIDC`, `ARM_OIDC_TOKEN`, `ARM_OIDC_TOKEN_FILE_PATH`, `AZURE_FEDERATED_TOKEN_FILE`, `ARM_OIDC_REQUEST_URL` and `ARM_OIDC_REQUEST_TOKEN` are taken out, so OpenTofu's azurerm provider can't prefer one to the sign-in.
 
 `ARM_TENANT_ID` isn't set when `ARM_USE_CLI` is. The `azurerm` state backend passes `ARM_TENANT_ID` to `az account get-access-token` as `--tenant`, beside its `subscription_id` as `--subscription`, and the Azure CLI refuses both together. The block's `AZURE_CONFIG_DIR` is already signed in to the tenant, with the subscription as its default, so `azurerm`, `azuread` and the backend get the tenant from the Azure CLI. Use `AZURE_TENANT_ID` in your own scripts.
 
@@ -277,6 +277,7 @@ tests:
 
 ## Security
 
+- No run gets a federated token (`ARM_OIDC_TOKEN` and the names with it) from the environment Runbooks started in.
 - The client secret the user types goes to Runbooks and never comes back to the window. The window shows who signed in, the tenant and the subscription, not the credentials.
 - The secret, the certificate and the Azure CLI configuration directory are never block outputs.
 - A run gets them only from a block it names in `envFrom`.
@@ -294,3 +295,4 @@ tests:
 - A sign-in that lacks a required role asks the user to sign in again. The subscription list didn't close, so another subscription could be chosen. The block no longer explains how a Global Administrator gets User Access Administrator at `/`.
 - A prefix that isn't upper-case letters, digits and `_`, ending with `_`, is a configuration error when the runbook opens, not an error the block shows when it starts. An empty prefix is one too: write `'env'`.
 - The card doesn't show a guest's home tenant.
+- A run no longer gets `ARM_USE_OIDC`, `ARM_OIDC_TOKEN`, `ARM_OIDC_TOKEN_FILE_PATH`, `AZURE_FEDERATED_TOKEN_FILE`, `ARM_OIDC_REQUEST_URL` or `ARM_OIDC_REQUEST_TOKEN` from the environment Runbooks started in.

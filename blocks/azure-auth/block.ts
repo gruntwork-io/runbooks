@@ -50,11 +50,13 @@ import {
 } from "@runbooks/blocks-core/contract"
 
 /**
- * Every name the provider may set for a run, the plugin's `names` at the
- * version resources/plugins.lock pins (0.2.1): every one is stripped from
+ * Every name the provider may set for a run: every one is stripped from
  * every run's base environment, and the provider starts with the
- * machine's own values of them. 0.3.0 adds the names it reads a
- * federated token from; they come with the lock's bump.
+ * machine's own values of them. The plugin's `names` at the version
+ * resources/plugins.lock pins (0.2.1), and the six 0.3.0 reads a federated
+ * token from (`ARM_USE_OIDC` to `ARM_OIDC_REQUEST_TOKEN`), listed before
+ * the lock's bump so a machine's federated token reaches no run: azurerm
+ * would prefer it to the sign-in. 0.2.1 sets none of them.
  */
 const AZURE_NAMES = [
   "AZURE_CONFIG_DIR",
@@ -76,6 +78,12 @@ const AZURE_NAMES = [
   "AZURE_PRINCIPAL_TYPE",
   "AZURE_TENANT_NAME",
   "AZURE_SUBSCRIPTION_NAME",
+  "ARM_USE_OIDC",
+  "ARM_OIDC_TOKEN",
+  "ARM_OIDC_TOKEN_FILE_PATH",
+  "AZURE_FEDERATED_TOKEN_FILE",
+  "ARM_OIDC_REQUEST_URL",
+  "ARM_OIDC_REQUEST_TOKEN",
 ] as const
 
 /** The names among them that say who signed in and where: what another block may read. */
