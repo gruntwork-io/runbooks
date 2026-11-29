@@ -26,7 +26,9 @@
  *   opens it. A form never folds, nor a display block, which is never done;
  * - the body: the block's own view, when the view map has a line for it
  *   (`@runbooks/blocks/views`), or its class's default. A display block's
- *   view gets its props filled when they read a value. A task's default
+ *   view gets its props filled when they read a value. A form's own view
+ *   draws above its class's default, and gets its fields and folders
+ *   (`BlockView.fields`, `BlockView.folders`). A task's default
  *   offers the actions the engine says it takes now (`BlockView.actions`),
  *   a run as Run or its block's own word for one (`DocumentBlock.labels`),
  *   and shows its latest run's log and outputs, as text; a form's draws its
@@ -582,7 +584,8 @@ function Body({
   readonly children: ReactNode
 }) {
   const Own = useContext(ViewsContext)[block.block]
-  if (Own !== undefined && block.props !== undefined)
+  // A form's own view draws above its fields and actions, below.
+  if (Own !== undefined && block.class !== "form" && block.props !== undefined)
     return (
       <div className="block-body">
         <Own
@@ -612,6 +615,18 @@ function Body({
       return (
         <div className="block-body">
           {children}
+          {Own === undefined ? null : (
+            // A form that writes none of the props it shows gets none (`DocumentBlock.props`).
+            <Own
+              props={block.props ?? {}}
+              markdown={markdownOf(block, runbook, session)}
+              status={view?.status}
+              act={act}
+              hidden={hidden}
+              {...(view?.fields === undefined ? {} : { fields: view.fields })}
+              {...(view?.folders === undefined ? {} : { folders: view.folders })}
+            />
+          )}
           {fields}
           {offers ? (
             <Actions buttons={buttonsFor(view?.actions ?? [], LABELS.form)} act={act} />

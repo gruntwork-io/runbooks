@@ -790,6 +790,58 @@ describe("a task's default view", () => {
     expect(waiting).not.toContain("<button")
   })
 
+  it("draws a form's own view above its fields and Submit, with its fields and folders, and its markdown above both", () => {
+    const Picks: View<Schema.Json> = ({ props, fields, folders, children }) => (
+      <div className="picks">
+        {JSON.stringify(props)} {fields?.map((field) => field.name).join(",")}{" "}
+        {folders?.levels.length} {children}
+      </div>
+    )
+    const folders = { path: "prod", levels: [{ _tag: "Listed", folders: ["dev", "prod"] }] }
+    const configured = (props: Record<string, unknown>, more: Record<string, unknown> = {}) =>
+      renderToStaticMarkup(
+        <ViewsContext value={{ Example: Picks }}>
+          <FollowingContext
+            value={followingViews(
+              view(
+                "config",
+                { _tag: "Idle" },
+                { class: "form", actions: ["run", "setValues"], fields: [REGION], ...more },
+              ),
+            )}
+          >
+            <Markdown
+              document={{
+                tree: {
+                  type: "root",
+                  children: [{ type: "block", index: 0, children: [text("Its markdown.")] }],
+                },
+                blocks: [placed({ id: "config", class: "form", ...props })],
+              }}
+              runbook={RUNBOOK}
+              session={SESSION}
+            />
+          </FollowingContext>
+        </ViewsContext>,
+      )
+    const shown = configured({ props: { label: "Env" } }, { folders })
+    expect(shown).toContain(
+      '<div class="picks">{&quot;label&quot;:&quot;Env&quot;} region 1 </div>',
+    )
+    // In this order, each once: the markdown, the view, the field, Submit.
+    const order = [
+      "<p>Its markdown.</p>",
+      '<div class="picks">',
+      'data-testid="field-region"',
+      ">Submit<",
+    ]
+    const at = order.map((part) => shown.indexOf(part))
+    expect(at.every((place) => place >= 0)).toBe(true)
+    expect([...at].sort((a, b) => a - b)).toEqual(at)
+    // A form that writes none of the props it shows still draws its view, with none.
+    expect(configured({})).toContain('<div class="picks">{} region  </div>')
+  })
+
   it("draws a task's own form inside the task, with no header, status or Submit", () => {
     const shown = renderToStaticMarkup(
       <FollowingContext

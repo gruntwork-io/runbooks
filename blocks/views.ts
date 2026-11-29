@@ -5,7 +5,8 @@
  * type comes from the registry: a view for a tag the registry lacks, or with
  * the wrong props, fails the build, and so does a display block with no
  * view, since that class has no default. Form, task and credential blocks
- * without one get their class's view.
+ * without one get their class's view. A form's own view draws above its
+ * class's, which still draws its fields and actions.
  *
  * The engine sends a block's props as JSON (`DocumentBlock.props`), so the map
  * the frame draws from gives each view its props decoded with its block's
@@ -30,6 +31,8 @@ import type { BlockStatus } from "@runbooks/blocks-core/status"
 import type {
   ActOnCredential,
   CancelBlock,
+  FieldView,
+  FolderView,
   ResetBlock,
   RunBlock,
   SetValues,
@@ -76,7 +79,16 @@ export interface ViewProps<P> {
   readonly status: BlockStatus | undefined
   readonly act: (request: ViewRequest) => void
   readonly hidden: Hidden
-  /** The block's markdown children, rendered. */
+  /**
+   * A form's fields, as the engine has them (`BlockView.fields`), which the
+   * frame draws below the view too: a form's view sets them with
+   * `SetValues`. Absent for a block of another class, and until they are
+   * read.
+   */
+  readonly fields?: ReadonlyArray<FieldView>
+  /** A form's folders (`FormBlock.folders`), once the engine listed them. */
+  readonly folders?: FolderView
+  /** The block's markdown children, rendered. A form's view gets none: the frame draws them above it. */
   readonly children?: ReactNode
 }
 
