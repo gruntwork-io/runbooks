@@ -26,6 +26,7 @@ import {
   requiredTitle,
 } from "@runbooks/blocks-core/contract"
 import type { Field, FormSpec } from "@runbooks/blocks-core/form"
+import { isTemplateString } from "@runbooks/core/domain/boilerplate/templateString"
 import { shellQuote } from "@runbooks/core/domain/exec/blockEnv"
 import { branchProblem } from "./branch.ts"
 import { fieldsFor, formNoun, PROVIDERS, unescapeNewlines } from "./fields.ts"
@@ -34,10 +35,15 @@ import { DEFAULT_COMMIT_MESSAGE, OUTPUTS, runPullRequest } from "./run.ts"
 /** The folded section the commit's settings are in, as today's form folds them. */
 export const COMMIT_SECTION = "Customize commit"
 
-/** A branch prop: empty means unset, as today; otherwise a name git takes for a new branch. */
+/**
+ * A branch prop: empty means unset, as today; otherwise a name git takes
+ * for a new branch. One that reads other values (`add-{{ .inputs.Name }}`)
+ * is the form's to refuse, as a default it can't fill yet, and a run
+ * checks the name it comes to.
+ */
 const BranchName = Schema.String.check(
   Schema.makeFilter((written: string) =>
-    written.trim() === "" ? undefined : branchProblem(written.trim()),
+    written.trim() === "" || isTemplateString(written) ? undefined : branchProblem(written.trim()),
   ),
 )
 

@@ -105,6 +105,8 @@ describe("GitPullRequest's props", () => {
     expect(branch("")).toEqual([])
     expect(branch("--receive-pack=evil")).toEqual([expect.stringContaining("it starts with -")])
     expect(branch("a..b")).toEqual([expect.stringContaining("it holds ..")])
+    // One that reads other values is the form's to refuse, not a name git refuses.
+    expect(branch("add-{{ .inputs.Name }}-unit")).toEqual([])
   })
 })
 
