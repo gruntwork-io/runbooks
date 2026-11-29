@@ -31,7 +31,7 @@ import {
   viewPropsSchema,
 } from "@runbooks/blocks-core/registry"
 import type { BlockClass, StringPropOf } from "@runbooks/blocks-core/contract"
-import type { BlockStatus } from "@runbooks/blocks-core/status"
+import type { Blocker, BlockStatus } from "@runbooks/blocks-core/status"
 import type {
   ActOnCredential,
   CancelBlock,
@@ -113,6 +113,14 @@ export interface ViewProps<P> {
    * and for a block that declares none.
    */
   readonly preview?: ShownView["preview"]
+  /**
+   * The blocks `by` names, drawn as the frame draws a blocked block's
+   * "Waiting for:" list: each a link to its frame that shows its page and
+   * scrolls to it, and what the block waits for it to do. For a view that
+   * says what something of its own waits for, as a preview's `Waiting`
+   * does. The frame binds it to the blocks on the page.
+   */
+  readonly blockers?: (by: ReadonlyArray<Blocker>) => ReactNode
   /**
    * The URL main serves the file `url` names in the runbook's assets/
    * folder at, for the block's session, or undefined when it names none:

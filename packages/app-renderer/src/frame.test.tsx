@@ -9,6 +9,7 @@ import {
   BlockView,
   DocumentBlock,
   DocumentView,
+  PreviewView,
   SessionId,
   Settings,
   type ShownView,
@@ -340,6 +341,13 @@ describe("a block's frame", () => {
     expect(asked).toEqual([`billing in ${RUNBOOK}`])
   })
 })
+
+/** A preview that waits for `by`, as the engine sends it. */
+const waitingOn = (by: ReadonlyArray<unknown>) => {
+  const preview = Schema.decodeUnknownSync(PreviewView)({ _tag: "Waiting", file: "a.txt", by })
+  if (preview._tag !== "Waiting") throw new Error("not a waiting preview")
+  return preview
+}
 
 /** A block's view as the engine sends it, for `following`. */
 const view = (
@@ -831,6 +839,53 @@ describe("a block's frame, as the engine has the block", () => {
       [{ kind: "b" }, "none"],
       [{ kind: "c" }, { _tag: "Rendering", file: "c.txt" }],
     ])
+  })
+
+  it("gives a display block's and a task's view the frame's blockers, each block a link to its frame, or its text when the page draws none", () => {
+    // As a preview that waits gives them (`PreviewView`).
+    const { by } = waitingOn([
+      { _tag: "EmptyInput", block: "config", input: "id" },
+      { _tag: "WaitingFor", block: "build", capability: "run" },
+      { _tag: "WaitingFor", block: "gone", capability: "run" },
+    ])
+    const Toy: View<Schema.Json> = ({ blockers }) => (
+      <div className="toy">{blockers === undefined ? "none" : blockers(by)}</div>
+    )
+    const shown = renderToStaticMarkup(
+      <ViewsContext value={{ Note: Toy, Run: Toy }}>
+        <FollowingContext value={followingViews(view("gen", { _tag: "Idle" }))}>
+          <Markdown
+            document={{
+              tree: {
+                type: "root",
+                children: [0, 1, 2, 3].map((index) => ({ type: "block", index, children: [] })),
+              },
+              blocks: [
+                placed({ block: "Note", class: "display", step: false, props: {} }),
+                placed({ index: 1, id: "gen", block: "Run", class: "task", props: {} }),
+                placed({ index: 2, id: "config", class: "form" }),
+                placed({ index: 3, id: "build" }),
+              ],
+            }}
+            runbook={RUNBOOK}
+            session={SESSION}
+          />
+        </FollowingContext>
+      </ViewsContext>,
+    )
+    // Each view draws them once; the frame draws no list of its own for an idle task.
+    const times = (drawn: string) => shown.split(drawn).length - 1
+    expect(times('<div class="toy">none</div>')).toBe(0)
+    expect(times("Waiting for:")).toBe(2)
+    expect(
+      times(
+        '<a href="#runbook-block-config" class="block-link">config</a> to have a value for <code>id</code>',
+      ),
+    ).toBe(2)
+    expect(
+      times('<a href="#runbook-block-build" class="block-link">build</a> to run successfully'),
+    ).toBe(2)
+    expect(times('<code class="block-link">gone</code> to run successfully')).toBe(2)
   })
 
   it("gives a display block's view each of its markdown props drawn inline: the engine's filled trees, the written ones where it filled none, and none where its shown props have none", () => {
