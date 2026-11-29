@@ -414,6 +414,14 @@ describe("GitClone's instruction", () => {
     ])
   })
 
+  it("keeps a sparse folder holding backticks inside its code span", () => {
+    expect(steps({ prefilledRepoPath: "modules/a`b" })[2]).toEqual({
+      kind: "text",
+      markdown:
+        "Only the folder ``modules/a`b`` is needed: use a [sparse checkout](https://git-scm.com/docs/git-sparse-checkout) to check out that folder instead of the whole repository.",
+    })
+  })
+
   it("names what it lacks, and gives the cd into a local checkout", () => {
     expect(steps({})[1]).toEqual({
       kind: "code",

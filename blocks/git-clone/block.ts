@@ -30,6 +30,7 @@ import { Effect, Schema } from "effect"
 import {
   BlockId,
   defineTask,
+  inlineCode,
   type Instruction,
   type RootedPath,
   requiredTitle,
@@ -255,7 +256,7 @@ const instructionOf = (p: GitCloneProps): Instruction => {
       : [
           {
             kind: "text" as const,
-            markdown: `Only the folder \`${only}\` is needed: use a [sparse checkout](https://git-scm.com/docs/git-sparse-checkout) to check out that folder instead of the whole repository.`,
+            markdown: `Only the folder ${inlineCode(only)} is needed: use a [sparse checkout](https://git-scm.com/docs/git-sparse-checkout) to check out that folder instead of the whole repository.`,
           },
         ]),
   ]
