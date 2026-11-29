@@ -1,7 +1,7 @@
 import { describe, expect, it } from "bun:test"
 import { Deferred, Effect, Result, Schema } from "effect"
 import { parseRunbook } from "@runbooks/core/document/parse"
-import { BlockView, RunResult, SessionId } from "@runbooks/core/protocol"
+import { BlockView, DocumentView, RunResult, SessionId } from "@runbooks/core/protocol"
 import { TOY_REGISTRY } from "@runbooks/core/test-utils/toyRegistry"
 import { NodeFileSystemLive } from "@runbooks/platform-node/layers/NodeFileSystem"
 import { boundTestFile, parseTestFile, targetsOf } from "./testFile.ts"
@@ -23,6 +23,14 @@ const loadedOf = (mdx: string, yaml: string) =>
     const loaded: Loaded = { file: FILE, label: FILE, document: parsed.document, targets, testFile }
     return loaded
   })
+
+/** A document with no block misconfigured, as a case reads it for its blocks' errors. */
+const NO_MISCONFIGURED = Schema.decodeUnknownSync(DocumentView)({
+  hash: `sha256:${"0".repeat(64)}`,
+  tree: { type: "root", children: [] },
+  blocks: [],
+  warnings: [],
+})
 
 /** A command the test case must not send. */
 const unsent = (command: string) => () => Effect.die(`${command} was sent`)
@@ -49,6 +57,8 @@ describe("a test case's step, as the engine answers", () => {
       CancelBlock: unsent("CancelBlock"),
       GetOutputs: unsent("GetOutputs"),
       ActOnCredential: unsent("ActOnCredential"),
+      // No block is misconfigured: the case reads the document for those only.
+      GetDocument: () => Effect.succeed(NO_MISCONFIGURED),
     }
     const report = await Effect.runPromise(
       Effect.gen(function* () {

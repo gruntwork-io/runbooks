@@ -624,6 +624,66 @@ tests:
     expect(seen.runs).toBe(0)
   })
 
+  // Review of rebuild/main at ea085423, finding 24.
+  it("gives a block the engine finds misconfigured as the parser does: its error, which error_contains reads", async () => {
+    const mdx = [
+      "# Broken",
+      "",
+      '<Publisher id="pick" outputs={{ PATH: "missing" }}>',
+      "```yaml",
+      "- name: path",
+      "  type: string",
+      "```",
+      "</Publisher>",
+      "",
+    ].join("\n")
+    runbook(
+      mdx,
+      `version: 1
+tests:
+  - name: expects it
+    steps:
+      - block: pick
+        expect: config_error
+        error_contains: which the form does not have
+  - name: expects success
+    steps:
+      - block: pick
+`,
+    )
+    const { code, stdout } = await runTest(["rb", "--output", "json"])
+    expect(code).toBe(1)
+    const [expected, success] = decodeReport(JSON.parse(stdout)).runbooks[0]!.tests
+    const error =
+      'The output "PATH" carries the field "missing", which the form does not have. Its fields: path.'
+    expect(expected!.outcome).toBe("passed")
+    expect(expected!.steps[0]).toMatchObject({ actual: "config_error", message: error })
+    expect(success!.message).toBe(`pick: Expected success, got config_error: ${error}`)
+  })
+
+  it("gives a misconfigured display or credential block's error as what it did", async () => {
+    runbook(
+      '# Broken\n\n<Note id="note" type="loud">Read me.</Note>\n\n<GitLogin id="git" provider="svn" />\n',
+      `version: 1
+tests:
+  - name: note
+    steps:
+      - block: note
+  - name: git
+    steps:
+      - block: git
+`,
+    )
+    const { stdout } = await runTest(["rb", "--output", "json"])
+    const [note, git] = decodeReport(JSON.parse(stdout)).runbooks[0]!.tests
+    expect(note!.message).toBe(
+      'note: Expected success, got config_error: the `type` prop of <Note>: Expected "note" | "info" | "warning" | "danger"',
+    )
+    expect(git!.message).toStartWith(
+      "git: Expected success, got config_error: the `provider` prop of <GitLogin>:",
+    )
+  })
+
   it("cancels the running block on Ctrl-C, runs nothing more, and fails", async () => {
     runbook(
       '# Hang\n\n<Script id="wait" say={["waiting"]} hang />\n\n<Script id="after" />\n',

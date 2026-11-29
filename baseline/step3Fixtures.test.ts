@@ -38,6 +38,7 @@ import {
   CancelBlock,
   ConfirmValues,
   GetBlock,
+  GetDocument,
   GetOutputs,
   LIMITS,
   ListSessions,
@@ -227,6 +228,7 @@ const mcpClientOf = (mcp: Client): CaseClient => {
   const run = toolOf(mcp, RunBlock)
   const confirm = toolOf(mcp, ConfirmValues)
   return {
+    GetDocument: toolOf(mcp, GetDocument),
     SetValues: toolOf(mcp, SetValues),
     RunBlock: (payload) =>
       Effect.gen(function* () {
