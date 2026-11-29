@@ -51,6 +51,8 @@ const ScriptProps = Schema.Struct({
   say: Schema.optionalKey(Schema.Array(Schema.String)),
   /** `key=value` each. */
   outputs: Schema.optionalKey(Schema.Array(Schema.String)),
+  /** The keys of `outputs` that are sensitive. */
+  sensitive: Schema.optionalKey(Schema.Array(Schema.String)),
   /** A file left in `$GENERATED_FILES`, holding "hello", as a script leaves one. */
   write: Schema.optionalKey(Schema.String),
   /** A file in the generated folder the run reports it removed. */
@@ -82,7 +84,10 @@ const script = defineTask({
   runbookFiles: () => [],
   provides: ["run"],
   effects: ["process"],
-  outputs: (p) => Object.fromEntries(outputPairs(p).map(([key]) => [key, { sensitive: false }])),
+  outputs: (p) =>
+    Object.fromEntries(
+      outputPairs(p).map(([key]) => [key, { sensitive: (p.sensitive ?? []).includes(key) }]),
+    ),
   timeLimit: (p) => p.timeLimitMillis,
   run: (p, input) =>
     Stream.unwrap(
@@ -308,6 +313,44 @@ tests:
         message: 'build.artifact is "app.tar", which does not match ^app\\.zip$.',
       },
     ])
+  })
+
+  // Review of rebuild/main at ea085423, finding 18.
+  it("does not read a sensitive output for output_equals or output_matches, and says why", async () => {
+    const step = (assertion: string) => `    steps:
+      - block: mint
+        assertions:
+          - ${assertion}
+`
+    runbook(
+      '<Script id="mint" outputs={["token=s3cret-token", "name=dev"]} sensitive={["token"]} />',
+      `version: 1
+tests:
+  - name: exists
+${step("{ type: output_exists, block: mint, output: token }")}
+  - name: equals
+${step("{ type: output_equals, block: mint, output: token, value: s3cret-token }")}
+  - name: matches
+${step("{ type: output_matches, block: mint, output: token, pattern: 's3cret' }")}
+  - name: not sensitive
+${step("{ type: output_equals, block: mint, output: name, value: dev }")}
+`,
+    )
+    const { code, stdout } = await runTest(["rb", "--output", "json"])
+    expect(code).toBe(1)
+    const why = "mint's output token is sensitive, so a test cannot read it."
+    expect(
+      decodeReport(JSON.parse(stdout)).runbooks[0]!.tests.map((test) => [
+        test.name,
+        test.steps[0]!.assertions,
+      ]),
+    ).toEqual([
+      ["exists", [{ type: "output_exists", passed: true }]],
+      ["equals", [{ type: "output_equals", passed: false, message: why }]],
+      ["matches", [{ type: "output_matches", passed: false, message: why }]],
+      ["not sensitive", [{ type: "output_equals", passed: true }]],
+    ])
+    expect(stdout).not.toContain("s3cret-token")
   })
 
   it("counts for files_generated only the files the named block generated, as today's CLI does", async () => {
