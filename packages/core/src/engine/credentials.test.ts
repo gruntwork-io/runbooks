@@ -614,6 +614,37 @@ describe("detecting a credential", () => {
     expect(argsOf("cloud", "detect")[0]?.[1]).toMatchObject({ pins: { account: "AKIAKEYS" } })
   })
 
+  it("is neither held nor failed by what the props it only shows read, and logs them filled", async () => {
+    const config =
+      '<Form id="config">\n```yaml\n- name: team\n  type: string\n  sensitive: true\n```\n</Form>'
+    await withCloud(
+      runbookOf(
+        KEYS,
+        config,
+        '<CloudLogin id="cloud" account="111" note="For {{ .inputs.team }} with {{ .outputs.keys.accessKey }}, as {{ .inputs.gone }}" inputsId="config" />',
+      ),
+      { cloud: ready },
+      (rb) =>
+        Effect.gen(function* () {
+          // An empty field, a field no form has, and an output of a block not run.
+          yield* rb.until("cloud", "Ready")
+          yield* rb.set("config", { team: "team-FAKE-SECRET" })
+          expect(yield* rb.submit("config")).toEqual({ _tag: "Submitted" })
+          expect(yield* rb.run("keys")).toEqual(done)
+        }),
+    )
+    const notes = log.flatMap(({ event }) =>
+      event._tag === "ShownChanged" && event.shown.index === 2 ? [event.shown.props] : [],
+    )
+    expect(notes).toEqual([
+      { note: "For  with {{ .outputs.keys.accessKey }}, as {{ .inputs.gone }}" },
+      { note: "For <redacted> with {{ .outputs.keys.accessKey }}, as {{ .inputs.gone }}" },
+      { note: "For <redacted> with AKIAKEYS, as {{ .inputs.gone }}" },
+    ])
+    // It signed in once: nothing it shows started it over.
+    expect(callsOf("cloud").filter((method) => method === "detect")).toEqual(["detect"])
+  })
+
   it("fails with PropError while its props do not fill, and starts once they do", async () => {
     const config =
       '<Form id="config">\n```yaml\n- name: role\n  type: string\n  default: Admin\n```\n</Form>'

@@ -7,7 +7,7 @@
  * so `import * as registry from "@runbooks/blocks"` is the tag-to-entry map,
  * and its type carries each block's props, class and services.
  */
-import type { Schema } from "effect"
+import { Schema } from "effect"
 import type {
   Alias,
   BlockClass,
@@ -42,6 +42,13 @@ export type PropsOf<E> = E extends { readonly props: Schema.Codec<infer P, unkno
   ? P
   : E extends Alias<infer P>
     ? P
+    : never
+
+/** The props a block's view gets: a display block's own; another block's shown props (`ShownProps`), none when it shows none. */
+export type ViewPropsOf<B> = B extends { readonly class: "display" }
+  ? PropsOf<B>
+  : B extends { readonly shown?: { readonly props: ReadonlyArray<string> } }
+    ? Pick<PropsOf<B>, NonNullable<B["shown"]>["props"][number] & keyof PropsOf<B>>
     : never
 
 /** The tags that name a block, not an alias. */
@@ -84,9 +91,40 @@ export function resolveTag(registry: Registry, tag: string): Resolved | undefine
   return { tag, block: target, locked: entry.locked as Readonly<Record<string, unknown>> }
 }
 
-/** Whether `schema` is a struct's, whose fields a block's shown props are picked from. */
-const isStruct = (schema: Schema.Top): schema is Schema.Struct<Schema.Struct.Fields> =>
+/**
+ * Whether `schema`, a block's props schema, is a struct's, whose fields a
+ * block's shown props are picked from. A block's props schema needs no
+ * services, so neither does any of its fields.
+ */
+const isStruct = (
+  schema: Schema.Codec<unknown, unknown>,
+): schema is Schema.Struct<{ readonly [name: string]: Schema.Codec<unknown, unknown> }> =>
   "fields" in schema && "mapFields" in schema
+
+/** The props `block` only shows (`ShownProps.props`). None for a display block, which shows every one. */
+export const shownPropsOf = (block: AnyBlock): ReadonlyArray<string> =>
+  block.class === "display" ? [] : (block.shown?.props ?? [])
+
+/** The props whose text is markdown: a display block's (`DisplayBlock.markdown`), or those another shows. */
+export const markdownPropsOf = (block: AnyBlock): ReadonlyArray<string> =>
+  (block.class === "display" ? block.markdown : block.shown?.markdown) ?? []
+
+/**
+ * The schema of the props `block`'s view gets: a display block's own; for
+ * another block, its props struct's fields for the props it shows, without
+ * the struct's checks, which may span props the view does not get.
+ * Undefined for a block whose props schema is no struct, which
+ * `registryProblems` names.
+ */
+export function viewPropsSchema(block: AnyBlock): Schema.Codec<unknown, unknown> | undefined {
+  if (block.class === "display") return block.props
+  if (!isStruct(block.props)) return undefined
+  const { fields } = block.props
+  const shown = shownPropsOf(block).flatMap((name) =>
+    Object.hasOwn(fields, name) ? [[name, fields[name]!] as const] : [],
+  )
+  return Schema.Struct(Object.fromEntries(shown))
+}
 
 /** What is wrong with a registry. Empty when nothing is. */
 export function registryProblems(registry: Registry): ReadonlyArray<string> {

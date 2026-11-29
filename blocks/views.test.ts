@@ -1,14 +1,30 @@
 import { describe, expect, expectTypeOf, it } from "bun:test"
-import { Schema, Stream } from "effect"
+import { Effect, Schema, Stream } from "effect"
 import { createElement } from "react"
 import { renderToStaticMarkup } from "react-dom/server"
-import { type Alias, defineDisplay, defineTask } from "@runbooks/blocks-core/contract"
+import { type Alias, defineDisplay, defineForm, defineTask } from "@runbooks/blocks-core/contract"
 import { isAlias, type Registry } from "@runbooks/blocks-core/registry"
 import * as registry from "./index.ts"
 import { type View, type ViewRequest, views, type ViewsFor, viewsFromJson } from "./views.ts"
 
 const NoteProps = Schema.Struct({ title: Schema.String })
 const ShellProps = Schema.Struct({ shell: Schema.String })
+
+const shell = defineTask({
+  name: "Shell",
+  since: "0.31.0",
+  class: "task",
+  props: ShellProps,
+  children: { kind: "none" },
+  references: {},
+  runbookFiles: () => [],
+  provides: ["run"],
+  effects: ["process"],
+  outputs: () => ({}),
+  run: () => Stream.empty,
+  instruction: () => [],
+  plugins: [],
+})
 
 const toy = {
   Note: defineDisplay({
@@ -22,21 +38,9 @@ const toy = {
     provides: [],
     effects: [],
   }),
-  Shell: defineTask({
-    name: "Shell",
-    since: "0.31.0",
-    class: "task",
-    props: ShellProps,
-    children: { kind: "none" },
-    references: {},
-    runbookFiles: () => [],
-    provides: ["run"],
-    effects: ["process"],
-    outputs: () => ({}),
-    run: () => Stream.empty,
-    instruction: () => [],
-    plugins: [],
-  }),
+  Shell: shell,
+  /** Shell, showing its `shell`. */
+  Shows: defineTask({ ...shell, name: "Shows", shown: { props: ["shell"] } }),
   Bash: {
     name: "Bash",
     since: "0.31.0",
@@ -48,20 +52,26 @@ const toy = {
 type Views = ViewsFor<typeof toy>
 type NoteView = View<typeof NoteProps.Type>
 type ShellView = View<typeof ShellProps.Type>
+/** The view of a block that shows none of its props. */
+type BareView = View<Pick<typeof ShellProps.Type, never>>
 
 describe("the view map's type", () => {
   it("needs a view for each display block, and takes one for any other block", () => {
     expectTypeOf<{ Note: NoteView }>().toExtend<Views>()
-    expectTypeOf<{ Note: NoteView; Shell: ShellView }>().toExtend<Views>()
-    expectTypeOf<{ Shell: ShellView }>().not.toExtend<Views>()
+    expectTypeOf<{ Note: NoteView; Shell: BareView; Shows: ShellView }>().toExtend<Views>()
+    expectTypeOf<{ Shell: BareView }>().not.toExtend<Views>()
   })
 
   it("refuses a view whose props are not its block's", () => {
     expectTypeOf<{ Note: ShellView }>().not.toExtend<Views>()
   })
 
+  it("gives another block's view only the props it shows", () => {
+    expectTypeOf<{ Note: NoteView; Shell: ShellView }>().not.toExtend<Views>()
+  })
+
   it("has no slot for an alias or a tag the registry lacks", () => {
-    expectTypeOf<keyof Views>().toEqualTypeOf<"Note" | "Shell">()
+    expectTypeOf<keyof Views>().toEqualTypeOf<"Note" | "Shell" | "Shows">()
   })
 
   it("lets a view ask only for what the engine takes from a view", () => {
@@ -92,9 +102,8 @@ describe("a view map drawing from the props the engine sends", () => {
   /** Count's view, drawing one more than its decoded count. */
   const CountView: View<typeof CountProps.Type> = ({ props, status, children }) =>
     createElement("p", null, `${props.count + 1} ${status?._tag ?? "no status"}`, children)
-  const drawn = (props: Schema.Json) => {
-    const Drawn = viewsFromJson(counted, { Count: CountView }).Count
-    if (Drawn === undefined) throw new Error("no view for Count")
+  const drawnFrom = (Drawn: View<Schema.Json> | undefined, props: Schema.Json) => {
+    if (Drawn === undefined) throw new Error("no view")
     return renderToStaticMarkup(
       createElement(
         Drawn,
@@ -109,9 +118,43 @@ describe("a view map drawing from the props the engine sends", () => {
       ),
     )
   }
+  const drawn = (props: Schema.Json) =>
+    drawnFrom(viewsFromJson(counted, { Count: CountView }).Count, props)
 
   it("gives each view its block's props decoded with its block's own schema", () => {
     expect(drawn({ count: "7" })).toBe("<p>8 no statusIts markdown.</p>")
+  })
+
+  it("gives another block's view only the props it shows, decoded with their fields alone", () => {
+    // A check that spans a prop the view doesn't get, as DirPicker's one root.
+    const GreetProps = Schema.Struct({
+      name: Schema.String,
+      token: Schema.optionalKey(Schema.String),
+    }).check(Schema.makeFilter((p) => (p.token === undefined ? "a token" : undefined)))
+    const greet = {
+      Greet: defineForm({
+        name: "Greet",
+        since: "0.31.0",
+        class: "form",
+        props: GreetProps,
+        children: { kind: "none" },
+        references: {},
+        runbookFiles: () => [],
+        provides: ["values"],
+        effects: [],
+        outputs: () => ({}),
+        fields: () => Effect.succeed({ fields: [], sections: [] }),
+        plugins: [],
+        shown: { props: ["name"] },
+      }),
+    } satisfies Registry
+    const GreetView: View<{ readonly name: string }> = ({ props }) =>
+      createElement("p", null, JSON.stringify(props))
+    const Drawn = viewsFromJson(greet, { Greet: GreetView }).Greet
+    expect(drawnFrom(Drawn, { name: "Ada" })).toBe("<p>{&quot;name&quot;:&quot;Ada&quot;}</p>")
+    expect(drawnFrom(Drawn, { name: "Ada", token: "tok" })).toBe(
+      "<p>{&quot;name&quot;:&quot;Ada&quot;}</p>",
+    )
   })
 
   it("draws a line that says so for props its block's schema does not decode", () => {

@@ -16,7 +16,12 @@ import {
   type ReferenceValue,
   type RunbookPath,
 } from "@runbooks/blocks-core/contract"
-import { type AnyBlock, type Registry, resolveTag } from "@runbooks/blocks-core/registry"
+import {
+  type AnyBlock,
+  type Registry,
+  resolveTag,
+  shownPropsOf,
+} from "@runbooks/blocks-core/registry"
 import {
   type BlockErrorCode,
   byPlace,
@@ -705,8 +710,7 @@ class Parse {
     // The inputs the block's run or request is given: from the props it doesn't only show.
     const inputs = new Set<string>()
     // Its own props it only shows (`ShownProps`); a display block shows every one.
-    const shownProps: ReadonlyArray<string> =
-      block.class === "display" ? [] : (block.shown?.props ?? [])
+    const shownProps = shownPropsOf(block)
     // A block may own a shared prop, as a display block its title: each prop is read once.
     const read = new Set<string>()
     for (const [prop, value] of [...Object.entries(ownRead), ...Object.entries(shared)]) {

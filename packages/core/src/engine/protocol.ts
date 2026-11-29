@@ -430,8 +430,9 @@ export const BlockView = Schema.Struct({
 export type BlockView = typeof BlockView.Type
 
 /**
- * A display block's markdown props (`DisplayBlock.markdown` in the block
- * contract), each as the tree the window walks, by prop name: the
+ * A block's markdown props (`DisplayBlock.markdown` in the block contract,
+ * or those of the props a block shows: `ShownProps.markdown`), each as the
+ * tree the window walks, by prop name: the
  * core parses it (`markdownTree`), as plain markdown, not MDX, as a
  * field's description and an instruction's text step are, and the
  * window only walks it. A value filled into one is text in the tree,
@@ -456,7 +457,8 @@ export type MarkdownTrees = typeof MarkdownTrees.Type
  *   a value leaves a prop empty that may not be, shows them as written.
  *
  * Only a block whose title or description holds a reference has one, or
- * a display block whose props do. Any other block shows them as
+ * a display block whose props do, or a block whose shown props do
+ * (`ShownProps` in the block contract). Any other block shows them as
  * `DocumentBlock` has them, which never changes while the document
  * doesn't.
  */
@@ -469,15 +471,16 @@ export const ShownView = Schema.Struct({
   title: Schema.optionalKey(Schema.String),
   description: Schema.optionalKey(Schema.String),
   /**
-   * A display block's own props, filled, encoded with its own schema as
-   * `DocumentBlock.props` are: what its view draws in their place. Absent
-   * for any other class, whose view gets no props.
+   * `DocumentBlock.props`, filled: a display block's every prop, another
+   * block's shown props (`ShownProps`), each encoded with its own schema:
+   * what its view draws in their place. Absent for a block whose props
+   * show nothing that reads a value.
    */
   props: Schema.optionalKey(Schema.Json),
   /**
-   * With `props`, for a display block that names markdown props: their
-   * trees, filled (`MarkdownTrees`), which its view draws in place of
-   * `DocumentBlock.markdown`'s. Absent when `props` is: props its schema
+   * With `props`, for a block that names markdown props: their trees,
+   * filled (`MarkdownTrees`), which its view draws in place of
+   * `DocumentBlock.markdown`'s. Absent when `props` is: props their schema
    * refuses filled show as written, their trees too.
    */
   markdown: Schema.optionalKey(MarkdownTrees),
@@ -656,17 +659,20 @@ export const DocumentBlock = Schema.Union([
     labels: Schema.optionalKey(TaskLabels),
     /**
      * The block's own props, encoded with its own schema after alias locks:
-     * what the author wrote. Sent for a display block, and for a task with no
-     * form of its own. Any other block's props can hold a default the engine
-     * hides (a sensitive field's, a secret sign-in field's), so its view
-     * draws from `BlockView.fields` or `BlockView.credential` instead. A
-     * display block whose props read values draws `ShownView.props`.
+     * what the author wrote. Sent whole for a display block, and for a task
+     * with no form of its own. Any other block's props can hold a default
+     * the engine hides (a sensitive field's, a secret sign-in field's), so
+     * its view draws from `BlockView.fields` or `BlockView.credential`
+     * instead, and is sent only the props its block shows (`ShownProps` in
+     * the block contract), picked, when the author wrote one. A block whose
+     * shown props read values draws `ShownView.props`.
      */
     props: Schema.optionalKey(Schema.Json),
     /**
-     * For a display block that names markdown props, their trees as
-     * written (`MarkdownTrees`), which its view draws, or `ShownView`'s
-     * when its props read values. No other class has any.
+     * For a block that names markdown props, a display block's or those it
+     * shows, their trees as written (`MarkdownTrees`), which its view
+     * draws, or `ShownView`'s when its props read values. Only with
+     * `props`, which hold their text.
      */
     markdown: Schema.optionalKey(MarkdownTrees),
     /**
@@ -682,13 +688,14 @@ export const DocumentBlock = Schema.Union([
         readonly class: BlockClass
         readonly step: boolean
         readonly nestedIn?: number
+        readonly props?: Schema.Json
         readonly markdown?: MarkdownTrees
         readonly labels?: TaskLabels
       }) =>
         block.nestedIn !== undefined && (block.class !== "form" || block.step)
           ? "Expected a form nested in a task to be a form that is no step."
-          : block.markdown !== undefined && block.class !== "display"
-            ? "Expected markdown trees on a display block only."
+          : block.markdown !== undefined && block.props === undefined
+            ? "Expected markdown trees only with the props they are of."
             : block.labels !== undefined && block.class !== "task"
               ? "Expected labels on a task only."
               : undefined,
