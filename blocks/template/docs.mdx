@@ -1,0 +1,96 @@
+---
+title: <Template>
+---
+
+import { Aside } from '@astrojs/starlight/components';
+
+The `<Template>` block renders a [Boilerplate](https://github.com/gruntwork-io/boilerplate) template: a folder of files with `{{ }}` placeholders and a `boilerplate.yml` that lists their variables. The block shows the variables as a form. **Generate** renders the files with the form's values, into the session's generated folder or into a repository.
+
+## Basic usage
+
+```mdx
+<Template id="vpc" path="templates/vpc" />
+```
+
+```
+templates/vpc/
+├── boilerplate.yml
+├── main.tf
+└── README.md
+```
+
+```yaml
+# templates/vpc/boilerplate.yml
+variables:
+  - name: VpcName
+    description: The VPC's name
+    default: main
+  - name: Environment
+    type: enum
+    options: [dev, prod]
+    default: dev
+```
+
+```hcl
+# templates/vpc/main.tf
+resource "aws_vpc" "this" {
+  tags = {
+    Name        = "{{ .VpcName }}"
+    Environment = "{{ .Environment }}"
+  }
+}
+```
+
+## Props
+
+### Required props
+
+- `id` (string): unique identifier for this block.
+- `path` (string): the template's folder, relative to the runbook's folder. It must hold a `boilerplate.yml`, or a `boilerplate.yaml`, which the form's fields come from, as an [Inputs](/authoring/blocks/inputs/) block's do. A folder with neither, a config with an error in it, or a `path` that names a file is a configuration error at `path`.
+
+### Optional props
+
+- `target` (`"generated"` | `"worktree"`): where the files go. Defaults to `"generated"`, the session's generated folder, which the Files panel shows. `"worktree"` writes into the repository `repository` names.
+- `repository` (string): ID of a block that gives a repository, such as a [GitClone](/authoring/blocks/gitclone/) block. Set it with `target="worktree"`, and only then: either without the other is a configuration error. The block can't run until that block is done.
+- `inputsId` (string | string[]): ID of a block whose values the template reads too, such as an [Inputs](/authoring/blocks/inputs/) block or another `<Template>`. When a variable is in both, the template's own form wins.
+- `title`, `description` and `autoCollapse`: as for every block. See [Blocks](/authoring/blocks/).
+
+## What the template reads
+
+Each file reads the form's values by name, such as `{{ .VpcName }}`, and again under `.inputs`, such as `{{ .inputs.VpcName }}`. It reads another block's outputs under `.outputs`, such as `{{ .outputs.create_account.account_id }}`. The block waits for each block whose outputs its files read, and a file that reads an output of a block the runbook doesn't have is a configuration error.
+
+Other blocks read the template's form: a `<Command inputsId="vpc">` gets its values as it would an Inputs block's.
+
+Every value is text. A value, or an output, that holds `{{ }}` is rendered as written, never as a template.
+
+## Generate
+
+Nothing renders until someone clicks **Generate**, or an agent runs the block. Opening the runbook, coming back to a session that generated before, or changing a value renders nothing: click **Generate** again to render the new values.
+
+The block renders the files as Runbooks read them when the runbook opened, the ones you trusted, not the folder as it is when you click. Each file it writes is listed in the block, as created or modified.
+
+<Aside type="caution">
+A template may not run anything, or write outside its folder:
+
+- Its `hooks:` never run.
+- A dependency's `output-folder` must stay inside the output folder, as written and through any symbolic link. One that leaves, by `../` or an absolute path, fails the block before it writes anything. An `output-folder` or a dependency's `template-url` may use `{{ outputFolder }}`, `{{ templateFolder }}`, a value by name and `{{ .__each__ }}`, and nothing else.
+- A dependency fetched from elsewhere, such as `git::https://…`, fails the block: its own dependencies can't be checked before it is fetched.
+- A rendered file that would leave the output folder through a symbolic link fails the block.
+</Aside>
+
+## Instruction mode
+
+The block shows the `boilerplate` command that renders the same files, with a `--var` for each variable to fill in. It never shows a value.
+
+## What's different from earlier versions
+
+- **Generate is a click.** Earlier versions rendered again on every change once generated, and on opening a session that had generated. Now the block renders only when it runs.
+- **Hooks don't run.** A template that needs one does its work in a [Command](/authoring/blocks/command/) after the `<Template>` instead.
+- **Dependencies stay inside.** A dependency's `output-folder` that leaves the output folder, a templated one beyond the forms above, and a remote dependency each fail the block. A dependency's files outside the template's folder, such as `template-url: ../shared`, aren't part of what Runbooks read, so the block can't render them.
+- **Values are text.** A value or an output holding `{{ }}` was rendered as a template.
+- **`target="worktree"` names its repository** with `repository`, rather than writing into the repository the page was showing.
+- **The template reads the outputs its files name**, and waits for them, rather than every output on the page.
+- **The template's own form wins** a variable it shares with a block `inputsId` names. Earlier versions showed the other block's value, read-only.
+- **A `boilerplate.yaml` works** as well as a `boilerplate.yml`.
+- **Files are text.** Runbooks reads a template's files as UTF-8 text, so a file's executable bit is lost, and a binary file doesn't come out as it went in.
+- **Earlier files stay.** Earlier versions removed a file an earlier Generate wrote that the next one didn't. Now it stays in the folder.

@@ -1,0 +1,163 @@
+import { afterAll, describe, expect, it } from "bun:test"
+import { spawnSync } from "node:child_process"
+import * as nodeFs from "node:fs"
+import * as os from "node:os"
+import * as nodePath from "node:path"
+
+// Template with the vendored boilerplate CLI (`just fetch-boilerplate`), the
+// real file system and the real engine, through the `runbooks test` entry
+// point, as an author runs it: no window. Each run has only PATH from this
+// process's environment, and a home and a temporary folder of its own, so
+// the test sees whether a template wrote there.
+
+const MAIN = nodePath.resolve(import.meta.dirname, "../../packages/cli/src/main.ts")
+const GENERATE = nodePath.resolve(import.meta.dirname, "testdata/generate")
+const folder = nodeFs.realpathSync(
+  nodeFs.mkdtempSync(nodeFs.realpathSync(os.tmpdir()) + "/runbooks-template-cli-"),
+)
+afterAll(() => nodeFs.rmSync(folder, { recursive: true, force: true }))
+
+/** `runbooks test` on `runbook`, a folder, or one made of `files` under the test's folder. */
+const runbooksTest = (runbook: string | Record<string, string>, name = "runbook") => {
+  const at = typeof runbook === "string" ? runbook : nodePath.join(folder, name)
+  if (typeof runbook !== "string")
+    for (const [file, text] of Object.entries(runbook)) {
+      nodeFs.mkdirSync(nodePath.dirname(nodePath.join(at, file)), { recursive: true })
+      nodeFs.writeFileSync(nodePath.join(at, file), text)
+    }
+  const home = nodeFs.mkdtempSync(nodePath.join(folder, "home-"))
+  const tmp = nodeFs.mkdtempSync(nodePath.join(folder, "tmp-"))
+  const ran = spawnSync(
+    "/bin/bash",
+    [
+      "-c",
+      'exec env -i PATH="$PATH" HOME="$1" TMPDIR="$4" BUN_RUNTIME_TRANSPILER_CACHE_PATH=0 bun "$2" test "$3"',
+      "-",
+      home,
+      MAIN,
+      at,
+      tmp,
+    ],
+    { encoding: "utf8", timeout: 60_000 },
+  )
+  return { code: ran.status, out: ran.stdout + ran.stderr, home, tmp }
+}
+
+/** A runbook_test.yml of one test, `steps` its steps' YAML, `inputs` its inputs'. */
+const testFile = (steps: string, inputs = "") =>
+  `version: 1\ntests:\n  - name: one\n${inputs}    steps:\n${steps}`
+
+describe("runbooks test, on a runbook with a template", () => {
+  it("generates the testdata's module with the values the test gives", () => {
+    const { code, out, home } = runbooksTest(GENERATE)
+    expect(out).toContain("✓ generate")
+    expect(out).toContain("Results: 1 passed, 0 failed")
+    expect(code).toBe(0)
+    expect(nodeFs.readdirSync(home)).toEqual([])
+  })
+
+  // Audit 2026-11-19, finding "Generate runs the template's hooks".
+  it("never runs the template's hooks", () => {
+    const hook = (when: string) =>
+      [
+        `  ${when}:`,
+        "    - command: touch",
+        `      args: ['{{ env "HOME" "none" }}/${when}-hook-ran']`,
+      ].join("\n")
+    const { code, out, home } = runbooksTest(
+      {
+        "runbook.mdx": '<Template id="t" path="templates/t" />',
+        "templates/t/boilerplate.yml": [
+          "variables: []",
+          "hooks:",
+          hook("before"),
+          hook("after"),
+        ].join("\n"),
+        "templates/t/a.txt": "a\n",
+        "runbook_test.yml": testFile(
+          [
+            "      - block: t",
+            "        expect: success",
+            "        assertions:",
+            "          - type: file_equals",
+            "            path: a.txt",
+            '            value: "a\\n"',
+            "",
+          ].join("\n"),
+        ),
+      },
+      "hooks",
+    )
+    expect(out).toContain("Results: 1 passed, 0 failed")
+    expect(code).toBe(0)
+    expect(nodeFs.readdirSync(home)).toEqual([])
+  })
+
+  // Audit 2026-11-19, finding "a dependency's `output-folder: ../x` escapes
+  // the output folder".
+  it("fails a template whose dependency would write outside the generated folder, writing nothing", () => {
+    const { code, out } = runbooksTest(
+      {
+        "runbook.mdx": '<Template id="t" path="templates/t" />',
+        "templates/t/boilerplate.yml": [
+          "variables: []",
+          "dependencies:",
+          "  - name: dep",
+          '    template-url: "{{ templateFolder }}/dep"',
+          '    output-folder: "../escaped"',
+        ].join("\n"),
+        "templates/t/a.txt": "a\n",
+        "templates/t/dep/boilerplate.yml": "variables: []\n",
+        "templates/t/dep/d.txt": "d\n",
+        "runbook_test.yml": testFile(
+          [
+            "      - block: t",
+            "        expect: success",
+            "        assertions:",
+            "          - type: file_not_exists",
+            "            path: ../escaped",
+            "          - type: file_not_exists",
+            "            path: a.txt",
+            "",
+          ].join("\n"),
+        ),
+      },
+      "escape",
+    )
+    expect(out).toContain("✗ t: fail (expected success")
+    expect(out).toContain("outside the output folder")
+    expect(code).toBe(1)
+  })
+
+  // Audit 2026-11-19, finding "a block output's value holding `{{ }}` is
+  // evaluated by the boilerplate CLI". A value the test gives the form
+  // reaches the CLI as a published output does (blocks may not name another
+  // block here, so the output's own path is block.test.ts's and the
+  // renderer's).
+  it("renders a value holding `{{ }}` as written, never as a template", () => {
+    const value = '{{ env "HOME" "none" }} {{- x'
+    const { code, out, home } = runbooksTest(
+      {
+        "runbook.mdx": '<Template id="t" path="templates/t" />',
+        "templates/t/boilerplate.yml": "variables:\n  - name: Name\n",
+        "templates/t/out.txt": "{{ .Name }}|{{ .inputs.Name }}\n",
+        "runbook_test.yml": testFile(
+          [
+            "      - block: t",
+            "        expect: success",
+            "        assertions:",
+            "          - type: file_equals",
+            "            path: out.txt",
+            `            value: ${JSON.stringify(`${value}|${value}\n`)}`,
+            "",
+          ].join("\n"),
+          `    inputs:\n      t.Name: ${JSON.stringify(value)}\n`,
+        ),
+      },
+      "values",
+    )
+    expect(out).toContain("Results: 1 passed, 0 failed")
+    expect(code).toBe(0)
+    expect(nodeFs.readdirSync(home)).toEqual([])
+  })
+})
