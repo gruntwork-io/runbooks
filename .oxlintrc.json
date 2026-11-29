@@ -321,7 +321,8 @@
         "packages/core/**",
         "packages/platform-node/**",
         "packages/cli/**",
-        "packages/app-renderer/**"
+        "packages/app-renderer/**",
+        "packages/ui/**"
       ],
       "rules": {
         "no-restricted-imports": [

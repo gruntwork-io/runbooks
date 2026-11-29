@@ -52,7 +52,12 @@
       "@runbooks/platform-node/mcp/contract": ["./packages/platform-node/src/mcp/contract.ts"],
       "@runbooks/platform-node/mcp/forward": ["./packages/platform-node/src/mcp/forward.ts"],
       "@runbooks/platform-node/mcp/listener": ["./packages/platform-node/src/mcp/listener.ts"],
-      "@runbooks/platform-node/mcp/stdio": ["./packages/platform-node/src/mcp/stdio.ts"]
+      "@runbooks/platform-node/mcp/stdio": ["./packages/platform-node/src/mcp/stdio.ts"],
+
+      // ui: packages/ui
+      "@runbooks/ui/button": ["./packages/ui/src/button/index.ts"],
+      "@runbooks/ui/cn": ["./packages/ui/src/cn.ts"],
+      "@runbooks/ui/dropdown-menu": ["./packages/ui/src/dropdown-menu.tsx"]
     }
   }
 }

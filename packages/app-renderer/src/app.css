@@ -1,9 +1,13 @@
 /*
- * The window's styles: Tailwind 4, as the old app (web/src/css/App.css), with
- * the walk's classes styled here. Vite builds this into a stylesheet the page
- * links, which the CSP's style-src 'self' allows; it allows no inline style.
+ * The window's styles: Tailwind 4 with today's theme and UI kit
+ * (packages/ui), and the runbook prose's github-markdown.css, as the old app
+ * has them (web/src/css), with the walk's classes styled here. Vite builds
+ * this into a stylesheet the page links, which the CSP's style-src 'self'
+ * allows; it allows no inline style.
  */
 @import "tailwindcss" source("./");
+@import "../../ui/src/theme.css";
+@import "./github-markdown.css";
 /* The blocks' views (blocks/<name>/View.tsx) draw with Tailwind classes too. */
 @source "../../../blocks";
 

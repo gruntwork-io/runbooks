@@ -19,6 +19,7 @@ export interface Package {
 }
 
 export type PackageName =
+  | "ui"
   | "blocks-core"
   | "core"
   | "blocks"
@@ -28,12 +29,14 @@ export type PackageName =
   | "cli"
 
 export const PACKAGES: Record<PackageName, Package> = {
+  /** Today's UI kit and theme, for the window and the blocks' views. Imports no package of the repo's. */
+  ui: { dir: "packages/ui", mayImport: [] },
   /** The block contract, status and form types. Imports only effect. */
   "blocks-core": { dir: "blocks/core", mayImport: [] },
   /** Document, parser, engine, protocol, service interfaces, domain code. */
   core: { dir: "packages/core", mayImport: ["blocks-core"] },
   /** One folder per block, the registry and the view map. */
-  blocks: { dir: "blocks", mayImport: ["blocks-core", "core"] },
+  blocks: { dir: "blocks", mayImport: ["blocks-core", "core", "ui"] },
   /** The layers: the only Node I/O and SDK imports. */
   "platform-node": { dir: "packages/platform-node", mayImport: ["blocks-core", "core"] },
   /** Electron main: the IPC transport. */
@@ -41,8 +44,11 @@ export const PACKAGES: Record<PackageName, Package> = {
     dir: "packages/app-main",
     mayImport: ["blocks-core", "core", "platform-node", "blocks"],
   },
-  /** The window. It reads the core's protocol only. */
-  "app-renderer": { dir: "packages/app-renderer", mayImport: ["blocks-core", "core", "blocks"] },
+  /** The window. It reads the core's protocol only, and draws with the kit. */
+  "app-renderer": {
+    dir: "packages/app-renderer",
+    mayImport: ["blocks-core", "core", "blocks", "ui"],
+  },
   /** The `runbooks` command: open, test, validate, mcp. */
   cli: { dir: "packages/cli", mayImport: ["blocks-core", "core", "platform-node", "blocks"] },
 }
