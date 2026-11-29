@@ -4,7 +4,9 @@ title: <Iframe>
 
 import { Aside } from '@astrojs/starlight/components';
 
-The `<Iframe>` block shows a web page in your runbook. It can show an external site, such as a dashboard or a local dev server, or an HTML page that ships with the runbook in its `assets/` folder. It only shows the page: it isn't a step of the runbook's progress, it gives later blocks nothing, and Runbooks saves nothing of it.
+The `<Iframe>` block shows a web page in your runbook. It can show an external site, such as a dashboard or a local dev server, or an HTML page that ships with the runbook in its `assets/` folder.
+
+Without `outputs`, it only shows the page: it isn't a step of the runbook's progress, it gives later blocks nothing, and Runbooks saves nothing of it. A page from `assets/` can also give the runbook values, which later blocks read: see [Exchanging values with a page](#exchanging-values-with-a-page).
 
 The page doesn't load when the runbook opens. The block shows a **Load page** button, so a runbook can't run its author's scripts until you ask for it.
 
@@ -35,9 +37,10 @@ Show a page from the runbook's `assets/` folder:
 
 ### Optional props
 
-- `id` (string): an identifier, which a [runbook test](/authoring/testing/) uses to name the block. Nothing else refers to an Iframe, so it needs none otherwise.
+- `id` (string): an identifier. An Iframe with `outputs` needs one: later blocks read its outputs as `{{ .outputs.<id>.<name> }}`. Without outputs, a [runbook test](/authoring/testing/) uses it to name the block, and nothing else refers to it.
 - `title` (string): the label in the title bar. Screen readers announce it as the frame's name. It can show a form's value, as `title="Dashboard for {{ .inputs.Environment }}"` does: see [Values in the title](#values-in-the-title). The title bar always shows the page's host, or its `./assets/` path, next to the label.
-- `inputsId` (string or array): the [Inputs](/authoring/blocks/inputs/) blocks whose values the `title` reads. The page gets none of them.
+- `inputsId` (string or array): the [Inputs](/authoring/blocks/inputs/) blocks whose values the `title` reads. A page from `assets/` gets their values too, a sensitive one as `<redacted>`. An external site gets none of them.
+- `outputs` (array of strings): the names of the values a page from `assets/` sets, such as `outputs={["region"]}`. Each name is letters, digits and underscores, starting with a letter or an underscore, and is written once. An external site can't set outputs, so `outputs` with an `https://` or `http://` `src` is a configuration error. `outputs={[]}` is the same as none, and an `outputs` that isn't a list is a configuration error.
 - `height` (number or string): the height of the frame. A number, or a string of digits, is a number of pixels (`height={600}` or `height="600"`). Any other string is a number and a CSS unit, such as `height="70vh"` or `height="40rem"`: `px`, `em`, `rem`, `ex`, `ch`, `lh`, `vh`, `vw`, `vmin`, `vmax`, `svh`, `lvh`, `dvh`, `cm`, `mm`, `in`, `pt`, `pc` or `%`. The height is greater than 0. Defaults to 500 pixels.
 
 The frame always fills the width of the runbook. Nothing written inside an `<Iframe>` shows, so a block written inside one is a configuration error at that block.
@@ -111,7 +114,49 @@ Runbooks loads the page as a top-level page rather than a frame, so a site that 
 
 ## Exchanging values with a page
 
-Today's Runbooks lets a local page receive an Inputs block's values and set outputs that later blocks read, with `outputs={["region"]}`. This version doesn't: `outputs` is a configuration error, which says to remove it, and a page gets no values from the runbook.
+A page from the runbook's `assets/` folder can get the values of the Inputs blocks its `inputsId` names, and set the outputs its `outputs` names, which later blocks read. An external site does neither.
+
+````mdx
+<Inputs id="deploy_config">
+```yaml
+variables:
+  - name: environment
+    type: string
+    default: staging
+```
+</Inputs>
+
+<Iframe id="region_picker" src="./assets/picker/index.html" title="Region picker" inputsId="deploy_config" outputs={["region"]} />
+
+<Command
+  id="show_region"
+  env={{ REGION: "{{ .outputs.region_picker.region }}" }}
+  command='echo "Deploying to $REGION"'
+/>
+````
+
+The page talks to the runbook with `postMessage`, as a page in an iframe talks to its parent:
+
+```js
+// Set outputs. Each value is a string.
+parent.postMessage({ type: "runbooks:set-outputs", outputs: { region: "us-east-1" } }, "*")
+
+// Ask for the Inputs values.
+parent.postMessage({ type: "runbooks:get-inputs" }, "*")
+
+// Get them: once the page has loaded, whenever they change, and when it asks.
+window.addEventListener("message", (event) => {
+  if (event.source !== parent) return
+  if (event.data?.type === "runbooks:inputs") console.log(event.data.inputs)
+})
+```
+
+- **Values:** `inputs` holds each field of the Inputs blocks `inputsId` names, by name, a later block's field winning. A sensitive field's value is `<redacted>`, so the page never sees a secret. A field that holds no value is left out.
+- **Outputs:** an Iframe with outputs is a step of the runbook's progress. Below the page, it shows each output as a field that only the page sets, and its status says which outputs it still needs. Once the page has set every one, the block submits them by itself, with no click on **Submit**, and later blocks can read them. A page that sets an output again changes it at once. The block's **Submit** and **Undo Submit** work as a form's: **Submit** submits the values the page set, and **Undo Submit** withdraws the outputs until the page sets one again.
+- **Refused messages:** a `runbooks:set-outputs` message is taken whole or not at all. Runbooks refuses one that sets an output `outputs` doesn't list, sets one to anything but a string, or sets one to more than 65,536 characters. It also refuses a `runbooks:` message of any other type. Runbooks shows why under the page. An empty string isn't a value: the block still needs that output.
+- **Only the page:** messages from a frame inside the page are ignored, and so are messages whose `type` doesn't start with `runbooks:`, so a page can use `postMessage` for its own purposes.
+- **Saved:** the outputs are saved with the session, so they're still there when Runbooks resumes it. **Reload** withdraws them until the page sets every output again.
+- **Agents:** an AI agent sees the block as a step that needs input, but it can't set the outputs. Only the page can, in the runbook's window.
 
 ## Testing
 
@@ -126,7 +171,18 @@ steps:
     error_contains: "the `src` prop of <Iframe>"
 ```
 
-A test loads no page. A step for an Iframe can't take `set_outputs`, since it has no outputs.
+A test loads no page. A step for an Iframe with outputs stands in for the page with `set_outputs`, and the steps after it read them:
+
+```yaml
+steps:
+  - block: region_picker
+    set_outputs:
+      region: eu-west-1
+  - block: show_region
+    expect: success
+```
+
+A step for an Iframe without outputs can't take `set_outputs`.
 
 ## What changed
 
@@ -135,11 +191,15 @@ If you wrote runbooks for an earlier version of Runbooks:
 
 - `src` is read as written: a `{{ }}` in it is a configuration error.
 - `height` is a number of pixels or a number and a unit from the list above. `auto`, `calc()`, a value with spaces around it, and `0px` are configuration errors, where earlier versions took any height the browser read.
-- `outputs` is a configuration error, and a page gets no values: see [Exchanging values with a page](#exchanging-values-with-a-page).
-- `inputsId` fills in the `title`, and an external site may have one. Earlier versions sent those values to a local page, and refused `inputsId` on an external site.
+- A page gets a sensitive Inputs value as `<redacted>`. Earlier versions sent it the value itself.
+- An Iframe with outputs gives later blocks its outputs once the page has set every one. Earlier versions gave each output as soon as the page set it.
+- An empty string isn't a value for an output, so the block still needs it. Earlier versions took it.
+- The outputs are saved with the session, and **Reload** withdraws them until the page sets them again. Earlier versions kept them through a reload.
+- An output name written twice in `outputs` is a configuration error. Earlier versions took it once.
+- `inputsId` fills in the `title`, and an external site may have one, which gets no values. Earlier versions refused `inputsId` on an external site.
 - A loaded page asks again after the runbook closes. Earlier versions kept it loaded until Runbooks quit.
 </Aside>
 
 :::tip[See it in action]
-The [Iframe feature demo](https://github.com/gruntwork-io/runbooks/tree/main/testdata/feature-demos/iframe) shows an external site, a frame sized to the window, and a local page.
+The [Iframe feature demo](https://github.com/gruntwork-io/runbooks/tree/main/testdata/feature-demos/iframe) shows an external site, a frame sized to the window, a local page, and a page that exchanges values with the runbook.
 :::
