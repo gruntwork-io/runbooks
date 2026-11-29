@@ -180,7 +180,7 @@ const textOf = (node: unknown): string => {
   return value + children.map(textOf).join("")
 }
 
-const PICKER = '<DirPicker id="target" rootDir="." />'
+const PICKER = '<DirPicker title="Pick the environment folder" id="target" rootDir="." />'
 const READER = '<Show id="reader" text="{{ .outputs.target.PATH }}" />'
 
 describe("DirPicker", () => {
@@ -200,8 +200,14 @@ describe("DirPicker", () => {
         "The folder, relative to the runbook's folder, such as production/us-east-1.",
       ],
     ])
-    expect(await fields('<DirPicker id="target" rootDir="./" />')).toEqual(await fields(PICKER))
-    expect(await fields('<DirPicker id="target" rootDir="envs/live" />')).toEqual([
+    expect(
+      await fields('<DirPicker title="Pick the environment folder" id="target" rootDir="./" />'),
+    ).toEqual(await fields(PICKER))
+    expect(
+      await fields(
+        '<DirPicker title="Pick the environment folder" id="target" rootDir="envs/live" />',
+      ),
+    ).toEqual([
       [
         "path",
         "string",
@@ -214,7 +220,7 @@ describe("DirPicker", () => {
       await fields(
         [
           '<Clone id="repo" url="https://example.com/live.git" />',
-          '<DirPicker id="target" gitCloneId="repo" />',
+          '<DirPicker title="Pick the environment folder" id="target" gitCloneId="repo" />',
         ].join("\n\n"),
       ),
     ).toEqual([
@@ -311,7 +317,7 @@ describe("DirPicker", () => {
   it("with `gitCloneId`, waits for that block to make its repository", async () => {
     const runbook = [
       '<Clone id="repo" url="https://example.com/live.git" />',
-      '<DirPicker id="target" gitCloneId="repo" />',
+      '<DirPicker title="Pick the environment folder" id="target" gitCloneId="repo" />',
     ].join("\n\n")
     await withSession(runbook, (s) =>
       Effect.gen(function* () {
@@ -329,31 +335,56 @@ describe("DirPicker", () => {
   })
 
   it("takes one root: `rootDir` or `gitCloneId`, not neither and not both", async () => {
-    expect(await errorsOf('<DirPicker id="target" />')).toEqual([
+    expect(await errorsOf('<DirPicker title="Pick the environment folder" id="target" />')).toEqual(
       [
-        "target",
         [
+          "target",
           [
-            "badProp",
-            1,
-            expect.stringContaining(
-              "set the root to pick a folder in: `rootDir`, a folder in the runbook's folder, or `gitCloneId`",
-            ),
+            [
+              "badProp",
+              1,
+              expect.stringContaining(
+                "set the root to pick a folder in: `rootDir`, a folder in the runbook's folder, or `gitCloneId`",
+              ),
+            ],
           ],
         ],
       ],
-    ])
+    )
     expect(
       await errorsOf(
         [
           '<Clone id="repo" url="https://example.com/live.git" />',
-          '<DirPicker id="target" rootDir="." gitCloneId="repo" />',
+          '<DirPicker title="Pick the environment folder" id="target" rootDir="." gitCloneId="repo" />',
         ].join("\n\n"),
       ),
     ).toEqual([
       [
         "target",
         [["badProp", 3, expect.stringContaining("set `rootDir` or `gitCloneId`, not both")]],
+      ],
+    ])
+  })
+
+  it('needs a title with text in it, as today\'s default, "Select Directory", is gone', async () => {
+    expect(
+      await errorsOf(
+        [
+          '<DirPicker id="untitled" rootDir="." />',
+          '<DirPicker id="blank" title="  " rootDir="." />',
+        ].join("\n\n"),
+      ),
+    ).toEqual([
+      ["untitled", [["badProp", 1, "<DirPicker> needs the `title` prop."]]],
+      [
+        "blank",
+        [
+          [
+            "badProp",
+            3,
+            'the `title` prop of <DirPicker>: it holds no text: name it, such as title="Pick the environment folder"',
+          ],
+        ],
       ],
     ])
   })
@@ -369,7 +400,11 @@ describe("DirPicker", () => {
       ".. /live",
       "envs/.. /. ..",
     ])
-      expect(await errorsOf(`<DirPicker id="target" rootDir="${written}" />`)).toEqual([
+      expect(
+        await errorsOf(
+          `<DirPicker title="Pick the environment folder" id="target" rootDir="${written}" />`,
+        ),
+      ).toEqual([
         [
           "target",
           [
@@ -384,7 +419,11 @@ describe("DirPicker", () => {
         ],
       ])
     for (const written of [".", "envs", "envs/../envs", "./live/"])
-      expect(await errorsOf(`<DirPicker id="target" rootDir="${written}" />`)).toEqual([])
+      expect(
+        await errorsOf(
+          `<DirPicker title="Pick the environment folder" id="target" rootDir="${written}" />`,
+        ),
+      ).toEqual([])
   })
 
   it("gives its view the folders in its root, a level per label, deeper with `dirLabelsExtra` or no labels", async () => {
@@ -400,7 +439,7 @@ describe("DirPicker", () => {
     const vpcs = { _tag: "Listed", folders: ["vpc"] } as const
     const levelsOf = (props: string) =>
       withSession(
-        `<DirPicker id="target" rootDir="envs" ${props} />`,
+        `<DirPicker title="Pick the environment folder" id="target" rootDir="envs" ${props} />`,
         (s) =>
           Effect.gen(function* () {
             yield* s.set("target", "prod/us-east-1")
@@ -430,7 +469,7 @@ describe("DirPicker", () => {
   it("gives its view the repository's folders, once the block that makes it is done", async () => {
     const runbook = [
       '<Clone id="repo" url="https://example.com/live.git" />',
-      '<DirPicker id="target" gitCloneId="repo" />',
+      '<DirPicker title="Pick the environment folder" id="target" gitCloneId="repo" />',
     ].join("\n\n")
     await withSession(runbook, (s) =>
       Effect.gen(function* () {
@@ -446,9 +485,9 @@ describe("DirPicker", () => {
 
   it("shows its labels and caption, filled, and waits for nothing they read: its path is its only input", async () => {
     const runbook = [
-      '<DirPicker id="account" rootDir="." />',
+      '<DirPicker title="Pick the environment folder" id="account" rootDir="." />',
       [
-        '<DirPicker id="target" rootDir="."',
+        '<DirPicker title="Pick the environment folder" id="target" rootDir="."',
         '  dirLabels={["Env {{ .outputs.account.PATH }}"]} dirLabelsExtra',
         '  pathLabel="In {{ .outputs.account.PATH }}"',
         '  pathLabelDescription="Deploys **{{ .outputs.account.PATH }}**" />',
@@ -487,14 +526,17 @@ describe("DirPicker", () => {
           ),
         ),
       )
-    expect(await codes('<DirPicker id="target" gitCloneId="repo" />')).toEqual([
-      ["target", ["missingReference"]],
-    ])
     expect(
       await codes(
-        ['<Run id="repo" command="true" />', '<DirPicker id="target" gitCloneId="repo" />'].join(
-          "\n\n",
-        ),
+        '<DirPicker title="Pick the environment folder" id="target" gitCloneId="repo" />',
+      ),
+    ).toEqual([["target", ["missingReference"]]])
+    expect(
+      await codes(
+        [
+          '<Run id="repo" command="true" />',
+          '<DirPicker title="Pick the environment folder" id="target" gitCloneId="repo" />',
+        ].join("\n\n"),
       ),
     ).toEqual([["target", ["missingCapability"]]])
   })

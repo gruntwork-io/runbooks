@@ -5,6 +5,7 @@ Each block here checks something DirPicker promises, so a DirPicker that breaks 
 `target` picks a folder in the runbook's folder: an environment, `production` or `staging`, then a region in it. Its path is relative to that folder. In the window the dropdowns pick it; a test gives the path.
 
 <DirPicker
+  title="Pick the environment folder"
   id="target"
   rootDir="."
   dirLabels={["Environment", "Region"]}

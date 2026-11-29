@@ -8,6 +8,7 @@ The `<DirPicker>` block asks the user for a folder, as a path relative to a root
 
 ```mdx
 <DirPicker
+  title="Pick the environment folder"
   id="target-path"
   rootDir="."
   dirLabels={["Environment", "Region"]}
@@ -25,6 +26,7 @@ The dropdowns list only folders: not files, not symbolic links, and not folders 
 ### Required props
 
 - `id` (string): unique identifier for this block. Later blocks read its path as `{{ .outputs.<id>.PATH }}`.
+- `title` (string): text in the block's header. A `<DirPicker>` without one, or with a blank one, is a configuration error.
 - The root, set in one of two ways. Setting both, or neither, is a configuration error.
   - `rootDir` (string): a folder relative to the runbook's folder, such as `.` for the runbook's folder itself, or `envs`. The folder must be inside the runbook's folder, so an absolute path, or one that leaves it, such as `../shared`, is a configuration error.
   - `gitCloneId` (string): the ID of the `<GitClone>` block whose repository is the root. The block waits until that block has cloned its repository, and lists the repository's folders. A block that doesn't clone a repository, such as a `<Command>`, is a configuration error.
@@ -36,7 +38,6 @@ The dropdowns list only folders: not files, not symbolic links, and not folders 
 - `pathLabel` (string): a caption over the **Path** box, such as `Target Path`.
 - `pathLabelDescription` (string): text under the caption. It supports inline markdown.
 - `inputsId` (string | string[]): ID of one or more [Inputs](/authoring/blocks/inputs/) blocks, for the `{{ .inputs.* }}` expressions in `title`, `description` and the four props above.
-- `title` (string): text in the block's header.
 - `description` (string): text under the header.
 
 `title`, `description`, `dirLabels`, `pathLabel` and `pathLabelDescription` can read other blocks' values and outputs, such as `{{ .inputs.Environment }}`. The block doesn't wait for them: they show as written until the values are there.
@@ -54,7 +55,7 @@ The dropdowns list only folders: not files, not symbolic links, and not folders 
 A [Command](/authoring/blocks/command/) reads `PATH` through its `env`:
 
 ```mdx
-<DirPicker id="target-path" rootDir="." />
+<DirPicker title="Pick the environment folder" id="target-path" rootDir="." />
 
 <Command
   id="show"
@@ -88,7 +89,7 @@ tests:
 - `rootDir` is relative to the runbook's folder, and stays inside it. Before, an absolute path also worked when it was inside the session's directory or a cloned repository.
 - A folder whose real path leaves the root, through a symbolic link, isn't listed: its dropdown says so.
 - A dropdown lists at most 1,000 folders, and there are at most 32 dropdowns.
-- The box is labelled **Path**, and `pathLabel` is a caption over it. The block has no default title: its header shows `<DirPicker>` and its ID.
+- The box is labelled **Path**, and `pathLabel` is a caption over it. The block needs a `title`. Before, it defaulted to "Select Directory".
 - A runbook test fills in the path from its `inputs`. Before, `runbooks test` couldn't run the block.
 - In [instruction mode](/intro/instruction-mode/), the block shows its dropdowns, as it does otherwise. Before, it showed an instruction to choose a folder.
 - An [AI agent](/commands/mcp/) sets the path with `set_inputs`, as for any form. Before, the in-app agent also had the block's own `select_dir` and `set_path` actions.
