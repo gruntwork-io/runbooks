@@ -16,6 +16,7 @@
  * A runbook with two or more pages shows one at a time (`pages.tsx`), and
  * a link anywhere on the page, its notes' too, shows the page it goes to.
  */
+import { FileText } from "lucide-react"
 import type { DocumentView, SessionSummary } from "@runbooks/core/protocol"
 import { PagesContext } from "./blockLink.tsx"
 import { useDocument, useEnded, useInstructionMode } from "./following.ts"
@@ -42,7 +43,10 @@ export function Runbook({
   return (
     <PagesContext value={pages.pages}>
       <article className="runbook">
-        <h1>{document.title ?? session.name}</h1>
+        <div className="runbook-name">
+          <FileText />
+          <h1>{document.title ?? session.name}</h1>
+        </div>
         {ended === undefined ? null : <p className="ended">{ended}</p>}
         {instructionMode ? (
           // The old app's banner, its dash a colon.

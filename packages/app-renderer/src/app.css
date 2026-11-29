@@ -17,87 +17,120 @@
   #root {
     height: 100%;
   }
-  body {
-    color: var(--color-zinc-900);
-    background: var(--color-white);
-    font-family: var(--font-sans);
-  }
 }
 
 @layer components {
+  /*
+   * The window as today's app draws it (web/src/App.tsx, Header.tsx,
+   * MDXContainer.tsx): a header bar, then a pane that scrolls, holding the
+   * runbook in a card as tall as the pane at least.
+   */
   .app {
-    display: flex;
-    flex-direction: column;
-    height: 100%;
+    @apply flex h-full flex-col;
   }
   .app-header {
-    flex: none;
-    padding: calc(var(--spacing) * 3) calc(var(--spacing) * 6);
-    border-bottom: 1px solid var(--color-zinc-200);
-    font-weight: var(--font-weight-semibold);
+    @apply flex min-h-16 flex-none items-center border-b border-border bg-bg-default p-4 pl-20 text-xl font-bold text-foreground select-none;
   }
   .app-main {
-    flex: 1;
-    overflow: auto;
-    padding: calc(var(--spacing) * 8) calc(var(--spacing) * 6);
+    @apply flex-1 overflow-y-auto px-4 pt-3 pb-3 dark:scheme-dark;
   }
   .runbook,
   .welcome,
   .asking,
   .failed {
-    max-width: var(--container-3xl);
-    margin-inline: auto;
+    @apply mx-auto w-full max-w-[55rem];
   }
-  .runbook > h1,
+  .runbook {
+    @apply rounded-lg border border-border p-6 shadow-md lg:p-8;
+    min-height: 100%;
+  }
+  /* The runbook's name, as today's header bar shows it. */
+  .runbook-name {
+    @apply mb-4 flex items-center gap-1.5;
+  }
+  .runbook-name > svg {
+    @apply size-4 shrink-0 text-muted-foreground;
+  }
+  .runbook-name > h1 {
+    @apply m-0 border-b-0 p-0 text-sm font-semibold text-foreground;
+  }
+  .asking {
+    @apply text-muted-foreground;
+  }
+
+  /*
+   * The welcome (welcome.tsx), as today's WelcomeScreen.tsx: a line in the
+   * middle of the pane, over a card for each way to open a runbook.
+   */
+  .welcome {
+    @apply flex min-h-full max-w-lg flex-col justify-center px-6;
+  }
   .welcome > h1 {
-    margin-bottom: calc(var(--spacing) * 6);
-    font-size: var(--text-3xl);
-    font-weight: var(--font-weight-bold);
+    @apply mb-10 text-center text-lg font-normal text-muted-foreground;
   }
-  .welcome > p {
-    margin-bottom: calc(var(--spacing) * 4);
+  .welcome-way {
+    @apply flex items-start gap-3 rounded-lg border border-border bg-muted p-4 text-xs text-muted-foreground;
+  }
+  .welcome-way > svg {
+    @apply mt-0.5 size-5 shrink-0;
+  }
+  .welcome-way pre {
+    @apply mt-2;
+  }
+  .welcome-way p code {
+    @apply rounded bg-accent px-1.5 py-0.5 font-mono text-[11px];
+  }
+
+  /*
+   * What the window says of the runbook, above its body: as today's
+   * banners, a note (InstructionModeBanner.tsx) or a warning (Admonition's).
+   */
+  .instruction-mode,
+  .ended {
+    @apply mb-4 rounded-lg border border-border bg-muted px-4 py-3 text-sm text-foreground;
   }
   .warnings,
   .unknown-parts,
-  .ended,
-  .instruction-mode,
+  .unwatched,
+  .reload-held,
   .trust,
   .failed {
-    margin-bottom: calc(var(--spacing) * 6);
-    padding: calc(var(--spacing) * 3) calc(var(--spacing) * 4);
-    border: 1px solid var(--color-amber-300);
-    border-radius: var(--radius-md);
-    background: var(--color-amber-50);
+    @apply mb-4 rounded-md border border-warning/30 bg-warning-muted p-3 text-sm text-warning-foreground;
   }
   .failed {
-    border-color: var(--color-red-300);
-    background: var(--color-red-50);
+    @apply border-destructive/30 bg-destructive-muted text-destructive;
+  }
+  .warnings {
+    @apply list-none pl-3;
   }
 
-  /* The trust prompt (trustPrompt.tsx). */
-  .trust > * + * {
-    margin-top: calc(var(--spacing) * 2);
+  /*
+   * The trust prompt (trustPrompt.tsx), as today's: a warning Admonition
+   * (web/src/components/mdx/Admonition) with a red confirm button.
+   */
+  .trust {
+    @apply flex items-start gap-2;
   }
-  .trust > h2 {
-    font-weight: var(--font-weight-semibold);
+  .trust > svg {
+    @apply mt-0.5 size-4 shrink-0 text-warning;
+  }
+  .trust > div {
+    @apply flex min-w-0 flex-1 flex-col items-start gap-2;
+  }
+  .trust h2 {
+    @apply m-0 border-b-0 p-0 text-sm font-bold;
   }
   .trust ul {
-    padding-left: 1.5em;
-    list-style: disc;
+    @apply list-disc pl-5;
   }
   .trust code {
-    font-family: var(--font-mono);
-    font-size: var(--text-sm);
+    @apply rounded bg-warning/15 px-1 text-xs;
   }
   .trust-failed {
-    color: var(--color-red-700);
+    @apply text-destructive;
   }
   .trust button {
-    padding: calc(var(--spacing) * 1) calc(var(--spacing) * 3);
-    border: 1px solid var(--color-zinc-300);
-    border-radius: var(--radius-md);
-    background: var(--color-white);
-    font-weight: var(--font-weight-semibold);
+    @apply mt-1 cursor-pointer rounded-md bg-destructive px-4 py-2 text-sm font-medium text-white transition-colors hover:bg-destructive/90;
   }
 
   /* The walked markdown. */
@@ -177,7 +210,7 @@
   }
   .unlinked-url,
   .media {
-    color: var(--color-zinc-500);
+    @apply text-muted-foreground;
   }
   .media {
     font-style: italic;
@@ -229,7 +262,8 @@
   }
   .page-bar {
     position: sticky;
-    top: calc(var(--spacing) * -8);
+    /* The pane's top padding (.app-main). */
+    top: calc(var(--spacing) * -3);
     z-index: 10;
     display: flex;
     gap: calc(var(--spacing) * 1);
