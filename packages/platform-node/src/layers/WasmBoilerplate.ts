@@ -157,6 +157,11 @@ export function runBoilerplateCli(
 /**
  * Shell out to the boilerplate CLI to render a template tree.
  *
+ * `--no-hooks` keeps the template's `hooks:` from running: a render writes
+ * files and runs nothing. With `--non-interactive`, the CLI runs every
+ * `before` and `after` hook without asking, and `--no-shell` does not stop
+ * them (audit 2026-11-19, "Generate runs the template's hooks").
+ *
  * `--no-shell` turns the `shell` template helper off: it returns
  * `replace-me` instead of running its command, as it already does in the
  * WASM renders. The CLI renders every var-file value and map key as a
@@ -181,6 +186,7 @@ function runBoilerplate(
       varFilePath,
       "--non-interactive",
       "--disable-dependency-prompt",
+      "--no-hooks",
       "--no-shell",
     ],
     "boilerplate",
@@ -198,7 +204,7 @@ function runBoilerplate(
  * bundle-backed renders. See the file header for the lenient/strict split.
  *
  * `renderTemplate` shells out to the real `boilerplate` binary for full
- * feature parity (dependencies, skip_files, partials, etc). `binary` is the
+ * feature parity (dependencies, skip_files, partials, etc), hooks aside. `binary` is the
  * vendored copy (`just fetch-boilerplate`, resources/bin), which each entry
  * point names.
  */
