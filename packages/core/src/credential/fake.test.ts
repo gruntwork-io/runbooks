@@ -489,6 +489,52 @@ describe("the fake credential plugin", () => {
     ])
   })
 
+  it("reads the token from the field of its oneOf group that is filled, when tokenField names the group", async () => {
+    const script: FakeScript = {
+      ...FAKE_SCRIPT,
+      methods: [
+        {
+          name: "app",
+          label: "App",
+          tokenField: ["secret", "federated"],
+          fields: [
+            { name: "clientId", label: "Client ID", required: true, secret: false },
+            { name: "secret", label: "Secret", required: false, secret: true },
+            { name: "certificate", label: "Certificate", required: false, secret: false },
+            { name: "federated", label: "Federated token", required: false, secret: true },
+          ],
+          oneOf: [["secret", "certificate", "federated"]],
+        },
+      ],
+    }
+    const principalOf = (fields: Record<string, string>) =>
+      withFake(
+        (provider) =>
+          Effect.gen(function* () {
+            const events = yield* Effect.result(signIn(provider, "app", fields))
+            return Result.isSuccess(events)
+              ? Array.from(events.success).flatMap((event) =>
+                  event._tag === "SignedIn" ? [event.identity.principal] : [],
+                )
+              : events.failure.kind
+          }),
+        { script },
+      )
+    expect(await principalOf({ clientId: "app1", secret: TOKEN })).toEqual([
+      "fake-user@example.com",
+    ])
+    expect(
+      await principalOf({ clientId: "app1", secret: "", federated: "fake-browser-token-0001" }),
+    ).toEqual(["fake-browser@example.com"])
+    // A certificate fills neither token field, and the method signs in as nobody.
+    expect(await principalOf({ clientId: "app1", certificate: "/certs/app.pem" })).toBe(
+      "accessDenied",
+    )
+    expect(
+      await principalOf({ clientId: "app1", secret: TOKEN, federated: "fake-browser-token-0001" }),
+    ).toBe("invalidParams")
+  })
+
   it("selects the targets a login comes with, and answers pinMismatch for a pin that names another", async () => {
     const script: FakeScript = {
       ...FAKE_SCRIPT,
