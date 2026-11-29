@@ -315,6 +315,18 @@ describe("a runbook's pages", () => {
     expect(await contents("success")).toEqual({ text: "One1/1", mark: true })
   })
 
+  it("opens Contents without adding a <style> element, which the window's CSP refuses", async () => {
+    const user = userEvent.setup()
+    page()
+    const styles = () => globalThis.document.querySelectorAll("style").length
+    const before = styles()
+    await user.click(screen.getByRole("button", { name: "Contents" }))
+    expect(
+      within(screen.getByRole("menu", { name: "Contents" })).getAllByRole("menuitem"),
+    ).toHaveLength(3)
+    expect(styles()).toBe(before)
+  })
+
   it("names a page by its title as it shows, filled, and one with a blank title by its noun and number", () => {
     const blank = documentOf(
       THREE.tree.children ?? [],
