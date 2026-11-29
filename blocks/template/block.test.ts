@@ -105,8 +105,15 @@ const lookup = (variables: Record<string, unknown>, at: string): string | undefi
  * The boilerplate CLI, stood in for over the in-memory file system: each file
  * in the template folder but its config, with each `{{ .a.b }}` filled in, at
  * the same path in the output folder. `fails` makes it fail as the CLI does.
+ * It renders each of `links` too, a symbolic link by its path in the output
+ * folder to the path it leads to, into `linkTable`, the file system's links.
  */
-const renderer = (fs: FileSystemShape, fails?: string) => {
+const renderer = (
+  fs: FileSystemShape,
+  fails?: string,
+  links: Readonly<Record<string, string>> = {},
+  linkTable: Record<string, string> = {},
+) => {
   const calls: Rendered[] = []
   const shape: BoilerplateRendererShape = {
     renderFile: (text) => Effect.succeed(text),
@@ -127,6 +134,7 @@ const renderer = (fs: FileSystemShape, fails?: string) => {
           )
           yield* Effect.orDie(fs.writeFile(`${outputDir}/${file}`, filled))
         }
+        for (const [file, to] of Object.entries(links)) linkTable[`${outputDir}/${file}`] = to
       }),
   }
   return { shape, calls }
@@ -152,6 +160,8 @@ interface Options {
   readonly trust?: boolean
   /** The renderer fails, with this message. */
   readonly renderFails?: string
+  /** The renderer renders these symbolic links too, each by its path in the output folder to the path it leads to. */
+  readonly renderLinks?: Readonly<Record<string, string>>
   /** The saved sessions: a second session on the same one resumes the first. */
   readonly database?: MemorySessionDatabase
   /** The file system: a second session on the same one sees what the first wrote. */
@@ -165,13 +175,17 @@ const foldersOf = (files: ReadonlyArray<string>) =>
     return parts.map((_, i) => parts.slice(0, i + 1).join("/")).filter((f) => f.startsWith("/rb"))
   })
 
-/** A file system holding the runbook and the files beside it, in `/rb`. */
-const fileSystemOf = (runbook: string, files: Record<string, string> = {}) => {
+/** A file system holding the runbook and the files beside it, in `/rb`, and `links`. */
+const fileSystemOf = (
+  runbook: string,
+  files: Record<string, string> = {},
+  links: Record<string, string> = {},
+) => {
   const all = {
     [RUNBOOK]: runbook,
     ...Object.fromEntries(Object.entries(files).map(([file, text]) => [`/rb/${file}`, text])),
   }
-  return testFileSystem(all, ["/work", ...foldersOf(Object.keys(all))])
+  return testFileSystem(all, ["/work", ...foldersOf(Object.keys(all))], links)
 }
 
 /** A session of `runbook`, trusted unless `options.trust` is false. */
@@ -180,8 +194,9 @@ const withSession = <A>(
   use: (s: Session) => Effect.Effect<A, unknown>,
   options: Options = {},
 ): Promise<A> => {
-  const fs = options.fs ?? fileSystemOf(runbook, options.files)
-  const { shape, calls } = renderer(fs, options.renderFails)
+  const linkTable: Record<string, string> = {}
+  const fs = options.fs ?? fileSystemOf(runbook, options.files, linkTable)
+  const { shape, calls } = renderer(fs, options.renderFails, options.renderLinks, linkTable)
   return Effect.runPromise(
     Effect.scoped(
       Effect.gen(function* () {
@@ -705,6 +720,41 @@ describe("Template's Generate", () => {
           "<redacted> <redacted>",
         ].join("\n"),
       },
+    })
+  })
+
+  // A copy follows a link to the file it leads to, so a link the template
+  // rendered would bring that file into the output folder.
+  it("writes no symbolic link the template rendered, nor the file it leads to, and says so in its log", async () => {
+    const [status, view, generated] = await withSession(
+      '<Template id="vpc" path="templates/vpc" />',
+      (s) =>
+        Effect.gen(function* () {
+          const ended = yield* s.run("vpc")
+          const written = yield* Stream.runCollect(s.fs.walk(generatedOf(s)))
+          return [
+            ended,
+            yield* s.view("vpc"),
+            yield* Effect.forEach(written, (entry) =>
+              Effect.map(s.fs.readFile(entry.path), (text) => [entry.relativePath, text] as const),
+            ),
+          ] as const
+        }),
+      {
+        files: { ...VPC, "elsewhere/key": "FAKESECRET1234\n" },
+        renderLinks: { "link.tf": "/rb/elsewhere/key" },
+      },
+    )
+    expect(status).toEqual({ _tag: "Done", outcome: "success" })
+    expect(Object.fromEntries(generated)).toEqual({
+      "main.tf": 'name = "main"\ncidr = "10.0.0.0/16"\n',
+    })
+    expect(view.files).toEqual([
+      { path: expect.stringMatching(/\/generated\/main\.tf$/), change: "created" },
+    ])
+    expect(view.log?.lines).toContainEqual({
+      stream: "stderr",
+      text: expect.stringMatching(/link\.tf.*symbolic link/),
     })
   })
 
