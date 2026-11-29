@@ -26,7 +26,10 @@
  * - What a block shows, filled (its title and description, and a display
  *   block's props), is its view's `shown`, then each `ShownChanged`'s, by
  *   the block's place in the runbook. A block with none shows its text as
- *   the runbook has it.
+ *   the runbook has it. A `ShownChanged` that hides a block, or shows it
+ *   again (`ShownView.hidden`), reads that block again, as its actions
+ *   change with it (a hidden task offers no run), though no event names
+ *   it.
  * - The session's trust is its view's, then each `TrustChanged`'s. Each
  *   block whose status trust changes has a `BlockStatusChanged` of its own,
  *   which reads it again.
@@ -340,6 +343,16 @@ export const follow = (
           shown = shownOf(now)
           yield* read(withLifecycle(now))
         } else {
+          // A block that hides or shows again offers other actions, so it is read again.
+          for (const one of stale.shown) {
+            const id = document.blocks[one.index]?.id
+            if (
+              id !== undefined &&
+              blocks.has(id) &&
+              (shown.get(one.index)?.hidden === true) !== (one.hidden === true)
+            )
+              stale.blocks.add(id)
+          }
           if (stale.shown.length > 0)
             shown = new Map([...shown, ...stale.shown.map((one) => [one.index, one] as const)])
           // Out of the mode no instruction shows. One the window holds may be stale when the mode turns on.
