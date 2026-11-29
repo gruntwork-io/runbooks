@@ -2,10 +2,12 @@ import { afterEach, beforeEach, describe, expect, it } from "bun:test"
 import { mkdirSync, writeFileSync } from "node:fs"
 import path from "node:path"
 import { Effect, Layer, Schema } from "effect"
+import { CliError } from "effect/cli"
 import { FileReadError } from "@runbooks/core/errors"
 import { FileSystem } from "@runbooks/core/services/FileSystem"
 import { TOY_REGISTRY } from "@runbooks/core/test-utils/toyRegistry"
 import { NodeFileSystemLive } from "@runbooks/platform-node/layers/NodeFileSystem"
+import { refusedName } from "./cli.ts"
 import { EXIT, ValidateReport } from "./contract.ts"
 import { MAX_WALKED_ENTRIES } from "./runbookPaths.ts"
 import { runCliForTest, tempFolder } from "./test-utils/runCliForTest.ts"
@@ -313,6 +315,63 @@ describe("the runbooks command line", () => {
     expect(help.code).toBe(EXIT.success)
     expect(help.stdout).toContain("--version")
     expect(help.stdout).not.toContain("--wizard")
+  })
+
+  // Review of rebuild/main at ea085423, finding 28.
+  it("writes a refused command line's json report from what the parser read: the command, and the flag as written", async () => {
+    const asked = (argv: ReadonlyArray<string>) =>
+      runCliForTest(argv, { registry: TOY_REGISTRY, cwd: folder.path })
+    const failure = async (argv: ReadonlyArray<string>) => {
+      const run = await asked(argv)
+      expect(run.code).toBe(EXIT.failure)
+      return (JSON.parse(run.stdout) as { readonly failure: unknown }).failure
+    }
+    const json = ["--output", "json"]
+    expect(
+      await failure(["--log-level", "debug", "test", "./x", "--max-parallel", "0", ...json]),
+    ).toMatchObject({ _tag: "BadFlag", flag: "--max-parallel" })
+    expect(await failure(["test", "./x", "--wizard", ...json])).toMatchObject({
+      _tag: "BadFlag",
+      flag: "--wizard",
+    })
+    expect(await failure(["validate", "./x", "-q", ...json])).toMatchObject({
+      _tag: "BadFlag",
+      flag: "-q",
+    })
+    expect(await failure(["test", ...json])).toMatchObject({ _tag: "BadFlag", flag: "<paths>" })
+    // After `--`, `--output json` are paths: the output is text, so stdout has no report.
+    const operands = await asked(["test", "./x", "--max-parallel", "0", "--", ...json])
+    expect([operands.code, operands.stdout]).toEqual([EXIT.failure, ""])
+  })
+
+  it("names the flag or argument of each kind of parse error as a command line writes it", () => {
+    const invalid = (kind: "flag" | "argument") =>
+      new CliError.InvalidValue({ option: "max-parallel", value: "0", expected: "1", kind })
+    expect(
+      [
+        new CliError.UnrecognizedOption({ option: "-q", suggestions: [] }),
+        new CliError.MissingOption({ option: "token" }),
+        new CliError.DuplicateOption({ option: "out", parentCommand: "a", childCommand: "b" }),
+        invalid("flag"),
+        invalid("argument"),
+        new CliError.MissingArgument({ argument: "paths" }),
+        new CliError.UnexpectedArgument({ arguments: ["a", "b"] }),
+        new CliError.UnknownSubcommand({ subcommand: "tset", suggestions: [] }),
+        new CliError.ValidationError({ message: "no" }),
+        new CliError.UserError({ cause: "no" }),
+      ].map(refusedName),
+    ).toEqual([
+      "-q",
+      "--token",
+      "--out",
+      "--max-parallel",
+      "<max-parallel>",
+      "<paths>",
+      "a b",
+      "tset",
+      "",
+      "",
+    ])
   })
 
   it("prints help a person asks for on stdout", async () => {

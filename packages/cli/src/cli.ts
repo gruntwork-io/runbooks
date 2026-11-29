@@ -102,35 +102,59 @@ const presenter: CliOutput.Presenter = {
 }
 
 /**
- * The machine-format command a refused command line asked for, read from
- * the arguments as the contract's `--output` and `RUNBOOKS_OUTPUT` give it.
- * Undefined unless it names `test` or `validate` and asks for `json`.
+ * The machine-format command a refused command line asked for: the command
+ * the parser read, when it is `test` or `validate`, and `json` from
+ * `--output` or `RUNBOOKS_OUTPUT`. The parser gives no flag's value on a line
+ * it refused, so `--output` is read from the arguments before `--`, where the
+ * parser reads flags.
  */
 function jsonCommand(
+  commandPath: ReadonlyArray<string>,
   argv: ReadonlyArray<string>,
   env: Readonly<Record<string, string>>,
 ): "test" | "validate" | undefined {
-  const command = argv.find((arg) => !arg.startsWith("-"))
+  const command = commandPath[1]
   if (command !== "test" && command !== "validate") return undefined
+  const end = argv.indexOf("--")
+  const flags = end === -1 ? argv : argv.slice(0, end)
   let output = env.RUNBOOKS_OUTPUT
-  argv.forEach((arg, i) => {
-    if (arg === "--output") output = argv[i + 1]
+  flags.forEach((arg, i) => {
+    if (arg === "--output") output = flags[i + 1]
     else if (arg.startsWith("--output=")) output = arg.slice("--output=".length)
   })
   return output === "json" ? command : undefined
 }
 
+/** The flag or argument a parse error is about, as the command line writes it. */
+export function refusedName(error: CliError.CliError): string {
+  switch (error._tag) {
+    case "UnrecognizedOption":
+      return error.option
+    case "MissingOption":
+    case "DuplicateOption":
+      return `--${error.option}`
+    case "InvalidValue":
+      return error.kind === "flag" ? `--${error.option}` : `<${error.option}>`
+    case "MissingArgument":
+      return `<${error.argument}>`
+    case "UnexpectedArgument":
+      return error.arguments.join(" ")
+    case "UnknownSubcommand":
+      return error.subcommand
+    case "ValidationError":
+    case "ShowHelp":
+    case "UserError":
+      return ""
+  }
+}
+
 function badFlag(errors: ReadonlyArray<CliError.CliError>): CliFailure {
   const first = errors[0]
-  const flag =
-    first === undefined
-      ? ""
-      : "option" in first
-        ? `--${first.option}`
-        : "argument" in first
-          ? `<${first.argument}>`
-          : ""
-  return { _tag: "BadFlag", flag, message: first?.message ?? "The command line was refused." }
+  return {
+    _tag: "BadFlag",
+    flag: first === undefined ? "" : refusedName(first),
+    message: first?.message ?? "The command line was refused.",
+  }
 }
 
 const refusedReport = (command: "test" | "validate", failure: CliFailure): unknown =>
@@ -206,9 +230,9 @@ export const runCli = <R extends Registry>(
         ),
       // The parser has presented the help and the errors. A refused command
       // line that asked for json still gets its report.
-      ShowHelp: ({ errors }) =>
+      ShowHelp: ({ commandPath, errors }) =>
         Effect.gen(function* () {
-          const command = jsonCommand(argv, options.env)
+          const command = jsonCommand(commandPath, argv, options.env)
           if (command !== undefined && errors.length > 0) {
             const failure = badFlag(errors)
             yield* Console.error(describeFailure(failure))
