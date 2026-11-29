@@ -43,6 +43,8 @@ interface Options {
   readonly settings?: Readonly<Record<string, string>>
   readonly environment?: Readonly<Record<string, string>>
   readonly polls?: ReadonlyArray<OAuthPollResult>
+  /** What the host answers as the device flow starts: its poll interval and the code's expiry, in seconds. */
+  readonly started?: { readonly interval?: number; readonly expiresIn?: number }
   readonly cliTokens?: Readonly<Record<string, string>>
   readonly cliHosts?: Partial<Record<GitProvider, ReadonlyArray<string>>>
   /** glab's config.yml, which says the hosts glab reaches over http (`api_protocol`). */
@@ -91,8 +93,8 @@ const open = async (options: Options = {}) => {
             deviceCode: "fake-device-code",
             userCode: "ABCD-1234",
             verificationUri: `https://${host}/login/device`,
-            interval: 5,
-            expiresIn: 900,
+            interval: options.started?.interval ?? 5,
+            expiresIn: options.started?.expiresIn ?? 900,
           }
         }),
       poll: () =>
@@ -570,6 +572,30 @@ describe("the git provider's sign-in", () => {
     const gaps = seen.polls.map((at, index) => at - (seen.polls[index - 1] ?? 0))
     expect(gaps).toEqual([5_000, 5_000, 10_000, 10_000])
     expect((await envOf(provider)).GITHUB_USER?.[0]).toBe("octocat")
+  })
+
+  it("polls no faster than every 5 seconds, whatever interval the host gives, and 5 seconds slower when told", async () => {
+    const { provider, seen } = await open({
+      started: { interval: 0 },
+      polls: [
+        { _tag: "Pending" },
+        { _tag: "SlowDown", interval: 0 },
+        { _tag: "Pending" },
+        { _tag: "SlowDown", interval: 30 },
+        { _tag: "Granted", token: Redacted.make("fake-github-token-0001") },
+      ],
+    })
+    expect(await oauth(provider)).toMatchObject({ _tag: "Success" })
+    const gaps = seen.polls.map((at, index) => at - (seen.polls[index - 1] ?? 0))
+    expect(gaps).toEqual([5_000, 5_000, 10_000, 10_000, 30_000])
+  })
+
+  it("waits for the code no longer than 15 minutes, whatever expiry the host gives", async () => {
+    const { provider, seen } = await open({ started: { expiresIn: 1_000_000_000 } })
+    expect(await oauth(provider)).toMatchObject({ failure: { kind: "timedOut" } })
+    // A poll every 5 seconds until the 15th minute, which ends it unpolled.
+    expect(seen.polls).toHaveLength(179)
+    expect(seen.polls.at(-1)).toBe(895_000)
   })
 
   it("answers a declined sign-in as accessDenied, and a code that expired as timedOut", async () => {
