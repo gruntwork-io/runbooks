@@ -1,9 +1,9 @@
 /**
- * The fourteen behaviour changes the rulings make (nine on 2026-11-23, open
+ * The fifteen behaviour changes the rulings make (nine on 2026-11-23, open
  * decision 9's, the refused `<style>` of 2026-11-26, watch mode's
- * `--disable-live-file-reload` of 2026-11-27, and decision 12's MCP tools
+ * `--disable-live-file-reload` of 2026-11-27, decision 12's MCP tools
  * and ruling 4's agent run of an unsubmitted form's reader, both of
- * 2026-11-28), applied to the
+ * 2026-11-28, and the required title of 2026-11-29), applied to the
  * baseline fixtures and e2e specs that rely on the old behaviour. Each
  * patch in `behaviour-changes/` rewrites one fixture or spec. Today's app
  * still runs the originals, so the patches stay out of the tree until the
@@ -32,6 +32,7 @@ export type BehaviourChange =
   | "inlineCommandReloads"
   | "agentTools"
   | "unsubmittedReader"
+  | "requiredTitle"
 
 interface Change {
   readonly before: string
@@ -138,13 +139,28 @@ export const CHANGES: Record<BehaviourChange, Change> = {
       "An agent's run of a reader of an unsubmitted form answers needsReview, naming the form's fields",
     after: "It is Refused: Blocked, waiting for the form's values",
   },
+  /**
+   * Ruled 2026-11-29 by the human: no block can default a shared prop, so
+   * the twelve whose title today's app defaults require one. They are
+   * AwsAuth, GoogleAuth, GitAuth, GitHubAuth, GitLabAuth, Finish, GitClone,
+   * Prerequisites, GitPullRequest, GitHubPullRequest, GitLabMergeRequest and
+   * DirPicker. A patch gives a block the title today's app defaults it to,
+   * so the window draws the same heading. A block built later gets its
+   * patches with it: the test that every patched runbook decodes with each
+   * block's title says which.
+   */
+  requiredTitle: {
+    before: 'Twelve blocks default their title, such as <Finish>\'s "Finish this runbook"',
+    after: "They require title; one without, or with a blank one, is a configuration error",
+  },
 }
 
 /** Each patch, by file name in `behaviour-changes/`, and the changes it applies. */
 export const PATCHES: Record<string, ReadonlyArray<BehaviourChange>> = {
   "runbook-execution-model.patch": ["runbookEnv", "cd"],
   "prerequisites.patch": ["runbookEnv"],
-  "finish.patch": ["runbookEnv"],
+  "finish.patch": ["runbookEnv", "requiredTitle"],
+  "chapters.patch": ["requiredTitle"],
   "run-order.patch": ["runbookEnv"],
   "show-when-block.patch": ["runbookEnv"],
   "dual-clone.patch": ["cd"],
@@ -153,7 +169,7 @@ export const PATCHES: Record<string, ReadonlyArray<BehaviourChange>> = {
   "next-app.patch": ["repository"],
   "e2e-execution-flow.patch": ["runbookEnv", "cd"],
   "e2e-kitchen-sink.patch": ["generateButton"],
-  "e2e-sessions.patch": ["runbookEnv", "cd", "scriptTemplates"],
+  "e2e-sessions.patch": ["runbookEnv", "cd", "scriptTemplates", "requiredTitle"],
   "e2e-concurrent-runs.patch": ["scriptTemplates"],
   "e2e-files-panel.patch": ["generateButton", "repository"],
   "e2e-watch-mode.patch": ["inlineCommandReloads"],

@@ -1,10 +1,14 @@
 import { afterAll, describe, expect, it } from "bun:test"
-import { copyFileSync, mkdirSync, mkdtempSync, rmSync } from "node:fs"
+import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import path from "node:path"
+import { configErrors } from "@runbooks/core/document/document"
+import { parseRunbook } from "@runbooks/core/document/parse"
 import { loadConfig } from "../cli/test/config.ts"
+import { RUNBOOKS_VERSION } from "../src/runbooks-version.ts"
 import { E2E_SPECS, FIXTURES, STEP_0_E2E_SPECS } from "./baseline.ts"
 import { CHANGES, filesIn, PATCH_DIR, PATCHES, patchFiles } from "./behaviour-changes.ts"
+import { BLOCKS } from "./standIns.ts"
 
 const ROOT = path.resolve(import.meta.dir, "..")
 const work = mkdtempSync(path.join(tmpdir(), "behaviour-changes-"))
@@ -20,14 +24,24 @@ const BASELINE_FILES = [
   ...STEP_0_E2E_SPECS,
 ]
 
-/** Applies one patch to a copy of the files it touches, in a folder of its own. */
-function apply(patch: string): { dir: string; status: number; stderr: string } {
-  const dir = path.join(work, patch)
-  for (const file of filesIn(patch)) {
+/** The runbooks the fixtures and the e2e specs open. */
+const RUNBOOKS = [
+  ...FIXTURES.map((f) => path.join(path.dirname(f), "runbook.mdx")),
+  "testdata/kitchen-sink/runbook.mdx",
+]
+
+/** Applies patches to a copy of the files given and the files they touch, in a folder of its own. */
+function apply(
+  name: string,
+  patches: ReadonlyArray<string>,
+  files: ReadonlyArray<string> = [],
+): { dir: string; status: number; stderr: string } {
+  const dir = path.join(work, name)
+  for (const file of new Set([...files, ...patches.flatMap(filesIn)])) {
     mkdirSync(path.dirname(path.join(dir, file)), { recursive: true })
     copyFileSync(path.join(ROOT, file), path.join(dir, file))
   }
-  const result = Bun.spawnSync(["git", "apply", path.join(PATCH_DIR, patch)], {
+  const result = Bun.spawnSync(["git", "apply", ...patches.map((p) => path.join(PATCH_DIR, p))], {
     cwd: dir,
     env: { PATH: process.env.PATH ?? "", HOME: work, GIT_CONFIG_NOSYSTEM: "1" },
   })
@@ -39,9 +53,9 @@ describe("the behaviour changes, against today's tree", () => {
     expect(patchFiles()).toEqual(sorted(Object.keys(PATCHES)))
   })
 
-  it("pins each of the fourteen changes with a patch, or says why nothing relies on it", () => {
+  it("pins each of the fifteen changes with a patch, or says why nothing relies on it", () => {
     const pinned = new Set(Object.values(PATCHES).flat())
-    expect(Object.keys(CHANGES)).toHaveLength(14)
+    expect(Object.keys(CHANGES)).toHaveLength(15)
     const neither = Object.entries(CHANGES)
       .filter(
         ([id, change]) =>
@@ -64,7 +78,7 @@ describe("the behaviour changes, against today's tree", () => {
 
   for (const patch of patchFiles()) {
     it(`${patch} applies, and leaves each runbook_test.yml loadable`, () => {
-      const { dir, status, stderr } = apply(patch)
+      const { dir, status, stderr } = apply(patch, [patch])
       expect(stderr).toBe("")
       expect(status).toBe(0)
       for (const file of filesIn(patch).filter((f) => f.endsWith("runbook_test.yml"))) {
@@ -72,4 +86,21 @@ describe("the behaviour changes, against today's tree", () => {
       }
     })
   }
+
+  it("leaves no block in a runbook they patch, or in one they don't, without the title its block requires", () => {
+    const { dir, status, stderr } = apply("all", patchFiles(), RUNBOOKS)
+    expect(stderr).toBe("")
+    expect(status).toBe(0)
+    const untitled = RUNBOOKS.flatMap((runbook) => {
+      const file = path.join(dir, runbook)
+      const parsed = parseRunbook(readFileSync(file, "utf8"), BLOCKS, {
+        file,
+        appVersion: RUNBOOKS_VERSION,
+      })
+      return configErrors(parsed)
+        .filter((error) => error.location.prop === "title")
+        .map((error) => `${runbook}:${error.location.span.start.line}: ${error.message}`)
+    })
+    expect(untitled).toEqual([])
+  })
 })
