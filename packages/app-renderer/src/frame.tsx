@@ -381,6 +381,21 @@ export function BlockFrame({
                 <InstructionBody
                   instruction={view?.instruction}
                   fields={fields}
+                  previewed={
+                    block.class === "task" && shown?.preview !== undefined ? (
+                      <InstructedPreview
+                        block={block}
+                        view={view}
+                        act={act}
+                        hidden={hidden}
+                        onPage={onPage}
+                        runbook={runbook}
+                        session={session}
+                        values={shown.values}
+                        preview={shown.preview}
+                      />
+                    ) : null
+                  }
                   runbook={runbook}
                   session={session}
                 >
@@ -960,16 +975,22 @@ function Log({ page }: { readonly page: LogPage }) {
   )
 }
 
-/** A block in instruction mode: its markdown, its own form's fields, then its instruction, once the engine sent it. */
+/**
+ * A block in instruction mode: its markdown, its own form's fields, the
+ * file it previews, then its instruction, once the engine sent it.
+ */
 function InstructionBody({
   instruction,
   fields,
+  previewed,
   runbook,
   session,
   children,
 }: {
   readonly instruction: Instruction | undefined
   readonly fields: ReactNode
+  /** A task's own view of the file it previews (`InstructedPreview`), or nothing. */
+  readonly previewed: ReactNode
   /** The runbook and session a text step's markdown is walked with, as a form's descriptions are. */
   readonly runbook: string
   readonly session: string
@@ -979,6 +1000,7 @@ function InstructionBody({
     <div className="block-body">
       {children}
       {fields}
+      {previewed}
       {instruction === undefined ? null : (
         <div className="block-instruction">
           {instruction.map((step, index) => (
@@ -987,6 +1009,55 @@ function InstructionBody({
         </div>
       )}
     </div>
+  )
+}
+
+/**
+ * In instruction mode, the own view of a task that previews a file
+ * (`ShownView.preview`), drawn above its instruction, so the person sees
+ * the file rendered and writes it themselves, as today's TemplateInline
+ * shows its preview there and writes nothing. It gets the preview, the
+ * blockers and the asset URLs as in `Body`, and no markdown children,
+ * which the instruction's body draws. Its `act` is the frame's, which in
+ * instruction mode sends nothing but a form's values.
+ */
+function InstructedPreview({
+  block,
+  view,
+  act,
+  hidden,
+  onPage,
+  runbook,
+  session,
+  values,
+  preview,
+}: {
+  readonly block: Configured
+  readonly view: BlockView | undefined
+  readonly act: (request: ViewRequest) => void
+  readonly hidden: Hidden
+  readonly onPage: ReadonlySet<string>
+  readonly runbook: string
+  readonly session: string
+  readonly values: ShownView["values"]
+  readonly preview: NonNullable<ShownView["preview"]>
+}) {
+  const drawn = useContext(ViewsContext)
+  const Own = drawn[variantViewKey(block)] ?? drawn[block.block]
+  if (Own === undefined) return null
+  const blockersOf = (by: ReadonlyArray<Blocker>) => <Blockers by={by} onPage={onPage} />
+  return (
+    <Own
+      props={block.props ?? {}}
+      markdown={markdownOf(block, runbook, session)}
+      status={view?.status}
+      act={act}
+      hidden={hidden}
+      assetUrl={(url) => assetUrl(url, session)}
+      blockers={blockersOf}
+      preview={preview}
+      {...(values === undefined ? {} : { values })}
+    />
   )
 }
 

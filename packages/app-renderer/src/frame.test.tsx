@@ -1928,6 +1928,102 @@ describe("instruction mode", () => {
     expect(asked).toEqual(["SetValues deploy"])
   })
 
+  /** The task `gen` in instruction mode, its own view `Own`, the engine having sent `shown` of it. */
+  const instructedTask = (
+    Own: View<Schema.Json>,
+    shown: Omit<ShownView, "index"> | undefined,
+    act: Following["act"] = () => Effect.never,
+  ) => {
+    const following = inInstructionMode(
+      followingViews(
+        view(
+          "gen",
+          { _tag: "Idle" },
+          {
+            actions: ["run"],
+            instruction: [{ kind: "text", markdown: "Save the file above as a.txt." }],
+          },
+        ),
+      ),
+    )
+    const live = makeLiveStore()
+    live.set({
+      ...following.live.get(),
+      shown: new Map(shown === undefined ? [] : [[0, { index: 0, ...shown }]]),
+    })
+    return renderToStaticMarkup(
+      <ViewsContext value={{ Run: Own }}>
+        <FollowingContext value={{ ...following, live, act }}>
+          <Markdown
+            document={{
+              tree: { type: "root", children: [{ type: "block", index: 0, children: [] }] },
+              blocks: [placed({ id: "gen", block: "Run", class: "task", props: {} })],
+            }}
+            runbook={RUNBOOK}
+            session={SESSION}
+          />
+        </FollowingContext>
+      </ViewsContext>,
+    )
+  }
+
+  /** A task's own view that draws the file it previews, and what it waits for. */
+  const Previews: View<Schema.Json> = ({ preview, blockers }) =>
+    preview === undefined ? (
+      <p>No preview.</p>
+    ) : (
+      <div className="toy">
+        {preview._tag === "Rendered" ? preview.text : preview._tag}
+        {preview._tag === "Waiting" ? blockers?.(preview.by) : null}
+      </div>
+    )
+
+  it("draws a task's own view of the file it previews above its instruction, as today's TemplateInline", () => {
+    const shown = instructedTask(Previews, {
+      preview: { _tag: "Rendered", file: "a.txt", text: "name = edge" },
+    })
+    expect(shown).toContain('<div class="toy">name = edge</div>')
+    expect(shown.indexOf("name = edge")).toBeLessThan(shown.indexOf("Save the file above"))
+    expect(shown).not.toContain(">Run</button>")
+    const waiting = instructedTask(Previews, {
+      preview: {
+        _tag: "Waiting",
+        file: "a.txt",
+        by: waitingOn([{ _tag: "WaitingFor", block: "gone", capability: "run" }]).by,
+      },
+    })
+    expect(waiting).toContain('<code class="block-link">gone</code> to run successfully')
+  })
+
+  it("sends nothing the view of a task's preview asks for but a form's values: no run, which is its Generate", () => {
+    const asked: string[] = []
+    const Asks: View<Schema.Json> = ({ act }) => {
+      act({ _tag: "RunBlock" })
+      act({ _tag: "ResetBlock" })
+      act({ _tag: "CancelBlock" })
+      act({ _tag: "SetValues", values: { name: "edge" } })
+      return <p>A view that asks.</p>
+    }
+    const shown = instructedTask(
+      Asks,
+      { preview: { _tag: "Rendering", file: "a.txt" } },
+      (block, request) => {
+        asked.push(`${request._tag} ${block}`)
+        return Effect.never
+      },
+    )
+    expect(shown).toContain("A view that asks.")
+    expect(asked).toEqual(["SetValues gen"])
+  })
+
+  it("draws no view of a task that previews no file, only its instruction", () => {
+    const shown = instructedTask(Previews, undefined)
+    expect(shown).not.toContain("No preview.")
+    expect(shown).toContain("Save the file above as a.txt.")
+    const titled = instructedTask(Previews, { title: "Generate the file" })
+    expect(titled).not.toContain("No preview.")
+  })
+
   it("sends no Cancel and no credential action a view asks for", () => {
     const asked: string[] = []
     const Asks: View<Schema.Json> = ({ act }) => {
