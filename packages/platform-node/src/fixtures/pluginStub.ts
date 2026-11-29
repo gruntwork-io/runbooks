@@ -32,6 +32,12 @@ let configured = false
 /** Each method's limit, from `configure`'s `callTimeoutsMillis`. */
 let limits: Params = {}
 
+/**
+ * Text of the plugin's own in each message that breaks the protocol, where
+ * a secret could be: the owner's violation messages must never quote it.
+ */
+const PLUGIN_TEXT = "plugin-text-4242"
+
 const write = (message: unknown) => process.stdout.write(`${JSON.stringify(message)}\n`)
 const answer = (id: unknown, result: unknown) => write({ jsonrpc: "2.0", id, result })
 const refuse = (id: unknown, kind: string, message: string, data: Params = {}) =>
@@ -86,21 +92,30 @@ const methods: Record<string, (id: number, params: Params) => void> = {
     process.stderr.write("e".repeat(Number(params.bytes) - tail.length))
     exit(1, tail)
   },
-  unknownId: (id) => answer(id + 1000, {}),
+  unknownId: () => answer(PLUGIN_TEXT, {}),
   notJson: () => process.stdout.write("this is not json\n"),
   idAndMethod: (id) => write({ jsonrpc: "2.0", id, method: "echo", params: {} }),
   nullId: () =>
     write({
       jsonrpc: "2.0",
       id: null,
-      error: { code: -32700, message: "the line is not JSON", data: { kind: "invalidParams" } },
+      error: {
+        code: -32700,
+        message: `cannot read near ${PLUGIN_TEXT}`,
+        data: { kind: "invalidParams" },
+      },
     }),
-  notifyUnknown: (id) =>
-    write({ jsonrpc: "2.0", method: "count.tick", params: { request: id + 1000, i: 1 } }),
+  notifyUnknown: () =>
+    write({ jsonrpc: "2.0", method: PLUGIN_TEXT, params: { request: PLUGIN_TEXT, i: 1 } }),
   /** A notification for a call that streams nothing, then its result. */
   notifyCall: (id) => {
-    write({ jsonrpc: "2.0", method: "count.tick", params: { request: id, i: 1 } })
+    write({ jsonrpc: "2.0", method: PLUGIN_TEXT, params: { request: id, i: 1 } })
     answer(id, {})
+  },
+  /** A notification its streaming call does not stream, then its result. */
+  notifyWrong: (id) => {
+    write({ jsonrpc: "2.0", method: PLUGIN_TEXT, params: { request: id, i: 1 } })
+    answer(id, { n: 1 })
   },
   remoteError: (id, params) =>
     refuse(id, String(params.kind), "the stub refused", { detail: params.detail ?? null }),

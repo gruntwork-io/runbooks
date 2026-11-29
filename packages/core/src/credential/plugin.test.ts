@@ -22,7 +22,12 @@ import { TestClock } from "effect/testing"
 import { CredentialError } from "@runbooks/blocks-core/contract"
 import * as Wire from "../plugin/generated/credential.ts"
 import { memoryPluginProcess, type PluginHandler, type PluginRefusal } from "../plugin/memory.ts"
-import { PROTOCOL_VERSION } from "../plugin/transport.ts"
+import {
+  PluginProcess,
+  PluginProtocolViolation,
+  type PluginTransportError,
+  PROTOCOL_VERSION,
+} from "../plugin/transport.ts"
 import { FileSystem, type FileSystemShape } from "../services/FileSystem.ts"
 import { testFileSystem } from "../test-utils/TestFileSystem.ts"
 import {
@@ -157,15 +162,36 @@ const withProvider = <A, E>(
   options: {
     readonly configured?: ReadonlyArray<Wire.ConfigureResult>
     readonly config?: ProviderConfig
+    /** The transport's own failure for a call of `method`, in place of the plugin's answer. */
+    readonly transportFails?: { readonly method: string; readonly error: PluginTransportError }
   } = {},
 ): Promise<A> => {
   const processes: Processes = { envs: [], configures: [], interrupted: [] }
   const fs = stateFolder()
   const files = Layer.succeed(FileSystem, fs)
-  const owner = memoryPluginProcess(
+  const memory = memoryPluginProcess(
     "runbooks/test",
     scripted(answers, processes, options.configured),
   )
+  const fails = options.transportFails
+  const owner =
+    fails === undefined
+      ? memory
+      : Layer.effect(
+          PluginProcess,
+          Effect.map(PluginProcess, (inner) =>
+            PluginProcess.of({
+              open: (protocol, plugin, env, configure) =>
+                Effect.map(inner.open(protocol, plugin, env, configure), (session) => ({
+                  ...session,
+                  call: (method, params) =>
+                    method.name === fails.method
+                      ? Effect.fail(fails.error)
+                      : session.call(method, params),
+                })),
+            }),
+          ),
+        ).pipe(Layer.provide(memory))
   return Effect.runPromise(
     Effect.scoped(
       Effect.gen(function* () {
@@ -549,6 +575,28 @@ describe("the secret rules", () => {
       (provider) => Effect.andThen(provider.describe, failureOf(signIn(provider))),
     )
     expect(quotesNoSecret(error).kind).toBe("providerFailed")
+  })
+
+  it("does not show a transport error whose message quotes a secret it knows", async () => {
+    const error = await withProvider(
+      { env: answers({ values: [value("CLOUD_TOKEN", RETURNED_SECRET, { sensitive: true })] }) },
+      (provider) =>
+        Effect.andThen(provider.env, failureOf(provider.targets("account", Option.none()))),
+      {
+        transportFails: {
+          method: "targets",
+          error: new PluginProtocolViolation({
+            plugin: "test",
+            message: `a line near ${RETURNED_SECRET}`,
+          }),
+        },
+      },
+    )
+    expect(quotesNoSecret(error)).toMatchObject({
+      kind: "providerFailed",
+      message:
+        "The cloud credential plugin failed, and what it said held a secret, so the app does not show it.",
+    })
   })
 
   it("does not show an error whose data quotes a secret env returned", async () => {

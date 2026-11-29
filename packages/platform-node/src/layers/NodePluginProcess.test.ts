@@ -40,7 +40,7 @@ const STUB = path.join(import.meta.dirname, "..", "fixtures", "pluginStub.ts")
  * `shasum -a 256 packages/platform-node/src/fixtures/pluginStub.ts`.
  */
 const STUB_SHA256 = Schema.decodeUnknownSync(Sha256)(
-  "84494822794544cb326213f524db49bbbfabe8045be196f93686465cb69ff2af",
+  "e2d6af242a4c96bc2c3f96d23124949f58f0bbd5d1555e752eeee23c4aca8cc6",
 )
 
 const PLATFORM = Schema.decodeUnknownSync(Platform)(
@@ -139,6 +139,14 @@ const VIOLATIONS = [
   "notifyCall",
 ] as const
 const violating = (name: (typeof VIOLATIONS)[number]) => method(name, Empty, Empty)
+/** A call that streams count.tick, answered with a notification of another name. */
+const notifyWrong: StreamMethod<typeof Empty.Type, { readonly i: number }, { readonly n: number }> =
+  {
+    ...method("notifyWrong", Empty, Schema.Struct({ n: Schema.Int })),
+    notification: { method: "count.tick", params: Schema.Struct({ i: Schema.Int }) },
+  }
+/** The text the stub puts in each message that breaks the protocol (pluginStub.ts). */
+const PLUGIN_TEXT = "plugin-text-4242"
 
 const stubProtocol = (
   configureTimeoutMillis?: number,
@@ -172,6 +180,7 @@ const stubProtocol = (
     remoteError,
     budget,
     count,
+    notifyWrong,
     ...VIOLATIONS.map(violating),
   ],
 })
@@ -681,16 +690,31 @@ describe("protocol violations", () => {
     )
 
   it.each([
-    ["unknownId", "a response names request 1002, which is not open"],
+    ["unknownId", "a response names a request that is not open"],
     ["notJson", "a line on standard output is not JSON"],
     ["idAndMethod", "the plugin sent a request: a message with an id and a method"],
-    ["nullId", "the plugin could not read a request: the line is not JSON"],
-    ["notifyUnknown", "count.tick names request 1002, which is not open"],
-    ["notifyCall", "count.tick names request 2, a call that streams nothing"],
-  ] as const)("end the session: %s", async (name, message) => {
+    ["nullId", "the plugin could not read a request"],
+    ["notifyUnknown", "a notification names a request that is not open"],
+    ["notifyCall", "a notification names a call that streams nothing"],
+  ] as const)("end the session, quoting nothing the plugin sent: %s", async (name, message) => {
     const { first, after } = await violation(name)
     expect(first).toMatchObject({ _tag: "PluginProtocolViolation", plugin: "stub", message })
+    expect(JSON.stringify(first)).not.toContain(PLUGIN_TEXT)
     expect(after).toBe(first)
+  })
+
+  it("end the session at a notification its call does not stream, quoting nothing the plugin sent", async () => {
+    const error = await run(
+      Effect.flatMap(open(), (session) =>
+        Effect.flip(Stream.runDrain(session.stream(notifyWrong, {}))),
+      ),
+    )
+    expect(error).toMatchObject({
+      _tag: "PluginProtocolViolation",
+      plugin: "stub",
+      message: "a notification is not one notifyWrong streams",
+    })
+    expect(JSON.stringify(error)).not.toContain(PLUGIN_TEXT)
   })
 
   it("include a result that does not match its schema, which the message does not quote", async () => {

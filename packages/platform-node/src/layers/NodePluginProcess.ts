@@ -425,20 +425,15 @@ const start = <K extends string, P, C>(
           const notification = yield* decodeOr(Notification, message, "a notification")
           const { request } = notification.params
           const entry = typeof request === "number" ? pending.get(request) : undefined
+          // The method and the request are the plugin's, so neither is quoted.
           if (entry === undefined) {
-            return yield* violation(
-              `${notification.method} names request ${request}, which is not open`,
-            )
+            return yield* violation("a notification names a request that is not open")
           }
           if (Option.isNone(entry.notification)) {
-            return yield* violation(
-              `${notification.method} names request ${request}, a call that streams nothing`,
-            )
+            return yield* violation("a notification names a call that streams nothing")
           }
           if (entry.notification.value.method !== notification.method) {
-            return yield* violation(
-              `${notification.method} is not a notification of ${entry.method}`,
-            )
+            return yield* violation(`a notification is not one ${entry.method} streams`)
           }
           return yield* entry.notification.value.deliver(notification.params)
         }
@@ -447,10 +442,9 @@ const start = <K extends string, P, C>(
         }
         if ("error" in message) {
           const response = yield* decodeOr(ErrorResponse, message, "an error response")
+          // The plugin's message is not quoted: it may echo what it could not read.
           if (response.id === null) {
-            return yield* violation(
-              `the plugin could not read a request: ${response.error.message}`,
-            )
+            return yield* violation("the plugin could not read a request")
           }
           const entry = yield* settleOrViolation(response.id)
           return yield* entry.fail(remoteError(entry.method, response.error))
@@ -469,7 +463,7 @@ const start = <K extends string, P, C>(
       Effect.gen(function* () {
         const entry = typeof id === "number" ? yield* settle(id) : Option.none<Pending>()
         if (Option.isNone(entry))
-          return yield* violation(`a response names request ${id}, which is not open`)
+          return yield* violation("a response names a request that is not open")
         return entry.value
       })
 
