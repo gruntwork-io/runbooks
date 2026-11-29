@@ -160,4 +160,54 @@ describe("runbooks test, on a runbook with a template", () => {
     expect(code).toBe(0)
     expect(nodeFs.readdirSync(home)).toEqual([])
   })
+
+  // Probed: the CLI's error quotes a value in 9 of 15 shapes, as given or as
+  // Go quotes it. These three a text field's value reaches; the form refuses
+  // a value the others need, one not an enum's option or not a number.
+  it("fails with the CLI's reason, with the value it quotes redacted", () => {
+    const value = 'pa"ss\\w0rd-s3cr3t'
+    const shapes = {
+      fail: "{{ fail .Token }}",
+      plus: "{{ plus .Token 1 }}",
+      snippet: "{{ snippet .Token }}",
+    }
+    const files: Record<string, string> = {
+      "runbook.mdx": Object.keys(shapes)
+        .map((id) => `<Template id="${id}" path="templates/${id}" />`)
+        .join("\n\n"),
+      "runbook_test.yml": [
+        "version: 1",
+        "tests:",
+        ...Object.keys(shapes).flatMap((id) => [
+          `  - name: ${id}`,
+          "    inputs:",
+          `      ${id}.Token: ${JSON.stringify(value)}`,
+          "    steps:",
+          `      - block: ${id}`,
+          "        expect: success",
+        ]),
+        "",
+      ].join("\n"),
+    }
+    for (const [id, text] of Object.entries(shapes)) {
+      files[`templates/${id}/boilerplate.yml`] = "variables:\n  - name: Token\n"
+      files[`templates/${id}/a.txt`] = text
+    }
+    const { code, out, tmp } = runbooksTest(files, "quoted")
+    const failed = (id: string) =>
+      `Error: ${id}: Expected success, got fail: The template could not be rendered: boilerplate exited with code 1: ERROR: template: a.txt:1:3: executing "a.txt" at <${shapes[id as keyof typeof shapes].slice(3, -3)}>: error calling ${id}: `
+    expect(out).toContain(`${failed("fail")}<redacted>\n`)
+    expect(out).toContain(
+      `${failed("plus")}strconv.ParseFloat: parsing "<redacted>": invalid syntax\n`,
+    )
+    expect(out).toMatch(
+      new RegExp(
+        `${RegExp.escape(`${failed("snippet")}open ${tmp}/`)}runbooks-template-\\w+/<redacted>: no such file or directory\\n`,
+      ),
+    )
+    expect(out).toContain("Results: 0 passed, 3 failed")
+    expect(code).toBe(1)
+    // Neither as given, nor as Go quotes it, nor any part of it.
+    for (const part of ["w0rd", "s3cr3t", 'pa"ss', 'pa\\"ss']) expect(out).not.toContain(part)
+  })
 })

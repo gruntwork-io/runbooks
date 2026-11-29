@@ -69,6 +69,8 @@ Nothing renders until someone clicks **Generate**, or an agent runs the block. O
 
 The block renders the files as Runbooks read them when the runbook opened, the ones you trusted, not the folder as it is when you click. Each file it writes is listed in the block, as created or modified.
 
+A template that can't be rendered fails the block with the `boilerplate` CLI's reason. Each value and output the template reads is `<redacted>` in it, a sensitive one or not, wherever the CLI quotes it, as given or escaped. A short value, such as `1` or `dev`, is redacted wherever that text appears in the reason.
+
 <Aside type="caution">
 A template may not run anything, or write outside its folder:
 

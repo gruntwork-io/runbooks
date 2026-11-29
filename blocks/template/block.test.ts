@@ -621,6 +621,93 @@ describe("Template's Generate", () => {
     expect(generated).toBe(false)
   })
 
+  /** A value with each kind of rune Go's strconv.Quote escapes, and some it doesn't. */
+  const NOTE = "n\u00a0o\u200bt\u{e0001}e\u001b\u0007\b\f\v\r\t\u{1f600}\u00e9 w"
+
+  // Probed: the CLI's error quotes a value in 9 of 15 shapes, as given
+  // (`error calling fail: …`) or as Go quotes it (`parsing "…"`, in
+  // strconv's errors), and the renderer's message holds all of its stderr.
+  it("fails with the renderer's reason, each value it reads redacted however the CLI quotes it, a sensitive one or not", async () => {
+    const config = [
+      "variables:",
+      "  - name: VpcName",
+      "  - name: Password",
+      "  - name: Note",
+      "  - name: Suffix",
+      "    default: vpc-main",
+      "  - name: Prefix",
+      "    default: s3cret",
+      "  - name: Count",
+      "    type: int",
+      "    default: 1234567",
+      "  - name: Enabled",
+      "    type: bool",
+      "    default: false",
+      "  - name: Zones",
+      "    type: list",
+      "    default: [zone-1a-x]",
+      "  - name: Tags",
+      "    type: map",
+      "    default: { owner-k3y: alice-v4l }",
+      "  - name: Pair",
+      "    default: ab-ab",
+      "  - name: Empty",
+      '    default: ""',
+    ].join("\n")
+    const reason = [
+      'ERROR: template: main.tf:1:3: executing "main.tf" at <fail .outputs.account.token>: error calling fail: ',
+      [
+        // The output, and a value that is the start of it.
+        "s3cret-t0ken",
+        // As Go quotes `pa"ss\w0rd`.
+        'strconv.ParseFloat: parsing "pa\\"ss\\\\w0rd": invalid syntax',
+        // As Go quotes `NOTE`, each rune it escapes, as the CLI echoed it.
+        'strconv.Atoi: parsing "n\\u00a0o\\u200bt\\U000e0001e\\x1b\\a\\b\\f\\v\\r\\t\u{1f600}\u00e9 w": invalid syntax',
+        // Two values that overlap: `edge-vpc` and `vpc-main`.
+        "edge-vpc-main",
+        "1234567 false [zone-1a-x] map[owner-k3y:alice-v4l]",
+        // A value twice, and one that overlaps itself.
+        "1234567 ab-ab-ab",
+      ].join("\n"),
+    ].join("")
+    const [status, variables] = await withSession(
+      [
+        '<Publish id="account" secret="s3cret-t0ken" />',
+        '<Template id="vpc" path="templates/vpc" />',
+      ].join("\n\n"),
+      (s) =>
+        Effect.gen(function* () {
+          yield* s.set("vpc", { VpcName: "edge-vpc", Password: 'pa"ss\\w0rd', Note: NOTE })
+          yield* s.run("account")
+          return [yield* s.run("vpc"), s.renders[0]?.variables] as const
+        }),
+      {
+        files: {
+          "templates/vpc/boilerplate.yml": config,
+          "templates/vpc/main.tf": "{{ .outputs.account.token }}",
+        },
+        renderFails: `boilerplate exited with code 1: ${reason}`,
+      },
+    )
+    // Each kind of value the form gives: text, a number, a bool, a list, a map.
+    expect(variables).toMatchObject({ Count: 1234567, Enabled: false, Zones: ["zone-1a-x"] })
+    expect(variables).toMatchObject({ Tags: { "owner-k3y": "alice-v4l" }, Empty: "" })
+    expect(status).toMatchObject({
+      _tag: "Failed",
+      error: {
+        _tag: "TaskFailed",
+        message: [
+          'The template could not be rendered: boilerplate exited with code 1: ERROR: template: main.tf:1:3: executing "main.tf" at <fail .outputs.account.token>: error calling fail: <redacted>',
+          'strconv.ParseFloat: parsing "<redacted>": invalid syntax',
+          'strconv.Atoi: parsing "<redacted>": invalid syntax',
+          "<redacted>",
+          "<redacted> <redacted> [<redacted>] map[<redacted>:<redacted>]",
+          "<redacted> <redacted>",
+        ].join("\n"),
+      },
+    })
+  })
+
   it("refuses a rendered file that would leave its folder through a symbolic link, and writes nothing there", async () => {
     const runbook = '<Template id="vpc" path="templates/vpc" />'
     const base = fileSystemOf(runbook, { ...VPC, "templates/vpc/link.tf": "x" })
