@@ -23,11 +23,14 @@
  *
  * A provider adds a view of its own only for what this one cannot draw.
  *
- * It looks as today's AwsAuth does (AuthTabs.tsx, CredentialsForm.tsx):
- * amber tabs, today's fields, an amber Sign in, and today's small outline
- * Buttons for the rest (`@runbooks/ui/button`).
+ * It looks as today's AwsAuth does (AuthTabs.tsx, CredentialsForm.tsx,
+ * DetectedCredentialsPrompt.tsx, AuthSuccess.tsx): amber tabs, today's
+ * fields, an amber Sign in, a found login in a blue box to confirm with a
+ * blue button, a signed-in card tinted green, warnings in amber, and
+ * today's small outline Buttons for the rest (`@runbooks/ui/button`).
  */
 import { DateTime, Redacted } from "effect"
+import { AlertTriangle } from "lucide-react"
 import { type FormEvent, Fragment, useId, useState } from "react"
 import type { ViewRequest } from "@runbooks/blocks/views"
 import type { BlockView } from "@runbooks/core/protocol"
@@ -66,7 +69,7 @@ export function AuthView({
       return <p className="block-status">Looking for a login.</p>
     case "Found":
       return (
-        <>
+        <div className="auth-found">
           <p className="block-status">
             <FoundIn source={state.source} block={block} onPage={onPage} /> Use it?
           </p>
@@ -77,8 +80,9 @@ export function AuthView({
               ["Sign in another way", { _tag: "Decline" }],
             ]}
             send={send}
+            lead={CONFIRM}
           />
-        </>
+        </div>
       )
     case "SignedOut":
       return (
@@ -215,18 +219,34 @@ function FoundIn({
   return `Found a login in the ${source} source.`
 }
 
-/** A row of buttons, each sending its action. */
+/** Today's button to use a login it found (DetectedCredentialsPrompt.tsx): blue. */
+const CONFIRM = "bg-info hover:bg-info/90 text-white"
+
+/**
+ * A row of buttons, each sending its action: today's small outline
+ * Buttons, the first a filled one in `lead`'s colours when given.
+ */
 function Buttons({
   buttons,
   send,
+  lead,
 }: {
   readonly buttons: ReadonlyArray<readonly [string, Action]>
   readonly send: (action: Action) => void
+  readonly lead?: string
 }) {
   return (
     <div className="block-actions">
-      {buttons.map(([label, action]) => (
-        <Button key={label} type="button" variant="outline" size="sm" onClick={() => send(action)}>
+      {buttons.map(([label, action], index) => (
+        <Button
+          key={label}
+          type="button"
+          size="sm"
+          {...(index === 0 && lead !== undefined
+            ? { variant: "default", className: lead }
+            : { variant: "outline" })}
+          onClick={() => send(action)}
+        >
           {label}
         </Button>
       ))}
@@ -426,7 +446,7 @@ function Prompt({
 function IdentityCard({ identity }: { readonly identity: Identity }) {
   return (
     <>
-      <dl className="block-outputs" aria-label="Signed in as">
+      <dl className="auth-identity" aria-label="Signed in as">
         <dt>signed in as</dt>
         <dd>{identity.principal}</dd>
         {Object.entries(identity.targets).map(([level, target]) => (
@@ -443,8 +463,9 @@ function IdentityCard({ identity }: { readonly identity: Identity }) {
         )}
       </dl>
       {(identity.warnings ?? []).map((warning) => (
-        <p key={warning.message} className="form-description">
-          {warning.message}
+        <p key={warning.message} className="auth-warning">
+          <AlertTriangle aria-hidden="true" />
+          <span>{warning.message}</span>
         </p>
       ))}
     </>

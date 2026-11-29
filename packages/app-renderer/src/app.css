@@ -577,6 +577,40 @@
   .block-body .block-outputs {
     @apply mt-3;
   }
+  /*
+   * Who a login is (authView.tsx's IdentityCard), as today's AwsAuth draws an
+   * account: each term muted, its value in mono. Tinted green once signed in
+   * (AuthSuccess.tsx); on the card colour in a found login's blue box
+   * (DetectedCredentialsPrompt.tsx).
+   */
+  .block .auth-identity {
+    @apply my-3 grid grid-cols-[minmax(5rem,max-content)_minmax(0,1fr)] items-baseline gap-x-2 gap-y-2 rounded border border-border bg-card p-3 text-sm;
+  }
+  .block .auth-identity dt {
+    @apply m-0 p-0 font-normal text-muted-foreground not-italic;
+  }
+  .block .auth-identity dd {
+    @apply m-0 p-0 font-mono text-xs break-all text-foreground;
+  }
+  .block[data-status="Done"] .auth-identity {
+    @apply border-transparent bg-success-muted/50;
+  }
+  .block .auth-found {
+    @apply rounded-lg border border-info/40 bg-info-muted p-4;
+  }
+  .block .auth-found .block-status {
+    @apply font-normal text-foreground;
+  }
+  .block .auth-found .auth-identity {
+    @apply border-info/40;
+  }
+  /* A login's warning, as today's region warning: amber, with its triangle. */
+  .block .auth-warning {
+    @apply my-3 flex items-start gap-2 rounded border border-warning/30 bg-warning-muted p-3 text-sm text-warning-foreground;
+  }
+  .auth-warning > svg {
+    @apply mt-0.5 size-4 shrink-0;
+  }
 
   /*
    * A form's fields (formView.tsx), as today's BoilerplateInputsForm.tsx and
