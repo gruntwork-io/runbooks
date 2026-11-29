@@ -315,6 +315,37 @@ tests:
     ])
   })
 
+  // Review of rebuild/main at ea085423, finding 19: `i` and `s` passed
+  // every test. (`g` cannot show: each assertion's pattern is its own, used once.)
+  it("matches a pattern with no flags: case counts, and `.` is not a line break", async () => {
+    runbook(
+      BUILD,
+      `version: 1
+tests:
+  - name: case
+    inputs:
+      config.region: us-west-2
+    steps:
+      - block: build
+        assertions:
+          - { type: output_matches, block: build, output: artifact, pattern: '^APP\\.tar$' }
+  - name: line break
+    inputs:
+      config.region: us-west-2
+    steps:
+      - block: build
+        assertions:
+          - { type: file_matches, path: out.txt, pattern: 'hello.$' }
+`,
+    )
+    const { stdout } = await runTest(["rb", "--output", "json"])
+    const tests = decodeReport(JSON.parse(stdout)).runbooks[0]!.tests
+    expect(tests.map((test) => [test.name, test.steps[0]!.assertions[0]!.passed])).toEqual([
+      ["case", false],
+      ["line break", false],
+    ])
+  })
+
   // Review of rebuild/main at ea085423, finding 18.
   it("does not read a sensitive output for output_equals or output_matches, and says why", async () => {
     const step = (assertion: string) => `    steps:
