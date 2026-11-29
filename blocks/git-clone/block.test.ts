@@ -453,6 +453,17 @@ describe("GitClone's form", () => {
     expect(set).toMatchObject({ rejected: { source: expect.any(String) } })
   })
 
+  it("can't take a {{ }} in a prefilled prop yet: the engine's form refuses one", async () => {
+    const [status, document] = await withSession(
+      '<GitClone id="c" title="Clone" prefilledUrl="https://github.com/acme/{{ .inputs.repo }}" />',
+      (s) => Effect.all([s.status("c"), s.client.GetDocument({ session: s.session })]),
+    )
+    expect(status).toEqual({ _tag: "Misconfigured" })
+    expect(JSON.stringify(document)).toContain(
+      'The default of the field \\"gitUrl\\" reads other values with {{ }}, which is not built yet',
+    )
+  })
+
   it("needs a URL before it can clone", async () => {
     const [status, refused] = await withSession('<GitClone id="c" title="Clone" />', (s) =>
       Effect.all([s.status("c"), Effect.flip(s.start("c"))]),
