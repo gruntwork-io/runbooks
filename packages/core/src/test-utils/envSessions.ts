@@ -42,6 +42,7 @@ import type {
 } from "../credential/lifecycle.ts"
 import type { CredentialProviders } from "../credential/provider.ts"
 import { Engine } from "../engine/engine.ts"
+import type { FormValues } from "../engine/session.ts"
 import type { SettingsStore } from "../engine/settings.ts"
 import {
   type ActResult,
@@ -49,6 +50,8 @@ import {
   Caller,
   type EventEnvelope,
   type OutputView,
+  type RunResult,
+  type SetValuesResult,
 } from "../engine/protocol.ts"
 import { FileSystem } from "../services/FileSystem.ts"
 import { collectOutput, ProcessSpawner } from "../services/ProcessSpawner.ts"
@@ -279,6 +282,13 @@ export interface EnvSession {
   readonly stop: (block: string) => Effect.Effect<BlockStatus | undefined, unknown, Caller>
   readonly reset: (block: string) => Effect.Effect<void, unknown, Caller>
   readonly status: (block: string) => Effect.Effect<BlockStatus | undefined, unknown, Caller>
+  /** Sets a form's fields, as a person typing them would. */
+  readonly set: (
+    block: string,
+    values: Readonly<Record<string, string>>,
+  ) => Effect.Effect<SetValuesResult, unknown, Caller>
+  /** Submits a form: what its run is. */
+  readonly submit: (block: string) => Effect.Effect<RunResult, unknown, Caller>
   /** Every block's published outputs. */
   readonly outputs: Effect.Effect<
     Readonly<Record<string, Readonly<Record<string, OutputView>>>>,
@@ -339,6 +349,8 @@ export const withEnvSession = <A>(
     readonly testClock?: boolean
     /** On the test clock: how far the wall clock has jumped ahead of it, as after the machine slept. */
     readonly wallClockAhead?: () => number
+    /** When a form's readers get its values: after its first Submit, unless given. */
+    readonly formValues?: FormValues
   },
   use: UseEnvSession<A>,
 ): Promise<A> => {
@@ -405,6 +417,8 @@ export const withEnvSession = <A>(
         stop: (block) => Effect.andThen(engine.cancelBlock(target(block)), wait(block)),
         reset: (block) => engine.resetBlock(target(block)),
         status: (block) => Effect.map(engine.getBlock(target(block)), (view) => view.status),
+        set: (block, values) => engine.setValues({ ...target(block), values }),
+        submit: (block) => engine.runBlock(target(block)),
         outputs: engine.getOutputs({ session }),
         envOf: (label) => Object.fromEntries(envGiven(label).filter(([name]) => !isRunFile(name))),
         runFilesOf: (label) =>
@@ -426,6 +440,7 @@ export const withEnvSession = <A>(
           workingFolders: setup.workingFolders,
           stateFolders: "/state",
           processEnvironment: setup.processEnvironment,
+          ...(setup.formValues === undefined ? {} : { formValues: setup.formValues }),
         }),
       ),
       Effect.provide(setup.providers ?? testCredentialProviders({}, [])),

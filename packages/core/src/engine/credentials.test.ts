@@ -7,7 +7,18 @@
  */
 import path from "node:path"
 import { describe, expect, it } from "bun:test"
-import { DateTime, Effect, Exit, type Layer, Option, Redacted, Schema, Scope, Stream } from "effect"
+import {
+  DateTime,
+  Deferred,
+  Effect,
+  Exit,
+  type Layer,
+  Option,
+  Redacted,
+  Schema,
+  Scope,
+  Stream,
+} from "effect"
 import { TestClock } from "effect/testing"
 import { BlockId, CredentialError } from "@runbooks/blocks-core/contract"
 import type { AnyBlock } from "@runbooks/blocks-core/registry"
@@ -50,6 +61,7 @@ import {
   type EventEnvelope as Envelope,
   Forbidden,
 } from "./protocol.ts"
+import type { FormValues } from "./session.ts"
 import { SettingsStore } from "./settings.ts"
 
 const RUNBOOK = "/rb/runbook.mdx"
@@ -180,10 +192,14 @@ const networkOf = (block: string) =>
     return { caBundleFile: Option.getOrNull(caBundleFile), proxy: Option.getOrNull(proxy) }
   })
 
-/** Each block's moves, checked against `TRANSITIONS`; the first must be to Detecting. */
+/**
+ * Each block's moves, checked against `TRANSITIONS`; the first of each
+ * lifecycle must be to Detecting, and one starts at `CredentialStartedOver`.
+ */
 function expectEveryMoveAllowed(events: ReadonlyArray<Envelope>) {
   const last = new Map<string, CredentialStateTag>()
   for (const { event } of events) {
+    if (event._tag === "CredentialStartedOver") last.delete(event.block)
     if (event._tag !== "CredentialChanged") continue
     const from = last.get(event.block)
     const to = event.state._tag
@@ -219,6 +235,7 @@ const withCloud = <A>(
     readonly wallClockAhead?: () => number
     readonly settings?: Layer.Layer<SettingsStore>
     readonly processEnvironment?: Readonly<Record<string, string>>
+    readonly formValues?: FormValues
   } = {},
 ): Promise<A> => {
   calls = []
@@ -572,6 +589,318 @@ describe("detecting a credential", () => {
           yield* rb.until("cloud", "SignedOut")
           expect(yield* rb.status("later")).toEqual({ _tag: "Idle" })
         }),
+    )
+    // Its request is made from its props filled: the form as it starts, and the output given.
+    expect(argsOf("cloud", "detect")[0]?.[1]).toMatchObject({
+      pins: { account: "AKIAKEYS", role: "Admin" },
+    })
+  })
+
+  it("waits for an output of a block its detection walks, when its props read it, before it starts", async () => {
+    await withCloud(
+      runbookOf(
+        KEYS,
+        '<CloudLogin id="cloud" keysFrom="keys" account="{{ .outputs.keys.accessKey }}" />',
+      ),
+      { cloud: cloud({ detect: () => found(who("AKIAKEYS")) }) },
+      (rb) =>
+        Effect.gen(function* () {
+          expect(yield* rb.status("cloud")).toEqual(WAITING_FOR_KEYS)
+          expect(callsOf("cloud")).toEqual([])
+          expect(yield* rb.run("keys")).toEqual(done)
+          yield* rb.until("cloud", "Ready")
+        }),
+    )
+    expect(argsOf("cloud", "detect")[0]?.[1]).toMatchObject({ pins: { account: "AKIAKEYS" } })
+  })
+
+  it("fails with PropError while its props do not fill, and starts once they do", async () => {
+    const config =
+      '<Form id="config">\n```yaml\n- name: role\n  type: string\n  default: Admin\n```\n</Form>'
+    await withCloud(
+      runbookOf(
+        config,
+        `<CloudLogin id="cloud" account="111" role="{{ .inputs.role }}" region='{{ if eq .inputs.role "Ops" }}eu-west-1{{ end }}' inputsId="config" />`,
+        '<CloudLogin id="other" account="{{ .inputs.acct }}" inputsId="config" />',
+      ),
+      { cloud: cloud({ detect: (_sources, { pins }) => found(who("111", pins["role"] ?? null)) }) },
+      (rb) =>
+        Effect.gen(function* () {
+          // A region may not be empty, and Admin's is.
+          expect(yield* rb.status("cloud")).toMatchObject({
+            _tag: "Failed",
+            error: {
+              _tag: "PropError",
+              prop: "region",
+              message: "is refused once filled: Expected a value with a length of at least 1",
+            },
+          })
+          // No form it reads has the field.
+          expect(yield* rb.status("other")).toMatchObject({
+            _tag: "Failed",
+            error: {
+              _tag: "PropError",
+              prop: "account",
+              message: "reads {{ .inputs.acct }}, which has no value.",
+            },
+          })
+          expect([callsOf("cloud"), callsOf("other")]).toEqual([[], []])
+          // Its instruction gets its props filled where they fill, and as written where they do not.
+          const instruction = Effect.map(rb.view("cloud"), (view) =>
+            view.instruction?.map((step) => (step.kind === "text" ? step.markdown : step.kind)),
+          )
+          expect(yield* instruction).toEqual([
+            'Signs in to {{ if eq .inputs.role "Ops" }}eu-west-1{{ end }}.',
+          ])
+
+          yield* rb.set("config", { role: "Ops" })
+          expect(yield* rb.submit("config")).toEqual({ _tag: "Submitted" })
+          yield* rb.until("cloud", "Ready")
+          expect(yield* instruction).toEqual(["Signs in to eu-west-1."])
+          expect((yield* rb.status("other"))?._tag).toBe("Failed")
+        }),
+    )
+    expect(argsOf("cloud", "open")[0]?.[1]).toMatchObject({
+      settings: { defaultRegion: "eu-west-1" },
+    })
+    expect(argsOf("cloud", "detect")[0]?.[1]).toMatchObject({
+      pins: { account: "111", role: "Ops" },
+    })
+    expect(callsOf("other")).toEqual([])
+  })
+
+  it("starts over when a block whose output its props read runs again, waiting for it, and starts once it is done", async () => {
+    await withCloud(
+      runbookOf(KEYS, '<CloudLogin id="cloud" account="{{ .outputs.keys.accessKey }}" />'),
+      { cloud: cloud({ detect: () => found(who("AKIAKEYS")) }) },
+      (rb) =>
+        Effect.gen(function* () {
+          expect(yield* rb.run("keys")).toEqual(done)
+          yield* rb.until("cloud", "Ready")
+          yield* rb.start("keys")
+          expect(yield* rb.wait("keys")).toEqual(done)
+          yield* rb.until("cloud", "Detecting")
+          yield* rb.until("cloud", "Ready")
+        }),
+    )
+    expect(movesOf("cloud")).toEqual(["Detecting", "Ready", "Detecting", "Ready"])
+    // While keys ran again, it waited for keys, with no state.
+    expect(statusesOf("cloud")).toContainEqual(WAITING_FOR_KEYS)
+    expect(log.filter(({ event }) => event._tag === "CredentialStartedOver")).toHaveLength(1)
+  })
+
+  it("starts over in the step the credential block whose output its props read does, as that block no longer is done", async () => {
+    const config =
+      '<Form id="config">\n```yaml\n- name: role\n  type: string\n  default: Admin\n```\n</Form>'
+    await withCloud(
+      runbookOf(
+        config,
+        '<CloudLogin id="first" account="111" role="{{ .inputs.role }}" inputsId="config" />',
+        '<CloudLogin id="second" account="{{ .outputs.first.account }}" role="Admin" />',
+      ),
+      {
+        cloud: cloud({
+          detect: (_sources, { pins }) => found(who("111", pins["role"] ?? null)),
+          select: (targets) => Effect.succeed(who(targets["account"] ?? "", targets["role"])),
+        }),
+      },
+      (rb) =>
+        Effect.gen(function* () {
+          yield* rb.until("second", "Ready")
+          yield* rb.set("config", { role: "Ops" })
+          expect(yield* rb.submit("config")).toEqual({ _tag: "Submitted" })
+          yield* rb.until("second", "Detecting")
+          yield* rb.until("second", "Ready")
+        }),
+    )
+    const over = log.flatMap(({ sequence, event }) =>
+      event._tag === "CredentialStartedOver" ? [[sequence, event.block] as const] : [],
+    )
+    expect(over.map(([, block]) => block)).toEqual([blockId("first"), blockId("second")])
+    // One step logged both: nothing came between them.
+    expect((over[1]?.[0] ?? 0) - (over[0]?.[0] ?? 0)).toBe(1)
+  })
+
+  it("starts over when the request its props make changes, trying its login again, and not when only its title's text does", async () => {
+    const config =
+      '<Form id="config">\n```yaml\n- name: role\n  type: string\n  default: Admin\n- name: name\n  type: string\n  default: x\n```\n</Form>'
+    await withCloud(
+      runbookOf(
+        config,
+        '<CloudLogin id="cloud" title="As {{ .inputs.name }}" account="111" role="{{ .inputs.role }}" inputsId="config" />',
+      ),
+      {
+        cloud: cloud({
+          detect: (_sources, { pins }) => found(who("111", pins["role"] ?? null)),
+          select: (targets) => Effect.succeed(who(targets["account"] ?? "", targets["role"])),
+        }),
+      },
+      (rb) =>
+        Effect.gen(function* () {
+          yield* rb.until("cloud", "Ready")
+          // Until its first Submit, the form's readers get it as it starts.
+          yield* rb.set("config", { role: "Ops", name: "y" })
+          expect(yield* rb.status("cloud")).toEqual(done)
+          yield* rb.set("config", { role: "Admin" })
+          expect(yield* rb.submit("config")).toEqual({ _tag: "Submitted" })
+          // Submitted, it gives its readers the name, which only the title shows.
+          expect(yield* rb.status("cloud")).toEqual(done)
+          yield* rb.set("config", { role: "Ops" })
+          expect(yield* rb.submit("config")).toEqual({ _tag: "Submitted" })
+          yield* rb.until("cloud", "Detecting")
+          yield* rb.until("cloud", "Ready")
+        }),
+    )
+    expect(movesOf("cloud")).toEqual(["Detecting", "Ready", "Detecting", "Ready"])
+    // Started over, it tried the login it had first, with the targets it had,
+    // which do not meet its new pins; then it detected as it does at first.
+    expect(askedOf("cloud")).toEqual(["env", "cloud", "env"])
+    expect(argsOf("cloud", "select")).toEqual([[{ account: "111", role: "Admin" }]])
+    expect(argsOf("cloud", "detect").map(([, constraints]) => constraints)).toMatchObject([
+      { pins: { role: "Admin" } },
+      { pins: { role: "Ops" } },
+      { pins: { role: "Ops" } },
+    ])
+    expect(callsOf("cloud").filter((call) => call === "open")).toHaveLength(2)
+    // In the step it started over, its outputs went and it had no state; then it started.
+    const over = log.find(({ event }) => event._tag === "CredentialStartedOver")
+    expect(
+      log
+        .filter(({ sequence, event }) => sequence >= (over?.sequence ?? -1) && "block" in event)
+        .flatMap(({ event }) =>
+          "block" in event && event.block === blockId("cloud") ? [event] : [],
+        )
+        .slice(0, 4)
+        .map((event) => (event._tag === "BlockStatusChanged" ? event.status._tag : event._tag)),
+    ).toEqual(["CredentialStartedOver", "OutputsWithdrawn", "Idle", "CredentialChanged"])
+  })
+
+  /** A form whose `role` must not be empty, and a block that signs in with it, in its `region`, showing the role in its title. */
+  const SIGNS_IN_WITH_FORM = runbookOf(
+    '<Form id="config">\n```yaml\n- name: role\n  type: string\n  required: true\n  default: Admin\n- name: region\n  type: string\n  default: eu-west-1\n```\n</Form>',
+    '<CloudLogin id="cloud" title="As {{ .inputs.role }}" account="111" role="{{ .inputs.role }}" region="{{ .inputs.region }}" inputsId="config" />',
+  )
+
+  it("reads a form as of its latest Submit: an edit not submitted starts nothing over and makes no new request, and its Submit starts it over once", async () => {
+    await withCloud(
+      SIGNS_IN_WITH_FORM,
+      {
+        cloud: cloud({
+          detect: (_sources, { pins }) => found(who("111", pins["role"] ?? null)),
+          select: (targets) => Effect.succeed(who(targets["account"] ?? "", targets["role"])),
+        }),
+      },
+      (rb) =>
+        Effect.gen(function* () {
+          const instruction = Effect.map(rb.view("cloud"), (view) =>
+            view.instruction?.map((step) => (step.kind === "text" ? step.markdown : step.kind)),
+          )
+          yield* rb.until("cloud", "Ready")
+          expect(yield* rb.submit("config")).toEqual({ _tag: "Submitted" })
+          const called = callsOf("cloud").length
+          // Typed a key at a time, emptied on the way, and not submitted. Its title shows each.
+          for (const role of ["", "O", "Op", "Ops"]) yield* rb.set("config", { role })
+          yield* rb.set("config", { region: "us-east-1" })
+          expect(yield* rb.status("cloud")).toEqual(done)
+          expect(yield* instruction).toEqual(["Signs in to eu-west-1."])
+          expect(callsOf("cloud")).toHaveLength(called)
+          expect(yield* rb.submit("config")).toEqual({ _tag: "Submitted" })
+          yield* rb.until("cloud", "Detecting")
+          yield* rb.until("cloud", "Ready")
+          expect(yield* instruction).toEqual(["Signs in to us-east-1."])
+        }),
+    )
+    // It started over once, after its title showed the last key typed: at the Submit.
+    const marks = log.flatMap(({ event }) =>
+      event._tag === "CredentialStartedOver"
+        ? ["started over"]
+        : event._tag === "ShownChanged"
+          ? [event.shown.title]
+          : [],
+    )
+    expect(marks).toEqual(["As Admin", "As ", "As O", "As Op", "As Ops", "started over"])
+    expect(movesOf("cloud")).toEqual(["Detecting", "Ready", "Detecting", "Ready"])
+    expect(callsOf("cloud").filter((call) => call === "open")).toHaveLength(2)
+    expect(argsOf("cloud", "detect").map(([, constraints]) => constraints)).toMatchObject([
+      { pins: { role: "Admin" } },
+      { pins: { role: "Ops" } },
+      { pins: { role: "Ops" } },
+    ])
+  })
+
+  it("starts over, failing with PropError, when a Submit leaves its started props refused, and starts again once a Submit fills them", async () => {
+    await withCloud(
+      SIGNS_IN_WITH_FORM,
+      {
+        cloud: cloud({
+          detect: (_sources, { pins }) => found(who("111", pins["role"] ?? null)),
+          select: (targets) => Effect.succeed(who(targets["account"] ?? "", targets["role"])),
+        }),
+      },
+      (rb) =>
+        Effect.gen(function* () {
+          yield* rb.until("cloud", "Ready")
+          expect(yield* rb.outputs).toHaveProperty("cloud")
+          yield* rb.set("config", { region: "" })
+          expect(yield* rb.submit("config")).toEqual({ _tag: "Submitted" })
+          expect(yield* rb.status("cloud")).toMatchObject({
+            _tag: "Failed",
+            error: {
+              _tag: "PropError",
+              prop: "region",
+              message: "is refused once filled: Expected a value with a length of at least 1",
+            },
+          })
+          expect(yield* rb.outputs).not.toHaveProperty("cloud")
+          yield* rb.set("config", { region: "us-east-1" })
+          expect(yield* rb.submit("config")).toEqual({ _tag: "Submitted" })
+          yield* rb.until("cloud", "Ready")
+        }),
+    )
+    // It started over once, withdrawing its outputs, and failed; the valid Submit started it again.
+    const moves = log.flatMap(({ event }) =>
+      "block" in event && event.block === blockId("cloud")
+        ? [event._tag === "BlockStatusChanged" ? event.status._tag : event._tag]
+        : [],
+    )
+    expect(moves.slice(moves.indexOf("CredentialStartedOver"))).toEqual([
+      "CredentialStartedOver",
+      "OutputsWithdrawn",
+      "Failed",
+      "Idle",
+      "CredentialChanged",
+      "Running",
+      "CredentialChanged",
+      "OutputsPublished",
+      "Done",
+    ])
+    expect(moves.filter((move) => move === "CredentialStartedOver")).toHaveLength(1)
+    expect(argsOf("cloud", "open").map(([, config]) => config)).toMatchObject([
+      { settings: { defaultRegion: "eu-west-1" } },
+      { settings: { defaultRegion: "us-east-1" } },
+    ])
+  })
+
+  it("reads a form live under the test runner's form values, which give a form's readers each change with no Submit", async () => {
+    await withCloud(
+      SIGNS_IN_WITH_FORM,
+      {
+        cloud: cloud({
+          detect: (_sources, { pins }) => found(who("111", pins["role"] ?? null)),
+          select: (targets) => Effect.succeed(who(targets["account"] ?? "", targets["role"])),
+        }),
+      },
+      (rb) =>
+        Effect.gen(function* () {
+          yield* rb.until("cloud", "Ready")
+          expect(yield* rb.submit("config")).toEqual({ _tag: "Submitted" })
+          yield* rb.set("config", { region: "us-east-1" })
+          const view = yield* rb.view("cloud")
+          expect(
+            view.instruction?.map((step) => (step.kind === "text" ? step.markdown : "")),
+          ).toEqual(["Signs in to us-east-1."])
+        }),
+      { formValues: "live" },
     )
   })
 
@@ -2608,13 +2937,8 @@ describe("the credential store", () => {
     const id = blockId("cloud")
     const block: AnyBlock = TOY_REGISTRY.CloudLogin
     if (block.class !== "credential") throw new Error("CloudLogin is a credential block")
-    const slot = {
-      index: 0,
-      id,
-      block,
-      request: block.request({ account: "111", role: "Admin" }),
-      outputs: block.outputs({}),
-    }
+    const slot = { index: 0, id, block, outputs: block.outputs({}) }
+    const request = block.request({ account: "111", role: "Admin" })
     const store = makeCredentialStore([id])
     /** After each step: the state, and whether the store holds the block's values. */
     const steps: Array<readonly [string | undefined, boolean]> = []
@@ -2645,7 +2969,7 @@ describe("the credential store", () => {
           resuming: new Map(),
         })
         const started = credentials.enter(
-          () => true,
+          () => request,
           () => {},
         )
         steps.push([credentials.stateOf(0)?._tag, store.get(id) !== undefined])
@@ -2668,6 +2992,56 @@ describe("the credential store", () => {
       ["Ready", true],
       ["SignedOut", false],
     ])
+  })
+
+  it("drops a block's values at once when it starts over, as it has no state", async () => {
+    const id = blockId("cloud")
+    const block: AnyBlock = TOY_REGISTRY.CloudLogin
+    if (block.class !== "credential") throw new Error("CloudLogin is a credential block")
+    const store = makeCredentialStore([id])
+    await Effect.runPromise(
+      Effect.gen(function* () {
+        const scope = yield* Scope.make()
+        const providers = yield* CredentialProviders
+        const isReady = yield* Deferred.make<void>()
+        const credentials = makeCredentials([{ index: 0, id, block, outputs: block.outputs({}) }], {
+          update: (change) =>
+            Effect.suspend(() => {
+              const result = change(() => {})
+              return credentials.stateOf(0)?._tag === "Ready"
+                ? Effect.as(Deferred.succeed(isReady, undefined), result)
+                : Effect.succeed(result)
+            }),
+          sourceRun: () => ({ _tag: "Pending" }),
+          sourceEnded: () => Effect.never,
+          scope,
+          stateFolder: "/state/s1",
+          environment: () => new Map(),
+          store,
+          network: Effect.succeed({ caBundleFile: Option.none(), proxy: Option.none() }),
+          resuming: new Map(),
+        })
+        const request = block.request({ account: "111", role: "Admin" })
+        const started = credentials.enter(
+          () => request,
+          () => {},
+        )
+        yield* credentials.begin(started, providers.open)
+        yield* Deferred.await(isReady)
+        expect(store.entries().map(([held]) => held)).toEqual([id])
+        const closing = credentials.restart(0)
+        // In the caller's step, before its provider is closed.
+        expect([credentials.stateOf(0), credentials.requestOf(0)]).toEqual([undefined, undefined])
+        expect(store.entries()).toEqual([])
+        expect(credentials.outputs(0)).toBeUndefined()
+        yield* closing
+        yield* Scope.close(scope, Exit.void)
+      }).pipe(
+        Effect.provide(
+          testCredentialProviders({ cloud: cloud({ detect: () => found(who("111")) }) }, []),
+        ),
+      ),
+    )
   })
 
   it("takes no block the session did not make it for", () => {
@@ -2731,6 +3105,44 @@ describe("an agent's credential action awaiting approval", () => {
         return [`${event.approved ? "approved" : "denied"} ${event.approval}`]
       return []
     })
+
+  it("refuses an agent's Confirm or SignIn while a form its props read is not yet Submitted, naming the form, and asks for it once it is", async () => {
+    const config =
+      '<Form id="config">\n```yaml\n- name: region\n  type: string\n  default: us-east-1\n```\n</Form>'
+    const unsubmitted: ActResult = {
+      _tag: "Refused",
+      reason: {
+        _tag: "Blocked",
+        by: [{ _tag: "WaitingFor", block: blockId("config"), capability: "values" }],
+      },
+    }
+    const sso = { _tag: "SignIn", method: "sso", fields: {} } as const
+    await withCloud(
+      runbookOf(
+        config,
+        '<CloudLogin id="cloud" region="{{ .inputs.region }}" inputsId="config" />',
+      ),
+      { cloud: cloud({ detect: () => found(who("111")) }) },
+      (rb) =>
+        Effect.gen(function* () {
+          yield* rb.until("cloud", "Found")
+          expect(yield* asAgent(rb.act("cloud", { _tag: "Confirm" }))).toEqual(unsubmitted)
+          // Declining makes no login, so the agent may.
+          expect(yield* asAgent(rb.act("cloud", { _tag: "Decline" }))).toEqual({
+            _tag: "Accepted",
+          })
+          yield* rb.until("cloud", "SignedOut")
+          expect(yield* asAgent(rb.act("cloud", sso))).toEqual(unsubmitted)
+          // A method it does not offer is refused for that, first.
+          expect(
+            yield* asAgent(rb.act("cloud", { _tag: "SignIn", method: "nope", fields: {} })),
+          ).toMatchObject({ _tag: "NotOffered" })
+          expect(yield* rb.submit("config")).toEqual({ _tag: "Submitted" })
+          awaiting(yield* asAgent(rb.act("cloud", sso)))
+        }),
+      AGENTS,
+    )
+  })
 
   it("holds an agent's Confirm of a found login until the person approves it, and takes it then", async () => {
     let approval: ApprovalId | undefined

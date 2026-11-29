@@ -345,6 +345,53 @@ describe("a form's first Submit, across a reload", () => {
     ))
 })
 
+describe("a credential block's read of a form's latest Submit, across a reload", () => {
+  it("keeps it while the form is as it was, so an edit not submitted starts nothing over, and drops it once the form changed", () => {
+    const providers = providersOf({ cloud: finds })
+    const login =
+      '<CloudLogin id="cloud" account="111" region="{{ .inputs.region }}" inputsId="form" />'
+    const changed = formOf("form", ["region", "zone"]).replace(
+      "- name: region\n  type: string",
+      "- name: region\n  type: string\n  default: eu-north-1",
+    )
+    return withEngine(
+      runbookOf(formOf("form", ["region"]), login, '<Run id="other" command="kept" />'),
+      Effect.gen(function* () {
+        const rb = yield* opened
+        yield* rb.trust
+        const signsIn = Effect.map(rb.block("cloud"), (view) =>
+          view.instruction?.map((step) => (step.kind === "text" ? step.markdown : step.kind)),
+        )
+        yield* rb.set("form", { region: "eu-west-1" })
+        yield* rb.run("form")
+        expect((yield* rb.wait("cloud")).block.status).toEqual(DONE)
+        expect(yield* signsIn).toEqual(["Signs in to eu-west-1."])
+
+        // Another block changed; the form is as it was, so the block still reads its latest Submit.
+        yield* rb.save(
+          runbookOf(
+            formOf("form", ["region"]),
+            login,
+            '<Run id="other" command="kept" args={["--now"]} />',
+          ),
+        )
+        const opens = providers.opens.length
+        yield* rb.set("form", { region: "ap-south-1" })
+        expect((yield* rb.block("cloud")).status).toEqual(DONE)
+        expect(yield* signsIn).toEqual(["Signs in to eu-west-1."])
+        expect(providers.opens.slice(opens)).toEqual([])
+
+        // The form changed: it has had no Submit, so the block reads it as it now starts.
+        yield* rb.save(
+          runbookOf(changed, login, '<Run id="other" command="kept" args={["--now"]} />'),
+        )
+        expect(yield* signsIn).toEqual(["Signs in to eu-north-1."])
+      }),
+      { providers, scripts: SCRIPTS },
+    )
+  })
+})
+
 describe("reloading a runbook with two blocks of one id", () => {
   it("keeps the first, whose id it is, when it is as it was", () =>
     withEngine(
