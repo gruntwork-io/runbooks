@@ -1,0 +1,338 @@
+import { describe, expect, it } from "bun:test"
+import { Effect, Layer, Redacted, Schema } from "effect"
+import { BlockId, RunbookPath } from "@runbooks/blocks-core/contract"
+import type { FieldValue } from "@runbooks/blocks-core/form"
+import type { BlockStatus } from "@runbooks/blocks-core/status"
+import { configErrors } from "@runbooks/core/document/document"
+import { parseRunbook } from "@runbooks/core/document/parse"
+import { serveEngine } from "@runbooks/core/handlers"
+import { makeInProcessClient } from "@runbooks/core/inProcess"
+import type { EngineClient, SessionId } from "@runbooks/core/protocol"
+import { FileSystem } from "@runbooks/core/services/FileSystem"
+import { ProcessSpawner } from "@runbooks/core/services/ProcessSpawner"
+import { type BashDoes, type BashSpawn, testBash } from "@runbooks/core/test-utils/TestBash"
+import { testCredentialProviders } from "@runbooks/core/test-utils/TestCredentialProviders"
+import { testFileSystem } from "@runbooks/core/test-utils/TestFileSystem"
+import { testSessionStore } from "@runbooks/core/test-utils/TestSessionStore"
+import { testSettingsStore } from "@runbooks/core/test-utils/TestSettingsFile"
+import { TOY_REGISTRY } from "@runbooks/core/test-utils/toyRegistry"
+import { finish } from "./block.ts"
+
+// Finish through the engine, as a client drives it: the real parser, engine,
+// exec domain and run files, over an in-memory file system and a spawner
+// that stands in for bash (`testBash`). How a script task runs its script
+// is Command's tests' (blocks/command/block.test.ts), on the same code
+// (`scriptTask.ts`); these test what a Finish declares. Its real-bash run
+// is in cli.test.ts.
+
+const RUNBOOK = "/rb/runbook.mdx"
+const REGISTRY = { ...TOY_REGISTRY, Finish: finish }
+const blockId = Schema.decodeSync(BlockId)
+
+interface Session {
+  readonly client: EngineClient
+  readonly session: SessionId
+  readonly spawns: ReadonlyArray<BashSpawn>
+  readonly run: (block: string) => Effect.Effect<BlockStatus | undefined, unknown>
+  readonly start: (block: string) => Effect.Effect<unknown, unknown>
+  readonly stop: (block: string) => Effect.Effect<unknown, unknown>
+  readonly status: (block: string) => Effect.Effect<BlockStatus | undefined, unknown>
+}
+
+/** A trusted session of `runbook`, its scripts doing what `does` says. */
+const withSession = <A>(
+  runbook: string,
+  use: (s: Session) => Effect.Effect<A, unknown>,
+  does: (spawn: BashSpawn) => BashDoes = () => ({}),
+): Promise<A> => {
+  const fs = testFileSystem({ [RUNBOOK]: runbook }, ["/rb"])
+  const bash = testBash(fs, does)
+  return Effect.runPromise(
+    Effect.scoped(
+      Effect.gen(function* () {
+        const client = yield* makeInProcessClient("person")
+        const opened = yield* client.OpenSession({ path: RUNBOOK })
+        if (opened._tag !== "Opened") throw new Error(opened.errors.map((e) => e.message).join())
+        const { session, trust } = opened.session
+        yield* client.TrustSession({ session, hash: trust.hash })
+        const target = (block: string) => ({ session, block: blockId(block) })
+        const wait = (block: string) =>
+          Effect.map(
+            client.WaitForBlock({ ...target(block), timeoutMillis: 10_000 }),
+            (ended) => ended.block.status,
+          )
+        const start = (block: string) =>
+          Effect.flatMap(client.RunBlock(target(block)), (result) =>
+            result._tag === "Refused" ? Effect.fail(result) : Effect.void,
+          )
+        return yield* use({
+          client,
+          session,
+          spawns: bash.spawns,
+          run: (block) => Effect.andThen(start(block), wait(block)),
+          start,
+          stop: (block) => Effect.andThen(client.CancelBlock(target(block)), wait(block)),
+          status: (block) => Effect.map(client.GetBlock(target(block)), (view) => view.status),
+        })
+      }).pipe(
+        Effect.provide(
+          serveEngine({
+            registry: REGISTRY,
+            appVersion: "0.31.0",
+            workingFolders: "/work",
+            stateFolders: "/state",
+            processEnvironment: { PATH: "/usr/bin:/bin", HOME: "/home/someone" },
+          }),
+        ),
+        Effect.provide(testCredentialProviders({}, [])),
+        Effect.provide(testSettingsStore()),
+        Effect.provide(testSessionStore()),
+        Effect.provide(
+          Layer.merge(Layer.succeed(FileSystem, fs), Layer.succeed(ProcessSpawner, bash.spawner)),
+        ),
+      ),
+    ),
+  )
+}
+
+/** The script a spawn ran, without the log helpers it starts with. */
+const written = (spawn: BashSpawn | undefined) => spawn?.script.split("; ").at(-1)
+
+/** Waits until `count` scripts have started. */
+const spawned = (s: Session, count: number) =>
+  Effect.gen(function* () {
+    while (s.spawns.length < count) yield* Effect.sleep(5)
+  })
+
+describe("a finish", () => {
+  it("without a final check, runs nothing and is done at once", async () => {
+    const [before, after, spawns] = await withSession(
+      '<Finish id="done">\n\nNext: tell your team.\n\n</Finish>',
+      (s) =>
+        Effect.gen(function* () {
+          const idle = yield* s.status("done")
+          const ended = yield* s.run("done")
+          return [idle, ended, s.spawns.length] as const
+        }),
+    )
+    expect(before).toEqual({ _tag: "Idle" })
+    expect(after).toEqual({ _tag: "Done", outcome: "success" })
+    expect(spawns).toBe(0)
+  })
+
+  it("with a final check, ends by its exit code: 0 passes, 2 is a warning, any other fails", async () => {
+    const ends = await withSession(
+      ["zero", "two", "three"].map((id) => `<Finish id="${id}" command="${id}" />`).join("\n\n"),
+      (s) => Effect.all([s.run("zero"), s.run("two"), s.run("three")]),
+      ({ script }) => ({ exit: script.endsWith("zero") ? 0 : script.endsWith("two") ? 2 : 3 }),
+    )
+    expect(ends).toEqual([
+      { _tag: "Done", outcome: "success" },
+      { _tag: "Done", outcome: "warning" },
+      expect.objectContaining({ _tag: "Failed" }),
+    ])
+    expect(ends[2]).toMatchObject({
+      error: { _tag: "TaskFailed", message: "The script exited with code 3.", exitCode: 3 },
+    })
+  })
+
+  it("gives its final check the variables of a block it names in envFrom, and keeps the outputs it declares", async () => {
+    const [env, outputs] = await withSession(
+      [
+        '<Finish id="first" command="first" />',
+        '<Finish id="second" command="second" envFrom={["first"]} outputs={["state"]} />',
+      ].join("\n\n"),
+      (s) =>
+        Effect.gen(function* () {
+          expect(yield* s.status("second")).toMatchObject({ _tag: "Blocked" })
+          yield* s.run("first")
+          expect(yield* s.run("second")).toEqual({ _tag: "Done", outcome: "success" })
+          return [s.spawns[1]?.env, yield* s.client.GetOutputs({ session: s.session })] as const
+        }),
+      ({ script }) =>
+        script.endsWith("first")
+          ? { exports: ["FROM_FIRST=ready"] }
+          : { outputs: ["state=ready", "undeclared=no"] },
+    )
+    expect(env).toMatchObject({ FROM_FIRST: "ready" })
+    expect(outputs["second"]).toEqual({ state: { _tag: "Shown", value: "ready" } })
+  })
+
+  it("runs its final check as written: a {{ }} in it is text, which makes no error and no wait", async () => {
+    const runbook = `<Finish id="f" command='echo "{{ .outputs.nobody.key }}"' />`
+    const parsed = parseRunbook(runbook, REGISTRY, { file: RUNBOOK, appVersion: "0.31.0" })
+    expect(configErrors(parsed)).toEqual([])
+    const [ready, script] = await withSession(runbook, (s) =>
+      Effect.gen(function* () {
+        const before = yield* s.status("f")
+        yield* s.run("f")
+        return [before, written(s.spawns[0])] as const
+      }),
+    )
+    expect(ready).toEqual({ _tag: "Idle" })
+    expect(script).toBe('echo "{{ .outputs.nobody.key }}"')
+  })
+
+  it("calls its run Finish, and says Running the final check while it runs", async () => {
+    const [block, running] = await withSession(
+      '<Finish id="f" command="f" />',
+      (s) =>
+        Effect.gen(function* () {
+          const { blocks } = yield* s.client.GetDocument({ session: s.session })
+          yield* s.start("f")
+          yield* spawned(s, 1)
+          const whileRunning = yield* s.status("f")
+          yield* s.stop("f")
+          return [blocks[0], whileRunning] as const
+        }),
+      () => ({ exit: "never" }),
+    )
+    expect(block).toMatchObject({ labels: { run: "Finish", running: "Running the final check" } })
+    expect(running).toEqual({ _tag: "Running" })
+  })
+})
+
+describe("finishing the session", () => {
+  it("finishes it with its first clean pass: not with a warning or a failure, and a Finish with no final check at once", async () => {
+    const [warned, failed, passed, status, block] = await withSession(
+      ["warns", "fails", "passes"]
+        .map((id) => `<Finish id="${id}" command="${id}" />`)
+        .join("\n\n"),
+      (s) =>
+        Effect.gen(function* () {
+          const finished = Effect.map(
+            s.client.GetSession({ session: s.session }),
+            (view) => view.finished,
+          )
+          yield* s.run("warns")
+          const afterWarning = yield* finished
+          yield* s.run("fails")
+          const afterFailure = yield* finished
+          yield* s.run("passes")
+          const { blocks } = yield* s.client.GetDocument({ session: s.session })
+          return [afterWarning, afterFailure, yield* finished, yield* s.status("passes"), blocks[0]]
+        }),
+      ({ script }) => ({ exit: script.endsWith("warns") ? 2 : script.endsWith("fails") ? 1 : 0 }),
+    )
+    expect(warned).toBeUndefined()
+    expect(failed).toBeUndefined()
+    expect(passed?.block).toBe(blockId("passes"))
+    expect(status).toEqual({ _tag: "Done", outcome: "success" })
+    expect(block).toMatchObject({ finishesSession: true })
+
+    const atOnce = await withSession('<Finish id="done" />', (s) =>
+      Effect.andThen(
+        s.run("done"),
+        Effect.map(s.client.GetSession({ session: s.session }), (opened) => opened.finished),
+      ),
+    )
+    expect(atOnce?.block).toBe(blockId("done"))
+  })
+
+  it("takes no form in its next steps as its own: it is a block of its own, which the Finish does not wait for", async () => {
+    const runbook = [
+      '<Finish id="done">',
+      "",
+      '<Form id="next">',
+      "```yaml",
+      "- name: team",
+      "  type: string",
+      "```",
+      "</Form>",
+      "",
+      "</Finish>",
+    ].join("\n")
+    const [placed, status] = await withSession(runbook, (s) =>
+      Effect.gen(function* () {
+        const { blocks } = yield* s.client.GetDocument({ session: s.session })
+        return [blocks, yield* s.status("done")] as const
+      }),
+    )
+    expect(placed.map((b) => [b.tag, "nestedIn" in b, b._tag === "Configured" && b.step])).toEqual([
+      ["Finish", false, true],
+      ["Form", false, true],
+    ])
+    expect(status).toEqual({ _tag: "Idle" })
+  })
+})
+
+describe("running alone", () => {
+  const held = (block: string, runsAlone: "running" | "waiting") =>
+    ({ _tag: "Blocked", by: [{ _tag: "Exclusive", block: blockId(block), runsAlone }] }) as const
+
+  it("with `exclusive`, holds every other block that runs commands while it runs, and waits for one that is running", async () => {
+    const seen = await withSession(
+      [
+        '<Finish id="alone" exclusive command="alone" />',
+        '<Finish id="probe" command="probe" />',
+      ].join("\n\n"),
+      (s) =>
+        Effect.gen(function* () {
+          yield* s.start("alone")
+          yield* spawned(s, 1)
+          const whileAlone = yield* s.status("probe")
+          yield* s.stop("alone")
+          yield* s.start("probe")
+          yield* spawned(s, 2)
+          const whileProbing = yield* s.client.RunBlock({
+            session: s.session,
+            block: blockId("alone"),
+          })
+          yield* s.stop("probe")
+          return { whileAlone, whileProbing }
+        }),
+      () => ({ exit: "never" }),
+    )
+    expect(seen.whileAlone).toEqual(held("alone", "running"))
+    expect(seen.whileProbing).toEqual({ _tag: "Refused", reason: held("probe", "waiting") })
+  })
+})
+
+describe("a finish that cannot run", () => {
+  it("is a configuration error, saying what to change, and takes the messages it shows and no final check", () => {
+    const runbook = [
+      '<Finish id="both" command="x" path="a.sh" />',
+      '<Finish id="slow" command="x" timeoutMs={0} />',
+      '<Finish id="warned" warnMessage={2} />',
+      '<Finish id="neither" />',
+      '<Finish id="said" successMessage="Fine" warnMessage="Low" failMessage="Bad" runningMessage="Looking" />',
+    ].join("\n\n")
+    const errors = configErrors(
+      parseRunbook(runbook, REGISTRY, { file: RUNBOOK, appVersion: "0.31.0" }),
+    )
+    expect(errors.map((e) => [e.code, e.location.span.start.line])).toEqual([
+      ["badProp", 1],
+      ["badProp", 3],
+      ["badProp", 5],
+    ])
+    expect(errors.map((e) => e.message)).toEqual([
+      expect.stringContaining("set `command` or `path`, not both"),
+      expect.stringContaining("the `timeoutMs` prop of <Finish>"),
+      expect.stringContaining("the `warnMessage` prop of <Finish>"),
+    ])
+  })
+})
+
+describe("in instruction mode", () => {
+  const reads = {
+    values: new Map([["token", Redacted.make<FieldValue>("fake-secret-7d2e")]]),
+    outputs: new Map(),
+    files: new Map([["checks/final.sh", "#!/usr/bin/env bash\ncurl --fail localhost"]]),
+  }
+
+  it("says to run the final check, or the final check script, as the runbook was trusted with it, and shows no value it reads", () => {
+    const path = Schema.decodeSync(RunbookPath)("checks/final.sh")
+    expect(finish.instruction({ path }, reads)).toEqual([
+      { kind: "text", markdown: "Run this final check script:" },
+      { kind: "code", language: "bash", code: "#!/usr/bin/env bash\ncurl --fail localhost" },
+    ])
+    expect(finish.instruction({ command: "test -f done.txt" }, reads)).toEqual([
+      { kind: "text", markdown: "Run this final check:" },
+      { kind: "code", language: "bash", code: "test -f done.txt" },
+    ])
+  })
+
+  it("says nothing to run for a finish with no final check", () => {
+    expect(finish.instruction({}, reads)).toEqual([])
+  })
+})

@@ -1,0 +1,74 @@
+/**
+ * Finish: the end of a runbook. Its markdown children are the author's next
+ * steps, and take no form of their own (`ownForm: false`): an `<Inputs>`
+ * in them is a block of its own. A click on Finish runs its final check, a
+ * script written in its `command` prop or in the file its `path` names, and
+ * ends by the script's exit code, as a Check does: 0 passes, 2 is a
+ * warning, any other fails (`endWithExitCode`). A Finish with neither runs
+ * nothing, and is done at once. Its first clean pass finishes the session
+ * (`finishesSession`), so the runbook's next open starts a new one; a
+ * warning does not. It is a script task
+ * (`@runbooks/core/domain/exec/scriptTask`), as Command and Check are.
+ */
+import { Schema, Stream } from "effect"
+import { defineTask } from "@runbooks/blocks-core/contract"
+import {
+  declaredOutputs,
+  runScript,
+  scriptFiles,
+  scriptInstruction,
+  scriptLanguage,
+  scriptProps,
+  type ScriptProps,
+  scriptSources,
+  scriptTimeLimit,
+} from "@runbooks/core/domain/exec/scriptTask"
+
+/** At most one of `command` and `path`: a Finish with neither has no final check. */
+const atMostOneScript = Schema.makeFilter((p: ScriptProps) =>
+  p.command !== undefined && p.path !== undefined
+    ? { path: ["path"], issue: "set `command` or `path`, not both" }
+    : undefined,
+)
+
+const hasFinalCheck = (p: ScriptProps): boolean => p.command !== undefined || p.path !== undefined
+
+const FinishProps = Schema.Struct({
+  ...scriptProps,
+  /** Shown by the view. */
+  successMessage: Schema.optionalKey(Schema.String),
+  warnMessage: Schema.optionalKey(Schema.String),
+  failMessage: Schema.optionalKey(Schema.String),
+  runningMessage: Schema.optionalKey(Schema.String),
+}).check(atMostOneScript)
+
+export const finish = defineTask({
+  name: "Finish",
+  // It first shipped in v0.28.0 (73cda10c).
+  since: "0.28.0",
+  class: "task",
+  props: FinishProps,
+  children: { kind: "markdown", ownForm: false },
+  references: { repository: "repository" },
+  runbookFiles: scriptFiles,
+  scripts: scriptSources,
+  scriptLanguage: (_p, script) => scriptLanguage(script),
+  timeLimit: scriptTimeLimit,
+  exclusive: (p) => p.exclusive === true,
+  provides: ["run", "env"],
+  effects: ["process"],
+  outputs: declaredOutputs,
+  run: (p, input) => (hasFinalCheck(p) ? runScript(p, input) : Stream.empty),
+  // The old app's wording; a Finish with no final check has nothing to say to run.
+  instruction: (p, reads) =>
+    hasFinalCheck(p)
+      ? scriptInstruction(p, reads, {
+          inline: "Run this final check:",
+          file: "Run this final check script:",
+        })
+      : [],
+  // Today's button and running line. The frame's status line has no ellipsis, as Check's "Checking" has none.
+  labels: { run: "Finish", running: "Running the final check" },
+  finishesSession: true,
+  plugins: [],
+})

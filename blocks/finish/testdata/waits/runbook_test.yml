@@ -1,0 +1,8 @@
+version: 1
+tests:
+  - name: waits
+    env:
+      FINISH_GO_FILE: /dev/null
+    steps:
+      - block: waits
+        expect: success
