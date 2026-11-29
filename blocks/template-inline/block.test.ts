@@ -5,7 +5,7 @@ import { BlockId, defineTask } from "@runbooks/blocks-core/contract"
 import type { FieldValue } from "@runbooks/blocks-core/form"
 import type { BlockStatus } from "@runbooks/blocks-core/status"
 import type { ConfigError } from "@runbooks/core/document/configError"
-import { RenderError } from "@runbooks/core/errors"
+import { FileWriteError, RenderError } from "@runbooks/core/errors"
 import { serveEngine } from "@runbooks/core/handlers"
 import { makeInProcessClient } from "@runbooks/core/inProcess"
 import type {
@@ -572,6 +572,7 @@ describe("TemplateInline's Generate", () => {
     expect(written).toBe(false)
   })
 
+  // Each path a value fills shows it redacted (the next test's).
   it("refuses a path a value fills to leave its folder or go into .git, and one a value leaves empty, writing nothing", async () => {
     const runbook = [
       '<Form id="where">\n```yaml\n- name: Dir\n  type: string\n  default: x\n```\n</Form>',
@@ -600,7 +601,8 @@ describe("TemplateInline's Generate", () => {
         error: expect.objectContaining({
           _tag: "PathOutsideRoot",
           root: "generated",
-          path: ".git/hooks/post-commit",
+          path: "<redacted>/hooks/post-commit",
+          message: expect.stringContaining("a path into no folder named .git"),
         }),
       },
       {
@@ -608,7 +610,8 @@ describe("TemplateInline's Generate", () => {
         error: expect.objectContaining({
           _tag: "PathOutsideRoot",
           root: "generated",
-          path: "../../hooks/post-commit",
+          path: "<redacted>/hooks/post-commit",
+          message: expect.stringContaining("with no `..` in it"),
         }),
       },
       {
@@ -616,7 +619,8 @@ describe("TemplateInline's Generate", () => {
         error: expect.objectContaining({
           _tag: "PathOutsideRoot",
           root: "generated",
-          path: "/tmp/hooks/post-commit",
+          path: "<redacted>/hooks/post-commit",
+          message: expect.stringContaining("not an absolute one"),
         }),
       },
       {
@@ -699,6 +703,82 @@ describe("TemplateInline's Generate", () => {
       },
     })
     expect(written).toBe(false)
+  })
+
+  // The path a value fills holds the value: a refusal shows it `<redacted>`,
+  // as the run's values don't say which one is sensitive.
+  it("shows a refused path with each value in it redacted, a sensitive one among them, whichever check refuses it or the write fails", async () => {
+    const SECRET = "FAKESECRET1234"
+    const runbook = [
+      '<Clone id="infra" url="https://example.com/infra.git" />',
+      '<Form id="where">\n```yaml\n- name: Dir\n  type: string\n  sensitive: true\n  default: x\n```\n</Form>',
+      inline(
+        'id="gen" inputsId="where" outputPath="{{ .inputs.Dir }}/config" generateFile target="worktree" repository="infra"',
+        "a",
+      ),
+    ].join("\n\n")
+    const links: Record<string, string> = {}
+    const base = fileSystemOf(runbook, links)
+    const fs: FileSystemShape = {
+      ...base,
+      // As if out-<secret> were a link out of the repository.
+      isContainedInReal: (file, container) =>
+        file.includes(`out-${SECRET}`)
+          ? Effect.succeed(false)
+          : base.isContainedInReal(file, container),
+      // As if ro-<secret> were a folder no one may write in.
+      writeFile: (file, content, options) =>
+        file.includes(`ro-${SECRET}`)
+          ? Effect.fail(new FileWriteError({ path: file, cause: "read-only" }))
+          : base.writeFile(file, content, options),
+    }
+    const ran = await withSession(
+      runbook,
+      (s) =>
+        Effect.gen(function* () {
+          yield* s.run("infra")
+          const repo = `/work/${s.session}/infra`
+          yield* Effect.orDie(s.fs.mkdir(`${repo}/.git`, { recursive: true }))
+          links[`${repo}/git-${SECRET}`] = `${repo}/.git`
+          links[`${repo}/loop-${SECRET}`] = `${repo}/y`
+          links[`${repo}/y`] = `${repo}/loop-${SECRET}`
+          const runWith = (Dir: string) => Effect.andThen(s.enter("where", { Dir }), s.run("gen"))
+          return [
+            yield* runWith(`../${SECRET}`),
+            yield* runWith(`out-${SECRET}`),
+            yield* runWith(`git-${SECRET}`),
+            yield* runWith(`loop-${SECRET}`),
+            yield* runWith(`ro-${SECRET}`),
+          ]
+        }),
+      { fs },
+    )
+    const outside = (rule: string) => ({
+      _tag: "Failed" as const,
+      error: expect.objectContaining({
+        _tag: "PathOutsideRoot",
+        root: "repository",
+        path: "<redacted>/config",
+        message: expect.stringContaining(rule),
+      }),
+    })
+    expect(ran).toEqual([
+      outside("The file's path `<redacted>/config` is not one Runbooks writes"),
+      outside("The file <redacted>/config would be written outside the repository folder"),
+      outside("The file <redacted>/config would be written into .git"),
+      outside("in the place of the file <redacted>/config."),
+      {
+        _tag: "Failed",
+        error: expect.objectContaining({
+          _tag: "TaskFailed",
+          message: "Runbooks could not write <redacted>/config.",
+        }),
+      },
+    ])
+    const said = ran.map(
+      (r) => `${JSON.stringify(r)} ${r?._tag === "Failed" ? r.error.message : ""}`,
+    )
+    expect(said.join("\n")).not.toContain(SECRET)
   })
 
   it("refuses a file that would leave its folder through a symbolic link, and writes nothing there", async () => {

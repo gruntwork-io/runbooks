@@ -207,28 +207,30 @@ const generate = Effect.fnUntraced(function* (
   const root = p.target === "worktree" ? "repository" : "generated"
   const into = input.paths.output
   const name = fill(p.outputPath ?? DEFAULT_FILE, runSources(input)).value
+  // What a refusal says of the path: a value that fills it is the value,
+  // shown redacted, as the run's values don't say which one is sensitive.
+  const redacted = (text: string) => withoutValues(text, input.values, input.outputs)
+  const shown = redacted(name)
   const problem = filePathProblem(name)
   if (problem !== undefined) {
-    const message = `The file's path ${inlineCode(name)} is not one Runbooks writes: it must be ${problem}.`
+    const message = `The file's path ${inlineCode(shown)} is not one Runbooks writes: it must be ${problem}.`
     return yield* leaves(name)
-      ? new PathOutsideRoot({ root, path: name, message })
+      ? new PathOutsideRoot({ root, path: shown, message })
       : failed(message)
   }
   const text = yield* renderer
     .renderFileStrict(templateOf(p), templateVariables(input.values, input.outputs))
     .pipe(
       Effect.mapError((error) =>
-        failed(
-          `The template could not be rendered: ${withoutValues(error.message, input.values, input.outputs)}`,
-        ),
+        failed(`The template could not be rendered: ${redacted(error.message)}`),
       ),
     )
   const to = joinedPath(into, name)
   if (!(yield* fs.isContainedInReal(to, into)))
     return yield* new PathOutsideRoot({
       root,
-      path: name,
-      message: `The file ${name} would be written outside the ${root} folder, through a symbolic link.`,
+      path: shown,
+      message: `The file ${shown} would be written outside the ${root} folder, through a symbolic link.`,
     })
   // A link a cloned repository holds into its own `.git`.
   const intoGit = yield* gitFolderPartReal(fs, to, into).pipe(
@@ -236,21 +238,23 @@ const generate = Effect.fnUntraced(function* (
       Effect.fail(
         new PathOutsideRoot({
           root,
-          path: name,
-          message: `Runbooks could not follow the symbolic links in the place of the file ${name}.`,
+          path: shown,
+          message: `Runbooks could not follow the symbolic links in the place of the file ${shown}.`,
         }),
       ),
     ),
   )
+  // `intoGit` is the part the repository's own links lead to: a `.git` a
+  // value fills is refused as written, above.
   if (intoGit !== undefined)
     return yield* new PathOutsideRoot({
       root,
-      path: name,
-      message: `The file ${name} would be written into ${intoGit}, which git reads as a repository's own folder.`,
+      path: shown,
+      message: `The file ${shown} would be written into ${intoGit}, which git reads as a repository's own folder.`,
     })
   const existed = yield* fs.exists(to)
   yield* Effect.andThen(fs.mkdir(parentOf(to), { recursive: true }), fs.writeFile(to, text)).pipe(
-    Effect.mapError(() => failed(`Runbooks could not write ${name}.`)),
+    Effect.mapError(() => failed(`Runbooks could not write ${shown}.`)),
   )
   return { _tag: "File", path: to, change: existed ? "modified" : "created" }
 })
