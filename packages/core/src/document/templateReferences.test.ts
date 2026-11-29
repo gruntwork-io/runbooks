@@ -89,6 +89,18 @@ describe("templateReferences", () => {
     ).toEqual(["region", "deploy.result", "env", "region"])
   })
 
+  // Review of rebuild/main at ea085423, finding 39: this scanner ended an
+  // action at its first `}}`, where Go and valueTemplate.ts read on past a
+  // string constant.
+  it("reads a `}}` in a string constant as the constant's, and no reference inside one", () => {
+    expect(templateReferences('{{ "}}{{ .outputs.a.b }}" }}')).toEqual([])
+    expect(
+      outputs('{{ printf "%s .outputs.c.d" .outputs.a.b `.outputs.e.f` }}').map(
+        (ref) => `${ref.block}.${ref.key} ${ref.span.start.column}`,
+      ),
+    ).toEqual(["a.b 29"])
+  })
+
   it("returns nothing for comments or text outside actions", () => {
     expect(templateReferences(`# {{/* .outputs.clone_repo.org_id */}} .outputs.x.y`)).toEqual([])
   })

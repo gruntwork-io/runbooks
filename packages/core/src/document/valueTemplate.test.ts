@@ -2,7 +2,7 @@ import { describe, expect, it } from "bun:test"
 import { Redacted, Result, Schema } from "effect"
 import { BlockId, type BlockOutputs } from "@runbooks/blocks-core/contract"
 import type { FieldValue } from "@runbooks/blocks-core/form"
-import { renderValueTemplate, type ValueSources } from "./valueTemplate.ts"
+import { blankConstants, renderValueTemplate, type ValueSources } from "./valueTemplate.ts"
 
 const blockId = Schema.decodeSync(BlockId)
 
@@ -123,5 +123,19 @@ describe("a value template refused, where its problem starts", () => {
       at: 0,
       message: "`{{ .outputs.s.other }}` names an output block s has not given.",
     })
+  })
+})
+
+describe("a template's code with its constants blanked", () => {
+  it("keeps its length and blanks each string and character constant, quotes included", () => {
+    const code = "printf \"%s }}\" .a `.b` 'c' .d"
+    expect(blankConstants(code)).toBe(
+      "printf " + " ".repeat(7) + " .a " + " ".repeat(4) + " " + " ".repeat(3) + " .d",
+    )
+    expect(blankConstants(code)).toHaveLength(code.length)
+  })
+
+  it("blanks the rest after a constant left open", () => {
+    expect(blankConstants('.a "b .c')).toBe(".a " + " ".repeat(5))
   })
 })

@@ -67,12 +67,27 @@ export interface UnclosedAction {
   readonly start: number
 }
 
+/** Where an action is in a template: its code runs from `codeStart` to `codeEnd`, its trim markers left out. */
+export interface ActionSpan {
+  readonly _tag: "Action"
+  /** The index of its `{{`. */
+  readonly start: number
+  readonly codeStart: number
+  readonly codeEnd: number
+  /** The index after its `}}`. */
+  readonly end: number
+  readonly trimBefore: boolean
+  readonly trimAfter: boolean
+}
+
 /**
- * Each action in `text`, in order. A `}}` inside a string constant does not
- * close its action, as in Go. An unclosed `{{` is followed by the actions
- * after it, as text that is not a template would read.
+ * Where each action in `text` is, in order, as Go reads them: a `}}` inside
+ * a string constant or a comment does not close its action, and a trim
+ * marker is a `-` with a space on its inner side. An unclosed `{{` is
+ * followed by the actions after it, as text that is not a template would
+ * read. Every reader of a template's actions reads them here.
  */
-export function* templateActions(text: string): Generator<TemplateAction | UnclosedAction> {
+export function* actionSpans(text: string): Generator<ActionSpan | UnclosedAction> {
   let at = 0
   while (true) {
     const start = text.indexOf("{{", at)
@@ -86,16 +101,35 @@ export function* templateActions(text: string): Generator<TemplateAction | Unclo
       continue
     }
     const trimAfter = text[close - 1] === "-" && isSpace(text[close - 2])
-    const code = text.slice(codeStart, trimAfter ? close - 1 : close).trim()
     at = close + 2
     yield {
       _tag: "Action",
       start,
+      codeStart,
+      codeEnd: trimAfter ? close - 1 : close,
       end: at,
-      written: text.slice(start, at),
       trimBefore,
       trimAfter,
-      holds: holdsOf(code),
+    }
+  }
+}
+
+/** Each action in `text`, in order, as `actionSpans` finds them, with what each holds. */
+export function* templateActions(text: string): Generator<TemplateAction | UnclosedAction> {
+  for (const span of actionSpans(text)) {
+    if (span._tag === "Unclosed") {
+      yield span
+      continue
+    }
+    const { start, end, trimBefore, trimAfter } = span
+    yield {
+      _tag: "Action",
+      start,
+      end,
+      written: text.slice(start, end),
+      trimBefore,
+      trimAfter,
+      holds: holdsOf(text.slice(span.codeStart, span.codeEnd).trim()),
     }
   }
 }
@@ -273,6 +307,31 @@ function actionEnd(text: string, start: number): number {
     else at++
   }
   return -1
+}
+
+/**
+ * `code` with each string or character constant, quotes included, blanked
+ * to spaces, so a search of it finds only what Go runs. It keeps `code`'s
+ * length, so an index into it is one into `code`. A constant left open
+ * blanks the rest.
+ */
+export function blankConstants(code: string): string {
+  const kept: string[] = []
+  let from = 0
+  let at = 0
+  while (at < code.length) {
+    const char = code[at]
+    if (char !== "`" && char !== '"' && char !== "'") {
+      at++
+      continue
+    }
+    const end = constantEnd(code, at)
+    const stop = end < 0 ? code.length : end
+    kept.push(code.slice(from, at), " ".repeat(stop - at))
+    from = at = stop
+  }
+  kept.push(code.slice(from))
+  return kept.join("")
 }
 
 /** The index after the constant that starts with the quote at `start`, or -1. */

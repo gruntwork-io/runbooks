@@ -22,6 +22,7 @@
 import { Schema } from "effect"
 import { BlockId } from "@runbooks/blocks-core/contract"
 import type { Position, Span } from "./configError.ts"
+import { actionSpans, blankConstants } from "./valueTemplate.ts"
 
 /** `{{ .inputs.region }}`. A Map input's key keeps its dots: `.inputs.tags.env`. */
 export interface InputReference {
@@ -58,21 +59,24 @@ export interface OutputRead {
 export function templateReferences(template: string): ReadonlyArray<TemplateReference> {
   const position = positionsIn(template)
   return scanGuarded(template).flatMap(({ code, guarded }) =>
-    Array.from(code.text.matchAll(REFERENCE_PATTERN), (match): TemplateReference => {
-      const start = code.at + match.index
-      const span = { start: position(start), end: position(start + match[0].length) }
-      const [, path, written, key] = match
-      if (path !== undefined) return { _tag: "Input", path, span }
-      const block = toBlockId(written!)
-      return {
-        _tag: "Output",
-        block,
-        blockAsWritten: written!,
-        key: key!,
-        guarded: guarded.has(guardKey(block, key!)),
-        span,
-      }
-    }),
+    Array.from(
+      blankConstants(code.text).matchAll(REFERENCE_PATTERN),
+      (match): TemplateReference => {
+        const start = code.at + match.index
+        const span = { start: position(start), end: position(start + match[0].length) }
+        const [, path, written, key] = match
+        if (path !== undefined) return { _tag: "Input", path, span }
+        const block = toBlockId(written!)
+        return {
+          _tag: "Output",
+          block,
+          blockAsWritten: written!,
+          key: key!,
+          guarded: guarded.has(guardKey(block, key!)),
+          span,
+        }
+      },
+    ),
   )
 }
 
@@ -133,20 +137,14 @@ function positionsIn(text: string): (index: number) => Position {
 
 /**
  * The code of each `{{ }}` action in `template`, its trim markers left out,
- * as Go reads it: an action ends at the first `}}`. A `{{` with no `}}`
- * after it ends the scan, since no later `{{` can find one either.
+ * as `actionSpans` reads it, so a `}}` in a string constant does not end
+ * one. An unclosed `{{` ends the scan: Go parses no template with one, and
+ * stopping keeps the scan linear in `{{`s never closed.
  */
 function* actionsIn(template: string): Generator<Slice> {
-  let at = 0
-  while (true) {
-    const open = template.indexOf("{{", at)
-    if (open < 0) return
-    const start = open + (template[open + 2] === "-" ? 3 : 2)
-    const close = template.indexOf("}}", start)
-    if (close < 0) return
-    const end = close > start && template[close - 1] === "-" ? close - 1 : close
-    yield { text: template.slice(start, end), at: start }
-    at = close + 2
+  for (const span of actionSpans(template)) {
+    if (span._tag === "Unclosed") return
+    yield { text: template.slice(span.codeStart, span.codeEnd), at: span.codeStart }
   }
 }
 

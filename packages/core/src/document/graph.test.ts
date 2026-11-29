@@ -117,6 +117,15 @@ describe("the reference graph", () => {
     expect(doc.warnings).toEqual([])
   })
 
+  it("reads no output in a string constant of a template, though the constant holds `}}`", () => {
+    const blocks = [
+      '<Run id="build" command="make" outputs={["path"]} />',
+      `<Run id="ship" command='echo {{ "}}{{ .outputs.build.pth }}" }}' />`,
+    ]
+    expect(brief(configErrors(parse(blocks)))).toEqual([])
+    expect(edges(parsed(blocks))).toEqual([])
+  })
+
   it("checks an output the props a block only shows name, as any reference", () => {
     expect(
       brief(
