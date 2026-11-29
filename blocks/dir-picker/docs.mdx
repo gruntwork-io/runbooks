@@ -16,7 +16,7 @@ The `<DirPicker>` block asks the user for a folder, as a path relative to a root
 
 The block shows a dropdown of the folders in its root. When the user picks one, a second dropdown lists the folders inside it, and so on, one level at a time. Each pick sets the path, such as `production/us-east-1`, in the block's **Path** box. The user can also type the path in the box, and the dropdowns follow it. Then the user clicks **Submit**.
 
-The path must stay inside the root. The box refuses an absolute path, such as `/etc` or `C:\envs`, and a path with a `..` part, such as `../shared` or `envs\..\..\shared`, with a message, and the block waits for another path. This holds for a path an [AI agent](/commands/mcp/) sets too.
+The path must stay inside the root. The box refuses an absolute path, such as `/etc` or `C:\envs`, and a path with a `..` part, such as `../shared` or `envs\..\..\shared`, or a part Windows reads as `..`, such as `.. `, with a message, and the block waits for another path. This holds for a path an [AI agent](/commands/mcp/) sets too.
 
 The dropdowns list only folders: not files, not symbolic links, and not folders whose names start with `.`, such as `.git`. They are sorted by name, capital letters first. They show once the user trusts the runbook, since listing reads the user's disk.
 
