@@ -8,7 +8,8 @@
  * window to keep its `storageKey` hidden in its runbook (`hidden`), and
  * draws nothing while it is.
  */
-import { type ReactNode, useEffect, useState } from "react"
+import { AlertCircle, AlertTriangle, CheckCircle, Info, type LucideIcon, X } from "lucide-react"
+import { createElement, type ReactNode, useEffect, useState } from "react"
 import type { AdmonitionProps, AdmonitionType } from "./block.ts"
 
 /**
@@ -23,37 +24,57 @@ interface Hidden {
 }
 
 /**
- * Each type's name, its box's colors and its button's. A warning's button
- * is red, as a danger's is: white text on amber is hard to read.
+ * Each type's name, its icon, and the theme's colors for its box, its icon
+ * and its button, as today's (web/src/components/mdx/Admonition). A
+ * warning's button is red, as a danger's is: white text on amber is hard
+ * to read.
  */
 const LOOK: {
   readonly [T in AdmonitionType]: {
     readonly name: string
+    readonly icon: LucideIcon
     readonly box: string
+    readonly mark: string
     readonly button: string
   }
 } = {
   note: {
     name: "Note",
-    box: "border-zinc-300 bg-zinc-50 text-zinc-900",
-    button: "bg-zinc-800 text-white hover:bg-zinc-700",
+    icon: CheckCircle,
+    box: "border-border bg-muted text-foreground",
+    mark: "text-muted-foreground",
+    button: "bg-primary text-primary-foreground hover:bg-primary/90",
   },
   info: {
     name: "Info",
-    box: "border-sky-300 bg-sky-50 text-sky-950",
-    button: "bg-sky-700 text-white hover:bg-sky-800",
+    icon: Info,
+    box: "border-info/40 bg-info-muted text-info",
+    mark: "text-info",
+    button: "bg-info text-info-foreground hover:bg-info/90",
   },
   warning: {
     name: "Warning",
-    box: "border-amber-300 bg-amber-50 text-amber-950",
-    button: "bg-red-700 text-white hover:bg-red-800",
+    icon: AlertTriangle,
+    box: "border-warning/30 bg-warning-muted text-warning-foreground",
+    mark: "text-warning",
+    button: "bg-destructive text-white hover:bg-destructive/90",
   },
   danger: {
     name: "Danger",
-    box: "border-red-300 bg-red-50 text-red-950",
-    button: "bg-red-700 text-white hover:bg-red-800",
+    icon: AlertCircle,
+    box: "border-destructive/30 bg-destructive-muted text-destructive",
+    mark: "text-destructive",
+    button: "bg-destructive text-white hover:bg-destructive/90",
   },
 }
+
+/**
+ * The markdown written inside it, as today's MarkdownChildren: its parts a
+ * little apart, none spaced past the box's edges, and its lists with their
+ * bullets and numbers.
+ */
+const CHILDREN =
+  "space-y-2 [&>:first-child]:mt-0 [&>:last-child]:mb-0 [&_ol]:list-decimal [&_ol]:pl-6 [&_ul]:list-disc [&_ul]:pl-6"
 
 /**
  * Where a box is in its dismissal: shown; confirmed, its button disabled;
@@ -101,46 +122,55 @@ export function AdmonitionView({
     <div
       role="note"
       aria-label={look.name}
-      className={`mb-4 flex items-start gap-2 rounded-md border p-3 text-sm transition-opacity duration-1000 ${look.box}${phase === "fading" ? " opacity-0" : ""}`}
+      className={`mb-5 flex items-start gap-2 rounded-md border p-3 text-sm transition-opacity duration-1000 ${look.box}${phase === "fading" ? " opacity-0" : ""}`}
     >
+      {createElement(look.icon, {
+        className: `mt-0.5 size-4 shrink-0 ${look.mark}`,
+        "aria-hidden": "true",
+      })}
       {/* A long path or URL, one long word, wraps inside the box. */}
       <div className="min-w-0 flex-1 break-words">
-        <div className="mb-2 font-semibold">
-          {titled ? (markdown.title ?? props.title) : look.name}
-        </div>
-        {described ? <div>{markdown.description ?? props.description}</div> : children}
-        {props.confirmationText === undefined ? null : (
-          <button
-            type="button"
-            disabled={phase !== "shown"}
-            className={`mt-3 cursor-pointer rounded-md px-4 py-2 font-medium disabled:cursor-not-allowed disabled:opacity-50 ${look.button}`}
-            onClick={() => {
-              if (forGood && key !== undefined) hidden.hide(key)
-              setPhase("confirmed")
-            }}
-          >
-            {props.confirmationText}
-          </button>
+        <div className="mb-2 font-bold">{titled ? (markdown.title ?? props.title) : look.name}</div>
+        {described ? (
+          <div>{markdown.description ?? props.description}</div>
+        ) : children === undefined || children === null ? null : (
+          <div className={CHILDREN}>{children}</div>
         )}
-        {key === undefined ? null : (
-          <label className="mt-3 flex items-center gap-2">
-            <input
-              type="checkbox"
-              checked={forGood}
-              onChange={(event) => setForGood(event.target.checked)}
-            />
-            Don&apos;t show me this again
-          </label>
+        {props.confirmationText === undefined ? null : (
+          <div className="mt-3">
+            <button
+              type="button"
+              disabled={phase !== "shown"}
+              className={`cursor-pointer rounded-md px-4 py-2 text-sm font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-50 ${look.button}`}
+              onClick={() => {
+                if (forGood && key !== undefined) hidden.hide(key)
+                setPhase("confirmed")
+              }}
+            >
+              {props.confirmationText}
+            </button>
+            {key === undefined ? null : (
+              <label className="mt-3 flex cursor-pointer items-center gap-2 opacity-80 transition-opacity hover:opacity-80">
+                <input
+                  type="checkbox"
+                  className="cursor-pointer"
+                  checked={forGood}
+                  onChange={(event) => setForGood(event.target.checked)}
+                />
+                <span className="text-sm text-muted-foreground">Don&apos;t show me this again</span>
+              </label>
+            )}
+          </div>
         )}
       </div>
       {props.closable === true ? (
         <button
           type="button"
           aria-label="Close"
-          className="cursor-pointer leading-none opacity-70 hover:opacity-100"
+          className={`shrink-0 cursor-pointer transition-opacity hover:opacity-70 ${look.mark}`}
           onClick={() => setPhase("fading")}
         >
-          ×
+          <X className="size-4" aria-hidden="true" />
         </button>
       ) : null}
     </div>
