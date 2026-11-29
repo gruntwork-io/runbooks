@@ -13,6 +13,9 @@
  * as today's label and description of it. Until the session is trusted,
  * and while the repository it waits for is not made, there are no folders,
  * and the view draws only the caption.
+ *
+ * It draws with today's classes (web/src/components/mdx/DirPicker), in
+ * the theme's colours.
  */
 import { type ReactNode, useId, useState } from "react"
 import type { ViewPropsOf } from "@runbooks/blocks-core/registry"
@@ -127,10 +130,12 @@ export function DirPickerView({
         />
       ))}
       {caption || described ? (
-        <div className="mt-2 border-t border-zinc-200 pt-3">
-          {caption ? <p className="text-sm font-semibold">{props.pathLabel}</p> : null}
+        <div className="mt-3 border-t border-border pt-3">
+          {caption ? (
+            <p className="mt-0 mb-0.5 text-sm font-semibold text-foreground">{props.pathLabel}</p>
+          ) : null}
           {described ? (
-            <p className="text-sm text-zinc-500">
+            <p className="mt-0 mb-1.5 text-xs text-muted-foreground">
               {markdown.pathLabelDescription ?? props.pathLabelDescription}
             </p>
           ) : null}
@@ -160,7 +165,10 @@ function LevelView({
       const selected = picked !== undefined && level.folders.includes(picked) ? picked : ""
       return (
         <div className="flex items-center gap-3">
-          <label htmlFor={id} className="w-24 shrink-0 text-right text-sm font-medium">
+          <label
+            htmlFor={id}
+            className="w-24 shrink-0 text-right text-sm font-medium text-foreground"
+          >
             {label}
           </label>
           <div className="grid flex-1 gap-1">
@@ -168,7 +176,7 @@ function LevelView({
               id={id}
               value={selected}
               onChange={(event) => choose(event.target.value)}
-              className="rounded-md border border-zinc-300 bg-white px-2 py-1.5 text-sm"
+              className="rounded-md border border-input bg-card px-2 py-1.5 text-sm text-foreground focus:border-ring focus:ring-2 focus:ring-ring focus:outline-none"
             >
               <option value="">{`Select ${label.toLowerCase()}...`}</option>
               {level.folders.map((name) => (
@@ -178,7 +186,7 @@ function LevelView({
               ))}
             </select>
             {level.truncated === true ? (
-              <p className="text-sm text-zinc-500">
+              <p className="m-0 text-sm text-muted-foreground">
                 {`Only the first ${level.folders.length} folders are listed: type a path for another.`}
               </p>
             ) : null}
@@ -189,7 +197,7 @@ function LevelView({
     case "Unreadable":
     case "Outside":
       return (
-        <p role="alert" className="text-sm text-red-700">
+        <p role="alert" className="m-0 text-sm text-destructive">
           {`${label}: ${level.message}`}
         </p>
       )
