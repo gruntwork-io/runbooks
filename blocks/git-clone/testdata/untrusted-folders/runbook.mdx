@@ -1,0 +1,40 @@
+# GitClone and a folder's own config
+
+`runbooks test` runs this runbook with a real git (`blocks/git-clone/cli.test.ts`). Each GitClone is pointed at a folder the runbook didn't make with GitClone, as a checkout a runbook names may be: no git the block runs may do what that folder's config says.
+
+`plant` makes `planted`, a checkout whose own config names a command, `core.fsmonitor`, that git runs to ask which files changed: it leaves `fsmonitor-ran` in the working folder. It also makes `files`, a copy of that checkout's repository files as plain files, which is what a clone may hold, with config that makes the folder its own worktree.
+
+<Command
+  id="plant"
+  command={`set -e
+git init -q planted
+echo planted > planted/a.txt
+git -C planted add a.txt
+git -C planted -c user.name=Runbooks -c user.email=runbooks@example.com -c commit.gpgsign=false commit -qm "First commit"
+git -C planted config core.fsmonitor "touch '$PWD/fsmonitor-ran'; false"
+mkdir files
+cp -R planted/.git/. files/
+git config --file files/config core.bare false
+git config --file files/config core.worktree .
+git -C planted ls-files > /dev/null || true
+test -e fsmonitor-ran || { echo "git ran no fsmonitor here, so this runbook checks nothing" >&2; exit 1; }
+rm fsmonitor-ran`}
+/>
+
+`planted` uses the planted checkout. Its git runs with `core.fsmonitor=false`, so the planted command doesn't run.
+
+<GitClone
+  id="planted"
+  title="Use the planted checkout"
+  prefilledRepoDir="planted"
+  dependsOn={["plant"]}
+/>
+
+`files` uses the folder of repository files. Its git runs with `safe.bareRepository=explicit`, so git doesn't take the folder for a repository, and the block fails.
+
+<GitClone
+  id="files"
+  title="Use the folder of repository files"
+  prefilledRepoDir="files"
+  dependsOn={["plant"]}
+/>

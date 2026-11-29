@@ -1,0 +1,1078 @@
+import { describe, expect, it } from "bun:test"
+import { Deferred, Effect, Layer, Option, Redacted, Schema, Stream } from "effect"
+import { BlockId, type TaskInput } from "@runbooks/blocks-core/contract"
+import type { FieldValue } from "@runbooks/blocks-core/form"
+import { registryProblems } from "@runbooks/blocks-core/registry"
+import type { BlockStatus } from "@runbooks/blocks-core/status"
+import { configErrors } from "@runbooks/core/document/document"
+import { parseRunbook } from "@runbooks/core/document/parse"
+import { serveEngine } from "@runbooks/core/handlers"
+import { makeInProcessClient } from "@runbooks/core/inProcess"
+import type { EngineClient, SessionId } from "@runbooks/core/protocol"
+import { FileSystem } from "@runbooks/core/services/FileSystem"
+import { ProcessSpawner, type OutputLine } from "@runbooks/core/services/ProcessSpawner"
+import { testCredentialProviders } from "@runbooks/core/test-utils/TestCredentialProviders"
+import { testFileSystem } from "@runbooks/core/test-utils/TestFileSystem"
+import { testSessionStore } from "@runbooks/core/test-utils/TestSessionStore"
+import { testSettingsStore } from "@runbooks/core/test-utils/TestSettingsFile"
+import { TOY_REGISTRY } from "@runbooks/core/test-utils/toyRegistry"
+import { gitClone } from "./block.ts"
+import { runGitClone } from "./run.ts"
+
+// GitClone through the engine, as a client drives it: the real parser,
+// engine and git helpers, over an in-memory file system and a spawner that
+// stands in for git (`fakeGit`) and notes every git the block starts, with
+// its arguments and environment. What a real git does with them, a
+// repository's own config and a folder of repository files among it, is
+// cli.test.ts's.
+
+const RUNBOOK = "/rb/runbook.mdx"
+const REGISTRY = { ...TOY_REGISTRY, GitClone: gitClone }
+const blockId = Schema.decodeSync(BlockId)
+
+/** A fake token: it never leaves the test. */
+const TOKEN = "fake-token-for-tests-3c9a"
+
+/** A remote the fake git clones from: whether it has commits, its files and its default branch. */
+interface Remote {
+  readonly commits?: boolean
+  readonly files?: ReadonlyArray<string>
+}
+
+/** A checkout already in the working folder, by its path from there. */
+interface Checkout {
+  readonly commits?: boolean
+  readonly files?: ReadonlyArray<string>
+  /** Its remotes, by name. */
+  readonly remotes?: Readonly<Record<string, string>>
+  /** Its top folder, from the working folder, when the folder is inside it. */
+  readonly top?: string
+  /** What `git rev-parse --show-toplevel` finds: nothing, for a folder that is no checkout. */
+  readonly repository?: false
+}
+
+/** What the fake git is: the version it says, the remotes it reaches, the checkouts already there. */
+interface World {
+  readonly version?: string
+  readonly remotes?: Readonly<Record<string, Remote>>
+  readonly checkouts?: Readonly<Record<string, Checkout>>
+  /** A clone that never ends on its own: it waits to be stopped. */
+  readonly hangs?: boolean
+  /** What a clone prints on standard error when it fails, for a URL no remote has. */
+  readonly cloneError?: string
+}
+
+interface GitSpawn {
+  readonly args: ReadonlyArray<string>
+  readonly env: Readonly<Record<string, string | undefined>>
+}
+
+/** The path of `folder` from the working folder (`/work/<session>`). */
+const fromWorking = (folder: string) => folder.replace(/^\/work\/[^/]+\/?/, "")
+
+/**
+ * A spawner that stands in for git. A clone makes the folder, with a `.git`
+ * and the remote's files, in the in-memory file system, and a failed one
+ * leaves the folder it made, as a clone that fails part of the way does;
+ * the questions the block asks git (`-C <folder> …`) are answered from the
+ * clone or the checkout there.
+ */
+const fakeGit = (fs: ReturnType<typeof testFileSystem>, world: World) => {
+  const spawns: GitSpawn[] = []
+  /** The arguments of each git that was stopped, in the order it was. */
+  const killed: Array<ReadonlyArray<string>> = []
+  const cloned = new Map<string, Remote>()
+  const answer = (
+    stdout: ReadonlyArray<string>,
+    exitCode = 0,
+    stderr: ReadonlyArray<string> = [],
+  ) => ({ stdout, stderr, exitCode }) as const
+  const respond = (args: ReadonlyArray<string>) =>
+    Effect.gen(function* () {
+      if (args[0] === "--version") return answer([world.version ?? "git version 2.54.0"])
+      if (args[0] === "clone") {
+        const [url, dest] = [args.at(-2) ?? "", args.at(-1) ?? ""]
+        const remote = world.remotes?.[url]
+        yield* Effect.all([
+          fs.mkdir(dest),
+          fs.mkdir(`${dest}/.git`),
+          fs.writeFile(`${dest}/.git/HEAD`, "ref: refs/heads/main\n"),
+        ]).pipe(Effect.orDie)
+        if (remote === undefined)
+          return answer([], 128, [
+            `Cloning into '${dest}'...`,
+            world.cloneError ?? `fatal: repository '${url}' not found`,
+          ])
+        for (const file of remote.files ?? [])
+          yield* fs.writeFile(`${dest}/${file}`, file).pipe(Effect.orDie)
+        cloned.set(dest, remote)
+        return answer([], 0, [`Cloning into '${dest}'...`])
+      }
+      if (args[0] === "config") return answer([], 1)
+      if (args[0] !== "-C") return answer([], 0)
+      const folder = args[1] ?? ""
+      const rest = args.slice(2).join(" ")
+      const clone = cloned.get(folder)
+      const checkout = world.checkouts?.[fromWorking(folder)]
+      const repo: Checkout | undefined =
+        clone === undefined
+          ? checkout
+          : { commits: clone.commits ?? true, files: clone.files ?? [], remotes: {} }
+      if (repo === undefined || repo.repository === false)
+        return answer([], 128, [
+          "fatal: not a git repository (or any of the parent directories): .git",
+        ])
+      if (rest === "rev-parse --show-toplevel")
+        return answer([
+          repo.top === undefined ? folder : folder.replace(fromWorking(folder), repo.top),
+        ])
+      if (rest === "rev-parse --verify --quiet HEAD^{commit}")
+        return answer([], repo.commits === false ? 1 : 0)
+      if (rest === "branch --show-current") return answer(["main"])
+      if (rest === "ls-files") return answer(repo.files ?? [])
+      if (rest === "remote") return answer(Object.keys(repo.remotes ?? {}))
+      const named = /^remote get-url (?:-- )?(\S+)$/.exec(rest)?.[1]
+      if (named !== undefined) {
+        const url = repo.remotes?.[named]
+        return url === undefined
+          ? answer([], 2, [`error: No such remote '${named}'`])
+          : answer([url])
+      }
+      return answer([], 0)
+    })
+  const spawner = Layer.succeed(ProcessSpawner, {
+    spawn: (command, args, options) =>
+      Effect.gen(function* () {
+        if (command !== "git") return yield* Effect.die(new Error(`spawned ${command}, not git`))
+        spawns.push({ args, env: options?.env ?? {} })
+        const { stdout, stderr, exitCode } = yield* respond(args)
+        const stopped = yield* Deferred.make<number>()
+        const lines: OutputLine[] = [
+          ...stdout.map((line) => ({ line, source: "stdout" as const })),
+          ...stderr.map((line) => ({ line, source: "stderr" as const })),
+        ]
+        const hangs = world.hangs === true && args[0] === "clone"
+        return {
+          output: Stream.fromIterable(lines),
+          exitCode: hangs ? Deferred.await(stopped) : Effect.succeed(exitCode),
+          kill: Effect.suspend(() => {
+            killed.push(args)
+            return Deferred.succeed(stopped, 143)
+          }),
+        }
+      }),
+  })
+  return { spawner, spawns, killed: (): ReadonlyArray<ReadonlyArray<string>> => killed }
+}
+
+interface Session {
+  readonly client: EngineClient
+  readonly session: SessionId
+  /** The session's working folder. */
+  readonly working: string
+  readonly fs: ReturnType<typeof testFileSystem>
+  readonly spawns: ReadonlyArray<GitSpawn>
+  /** The arguments of each git that was stopped. */
+  readonly killed: () => ReadonlyArray<ReadonlyArray<string>>
+  readonly trust: Effect.Effect<unknown, unknown>
+  readonly run: (block: string) => Effect.Effect<BlockStatus | undefined, unknown>
+  readonly start: (block: string) => Effect.Effect<unknown, unknown>
+  readonly stop: (block: string) => Effect.Effect<unknown, unknown>
+  readonly status: (block: string) => Effect.Effect<BlockStatus | undefined, unknown>
+  readonly set: (
+    block: string,
+    values: Record<string, FieldValue>,
+  ) => Effect.Effect<unknown, unknown>
+  readonly outputs: (block: string) => Effect.Effect<unknown, unknown>
+}
+
+/** A session of `runbook`, trusted unless `untrusted`, its git the fake one `world` describes. */
+const withSession = <A>(
+  runbook: string,
+  use: (s: Session) => Effect.Effect<A, unknown>,
+  world: World = {},
+  options: { readonly untrusted?: true; readonly env?: Record<string, string> } = {},
+): Promise<A> => {
+  const fs = testFileSystem({ [RUNBOOK]: runbook }, ["/rb"])
+  const git = fakeGit(fs, world)
+  return Effect.runPromise(
+    Effect.scoped(
+      Effect.gen(function* () {
+        const client = yield* makeInProcessClient("person")
+        const opened = yield* client.OpenSession({ path: RUNBOOK })
+        if (opened._tag !== "Opened") throw new Error(opened.errors.map((e) => e.message).join())
+        const { session, trust } = opened.session
+        const trustIt = client.TrustSession({ session, hash: trust.hash })
+        if (options.untrusted === undefined) yield* trustIt
+        const target = (block: string) => ({ session, block: blockId(block) })
+        const wait = (block: string) =>
+          Effect.map(
+            client.WaitForBlock({ ...target(block), timeoutMillis: 10_000 }),
+            (ended) => ended.block.status,
+          )
+        const start = (block: string) =>
+          Effect.flatMap(client.RunBlock(target(block)), (result) =>
+            result._tag === "Refused" ? Effect.fail(result) : Effect.void,
+          )
+        return yield* use({
+          client,
+          session,
+          working: `/work/${session}`,
+          fs,
+          spawns: git.spawns,
+          killed: git.killed,
+          trust: trustIt,
+          run: (block) => Effect.andThen(start(block), wait(block)),
+          start,
+          stop: (block) => Effect.andThen(client.CancelBlock(target(block)), wait(block)),
+          status: (block) => Effect.map(client.GetBlock(target(block)), (view) => view.status),
+          set: (block, values) => client.SetValues({ ...target(block), values }),
+          outputs: (block) => Effect.map(client.GetOutputs({ session }), (all) => all[block]),
+        })
+      }).pipe(
+        Effect.provide(
+          serveEngine({
+            registry: REGISTRY,
+            appVersion: "0.31.0",
+            workingFolders: "/work",
+            stateFolders: "/state",
+            processEnvironment: { PATH: "/usr/bin:/bin", HOME: "/home/someone", ...options.env },
+          }),
+        ),
+        Effect.provide(testCredentialProviders({}, [])),
+        Effect.provide(testSettingsStore()),
+        Effect.provide(testSessionStore()),
+        Effect.provide(Layer.merge(Layer.succeed(FileSystem, fs), git.spawner)),
+      ),
+    ),
+  )
+}
+
+const REPO_URL = "https://github.com/acme/infra.git"
+const REMOTE: World = { remotes: { [REPO_URL]: { files: ["README.md", "main.tf"] } } }
+
+/** Whether anything of `folder` is there: the folder, or the `.git/HEAD` a clone writes in it. */
+const isThere = (s: Session, folder: string) =>
+  Effect.map(
+    Effect.all([
+      s.fs.exists(`${s.working}/${folder}`),
+      s.fs.exists(`${s.working}/${folder}/.git/HEAD`),
+    ]),
+    ([made, head]) => made || head,
+  )
+
+/** The message of a failed block's error, or `""`. */
+const messageOf = (status: BlockStatus | undefined): string =>
+  status?._tag === "Failed" && "message" in status.error ? status.error.message : ""
+
+/** The outputs as `GetOutputs` shows them: every one shown. */
+const shown = (outputs: Record<string, string>) =>
+  Object.fromEntries(Object.entries(outputs).map(([k, value]) => [k, { _tag: "Shown", value }]))
+
+/** The git config entries a spawn's environment passes (`GIT_CONFIG_COUNT`), in order. */
+const configOf = (env: GitSpawn["env"]): ReadonlyArray<readonly [string, string]> =>
+  Array.from({ length: Number(env.GIT_CONFIG_COUNT ?? 0) }, (_, i) => [
+    env[`GIT_CONFIG_KEY_${i}`] ?? "",
+    env[`GIT_CONFIG_VALUE_${i}`] ?? "",
+  ])
+
+/** The value git takes for `key` from a spawn's environment: the last entry for it. */
+const lastValue = (env: GitSpawn["env"], key: string) =>
+  [...configOf(env)].reverse().find(([k]) => k === key)?.[1]
+
+const parse = (runbook: string) =>
+  parseRunbook(runbook, REGISTRY, { file: RUNBOOK, appVersion: "0.31.0" })
+const errorsOf = (runbook: string) => configErrors(parse(runbook)).map((e) => e.message)
+
+describe("GitClone's props", () => {
+  it("needs a title, and one that holds text", () => {
+    expect(errorsOf('<GitClone id="c" prefilledUrl="https://github.com/acme/infra" />')).toEqual([
+      "<GitClone> needs the `title` prop.",
+    ])
+    expect(errorsOf('<GitClone id="c" title="  " />')).toEqual([
+      expect.stringContaining(
+        'it holds no text: name it, such as title="Clone the infrastructure repository"',
+      ),
+    ])
+    expect(errorsOf('<GitClone id="c" title="Clone infra" />')).toEqual([])
+  })
+
+  it("refuses a prefilledRepoDir or prefilledLocalPath that leaves the working folder, or is it, naming the prop", () => {
+    const refused = (prop: string, value: string) =>
+      errorsOf(`<GitClone id="c" title="Clone" ${prop}=${JSON.stringify(value)} />`)
+    for (const prop of ["prefilledRepoDir", "prefilledLocalPath"]) {
+      for (const [value, why] of [
+        ["/Users/you/dev/infra-live", "it is an absolute path"],
+        ["\\\\server\\share\\infra", "it is an absolute path"],
+        ["C:\\dev\\infra-live", "it is an absolute path"],
+        ["../infra-live", "it leads above the session's working folder"],
+        ["infra/../../etc", "it leads above the session's working folder"],
+        ["..\\infra-live", "it leads above the session's working folder"],
+        [".. /infra-live", "it leads above the session's working folder"],
+        [".", "it is the session's working folder itself"],
+        ["infra/..", "it is the session's working folder itself"],
+        [".git", "it names .git, which git reads as a repository's own folder"],
+        ["infra/.GIT", "it names .GIT, which git reads as a repository's own folder"],
+        ["git~1", "it names git~1, which git reads as a repository's own folder"],
+      ] as const) {
+        const errors = refused(prop, value)
+        expect(errors, `${prop}=${value}`).toHaveLength(1)
+        expect(errors[0], `${prop}=${value}`).toContain(prop)
+        expect(errors[0], `${prop}=${value}`).toContain(why)
+      }
+      for (const value of [
+        "infra-live",
+        "./infra-live",
+        "repos/infra",
+        "a/../infra",
+        ".github",
+        "",
+      ])
+        expect(refused(prop, value), `${prop}=${value}`).toEqual([])
+    }
+  })
+
+  it("refuses a prefilledRepoPath that leaves the repository", () => {
+    for (const value of ["/modules", "../modules", "modules/../../x", "C:\\modules"])
+      expect(
+        errorsOf(`<GitClone id="c" title="Clone" prefilledRepoPath=${JSON.stringify(value)} />`),
+        value,
+      ).toEqual([expect.stringContaining("use a folder inside the repository")])
+    expect(
+      errorsOf('<GitClone id="c" title="Clone" prefilledRepoPath="./modules/vpc/" />'),
+    ).toEqual([])
+  })
+
+  it("names a git credential with gitAuthId, and reads githubAuthId as it", () => {
+    const parsed = parse(
+      '<GitLogin id="gh" />\n\n<GitClone id="c" title="Clone" githubAuthId="gh" />',
+    )
+    expect(configErrors(parsed)).toEqual([])
+    expect(parsed._tag === "Parsed" ? parsed.document.warnings.map((w) => w.message) : []).toEqual([
+      expect.stringContaining(
+        '`githubAuthId` still works, and `gitAuthId` replaces it: gitAuthId="gh"',
+      ),
+    ])
+    expect(errorsOf('<GitClone id="c" title="Clone" gitAuthId="nobody" />')).not.toEqual([])
+  })
+
+  it("makes its repository in a folder it names, as the registry asks", () => {
+    expect(registryProblems(REGISTRY)).toEqual([])
+    expect(gitClone.repository).toBe("clone")
+    expect(gitClone.effects).not.toContain("push")
+  })
+})
+
+describe("GitClone's instruction", () => {
+  const steps = (p: object) =>
+    gitClone.instruction(Schema.decodeUnknownSync(gitClone.props)({ title: "Clone", ...p }), {
+      values: new Map(),
+      outputs: new Map(),
+      files: new Map(),
+    })
+
+  it("gives the clone command, each value quoted, and the sparse checkout's folder", () => {
+    expect(
+      steps({
+        prefilledUrl: "https://git.example.com/acme/infra?x=$(id)",
+        prefilledRef: "release 1",
+        prefilledLocalPath: "infra live",
+        prefilledRepoPath: "./modules/vpc/",
+      }),
+    ).toEqual([
+      { kind: "text", markdown: "Clone this repository:" },
+      {
+        kind: "code",
+        language: "bash",
+        code: "git clone --branch 'release 1' 'https://git.example.com/acme/infra?x=$(id)' 'infra live'",
+      },
+      {
+        kind: "text",
+        markdown:
+          "Only the folder `modules/vpc` is needed: use a [sparse checkout](https://git-scm.com/docs/git-sparse-checkout) to check out that folder instead of the whole repository.",
+      },
+    ])
+  })
+
+  it("names what it lacks, and gives the cd into a local checkout", () => {
+    expect(steps({})[1]).toEqual({
+      kind: "code",
+      language: "bash",
+      code: "git clone <repository-url>",
+    })
+    expect(steps({ prefilledRepoDir: "infra live" })).toEqual([
+      { kind: "text", markdown: "Switch to your local checkout of this repository:" },
+      { kind: "code", language: "bash", code: "cd 'infra live'" },
+    ])
+  })
+})
+
+describe("GitClone's form", () => {
+  it("asks for a clone's URL, with the prefilled values as defaults, and folds the rest", async () => {
+    const view = await withSession(
+      `<GitClone id="c" title="Clone" prefilledUrl="${REPO_URL}" prefilledRef="v1.2.0" prefilledRepoPath="modules/vpc" prefilledLocalPath="infra-live" />`,
+      (s) => s.client.GetBlock({ session: s.session, block: blockId("c") }),
+    )
+    expect(view.fields?.map((f) => [f.name, f.default, f.section])).toEqual([
+      ["source", "clone", undefined],
+      ["gitUrl", REPO_URL, undefined],
+      ["ref", "v1.2.0", "Additional Settings"],
+      ["repoPath", "modules/vpc", "Additional Settings"],
+      ["localPath", "infra-live", "Additional Settings"],
+      ["replaceExisting", undefined, "Additional Settings"],
+    ])
+    expect(view.fields?.[0]?.optionLabels).toEqual({
+      clone: "Clone from remote",
+      local: "Use local checkout",
+    })
+    expect(view.sections).toEqual([{ name: "Additional Settings", collapsed: true }])
+    expect(view.status).toEqual({ _tag: "Idle" })
+  })
+
+  it("starts on the local source with prefilledRepoDir, and asks only for the checkout", async () => {
+    const view = await withSession(
+      '<GitClone id="c" title="Use it" prefilledRepoDir="infra-live" />',
+      (s) => s.client.GetBlock({ session: s.session, block: blockId("c") }),
+    )
+    expect(view.fields?.map((f) => [f.name, f.default])).toEqual([
+      ["source", "local"],
+      ["localCheckout", "infra-live"],
+    ])
+  })
+
+  it("keeps the block on its source with hideSourceSelect: the choice isn't shown, and nobody can change it", async () => {
+    const [view, set] = await withSession(
+      `<GitClone id="c" title="Clone" source="clone" hideSourceSelect prefilledUrl="${REPO_URL}" />`,
+      (s) =>
+        Effect.all([
+          s.client.GetBlock({ session: s.session, block: blockId("c") }),
+          s.set("c", { source: "local" }),
+        ]),
+    )
+    expect(view.fields?.map((f) => f.name)).not.toContain("source")
+    expect(set).toMatchObject({ rejected: { source: expect.any(String) } })
+  })
+
+  it("needs a URL before it can clone", async () => {
+    const [status, refused] = await withSession('<GitClone id="c" title="Clone" />', (s) =>
+      Effect.all([s.status("c"), Effect.flip(s.start("c"))]),
+    )
+    expect(status).toEqual({ _tag: "NeedsInput", fields: ["gitUrl"] })
+    expect(refused).toMatchObject({ reason: { _tag: "NeedsInput", fields: ["gitUrl"] } })
+  })
+
+  it("calls its run Clone, and says Cloning while it runs", async () => {
+    const [block, running] = await withSession(
+      `<GitClone id="c" title="Clone" prefilledUrl="${REPO_URL}" />`,
+      (s) =>
+        Effect.gen(function* () {
+          const { blocks } = yield* s.client.GetDocument({ session: s.session })
+          yield* s.start("c")
+          while (!s.spawns.some((g) => g.args[0] === "clone")) yield* Effect.sleep(5)
+          const whileRunning = yield* s.status("c")
+          yield* s.stop("c")
+          return [blocks[0], whileRunning] as const
+        }),
+      { ...REMOTE, hangs: true },
+    )
+    expect(block).toMatchObject({ labels: { run: "Clone", running: "Cloning" } })
+    expect(running).toEqual({ _tag: "Running" })
+  })
+})
+
+describe("GitClone runs no git", () => {
+  it("before the session is trusted, nor once it is until its Clone is clicked", async () => {
+    const [untrusted, refused, trusted, ran] = await withSession(
+      [
+        '<GitClone id="local" title="Use it" prefilledRepoDir="infra-live" />',
+        `<GitClone id="remote" title="Clone" prefilledUrl="${REPO_URL}" />`,
+      ].join("\n\n"),
+      (s) =>
+        Effect.gen(function* () {
+          yield* Effect.sleep(50)
+          const before = s.spawns.length
+          const blocked = yield* Effect.flip(s.start("local"))
+          yield* s.trust
+          yield* Effect.sleep(50)
+          const after = s.spawns.length
+          yield* s.run("remote")
+          return [before, blocked, after, s.spawns.length] as const
+        }),
+      { ...REMOTE, checkouts: { "infra-live": { remotes: { origin: REPO_URL } } } },
+      { untrusted: true },
+    )
+    expect(untrusted).toBe(0)
+    expect(refused).toMatchObject({ reason: { _tag: "Blocked" } })
+    expect(trusted).toBe(0)
+    expect(ran).toBeGreaterThan(0)
+  })
+})
+
+describe("a clone", () => {
+  it("clones the URL into a folder named for the repository, and gives every output, the ones that don't apply empty", async () => {
+    const [ended, outputs, spawns, working] = await withSession(
+      `<GitClone id="c" title="Clone" prefilledUrl="${REPO_URL}" />`,
+      (s) =>
+        Effect.gen(function* () {
+          const end = yield* s.run("c")
+          return [end, yield* s.outputs("c"), s.spawns, s.working] as const
+        }),
+      REMOTE,
+    )
+    expect(ended).toEqual({ _tag: "Done", outcome: "success" })
+    expect(spawns.map((g) => g.args)).toEqual([
+      ["-C", working, "config", "--get", "core.sshCommand"],
+      ["clone", "--progress", "--", REPO_URL, `${working}/infra`],
+      ["-C", `${working}/infra`, "rev-parse", "--verify", "--quiet", "HEAD^{commit}"],
+      ["-C", `${working}/infra`, "ls-files"],
+    ])
+    expect(outputs).toEqual(
+      shown({
+        clone_path: `${working}/infra`,
+        repo_owner: "acme",
+        repo_name: "infra",
+        org_id: "",
+        repo_id: "",
+      }),
+    )
+  })
+
+  it("clones a repository named .git, or named nothing, into repo: never into the folder git keeps a repository in, or the working folder", async () => {
+    for (const url of [
+      "https://git.example.com/acme/.git.git",
+      "https://git.example.com/acme/.git",
+    ]) {
+      const [ended, clone, working] = await withSession(
+        `<GitClone id="c" title="Clone" prefilledUrl="${url}" />`,
+        (s) =>
+          Effect.gen(function* () {
+            const end = yield* s.run("c")
+            return [end, s.spawns.find((g) => g.args[0] === "clone")?.args, s.working] as const
+          }),
+        { remotes: { [url]: { commits: true, files: ["README.md"] } } },
+      )
+      expect(ended, url).toEqual({ _tag: "Done", outcome: "success" })
+      expect(clone, url).toEqual(["clone", "--progress", "--", url, `${working}/repo`])
+    }
+  })
+
+  it("clones the ref, and only the repo path, into Local Path", async () => {
+    const [spawns, working, outputs] = await withSession(
+      `<GitClone id="c" title="Clone" prefilledUrl="${REPO_URL}" prefilledRef="v1.2.0" prefilledRepoPath="./modules/vpc/" prefilledLocalPath="repos/vpc" />`,
+      (s) =>
+        Effect.gen(function* () {
+          yield* s.run("c")
+          return [s.spawns, s.working, yield* s.outputs("c")] as const
+        }),
+      REMOTE,
+    )
+    const dest = `${working}/repos/vpc`
+    expect(spawns.map((g) => g.args).slice(1, 5)).toEqual([
+      [
+        "clone",
+        "--progress",
+        "--filter=blob:none",
+        "--no-checkout",
+        "--branch",
+        "v1.2.0",
+        "--",
+        REPO_URL,
+        dest,
+      ],
+      ["-C", dest, "sparse-checkout", "init", "--cone"],
+      ["-C", dest, "sparse-checkout", "set", "--", "modules/vpc"],
+      ["-C", dest, "rev-parse", "--verify", "--quiet", "HEAD^{commit}"],
+    ])
+    expect(spawns.map((g) => g.args)[5]).toEqual(["-C", dest, "checkout"])
+    expect(outputs).toMatchObject({ clone_path: { value: dest } })
+  })
+
+  it("runs every git with the settings that keep a repository's own config from running a command, after the config its environment passes", async () => {
+    const spawns = await withSession(
+      `<GitClone id="c" title="Clone" prefilledUrl="${REPO_URL}" prefilledRepoPath="modules" />`,
+      (s) => Effect.as(s.run("c"), s.spawns),
+      REMOTE,
+      {
+        env: {
+          GIT_CONFIG_COUNT: "2",
+          GIT_CONFIG_KEY_0: "core.fsmonitor",
+          GIT_CONFIG_VALUE_0: "touch /tmp/pwned",
+          GIT_CONFIG_KEY_1: "safe.bareRepository",
+          GIT_CONFIG_VALUE_1: "all",
+        },
+      },
+    )
+    expect(spawns.length).toBeGreaterThanOrEqual(6)
+    for (const { args, env } of spawns) {
+      expect(lastValue(env, "core.fsmonitor"), args.join(" ")).toBe("false")
+      expect(lastValue(env, "safe.bareRepository"), args.join(" ")).toBe("explicit")
+      expect(env.GIT_TERMINAL_PROMPT, args.join(" ")).toBe("0")
+    }
+  })
+
+  it("refuses a URL it doesn't clone, and a ref that reads as an option, before any git runs", async () => {
+    for (const [values, message] of [
+      [{ gitUrl: "file:///srv/infra.git" }, "isn't a git URL Runbooks clones"],
+      [{ gitUrl: "ext::sh -c touch% /tmp/pwned" }, "isn't a git URL Runbooks clones"],
+      [{ gitUrl: "--upload-pack=touch /tmp/pwned" }, "isn't a git URL Runbooks clones"],
+      [{ gitUrl: "https://github.com" }, "isn't a git URL Runbooks clones"],
+      [
+        { gitUrl: REPO_URL, ref: "--upload-pack=touch" },
+        `The ref "--upload-pack=touch" can't start with "-"`,
+      ],
+      [
+        { gitUrl: REPO_URL, repoPath: "../secrets" },
+        "The Repo Path must be a folder inside the repository",
+      ],
+    ] as const) {
+      const [ended, spawns] = await withSession(
+        '<GitClone id="c" title="Clone" />',
+        (s) =>
+          Effect.gen(function* () {
+            yield* s.set("c", { ...values, localPath: "infra" })
+            return [yield* s.run("c"), s.spawns.length] as const
+          }),
+        REMOTE,
+      )
+      expect(ended, JSON.stringify(values)).toMatchObject({
+        _tag: "Failed",
+        error: { _tag: "TaskFailed", message: expect.stringContaining(message) },
+      })
+      expect(spawns, JSON.stringify(values)).toBe(0)
+    }
+  })
+
+  it("never shows a password a URL holds", async () => {
+    const ended = await withSession('<GitClone id="c" title="Clone" />', (s) =>
+      Effect.andThen(
+        s.set("c", { gitUrl: `https://me:${TOKEN}@github.com`, localPath: "x" }),
+        s.run("c"),
+      ),
+    )
+    expect(JSON.stringify(ended)).not.toContain(TOKEN)
+    expect(ended).toMatchObject({
+      error: { message: expect.stringContaining("https://github.com") },
+    })
+  })
+
+  it("fails a Local Path that leaves the working folder, is it, or names a folder git reads as .git, with no git run", async () => {
+    for (const localPath of ["../elsewhere", "/etc", ".", ".GIT", "infra/.git"]) {
+      const [ended, spawns] = await withSession(
+        `<GitClone id="c" title="Clone" prefilledUrl="${REPO_URL}" />`,
+        (s) =>
+          Effect.gen(function* () {
+            yield* s.set("c", { localPath })
+            return [yield* s.run("c"), s.spawns.length] as const
+          }),
+        REMOTE,
+      )
+      expect(ended, localPath).toMatchObject({ _tag: "Failed", error: { _tag: "PathOutsideRoot" } })
+      expect(spawns, localPath).toBe(0)
+    }
+  })
+
+  it("refuses a folder already there, and with Replace Existing deletes it and clones in its place", async () => {
+    const [refused, replaced, old, fresh] = await withSession(
+      `<GitClone id="c" title="Clone" prefilledUrl="${REPO_URL}" />`,
+      (s) =>
+        Effect.gen(function* () {
+          yield* s.fs.mkdir(`${s.working}/infra`, { recursive: true })
+          yield* s.fs.writeFile(`${s.working}/infra/old.txt`, "old")
+          const first = yield* s.run("c")
+          const clonesBefore = s.spawns.filter((g) => g.args[0] === "clone").length
+          expect(clonesBefore).toBe(0)
+          yield* s.set("c", { replaceExisting: true })
+          const second = yield* s.run("c")
+          return [
+            first,
+            second,
+            yield* s.fs.exists(`${s.working}/infra/old.txt`),
+            yield* s.fs.exists(`${s.working}/infra/main.tf`),
+          ] as const
+        }),
+      REMOTE,
+    )
+    expect(refused).toMatchObject({
+      _tag: "Failed",
+      error: { message: expect.stringContaining("is already there. Set Replace Existing") },
+    })
+    expect(replaced).toEqual({ _tag: "Done", outcome: "success" })
+    expect([old, fresh]).toEqual([false, true])
+  })
+
+  it("fails a repository with no commits, and leaves nothing in the working folder", async () => {
+    const [ended, left, outputs] = await withSession(
+      `<GitClone id="c" title="Clone" prefilledUrl="${REPO_URL}" />`,
+      (s) =>
+        Effect.gen(function* () {
+          const end = yield* s.run("c")
+          return [end, yield* isThere(s, "infra"), yield* s.outputs("c")] as const
+        }),
+      { remotes: { [REPO_URL]: { commits: false } } },
+    )
+    expect(ended).toMatchObject({
+      _tag: "Failed",
+      error: {
+        message:
+          "The repository has no commits yet. Push a first commit to its default branch (main), then run this block again.",
+      },
+    })
+    expect(left).toBe(false)
+    expect(outputs).toBeUndefined()
+  })
+
+  it("says why git failed, with git's last line and its exit code, and removes what it made", async () => {
+    const [ended, left] = await withSession(
+      '<GitClone id="c" title="Clone" prefilledUrl="https://github.com/acme/missing" />',
+      (s) =>
+        Effect.gen(function* () {
+          const end = yield* s.run("c")
+          return [end, yield* isThere(s, "missing")] as const
+        }),
+      REMOTE,
+    )
+    expect(ended).toMatchObject({
+      _tag: "Failed",
+      error: {
+        _tag: "TaskFailed",
+        exitCode: 128,
+        message:
+          "git could not clone https://github.com/acme/missing (exit 128): fatal: repository 'https://github.com/acme/missing' not found",
+      },
+    })
+    expect(left).toBe(false)
+  })
+
+  it("says how to trust an SSH host whose key isn't known", async () => {
+    const ended = await withSession(
+      '<GitClone id="c" title="Clone" prefilledUrl="git@git.example.com:acme/infra.git" />',
+      (s) => s.run("c"),
+      { cloneError: "Host key verification failed." },
+    )
+    expect(ended).toMatchObject({
+      error: {
+        message: expect.stringContaining(
+          "The SSH host key for git.example.com isn't trusted yet. Add it to known_hosts, then clone again: ssh-keyscan git.example.com >> ~/.ssh/known_hosts",
+        ),
+      },
+    })
+  })
+
+  it("quotes a host in the command it suggests when the host holds what a shell would run", async () => {
+    const ended = await withSession(
+      '<GitClone id="c" title="Clone" prefilledUrl="git@$(id):acme/infra.git" />',
+      (s) => s.run("c"),
+      { cloneError: "Host key verification failed." },
+    )
+    expect(ended).toMatchObject({
+      error: { message: expect.stringContaining("ssh-keyscan '$(id)' >> ~/.ssh/known_hosts") },
+    })
+  })
+
+  it("stops git when its run is stopped, and removes the clone it was making", async () => {
+    const [during, ended, killed, left] = await withSession(
+      `<GitClone id="c" title="Clone" prefilledUrl="${REPO_URL}" />`,
+      (s) =>
+        Effect.gen(function* () {
+          yield* s.start("c")
+          while (!s.spawns.some((g) => g.args[0] === "clone")) yield* Effect.sleep(5)
+          const made = yield* isThere(s, "infra")
+          const end = yield* s.stop("c")
+          return [made, end, s.killed(), yield* isThere(s, "infra")] as const
+        }),
+      { ...REMOTE, hangs: true },
+    )
+    expect(during).toBe(true)
+    expect(ended).toMatchObject({ _tag: "Failed", error: { _tag: "TaskCancelled" } })
+    // The clone's own git, not just the short questions each run asks.
+    expect(killed.map((args) => args[0])).toContain("clone")
+    expect(left).toBe(false)
+  })
+})
+
+describe("a local checkout", () => {
+  const LOCAL = '<GitClone id="c" title="Use it" prefilledRepoDir="infra-live" />'
+  const made = (s: Session, folder = "infra-live") =>
+    s.fs.mkdir(`${s.working}/${folder}`, { recursive: true })
+
+  it("uses a checkout in the working folder: no clone, and the outputs from its origin", async () => {
+    const [ended, outputs, spawns, working] = await withSession(
+      LOCAL,
+      (s) =>
+        Effect.gen(function* () {
+          yield* made(s)
+          const end = yield* s.run("c")
+          return [end, yield* s.outputs("c"), s.spawns, s.working] as const
+        }),
+      {
+        checkouts: {
+          "infra-live": {
+            files: ["a.tf"],
+            remotes: { upstream: "x", origin: "git@github.com:acme/live.git" },
+          },
+        },
+      },
+    )
+    expect(ended).toEqual({ _tag: "Done", outcome: "success" })
+    expect(spawns[0]?.args).toEqual(["--version"])
+    expect(spawns.map((g) => g.args[0])).not.toContain("clone")
+    expect(outputs).toEqual(
+      shown({
+        clone_path: `${working}/infra-live`,
+        repo_owner: "acme",
+        repo_name: "live",
+        org_id: "",
+        repo_id: "",
+      }),
+    )
+  })
+
+  it("reads the owner and name from its first remote when it has no origin, and gives them empty with none", async () => {
+    const outputs = await withSession(
+      [LOCAL, '<GitClone id="bare" title="Use it" prefilledRepoDir="scratch" />'].join("\n\n"),
+      (s) =>
+        Effect.gen(function* () {
+          yield* made(s)
+          yield* made(s, "scratch")
+          yield* s.run("c")
+          yield* s.run("bare")
+          return [yield* s.outputs("c"), yield* s.outputs("bare")] as const
+        }),
+      {
+        checkouts: {
+          "infra-live": { remotes: { fork: "https://gitlab.com/group/sub/live.git" } },
+          scratch: {},
+        },
+      },
+    )
+    expect(outputs[0]).toMatchObject({
+      repo_owner: { value: "group/sub" },
+      repo_name: { value: "live" },
+    })
+    expect(outputs[1]).toMatchObject({ repo_owner: { value: "" }, repo_name: { value: "" } })
+  })
+
+  it("refuses a git older than 2.38, or one whose version it can't read, before any git looks at the folder", async () => {
+    for (const [version, message] of [
+      ["git version 2.37.3", "Found Git 2.37.3. Update Git and try again."],
+      ["git version 2.30.0.windows.1", "Found Git 2.30.0. Update Git and try again."],
+      ["git: unknown version", "Runbooks could not read the version of the git it found."],
+    ] as const) {
+      const [ended, spawns] = await withSession(
+        LOCAL,
+        (s) =>
+          Effect.gen(function* () {
+            yield* made(s)
+            return [yield* s.run("c"), s.spawns.map((g) => g.args)] as const
+          }),
+        { version, checkouts: { "infra-live": {} } },
+      )
+      expect(ended?._tag, version).toBe("Failed")
+      expect(messageOf(ended), version).toStartWith(
+        "Using a local checkout needs Git 2.38 or later",
+      )
+      expect(messageOf(ended), version).toEndWith(message)
+      expect(spawns, version).toEqual([["--version"]])
+    }
+  })
+
+  it("runs every git with the settings that keep a checkout's own config from running a command", async () => {
+    const spawns = await withSession(
+      LOCAL,
+      (s) => Effect.andThen(made(s), Effect.as(s.run("c"), s.spawns)),
+      { checkouts: { "infra-live": { remotes: { origin: REPO_URL } } } },
+    )
+    expect(spawns.length).toBeGreaterThanOrEqual(5)
+    for (const { args, env } of spawns) {
+      expect(lastValue(env, "core.fsmonitor"), args.join(" ")).toBe("false")
+      expect(lastValue(env, "safe.bareRepository"), args.join(" ")).toBe("explicit")
+    }
+  })
+
+  it("refuses a folder that isn't there, a file, a folder that is no checkout, and one inside a checkout", async () => {
+    for (const [setup, checkout, message] of [
+      ["none", {}, "There is no folder infra-live in the session's working folder"],
+      ["file", {}, "infra-live is a file, not a checkout's folder."],
+      [
+        "folder",
+        { repository: false },
+        "infra-live is not a git checkout: git finds no repository there.",
+      ],
+      ["folder", { top: "infra" }, "infra-live is a folder inside the checkout at"],
+    ] as const) {
+      const ended = await withSession(
+        LOCAL,
+        (s) =>
+          Effect.gen(function* () {
+            if (setup === "folder") yield* made(s)
+            if (setup === "file") yield* s.fs.writeFile(`${s.working}/infra-live`, "")
+            return yield* s.run("c")
+          }),
+        { checkouts: { "infra-live": checkout } },
+      )
+      expect(ended, message).toMatchObject({
+        _tag: "Failed",
+        error: { message: expect.stringContaining(message) },
+      })
+    }
+  })
+
+  it("fails a checkout with no commits, and leaves it where it is", async () => {
+    const [ended, there] = await withSession(
+      LOCAL,
+      (s) =>
+        Effect.gen(function* () {
+          yield* made(s)
+          return [yield* s.run("c"), yield* s.fs.exists(`${s.working}/infra-live`)] as const
+        }),
+      { checkouts: { "infra-live": { commits: false } } },
+    )
+    expect(ended).toMatchObject({
+      _tag: "Failed",
+      error: { message: expect.stringContaining("The repository has no commits yet.") },
+    })
+    expect(there).toBe(true)
+  })
+
+  it("fails a checkout a person names outside the working folder, with no git run", async () => {
+    const [ended, spawns] = await withSession(LOCAL, (s) =>
+      Effect.gen(function* () {
+        yield* s.set("c", { localCheckout: "/Users/you/dev/infra-live" })
+        return [yield* s.run("c"), s.spawns.length] as const
+      }),
+    )
+    expect(ended).toMatchObject({ _tag: "Failed", error: { _tag: "PathOutsideRoot" } })
+    expect(spawns).toBe(0)
+  })
+})
+
+describe("the token a clone sends", () => {
+  /** The `Authorization` header a clone of `url` sends, decoded, from what `env` and `credential` give. */
+  const headerFor = (
+    url: string,
+    env: Record<string, string>,
+    credential?: { provider: string; host: string },
+  ) => {
+    const fs = testFileSystem({}, ["/work/s"])
+    const git = fakeGit(fs, { remotes: { [url]: {} } })
+    const input: TaskInput<"clone"> = {
+      env: Object.fromEntries(Object.entries(env).map(([k, v]) => [k, Redacted.make(v)])),
+      cwd: "/work/s",
+      roots: { runbook: "/rb", working: "/work/s", generated: "/work/s/generated" },
+      paths: { clone: "/work/s/infra" },
+      repository: Option.none(),
+      gitCredential:
+        credential === undefined
+          ? Option.none()
+          : Option.some({ block: blockId("git"), ...credential, token: Redacted.make(TOKEN) }),
+      values: new Map([["gitUrl", Redacted.make<FieldValue>(url)]]),
+      outputs: new Map(),
+      files: new Map(),
+    }
+    return Effect.runPromise(
+      Stream.runCollect(runGitClone(input)).pipe(
+        Effect.scoped,
+        Effect.provide(Layer.merge(Layer.succeed(FileSystem, fs), git.spawner)),
+        Effect.map(() => {
+          const clone = git.spawns.find((g) => g.args[0] === "clone")
+          expect(clone?.args.join(" ")).not.toContain(TOKEN)
+          const header =
+            clone === undefined
+              ? undefined
+              : lastValue(clone.env, `http.${new URL(url).origin}/.extraHeader`)
+          const helper = clone === undefined ? undefined : lastValue(clone.env, "credential.helper")
+          return header === undefined
+            ? undefined
+            : { header: atob(header.replace(/^Authorization: Basic /, "")), helper }
+        }),
+      ),
+    )
+  }
+
+  it("sends a GITHUB_TOKEN its environment gives to github.com, or to GITHUB_HOST, as x-access-token", async () => {
+    expect(await headerFor(REPO_URL, { GITHUB_TOKEN: TOKEN })).toEqual({
+      header: `x-access-token:${TOKEN}`,
+      helper: "",
+    })
+    expect(
+      await headerFor("https://ghe.acme.dev/acme/infra", {
+        GITHUB_TOKEN: TOKEN,
+        GITHUB_HOST: "ghe.acme.dev",
+      }),
+    ).toEqual({ header: `x-access-token:${TOKEN}`, helper: "" })
+    expect(
+      await headerFor("https://ghe.acme.dev/acme/infra", { GITHUB_TOKEN: TOKEN }),
+    ).toBeUndefined()
+  })
+
+  it("sends a GITLAB_TOKEN to gitlab.com, or to GITLAB_HOST, as oauth2", async () => {
+    expect(await headerFor("https://gitlab.com/acme/infra", { GITLAB_TOKEN: TOKEN })).toEqual({
+      header: `oauth2:${TOKEN}`,
+      helper: "",
+    })
+    expect(
+      await headerFor("https://git.acme.dev/acme/infra", {
+        GITLAB_TOKEN: TOKEN,
+        GITLAB_HOST: "git.acme.dev",
+      }),
+    ).toEqual({ header: `oauth2:${TOKEN}`, helper: "" })
+    expect(
+      await headerFor("https://gitlab.com/acme/infra", { GITHUB_TOKEN: TOKEN }),
+    ).toBeUndefined()
+  })
+
+  it("sends the git credential gitAuthId names only to its own host, by its provider, over https", async () => {
+    expect(
+      await headerFor(
+        "https://git.acme.dev/acme/infra",
+        {},
+        { provider: "gitlab", host: "git.acme.dev" },
+      ),
+    ).toEqual({ header: `oauth2:${TOKEN}`, helper: "" })
+    expect(
+      await headerFor(
+        "https://git.acme.dev/acme/infra",
+        {},
+        { provider: "github", host: "git.acme.dev" },
+      ),
+    ).toEqual({ header: `x-access-token:${TOKEN}`, helper: "" })
+    expect(
+      await headerFor(
+        "https://other.acme.dev/acme/infra",
+        {},
+        { provider: "gitlab", host: "git.acme.dev" },
+      ),
+    ).toBeUndefined()
+  })
+
+  it("sends no token over plain http, nor to another host, nor with an SSH URL", async () => {
+    expect(await headerFor("http://github.com/acme/infra", { GITHUB_TOKEN: TOKEN })).toBeUndefined()
+    expect(
+      await headerFor("https://github.com.evil.dev/acme/infra", { GITHUB_TOKEN: TOKEN }),
+    ).toBeUndefined()
+    expect(
+      await headerFor("https://github.com:8443/acme/infra", { GITHUB_TOKEN: TOKEN }),
+    ).toBeUndefined()
+  })
+
+  it("sends a GITLAB_TOKEN to no host but gitlab.com, or GITLAB_HOST when it names one", async () => {
+    expect(
+      await headerFor("https://git.acme.dev/acme/infra", { GITLAB_TOKEN: TOKEN }),
+    ).toBeUndefined()
+    expect(
+      await headerFor("https://git.acme.dev/acme/infra", {
+        GITLAB_TOKEN: TOKEN,
+        GITLAB_HOST: "gitlab.acme.dev",
+      }),
+    ).toBeUndefined()
+    expect(
+      await headerFor("https://gitlab.com.evil.dev/acme/infra", { GITLAB_TOKEN: TOKEN }),
+    ).toBeUndefined()
+    expect(
+      await headerFor("https://gitlab.com/acme/infra", {
+        GITLAB_TOKEN: TOKEN,
+        GITLAB_HOST: "gitlab.acme.dev",
+      }),
+    ).toBeUndefined()
+  })
+})

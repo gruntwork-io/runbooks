@@ -1,0 +1,16 @@
+version: 1
+settings:
+  use_temp_working_dir: true
+  timeout: 1m
+tests:
+  - name: untrusted-folders
+    steps:
+      - block: plant
+        expect: success
+      - block: planted
+        expect: success
+        assertions:
+          - type: file_not_exists
+            path: ../fsmonitor-ran
+      - block: files
+        expect: fail

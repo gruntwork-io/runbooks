@@ -1,0 +1,446 @@
+/**
+ * GitClone's run, with the git Runbooks runs for it. Every git it starts
+ * runs with the run's environment through `gitSpawnEnv`, so a repository's
+ * own config can name no command git runs (`core.fsmonitor=false`), a
+ * folder that only looks like a repository is never opened as one
+ * (`safe.bareRepository=explicit`), and git never waits on a prompt.
+ *
+ * - A clone: the URL is checked first, then the folder it goes in, which
+ *   the engine resolved inside the working folder. A folder already there
+ *   is an error unless Replace Existing is set, which deletes it. The clone
+ *   is one `git clone`, or a sparse clone of one folder in several steps
+ *   (`buildCloneSteps`), each streaming git's progress to the log.
+ * - A local checkout: Git 2.38 or later, before any git runs in the
+ *   folder, since an older git ignores `safe.bareRepository`. The folder
+ *   must be the checkout's top folder, so the repository the engine
+ *   registers is the checkout.
+ * - Either way, a repository with no commits fails the run, and a folder
+ *   the run made is removed unless the run ends well: a failed, cancelled
+ *   or timed-out clone leaves nothing to replace.
+ */
+import { Effect, Option, Redacted, Ref, Stream } from "effect"
+import {
+  type RunEnv,
+  type TaskEvent,
+  TaskFailed,
+  type TaskInput,
+} from "@runbooks/blocks-core/contract"
+import { buildCloneSteps, normalizeRepoPath } from "@runbooks/core/domain/git/cloneSteps"
+import {
+  SAFE_BARE_REPOSITORY_GIT_VERSION,
+  gitSpawnEnv,
+  resolveSshCommand,
+} from "@runbooks/core/domain/git/env"
+import { DEFAULT_GITHUB_HOST, tryNormalizeGitHubHost } from "@runbooks/core/domain/git/github-host"
+import { tryNormalizeGitLabHost } from "@runbooks/core/domain/git/gitlab-host"
+import { gitRemoteOwnerRepo, parseGitRemoteUrl } from "@runbooks/core/domain/git/remote-url"
+import {
+  gitCredentialUsername,
+  stripUrlCredentials,
+  withGitHttpAuth,
+} from "@runbooks/core/domain/git/url"
+import {
+  compareVersions,
+  extractVersion,
+  parseVersion,
+} from "@runbooks/core/domain/prerequisites/version"
+import { shellQuote } from "@runbooks/core/domain/exec/blockEnv"
+import { LIMITS } from "@runbooks/core/protocol"
+import { FileSystem } from "@runbooks/core/services/FileSystem"
+import {
+  collectOutput,
+  linesCut,
+  ProcessSpawner,
+  wholeLines,
+} from "@runbooks/core/services/ProcessSpawner"
+import { FIELD, isSet, sourceOf, textOf } from "./fields.ts"
+
+/**
+ * Its outputs, always given: `clone_path` the repository's folder,
+ * `repo_owner` and `repo_name` read from its URL or remote, `""` when they
+ * can't be, and `org_id` and `repo_id`, `""` until a run can ask GitHub.
+ */
+export const OUTPUTS = {
+  clone_path: { sensitive: false },
+  repo_owner: { sensitive: false },
+  repo_name: { sensitive: false },
+  org_id: { sensitive: false },
+  repo_id: { sensitive: false },
+} as const
+
+type OutputKey = keyof typeof OUTPUTS
+type Event = TaskEvent<OutputKey>
+type GitEnv = Record<string, string | undefined>
+
+/** The GitLab host a `GITLAB_TOKEN` is for when `GITLAB_HOST` doesn't say. */
+const DEFAULT_GITLAB_HOST = "gitlab.com"
+
+/** How long a short git query (a version, a root, a remote) may take. */
+const QUERY_TIMEOUT_MS = 30_000
+
+const failed = (message: string) => new TaskFailed({ message })
+
+const revealed = (env: RunEnv): Record<string, string> =>
+  Object.fromEntries(Object.entries(env).map(([name, value]) => [name, Redacted.value(value)]))
+
+const log = (line: string): Event => ({ _tag: "Log", stream: "stdout", line })
+
+/**
+ * A git command that streams what it prints to the log, and fails the run
+ * if git exits other than 0, with git's last line on standard error. Git
+ * is stopped, with what it started, when the run is.
+ */
+const gitStep = (
+  args: ReadonlyArray<string>,
+  env: GitEnv,
+  what: string,
+  hint: (stderr: string) => string = () => "",
+): Stream.Stream<Event, TaskFailed, ProcessSpawner> =>
+  Stream.unwrap(
+    Effect.gen(function* () {
+      const spawner = yield* ProcessSpawner
+      const lastError = yield* Ref.make("")
+      const running = yield* Effect.acquireRelease(
+        spawner.spawn("git", [...args], { env }),
+        (spawned) => spawned.kill,
+      ).pipe(
+        Effect.mapError(() =>
+          failed(`Runbooks could not start git to ${what}. Install Git and try again.`),
+        ),
+      )
+      const lines = Stream.mapEffect(linesCut(running.output, LIMITS.maxLogLineLength), (cut) =>
+        Effect.as(
+          cut.source === "stderr" && cut.line.trim() !== ""
+            ? Ref.set(lastError, cut.line.trim())
+            : Effect.void,
+          {
+            _tag: "Log",
+            stream: cut.source === "stdout" ? "stdout" : "stderr",
+            line: cut.line,
+            cut: cut.cut,
+          } satisfies Event,
+        ),
+      )
+      const end = Stream.unwrap(
+        Effect.gen(function* () {
+          const code = yield* running.exitCode
+          if (code === 0) return Stream.empty
+          const stderr = yield* Ref.get(lastError)
+          return Stream.fail(
+            new TaskFailed({
+              message: `git could not ${what} (exit ${code})${stderr ? `: ${stderr}` : "."}${hint(stderr)}`,
+              exitCode: code,
+            }),
+          )
+        }),
+      )
+      return Stream.concat(lines, end)
+    }),
+  )
+
+/** What a short git command printed on standard output, by line, and how it exited. */
+const gitQuery = (args: ReadonlyArray<string>, env: GitEnv) =>
+  Effect.gen(function* () {
+    const spawner = yield* ProcessSpawner
+    const proc = yield* spawner.spawn("git", [...args], { env })
+    const { exitCode, lines } = yield* collectOutput(proc, QUERY_TIMEOUT_MS)
+    return {
+      exitCode,
+      stdout: lines.filter((l) => l.source === "stdout").map((l) => l.line.trim()),
+    }
+  })
+
+/** How many files the repository tracks, counted as git lists them, none held. */
+const trackedFiles = (folder: string, env: GitEnv) =>
+  Effect.gen(function* () {
+    const spawner = yield* ProcessSpawner
+    const proc = yield* spawner.spawn("git", ["-C", folder, "ls-files"], { env })
+    return yield* Stream.runFold(
+      wholeLines(proc.output),
+      () => 0,
+      (count, line) => (line.source === "stdout" && line.line !== "" ? count + 1 : count),
+    ).pipe(Effect.ensuring(proc.kill))
+  }).pipe(Effect.orElseSucceed(() => undefined))
+
+/** Whether HEAD names a commit: false for a repository nobody has pushed to. */
+const hasCommits = (folder: string, env: GitEnv) =>
+  gitQuery(["-C", folder, "rev-parse", "--verify", "--quiet", "HEAD^{commit}"], env).pipe(
+    Effect.map(({ exitCode }) => exitCode === 0),
+    Effect.mapError(() => failed(`Runbooks could not ask git about ${folder}.`)),
+  )
+
+/** The failure for a repository with no commits, naming the branch its HEAD waits for. */
+const noCommits = (folder: string, env: GitEnv) =>
+  Effect.gen(function* () {
+    const branch = yield* gitQuery(["-C", folder, "branch", "--show-current"], env).pipe(
+      Effect.map(({ exitCode, stdout }) =>
+        exitCode === 0 ? stdout.find((l) => l !== "") : undefined,
+      ),
+      Effect.orElseSucceed(() => undefined),
+    )
+    return failed(
+      `The repository has no commits yet. Push a first commit to its default branch${branch ? ` (${branch})` : ""}, then run this block again.`,
+    )
+  })
+
+/** Owner and name, `""` each when `url` names none. */
+const ownerAndName = (url: string | undefined) => {
+  const parsed = url === undefined ? undefined : gitRemoteOwnerRepo(url)
+  return { repo_owner: parsed?.owner ?? "", repo_name: parsed?.repo ?? "" }
+}
+
+const outputEvents = (outputs: Readonly<Record<OutputKey, string>>): ReadonlyArray<Event> =>
+  (Object.keys(OUTPUTS) as ReadonlyArray<OutputKey>).map((key) => ({
+    _tag: "Output",
+    key,
+    value: outputs[key],
+  }))
+
+/** A URL a clone takes: http(s) or the scp-like `user@host:path`, naming an owner and a repository. */
+const isCloneUrl = (url: string): boolean => {
+  const remote = parseGitRemoteUrl(url)
+  if (remote === undefined) return false
+  const allowed = remote.scpLike
+    ? remote.user !== undefined
+    : remote.scheme === "https" || remote.scheme === "http"
+  return allowed && gitRemoteOwnerRepo(url) !== undefined
+}
+
+/**
+ * The token the clone sends, and as whom, for an https `url`: the git
+ * credential the block names, if it is for the URL's host; else a
+ * `GITHUB_TOKEN` for `GITHUB_HOST` (github.com when unset) or a
+ * `GITLAB_TOKEN` for `GITLAB_HOST` (gitlab.com when unset), from the run's
+ * environment. The provider decides the user name, never the host.
+ */
+const tokenFor = (url: string, input: TaskInput<"clone">) => {
+  const remote = parseGitRemoteUrl(url)
+  if (remote === undefined || remote.scpLike || remote.scheme !== "https") return undefined
+  const host = remote.host
+  const named = Option.getOrUndefined(input.gitCredential)
+  if (named !== undefined && (named.provider === "github" || named.provider === "gitlab")) {
+    const bound =
+      named.provider === "github"
+        ? tryNormalizeGitHubHost(named.host)
+        : tryNormalizeGitLabHost(named.host)
+    if (bound === host)
+      return { token: Redacted.value(named.token), username: gitCredentialUsername(named.provider) }
+  }
+  const env = input.env
+  const github = env.GITHUB_TOKEN === undefined ? "" : Redacted.value(env.GITHUB_TOKEN)
+  const githubHost =
+    env.GITHUB_HOST === undefined
+      ? DEFAULT_GITHUB_HOST
+      : tryNormalizeGitHubHost(Redacted.value(env.GITHUB_HOST))
+  if (github !== "" && githubHost === host)
+    return { token: github, username: gitCredentialUsername("github") }
+  const gitlab = env.GITLAB_TOKEN === undefined ? "" : Redacted.value(env.GITLAB_TOKEN)
+  const gitlabHost =
+    env.GITLAB_HOST === undefined
+      ? DEFAULT_GITLAB_HOST
+      : tryNormalizeGitLabHost(Redacted.value(env.GITLAB_HOST))
+  if (gitlab !== "" && gitlabHost === host)
+    return { token: gitlab, username: gitCredentialUsername("gitlab") }
+  return undefined
+}
+
+/** A word of a command a person is told to run: as written when it is a host name, port or address, else quoted. */
+const shellWord = (word: string): string =>
+  /^[A-Za-z0-9._:-]+$/.test(word) ? word : shellQuote(word)
+
+/**
+ * ssh's "Host key verification failed." gives no remedy, so the failure
+ * says how to trust the host, as today's app does. The URL's host is
+ * whatever was typed, so the command quotes it.
+ */
+const hostKeyHint = (url: string) => (stderr: string) => {
+  if (!/host key verification failed/i.test(stderr)) return ""
+  const remote = parseGitRemoteUrl(url)
+  const target = remote?.hostname
+    ? `${remote.port ? `-p ${shellWord(remote.port)} ` : ""}${shellWord(remote.hostname.replace(/^\[(.*)\]$/, "$1"))}`
+    : "<host>"
+  return ` The SSH host key for ${remote?.host || "<host>"} isn't trusted yet. Add it to known_hosts, then clone again: ssh-keyscan ${target} >> ~/.ssh/known_hosts`
+}
+
+/**
+ * Removes `folder` when the run's scope closes, unless `kept` says the run
+ * ended well. It runs after the git the run started has stopped, since
+ * the scope releases what it acquired last first.
+ */
+const removeUnlessKept = (folder: string, kept: Ref.Ref<boolean>) =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem
+    yield* Effect.addFinalizer(() =>
+      Effect.flatMap(Ref.get(kept), (keep) =>
+        keep ? Effect.void : Effect.ignore(fs.rm(folder, { recursive: true, force: true })),
+      ),
+    )
+  })
+
+const clone = (
+  input: TaskInput<"clone">,
+): Stream.Stream<Event, TaskFailed, FileSystem | ProcessSpawner> =>
+  Stream.unwrap(
+    Effect.gen(function* () {
+      const url = textOf(input.values, FIELD.gitUrl)
+      const shown = stripUrlCredentials(url)
+      if (!isCloneUrl(url))
+        return yield* failed(
+          `${shown ? `"${shown}"` : "The Git URL"} isn't a git URL Runbooks clones: use https://host/owner/repo or git@host:owner/repo.git.`,
+        )
+      const ref = textOf(input.values, FIELD.ref)
+      if (ref.startsWith("-"))
+        return yield* failed(`The ref "${ref}" can't start with "-": a git ref never does.`)
+      const repoPath = normalizeRepoPath(textOf(input.values, FIELD.repoPath))
+      if (repoPath._tag === "Failure")
+        return yield* failed(
+          "The Repo Path must be a folder inside the repository, relative to its root, such as modules/vpc: not an absolute path, and with no .. part.",
+        )
+      const folder = input.paths.clone
+      const fs = yield* FileSystem
+      if (yield* fs.exists(folder)) {
+        if (!isSet(input.values, FIELD.replaceExisting))
+          return yield* failed(
+            `${folder} is already there. Set Replace Existing to delete it and clone in its place, or set Local Path to another folder.`,
+          )
+        yield* fs
+          .rm(folder, { recursive: true, force: true })
+          .pipe(
+            Effect.mapError(() =>
+              failed(`Runbooks could not delete ${folder} to clone in its place.`),
+            ),
+          )
+      }
+      const steps = buildCloneSteps(url, folder, {
+        ...(ref ? { ref } : {}),
+        ...(repoPath.success !== undefined ? { repoPath: repoPath.success } : {}),
+      })
+      if (steps._tag === "Failure") return yield* failed(steps.failure.stderr)
+
+      const inherited = revealed(input.env)
+      const sshCommand = yield* resolveSshCommand(inherited, input.roots.working)
+      const auth = tokenFor(url, input)
+      const env = withGitHttpAuth(
+        gitSpawnEnv(inherited, sshCommand),
+        url,
+        auth?.token,
+        auth?.username,
+      )
+      const kept = yield* Ref.make(false)
+      yield* removeUnlessKept(folder, kept)
+
+      const cloned = Stream.concat(
+        Stream.make(
+          log(
+            `Cloning ${shown} into ${folder}${auth ? `, with the token for ${parseGitRemoteUrl(url)?.host}` : ""}`,
+          ),
+        ),
+        Stream.flatMap(
+          Stream.fromIterable(steps.success),
+          (step) =>
+            step.skipIfNoCommits
+              ? Stream.unwrap(
+                  Effect.map(hasCommits(folder, env), (has) =>
+                    has ? gitStep(step.args, env, "check out the repository") : Stream.empty,
+                  ),
+                )
+              : gitStep(step.args, env, `clone ${shown}`, hostKeyHint(url)),
+          { concurrency: 1 },
+        ),
+      )
+      const done = Stream.unwrap(
+        Effect.gen(function* () {
+          if (!(yield* hasCommits(folder, env))) return yield* yield* noCommits(folder, env)
+          const files = yield* trackedFiles(folder, env)
+          yield* Ref.set(kept, true)
+          return Stream.fromIterable([
+            log(`Clone complete${files === undefined ? "" : `: ${files} files`}.`),
+            ...outputEvents({ clone_path: folder, ...ownerAndName(url), org_id: "", repo_id: "" }),
+          ])
+        }),
+      )
+      return Stream.concat(cloned, done)
+    }),
+  )
+
+/** The installed git, if it honours `safe.bareRepository`; else the failure that says why not. */
+const requireSafeGit = (env: GitEnv) =>
+  Effect.gen(function* () {
+    const needs = `Using a local checkout needs Git ${SAFE_BARE_REPOSITORY_GIT_VERSION} or later`
+    const { exitCode, stdout } = yield* gitQuery(["--version"], env).pipe(
+      Effect.mapError(() =>
+        failed(`${needs}, and Runbooks could not run git. Install Git and try again.`),
+      ),
+    )
+    const found = exitCode === 0 ? extractVersion(stdout.join("\n")) : null
+    const version = found === null ? null : parseVersion(found)
+    if (found === null || version === null)
+      return yield* failed(`${needs}, and Runbooks could not read the version of the git it found.`)
+    if (compareVersions(version, parseVersion(SAFE_BARE_REPOSITORY_GIT_VERSION) ?? []) < 0)
+      return yield* failed(
+        `${needs}: older ones ignore the setting that keeps a folder's own config from running commands. Found Git ${found}. Update Git and try again.`,
+      )
+  })
+
+const checkout = (
+  input: TaskInput<"clone">,
+): Stream.Stream<Event, TaskFailed, FileSystem | ProcessSpawner> =>
+  Stream.unwrap(
+    Effect.gen(function* () {
+      const folder = input.paths.clone
+      const written = textOf(input.values, FIELD.localCheckout)
+      const env = gitSpawnEnv(revealed(input.env))
+      // Before any git looks at the folder.
+      yield* requireSafeGit(env)
+      const fs = yield* FileSystem
+      const stat = yield* fs
+        .stat(folder)
+        .pipe(
+          Effect.mapError(() =>
+            failed(`There is no folder ${written} in the session's working folder (${folder}).`),
+          ),
+        )
+      if (!stat.isDirectory) return yield* failed(`${written} is a file, not a checkout's folder.`)
+      const real = yield* fs.realpath(folder).pipe(Effect.orElseSucceed(() => folder))
+      const top = yield* gitQuery(["-C", folder, "rev-parse", "--show-toplevel"], env).pipe(
+        Effect.map(({ exitCode, stdout }) =>
+          exitCode === 0 ? stdout.find((l) => l !== "") : undefined,
+        ),
+        Effect.orElseSucceed(() => undefined),
+      )
+      if (top === undefined)
+        return yield* failed(`${written} is not a git checkout: git finds no repository there.`)
+      const realTop = yield* fs.realpath(top).pipe(Effect.orElseSucceed(() => top))
+      if (realTop !== real)
+        return yield* failed(
+          `${written} is a folder inside the checkout at ${top}. Set Local Checkout to the checkout's top folder.`,
+        )
+      if (!(yield* hasCommits(folder, env))) return yield* yield* noCommits(folder, env)
+      const origin = yield* gitQuery(["-C", folder, "remote", "get-url", "origin"], env).pipe(
+        Effect.map(({ exitCode, stdout }) => (exitCode === 0 ? stdout[0] : undefined)),
+        Effect.orElseSucceed(() => undefined),
+      )
+      const remote =
+        origin ??
+        (yield* Effect.gen(function* () {
+          const names = yield* gitQuery(["-C", folder, "remote"], env)
+          const first = names.stdout.find((l) => l !== "")
+          if (first === undefined) return undefined
+          const got = yield* gitQuery(["-C", folder, "remote", "get-url", "--", first], env)
+          return got.exitCode === 0 ? got.stdout[0] : undefined
+        }).pipe(Effect.orElseSucceed(() => undefined)))
+      const files = yield* trackedFiles(folder, env)
+      return Stream.fromIterable([
+        log(
+          `Using the checkout at ${folder}${files === undefined ? "" : `: ${files} files`}${remote === undefined ? ", which has no remote" : `, from ${stripUrlCredentials(remote)}`}.`,
+        ),
+        ...outputEvents({ clone_path: folder, ...ownerAndName(remote), org_id: "", repo_id: "" }),
+      ])
+    }),
+  )
+
+/** A clone, or a local checkout, as the form's source says. */
+export const runGitClone = (
+  input: TaskInput<"clone">,
+): Stream.Stream<Event, TaskFailed, FileSystem | ProcessSpawner> =>
+  sourceOf(input.values) === "local" ? checkout(input) : clone(input)
