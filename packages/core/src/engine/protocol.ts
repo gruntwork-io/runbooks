@@ -205,6 +205,8 @@ export const FieldView = Schema.Struct({
   schema: Field.fields.schema,
   /** What the window calls one entry of `schema`'s: "Account". */
   schemaInstanceLabel: Field.fields.schemaInstanceLabel,
+  /** A string the window draws as a box of several lines (`Field.multiline`). */
+  multiline: Field.fields.multiline,
   /** Absent while the field is empty: an optional int left blank has no value, not `""`. */
   value: Schema.optionalKey(Visible(FieldValue)),
   /** The runbook's default. Left out for a sensitive field. */

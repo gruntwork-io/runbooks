@@ -1,6 +1,6 @@
 import { describe, expect, it } from "bun:test"
 import { Cause, Exit, Schema } from "effect"
-import { FieldValue, MAX_VALUE_DEPTH } from "./form.ts"
+import { Field, FieldValue, MAX_VALUE_DEPTH } from "./form.ts"
 
 /** `leaf` inside `depth` lists, or maps when `inMaps`. */
 function nested(depth: number, leaf: FieldValue = "x", inMaps = false): FieldValue {
@@ -49,5 +49,31 @@ describe("FieldValue", () => {
       expect(refusal(decode(value))).toContain(
         "Expected string | number | boolean | array | object",
       )
+  })
+})
+
+describe("Field's multiline", () => {
+  const description = {
+    name: "PRDescription",
+    type: "string",
+    description: "The pull request's description.",
+    required: false,
+    validations: [],
+    sensitive: false,
+    locked: false,
+    hidden: false,
+  }
+
+  it("is true, or absent for one line", () => {
+    expect(Schema.decodeUnknownSync(Field)({ ...description, multiline: true }).multiline).toBe(
+      true,
+    )
+    expect(Schema.decodeUnknownSync(Field)(description)).not.toHaveProperty("multiline")
+  })
+
+  it("is nothing else: false is the same as absent, so it is never written", () => {
+    expect(
+      Exit.isFailure(Schema.decodeUnknownExit(Field)({ ...description, multiline: false })),
+    ).toBe(true)
   })
 })

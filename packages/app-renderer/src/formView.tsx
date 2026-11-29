@@ -401,7 +401,16 @@ function Control(props: ControlProps) {
   const disabled = isReadOnly(field)
   switch (field.type) {
     case "string":
-      return (
+      // A box of several lines keeps the line breaks typed in it; one line's drops them.
+      return field.multiline === true ? (
+        <textarea
+          id={id}
+          value={textOf(value)}
+          rows={6}
+          disabled={disabled}
+          onChange={(event) => onChange(event.target.value)}
+        />
+      ) : (
         <input
           type="text"
           id={id}
