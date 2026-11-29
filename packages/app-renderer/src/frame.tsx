@@ -29,8 +29,11 @@
  *   opens it. A form never folds, nor a display block, which is never done;
  * - the body: the block's own view, when the view map has a line for it
  *   (`@runbooks/blocks/views`), or its class's default. A display block's
- *   view gets its props filled when they read a value. A form's own view
- *   draws above its class's default, and gets its fields and folders
+ *   view gets its props filled when they read a value. A form's or a
+ *   task's own view takes the place of its markdown children, which it
+ *   gets and draws where it chooses, and its class's default draws below
+ *   it: a form's fields and actions, a task's fields, actions, log and
+ *   outputs. A form's view gets its fields and folders too
  *   (`BlockView.fields`, `BlockView.folders`). A task's default
  *   offers the actions the engine says it takes now (`BlockView.actions`),
  *   a run as Run or its block's own word for one (`DocumentBlock.labels`),
@@ -593,8 +596,12 @@ function Body({
   readonly children: ReactNode
 }) {
   const Own = useContext(ViewsContext)[block.block]
-  // A form's own view draws above its fields and actions, below.
-  if (Own !== undefined && block.class !== "form" && block.props !== undefined)
+  // A display or credential block's own view is its whole body.
+  if (
+    Own !== undefined &&
+    (block.class === "display" || block.class === "credential") &&
+    block.props !== undefined
+  )
     return (
       <div className="block-body">
         <Own
@@ -608,11 +615,31 @@ function Body({
         </Own>
       </div>
     )
+  // A form's or a task's own view takes the place of its markdown children,
+  // which it gets to draw where it chooses, and its class's default draws
+  // below it. One that writes none of the props it shows gets none
+  // (`DocumentBlock.props`).
+  const own =
+    Own === undefined ? (
+      children
+    ) : (
+      <Own
+        props={block.props ?? {}}
+        markdown={markdownOf(block, runbook, session)}
+        status={view?.status}
+        act={act}
+        hidden={hidden}
+        {...(block.class !== "form" || view?.fields === undefined ? {} : { fields: view.fields })}
+        {...(view?.folders === undefined ? {} : { folders: view.folders })}
+      >
+        {children}
+      </Own>
+    )
   switch (block.class) {
     case "task":
       return (
         <div className="block-body">
-          {children}
+          {own}
           {fields}
           <TaskView view={view} act={act} run={runWords(block).run} />
         </div>
@@ -623,19 +650,7 @@ function Body({
     case "form":
       return (
         <div className="block-body">
-          {children}
-          {Own === undefined ? null : (
-            // A form that writes none of the props it shows gets none (`DocumentBlock.props`).
-            <Own
-              props={block.props ?? {}}
-              markdown={markdownOf(block, runbook, session)}
-              status={view?.status}
-              act={act}
-              hidden={hidden}
-              {...(view?.fields === undefined ? {} : { fields: view.fields })}
-              {...(view?.folders === undefined ? {} : { folders: view.folders })}
-            />
-          )}
+          {own}
           {fields}
           {offers ? (
             <Actions buttons={buttonsFor(view?.actions ?? [], LABELS.form)} act={act} />

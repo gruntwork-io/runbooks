@@ -804,7 +804,7 @@ describe("a task's default view", () => {
     expect(waiting).not.toContain("<button")
   })
 
-  it("draws a form's own view above its fields and Submit, with its fields and folders, and its markdown above both", () => {
+  it("draws a form's own view in place of its markdown, which it gets, above its fields and Submit, with its fields and folders", () => {
     const Picks: View<Schema.Json> = ({ props, fields, folders, children }) => (
       <div className="picks">
         {JSON.stringify(props)} {fields?.map((field) => field.name).join(",")}{" "}
@@ -840,20 +840,21 @@ describe("a task's default view", () => {
       )
     const shown = configured({ props: { label: "Env" } }, { folders })
     expect(shown).toContain(
-      '<div class="picks">{&quot;label&quot;:&quot;Env&quot;} region 1 </div>',
+      '<div class="picks">{&quot;label&quot;:&quot;Env&quot;} region 1 <p>Its markdown.</p></div>',
     )
-    // In this order, each once: the markdown, the view, the field, Submit.
+    // In this order: the view, the markdown in it, the field, Submit.
     const order = [
-      "<p>Its markdown.</p>",
       '<div class="picks">',
+      "<p>Its markdown.</p>",
       'data-testid="field-region"',
       ">Submit<",
     ]
     const at = order.map((part) => shown.indexOf(part))
     expect(at.every((place) => place >= 0)).toBe(true)
     expect([...at].sort((a, b) => a - b)).toEqual(at)
+    expect(shown.split("<p>Its markdown.</p>")).toHaveLength(2)
     // A form that writes none of the props it shows still draws its view, with none.
-    expect(configured({})).toContain('<div class="picks">{} region  </div>')
+    expect(configured({})).toContain('<div class="picks">{} region  <p>Its markdown.</p></div>')
   })
 
   it("draws a task's own form inside the task, with no header, status or Submit", () => {
@@ -956,36 +957,68 @@ describe("a task's default view", () => {
     expect(shown({})).not.toContain("Outputs")
   })
 
-  it("draws a block's own view, with its props and status, in place of its class's", () => {
+  it("draws a task's own view in place of its markdown, which it gets, with its props and status, and its run and log below", () => {
     const Toy: View<Schema.Json> = ({ props, status, children }) => (
       <div className="toy">
         {JSON.stringify(props)} {status?._tag} {children}
       </div>
     )
-    const shown = renderToStaticMarkup(
-      <ViewsContext value={{ Example: Toy }}>
-        <FollowingContext
-          value={followingViews(view("setup", { _tag: "Idle" }, { actions: ["run"] }))}
-        >
-          <Markdown
-            document={{
-              tree: {
-                type: "root",
-                children: [{ type: "block", index: 0, children: [text("Its markdown.")] }],
-              },
-              blocks: [placed({ id: "setup", props: { command: "echo hi" } })],
-            }}
-            runbook={RUNBOOK}
-            session={SESSION}
-          />
-        </FollowingContext>
-      </ViewsContext>,
-    )
+    const drawn = (
+      Own: View<Schema.Json>,
+      props: Record<string, unknown> = {},
+      more: Record<string, unknown> = {},
+    ) =>
+      renderToStaticMarkup(
+        <ViewsContext value={{ Example: Own }}>
+          <FollowingContext
+            value={followingViews(
+              view(
+                "setup",
+                { _tag: "Done", outcome: "success" },
+                {
+                  actions: ["run", "reset"],
+                  log: { offset: 0, total: 1, lines: [{ stream: "stdout", text: "ran" }] },
+                  ...more,
+                },
+              ),
+            )}
+          >
+            <Markdown
+              document={{
+                tree: {
+                  type: "root",
+                  children: [{ type: "block", index: 0, children: [text("Its markdown.")] }],
+                },
+                blocks: [placed({ id: "setup", ...props })],
+              }}
+              runbook={RUNBOOK}
+              session={SESSION}
+            />
+          </FollowingContext>
+        </ViewsContext>,
+      )
+    const shown = drawn(Toy, { props: { command: "echo hi" } })
     expect(shown).toContain(
-      '<div class="toy">{&quot;command&quot;:&quot;echo hi&quot;} Idle <p>Its markdown.</p></div>',
+      '<div class="toy">{&quot;command&quot;:&quot;echo hi&quot;} Done <p>Its markdown.</p></div>',
     )
-    expect(shown).not.toContain(">Run<")
-    expect(shown).toContain('<p class="block-status">Ready</p>')
+    expect(shown.split("<p>Its markdown.</p>")).toHaveLength(2)
+    // The task's default, below the view: its status, Run, Reset and log.
+    expect(shown).toContain('<p class="block-status">Done</p>')
+    const order = ['<div class="toy">', ">Run<", ">Reset<", 'aria-label="Log"']
+    const at = order.map((part) => shown.indexOf(part))
+    expect(at.every((place) => place >= 0)).toBe(true)
+    expect([...at].sort((a, b) => a - b)).toEqual(at)
+    // A task that writes none of the props it shows still draws its view, with none.
+    expect(drawn(Toy)).toContain('<div class="toy">{} Done <p>Its markdown.</p></div>')
+    // A view that draws no children hides them.
+    expect(drawn(() => <div className="quiet" />)).not.toContain("Its markdown.")
+    // A task's own form's fields are the frame's to draw, below the view: the view gets none.
+    const Fields: View<Schema.Json> = ({ fields }) => (
+      <div className="fields">{String(fields?.length)}</div>
+    )
+    const withForm = drawn(Fields, {}, { fields: [REGION] })
+    expect(withForm).toContain('<div class="fields">undefined</div>')
+    expect(withForm).toContain('data-testid="field-region"')
   })
 })
 
