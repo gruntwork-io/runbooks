@@ -11,6 +11,7 @@ import {
   defineForm,
   defineTask,
   endWithExitCode,
+  requiredTitle,
   type FormBlock,
   type NestedReference,
   type PropError,
@@ -70,6 +71,25 @@ describe("BlockId", () => {
       expect(() => decode(written)).toThrow("an id is letters, digits, `-` and `_`")
     },
   )
+})
+
+describe("requiredTitle", () => {
+  const decode = Schema.decodeUnknownResult(requiredTitle('name it, such as title="Deploy"'))
+
+  it("takes a title with text in it, as written", () => {
+    expect(Result.getOrThrow(decode("  Deploy  "))).toBe("  Deploy  ")
+  })
+
+  it.each(["", " ", "\t\n"])("refuses %p, saying what to write", (written) => {
+    const result = decode(written)
+    expect(Result.isFailure(result) && String(result.failure)).toContain(
+      'it holds no text: name it, such as title="Deploy"',
+    )
+  })
+
+  it("refuses a title that is not a string", () => {
+    expect(Result.isFailure(decode(42))).toBe(true)
+  })
 })
 
 describe("block definitions", () => {
