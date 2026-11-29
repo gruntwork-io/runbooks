@@ -1,0 +1,54 @@
+/**
+ * Check: runs a script that checks something, written in its `command` prop
+ * or in the file its `path` names, and ends by the script's exit code: 0
+ * passes, 2 is a warning, any other fails (`endWithExitCode`). It is a
+ * script task (`@runbooks/core/domain/exec/scriptTask`), which says how the
+ * script runs, as Command is; a Check differs from a Command only in its
+ * words and its `warnMessage`.
+ */
+import { Schema } from "effect"
+import { defineTask } from "@runbooks/blocks-core/contract"
+import {
+  declaredOutputs,
+  oneScript,
+  runScript,
+  scriptFiles,
+  scriptInstruction,
+  scriptLanguage,
+  scriptProps,
+  scriptSources,
+  scriptTimeLimit,
+} from "@runbooks/core/domain/exec/scriptTask"
+
+const CheckProps = Schema.Struct({
+  ...scriptProps,
+  /** Shown by the view. */
+  successMessage: Schema.optionalKey(Schema.String),
+  warnMessage: Schema.optionalKey(Schema.String),
+  failMessage: Schema.optionalKey(Schema.String),
+  runningMessage: Schema.optionalKey(Schema.String),
+}).check(oneScript)
+
+export const check = defineTask({
+  name: "Check",
+  since: "0.1.0",
+  class: "task",
+  props: CheckProps,
+  children: { kind: "markdown" },
+  references: { repository: "repository" },
+  runbookFiles: scriptFiles,
+  scripts: scriptSources,
+  scriptLanguage: (_p, script) => scriptLanguage(script),
+  timeLimit: scriptTimeLimit,
+  exclusive: (p) => p.exclusive === true,
+  provides: ["run", "env"],
+  effects: ["process"],
+  outputs: declaredOutputs,
+  run: runScript,
+  // The old app's wording: "Run this check:" for an inline one, "Run this check script:" for a file.
+  instruction: (p, reads) =>
+    scriptInstruction(p, reads, { inline: "Run this check:", file: "Run this check script:" }),
+  // Today's button and running line. The frame's status line has no ellipsis, as Command's "Running" has none.
+  labels: { run: "Check", running: "Checking" },
+  plugins: [],
+})

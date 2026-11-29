@@ -1,0 +1,32 @@
+# Check, end to end
+
+`runbooks test` runs this runbook with its runbook_test.yml (`blocks/check/cli.test.ts`), and the window runs it block by block (`e2e/check.spec.ts`). Each block checks something Check promises, so a Check that breaks one fails the test.
+
+`tools` passes: it exits 0. It logs with the helpers, and gives an output and a variable.
+
+<Check
+  id="tools"
+  outputs={["shell"]}
+  command={`log_info "looking for bash" || exit 9
+echo "shell=bash" >> "$RUNBOOK_OUTPUT"
+echo "FROM_TOOLS=found" >> "$RUNBOOK_ENV"`}
+/>
+
+`disk` runs a check script. It gets `FROM_TOOLS` through `envFrom`, and tools' output through `env`. It ends in a warning, exit code 2, which still gives its output.
+
+<Check
+  id="disk"
+  path="checks/disk.sh"
+  envFrom={["tools"]}
+  env={{ SHELL_NAME: "{{ .outputs.tools.shell }}" }}
+  outputs={["free"]}
+  warnMessage="Low on disk space"
+/>
+
+`report` reads the output `disk` gave as it warned.
+
+<Check id="report" env={{ FREE: "{{ .outputs.disk.free }}" }} command={`test "$FREE" = 4GB`} />
+
+`missing` exits 1, so it fails.
+
+<Check id="missing" command="exit 1" />

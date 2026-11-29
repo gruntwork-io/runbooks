@@ -1,0 +1,25 @@
+version: 1
+settings:
+  use_temp_working_dir: true
+  timeout: 1m
+tests:
+  - name: end-to-end
+    steps:
+      - block: tools
+        expect: success
+        assertions:
+          - type: output_equals
+            block: tools
+            output: shell
+            value: bash
+      - block: disk
+        expect: warn
+        assertions:
+          - type: output_equals
+            block: disk
+            output: free
+            value: 4GB
+      - block: report
+        expect: success
+      - block: missing
+        expect: fail

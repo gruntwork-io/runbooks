@@ -1,0 +1,5 @@
+# A check that waits
+
+The window runs this runbook in `e2e/check.spec.ts`: the check waits for the file `$CHECK_GO_FILE` names, so the window shows it running until the test makes that file. Its runbook_test.yml names a file that is there, so `runbooks test` passes it at once (`blocks/check/cli.test.ts`).
+
+<Check id="waits" command={`until [ -e "$CHECK_GO_FILE" ]; do sleep 0.1; done`} />
