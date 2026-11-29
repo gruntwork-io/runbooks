@@ -1062,6 +1062,51 @@ describe("the session's document", () => {
       }),
     )
   })
+
+  it("sends a form's and a credential block's view only the props they show, beside no secret", async () => {
+    const runbook = [
+      '<Publisher id="pick" outputs={{ PATH: "path" }} label="Pick **one**">',
+      "```yaml",
+      "- name: path",
+      "  type: string",
+      "  sensitive: true",
+      `  default: ${SECRET_DEFAULT}`,
+      "```",
+      "</Publisher>",
+      `<CloudLogin id="cloud" detect={false} note="Signs in" defaults={{ keys: { secretKey: "${SECRET_SIGN_IN_DEFAULT}" } }} />`,
+    ].join("\n\n")
+    await withClients({ runbook }, ({ person }) =>
+      Effect.gen(function* () {
+        const { session } = yield* opened(person)
+        const document = yield* person.GetDocument({ session })
+        const [pick, login] = document.blocks
+        expect(pick).toMatchObject({
+          _tag: "Configured",
+          props: { label: "Pick **one**" },
+          markdown: {
+            label: {
+              type: "root",
+              children: [
+                {
+                  type: "paragraph",
+                  children: [
+                    { type: "text", value: "Pick " },
+                    { type: "strong", children: [{ type: "text", value: "one" }] },
+                  ],
+                },
+              ],
+            },
+          },
+        })
+        expect(pick?._tag === "Configured" && pick.props).toEqual({ label: "Pick **one**" })
+        expect(login?._tag === "Configured" && login.props).toEqual({ note: "Signs in" })
+        expect(login).not.toHaveProperty("markdown")
+        for (const text of printed(document))
+          for (const secret of [SECRET_DEFAULT, SECRET_SIGN_IN_DEFAULT])
+            expect(text).not.toContain(secret)
+      }),
+    )
+  })
 })
 
 describe("the in-process transport's caller", () => {

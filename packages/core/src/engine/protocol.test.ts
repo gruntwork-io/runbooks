@@ -1298,7 +1298,7 @@ describe("engine protocol", () => {
     ).toThrow(/at \["event"\]\["shown"\]\["index"\]/)
   })
 
-  it("carries a display block's markdown props as trees, written and filled, a value as text, through JSON", () => {
+  it("carries a block's markdown props as trees, written and filled, a value as text, through JSON", () => {
     const span = { start: { line: 3, column: 1 }, end: { line: 3, column: 60 } }
     // `**Deploy** to {{ .inputs.env }}`, filled with `[x](https://evil)`: the value is one text node's text.
     const filled = {
@@ -1342,16 +1342,13 @@ describe("engine protocol", () => {
       JSON.stringify(Schema.encodeSync(block)(Schema.decodeUnknownSync(block)(note))),
     )
     expect(wire).toEqual(note)
-    // Only a display block draws markdown props.
-    expect(() =>
-      Schema.decodeUnknownSync(block)({
-        ...note,
-        class: "task",
-        tag: "Run",
-        block: "Run",
-        step: true,
-      }),
-    ).toThrow(/Expected markdown trees on a display block only/)
+    // A task's shown markdown props come as a display block's do, with the props they are of.
+    const task = { ...note, class: "task", tag: "Run", block: "Run", step: true }
+    expect(Schema.encodeSync(block)(Schema.decodeUnknownSync(block)(task))).toEqual(task)
+    const { props: _written, ...noProps } = task
+    expect(() => Schema.decodeUnknownSync(block)(noProps)).toThrow(
+      /Expected markdown trees only with the props they are of/,
+    )
     expect(() =>
       Schema.decodeUnknownSync(block)({ ...note, markdown: { title: "**Deploy**" } }),
     ).toThrow(/at \["markdown"\]\["title"\]/)

@@ -40,6 +40,7 @@ import {
   SessionId,
   type SessionView,
   type SettingsChange,
+  type ShownView,
   UnknownApproval,
   UnknownSequence,
 } from "./protocol.ts"
@@ -3460,6 +3461,123 @@ describe("what a block shows, filled", () => {
           expect(said).not.toContain("tok-FAKE-IN-77c")
           expect(said).not.toContain("sk-FAKE-OUT-31a")
         }
+      }),
+    )
+  })
+
+  it("fills the props a task or a form only shows, a secret as <redacted>, sends no other prop of a form, and waits for nothing they read", async () => {
+    const text = (value: string): TreeNode => ({ type: "text", value })
+    const paragraph = (...children: ReadonlyArray<TreeNode>): TreeNode => ({
+      type: "root",
+      children: [{ type: "paragraph", children }],
+    })
+    const SHIPPED =
+      '<Run id="ship" command="none" doneMessage="Shipped to **{{ .outputs.build.path }}**, token {{ .inputs.token }}" inputsId="config" />'
+    const PICK = withFields(
+      '<Publisher id="pick" outputs={{ PATH: "path" }} label="In {{ .inputs.name }}, {{ .inputs.token }}" levels={["{{ .outputs.build.secretKey }}"]} inputsId="config">',
+      ["- name: path", "  type: string", "  default: here"],
+      "</Publisher>",
+    )
+    /** The task's: all its props, as it is a task with no form of its own, its message filled. */
+    const task = (path: string, token: string): ShownView => ({
+      index: 2,
+      props: { command: "none", doneMessage: `Shipped to **${path}**, token ${token}` },
+      markdown: {
+        doneMessage: paragraph(
+          text("Shipped to "),
+          { type: "strong", children: [text(path)] },
+          text(`, token ${token}`),
+        ),
+      },
+    })
+    /** The form's: its shown props alone. */
+    const form = (token: string, key: string): ShownView => ({
+      index: 3,
+      props: { label: `In Ada, ${token}`, levels: [key] },
+      markdown: { label: paragraph(text(`In Ada, ${token}`)) },
+    })
+    const PATH = "{{ .outputs.build.path }}"
+    const KEY = "{{ .outputs.build.secretKey }}"
+    await withEngine(
+      [FORM, BUILD, SHIPPED, PICK].join("\n\n"),
+      { build },
+      Effect.gen(function* () {
+        const rb = yield* commandsFor(yield* open)
+        const recording = yield* rb.record
+        yield* rb.trust
+        const { blocks } = yield* rb.document
+        expect(blocks[3]).toMatchObject({
+          props: { label: "In {{ .inputs.name }}, {{ .inputs.token }}" },
+          markdown: { label: paragraph(text("In {{ .inputs.name }}, {{ .inputs.token }}")) },
+        })
+        // The form's fields, its outputs and its children are not what its view shows.
+        expect(blocks[3]?._tag === "Configured" && blocks[3].props).toEqual({
+          label: "In {{ .inputs.name }}, {{ .inputs.token }}",
+          levels: ["{{ .outputs.build.secretKey }}"],
+        })
+        expect((yield* rb.view).shown).toEqual([task(PATH, ""), form("", KEY)])
+        // An empty field and an output not given yet hold neither block.
+        expect([yield* rb.status("ship"), yield* rb.status("pick")]).toEqual([
+          { _tag: "Idle" },
+          { _tag: "Idle" },
+        ])
+
+        yield* rb.set("config", { token: "tok-FAKE-IN-52d" })
+        expect(yield* rb.run("config")).toEqual({ _tag: "Submitted" })
+        yield* rb.run("build")
+        yield* rb.wait("build")
+        expect((yield* rb.view).shown).toEqual([
+          task("/out", "<redacted>"),
+          form("<redacted>", "<redacted>"),
+        ])
+        yield* rb.close
+        const events = Array.from(yield* Fiber.join(recording))
+        expect(shownOf(events, 3)).toEqual([
+          form("", KEY),
+          form("<redacted>", KEY),
+          form("<redacted>", "<redacted>"),
+        ])
+        for (const said of [JSON.stringify(blocks), JSON.stringify(events)]) {
+          expect(said).not.toContain("tok-FAKE-IN-52d")
+          expect(said).not.toContain("sk-FAKE-OUT-31a")
+        }
+      }),
+    )
+  })
+
+  it("shows the props a block only shows as written when their fields refuse them filled", async () => {
+    const empty = withFields('<Form id="config">', ["- name: label", "  type: string"])
+    await withEngine(
+      [
+        empty,
+        withFields(
+          '<Publisher id="pick" outputs={{}} label="{{ .inputs.label }}" levels={["{{ .inputs.label }}"]} inputsId="config">',
+          ["[]"],
+          "</Publisher>",
+        ),
+      ].join("\n\n"),
+      {},
+      Effect.gen(function* () {
+        const rb = yield* commandsFor(yield* open)
+        // Its label may not be empty, and the field is: both show as written, its tree too.
+        expect((yield* rb.view).shown).toEqual([
+          {
+            index: 1,
+            props: { label: "{{ .inputs.label }}", levels: ["{{ .inputs.label }}"] },
+            markdown: {
+              label: {
+                type: "root",
+                children: [
+                  { type: "paragraph", children: [{ type: "text", value: "{{ .inputs.label }}" }] },
+                ],
+              },
+            },
+          },
+        ])
+        yield* rb.trust
+        yield* rb.set("config", { label: "Here" })
+        expect(yield* rb.run("config")).toEqual({ _tag: "Submitted" })
+        expect((yield* rb.view).shown[0]?.props).toEqual({ label: "Here", levels: ["Here"] })
       }),
     )
   })

@@ -9,7 +9,9 @@
  *
  * The engine sends a block's props as JSON (`DocumentBlock.props`), so the map
  * the frame draws from gives each view its props decoded with its block's
- * own schema (`viewsFromJson`).
+ * own schema (`viewsFromJson`). A view gets a display block's every prop, and
+ * of another block's only those it shows (`ShownProps`), filled: its type
+ * is its block's (`ViewPropsOf`), and its decode keeps only those.
  */
 import { type ComponentType, createElement, type ReactNode } from "react"
 import { Option, Schema } from "effect"
@@ -20,6 +22,8 @@ import {
   type Registry,
   isAlias,
   type TagsOfClass,
+  type ViewPropsOf,
+  viewPropsSchema,
 } from "@runbooks/blocks-core/registry"
 import type { StringPropOf } from "@runbooks/blocks-core/contract"
 import type { BlockStatus } from "@runbooks/blocks-core/status"
@@ -61,10 +65,11 @@ export interface Hidden {
 export interface ViewProps<P> {
   readonly props: P
   /**
-   * Each of a display block's markdown props (`DisplayBlock.markdown`)
-   * that has a tree, rendered by the window's walk inline, its paragraphs
-   * unwrapped, as today's app's `InlineMarkdown` draws them. A view draws
-   * the prop's text from `props` where this has none.
+   * Each of its markdown props (`DisplayBlock.markdown`, or those of the
+   * props it shows: `ShownProps.markdown`) that has a tree, rendered by the
+   * window's walk inline, its paragraphs unwrapped, as today's app's
+   * `InlineMarkdown` draws them. A view draws the prop's text from `props`
+   * where this has none.
    */
   readonly markdown: Readonly<Partial<Record<StringPropOf<P>, ReactNode>>>
   /** Absent for a display block, which has no lifecycle. */
@@ -77,11 +82,14 @@ export interface ViewProps<P> {
 
 export type View<P> = ComponentType<ViewProps<P>>
 
-/** The views a registry needs: one for each display block, and any others. */
+/**
+ * The views a registry needs: one for each display block, and any others,
+ * each with the props its block's view gets (`ViewPropsOf`).
+ */
 export type ViewsFor<R extends Registry> = {
   readonly [T in TagsOfClass<R, "display">]: View<PropsOf<R[T]>>
 } & {
-  readonly [T in Exclude<BlockTags<R>, TagsOfClass<R, "display">>]?: View<PropsOf<R[T]>>
+  readonly [T in Exclude<BlockTags<R>, TagsOfClass<R, "display">>]?: View<ViewPropsOf<R[T]>>
 }
 
 /** A view the frame draws with the JSON the engine sends. */
@@ -108,10 +116,12 @@ function fromJson<P>(tag: string, schema: Schema.Codec<P, unknown>, Own: View<P>
 }
 
 /**
- * The map the frame draws from: each of `own`'s views behind its block's
- * decode, by tag. The frame looks a view up by its block's name, which an
- * alias's block has too, so only a tag that names a block keeps its view,
- * as `ViewsFor` has no slot for an alias.
+ * The map the frame draws from: each of `own`'s views behind the decode of
+ * the props its block's view gets (`viewPropsSchema`), by tag. The frame
+ * looks a view up by its block's name, which an alias's block has too, so
+ * only a tag that names a block keeps its view, as `ViewsFor` has no slot
+ * for an alias. A block whose shown props cannot be picked, which
+ * `registryProblems` names, keeps none.
  */
 export function viewsFromJson<R extends Registry>(
   blocks: R,
@@ -120,7 +130,8 @@ export function viewsFromJson<R extends Registry>(
   return Object.fromEntries(
     Object.entries<View<any>>(own).flatMap(([tag, Own]) => {
       const entry = Object.hasOwn(blocks, tag) ? blocks[tag] : undefined
-      return entry === undefined || isAlias(entry) ? [] : [[tag, fromJson(tag, entry.props, Own)]]
+      const schema = entry === undefined || isAlias(entry) ? undefined : viewPropsSchema(entry)
+      return schema === undefined ? [] : [[tag, fromJson(tag, schema, Own)]]
     }),
   )
 }

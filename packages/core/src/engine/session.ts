@@ -70,7 +70,14 @@ import type {
 } from "@runbooks/blocks-core/contract"
 import { PropError, TaskCancelled, TaskFailed } from "@runbooks/blocks-core/contract"
 import { type FieldValue, type FormSpec, templateText } from "@runbooks/blocks-core/form"
-import { type AnyBlock, type Registry, resolveTag } from "@runbooks/blocks-core/registry"
+import {
+  type AnyBlock,
+  markdownPropsOf,
+  type Registry,
+  resolveTag,
+  shownPropsOf,
+  viewPropsSchema,
+} from "@runbooks/blocks-core/registry"
 import { type Blocker, BlockStatus, type Outcome } from "@runbooks/blocks-core/status"
 import { CredentialAction, statusOf as credentialStatus } from "../credential/lifecycle.ts"
 import type { CredentialState } from "../credential/lifecycle.ts"
@@ -87,6 +94,7 @@ import type { FileFact } from "../document/files.ts"
 import {
   type FillSources,
   fill,
+  fillJson,
   fillMarkdown,
   fillProps,
   holdsReference,
@@ -475,16 +483,24 @@ const readBlocks = Effect.fnUntraced(function* (
       // Its props may hold a sign-in field's default, which the engine shows
       // only once the block's provider says the field is not secret.
       case "credential":
-        return Effect.succeed(none)
+        return Effect.succeed(withShownProps(document, none, block))
       case "form":
         return Effect.map(
           readForm(document, node, block.fields(node.props, texts.get(node.index) ?? NO_FILES)),
-          (formRead) => withOutputFields(document, formRead, block.outputs(node.props)),
+          (formRead) =>
+            withShownProps(
+              document,
+              withOutputFields(document, formRead, block.outputs(node.props)),
+              block,
+            ),
         )
       case "task":
         return block.fields === undefined
           ? Effect.succeed(readProps(document, node, block))
-          : readForm(document, node, block.fields(node.props, texts.get(node.index) ?? NO_FILES))
+          : Effect.map(
+              readForm(document, node, block.fields(node.props, texts.get(node.index) ?? NO_FILES)),
+              (formRead) => withShownProps(document, formRead, block),
+            )
       case "display":
         return Effect.succeed(readProps(document, node, block))
     }
@@ -586,6 +602,33 @@ function readProps(document: RunbookDocument, node: BlockNode, block: AnyBlock):
   })
 }
 
+/**
+ * A block's read with the props it shows (`ShownProps`) as a client is sent
+ * them: picked from its props, encoded with its schema. None of its other
+ * props is sent. A read that failed, or a block that writes none of the
+ * props it shows, is as it was.
+ */
+function withShownProps(document: RunbookDocument, read: BlockRead, block: AnyBlock): BlockRead {
+  const shown = shownPropsOf(block)
+  if (shown.length === 0 || read.node.errors.length > 0) return read
+  const sent = readProps(document, read.node, block)
+  if (Option.isNone(sent.props)) return sent
+  const picked = pickedProps(sent.props.value, shown)
+  return Object.keys(picked).length === 0 ? read : { ...read, props: Option.some(picked) }
+}
+
+/** An encoded block's props, by name: none when they are not an object, as no struct's are. */
+type EncodedProps = { readonly [name: string]: Schema.Json }
+
+const propsIn = (props: Schema.Json): EncodedProps =>
+  props === null || typeof props !== "object" || Array.isArray(props)
+    ? {}
+    : Object.fromEntries(Object.entries(props))
+
+/** The props of `props`, an encoded block's, that `names` names, as they are. */
+const pickedProps = (props: Schema.Json, names: ReadonlyArray<string>): EncodedProps =>
+  Object.fromEntries(Object.entries(propsIn(props)).filter(([name]) => names.includes(name)))
+
 const withError = (node: BlockNode, error: ConfigError): BlockNode => ({
   ...node,
   errors: [...node.errors, error],
@@ -669,19 +712,19 @@ function scriptLanguageOf(node: BlockNode, block: AnyBlock, text: string): strin
 }
 
 /**
- * A display block's markdown props (`DisplayBlock.markdown`), each in
- * `props` as `tree` gives its text: those `props` hold as text, and
- * `tree` makes a tree of. Undefined when there are none.
+ * A block's markdown props (`markdownPropsOf`: a display block's, or those
+ * another shows), each in `props` as `tree` gives its text: those `props`
+ * hold as text, and `tree` makes a tree of. Undefined when there are none.
  */
 function markdownOf(
   block: AnyBlock,
   props: Schema.Json | undefined,
   tree: (text: string) => TreeNode | undefined,
 ): MarkdownTrees | undefined {
-  if (block.class !== "display" || props === null || typeof props !== "object") return undefined
+  if (props === null || typeof props !== "object") return undefined
   // An array's entries are named by number, which no prop is.
   const entries = new Map(Object.entries(props))
-  const trees = (block.markdown ?? []).flatMap((name) => {
+  const trees = markdownPropsOf(block).flatMap((name) => {
     const text = entries.get(name)
     const made = typeof text === "string" ? tree(text) : undefined
     return made === undefined ? [] : [[name, made] as const]
@@ -1815,35 +1858,80 @@ export const makeSession = Effect.fnUntraced(function* (options: {
   }
 
   /**
+   * The props `node`'s view gets, as its block (`block`) sends them
+   * (`written`, `DocumentBlock.props`), and those it shows (`showing`): a
+   * display block's every one; another block's shown props (`ShownProps`),
+   * only once one reads a value, as until then `written` is what it shows.
+   * Undefined for a block that shows none, or that is misconfigured.
+   */
+  const showingOf = (
+    node: BlockNode,
+  ):
+    | { readonly block: AnyBlock; readonly written: Schema.Json; readonly showing: EncodedProps }
+    | undefined => {
+    const sent = documentView.blocks[node.index]
+    if (sent?._tag !== "Configured" || sent.props === undefined) return undefined
+    const block = blockOf(node, registry)
+    const names = shownPropsOf(block)
+    if (block.class === "display")
+      return { block, written: sent.props, showing: propsIn(sent.props) }
+    const showing = pickedProps(sent.props, names)
+    return jsonHoldsReference(showing) ? { block, written: sent.props, showing } : undefined
+  }
+
+  /**
+   * The props `node` sends filled (`showingOf`), or why they cannot be. A
+   * display block's are checked with its own schema. Another block's shown
+   * props are checked with their fields alone (`viewPropsSchema`), since
+   * its view gets only those, and its other props stay as written.
+   */
+  const filledProps = (
+    node: BlockNode,
+    { block, written, showing }: NonNullable<ReturnType<typeof showingOf>>,
+    sources: FillSources,
+  ): Result.Result<Schema.Json, unknown> => {
+    if (block.class === "display")
+      return Result.flatMap(fillProps(block.props, node.props, sources), ({ value }) =>
+        sentProps(block, value),
+      )
+    const schema = viewPropsSchema(block)
+    // registryProblems names a block that shows props from a schema that is no struct.
+    if (schema === undefined) return Result.fail("no struct to pick its shown props from")
+    const filled = Object.fromEntries(
+      Object.entries(showing).map(([name, value]) => [name, fillJson(value, sources).value]),
+    )
+    return Result.map(Schema.decodeUnknownResult(schema)(filled), () => ({
+      ...propsIn(written),
+      ...filled,
+    }))
+  }
+
+  /**
    * What the block shows now, filled, if its title or description reads a
-   * value, or a display block's props do (`ShownView`). A display block
-   * whose schema refuses its props filled shows them as written.
+   * value, or the props it shows do (`showingOf`, `ShownView`). Props their
+   * schema refuses filled show as written (`filledProps`).
    */
   const shownOf = (node: BlockNode): ShownView | undefined => {
     const { title, description } = node.shared
-    const sent = documentView.blocks[node.index]
-    const written = node.class === "display" && sent?._tag === "Configured" ? sent.props : undefined
+    const shows = showingOf(node)
     const reads =
       (title !== undefined && holdsReference(title)) ||
       (description !== undefined && holdsReference(description)) ||
-      (written !== undefined && jsonHoldsReference(written))
+      (shows !== undefined && jsonHoldsReference(shows.showing))
     if (!reads) return undefined
     const sources = fillSourcesOf(node)
-    const block = blockOf(node, registry)
-    // Props its schema refuses filled show as written, their trees too.
-    const filled =
-      written === undefined
+    // Props their schema refuses filled show as written, their trees too.
+    const filled = shows === undefined ? undefined : filledProps(node, shows, sources)
+    const shownProps =
+      shows === undefined || filled === undefined
         ? undefined
-        : Result.flatMap(fillProps(block.props, node.props, sources), ({ value }) =>
-            sentProps(block, value),
-          )
-    const shownProps = filled === undefined ? undefined : Result.getOrElse(filled, () => written)
+        : Result.getOrElse(filled, () => shows.written)
     const markdown =
-      filled === undefined
+      shows === undefined || filled === undefined
         ? undefined
         : markdownOf(
-            block,
-            written,
+            shows.block,
+            shows.written,
             Result.isSuccess(filled) ? (text) => fillMarkdown(text, sources).value : markdownTree,
           )
     return {
@@ -1887,7 +1975,9 @@ export const makeSession = Effect.fnUntraced(function* (options: {
       const { prop, message } = filled.failure
       return Result.fail(new PropError({ prop, message: `is refused once filled: ${message}` }))
     }
-    const [missing] = filled.success.missing
+    // Nothing waits for what a prop it only shows reads (`ShownProps`).
+    const shown = shownPropsOf(credential.block)
+    const [missing] = filled.success.missing.filter(({ prop }) => !shown.includes(prop))
     return missing === undefined
       ? Result.succeed(filled.success.value)
       : Result.fail(

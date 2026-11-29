@@ -131,7 +131,8 @@ const form = defineForm({
 /**
  * Form like DirPicker: fields from fenced YAML children, and outputs from its
  * `outputs` prop, each naming the field it carries. `outputs={{ PATH: "path" }}`
- * publishes the field `path` as `PATH`. Shows `label`, markdown, and `levels`.
+ * publishes the field `path` as `PATH`. Shows `label`, markdown and never
+ * empty, and `levels`.
  */
 const publisher = defineForm({
   name: "Publisher",
@@ -140,7 +141,7 @@ const publisher = defineForm({
   props: Schema.Struct({
     variables: Schema.Array(ToyField),
     outputs: Schema.Record(Schema.String, Schema.String),
-    label: Schema.optionalKey(Schema.String),
+    label: Schema.optionalKey(Schema.NonEmptyString),
     levels: Schema.optionalKey(Schema.Array(Schema.String)),
   }),
   children: { kind: "yaml", prop: "variables" },
