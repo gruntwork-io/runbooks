@@ -5,7 +5,8 @@
  * Chromium's sandbox kept (`chromiumSandbox: true`), so the renderer runs
  * as it does for a user. Every launch passes `--use-mock-keychain`
  * (`MOCK_KEYCHAIN`), so the app's safeStorage never opens the macOS
- * Keychain, whose prompt would block main.
+ * Keychain, whose prompt would block main. Each launch holds the app's start
+ * until the fixture reads main's output (`START_GATE`).
  */
 import { spawn } from "node:child_process"
 import fs from "node:fs"
@@ -26,13 +27,20 @@ export { expect }
 const OUT = path.join(import.meta.dirname, "..", "app-out")
 const MAIN = path.join(OUT, "main", "index.js")
 
+/** Loaded into main ahead of the app: `app.whenReady()` waits for `runbooksE2eStart()`. */
+const START_GATE = path.join(import.meta.dirname, "start-gate.mjs")
+
 /** The renderer's page, as the window shows it: from the app's own scheme (packages/app-main/src/pageScheme.ts). */
 export const PAGE = "runbooks-app://window/index.html"
 
 export interface Launched {
   readonly app: ElectronApplication
   readonly page: Page
-  /** What the main process has written to its standard output and error so far. */
+  /**
+   * What the main process has written to its standard output and error so
+   * far, from when its app starts: all of it but what main writes as it
+   * loads, before `app.whenReady()`.
+   */
   readonly output: () => string
 }
 
@@ -108,8 +116,8 @@ export const test = base.extend<{
       // On Linux, Playwright adds --no-sandbox unless it's told to keep Chromium's sandbox.
       const app = await electron.launch({
         args: defaultUserData
-          ? [MAIN, MOCK_KEYCHAIN, ...args]
-          : [MAIN, MOCK_KEYCHAIN, `--user-data-dir=${userDataDir}`, ...args],
+          ? ["-r", START_GATE, MAIN, MOCK_KEYCHAIN, ...args]
+          : ["-r", START_GATE, MAIN, MOCK_KEYCHAIN, `--user-data-dir=${userDataDir}`, ...args],
         ...(Object.keys(added).length > 0 && { env: { ...definedEnvironment(), ...added } }),
         ...(cwd !== undefined && { cwd }),
         chromiumSandbox: true,
@@ -122,6 +130,15 @@ export const test = base.extend<{
       }
       app.process().stdout?.on("data", keep)
       app.process().stderr?.on("data", keep)
+      await runInMain(
+        app,
+        () => {
+          const start: unknown = Reflect.get(globalThis, "runbooksE2eStart")
+          if (typeof start !== "function") throw new Error("start-gate.mjs did not load")
+          start()
+        },
+        undefined,
+      )
       const page = await app.firstWindow()
       await expect(page.getByRole("banner")).toHaveText("Runbooks")
       return { app, page, output: () => output }
