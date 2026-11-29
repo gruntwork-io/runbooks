@@ -66,7 +66,7 @@ describe("runbooks test, on a runbook of finishes", () => {
   it("fails a step that expects a finish whose final check ends in a warning to pass", () => {
     const { code, out } = runbooksTest(
       runbookOf("warns", {
-        "runbook.mdx": '<Finish id="finish" command="exit 2" />',
+        "runbook.mdx": '<Finish title="Finish" id="finish" command="exit 2" />',
         "runbook_test.yml":
           "version: 1\ntests:\n  - name: one\n    steps:\n      - block: finish\n        expect: success\n",
       }),

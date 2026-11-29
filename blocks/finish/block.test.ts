@@ -108,7 +108,7 @@ const spawned = (s: Session, count: number) =>
 describe("a finish", () => {
   it("without a final check, runs nothing and is done at once", async () => {
     const [before, after, spawns] = await withSession(
-      '<Finish id="done">\n\nNext: tell your team.\n\n</Finish>',
+      '<Finish title="Finish" id="done">\n\nNext: tell your team.\n\n</Finish>',
       (s) =>
         Effect.gen(function* () {
           const idle = yield* s.status("done")
@@ -123,7 +123,9 @@ describe("a finish", () => {
 
   it("with a final check, ends by its exit code: 0 passes, 2 is a warning, any other fails", async () => {
     const ends = await withSession(
-      ["zero", "two", "three"].map((id) => `<Finish id="${id}" command="${id}" />`).join("\n\n"),
+      ["zero", "two", "three"]
+        .map((id) => `<Finish title="Finish" id="${id}" command="${id}" />`)
+        .join("\n\n"),
       (s) => Effect.all([s.run("zero"), s.run("two"), s.run("three")]),
       ({ script }) => ({ exit: script.endsWith("zero") ? 0 : script.endsWith("two") ? 2 : 3 }),
     )
@@ -140,8 +142,8 @@ describe("a finish", () => {
   it("gives its final check the variables of a block it names in envFrom, and keeps the outputs it declares", async () => {
     const [env, outputs] = await withSession(
       [
-        '<Finish id="first" command="first" />',
-        '<Finish id="second" command="second" envFrom={["first"]} outputs={["state"]} />',
+        '<Finish title="Finish" id="first" command="first" />',
+        '<Finish title="Finish" id="second" command="second" envFrom={["first"]} outputs={["state"]} />',
       ].join("\n\n"),
       (s) =>
         Effect.gen(function* () {
@@ -160,7 +162,7 @@ describe("a finish", () => {
   })
 
   it("runs its final check as written: a {{ }} in it is text, which makes no error and no wait", async () => {
-    const runbook = `<Finish id="f" command='echo "{{ .outputs.nobody.key }}"' />`
+    const runbook = `<Finish title="Finish" id="f" command='echo "{{ .outputs.nobody.key }}"' />`
     const parsed = parseRunbook(runbook, REGISTRY, { file: RUNBOOK, appVersion: "0.31.0" })
     expect(configErrors(parsed)).toEqual([])
     const [ready, script] = await withSession(runbook, (s) =>
@@ -176,7 +178,7 @@ describe("a finish", () => {
 
   it("calls its run Finish, and says Running the final check while it runs", async () => {
     const [block, running] = await withSession(
-      '<Finish id="f" command="f" />',
+      '<Finish title="Finish" id="f" command="f" />',
       (s) =>
         Effect.gen(function* () {
           const { blocks } = yield* s.client.GetDocument({ session: s.session })
@@ -197,7 +199,7 @@ describe("finishing the session", () => {
   it("finishes it with its first clean pass: not with a warning or a failure, and a Finish with no final check at once", async () => {
     const [warned, failed, passed, status, block] = await withSession(
       ["warns", "fails", "passes"]
-        .map((id) => `<Finish id="${id}" command="${id}" />`)
+        .map((id) => `<Finish title="Finish" id="${id}" command="${id}" />`)
         .join("\n\n"),
       (s) =>
         Effect.gen(function* () {
@@ -221,7 +223,7 @@ describe("finishing the session", () => {
     expect(status).toEqual({ _tag: "Done", outcome: "success" })
     expect(block).toMatchObject({ finishesSession: true })
 
-    const atOnce = await withSession('<Finish id="done" />', (s) =>
+    const atOnce = await withSession('<Finish title="Finish" id="done" />', (s) =>
       Effect.andThen(
         s.run("done"),
         Effect.map(s.client.GetSession({ session: s.session }), (opened) => opened.finished),
@@ -232,7 +234,7 @@ describe("finishing the session", () => {
 
   it("takes no form in its next steps as its own: it is a block of its own, which the Finish does not wait for", async () => {
     const runbook = [
-      '<Finish id="done">',
+      '<Finish title="Finish" id="done">',
       "",
       '<Form id="next">',
       "```yaml",
@@ -260,8 +262,8 @@ describe("finishing the session", () => {
 describe("what it shows", () => {
   it("shows its successMessage filled, and no other prop to its view; nothing waits for what it reads", async () => {
     const runbook = [
-      '<Finish id="first" command="first" outputs={["url"]} />',
-      '<Finish id="done" command="done" successMessage="Live at **{{ .outputs.first.url }}**" />',
+      '<Finish title="Finish" id="first" command="first" outputs={["url"]} />',
+      '<Finish title="Finish" id="done" command="done" successMessage="Live at **{{ .outputs.first.url }}**" />',
     ].join("\n\n")
     const [sent, before, filled] = await withSession(
       runbook,
@@ -281,6 +283,7 @@ describe("what it shows", () => {
     )
     // A task with no form of its own is sent its props whole (`DocumentBlock.props`).
     expect(sent[1]).toEqual({
+      title: "Finish",
       command: "done",
       successMessage: "Live at **{{ .outputs.first.url }}**",
     })
@@ -301,8 +304,8 @@ describe("running alone", () => {
   it("with `exclusive`, holds every other block that runs commands while it runs, and waits for one that is running", async () => {
     const seen = await withSession(
       [
-        '<Finish id="alone" exclusive command="alone" />',
-        '<Finish id="probe" command="probe" />',
+        '<Finish title="Finish" id="alone" exclusive command="alone" />',
+        '<Finish title="Finish" id="probe" command="probe" />',
       ].join("\n\n"),
       (s) =>
         Effect.gen(function* () {
@@ -327,13 +330,15 @@ describe("running alone", () => {
 })
 
 describe("a finish that cannot run", () => {
-  it("is a configuration error, saying what to change, and takes the messages it shows and no final check", () => {
+  it("is a configuration error, saying what to change: with both scripts, a bad prop, or no title with text in it; it takes the messages it shows and no final check", () => {
     const runbook = [
-      '<Finish id="both" command="x" path="a.sh" />',
-      '<Finish id="slow" command="x" timeoutMs={0} />',
-      '<Finish id="warned" warnMessage={2} />',
-      '<Finish id="neither" />',
-      '<Finish id="said" successMessage="Fine" warnMessage="Low" failMessage="Bad" runningMessage="Looking" />',
+      '<Finish title="Finish" id="both" command="x" path="a.sh" />',
+      '<Finish title="Finish" id="slow" command="x" timeoutMs={0} />',
+      '<Finish title="Finish" id="warned" warnMessage={2} />',
+      '<Finish title="Finish" id="neither" />',
+      '<Finish title="Finish" id="said" successMessage="Fine" warnMessage="Low" failMessage="Bad" runningMessage="Looking" />',
+      '<Finish id="untitled" />',
+      '<Finish title="  " id="blank" />',
     ].join("\n\n")
     const errors = configErrors(
       parseRunbook(runbook, REGISTRY, { file: RUNBOOK, appVersion: "0.31.0" }),
@@ -342,11 +347,15 @@ describe("a finish that cannot run", () => {
       ["badProp", 1],
       ["badProp", 3],
       ["badProp", 5],
+      ["badProp", 11],
+      ["badProp", 13],
     ])
     expect(errors.map((e) => e.message)).toEqual([
       expect.stringContaining("set `command` or `path`, not both"),
       expect.stringContaining("the `timeoutMs` prop of <Finish>"),
       expect.stringContaining("the `warnMessage` prop of <Finish>"),
+      "<Finish> needs the `title` prop.",
+      'the `title` prop of <Finish>: it holds no text: name it, such as title="Finish this runbook"',
     ])
   })
 })
@@ -360,17 +369,17 @@ describe("in instruction mode", () => {
 
   it("says to run the final check, or the final check script, as the runbook was trusted with it, and shows no value it reads", () => {
     const path = Schema.decodeSync(RunbookPath)("checks/final.sh")
-    expect(finish.instruction({ path }, reads)).toEqual([
+    expect(finish.instruction({ title: "Finish", path }, reads)).toEqual([
       { kind: "text", markdown: "Run this final check script:" },
       { kind: "code", language: "bash", code: "#!/usr/bin/env bash\ncurl --fail localhost" },
     ])
-    expect(finish.instruction({ command: "test -f done.txt" }, reads)).toEqual([
+    expect(finish.instruction({ title: "Finish", command: "test -f done.txt" }, reads)).toEqual([
       { kind: "text", markdown: "Run this final check:" },
       { kind: "code", language: "bash", code: "test -f done.txt" },
     ])
   })
 
   it("says nothing to run for a finish with no final check", () => {
-    expect(finish.instruction({}, reads)).toEqual([])
+    expect(finish.instruction({ title: "Finish" }, reads)).toEqual([])
   })
 })

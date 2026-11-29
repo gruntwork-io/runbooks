@@ -7,11 +7,11 @@
  * warning, any other fails (`endWithExitCode`). A Finish with neither runs
  * nothing, and is done at once. Its first clean pass finishes the session
  * (`finishesSession`), so the runbook's next open starts a new one; a
- * warning does not. It is a script task
+ * warning does not. It must have a `title`. It is a script task
  * (`@runbooks/core/domain/exec/scriptTask`), as Command and Check are.
  */
 import { Schema, Stream } from "effect"
-import { defineTask, type ScriptSource } from "@runbooks/blocks-core/contract"
+import { defineTask, requiredTitle, type ScriptSource } from "@runbooks/blocks-core/contract"
 import {
   declaredOutputs,
   runScript,
@@ -35,6 +35,8 @@ const hasFinalCheck = (p: ScriptProps): boolean => p.command !== undefined || p.
 
 const FinishProps = Schema.Struct({
   ...scriptProps,
+  /** Its heading, which it must have (`requiredTitle`): today's default, "Finish this runbook", is gone. */
+  title: requiredTitle('name it, such as title="Finish this runbook"'),
   /** Shown by the view, once the block passes (`shown`). */
   successMessage: Schema.optionalKey(Schema.String),
   /** Not drawn yet, as a Command's and a Check's messages are not. */
