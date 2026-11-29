@@ -165,6 +165,47 @@ export type ScriptSource<P> =
   | { readonly _tag: "File"; readonly path: RunbookPath }
 
 // ---------------------------------------------------------------------------
+// Show conditions
+// ---------------------------------------------------------------------------
+
+/**
+ * How a task's latest run ended, as a show condition reads it: Done with
+ * success, Done with a warning (exit 2), or Failed, a time limit included.
+ * A run the person or an agent stopped ended none of these ways.
+ */
+export const RunEnding = Schema.Literals(["success", "warn", "fail"])
+export type RunEnding = typeof RunEnding.Type
+
+/**
+ * Whether a block shows, by what another block holds now. The parser checks
+ * the block it names as it checks a reference (it exists; for `Result` it
+ * runs, for `Output` it declares the key) and makes no edge, so nothing
+ * waits for it. The engine says whether it holds (the protocol's
+ * `ShownView.hidden`), and the block, and every block written inside it,
+ * shows only while it does.
+ *
+ * - `Result`: `block`'s latest run ended one of the `endings` ways. While
+ *   it has not run, runs, or was stopped, it does not hold.
+ * - `Output`: `block`'s output `key`, as it last published it, is one of
+ *   `values`, or, with `negate`, none of them, compared as text, exactly.
+ *   Until the block publishes it, `whenUnknown` decides. Nothing secret
+ *   decides what shows: the parser refuses a condition on an output its
+ *   block declares sensitive, and a value the engine holds as sensitive
+ *   compares as `<redacted>`, as Filling's.
+ */
+export const ShowCondition = Schema.Union([
+  Schema.TaggedStruct("Result", { block: BlockId, endings: Schema.NonEmptyArray(RunEnding) }),
+  Schema.TaggedStruct("Output", {
+    block: BlockId,
+    key: Schema.String,
+    values: Schema.NonEmptyArray(Schema.String),
+    negate: Schema.Boolean,
+    whenUnknown: Schema.Literals(["show", "hide"]),
+  }),
+])
+export type ShowCondition = typeof ShowCondition.Type
+
+// ---------------------------------------------------------------------------
 // What a block declares
 // ---------------------------------------------------------------------------
 
@@ -554,6 +595,12 @@ export interface DisplayBlock<P> extends BlockBase<P> {
    * alone, so callable before trust. Absent: never sent.
    */
   readonly viewValues?: (p: P) => boolean
+  /**
+   * When it shows (`ShowCondition`): it, and every block and line written
+   * inside it, show only while this holds. Its props' alone, so callable
+   * before trust. Absent: always.
+   */
+  readonly showWhen?: (p: P) => ShowCondition
 }
 
 /** A prop of `P` whose value, when it has one, is text. */
@@ -931,6 +978,7 @@ export const BEFORE_TRUST = {
   step: true,
   folders: true,
   viewValues: true,
+  showWhen: true,
   instruction: true,
   request: true,
   run: false,
