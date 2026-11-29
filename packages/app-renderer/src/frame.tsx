@@ -44,7 +44,13 @@
  *   written yet, and a display block always has a view;
  * - under the body, a source view ("View Source Code") for each script file
  *   the block names (`DocumentBlock.scriptFiles`), closed at first
- *   (`sourceView.tsx`).
+ *   (`sourceView.tsx`);
+ * - hiding: a block the engine hides (`ShownView.hidden`), by its show
+ *   condition or one of a block it is written inside, is drawn with the
+ *   `hidden` attribute, so it keeps what it holds, as today's ShowWhen
+ *   keeps its content mounted. In instruction mode nothing hides, and a
+ *   block with a show condition (`DocumentBlock.showWhen`) says it first,
+ *   under its header: "Only when check_plan fails:".
  *
  * A view asks the engine through `act`, which the frame sends for its
  * session and block, and it shows what the engine answered. The window
@@ -96,6 +102,7 @@ import {
   type LogPage,
   type OutputView,
   type ShownView,
+  describeShowCondition,
 } from "@runbooks/core/protocol"
 import { Button } from "@runbooks/ui/button"
 import { ApprovalRequest } from "./approvalRequest.tsx"
@@ -307,9 +314,12 @@ export function BlockFrame({
     setOpened(false)
   }
   const folded = folds && done && !opened
+  // Nothing hides in instruction mode: each block says its condition instead.
+  const condition = instructionMode && block._tag === "Configured" ? block.showWhen : undefined
   return (
     <section
       className={bare ? "block-bare" : "block"}
+      hidden={shown?.hidden === true && !instructionMode}
       aria-label={`<${block.tag}> block`}
       id={block.id === undefined ? undefined : frameId(block.id)}
       data-folded={folded}
@@ -337,6 +347,9 @@ export function BlockFrame({
             </button>
           ) : null}
         </header>
+      )}
+      {condition === undefined ? null : (
+        <p className="block-condition">{`Only when ${describeShowCondition(condition)}:`}</p>
       )}
       {view?.approval === undefined ? null : (
         <ApprovalRequest key={view.approval.approval} block={view.block} approval={view.approval} />

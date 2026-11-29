@@ -11,7 +11,9 @@
  *   last when the runbook has fewer pages.
  * - The page shown starts with a bar that stays at the top as the runbook
  *   scrolls: Contents, a menu of every page with how many of its progress
- *   steps are done, a mark when all are, that goes to the page picked;
+ *   steps are done, a mark when all are, that goes to the page picked. A
+ *   step the engine hides (`ShownView.hidden`) counts in neither, until it
+ *   shows, but in instruction mode, where nothing hides;
  *   where the person is ("Chapter 2 of 3 · Deploy"); and buttons to the
  *   previous and next pages. It ends with links to the previous and next.
  * - A page is named by its title, as it shows, or by its noun and number
@@ -50,7 +52,7 @@ import {
   DropdownMenuTrigger,
 } from "@runbooks/ui/dropdown-menu"
 import { frameId, type Pages } from "./blockLink.tsx"
-import { useBlockViews, useShownViews } from "./following.ts"
+import { useBlockViews, useInstructionMode, useShownViews } from "./following.ts"
 import { framedBlocksIn } from "./markdown.tsx"
 import { stepDone } from "./step.ts"
 
@@ -138,6 +140,7 @@ export function usePages(document: Pick<DocumentView, "tree" | "blocks">) {
   const pages = pagesOf(document)
   const views = useBlockViews()
   const shownViews = useShownViews()
+  const instructionMode = useInstructionMode()
   const [at, setAt] = useState<At>({ page: 0 })
   const [linked] = useState<Pages>(() => ({
     show: (id, position) => showIn(setAt, id, position),
@@ -181,11 +184,14 @@ export function usePages(document: Pick<DocumentView, "tree" | "blocks">) {
 
   const entries = pages.map((page, number): Entry => {
     const title = (shownViews?.get(page.index)?.title ?? page.title)?.trim()
+    const steps = page.steps.filter(
+      ({ block }) => instructionMode || shownViews?.get(block.index)?.hidden !== true,
+    )
     return {
       noun: page.noun,
       name: title === undefined || title === "" ? `${capitalized(page.noun)} ${number + 1}` : title,
-      done: page.steps.filter(({ id, block }) => stepDone(block, views.get(id)?.status)).length,
-      total: page.steps.length,
+      done: steps.filter(({ id, block }) => stepDone(block, views.get(id)?.status)).length,
+      total: steps.length,
     }
   })
   const goTo = (page: number) => setAt({ page, move: { _tag: "Page" } })

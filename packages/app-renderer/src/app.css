@@ -270,6 +270,10 @@
   .block[data-folded="true"] > .block-header {
     @apply mb-0;
   }
+  /* Today's instruction-mode line over a ShowWhen's content (ShowWhen.tsx). */
+  .block-condition {
+    @apply mb-2 text-sm text-muted-foreground italic;
+  }
   .block > .block-description {
     @apply mb-3 text-muted-foreground;
     /* A long path or URL wraps inside the frame. */

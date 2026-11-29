@@ -1180,6 +1180,84 @@ describe("a task's default view", () => {
   })
 })
 
+describe("a block's show condition", () => {
+  const FAILS = { _tag: "Result", block: "check_plan", endings: ["fail"] }
+  const GITLAB = {
+    _tag: "Output",
+    block: "git_auth",
+    key: "GIT_PROVIDER",
+    values: ["gitlab"],
+    negate: false,
+    whenUnknown: "show",
+  }
+  /** `following`, with the engine's `shown` for each place. */
+  const showing = (following: Following, shown: ReadonlyArray<ShownView>): Following => {
+    const live = makeLiveStore()
+    live.set({
+      ...following.live.get(),
+      shown: new Map(shown.map((each) => [each.index, each])),
+    })
+    return { ...following, live }
+  }
+  const sections = (markup: string) =>
+    Array.from(markup.matchAll(/<section [^>]*>/g), ([tag]) => ({
+      label: /aria-label="([^"]*)"/.exec(tag)?.[1],
+      hidden: / hidden=""/.test(tag),
+    }))
+
+  it("draws a block the engine hides with the hidden attribute, keeping what it holds, and one it shows with none", () => {
+    const shown = page(
+      showing(
+        followingViews(
+          view("fix", { _tag: "Done", outcome: "success" }, { outputs: {} }),
+          view("apply", { _tag: "Idle" }, { actions: ["run"] }),
+        ),
+        [{ index: 0, hidden: true }, { index: 1 }],
+      ),
+      placed({ id: "fix", showWhen: FAILS }),
+      placed({ id: "apply", tag: "Other", showWhen: FAILS }),
+    )
+    expect(sections(shown)).toEqual([
+      { label: "&lt;Example&gt; block", hidden: true },
+      { label: "&lt;Other&gt; block", hidden: false },
+    ])
+    // Its state stays drawn, inside the hidden frame, for when it shows again.
+    expect(shown).toContain('<p class="block-status">Done</p>')
+    // Outside instruction mode, no block says its condition.
+    expect(shown).not.toContain("block-condition")
+  })
+
+  it("hides nothing in instruction mode, and each block with a condition says it, a task under its header", () => {
+    const shown = page(
+      inInstructionMode(
+        showing(
+          followingViews(view("fix", { _tag: "Idle" }, { actions: ["run"], instruction: DEPLOY })),
+          [
+            { index: 0, hidden: true },
+            { index: 1, hidden: true },
+          ],
+        ),
+      ),
+      placed({ id: "fix", title: "Fix it", showWhen: FAILS }),
+      placed({
+        class: "display",
+        step: false,
+        block: "Note",
+        tag: "Note",
+        props: {},
+        showWhen: GITLAB,
+      }),
+    )
+    expect(sections(shown).map((section) => section.hidden)).toEqual([false, false])
+    expect(shown).toContain(
+      '<span class="block-title">Fix it</span></header><p class="block-condition">Only when check_plan fails:</p>',
+    )
+    expect(shown).toContain(
+      '<section class="block-bare" aria-label="&lt;Note&gt; block" data-folded="false" data-class="display"><p class="block-condition">Only when git_auth.GIT_PROVIDER is &quot;gitlab&quot;:</p>',
+    )
+  })
+})
+
 describe("the window asking the engine for a block", () => {
   const asking = async (answer: unknown, request: ViewRequest) => {
     const main = fakeMain((tag) =>
@@ -1223,6 +1301,12 @@ describe("the window asking the engine for a block", () => {
       },
       { _tag: "RunBlock" },
       "It didn't run: AWS Region in config are not reviewed.",
+    ],
+    // It hid between the click and the run: its frame is hidden, until it shows again.
+    [
+      { _tag: "Refused", reason: { _tag: "Hidden" } },
+      { _tag: "RunBlock" },
+      "It didn't run: it was hidden by then.",
     ],
     [
       { _tag: "AwaitingApproval", approval: "a-1" },

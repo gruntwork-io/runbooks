@@ -290,6 +290,33 @@ describe("a runbook's pages", () => {
     ).toEqual([false, true])
   })
 
+  it("counts a step the engine hides in neither done nor total until it shows, and in instruction mode, where nothing hides", async () => {
+    const user = userEvent.setup()
+    const done = { status: { _tag: "Done", outcome: "success" } }
+    const views = new Map([
+      ["third", viewOf("third", done)],
+      ["fourth", viewOf("fourth")],
+    ])
+    const fourthHidden = new Map<number, ShownView>([[6, { index: 6, hidden: true }]])
+    const third = async () => {
+      await user.click(screen.getByRole("button", { name: "Contents" }))
+      const item = within(screen.getByRole("menu", { name: "Contents" })).getAllByRole(
+        "menuitem",
+      )[2]
+      return item?.textContent
+    }
+    page(THREE, views, fourthHidden)
+    expect(await third()).toBe("Three1/1")
+    cleanup()
+    const live = page(THREE, views, fourthHidden)
+    act(() => live.set({ ...live.get(), shown: new Map() }))
+    expect(await third()).toBe("3Three1/2")
+    cleanup()
+    const instructed = page(THREE, views, fourthHidden)
+    act(() => instructed.set({ ...instructed.get(), instructionMode: true }))
+    expect(await third()).toBe("3Three1/2")
+  })
+
   it("counts a step whose run finishes the session done only after a clean success, as its frame does", async () => {
     const user = userEvent.setup()
     const finishing = documentOf(

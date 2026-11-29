@@ -446,7 +446,7 @@ function refused(reason: Refusal): string {
     case "Misconfigured":
       return "Its configuration has errors, so it doesn't run."
     case "Hidden":
-      return "It didn't run: it is hidden until what it shows by holds."
+      return "It didn't run: it was hidden by then."
     default: {
       const unhandled: never = reason
       throw new Error(`The window has no words for ${JSON.stringify(unhandled)}.`)
