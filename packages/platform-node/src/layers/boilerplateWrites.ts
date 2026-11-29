@@ -8,10 +8,15 @@
  *
  * Everything the CLI writes, for the template and each local dependency of
  * it (for each `for_each` item), must stay inside the output folder the
- * render was given, as written and through any symbolic link in it. A check
- * cannot run the CLI's templates, so each `output-folder`, `template-url`
- * and name is filled in exactly, with the values the CLI renders that
- * template with (`valuesOf`), from what it may use: a value by name
+ * render was given, as written and through any symbolic link on the way.
+ * The output folder must be empty or not there yet
+ * (`OutputFolderNotEmptyError`): a link already in it, which no name in the
+ * template says, could lead a plain name out (`link/f.txt` through `link`,
+ * or `file.txt` onto the file a link of that name points to). In an empty
+ * one, only a name that holds an action can leave it. A check cannot run
+ * the CLI's templates, so each `output-folder` and `template-url`, and each
+ * name that holds an action, is filled in exactly, with the values the CLI
+ * renders that template with (`valuesOf`), from what it may use: a value by name
  * (`{{ .Name }}`, `{{ .inputs.Name }}`, `{{ .__each__ }}`), and in a config
  * `{{ outputFolder }}` and `{{ templateFolder }}`. A name in a folder the
  * template's `skip_files` skips is not written, so not checked. Anything
@@ -26,7 +31,7 @@
 import path from "node:path"
 import { Effect, Predicate, Stream } from "effect"
 import { parse } from "yaml"
-import { RenderError } from "@runbooks/core/errors"
+import { OutputFolderNotEmptyError, RenderError } from "@runbooks/core/errors"
 import type { FileSystemShape } from "@runbooks/core/services/FileSystem"
 
 /** How deep dependencies of dependencies go before the check stops: a cycle, most likely. */
@@ -262,17 +267,37 @@ function itemsOf(
   return items as ReadonlyArray<string | undefined>
 }
 
+/** Fails unless `outputDir` is not there yet or is an empty folder. */
+const checkEmpty = (
+  fs: FileSystemShape,
+  outputDir: string,
+): Effect.Effect<void, RenderError | OutputFolderNotEmptyError> =>
+  Effect.gen(function* () {
+    if (!(yield* fs.exists(outputDir))) return
+    const names = yield* fs
+      .readdir(outputDir)
+      .pipe(
+        Effect.mapError(() => refused(`Runbooks could not read the output folder ${outputDir}.`)),
+      )
+    if (names.length > 0)
+      return yield* new OutputFolderNotEmptyError({
+        path: outputDir,
+        message: `The output folder ${outputDir} is not empty. Runbooks renders a template only into a folder that is empty or not there yet: a symbolic link already in one could lead a file the template writes out of it.`,
+      })
+  })
+
 /**
- * Fails, before anything is written, if the boilerplate CLI, rendering the
- * template at `templateDir` with `variables` into `outputDir`, would write
- * outside `outputDir`, or fetch a template.
+ * Fails, before anything is written, if `outputDir` holds anything, or if
+ * the boilerplate CLI, rendering the template at `templateDir` with
+ * `variables` into `outputDir`, would write outside `outputDir`, or fetch a
+ * template.
  */
 export const checkWrites = (
   fs: FileSystemShape,
   templateDir: string,
   outputDir: string,
   variables: Readonly<Record<string, unknown>>,
-): Effect.Effect<void, RenderError> => {
+): Effect.Effect<void, RenderError | OutputFolderNotEmptyError> => {
   const root = path.resolve(outputDir)
   const top = path.resolve(templateDir)
   let templates = 0
@@ -446,13 +471,16 @@ export const checkWrites = (
       }
     })
 
-  return check(
-    {
-      templateFolder: top,
-      outputFolder: root,
-      given: variables,
-      declared: [],
-    },
-    0,
+  return Effect.andThen(
+    checkEmpty(fs, outputDir),
+    check(
+      {
+        templateFolder: top,
+        outputFolder: root,
+        given: variables,
+        declared: [],
+      },
+      0,
+    ),
   )
 }

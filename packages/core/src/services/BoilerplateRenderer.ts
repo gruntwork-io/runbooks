@@ -1,5 +1,5 @@
 import { Context, Effect } from "effect"
-import type { RenderError } from "../errors/index.ts"
+import type { OutputFolderNotEmptyError, RenderError } from "../errors/index.ts"
 
 export interface BoilerplateRendererShape {
   /**
@@ -24,11 +24,18 @@ export interface BoilerplateRendererShape {
     variables: Record<string, unknown>,
   ) => Effect.Effect<string, RenderError>
 
+  /**
+   * Render the template folder `templateDir`, with its dependencies, with
+   * `variables` into `outputDir`. Everything it writes stays inside
+   * `outputDir`. `outputDir` must be empty or not there yet: one that holds
+   * anything fails with OutputFolderNotEmptyError before anything is
+   * written, since a link already in it could lead a file out of it.
+   */
   readonly renderTemplate: (
     templateDir: string,
     outputDir: string,
     variables: Record<string, unknown>,
-  ) => Effect.Effect<void, RenderError>
+  ) => Effect.Effect<void, RenderError | OutputFolderNotEmptyError>
 }
 
 export class BoilerplateRenderer extends Context.Service<
