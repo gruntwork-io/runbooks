@@ -162,6 +162,10 @@ const trackedFiles = (folder: string, env: GitEnv) =>
     ).pipe(Effect.ensuring(proc.kill))
   }).pipe(Effect.orElseSucceed(() => undefined))
 
+/** `: 1 file`, `: 4 files`, or nothing for a count git didn't give. */
+const counted = (files: number | undefined): string =>
+  files === undefined ? "" : `: ${files} ${files === 1 ? "file" : "files"}`
+
 /** Whether HEAD names a commit: false for a repository nobody has pushed to. */
 const hasCommits = (folder: string, env: GitEnv) =>
   gitQuery(["-C", folder, "rev-parse", "--verify", "--quiet", "HEAD^{commit}"], env).pipe(
@@ -354,7 +358,7 @@ const clone = (
           const files = yield* trackedFiles(folder, env)
           yield* Ref.set(kept, true)
           return Stream.fromIterable([
-            log(`Clone complete${files === undefined ? "" : `: ${files} files`}.`),
+            log(`Clone complete${counted(files)}.`),
             ...outputEvents({ clone_path: folder, ...ownerAndName(url), org_id: "", repo_id: "" }),
           ])
         }),
@@ -432,7 +436,7 @@ const checkout = (
       const files = yield* trackedFiles(folder, env)
       return Stream.fromIterable([
         log(
-          `Using the checkout at ${folder}${files === undefined ? "" : `: ${files} files`}${remote === undefined ? ", which has no remote" : `, from ${stripUrlCredentials(remote)}`}.`,
+          `Using the checkout at ${folder}${counted(files)}${remote === undefined ? ", which has no remote" : `, from ${stripUrlCredentials(remote)}`}.`,
         ),
         ...outputEvents({ clone_path: folder, ...ownerAndName(remote), org_id: "", repo_id: "" }),
       ])
