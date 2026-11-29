@@ -1,0 +1,343 @@
+/**
+ * AzureAuth in the window, end to end: AzureAuth's test runbooks
+ * (blocks/azure-auth/testdata) opened in place, signed in as a person
+ * signs in, in the app's dev mode (RUNBOOKS_FAKE_CREDENTIALS=1,
+ * packages/app-main/src/engine.ts). Its blocks sign in against the fake
+ * Azure provider (blocks/azure-auth/fake.ts), in memory: nothing starts a
+ * plugin binary or `az`, or contacts Azure.
+ *
+ * A client secret typed into the Service Principal tab signs the block in
+ * and reaches the run of a block that names it in `envFrom`; a wrong one
+ * is refused; a federated token signs a block in, and is refused by one
+ * that requires a role its app lacks. None is in a message the
+ * window's page gets from main, recorded where its preload gets it
+ * (`recordReceivedByPage`), in the page, in what main writes to its
+ * output, or in a file the app leaves in its user data folder.
+ *
+ * The old app's AzureAuth checks: electron/e2e/kitchen-sink.spec.ts's
+ * AzureAuth renders with no errors, on the `sign-in` runbook here. The
+ * kitchen sink's list of block ids is the kitchen sink's, which this row
+ * does not port.
+ *
+ * Runs against the build in app-out/: `just app-build` builds it first.
+ */
+import fs from "node:fs"
+import path from "node:path"
+import type { Page } from "@playwright/test"
+import { expect, recordReceivedByPage, test, trust } from "./fixtures.ts"
+
+const testdata = (name: string) =>
+  fs.realpathSync(path.join(import.meta.dirname, "..", "blocks", "azure-auth", "testdata", name))
+
+/** The fake's tenants and subscriptions (blocks/azure-auth/fake.ts). */
+const CONTOSO = "00000000-0000-0000-0000-0000000c0501"
+const FABRIKAM = "00000000-0000-0000-0000-0000000fab01"
+const MANAGEMENT = "00000000-0000-0000-0000-00000000a001"
+const WORKLOAD = "00000000-0000-0000-0000-00000000a002"
+const FABRIKAM_PROD = "00000000-0000-0000-0000-00000000b001"
+
+/** The fake's service principal, by client secret, and its CI app, by federated token. */
+const CLIENT_ID = "00000000-0000-0000-0000-0000000a9901"
+const SECRET = "fake-azure-secret-0001"
+const CI_CLIENT_ID = "00000000-0000-0000-0000-0000000a9902"
+const FEDERATED_TOKEN = "fake-azure-federated-0001"
+
+/** A secret the fake knows no login for. */
+const WRONG_SECRET = "fake-azure-wrong-secret-7c2d"
+
+/** Which of `secrets` `text` holds. */
+const secretsIn = (text: string, secrets: ReadonlyArray<string>) =>
+  secrets.filter((secret) => text.includes(secret))
+
+/**
+ * The files under `folder`, by their path in it, that hold any of
+ * `secrets`, in UTF-8 or in UTF-16, as Chromium keeps some of its strings.
+ * Throws if the folder holds no file, so an empty or wrong folder is not a
+ * pass.
+ */
+const filesHolding = (folder: string, secrets: ReadonlyArray<string>) => {
+  const files = fs
+    .readdirSync(folder, { recursive: true, encoding: "utf8" })
+    .filter((file) => fs.lstatSync(path.join(folder, file)).isFile())
+  if (files.length === 0) throw new Error(`${folder} holds no file.`)
+  return files.filter((file) => {
+    const bytes = fs.readFileSync(path.join(folder, file))
+    return secrets.some(
+      (secret) => bytes.includes(secret) || bytes.includes(Buffer.from(secret, "utf16le")),
+    )
+  })
+}
+
+/** The fake credential providers, for this launch only. */
+const DEV_MODE = { RUNBOOKS_FAKE_CREDENTIALS: "1" }
+
+/** The block with id `id`. */
+const blockOf = (page: Page, id: string) => page.locator(`#runbook-block-${id}`)
+
+/** The card of who the block with id `id` signed in as: each term, then its value. */
+const cardOf = (page: Page, id: string) =>
+  blockOf(page, id).getByLabel("Signed in as").locator("dt, dd")
+
+/** A target as the view names it. */
+const named = (name: string, id: string) => `${name} (${id})`
+
+test.describe("AzureAuth in the window", () => {
+  test("sign-in: a wrong client secret is refused, the right one signs the block in, in a subscription the person chooses, and reaches the run; a federated token signs in, refused where it lacks a required role; none is in a message the window gets, main's output or the user data folder", async ({
+    launch,
+    userDataDir,
+  }, testInfo) => {
+    const launched = await launch({ args: [testdata("sign-in")], env: DEV_MODE })
+    const { app, page, output } = launched
+    const read = await recordReceivedByPage(launched, testInfo.outputPath())
+    await trust(page)
+    const sp = blockOf(page, "sp")
+
+    // kitchen-sink: AzureAuth renders, its own title heading it, with no errors.
+    await expect(sp.locator(".block-title")).toHaveText("Azure Authentication (Optional)")
+    await expect(sp.getByLabel("Configuration errors")).toHaveCount(0)
+    await expect(sp.getByRole("alert")).toHaveCount(0)
+
+    // A tab per sign-in method the provider describes, on the block's default, the tenant filled in.
+    await expect(sp.getByRole("tab")).toHaveText(["Azure CLI", "Device Code", "Service Principal"])
+    await expect(sp.getByRole("tab", { selected: true })).toHaveText("Service Principal")
+    await expect(sp.getByLabel(/^Tenant ID/)).toHaveValue(CONTOSO)
+    await expect(sp.getByLabel(/^Client Secret/)).toHaveAttribute("type", "password")
+    await expect(sp.getByLabel(/^Federated Token/)).toHaveAttribute("type", "password")
+    await expect(sp.getByLabel(/^Certificate \(PEM file path\)/)).toHaveAttribute("type", "text")
+    await expect(sp.getByText(/^Give one of:/)).toHaveText(
+      "Give one of: Client Secret, Certificate (PEM file path), Federated Token.",
+    )
+
+    // The deploy waits for the sign-in.
+    const deploy = blockOf(page, "deploy")
+    await expect(deploy.getByRole("button", { name: "Run" })).toHaveCount(0)
+
+    // A secret the fake knows no login for: the alert says the engine's lastError.
+    await sp.getByLabel(/^Client ID/).fill(CLIENT_ID)
+    await sp.getByLabel(/^Client Secret/).fill(WRONG_SECRET)
+    await sp.getByRole("button", { name: "Sign in" }).click()
+    await expect(sp.getByRole("alert")).toContainText(
+      "Not signed in: The token is not one the fake knows.",
+    )
+    // The tab, the client id and the tenant stay as the person left them; the secret goes.
+    await expect(sp.getByRole("tab", { selected: true })).toHaveText("Service Principal")
+    await expect(sp.getByLabel(/^Client ID/)).toHaveValue(CLIENT_ID)
+    await expect(sp.getByLabel(/^Tenant ID/)).toHaveValue(CONTOSO)
+    await expect(sp.getByLabel(/^Client Secret/)).toHaveValue("")
+
+    // The secret comes with its tenant: the person chooses only the subscription, or none.
+    await sp.getByLabel(/^Client Secret/).fill(SECRET)
+    await sp.getByRole("button", { name: "Sign in" }).click()
+    const subscriptions = sp.getByRole("group", { name: "Choose the Subscription" })
+    await expect(subscriptions.getByRole("button")).toHaveText([
+      named("Fake Management", MANAGEMENT),
+      named("Fake Workload", WORKLOAD),
+      "None",
+    ])
+    await subscriptions.getByRole("button", { name: named("Fake Management", MANAGEMENT) }).click()
+    await expect(sp.getByText("Signed in.")).toBeVisible()
+    await expect(cardOf(page, "sp")).toHaveText([
+      "signed in as",
+      CLIENT_ID,
+      "tenant",
+      named("Fake Contoso", CONTOSO),
+      "subscription",
+      named("Fake Management", MANAGEMENT),
+    ])
+
+    // The run gets the sign-in through envFrom: its script exits 7 without a tenant.
+    await deploy.getByRole("button", { name: "Run" }).click()
+    await expect(deploy.locator(".block-status")).toHaveText("Done")
+
+    // Signed out, a federated token signs in as the CI app, which lacks the Owner role sp requires.
+    await sp.getByRole("button", { name: "Sign out" }).click()
+    await expect(sp.getByRole("tab", { selected: true })).toHaveText("Service Principal")
+    await sp.getByLabel(/^Client ID/).fill(CI_CLIENT_ID)
+    await sp.getByLabel(/^Federated Token/).fill(FEDERATED_TOKEN)
+    await sp.getByRole("button", { name: "Sign in" }).click()
+    await expect(sp.getByRole("alert")).toHaveText(
+      `The login lacks what the block requires: roles Owner at /subscriptions/${MANAGEMENT}.`,
+    )
+
+    // cli requires no role: on its Service Principal tab the token signs in, at tenant level.
+    const cli = blockOf(page, "cli")
+    await cli.getByRole("tab", { name: "Service Principal" }).click()
+    await cli.getByLabel(/^Client ID/).fill(CI_CLIENT_ID)
+    await cli.getByLabel(/^Tenant ID/).fill(CONTOSO)
+    await cli.getByLabel(/^Federated Token/).fill(FEDERATED_TOKEN)
+    await cli.getByRole("button", { name: "Sign in" }).click()
+    await cli
+      .getByRole("group", { name: "Choose the Subscription" })
+      .getByRole("button", { name: "None" })
+      .click()
+    await expect(cli.getByText("Signed in.")).toBeVisible()
+    await expect(cardOf(page, "cli")).toHaveText([
+      "signed in as",
+      CI_CLIENT_ID,
+      "tenant",
+      named("Fake Contoso", CONTOSO),
+      "subscription",
+      "none",
+    ])
+
+    // No message the window's page got holds a secret; they hold the sign-ins and the error.
+    const secrets = [WRONG_SECRET, SECRET, FEDERATED_TOKEN]
+    const { received, unwrapped } = await read()
+    // Every listener in the preload was the recorder's, and each message was text on no port: none passed it unread.
+    expect(unwrapped).toEqual([])
+    expect(
+      received.filter(
+        ({ ports, args }) => ports > 0 || args.some((arg) => typeof arg !== "string"),
+      ),
+    ).toEqual([])
+    const messages = received.flatMap(({ args }) =>
+      args.filter((arg): arg is string => typeof arg === "string"),
+    )
+    expect(messages.some((message) => message.includes(CI_CLIENT_ID))).toBe(true)
+    expect(messages.some((message) => message.includes("not one the fake knows"))).toBe(true)
+    expect(messages.filter((message) => secretsIn(message, secrets).length > 0)).toEqual([])
+    expect(secretsIn(await page.content(), secrets)).toEqual([])
+
+    // Nor is any in what main wrote to its output, or in a file the app left.
+    await app.close()
+    expect(secretsIn(output(), secrets)).toEqual([])
+    expect(filesHolding(userDataDir, secrets)).toEqual([])
+  })
+
+  test("sign-in: Azure CLI asks for a tenant, then a subscription in it, and Device Code signs a guest in to the tenant it fills in", async ({
+    launch,
+  }) => {
+    const { page } = await launch({ args: [testdata("sign-in")], env: DEV_MODE })
+    await trust(page)
+    const cli = blockOf(page, "cli")
+
+    await expect(cli.getByRole("tab", { selected: true })).toHaveText("Azure CLI")
+    await expect(cli.getByLabel(/^Tenant ID/)).toHaveValue("")
+    await expect(cli.locator("label", { hasText: "Tenant ID" })).toContainText("(optional)")
+    await cli.getByRole("button", { name: "Sign in" }).click()
+
+    const tenants = cli.getByRole("group", { name: "Choose the Tenant" })
+    await expect(tenants.getByRole("button")).toHaveText([
+      named("Fake Contoso", CONTOSO),
+      named("Fake Fabrikam", FABRIKAM),
+    ])
+    await tenants.getByRole("button", { name: named("Fake Contoso", CONTOSO) }).click()
+    // Only the subscriptions in the tenant it chose.
+    const subscriptions = cli.getByRole("group", { name: "Choose the Subscription" })
+    await expect(subscriptions.getByRole("button")).toHaveText([
+      named("Fake Management", MANAGEMENT),
+      named("Fake Workload", WORKLOAD),
+      "None",
+    ])
+    await subscriptions.getByRole("button", { name: named("Fake Workload", WORKLOAD) }).click()
+    await expect(cli.getByText("Signed in.")).toBeVisible()
+    await expect(cardOf(page, "cli")).toHaveText([
+      "signed in as",
+      "fake-user@contoso.example",
+      "tenant",
+      named("Fake Contoso", CONTOSO),
+      "subscription",
+      named("Fake Workload", WORKLOAD),
+    ])
+
+    // defaultTab and tenantId: the tab it opens on, its tenant filled in and pinned.
+    const device = blockOf(page, "device")
+    await expect(device.getByRole("tab", { selected: true })).toHaveText("Device Code")
+    await expect(device.getByLabel(/^Tenant ID/)).toHaveValue(FABRIKAM)
+    await device.getByRole("button", { name: "Sign in" }).click()
+    await device
+      .getByRole("group", { name: "Choose the Subscription" })
+      .getByRole("button", { name: named("Fake Fabrikam Production", FABRIKAM_PROD) })
+      .click()
+    await expect(device.getByText("Signed in.")).toBeVisible()
+    await expect(cardOf(page, "device")).toHaveText([
+      "signed in as",
+      "fake-guest@contoso.example",
+      "tenant",
+      named("Fake Fabrikam", FABRIKAM),
+      "subscription",
+      named("Fake Fabrikam Production", FABRIKAM_PROD),
+    ])
+
+    // The other block is still signed out.
+    await expect(blockOf(page, "sp").getByRole("tab", { selected: true })).toHaveText(
+      "Service Principal",
+    )
+  })
+
+  test("detect: a login found in the az login waits to be confirmed, unless the block pins its tenant and subscription; one without a required role is gone past; a block source is waited for", async ({
+    launch,
+  }) => {
+    const { page } = await launch({
+      args: [testdata("detect")],
+      env: { ...DEV_MODE, CI_ARM_CLIENT_SECRET: SECRET },
+    })
+    await trust(page)
+    const azure = blockOf(page, "azure")
+
+    // Nothing in ARM_CLIENT_SECRET: it finds the az login.
+    await expect(azure.getByText("Found a login in the cli source. Use it?")).toBeVisible()
+    await expect(cardOf(page, "azure")).toContainText(["fake-cli@contoso.example"])
+    // ci pins the tenant and subscription the CI_ service principal reaches: no confirmation.
+    await expect(blockOf(page, "ci").getByText("Signed in.")).toBeVisible()
+    await expect(cardOf(page, "ci")).toContainText([CLIENT_ID])
+    // owner goes past the az login, which lacks Owner, to the CI_ service principal.
+    await expect(blockOf(page, "owner").getByText("Signed in.")).toBeVisible()
+    await expect(cardOf(page, "owner")).toContainText([CLIENT_ID])
+
+    await azure.getByRole("button", { name: "Use this login" }).click()
+    await expect(azure.getByText("Signed in.")).toBeVisible()
+
+    // created waits for create_sp, and takes the secret in its outputs once it has run.
+    const created = blockOf(page, "created")
+    await expect(created.getByText("Signed in.")).toHaveCount(0)
+    await blockOf(page, "create_sp").getByRole("button", { name: "Run" }).click()
+    await expect(created.getByText("Signed in.")).toBeVisible()
+
+    const deploy = blockOf(page, "deploy")
+    await deploy.getByRole("button", { name: "Run" }).click()
+    await expect(deploy.locator(".block-status")).toHaveText("Done")
+  })
+
+  test("values: the form's tenant fills the title, each tab's Tenant ID and the tenant it pins, each as of the form's latest Submit", async ({
+    launch,
+  }) => {
+    const { page } = await launch({
+      args: [testdata("values")],
+      env: { ...DEV_MODE, ARM_CLIENT_SECRET: SECRET },
+    })
+    await trust(page)
+    const azure = blockOf(page, "azure")
+    const form = blockOf(page, "where")
+    await expect(azure.locator(".block-title")).toHaveText(`Sign in to ${CONTOSO}`)
+    // The secret in the environment reaches the form's tenant and subscription: no confirmation.
+    await expect(azure.getByText("Signed in.")).toBeVisible()
+
+    // Typed but not submitted, the form's values are not yet the block's.
+    await form.getByRole("textbox", { name: "Tenant" }).fill(FABRIKAM)
+    await form.getByRole("textbox", { name: "Subscription" }).fill(FABRIKAM_PROD)
+    await expect(azure.locator(".block-title")).toHaveText(`Sign in to ${CONTOSO}`)
+    await expect(azure.getByText("Signed in.")).toBeVisible()
+    await form.getByRole("button", { name: "Submit" }).click()
+    await expect(azure.locator(".block-title")).toHaveText(`Sign in to ${FABRIKAM}`)
+
+    // The service principal can't reach the new tenant, so the block starts over, signed out.
+    await expect(azure.getByRole("tab", { selected: true })).toHaveText("Azure CLI")
+    await expect(azure.getByLabel(/^Tenant ID/)).toHaveValue(FABRIKAM)
+    await azure.getByRole("tab", { name: "Service Principal" }).click()
+    await expect(azure.getByLabel(/^Tenant ID/)).toHaveValue(FABRIKAM)
+
+    // The tenant and subscription it pins are the form's: Azure CLI selects them without asking.
+    await azure.getByRole("tab", { name: "Azure CLI" }).click()
+    await azure.getByRole("button", { name: "Sign in" }).click()
+    await expect(azure.getByText("Signed in.")).toBeVisible()
+    await expect(cardOf(page, "azure")).toHaveText([
+      "signed in as",
+      "fake-user@contoso.example",
+      "tenant",
+      named("Fake Fabrikam", FABRIKAM),
+      "subscription",
+      named("Fake Fabrikam Production", FABRIKAM_PROD),
+    ])
+  })
+})
