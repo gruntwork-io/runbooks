@@ -17,6 +17,9 @@
  *   that tall window, so a block taller than the window shows whole;
  * - `index.html`: each pair side by side.
  *
+ * The window grows no taller than TALLEST: index.html says which shots
+ * that cut, a runbook or a block taller than the window there.
+ *
  * Presses, such as `1:Run,3:Check`, press a block's button in both apps
  * once trusted, in that order: the block at that place on the page, the
  * button by its whole name. Where the apps name it differently, the press
@@ -143,17 +146,28 @@ function markBlocks(page: Page, selector: string): Promise<number> {
   }, selector)
 }
 
-/** How much taller the window must be for the runbook's scroll box to hold all of it. */
-function overflowOf(page: Page, selector: string): Promise<number> {
+/**
+ * The pane the runbook scrolls in: how much taller the window must be for
+ * it to hold all of the runbook, and how tall a block may be to show whole
+ * in it. Where the document itself scrolls, a block of any height shows
+ * whole: Playwright shoots an element past the window's edge.
+ */
+function paneOf(
+  page: Page,
+  selector: string,
+): Promise<{ readonly overflow: number; readonly shows: number }> {
   return page.evaluate((runbook) => {
     let box = document.querySelector(runbook)?.parentElement ?? null
     while (box !== null) {
       const { overflowY } = getComputedStyle(box)
       if ((overflowY === "auto" || overflowY === "scroll") && box.scrollHeight > box.clientHeight)
-        return box.scrollHeight - box.clientHeight
+        return { overflow: box.scrollHeight - box.clientHeight, shows: box.clientHeight }
       box = box.parentElement
     }
-    return document.documentElement.scrollHeight - window.innerHeight
+    return {
+      overflow: document.documentElement.scrollHeight - window.innerHeight,
+      shows: Number.POSITIVE_INFINITY,
+    }
   }, selector)
 }
 
@@ -174,8 +188,18 @@ async function pressAll(page: Page, presses: ReadonlyArray<Press>): Promise<void
   }
 }
 
-/** Screenshots `page` as `app` draws it into `out`, and returns how many blocks it drew. */
-async function shoot(page: Page, app: App, { out, theme, presses }: Request): Promise<number> {
+/** What `shoot` took of one app. */
+interface Shots {
+  /** How many blocks it drew. */
+  readonly blocks: number
+  /** Whether the runbook is taller than the window at TALLEST, so `page-<app>.png` shows part of it. */
+  readonly pageCut: boolean
+  /** The places of the blocks taller than the pane at TALLEST, whose shots show part of them. */
+  readonly blocksCut: ReadonlyArray<number>
+}
+
+/** Screenshots `page` as `app` draws it into `out`. */
+async function shoot(page: Page, app: App, { out, theme, presses }: Request): Promise<Shots> {
   const drawn = DRAWN[app]
   await page.setViewportSize(WINDOW)
   if (theme === "dark") {
@@ -195,18 +219,23 @@ async function shoot(page: Page, app: App, { out, theme, presses }: Request): Pr
 
   // The window grows to hold the whole runbook before any block is shot: a
   // block taller than the window, in the pane that scrolls, would be cut.
-  const overflow = await overflowOf(page, drawn.runbook)
-  await page.setViewportSize({
-    width: WINDOW.width,
-    height: Math.min(TALLEST, WINDOW.height + Math.max(0, overflow)),
-  })
+  const { overflow } = await paneOf(page, drawn.runbook)
+  const height = Math.min(TALLEST, WINDOW.height + Math.max(0, overflow))
+  await page.setViewportSize({ width: WINDOW.width, height })
   await page.waitForTimeout(SETTLE_MILLIS)
-  for (let index = 1; index <= blocks; index++)
-    await page
-      .locator(`[data-look="${index}"]`)
-      .screenshot({ path: path.join(out, `${String(index).padStart(2, "0")}-${app}.png`) })
+  // Below TALLEST the window holds the whole runbook; at it, the pane may hold more than it shows.
+  const pane =
+    height === TALLEST
+      ? await paneOf(page, drawn.runbook)
+      : { overflow: 0, shows: Number.POSITIVE_INFINITY }
+  const blocksCut: Array<number> = []
+  for (let index = 1; index <= blocks; index++) {
+    const block = page.locator(`[data-look="${index}"]`)
+    if (((await block.boundingBox())?.height ?? 0) > pane.shows) blocksCut.push(index)
+    await block.screenshot({ path: path.join(out, `${String(index).padStart(2, "0")}-${app}.png`) })
+  }
   await page.screenshot({ path: path.join(out, `page-${app}.png`) })
-  return blocks
+  return { blocks, pageCut: pane.overflow > 0, blocksCut }
 }
 
 /** Text for HTML: the runbook's path and names come from the command line. */
@@ -218,29 +247,44 @@ function escapeHtml(text: string): string {
     .replaceAll('"', "&quot;")
 }
 
+/** What index.html says under a shot the window's cap cut. */
+const CUT_NOTE = `Cut at ${TALLEST} px: the window grows no taller.`
+
 /** The page that shows each pair side by side. */
-function indexPage({ runbook, theme, presses }: Request, counts: Record<App, number>): string {
-  const cell = (file: string, exists: boolean) =>
+function indexPage({ runbook, theme, presses }: Request, shots: Record<App, Shots>): string {
+  const cell = (file: string, exists: boolean, cut: boolean) =>
     exists
-      ? `<td><img src="${escapeHtml(file)}" alt="${escapeHtml(file)}"></td>`
+      ? `<td><img src="${escapeHtml(file)}" alt="${escapeHtml(file)}">${cut ? `<p>${CUT_NOTE}</p>` : ""}</td>`
       : "<td>(none)</td>"
-  const row = (label: string, name: (app: App) => string, has: (app: App) => boolean) =>
-    `<tr><th colspan="2">${label}</th></tr><tr>${cell(name("today"), has("today"))}${cell(name("new"), has("new"))}</tr>`
+  const row = (
+    label: string,
+    name: (app: App) => string,
+    has: (app: App) => boolean,
+    cut: (app: App) => boolean,
+  ) =>
+    `<tr><th colspan="2">${label}</th></tr><tr>${cell(name("today"), has("today"), cut("today"))}${cell(name("new"), has("new"), cut("new"))}</tr>`
   const rows = [
     row(
       "The window, before trust",
       (app) => `window-${app}.png`,
       () => true,
+      () => false,
     ),
-    ...Array.from({ length: Math.max(counts.today, counts.new) }, (_, at) => {
+    ...Array.from({ length: Math.max(shots.today.blocks, shots.new.blocks) }, (_, at) => {
       const index = at + 1
       const name = (app: App) => `${String(index).padStart(2, "0")}-${app}.png`
-      return row(`Block ${index}`, name, (app) => index <= counts[app])
+      return row(
+        `Block ${index}`,
+        name,
+        (app) => index <= shots[app].blocks,
+        (app) => shots[app].blocksCut.includes(index),
+      )
     }),
     row(
       "The whole runbook, trusted",
       (app) => `page-${app}.png`,
       () => true,
+      (app) => shots[app].pageCut,
     ),
   ]
   return `<!doctype html>
@@ -248,7 +292,7 @@ function indexPage({ runbook, theme, presses }: Request, counts: Record<App, num
 <style>body{font-family:system-ui;margin:16px}table{border-collapse:collapse}td{vertical-align:top;padding:8px;border:1px solid #ccc}th{text-align:left;padding-top:24px}img{max-width:640px}</style>
 <title>Look: ${escapeHtml(path.basename(path.dirname(runbook)))} (${theme})</title>
 <h1>${escapeHtml(runbook)} (${theme})</h1>
-<p>Today's app on the left, the rebuilt app on the right. Blocks pair up by their order on the page: today's draws ${counts.today}, the rebuilt app ${counts.new}.</p>
+<p>Today's app on the left, the rebuilt app on the right. Blocks pair up by their order on the page: today's draws ${shots.today.blocks}, the rebuilt app ${shots.new.blocks}.</p>
 ${presses.length === 0 ? "" : `<p>Pressed, once trusted: ${presses.map(({ block, button }) => `block ${block}'s ${escapeHtml(button)}`).join(", ")}.</p>`}
 <table>
 ${rows.join("\n")}
@@ -264,16 +308,17 @@ test("the runbook in today's app and the rebuilt app, screenshot the same way", 
   fs.mkdirSync(asked.out, { recursive: true })
 
   const todayPage = await launchRunbook(asked.runbook)
-  const todayBlocks = await shoot(todayPage, "today", asked)
+  const todayShots = await shoot(todayPage, "today", asked)
 
   const { page: newPage } = await launch({ args: [asked.runbook] })
-  const newBlocks = await shoot(newPage, "new", asked)
+  const shots = { today: todayShots, new: await shoot(newPage, "new", asked) }
 
-  fs.writeFileSync(
-    path.join(asked.out, "index.html"),
-    indexPage(asked, { today: todayBlocks, new: newBlocks }),
+  fs.writeFileSync(path.join(asked.out, "index.html"), indexPage(asked, shots))
+  const cut = Object.values(shots).reduce(
+    (sum, { pageCut, blocksCut }) => sum + Number(pageCut) + blocksCut.length,
+    0,
   )
   console.log(
-    `Wrote ${asked.out}/index.html: today's app drew ${todayBlocks} blocks, the rebuilt app ${newBlocks}.`,
+    `Wrote ${asked.out}/index.html: today's app drew ${shots.today.blocks} blocks, the rebuilt app ${shots.new.blocks}.${cut === 0 ? "" : ` The window's cap at ${TALLEST} px cut ${cut} shots.`}`,
   )
 })
