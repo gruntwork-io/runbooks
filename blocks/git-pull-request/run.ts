@@ -102,6 +102,8 @@ interface Credential {
   readonly token: string
   readonly host: string | undefined
   readonly from: string
+  /** The block `gitAuthId` names, whose login it is; none: it is from the run's variables. */
+  readonly block: string | undefined
 }
 
 /**
@@ -149,6 +151,7 @@ const credentialOf = (provider: Provider, input: TaskInput) =>
         token: Redacted.value(named.token),
         host: hostFor(provider, named.host),
         from: `the credential of ${named.block}`,
+        block: named.block,
       }
       return credential
     }
@@ -165,6 +168,7 @@ const credentialOf = (provider: Provider, input: TaskInput) =>
             : DEFAULT_GITLAB_HOST
           : hostFor(provider, bound),
       from: bound === "" ? token : `${token} (for ${host}=${bound})`,
+      block: undefined,
     }
     return credential
   })
@@ -193,10 +197,16 @@ const boundCredential = (provider: Provider, input: TaskInput, remoteUrl: string
       return yield* failed(
         `Runbooks couldn't tell which host this repository's origin is on, so the ${name} token was not sent anywhere. Point origin at the repository on your ${name} host, then run this block again.`,
       )
-    if (credential.host !== origin)
+    if (credential.host !== origin) {
+      // A named login wins over the variables, so only another login helps.
+      const fix =
+        credential.block === undefined
+          ? `Give this block a token for ${origin}, with ${host}=${origin}, then run it again.`
+          : `Name a block that signs in to ${origin} in \`gitAuthId\`, then run this block again.`
       return yield* failed(
-        `The ${name} token (${credential.from}) is for ${credential.host ?? "a host Runbooks can't read"}, but this repository's origin is on ${origin}. Give this block a token for ${origin}, with ${host}=${origin}, then run it again.`,
+        `The ${name} token (${credential.from}) is for ${credential.host ?? "a host Runbooks can't read"}, but this repository's origin is on ${origin}. ${fix}`,
       )
+    }
     return { token: credential.token, host: origin }
   })
 
