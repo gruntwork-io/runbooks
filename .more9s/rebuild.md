@@ -340,10 +340,30 @@ Phase 0 was reordered on 2026-11-24 so dependencies point down the stack: the au
 | 4c2 | #791 | 4 | `rebuild/p4-task-labels` | 4c1 | ready | contract change: `TaskBlock.labels` (`{ run, running }`), a task's own words for its run, sent in `DocumentBlock.labels` and drawn by the frame; Template's Generate and Finish use it too |
 | 4c3 | #792 | 4 | `rebuild/p4-check-outputs-testdata` | 4c2 | ready | testdata's two Checks that write outputs declare them (decision 8): script-env's `print-title`, openclaw's `check-root-hcl` |
 | 4c4 | #793 | 4 | `rebuild/p4-check` | 4c3 | ready | 4.1: `<Check>` (task) on the script task, with `warnMessage`, labels Check and Checking, its docs page, testdata, and `e2e/check.spec.ts`; `declared-outputs.test.ts` covers Check |
-| 4b | none | 4 | `rebuild/p4-dir-picker` | 4c4 | building | 4.1: `<DirPicker>` (form): R1 `shown` props (form, task and credential blocks name the props their view gets), R2 `FormBlock.folders` (the engine lists a form's folders after trust, contained, bounded), R3 a form's own view above its fields, then the block, its docs, testdata and e2e; 9 commits reviewed 2026-11-29, fixes and rebase onto 4c4 in progress |
-| 4a | none | 4 | `rebuild/p4-chapter` | 4b | building | 4.1: `<Chapter>` (display): F1, F2, R1 `DisplayBlock.page`, R2 `nestedPage`, R3 `DocumentBlock.page`, R4 the pager (bar, Contents, links; links and approvals show a hidden page), then the block, docs, testdata and e2e; 11 commits reviewed 2026-11-29 (one fix), rebase onto 4b next |
-| 4d | none | 4 | `rebuild/p4-iframe` | none | planned | 4.1: `<Iframe>`, a display block, or a form with `outputs` (#647's `SetValues` gap); the literal-only check moves to its folder (#525) |
-| 4e | none | 4 | `rebuild/p4-finish` | none | planned | 4.1: `<Finish>` (task, `exclusive` and `process`); finishing ends the session |
+| 4b1 | #794 | 4 | `rebuild/p4-shown-props-contract` | 4c4 | ready | contract change: a form, task or credential block names the props its view only shows (`ShownProps<P, S>`); the parser waits for nothing they read |
+| 4b2 | #795 | 4 | `rebuild/p4-shown-props-engine` | 4b1 | ready | the engine sends the props a block only shows, picked and filled, and `ViewPropsOf` types a view by them |
+| 4b3 | #796 | 4 | `rebuild/p4-form-folders` | 4b2 | ready | contract change: a form's folders (`FormBlock.folders`), which the engine lists after trust, contained and bounded, one listing per form at a time; `FoldersChanged` names the block only |
+| 4b4 | #797 | 4 | `rebuild/p4-form-own-view` | 4b3 | ready | the frame draws a form's own view above its fields and actions |
+| 4b5 | #798 | 4 | `rebuild/p4-dir-picker-contract` | 4b4 | ready | 4.1: `<DirPicker>`'s contract: one required `path` field, published as `PATH`, rooted in `rootDir` or a repository; the path refused if absolute or with a `..` part |
+| 4b6 | #799 | 4 | `rebuild/p4-dir-picker-testdata` | 4b5 | ready | DirPicker's testdata, through `runbooks test` |
+| 4b7 | #800 | 4 | `rebuild/p4-dir-picker-docs` | 4b6 | ready | DirPicker's docs page |
+| 4b8 | #801 | 4 | `rebuild/p4-dir-picker-e2e` | 4b7 | ready | DirPicker in the window, end to end |
+| 4b9 | #802 | 4 | `rebuild/p4-dir-picker` | 4b8 | ready | DirPicker's view: today's cascading folder dropdowns |
+| 4b10 | #803 | 4 | `rebuild/p4-dir-picker-windows-up` | 4b9 | ready | DirPicker refuses a path part Windows reads as `..`, such as `.. `, in `path` and `rootDir` |
+| 4a1 | #804 | 4 | `rebuild/p4-shared-prop-once` | 4b10 | ready | the parser reports a refused prop once when its block has its own of a shared prop |
+| 4a2 | #805 | 4 | `rebuild/p4-display-description-warning` | 4a1 | ready | a display block without a description of its own warns that it ignores one |
+| 4a3 | #806 | 4 | `rebuild/p4-page-contract` | 4a2 | ready | contract change: a display block may be a page of the runbook, named by its noun (`DisplayBlock.page`) |
+| 4a4 | #807 | 4 | `rebuild/p4-page-parser` | 4a3 | ready | the parser refuses a page written inside a block, an element, a quote or a list (`nestedPage`) |
+| 4a5 | #808 | 4 | `rebuild/p4-page-engine` | 4a4 | ready | the window gets each page of the runbook, a misconfigured one too, with its noun |
+| 4a6 | #809 | 4 | `rebuild/p4-misconfigured-display-children` | 4a5 | ready | a misconfigured display block shows what is written inside it, under its errors |
+| 4a7 | #810 | 4 | `rebuild/p4-pager` | 4a6 | ready | the window shows a runbook's pages one at a time, with a bar, Contents and links to the next |
+| 4a8 | #811 | 4 | `rebuild/p4-page-links` | 4a7 | ready | a link to a block or a fragment on a hidden page, and an agent's request for one, show its page first |
+| 4a9 | #812 | 4 | `rebuild/p4-chapter-block` | 4a8 | ready | 4.1: `<Chapter>` (display), a page of the runbook whose content is written inside it |
+| 4a10 | #813 | 4 | `rebuild/p4-chapter-docs` | 4a9 | ready | Chapter's docs and testdata (its `verify` a Check, as today's demo) |
+| 4a11 | #814 | 4 | `rebuild/p4-chapter` | 4a10 | ready | Chapter in the window, end to end, with the old app's chapter checks ported |
+| 4d1 | none | 4 | `rebuild/p4-iframe` | 4a11 | building | 4.1: `<Iframe>` without `outputs`, a display block: a `<webview>` guest, not an `<iframe>` (a sandboxed cross-origin iframe took the window's keyboard focus); main's `embeds.ts` ported to `packages/app-main` (vetting, two partitions, session and guest hardening, html/css/js only in the local partition); `assetUrl` on `ViewProps`; the literal-only check in its folder (#525) |
+| 4d2 | none | 4 | `rebuild/p4-iframe-outputs` | 4d1 | building | 4.1: `<Iframe>` with `outputs`, a form (the ruled "Display without `outputs`, form with"): a registry chooser whose written props pick its class (presence and shape only), `Field.setBy: "view"` (an agent can't set a page's field, #647), a view's forms' values (sensitive `<redacted>`), the local guest's relay preload, auto-submit as today; design `iframe-4d2-design.md`, ruled by the lead 2026-11-29 |
+| 4e | none | 4 | `rebuild/p4-finish` | 4d2 | building | 4.1: `<Finish>` (task, `exclusive` and `process`, on the script task), with core changes: `TaskBlock.finishesSession` (the first clean success finishes the session: `SessionFinished`, `finishedAt`, the next open starts a new one, decision 17), the step mark waiting for it (today's rule, #180), a form's or task's own view in place of its markdown children (W1), `ownForm: false` for Finish's next steps (C2); its view and today's celebration |
 | 4f | none | 4 | `rebuild/p4-prerequisites` | none | planned | 4.1: `<Prerequisites>` (task): waits for and holds an exclusive task (#679 decision 1); `anyOf` alternatives |
 | 4g | none | 4 | `rebuild/p4-template` | none | planned | 4.1: `<Template>` (task): `boilerplate.yml` readers to `yamlData`; its files as `File` events; inputs read in its files; an inherited field's error, which today's form shows (BoilerplateInputsForm.tsx:266-267), and `TaskValues`' own-form-wins against today's imported value read-only: a contract conflict, the human's to rule if `TaskValues` changes (#761 review) |
 | 4h | none | 4 | `rebuild/p4-template-inline` | none | planned | 4.1: `<TemplateInline>` (task) |
@@ -435,7 +455,7 @@ The Rust sign-in binaries, on the gruntwork-io-team/rust-base template, as GitHu
 | A.4 | The Azure binary, wrapping `az` | runbooks-plugins | released v0.1.0 |
 | A.5 | `resources/plugins.lock`, the fetch recipe and the bump recipe | #656, #657; #662 (every pin checked against the release) | merged |
 | A.6 | The hash check before a binary starts | #572; #658 for the packaged bytes | #572, #658 merged |
-| 4.1 | The other 13 blocks, each with its docs page, tests and fixtures | rows 4a to 4m | building: Chapter, DirPicker, Check |
+| 4.1 | The other 13 blocks, each with its docs page, tests and fixtures | rows 4a to 4m | in review: Check (ready), DirPicker, Chapter; building: Iframe, Finish |
 | 4.2 | The four aliases | row 4n | planned |
 | 4.3 | GitAuth as an in-process provider | row 4m | planned |
 | 4.4 | The `*AuthId` aliases for `envFrom`, with their warning | row 4o | planned |
@@ -618,10 +638,23 @@ Choices of my own that need a ruling (not among the 18). All 85 built so far, ea
 | A script task's pieces live in the core (`domain/exec/scriptTask.ts`), below the blocks, for Command, Check and Finish (the Check row's R1, the lead's ruling) | #790 |
 | A task names its run in its own words with one contract field, `TaskBlock.labels { run, running }`: fixed words, on tasks only (R3, the lead's ruling) | #791 |
 | Check's status line says "Checking" with no ellipsis, as Command's "Running" has none | #793 |
+| Chapter's pages, the Chapter agent's requests R1 to R4: a display block names itself a page with its noun (`DisplayBlock.page`), the parser refuses a nested one (`nestedPage`), the document marks each page, and the window pages by them, naming no block. A misconfigured page shows its content under its errors, as today (the agent's decision 2, reversed); an agent gets no `show` action (decision 3) | #806 to #812 |
+| A block's `since` is its first release: DirPicker 0.6.0 (6519f037), Finish 0.28.0 (73cda10c), Iframe 0.24.0 (6ffb4890) | #798, row 4e, row 4d1 |
+| A form's folders list one at a time: a newer request interrupts the one before (`FiberMap`), and `FoldersChanged` names the block only, as the log keeps events by count (runbooks-reviewer) | #796 |
+| DirPicker's `path` is refused if absolute, with a `..` part, or with a part Windows reads as `..`, so an agent can't hand readers a path outside the root | #798, #803 |
+| A form's or a task's own view takes the place of its markdown children, and the class's default draws below it: one rule, not one per class (Finish's W1) | row 4e |
+| Iframe embeds a `<webview>`, not an `<iframe>`: the window's CSP is unchanged | row 4d1 |
+| An Iframe with `outputs` is a form through a registry chooser; a page's fields are `setBy: "view"`; a page gets sensitive values as `<redacted>`; auto-submit stays | row 4d2 |
 
 ## Waiting on the human
 
-Nothing.
+- DirPicker's four behaviour changes (runbooks-reviewer, #794 to #803). The lead's and the reviewer's recommendation is to keep all four:
+  - (a) `PATH` reaches readers only on Submit; today each pick sets it at once. It matches every form and H1, and stops a reader running on a half-picked path.
+  - (b) an absolute `rootDir`, or one in the session's folder or a worktree, is a configuration error; today it works when inside the session's directory or a cloned repository.
+  - (c) both `rootDir` and `gitCloneId` is a configuration error; today `rootDir` wins.
+  - (d) no default title, and no "Target Path" caption unless `pathLabel` sets one.
+- #788 should merge before the rest: it fixes the `runbook-asset:` scheme race that fails `runbook-assets.spec.ts` on rebuild CI.
+- The old tree's flakes on rebuild CI (`resize-runbook.spec.ts:12`, `GitAuth.switch`'s reload race, `SessionName.test.tsx` "lets the user edit again after the main process refuses the name"): a fix, or the no-fix ruling for the two not yet named (see Follow-ups owed).
 
 ## Failed attempts
 
@@ -641,7 +674,7 @@ Nothing.
 | `src/` and its copies in `packages/` drift until the old tree goes | phase 6 |
 | Command's `successMessage`, `failMessage` and `runningMessage` aren't drawn in the window, and an input they read holds the block like any own prop (#678 decision 1). When they are drawn, the definition marks which props are only shown, so those hold nothing | with the row that draws them |
 | The input wait (#678 Gaps): inputs read in Template's files hold nothing (`fileReads` makes only output references); a path into a field that isn't a map, such as `.inputs.region.x`, waits forever (the old app did too); 15 testdata runbooks read inputs in `env`, and a test that leaves an optional field with no default empty is now held; no e2e shows the blocker. `runbooks test` never meets `Exclusive`, so its words are untested (#677) | phase 4, Template; the phase 6 gate |
-| Check and Finish run alone by declaring `exclusive` and `process`; neither prop is built. In phase 4, Prerequisites both waits for and holds an exclusive task (#679 decision 1) | phase 4 |
+| Prerequisites both waits for and holds an exclusive task (#679 decision 1); Check and Finish declare `exclusive` and `process` (#790, #793; the old note that neither prop is built was stale) | phase 4, Prerequisites |
 | `runbook-assets.spec.ts` :175 and :197 refused the page's own first asset on CI (run 45944598540 attempt 1, job 140326306044; again on #686, run 46036683789 attempt 1): a possible race between the session's asset host and the first asset request (#651). A person could meet a first image or sound that doesn't load on open | investigate before row 3q |
 | The cut note's character count is in UTF-16 code units (#673 review nit) | if it matters |
 | GitGuardian incidents 27121678, 33923057, 33923058 re-raised by the copy | the human, in the GitGuardian dashboard |
@@ -811,6 +844,14 @@ Nothing.
 | The window draws no task's messages: Command's `successMessage`, `failMessage` and `runningMessage`, and Check's and its `warnMessage`, which both docs pages describe as shown. Row 4b's shown props let the default task view draw them (#678 decision 1, #793 Gaps) | after row 4b, a commit of its own |
 | Command has no `warnMessage` though exit 2 is a warning, and its docs give `runningMessage` the default "Running..." where the window says Running (#790 Gaps) | with the task messages above |
 | No spellcheck reads the rebuilt docs: the cspell pre-commit hook reads only `docs/src/content/`, so no `blocks/*/docs.mdx` is checked (#793 Gaps). Widen the hook's globs to `blocks/*/docs.mdx` | a commit of its own, before more of phase 4's docs pages land |
+| Phase 4's block fixtures aren't driven over MCP or in the window, as step 3's are (`STEP_3_FIXTURES`, #784, #785): phase 4's exit test needs the same drive for every block's testdata (#799 review) | phase 4's exit test |
+| A `FolderView` is bounded by count, not characters: 32 levels of 1,000 long names (about 8 MB) puts `get_block` past MCP's 2 MiB `maxResultChars` (#796 review) | the next MCP change |
+| No test starts two folder listings out of order (#796 Gaps); DirPicker's view calling `pickOf` with no earlier pick survives (#802 Gaps: View.test.tsx draws markup only) | the next DirPicker change |
+| No block can give a shared prop a default, so today's titles "Finish this runbook" and "AWS Authentication" are gone (Finish row) | phase 6, the migration guide, or a contract addition if the human wants them |
+| The next open after a finished session shows no notice (`previousFinished`, Finish row), and instruction mode has no Mark as done, so Chapter's Contents counts no step a person marks done by hand, as today's does (#813) | phase 5, the shell |
+| Today's docs promise the command palette's "Go to chapter…", and find in page and Jump to section scoped to the chapter on screen; the rebuilt window has neither (#810 Gaps) | phase 5, the shell |
+| Chapter's nits (#804 to #814 review): pages.tsx takes `fresh.at(-1)` when two agent requests come in one read, untested (a mutant taking the first passes); chapter.spec.ts:80's `toBeInViewport` holds without a scroll (pages.test.tsx covers it); session.ts `documentViewOf` derives the top level again beside the parser's `topLevelOf`, where the parser's could be the one source; a reload from one page to two remounts the top-level frames, resetting view state | the next Chapter change |
+| An Iframe's local partition serves the host of any open session (a page would need that session's random id); no json, font or wasm types for local pages (4d1 Gaps) | the next Iframe change |
 | A block's `since` is "the first app version that has this block", and every phase 3 block says 0.1.0. AwsAuth's folder first appears in beta-v0.1.12 and Inputs' in beta-v0.1.0 (Command, Check and Admonition in beta-v0.0.4); DirPicker's is fixed to 0.6.0 in row 4b. Check each against main's tags, under any earlier name | a commit of its own, with the next block row |
 | The engine's field errors name a field by its raw name ("required_string is required" under "Required String") for the window, the CLI and agents alike (#766 Gaps) | whichever row owns field errors |
 | No plan row builds the window's agent-access switch and its indicator: the contract assumes a person can turn access on (#772) | phase 5, with the shell |
