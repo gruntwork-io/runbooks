@@ -154,6 +154,23 @@ const assumeRole = defineTask({
   plugins: [],
 })
 
+/** A task that gives the account it was run in, from the credential `envFrom` names. */
+const accountProbe = defineTask({
+  name: "AccountProbe",
+  since: "0.1.0",
+  class: "task",
+  props: Schema.Struct({}),
+  children: { kind: "none" },
+  references: {},
+  runbookFiles: () => [],
+  provides: ["run"],
+  effects: ["process"],
+  outputs: () => ({ ACCOUNT: { sensitive: false } }),
+  run: () => Stream.make({ _tag: "Output", key: "ACCOUNT", value: "111111111111" } as const),
+  instruction: () => [],
+  plugins: [],
+})
+
 const WAITING_FOR_ASSUME_ROLE: BlockStatus = {
   _tag: "Blocked",
   by: [{ _tag: "WaitingFor", block: blockId("assume_role"), capability: "run" }],
@@ -200,7 +217,12 @@ const trusted = <A>(
       }).pipe(
         Effect.provide(
           serveEngine({
-            registry: { ...TOY_REGISTRY, AwsAuth: awsAuth, AssumeRole: assumeRole },
+            registry: {
+              ...TOY_REGISTRY,
+              AwsAuth: awsAuth,
+              AssumeRole: assumeRole,
+              AccountProbe: accountProbe,
+            },
             appVersion: "0.31.0",
             workingFolders: "/work",
             stateFolders: "/state",
@@ -619,5 +641,46 @@ describe("AwsAuth against the fake", () => {
       level: { name: "role" },
       options: [{ id: "Admin", name: "Admin" }],
     })
+  })
+})
+
+describe("AwsAuth's title", () => {
+  it("heads the block filled, and what it reads holds up no sign-in", async () => {
+    const seen = await trusted(
+      [
+        '<AwsAuth id="aws" title="Signed in to {{ .outputs.probe.ACCOUNT }}" detectCredentials={false} />',
+        '<AccountProbe id="probe" envFrom={["aws"]} />',
+      ].join("\n\n"),
+      (s) =>
+        Effect.gen(function* () {
+          const before = yield* viewWhen(
+            s,
+            "aws",
+            (view) => view.credential?._tag === "SignedOut" || view.status?._tag === "Failed",
+          )
+          if (before.credential?._tag !== "SignedOut") return { before }
+          yield* s.client.ActOnCredential({
+            session: s.session,
+            block: blockId("aws"),
+            action: {
+              _tag: "SignIn",
+              method: "credentials",
+              fields: {
+                accessKeyId: Redacted.make("AKIAFAKE0001"),
+                secretAccessKey: Redacted.make(SECRET),
+              },
+            },
+          })
+          yield* once(s, "aws", "Ready")
+          yield* s.client.RunBlock({ session: s.session, block: blockId("probe") })
+          yield* viewWhen(s, "probe", (view) => view.status?._tag === "Done")
+          return { before, shown: (yield* s.client.GetSession({ session: s.session })).shown }
+        }),
+    )
+    // Waiting on nothing the title reads: the probe runs only once it is signed in.
+    expect(seen.before.status).toEqual({ _tag: "Idle" })
+    expect(seen.before.credential?._tag).toBe("SignedOut")
+    const filled = "Signed in to 111111111111"
+    expect(seen.shown).toEqual([{ index: 0, title: filled }])
   })
 })

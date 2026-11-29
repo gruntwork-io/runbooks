@@ -138,6 +138,15 @@ export const SHOWN_SHARED_PROPS: ReadonlySet<string> = new Set([
   "description",
 ] satisfies ReadonlyArray<SharedKey>)
 
+/**
+ * Whether `block` only shows `prop`, one of its own or a shared one: every
+ * prop of a display block, a `title` or `description` (`SHOWN_SHARED_PROPS`)
+ * of any block, and the props it shows (`ShownProps`). What such a prop
+ * reads is checked, but nothing waits for it (`Edge`).
+ */
+export const onlyShows = (block: AnyBlock, prop: string): boolean =>
+  block.class === "display" || SHOWN_SHARED_PROPS.has(prop) || shownPropsOf(block).includes(prop)
+
 /** The shared props that name other blocks, each with the capability its targets must provide. */
 const SHARED_REFERENCES = [
   ["inputsId", "values"],
@@ -727,15 +736,12 @@ class Parse {
       block.class === "task" && block.scripts !== undefined && Result.isFailure(props) ? {} : input
     // The inputs the block's run or request is given: from the props it doesn't only show.
     const inputs = new Set<string>()
-    // Its own props it only shows (`ShownProps`); a display block shows every one.
-    const shownProps = shownPropsOf(block)
     // A block may own a shared prop, as a display block its title: each prop is read once.
     const read = new Set<string>()
     for (const [prop, value] of [...Object.entries(ownRead), ...Object.entries(shared)]) {
       if (scriptProps.has(prop) || read.has(prop)) continue
       read.add(prop)
-      const shown =
-        block.class === "display" || SHOWN_SHARED_PROPS.has(prop) || shownProps.includes(prop)
+      const shown = onlyShows(block, prop)
       const reads = this.templateReads(index, prop, value, written.get(prop)?.span ?? span, shown)
       if (!shown) for (const path of reads) inputs.add(path)
     }

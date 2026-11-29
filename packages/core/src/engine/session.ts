@@ -108,7 +108,7 @@ import {
 } from "../document/fill.ts"
 import { markdownTree } from "../document/markdown.ts"
 import { nearest } from "../document/nearest.ts"
-import { SHOWN_SHARED_PROPS, startParse } from "../document/parse.ts"
+import { onlyShows, SHOWN_SHARED_PROPS, startParse } from "../document/parse.ts"
 import { valueAt } from "../document/valueTemplate.ts"
 import {
   type ActResult,
@@ -2027,9 +2027,10 @@ export const makeSession = Effect.fnUntraced(function* (options: {
       const { prop, message } = filled.failure
       return Result.fail(new PropError({ prop, message: `is refused once filled: ${message}` }))
     }
-    // Nothing waits for what a prop it only shows reads (`ShownProps`).
-    const shown = shownPropsOf(credential.block)
-    const [missing] = filled.success.missing.filter(({ prop }) => !shown.includes(prop))
+    // Nothing waits for what a prop it only shows reads, its own title among them (`onlyShows`).
+    const [missing] = filled.success.missing.filter(
+      ({ prop }) => !onlyShows(credential.block, prop),
+    )
     return missing === undefined
       ? Result.succeed(filled.success.value)
       : Result.fail(
