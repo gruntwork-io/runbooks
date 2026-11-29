@@ -185,9 +185,17 @@ const lastWritten = (stderr: string): string => {
 }
 
 /**
+ * A protocol version a failure quotes as the plugin offered it: a number of
+ * up to four digits. Any other version is text the plugin chose, and the
+ * failure says "another protocol version" instead.
+ */
+const QUOTED_VERSION = /^\d{1,4}$/u
+
+/**
  * The message of a transport error: what happened, and for a plugin that
  * stopped, what it last wrote to standard error. No other line the plugin
- * wrote: one that broke the protocol may be anything.
+ * wrote: one that broke the protocol may be anything. The protocol version
+ * it offered only as QUOTED_VERSION allows.
  */
 const transportMessage = (plugin: string, error: PluginTransportError): string => {
   const name = `The ${plugin} credential plugin`
@@ -199,7 +207,9 @@ const transportMessage = (plugin: string, error: PluginTransportError): string =
     case "PluginSpawnFailed":
       return `${name} could not start: ${error.message}`
     case "PluginUnsupportedProtocolVersion":
-      return `${name} speaks protocol ${error.offered ?? "another version"}; this app speaks ${error.supported}.`
+      return error.offered !== undefined && QUOTED_VERSION.test(error.offered)
+        ? `${name} speaks protocol ${error.offered}; this app speaks ${error.supported}.`
+        : `${name} speaks another protocol version; this app speaks ${error.supported}.`
     case "PluginProtocolViolation":
       return `${name} broke the protocol: ${error.message}`
     case "PluginExited":
