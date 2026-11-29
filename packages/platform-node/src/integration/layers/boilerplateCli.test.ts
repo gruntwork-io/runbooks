@@ -238,6 +238,56 @@ describe("the cold render, against the vendored boilerplate CLI", () => {
       expect([existsSync(out), existsSync(path.join(root, "escaped"))]).toEqual([false, false])
     })
 
+    /** `withDependency`'s template, writing into `./sub`, whose dependency's own dependency writes into `{{ .Name }}`. */
+    const withDeeper = () =>
+      withDependency("./sub", {
+        "parts/dep/boilerplate.yml": [
+          "variables: []",
+          "dependencies:",
+          "  - name: deeper",
+          '    template-url: "{{ templateFolder }}/../deeper"',
+          '    output-folder: "{{ .Name }}"',
+        ].join("\n"),
+        "parts/deeper/boilerplate.yml": "variables: []\n",
+        "parts/deeper/e.txt": "e\n",
+      })
+
+    it("refuses a dependency's own dependency that leaves by a value it inherits", async () => {
+      const { root, result } = await render(withDeeper(), { Name: "../../escaped" })
+      expect(readdirSync(root)).toEqual(["template"])
+      expect(Result.isFailure(result) ? result.failure.message : "rendered").toContain(
+        "outside the output folder",
+      )
+    })
+
+    it("renders a dependency's own dependency where a value it inherits says", async () => {
+      const { out, result } = await render(withDeeper(), { Name: "x" })
+      if (Result.isFailure(result)) throw new Error(result.failure.message)
+      expect(filesIn(out)).toEqual({ "a.txt": "a\n", "sub/d.txt": "d\n", "sub/x/e.txt": "e\n" })
+    })
+
+    it("refuses a dependency that names itself, by how deep it goes, before rendering", async () => {
+      const config = [
+        "variables: []",
+        "dependencies:",
+        "  - name: self",
+        '    template-url: "{{ templateFolder }}"',
+        "    output-folder: sub",
+      ].join("\n")
+      const { root, result } = await render({ "boilerplate.yml": config, "a.txt": "a\n" })
+      expect(readdirSync(root)).toEqual(["template"])
+      expect(Result.isFailure(result) ? result.failure.message : "rendered").toContain(
+        "16 dependencies deep",
+      )
+    })
+
+    it("names an output-folder that leaves as written, never the value it is filled in with", async () => {
+      const { result } = await render(withDependency("{{ .Folder }}"), { Folder: "../s3cr3t" })
+      const message = Result.isFailure(result) ? result.failure.message : "rendered"
+      expect(message).toContain('writes to "{{ .Folder }}", outside the output folder')
+      expect(message).not.toContain("s3cr3t")
+    })
+
     it("refuses an output-folder it cannot fill in exactly, as written", async () => {
       const { root, out, result } = await render(withDependency('{{ printf "../escaped" }}'))
       expect(Result.isFailure(result)).toBe(true)
@@ -388,6 +438,206 @@ describe("the cold render, against the vendored boilerplate CLI", () => {
       expect(Result.isSuccess(result)).toBe(true)
       expect(filesIn(out)).toEqual({ "a.txt": "a\n", [at]: "d\n" })
     })
+  })
+
+  // A file's or folder's name is a template too: the CLI renders its path,
+  // joins it to the output folder and writes there, `..` and all.
+  describe("keeps every file and folder a name writes inside the output folder", () => {
+    /**
+     * Expects the render refused, with `says` in its message, before writing
+     * anything: no output folder, and nothing beside it.
+     */
+    const expectRefused = ({ root, result }: Rendered, says: string) => {
+      expect(readdirSync(root)).toEqual(["template"])
+      const message = Result.isFailure(result) ? result.failure.message : "rendered"
+      expect(message).toContain(says)
+      // Each value here holds `escaped`; a refusal quotes the name as written, never a value.
+      expect(message).not.toContain("escaped")
+    }
+
+    /** A template of one file, named `name`. */
+    const named = (name: string, config = "variables: []\n") => ({
+      "boilerplate.yml": config,
+      [name]: "x\n",
+    })
+
+    /**
+     * A template whose one dependency, `dep` in `parts`, which the template
+     * skips, writes into `sub` and holds the file `name`. `entry` is more of
+     * the dependency's entry, `config` its boilerplate.yml.
+     */
+    const withNamed = (name: string, { entry = "", config = "variables: []\n" } = {}) => ({
+      "boilerplate.yml": `variables: []\nskip_files:\n  - path: "parts/**"\ndependencies:\n  - name: dep\n    template-url: ./parts/dep\n    output-folder: sub\n${entry}`,
+      "parts/dep/boilerplate.yml": config,
+      [`parts/dep/${name}`]: "d\n",
+    })
+
+    it.each([
+      ["{{ .Name }}.txt", { Name: "../escaped" }, "a value that is a `../` path"],
+      ["{{ .Name }}/f.txt", { Name: ".." }, "a folder's name that is `..`"],
+      ["{{ .inputs.Name }}.txt", { inputs: { Name: "../escaped" } }, "a form's value under inputs"],
+      ["{{ .outputs.b.k }}.txt", { outputs: { b: { k: "../escaped" } } }, "another block's output"],
+    ])("refuses %p filled in with %j, %s, before writing anything", async (name, variables) => {
+      expectRefused(await render(named(name), variables), "outside the output folder")
+    })
+
+    it("refuses a name its default fills in, when the render is given no value for it", async () => {
+      const config = "variables:\n  - name: Name\n    default: ../escaped\n"
+      expectRefused(await render(named("{{ .Name }}.txt", config)), "outside the output folder")
+    })
+
+    it("refuses a name a value fills in to an absolute path", async () => {
+      expectRefused(await render(named("{{ .Name }}.txt"), { Name: "/escaped" }), "absolute path")
+    })
+
+    it("refuses a name that leaves through a symbolic link in the output folder", async () => {
+      const { root, result } = await render(
+        named("{{ .Name }}/f.txt"),
+        { Name: "link" },
+        (temp, out) => {
+          mkdirSync(path.join(temp, "elsewhere"))
+          mkdirSync(out)
+          symlinkSync(path.join(temp, "elsewhere"), path.join(out, "link"))
+        },
+      )
+      expect(readdirSync(path.join(root, "elsewhere"))).toEqual([])
+      expect(Result.isFailure(result) ? result.failure.message : "rendered").toContain(
+        "outside the output folder",
+      )
+    })
+
+    it.each([
+      [".. {{- .Name }}/f.txt", { Name: "" }, "a trim marker, which makes the folder `..`"],
+      ["{{ print .Name }}.txt", { Name: "../escaped" }, "an action other than a value by name"],
+      [
+        "{{ .Name|print }}.txt",
+        { Name: "../escaped", "Name|print": "inside" },
+        "a pipeline, though a value's name is its text",
+      ],
+      // To the CLI's JSON reader `\/` is `/`, so the list prints as `[/../../escaped]`.
+      ["{{ .L }}.txt", { L: '["\\/..\\/..\\/escaped"]' }, "a text its list type converts"],
+    ])("refuses %p filled in with %j, %s, as one it cannot check", async (name, variables) => {
+      const config = "variables:\n  - name: L\n    type: list\n    default: []\n"
+      expectRefused(await render(named(name, config), variables), "cannot check before rendering")
+    })
+
+    // Probed: the CLI skips every file under `parts/**` or `./parts/**`, at
+    // any depth, and renders no name there. By `parts` or `parts/` it skips
+    // the folder but not its files, and an `if` that is false skips nothing.
+    it.each([
+      ['  - path: "parts"', "a bare folder"],
+      ['  - path: "parts/"', "a folder and a slash"],
+      ['  - path: "parts/**"\n    if: "false"', "an `if` that is false"],
+    ])("checks a name under a folder skip_files `%s` does not skip (%s)", async (entry) => {
+      const config = `variables: []\nskip_files:\n${entry}\n`
+      const files = named("parts/{{ .Name }}.txt", config)
+      expectRefused(await render(files, { Name: "../../escaped" }), "outside the output folder")
+    })
+
+    it("checks a name in a folder whose name only starts like the one skip_files skips", async () => {
+      const config = 'variables: []\nskip_files:\n  - path: "parts/**"\n'
+      // The CLI fails on a skip_files folder that does not exist, so `parts` does.
+      const files = { ...named("parts-more/{{ .Name }}.txt", config), "parts/p.txt": "p\n" }
+      expectRefused(await render(files, { Name: "../../escaped" }), "outside the output folder")
+    })
+
+    it.each(['"parts/**"', '"./parts/**"'])(
+      "renders a template whose name it cannot fill under a folder skip_files %s skips, as the CLI does",
+      async (folder) => {
+        const config = `variables: []\nskip_files:\n  - path: ${folder}\n`
+        const { out, result } = await render({
+          ...named("a.txt", config),
+          "parts/sub/{{ .Unknown }}.txt": "u\n",
+        })
+        if (Result.isFailure(result)) throw new Error(result.failure.message)
+        expect(filesIn(out)).toEqual({ "a.txt": "x\n" })
+      },
+    )
+
+    it.each([
+      [
+        "a value it inherits, over its own default",
+        withNamed("{{ .Name }}.txt", {
+          config: "variables:\n  - name: Name\n    default: inside\n",
+        }),
+        { Name: "../../escaped" },
+      ],
+      [
+        "its entry's default, over its own",
+        withNamed("{{ .Q }}.txt", {
+          entry: "    variables:\n      - name: Q\n        default: ../../escaped\n",
+          config: "variables:\n  - name: Q\n    default: inside\n",
+        }),
+        {},
+      ],
+      [
+        "its own default, with dont-inherit-variables, over the value the render was given",
+        withNamed("{{ .Q }}.txt", {
+          entry: "    dont-inherit-variables: true\n",
+          config: "variables:\n  - name: Q\n    default: ../../escaped\n",
+        }),
+        { Q: "inside" },
+      ],
+      [
+        "a for_each item, whichever item it is",
+        withNamed("{{ .__each__ }}.txt", { entry: '    for_each: ["inside", "../../escaped"]\n' }),
+        {},
+      ],
+    ])("refuses a dependency's name filled in with %s", async (_, files, variables) => {
+      expectRefused(await render(files, variables), "outside the output folder")
+    })
+
+    it.each([
+      [
+        "a variable the var file sets for it by its name, `dep.Q`",
+        withNamed("{{ .Q }}.txt", { config: "variables:\n  - name: Q\n    default: inside\n" }),
+        { "dep.Q": "../../escaped" },
+      ],
+      [
+        "a variable its var_files may set",
+        {
+          ...withNamed("{{ .Q }}.txt", {
+            entry: '    var_files: ["{{ templateFolder }}/dep-vars.yml"]\n',
+            config: "variables:\n  - name: Q\n    default: inside\n",
+          }),
+          "dep-vars.yml": "Q: ../../escaped\n",
+        },
+        {},
+      ],
+    ])(
+      "refuses a dependency's name that reads %s, as one it cannot check",
+      async (_, files, variables) => {
+        expectRefused(await render(files, variables), "cannot check before rendering")
+      },
+    )
+
+    it("writes each name as the CLI fills it in, inside the output folder", async () => {
+      // `..` leaves the dependency's own folder, `sub`, but not the output folder.
+      const files = withNamed("{{ .Up }}/{{ .__each__ }}.txt", {
+        entry: '    for_each: ["i1", "i2"]\n',
+      })
+      files["{{ .Name }}/{{ .inputs.Name }}-{{ .outputs.b.k }}.txt"] = "t\n"
+      const { out, result } = await render(files, {
+        Name: "x",
+        Up: "..",
+        inputs: { Name: "y" },
+        outputs: { b: { k: "z" } },
+      })
+      if (Result.isFailure(result)) throw new Error(result.failure.message)
+      expect(filesIn(out)).toEqual({ "x/y-z.txt": "t\n", "i1.txt": "d\n", "i2.txt": "d\n" })
+    })
+
+    it("refuses a template of more than 10000 files and folders, before rendering it", async () => {
+      const files: Record<string, string> = { "boilerplate.yml": "variables: []\n" }
+      for (let i = 0; i < 10_000; i++) files[`f/${i}`] = ""
+      expectRefused(await render(files), "more than 10000 files and folders")
+    }, 60_000)
+
+    it("refuses a template that renders more than 1000 templates, before rendering it", async () => {
+      const items = JSON.stringify(Array.from({ length: 1_000 }, (_, i) => `i${i}`))
+      const files = withNamed("d.txt", { entry: `    for_each: ${items}\n` })
+      expectRefused(await render(files), "more than 1000 templates")
+    }, 60_000)
   })
 
   // Audit 2026-11-19, finding "a block output's value holding `{{ }}` is
