@@ -49,6 +49,7 @@ import { view as finish } from "./finish/View.tsx"
 import { view as iframe } from "./iframe/View.tsx"
 import { view as prerequisites } from "./prerequisites/View.tsx"
 import { view as showWhen } from "./show-when/View.tsx"
+import { view as templateInline } from "./template-inline/View.tsx"
 import * as registry from "./index.ts"
 
 type ViewRpc =
@@ -224,4 +225,5 @@ export const views = viewsFromJson(registry, {
   ...iframe,
   ...prerequisites,
   ...showWhen,
+  ...templateInline,
 })

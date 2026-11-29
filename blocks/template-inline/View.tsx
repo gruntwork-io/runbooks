@@ -1,0 +1,187 @@
+/**
+ * TemplateInline's view: the file the block shows, under a bar that names
+ * it, as today's app draws it (web/src/components/artifacts/code/
+ * CodeFile.tsx): its lines numbered, in mono, with no highlighting. The
+ * engine renders it (`preview`), so the view draws what the engine last
+ * sent:
+ *
+ * - before trust, nothing is rendered: the box says so;
+ * - waiting, it says what for, each block a link to it (`blockers`);
+ * - rendering, and failed, with the template's error, the boxes today's
+ *   app shows;
+ * - rendered, the file, and under it how much a cut left out;
+ * - took too long, or too large to render, a box that says so.
+ *
+ * A display block's view is its whole body. A task's (`generateFile`)
+ * draws above its Generate button and the files it wrote. It gets none of
+ * its props: everything it shows is in `preview`.
+ */
+import type { ReactNode } from "react"
+import type { ShownView } from "@runbooks/core/protocol"
+
+type PreviewView = NonNullable<ShownView["preview"]>
+type Blockers = Extract<PreviewView, { readonly _tag: "Waiting" }>["by"]
+
+/** The width of a line number's column, in digits of the last one, as today's Prism gives it. */
+const NUMBER_WIDTH = [
+  "min-w-[1.25em]",
+  "min-w-[2.25em]",
+  "min-w-[3.25em]",
+  "min-w-[4.25em]",
+  "min-w-[5.25em]",
+  "min-w-[6.25em]",
+  "min-w-[7.25em]",
+] as const
+
+/** Today's LoadingDisplay: a muted box that says what is under way. */
+function Note({ children }: { readonly children: ReactNode }) {
+  return (
+    <div className="rounded-lg border border-border bg-muted p-6">
+      <div className="text-center text-muted-foreground">{children}</div>
+    </div>
+  )
+}
+
+/** Today's ErrorDisplay: a red box with the error, and under it what to know. */
+function Failure({ message, details }: { readonly message: string; readonly details?: string }) {
+  return (
+    <div role="alert" className="rounded-lg border border-destructive/30 bg-destructive-muted p-6">
+      <div className="mb-2 font-semibold text-destructive">Error: {message}</div>
+      {details === undefined ? null : (
+        <div className="mb-3 text-sm whitespace-pre-wrap text-destructive">{details}</div>
+      )}
+    </div>
+  )
+}
+
+/** The file's bar: its name, as today's CodeFileHeader draws it. */
+function FileBar({ file }: { readonly file: string }) {
+  return (
+    <div className="-mb-2 flex h-8 items-center justify-between border border-border bg-muted px-2 font-sans text-xs text-muted-foreground">
+      <div className="min-w-0 truncate">{file}</div>
+    </div>
+  )
+}
+
+/**
+ * The file's text, each line numbered, as today's Prism draws it with no
+ * language: the empty line after a file's last line break among them.
+ */
+function FileText({ text }: { readonly text: string }) {
+  const lines = text.split("\n")
+  const width = NUMBER_WIDTH[Math.min(String(lines.length).length, NUMBER_WIDTH.length) - 1]
+  return (
+    <pre
+      aria-label="File text"
+      className="m-0 overflow-x-auto rounded-[2px] border border-border bg-background px-0 py-[14px] font-mono text-[12px] leading-normal text-foreground"
+    >
+      {/* Not the class `block`, which is the frame's: each line is a row of its own. */}
+      <code className="flex min-w-max flex-col bg-transparent p-0 px-[1em] whitespace-pre">
+        {lines.map((line, index) => (
+          <span key={index} className="flex">
+            <span
+              aria-hidden="true"
+              className={`mr-2 shrink-0 border-r border-border pr-3 text-right text-[11px] text-muted-foreground select-none ${width}`}
+            >
+              {index + 1}
+            </span>
+            <span>{line}</span>
+          </span>
+        ))}
+      </code>
+    </pre>
+  )
+}
+
+/** What the file waits for: the frame's list, or each block's id where the view has none. */
+function Waiting({
+  by,
+  blockers,
+}: {
+  readonly by: Blockers
+  readonly blockers: ((by: Blockers) => ReactNode) | undefined
+}) {
+  return (
+    <>
+      {blockers === undefined ? (
+        <p className="mb-3 text-sm text-warning-foreground">
+          Waiting for:{" "}
+          {by.map((blocker) => ("block" in blocker ? blocker.block : "trust")).join(", ")}
+        </p>
+      ) : (
+        blockers(by)
+      )}
+      <Note>Waiting for template to render...</Note>
+    </>
+  )
+}
+
+/** The file as the engine last sent it, in the state it is in. */
+function Shown({
+  preview,
+  blockers,
+}: {
+  readonly preview: PreviewView
+  readonly blockers: ((by: Blockers) => ReactNode) | undefined
+}) {
+  switch (preview._tag) {
+    case "Waiting":
+      return <Waiting by={preview.by} blockers={blockers} />
+    case "Rendering":
+      return <Note>Rendering template...</Note>
+    case "Rendered":
+      return (
+        <div data-file={preview.file}>
+          <FileBar file={preview.file} />
+          <FileText text={preview.text} />
+          {preview.cut === undefined ? null : (
+            <p className="mt-2 mb-0 text-xs text-muted-foreground">
+              {`The file is too long to show whole: ${preview.cut.toLocaleString("en-US")} characters at its end are left out.`}
+            </p>
+          )}
+        </div>
+      )
+    case "Failed":
+      return <Failure message="The template could not be rendered." details={preview.message} />
+    case "TookTooLong":
+      return (
+        <Failure
+          message="The template took too long to render."
+          details="Runbooks stops a template that takes over 2 seconds. Check it for a loop that doesn't end."
+        />
+      )
+    case "TooLarge":
+      return (
+        <Failure
+          message="The template is too large to render."
+          details="Runbooks renders a template of up to 256 KB."
+        />
+      )
+    default: {
+      const unhandled: never = preview
+      throw new Error(`TemplateInline's view has no drawing for ${JSON.stringify(unhandled)}.`)
+    }
+  }
+}
+
+export function TemplateInlineView({
+  preview,
+  blockers,
+}: {
+  /** The file as the engine last rendered it: `blocks/views.ts`'s `ViewProps.preview`. Absent before trust. */
+  readonly preview?: ShownView["preview"]
+  /** The frame's "Waiting for:" list: `ViewProps.blockers`. */
+  readonly blockers?: (by: Blockers) => ReactNode
+}) {
+  return (
+    <div className="template-inline">
+      {preview === undefined ? (
+        <Note>Trust this runbook to see this file rendered.</Note>
+      ) : (
+        <Shown preview={preview} blockers={blockers} />
+      )}
+    </div>
+  )
+}
+
+export const view = { TemplateInline: TemplateInlineView }

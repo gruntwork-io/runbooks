@@ -1,0 +1,40 @@
+# Preview and generate a service's config
+
+Fill in the service's name and port. Each file below shows as it would be
+written, and changes as the values do.
+
+<Inputs id="service">
+```yaml
+variables:
+  - name: ServiceName
+    type: string
+    description: The service's name
+    default: api
+  - name: Port
+    type: int
+    description: The port it listens on
+    default: 8080
+```
+</Inputs>
+
+A preview, which writes nothing:
+
+<TemplateInline id="env" inputsId="service" outputPath="{{ .inputs.ServiceName }}.env">
+```bash
+SERVICE_NAME={{ .inputs.ServiceName }}
+PORT={{ .inputs.Port }}
+```
+</TemplateInline>
+
+Generate writes this one into the generated folder, under `config/`:
+
+<TemplateInline id="config" inputsId="service" outputPath="config/{{ .inputs.ServiceName }}.yaml" generateFile>
+```yaml
+service:
+  name: {{ .inputs.ServiceName }}
+  port: {{ .inputs.Port }}
+{{- if eq .inputs.ServiceName "api" }}
+  public: true
+{{- end }}
+```
+</TemplateInline>

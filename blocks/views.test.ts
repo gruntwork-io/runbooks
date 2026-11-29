@@ -271,11 +271,12 @@ describe("the app's view map", () => {
     expect(display.length).toBeGreaterThan(0)
     const drawn = Object.keys(views)
     expect(drawn.filter((tag) => display.includes(tag)).sort()).toEqual(display.sort())
-    // A form's or a task's own view takes the place of its markdown: two forms and two tasks have one.
+    // A form's or a task's own view takes the place of its markdown: two forms and three tasks have one.
     const others = blocks.filter(([tag, kind]) => kind !== "display" && drawn.includes(tag))
     expect(others.map(([, kind]) => kind).sort((a, b) => a.localeCompare(b))).toEqual([
       "form",
       "form",
+      "task",
       "task",
       "task",
     ])

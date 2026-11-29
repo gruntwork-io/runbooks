@@ -1,0 +1,30 @@
+version: 1
+settings:
+  use_temp_working_dir: true
+  timeout: 1m
+tests:
+  - name: misconfigured
+    steps:
+      - block: templated
+        expect: config_error
+        error_contains: "whether the block writes a file is the author's to say, not a value's"
+      - block: no_generate
+        expect: config_error
+        error_contains: "`target` says where Generate writes the file, and only a block with generateFile={true} has Generate"
+      - block: outside
+        expect: config_error
+        error_contains: "a path inside the output folder, with no `..` in it"
+      - block: into_git
+        expect: config_error
+        error_contains: "a path into no folder named .git, which git reads as a repository's own"
+      - block: no_fence
+        expect: config_error
+        error_contains: "<TemplateInline> needs its `template`, in a code fence inside it."
+      - block: config
+        expect: success
+      - block: fine
+        expect: success
+        assertions:
+          - type: file_equals
+            path: fine.txt
+            value: "The runbook's other blocks still work.\n"

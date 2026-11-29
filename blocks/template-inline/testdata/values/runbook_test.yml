@@ -1,0 +1,17 @@
+version: 1
+settings:
+  use_temp_working_dir: true
+  timeout: 1m
+tests:
+  - name: values
+    inputs:
+      form.Name: '{{ env "HOME" "none" }} {{- x'
+    steps:
+      - block: form
+        expect: success
+      - block: t
+        expect: success
+        assertions:
+          - type: file_equals
+            path: out.txt
+            value: "{{ env \"HOME\" \"none\" }} {{- x|{{ env \"HOME\" \"none\" }} {{- x\n"
