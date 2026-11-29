@@ -9,7 +9,7 @@ Put it at the end of the runbook, after the last block the user runs.
 ## Basic usage
 
 ```mdx
-<Finish id="finish">
+<Finish id="finish" title="Finish setting up the service">
 
 You've set up your new service. Here's what to do next:
 
@@ -26,7 +26,7 @@ Leave a blank line after the opening tag and before the closing tag, so that the
 To keep the **Finish** button disabled until other blocks have run, name them in `dependsOn`:
 
 ```mdx
-<Finish id="finish" dependsOn={["deploy", "smoke-test"]}>
+<Finish id="finish" title="Finish the deployment" dependsOn={["deploy", "smoke-test"]}>
 
 Your service is deployed and answering requests.
 
@@ -40,6 +40,7 @@ To confirm the runbook worked before celebrating, give the block a final check w
 ```mdx
 <Finish
     id="finish"
+    title="Finish the deployment"
     command="curl --fail --silent https://my-service.example.com/health"
     description="Checks that the new service answers its health check."
 >
@@ -76,10 +77,10 @@ A runbook can have more than one `<Finish>`, for example one at the end of each 
 ### Required props
 
 - `id` (string): unique identifier for this block.
+- `title` (string): heading shown in the block. Supports inline markdown. A `<Finish>` without one, or with a blank one, is a configuration error, and the block can't run.
 
 ### Optional props
 
-- `title` (string): heading shown in the block. Supports inline markdown.
 - `description` (string): text shown under the title. Supports inline markdown.
 - `autoCollapse` (boolean): whether the block folds down to its title once it's done, which hides the next steps until the user opens it again, and skips the celebration. Defaults to `false`. See [Folding done blocks](/authoring/blocks/#folding-done-blocks).
 - `command` or `path`: the final check. Set at most one, or neither for a block without a final check. Setting both is a configuration error, and the block can't run.

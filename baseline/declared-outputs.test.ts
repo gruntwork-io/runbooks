@@ -88,8 +88,38 @@ function writtenKeys(script: string): string[] {
   return [...keys]
 }
 
-/** The blocks that run a script whose outputs it writes to `$RUNBOOK_OUTPUT`. */
-const SCRIPT_TASKS = [registry.Command, registry.Check, registry.Finish]
+/** What a script task's props say: its script, as written or by file, and the outputs it declares. */
+interface ScriptWrites {
+  readonly command?: string
+  readonly path?: string
+  readonly declared: ReadonlyArray<string>
+}
+
+/**
+ * A script task's reading of props written for it, typed by its own props,
+ * or undefined when they do not decode: such a block is a configuration
+ * error, and never runs.
+ */
+const scriptWrites =
+  <P extends { readonly command?: string; readonly path?: string }>(task: {
+    readonly props: Schema.Codec<P, unknown>
+    readonly outputs: (p: P) => object
+  }) =>
+  (props: unknown): ScriptWrites | undefined =>
+    Schema.is(task.props)(props)
+      ? {
+          ...(props.command === undefined ? {} : { command: props.command }),
+          ...(props.path === undefined ? {} : { path: props.path }),
+          declared: Object.keys(task.outputs(props)),
+        }
+      : undefined
+
+/** The blocks that run a script whose outputs it writes to `$RUNBOOK_OUTPUT`, by name. */
+const SCRIPT_TASKS = new Map([
+  [registry.Command.name, scriptWrites(registry.Command)],
+  [registry.Check.name, scriptWrites(registry.Check)],
+  [registry.Finish.name, scriptWrites(registry.Finish)],
+])
 
 /** Each key a Command, Check or Finish in `runbook` writes to `$RUNBOOK_OUTPUT` and does not declare. */
 function undeclaredWrites(runbook: string): string[] {
@@ -101,10 +131,8 @@ function undeclaredWrites(runbook: string): string[] {
   if (parsed._tag === "Invalid")
     return [`${runbook}: does not parse: ${configErrors(parsed)[0]?.message ?? ""}`]
   return parsed.document.blocks.flatMap((node) => {
-    const task = SCRIPT_TASKS.find((block) => block.name === node.block)
-    // Props that do not decode are a configuration error: the block never runs.
-    const props = node.props
-    if (task === undefined || !Schema.is(task.props)(props)) return []
+    const props = SCRIPT_TASKS.get(node.block)?.(node.props)
+    if (props === undefined) return []
     // A script file that is not there is a `badFile` error, and writes nothing,
     // as a Finish with no final check does.
     const scriptFile =
@@ -112,9 +140,8 @@ function undeclaredWrites(runbook: string): string[] {
     const script =
       props.command ??
       (scriptFile !== undefined && existsSync(scriptFile) ? readFileSync(scriptFile, "utf8") : "")
-    const declared = Object.keys(task.outputs(props))
     return writtenKeys(script)
-      .filter((key) => !declared.includes(key))
+      .filter((key) => !props.declared.includes(key))
       .map(
         (key) =>
           `${runbook}: <${node.tag} id="${node.idAsWritten ?? ""}"> writes ${key}: add "${key}" to its outputs`,

@@ -8,7 +8,7 @@
 
 `done` has no final check: Finish runs nothing, and the runbook is finished.
 
-<Finish id="done">
+<Finish id="done" title="Finish without a final check">
 
 Next: tell your team.
 
@@ -18,6 +18,7 @@ Next: tell your team.
 
 <Finish
   id="checked"
+  title="Finish once the setup ran"
   envFrom={["setup"]}
   outputs={["state"]}
   command={`test "$FROM_SETUP" = ready || exit 9
@@ -31,7 +32,7 @@ Next: open a pull request.
 
 `warned` runs a final check script that ends in a warning, exit code 2, which doesn't finish the runbook, so its next steps stay hidden.
 
-<Finish id="warned" path="checks/final.sh" warnMessage="Finished, with something to look at">
+<Finish id="warned" title="Finish with a warning" path="checks/final.sh" warnMessage="Finished, with something to look at">
 
 Next: look at what it warned about.
 
@@ -39,4 +40,4 @@ Next: look at what it warned about.
 
 `failed` exits 1, so its final check fails.
 
-<Finish id="failed" command="exit 1" />
+<Finish id="failed" title="Finish with a failing check" command="exit 1" />
