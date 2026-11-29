@@ -11,9 +11,11 @@
  * `template-url` may use only what it can fill in exactly:
  * `{{ outputFolder }}`, `{{ templateFolder }}`, a value by name
  * (`{{ .Name }}`, in the template's own config, from the values the render
- * was given) and a `for_each` item (`{{ .__each__ }}`). Anything else, and a
- * template-url the CLI may fetch, whose own dependencies cannot be read
- * before it is fetched, is refused, with the reason.
+ * was given) and a `for_each` item (`{{ .__each__ }}`). Anything else is
+ * refused, with the reason, and so is a template-url the CLI may fetch,
+ * whose own dependencies cannot be read before it is fetched, or one outside
+ * the template's folder, which Runbooks did not read: the `<Template>` block
+ * renders from a copy of that folder's files alone.
  */
 import path from "node:path"
 import { Effect } from "effect"
@@ -118,6 +120,7 @@ export const checkDependencies = (
   values: Readonly<Record<string, unknown>>,
 ): Effect.Effect<void, RenderError> => {
   const root = path.resolve(outputDir)
+  const top = path.resolve(templateDir)
   const seen = new Set<string>()
 
   const check = (scope: Scope, depth: number): Effect.Effect<void, RenderError> =>
@@ -181,6 +184,17 @@ export const checkDependencies = (
             return yield* refused(
               `${of} renders "${url}", which the boilerplate CLI may fetch from elsewhere. Runbooks renders only local templates, whose dependencies it can check before rendering: write the template-url from {{ templateFolder }}, as "{{ templateFolder }}/shared", or as a relative path whose folder names hold no "." or ":", as "./shared".`,
             )
+          // Inside the template's folder, with `..` read as the CLI joins it and
+          // as the kernel does, and through every link on the way.
+          if (
+            !(yield* fs.isContainedInReal(
+              path.isAbsolute(from) ? from : `${scope.templateFolder}/${from}`,
+              top,
+            ))
+          )
+            return yield* refused(
+              `${of} renders "${url}", a folder outside the template's folder, which Runbooks didn't read, so the template can't render it. Keep the dependency inside the template's folder, as "{{ templateFolder }}/shared" or "./shared".`,
+            )
           // A dependency's config is filled in with its own variables, which
           // the check does not resolve, so a value by name stops at the top.
           yield* check(
@@ -195,5 +209,5 @@ export const checkDependencies = (
       }
     })
 
-  return check({ templateFolder: path.resolve(templateDir), outputFolder: root, values }, 0)
+  return check({ templateFolder: top, outputFolder: root, values }, 0)
 }
