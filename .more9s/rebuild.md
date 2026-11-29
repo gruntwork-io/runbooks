@@ -36,8 +36,10 @@ The running index of the rebuild stack. Update it whenever the stack changes.
 - At 17:19 UTC on 2026-11-28 the human merged #701 to #734 the same way (`rebuild/main` 568b6266, whose tree equals #734's head 6bd35315 outside this file). #735 to #739 were rebased onto it, patch for patch (heads 806679aa, 98f7605c, 0fb8bb9b, 81e99ee7, ee2eda24), and linked as GitHub stack #740.
 - At 17:31 UTC on 2026-11-28 the human merged #735 to #739 (`rebuild/main` 1a0c2b9c, whose tree equals #739's head ee2eda24 outside this folder), which closed stack #740. #735's rebased head 806679aa had no CI run of its own: GitHub ran none after the push to a bottom PR whose base was then changed. Its patch was in #736's green head. Row 3n landed as #741 and #742, and the human's ruling on row 15 of Waiting on the human as #744 (row 3r), all three ready, in GitHub stack #743. The human ruled 14 of the 15 rows waiting on them (Other rulings, 2026-11-28); the form's ten differences wait on a ruling item by item. Rulings 6 to 9 and 14 add rows 3s to 3v.
 - At 18:51 UTC on 2026-11-28 the human merged #741 and #742 (`rebuild/main` 5477d3b6). GitHub rebased #744 onto it (5552537a, the same patch-id as the f5292eda reviewed). Row 3o followed as #746 to #749 on #744.
-- **Keep it stacked.** The open PRs are GitHub stack #743, based on `rebuild/main` (`gh api repos/gruntwork-io/runbooks/stacks/743`); #519 holds #496 to #598, #614 holds #599 to #625, #628 holds #626 to #734, and #740 holds #735 to #739. A stack closes once its PRs merge: the next PR opens on `rebuild/main` and links into a new one. A stack holds at most 34 open entries: past that, `gh stack link` refuses ("exceeds maximum stack size") and can reset a PR's base. `.more9s/stack.sh` keeps it that way:
-  - `add <branch> <title> <body-file>` opens each new PR as a draft on the top of the stack, links it into #743, and waits until GitHub lists it on top (two adds in a row once based the second on the PR below the first). Once it is green, send it to runbooks-reviewer, and mark it ready with `gh pr ready` only when the review passes. Don't open a rebuild PR with `gh pr create` alone.
+- At 20:49 UTC on 2026-11-28 the human merged #744 and #746 to #749 (`rebuild/main` 340c076d), which closed stack #743. Rows 3s, 3x and 3v, 3w and 3p were built in parallel worktrees off it (the human asked for phase 3's remaining rows in parallel) and linked as stack #756, on #751. #753's review found that a fill, a run's values and an approval's forms took a block's forms in different orders; #754's, that a credential block whose props stop filling was untested. Both were fixed in their PRs, and everything above was restacked, patch for patch.
+- At 23:55 UTC on 2026-11-28 the human merged #751 and #752 (`rebuild/main` 7c02f101). GitHub rebased #753 to #775 onto it, tree for tree; #776 to #781 were rebased here. Row 3q, phase 3's Done when, went on top as #783 to #787. #771 (to `main`: the session-name field keeps focus after a refused rename, the flake from row 3n) passed review and is ready. Phase 4 began with Chapter, DirPicker and Check, one agent each, in parallel; a block's agent may not edit `blocks/core`, the engine or another block, and writes what it needs there as a request.
+- **Keep it stacked.** The open PRs are GitHub stack #756, based on `rebuild/main` (`gh api repos/gruntwork-io/runbooks/stacks/756`); #519 holds #496 to #598, #614 holds #599 to #625, #628 holds #626 to #734, #740 holds #735 to #739, and #743 holds #741 to #749. A stack closes once its PRs merge: the next PR opens on `rebuild/main` and links into a new one. A stack holds at most 34 open entries: past that, `gh stack link` refuses ("exceeds maximum stack size") and can reset a PR's base. `.more9s/stack.sh` keeps it that way:
+  - `add <branch> <title> <body-file>` opens each new PR as a draft on the top of the stack, links it into #756, and waits until GitHub lists it on top (two adds in a row once based the second on the PR below the first). Once it is green, send it to runbooks-reviewer, and mark it ready with `gh pr ready` only when the review passes. Don't open a rebuild PR with `gh pr create` alone.
   - `restack` (`--dry-run` first, in a linked worktree) is needed after any commit to `rebuild/main`, such as an index update, or to a lower branch. It rebases each branch onto the one below and force-pushes it with a lease. CI then reruns on every PR above the change, so batch index updates.
   - `check` exits 1 if a PR's base is not the head below it, or if a head lacks commits its base has.
 
@@ -59,7 +61,7 @@ The top of the stack passes, in CI:
 | `packages/core/` | document, parser, engine, protocol, service interfaces, domain | `blocks/core`, `effect` |
 | `blocks/<name>/` | one block each | `blocks/core`, `packages/core` |
 | `blocks/index.ts`, `blocks/views.ts` | registry, view map | block folders |
-| `packages/platform-node/` | layers: the only Node I/O and SDK imports | `packages/core` |
+| `packages/platform-node/` | layers: the only Node I/O and SDK imports; the MCP server and its app listener (`src/mcp`) | `packages/core` |
 | `packages/app-main/` | Electron main: IPC transport | core, platform-node, `blocks/index.ts` |
 | `packages/app-renderer/` | React: walks the document | core (protocol only), `blocks/views.ts` |
 | `packages/cli/` | `runbooks` CLI: open, test, validate, mcp | core, platform-node, `blocks/index.ts` |
@@ -219,7 +221,8 @@ Phase 0 was reordered on 2026-11-24 so dependencies point down the stack: the au
 | 3g3a | #659 | 3 | `rebuild/p3-list-order` | 100 | merged (8d560225) | contract change: `ListSessions` lists sessions in the order they opened, which 3g3's window relies on |
 | 3g3 | #660 | 3 | `rebuild/p3-open-url` | `rebuild/main` | merged | 3.1 (part): open a runbook from a URL on the command line (the old app's clone, in main; clones in `<userData>/v0/clones`); a second launch opens its runbook in the running app, which reloads the page |
 | 100a | #662 | A | `rebuild/pA-plugins-pins` | 3g3 | merged | A.5: CI checks every lock pin against the pinned release's `SHA256SUMS`, on all five platforms (the reviewer's note on #656 and #657) |
-| 100b | none | A | `rebuild/pA-account-detections` | the stack's top | planned | the plugin contract suite's `account.detections`, one `[account] detects <name>` case per detection path (its sources, pins, requirements, environment with `${HOME}`, owner-only files, and the source and method it expects; env then gives only declared names, and signOut leaves the case's files byte for byte), and `account.signIns`; the plugins session writes each plugin's templates against it (OIDC, ruling 2026-11-28) |
+| 100b1 | #774 | A | `rebuild/pA-fake-token-file` | 3p6 | ready | test support: the fake detects a token in the file its `_FILE` variable names |
+| 100b2 | #775 | A | `rebuild/pA-account-detections` | 100b1 | ready | the plugin contract suite's `account.detections` and `account.signIns`: one case per detection path; `expect.source` must be a source the detection gives; `${HOME}` expands in every value a scenario gives; the child gets exactly the case's environment (OIDC, ruling 2026-11-28) |
 | 3ha | #663 | 3 | `rebuild/p3-frame-contract` | 100a | merged | contract change: `BlockView.instruction` (built before trust, values redacted), `SessionView.sequence` (where `Events` starts), `DocumentBlock.step` |
 | 3h | #664 | 3 | `rebuild/p3-block-frame` | 3ha | merged | 3.3: `BlockFrame` for every block by class (step mark, status, blockers as links, auto-collapse), the window following `Events`, the task default view |
 | 3hb | #665 | 3 | `rebuild/p3-instruction-mode` | 3h | merged | 3.3: instruction mode in the frame, followed through `WatchSettings`; Command's instruction in the old app's words |
@@ -294,19 +297,65 @@ Phase 0 was reordered on 2026-11-24 so dependencies point down the stack: the au
 | 3m15 | #739 | 3 | `rebuild/p3-aws-auth-source-reference` | 3m14 | merged | 3.8 (AwsAuth): its `{ block }` source is a `NestedReference`, so a misspelled id is a configuration error |
 | 3n1 | #741 | 3 | `rebuild/p3-session-cipher` | `rebuild/main` | merged | the app's `SessionCipher` over Electron's safeStorage: none on Linux `basic_text` or a throw; the e2e insecure key only in an unpackaged app |
 | 3n2 | #742 | 3 | `rebuild/p3-session-database` | 3n1 | merged | the app keeps each session in `v0/sessions/db/sessions.db` and resumes it; retention drops sessions with their folders; `--use-mock-keychain` on every e2e launch; `e2e/saved-sessions.spec.ts` |
-| 3r | #744 | 3 | `rebuild/p3-walk-cycles` | 3n2 | ready | the human's ruling (2026-11-28): detection goes past a login that lacks what the block requires; the first such login outranks a refusal when none meets it |
-| 3o1 | #746 | 3 | `rebuild/p3-agent-access` | 3r | ready | 3.7, contract: the engine refuses every command an agent sends while `agentAccess` is off (`Forbidden`, from `AgentAccessMiddleware`); `StartError` and `ActResult` carry it |
-| 3o2 | #747 | 3 | `rebuild/p3-agent-confirm` | 3o1 | ready | 3.7: the engine holds an agent's run, and its Confirm, SignIn, ChooseTarget and SignOut, until the person approves; an approval holds only while the block, its run, the forms it reads and the blocks it takes env or outputs from are as asked (runbooks-reviewer's finding, fixed in the PR) |
-| 3o3 | #748 | 3 | `rebuild/p3-agent-unsubmitted-form` | 3o2 | ready | the human's ruling: an agent's run of a reader of a form not yet submitted is refused, naming the form |
-| 3o4 | #749 | 3 | `rebuild/p3-agent-approval-window` | 3o3 | ready | 3.7: a block's frame shows what an agent asked of it, with Approve and Deny |
-| 3s | none | 3 | `rebuild/p3-template-reads` | 3o4 | building | contract and engine: a display or credential block's props fill their `{{ .inputs }}` and `{{ .outputs }}` templates (rulings 7 and 8, 2026-11-28, reversing #718 and #725); every block's title and description fill too, and shown text waits for nothing; today's `if`, `else` and `end` with `eq` and `ne`; a sensitive value shows `<redacted>`; a credential block whose filled request changes starts over |
-| 3t | none | 3 | `rebuild/p3-admonition-today` | 3s | planned | Admonition fills its templates (ruling 7) and ports today's description and children, fade, and markdown title and description (ruling 9) |
-| 3u | none | 3 | `rebuild/p3-aws-auth-templates` | 3t | planned | AwsAuth fills the templates in its sign-in props (ruling 8); its docs name a form and a sign-in block as sources that don't run (ruling 14) |
-| 3v | none | 3 | `rebuild/p3-fuzz-caps` | 3u | planned | `runbooks test` caps each fuzz value's size, refused at its line in `runbook_test.yml` (ruling 6) |
-| 3w | none | 3 | `rebuild/p3-form-today` | 3v | planned | the window's form ports four of today's ten differences (ruling 2026-11-28): a locked and an inherited field are told apart, an options list is a popover with search and chips, a list shows its entry count and "No entries added yet.", and Reset sits in the label row |
-| 3x | none | 3 | `rebuild/p3-runbook-size-cap` | 3w | planned | `loadRunbook` refuses a runbook file over 256 KB, naming its size and the cap (ruling 2026-11-28) |
-| 3p | none | 3 | `rebuild/p3-mcp` | 3x | planned | 3.6: the MCP tools from the protocol, on both transports; the `SetValues` cap; the approval e2e, an MCP agent asking and the person answering in the window; `docs/.../mcp.mdx` describes the rebuilt approval, not today's dialog and its 5-minute timeout; whether an agent's open Events stream ends, and the server stops listening, when access goes off (#746 Gaps) |
-| 3q | none | 3 | `rebuild/p3-done-when` | 3p | planned | phase 3's Done when: the four blocks in the app, the test CLI and MCP; the CSP; a secret typed into AwsAuth in no event |
+| 3r | #744 | 3 | `rebuild/p3-walk-cycles` | 3n2 | merged | the human's ruling (2026-11-28): detection goes past a login that lacks what the block requires; the first such login outranks a refusal when none meets it |
+| 3o1 | #746 | 3 | `rebuild/p3-agent-access` | 3r | merged | 3.7, contract: the engine refuses every command an agent sends while `agentAccess` is off (`Forbidden`, from `AgentAccessMiddleware`); `StartError` and `ActResult` carry it |
+| 3o2 | #747 | 3 | `rebuild/p3-agent-confirm` | 3o1 | merged | 3.7: the engine holds an agent's run, and its Confirm, SignIn, ChooseTarget and SignOut, until the person approves; an approval holds only while the block, its run, the forms it reads and the blocks it takes env or outputs from are as asked (runbooks-reviewer's finding, fixed in the PR) |
+| 3o3 | #748 | 3 | `rebuild/p3-agent-unsubmitted-form` | 3o2 | merged | the human's ruling: an agent's run of a reader of a form not yet submitted is refused, naming the form |
+| 3o4 | #749 | 3 | `rebuild/p3-agent-approval-window` | 3o3 | merged | 3.7: a block's frame shows what an agent asked of it, with Approve and Deny |
+| 3s1 | #751 | 3 | `rebuild/p3-template-contract` | 3o4 | merged | contract change: a display or credential block's props fill their `{{ .inputs }}` and `{{ .outputs }}` templates, and what a block shows reaches the window filled (rulings 7 and 8, reversing #718 and #725) |
+| 3s2 | #752 | 3 | `rebuild/p3-template-parser` | 3s1 | merged | a display or credential block takes `inputsId`; a reference in text a block only shows is checked, and waits for nothing |
+| 3s3 | #753 | 3 | `rebuild/p3-template-fill` | `rebuild/main` | merged | the engine fills what a block shows, with today's `if`, `else` and `end` with `eq` and `ne`, and a sensitive value as `<redacted>`; one merge order (`valueSourcesOf`) for a run's values, an approval's forms and a fill (runbooks-reviewer's finding, fixed in the PR) |
+| 3s4 | #754 | 3 | `rebuild/p3-template-credential` | 3s3 | merged | a credential block's request and instruction get its props filled from each form's last Submit; it starts over when the filled request changes, and fails with `PropError` while a Submit leaves them refused |
+| 3s5 | #755 | 3 | `rebuild/p3-template-window` | 3s4 | merged | the window draws what a block shows filled; the docs say a display or sign-in block's props fill |
+| 3x | #757 | 3 | `rebuild/p3-runbook-size-cap` | 3s5 | merged | `loadRunbook` refuses a runbook file over 256 KiB, naming its size and the cap (ruling 2026-11-28) |
+| 3v1 | #758 | 3 | `rebuild/p3-fuzz-caps` | 3x | merged | `runbooks test` caps each fuzz value's size (1024 characters or words, 100 items, entries or schema names), refused at its line in `runbook_test.yml` (ruling 6) |
+| 3v2 | #759 | 3 | `rebuild/p3-test-invalid-inputs` | 3v1 | merged | `runbooks test` names a test input its field holds invalid, and why |
+| 3v3 | #760 | 3 | `rebuild/p3-fuzz-seed-empty` | 3v2 | merged | `runbooks test` refuses an empty `--fuzz-seed` and quotes the seed it names (the #709 follow-up) |
+| 3w1 | #761 | 3 | `rebuild/p3-form-today-contract` | 3v3 | merged | contract change: a read-only field says why, `locked` or `inherited` (ruling b) |
+| 3w2 | #762 | 3 | `rebuild/p3-form-read-only-mark` | 3w1 | merged | the form marks a read-only field "(locked)" or "(inherited)" (ruling b) |
+| 3w3 | #763 | 3 | `rebuild/p3-form-reset-row` | 3w2 | merged | a field's Reset sits in its label's row (ruling j) |
+| 3w4 | #764 | 3 | `rebuild/p3-form-entry-count` | 3w3 | merged | a list and a map count their entries; an empty map says "No entries added yet." (ruling f) |
+| 3w5 | #765 | 3 | `rebuild/p3-form-options-popover` | 3w4 | merged | a list's options are a popover with search, and chips (ruling d) |
+| 3w6 | #766 | 3 | `rebuild/p3-field-labels` | 3w5 | merged | the window names a field by its label, not its raw name (the #717 follow-up) |
+| 3p1 | #767 | 3 | `rebuild/p3-mcp-contract` | 3w6 | merged | 3.6, contract change: the MCP tools, one per command an agent may send, the same headless and in the app; the ten baseline tools keep their names and take their arguments and results from the protocol (the human's ruling, 2026-11-28) |
+| 3p2 | #768 | 3 | `rebuild/p3-event-pages` | 3p1 | merged | 3.6: the engine pages a session's events for a client that holds no stream, and bounds an event's log and a stream's chunk |
+| 3p3 | #769 | 3 | `rebuild/p3-mcp-tools` | 3p2 | merged | 3.6: the MCP tools, each generated from the engine command it sends, over any engine client |
+| 3p4 | #770 | 3 | `rebuild/p3-mcp-headless` | 3p3 | merged | 3.6: `runbooks mcp` serves the tools headless on stdio, trusting the runbooks named on its command line |
+| 3p5 | #772 | 3 | `rebuild/p3-mcp-app-listener` | 3p4 | ready | 3.6: the app listens for agents while agent access is on (127.0.0.1, Host and Origin checked, a bearer token, 4 MiB, endpoint files 0600), and `runbooks mcp --app` forwards to it; `mcp.mdx` describes the rebuilt approval |
+| 3p6 | #773 | 3 | `rebuild/p3-mcp-approval-e2e` | 3p5 | ready | 3.6, 3.7: e2e, an MCP agent asks, and the person approves and denies in the block; access off refuses |
+| 3t1 | #776 | 3 | `rebuild/p3-markdown-props-contract` | 100b2 | ready | contract change: a display block names its markdown props, and the window gets their trees with the values filled (ruling 9) |
+| 3t2 | #777 | 3 | `rebuild/p3-markdown-props-engine` | 3t1 | ready | the engine sends a display block's markdown props as trees, each value text in them |
+| 3t3 | #778 | 3 | `rebuild/p3-markdown-props-window` | 3t2 | ready | the window draws a display block's markdown props for its view, inline |
+| 3t4 | #779 | 3 | `rebuild/p3-admonition-today` | 3t3 | ready | Admonition draws its title and description as markdown, a description in place of its children, and fade (rulings 7 and 9) |
+| 3u1 | #780 | 3 | `rebuild/p3-auth-view-defaults` | 3t4 | ready | fix: the common auth view draws a field's new default once the engine sends one, for every credential block |
+| 3u2 | #781 | 3 | `rebuild/p3-aws-auth-templates` | 3u1 | ready | AwsAuth fills its sign-in props from a form (ruling 8); its docs say why a form or a sign-in block is no detection source (ruling 14) |
+| 3q1 | #783 | 3 | `rebuild/p3-test-case-opener` | 3u2 | ready | refactor: a test case runs in whatever session its opener gives it (`runCase`, `OpenCase`) |
+| 3q2 | #784 | 3 | `rebuild/p3-done-when-cli-mcp` | 3q1 | ready | 3.8, phase 3's Done when: step 3's fixtures (`STEP_3_FIXTURES`) pass in `runbooks test`, and over MCP in `runbooks mcp` |
+| 3q3 | #785 | 3 | `rebuild/p3-done-when-app` | 3q2 | ready | 3.8, phase 3's Done when: step 3's fixtures pass in the window, as each `runbook_test.yml` says |
+| 3q4 | #786 | 3 | `rebuild/p3-done-when-csp` | 3q3 | ready | 3.1, phase 3's Done when: the window's policy, as the page got it, has no `'unsafe-eval'` |
+| 3q5 | #787 | 3 | `rebuild/p3-done-when` | 3q4 | ready | 3.8, phase 3's Done when: a secret typed into AwsAuth is in no message the page gets, recorded where its preload gets it |
+| 3y1 | #788 | 3 | `rebuild/fix-asset-scheme-early` | `rebuild/main` | ready | fix (users hit it too): main handles `runbook-asset:` before the page loads, as Electron gives a frame no loader for a scheme handled after it commits; runbook-assets.spec.ts's three load flakes |
+| 3y2 | #789 | 3 | `rebuild/fix-e2e-start-gate` | `rebuild/main` | ready | fix (e2e): `e2e/start-gate.mjs` holds `app.whenReady()` until the fixture reads main's output, so a line main writes at start (saved-sessions.spec.ts's database warning) is never lost |
+| 4c1 | #790 | 4 | `rebuild/p4-script-task` | 3q5 | ready | refactor: a script task's pieces (`scriptProps`, `runScript`, `scriptInstruction`, ...) move from Command into `packages/core/src/domain/exec/scriptTask.ts`, and its fake bash into `test-utils/TestBash.ts`, so Check and Finish declare from them |
+| 4c2 | #791 | 4 | `rebuild/p4-task-labels` | 4c1 | ready | contract change: `TaskBlock.labels` (`{ run, running }`), a task's own words for its run, sent in `DocumentBlock.labels` and drawn by the frame; Template's Generate and Finish use it too |
+| 4c3 | #792 | 4 | `rebuild/p4-check-outputs-testdata` | 4c2 | ready | testdata's two Checks that write outputs declare them (decision 8): script-env's `print-title`, openclaw's `check-root-hcl` |
+| 4c4 | #793 | 4 | `rebuild/p4-check` | 4c3 | ready | 4.1: `<Check>` (task) on the script task, with `warnMessage`, labels Check and Checking, its docs page, testdata, and `e2e/check.spec.ts`; `declared-outputs.test.ts` covers Check |
+| 4b | none | 4 | `rebuild/p4-dir-picker` | 4c4 | building | 4.1: `<DirPicker>` (form): R1 `shown` props (form, task and credential blocks name the props their view gets), R2 `FormBlock.folders` (the engine lists a form's folders after trust, contained, bounded), R3 a form's own view above its fields, then the block, its docs, testdata and e2e; 9 commits reviewed 2026-11-29, fixes and rebase onto 4c4 in progress |
+| 4a | none | 4 | `rebuild/p4-chapter` | 4b | building | 4.1: `<Chapter>` (display): F1, F2, R1 `DisplayBlock.page`, R2 `nestedPage`, R3 `DocumentBlock.page`, R4 the pager (bar, Contents, links; links and approvals show a hidden page), then the block, docs, testdata and e2e; 11 commits reviewed 2026-11-29 (one fix), rebase onto 4b next |
+| 4d | none | 4 | `rebuild/p4-iframe` | none | planned | 4.1: `<Iframe>`, a display block, or a form with `outputs` (#647's `SetValues` gap); the literal-only check moves to its folder (#525) |
+| 4e | none | 4 | `rebuild/p4-finish` | none | planned | 4.1: `<Finish>` (task, `exclusive` and `process`); finishing ends the session |
+| 4f | none | 4 | `rebuild/p4-prerequisites` | none | planned | 4.1: `<Prerequisites>` (task): waits for and holds an exclusive task (#679 decision 1); `anyOf` alternatives |
+| 4g | none | 4 | `rebuild/p4-template` | none | planned | 4.1: `<Template>` (task): `boilerplate.yml` readers to `yamlData`; its files as `File` events; inputs read in its files; an inherited field's error, which today's form shows (BoilerplateInputsForm.tsx:266-267), and `TaskValues`' own-form-wins against today's imported value read-only: a contract conflict, the human's to rule if `TaskValues` changes (#761 review) |
+| 4h | none | 4 | `rebuild/p4-template-inline` | none | planned | 4.1: `<TemplateInline>` (task) |
+| 4i | none | 4 | `rebuild/p4-git-clone` | none | planned | 4.1: `<GitClone>` (task): declares `push` only for a push to an empty remote; its optional output is always given, empty when it doesn't apply; `use_local_checkout`; a git credential joins `upstreamOf` (#747 review) |
+| 4j | none | 4 | `rebuild/p4-git-pull-request` | none | planned | 4.1: `<GitPullRequest>` (task): `push` and `delete_branch_and_retry` |
+| 4k | none | 4 | `rebuild/p4-google-auth` | none | planned | 4.1: `<GoogleAuth>` (credential): Filling and "A source must run" in its docs (as #781 did for AwsAuth); `external_account` as an auth type, taken only from the environment, ADC, gcloud or a values source, with no sign-in method (the human's ruling, 2026-11-28; plugins #71); its `{ block }` source a `NestedReference` |
+| 4l | none | 4 | `rebuild/p4-azure-auth` | none | planned | 4.1: `<AzureAuth>` (credential): its walk stops at `requirementNotMet` where today's goes past a login lacking roles (#738 review) |
+| 4m | none | 4 | `rebuild/p4-git-auth` | none | planned | 4.1, 4.3: `<GitAuth>` with git as an in-process provider; Filling and "A source must run" in its docs; its docs describe GitAuth as a detection source, which is now refused, so they need a migration note |
+| 4n | none | 4 | `rebuild/p4-aliases` | none | planned | 4.2: GitHubAuth, GitLabAuth, GitHubPullRequest and GitLabMergeRequest, one registry line each |
+| 4o | none | 4 | `rebuild/p4-auth-id-aliases` | none | planned | 4.4: the `*AuthId` aliases for `envFrom`, with their warning |
+| 4p | none | 4 | `rebuild/p4-service-fixes` | none | planned | 4.6: the API audit's service fixes: OAuth terminal states as values, host apart from origin, one shape for the GitHub and GitLab clients, `stat` error mapping |
+| 4q | none | 4 | `rebuild/p4-show-when` | none | planned | `<ShowWhen>`, which came from `main` after the plan (#564) and which the baseline keeps as a display stand-in (#585): not among the plan's 13 blocks, so the phase 6 gate needs it built or ruled out |
 | 97 | none | 2 | the rest of the `rebuild/main` review's fixes | none | done | every group is fixed: #590 to #644, and group 10 in #657 |
 | 98 | #656 | A | `rebuild/pA-plugins-lock` | `rebuild/main` | merged (1414853f) | A.5 (`resources/plugins.lock` pinning v0.2.1 on five platforms, its loader); Google's and Azure's offline contract scenarios built in |
 | 99 | #657 | A | `rebuild/pA-plugins-recipes` | 98 | merged (000c8d21) | A.5 (fetch, check and bump recipes); group 10: CI checks `plugin/*.schema.json` against the pinned release's |
@@ -332,6 +381,7 @@ The Rust sign-in binaries, on the gruntwork-io-team/rust-base template, as GitHu
 - **The plugin protocol stays at version "1"** (the human, 2026-11-26: "we should not uptick the protocol to 2, no one uses it yet. Let's start at 1. Keep the variable value for the protocol version though"). `PROTOCOL_VERSION` stays in `packages/core/src/plugin/transport.ts` as "1"; runbooks-plugins dropped its held bump, so 0.2.0 (its #49) speaks "1". Row 98 pins 0.2.0, with a CI check that `plugin/*.schema.json` are byte-equal to the release's schema assets.
 - 2026-11-28: plugins #61 to #64 (the `[account]` fixes) and #65 (transport `PluginError::context`, which prefixes a message and keeps its data) passed review and wait on the human's merge. Then Azure's first refusal names its variable family (`ARM_` or `AZURE_`, with its prefix) and Google's `requirementNotMet` names its variable, then 0.2.2. An Azure values source's service principal and its `AZURE_CONFIG_DIR` are one login: no fallback to the copy.
 - Federated (OIDC) sign-in for all three plugins (the human's ruling 1, 2026-11-28) ships as plugins 0.3.0, after 0.2.2, all additions under protocol "1": Google `external_account` documents (workload identity federation), Azure `--federated-token` and the `ARM_` OIDC and `AZURE_FEDERATED_TOKEN_FILE` variables, AWS web identity. Its D1 to D9 are ruled as that session recommended (Other rulings). Here it needs row 100b and the CI job in Follow-ups.
+- 2026-11-29: #68 to #70 and #72 wait on the human's merge for 0.2.2; #66, #67 (AWS web identity) and #71 (Google `external_account` from a file) are drafts for 0.3.0. #774 and #775 here build the contract suite's detections that their templates are written against.
 - Crates approved by the human: serde, serde_json, thiserror, tokio, reqwest (rustls), time, typify, jsonschema and tempfile (dev), aws-config, aws-sdk-sts/sso/ssooidc/iam/account, aws-runtime, aws-types, aws-smithy-http-client, rustls, base64, subtle, libc, windows-sys. Any other direct crate is ask-first; transitive ones are vetted in the PR body.
 
 ## Work products
@@ -376,15 +426,26 @@ The Rust sign-in binaries, on the gruntwork-io-team/rust-base template, as GitHu
 | 3.3 | `BlockFrame` and the default view for each class | #663, #664, #665; #711 to #716 (the form view, row 3k6); #719 (a display block draws itself); #732 (the credential view) | merged |
 | 3.4 | The common auth view | #732 (row 3m8) | merged |
 | 3.5 | The trust prompt, listing each block's declared effects | #670 (the effects in the document), #671 (the prompt) | merged |
-| 3.6 | The MCP tools generated from the protocol, on both transports | row 3p | planned |
-| 3.7 | Agent run confirmation in the engine | #746 to #749 (row 3o) | ready |
-| 3.8 | Command, AwsAuth, Inputs and Admonition, end to end | #645 (values redacted), #647 (form outputs); #672 to #676 (Command in the app); #677 to #679 (the input wait, `exclusive`); #680 (decision 8 in testdata); #702 to #716 (rows 3k2b to 3k6f); #717 (3k7); #718 to #724 (rows 3l1 to 3l7); #725 to #739 (row 3m, AwsAuth); rows 3s to 3u and 3w; row 3q | #645, #647, #672 to #680, #698 to #739 merged; 3s to 3u, 3w and 3q planned |
+| 3.6 | The MCP tools generated from the protocol, on both transports | #767 to #770, #772, #773 (row 3p) | ready |
+| 3.7 | Agent run confirmation in the engine | #746 to #749 (row 3o) | merged |
+| 3.8 | Command, AwsAuth, Inputs and Admonition, end to end | #645 (values redacted), #647 (form outputs); #672 to #676 (Command in the app); #677 to #679 (the input wait, `exclusive`); #680 (decision 8 in testdata); #702 to #716 (rows 3k2b to 3k6f); #717 (3k7); #718 to #724 (rows 3l1 to 3l7); #725 to #739 (row 3m, AwsAuth); #751 to #755 (row 3s), #776 to #779 (3t), #780, #781 (3u), #761 to #766 (3w); #783 to #787 (row 3q, phase 3's Done when) | #645, #647, #672 to #680, #698 to #739, #751, #752 merged; the rest open |
 | A.1 | The binaries' repo, with its build, signing and release | runbooks-plugins | done (that session) |
 | A.2 | The AWS binary | runbooks-plugins | released v0.1.0 |
 | A.3 | The Google binary | runbooks-plugins | released v0.1.0 |
 | A.4 | The Azure binary, wrapping `az` | runbooks-plugins | released v0.1.0 |
 | A.5 | `resources/plugins.lock`, the fetch recipe and the bump recipe | #656, #657; #662 (every pin checked against the release) | merged |
 | A.6 | The hash check before a binary starts | #572; #658 for the packaged bytes | #572, #658 merged |
+| 4.1 | The other 13 blocks, each with its docs page, tests and fixtures | rows 4a to 4m | building: Chapter, DirPicker, Check |
+| 4.2 | The four aliases | row 4n | planned |
+| 4.3 | GitAuth as an in-process provider | row 4m | planned |
+| 4.4 | The `*AuthId` aliases for `envFrom`, with their warning | row 4o | planned |
+| 4.5 | The seven parallel shell packages | phase 5 | planned |
+| 4.6 | The service fixes the API audit lists | row 4p | planned |
+| 6.1 | The props-table generator for the docs, and docs coverage as a loop over the registry | phase 6 | planned |
+| 6.2 | Authoring docs for `envFrom`, `$RUNBOOK_ENV`, exit code 2, non-persistent `cd` and trust | phase 6 | planned |
+| 6.3 | A migration guide and changelog entries for the nine behaviour changes | phase 6 | planned |
+| 6.4 | `AGENTS.md` rewritten for the new layout and the steps to add a block | phase 6 | planned |
+| 6.5 | The old tree deleted | phase 6 | planned |
 
 ## The 18 decisions
 
@@ -448,13 +509,15 @@ Other rulings, not among the 18:
 | 2026-11-28 | The old tree's flaky `electron/e2e/sessions.spec.ts:406` gets no fix and no row ("if we destroy the test then don't bother"): phase 6 deletes it | none |
 | 2026-11-28 | `RUNBOOKS_TEST_INSECURE_SESSION_KEY=1` works only in an app that is not packaged ("keep it") | #741 |
 | 2026-11-28 | The plugins' OIDC plan, D1 to D9 as recommended ("agree with all those auth decisions"): D1 a run gets a copy of an `external_account` document; D2 Google subject tokens from `file` and `url` only, `executable` and `aws1` refused; D3 the principal without impersonation is probed against a real pool first, and a new identity kind would be a contract change here; D4 `federatedToken` is a field of Azure's `service_principal`; D5 Azure env renews a federated login from its file or request URL; D6 AWS web identity is built, profile and env; D7 no AWS SSO cache case; D8 AWS profiles stay a sign-in method; D9 the new fetches take each plugin's timeouts and attempt limits, through the proxy | Track A; row 100b |
+| 2026-11-28 | The ten baseline MCP tools: "Break, generated". Their names stay; their arguments and results come from the protocol, with no adapters; `mcp.mdx` and the release notes say so, and the agent-access e2e gets a behaviour-change patch | #767 |
+| 2026-11-28 | Google workload identity federation: "Only from your own env". No URL is taken from the document; a file or url `credential_source` is accepted only from the environment, ADC, gcloud or a values source, and refused in a pasted sign-in document | plugins #71; row 4k |
 
 Choices of my own that need a ruling (not among the 18). All 85 built so far, each with the decision, a suggestion, what it means and the suggestion's impact, are on the page https://claude.ai/artifact/JEuPt5qqeeB22XVE6c8SpL (2026-11-27), numbered 1 to 85; the human rules by those numbers, and an entry not ruled stays as built. The rows below are this index's list; the page's entries it lacked are added at the end as "Page n".
 
 | Choice | PR |
 |---|---|
 | An expired credential withdraws its env (today it stays published while shown as failed) | #501 |
-| `act_on_block` actions with no generic command (GitClone `use_local_checkout`, GitPullRequest `push`/`delete_branch_and_retry`, Iframe, Chapter, Admonition) settled per block in phase 4 | #502 |
+| `act_on_block` actions with no generic command (GitClone `use_local_checkout`, GitPullRequest `push`/`delete_branch_and_retry`, Iframe, Admonition) settled per block in phase 4; Chapter settled with none: an agent's approval request shows the block's page (row 4a) | #502 |
 | The baseline gate also runs the two step 0 e2e specs (27, not the plan's 25) | #509 |
 | `$RUNBOOK_ENV` takes multiline values as `NAME<<DELIMITER` (the plan says only `KEY=VALUE`) | #510 |
 | `$RUNBOOK_ENV` may set `PATH`; a block takes it only by naming the writer in `envFrom` | #510 |
@@ -550,6 +613,11 @@ Choices of my own that need a ruling (not among the 18). All 85 built so far, ea
 | Page 76: Two opens of one runbook | #615 |
 | Page 77: A damaged sessions database | #624 |
 | Page 78: Settings are imported once | #619 |
+| Step 3's fixtures are found, not listed: every folder of Command's, AwsAuth's, Inputs' and Admonition's testdata, and feature-demos/admonition; `LEFT_OUT` names command/stop (a signal harness) with why | #784 |
+| The window's fixture driver types a list's items and a map's entries with Add, so all 19 fixtures run in the window too | #785 |
+| A script task's pieces live in the core (`domain/exec/scriptTask.ts`), below the blocks, for Command, Check and Finish (the Check row's R1, the lead's ruling) | #790 |
+| A task names its run in its own words with one contract field, `TaskBlock.labels { run, running }`: fixed words, on tasks only (R3, the lead's ruling) | #791 |
+| Check's status line says "Checking" with no ellipsis, as Command's "Running" has none | #793 |
 
 ## Waiting on the human
 
@@ -567,7 +635,6 @@ Nothing.
 
 | What | Where it lands |
 |---|---|
-| The status line names a field by its raw name ("Needs input: required_string"), not its label (#717 Gaps) | the next form change |
 | A block's view copies `Hidden` (and `ViewProps`' shape) from `blocks/views.ts`, which a block may not import (`no-import-between-blocks`); the view map's type checks the copy (#723 Gaps) | the next display view: move the view types into `blocks/core` |
 | Hides by runbook path: a URL runbook's hides don't last; a path of many non-ASCII characters can pass the settings file's size; a hide the engine doesn't keep says nothing; two windows hiding at once, last write wins; every settings reader sees the paths (#722, #723 Gaps) | row 3n (settings problems shown); phase 6 |
 | No in-app way to show a hidden note again: only by editing `settings.json`, as the old app's localStorage had no undo either (runbooks-reviewer, #723) | phase 4 or later |
@@ -582,7 +649,7 @@ Nothing.
 | The MDXContainer security tests' rendering half (the page shows literal props) | row 3g |
 | `rebuild/main` holds `main` to d7136710 (#585, #586); a later sync repeats the merge and the port command in #586's Evidence | before phase 6 |
 | A block's errors show in place of its view (#522); #646 sends them | row 3g |
-| `showWhenBlock`'s target check becomes a `run`-capability reference on Command, Check and Finish (#525 removed the old type list) | phases 3 and 4 |
+| `showWhenBlock` is no reference: a reference is a wait edge, so `showWhenBlock={{ status: "fail" }}` would wait for its target to pass and hold the block for good. It is a condition on the target's latest result that makes no wait, on Command, Check and Finish (#793 Gaps; #525 removed the old type list) | row 4q, with `<ShowWhen>` |
 | `<Iframe>` passes the literal-only check: a test in the Iframe block's folder (#525 moved the core's case to `<Script>`) | phase 4, Iframe |
 | The block-name lint reads `baseline/props.json`; when the baseline retires, the registry alone names the blocks (#526) | phase 6 |
 | Iframe's outputs (#647): no field can be kept for the window to set, so an agent's `SetValues` can set an Iframe's page fields; a page posting `""` no longer counts as set; `runbooks test`'s `set_outputs` with two outputs on one field keeps the last without a word (runbooks-reviewer) | phase 4, Iframe |
@@ -688,7 +755,6 @@ Nothing.
 | A boilerplate file's problems are one configuration error, not one per problem; an unknown `prefilledVariables` name is hidden until a config problem is fixed, inline and in a file (the file side needs `readBoilerplateFile` to return a spec beside its problems) (#706 review) | with Template, phase 4 |
 | The old docs' boilerplate.mdx says variable types are lowercase; the reader takes any case (D4) (#706 review) | phase 6 docs |
 | The engine on Windows: `prepareStateDir` sets no ACL (Node ignores the mode; `isOwnerOnly(None)` is true, `NodeFileSystem.ts:130`), and stateDir.ts's comment says otherwise. The engine owns the state folder's ACL, as #576 does with 0700 on Unix: it must be owner only before a plugin makes anything in it, since a plugin can restrict a path only after creating it. Owner only is the user, SYSTEM and Administrators, as runbooks-plugins #58 (Waiting on the human). Nothing tests that a plugin gets `SystemRoot` on Windows, which Azure and Google need | phases 4 to 6 |
-| `--fuzz-seed ''` is taken as the seed "", and the text line then reads "--fuzz-seed  draws", where an empty `RUNBOOKS_FUZZ_SEED` counts as unset; nor is a seed with a space quoted in that line (#709 review, Gaps) | the next test CLI row |
 | Google's `[account]` run again once runbooks-plugins #56 and #57 are released (0.2.2) and the lock is bumped: v0.2.1 POSTs tokeninfo with no body, and Google answers 411 | track A |
 | In instruction mode, a value or output change still reads every block with an instruction: `BlockView` carries no graph of what a block reads, and only a `Blocked` status names other blocks. Narrowing it needs a protocol change (#710 Gaps) | a protocol row, before phase 4's blocks with instructions |
 | The engine checks only that a list is a list and a map a map (core engine form.ts `typeError`): not a tuple's or a structured map's element types, nor an options list's entries against its options, as today. The window shows an unlisted entry, and the engine should call it an error (#712 review) | the next engine form row |
@@ -697,8 +763,8 @@ Nothing.
 | The window sends one `SetValues` a keystroke, not merged, so a fast typist queues them behind a slow engine; the field shows what was typed meanwhile (#713 Gaps) | phase 6, if the baseline gate's typing check shows it |
 | A task with its own view (`ViewsContext`) draws no fields of its own, and no block defines `TaskBlock.fields` yet, so that case is tested from a written view (#714 Gaps) | with the first such block, phase 4 |
 | A form entry can't be edited in place: it is removed and added again, as today (#712 Gaps) | phase 6 |
-| `runbooks test` signs credential blocks in against the fakes (`packages/cli` `main.ts`, #729). It must take the real providers before the rebuilt CLI ships, or a credential step passes against a fake login, and AwsAuth's docs.mdx Testing section changes in the same PR (#729 and #730 reviews) | phase 5, the CLI shell package |
-| A test step's `env_prefix` does nothing (#729 Gaps) | the next test CLI row |
+| `runbooks test` signs credential blocks in against the fakes (`packages/cli` `main.ts`, #729), and so does headless `runbooks mcp` (#770). It must take the real providers before the rebuilt CLI ships, or a credential step passes against a fake login, and AwsAuth's docs.mdx Testing section changes in the same PR (#729 and #730 reviews) | phase 5, the CLI shell package |
+| A test step's `env_prefix` does nothing (#729 Gaps). The recommendation is to refuse it at its line, as an unknown key; a draft patch was held back from row 3v | the next test CLI row |
 | AwsAuth detects no profile or SSO cache by default: the AWS plugin describes no named sources (`sources: []`) (#730 Gaps) | track A, then AwsAuth |
 | The fake gives a run only `AWS_SECRET_ACCESS_KEY`: no region, key id or expiry (#730 Gaps) | the next AwsAuth change |
 | Found says "the environment" for an `env` source under a prefix (#732 Gaps) | with named sources |
@@ -723,3 +789,31 @@ Nothing.
 | A withdrawn request leaves the frame without saying why, and the window has no list of pending requests across blocks, so a request on a block out of view shows only there (#749 Gaps) | phase 5, with the shell |
 | When the engine hands a run a git credential (`taskInput`'s `gitCredential`, `Option.none()` today), that block joins `upstreamOf`, so an approval cannot go stale through it (runbooks-reviewer, #747) | phase 4, the first block with a git-credential prop |
 | A CI job with `id-token: write` and ephemeral credentials only (configure-aws-credentials with `role-to-assume` and the ID token in a file; google-github-actions/auth with `create_credentials_file` and `token_format: access_token`; the ID token for `api://AzureADTokenExchange` and `az login --federated-token` into a scratch `AZURE_CONFIG_DIR`), and the script that writes the scenarios file from them, owner-only and never uploaded. It needs the human's trusts in each cloud: an AWS IAM OIDC provider and role, a GCP workload identity pool, provider and service account, an Entra app with a federated credential | after row 100b and plugins 0.3.0 |
+| AwsAuth's docs (`docs/src/content/docs/authoring/blocks/AwsAuth.mdx:185`, "either a source_profile or a credential_source") name `web_identity_token_file` profiles and the `AWS_ROLE_ARN` with `AWS_WEB_IDENTITY_TOKEN_FILE` pair (runbooks-reviewer, plugins #66) | when the app takes plugins 0.3.0 |
+| A sign-in prop that would take a secret needs `Redacted`, not the fill's `<redacted>` text (#751 Gaps) | the first sign-in prop that takes a secret |
+| An agent's SignIn asks no review of the values it fills (`NeedsReview`); #751 adds the path but no block uses it (#751 Gaps) | row 3p's successor, with the agent's view of an approval |
+| A shown `{{ .inputs.X }}` isn't checked against the forms `inputsId` names, as today: a misspelling shows as written. The fill runs on every update, with no cache (#752 review) | the next fill change |
+| A tried-again login's chosen targets beat a pin changed since; after a resume, a credential block reads a form's edits since its last Submit, as no Submit snapshot is saved (#754 review) | the next credential change |
+| A display block whose schema refuses its filled props draws its title as written (#755 review) | the next display block change |
+| `inputs-and-outputs.mdx` says only a sensitive output shows `<redacted>`, and `boilerplate.mdx`'s sensitive row needs the same (#755 review) | phase 6, the docs |
+| Row 3v's caps let a fuzz schema map exceed 128 KiB as text, and several fuzz values together can pass `SetValues`' 1 MiB `maxValuesChars`: row 3p's cap must take the largest value the fuzz caps draw (#758 review) | the next test CLI row |
+| An imported form's invalid test input is named only on the blocks that read it (#759 review) | the next test CLI row |
+| `~` in `SHELL_WORD` is untested (#760 review) | the next test CLI row |
+| "N selected" counts only listed choices; nothing pins whether an unlisted value counts, where today's MultiSelectInput counts every value (#765 review) | the next form change |
+| A script that prints a secret puts it in its log, which `get_block` and `read_events` hand an agent: today's window shows it too, but through MCP it reaches a model's context and whatever that logs. Candidate fix: mask the known sensitive values in a run's log, as the engine knows which env values are `Redacted` (#769 Gaps, runbooks-reviewer) | the next run-log change |
+| Headless `runbooks mcp` ends with exit 0 on a message over 4 MiB, as on a closed stdin, so a client that spawned it can't tell a refused message from a normal end: give it its own documented exit code (`standard-cli-is-a-machine-contract`; #770 Gaps, runbooks-reviewer) | before phase 6 ships the command |
+| No MCP tool tells an agent the session's working folder; only stderr names it (#770 Gaps) | the next MCP change |
+| At a load average near 23, contract.test.ts's fake-as-a-process cases fail with `providerFailed` after about 5 s, a plugin call's transport timeout under load; #775 adds cases that meet it (runbooks-reviewer) | if it recurs in CI |
+| A value can choose which of the author's link definitions a reference link names (`[x][{{ .inputs.ref }}]`), as today's can; only ever an author-written URL (#776 Gaps) | none: as today |
+| An Admonition with both a `description` and markdown inside shows only the description, with no warning that the markdown is dropped, as today (#779 Gaps). A candidate parser warning | the next Admonition change |
+| No test shows a filled `defaultRegion` reaching a run's `AWS_REGION`: the fake gives a run only the secret key (#781 Gaps) | the plugin transport's tests, or the next fake change |
+| No test forces the page to commit before the engine starts, so a regression of #788 shows only as a flake under load. Candidate: a launch whose engine start a test-only hook delays, then an asset load (#788 Gaps) | the next app-main change |
+| The window draws no task's messages: Command's `successMessage`, `failMessage` and `runningMessage`, and Check's and its `warnMessage`, which both docs pages describe as shown. Row 4b's shown props let the default task view draw them (#678 decision 1, #793 Gaps) | after row 4b, a commit of its own |
+| Command has no `warnMessage` though exit 2 is a warning, and its docs give `runningMessage` the default "Running..." where the window says Running (#790 Gaps) | with the task messages above |
+| No spellcheck reads the rebuilt docs: the cspell pre-commit hook reads only `docs/src/content/`, so no `blocks/*/docs.mdx` is checked (#793 Gaps). Widen the hook's globs to `blocks/*/docs.mdx` | a commit of its own, before more of phase 4's docs pages land |
+| A block's `since` is "the first app version that has this block", and every phase 3 block says 0.1.0. AwsAuth's folder first appears in beta-v0.1.12 and Inputs' in beta-v0.1.0 (Command, Check and Admonition in beta-v0.0.4); DirPicker's is fixed to 0.6.0 in row 4b. Check each against main's tags, under any earlier name | a commit of its own, with the next block row |
+| The engine's field errors name a field by its raw name ("required_string is required" under "Required String") for the window, the CLI and agents alike (#766 Gaps) | whichever row owns field errors |
+| No plan row builds the window's agent-access switch and its indicator: the contract assumes a person can turn access on (#772) | phase 5, with the shell |
+| `runbooks mcp --app`'s flag description says "session" where it forwards to every session (#772) | the next CLI change |
+| CI's "Runbook Tests" job runs the old CLI, so the rebuilt CLI's fixture check lives in Unit Tests (`baseline/step3Fixtures.test.ts`); the secret check is a substring search; `skip` steps are never checked; the window driver doesn't read a test's `settings` (#784, #785) | phase 6, the baseline gate |
+| The old tree's e2e flakes in rebuild CI: `web/e2e/resize-runbook.spec.ts:12`'s drag (#762, #786, #789) and `GitAuth.switch`'s reload race (#765), rerun each time. The human's no-fix ruling named only `sessions.spec.ts:406`; these are put to the human | phase 6, when the old tree goes, unless the human rules a fix |
