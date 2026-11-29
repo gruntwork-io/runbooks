@@ -22,11 +22,16 @@
  * shows one.
  *
  * A provider adds a view of its own only for what this one cannot draw.
+ *
+ * It looks as today's AwsAuth does (AuthTabs.tsx, CredentialsForm.tsx):
+ * amber tabs, today's fields, an amber Sign in, and today's small outline
+ * Buttons for the rest (`@runbooks/ui/button`).
  */
 import { DateTime, Redacted } from "effect"
 import { type FormEvent, Fragment, useId, useState } from "react"
 import type { ViewRequest } from "@runbooks/blocks/views"
 import type { BlockView } from "@runbooks/core/protocol"
+import { Button } from "@runbooks/ui/button"
 import { BlockLink } from "./blockLink.tsx"
 import { linkTarget } from "./markdown.tsx"
 
@@ -221,13 +226,16 @@ function Buttons({
   return (
     <div className="block-actions">
       {buttons.map(([label, action]) => (
-        <button key={label} type="button" onClick={() => send(action)}>
+        <Button key={label} type="button" variant="outline" size="sm" onClick={() => send(action)}>
           {label}
-        </button>
+        </Button>
       ))}
     </div>
   )
 }
+
+/** Today's AwsAuth primary button (CredentialsForm.tsx): amber. */
+const SIGN_IN = "bg-warning hover:bg-warning/90 text-white"
 
 /** One tab per sign-in method, and the chosen one's fields. */
 function SignIn({
@@ -287,7 +295,7 @@ function SignIn({
         key={method.name}
         role="tabpanel"
         aria-labelledby={`${id}-${method.name}`}
-        className="form"
+        className="form auth-form"
         onSubmit={submit}
       >
         {method.fields.map((field) => {
@@ -315,7 +323,9 @@ function SignIn({
         ))}
         {method.unavailable === undefined ? (
           <div className="block-actions">
-            <button type="submit">Sign in</button>
+            <Button type="submit" className={SIGN_IN}>
+              Sign in
+            </Button>
           </div>
         ) : (
           <p className="form-error">{`${method.label} can't be used: ${method.unavailable.message}`}</p>

@@ -468,6 +468,11 @@ describe("FormView's lists and maps", () => {
   const within = (name: string) => screen.getByTestId(`field-${name}`)
   const entries = (name: string) =>
     [...within(name).querySelectorAll("li")].map((li) => li.textContent)
+  /** The name of each entry's remove button, which is today's X, with no text. */
+  const removes = (name: string) =>
+    [...within(name).querySelectorAll("li button")].map((button) =>
+      button.getAttribute("aria-label"),
+    )
 
   it("adds a list's entries with Enter or Add, trimmed, and removes them", async () => {
     const user = userEvent.setup()
@@ -481,10 +486,11 @@ describe("FormView's lists and maps", () => {
     await user.click(screen.getByRole("button", { name: "Add" }))
     await user.type(entry, "10.2.0.0/16")
     await user.click(screen.getByRole("button", { name: "Add" }))
-    expect(entries("AllowedIPs")).toEqual([
-      "10.0.0.0/8Remove",
-      "10.1.0.0/16Remove",
-      "10.2.0.0/16Remove",
+    expect(entries("AllowedIPs")).toEqual(["10.0.0.0/8", "10.1.0.0/16", "10.2.0.0/16"])
+    expect(removes("AllowedIPs")).toEqual([
+      "Remove 10.0.0.0/8",
+      "Remove 10.1.0.0/16",
+      "Remove 10.2.0.0/16",
     ])
     expect(entry).toHaveProperty("value", "")
     await user.click(screen.getByRole("button", { name: "Remove 10.1.0.0/16" }))
@@ -511,7 +517,8 @@ describe("FormView's lists and maps", () => {
       "1 selected",
       "false",
     ])
-    expect(entries("AllowedRegions")).toEqual(["Ireland×"])
+    expect(entries("AllowedRegions")).toEqual(["Ireland"])
+    expect(removes("AllowedRegions")).toEqual(["Remove Ireland"])
     // The picker and the chips are one group, the field's label its name.
     const group = screen.getByRole("group", { name: "Allowed Regions" })
     expect([group.contains(picker), group.querySelectorAll("li").length]).toEqual([true, 1])
@@ -551,7 +558,12 @@ describe("FormView's lists and maps", () => {
       ["us-east-1", "eu-west-1", "ap-south-1"],
     ])
     expect(picker.textContent).toBe("3 selected")
-    expect(entries("AllowedRegions")).toEqual(["us-east-1×", "Ireland×", "ap-south-1×"])
+    expect(entries("AllowedRegions")).toEqual(["us-east-1", "Ireland", "ap-south-1"])
+    expect(removes("AllowedRegions")).toEqual([
+      "Remove us-east-1",
+      "Remove Ireland",
+      "Remove ap-south-1",
+    ])
     // Escape closes it, and the picker has the focus again.
     await user.keyboard("{Escape}")
     expect(screen.queryByRole("dialog")).toBeNull()
@@ -600,7 +612,8 @@ describe("FormView's lists and maps", () => {
       }),
     ])
     engine.page()
-    expect(entries("Regions")).toEqual(["ap-south-1 (not an option)×", "us-east-1×"])
+    expect(entries("Regions")).toEqual(["ap-south-1 (not an option)", "us-east-1"])
+    expect(removes("Regions")).toEqual(["Remove ap-south-1", "Remove us-east-1"])
     await user.click(screen.getByRole("combobox", { name: "Regions" }))
     expect(screen.getAllByRole("option").map((option) => option.textContent)).toEqual([
       "✓us-east-1",
@@ -626,7 +639,8 @@ describe("FormView's lists and maps", () => {
     expect(engine.sent).toEqual([])
     await user.type(value, " prod ")
     await user.click(screen.getByRole("button", { name: "Add" }))
-    expect(entries("Tags")).toEqual(["team: coreRemove", "env: prodRemove"])
+    expect(entries("Tags")).toEqual(["team: core", "env: prod"])
+    expect(removes("Tags")).toEqual(["Remove team", "Remove env"])
     expect([key, value].map((input) => (input as HTMLInputElement).value)).toEqual(["", ""])
     await user.click(screen.getByRole("button", { name: "Remove team" }))
     expect(engine.sent).toEqual([
@@ -664,8 +678,9 @@ describe("FormView's lists and maps", () => {
       { AWSAccounts: { prod: { email: "ops@example.com", id: "123", enabled: "false" } } },
     ])
     expect(entries("AWSAccounts")).toEqual([
-      "prod: email: ops@example.com, id: 123, enabled: falseRemove",
+      "prod: email: ops@example.com, id: 123, enabled: false",
     ])
+    expect(removes("AWSAccounts")).toEqual(["Remove prod"])
     expect(
       within("AWSAccounts").contains(screen.getByRole("group", { name: "AWS Accounts" })),
     ).toBe(true)
