@@ -792,6 +792,9 @@ function documentViewOf(
         ...(node.nestedIn === undefined ? {} : { nestedIn: node.nestedIn }),
         effects: block.effects,
         ...(block.class === "task" && block.labels !== undefined ? { labels: block.labels } : {}),
+        ...(block.class === "task" && block.finishesSession === true
+          ? { finishesSession: true }
+          : {}),
         ...(sent === undefined ? {} : { props: sent }),
         ...(markdown === undefined ? {} : { markdown }),
         ...(scriptFiles.length === 0 ? {} : { scriptFiles: scriptFiles.map((held) => held.path) }),

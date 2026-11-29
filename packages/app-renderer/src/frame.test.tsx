@@ -451,6 +451,17 @@ describe("a block's frame, as the engine has the block", () => {
     expect(page(failed, placed({ id: "setup" }))).toContain('aria-label="Step: not done"')
   })
 
+  it("marks a step whose run finishes the session done only after a clean success, as today's Finish", () => {
+    const finishing = placed({ id: "setup", finishesSession: true })
+    const ended = (outcome: "success" | "warning") =>
+      page(followingViews(view("setup", { _tag: "Done", outcome })), finishing)
+    expect(ended("success")).toContain('aria-label="Step: done"')
+    expect(ended("warning")).toContain('aria-label="Step: not done"')
+    // Any other task's warning is a done step.
+    const warned = followingViews(view("setup", { _tag: "Done", outcome: "warning" }))
+    expect(page(warned, placed({ id: "setup" }))).toContain('aria-label="Step: done"')
+  })
+
   it("says it waits for trust, and links each block it waits for, which scrolls to it", () => {
     const shown = page(
       followingViews(

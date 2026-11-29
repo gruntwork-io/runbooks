@@ -98,6 +98,10 @@ const registryWith = (scripts: Readonly<Record<string, Script>>) => ({
   }),
   /** An alias of Probe, which has its words. */
   Prober: { name: "Prober", since: "0.1.0", of: "Probe", locked: { shell: "sh" } },
+  /** A task whose run finishes the session, as Finish's does. */
+  Wrap: defineTask({ ...TOY_REGISTRY.Run, name: "Wrap", finishesSession: true }),
+  /** An alias of Wrap, whose runs finish it too. */
+  Wrapper: { name: "Wrapper", since: "0.1.0", of: "Wrap", locked: { shell: "sh" } },
   /** A task whose instruction prints each value it reads, as a careless block's might. */
   Says: defineTask({
     name: "Says",
@@ -940,6 +944,34 @@ describe("the session's document", () => {
         ])
         expect(blocks[1]).toMatchObject({ labels: probing })
         expect(blocks[2]).toMatchObject({ labels: probing })
+      }),
+    )
+  })
+
+  it("says which task's run finishes the session, an alias's by its block, and no other block", async () => {
+    const runbook = [
+      FORM,
+      '<Wrap id="done" />',
+      '<Wrapper id="also-done" />',
+      '<Probe id="tools" command="x" />',
+      '<Wrap id="broken" args="not-a-list" />',
+    ].join("\n\n")
+    await withClients({ runbook }, ({ person }) =>
+      Effect.gen(function* () {
+        const { blocks } = yield* person.GetDocument({ session: (yield* opened(person)).session })
+        expect(
+          blocks.map((block) => [
+            block.tag,
+            block._tag,
+            block._tag === "Configured" ? block.finishesSession : undefined,
+          ]),
+        ).toEqual([
+          ["Form", "Configured", undefined],
+          ["Wrap", "Configured", true],
+          ["Wrapper", "Configured", true],
+          ["Probe", "Configured", undefined],
+          ["Wrap", "Misconfigured", undefined],
+        ])
       }),
     )
   })

@@ -44,10 +44,11 @@ import {
   useRef,
   useState,
 } from "react"
-import type { DocumentView } from "@runbooks/core/protocol"
+import type { DocumentBlock, DocumentView } from "@runbooks/core/protocol"
 import { frameId, type Pages } from "./blockLink.tsx"
 import { useBlockViews, useShownViews } from "./following.ts"
 import { framedBlocksIn } from "./markdown.tsx"
+import { stepDone } from "./step.ts"
 
 /** A page of the runbook, as the document places it. */
 interface Page {
@@ -58,8 +59,8 @@ interface Page {
   readonly title: string | undefined
   /** The ids of the blocks framed in it, its own among them. */
   readonly ids: ReadonlySet<string>
-  /** Its blocks that are progress steps, by id. */
-  readonly steps: ReadonlyArray<string>
+  /** Its blocks that are progress steps, each with its id. */
+  readonly steps: ReadonlyArray<{ readonly id: string; readonly block: DocumentBlock }>
 }
 
 /** The runbook's pages, in order. */
@@ -76,7 +77,9 @@ function pagesOf(document: Pick<DocumentView, "tree" | "blocks">): ReadonlyArray
         title: block.title,
         ids: new Set(framed.flatMap((each) => each.id ?? [])),
         steps: framed.flatMap((each) =>
-          each._tag === "Configured" && each.step && each.id !== undefined ? [each.id] : [],
+          each._tag === "Configured" && each.step && each.id !== undefined
+            ? [{ id: each.id, block: each }]
+            : [],
         ),
       },
     ]
@@ -177,7 +180,7 @@ export function usePages(document: Pick<DocumentView, "tree" | "blocks">) {
     return {
       noun: page.noun,
       name: title === undefined || title === "" ? `${capitalized(page.noun)} ${number + 1}` : title,
-      done: page.steps.filter((id) => views.get(id)?.status?._tag === "Done").length,
+      done: page.steps.filter(({ id, block }) => stepDone(block, views.get(id)?.status)).length,
       total: page.steps.length,
     }
   })

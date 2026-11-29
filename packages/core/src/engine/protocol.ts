@@ -757,6 +757,12 @@ export const DocumentBlock = Schema.Union([
      */
     labels: Schema.optionalKey(TaskLabels),
     /**
+     * For a task whose run finishes the session, for an alias its block's
+     * (`TaskBlock.finishesSession`): only a clean success makes it a done
+     * step, as only one finishes the session. Absent for every other block.
+     */
+    finishesSession: Schema.optionalKey(Schema.Literal(true)),
+    /**
      * The block's own props, encoded with its own schema after alias locks:
      * what the author wrote. Sent whole for a display block, and for a task
      * with no form of its own. Any other block's props can hold a default
@@ -790,6 +796,7 @@ export const DocumentBlock = Schema.Union([
         readonly props?: Schema.Json
         readonly markdown?: MarkdownTrees
         readonly labels?: TaskLabels
+        readonly finishesSession?: true
         readonly page?: Page
       }) =>
         block.nestedIn !== undefined && (block.class !== "form" || block.step)
@@ -798,7 +805,9 @@ export const DocumentBlock = Schema.Union([
             ? "Expected markdown trees only with the props they are of."
             : block.labels !== undefined && block.class !== "task"
               ? "Expected labels on a task only."
-              : pageOnDisplay(block),
+              : block.finishesSession !== undefined && block.class !== "task"
+                ? "Expected finishesSession on a task only."
+                : pageOnDisplay(block),
     ),
   ),
   /**

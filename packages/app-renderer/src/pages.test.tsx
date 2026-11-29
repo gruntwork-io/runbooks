@@ -64,7 +64,7 @@ const part = (index: number, title: string | undefined, configured = true) => ({
   page: { noun: "part" },
 })
 
-const task = (index: number, id: string) => ({
+const task = (index: number, id: string, more: Record<string, unknown> = {}) => ({
   _tag: "Configured",
   index,
   tag: "Example",
@@ -74,6 +74,7 @@ const task = (index: number, id: string) => ({
   span: SPAN,
   step: true,
   effects: [],
+  ...more,
 })
 
 /**
@@ -287,6 +288,31 @@ describe("a runbook's pages", () => {
         .getAllByRole("menuitem")
         .map((item) => item.textContent),
     ).toEqual(["1One", "✓Three1/1"])
+  })
+
+  it("counts a step whose run finishes the session done only after a clean success, as its frame does", async () => {
+    const user = userEvent.setup()
+    const finishing = documentOf(
+      THREE.tree.children ?? [],
+      BLOCKS.map((block, index) =>
+        index === 1 ? task(1, "first", { finishesSession: true }) : block,
+      ),
+    )
+    const contents = async (outcome: string) => {
+      page(finishing, new Map([["first", viewOf("first", { status: { _tag: "Done", outcome } })]]))
+      await user.click(screen.getByRole("button", { name: "Contents" }))
+      const first = within(screen.getByRole("menu", { name: "Contents" })).getAllByRole(
+        "menuitem",
+      )[0]
+      const shown = {
+        text: first?.textContent,
+        mark: first !== undefined && within(first).queryByRole("img", { name: "Done" }) !== null,
+      }
+      cleanup()
+      return shown
+    }
+    expect(await contents("warning")).toEqual({ text: "1One0/1", mark: false })
+    expect(await contents("success")).toEqual({ text: "✓One1/1", mark: true })
   })
 
   it("names a page by its title as it shows, filled, and one with a blank title by its noun and number", () => {
