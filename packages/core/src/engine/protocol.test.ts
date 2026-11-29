@@ -1507,6 +1507,30 @@ describe("engine protocol", () => {
     )
   })
 
+  it("carries the values a block's view is sent, each a field's value, through JSON, alone or beside its props", () => {
+    const shown = Schema.toCodecJson(ShownView)
+    const values = {
+      greeting: "hello",
+      replicas: 2,
+      public: true,
+      zones: ["a", "b"],
+      tags: { team: "core" },
+      token: "<redacted>",
+    }
+    for (const view of [
+      { index: 3, values },
+      { index: 3, title: "To eu", props: { title: "To eu" }, values },
+    ]) {
+      const wire = JSON.parse(
+        JSON.stringify(Schema.encodeSync(shown)(Schema.decodeUnknownSync(shown)(view))),
+      )
+      expect(wire).toEqual(view)
+    }
+    expect(() => Schema.decodeUnknownSync(shown)({ index: 3, values: { gone: null } })).toThrow(
+      /at \["values"\]\["gone"\]/,
+    )
+  })
+
   it("says a credential block's lifecycle started over, naming the block, through JSON", () => {
     const json = Schema.toCodecJson(EventEnvelope)
     const block = Schema.decodeUnknownSync(BlockId)("aws")

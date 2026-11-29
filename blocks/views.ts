@@ -40,6 +40,7 @@ import type {
   ResetBlock,
   RunBlock,
   SetValues,
+  ShownView,
 } from "@runbooks/core/protocol"
 import { view as admonition } from "./admonition/View.tsx"
 import { view as chapter } from "./chapter/View.tsx"
@@ -96,6 +97,13 @@ export interface ViewProps<P> {
   readonly fields?: ReadonlyArray<FieldView>
   /** A form's folders (`FormBlock.folders`), once the engine listed them. */
   readonly folders?: FolderView
+  /**
+   * The values of the forms the block's `inputsId` names, for a block
+   * whose `viewValues(props)` is true, as the engine last sent them
+   * (`ShownView.values`): a sensitive one is `<redacted>`. Absent for any
+   * other block, and for one that reads no form.
+   */
+  readonly values?: ShownView["values"]
   /**
    * The URL main serves the file `url` names in the runbook's assets/
    * folder at, for the block's session, or undefined when it names none:

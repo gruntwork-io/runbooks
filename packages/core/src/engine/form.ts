@@ -436,12 +436,15 @@ export const fieldViews = (form: Form): ReadonlyArray<FieldView> =>
  * publishes only valid values: a reader's run waits for a form without
  * errors anyway, so only a reader's instruction ever meets one.
  */
-const givenOf = (checked: Checked): FieldValue =>
-  (!checked.asked
+const givenOf = (checked: Checked): FieldValue => heldBy(checked) ?? emptyOf(checked.field)
+
+/** What `givenOf` gives of a field that holds a value, or undefined for one a reader gets empty. */
+const heldBy = (checked: Checked): FieldValue | undefined =>
+  !checked.asked
     ? startOf(checked.field)
     : checked.error === undefined
       ? revealed(checked)
-      : undefined) ?? emptyOf(checked.field)
+      : undefined
 
 /** The values a block that reads the form gets (`givenOf`), each redacted, a sensitive one or not. */
 export const valuesOf = (form: Form): TaskValues =>
@@ -454,6 +457,19 @@ export const heldValuesOf = (form: Form): ReadonlyMap<string, Held<FieldValue>> 
       checked.field.name,
       hold(checked.field.sensitive, givenOf(checked)),
     ]),
+  )
+
+/**
+ * What a view is sent of the form (`ShownView.values`): the value a reader
+ * gets of each field that holds one, held sensitive when its field is. A
+ * field a reader gets empty, as `givenOf` fills it, is left out.
+ */
+export const viewValuesOf = (form: Form): ReadonlyMap<string, Held<FieldValue>> =>
+  new Map(
+    check(form).flatMap((checked): Array<[string, Held<FieldValue>]> => {
+      const value = heldBy(checked)
+      return value === undefined ? [] : [[checked.field.name, hold(checked.field.sensitive, value)]]
+    }),
   )
 
 /**

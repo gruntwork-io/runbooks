@@ -110,6 +110,7 @@ import { markdownTree } from "../document/markdown.ts"
 import { nearest } from "../document/nearest.ts"
 import { onlyShows, SHOWN_SHARED_PROPS, startParse } from "../document/parse.ts"
 import { valueAt } from "../document/valueTemplate.ts"
+import { maskOutput } from "../domain/exec/outputValues.ts"
 import {
   type ActResult,
   type Approval,
@@ -164,6 +165,7 @@ import {
   fieldViews,
   type Form,
   heldValuesOf,
+  viewValuesOf,
   inputIn,
   makeForm,
   sectionsOf,
@@ -1966,11 +1968,12 @@ export const makeSession = Effect.fnUntraced(function* (options: {
   const shownOf = (node: BlockNode): ShownView | undefined => {
     const { title, description } = node.shared
     const shows = showingOf(node)
+    const values = viewValuesFor(node)
     const reads =
       (title !== undefined && holdsReference(title)) ||
       (description !== undefined && holdsReference(description)) ||
       (shows !== undefined && jsonHoldsReference(shows.showing))
-    if (!reads) return undefined
+    if (!reads) return values === undefined ? undefined : { index: node.index, values }
     const sources = fillSourcesOf(node)
     // Props their schema refuses filled show as written, their trees too.
     const filled = shows === undefined ? undefined : filledProps(node, shows, sources)
@@ -1992,7 +1995,31 @@ export const makeSession = Effect.fnUntraced(function* (options: {
       ...(description === undefined ? {} : { description: fill(description, sources).value }),
       ...(shownProps === undefined ? {} : { props: shownProps }),
       ...(markdown === undefined ? {} : { markdown }),
+      ...(values === undefined ? {} : { values }),
     }
+  }
+
+  /**
+   * The values `node`'s view is sent (`ShownView.values`), for a display
+   * block or a form whose `viewValues(props)` is true and that reads a
+   * form: each form its `inputsId` names, in order, as a reader gets it
+   * (`readFormAt`), a later one's field winning, a sensitive value
+   * `<redacted>` as a fill shows it, and a field that holds none left out.
+   */
+  const viewValuesFor = (node: BlockNode): Record<string, FieldValue> | undefined => {
+    if (node.errors.length > 0) return undefined
+    const block = blockOf(node, registry)
+    if (block.class !== "display" && block.class !== "form") return undefined
+    if (block.viewValues?.(node.props) !== true) return undefined
+    const read = inputsReadBy(node, blockIndices)
+    if (read.length === 0) return undefined
+    const values: Record<string, FieldValue> = {}
+    for (const { index } of read)
+      for (const [name, held] of viewValuesOf(readFormAt(index) ?? []))
+        values[name] = held.sensitive
+          ? maskOutput(Redacted.make(templateText(reveal(held))))
+          : held.value
+    return values
   }
 
   /** What each block that has one shows, as the session last logged it, by its place. */
