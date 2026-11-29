@@ -1,0 +1,385 @@
+/**
+ * Step 3's Done when, in the app: each of `STEP_3_FIXTURES`, the list the
+ * test CLI and MCP run (baseline/step3Fixtures.test.ts), opened in the
+ * window and driven through each test case as its `runbook_test.yml` says,
+ * as `runbooks test` drives it (packages/cli/src/testRun.ts) but as a
+ * person does, through what the window shows:
+ *
+ * - Each test case launches the app on a user data folder of its own, the
+ *   test case's `env` on top of this process's, with the fake credential
+ *   providers (RUNBOOKS_FAKE_CREDENTIALS=1) that `runbooks` signs in with.
+ * - The person trusts the runbook through the trust prompt when a block in
+ *   it waits for trust, types each of the test case's `inputs` into its
+ *   field (a list's items and a map's entries each added with Add), then
+ *   takes each step in order: Run or Submit a task or form and
+ *   see it Done or Failed; use the login a credential block found; see a
+ *   blocked block's blockers, a block's configuration errors, a display
+ *   block drawn without any. A `skip` step is not looked at, as the CLI does
+ *   not look at it. Then the step's assertions, and the test case's.
+ *
+ * It reads only the part of the format these fixtures use, and fails on
+ * any other key, expectation or assertion, so a fixture that grows one is
+ * not quietly passed.
+ *
+ * Runs against the build in app-out/: `just app-test-e2e` builds it first.
+ */
+import fs from "node:fs"
+import path from "node:path"
+import type { Locator, Page } from "@playwright/test"
+import YAML from "yaml"
+import { STEP_3_FIXTURES } from "../baseline/step3.ts"
+import { expect, test, trust } from "./fixtures.ts"
+
+const ROOT = path.join(import.meta.dirname, "..")
+
+/** What a block's step can expect of it, of what these fixtures expect. */
+type Expected = "success" | "fail" | "blocked" | "skip" | "config_error"
+const EXPECTED: ReadonlyArray<string> = ["success", "fail", "blocked", "skip", "config_error"]
+
+type Assertion =
+  | {
+      readonly type: "output_equals"
+      readonly block: string
+      readonly output: string
+      readonly value: string
+    }
+  | { readonly type: "file_exists"; readonly path: string }
+
+interface Step {
+  readonly block: string
+  readonly expect: Expected
+  readonly errorContains: string | undefined
+  readonly assertions: ReadonlyArray<Assertion>
+}
+
+/** A field's value as a test case gives it: text, a list's items, or a map's entries, each text. */
+type Given = string | ReadonlyArray<string> | Readonly<Record<string, string>>
+
+interface TestCase {
+  readonly name: string
+  readonly env: Readonly<Record<string, string>>
+  readonly inputs: ReadonlyArray<readonly [block: string, field: string, value: Given]>
+  /** Undefined or empty: every block once, in document order, each expected to succeed. */
+  readonly steps: ReadonlyArray<Step> | undefined
+  readonly assertions: ReadonlyArray<Assertion>
+}
+
+/** What each of the four blocks is, as `runbooks test` takes its steps. */
+const KIND = {
+  "<Admonition> block": "display",
+  "<Command> block": "task",
+  "<Inputs> block": "form",
+  "<AwsAuth> block": "credential",
+} as const
+
+/** The button that runs a task or form. */
+const ACTION = { task: "Run", form: "Submit" } as const
+
+// ---------------------------------------------------------------------------
+// runbook_test.yml, as much of it as these fixtures use
+// ---------------------------------------------------------------------------
+
+const isRecord = (value: unknown): value is Readonly<Record<string, unknown>> =>
+  typeof value === "object" && value !== null && !Array.isArray(value)
+
+/** `value` as a record of only `keys`, or why not, at `where`. */
+function recordOf(value: unknown, keys: ReadonlyArray<string>, where: string) {
+  if (!isRecord(value)) throw new Error(`${where} is not a mapping.`)
+  const other = Object.keys(value).filter((key) => !keys.includes(key))
+  if (other.length > 0)
+    throw new Error(`${where} has ${other.join(", ")}, which this spec does not read.`)
+  return value
+}
+
+function textOf(value: unknown, where: string): string {
+  if (typeof value !== "string") throw new Error(`${where} is not a string.`)
+  return value
+}
+
+function listOf(value: unknown, where: string): ReadonlyArray<unknown> {
+  if (value === undefined || value === null) return []
+  if (!Array.isArray(value)) throw new Error(`${where} is not a list.`)
+  return value
+}
+
+function textsOf(value: unknown, where: string): Readonly<Record<string, string>> {
+  if (value === undefined || value === null) return {}
+  if (!isRecord(value)) throw new Error(`${where} is not a mapping.`)
+  return Object.fromEntries(
+    Object.entries(value).map(([key, text]) => [key, textOf(text, `${where}.${key}`)]),
+  )
+}
+
+/** A test case's input: text, a list of texts, or a mapping of them, at `where`. */
+function givenOf(value: unknown, where: string): Given {
+  if (Array.isArray(value)) return value.map((item, i) => textOf(item, `${where}[${i}]`))
+  if (isRecord(value)) return textsOf(value, where)
+  return textOf(value, where)
+}
+
+function givensOf(value: unknown, where: string): Readonly<Record<string, Given>> {
+  if (value === undefined || value === null) return {}
+  if (!isRecord(value)) throw new Error(`${where} is not a mapping.`)
+  return Object.fromEntries(
+    Object.entries(value).map(([key, given]) => [key, givenOf(given, `${where}.${key}`)]),
+  )
+}
+
+function assertionOf(value: unknown, where: string): Assertion {
+  const type = isRecord(value) ? value["type"] : undefined
+  switch (type) {
+    case "output_equals": {
+      const a = recordOf(value, ["type", "block", "output", "value"], where)
+      return {
+        type,
+        block: textOf(a["block"], `${where}.block`),
+        output: textOf(a["output"], `${where}.output`),
+        value: textOf(a["value"], `${where}.value`),
+      }
+    }
+    case "file_exists": {
+      const a = recordOf(value, ["type", "path"], where)
+      return { type, path: textOf(a["path"], `${where}.path`) }
+    }
+    default:
+      throw new Error(
+        `${where} is a ${JSON.stringify(type)} assertion, which this spec does not check.`,
+      )
+  }
+}
+
+function stepOf(value: unknown, where: string): Step {
+  const step = recordOf(value, ["block", "expect", "error_contains", "assertions"], where)
+  const expected = step["expect"] ?? "success"
+  if (typeof expected !== "string" || !EXPECTED.includes(expected))
+    throw new Error(
+      `${where}.expect is ${JSON.stringify(expected)}, which this spec does not take.`,
+    )
+  return {
+    block: textOf(step["block"], `${where}.block`),
+    expect: expected as Expected,
+    errorContains:
+      step["error_contains"] === undefined
+        ? undefined
+        : textOf(step["error_contains"], `${where}.error_contains`),
+    assertions: listOf(step["assertions"], `${where}.assertions`).map((a, i) =>
+      assertionOf(a, `${where}.assertions[${i}]`),
+    ),
+  }
+}
+
+function testCaseOf(value: unknown, where: string): TestCase {
+  const written = recordOf(
+    value,
+    ["name", "description", "env", "inputs", "steps", "assertions"],
+    where,
+  )
+  const steps = written["steps"]
+  return {
+    name: textOf(written["name"], `${where}.name`),
+    env: textsOf(written["env"], `${where}.env`),
+    inputs: Object.entries(givensOf(written["inputs"], `${where}.inputs`)).map(([key, given]) => {
+      const [block, field, ...more] = key.split(".")
+      if (block === undefined || field === undefined || more.length > 0)
+        throw new Error(`${where}.inputs has ${key}, which is not <block>.<field>.`)
+      return [block, field, given] as const
+    }),
+    steps:
+      steps === undefined || steps === null
+        ? undefined
+        : listOf(steps, `${where}.steps`).map((s, i) => stepOf(s, `${where}.steps[${i}]`)),
+    assertions: listOf(written["assertions"], `${where}.assertions`).map((a, i) =>
+      assertionOf(a, `${where}.assertions[${i}]`),
+    ),
+  }
+}
+
+/** The test cases of the fixture `file`. Its `settings` are how the CLI runs it, and not read. */
+function testCasesOf(file: string): ReadonlyArray<TestCase> {
+  const parsed = recordOf(
+    YAML.parse(fs.readFileSync(path.join(ROOT, file), "utf8")),
+    ["version", "settings", "tests"],
+    file,
+  )
+  if (parsed["version"] !== 1) throw new Error(`${file} is not version 1.`)
+  return listOf(parsed["tests"], `${file}: tests`).map((t, i) =>
+    testCaseOf(t, `${file}: tests[${i}]`),
+  )
+}
+
+// ---------------------------------------------------------------------------
+// Each test case, in the window
+// ---------------------------------------------------------------------------
+
+/** The frame of the block with id `id`. */
+const blockOf = (page: Page, id: string) => page.locator(`section[id="runbook-block-${id}"]`)
+
+/** What the block in `frame` is, by its tag. */
+async function kindOf(frame: Locator) {
+  const label = (await frame.getAttribute("aria-label")) ?? ""
+  if (!Object.hasOwn(KIND, label))
+    throw new Error(`${label} is not one of the blocks step 3 rebuilds.`)
+  return KIND[label as keyof typeof KIND]
+}
+
+/** The blocks whose frames show no configuration error and that wait for trust: a task, form or credential. */
+function waitingForTrust(page: Page) {
+  const tags = Object.entries(KIND)
+    .filter(([, kind]) => kind !== "display")
+    .map(([label]) => `section[aria-label="${label}"]`)
+  return page
+    .locator(tags.join(", "))
+    .filter({ hasNot: page.getByRole("list", { name: "Configuration errors" }) })
+}
+
+/**
+ * Types `value` into the field `field` of the block `block`, as a person
+ * does: text into its one control; a list's items each into its box, then
+ * Add; a map's entries each as a Key and a Value, then Add.
+ */
+async function enter(page: Page, block: string, field: string, value: Given) {
+  const box = blockOf(page, block).getByTestId(`field-${field}`)
+  if (typeof value !== "string") {
+    // A test case's value replaces the field's, as the CLI's does: added to entries it holds, it would not.
+    const held = await box.getByRole("listitem").count()
+    if (held > 0)
+      throw new Error(`${block}.${field} holds ${held} entries, which this spec does not replace.`)
+    const add = box.getByRole("button", { name: "Add", exact: true })
+    if (Array.isArray(value))
+      for (const item of value) {
+        await box.locator('input[type="text"]').fill(item)
+        await add.click()
+      }
+    else
+      for (const [key, entry] of Object.entries(value)) {
+        await box.getByPlaceholder("Key", { exact: true }).fill(key)
+        await box.getByPlaceholder("Value", { exact: true }).fill(entry)
+        await add.click()
+      }
+    return
+  }
+  const control = box.locator("input, select, textarea")
+  await expect(control).toHaveCount(1)
+  if ((await control.evaluate((element) => element.tagName)) === "SELECT")
+    await control.selectOption(value)
+  else await control.fill(value)
+}
+
+/** Takes the step in the window, and sees the block end as it expects. */
+async function take(page: Page, step: Step) {
+  const frame = blockOf(page, step.block)
+  await expect(frame).toHaveCount(1)
+  const kind = await kindOf(frame)
+  const errors = frame.getByRole("list", { name: "Configuration errors" })
+  switch (step.expect) {
+    case "skip":
+      return
+    case "config_error":
+      await expect(errors).toBeVisible()
+      // As the CLI checks: the block's first error.
+      if (step.errorContains !== undefined)
+        await expect(errors.getByRole("listitem").first()).toContainText(step.errorContains)
+      return
+    case "blocked":
+      if (kind !== "task" && kind !== "form") break
+      await expect(frame.locator(".block-blockers")).toBeVisible()
+      await expect(frame.getByRole("button", { name: ACTION[kind], exact: true })).toHaveCount(0)
+      return
+    case "success":
+    case "fail": {
+      await expect(errors).toHaveCount(0)
+      if (kind === "display" && step.expect === "success") {
+        // Drawn: its view shows its text, as a frame with no view would not.
+        await expect(frame).toHaveText(/\S/)
+        return
+      }
+      if (kind === "credential" && step.expect === "success") {
+        // As the CLI does: a login the block found is used, as the person would use it.
+        const signedIn = frame.getByText("Signed in.", { exact: true })
+        const useIt = frame.getByRole("button", { name: "Use this login" })
+        await expect(signedIn.or(useIt)).toBeVisible()
+        if (await useIt.isVisible()) await useIt.click()
+        await expect(signedIn).toBeVisible()
+        return
+      }
+      if (kind !== "task" && kind !== "form") break
+      await frame.getByRole("button", { name: ACTION[kind], exact: true }).click()
+      await expect(frame.locator(".block-status")).toHaveText(
+        step.expect === "success" ? "Done" : /^Failed: /,
+      )
+      return
+    }
+  }
+  throw new Error(`This spec does not see a ${kind} block end as ${step.expect}.`)
+}
+
+/** The outputs the block shows, by name. */
+async function outputsOf(page: Page, block: string) {
+  const list = blockOf(page, block).getByLabel("Outputs")
+  const names = await list.locator("dt").allTextContents()
+  const values = await list.locator("dd").allTextContents()
+  return Object.fromEntries(names.map((name, i) => [name, values[i]]))
+}
+
+/** Checks the assertion against the window, and the session's folder in `userDataDir`. */
+async function check(page: Page, userDataDir: string, assertion: Assertion) {
+  switch (assertion.type) {
+    case "output_equals":
+      await expect
+        .poll(() => outputsOf(page, assertion.block))
+        .toMatchObject({ [assertion.output]: assertion.value })
+      return
+    case "file_exists": {
+      // The session's own folder: the launch opened one session, in a user data folder of its own.
+      const sessions = path.join(userDataDir, "v0", "sessions", "dirs")
+      const [session, ...more] = fs.readdirSync(sessions)
+      expect({ session, more }).toEqual({ session: expect.any(String), more: [] })
+      const file = path.join(sessions, session!, "generated", assertion.path)
+      expect({ file, isFile: fs.statSync(file, { throwIfNoEntry: false })?.isFile() }).toEqual({
+        file,
+        isFile: true,
+      })
+      return
+    }
+  }
+}
+
+/** The steps a test case with none takes: every block with an id, in document order, each expected to succeed. */
+async function everyBlock(page: Page): Promise<ReadonlyArray<Step>> {
+  const ids = await page
+    .locator(`section[id^="runbook-block-"]`)
+    .evaluateAll((frames) => frames.map((frame) => frame.id.slice("runbook-block-".length)))
+  return ids.map((block) => ({
+    block,
+    expect: "success",
+    errorContains: undefined,
+    assertions: [],
+  }))
+}
+
+for (const fixture of STEP_3_FIXTURES) {
+  const folder = fs.realpathSync(path.join(ROOT, path.dirname(fixture)))
+  test.describe(path.dirname(fixture), () => {
+    for (const testCase of testCasesOf(fixture))
+      test(testCase.name, async ({ launch, userDataDir }) => {
+        const { page } = await launch({
+          args: [folder],
+          env: { RUNBOOKS_FAKE_CREDENTIALS: "1", ...testCase.env },
+        })
+        // It opened: its document is drawn, each block's frame with it.
+        await expect(page.locator(".runbook-body")).toBeVisible()
+        if ((await waitingForTrust(page).count()) > 0) await trust(page)
+        for (const [block, field, value] of testCase.inputs) await enter(page, block, field, value)
+        const steps =
+          testCase.steps === undefined || testCase.steps.length === 0
+            ? await everyBlock(page)
+            : testCase.steps
+        for (const step of steps)
+          await test.step(`${step.block}: ${step.expect}`, async () => {
+            await take(page, step)
+            for (const assertion of step.assertions) await check(page, userDataDir, assertion)
+          })
+        for (const assertion of testCase.assertions) await check(page, userDataDir, assertion)
+      })
+  })
+}
