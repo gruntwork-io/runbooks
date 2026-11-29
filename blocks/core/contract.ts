@@ -1128,12 +1128,16 @@ interface Variant {
  *
  * `choose` picks by presence and shape only: whether a prop is written,
  * and whether its value is a string, a number, a boolean, an array, an
- * object or empty, and how long an array is. Never by what a value means,
- * so the chosen variant's own schema decodes every prop and reports each
- * problem at its line, as for any block, and no value moves a block
- * between classes unseen. It is pure: it reads only `written`, each prop
- * as the author wrote it, before any decode, and returns one of
- * `variants`. The parser calls it before trust (`BEFORE_TRUST.choose`).
+ * object or empty, and how long an array is; and of a boolean prop, only
+ * whether it is true (`writtenTrue`), as TemplateInline's `generateFile`
+ * makes it a task. Never by what any other value means, so the chosen
+ * variant's own schema decodes every prop and reports each problem at its
+ * line, as for any block, and no value moves a block between classes
+ * unseen: a boolean prop's variants refuse a text other than "true" or
+ * "false", such as a template, at its line. It is pure: it reads only
+ * `written`, each prop as the author wrote it, before any decode, and
+ * returns one of `variants`. The parser calls it before trust
+ * (`BEFORE_TRUST.choose`).
  */
 export interface Chooser<V extends ReadonlyArray<Variant>> {
   readonly name: string
@@ -1141,6 +1145,14 @@ export interface Chooser<V extends ReadonlyArray<Variant>> {
   readonly variants: V
   readonly choose: (written: Readonly<Record<string, unknown>>) => V[number]
 }
+
+/**
+ * Whether a boolean prop is written true, the one meaning a chooser may
+ * read (`Chooser`): as a bare prop or `{true}`, or as the text "true", as
+ * today's app read its text. Anything else, `false` and "false" too, is
+ * not true.
+ */
+export const writtenTrue = (written: unknown): boolean => written === true || written === "true"
 
 /** As `define*`: the identity, so the compiler infers the variants. */
 export const defineChooser = <const V extends ReadonlyArray<Variant>>(
