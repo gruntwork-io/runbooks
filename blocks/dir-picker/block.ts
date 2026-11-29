@@ -7,9 +7,9 @@
  *   (`FormOutputDecl`): published while the form is done, so a reader of
  *   `{{ .outputs.<id>.PATH }}` waits until a path is submitted, and again
  *   once it is cleared.
- * - The path is relative, with no `..` part, by either separator: a typed
- *   path, or one an agent sets, that would leave the root is the field's
- *   error, and never reaches a reader.
+ * - The path is relative, with no `..` part, by either separator, nor a
+ *   part Windows reads as one: a typed path, or one an agent sets, that
+ *   would leave the root is the field's error, and never reaches a reader.
  * - With `gitCloneId` it waits, as any reference does, for that block to
  *   make its repository.
  * - The root is checked when the runbook opens: `rootDir` stays inside the
@@ -34,6 +34,13 @@ const PATH_FIELD = "path"
 const partsOf = (written: string): ReadonlyArray<string> => written.split(/[/\\]/)
 
 /**
+ * Whether a part goes up a folder: `..`, or two dots with only dots and
+ * spaces around them, as `.. `, which Windows reads as `..` since it drops
+ * a part's trailing dots and spaces.
+ */
+const goesUp = (part: string): boolean => /^[. ]*\.\.[. ]*$/.test(part)
+
+/**
  * Whether `written`, a folder the runbook names, stays inside the runbook's
  * folder as written: relative, and never above it, part by part.
  */
@@ -41,7 +48,7 @@ const staysInRunbookFolder = (written: string): boolean => {
   if (/^[/\\]/.test(written) || /^[A-Za-z]:/.test(written)) return false
   let depth = 0
   for (const part of partsOf(written)) {
-    if (part === "..") depth -= 1
+    if (goesUp(part)) depth -= 1
     else if (part !== "" && part !== ".") depth += 1
     if (depth < 0) return false
   }
@@ -51,10 +58,11 @@ const staysInRunbookFolder = (written: string): boolean => {
 /**
  * The pattern a path matches, as the engine tests a `regex` validation
  * (`RegExp.test`, no flags): not absolute (no leading `/` or `\`, no drive
- * letter such as `C:`), and no part `..`, between either separator, as
- * `staysInRunbookFolder` reads a path, but refusing any `..`.
+ * letter such as `C:`), and no part that goes up (`goesUp`), between
+ * either separator, as `staysInRunbookFolder` reads a path, but refusing
+ * any.
  */
-const RELATIVE_PATH = String.raw`^(?![\\/]|[A-Za-z]:)(?![\s\S]*(?:^|[\\/])\.\.(?:[\\/]|$))`
+const RELATIVE_PATH = String.raw`^(?![\\/]|[A-Za-z]:)(?![\s\S]*(?:^|[\\/])[. ]*\.\.[. ]*(?:[\\/]|$))`
 
 /** What the field says of a path that doesn't match `RELATIVE_PATH`. */
 const RELATIVE_PATH_MESSAGE =

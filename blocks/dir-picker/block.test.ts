@@ -273,14 +273,16 @@ describe("DirPicker", () => {
 
   it("refuses a path that is absolute or has a `..` part, by either separator, so a reader never gets one", async () => {
     const refused = ["/x", "\\x", "C:\\x", "C:x", "../x", "..\\x", "a/../../x", "a\\..\\..\\x"]
+    // Parts Windows reads as `..`: it drops a part's trailing dots and spaces.
+    const upOnWindows = [".. /x", "a\\.. \\b", "a/.. ", "...", "a/.../b"]
     // A name with two dots in it is no `..` part.
-    const taken = ["a/b", "a\\b", ".", "v1..2/x"]
+    const taken = ["a/b", "a\\b", ".", "v1..2/x", "a../b"]
     const message =
       "Must be a path inside the folder: not absolute (no leading / or \\, and no drive letter such as C:), and with no .. part"
     await withSession([PICKER, READER].join("\n\n"), (s) =>
       Effect.gen(function* () {
         const results: Array<readonly [string, string | null, string | undefined]> = []
-        for (const path of [...refused, ...taken]) {
+        for (const path of [...refused, ...upOnWindows, ...taken]) {
           const { errors } = yield* s.client.SetValues({
             session: s.session,
             block: blockId("target"),
@@ -289,7 +291,7 @@ describe("DirPicker", () => {
           results.push([path, errors["path"] ?? null, (yield* s.status("target"))?._tag])
         }
         expect(results).toEqual([
-          ...refused.map((path) => [path, message, "NeedsInput"] as const),
+          ...[...refused, ...upOnWindows].map((path) => [path, message, "NeedsInput"] as const),
           ...taken.map((path) => [path, null, "Idle"] as const),
         ])
         // A refused path is never PATH, even on a Submit; one taken is, as written.
@@ -357,7 +359,16 @@ describe("DirPicker", () => {
   })
 
   it("refuses a `rootDir` that is absolute or leaves the runbook's folder, as written", async () => {
-    for (const written of ["/etc", "C:\\Users", "..", "../live", "envs/../..", "..\\live"])
+    for (const written of [
+      "/etc",
+      "C:\\Users",
+      "..",
+      "../live",
+      "envs/../..",
+      "..\\live",
+      ".. /live",
+      "envs/.. /. ..",
+    ])
       expect(await errorsOf(`<DirPicker id="target" rootDir="${written}" />`)).toEqual([
         [
           "target",
