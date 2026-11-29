@@ -10,7 +10,9 @@
  *   `style` object through the CSSOM, which the CSP's `style-src` leaves
  *   alone. A style keeps only the properties `STYLE_PROPERTIES` names, so
  *   it can't move an element over a block or hide one, and an element that
- *   holds a block keeps none. Any other element is its children.
+ *   holds a block keeps none. A `<details>` that holds a block draws open,
+ *   so it shows the block until the person closes it. Any other element is
+ *   its children.
  * - A link is clickable only to an http, https or mailto URL, or to a `#`
  *   fragment in the document (`linkTarget`). Any other shows its text and
  *   its URL.
@@ -738,5 +740,7 @@ function element(
     } else if (typeof value === "string" || typeof value === "number" || typeof value === "boolean")
       kept[prop] = value
   }
+  // Closed, it would hide the block, its Run button and its approval request.
+  if (name === "details" && holdsBlock(tree)) kept["open"] = true
   return createElement(name, kept, VOID.has(name) ? undefined : children(tree, walk))
 }

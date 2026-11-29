@@ -401,6 +401,25 @@ describe("the walk", () => {
     expect(shown).toContain('<div style="color:red">beside</div>')
   })
 
+  // Review of rebuild/main at ea085423, finding 8 (follow-up): a closed
+  // <details> hid a block inside it, its Run button and its approval request.
+  it("draws a <details> that holds a block open, and one that holds none as written", () => {
+    const at = (index: number): TreeNode => ({ type: "block", index, children: [] })
+    const shown = html(
+      root(
+        el("details", {}, el("summary", {}, text("More")), at(0)),
+        el("details", { open: false }, el("div", {}, at(1))),
+        el("details", {}, el("summary", {}, text("Notes")), p(text("Just text."))),
+        el("details", { open: true }, p(text("Open text."))),
+      ),
+      [block({ id: "first" }), block({ id: "second", index: 1 })],
+    )
+    expect(shown).toContain('<details open=""><summary>More</summary><section class="block"')
+    expect(shown).toContain('<details open=""><div><section class="block"')
+    expect(shown).toContain("<details><summary>Notes</summary><p>Just text.</p></details>")
+    expect(shown).toContain('<details open=""><p>Open text.</p></details>')
+  })
+
   it("drops a style that is not an object of strings and numbers", () => {
     expect(html(el("span", { style: "color: red" }, text("x")))).toBe("<span>x</span>")
     expect(html(el("span", { style: { color: ["red"] } }, text("x")))).toBe("<span>x</span>")
