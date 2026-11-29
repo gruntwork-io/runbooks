@@ -1307,8 +1307,11 @@ function namingProp(
             return [prop, at, match[1]] as const
     return undefined
   }
+  // Each match is a whole word and the `.<key>` after it, if any: a pattern
+  // that needs the `.` would try every start inside a long word, and a
+  // runbook's props are read before it is trusted.
   return (
-    naming(/([A-Za-z0-9_-]+)\.(\w+)/g, (match) => match[2] === condition.key) ??
+    naming(/([A-Za-z0-9_-]+)(?:\.(\w+))?/g, (match) => match[2] === condition.key) ??
     naming(/([A-Za-z0-9_-]+)/g, () => true) ?? [undefined, undefined, undefined]
   )
 }
