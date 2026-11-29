@@ -450,7 +450,7 @@ The runner runs your scripts and renders your templates, but not always as the a
 - **Script paths.** The app refuses a `path` with a `..` segment, such as `../shared/setup.sh`, and shows an error in place of the block. The runner reads the file anyway.
 - **Timeouts.** A block's `timeoutMs` doesn't apply. Every script gets the [`timeout` setting](#settings-object), 5 minutes by default.
 - **A Command that exits 2.** The runner reports it as `warn`, and the blocks whose `dependsOn` names it can run. In the app, the Command shows as failed and those blocks keep waiting. A `<Check>` that exits 2 lets them run in both.
-- **Auth blocks.** The runner ignores `detectCredentials`. It reads the environment variables listed in each auth block's section below, and for `<GoogleAuth>` gcloud's ADC file, whatever the prop says. A block with `detectCredentials={false}` still succeeds when they are set, a `{ block: ... }` source is never used, and a prefix in an `{ env: { prefix } }` source has no effect, since only the step's `env_prefix` sets one. The runner also checks only that an auth block has an `id`. Configuration errors that the app reports for an auth block, such as two `{ block }` sources, don't appear, and an `expect: config_error` step for one fails.
+- **Auth blocks.** The runner ignores `detectCredentials`, except on `<GitHubAuth>`, `<GitLabAuth>` and `<GitAuth>`, which look where the app looks, their configuration errors included, and take a token at face value (see [Testing GitHubAuth blocks](#testing-githubauth-blocks)). It reads the environment variables listed in each auth block's section below, and for `<GoogleAuth>` gcloud's ADC file, whatever the prop says. A block with `detectCredentials={false}` still succeeds when they are set, a `{ block: ... }` source is never used, and a prefix in an `{ env: { prefix } }` source has no effect, since only the step's `env_prefix` sets one. The runner also checks only that an auth block has an `id`. Configuration errors that the app reports for an auth block, such as two `{ block }` sources, don't appear, and an `expect: config_error` step for one fails.
 - **Template blocks.** A `<Template>` renders each file with the runner's renderer. File and directory names aren't rendered, files and directories whose names start with `.` aren't written, and `boilerplate.yml` is read only for its variables, so settings such as `skip_files` are ignored.
 - **TemplateInline blocks.** The runner reports a `<TemplateInline>` without `outputPath` as a configuration error. In the app, `outputPath` defaults to `template.txt`.
 
@@ -596,15 +596,17 @@ Unlike the app, the runner doesn't run `az login`: it uses an Azure CLI sign-in 
 
 ## Testing GitHubAuth blocks
 
-For a `<GitHubAuth>` block, the test runner looks for a token for the block's host: the one its `host` prop names, or `github.com` without one. It ties each environment variable to a host the way the app does, so a token is only used for its own host:
+For a `<GitHubAuth>` block, the test runner takes a token at face value. It sends the token nowhere, runs neither `gh` nor `glab`, and never opens a browser, so a fake token is enough, and a test shows that the block is wired up and says nothing about whether the token works. A `gh` login is never found under test. The app checks each token with its host.
+
+The runner looks for a token for the block's host: the one its `host` prop names, or `github.com` without one. It ties each environment variable to a host the way the app does, so a token is only used for its own host:
 
 - For `github.com`: `RUNBOOKS_GITHUB_TOKEN` (recommended for tests), then `GITHUB_TOKEN`, then `GH_TOKEN`. The last two count only while `GH_HOST` is unset or names `github.com` or a GitHub Enterprise Server host.
 - For a `*.ghe.com` tenant: `GITHUB_TOKEN`, then `GH_TOKEN`, when `GH_HOST` names the tenant.
 - For a GitHub Enterprise Server host: `GH_ENTERPRISE_TOKEN`, then `GITHUB_ENTERPRISE_TOKEN`, when `GH_HOST` names the host.
 
-On success, the blocks after it see `GITHUB_TOKEN` and `GITHUB_HOST`. The app also sets `GITHUB_USER` and `GH_HOST`, and for an Enterprise Server host `GH_ENTERPRISE_TOKEN`, so under test a script has those only if the environment the tests run in sets them.
+On success, the blocks see `GITHUB_TOKEN`, `GITHUB_HOST` and `GH_HOST`, and for an Enterprise Server host `GH_ENTERPRISE_TOKEN`, as in the app. The app also sets `GITHUB_USER`, the account the host says the token belongs to. Under test no host is asked, so there is none.
 
-A `host` that isn't a valid host is a configuration error in the app. Under test, the block uses `github.com` instead.
+A `host` that isn't a valid host is a configuration error, in the app and under test.
 
 ### Using a test prefix
 
@@ -640,11 +642,11 @@ For a `<GitLabAuth>` block, the test runner looks for a GitLab token in these en
 2. `GITLAB_ACCESS_TOKEN`
 3. `OAUTH_TOKEN`
 
-With `env_prefix` on the step, it checks the prefixed names instead (`CI_GITLAB_TOKEN`, `CI_GITLAB_ACCESS_TOKEN`, `CI_OAUTH_TOKEN`). The app reads only the first two of those with a prefix.
+With a prefix from the block's `{ env: { prefix: "CI_" } }` source, it checks only the first two prefixed names (`CI_GITLAB_TOKEN`, `CI_GITLAB_ACCESS_TOKEN`), as the app does.
 
-On success, the blocks after it see `GITLAB_TOKEN` and `GITLAB_HOST`. As in the app, a token from the environment belongs to one GitLab host: the one `GITLAB_HOST` (or `GITLAB_URI`, `GL_HOST`) names, or `gitlab.com` if none is set. A block that pins another host with `instanceUrl` or `host` skips unless `GITLAB_HOST` names that host too, and a block whose pinned value isn't a valid URL or host always skips. Unlike the app, the runner ties a prefixed token to a host with these unprefixed variables too. The app uses the prefixed ones, such as `CI_GITLAB_HOST`.
+On success, the blocks see `GITLAB_TOKEN` and `GITLAB_HOST`. As in the app, a token from the environment belongs to one GitLab host: the one `GITLAB_HOST` (or `GITLAB_URI`, `GL_HOST`) names, or `gitlab.com` if none is set, and only over `https`. A block that pins another host with `instanceUrl` or `host` skips unless `GITLAB_HOST` names that host too. A prefixed token is tied to a host by the prefixed names, such as `CI_GITLAB_HOST`. A block whose pinned value isn't a valid URL or host is a configuration error.
 
-The test runner never sends the token anywhere, so a fake one is enough to test that the block authenticates:
+As with `<GitHubAuth>`, the test runner takes the token at face value: it never sends it anywhere and never runs `glab`, so a fake one is enough to test that the block authenticates:
 
 ```yaml
 # runbook_test.yml
@@ -657,7 +659,7 @@ tests:
         expect: success
 ```
 
-A `<GitAuth>` block is tested like `<GitHubAuth>` or `<GitLabAuth>`, depending on its `provider` prop (`github` by default).
+A `<GitAuth>` block is tested like `<GitHubAuth>` or `<GitLabAuth>`. It looks for a token for the provider its `provider` prop names first (`github` by default), then for the other, unless `hideProviderSelect` locks it to that one.
 
 ## Testing GitClone blocks
 

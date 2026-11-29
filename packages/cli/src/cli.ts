@@ -48,11 +48,17 @@ export interface CliOptions<R extends Registry = Registry> {
    */
   readonly interrupted: Effect.Effect<void>
   /**
-   * What `runbooks test` signs its credential blocks in with. Until the
-   * plugin transport runs the real providers, the entry point gives the
-   * fake, with each provider's script from `@runbooks/blocks/fakes`.
+   * What each command signs its credential blocks in with. GitAuth's `git`
+   * provider is served in process: `runbooks test` takes a token at face
+   * value, opens no browser and asks no host, as today's test runner;
+   * `runbooks mcp` signs in as the app does. Until the plugin transport
+   * runs the real providers, the entry point gives the fake for the others,
+   * with each provider's script from `@runbooks/blocks/fakes`.
    */
-  readonly credentialProviders: Layer.Layer<CredentialProviders, never, FileSystem>
+  readonly credentialProviders: {
+    readonly test: Layer.Layer<CredentialProviders, never, FileSystem>
+    readonly mcp: Layer.Layer<CredentialProviders, never, FileSystem>
+  }
   /** The process's stdin and stdout: `runbooks mcp` serves the agent on them. */
   readonly stdio: StdioStreams
 }
@@ -146,7 +152,11 @@ const testUntilInterrupted = <R extends Registry>(
       Effect.andThen(Deferred.succeed(stop, undefined)),
       Effect.forkScoped,
     )
-    return yield* test(args, { ...options, stop })
+    return yield* test(args, {
+      ...options,
+      credentialProviders: options.credentialProviders.test,
+      stop,
+    })
   }).pipe(Effect.scoped)
 
 /** Runs `runbooks <argv>`, writes what it reports, and gives the exit code. */
@@ -160,7 +170,11 @@ export const runCli = <R extends Registry>(
 > => {
   const cli = makeCli<CommandFailed | NotBuilt, FileSystem | Exclude<ServicesOf<R>, Scope.Scope>>({
     open: notBuilt("open", "phase 3, with the app frame"),
-    mcp: (args) => Effect.flatMap(mcp(args, options), failUnless),
+    mcp: (args) =>
+      Effect.flatMap(
+        mcp(args, { ...options, credentialProviders: options.credentialProviders.mcp }),
+        failUnless,
+      ),
     test: (args) => Effect.flatMap(testUntilInterrupted(args, options), failUnless),
     validate: (args) => Effect.flatMap(validate(args, options), failUnless),
   })

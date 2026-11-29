@@ -1,5 +1,14 @@
 import { afterEach, beforeEach, describe, expect, it } from "bun:test"
-import { existsSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync } from "node:fs"
+import {
+  cpSync,
+  existsSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+} from "node:fs"
+import { createServer } from "node:net"
 import os from "node:os"
 import path from "node:path"
 import { Effect, Schema } from "effect"
@@ -96,6 +105,32 @@ const withClient = <A>(
 /** AwsAuth's testdata: `aws` looks in the environment for the fake's secret key. */
 const AWS_FIXTURE = path.resolve(import.meta.dirname, "../../../blocks/aws-auth/testdata/detect")
 
+/**
+ * A proxy on 127.0.0.1 that notes the first line of each request it is sent
+ * (a CONNECT names the host) and refuses it. Pointed at by HTTPS_PROXY and
+ * HTTP_PROXY, which Bun's fetch goes through, it shows what would have gone
+ * out while nothing does. GitAuth's CLI test and the runbooks mcp test have
+ * the same: the core, which all three may import, does no I/O.
+ */
+const refusingProxy = async () => {
+  const requests: string[] = []
+  const server = createServer((socket) => {
+    socket.once("data", (data) => {
+      requests.push(data.toString().split("\r\n")[0] ?? "")
+      socket.destroy()
+    })
+  })
+  await new Promise<void>((resolve) => {
+    server.listen(0, "127.0.0.1", resolve)
+  })
+  const address = server.address()
+  const port = typeof address === "object" && address !== null ? address.port : 0
+  return { url: `http://127.0.0.1:${port}`, requests, close: () => server.close() }
+}
+
+/** GitAuth's testdata: `github` looks only in the APP_ variables, so no CLI runs. */
+const GIT_FIXTURE = path.resolve(import.meta.dirname, "../../../blocks/git-auth/testdata/prefixed")
+
 /** Inputs' testdata: `config` is a form whose required Name starts empty. */
 const INPUTS_FIXTURE = path.resolve(
   import.meta.dirname,
@@ -168,6 +203,61 @@ describe("the app's engine", () => {
       _tag: "Unavailable",
       error: { kind: "providerFailed" },
     })
+  })
+
+  it("opens GitAuth's provider in process: at face value in dev mode, and otherwise the one that checks with the host", async () => {
+    // Every request goes to a proxy here that notes it and refuses it.
+    const proxy = await refusingProxy()
+    const before = { https: process.env["HTTPS_PROXY"], http: process.env["HTTP_PROXY"] }
+    process.env["HTTPS_PROXY"] = process.env["HTTP_PROXY"] = proxy.url
+    // A copy of the fixture for each engine, so none resumes another's session.
+    let copies = 0
+    const stateOf = (fakeCredentials: boolean, env: Readonly<Record<string, string>>) => {
+      const runbook = path.join(folder, `git-${copies++}`)
+      cpSync(GIT_FIXTURE, runbook, { recursive: true })
+      return withClient(
+        (client) =>
+          Effect.gen(function* () {
+            const session = yield* openTrusted(client, runbook)
+            const target = { session, block: Schema.decodeSync(BlockId)("github") }
+            for (;;) {
+              const { block } = yield* client.WaitForBlock({ ...target, timeoutMillis: 1_000 })
+              if (block.credential?._tag !== "Detecting") return block.credential
+            }
+          }),
+        { env, fakeCredentials },
+      )
+    }
+    const token = { APP_GITHUB_TOKEN: "fake-github-token-0001" }
+    try {
+      expect(await stateOf(true, token)).toMatchObject({
+        _tag: "Ready",
+        source: "env",
+        identity: { principal: "the token in APP_GITHUB_TOKEN" },
+      })
+      expect(proxy.requests).toEqual([])
+      // Out of dev mode the token is checked with github.com: here, the proxy refuses it.
+      expect(await stateOf(false, token)).toMatchObject({
+        _tag: "SignedOut",
+        lastError: { kind: "network" },
+      })
+      expect(proxy.requests).toEqual(["CONNECT api.github.com:443 HTTP/1.1"])
+      // With nothing found, it offers a token.
+      const signedOut = await stateOf(false, {})
+      expect(signedOut).toMatchObject({ _tag: "SignedOut" })
+      expect(
+        signedOut?._tag === "SignedOut" ? signedOut.methods.map((method) => method.name) : [],
+      ).toContain("pat")
+      expect(proxy.requests).toHaveLength(1)
+    } finally {
+      proxy.close()
+      for (const [name, value] of [
+        ["HTTPS_PROXY", before.https],
+        ["HTTP_PROXY", before.http],
+      ] as const)
+        if (value === undefined) delete process.env[name]
+        else process.env[name] = value
+    }
   })
 
   it("renders a template with the boilerplate CLI it is given, never one on PATH", async () => {

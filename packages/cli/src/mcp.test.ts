@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it } from "bun:test"
 import { spawn, spawnSync } from "node:child_process"
 import { cpSync, mkdirSync, readdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs"
+import { createServer } from "node:net"
 import path from "node:path"
 import { Client } from "@modelcontextprotocol/client"
 import { StdioClientTransport } from "@modelcontextprotocol/client/stdio"
@@ -22,6 +23,31 @@ import { runCliForTest, tempFolder } from "./test-utils/runCliForTest.ts"
 
 const MAIN = path.join(import.meta.dirname, "main.ts")
 const FIXTURE = path.resolve(import.meta.dirname, "../../../blocks/aws-auth/testdata/mcp")
+/**
+ * A proxy on 127.0.0.1 that notes the first line of each request it is sent
+ * (a CONNECT names the host) and refuses it. Pointed at by HTTPS_PROXY and
+ * HTTP_PROXY, which Bun's fetch goes through, it shows what would have gone
+ * out while nothing does. GitAuth's CLI test and the app engine's test have
+ * the same: the core, which all three may import, does no I/O.
+ */
+const refusingProxy = async () => {
+  const requests: string[] = []
+  const server = createServer((socket) => {
+    socket.once("data", (data) => {
+      requests.push(data.toString().split("\r\n")[0] ?? "")
+      socket.destroy()
+    })
+  })
+  await new Promise<void>((resolve) => {
+    server.listen(0, "127.0.0.1", resolve)
+  })
+  const address = server.address()
+  const port = typeof address === "object" && address !== null ? address.port : 0
+  return { url: `http://127.0.0.1:${port}`, requests, close: () => server.close() }
+}
+
+/** GitAuth's testdata whose `github` looks only in the APP_ variables, so no CLI runs. */
+const GIT_FIXTURE = path.resolve(import.meta.dirname, "../../../blocks/git-auth/testdata/prefixed")
 
 /** The fixture's sensitive default, the value an agent types into it, and the fake AWS provider's secret key. */
 const SECRET_DEFAULT = "s3cr3t-default-never-shown"
@@ -178,6 +204,44 @@ describe("runbooks mcp, headless", () => {
     child.kill("SIGTERM")
     expect(await exited).toBe(0)
     expect(stderr).not.toContain("Stopped at once")
+  }, 60_000)
+})
+
+describe("runbooks mcp, GitAuth", () => {
+  it("checks a token with its host, as the app does, where runbooks test takes it at face value", async () => {
+    // Every request goes to a proxy here that notes it and refuses it.
+    const proxy = await refusingProxy()
+    cpSync(GIT_FIXTURE, path.join(folder.path, "git"), { recursive: true })
+    const transport = new StdioClientTransport({
+      command: process.execPath,
+      args: [MAIN, "mcp", "git"],
+      env: {
+        ...ENV(),
+        APP_GITHUB_TOKEN: "fake-github-token-0001",
+        HTTPS_PROXY: proxy.url,
+        HTTP_PROXY: proxy.url,
+      },
+      cwd: folder.path,
+      stderr: "pipe",
+    })
+    const mcp = new Client({ name: "test", version: "0.0.0" })
+    await mcp.connect(transport)
+    const call = async (name: string, args: Record<string, unknown>) =>
+      ((await mcp.callTool({ name, arguments: args })).structuredContent as { result: any }).result
+    try {
+      const [listed] = await call("list_sessions", {})
+      let credential: any
+      do {
+        await Bun.sleep(20)
+        credential = (await call("get_block", { session: listed.session, block: "github" }))
+          .credential
+      } while (credential?._tag === "Detecting")
+      expect(proxy.requests).toEqual(["CONNECT api.github.com:443 HTTP/1.1"])
+      expect(credential).toMatchObject({ _tag: "SignedOut", lastError: { kind: "network" } })
+    } finally {
+      await mcp.close()
+      proxy.close()
+    }
   }, 60_000)
 })
 

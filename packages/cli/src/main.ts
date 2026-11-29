@@ -11,6 +11,11 @@ import { Effect, Layer } from "effect"
 import * as registry from "@runbooks/blocks"
 import { fakeScripts } from "@runbooks/blocks/fakes"
 import { fakeCredentialProviders } from "@runbooks/core/credential/fake"
+import { withInProcess } from "@runbooks/core/credential/inProcess"
+import {
+  faceValueGitCredentialProvider,
+  gitCredentialProvider,
+} from "@runbooks/core/domain/gitAuth/live"
 import { ChildProcessSpawnerLive } from "@runbooks/platform-node/layers/ChildProcessSpawner"
 import { GitCliClientLive } from "@runbooks/platform-node/layers/GitCliClient"
 import { GitHubHttpClientLive } from "@runbooks/platform-node/layers/GitHubHttpClient"
@@ -18,6 +23,7 @@ import { GitLabHttpClientLive } from "@runbooks/platform-node/layers/GitLabHttpC
 import { NodeCliEnvironmentLive } from "@runbooks/platform-node/layers/NodeCliEnvironment"
 import { NodeFileSystemLive } from "@runbooks/platform-node/layers/NodeFileSystem"
 import { NodeWasmRuntimeLive } from "@runbooks/platform-node/layers/NodeWasmRuntime"
+import { ProcessEnvironmentLive } from "@runbooks/platform-node/layers/ProcessEnvironment"
 import { wasmBoilerplate } from "@runbooks/platform-node/layers/WasmBoilerplate"
 import { appVersion } from "./appVersion.ts" with { type: "macro" }
 import { runCli } from "./cli.ts"
@@ -32,6 +38,27 @@ const BOILERPLATE = vendoredBoilerplate(
   process.platform,
   path.resolve(import.meta.dir, "../../.."),
 )
+
+/**
+ * The GitHub and GitLab clients: the engine's tasks get them, and so does
+ * GitAuth's provider under `runbooks mcp`, whose engine builds its own.
+ */
+const HOST_CLIENTS = Layer.mergeAll(GitHubHttpClientLive, GitLabHttpClientLive)
+
+/** Every provider but GitAuth's: the fake, until the plugin transport runs the real ones. */
+const FAKES = fakeCredentialProviders(fakeScripts)
+
+/**
+ * GitAuth's provider, in process. `runbooks test` takes a token at face
+ * value, as today's test runner; `runbooks mcp` checks it with the host,
+ * reads gh's and glab's logins, and offers Sign in with GitHub, as the app.
+ */
+const CREDENTIAL_PROVIDERS = {
+  test: withInProcess({ git: faceValueGitCredentialProvider }, FAKES),
+  mcp: withInProcess({ git: gitCredentialProvider }, FAKES).pipe(
+    Layer.provide(Layer.mergeAll(HOST_CLIENTS, ChildProcessSpawnerLive, ProcessEnvironmentLive)),
+  ),
+}
 
 /** What the next Ctrl-C or SIGTERM does while `runbooks test` or `mcp` waits for one: stop it. */
 let onStop: (() => void) | undefined
@@ -69,7 +96,7 @@ process.exitCode = await Effect.runPromise(
     registry,
     appVersion: appVersion(),
     cwd: process.cwd(),
-    credentialProviders: fakeCredentialProviders(fakeScripts),
+    credentialProviders: CREDENTIAL_PROVIDERS,
     env,
     interrupted,
     stdio: { input: process.stdin, output: process.stdout },
@@ -80,8 +107,7 @@ process.exitCode = await Effect.runPromise(
         NodeFileSystemLive,
         ChildProcessSpawnerLive,
         GitCliClientLive.pipe(Layer.provide(ChildProcessSpawnerLive)),
-        GitHubHttpClientLive,
-        GitLabHttpClientLive,
+        HOST_CLIENTS,
         wasmBoilerplate(BOILERPLATE).pipe(
           Layer.provide(
             Layer.mergeAll(NodeFileSystemLive, ChildProcessSpawnerLive, NodeWasmRuntimeLive),
