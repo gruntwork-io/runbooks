@@ -1,6 +1,7 @@
 import { describe, expect, it } from "bun:test"
 import { Schema } from "effect"
 import { renderToStaticMarkup } from "react-dom/server"
+import { assetUrl } from "@runbooks/core/document/assetUrl"
 import { iframe } from "./block.ts"
 import { IframeView } from "./View.tsx"
 
@@ -9,18 +10,12 @@ import { IframeView } from "./View.tsx"
 
 const decodeProps = Schema.decodeUnknownSync(iframe.props)
 
-/** The window's asset URL for the session `s1`, as `assetUrl` makes it. */
-const ASSET = (url: string) => `runbook-asset://s1/${url.slice("./assets/".length)}`
+/** The window's asset URLs for the session `s1` (the frame binds the core's `assetUrl`). */
+const ASSET = (url: string) => assetUrl(url, "s1")
 
-/** The view of `props`, with the asset URLs `asset` gives, or none. */
-const drawnWith = (props: unknown, asset: ((url: string) => string | undefined) | undefined) =>
-  renderToStaticMarkup(
-    asset === undefined ? (
-      <IframeView props={decodeProps(props)} />
-    ) : (
-      <IframeView props={decodeProps(props)} assetUrl={asset} />
-    ),
-  )
+/** The view of `props`, with the asset URLs `asset` gives. */
+const drawnWith = (props: unknown, asset: (url: string) => string | undefined) =>
+  renderToStaticMarkup(<IframeView props={decodeProps(props)} assetUrl={asset} />)
 
 const drawn = (props: unknown) => drawnWith(props, ASSET)
 
@@ -63,14 +58,12 @@ describe("Iframe's view", () => {
     expect(html).toContain(">Load page</button>")
   })
 
-  it("says a page from the assets folder can't be shown when the window gives it no URL", () => {
-    for (const asset of [undefined, () => undefined]) {
-      const html = drawnWith({ src: "./assets/site/index.html" }, asset)
-      expect(html).toContain(
-        "This version of Runbooks can&#x27;t show a page from the runbook&#x27;s assets folder.",
-      )
-      expect(html).not.toContain("Load page")
-    }
+  it("says the file isn't served, and offers no load, when the window gives a page no URL", () => {
+    const html = drawnWith({ src: "./assets/site/index.html" }, () => undefined)
+    expect(html).toContain(
+      "Runbooks serves no file at this path in the runbook&#x27;s assets folder.",
+    )
+    expect(html).not.toContain("Load page")
   })
 
   it("draws no title when it has none, or an empty one", () => {

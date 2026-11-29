@@ -10,7 +10,7 @@ import { installDom } from "./testDom.ts"
 const uninstall = installDom()
 afterAll(uninstall)
 const { BlockFrame } = await import("./frame.tsx")
-const { assetUrl, framedIn, linkTarget, Markdown, unknownParts } = await import("./markdown.tsx")
+const { framedIn, linkTarget, Markdown, unknownParts } = await import("./markdown.tsx")
 
 // The walk over trees shaped as the engine's parser makes them (mdast, with
 // `block` nodes and HTML elements as `{ name, props }`), rendered to the
@@ -419,40 +419,6 @@ describe("the walk", () => {
     expect(shown).toContain("Line 7: set `command`, the script itself, or `path`")
     expect(shown).toContain("scripts/setup.yml, line 2: the YAML does not parse")
     expect(shown).not.toContain("Runs the setup.")
-  })
-})
-
-describe("assetUrl", () => {
-  it.each([
-    ["./assets/a.png", `${ASSETS}/a.png`],
-    ["assets/a.png", `${ASSETS}/a.png`],
-    ["./assets/icons/tiny pixel.png", `${ASSETS}/icons/tiny pixel.png`],
-    ["assets/my%20image.png", `${ASSETS}/my%20image.png`],
-    ["./assets/clip.webm#t=2", `${ASSETS}/clip.webm#t=2`],
-    ["https://example.com/assets/a.png", undefined],
-    ["//example.com/assets/a.png", undefined],
-    ["/assets/a.png", undefined],
-    ["../assets/a.png", undefined],
-    ["./a.png", undefined],
-    ["data:image/png;base64,iVBORw0KGgo=", undefined],
-    ["file:///work/demo/assets/a.png", undefined],
-    ["runbook-asset://other/a.png", undefined],
-    ["./ASSETS/a.png", undefined],
-    ["assets/", undefined],
-    ["assets/../runbook.mdx", undefined],
-    ["assets/./a.png", undefined],
-    ["assets//a.png", undefined],
-    ["assets/%2e%2E/runbook.mdx", undefined],
-    ["assets/a%2F..%2F..%2Frunbook.mdx", undefined],
-    ["assets/..%5Crunbook.mdx", undefined],
-    ["assets\\..\\runbook.mdx", undefined],
-    ["assets/%E0%A4%A.png", undefined],
-    ["assets/.\t./runbook.mdx", undefined],
-    ["assets/a.png\n", undefined],
-    ["assets/a.png ", undefined],
-    ["", undefined],
-  ])("takes %j to %j", (url, asset) => {
-    expect(assetUrl(url, SESSION)).toBe(asset)
   })
 })
 

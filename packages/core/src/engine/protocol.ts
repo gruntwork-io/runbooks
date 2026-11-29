@@ -35,6 +35,13 @@ import { ContentHash, TreeNode } from "../document/document.ts"
 /** The window's walk reads its allowlist from the core (`MarkdownPart`). */
 export { MarkdownPart } from "../document/document.ts"
 
+/**
+ * The window makes the URL of a file in a runbook's assets/ folder with the
+ * core's rule, the one a block checks a path it takes with, for a walked
+ * image and for a block's view (`ViewProps.assetUrl`).
+ */
+export { assetUrl } from "../document/assetUrl.ts"
+
 // ---------------------------------------------------------------------------
 // Identifiers and limits
 // ---------------------------------------------------------------------------

@@ -113,6 +113,7 @@ describe("a view map drawing from the props the engine sends", () => {
           status: undefined,
           act: () => {},
           hidden: { has: () => false, hide: () => {} },
+          assetUrl: (url) => `asset:${url}`,
         },
         "Its markdown.",
       ),
@@ -123,6 +124,14 @@ describe("a view map drawing from the props the engine sends", () => {
 
   it("gives each view its block's props decoded with its block's own schema", () => {
     expect(drawn({ count: "7" })).toBe("<p>8 no statusIts markdown.</p>")
+  })
+
+  it("passes the view the frame's asset URLs for its session", () => {
+    const AssetView: View<typeof CountProps.Type> = ({ assetUrl }) =>
+      createElement("p", null, assetUrl("./assets/a.png"))
+    expect(drawnFrom(viewsFromJson(counted, { Count: AssetView }).Count, { count: "1" })).toBe(
+      "<p>asset:./assets/a.png</p>",
+    )
   })
 
   it("gives another block's view only the props it shows, decoded with their fields alone", () => {
