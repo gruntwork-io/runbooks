@@ -1191,8 +1191,11 @@ describe("GitCliClientLive.cloneSimple's bounds", () => {
       (clone, cloning) =>
         Effect.gen(function* () {
           fill(path.join(tmp, "outside"), CLONE_MAX_BYTES + 1)
+          fill(path.join(tmp, "outside-folder", "big"), CLONE_MAX_BYTES + 1)
           fs.mkdirSync(dest)
           fs.symlinkSync(path.join(tmp, "outside"), path.join(dest, "link"))
+          // A link to a folder isn't walked into: what it holds is outside the clone.
+          fs.symlinkSync(path.join(tmp, "outside-folder"), path.join(dest, "folder-link"))
           cloning.finish(0)
           return yield* Effect.result(Fiber.join(clone))
         }),

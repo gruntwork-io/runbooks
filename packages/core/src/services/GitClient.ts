@@ -37,8 +37,8 @@ export const CLONE_MAX_BYTES = 2 * 1024 ** 3
  * of the folder, so a clone of many empty files needs a bound of its own.
  * The largest real checkout testdata opens as a remote runbook, a fresh
  * clone of gruntwork-io/runbooks main, holds 1,881 (1,500 files and 381
- * folders); this is about 50 times that. A measure walks 100,000 entries
- * in under half a second.
+ * folders); this is about 50 times that. A measure of 100,000 entries in
+ * one folder, .git included, takes about 0.73 s.
  */
 export const CLONE_MAX_FILES = 100_000
 
