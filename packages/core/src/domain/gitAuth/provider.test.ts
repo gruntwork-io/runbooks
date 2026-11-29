@@ -1,0 +1,641 @@
+import { describe, expect, it } from "bun:test"
+import { Clock, DateTime, Effect, Fiber, Option, Redacted, Stream } from "effect"
+import { TestClock } from "effect/testing"
+import { CredentialError } from "@runbooks/blocks-core/contract"
+import type {
+  Constraints,
+  CredentialProvider,
+  ProviderConfig,
+  ResolvedSource,
+} from "../../credential/provider.ts"
+import type { OAuthPollResult } from "../../services/GitHubClient.ts"
+import { oauthUnavailableMessage } from "../github/auth.ts"
+import { faceValueGitCredentialProvider } from "./live.ts"
+import { type GitAuthServices, makeGitProvider, type TokenCheck } from "./provider.ts"
+import type { GitProvider } from "./request.ts"
+
+// The in-process git provider over services of the test's own: a check that
+// records where each token went and answers as a host would, a scripted
+// device flow, and the CLIs' logins as data. What reaches the network or a
+// CLI is the services' (live.ts), tested over stand-ins in
+// packages/platform-node/src/integration/credential/git.test.ts.
+
+/** A token the fake hosts take, and who it is. */
+const TOKENS: Readonly<Record<string, string>> = {
+  "fake-github-token-0001": "octocat",
+  "fake-ghes-token-0001": "hubber",
+  "fake-gitlab-token-0001": "tanuki",
+  "fake-scoped-token-0001": "scoped",
+}
+
+interface Seen {
+  /** Each check: provider, host and token. */
+  readonly checks: Array<readonly [GitProvider, string, string]>
+  readonly polls: Array<number>
+  readonly started: Array<readonly [string, ReadonlyArray<string>, string]>
+  readonly cli: Array<readonly [GitProvider, string]>
+}
+
+interface Options {
+  readonly settings?: Readonly<Record<string, string>>
+  readonly environment?: Readonly<Record<string, string>>
+  readonly polls?: ReadonlyArray<OAuthPollResult>
+  readonly cliTokens?: Readonly<Record<string, string>>
+  readonly cliHosts?: Partial<Record<GitProvider, ReadonlyArray<string>>>
+  readonly expired?: boolean
+  readonly scopes?: ReadonlyArray<string>
+  readonly faceValue?: boolean
+}
+
+const config = (options: Options): ProviderConfig => ({
+  stateDir: "/state/s1/git",
+  environment: new Map(
+    Object.entries(options.environment ?? {}).map(([name, value]) => [name, Redacted.make(value)]),
+  ),
+  caBundleFile: Option.none(),
+  proxy: Option.none(),
+  settings: options.settings ?? {},
+})
+
+/** A provider over the test's services, and what it asked of them. */
+const open = async (options: Options = {}) => {
+  const seen: Seen = { checks: [], polls: [], started: [], cli: [] }
+  const polls = [...(options.polls ?? [])]
+  const services: GitAuthServices = {
+    check: (provider, host, token) =>
+      Effect.gen(function* () {
+        seen.checks.push([provider, host, Redacted.value(token)])
+        const user = TOKENS[Redacted.value(token)]
+        if (user === undefined)
+          return yield* new CredentialError({ kind: "accessDenied", message: `${host} refused it` })
+        const now = yield* DateTime.now
+        return {
+          user: Option.some(user),
+          scopes: Option.fromUndefinedOr(options.scopes),
+          expiresAt:
+            options.expired === true
+              ? Option.some(DateTime.subtract(now, { hours: 1 }))
+              : Option.none(),
+        } satisfies TokenCheck
+      }),
+    deviceFlow: Option.some({
+      start: (clientId, scopes, host) =>
+        Effect.sync(() => {
+          seen.started.push([clientId, scopes, host])
+          return {
+            deviceCode: "fake-device-code",
+            userCode: "ABCD-1234",
+            verificationUri: `https://${host}/login/device`,
+            interval: 5,
+            expiresIn: 900,
+          }
+        }),
+      poll: () =>
+        Effect.gen(function* () {
+          seen.polls.push(yield* Clock.currentTimeMillis)
+          return polls.shift() ?? { _tag: "Pending" }
+        }),
+    }),
+    cliToken: (provider, host) =>
+      Effect.sync(() => {
+        seen.cli.push([provider, host])
+        return Option.map(Option.fromUndefinedOr(options.cliTokens?.[host]), Redacted.make)
+      }),
+    cliHosts: (provider) => Effect.succeed(options.cliHosts?.[provider] ?? []),
+    runbooksGithubToken: false,
+  }
+  const build =
+    options.faceValue === true
+      ? faceValueGitCredentialProvider
+      : Effect.succeed(makeGitProvider(services))
+  const provider = await Effect.runPromise(
+    Effect.scoped(Effect.flatMap(build, (construct) => construct(config(options)))),
+  )
+  return { provider, seen }
+}
+
+const NONE: Constraints = { pins: {}, requirements: [] }
+const ENV: ResolvedSource = { kind: "env", prefix: Option.none() }
+const CLI: ResolvedSource = { kind: "named", name: "cli" }
+const prefixed = (prefix: string): ResolvedSource => ({ kind: "env", prefix: Option.some(prefix) })
+const values = (from: string, entries: Record<string, string>): ResolvedSource => ({
+  kind: "values",
+  from,
+  values: Object.fromEntries(
+    Object.entries(entries).map(([name, value]) => [
+      name,
+      { value: Redacted.make(value), secret: name.endsWith("TOKEN") },
+    ]),
+  ),
+})
+const pins = (given: Record<string, string>): Constraints => ({ pins: given, requirements: [] })
+
+const run = <A, E>(effect: Effect.Effect<A, E>) => Effect.runPromise(Effect.result(effect))
+
+/** Where detect found a login, and the identity's provider, host and principal; or none. */
+const found = async (
+  provider: CredentialProvider,
+  sources: ReadonlyArray<ResolvedSource>,
+  constraints: Constraints = NONE,
+) => {
+  const result = await run(provider.detect(sources, constraints))
+  if (result._tag === "Failure") return { refused: result.failure.kind }
+  return Option.match(result.success, {
+    onNone: () => "none" as const,
+    onSome: ({ identity, source }) => ({
+      source,
+      method: identity.method,
+      provider: identity.targets.provider?.id,
+      host: identity.targets.host?.id,
+      principal: identity.principal,
+    }),
+  })
+}
+
+/** What env gives, by name: each value, revealed, with where it goes. */
+const envOf = async (provider: CredentialProvider) => {
+  const env = await Effect.runPromise(provider.env)
+  return Object.fromEntries(
+    env.values.map((value) => [
+      value.name,
+      [Redacted.value(value.value), value.sensitive ? "sensitive" : "shown", value.to.join("+")],
+    ]),
+  )
+}
+
+const signInWith = (
+  provider: CredentialProvider,
+  method: string,
+  fields: Record<string, string>,
+  constraints: Constraints = NONE,
+) =>
+  provider.signIn(
+    method,
+    Object.fromEntries(Object.entries(fields).map(([name, value]) => [name, Redacted.make(value)])),
+    constraints,
+  )
+
+const kindOf = async (stream: Stream.Stream<unknown, CredentialError>) => {
+  const result = await run(Stream.runDrain(stream))
+  return result._tag === "Failure" ? result.failure.kind : "succeeded"
+}
+
+describe("the git provider's description", () => {
+  it("offers Sign in with GitHub and a token, the provider then the host before sign-in, and gh's or glab's login as a source", async () => {
+    const { provider } = await open()
+    const info = await Effect.runPromise(provider.describe)
+    expect(
+      info.methods.map(({ name, label, fields }) => [
+        name,
+        label,
+        fields.map((f) => [f.name, f.secret]),
+      ]),
+    ).toEqual([
+      ["oauth", "Sign in with GitHub", []],
+      ["pat", "Personal Access Token", [["token", true]]],
+    ])
+    expect(info.methods.some((method) => method.unavailable !== undefined)).toBe(false)
+    expect(info.levels).toEqual([
+      { name: "provider", label: "provider", chosen: "beforeSignIn" },
+      { name: "host", label: "host", chosen: "beforeSignIn" },
+    ])
+    expect([info.sources, info.requirements]).toEqual([["cli"], []])
+  })
+
+  it("offers only a token for GitLab, which has no OAuth sign-in", async () => {
+    const { provider } = await open({ settings: { providers: "gitlab" } })
+    const info = await Effect.runPromise(provider.describe)
+    expect(info.methods.map((method) => method.name)).toEqual(["pat"])
+  })
+
+  it("says why Sign in with GitHub can't start at an enterprise host with no OAuth app, and offers it with one", async () => {
+    const pinned = { providers: "github", host: "ghes.example.com" }
+    const without = await Effect.runPromise((await open({ settings: pinned })).provider.describe)
+    expect(without.methods[0]?.unavailable).toEqual(
+      new CredentialError({
+        kind: "notConfigured",
+        message: oauthUnavailableMessage("ghes.example.com"),
+      }),
+    )
+    const withApp = await Effect.runPromise(
+      (await open({ settings: { ...pinned, "oauthClientId:ghes.example.com": "Iv1.ghes" } }))
+        .provider.describe,
+    )
+    expect(withApp.methods[0]?.unavailable).toBeUndefined()
+  })
+})
+
+describe("the git provider's detection", () => {
+  it("finds GITHUB_TOKEN for github.com, and checks it there and nowhere else", async () => {
+    const { provider, seen } = await open({
+      environment: { GITHUB_TOKEN: "fake-github-token-0001" },
+    })
+    expect(await found(provider, [ENV])).toEqual({
+      source: "env",
+      method: "env",
+      provider: "github",
+      host: "github.com",
+      principal: "octocat",
+    })
+    expect(seen.checks).toEqual([["github", "github.com", "fake-github-token-0001"]])
+  })
+
+  it("binds an environment token to the host gh's variables name: a ghe.com tenant, or an enterprise server's own token", async () => {
+    const tenant = await open({
+      environment: { GH_TOKEN: "fake-github-token-0001", GH_HOST: "acme.ghe.com" },
+    })
+    expect(await found(tenant.provider, [ENV])).toMatchObject({ host: "acme.ghe.com" })
+    const server = await open({
+      environment: { GH_ENTERPRISE_TOKEN: "fake-ghes-token-0001", GH_HOST: "ghes.example.com" },
+    })
+    expect(await found(server.provider, [ENV])).toMatchObject({
+      host: "ghes.example.com",
+      principal: "hubber",
+    })
+  })
+
+  it("never sends a github.com token to a pinned enterprise host", async () => {
+    const { provider, seen } = await open({
+      environment: { GITHUB_TOKEN: "fake-github-token-0001" },
+    })
+    expect(
+      await found(provider, [ENV], pins({ provider: "github", host: "ghes.example.com" })),
+    ).toBe("none")
+    expect(seen.checks).toEqual([])
+  })
+
+  it("finds a GitLab token for the host glab's variables name, over https only", async () => {
+    const corp = await open({
+      settings: { providers: "gitlab" },
+      environment: { GITLAB_TOKEN: "fake-gitlab-token-0001", GITLAB_HOST: "gitlab.corp.example" },
+    })
+    expect(await found(corp.provider, [ENV])).toMatchObject({
+      provider: "gitlab",
+      host: "https://gitlab.corp.example",
+    })
+    const insecure = await open({
+      settings: { providers: "gitlab" },
+      environment: { GITLAB_TOKEN: "fake-gitlab-token-0001", GITLAB_HOST: "gitlab.corp.example" },
+    })
+    expect(
+      await found(
+        insecure.provider,
+        [ENV],
+        pins({ provider: "gitlab", host: "http://gitlab.corp.example" }),
+      ),
+    ).toBe("none")
+    expect(insecure.seen.checks).toEqual([])
+  })
+
+  it("reads only the prefixed variables under a prefix, bound by the prefixed host", async () => {
+    const { provider } = await open({
+      settings: { providers: "gitlab" },
+      environment: {
+        GITLAB_TOKEN: "fake-unprefixed-token",
+        GITLAB_HOST: "gitlab.example.org",
+        CORP_GITLAB_TOKEN: "fake-gitlab-token-0001",
+        CORP_GITLAB_HOST: "gitlab.corp.example",
+      },
+    })
+    expect(await found(provider, [prefixed("CORP_")])).toMatchObject({
+      host: "https://gitlab.corp.example",
+      principal: "tanuki",
+    })
+    expect(await found(provider, [prefixed("NONE_")])).toBe("none")
+    const oauthOnly = await open({
+      settings: { providers: "gitlab" },
+      environment: { CORP_OAUTH_TOKEN: "fake-gitlab-token-0001" },
+    })
+    expect(await found(oauthOnly.provider, [prefixed("CORP_")])).toBe("none")
+  })
+
+  it("tries the offered providers in order within a source, and only the pinned one", async () => {
+    const environment = {
+      GITHUB_TOKEN: "fake-github-token-0001",
+      GITLAB_TOKEN: "fake-gitlab-token-0001",
+    }
+    const gitlabFirst = await open({ settings: { providers: "gitlab,github" }, environment })
+    expect(await found(gitlabFirst.provider, [ENV])).toMatchObject({ provider: "gitlab" })
+    const both = await open({ environment })
+    expect(await found(both.provider, [ENV])).toMatchObject({ provider: "github" })
+    expect(await found(both.provider, [ENV], pins({ provider: "gitlab" }))).toMatchObject({
+      provider: "gitlab",
+    })
+  })
+
+  it("goes past a token its host refuses to the next provider, and answers the refusal when nothing else is found", async () => {
+    const past = await open({
+      environment: { GITHUB_TOKEN: "fake-revoked-token", GITLAB_TOKEN: "fake-gitlab-token-0001" },
+    })
+    expect(await found(past.provider, [ENV])).toMatchObject({ provider: "gitlab" })
+    const alone = await open({ environment: { GITHUB_TOKEN: "fake-revoked-token" } })
+    expect(await found(alone.provider, [ENV])).toEqual({ refused: "accessDenied" })
+  })
+
+  it("refuses a token whose host says it has expired", async () => {
+    const { provider } = await open({
+      environment: { GITHUB_TOKEN: "fake-github-token-0001" },
+      expired: true,
+    })
+    expect(await found(provider, [ENV])).toEqual({ refused: "expired" })
+  })
+
+  it("finds the CLI's login at github.com and each host the CLI is logged into, a GitLab host bare as glab takes it", async () => {
+    const github = await open({
+      cliHosts: { github: ["ghes.example.com"] },
+      cliTokens: { "ghes.example.com": "fake-ghes-token-0001" },
+    })
+    expect(await found(github.provider, [CLI])).toEqual({
+      source: "cli",
+      method: "cli",
+      provider: "github",
+      host: "ghes.example.com",
+      principal: "hubber",
+    })
+    expect(github.seen.cli).toEqual([
+      ["github", "github.com"],
+      ["github", "ghes.example.com"],
+    ])
+    const gitlab = await open({
+      settings: { providers: "gitlab", host: "https://gitlab.corp.example:8443" },
+      cliTokens: { "gitlab.corp.example:8443": "fake-gitlab-token-0001" },
+    })
+    expect(
+      await found(
+        gitlab.provider,
+        [CLI],
+        pins({ provider: "gitlab", host: "https://gitlab.corp.example:8443" }),
+      ),
+    ).toMatchObject({ host: "https://gitlab.corp.example:8443" })
+    expect(gitlab.seen.cli).toEqual([["gitlab", "gitlab.corp.example:8443"]])
+  })
+
+  it("finds a token in a block's values, at the host they name, and not at a host the pin doesn't", async () => {
+    const { provider } = await open()
+    const source = values("mint", {
+      GITHUB_TOKEN: "fake-ghes-token-0001",
+      GITHUB_HOST: "ghes.example.com",
+    })
+    expect(await found(provider, [source])).toMatchObject({
+      source: "mint",
+      method: "outputs",
+      host: "ghes.example.com",
+    })
+    expect(await found(provider, [source], pins({ provider: "github", host: "github.com" }))).toBe(
+      "none",
+    )
+    expect(
+      await found(provider, [values("mint", { GH_TOKEN: "fake-github-token-0001" })]),
+    ).toMatchObject({
+      host: "github.com",
+    })
+  })
+
+  it("refuses a source, a pin or a requirement it doesn't have, before reading anything", async () => {
+    const { provider, seen } = await open({
+      environment: { GITHUB_TOKEN: "fake-github-token-0001" },
+    })
+    expect(await found(provider, [{ kind: "named", name: "adc" }])).toEqual({
+      refused: "invalidParams",
+    })
+    expect(await found(provider, [ENV], pins({ org: "acme" }))).toEqual({
+      refused: "invalidParams",
+    })
+    expect(await found(provider, [ENV], pins({ provider: "bitbucket" }))).toEqual({
+      refused: "invalidParams",
+    })
+    expect(await found(provider, [ENV], pins({ host: "github.com" }))).toEqual({
+      refused: "invalidParams",
+    })
+    expect(
+      await found(provider, [ENV], {
+        pins: {},
+        requirements: [{ kind: "scopes", scopes: ["repo"] }],
+      }),
+    ).toEqual({ refused: "invalidParams" })
+    expect(seen.checks).toEqual([])
+  })
+})
+
+describe("the git provider's sign-in", () => {
+  it("signs in with a token at the host it is pinned to, and env gives the token, the user and the host", async () => {
+    const { provider, seen } = await open()
+    const at = pins({ provider: "github", host: "ghes.example.com" })
+    expect(await kindOf(signInWith(provider, "pat", { token: " fake-ghes-token-0001 " }, at))).toBe(
+      "succeeded",
+    )
+    expect(seen.checks).toEqual([["github", "ghes.example.com", "fake-ghes-token-0001"]])
+    expect(await envOf(provider)).toEqual({
+      GITHUB_TOKEN: ["fake-ghes-token-0001", "sensitive", "env"],
+      GITHUB_USER: ["hubber", "shown", "env+output"],
+      GITHUB_HOST: ["ghes.example.com", "shown", "env+output"],
+      GH_HOST: ["ghes.example.com", "shown", "env"],
+      GH_ENTERPRISE_TOKEN: ["fake-ghes-token-0001", "sensitive", "env"],
+      GIT_PROVIDER: ["github", "shown", "output"],
+    })
+  })
+
+  it("gives GitLab's token, user and host: bare over https, as glab reads it, and the URL over http", async () => {
+    const https = await open({ settings: { providers: "gitlab" } })
+    await kindOf(signInWith(https.provider, "pat", { token: "fake-gitlab-token-0001" }))
+    expect(await envOf(https.provider)).toEqual({
+      GITLAB_TOKEN: ["fake-gitlab-token-0001", "sensitive", "env"],
+      GITLAB_USER: ["tanuki", "shown", "env+output"],
+      GITLAB_HOST: ["gitlab.com", "shown", "env+output"],
+      GIT_PROVIDER: ["gitlab", "shown", "output"],
+    })
+    const http = await open({ settings: { providers: "gitlab" } })
+    await kindOf(
+      signInWith(
+        http.provider,
+        "pat",
+        { token: "fake-gitlab-token-0001" },
+        pins({ provider: "gitlab", host: "http://gitlab.local:8080" }),
+      ),
+    )
+    expect((await envOf(http.provider)).GITLAB_HOST?.[0]).toBe("http://gitlab.local:8080")
+  })
+
+  it("refuses an empty token, a field or method it doesn't have, and a token its host refuses", async () => {
+    const { provider, seen } = await open()
+    expect(await kindOf(signInWith(provider, "pat", { token: "  " }))).toBe("invalidParams")
+    expect(
+      await kindOf(signInWith(provider, "pat", { token: "fake-github-token-0001", host: "x" })),
+    ).toBe("invalidParams")
+    expect(await kindOf(signInWith(provider, "sso", {}))).toBe("invalidParams")
+    expect(seen.checks).toEqual([])
+    expect(await kindOf(signInWith(provider, "pat", { token: "fake-revoked-token" }))).toBe(
+      "accessDenied",
+    )
+    expect(await run(provider.env)).toMatchObject({ failure: { kind: "notSignedIn" } })
+  })
+
+  it("warns of a scope the runbook asks for that the token lacks, and of none it has", async () => {
+    const lacking = await open({ settings: { oauthScopes: "repo workflow" }, scopes: ["repo"] })
+    const events = await Effect.runPromise(
+      Stream.runCollect(signInWith(lacking.provider, "pat", { token: "fake-scoped-token-0001" })),
+    )
+    const last = [...events].at(-1)
+    expect(last?._tag === "SignedIn" ? last.identity.warnings : undefined).toEqual([
+      { message: "The token lacks the scope the runbook asks for: workflow." },
+    ])
+    const enough = await open({ scopes: ["repo", "read:org"] })
+    const fine = await Effect.runPromise(
+      Stream.runCollect(signInWith(enough.provider, "pat", { token: "fake-scoped-token-0001" })),
+    )
+    const signedIn = [...fine].at(-1)
+    expect(signedIn?._tag === "SignedIn" ? signedIn.identity.warnings : "none").toBeUndefined()
+  })
+
+  /** Runs Sign in with GitHub on the test clock, moving it a minute at a time until the sign-in ends. */
+  const oauth = (provider: CredentialProvider, constraints: Constraints = NONE) =>
+    Effect.runPromise(
+      Effect.gen(function* () {
+        const fiber = yield* Effect.forkChild(
+          Effect.result(Stream.runCollect(signInWith(provider, "oauth", {}, constraints))),
+        )
+        for (let minute = 0; minute < 20 && fiber.pollUnsafe() === undefined; minute++)
+          yield* TestClock.adjust("1 minute")
+        return yield* Fiber.join(fiber)
+      }).pipe(Effect.provide(TestClock.layer())),
+    )
+
+  it("shows GitHub's code and page, polls at the interval GitHub asks, slower when told, and signs in when the code is entered", async () => {
+    const { provider, seen } = await open({
+      polls: [
+        { _tag: "Pending" },
+        { _tag: "SlowDown" },
+        { _tag: "Pending" },
+        { _tag: "Granted", token: Redacted.make("fake-github-token-0001") },
+      ],
+    })
+    const result = await oauth(provider)
+    if (result._tag === "Failure") throw new Error(result.failure.message)
+    expect([...result.success].map((event) => event._tag)).toEqual([
+      "OpenUrl",
+      "Waiting",
+      "SignedIn",
+    ])
+    expect([...result.success][0]).toEqual({
+      _tag: "OpenUrl",
+      url: "https://github.com/login/device",
+      code: Option.some("ABCD-1234"),
+    })
+    expect(seen.started).toEqual([["Ov23liDbtds8EmGws3np", ["repo"], "github.com"]])
+    const gaps = seen.polls.map((at, index) => at - (seen.polls[index - 1] ?? 0))
+    expect(gaps).toEqual([5_000, 5_000, 10_000, 10_000])
+    expect((await envOf(provider)).GITHUB_USER?.[0]).toBe("octocat")
+  })
+
+  it("answers a declined sign-in as accessDenied, and a code that expired as timedOut", async () => {
+    const declined = await open({ polls: [{ _tag: "Denied" }] })
+    expect(await oauth(declined.provider)).toMatchObject({ failure: { kind: "accessDenied" } })
+    const expired = await open({ polls: [{ _tag: "Pending" }, { _tag: "Expired" }] })
+    expect(await oauth(expired.provider)).toMatchObject({ failure: { kind: "timedOut" } })
+    const silent = await open()
+    expect(await oauth(silent.provider)).toMatchObject({ failure: { kind: "timedOut" } })
+  })
+
+  it("asks an enterprise host's own OAuth app for the scopes named, and refuses a host with none, and GitLab", async () => {
+    const { provider, seen } = await open({
+      settings: { "oauthClientId:ghes.example.com": "Iv1.ghes", oauthScopes: "repo read:org" },
+      polls: [{ _tag: "Granted", token: Redacted.make("fake-ghes-token-0001") }],
+    })
+    await oauth(provider, pins({ provider: "github", host: "ghes.example.com" }))
+    expect(seen.started).toEqual([["Iv1.ghes", ["repo", "read:org"], "ghes.example.com"]])
+    expect(
+      await kindOf(
+        signInWith(provider, "oauth", {}, pins({ provider: "github", host: "other.example.com" })),
+      ),
+    ).toBe("invalidParams")
+    expect(await kindOf(signInWith(provider, "oauth", {}, pins({ provider: "gitlab" })))).toBe(
+      "invalidParams",
+    )
+  })
+})
+
+describe("the git provider's targets and login", () => {
+  it("lists the providers offered, then the hosts it knows under one: the default, the environment's and the CLI's", async () => {
+    const { provider } = await open({
+      environment: { GH_HOST: "acme.ghe.com" },
+      cliHosts: { github: ["github.com", "ghes.example.com"], gitlab: ["gitlab.corp.example"] },
+    })
+    expect(await Effect.runPromise(provider.targets("provider", Option.none()))).toEqual([
+      { id: "github", name: "GitHub" },
+      { id: "gitlab", name: "GitLab" },
+    ])
+    expect(await Effect.runPromise(provider.targets("host", Option.some("github")))).toEqual([
+      { id: "github.com", name: "github.com" },
+      { id: "acme.ghe.com", name: "acme.ghe.com" },
+      { id: "ghes.example.com", name: "ghes.example.com" },
+    ])
+    expect(await Effect.runPromise(provider.targets("host", Option.some("gitlab")))).toEqual([
+      { id: "https://gitlab.com", name: "gitlab.com" },
+      { id: "https://gitlab.corp.example", name: "gitlab.corp.example" },
+    ])
+    expect(await run(provider.targets("host", Option.none()))).toMatchObject({
+      failure: { kind: "invalidParams" },
+    })
+    expect(await run(provider.targets("org", Option.none()))).toMatchObject({
+      failure: { kind: "invalidParams" },
+    })
+  })
+
+  it("lists only the pinned host", async () => {
+    const { provider } = await open({
+      settings: { providers: "gitlab", host: "https://gitlab.corp.example" },
+    })
+    expect(await Effect.runPromise(provider.targets("host", Option.some("gitlab")))).toEqual([
+      { id: "https://gitlab.corp.example", name: "gitlab.corp.example" },
+    ])
+  })
+
+  it("selects the login's own targets, refuses others, and drops the login on sign-out", async () => {
+    const { provider } = await open()
+    expect(await run(provider.select({ provider: "github" }))).toMatchObject({
+      failure: { kind: "notSignedIn" },
+    })
+    await kindOf(signInWith(provider, "pat", { token: "fake-github-token-0001" }))
+    expect(await run(provider.select({ provider: "github", host: "github.com" }))).toMatchObject({
+      success: { principal: "octocat" },
+    })
+    expect(await run(provider.select({ host: "ghes.example.com" }))).toMatchObject({
+      failure: { kind: "pinMismatch" },
+    })
+    await Effect.runPromise(provider.signOut)
+    expect(await run(provider.env)).toMatchObject({ failure: { kind: "notSignedIn" } })
+  })
+})
+
+describe("runbooks test's git provider, at face value", () => {
+  it("takes RUNBOOKS_GITHUB_TOKEN first for github.com, as today's test runner, and names no user", async () => {
+    const { provider } = await open({
+      faceValue: true,
+      environment: {
+        RUNBOOKS_GITHUB_TOKEN: "fake-ci-token-0001",
+        GITHUB_TOKEN: "fake-github-token-0001",
+      },
+    })
+    expect(await found(provider, [ENV])).toEqual({
+      source: "env",
+      method: "env",
+      provider: "github",
+      host: "github.com",
+      principal: "the token in RUNBOOKS_GITHUB_TOKEN",
+    })
+    expect(await envOf(provider)).toEqual({
+      GITHUB_TOKEN: ["fake-ci-token-0001", "sensitive", "env"],
+      GITHUB_HOST: ["github.com", "shown", "env+output"],
+      GH_HOST: ["github.com", "shown", "env"],
+      GIT_PROVIDER: ["github", "shown", "output"],
+    })
+  })
+
+  it("reads no CLI, and Sign in with GitHub can't start", async () => {
+    const { provider } = await open({ faceValue: true })
+    expect(await found(provider, [CLI])).toBe("none")
+    const info = await Effect.runPromise(provider.describe)
+    expect(info.methods[0]?.unavailable?.kind).toBe("notConfigured")
+    expect(await kindOf(signInWith(provider, "oauth", {}))).toBe("invalidParams")
+  })
+})
