@@ -2381,13 +2381,14 @@ export const makeSession = Effect.fnUntraced(function* (options: {
     })
 
   /**
-   * Applies `change` and logs the events it emits; starts the lifecycle of
-   * each credential block that nothing blocks now; then withdraws each
-   * approval that no longer holds, and logs each form's and credential
-   * block's outputs that moved, a status change for each block whose
-   * status moved, and that the session finished, if it just did, all in one
-   * synchronous step. Then it opens the started blocks' providers. `change`
-   * gets the step's time, which its events are logged at.
+   * Applies `change` and logs the events it emits; logs each form's and
+   * credential block's outputs that moved; starts the lifecycle of each
+   * credential block that nothing blocks now; then withdraws each approval
+   * that no longer holds, and logs the outputs that moved again, a status
+   * change for each block whose status moved, and that the session
+   * finished, if it just did, all in one synchronous step. Then it opens the
+   * started blocks' providers. `change` gets the step's time, which its
+   * events are logged at.
    */
   const update = <A>(
     change: (emit: (event: EngineEvent) => void, at: DateTime.Utc) => A,
@@ -2407,6 +2408,11 @@ export const makeSession = Effect.fnUntraced(function* (options: {
         const emit = (event: EngineEvent) => events.push(event)
         const at = DateTime.makeUnsafe(clock.currentTimeMillisUnsafe())
         const result = change(emit, at)
+        // A block's props fill from the outputs published, so what `change`
+        // made a form or credential block publish goes out before any block
+        // that reads it starts, or starts over. Withdrawals a restart causes
+        // go out below.
+        events.push(...inOnePass(() => derivedOutputChanges()))
         const restarted = restarts(emit)
         const started = credentials.enter(startWith, emit)
         const relist = foldersToList(emit)
