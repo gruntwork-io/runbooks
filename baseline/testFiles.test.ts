@@ -7,7 +7,7 @@ import { describe, expect, it } from "bun:test"
 import { readFileSync } from "node:fs"
 import path from "node:path"
 import { Effect } from "effect"
-import type { AnyBlock } from "@runbooks/blocks-core/registry"
+import { type AnyBlock, registryProblems } from "@runbooks/blocks-core/registry"
 import * as registry from "@runbooks/blocks"
 import { configErrors } from "@runbooks/core/document/document"
 import { parseRunbook } from "@runbooks/core/document/parse"
@@ -94,6 +94,19 @@ describe("the runbook_test.yml schema, against the fixtures", () => {
     expect(Object.keys(STAND_IN).sort()).toEqual(Object.keys(PROPS).sort())
     const blocks = Object.values(STAND_IN).filter((e): e is AnyBlock => "class" in e)
     expect(blocks).toHaveLength(18)
+  })
+
+  it("stands GitClone in as a block that makes a repository, which a folder picker's root may wait for", () => {
+    const runbook = ['<GitClone id="repo" />', '<DirPicker id="target" gitCloneId="repo" />'].join(
+      "\n\n",
+    )
+    const parsed = parseRunbook(runbook, BLOCKS, {
+      file: "/rb/runbook.mdx",
+      appVersion: RUNBOOKS_VERSION,
+    })
+    expect(configErrors(parsed).map((e) => `${e.code}: ${e.message}`)).toEqual([])
+    // It names the path it makes the repository in, as the registry asks of a block that does.
+    expect(registryProblems(BLOCKS)).toEqual([])
   })
 
   it("uses the real registry's entry for each tag it has", () => {
