@@ -1,5 +1,5 @@
 import { describe, expect, it } from "bun:test"
-import { Effect, Fiber, Stream } from "effect"
+import { Effect, Fiber, Result, Stream } from "effect"
 import type { FileChangeEvent } from "../services/FileSystem.ts"
 import { testFileSystem } from "./TestFileSystem.ts"
 
@@ -59,5 +59,42 @@ describe("the in-memory file system's watch, as chokidar's", () => {
       { type: "add", path: "/rb/lib/c.sh" },
       { type: "unlink", path: "/rb/lib/deep/b.sh" },
     ])
+  })
+})
+
+describe("the in-memory file system's canonicalPath, as the kernel walks links", () => {
+  const canonical = (links: Record<string, string>, path: string) =>
+    Effect.runPromise(
+      Effect.result(
+        testFileSystem({ "/r/README.md": "" }, ["/r", "/r/.git"], links).canonicalPath(path),
+      ),
+    )
+
+  it("follows a link at every part, its target there or not", async () => {
+    expect(await canonical({ "/r/x": "/r/.git/hooks/pre-commit" }, "/r/x")).toEqual(
+      Result.succeed("/r/.git/hooks/pre-commit"),
+    )
+    expect(await canonical({ "/r/d": "/r/.git" }, "/r/d/hooks/pre-commit")).toEqual(
+      Result.succeed("/r/.git/hooks/pre-commit"),
+    )
+    expect(await canonical({}, "/")).toEqual(Result.succeed("/"))
+  })
+
+  it("walks a link's target the same way: through a folder link, and relative to the link's folder", async () => {
+    const throughFolder = { "/r/rel": "/r/.git", "/r/main.tf": "/r/rel/hooks/pre-commit" }
+    expect(await canonical(throughFolder, "/r/main.tf")).toEqual(
+      Result.succeed("/r/.git/hooks/pre-commit"),
+    )
+    expect(await canonical({ "/r/x": "../.git/./config" }, "/r/sub/../x")).toEqual(
+      Result.succeed("/.git/config"),
+    )
+    expect(await canonical({ "/r/x": ".git/config" }, "/r/x")).toEqual(
+      Result.succeed("/r/.git/config"),
+    )
+  })
+
+  it("fails on links that go round, as the Node layer's walk does", async () => {
+    const result = await canonical({ "/r/x": "/r/y", "/r/y": "x" }, "/r/x/f")
+    expect(Result.isFailure(result) && result.failure._tag).toBe("FileReadError")
   })
 })
