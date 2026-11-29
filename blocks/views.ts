@@ -38,6 +38,7 @@ import type {
   SetValues,
 } from "@runbooks/core/protocol"
 import { view as admonition } from "./admonition/View.tsx"
+import { view as dirPicker } from "./dir-picker/View.tsx"
 import * as registry from "./index.ts"
 
 type ViewRpc =
@@ -148,4 +149,4 @@ export function viewsFromJson<R extends Registry>(
   )
 }
 
-export const views = viewsFromJson(registry, { ...admonition })
+export const views = viewsFromJson(registry, { ...admonition, ...dirPicker })
