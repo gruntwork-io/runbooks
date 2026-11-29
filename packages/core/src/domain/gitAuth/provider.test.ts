@@ -196,8 +196,8 @@ describe("the git provider's description", () => {
     ])
     expect(info.methods.some((method) => method.unavailable !== undefined)).toBe(false)
     expect(info.levels).toEqual([
-      { name: "provider", label: "provider", chosen: "beforeSignIn" },
-      { name: "host", label: "host", chosen: "beforeSignIn" },
+      { name: "provider", label: "Provider", chosen: "beforeSignIn" },
+      { name: "host", label: "Host", chosen: "beforeSignIn" },
     ])
     expect([info.sources, info.requirements]).toEqual([["cli"], []])
   })
@@ -631,11 +631,37 @@ describe("runbooks test's git provider, at face value", () => {
     })
   })
 
+  it("names a login by where its token came from: a variable, the token typed in, a block's outputs", async () => {
+    const { provider } = await open({
+      faceValue: true,
+      environment: { CI_GITLAB_TOKEN: "fake-gitlab-token-0001" },
+      settings: { providers: "gitlab" },
+    })
+    expect(await found(provider, [prefixed("CI_")])).toMatchObject({
+      principal: "the token in CI_GITLAB_TOKEN",
+    })
+    const minted = {
+      kind: "values" as const,
+      from: "mint",
+      values: { GITLAB_TOKEN: { value: Redacted.make("fake-gitlab-token-0001"), secret: true } },
+    }
+    expect(await found(provider, [minted])).toMatchObject({
+      principal: "the token in mint's outputs",
+    })
+    await kindOf(signInWith(provider, "pat", { token: "fake-gitlab-token-0001" }))
+    expect(await run(provider.select({ provider: "gitlab" }))).toMatchObject({
+      success: { principal: "the token typed in" },
+    })
+  })
+
   it("reads no CLI, and Sign in with GitHub can't start", async () => {
     const { provider } = await open({ faceValue: true })
     expect(await found(provider, [CLI])).toBe("none")
     const info = await Effect.runPromise(provider.describe)
-    expect(info.methods[0]?.unavailable?.kind).toBe("notConfigured")
+    expect(info.methods[0]?.unavailable).toMatchObject({
+      kind: "notConfigured",
+      message: "tokens are taken at face value here, with no browser. Use a personal access token.",
+    })
     expect(await kindOf(signInWith(provider, "oauth", {}))).toBe("invalidParams")
   })
 })

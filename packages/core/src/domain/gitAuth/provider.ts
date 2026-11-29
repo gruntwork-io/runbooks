@@ -135,8 +135,11 @@ interface Candidate {
   readonly token: Redacted.Redacted<string>
   /** The identity's method: the source's, or the sign-in's. */
   readonly method: string
-  /** Who the identity is when the check names nobody: the variable it came from. */
-  readonly from: string
+  /**
+   * Who the identity is when the host names nobody, as at face value:
+   * where the token came from, such as "the token in GITHUB_TOKEN".
+   */
+  readonly unnamed: string
 }
 
 /** The variable RUNBOOKS_GITHUB_TOKEN `runbooks test` reads first, for github.com. */
@@ -187,7 +190,7 @@ export const makeGitProvider =
       /** Why OAuth can't sign in at `host`, or undefined when it can. */
       const oauthRefusal = (host: string): string | undefined => {
         if (Option.isNone(services.deviceFlow))
-          return "runbooks test signs in from the environment only: it opens no browser."
+          return "tokens are taken at face value here, with no browser. Use a personal access token."
         return resolveOAuthClientId(host, oauthClientIdFor(settings, host)) === undefined
           ? oauthUnavailableMessage(host)
           : undefined
@@ -230,8 +233,8 @@ export const makeGitProvider =
       const info: ProviderInfo = {
         methods,
         levels: [
-          { name: LEVELS.provider, label: "provider", chosen: "beforeSignIn" },
-          { name: LEVELS.host, label: "host", chosen: "beforeSignIn" },
+          { name: LEVELS.provider, label: "Provider", chosen: "beforeSignIn" },
+          { name: LEVELS.host, label: "Host", chosen: "beforeSignIn" },
         ],
         sources: [CLI_SOURCE],
         requirements: [],
@@ -277,7 +280,7 @@ export const makeGitProvider =
           onSome: (has) => asked.filter((scope) => !has.includes(scope)),
         })
         return {
-          principal: Option.getOrElse(check.user, () => `the token in ${candidate.from}`),
+          principal: Option.getOrElse(check.user, () => candidate.unnamed),
           kind: "user",
           method: candidate.method,
           targets: {
@@ -343,7 +346,7 @@ export const makeGitProvider =
                 host: DEFAULT_GITHUB_HOST,
                 token: Redacted.make(token),
                 method: "env",
-                from: RUNBOOKS_GITHUB_TOKEN,
+                unnamed: `the token in ${RUNBOOKS_GITHUB_TOKEN}`,
               })
           }
           const bindings = githubEnvBindings(environment, prefix)
@@ -359,7 +362,7 @@ export const makeGitProvider =
                 host: each,
                 token: Redacted.make(found.token),
                 method: "env",
-                from: found.envVar,
+                unnamed: `the token in ${found.envVar}`,
               })
           }
           return Option.none()
@@ -380,7 +383,7 @@ export const makeGitProvider =
           host: target,
           token: Redacted.make(environment[name] ?? ""),
           method: "env",
-          from: name,
+          unnamed: `the token in ${name}`,
         })
       }
 
@@ -404,7 +407,7 @@ export const makeGitProvider =
                 host: each,
                 token: token.value,
                 method: CLI_SOURCE,
-                from: provider === "github" ? "gh" : "glab",
+                unnamed: `${provider === "github" ? "gh" : "glab"}'s token`,
               })
           }
           return Option.none<Candidate>()
@@ -431,7 +434,13 @@ export const makeGitProvider =
         const target = host ?? valuesHost ?? DEFAULT_HOSTS[provider]
         if (host !== undefined && valuesHost !== undefined && valuesHost !== host)
           return Option.none()
-        return Option.some({ provider, host: target, token, method: "outputs", from })
+        return Option.some({
+          provider,
+          host: target,
+          token,
+          method: "outputs",
+          unnamed: `the token in ${from}'s outputs`,
+        })
       }
 
       const detect = (sources: ReadonlyArray<ResolvedSource>, constraints: Constraints) =>
@@ -550,7 +559,7 @@ export const makeGitProvider =
                 host,
                 token: Redacted.make(Redacted.value(token).trim()),
                 method,
-                from: "the token typed in",
+                unnamed: "the token typed in",
               })
               return Stream.make({
                 _tag: "SignedIn",
@@ -580,7 +589,13 @@ export const makeGitProvider =
               Stream.fromEffect(
                 Effect.gen(function* () {
                   const token = yield* awaitGrant(flow, clientId, started, host)
-                  const identity = yield* take({ provider, host, token, method, from: "GitHub" })
+                  const identity = yield* take({
+                    provider,
+                    host,
+                    token,
+                    method,
+                    unnamed: "the token GitHub gave",
+                  })
                   return { _tag: "SignedIn", identity } satisfies SignInEvent
                 }),
               ),
