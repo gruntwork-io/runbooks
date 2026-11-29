@@ -18,6 +18,10 @@
  *   when it has none: an untitled page is misconfigured, and still a page.
  * - A move by the bar, Contents or the links puts focus on the page shown,
  *   and brings its start into view when it is above.
+ * - A link to a block's frame (`BlockLink`) or to a fragment in a hidden
+ *   page, and an agent's request for approval of a block in one, show that
+ *   page, then scroll to what they name. A request the window has not seen
+ *   is new, one it finds as it reads the session too.
  *
  * The window names no block: its words for a page are its block's noun.
  * The bar and the links are the window's, drawn in the runbook's box, as a
@@ -31,8 +35,17 @@ import {
   DropdownMenuPortal,
   DropdownMenuTrigger,
 } from "@radix-ui/react-dropdown-menu"
-import { type Key, type ReactNode, type Ref, useLayoutEffect, useRef, useState } from "react"
+import {
+  type Key,
+  type MouseEvent,
+  type ReactNode,
+  type Ref,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react"
 import type { DocumentView } from "@runbooks/core/protocol"
+import { frameId, type Pages } from "./blockLink.tsx"
 import { useBlockViews, useShownViews } from "./following.ts"
 import { framedBlocksIn } from "./markdown.tsx"
 
@@ -84,7 +97,9 @@ const capitalized = (noun: string): string => noun.charAt(0).toUpperCase() + nou
 /** How the page shown came to show: absent for the first, as the session opened. */
 type Move =
   /** By the bar, Contents or a link: focus goes to the page. */
-  { readonly _tag: "Page" }
+  | { readonly _tag: "Page" }
+  /** To show what `id` names: it is scrolled into view, and focus stays. */
+  | { readonly _tag: "Target"; readonly id: string; readonly position: ScrollLogicalPosition }
 
 interface At {
   /** The page shown, as many pages as the runbook had when it was chosen. */
@@ -93,22 +108,61 @@ interface At {
 }
 
 /**
- * The runbook's pages for the window: `draw`, for the walk
- * (`Markdown.page`), absent when the runbook has fewer than two.
+ * Shows the hidden page that holds the element `id` names, if one does
+ * (`Pages.show`): `at` takes the page shown.
+ */
+function showIn(at: (next: At) => void, id: string, position: ScrollLogicalPosition): boolean {
+  const holder = globalThis.document.getElementById(id)?.closest("[data-runbook-page]")
+  if (holder == null || !holder.hasAttribute("hidden")) return false
+  at({
+    page: Number(holder.getAttribute("data-runbook-page")),
+    move: { _tag: "Target", id, position },
+  })
+  return true
+}
+
+/**
+ * The runbook's pages for the window: `pages`, what a link sees of them,
+ * for the page's context; `draw`, for the walk (`Markdown.page`), absent
+ * when the runbook has fewer than two; and `onClick`, for the runbook's
+ * box, which shows the page a fragment link goes to.
  */
 export function usePages(document: Pick<DocumentView, "tree" | "blocks">) {
   const pages = pagesOf(document)
   const views = useBlockViews()
   const shownViews = useShownViews()
   const [at, setAt] = useState<At>({ page: 0 })
+  const [linked] = useState<Pages>(() => ({
+    show: (id, position) => showIn(setAt, id, position),
+  }))
+  const [asked, setAsked] = useState<ReadonlySet<string>>(new Set())
   const paged = pages.length > 1
   const current = Math.min(at.page, pages.length - 1)
+
+  // An agent's request the window has not seen shows the page of its block.
+  const requests = [...views.values()].flatMap((view) =>
+    view.approval === undefined ? [] : [{ block: view.block, approval: view.approval.approval }],
+  )
+  const fresh = requests.filter((request) => !asked.has(request.approval))
+  if (fresh.length > 0) {
+    setAsked(new Set([...asked, ...fresh.map((request) => request.approval)]))
+    const last = fresh.at(-1)
+    const page = last === undefined ? -1 : pages.findIndex((each) => each.ids.has(last.block))
+    if (paged && last !== undefined && page !== -1 && page !== current)
+      setAt({ page, move: { _tag: "Target", id: frameId(last.block), position: "center" } })
+  }
 
   const shownRef = useRef<HTMLDivElement>(null)
   useLayoutEffect(() => {
     const { move } = at
     const section = shownRef.current
     if (move === undefined || section === null) return
+    if (move._tag === "Target") {
+      section.ownerDocument
+        .getElementById(move.id)
+        ?.scrollIntoView({ behavior: "smooth", block: move.position })
+      return
+    }
     const scroller = scrollParent(section)
     if (
       scroller !== null &&
@@ -142,7 +196,20 @@ export function usePages(document: Pick<DocumentView, "tree" | "blocks">) {
     )
   }
 
-  return { draw: paged ? draw : undefined }
+  const onClick = (event: MouseEvent) => {
+    if (!paged || event.defaultPrevented || !(event.target instanceof Element)) return
+    const href = event.target.closest("a[href^='#']")?.getAttribute("href")
+    if (href == null) return
+    let id: string
+    try {
+      id = decodeURIComponent(href.slice(1))
+    } catch {
+      return
+    }
+    if (linked.show(id, "start")) event.preventDefault()
+  }
+
+  return { pages: linked, draw: paged ? draw : undefined, onClick }
 }
 
 /** A page: hidden unless it is the one shown, and focused when a move shows it. */

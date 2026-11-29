@@ -13,9 +13,11 @@
  * cover or imitate them. The containment is a style prop, set
  * through the CSSOM, so it holds whether or not the stylesheet loads.
  *
- * A runbook with two or more pages shows one at a time (`pages.tsx`).
+ * A runbook with two or more pages shows one at a time (`pages.tsx`), and
+ * a link anywhere on the page, its notes' too, shows the page it goes to.
  */
 import type { DocumentView, SessionSummary } from "@runbooks/core/protocol"
+import { PagesContext } from "./blockLink.tsx"
 import { useDocument, useEnded, useInstructionMode } from "./following.ts"
 import { Markdown, unknownParts } from "./markdown.tsx"
 import { usePages } from "./pages.tsx"
@@ -38,38 +40,40 @@ export function Runbook({
   const instructionMode = useInstructionMode()
   const pages = usePages(document)
   return (
-    <article className="runbook">
-      <h1>{document.title ?? session.name}</h1>
-      {ended === undefined ? null : <p className="ended">{ended}</p>}
-      {instructionMode ? (
-        // The old app's banner, its dash a colon.
-        <p className="instruction-mode">
-          Instruction mode: nothing here runs automatically. Each step shows the exact command to
-          copy and run yourself.
-        </p>
-      ) : null}
-      <WatchNotes document={document} runbook={session.path} />
-      <TrustPrompt document={document} />
-      {document.warnings.length === 0 ? null : (
-        <ul className="warnings" aria-label="Warnings">
-          {document.warnings.map((warning, index) => (
-            <li key={index}>{`${place(warning.location, session.path)}: ${warning.message}`}</li>
-          ))}
-        </ul>
-      )}
-      {hidden === 0 ? null : (
-        <p className="unknown-parts">
-          {`This window can't show ${hidden === 1 ? "1 part" : `${hidden} parts`} of the runbook yet, so it shows their text: ${unknown.map(([label, count]) => `${label} (${count})`).join(", ")}.`}
-        </p>
-      )}
-      <div className="runbook-body" style={{ contain: "paint" }}>
-        <Markdown
-          document={document}
-          runbook={session.path}
-          session={session.session}
-          page={pages.draw}
-        />
-      </div>
-    </article>
+    <PagesContext value={pages.pages}>
+      <article className="runbook">
+        <h1>{document.title ?? session.name}</h1>
+        {ended === undefined ? null : <p className="ended">{ended}</p>}
+        {instructionMode ? (
+          // The old app's banner, its dash a colon.
+          <p className="instruction-mode">
+            Instruction mode: nothing here runs automatically. Each step shows the exact command to
+            copy and run yourself.
+          </p>
+        ) : null}
+        <WatchNotes document={document} runbook={session.path} />
+        <TrustPrompt document={document} />
+        {document.warnings.length === 0 ? null : (
+          <ul className="warnings" aria-label="Warnings">
+            {document.warnings.map((warning, index) => (
+              <li key={index}>{`${place(warning.location, session.path)}: ${warning.message}`}</li>
+            ))}
+          </ul>
+        )}
+        {hidden === 0 ? null : (
+          <p className="unknown-parts">
+            {`This window can't show ${hidden === 1 ? "1 part" : `${hidden} parts`} of the runbook yet, so it shows their text: ${unknown.map(([label, count]) => `${label} (${count})`).join(", ")}.`}
+          </p>
+        )}
+        <div className="runbook-body" style={{ contain: "paint" }} onClick={pages.onClick}>
+          <Markdown
+            document={document}
+            runbook={session.path}
+            session={session.session}
+            page={pages.draw}
+          />
+        </div>
+      </article>
+    </PagesContext>
   )
 }
