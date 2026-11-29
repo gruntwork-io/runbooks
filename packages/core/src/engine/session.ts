@@ -746,12 +746,21 @@ function documentViewOf(
   registry: Registry,
 ): DocumentView {
   const { frontMatter } = document
+  // The blocks written at the top of the runbook: where a page is.
+  const topLevel = new Set(
+    (document.tree.children ?? []).flatMap((child) =>
+      child.type === "block" && typeof child["index"] === "number" ? [child["index"]] : [],
+    ),
+  )
   return {
     hash: document.hash.combined,
     ...(frontMatter.title === undefined ? {} : { title: frontMatter.title }),
     tree: document.tree,
     blocks: document.blocks.map((node): DocumentBlock => {
       const { title, description, autoCollapse } = node.shared
+      const block = blockOf(node, registry)
+      const noun =
+        block.class === "display" && topLevel.has(node.index) ? block.page?.noun : undefined
       const placed = {
         index: node.index,
         tag: node.tag,
@@ -762,11 +771,11 @@ function documentViewOf(
         ...(title === undefined ? {} : { title }),
         ...(description === undefined ? {} : { description }),
         ...(autoCollapse === undefined ? {} : { autoCollapse }),
+        ...(noun === undefined ? {} : { page: { noun } }),
       }
       const [first, ...rest] = node.errors
       if (first !== undefined) return { _tag: "Misconfigured", ...placed, errors: [first, ...rest] }
       const sent = props.get(node.index)
-      const block = blockOf(node, registry)
       const scriptFiles = heldScriptFiles(node, block, texts.get(node.index) ?? NO_FILES)
       const markdown = markdownOf(block, sent, markdownTree)
       return {

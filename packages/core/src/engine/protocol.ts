@@ -657,6 +657,13 @@ export const SessionView = Schema.Struct({
 })
 export type SessionView = typeof SessionView.Type
 
+/** A page of the runbook, as its block names one (`DisplayBlock.page`). */
+export const Page = Schema.Struct({
+  /** Lower case: the window capitalizes it to start a sentence. */
+  noun: Schema.String,
+})
+export type Page = typeof Page.Type
+
 /** What a window is shown of every block in the document, whatever its configuration. */
 const placedBlock = {
   /** Its place in `DocumentView.blocks`. The tree's `block` node for it holds the same index. */
@@ -678,7 +685,23 @@ const placedBlock = {
   title: Schema.optionalKey(Schema.String),
   description: Schema.optionalKey(Schema.String),
   autoCollapse: Schema.optionalKey(Schema.Boolean),
+  /**
+   * For a page of the runbook, its block's page (`DisplayBlock.page`): the
+   * block is a page block written at the top of the runbook. A misconfigured
+   * one is a page too, as its block and where it is written make it, not
+   * its props: an untitled one is named by its noun and its number, and
+   * an author who fixes its title renumbers no page. Absent for every
+   * other block, a page block written inside another (`nestedPage`) among
+   * them.
+   */
+  page: Schema.optionalKey(Page),
 }
+
+/** A page is a display block's. */
+const pageOnDisplay = (block: { readonly class: BlockClass; readonly page?: Page }) =>
+  block.page !== undefined && block.class !== "display"
+    ? "Expected a page to be a display block."
+    : undefined
 
 export const DocumentBlock = Schema.Union([
   Schema.TaggedStruct("Configured", {
@@ -742,6 +765,7 @@ export const DocumentBlock = Schema.Union([
         readonly props?: Schema.Json
         readonly markdown?: MarkdownTrees
         readonly labels?: TaskLabels
+        readonly page?: Page
       }) =>
         block.nestedIn !== undefined && (block.class !== "form" || block.step)
           ? "Expected a form nested in a task to be a form that is no step."
@@ -749,7 +773,7 @@ export const DocumentBlock = Schema.Union([
             ? "Expected markdown trees only with the props they are of."
             : block.labels !== undefined && block.class !== "task"
               ? "Expected labels on a task only."
-              : undefined,
+              : pageOnDisplay(block),
     ),
   ),
   /**
@@ -760,7 +784,7 @@ export const DocumentBlock = Schema.Union([
   Schema.TaggedStruct("Misconfigured", {
     ...placedBlock,
     errors: Schema.NonEmptyArray(ConfigError),
-  }),
+  }).check(Schema.makeFilter(pageOnDisplay)),
 ])
 export type DocumentBlock = typeof DocumentBlock.Type
 
