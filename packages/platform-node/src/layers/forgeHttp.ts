@@ -3,11 +3,14 @@
  * to a forge's REST API: each one cancelled when its call is interrupted,
  * given up after `FORGE_HTTP.requestMillis`, its answer read up to
  * `FORGE_HTTP.maxBodyBytes`, and its JSON decoded by a schema. A list reads
- * at most `FORGE_HTTP.maxPages` pages.
+ * at most `FORGE_HTTP.maxPages` pages, holding at most
+ * `FORGE_HTTP.maxListBytes`. A refused answer's body is quoted as a
+ * failure's text is (ERROR_TEXT_BOUNDS).
  */
 import { Effect, Schema } from "effect"
 import type { VcsTransportErrorKind } from "@runbooks/core/errors"
 import { errorMessage } from "@runbooks/core/errors/message"
+import { quoteLines } from "@runbooks/core/services/ProcessSpawner"
 import { classifyTlsError } from "@runbooks/core/domain/tls/system-ca"
 
 /** How far one request to a forge's REST API may go. */
@@ -18,6 +21,17 @@ export const FORGE_HTTP = {
   maxBodyBytes: 8 * 1024 * 1024,
   /** The most pages one list reads: one with more fails, rather than reading on. */
   maxPages: 100,
+  /**
+   * The most bytes one list reads across its pages: one with more fails,
+   * rather than reading on. A self-hosted GitLab's URL is the runbook
+   * author's, so without it a list could read `maxPages` pages of
+   * `maxBodyBytes` each, 800 MiB. The longest real list at `maxPages` is a
+   * list of repositories: a page of 100 of an organization's from GitHub
+   * was 587,111 bytes, and of a group's projects from GitLab 530,787
+   * (both measured 2026-11-29), so 100 pages are 56 MiB at most. 64 MiB
+   * holds that, with room.
+   */
+  maxListBytes: 64 * 1024 * 1024,
 } as const
 
 /** A forge error's fields: status 0 when no answer came that the app can use, `kind` for a transport failure. */
@@ -34,12 +48,14 @@ export interface ForgeAnswer {
   readonly statusText: string
   readonly headers: Headers
   readonly body: string
+  /** The bytes of the body as it came. */
+  readonly bytes: number
 }
 
 export interface ForgeHttp<E> {
   /** One request. An answer of any status succeeds; no answer, or one too long, fails. */
   readonly send: (url: string, init?: RequestInit) => Effect.Effect<ForgeAnswer, E>
-  /** `answer` when its status is 2xx; otherwise its status, and its body as the message. */
+  /** `answer` when its status is 2xx; otherwise its status, and its body, quoted, as the message. */
   readonly ok: (answer: ForgeAnswer) => Effect.Effect<ForgeAnswer, E>
   /** `answer`'s body as `schema` reads it. `what` names it in the error, which quotes none of it. */
   readonly decode: <A>(
@@ -49,26 +65,32 @@ export interface ForgeHttp<E> {
   ) => Effect.Effect<A, E>
   /** The failure of a list of `what` with more than `FORGE_HTTP.maxPages` pages. */
   readonly tooManyPages: (what: string) => Effect.Effect<never, E>
+  /**
+   * A count of one list of `what`'s pages: each page's answer passes
+   * through it, and the list fails once its pages hold more than
+   * `FORGE_HTTP.maxListBytes`.
+   */
+  readonly countList: (what: string) => (answer: ForgeAnswer) => Effect.Effect<ForgeAnswer, E>
 }
 
 /** Read past `FORGE_HTTP.maxBodyBytes`. */
 class BodyTooLong extends Error {}
 
-/** The body of `response` as text, failing with `BodyTooLong` past `FORGE_HTTP.maxBodyBytes`. */
-async function readBody(response: Response): Promise<string> {
+/** The body of `response` as text, and its bytes, failing with `BodyTooLong` past `FORGE_HTTP.maxBodyBytes`. */
+async function readBody(response: Response): Promise<{ text: string; bytes: number }> {
   const declared = Number(response.headers.get("content-length"))
   if (declared > FORGE_HTTP.maxBodyBytes) {
     await response.body?.cancel()
     throw new BodyTooLong()
   }
-  if (response.body === null) return ""
+  if (response.body === null) return { text: "", bytes: 0 }
   const reader = response.body.getReader()
   const decoder = new TextDecoder()
   let read = 0
   let text = ""
   for (;;) {
     const { done, value } = await reader.read()
-    if (done) return text + decoder.decode()
+    if (done) return { text: text + decoder.decode(), bytes: read }
     read += value.byteLength
     if (read > FORGE_HTTP.maxBodyBytes) {
       await reader.cancel()
@@ -84,23 +106,28 @@ export const makeForgeHttp = <E>(
   error: (fields: ForgeErrorFields) => E,
 ): ForgeHttp<E> => {
   const seconds = Math.round(FORGE_HTTP.requestMillis / 1000)
-  const mebibytes = Math.round(FORGE_HTTP.maxBodyBytes / (1024 * 1024))
+  const mebibytes = (bytes: number) => Math.round(bytes / (1024 * 1024))
   return {
     send: (url, init = {}) =>
       Effect.tryPromise({
         try: async (signal) => {
           const response = await fetch(url, { ...init, signal })
+          const { text, bytes } = await readBody(response)
           return {
             status: response.status,
             ok: response.ok,
             statusText: response.statusText,
             headers: response.headers,
-            body: await readBody(response),
+            body: text,
+            bytes,
           }
         },
         catch: (cause) =>
           cause instanceof BodyTooLong
-            ? error({ status: 0, message: `${forge} answered with more than ${mebibytes} MiB.` })
+            ? error({
+                status: 0,
+                message: `${forge} answered with more than ${mebibytes(FORGE_HTTP.maxBodyBytes)} MiB.`,
+              })
             : error({ status: 0, message: errorMessage(cause), kind: classifyTlsError(cause) }),
       }).pipe(
         Effect.timeoutOrElse({
@@ -119,7 +146,15 @@ export const makeForgeHttp = <E>(
     ok: (answer) =>
       answer.ok
         ? Effect.succeed(answer)
-        : Effect.fail(error({ status: answer.status, message: answer.body || answer.statusText })),
+        : Effect.fail(
+            error({
+              status: answer.status,
+              message:
+                answer.body === ""
+                  ? answer.statusText
+                  : quoteLines(answer.body.split(/\r?\n/u)).join("\n"),
+            }),
+          ),
 
     decode: (schema, answer, what) => {
       const unreadable = () =>
@@ -138,5 +173,20 @@ export const makeForgeHttp = <E>(
           message: `${forge} listed more than ${FORGE_HTTP.maxPages} pages of ${what}.`,
         }),
       ),
+
+    countList: (what) => {
+      let listed = 0
+      return (answer) => {
+        listed += answer.bytes
+        return listed <= FORGE_HTTP.maxListBytes
+          ? Effect.succeed(answer)
+          : Effect.fail(
+              error({
+                status: 0,
+                message: `${forge} listed more than ${mebibytes(FORGE_HTTP.maxListBytes)} MiB of ${what}.`,
+              }),
+            )
+      }
+    },
   }
 }
