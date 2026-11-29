@@ -5,6 +5,13 @@ on:
     branches: [main, rebuild/main]
   pull_request:
 
+# A newer head of a pull request supersedes the checks of the one before:
+# a stack's restack pushes every head at once, and each old run would hold
+# a runner. A push to main has a group of its own commit, so it runs whole.
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 permissions:
   contents: read
 
