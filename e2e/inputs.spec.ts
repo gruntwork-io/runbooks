@@ -232,7 +232,7 @@ test.describe("Inputs in the window", () => {
     await expect(secret).toHaveAttribute("placeholder", "Hidden: it is sensitive.")
     await expect(field("secret_field").getByRole("button")).toHaveCount(0)
 
-    await expect(form.locator(".block-status")).toHaveText("Needs input: required_string")
+    await expect(form.locator(".block-status")).toHaveText("Needs input: Required String")
     await expectWaitingFor(show, ["all_types to have its values"])
   })
 
