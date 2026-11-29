@@ -1000,7 +1000,8 @@ class Parse {
    * A task reads the first form in its own markdown children, as today's
    * Command and Check do, after the forms its `inputsId` names: its values
    * win. A form inside another block nested in the task is that block's.
-   * The form is the task's own (`nestedIn`).
+   * The form is the task's own (`nestedIn`). A task whose children take no
+   * form (`ChildrenSpec`'s `ownForm: false`) leaves it a block of its own.
    */
   private withNestedForm(
     index: number,
@@ -1009,6 +1010,7 @@ class Parse {
     shared: SharedProps,
   ): SharedProps {
     if (block.class !== "task") return shared
+    if (block.children.kind === "markdown" && block.children.ownForm === false) return shared
     const form = this.firstForm(children)
     if (form?.id === undefined) return shared
     this.blocks[form.index] = { ...form, nestedIn: index }

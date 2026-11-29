@@ -148,6 +148,36 @@ describe("parseRunbook", () => {
       expect(doc.blocks[0]?.shared).toEqual({ inputsId: [id("first")] })
     })
 
+    it("is not taken by a task whose children take no form (`ownForm: false`): it is a block of its own", () => {
+      const registry = {
+        ...TOY_REGISTRY,
+        Next: defineTask({
+          ...TOY_REGISTRY.Run,
+          name: "Next",
+          children: { kind: "markdown", ownForm: false },
+        }),
+      }
+      const result = parseRunbook(
+        ['<Next id="done" command="ls">', form("here"), "</Next>"].join("\n"),
+        registry,
+        { file: "demo/runbook.mdx", appVersion: "0.31.0" },
+      )
+      if (result._tag === "Invalid") throw new Error(result.errors.map((e) => e.message).join("\n"))
+      const doc = result.document
+      expect(doc.blocks.map((b) => [b.tag, b.id, b.nestedIn])).toEqual([
+        ["Next", "done", undefined],
+        ["Form", "here", undefined],
+      ])
+      expect(doc.blocks[0]?.shared.inputsId).toBeUndefined()
+      expect(doc.edges.filter((edge) => edge.from === 0)).toEqual([])
+      // Still drawn where it is written: inside the task's children.
+      expect(doc.tree.children?.[0]).toMatchObject({
+        type: "block",
+        index: 0,
+        children: [{ type: "block", index: 1 }],
+      })
+    })
+
     it("is no form a display block reads", () => {
       const doc = parsed(['<Note title="Outer">', form("here"), "</Note>"].join("\n"))
       expect(doc.blocks[0]?.shared.inputsId).toBeUndefined()
