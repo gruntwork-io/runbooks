@@ -8,13 +8,17 @@
  *
  * It goes away with the old tree in phase 6.
  *
- * `just look <runbook> <out dir> [light|dark]` runs it (see the justfile for
- * the builds it needs). It writes, into the out dir:
+ * `just look <runbook> <out dir> [light|dark] [presses]` runs it (see the
+ * justfile for the builds it needs). It writes, into the out dir:
  *
  * - `window-<app>.png`: the window as it opens, before trust;
  * - `page-<app>.png`: the whole runbook once trusted, the window as tall as it;
  * - `NN-<app>.png`: each outermost block, in page order, once trusted;
  * - `index.html`: each pair side by side.
+ *
+ * Presses, such as `1:Run,3:Check`, press a block's button in both apps
+ * once trusted, in that order: the block at that place on the page, the
+ * button by its whole name. The screenshots then show what the runs did.
  *
  * Blocks pair up by their order on the page, of those it shows: one on a
  * chapter not shown is left out. Where the two apps draw a different number
@@ -65,17 +69,41 @@ const DRAWN: Record<App, Drawn> = {
   },
 }
 
+/** A button to press: the block's place on the page, from 1, and the button's name. */
+interface Press {
+  readonly block: number
+  readonly button: string
+}
+
 interface Request {
   readonly runbook: string
   readonly out: string
   readonly theme: Theme
+  readonly presses: ReadonlyArray<Press>
 }
 
-/** The runbook, out dir and theme `just look` passes in the environment. */
+/** `1:Run,3:Check` as presses. */
+function pressesOf(given: string): ReadonlyArray<Press> {
+  return given
+    .split(",")
+    .filter((press) => press.trim() !== "")
+    .map((press) => {
+      const [place = "", button = ""] = press.split(":").map((part) => part.trim())
+      const block = Number(place)
+      if (!Number.isInteger(block) || block < 1 || button === "")
+        throw new Error(
+          `A press is a block's place and a button's name, as 1:Run, not ${JSON.stringify(press)}.`,
+        )
+      return { block, button }
+    })
+}
+
+/** The runbook, out dir, theme and presses `just look` passes in the environment. */
 function request(): Request {
   const given = process.env.LOOK_RUNBOOK
   const out = process.env.LOOK_OUT
   const theme = process.env.LOOK_THEME ?? "light"
+  const presses = pressesOf(process.env.LOOK_PRESS ?? "")
   if (given === undefined || given === "" || out === undefined || out === "")
     throw new Error("Run the look harness with `just look <runbook> <out dir> [light|dark]`.")
   if (theme !== "light" && theme !== "dark")
@@ -87,7 +115,7 @@ function request(): Request {
     ? path.join(resolved, "runbook.mdx")
     : resolved
   if (!fs.existsSync(runbook)) throw new Error(`No runbook at ${runbook}.`)
-  return { runbook, out: path.resolve(out), theme }
+  return { runbook, out: path.resolve(out), theme, presses }
 }
 
 /** Whether the page shows a trust button, then presses it. */
@@ -126,8 +154,20 @@ function overflowOf(page: Page, selector: string): Promise<number> {
   }, selector)
 }
 
+/** Presses each button `presses` names, in order, each in its block, and lets the page settle after each. */
+async function pressAll(page: Page, presses: ReadonlyArray<Press>): Promise<void> {
+  for (const { block, button } of presses) {
+    await page
+      .locator(`[data-look="${block}"]`)
+      .getByRole("button", { name: button, exact: true })
+      .first()
+      .click()
+    await page.waitForTimeout(SETTLE_MILLIS)
+  }
+}
+
 /** Screenshots `page` as `app` draws it into `out`, and returns how many blocks it drew. */
-async function shoot(page: Page, app: App, { out, theme }: Request): Promise<number> {
+async function shoot(page: Page, app: App, { out, theme, presses }: Request): Promise<number> {
   const drawn = DRAWN[app]
   await page.setViewportSize(WINDOW)
   if (theme === "dark") {
@@ -143,6 +183,7 @@ async function shoot(page: Page, app: App, { out, theme }: Request): Promise<num
   await page.waitForTimeout(SETTLE_MILLIS)
 
   const blocks = await markBlocks(page, drawn.block)
+  await pressAll(page, presses)
   for (let index = 1; index <= blocks; index++)
     await page
       .locator(`[data-look="${index}"]`)
@@ -168,7 +209,7 @@ function escapeHtml(text: string): string {
 }
 
 /** The page that shows each pair side by side. */
-function indexPage(runbook: string, theme: Theme, counts: Record<App, number>): string {
+function indexPage({ runbook, theme, presses }: Request, counts: Record<App, number>): string {
   const cell = (file: string, exists: boolean) =>
     exists
       ? `<td><img src="${escapeHtml(file)}" alt="${escapeHtml(file)}"></td>`
@@ -198,6 +239,7 @@ function indexPage(runbook: string, theme: Theme, counts: Record<App, number>): 
 <title>Look: ${escapeHtml(path.basename(path.dirname(runbook)))} (${theme})</title>
 <h1>${escapeHtml(runbook)} (${theme})</h1>
 <p>Today's app on the left, the rebuilt app on the right. Blocks pair up by their order on the page: today's draws ${counts.today}, the rebuilt app ${counts.new}.</p>
+${presses.length === 0 ? "" : `<p>Pressed, once trusted: ${presses.map(({ block, button }) => `block ${block}'s ${escapeHtml(button)}`).join(", ")}.</p>`}
 <table>
 ${rows.join("\n")}
 </table>
@@ -219,7 +261,7 @@ test("the runbook in today's app and the rebuilt app, screenshot the same way", 
 
   fs.writeFileSync(
     path.join(asked.out, "index.html"),
-    indexPage(asked.runbook, asked.theme, { today: todayBlocks, new: newBlocks }),
+    indexPage(asked, { today: todayBlocks, new: newBlocks }),
   )
   console.log(
     `Wrote ${asked.out}/index.html: today's app drew ${todayBlocks} blocks, the rebuilt app ${newBlocks}.`,
