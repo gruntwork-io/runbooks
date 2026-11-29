@@ -23,6 +23,7 @@ import { CredentialError } from "@runbooks/blocks-core/contract"
 import * as Wire from "../plugin/generated/credential.ts"
 import { memoryPluginProcess, type PluginHandler, type PluginRefusal } from "../plugin/memory.ts"
 import {
+  PluginExited,
   PluginProcess,
   PluginProtocolViolation,
   type PluginTransportError,
@@ -366,6 +367,41 @@ describe("the plugin's process", () => {
     expect(result).toEqual({ kind: "timedOut", started: 1 })
   })
 
+  // Review of rebuild/main at ea085423, finding 30.
+  it("says what a plugin that stopped last wrote to standard error, as a failure quotes it", async () => {
+    const stopped = (stderr: string, signal?: string) =>
+      withProvider({}, (provider) => failureOf(provider.targets("account", Option.none())), {
+        transportFails: {
+          method: "targets",
+          error: new PluginExited({
+            plugin: "test",
+            ...(signal === undefined ? { code: 2 } : { signal }),
+            stderr,
+          }),
+        },
+      })
+    const lines = Array.from({ length: 100 }, (_, i) => `line ${i + 1}`)
+    const crashed = await stopped(`${lines.join("\n")}\npanic: no profile named prod\n`)
+    expect(crashed.kind).toBe("providerFailed")
+    const said = crashed.message.split("\n")
+    expect([said.length, said[0], said[1], said[41], said[42], said.at(-2), said.at(-1)]).toEqual([
+      82,
+      "The cloud credential plugin stopped with exit code 2. It last wrote to standard error:",
+      "line 1",
+      "[21 lines left out]",
+      "line 62",
+      "line 100",
+      "panic: no profile named prod",
+    ])
+    const token = `glpat-${"x".repeat(20)}`
+    expect((await stopped(`profile prod\r\nsigning in with ${token}\r\n`, "SIGKILL")).message).toBe(
+      "The cloud credential plugin stopped on SIGKILL. It last wrote to standard error:\nprofile prod\nsigning in with [REDACTED]",
+    )
+    expect((await stopped("\n")).message).toBe(
+      "The cloud credential plugin stopped with exit code 2.",
+    )
+  })
+
   it("refuses a fresh process that describes other levels or names than the first", async () => {
     const error = await withProvider(
       { signOut: answers({}) },
@@ -588,6 +624,29 @@ describe("the secret rules", () => {
           error: new PluginProtocolViolation({
             plugin: "test",
             message: `a line near ${RETURNED_SECRET}`,
+          }),
+        },
+      },
+    )
+    expect(quotesNoSecret(error)).toMatchObject({
+      kind: "providerFailed",
+      message:
+        "The cloud credential plugin failed, and what it said held a secret, so the app does not show it.",
+    })
+  })
+
+  it("does not show what a plugin that stopped wrote, when it holds a secret it knows", async () => {
+    const error = await withProvider(
+      { env: answers({ values: [value("CLOUD_TOKEN", RETURNED_SECRET, { sensitive: true })] }) },
+      (provider) =>
+        Effect.andThen(provider.env, failureOf(provider.targets("account", Option.none()))),
+      {
+        transportFails: {
+          method: "targets",
+          error: new PluginExited({
+            plugin: "test",
+            code: 1,
+            stderr: `token ${RETURNED_SECRET} was refused\n`,
           }),
         },
       },
