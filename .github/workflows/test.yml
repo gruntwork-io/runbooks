@@ -44,6 +44,9 @@ jobs:
         uses: jdx/mise-action@b44d12e7d0d8ee7461bb893e1b1993500433185b # v5.2.7
         with:
           install_args: bun
+          # install_args gives this cache a key of its own, saved in each pull
+          # request's scope (94 MiB on #1062) to spare a bun download.
+          cache: false
 
       - name: Decide
         id: decide
@@ -92,6 +95,9 @@ jobs:
         uses: jdx/mise-action@b44d12e7d0d8ee7461bb893e1b1993500433185b # v5.2.7
         with:
           install_args: bun
+          # install_args gives this cache a key of its own, saved in each pull
+          # request's scope (94 MiB on #1062) to spare a bun download.
+          cache: false
 
       - name: Cancel the runs below
         env:
