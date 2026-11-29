@@ -171,6 +171,22 @@ const hidden = () => pages().map((each) => each.hasAttribute("hidden"))
 const bar = () => screen.getByRole("navigation", { name: "Part bar" })
 const position = () => bar().querySelector(".page-position")?.textContent
 
+/** Each scroll asked of an element, as its id and options, while `during` runs. */
+async function scrolls(during: () => Promise<void> | void) {
+  const asked: Array<readonly [string, unknown]> = []
+  const prototype = globalThis.window.Element.prototype
+  const own = prototype.scrollIntoView
+  prototype.scrollIntoView = function (this: Element, options?: unknown) {
+    asked.push([this.id, options])
+  }
+  try {
+    await during()
+  } finally {
+    prototype.scrollIntoView = own
+  }
+  return asked
+}
+
 describe("a runbook's pages", () => {
   it("shows one page at a time, the first at the start, every page drawn, and the content outside them with each", () => {
     page()
@@ -304,5 +320,51 @@ describe("a runbook's pages", () => {
     expect(screen.queryByRole("navigation")).toBeNull()
     expect(pages()).toEqual([])
     expect(screen.getByRole("region", { name: "One" })).toBeDefined()
+  })
+
+  it("shows the page a fragment link goes to, then scrolls to its target", async () => {
+    const user = userEvent.setup()
+    page()
+    const asked = await scrolls(() => user.click(screen.getByRole("link", { name: "To third" })))
+    expect(position()).toBe("Part 3 of 3 · Three")
+    expect(asked).toEqual([["runbook-block-third", { behavior: "smooth", block: "start" }]])
+  })
+
+  it("shows the page a link to a block's frame goes to, then scrolls the frame to the middle", async () => {
+    const user = userEvent.setup()
+    const waiting = {
+      status: { _tag: "Blocked", by: [{ _tag: "WaitingFor", block: "fourth", capability: "run" }] },
+    }
+    page(THREE, new Map([...IDLE, ["first", viewOf("first", waiting)]]))
+    const asked = await scrolls(() => user.click(screen.getByRole("link", { name: "fourth" })))
+    expect(position()).toBe("Part 3 of 3 · Three")
+    expect(asked).toEqual([["runbook-block-fourth", { behavior: "smooth", block: "center" }]])
+  })
+
+  it("shows the page of a block an agent asks to approve, once a request, and keeps focus where it is", async () => {
+    const live = page()
+    const focused = globalThis.document.activeElement
+    // One for a block on the page shown moves nothing.
+    const onShown = new Map([
+      ...IDLE,
+      ["first", viewOf("first", { approval: { block: "first", approval: "a-0", action: "run" } })],
+    ])
+    expect(await scrolls(() => act(() => live.set({ ...live.get(), blocks: onShown })))).toEqual([])
+    expect(position()).toBe("Part 1 of 3 · One")
+    const asking = new Map([
+      ...IDLE,
+      [
+        "second",
+        viewOf("second", { approval: { block: "second", approval: "a-1", action: "run" } }),
+      ],
+    ])
+    const asked = await scrolls(() => act(() => live.set({ ...live.get(), blocks: asking })))
+    expect(position()).toBe("Part 2 of 3 · Part 2")
+    expect(asked).toEqual([["runbook-block-second", { behavior: "smooth", block: "center" }]])
+    expect(globalThis.document.activeElement).toBe(focused)
+    // The same request again, as the window reads the block again, moves nothing.
+    await userEvent.setup().click(screen.getByRole("button", { name: "Previous part: One" }))
+    act(() => live.set({ ...live.get(), blocks: new Map(asking) }))
+    expect(position()).toBe("Part 1 of 3 · One")
   })
 })
