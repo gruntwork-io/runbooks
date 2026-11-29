@@ -468,6 +468,17 @@ function parseUrl(raw: string): URL {
 export const REF_LIST_MAX_CHARS = 10_000_000
 
 /**
+ * How long resolveRef waits on `git ls-remote` before giving up: 60
+ * seconds. The stall bound (gitSpawnEnv) ends only an http remote that
+ * stops sending; an ssh remote that connects and sends nothing, or a
+ * remote that sends slowly, would hold the lookup for good. A remote lists
+ * its refs in seconds: REF_LIST_MAX_CHARS at the slow link
+ * CLONE_DEADLINE_MS allows (about 3.6 MB/s) takes about 3, and a minute
+ * leaves room for an ssh handshake and a slow host.
+ */
+export const REF_LIST_DEADLINE_MS = 60_000
+
+/**
  * Uses `git ls-remote` to determine the correct ref from a combined ref/path string.
  * Tries longest match first so that a ref like "feature/foo" beats "feature".
  *
@@ -476,7 +487,8 @@ export const REF_LIST_MAX_CHARS = 10_000_000
  *
  * A failed ls-remote (auth, network, missing repo) fails with a GitError
  * carrying git's redacted stderr rather than guessing a ref, so the caller
- * can classify it as it does a failed clone.
+ * can classify it as it does a failed clone. One still running at
+ * REF_LIST_DEADLINE_MS is stopped, and fails with a GitError saying so.
  */
 export const resolveRef = (
   cloneURL: string,
@@ -522,7 +534,20 @@ export const resolveRef = (
         })
         const drained = yield* drainOutput(bounded)
         return { ...drained, code: yield* proc.exitCode }
-      }),
+      }).pipe(
+        // Ending the scope stops git.
+        Effect.timeoutOrElse({
+          duration: REF_LIST_DEADLINE_MS,
+          orElse: () =>
+            Effect.fail(
+              new GitError({
+                command: "git ls-remote",
+                stderr: `the remote did not list its branches and tags within ${REF_LIST_DEADLINE_MS / 1000} seconds`,
+                exitCode: 1,
+              }),
+            ),
+        }),
+      ),
     )
     if (code !== 0) {
       return yield* new GitError({
