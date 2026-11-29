@@ -20,6 +20,7 @@ import path from "node:path"
 import { Effect, Layer, Result } from "effect"
 import type { RenderError } from "@runbooks/core/errors"
 import { BoilerplateRenderer } from "@runbooks/core/services/BoilerplateRenderer"
+import { ProcessSpawner } from "@runbooks/core/services/ProcessSpawner"
 import { WasmRuntime, type WasmRuntimeShape } from "@runbooks/core/services/WasmRuntime"
 import { ChildProcessSpawnerLive } from "../../layers/ChildProcessSpawner.ts"
 import { NodeFileSystemLive } from "../../layers/NodeFileSystem.ts"
@@ -41,9 +42,34 @@ const noWasm: WasmRuntimeShape = {
   isReady: Effect.succeed(false),
 }
 
+/**
+ * The real spawner, with every proxy at a closed port: a template the CLI
+ * would fetch, were the check to let one through, fails without the network.
+ */
+const offlineSpawner = Layer.effect(
+  ProcessSpawner,
+  Effect.gen(function* () {
+    const real = yield* ProcessSpawner
+    const offline = {
+      ...Object.fromEntries(
+        ["https_proxy", "HTTPS_PROXY", "http_proxy", "HTTP_PROXY", "ALL_PROXY", "all_proxy"].map(
+          (name) => [name, "http://127.0.0.1:9"],
+        ),
+      ),
+      GIT_TERMINAL_PROMPT: "0",
+      AWS_EC2_METADATA_DISABLED: "true",
+      GCE_METADATA_HOST: "127.0.0.1:9",
+    }
+    return ProcessSpawner.of({
+      spawn: (command, args, options) =>
+        real.spawn(command, args, { ...options, env: { ...process.env, ...offline } }),
+    })
+  }),
+).pipe(Layer.provide(ChildProcessSpawnerLive))
+
 const renderer = wasmBoilerplate(BINARY).pipe(
   Layer.provide(
-    Layer.mergeAll(NodeFileSystemLive, ChildProcessSpawnerLive, Layer.succeed(WasmRuntime, noWasm)),
+    Layer.mergeAll(NodeFileSystemLive, offlineSpawner, Layer.succeed(WasmRuntime, noWasm)),
   ),
 )
 
@@ -84,7 +110,9 @@ async function render(
 ): Promise<Rendered> {
   if (!existsSync(BINARY))
     throw new Error(`${BINARY} is missing: run \`just fetch-boilerplate\` before these tests.`)
-  const root = mkdtempSync(path.join(os.tmpdir(), "boilerplate-cli-"))
+  // A `.` in the folder's path, as a home folder's may hold: a template-url
+  // from `{{ templateFolder }}` is local whatever the folder is called.
+  const root = mkdtempSync(path.join(os.tmpdir(), "boilerplate.cli-"))
   roots.push(root)
   const template = path.join(root, "template")
   for (const [file, text] of Object.entries(typeof files === "function" ? files(root) : files)) {
@@ -223,17 +251,64 @@ describe("the cold render, against the vendored boilerplate CLI", () => {
       expect([existsSync(out), existsSync(path.join(root, "escaped"))]).toEqual([false, false])
     })
 
-    it("refuses a remote dependency, whose own dependencies it cannot read, before fetching it", async () => {
-      const files = withDependency("./src")
+    /**
+     * `withDependency`'s template, writing into `./src`, with its dependency
+     * rendered from `url`, and a copy of `dep` inside the template's folder too.
+     */
+    const fromUrl = (url: string) => {
+      const files = withDependency("./src", {
+        "parts/dep/boilerplate.yml": "variables: []\n",
+        "parts/dep/d.txt": "d\n",
+      })
       files["boilerplate.yml"] = files["boilerplate.yml"].replace(
         '"{{ templateFolder }}/../dep"',
-        '"git::https://example.invalid/templates.git//dep?ref=v1"',
+        JSON.stringify(url),
       )
-      const { out, result } = await render(files)
+      return files
+    }
+
+    // The CLI fetches each of these (probed offline through a closed proxy:
+    // a clone, a Bitbucket API lookup, an S3 or a GCS request). Its own
+    // dependencies cannot be read before it is fetched.
+    it.each([
+      ["git::https://example.invalid/templates.git//dep?ref=v1", "a forced getter"],
+      ["git::parts/dep", "a forced getter, cloning a folder inside the template's"],
+      ["github.com/gruntwork-io/no-such-template-xyz", "GitHub"],
+      ["gitlab.com/x/y", "GitLab"],
+      ["bitbucket.org/x/y", "Bitbucket"],
+      ["x.s3.amazonaws.com/y", "S3"],
+      ["../x.s3.amazonaws.com/y", "S3, after a `..`"],
+      ["sub/www.googleapis.com/storage/v1/b/o", "GCS, after a plain folder name"],
+      [
+        "{{ templateFolder }}/../www.googleapis.com/storage/v1/b/o",
+        "GCS, from the template's folder",
+      ],
+    ])("refuses %p, which the CLI fetches (%s), before fetching it", async (url) => {
+      const { out, result } = await render(fromUrl(url))
       expect(Result.isFailure(result)).toBe(true)
-      if (Result.isFailure(result)) expect(result.failure.message).toContain("is fetched from")
+      if (Result.isFailure(result)) {
+        expect(result.failure.message).toContain(`renders "${url}"`)
+        expect(result.failure.message).toContain('"{{ templateFolder }}/shared"')
+      }
       expect(existsSync(out)).toBe(false)
     })
+
+    it("refuses an absolute template-url outside the template's folder that the CLI fetches", async () => {
+      const { out, result } = await render((root) =>
+        fromUrl(`${root}/www.googleapis.com/storage/v1/b/o`),
+      )
+      expect(Result.isFailure(result)).toBe(true)
+      expect(existsSync(out)).toBe(false)
+    })
+
+    it.each(["{{ templateFolder }}/../dep", "../dep", "./parts/dep", "parts/dep"])(
+      "renders a local dependency written %p",
+      async (url) => {
+        const { out, result } = await render(fromUrl(url))
+        if (Result.isFailure(result)) throw new Error(result.failure.message)
+        expect(filesIn(out)["src/d.txt"]).toBe("d\n")
+      },
+    )
 
     it.each([
       ["./src", "src/d.txt"],

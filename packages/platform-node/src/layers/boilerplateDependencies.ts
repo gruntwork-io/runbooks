@@ -12,8 +12,8 @@
  * `{{ outputFolder }}`, `{{ templateFolder }}`, a value by name
  * (`{{ .Name }}`, in the template's own config, from the values the render
  * was given) and a `for_each` item (`{{ .__each__ }}`). Anything else, and a
- * remote dependency, whose own dependencies cannot be read before it is
- * fetched, is refused, with the reason.
+ * template-url the CLI may fetch, whose own dependencies cannot be read
+ * before it is fetched, is refused, with the reason.
  */
 import path from "node:path"
 import { Effect } from "effect"
@@ -27,8 +27,30 @@ const MAX_DEPTH = 16
 /** One template action, `{{ ... }}`, with its trim markers. */
 const ACTION = /\{\{-?\s*([^{}]*?)\s*-?\}\}/g
 
-/** `name::url`, `scheme://`, or `user@host:path`: a template the CLI fetches. */
-const REMOTE = /::|:\/\/|^[\w.-]+@[\w.-]+:/
+/**
+ * A folder name in a template-url that no go-getter detector reads as
+ * remote: `.`, `..`, or a name with no `.` or `:`. The CLI (v0.17.1,
+ * go-getter v1.8.10) fetches more than `x::`, `scheme://` and `git@host:`:
+ * `github.com/x/y`, `x.s3.amazonaws.com/y`, `../x.s3.amazonaws.com/y`, and a
+ * path holding `www.googleapis.com/storage/` anywhere, absolute ones too.
+ * Each detector needs a `.` or a `:` in a folder name.
+ */
+const LOCAL_PART = /^(?:\.\.?|[^.:]*)$/
+
+/**
+ * Whether the CLI reads `url`, filled in, as a local folder. The template's
+ * own folder, which Runbooks chose, may hold any name; each folder name the
+ * config adds may not hold a `.` or a `:`.
+ */
+function isLocal(url: string, templateFolder: string): boolean {
+  const added =
+    url === templateFolder
+      ? ""
+      : url.startsWith(`${templateFolder}/`)
+        ? url.slice(templateFolder.length + 1)
+        : url
+  return added.split("/").every((part) => LOCAL_PART.test(part))
+}
 
 /** What one template's config is filled in with. */
 interface Scope {
@@ -155,9 +177,9 @@ export const checkDependencies = (
             return yield* refused(
               `${of} renders "${url}", which Runbooks cannot check before rendering.`,
             )
-          if (REMOTE.test(from))
+          if (!isLocal(from, scope.templateFolder))
             return yield* refused(
-              `${of} is fetched from ${from}. Runbooks renders only local templates, whose dependencies it can check before rendering.`,
+              `${of} renders "${url}", which the boilerplate CLI may fetch from elsewhere. Runbooks renders only local templates, whose dependencies it can check before rendering: write the template-url from {{ templateFolder }}, as "{{ templateFolder }}/shared", or as a relative path whose folder names hold no "." or ":", as "./shared".`,
             )
           // A dependency's config is filled in with its own variables, which
           // the check does not resolve, so a value by name stops at the top.
