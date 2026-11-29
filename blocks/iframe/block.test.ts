@@ -151,7 +151,7 @@ describe("Iframe", () => {
 
   it("refuses a path in assets/ that names no file below it", async () => {
     const below =
-      "the `src` prop of <Iframe>: a path in assets/ names a file below it as written, with no empty, `.` or `..` part, no backslash and no tab, newline or trailing space, such as ./assets/site/index.html"
+      "the `src` prop of <Iframe>: a path in assets/ names a file below it as written: no empty, `.` or `..` part, no backslash, no `%` that starts no character, and no tab, newline or trailing space, such as ./assets/site/index.html"
     for (const src of [
       "./assets/",
       "./assets/../secret.txt",
@@ -163,11 +163,9 @@ describe("Iframe", () => {
       "./assets/site%5Cindex.html",
       "./assets/site/index.html ",
       "./assets/site/in&#9;dex.html",
+      "./assets/%E0%A4%A",
     ])
       expect(await refusals(`src="${src}"`)).toEqual([below])
-    expect(await refusals('src="./assets/%E0%A4%A"')).toEqual([
-      "the `src` prop of <Iframe>: it has a `%` that starts no character",
-    ])
   })
 
   it("takes no value in its src, so a form or an output cannot choose the page", async () => {

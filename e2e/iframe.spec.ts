@@ -5,9 +5,8 @@
  * it comes from, and its Load gate holds the page back until a click. A
  * site's Open in browser goes to the OS, through main. A loaded page is a
  * guest in the web partition, which main vets and hardens: e2e/embeds.spec.ts
- * checks those guests. A page from the assets folder says this version
- * can't show it, until the frame gives a view an asset's URL (request
- * R-asset).
+ * checks those guests. A page from the assets folder loads at the URL
+ * the frame makes for the runbook's session, in the local partition.
  *
  * The old app's checks, from electron/e2e/iframe.spec.ts: the gate before
  * the page loads, the location in the title bar, Reload once loaded, and
@@ -77,20 +76,44 @@ test.describe("Iframe in the window", () => {
     await expect(page.locator("webview, iframe")).toHaveCount(0)
   })
 
-  test("pages: a page from the assets folder shows its path, and says this version can't show it", async ({
+  test("pages: a page from the assets folder shows its path, and Load page draws it from the runbook's session in the local partition", async ({
     launch,
   }) => {
-    const { page } = await launch({ args: [testdata("pages")] })
+    const { app, page } = await launch({ args: [testdata("pages")] })
     const local = blockOf(page, "local")
     await expect(local.getByText("Local site", { exact: true })).toBeVisible()
     await expect(local.getByTestId("iframe-location")).toHaveText("./assets/site/index.html")
-    await expect(
-      local.getByText(
-        "This version of Runbooks can't show a page from the runbook's assets folder.",
-      ),
-    ).toBeVisible()
-    await expect(local.getByRole("button", { name: "Load page" })).toHaveCount(0)
     await expect(local.getByRole("link", { name: "Open in browser" })).toHaveCount(0)
+    await local.getByRole("button", { name: "Load page" }).click()
+
+    // Its host is the session's id, whose runbook main serves the page from.
+    const frame = local.locator("webview")
+    await expect(frame).toHaveAttribute(
+      "src",
+      /^runbook-asset:\/\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\/site\/index\.html$/,
+    )
+    await expect(frame).toHaveAttribute("title", "Local site")
+    await expect(frame).toHaveCSS("height", "260px")
+    const src = (await frame.getAttribute("src")) ?? ""
+    await expect
+      .poll(() =>
+        readFromMain(
+          app,
+          async ({ session, webContents }, shown) => {
+            const guest = webContents
+              .getAllWebContents()
+              .find((contents) => contents.getType() === "webview")
+            if (guest === undefined || guest.getURL() !== shown) return "no guest yet"
+            const status = (await guest.executeJavaScript(
+              'document.getElementById("status")?.textContent',
+            )) as string
+            const partition = guest.session === session.fromPartition("persist:embed-local")
+            return `${status} ${partition ? "local" : "not local"}`
+          },
+          src,
+        ),
+      )
+      .toBe("The script ran. local")
   })
 
   test("pages: Load page draws the page in a guest at its height, and Reload draws it in a new one", async ({

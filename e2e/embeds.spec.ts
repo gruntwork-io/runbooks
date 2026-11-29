@@ -19,10 +19,9 @@
  *   take the keyboard focus.
  *
  * The site is a server of the test's own on 127.0.0.1, which records each
- * path it is asked for. The window's page makes the vetting's other
+ * path it is asked for. The local page is the runbook's own Iframe of a page
+ * in its assets/ folder. The window's page makes the vetting's other
  * attaches itself, as a page with a bug, or one a script took over, could.
- * Until the frame gives a view an asset's URL (request R-asset), so does
- * the local page's.
  *
  * Runs against the build in app-out/: `just app-test-e2e` builds it first.
  */
@@ -100,6 +99,8 @@ function embedsRunbook(testInfo: TestInfo, origin: string): string {
       "</Inputs>",
       "",
       `<Iframe id="site" src="${origin}/page" title="A site" />`,
+      "",
+      '<Iframe id="local" src="./assets/site/index.html" title="A local page" />',
       "",
     ].join("\n"),
   )
@@ -231,8 +232,11 @@ test.describe("embedded pages", () => {
     launch,
   }, testInfo) => {
     await withSite(launch, testInfo, async ({ app, page }) => {
+      // The block's view loads it at the URL the frame makes for the session.
       const local = `runbook-asset://${await sessionHost(page)}/site/index.html`
-      await addWebview(page, { src: local })
+      const block = page.locator("#runbook-block-local")
+      await block.getByRole("button", { name: "Load page" }).click()
+      await expect(block.locator("webview")).toHaveAttribute("src", local)
       await expect
         .poll(() =>
           inGuest(app, local, 'document.getElementById("status").textContent').catch(() => ""),

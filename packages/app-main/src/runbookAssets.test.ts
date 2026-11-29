@@ -3,10 +3,12 @@ import * as fs from "node:fs"
 import * as os from "node:os"
 import * as path from "node:path"
 import { Effect } from "effect"
+import { ASSET_SCHEME as CORE_ASSET_SCHEME, assetUrl } from "@runbooks/core/document/assetUrl"
 import { makeInProcessClient } from "@runbooks/core/inProcess"
 import { testSessionCipher } from "@runbooks/core/test-utils/TestSessionCipher"
 import { NodeFileSystemLive } from "@runbooks/platform-node/layers/NodeFileSystem"
 import { appEngine } from "./engine.ts"
+import { embedPartitionFor, LOCAL_EMBED_PARTITION } from "./embeds.ts"
 import {
   pageAssetType,
   runbookAsset,
@@ -15,6 +17,7 @@ import {
   sessionRunbook,
   windowAssetType,
 } from "./runbookAssets.ts"
+import { ASSET_SCHEME } from "./schemes.ts"
 
 // Layout, under a realpath'd temp root (macOS' /var is a symlink):
 //   outside/secret.txt
@@ -162,6 +165,23 @@ describe("runbookAsset", () => {
     expect(new URL("http://12345678-1234-1234-1234-123456789012/").hostname).toBe(
       "12345678-1234-1234-1234-123456789012",
     )
+  })
+})
+
+describe("the URL the window makes for an asset", () => {
+  it("is one main serves, and one only a local page's guest loads", async () => {
+    // schemes.ts imports nothing, so the scheme is written twice: here they meet.
+    expect(ASSET_SCHEME).toBe(CORE_ASSET_SCHEME)
+    const url = assetUrl("./assets/my%20image.png", HOST)
+    expect(url).toBe(`runbook-asset://${HOST}/my%20image.png`)
+    const runbookOf: SessionRunbook = (host) =>
+      Effect.succeed(host === HOST ? path.join(work, "runbook.mdx") : undefined)
+    expect(
+      await Effect.runPromise(
+        runbookAsset(url ?? "", runbookOf).pipe(Effect.provide(NodeFileSystemLive)),
+      ),
+    ).toBe(path.join(work, "assets", "my image.png"))
+    expect(embedPartitionFor(url ?? "")).toBe(LOCAL_EMBED_PARTITION)
   })
 })
 

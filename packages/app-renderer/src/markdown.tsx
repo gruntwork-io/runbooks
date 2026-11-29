@@ -13,7 +13,7 @@
  *   fragment in the document (`linkTarget`). Any other shows its text and
  *   its URL.
  * - An image, and an `<img>`, `<video>`, `<audio>` or `<source>`, whose URL
- *   names a file in the runbook's assets/ folder (`assetUrl`) is created with
+ *   names a file in the runbook's assets/ folder (the core's `assetUrl`) is created with
  *   that file's `runbook-asset:` URL, which main serves through its path
  *   guard, and only the props `MEDIA_PROPS` names. Any other shows its alt
  *   text and URL as text, and loads nothing: a remote URL, a path outside
@@ -31,7 +31,7 @@
  */
 import { Option, Schema } from "effect"
 import { createElement, Fragment, type Key, type ReactNode } from "react"
-import { type DocumentView, MarkdownPart } from "@runbooks/core/protocol"
+import { assetUrl, type DocumentView, MarkdownPart } from "@runbooks/core/protocol"
 import { BlockFrame } from "./frame.tsx"
 
 type TreeNode = DocumentView["tree"]
@@ -98,41 +98,6 @@ const MEDIA_PROPS: ReadonlyMap<string, ReadonlyMap<string, string>> = new Map([
   ],
   ["source", new Map()],
 ])
-
-/** The scheme main serves the open runbook's assets/ from (packages/app-main/src/runbookAssets.ts). */
-const ASSET_SCHEME = "runbook-asset"
-
-/** How a URL that names a file in the runbook's assets/ folder starts. */
-const IN_ASSETS = /^(?:\.\/)?assets\//
-
-/**
- * The `runbook-asset:` URL of the file `url` names in the assets/ folder of
- * the runbook that `session` has open, or undefined when it names none.
- * `./assets/a.png` and `assets/a.png` name assets/a.png. A path that,
- * percent-decoded, has an empty, `.` or `..` part or a backslash names
- * none, and so does one the URL parser would read as another path (it
- * drops a tab or a newline, and trailing spaces), so the URL names the file
- * as written. Its host is the session's id, and its query or fragment is
- * kept.
- */
-export function assetUrl(url: string, session: string): string | undefined {
-  const prefix = IN_ASSETS.exec(url)
-  if (prefix === null) return undefined
-  const rest = url.slice(prefix[0].length)
-  const asset = `${ASSET_SCHEME}://${session}/${rest}`
-  let decoded: string
-  let parsed: string
-  try {
-    decoded = decodeURIComponent(rest.split(/[?#]/, 1)[0] ?? "")
-    parsed = decodeURIComponent(URL.parse(asset)?.pathname ?? "")
-  } catch {
-    return undefined
-  }
-  if (decoded.includes("\\") || parsed !== `/${decoded}`) return undefined
-  if (decoded.split("/").some((part) => part === "" || part === "." || part === ".."))
-    return undefined
-  return asset
-}
 
 /** The elements the walk shows as more than their children. */
 const KNOWN_ELEMENTS: ReadonlySet<string> = new Set([...ELEMENTS, ...MEDIA.keys(), "a"])

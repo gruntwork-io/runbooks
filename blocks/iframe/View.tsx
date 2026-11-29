@@ -26,22 +26,18 @@ export function IframeView({
 }: {
   readonly props: IframeProps
   /**
-   * The URL main serves a file in the runbook's assets folder at, given
-   * its `./assets/` path, or nothing for a path it serves no file at: the
-   * window's `assetUrl` for the block's session.
-   *
-   * Special case: optional because the frame passes a view no session and
-   * no way to make an asset's URL (the Iframe row's request R-asset, which
-   * adds this to every view's props). Without it, a page from the assets
-   * folder says it can't be shown.
+   * The URL main serves a file in the runbook's assets folder at, for the
+   * block's session, given its `./assets/` path: `blocks/views.ts`'s
+   * `ViewProps.assetUrl`. The block checks `src` with the same rule, so it
+   * gives one for every page the block takes.
    */
-  readonly assetUrl?: (url: string) => string | undefined
+  readonly assetUrl: (url: string) => string | undefined
 }) {
   const [loaded, setLoaded] = useState(false)
   // Each reload mounts a new guest, which loads `src` again.
   const [loads, setLoads] = useState(0)
   const source = props.src
-  const url = source.kind === "web" ? source.url : assetUrl?.(source.src)
+  const url = source.kind === "web" ? source.url : assetUrl(source.src)
   const named = props.title !== undefined && props.title !== ""
   return (
     <div className="mb-5 overflow-hidden rounded-md border border-zinc-300">
@@ -83,7 +79,7 @@ export function IframeView({
       </div>
       {url === undefined ? (
         <p className="m-0 px-6 py-8 text-center text-sm text-zinc-600">
-          This version of Runbooks can&apos;t show a page from the runbook&apos;s assets folder.
+          Runbooks serves no file at this path in the runbook&apos;s assets folder.
         </p>
       ) : loaded ? (
         // A page that sets no background expects a white one. A webview

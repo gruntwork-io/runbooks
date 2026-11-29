@@ -8,10 +8,6 @@ The `<Iframe>` block shows a web page in your runbook. It can show an external s
 
 The page doesn't load when the runbook opens. The block shows a **Load page** button, so a runbook can't run its author's scripts until you ask for it.
 
-<Aside type="caution">
-This version of Runbooks doesn't show a page from the `assets/` folder yet: the block says so in its place. External sites load.
-</Aside>
-
 ## Basic usage
 
 Show an external site:
@@ -33,7 +29,7 @@ Show a page from the runbook's `assets/` folder:
 - `src` (string): the page to load, as written. It is one of:
   - an `https://` URL;
   - an `http://` URL on `localhost` or `127.0.0.1`, such as a local dev server;
-  - a path that starts with `./assets/`, for a file in the runbook's `assets/` folder. The path names a file below `assets/` as written: no empty, `.` or `..` part (`%2e` counts), no backslash, and no tab, newline or trailing space.
+  - a path that starts with `./assets/`, for a file in the runbook's `assets/` folder. The path names a file below `assets/` as written: no empty, `.` or `..` part (`%2e` counts), no backslash, no `%` that starts no character, and no tab, newline or trailing space.
 
   Anything else is a configuration error, which shows in the block's place. So is a `{{ }}` in `src`: a form's value or a block's output can't choose the page.
 

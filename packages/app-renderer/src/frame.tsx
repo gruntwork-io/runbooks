@@ -66,14 +66,15 @@
 import { Effect, type Schema } from "effect"
 import { createContext, Fragment, type ReactNode, useContext, useState } from "react"
 import { type Hidden, type View, type ViewRequest, views } from "@runbooks/blocks/views"
-import type {
-  BlockAction,
-  BlockView,
-  DocumentBlock,
-  Instruction,
-  LogPage,
-  OutputView,
-  ShownView,
+import {
+  assetUrl,
+  type BlockAction,
+  type BlockView,
+  type DocumentBlock,
+  type Instruction,
+  type LogPage,
+  type OutputView,
+  type ShownView,
 } from "@runbooks/core/protocol"
 import { ApprovalRequest } from "./approvalRequest.tsx"
 import { AuthView } from "./authView.tsx"
@@ -596,6 +597,7 @@ function Body({
   readonly children: ReactNode
 }) {
   const Own = useContext(ViewsContext)[block.block]
+  const assetOf = (url: string) => assetUrl(url, session)
   // A display or credential block's own view is its whole body.
   if (
     Own !== undefined &&
@@ -610,6 +612,7 @@ function Body({
           status={view?.status}
           act={act}
           hidden={hidden}
+          assetUrl={assetOf}
         >
           {children}
         </Own>
@@ -629,6 +632,7 @@ function Body({
         status={view?.status}
         act={act}
         hidden={hidden}
+        assetUrl={assetOf}
         {...(block.class !== "form" || view?.fields === undefined ? {} : { fields: view.fields })}
         {...(view?.folders === undefined ? {} : { folders: view.folders })}
       >

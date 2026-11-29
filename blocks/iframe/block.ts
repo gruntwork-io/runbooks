@@ -20,6 +20,7 @@
  */
 import { Schema, SchemaGetter } from "effect"
 import { defineDisplay } from "@runbooks/blocks-core/contract"
+import { assetPath } from "@runbooks/core/document/assetUrl"
 
 /** The plain-http hosts a frame may load: their traffic never leaves the machine. */
 const LOOPBACK_HOSTS: ReadonlySet<string> = new Set(["localhost", "127.0.0.1"])
@@ -51,26 +52,12 @@ export type FrameSource = typeof FrameSource.Type
 function srcProblem(src: string): string | undefined {
   if (src.includes("{{"))
     return "it is a URL or a path as written, and can't read a value: write the page's address in full"
-  if (src.startsWith(IN_ASSETS)) {
-    // The window's rule for an asset's URL (assetUrl in
-    // packages/app-renderer/src/markdown.tsx), so a page the block takes is
-    // one the window serves: percent-decoded, the path has no empty part
-    // and no backslash, and the URL parser reads it as written. The parser
-    // drops a tab, a newline and trailing spaces, and resolves a `.` or `..`
-    // part, `%2e` too, so a path with one does not read as written.
-    const rest = src.slice(IN_ASSETS.length)
-    let path: string
-    let parsed: string
-    try {
-      path = decodeURIComponent(rest.split(/[?#]/, 1)[0] ?? "")
-      parsed = decodeURIComponent(URL.parse(`runbook-asset://session/${rest}`)?.pathname ?? "")
-    } catch {
-      return "it has a `%` that starts no character"
-    }
-    return path.includes("\\") || parsed !== `/${path}` || path.split("/").includes("")
-      ? "a path in assets/ names a file below it as written, with no empty, `.` or `..` part, no backslash and no tab, newline or trailing space, such as ./assets/site/index.html"
+  // The rule the window makes an asset's URL by, so a page the block takes is
+  // one its view gets a URL for (`ViewProps.assetUrl`).
+  if (src.startsWith(IN_ASSETS))
+    return assetPath(src) === undefined
+      ? "a path in assets/ names a file below it as written: no empty, `.` or `..` part, no backslash, no `%` that starts no character, and no tab, newline or trailing space, such as ./assets/site/index.html"
       : undefined
-  }
   const url = URL.parse(src)
   return url !== null &&
     (url.protocol === "https:" || (url.protocol === "http:" && LOOPBACK_HOSTS.has(url.hostname)))

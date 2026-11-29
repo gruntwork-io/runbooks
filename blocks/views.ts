@@ -95,6 +95,15 @@ export interface ViewProps<P> {
   /** A form's folders (`FormBlock.folders`), once the engine listed them. */
   readonly folders?: FolderView
   /**
+   * The URL main serves the file `url` names in the runbook's assets/
+   * folder at, for the block's session, or undefined when it names none:
+   * the core's `assetUrl` (packages/core/src/document/assetUrl.ts),
+   * bound to the session by the frame. A block that takes a path in
+   * assets/ checks it with the same rule (`assetPath`), so its view gets a
+   * URL for each path its props hold.
+   */
+  readonly assetUrl: (url: string) => string | undefined
+  /**
    * The block's markdown children, rendered. The frame draws them only
    * through the view, which draws them where it chooses, or not at all,
    * except in instruction mode, where a task's or a credential block's view
