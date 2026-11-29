@@ -1,0 +1,37 @@
+# Misconfigured chapters
+
+Every Chapter needs a title, with text in it, and is written at the top of
+the runbook. A misconfigured one shows its error in its place, and its
+content under it.
+
+<Chapter id="untitled">
+
+This chapter has no title.
+
+</Chapter>
+
+<Chapter id="blank" title="   ">
+
+This chapter's title holds no text.
+
+</Chapter>
+
+<Chapter id="numbered" title={2}>
+
+This chapter's title is a number, not text.
+
+</Chapter>
+
+<Chapter id="fine" title="Fine">
+
+The runbook's other chapters still work.
+
+<Command id="still_runs" command='echo "still runs"' />
+
+<Chapter id="nested" title="Nested">
+
+A chapter inside another chapter.
+
+</Chapter>
+
+</Chapter>

@@ -1,0 +1,23 @@
+version: 1
+settings:
+  use_temp_working_dir: true
+  timeout: 1m
+tests:
+  - name: misconfigured
+    steps:
+      - block: untitled
+        expect: config_error
+        error_contains: "<Chapter> needs the `title` prop."
+      - block: blank
+        expect: config_error
+        error_contains: "the `title` prop of <Chapter>: it holds no text"
+      - block: numbered
+        expect: config_error
+        error_contains: "the `title` prop of <Chapter>: Expected string"
+      - block: fine
+        expect: success
+      - block: still_runs
+        expect: success
+      - block: nested
+        expect: config_error
+        error_contains: "A <Chapter> must be at the top level of the runbook, not inside another block or chapter."
