@@ -138,7 +138,7 @@ describe("wasmBoilerplate's renderTemplate", () => {
     }
   })
 
-  it("never logs variable values", async () => {
+  it("writes nothing to stdout, a value least of all: the MCP server's transport is stdout", async () => {
     const files: Record<string, string> = {}
     const { spawner, renderer } = makeRenderer(files)
     const log = spyOn(console, "log")
@@ -157,9 +157,10 @@ describe("wasmBoilerplate's renderTemplate", () => {
       spawner.processes[0]!.finish(0)
       await render
 
-      // ...but never main-process stdout, where a sensitive input would leak.
-      const logged = JSON.stringify(log.mock.calls)
-      expect(logged).not.toContain("hunter2-s3cret")
+      // ...but never stdout, where a sensitive input would leak, and where
+      // `runbooks mcp` speaks JSON-RPC: any other line there breaks it.
+      expect(JSON.stringify(log.mock.calls)).not.toContain("hunter2-s3cret")
+      expect(log.mock.calls).toEqual([])
     } finally {
       log.mockRestore()
     }
