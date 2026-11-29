@@ -97,7 +97,8 @@ const when = defineDisplay({
 
 /**
  * Display whose `text` is the last code fence in it (`fence` children), as
- * TemplateInline's preview is, under the name `file`.
+ * TemplateInline's preview is, under the name `file`, and whose view gets
+ * `text` as written (`asWritten`), as TemplateInline's gets its template.
  */
 const snippet = defineDisplay({
   name: "Snippet",
@@ -105,6 +106,7 @@ const snippet = defineDisplay({
   class: "display",
   props: Schema.Struct({ file: Schema.optionalKey(Schema.String), text: Schema.String }),
   children: { kind: "fence", prop: "text" },
+  asWritten: ["text"],
   references: {},
   runbookFiles: () => [],
   provides: [],

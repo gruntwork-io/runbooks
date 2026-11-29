@@ -547,9 +547,10 @@ export const endWithExitCode = (exitCode: number): Stream.Stream<TaskEvent<never
 // Filling
 // ---------------------------------------------------------------------------
 //
-// The engine fills a display block's props, a block's shown props
-// (`ShownProps`), a credential block's props, and every block's title and
-// description, before a view or the block gets them. It reads the forms
+// The engine fills a display block's props (but those its `asWritten`
+// names), a block's shown props (`ShownProps`), a credential block's
+// props, and every block's title and description, before a view or the
+// block gets them. It reads the forms
 // the block's `inputsId` names, in order, then a task's own form (a
 // form's starting values until its first Submit, then each change, but a
 // credential block's props each form as of its latest Submit:
@@ -636,9 +637,9 @@ export interface Preview {
 
 /**
  * Gives the runbook nothing. Never a progress step; nothing saved. Its view
- * draws its props filled (Filling, above). It has no status, so nothing it
- * reads is waited for: a reference with no value yet shows as written
- * until it has one.
+ * draws its props filled (Filling, above), but those `asWritten` names.
+ * It has no status, so nothing it reads is waited for: a reference with no
+ * value yet shows as written until it has one.
  */
 export interface DisplayBlock<P> extends BlockBase<P> {
   readonly class: "display"
@@ -650,6 +651,12 @@ export interface DisplayBlock<P> extends BlockBase<P> {
    * from the string. Every other prop shows as text. Absent: none.
    */
   readonly markdown?: ReadonlyArray<StringPropOf<P>>
+  /**
+   * The props the engine sends its view as written, never filled, each a
+   * string prop: a template the block renders itself (`preview`), which a
+   * fill would half render, before trust too. Absent: none.
+   */
+  readonly asWritten?: ReadonlyArray<StringPropOf<P>>
   /**
    * The block is a page of the runbook, as a chapter is: its markdown
    * children are the page. With two or more pages in a runbook, the window

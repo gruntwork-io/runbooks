@@ -29,7 +29,8 @@
  *   opens it. A form never folds, nor a display block, which is never done;
  * - the body: the block's own view, when the view map has a line for it
  *   (`@runbooks/blocks/views`), or its class's default. A display block's
- *   view gets its props filled when they read a value. A form's or a
+ *   view gets its props filled when they read a value, but those its block
+ *   keeps as written (`DisplayBlock.asWritten`). A form's or a
  *   task's own view takes the place of its markdown children, which it
  *   gets and draws where it chooses, and its class's default draws below
  *   it: a form's fields and actions, a task's fields, actions, log and

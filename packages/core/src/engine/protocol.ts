@@ -597,7 +597,8 @@ export const ShownView = Schema.Struct({
   title: Schema.optionalKey(Schema.String),
   description: Schema.optionalKey(Schema.String),
   /**
-   * `DocumentBlock.props`, filled: a display block's every prop, another
+   * `DocumentBlock.props`, filled: a display block's every prop, but those
+   * it keeps as written (`DisplayBlock.asWritten`), which stay so; another
    * block's shown props (`ShownProps`), each encoded with its own schema:
    * what its view draws in their place. Absent for a block whose props
    * show nothing that reads a value.
