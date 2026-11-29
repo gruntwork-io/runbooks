@@ -37,7 +37,7 @@ import { drainOutput, ProcessSpawner } from "@runbooks/core/services/ProcessSpaw
 import type { SpawnedProcess } from "@runbooks/core/services/ProcessSpawner"
 import { WasmRuntime } from "@runbooks/core/services/WasmRuntime"
 import { RenderError } from "@runbooks/core/errors"
-import { checkDependencies } from "./boilerplateDependencies.ts"
+import { checkWrites } from "./boilerplateWrites.ts"
 
 // ---------------------------------------------------------------------------
 // Subprocess-backed renderTemplate
@@ -258,8 +258,8 @@ export const wasmBoilerplate = (binary: string) =>
           variables: Record<string, unknown>,
         ) =>
           Effect.gen(function* () {
-            // Before anything is written: every dependency writes inside the output folder.
-            yield* checkDependencies(fs, templateDir, outputDir, variables)
+            // Before anything is written: everything the CLI writes stays inside the output folder.
+            yield* checkWrites(fs, templateDir, outputDir, variables)
             // Ensure output root exists so boilerplate doesn't trip on it.
             yield* fs.mkdir(outputDir, { recursive: true }).pipe(
               Effect.mapError(
