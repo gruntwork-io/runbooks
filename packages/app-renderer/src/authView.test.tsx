@@ -187,7 +187,7 @@ describe("the common auth view", () => {
       Array.from(screen.getByLabelText(/^Profile/).querySelectorAll("option"), (o) => o.value),
     ).toEqual(["dev", "prod"])
     await userEvent.setup().click(screen.getByRole("tab", { name: "Static Credentials" }))
-    expect(screen.getByLabelText("Default Region")).toHaveProperty("value", "eu-west-1")
+    expect(screen.getByLabelText("Default Region (optional)")).toHaveProperty("value", "eu-west-1")
     expect(screen.getByLabelText(/Secret Access Key/)).toHaveProperty("type", "password")
     await userEvent.setup().click(screen.getByRole("tab", { name: "AWS SSO" }))
     expect(screen.getByText("AWS SSO can't be used: No browser.")).toBeDefined()
@@ -220,6 +220,33 @@ describe("the common auth view", () => {
     expect(document.body.innerHTML).not.toContain("typed-secret-9c2e")
   })
 
+  it("marks a field the method signs in without as optional, and no required field or field of a oneOf group", () => {
+    const key = {
+      name: "key",
+      label: "Key",
+      fields: [
+        { name: "json", label: "Key JSON", required: false, secret: true },
+        { name: "file", label: "Key file", required: false, secret: false },
+        { name: "project", label: "Project ID", required: false, secret: false },
+        { name: "account", label: "Account", required: true, secret: false },
+      ],
+      oneOf: [["json", "file"]],
+      defaults: {},
+    }
+    drawn({ _tag: "SignedOut", methods: [key] })
+    const labels = Array.from(document.querySelectorAll("label"), (label) => label.textContent)
+    expect(labels).toEqual(["Key JSON", "Key file", "Project ID (optional)", "Account*"])
+  })
+
+  it("offers Check again above the tabs while signed out", async () => {
+    const sent = drawn({ _tag: "SignedOut", methods: METHODS })
+    const again = screen.getByRole("button", { name: "Check again" })
+    const tabs = screen.getByRole("tablist", { name: "Sign-in methods" })
+    expect(again.compareDocumentPosition(tabs) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    await click("Check again")
+    expect(actions(sent)).toEqual(["CheckAgain"])
+  })
+
   it("reads a field's default, and sends what was typed, under the field's own name, whatever the name", async () => {
     // Names an object has from its prototype: neither is a default, and each is sent as typed.
     const odd = {
@@ -232,11 +259,11 @@ describe("the common auth view", () => {
       defaults: {},
     }
     const sent = drawn({ _tag: "SignedOut", methods: [odd], defaultMethod: "odd" })
-    expect(screen.getByLabelText("Constructor")).toHaveProperty("value", "")
-    expect(screen.getByLabelText("Proto")).toHaveProperty("value", "")
+    expect(screen.getByLabelText("Constructor (optional)")).toHaveProperty("value", "")
+    expect(screen.getByLabelText("Proto (optional)")).toHaveProperty("value", "")
     const user = userEvent.setup()
-    await user.type(screen.getByLabelText("Constructor"), "one")
-    await user.type(screen.getByLabelText("Proto"), "two")
+    await user.type(screen.getByLabelText("Constructor (optional)"), "one")
+    await user.type(screen.getByLabelText("Proto (optional)"), "two")
     await click("Sign in")
     const [request] = sent
     if (request?._tag !== "ActOnCredential" || request.action._tag !== "SignIn")
@@ -249,7 +276,7 @@ describe("the common auth view", () => {
   it("draws a field's new default once the engine sends one, and keeps what the person typed over a default", async () => {
     // A block's props fill from a form: its Submit sends the methods again, with new defaults.
     const block = lived({ _tag: "SignedOut", methods: [CREDENTIALS, SSO], defaultMethod: "sso" })
-    await userEvent.setup().type(screen.getByLabelText("SSO Region"), "eu-north-1")
+    await userEvent.setup().type(screen.getByLabelText("SSO Region (optional)"), "eu-north-1")
     block.move({
       _tag: "SignedOut",
       methods: [
@@ -265,7 +292,7 @@ describe("the common auth view", () => {
       "value",
       "https://other-org.awsapps.com/start",
     )
-    expect(screen.getByLabelText("SSO Region")).toHaveProperty("value", "eu-north-1")
+    expect(screen.getByLabelText("SSO Region (optional)")).toHaveProperty("value", "eu-north-1")
   })
 
   it("leaves a field the person left blank out of the sign-in", async () => {
@@ -273,7 +300,7 @@ describe("the common auth view", () => {
     const user = userEvent.setup()
     await user.type(screen.getByLabelText(/Access Key ID/), "AKIAEXAMPLE")
     await user.type(screen.getByLabelText(/Secret Access Key/), "typed-secret-9c2e")
-    await user.clear(screen.getByLabelText("Default Region"))
+    await user.clear(screen.getByLabelText("Default Region (optional)"))
     await click("Sign in")
     const [request] = sent
     if (request?._tag !== "ActOnCredential" || request.action._tag !== "SignIn")

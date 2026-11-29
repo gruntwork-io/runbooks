@@ -562,6 +562,15 @@
   .auth-form .form-label {
     @apply text-sm;
   }
+  .auth-form .form-optional {
+    @apply font-normal text-muted-foreground;
+  }
+  .auth-check-again {
+    @apply flex flex-wrap items-center gap-2 text-sm text-muted-foreground;
+  }
+  .auth-check-again button {
+    @apply cursor-pointer text-sm font-medium text-info hover:underline;
+  }
   .auth-form .form-required {
     @apply text-destructive;
   }
