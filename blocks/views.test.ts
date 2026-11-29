@@ -98,7 +98,13 @@ describe("a view map drawing from the props the engine sends", () => {
     return renderToStaticMarkup(
       createElement(
         Drawn,
-        { props, status: undefined, act: () => {}, hidden: { has: () => false, hide: () => {} } },
+        {
+          props,
+          markdown: {},
+          status: undefined,
+          act: () => {},
+          hidden: { has: () => false, hide: () => {} },
+        },
         "Its markdown.",
       ),
     )
