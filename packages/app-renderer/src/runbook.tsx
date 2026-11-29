@@ -12,10 +12,13 @@
  * trust prompt (`trustPrompt.tsx`) stay outside it, so the author can't
  * cover or imitate them. The containment is a style prop, set
  * through the CSSOM, so it holds whether or not the stylesheet loads.
+ *
+ * A runbook with two or more pages shows one at a time (`pages.tsx`).
  */
 import type { DocumentView, SessionSummary } from "@runbooks/core/protocol"
 import { useDocument, useEnded, useInstructionMode } from "./following.ts"
 import { Markdown, unknownParts } from "./markdown.tsx"
+import { usePages } from "./pages.tsx"
 import { place } from "./place.ts"
 import { TrustPrompt } from "./trustPrompt.tsx"
 import { WatchNotes } from "./watchNotes.tsx"
@@ -33,6 +36,7 @@ export function Runbook({
   const hidden = unknown.reduce((total, [, count]) => total + count, 0)
   const ended = useEnded()
   const instructionMode = useInstructionMode()
+  const pages = usePages(document)
   return (
     <article className="runbook">
       <h1>{document.title ?? session.name}</h1>
@@ -59,7 +63,12 @@ export function Runbook({
         </p>
       )}
       <div className="runbook-body" style={{ contain: "paint" }}>
-        <Markdown document={document} runbook={session.path} session={session.session} />
+        <Markdown
+          document={document}
+          runbook={session.path}
+          session={session.session}
+          page={pages.draw}
+        />
       </div>
     </article>
   )

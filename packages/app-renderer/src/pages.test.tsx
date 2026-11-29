@@ -1,0 +1,308 @@
+import { afterAll, afterEach, describe, expect, it } from "bun:test"
+import { Effect, Schema } from "effect"
+import type { View } from "@runbooks/blocks/views"
+import { BlockView, DocumentView, SessionSummary, type ShownView } from "@runbooks/core/protocol"
+import type { Following } from "./following.ts"
+import { type Live, makeLiveStore } from "./live.ts"
+import { makeReloadingStore } from "./reload.ts"
+import { NO_SCRIPT_FILES } from "./scriptFiles.ts"
+import { makeSettingsStore } from "./settings.ts"
+import { installDom } from "./testDom.ts"
+import { makeTrustingStore } from "./trust.ts"
+
+// A runbook's pages (pages.tsx), as the person moves between them, in a
+// jsdom page (testDom.ts).
+const uninstall = installDom()
+afterAll(uninstall)
+const { act, cleanup, render, screen, within } = await import("@testing-library/react")
+const { userEvent } = await import("@testing-library/user-event")
+const { FollowingContext } = await import("./following.ts")
+const { ViewsContext } = await import("./frame.tsx")
+const { Runbook } = await import("./runbook.tsx")
+afterEach(cleanup)
+
+type TreeNode = DocumentView["tree"]
+
+const RUNBOOK = "/work/demo/runbook.mdx"
+const SPAN = { start: { line: 3, column: 1 }, end: { line: 5, column: 3 } }
+const session = Schema.decodeUnknownSync(SessionSummary)({
+  session: "s-1",
+  name: "demo",
+  path: RUNBOOK,
+  blocks: 0,
+})
+
+const p = (...children: TreeNode[]): TreeNode => ({ type: "paragraph", children })
+const text = (value: string): TreeNode => ({ type: "text", value })
+const at = (index: number, ...children: TreeNode[]): TreeNode => ({
+  type: "block",
+  index,
+  children,
+})
+
+/** A page block, `Part`, whose noun is "part": titled, or misconfigured with `title` blank or none. */
+const part = (index: number, title: string | undefined, configured = true) => ({
+  ...(configured
+    ? { _tag: "Configured", step: false, effects: [], props: { title } }
+    : {
+        _tag: "Misconfigured",
+        errors: [
+          {
+            _tag: "ConfigError",
+            code: "badProp",
+            message: "<Part> needs the `title` prop.",
+            location: { file: RUNBOOK, span: SPAN },
+          },
+        ],
+      }),
+  index,
+  tag: "Part",
+  block: "Part",
+  class: "display",
+  span: SPAN,
+  ...(title === undefined ? {} : { title }),
+  page: { noun: "part" },
+})
+
+const task = (index: number, id: string) => ({
+  _tag: "Configured",
+  index,
+  tag: "Example",
+  block: "Example",
+  class: "task",
+  id,
+  span: SPAN,
+  step: true,
+  effects: [],
+})
+
+/**
+ * Intro text with a link to the block `third`, then three parts: "One",
+ * holding `first`; an untitled one, misconfigured, holding text and
+ * `second`; and "Three", holding `third` and `fourth`. Then text and the
+ * block `outside` after them all.
+ */
+const BLOCKS = [
+  part(0, "One"),
+  task(1, "first"),
+  part(2, undefined, false),
+  task(3, "second"),
+  part(4, "Three"),
+  task(5, "third"),
+  task(6, "fourth"),
+  task(7, "outside"),
+]
+
+/** A document of `children` at the top, and `blocks`. */
+const documentOf = (children: ReadonlyArray<TreeNode>, blocks: ReadonlyArray<unknown> = BLOCKS) =>
+  Schema.decodeUnknownSync(DocumentView)({
+    hash: `sha256:${"0".repeat(64)}`,
+    tree: { type: "root", children },
+    blocks,
+    warnings: [],
+  })
+
+const THREE = documentOf([
+  p(text("Intro. "), { type: "link", url: "#runbook-block-third", children: [text("To third")] }),
+  at(0, at(1)),
+  at(2, p(text("Untitled text.")), at(3)),
+  at(4, at(5), at(6)),
+  p(text("After.")),
+  at(7),
+])
+
+const viewOf = (block: string, fields: Record<string, unknown> = {}) =>
+  Schema.decodeUnknownSync(BlockView)({
+    block,
+    tag: "Example",
+    class: "task",
+    status: { _tag: "Idle" },
+    actions: [],
+    outputs: {},
+    ...fields,
+  })
+
+const IDLE: Live["blocks"] = new Map(
+  ["first", "second", "third", "fourth", "outside"].map((id) => [id, viewOf(id)]),
+)
+
+/** A part draws its content as a region named by its title, as Chapter's view does. */
+const PartView: View<Schema.Json> = ({ props, children }) => (
+  <section aria-label={String((props as { title?: unknown }).title)}>{children}</section>
+)
+
+/** The runbook page over `document`, the engine holding `blocks` and `shown`. */
+function page(
+  document: DocumentView = THREE,
+  blocks: Live["blocks"] = IDLE,
+  shown: ReadonlyMap<number, ShownView> = new Map(),
+) {
+  const live = makeLiveStore()
+  live.set({ blocks, document, shown })
+  const following: Following = {
+    live,
+    settings: makeSettingsStore(undefined),
+    trusting: makeTrustingStore(),
+    reloading: makeReloadingStore(),
+    scriptFiles: NO_SCRIPT_FILES,
+    act: () => Effect.succeed(undefined),
+    enter: () => Effect.succeed({ said: undefined, sequence: undefined }),
+    resolve: () => Effect.succeed(undefined),
+    trust: () => Effect.void,
+    reload: () => Effect.void,
+    hide: () => Effect.void,
+  }
+  render(
+    <FollowingContext value={following}>
+      <ViewsContext value={{ Part: PartView }}>
+        <Runbook session={session} document={document} />
+      </ViewsContext>
+    </FollowingContext>,
+  )
+  return live
+}
+
+/** The pages, in order. */
+const pages = () => [...globalThis.document.querySelectorAll("[data-runbook-page]")]
+
+/** Which pages are hidden, in order. */
+const hidden = () => pages().map((each) => each.hasAttribute("hidden"))
+
+const bar = () => screen.getByRole("navigation", { name: "Part bar" })
+const position = () => bar().querySelector(".page-position")?.textContent
+
+describe("a runbook's pages", () => {
+  it("shows one page at a time, the first at the start, every page drawn, and the content outside them with each", () => {
+    page()
+    expect(hidden()).toEqual([false, true, true])
+    expect(screen.getByText(/Intro\./).closest("[data-runbook-page]")).toBeNull()
+    expect(screen.getByText("After.").closest("[data-runbook-page]")).toBeNull()
+    const outside = globalThis.document.getElementById("runbook-block-outside")
+    expect(outside?.closest("[data-runbook-page]")).toBeNull()
+    // A hidden page's blocks are drawn, so they keep what they hold.
+    expect(globalThis.document.getElementById("runbook-block-fourth")).not.toBeNull()
+    expect(position()).toBe("Part 1 of 3 · One")
+    expect(screen.getByRole("region", { name: "One" })).toBeDefined()
+    // The bar and the links are the page shown's: its first, then the frame, then the links.
+    const [first] = pages()
+    expect(first?.firstElementChild?.getAttribute("aria-label")).toBe("Part bar")
+    expect(first?.lastElementChild?.getAttribute("aria-label")).toBe("Part pages")
+    expect(
+      within(bar())
+        .getAllByRole("button")
+        .map((button) => [
+          button.getAttribute("aria-label") ?? button.textContent,
+          button.hasAttribute("disabled"),
+        ]),
+    ).toEqual([
+      ["Contents", false],
+      ["Previous part", true],
+      ["Next part: Part 2", false],
+    ])
+    expect(
+      within(screen.getByRole("navigation", { name: "Part pages" }))
+        .getAllByRole("button")
+        .map((button) => button.textContent),
+    ).toEqual(["Next ›Part 2"])
+  })
+
+  it("moves with the links, the bar's buttons and Contents, and puts focus on the page shown", async () => {
+    const user = userEvent.setup()
+    page()
+    await user.click(
+      within(screen.getByRole("navigation", { name: "Part pages" })).getByRole("button", {
+        name: /Next/,
+      }),
+    )
+    expect(position()).toBe("Part 2 of 3 · Part 2")
+    expect(hidden()).toEqual([true, false, true])
+    expect(globalThis.document.activeElement).toBe(pages()[1] ?? null)
+    // The misconfigured page's content shows under its errors.
+    expect(screen.getByText("Untitled text.")).toBeDefined()
+
+    await user.click(screen.getByRole("button", { name: "Next part: Three" }))
+    expect(position()).toBe("Part 3 of 3 · Three")
+    expect(screen.getByRole("button", { name: "Next part" })).toHaveProperty("disabled", true)
+    expect(
+      within(screen.getByRole("navigation", { name: "Part pages" }))
+        .getAllByRole("button")
+        .map((button) => button.textContent),
+    ).toEqual(["‹ PreviousPart 2"])
+    await user.click(screen.getByRole("button", { name: "Previous part: Part 2" }))
+    expect(position()).toBe("Part 2 of 3 · Part 2")
+
+    await user.click(screen.getByRole("button", { name: "Contents" }))
+    const contents = screen.getByRole("menu", { name: "Contents" })
+    const items = within(contents).getAllByRole("menuitem")
+    expect(items.map((item) => item.getAttribute("aria-current"))).toEqual([null, "page", null])
+    await user.click(items[0]!)
+    expect(position()).toBe("Part 1 of 3 · One")
+    expect(hidden()).toEqual([false, true, true])
+    expect(globalThis.document.activeElement).toBe(pages()[0] ?? null)
+  })
+
+  it("counts each page's steps done in Contents, with a mark on one whose steps are all done, and none on a page with none", async () => {
+    const user = userEvent.setup()
+    const done = { status: { _tag: "Done", outcome: "success" } }
+    page(
+      THREE,
+      new Map([
+        ["first", viewOf("first", done)],
+        ["second", viewOf("second")],
+        ["third", viewOf("third", done)],
+        ["fourth", viewOf("fourth")],
+      ]),
+    )
+    await user.click(screen.getByRole("button", { name: "Contents" }))
+    const items = within(screen.getByRole("menu", { name: "Contents" })).getAllByRole("menuitem")
+    expect(items.map((item) => item.textContent)).toEqual(["✓One1/1", "2Part 20/1", "3Three1/2"])
+    expect(items.map((item) => within(item).queryByRole("img", { name: "Done" }) !== null)).toEqual(
+      [true, false, false],
+    )
+    // The stylesheet colors a done page's count as done, and no other.
+    expect(items.map((item) => item.hasAttribute("data-done"))).toEqual([true, false, false])
+    cleanup()
+
+    // A page with no steps has no count, and no mark.
+    page(documentOf([at(0), at(4, at(5))]), new Map([["third", viewOf("third", done)]]))
+    await user.click(screen.getByRole("button", { name: "Contents" }))
+    expect(
+      within(screen.getByRole("menu", { name: "Contents" }))
+        .getAllByRole("menuitem")
+        .map((item) => item.textContent),
+    ).toEqual(["1One", "✓Three1/1"])
+  })
+
+  it("names a page by its title as it shows, filled, and one with a blank title by its noun and number", () => {
+    const blank = documentOf(
+      THREE.tree.children ?? [],
+      BLOCKS.map((block) => (block.index === 2 ? part(2, "  ", false) : block)),
+    )
+    page(
+      blank,
+      IDLE,
+      new Map([[0, { index: 0, title: "One, filled", props: { title: "One, filled" } }]]),
+    )
+    expect(position()).toBe("Part 1 of 3 · One, filled")
+    expect(screen.getByRole("button", { name: "Next part: Part 2" })).toBeDefined()
+  })
+
+  it("keeps the page shown when the session reloads its runbook, or shows its last when it has fewer", async () => {
+    const user = userEvent.setup()
+    const live = page()
+    await user.click(screen.getByRole("button", { name: "Next part: Part 2" }))
+    await user.click(screen.getByRole("button", { name: "Next part: Three" }))
+    const two = documentOf([at(0, at(1)), at(4, at(5), at(6))])
+    act(() => live.set({ ...live.get(), document: two }))
+    expect(position()).toBe("Part 2 of 2 · Three")
+    act(() => live.set({ ...live.get(), document: THREE }))
+    expect(position()).toBe("Part 3 of 3 · Three")
+  })
+
+  it("draws a runbook with one page, or none, whole, with no bar and no links", () => {
+    page(documentOf([at(0, at(1)), p(text("After."))]))
+    expect(screen.queryByRole("navigation")).toBeNull()
+    expect(pages()).toEqual([])
+    expect(screen.getByRole("region", { name: "One" })).toBeDefined()
+  })
+})

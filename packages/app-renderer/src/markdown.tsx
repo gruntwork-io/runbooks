@@ -30,7 +30,7 @@
  *   another block.
  */
 import { Option, Schema } from "effect"
-import { createElement, Fragment, type ReactNode } from "react"
+import { createElement, Fragment, type Key, type ReactNode } from "react"
 import { type DocumentView, MarkdownPart } from "@runbooks/core/protocol"
 import { BlockFrame } from "./frame.tsx"
 
@@ -238,23 +238,32 @@ function definitionsIn(tree: TreeNode): Walk["definitions"] {
 }
 
 /**
- * The ids of the blocks the walk draws a frame for: each block that is not
- * inside a misconfigured one, whose children it draws none of, unless it
- * is a display block, which shows its markdown under its errors.
+ * The blocks the walk draws a frame for in `tree`, in document order: each
+ * block that is not inside a misconfigured one, whose children it draws
+ * none of, unless it is a display block, which shows its markdown under
+ * its errors.
  */
-export function framedIn(tree: TreeNode, blocks: DocumentView["blocks"]): ReadonlySet<string> {
-  const found = new Set<string>()
+export function framedBlocksIn(
+  tree: TreeNode,
+  blocks: DocumentView["blocks"],
+): ReadonlyArray<DocumentView["blocks"][number]> {
+  const found: Array<DocumentView["blocks"][number]> = []
   const visit = (node: TreeNode) => {
     const part = read(node)
     if (part.type === "block") {
       const block = blocks[part.index]
-      if (block?.id !== undefined) found.add(block.id)
+      if (block !== undefined) found.push(block)
       if (block?._tag === "Misconfigured" && block.class !== "display") return
     }
     node.children?.forEach(visit)
   }
   visit(tree)
   return found
+}
+
+/** The ids of the blocks the walk draws a frame for (`framedBlocksIn`). */
+export function framedIn(tree: TreeNode, blocks: DocumentView["blocks"]): ReadonlySet<string> {
+  return new Set(framedBlocksIn(tree, blocks).flatMap((block) => block.id ?? []))
 }
 
 /**
@@ -274,17 +283,24 @@ function frameKeysOf(blocks: DocumentView["blocks"]): Walk["frameKeys"] {
   return keys
 }
 
-/** A runbook's markdown: `document.tree`, each block in its frame. */
+/**
+ * A runbook's markdown: `document.tree`, each block in its frame. With
+ * `page`, each block at the top of the tree is drawn as `page` draws it,
+ * given its place, its frame and its frame's key: the window's pages
+ * (`pages.tsx`).
+ */
 export function Markdown({
   document,
   runbook,
   session,
+  page,
 }: {
   readonly document: Pick<DocumentView, "tree" | "blocks">
   /** The runbook file. */
   readonly runbook: string
   /** The id of the session that has it open. */
   readonly session: string
+  readonly page?: ((index: number, frame: ReactNode, key: Key) => ReactNode) | undefined
 }) {
   const walk: Walk = {
     blocks: document.blocks,
@@ -295,7 +311,18 @@ export function Markdown({
     frameKeys: frameKeysOf(document.blocks),
     inline: false,
   }
-  return render(document.tree, 0, walk)
+  if (page === undefined) return render(document.tree, 0, walk)
+  return (
+    <>
+      {(document.tree.children ?? []).map((child, index) => {
+        const drawn = render(child, index, walk)
+        const part = read(child)
+        return part.type === "block"
+          ? page(part.index, drawn, walk.frameKeys.get(part.index) ?? index)
+          : drawn
+      })}
+    </>
+  )
 }
 
 /**
