@@ -1,0 +1,22 @@
+version: 1
+settings:
+  use_temp_working_dir: true
+  timeout: 1m
+tests:
+  - name: generate
+    inputs:
+      vpc.VpcName: edge
+      vpc.Environment: prod
+    steps:
+      - block: vpc
+        expect: success
+        assertions:
+          - type: file_contains
+            path: main.tf
+            contains: 'cidr_block = "10.0.0.0/16"'
+          - type: file_contains
+            path: main.tf
+            contains: 'Name        = "edge"'
+          - type: file_equals
+            path: README.md
+            value: "# edge\n\nA VPC for prod, on 10.0.0.0/16.\n"
