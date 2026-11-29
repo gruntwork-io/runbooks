@@ -258,6 +258,12 @@ const formOf = (id: string, fields: ReadonlyArray<string>) =>
 
 const runbookOf = (...blocks: ReadonlyArray<string>) => blocks.join("\n\n")
 
+/** A Note's title as its markdown tree: a paragraph of its text. */
+const hi = (value: string) => ({
+  type: "root",
+  children: [{ type: "paragraph", children: [{ type: "text", value }] }],
+})
+
 const BEFORE = runbookOf(
   formOf("form", ["region", "size"]),
   '<Run id="kept" command="kept" outputs={["out"]} />',
@@ -569,7 +575,7 @@ describe("reloading a session's runbook", () => {
         const rb = yield* opened
         const recording = yield* rb.record
         expect((yield* rb.session).shown).toEqual([
-          { index: 1, title: "Hi ", props: { title: "Hi " } },
+          { index: 1, title: "Hi ", props: { title: "Hi " }, markdown: { title: hi("Hi ") } },
         ])
         const { sequence } = yield* rb.session
         expect(
@@ -581,7 +587,12 @@ describe("reloading a session's runbook", () => {
             ),
           ),
         ).toEqual({ _tag: "Reloaded" })
-        const shown = { index: 2, title: "Hi !", props: { title: "Hi !" } }
+        const shown = {
+          index: 2,
+          title: "Hi !",
+          props: { title: "Hi !" },
+          markdown: { title: hi("Hi !") },
+        }
         expect((yield* rb.session).shown).toEqual([shown])
         yield* rb.close
         const events = (yield* Fiber.join(recording)).filter((e) => e.sequence > (sequence ?? -1))
@@ -603,7 +614,12 @@ describe("reloading a session's runbook", () => {
         yield* rb.set("config", { name: "Ada" })
         yield* rb.run("config")
         expect((yield* rb.session).shown).toEqual([
-          { index: 1, title: "Hi Ada", props: { title: "Hi Ada" } },
+          {
+            index: 1,
+            title: "Hi Ada",
+            props: { title: "Hi Ada" },
+            markdown: { title: hi("Hi Ada") },
+          },
         ])
         // The form moves down a place, and the place it had is a block with no fields.
         yield* rb.save(
@@ -614,7 +630,12 @@ describe("reloading a session's runbook", () => {
           ),
         )
         expect((yield* rb.session).shown).toEqual([
-          { index: 2, title: "Hi Ada", props: { title: "Hi Ada" } },
+          {
+            index: 2,
+            title: "Hi Ada",
+            props: { title: "Hi Ada" },
+            markdown: { title: hi("Hi Ada") },
+          },
         ])
       }),
     ))

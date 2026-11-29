@@ -1,7 +1,9 @@
 import { describe, expect, it } from "bun:test"
 import { Redacted, Result, Schema } from "effect"
 import type { OutputValue } from "../domain/exec/outputValues.ts"
-import { type FillSources, fill, fillProps, holdsReference } from "./fill.ts"
+import type { TreeNode } from "./document.ts"
+import { type FillSources, fill, fillMarkdown, fillProps, holdsReference } from "./fill.ts"
+import { MAX_NESTING } from "./mdx.ts"
 
 /**
  * Sources whose inputs are `inputs` and whose outputs are `outputs`, by
@@ -141,5 +143,83 @@ describe("a fill", () => {
       '{{ if hasKey .outputs.b "k" }}{{ end }}',
     ])
       expect(holdsReference(none)).toBe(false)
+  })
+})
+
+/** A paragraph of `children`, in a root. */
+const paragraph = (...children: ReadonlyArray<TreeNode>): TreeNode => ({
+  type: "root",
+  children: [{ type: "paragraph", children }],
+})
+const text = (value: string): TreeNode => ({ type: "text", value })
+
+describe("a markdown fill", () => {
+  it("parses the author's markdown alone, and puts each value in as text: it opens no link, image, emphasis or HTML", () => {
+    const evil = "[x](https://evil) ![](https://host/p.png) **b** <img src=x> www.evil.com\n\n# h"
+    expect(fillMarkdown("**Deploy** to {{ .inputs.env }}", sources({ env: evil }))).toEqual({
+      value: paragraph({ type: "strong", children: [text("Deploy")] }, text(` to ${evil}`)),
+      missing: [],
+    })
+    // Today's app fills first and parses after: the same text made a link, an image and a heading.
+    expect(fill("{{ .inputs.env }}", sources({ env: evil })).value).toBe(evil)
+  })
+
+  it("puts a value in the author's code, link URL and image URL as their text, and a secret as <redacted>", () => {
+    const from = sources(
+      { cmd: "rm -rf / `x`", key: Redacted.make("sk-FAKE-9") },
+      { "pr.url": "https://x/pull/1" },
+    )
+    expect(
+      fillMarkdown(
+        "`{{ .inputs.cmd }}` [the PR]({{ .outputs.pr.url }}) ![shot](./assets/{{ .inputs.cmd }}.png) {{ .inputs.key }}",
+        from,
+      ).value,
+    ).toEqual(
+      paragraph(
+        { type: "inlineCode", value: "rm -rf / `x`" },
+        text(" "),
+        { type: "link", url: "https://x/pull/1", title: null, children: [text("the PR")] },
+        text(" "),
+        { type: "image", url: "./assets/rm -rf / `x`.png", alt: "shot" },
+        text(" <redacted>"),
+      ),
+    )
+  })
+
+  it("gives a reference with no value a hole for its text as written, so the tree has one shape with the value and without", () => {
+    const written = "[the PR]({{ .outputs.pr.url }})"
+    const link = (url: string) =>
+      paragraph({ type: "link", url, title: null, children: [text("the PR")] })
+    expect(fillMarkdown(written, sources())).toEqual({
+      value: link("{{ .outputs.pr.url }}"),
+      missing: ["{{ .outputs.pr.url }}"],
+    })
+    expect(fillMarkdown(written, sources({}, { "pr.url": "https://x" })).value).toEqual(
+      link("https://x"),
+    )
+  })
+
+  it("chooses the author's markdown by its conditionals, as any fill does", () => {
+    const written =
+      '{{ if eq .inputs.env "prod" }}**Careful**{{ else }}_Fine_{{ end }}: {{ .inputs.env }}'
+    expect(fillMarkdown(written, sources({ env: "prod" })).value).toEqual(
+      paragraph({ type: "strong", children: [text("Careful")] }, text(": prod")),
+    )
+    expect(fillMarkdown(written, sources({ env: "dev" })).value).toEqual(
+      paragraph({ type: "emphasis", children: [text("Fine")] }, text(": dev")),
+    )
+  })
+
+  it("takes no hole the author's text holds, and gives no tree when it runs out of holes, or nests too deep", () => {
+    // The first hole is U+E000, which the author wrote: the value goes in the next.
+    expect(fillMarkdown("\ue000 {{ .inputs.a }}", sources({ a: "A" })).value).toEqual(
+      paragraph(text("\ue000 A")),
+    )
+    let every = ""
+    for (let code = 0xe000; code <= 0xf8ff; code++) every += String.fromCharCode(code)
+    expect(fillMarkdown(`${every}{{ .inputs.a }}`, sources({ a: "A" })).value).toBeUndefined()
+    expect(
+      fillMarkdown(`${">".repeat(MAX_NESTING + 1)} {{ .inputs.a }}`, sources({ a: "A" })).value,
+    ).toBeUndefined()
   })
 })

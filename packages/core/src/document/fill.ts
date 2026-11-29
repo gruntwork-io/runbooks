@@ -15,10 +15,16 @@
  * C too. Anything else stays as written: a reference with no value, any
  * other action, and every conditional of a text whose conditionals do not
  * pair. An action left as written trims nothing beside it.
+ *
+ * Markdown (`fillMarkdown`) is filled as the contract's Filling says: each
+ * reference a hole, the author's text parsed, then each hole its value, as
+ * text.
  */
 import { Result, Schema, SchemaIssue } from "effect"
 import type { BlockId } from "@runbooks/blocks-core/contract"
 import { maskOutput, type OutputValue } from "../domain/exec/outputValues.ts"
+import type { TreeNode } from "./document.ts"
+import { markdownTree } from "./markdown.ts"
 import {
   type ActionHolds,
   type Condition,
@@ -48,6 +54,62 @@ type Item =
 
 /** `text` filled from `sources`. */
 export function fill(text: string, sources: FillSources): Filled<string> {
+  return filledWith(text, sources, (value) => value)
+}
+
+/**
+ * `text`, the author's markdown, filled from `sources` as the tree the
+ * window walks (`markdownTree`), each value text in it: a value is never
+ * parsed. Undefined where the tree nests too deep to draw, or the text
+ * holds more references than there are holes.
+ */
+export function fillMarkdown(text: string, sources: FillSources): Filled<TreeNode | undefined> {
+  const taken = new Set(Array.from(text.matchAll(HOLES), ([hole]) => hole))
+  const values = new Map<string, string>()
+  let next = HOLE_FIRST
+  let short = false
+  const hole = (value: string) => {
+    while (next <= HOLE_LAST && taken.has(String.fromCharCode(next))) next++
+    if (next > HOLE_LAST) {
+      short = true
+      return value
+    }
+    const at = String.fromCharCode(next++)
+    values.set(at, value)
+    return at
+  }
+  const { value, missing } = filledWith(text, sources, hole)
+  const tree = short ? undefined : markdownTree(value)
+  if (tree === undefined) return { value: undefined, missing }
+  const put = (node: TreeNode): TreeNode =>
+    Object.fromEntries(
+      Object.entries(node).map(([key, at]) => [
+        key,
+        key === "children" && Array.isArray(at)
+          ? at.map((child: TreeNode) => put(child))
+          : typeof at === "string"
+            ? at.replace(HOLES, (found) => values.get(found) ?? found)
+            : at,
+      ]),
+    ) as TreeNode
+  return { value: put(tree), missing }
+}
+
+/**
+ * The characters a hole may be: the Private Use Area, which no Unicode
+ * text means anything by, each one UTF-16 unit, so the parser cannot split
+ * one. A hole is one the author's text does not hold.
+ */
+const HOLE_FIRST = 0xe000
+const HOLE_LAST = 0xf8ff
+const HOLES = /[\ue000-\uf8ff]/g
+
+/** `text` filled from `sources`, each reference's text, or its written text where it has no value, as `put` gives it. */
+function filledWith(
+  text: string,
+  sources: FillSources,
+  put: (value: string) => string,
+): Filled<string> {
   const items = itemsOf(text)
   const conditionals = paired(items)
   trim(items, (holds) => {
@@ -112,7 +174,7 @@ export function fill(text: string, sources: FillSources): Filled<string> {
         if (!shows()) break
         const value = textOf(holds, sources)
         if (value === undefined) missing.push(written)
-        out += value ?? written
+        out += put(value ?? written)
         break
       }
       case "Other":
