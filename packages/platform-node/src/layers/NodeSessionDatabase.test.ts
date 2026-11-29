@@ -65,6 +65,7 @@ const session: SessionRow = {
   usedAt: 2,
   trusted: Option.none(),
   nextSequence: 0,
+  finishedAt: Option.none(),
 }
 
 describe("the sessions database file", () => {
@@ -135,6 +136,30 @@ describe("the sessions database file", () => {
       })
     } finally {
       made.close()
+    }
+  })
+
+  it("brings a database at an earlier schema version up to this one, keeping its sessions, none finished", async () => {
+    nodeFs.mkdirSync(data)
+    const earlier = new DatabaseSync(file)
+    earlier.exec(`
+      PRAGMA application_id = ${SESSIONS_APPLICATION_ID}; ${MIGRATIONS[0]} PRAGMA user_version = 1;
+      INSERT INTO sessions (id, runbook, created_at, used_at, trusted, next_sequence)
+        VALUES ('s1', '/rb/a.mdx', 1, 2, NULL, 0);`)
+    earlier.close()
+
+    expect(await run((db) => db.latest("/rb/a.mdx"))).toEqual(Option.some(session))
+    const finished: SessionRow = { ...session, finishedAt: Option.some(3) }
+    expect(
+      await run((db) => Effect.andThen(db.putSession(finished), db.latest("/rb/a.mdx"))),
+    ).toEqual(Option.some(finished))
+    const migrated = new DatabaseSync(file, { readOnly: true })
+    try {
+      expect(migrated.prepare("PRAGMA user_version").get()).toEqual({
+        user_version: MIGRATIONS.length,
+      })
+    } finally {
+      migrated.close()
     }
   })
 

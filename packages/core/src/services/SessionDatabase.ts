@@ -25,6 +25,11 @@ export interface SessionRow {
   readonly trusted: Option.Option<string>
   /** The event sequence a later session of this id starts from. */
   readonly nextSequence: number
+  /**
+   * When a run finished the session, if one did: the runbook's next open
+   * then starts a new session.
+   */
+  readonly finishedAt: Option.Option<number>
 }
 
 /** A block's latest event of one kind. Saving another of the same block and kind replaces it. */
@@ -46,6 +51,14 @@ export interface EventRow {
 export interface SessionDatabaseShape {
   /** The runbook's most recently used session. None when it has none. */
   readonly latest: (
+    runbook: string,
+  ) => Effect.Effect<Option.Option<SessionRow>, SessionDatabaseError>
+  /**
+   * The runbook's most recently used unfinished session, of those used at
+   * or since its last finish, in whichever of its sessions that was. None
+   * when it has none, or was never finished.
+   */
+  readonly latestUnfinishedSinceFinish: (
     runbook: string,
   ) => Effect.Effect<Option.Option<SessionRow>, SessionDatabaseError>
   /** Adds the session, or replaces its row. Its events stay. */

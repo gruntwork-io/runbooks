@@ -4,7 +4,18 @@
  * outlive each start, as the app's do.
  */
 import { describe, expect, it } from "bun:test"
-import { Deferred, Duration, Effect, Fiber, Layer, Option, Redacted, Schema, Stream } from "effect"
+import {
+  DateTime,
+  Deferred,
+  Duration,
+  Effect,
+  Fiber,
+  Layer,
+  Option,
+  Redacted,
+  Schema,
+  Stream,
+} from "effect"
 import { TestClock } from "effect/testing"
 import {
   BlockId,
@@ -70,19 +81,27 @@ const SCRIPTS: Readonly<Record<string, Stream.Stream<TaskEvent<string>, TaskErro
   // Five lines as long as a log line may be: 81,920 characters.
   wide: Stream.fromIterable(["a", "b", "c", "d", "e"].map((c) => line(c.repeat(16_384)))),
   hang: Stream.never,
+  warns: Stream.make({ _tag: "Warning", message: "one service is still starting" }),
 }
 
-/** The toy registry, `<Run>` running `SCRIPTS`. An output whose key starts with `secret` is sensitive. */
+const run = defineTask({
+  ...TOY_REGISTRY.Run,
+  outputs: (p) =>
+    Object.fromEntries(
+      (p.outputs ?? []).map((key) => [key, { sensitive: key.startsWith("secret") }]),
+    ),
+  run: (p) => SCRIPTS[p.command ?? ""] ?? Stream.empty,
+})
+
+/**
+ * The toy registry, `<Run>` running `SCRIPTS`, and `<Wrap>`, a `<Run>` whose
+ * run finishes the session (`TaskBlock.finishesSession`). An output whose
+ * key starts with `secret` is sensitive.
+ */
 const REGISTRY = {
   ...TOY_REGISTRY,
-  Run: defineTask({
-    ...TOY_REGISTRY.Run,
-    outputs: (p) =>
-      Object.fromEntries(
-        (p.outputs ?? []).map((key) => [key, { sensitive: key.startsWith("secret") }]),
-      ),
-    run: (p) => SCRIPTS[p.command ?? ""] ?? Stream.empty,
-  }),
+  Run: run,
+  Wrap: defineTask({ ...run, name: "Wrap", finishesSession: true }),
 }
 
 const FORM = [
@@ -830,6 +849,79 @@ const detectedIn = (calls: ReadonlyArray<ProviderCall>) =>
       : [],
   )
 
+describe("a finished session", () => {
+  const getSession = (session: Parameters<Engine["Service"]["getSession"]>[0]["session"]) =>
+    Effect.flatMap(Engine, (engine) => engine.getSession({ session }))
+
+  it("is not resumed: the next open starts a new session, told when it finished, and the open after resumes that one", async () => {
+    const on = machine(`${FORM}\n\n<Wrap id="done" />`)
+    const first = await start(
+      on,
+      Effect.gen(function* () {
+        const rb = yield* open
+        yield* rb.trust
+        yield* rb.set("form", { region: "eu-west-1" })
+        yield* rb.run("done")
+        return yield* getSession(rb.view.session)
+      }),
+    )
+    const finished = first.finished
+    expect(finished?.block).toBe(blockId("done"))
+    expect(on.database.sessions().map((row) => row.finishedAt)).toEqual([
+      Option.some(DateTime.toEpochMillis(finished!.at)),
+    ])
+
+    const second = await start(
+      on,
+      Effect.gen(function* () {
+        const rb = yield* open
+        return { view: rb.view, form: yield* rb.block("form"), done: yield* rb.block("done") }
+      }),
+    )
+    expect(second.view.session).not.toBe(first.session)
+    expect(second.view.previousFinished).toEqual({ at: finished!.at })
+    expect(second.view.resumed).toBeUndefined()
+    expect(second.view.finished).toBeUndefined()
+    // Nothing of the finished session comes back: not its trust, values or runs.
+    expect(second.view.trust.trusted).toBe(false)
+    expect(valuesOf(second.form.fields).region).toBeUndefined()
+    expect(second.done.status).toEqual(UNTRUSTED)
+
+    const third = await start(
+      on,
+      Effect.map(open, (rb) => rb.view),
+    )
+    expect(third.session).toBe(second.view.session)
+    expect(third.resumed).toBeDefined()
+    expect(third.previousFinished).toBeUndefined()
+  })
+
+  it("is not one that warned: the next open resumes it, warning and all", async () => {
+    const on = machine('<Wrap id="done" command="warns" />')
+    const first = await start(
+      on,
+      Effect.gen(function* () {
+        const rb = yield* open
+        yield* rb.trust
+        yield* rb.run("done")
+        return rb.view.session
+      }),
+    )
+    expect(on.database.sessions().map((row) => row.finishedAt)).toEqual([Option.none()])
+    const again = await start(
+      on,
+      Effect.gen(function* () {
+        const rb = yield* open
+        return { view: rb.view, done: yield* rb.block("done") }
+      }),
+    )
+    expect(again.view.session).toBe(first)
+    expect(again.view.resumed?.problems).toEqual([])
+    expect(again.view.previousFinished).toBeUndefined()
+    expect(again.done.status).toEqual({ _tag: "Done", outcome: "warning" })
+  })
+})
+
 describe("resuming a credential", () => {
   it("brings a Ready login back Ready once trusted, its provider finding it in the values it gave", async () => {
     const on = machine(PINNED)
@@ -1033,6 +1125,7 @@ describe("retention", () => {
       usedAt: STALE,
       trusted: Option.none(),
       nextSequence: 0,
+      finishedAt: Option.none(),
     })
     await start(on, Effect.void)
     expect(on.files[RUNBOOK]).toBe(FORM_AND_DEPLOY)

@@ -96,7 +96,7 @@ export const TOOLS: { readonly [C in AgentCommand]: ToolDescriptor } = {
     name: "open_session",
     title: "Open a runbook",
     description:
-      "Opens the runbook at an absolute `path` in a session, or resumes its saved session. Nothing in a session runs until the person trusts the runbook as it is now, in the window: one you open is untrusted, unless they trusted this runbook, unchanged since, in a session saved before. `watch` is `off` (the default) or `notice`: a mode that reloads the runbook keeps its trust, so only the person chooses one.",
+      "Opens the runbook at an absolute `path` in a session, or resumes its saved session, unless a run finished that one: then the session is new, and its `previousFinished` says when the last one finished. Nothing in a session runs until the person trusts the runbook as it is now, in the window: one you open is untrusted, unless they trusted this runbook, unchanged since, in a session saved before. `watch` is `off` (the default) or `notice`: a mode that reloads the runbook keeps its trust, so only the person chooses one.",
     hints: ENTER,
   },
   CloseSession: {

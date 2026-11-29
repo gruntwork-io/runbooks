@@ -654,8 +654,9 @@ export interface TaskBlock<
    * session's first run of such a task to end Done with outcome `success`
    * does (the protocol's `SessionFinished`). A warning, a failure, a cancel
    * or a time limit finishes nothing, and once the session is finished, no
-   * re-run or reset of any block changes that. Absent: its runs finish
-   * nothing.
+   * re-run or reset of any block changes that. A finished session is never
+   * resumed: the runbook's next open starts a new one. Absent: its runs
+   * finish nothing.
    */
   readonly finishesSession?: true
   readonly plugins: ReadonlyArray<PluginUse>

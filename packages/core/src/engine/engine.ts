@@ -5,7 +5,7 @@
  * imports the blocks.
  */
 import path from "node:path"
-import { Clock, Context, Effect, Layer, Option, Schema, Scope, Stream } from "effect"
+import { Clock, Context, DateTime, Effect, Layer, Option, Schema, Scope, Stream } from "effect"
 import type { Rpc } from "effect/rpc"
 import {
   type RunbookPath,
@@ -370,6 +370,8 @@ export class Engine extends Context.Service<Engine, EngineShape>()("@runbooks/co
           file: string,
           loaded: ParsedRunbook,
           saved: Option.Option<SavedSession>,
+          /** When the runbook's last session finished, if it did: this one starts in its place. */
+          previousFinished: Option.Option<number>,
           id: SessionId,
           watch: WatchMode,
           opener: Origin,
@@ -403,6 +405,9 @@ export class Engine extends Context.Service<Engine, EngineShape>()("@runbooks/co
             network,
             agents,
             resume: Option.map(saved, (found) => resumeOf(document, registry, found)),
+            previousFinished: Option.map(previousFinished, (at) => ({
+              at: DateTime.makeUnsafe(at),
+            })),
             saver,
             firstSequence,
             formValues: options.formValues ?? "afterSubmit",
@@ -453,10 +458,11 @@ export class Engine extends Context.Service<Engine, EngineShape>()("@runbooks/co
             const result = yield* load(file)
             if (result._tag === "Invalid")
               return { _tag: "Invalid", errors: result.errors, warnings: result.warnings } as const
+            const latest = yield* store.latest(file)
             // Taken in the step that checks it: two opens of one runbook at once
             // would otherwise both resume it, as two sessions with one id.
             const saved = Option.filter(
-              yield* store.latest(file),
+              latest._tag === "Resumable" ? Option.some(latest.session) : Option.none(),
               (found) => !sessions.has(found.id) && !resuming.has(found.id),
             )
             if (Option.isSome(saved)) resuming.add(saved.value.id)
@@ -464,8 +470,10 @@ export class Engine extends Context.Service<Engine, EngineShape>()("@runbooks/co
               onNone: () => decodeSessionId(crypto.randomUUID()),
               onSome: (found) => found.id,
             })
+            const previousFinished =
+              latest._tag === "Finished" ? Option.some(latest.at) : Option.none<number>()
             return yield* Effect.ensuring(
-              opened(file, result, saved, id, watch ?? "off", origin),
+              opened(file, result, saved, previousFinished, id, watch ?? "off", origin),
               Effect.sync(() => resuming.delete(id)),
             )
           }),

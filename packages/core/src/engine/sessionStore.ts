@@ -14,6 +14,9 @@
  *   secret.
  * - Each state saved records the runbook's content hash and the hash of
  *   each file its block names (`resumeOf`).
+ * - A session a run finished (`SessionSaver.finish`) is never resumed: the
+ *   runbook's next open, while it is the most recently used, starts a new
+ *   session, which is told when it finished (`LatestSession`).
  * - Nothing here fails a session: a save or read the database refuses is
  *   logged, and the session goes on as if nothing were saved.
  */
@@ -207,6 +210,18 @@ export interface SavedSession {
   readonly events: ReadonlyArray<SavedEvent>
 }
 
+/**
+ * What the runbook's most recently used saved session leaves its next open.
+ * Only that session counts: an older one, finished or not, is never resumed.
+ */
+export type LatestSession =
+  /** It is read, and the next open resumes it. */
+  | { readonly _tag: "Resumable"; readonly session: SavedSession }
+  /** A run finished it, at `at`: the next open starts a new session. */
+  | { readonly _tag: "Finished"; readonly at: number }
+  /** The runbook has none, or it cannot be read. */
+  | { readonly _tag: "None" }
+
 /** What a resumed session takes back, by block, and what it does not. */
 export interface Resume {
   readonly values: ReadonlyMap<BlockId, SavedValues>
@@ -368,13 +383,24 @@ export interface SessionSaver {
    * each state saved from now on records it.
    */
   readonly runbookChanged: (hash: ContentHash) => Effect.Effect<void>
+  /**
+   * Saves that a run finished the session at `at`, epoch milliseconds
+   * (`TaskBlock.finishesSession`): once, as a later call changes nothing.
+   */
+  readonly finish: (at: number) => Effect.Effect<void>
   /** Marks the session used now, as it closes, and saves the sequence a later session of it starts from. */
   readonly close: (nextSequence: number) => Effect.Effect<void>
 }
 
 export interface SessionStoreShape {
-  /** The runbook's most recently used saved session, read. None when it has none, or it cannot be read. */
-  readonly latest: (runbook: string) => Effect.Effect<Option.Option<SavedSession>>
+  /**
+   * What the runbook's saved sessions leave its next open: the most
+   * recently used one, read, unless a run finished it. Then the most
+   * recently used unfinished one used since the runbook's last finish, as
+   * today's app resumes (`latestUnfinishedSinceFinish`), or else when the
+   * run finished it. None when it has none.
+   */
+  readonly latest: (runbook: string) => Effect.Effect<LatestSession>
   /**
    * Saves the session's row, used now, trusted for nothing until the session
    * saves that it is, and reserving `SEQUENCE_RESERVE` sequences from
@@ -446,22 +472,37 @@ const make = Effect.gen(function* () {
     )
   }
 
+  const NONE: LatestSession = { _tag: "None" }
+
+  /** The unfinished session `row`, read. */
+  const resume = (row: SessionRow) =>
+    Effect.gen(function* () {
+      const id = sessionIdOf(row.id)
+      if (Option.isNone(id)) return NONE
+      const events = yield* Effect.forEach(yield* db.events(row.id), readEvent)
+      const session: SavedSession = {
+        id: id.value,
+        createdAt: row.createdAt,
+        usedAt: row.usedAt,
+        trusted: Option.flatMap(row.trusted, decodeContentHash),
+        nextSequence: row.nextSequence,
+        events,
+      }
+      return { _tag: "Resumable", session } satisfies LatestSession
+    })
+
   const latest = (runbook: string) =>
     Effect.gen(function* () {
       const row = yield* db.latest(runbook)
-      if (Option.isNone(row)) return Option.none<SavedSession>()
-      const id = sessionIdOf(row.value.id)
-      if (Option.isNone(id)) return Option.none<SavedSession>()
-      const events = yield* Effect.forEach(yield* db.events(row.value.id), readEvent)
-      return Option.some<SavedSession>({
-        id: id.value,
-        createdAt: row.value.createdAt,
-        usedAt: row.value.usedAt,
-        trusted: Option.flatMap(row.value.trusted, decodeContentHash),
-        nextSequence: row.value.nextSequence,
-        events,
-      })
-    }).pipe(Effect.catch((error) => Effect.as(warn(error), Option.none<SavedSession>())))
+      if (Option.isNone(row)) return NONE
+      if (Option.isNone(row.value.finishedAt)) return yield* resume(row.value)
+      // A finished session is the most recently used when it closed, or was
+      // opened again, after another opened: that one is still in progress.
+      const since = yield* db.latestUnfinishedSinceFinish(runbook)
+      if (Option.isSome(since)) return yield* resume(since.value)
+      // Its events are not read: nothing of a finished session is resumed.
+      return { _tag: "Finished", at: row.value.finishedAt.value } satisfies LatestSession
+    }).pipe(Effect.catch((error) => Effect.as(warn(error), NONE)))
 
   const keep: SessionStoreShape["keep"] = ({
     id,
@@ -478,6 +519,7 @@ const make = Effect.gen(function* () {
         usedAt: yield* Clock.currentTimeMillis,
         trusted: Option.none(),
         nextSequence: firstSequence + SEQUENCE_RESERVE,
+        finishedAt: Option.none(),
       }
       const saveRow = (next: SessionRow) =>
         Effect.suspend(() => {
@@ -532,6 +574,12 @@ const make = Effect.gen(function* () {
           Effect.sync(() => {
             currentHash = hash
           }),
+        finish: (at) =>
+          Effect.suspend(() =>
+            Option.isSome(row.finishedAt)
+              ? Effect.void
+              : saveRow({ ...row, finishedAt: Option.some(at) }),
+          ),
         close: (nextSequence) =>
           Effect.flatMap(Clock.currentTimeMillis, (usedAt) =>
             saveRow({ ...row, usedAt, nextSequence }),
@@ -572,13 +620,14 @@ export class SessionStore extends Context.Service<SessionStore, SessionStoreShap
  * session or leaves one for the app to resume.
  */
 export const NoSavedSessions: Layer.Layer<SessionStore> = Layer.succeed(SessionStore, {
-  latest: () => Effect.succeed(Option.none()),
+  latest: () => Effect.succeed({ _tag: "None" }),
   keep: () =>
     Effect.succeed({
       put: () => Effect.void,
       drop: () => Effect.void,
       trust: () => Effect.void,
       runbookChanged: () => Effect.void,
+      finish: () => Effect.void,
       close: () => Effect.void,
     }),
   expired: Effect.succeed([]),
