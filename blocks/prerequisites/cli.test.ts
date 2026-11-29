@@ -65,12 +65,6 @@ const toolFile = (file: string, text: string, executable: boolean) => {
   nodeFs.chmodSync(file, executable ? 0o755 : 0o644)
 }
 
-/** Every file under `dir` named `name`. */
-const filesNamed = (dir: string, name: string): ReadonlyArray<string> =>
-  nodeFs
-    .readdirSync(dir, { recursive: true, encoding: "utf8" })
-    .filter((entry) => nodePath.basename(entry) === name)
-
 describe("runbooks test, on a runbook of Prerequisites", () => {
   it("runs end-to-end as its runbook_test.yml says: a tool not yet installed, then found on the PATH the install gave, a warning that gives its outputs, and a tool that doesn't run", () => {
     const { code, out, home } = runbooksTest(testdata("end-to-end"))
@@ -103,7 +97,10 @@ describe("runbooks test, on a runbook of Prerequisites", () => {
 
   it("gives a tool its versionArgs as written, through no shell, and finds only an executable file on PATH", () => {
     // Shell syntax a shell between would run or change, each reaching the tool as written.
-    const args = ["$(touch pwned); x", `a'b"c`, "*"]
+    // The marker is absolute, in this test's folder: a shell that ran the first
+    // argument would make it there, whatever its working folder.
+    const marker = nodePath.join(folder, "probe-ran")
+    const args = [`$(touch ${shQuoted(marker)}); x`, `a'b"c`, "*"]
     const first = nodeFs.mkdtempSync(nodePath.join(folder, "first-"))
     const tools = nodeFs.mkdtempSync(nodePath.join(folder, "tools-"))
     const check = args.map((arg, i) => `[ "$${i + 1}" = ${shQuoted(arg)} ]`).join(" && ")
@@ -173,7 +170,7 @@ describe("runbooks test, on a runbook of Prerequisites", () => {
     expect(out).toContain("Results: 1 passed, 0 failed")
     expect(code).toBe(0)
     expect(nodeFs.existsSync(read)).toBe(true)
-    expect(filesNamed(folder, "pwned")).toEqual([])
+    expect(nodeFs.existsSync(marker)).toBe(false)
   })
 
   it("refuses a runbook whose Prerequisites has no title", () => {
