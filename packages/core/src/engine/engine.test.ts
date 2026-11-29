@@ -3311,3 +3311,177 @@ describe("a run's resources", () => {
     )
   })
 })
+
+describe("what a block shows, filled", () => {
+  const FORM = withFields('<Form id="config">', [
+    "- name: name",
+    "  type: string",
+    "  default: Ada",
+    "- name: token",
+    "  type: string",
+    "  sensitive: true",
+  ])
+  /** Outputs a path, and a sensitive key: its name starts with `secret`. */
+  const BUILD = '<Run id="build" command="build" outputs={["path", "secretKey"]} />'
+  const build: Script = () =>
+    Stream.make(
+      { _tag: "Output", key: "path", value: "/out" },
+      { _tag: "Output", key: "secretKey", value: "sk-FAKE-OUT-31a" },
+    )
+  // A display block written without an id, and a task whose title reads an output.
+  const NOTE =
+    '<Note title="Hi {{ .inputs.name }}" description="Token {{ .inputs.token }}, key {{ .outputs.build.secretKey }} at {{ .outputs.build.path }}" confirmationText=\'{{ if eq .outputs.build.path "/out" }}Built{{ else }}Not built{{ end }}\' inputsId="config" />'
+  const SHIP = '<Run id="ship" title="Ship {{ .outputs.build.path }}" command="none" />'
+  const shownOf = (events: ReadonlyArray<EventEnvelope>, index: number) =>
+    events.flatMap(({ event }) =>
+      event._tag === "ShownChanged" && event.shown.index === index ? [event.shown] : [],
+    )
+
+  it("fills a display block's props and every block's title from the forms it reads and the outputs given, and logs each change", async () => {
+    const note = (name: string, token: string, key: string, path: string, built: string) => {
+      const description = `Token ${token}, key ${key} at ${path}`
+      return {
+        index: 2,
+        title: `Hi ${name}`,
+        description,
+        props: { title: `Hi ${name}`, description, confirmationText: built },
+      }
+    }
+    const before = note(
+      "Ada",
+      "",
+      "{{ .outputs.build.secretKey }}",
+      "{{ .outputs.build.path }}",
+      "Not built",
+    )
+    const submitted = note(
+      "Grace",
+      "<redacted>",
+      "{{ .outputs.build.secretKey }}",
+      "{{ .outputs.build.path }}",
+      "Not built",
+    )
+    const built = note("Grace", "<redacted>", "<redacted>", "/out", "Built")
+    await withEngine(
+      [FORM, BUILD, NOTE, SHIP].join("\n\n"),
+      { build },
+      Effect.gen(function* () {
+        const rb = yield* commandsFor(yield* open)
+        const recording = yield* rb.record
+        yield* rb.trust
+        const shipTitle = Effect.map(
+          rb.view,
+          (view) => view.blocks.find((block) => block.block === blockId("ship"))?.title,
+        )
+        expect((yield* rb.view).shown).toEqual([
+          before,
+          { index: 3, title: "Ship {{ .outputs.build.path }}" },
+        ])
+
+        // Until its first Submit, a form's readers get it as it starts.
+        yield* rb.set("config", { name: "Grace", token: "tok-FAKE-IN-77c" })
+        expect((yield* rb.view).shown[0]).toEqual(before)
+        expect(yield* rb.run("config")).toEqual({ _tag: "Submitted" })
+        expect((yield* rb.view).shown[0]).toEqual(submitted)
+        expect(yield* shipTitle).toBe("Ship {{ .outputs.build.path }}")
+
+        yield* rb.run("build")
+        yield* rb.wait("build")
+        expect((yield* rb.view).shown).toEqual([built, { index: 3, title: "Ship /out" }])
+        expect(yield* shipTitle).toBe("Ship /out")
+
+        const views = [
+          yield* rb.view,
+          yield* rb.block("config"),
+          yield* rb.block("build"),
+          yield* rb.block("ship"),
+          yield* rb.outputs,
+        ]
+        yield* rb.close
+        const events = Array.from(yield* Fiber.join(recording))
+        expect(shownOf(events, 2)).toEqual([before, submitted, built])
+        expect(shownOf(events, 3)).toEqual([
+          { index: 3, title: "Ship {{ .outputs.build.path }}" },
+          { index: 3, title: "Ship /out" },
+        ])
+        // No secret reaches a client through what a block shows, or anything else.
+        for (const said of [JSON.stringify(views), JSON.stringify(events)]) {
+          expect(said).not.toContain("tok-FAKE-IN-77c")
+          expect(said).not.toContain("sk-FAKE-OUT-31a")
+        }
+      }),
+    )
+  })
+
+  it("shows a display block's props as written when its schema refuses them filled, and still fills its title", async () => {
+    const empty = withFields('<Form id="config">', ["- name: label", "  type: string"])
+    await withEngine(
+      [
+        empty,
+        '<Note title="Go {{ .inputs.label }}" confirmationText="{{ .inputs.label }}" inputsId="config" />',
+      ].join("\n\n"),
+      {},
+      Effect.gen(function* () {
+        const rb = yield* commandsFor(yield* open)
+        // Its confirmation may not be empty, and the label is.
+        expect((yield* rb.view).shown).toEqual([
+          {
+            index: 1,
+            title: "Go ",
+            props: { title: "Go {{ .inputs.label }}", confirmationText: "{{ .inputs.label }}" },
+          },
+        ])
+      }),
+    )
+  })
+
+  it("fills a task's title from the forms it reads, in order, each once, then its own, as its run gets them", async () => {
+    const { script, seen } = recorder()
+    const form = (id: string, env: string, zone: string) =>
+      withFields(`<Form id="${id}">`, [
+        "- name: env",
+        "  type: string",
+        `  default: ${env}`,
+        "- name: zone",
+        "  type: string",
+        `  default: ${zone}`,
+      ])
+    const runbook = [
+      form("first", "one", "a"),
+      form("second", "two", "b"),
+      withFields(
+        '<Ask id="deploy" title="To {{ .inputs.env }} in {{ .inputs.zone }}" command="record" inputsId={["first", "second", "first"]}>',
+        ["- name: env", "  type: string", "  default: own"],
+        "</Ask>",
+      ),
+    ].join("\n\n")
+    await withEngine(
+      runbook,
+      { record: script },
+      Effect.gen(function* () {
+        const rb = yield* commandsFor(yield* open)
+        yield* rb.trust
+        // Each form holds env, and the two it reads hold zone: its own env wins, and the later zone.
+        expect((yield* rb.view).shown).toEqual([{ index: 2, title: "To own in b" }])
+        yield* rb.run("deploy")
+        yield* rb.wait("deploy")
+        expect(seen).toEqual([{ env: "own", zone: "b" }])
+      }),
+    )
+  })
+
+  it("has nothing for a block whose shown text reads no value", async () => {
+    await withEngine(
+      [
+        CONFIG,
+        '<Note title="Plain {{.Names}}" />',
+        '<Run id="ship" title="Ship" command="none" />',
+      ].join("\n\n"),
+      {},
+      Effect.gen(function* () {
+        const rb = yield* commandsFor(yield* open)
+        expect((yield* rb.view).shown).toEqual([])
+      }),
+    )
+  })
+})

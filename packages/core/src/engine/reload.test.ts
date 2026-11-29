@@ -512,6 +512,66 @@ describe("reloading a session's runbook", () => {
       { scripts: SCRIPTS },
     ))
 
+  it("logs again what each block shows, at its new place, once the runbook changed", () =>
+    withEngine(
+      runbookOf(
+        formOf("config", ["name"]),
+        '<Note title="Hi {{ .inputs.name }}" inputsId="config" />',
+      ),
+      Effect.gen(function* () {
+        const rb = yield* opened
+        const recording = yield* rb.record
+        expect((yield* rb.session).shown).toEqual([
+          { index: 1, title: "Hi ", props: { title: "Hi " } },
+        ])
+        const { sequence } = yield* rb.session
+        expect(
+          yield* rb.save(
+            runbookOf(
+              formOf("config", ["name"]),
+              '<Note title="First" />',
+              '<Note title="Hi {{ .inputs.name }}!" inputsId="config" />',
+            ),
+          ),
+        ).toEqual({ _tag: "Reloaded" })
+        const shown = { index: 2, title: "Hi !", props: { title: "Hi !" } }
+        expect((yield* rb.session).shown).toEqual([shown])
+        yield* rb.close
+        const events = (yield* Fiber.join(recording)).filter((e) => e.sequence > (sequence ?? -1))
+        expect(
+          events.flatMap(({ event }) => (event._tag === "ShownChanged" ? [event.shown] : [])),
+        ).toEqual([shown])
+      }),
+    ))
+
+  it("fills what a block shows from the forms it reads at their new places, once the runbook changed", () =>
+    withEngine(
+      runbookOf(
+        formOf("config", ["name"]),
+        '<Note title="Hi {{ .inputs.name }}" inputsId="config" />',
+      ),
+      Effect.gen(function* () {
+        const rb = yield* opened
+        yield* rb.trust
+        yield* rb.set("config", { name: "Ada" })
+        yield* rb.run("config")
+        expect((yield* rb.session).shown).toEqual([
+          { index: 1, title: "Hi Ada", props: { title: "Hi Ada" } },
+        ])
+        // The form moves down a place, and the place it had is a block with no fields.
+        yield* rb.save(
+          runbookOf(
+            '<Note title="First" />',
+            formOf("config", ["name"]),
+            '<Note title="Hi {{ .inputs.name }}" inputsId="config" />',
+          ),
+        )
+        expect((yield* rb.session).shown).toEqual([
+          { index: 2, title: "Hi Ada", props: { title: "Hi Ada" } },
+        ])
+      }),
+    ))
+
   it("keeps a trusted session trusted for the new hash, with the runner it had", () =>
     withEngine(
       BEFORE,

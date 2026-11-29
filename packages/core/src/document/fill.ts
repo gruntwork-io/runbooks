@@ -1,0 +1,273 @@
+/**
+ * Filling, as the block contract names it: the text a block shows, and a
+ * credential block's props, with the values they read put in. It reads the
+ * actions as the value grammar does (valueTemplate.ts), and evaluates what
+ * today's app evaluates in the text a block shows
+ * (web/src/lib/templateUtils.ts, `resolveTemplateReferences`):
+ *
+ * - `{{ .inputs.<path> }}` and `{{ .outputs.<id>.<key> }}`: the value;
+ * - `{{ if C }}`, `{{ else if C }}`, `{{ else }}` and `{{ end }}`, nested,
+ *   C a reference or `eq` or `ne` of two operands, a reference with no
+ *   value empty in C;
+ * - comments, string constants and the `{{-` and `-}}` trims.
+ *
+ * A sensitive value is `<redacted>`, an empty one empty (`maskOutput`), in
+ * C too. Anything else stays as written: a reference with no value, any
+ * other action, and every conditional of a text whose conditionals do not
+ * pair. An action left as written trims nothing beside it.
+ */
+import { Result, Schema } from "effect"
+import type { BlockId } from "@runbooks/blocks-core/contract"
+import { maskOutput, type OutputValue } from "../domain/exec/outputValues.ts"
+import {
+  type ActionHolds,
+  type Condition,
+  type Operand,
+  type TemplateAction,
+  templateActions,
+} from "./valueTemplate.ts"
+
+/**
+ * What a fill reads: the value a reference names, as text, `Redacted` when
+ * it is sensitive, or undefined where it has none.
+ */
+export interface FillSources {
+  readonly input: (path: ReadonlyArray<string>) => OutputValue | undefined
+  readonly output: (block: BlockId, key: string) => OutputValue | undefined
+}
+
+export interface Filled<A> {
+  readonly value: A
+  /** Each reference left as written for want of a value, as written, in the order met. */
+  readonly missing: ReadonlyArray<string>
+}
+
+type Item =
+  | { readonly _tag: "Text"; text: string }
+  | { readonly _tag: "Action"; readonly action: TemplateAction }
+
+/** `text` filled from `sources`. */
+export function fill(text: string, sources: FillSources): Filled<string> {
+  const items = itemsOf(text)
+  const conditionals = paired(items)
+  trim(items, (holds) => {
+    switch (holds._tag) {
+      case "Comment":
+      case "Constant":
+        return true
+      case "Input":
+      case "Output":
+        return textOf(holds, sources) !== undefined
+      case "If":
+      case "Else":
+      case "End":
+        return conditionals
+      case "Other":
+        return false
+    }
+  })
+
+  let out = ""
+  const missing: string[] = []
+  /** Each open `if`: whether its text shows, whether the `if` around it does, and whether a branch was taken. */
+  const open: Array<{ shows: boolean; outer: boolean; taken: boolean }> = []
+  const shows = () => open.at(-1)?.shows ?? true
+  const branch = (holds: Extract<ActionHolds, { readonly _tag: "If" | "Else" | "End" }>) => {
+    if (holds._tag === "If" && !holds.elseIf) {
+      const outer = shows()
+      const taken = outer && isTrue(holds.condition, sources)
+      open.push({ shows: taken, outer, taken })
+      return
+    }
+    // `paired` found every `else` and `end` inside an `if`.
+    const at = open.at(-1)!
+    if (holds._tag === "End") open.pop()
+    else if (at.taken) at.shows = false
+    else {
+      const taken = at.outer && (holds._tag === "Else" || isTrue(holds.condition, sources))
+      at.shows = taken
+      at.taken = taken
+    }
+  }
+  for (const item of items) {
+    if (item._tag === "Text") {
+      if (shows()) out += item.text
+      continue
+    }
+    const { holds, written } = item.action
+    switch (holds._tag) {
+      case "If":
+      case "Else":
+      case "End":
+        if (conditionals) branch(holds)
+        else if (shows()) out += written
+        break
+      case "Comment":
+        break
+      case "Constant":
+        if (shows()) out += holds.text
+        break
+      case "Input":
+      case "Output": {
+        if (!shows()) break
+        const value = textOf(holds, sources)
+        if (value === undefined) missing.push(written)
+        out += value ?? written
+        break
+      }
+      case "Other":
+        if (shows()) out += written
+        break
+    }
+  }
+  return { value: out, missing }
+}
+
+/** Every string in `value`, a JSON value, filled from `sources`. */
+export function fillJson(value: Schema.Json, sources: FillSources): Filled<Schema.Json> {
+  const missing: string[] = []
+  const walk = (at: Schema.Json): Schema.Json => {
+    if (typeof at === "string") {
+      const filled = fill(at, sources)
+      missing.push(...filled.missing)
+      return filled.value
+    }
+    if (Array.isArray(at)) return at.map(walk)
+    if (at !== null && typeof at === "object")
+      return Object.fromEntries(Object.entries(at).map(([key, entry]) => [key, walk(entry)]))
+    return at
+  }
+  return { value: walk(value), missing }
+}
+
+/**
+ * A block's props, decoded with its schema `props`, filled: encoded, each
+ * string filled, and decoded again. Fails with the schema's message when it
+ * refuses them filled.
+ */
+export function fillProps<P>(
+  props: Schema.Codec<P, unknown>,
+  value: P,
+  sources: FillSources,
+): Result.Result<Filled<P>, string> {
+  const encoded = Result.flatMap(Schema.encodeUnknownResult(props)(value), (written) =>
+    Schema.decodeUnknownResult(Schema.Json)(written),
+  )
+  if (Result.isFailure(encoded)) return Result.fail(encoded.failure.message)
+  const filled = fillJson(encoded.success, sources)
+  return Result.match(Schema.decodeUnknownResult(props)(filled.value), {
+    onSuccess: (decoded) => Result.succeed({ value: decoded, missing: filled.missing }),
+    onFailure: (error) => Result.fail(error.message),
+  })
+}
+
+/** Whether `text` reads a value: a reference in an action, or in a condition the fill evaluates. */
+export function holdsReference(text: string): boolean {
+  for (const action of templateActions(text)) {
+    if (action._tag === "Unclosed") continue
+    const { holds } = action
+    if (holds._tag === "Input" || holds._tag === "Output") return true
+    if (holds._tag === "If" && operandsOf(holds.condition).some((o) => o._tag !== "Constant"))
+      return true
+  }
+  return false
+}
+
+/** Whether a string in `value`, a JSON value, reads a value. */
+export function jsonHoldsReference(value: Schema.Json): boolean {
+  if (typeof value === "string") return holdsReference(value)
+  if (Array.isArray(value)) return value.some(jsonHoldsReference)
+  if (value !== null && typeof value === "object")
+    return Object.values(value).some(jsonHoldsReference)
+  return false
+}
+
+/** The text between actions, and each action, in order. An unclosed `{{` is text. */
+function itemsOf(text: string): Item[] {
+  const items: Item[] = []
+  let at = 0
+  for (const action of templateActions(text)) {
+    if (action._tag === "Unclosed") continue
+    items.push({ _tag: "Text", text: text.slice(at, action.start) }, { _tag: "Action", action })
+    at = action.end
+  }
+  items.push({ _tag: "Text", text: text.slice(at) })
+  return items
+}
+
+/** Whether the text's `if`, `else if`, `else` and `end` nest, each `else` last in its `if`. */
+function paired(items: ReadonlyArray<Item>): boolean {
+  /** For each open `if`, whether it has had its `else`. */
+  const open: boolean[] = []
+  for (const item of items) {
+    if (item._tag !== "Action") continue
+    const { holds } = item.action
+    switch (holds._tag) {
+      case "If":
+        if (!holds.elseIf) open.push(false)
+        else if (open.length === 0 || open.at(-1)) return false
+        break
+      case "Else":
+        if (open.length === 0 || open.at(-1)) return false
+        open[open.length - 1] = true
+        break
+      case "End":
+        if (open.pop() === undefined) return false
+        break
+      case "Comment":
+      case "Constant":
+      case "Input":
+      case "Output":
+      case "Other":
+        break
+    }
+  }
+  return open.length === 0
+}
+
+/** Drops the white space beside each action evaluated that trims it, as Go does. */
+function trim(items: Item[], evaluated: (holds: ActionHolds) => boolean): void {
+  for (const [i, item] of items.entries()) {
+    if (item._tag !== "Action" || !evaluated(item.action.holds)) continue
+    const before = items[i - 1]
+    const after = items[i + 1]
+    if (item.action.trimBefore && before?._tag === "Text")
+      before.text = before.text.replace(/[ \t\r\n]+$/, "")
+    if (item.action.trimAfter && after?._tag === "Text")
+      after.text = after.text.replace(/^[ \t\r\n]+/, "")
+  }
+}
+
+type Reference = Extract<ActionHolds, { readonly _tag: "Input" | "Output" }>
+
+function lookup(reference: Reference, sources: FillSources): OutputValue | undefined {
+  return reference._tag === "Input"
+    ? sources.input(reference.path)
+    : sources.output(reference.block, reference.key)
+}
+
+/** A reference's value as text, a sensitive one `<redacted>`, or undefined where it has none. */
+function textOf(reference: Reference, sources: FillSources): string | undefined {
+  const value = lookup(reference, sources)
+  return value === undefined ? undefined : maskOutput(value)
+}
+
+/** An operand's text: a reference with no value is empty, a sensitive one `<redacted>`. */
+function operandText(operand: Operand, sources: FillSources): string {
+  return operand._tag === "Constant" ? operand.text : (textOf(operand, sources) ?? "")
+}
+
+function isTrue(condition: Condition, sources: FillSources): boolean {
+  switch (condition._tag) {
+    case "Set":
+      return operandText(condition.operand, sources) !== ""
+    case "Compare":
+      return (
+        (operandText(condition.left, sources) === operandText(condition.right, sources)) ===
+        condition.equal
+      )
+  }
+}
+
+const operandsOf = (condition: Condition): ReadonlyArray<Operand> =>
+  condition._tag === "Set" ? [condition.operand] : [condition.left, condition.right]
