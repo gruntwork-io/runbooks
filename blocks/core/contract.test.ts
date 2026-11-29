@@ -18,6 +18,7 @@ import {
   type References,
   type RunbookPath,
   type ScriptSource,
+  ShowCondition,
   type TaskBlock,
   type TaskEvent,
   TaskFailed,
@@ -168,6 +169,14 @@ describe("block definitions", () => {
 })
 
 describe("what the compiler rejects", () => {
+  it("a show condition on a block that is no display block", () => {
+    // A task shows by the host's `showWhenBlock`; a display block by its own props.
+    expectTypeOf<"showWhen">().toExtend<keyof DisplayBlock<object>>()
+    expectTypeOf<"showWhen">().not.toExtend<keyof TaskBlock<object, never, never>>()
+    expectTypeOf<"showWhen">().not.toExtend<keyof FormBlock<object>>()
+    expectTypeOf<"showWhen">().not.toExtend<keyof CredentialBlock<object>>()
+  })
+
   it("a form block that declares a machine effect", () => {
     expectTypeOf<{ effects: readonly ["process"] }>().not.toExtend<
       Pick<FormBlock<object>, "effects">
@@ -369,6 +378,50 @@ describe("the exit-code table", () => {
         exitCode,
       })
     }
+  })
+})
+
+describe("ShowCondition", () => {
+  const decode = Schema.decodeUnknownResult(ShowCondition)
+
+  it("reads a run's ending or an output's value, its block's id normalized", () => {
+    expect(decode({ _tag: "Result", block: "check-plan", endings: ["warn", "fail"] })).toEqual(
+      Result.succeed({
+        _tag: "Result",
+        block: Schema.decodeSync(BlockId)("check_plan"),
+        endings: ["warn", "fail"],
+      }),
+    )
+    expect(
+      decode({
+        _tag: "Output",
+        block: "git-auth",
+        key: "GIT_PROVIDER",
+        values: ["gitlab"],
+        negate: true,
+        whenUnknown: "hide",
+      }),
+    ).toEqual(
+      Result.succeed({
+        _tag: "Output",
+        block: Schema.decodeSync(BlockId)("git_auth"),
+        key: "GIT_PROVIDER",
+        values: ["gitlab"],
+        negate: true,
+        whenUnknown: "hide",
+      }),
+    )
+  })
+
+  it("refuses a condition that could never hold or that names no ending it knows", () => {
+    for (const condition of [
+      { _tag: "Result", block: "c", endings: [] },
+      { _tag: "Result", block: "c", endings: ["cancelled"] },
+      { _tag: "Output", block: "c", key: "K", values: [], negate: false, whenUnknown: "show" },
+      { _tag: "Output", block: "c", key: "K", values: ["a"], negate: false, whenUnknown: "maybe" },
+      { _tag: "Output", block: "a.b", key: "K", values: ["a"], negate: false, whenUnknown: "show" },
+    ])
+      expect(Result.isFailure(decode(condition))).toBe(true)
   })
 })
 
