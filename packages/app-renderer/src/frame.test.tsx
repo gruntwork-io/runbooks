@@ -3,6 +3,7 @@ import { Effect, Fiber, Queue, Schema } from "effect"
 import type { ReactNode } from "react"
 import { renderToStaticMarkup } from "react-dom/server"
 import type { View, ViewRequest } from "@runbooks/blocks/views"
+import { cn } from "@runbooks/ui/cn"
 import {
   ApprovalId,
   BlockView,
@@ -28,6 +29,7 @@ import { installDom } from "./testDom.ts"
 const uninstall = installDom()
 afterAll(uninstall)
 const { buttonsFor, ViewsContext } = await import("./frame.tsx")
+const { buttonVariants } = await import("@runbooks/ui/button")
 const { Markdown } = await import("./markdown.tsx")
 
 // The frame the walk draws each block in, over document blocks as the
@@ -826,14 +828,30 @@ describe("a block's frame, as the engine has the block", () => {
   })
 })
 
+/** Today's Button (`@runbooks/ui/button`) as the frame draws it with `look`: its markup, escaped as React escapes it. */
+const button = (label: string, look: Parameters<typeof buttonVariants>[0]) =>
+  renderToStaticMarkup(
+    <button data-slot="button" className={cn(buttonVariants(look))} type="button">
+      {label}
+    </button>,
+  )
+
+/** A task's buttons: today's small outline ones, and its red Stop for Cancel (ScriptBlock.tsx). */
+const OUTLINE = { variant: "outline", size: "sm" } as const
+const STOP = {
+  ...OUTLINE,
+  className:
+    "text-destructive hover:text-destructive hover:bg-destructive-muted disabled:text-muted-foreground disabled:hover:bg-transparent",
+}
+
 describe("a task's default view", () => {
   it("offers what the engine says the task takes now, and nothing while it is blocked", () => {
     const shown = (status: Record<string, unknown>, actions: string[]) =>
       page(followingViews(view("setup", status, { actions })), placed({ id: "setup" }))
-    expect(shown({ _tag: "Idle" }, ["run"])).toContain('<button type="button">Run</button>')
+    expect(shown({ _tag: "Idle" }, ["run"])).toContain(button("Run", OUTLINE))
     const running = shown({ _tag: "Running" }, ["cancel", "reset"])
-    expect(running).toContain('<button type="button">Cancel</button>')
-    expect(running).toContain('<button type="button">Reset</button>')
+    expect(running).toContain(button("Cancel", STOP))
+    expect(running).toContain(button("Reset", OUTLINE))
     expect(running).not.toContain(">Run<")
     expect(shown({ _tag: "Blocked", by: [{ _tag: "Untrusted" }] }, [])).not.toContain("<button")
   })
@@ -843,14 +861,14 @@ describe("a task's default view", () => {
     const shown = (status: Record<string, unknown>, actions: string[]) =>
       page(followingViews(view("tools", status, { actions })), probes)
     const ready = shown({ _tag: "Idle" }, ["run"])
-    expect(ready).toContain('<button type="button">Probe</button>')
+    expect(ready).toContain(button("Probe", OUTLINE))
     expect(ready).not.toContain(">Run<")
     const running = shown({ _tag: "Running" }, ["cancel", "reset"])
     expect(running).toContain('<p class="block-status">Probing</p>')
     expect(running).not.toContain(">Running<")
     // Its other actions keep the frame's words.
-    expect(running).toContain('<button type="button">Cancel</button>')
-    expect(running).toContain('<button type="button">Reset</button>')
+    expect(running).toContain(button("Cancel", STOP))
+    expect(running).toContain(button("Reset", OUTLINE))
     // A block without its own words says Run and Running.
     expect(
       page(followingViews(view("setup", { _tag: "Running" })), placed({ id: "setup" })),
@@ -875,7 +893,7 @@ describe("a task's default view", () => {
     expect(shown).toContain('<p class="block-status">Done</p>')
     expect(shown).toContain('value="eu-west-1"')
     expect(shown).toContain(
-      '<div class="block-actions"><button type="button">Submit</button><button type="button">Undo Submit</button></div>',
+      `<div class="block-actions">${button("Submit", { variant: "default", size: "default" })}${button("Undo Submit", OUTLINE)}</div>`,
     )
     expect(shown.indexOf('data-testid="field-region"')).toBeLessThan(shown.indexOf(">Submit<"))
     const waiting = page(

@@ -2,6 +2,7 @@ import { afterAll, describe, expect, it } from "bun:test"
 import { Effect, Schema } from "effect"
 import { renderToStaticMarkup } from "react-dom/server"
 import { BlockView, DocumentBlock, DocumentView, Settings } from "@runbooks/core/protocol"
+import { cn } from "@runbooks/ui/cn"
 import { type Following, FollowingContext } from "./following.ts"
 import { makeLiveStore } from "./live.ts"
 import { makeReloadingStore, type Reloading } from "./reload.ts"
@@ -15,6 +16,7 @@ import { installDom } from "./testDom.ts"
 const uninstall = installDom()
 afterAll(uninstall)
 const { Markdown } = await import("./markdown.tsx")
+const { buttonVariants } = await import("@runbooks/ui/button")
 
 // A block's "Script changed" notice, over a block whose view has files on
 // disk as the engine sends them, rendered to the markup the page would hold.
@@ -273,8 +275,20 @@ describe("a block's Script changed notice", () => {
 const actionsOf = (markup: string) =>
   /<div class="script-change-actions">.*?<\/section>/s.exec(markup)?.[0] ?? ""
 
-const BUTTON = '<button type="button" class="script-reload">Reload script</button>'
-const OFF = '<button type="button" class="script-reload" disabled="">Reload script</button>'
+/** Today's small outline Button (`@runbooks/ui/button`), as ScriptChangeNotice.tsx's Reload script: its markup, escaped as React escapes it. */
+const reload = (disabled: boolean) =>
+  renderToStaticMarkup(
+    <button
+      data-slot="button"
+      className={cn(buttonVariants({ variant: "outline", size: "sm" }))}
+      type="button"
+      disabled={disabled}
+    >
+      Reload script
+    </button>,
+  )
+const BUTTON = reload(false)
+const OFF = reload(true)
 
 describe("the notice's Reload script button", () => {
   it("offers to reload the files the block shows, and says nothing else", () => {

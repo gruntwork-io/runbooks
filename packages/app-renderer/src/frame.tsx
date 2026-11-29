@@ -60,11 +60,26 @@
  * form's above its instruction: it is how the person gives the values an
  * instruction reads.
  *
+ * It looks as today's blocks do (web/src/components/mdx): a card tinted by
+ * the block's status, a task's or a credential block's status icon in a
+ * column at its left, and today's buttons (`@runbooks/ui/button`). The
+ * card's colours come from app.css, by the class, status and outcome the
+ * section carries.
+ *
  * Classes, statuses, blockers and errors are closed sets: each switch over
  * one names every member, so a new one fails the build here.
  */
 import { Effect } from "effect"
-import { createContext, Fragment, type ReactNode, useContext, useState } from "react"
+import {
+  AlertTriangle,
+  CheckCircle,
+  KeyRound,
+  Loader2,
+  type LucideIcon,
+  SquareTerminal,
+  XCircle,
+} from "lucide-react"
+import { createContext, createElement, Fragment, type ReactNode, useContext, useState } from "react"
 import {
   type Hidden,
   type JsonViews,
@@ -82,6 +97,7 @@ import {
   type OutputView,
   type ShownView,
 } from "@runbooks/core/protocol"
+import { Button } from "@runbooks/ui/button"
 import { ApprovalRequest } from "./approvalRequest.tsx"
 import { AuthView } from "./authView.tsx"
 import { BlockLink, frameId } from "./blockLink.tsx"
@@ -297,9 +313,13 @@ export function BlockFrame({
       aria-label={`<${block.tag}> block`}
       id={block.id === undefined ? undefined : frameId(block.id)}
       data-folded={folded}
+      data-class={block.class}
+      data-status={status?._tag}
+      data-outcome={done ? status.outcome : undefined}
     >
       {nested || bare ? null : (
         <header className="block-header">
+          <StatusIcon kind={block.class} status={status} />
           {block._tag === "Configured" && block.step ? (
             <StepMark done={stepDone(block, status)} />
           ) : null}
@@ -378,6 +398,62 @@ export function BlockFrame({
       )}
     </section>
   )
+}
+
+/**
+ * The icon in a task's or a credential block's left column, as today's
+ * Command and AwsAuth draw it: the block's kind while nothing happened,
+ * then a spinner, a tick, a warning or a cross. It says nothing a screen
+ * reader needs: the status says it in words.
+ */
+function StatusIcon({
+  kind,
+  status,
+}: {
+  readonly kind: DocumentBlock["class"]
+  readonly status: BlockStatus | undefined
+}) {
+  const icon = iconOf(kind, status)
+  // One of lucide's, picked by status: drawn with createElement, as today's StatusIcon (statusStyles.ts).
+  return icon === undefined
+    ? null
+    : createElement(icon, { className: "block-icon", "aria-hidden": "true" })
+}
+
+function iconOf(
+  kind: DocumentBlock["class"],
+  status: BlockStatus | undefined,
+): LucideIcon | undefined {
+  switch (kind) {
+    case "form":
+    case "display":
+      return undefined
+    case "task":
+    case "credential":
+      break
+    default: {
+      const unhandled: never = kind
+      throw new Error(`The frame has no icon for the class ${String(unhandled)}.`)
+    }
+  }
+  switch (status?._tag) {
+    case "Running":
+      return Loader2
+    case "Done":
+      return status.outcome === "success" ? CheckCircle : AlertTriangle
+    case "Failed":
+    case "Misconfigured":
+      return XCircle
+    case undefined:
+    case "Idle":
+    case "Blocked":
+    case "NeedsInput":
+      return kind === "task" ? SquareTerminal : KeyRound
+    default: {
+      const unhandled: never = status
+      throw new Error(`The frame has no icon for the status ${JSON.stringify(unhandled)}.`)
+    }
+  }
 }
 
 /** Whether a progress step is done, as a mark at the head of its frame. */
@@ -546,19 +622,22 @@ function Blockers({
     }
   return (
     <div className="block-blockers">
-      {untrusted ? <p>Waiting for you to trust this runbook.</p> : null}
-      {waiting.length === 0 ? null : (
-        <>
-          <p>Waiting for:</p>
-          <ul>
-            {waiting.map(({ key, block, reason }) => (
-              <li key={key}>
-                <BlockLink block={block} onPage={onPage} /> {reason}
-              </li>
-            ))}
-          </ul>
-        </>
-      )}
+      <AlertTriangle aria-hidden="true" />
+      <div>
+        {untrusted ? <p>Waiting for you to trust this runbook.</p> : null}
+        {waiting.length === 0 ? null : (
+          <>
+            <p>Waiting for:</p>
+            <ul>
+              {waiting.map(({ key, block, reason }) => (
+                <li key={key}>
+                  <BlockLink block={block} onPage={onPage} /> {reason}
+                </li>
+              ))}
+            </ul>
+          </>
+        )}
+      </div>
     </div>
   )
 }
@@ -670,7 +749,7 @@ function Body({
           {own}
           {fields}
           {offers ? (
-            <Actions buttons={buttonsFor(view?.actions ?? [], LABELS.form)} act={act} />
+            <Actions buttons={buttonsFor(view?.actions ?? [], LABELS.form)} act={act} form />
           ) : null}
         </div>
       )
@@ -689,7 +768,7 @@ function Body({
   }
 }
 
-interface Button {
+interface Action {
   readonly label: string
   readonly request: ViewRequest
 }
@@ -722,8 +801,8 @@ const LABELS = {
 export function buttonsFor(
   actions: ReadonlyArray<BlockAction>,
   words: ButtonWords = LABELS.task,
-): ReadonlyArray<Button> {
-  return actions.flatMap((action): ReadonlyArray<Button> => {
+): ReadonlyArray<Action> {
+  return actions.flatMap((action): ReadonlyArray<Action> => {
     switch (action) {
       case "run":
         return [{ label: words.run, request: { _tag: "RunBlock" } }]
@@ -744,24 +823,49 @@ export function buttonsFor(
   })
 }
 
-/** A row of buttons, each asking the engine for its request. */
+/** A row of today's buttons, each asking the engine for its request. */
 function Actions({
   buttons,
   act,
+  form = false,
 }: {
-  readonly buttons: ReadonlyArray<Button>
+  readonly buttons: ReadonlyArray<Action>
   readonly act: (request: ViewRequest) => void
+  /** Whether they are a form's, whose submit is its primary button. */
+  readonly form?: boolean
 }) {
   if (buttons.length === 0) return null
   return (
     <div className="block-actions">
       {buttons.map(({ label, request }) => (
-        <button key={label} type="button" onClick={() => act(request)}>
+        <Button key={label} type="button" {...lookOf(request, form)} onClick={() => act(request)}>
           {label}
-        </button>
+        </Button>
       ))}
     </div>
   )
+}
+
+/** How today's app draws a button that asks for `request`. */
+interface ButtonLook {
+  readonly variant: "default" | "outline"
+  readonly size: "default" | "sm"
+  readonly className?: string
+}
+
+/** Today's Stop button (ScriptBlock.tsx): an outline button in red. */
+const STOP =
+  "text-destructive hover:text-destructive hover:bg-destructive-muted disabled:text-muted-foreground disabled:hover:bg-transparent"
+
+/**
+ * A form's submit is today's primary button (BoilerplateInputsForm.tsx), a
+ * task's cancel its red Stop, and the rest its small outline buttons
+ * (ScriptBlock.tsx).
+ */
+function lookOf(request: ViewRequest, form: boolean): ButtonLook {
+  if (form && request._tag === "RunBlock") return { variant: "default", size: "default" }
+  if (request._tag === "CancelBlock") return { variant: "outline", size: "sm", className: STOP }
+  return { variant: "outline", size: "sm" }
 }
 
 /** A task's default view: the actions it takes now, and its latest run's log and outputs. */

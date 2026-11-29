@@ -30,6 +30,7 @@
 import { Effect } from "effect"
 import { useContext } from "react"
 import type { BlockView, FilesOnDisk } from "@runbooks/core/protocol"
+import { Button } from "@runbooks/ui/button"
 import { BlockLink } from "./blockLink.tsx"
 import { FollowingContext, useDocument, useInstructionMode, useReloading } from "./following.ts"
 import { reloadOver, type Reloading } from "./reload.ts"
@@ -70,14 +71,15 @@ export function ScriptChange({
         {instructionMode ? (
           <p>Turn off instruction mode to reload the script.</p>
         ) : (
-          <button
+          <Button
             type="button"
-            className="script-reload"
+            variant="outline"
+            size="sm"
             disabled={answer?._tag === "Asking" || answer?._tag === "Reloaded"}
             onClick={() => Effect.runFork(following.reload(block, onDisk.hash))}
           >
             Reload script
-          </button>
+          </Button>
         )}
         {onDisk.truncated === true ? (
           <span className="script-change-cut">

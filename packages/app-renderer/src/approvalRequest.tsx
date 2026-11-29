@@ -16,6 +16,7 @@
 import { Effect } from "effect"
 import { useContext, useState } from "react"
 import type { Approval, BlockView } from "@runbooks/core/protocol"
+import { Button } from "@runbooks/ui/button"
 import { FollowingContext, useInstructionMode } from "./following.ts"
 
 /** Where the person's answer is: not given, sent and not yet answered, or taken. */
@@ -54,18 +55,19 @@ export function ApprovalRequest({
         {instructionMode ? (
           <p>Turn off instruction mode to approve it.</p>
         ) : (
-          <button
-            type="button"
-            className="block-approve"
-            disabled={off}
-            onClick={() => answer(true)}
-          >
+          <Button type="button" size="sm" disabled={off} onClick={() => answer(true)}>
             Approve
-          </button>
+          </Button>
         )}
-        <button type="button" disabled={off} onClick={() => answer(false)}>
+        <Button
+          type="button"
+          variant="outline"
+          size="sm"
+          disabled={off}
+          onClick={() => answer(false)}
+        >
           Deny
-        </button>
+        </Button>
       </div>
       {said === undefined ? null : <p className="block-approval-said">{said}</p>}
     </section>
