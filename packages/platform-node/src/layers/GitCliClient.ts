@@ -12,6 +12,7 @@ import {
   CLONE_MAX_BYTES,
   CLONE_MAX_FILES,
   GitClient,
+  PUSH_DEADLINE_MS,
 } from "@runbooks/core/services/GitClient"
 import type {
   GitClientShape,
@@ -471,7 +472,20 @@ function makeGitClient(spawner: ProcessSpawnerShape): GitClientShape {
         }
 
         yield* runGit(spawner, args, repoPath, undefined, env)
-      }),
+      }).pipe(
+        // Ending the push stops git and its process group, its ssh with it.
+        Effect.timeoutOrElse({
+          duration: PUSH_DEADLINE_MS,
+          orElse: () =>
+            Effect.fail(
+              new GitError({
+                command: "git push",
+                stderr: `Runbooks stopped the push: it was still running after ${PUSH_DEADLINE_MS / 60_000} minutes`,
+                exitCode: 1,
+              }),
+            ),
+        }),
+      ),
 
     deleteBranch: (repoPath: string, branch: string) =>
       Effect.asVoid(runGit(spawner, ["branch", "-d", "--", branch], repoPath)),
