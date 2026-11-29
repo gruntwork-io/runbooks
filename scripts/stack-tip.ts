@@ -3,16 +3,17 @@
  * tip, an open pull request of this repository that no other is based on,
  * runs the tests: once the stack is restacked, its tree holds each pull
  * request below it. A pull request below passes on its tip's run, and the
- * tip cancels each run below it that is still testing, so a stack holds
- * one run's runners at a time.
+ * tip cancels each run below it that is still testing a head the tip's
+ * head holds, so a stack holds one run's runners at a time.
  *
  * It imports no package, so test.yml runs it before `bun install`.
  *
  *   bun scripts/stack-tip.ts decide <repo> <head ref> <head sha>
  *     prints `run=true`, or `run=false` and `covered-by=<sentence>`, as
  *     GITHUB_OUTPUT lines
- *   bun scripts/stack-tip.ts cancel-below <repo> <workflow> <base ref> [--dry-run]
- *     cancels each run of <workflow> below <base ref> that is testing
+ *   bun scripts/stack-tip.ts cancel-below <repo> <workflow> <base ref> <head sha> [--dry-run]
+ *     cancels each run of <workflow> below <base ref> that is testing a
+ *     commit <head sha>, the tip's head, holds
  */
 
 /** An open pull request, as `gh pr list --json` gives the fields `PR_FIELDS` names. */
@@ -30,9 +31,10 @@ const PR_FIELDS = "number,headRefName,headRefOid,baseRefName,isCrossRepository"
 export interface WorkflowRun {
   readonly databaseId: number
   readonly headBranch: string
+  readonly headSha: string
 }
 
-const RUN_FIELDS = "databaseId,headBranch"
+const RUN_FIELDS = "databaseId,headBranch,headSha"
 
 /** A job of a run, as the REST API's jobs list gives it. */
 export interface RunJob {
@@ -90,9 +92,10 @@ export const parseRuns = (json: string): ReadonlyArray<WorkflowRun> => {
     if (
       isRecord(item) &&
       typeof item.databaseId === "number" &&
-      typeof item.headBranch === "string"
+      typeof item.headBranch === "string" &&
+      typeof item.headSha === "string"
     )
-      return { databaseId: item.databaseId, headBranch: item.headBranch }
+      return { databaseId: item.databaseId, headBranch: item.headBranch, headSha: item.headSha }
     throw new Error(`gh run list's item ${index} is not a run with ${RUN_FIELDS}`)
   })
 }
@@ -231,12 +234,18 @@ export const runDecide = (gh: Gh, repo: string, head: string, sha: string): Repo
   }
 }
 
-/** Cancels each run of `workflow` below `base` that is testing, or with `dryRun` says it would. */
+/**
+ * Cancels each run of `workflow` below `base` that is testing a commit
+ * `tipSha` holds, or with `dryRun` says it would. A run of a head the tip
+ * doesn't hold (pushed alone, or a fork's of the same branch name) is the
+ * only run testing that head, and is left.
+ */
 export const runCancelBelow = (
   gh: Gh,
   repo: string,
   workflow: string,
   base: string,
+  tipSha: string,
   dryRun: boolean,
 ): Report => {
   const chain = below(openPullRequests(gh, repo), base)
@@ -245,7 +254,7 @@ export const runCancelBelow = (
     `${chain.length} pull request(s) below: ${chain.map((pr) => `#${pr.number}`).join(" ")}`,
   ]
   const warnings: string[] = []
-  const runs = new Map<number, OpenPullRequest>()
+  const runs = new Map<number, { readonly run: WorkflowRun; readonly pr: OpenPullRequest }>()
   for (const status of RUN_STATUSES) {
     const listed = gh([
       "run",
@@ -265,13 +274,15 @@ export const runCancelBelow = (
     ])
     for (const run of listed === undefined ? [] : parseRuns(listed)) {
       const pr = byBranch.get(run.headBranch)
-      if (pr !== undefined) runs.set(run.databaseId, pr)
+      if (pr !== undefined) runs.set(run.databaseId, { run, pr })
     }
   }
-  for (const [id, pr] of runs) {
+  for (const [id, { run, pr }] of runs) {
     const jobs = gh(["api", `repos/${repo}/actions/runs/${id}/jobs`])
     if (jobs === undefined || !isTesting(parseJobs(jobs))) continue
-    if (dryRun) lines.push(`would cancel run ${id} of #${pr.number}`)
+    if (!holdsCommit(gh, repo, run.headSha, tipSha))
+      lines.push(`left run ${id} of #${pr.number}: this tip's head does not hold ${run.headSha}`)
+    else if (dryRun) lines.push(`would cancel run ${id} of #${pr.number}`)
     else if (gh(["run", "cancel", "-R", repo, String(id)]) === undefined)
       // A fork's token can't cancel; test.yml doesn't ask it to, and a refusal fails nothing.
       warnings.push(`could not cancel run ${id} of #${pr.number}`)
@@ -288,14 +299,26 @@ const realGh: Gh = (args) => {
   return undefined
 }
 
+/** A full commit sha, so a flag in a sha's place is refused rather than taken for one. */
+const SHA = /^[0-9a-f]{40}$/
+
 /** Runs the command `args` name; undefined when they name none. */
 const run = (args: ReadonlyArray<string>): Report | undefined => {
-  const [command, repo, second, third, flag, ...extra] = args
-  if (repo === undefined || second === undefined || third === undefined || extra.length > 0)
-    return undefined
-  if (command === "decide" && flag === undefined) return runDecide(realGh, repo, second, third)
-  if (command === "cancel-below" && (flag === undefined || flag === "--dry-run"))
-    return runCancelBelow(realGh, repo, second, third, flag !== undefined)
+  const [command, repo, ...rest] = args
+  if (repo === undefined) return undefined
+  if (command === "decide") {
+    const [head, sha, ...extra] = rest
+    if (head === undefined || sha === undefined || !SHA.test(sha) || extra.length > 0)
+      return undefined
+    return runDecide(realGh, repo, head, sha)
+  }
+  if (command === "cancel-below") {
+    const [workflow, base, sha, flag, ...extra] = rest
+    if (workflow === undefined || base === undefined || sha === undefined || !SHA.test(sha))
+      return undefined
+    if (extra.length > 0 || (flag !== undefined && flag !== "--dry-run")) return undefined
+    return runCancelBelow(realGh, repo, workflow, base, sha, flag !== undefined)
+  }
   return undefined
 }
 
@@ -305,7 +328,7 @@ if (import.meta.main) {
     if (report === undefined) {
       console.error(
         "usage: bun scripts/stack-tip.ts decide <repo> <head ref> <head sha>\n" +
-          "       bun scripts/stack-tip.ts cancel-below <repo> <workflow> <base ref> [--dry-run]",
+          "       bun scripts/stack-tip.ts cancel-below <repo> <workflow> <base ref> <head sha> [--dry-run]",
       )
       process.exit(2)
     }

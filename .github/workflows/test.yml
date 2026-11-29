@@ -63,9 +63,10 @@ jobs:
             echo "run=true" >> "$GITHUB_OUTPUT"
           fi
 
-  # The tip's run cancels each run below it that is still testing: one from
-  # when that pull request was the tip. A fork's token can't cancel, so a
-  # fork's pull request doesn't try.
+  # The tip's run cancels each run below it that is still testing a head the
+  # tip's head holds: one from when that pull request was the tip. A run of a
+  # head it doesn't hold is that head's only test, and is left. A fork's token
+  # can't cancel, so a fork's pull request doesn't try.
   cancel-below:
     name: Cancel the runs below
     needs: stack-tip
@@ -95,8 +96,9 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           BASE_REF: ${{ github.event.pull_request.base.ref }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
           WORKFLOW: ${{ github.workflow }}
-        run: bun scripts/stack-tip.ts cancel-below "$GITHUB_REPOSITORY" "$WORKFLOW" "$BASE_REF"
+        run: bun scripts/stack-tip.ts cancel-below "$GITHUB_REPOSITORY" "$WORKFLOW" "$BASE_REF" "$HEAD_SHA"
 
   lint-typecheck:
     name: Lint & Typecheck

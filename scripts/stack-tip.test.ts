@@ -162,10 +162,10 @@ describe("parsing gh's answers", () => {
   })
 
   it("reads gh run list's runs, and names the item that isn't one", () => {
-    const listed = JSON.stringify([{ databaseId: 11, headBranch: "b", url: "ignored" }])
-    expect(parseRuns(listed)).toEqual([{ databaseId: 11, headBranch: "b" }])
-    expect(() => parseRuns(JSON.stringify([{ databaseId: 11 }]))).toThrow(
-      "gh run list's item 0 is not a run with databaseId,headBranch",
+    const run = { databaseId: 11, headBranch: "b", headSha: "sha-b" }
+    expect(parseRuns(JSON.stringify([{ ...run, url: "ignored" }]))).toEqual([run])
+    expect(() => parseRuns(JSON.stringify([{ databaseId: 11, headBranch: "b" }]))).toThrow(
+      "gh run list's item 0 is not a run with databaseId,headBranch,headSha",
     )
     expect(() => parseRuns("{}")).toThrow("gh run list gave no list")
   })
@@ -185,6 +185,7 @@ describe("parsing gh's answers", () => {
 interface FakeRun {
   readonly databaseId: number
   readonly headBranch: string
+  readonly headSha: string
   readonly status: string
   readonly jobs: ReadonlyArray<RunJob>
 }
@@ -205,12 +206,18 @@ const fakeGh = (world: World) => {
     calls.push(args)
     const [group, command = ""] = args
     if (group === "pr" && command === "list") return JSON.stringify(world.prs)
-    if (group === "run" && command === "list")
+    if (group === "run" && command === "list") {
+      // Only the fields `--json` names, as gh gives.
+      const fields = (flag(args, "--json") ?? "").split(",")
       return JSON.stringify(
         (world.runs ?? [])
           .filter((run) => run.status === flag(args, "--status"))
-          .map(({ databaseId, headBranch }) => ({ databaseId, headBranch })),
+          .map(({ databaseId, headBranch, headSha }) => {
+            const all: Readonly<Record<string, unknown>> = { databaseId, headBranch, headSha }
+            return Object.fromEntries(fields.filter((f) => f in all).map((f) => [f, all[f]]))
+          }),
       )
+    }
     if (group === "run" && command === "cancel") return world.refuseCancel === true ? undefined : ""
     const compare = /^repos\/o\/r\/compare\/(.+)$/.exec(command)
     if (group === "api" && compare?.[1] !== undefined) {
@@ -269,26 +276,28 @@ describe("runCancelBelow", () => {
   // c (#3) is the tip; its base is b. b's run 11 is testing, 12 is still deciding, 13 skipped
   // its tests, and d's run 14 is testing but d (#4) is not below c.
   const RUNS: ReadonlyArray<FakeRun> = [
-    { databaseId: 11, headBranch: "b", status: "in_progress", jobs: TESTING },
+    { databaseId: 11, headBranch: "b", headSha: "sha-b", status: "in_progress", jobs: TESTING },
     {
       databaseId: 12,
       headBranch: "a",
+      headSha: "sha-a",
       status: "queued",
       jobs: [job("Stack tip", "in_progress"), job("Unit Tests", "queued")],
     },
     {
       databaseId: 13,
       headBranch: "a",
+      headSha: "sha-a",
       status: "in_progress",
       jobs: [job("Stack tip", "completed"), job("CI Summary", "in_progress")],
     },
-    { databaseId: 14, headBranch: "d", status: "in_progress", jobs: TESTING },
+    { databaseId: 14, headBranch: "d", headSha: "sha-d", status: "in_progress", jobs: TESTING },
   ]
   const WORLD: World = { prs: STACK, runs: RUNS, compare: { "sha-b...sha-c": "ahead" } }
 
   it("cancels each run below the tip that is testing, and no other", () => {
     const fake = fakeGh(WORLD)
-    const { lines, warnings } = runCancelBelow(fake.gh, "o/r", "CI", "b", false)
+    const { lines, warnings } = runCancelBelow(fake.gh, "o/r", "CI", "b", "sha-c", false)
     expect(fake.cancelled()).toEqual(["11"])
     expect(lines).toEqual(["2 pull request(s) below: #2 #1", "cancelled run 11 of #2"])
     expect(warnings).toEqual([])
@@ -296,7 +305,7 @@ describe("runCancelBelow", () => {
 
   it("lists the workflow's pull request runs by each status a run may still test in", () => {
     const fake = fakeGh(WORLD)
-    runCancelBelow(fake.gh, "o/r", "CI", "b", false)
+    runCancelBelow(fake.gh, "o/r", "CI", "b", "sha-c", false)
     const lists = fake.calls.filter(([group, command]) => group === "run" && command === "list")
     const flag = (args: ReadonlyArray<string>, name: string) => args[args.indexOf(name) + 1]
     expect(lists.map((args) => flag(args, "--status"))).toEqual([
@@ -309,13 +318,15 @@ describe("runCancelBelow", () => {
       expect(flag(args, "-R")).toBe("o/r")
       expect(flag(args, "--workflow")).toBe("CI")
       expect(flag(args, "--event")).toBe("pull_request")
-      expect(flag(args, "--json")?.split(",")).toContain("headBranch")
+      expect(flag(args, "--json")?.split(",")).toEqual(
+        expect.arrayContaining(["databaseId", "headBranch", "headSha"]),
+      )
     }
   })
 
   it("with --dry-run cancels nothing, and says what it would cancel", () => {
     const fake = fakeGh(WORLD)
-    const { lines } = runCancelBelow(fake.gh, "o/r", "CI", "b", true)
+    const { lines } = runCancelBelow(fake.gh, "o/r", "CI", "b", "sha-c", true)
     expect(fake.cancelled()).toEqual([])
     expect(lines).toContain("would cancel run 11 of #2")
   })
@@ -326,16 +337,49 @@ describe("runCancelBelow", () => {
       "o/r",
       "CI",
       "b",
+      "sha-c",
       false,
     )
     expect(warnings).toEqual(["could not cancel run 11 of #2"])
     expect(lines).toEqual(["2 pull request(s) below: #2 #1"])
   })
 
+  it("leaves the run of a head below that the tip's head doesn't hold, as when it was pushed alone", () => {
+    // b was pushed alone as sha-b2, its run 15 tests it, and c was then pushed without a restack.
+    const pushedAlone: FakeRun = {
+      databaseId: 15,
+      headBranch: "b",
+      headSha: "sha-b2",
+      status: "in_progress",
+      jobs: TESTING,
+    }
+    for (const status of ["diverged", "behind", undefined]) {
+      const compare: Record<string, string> =
+        status === undefined ? {} : { "sha-b2...sha-c": status }
+      const fake = fakeGh({ prs: STACK, runs: [pushedAlone], compare })
+      const { lines } = runCancelBelow(fake.gh, "o/r", "CI", "b", "sha-c", false)
+      expect(fake.cancelled()).toEqual([])
+      expect(lines).toContain("left run 15 of #2: this tip's head does not hold sha-b2")
+    }
+  })
+
+  it("leaves a fork's run on a branch of the same name as one below", () => {
+    const forks: FakeRun = {
+      databaseId: 16,
+      headBranch: "a",
+      headSha: "sha-fork-a",
+      status: "in_progress",
+      jobs: TESTING,
+    }
+    const fake = fakeGh({ ...WORLD, runs: [...RUNS, forks], compare: { "sha-b...sha-c": "ahead" } })
+    runCancelBelow(fake.gh, "o/r", "CI", "b", "sha-c", false)
+    expect(fake.cancelled()).toEqual(["11"])
+  })
+
   it("does not walk down through a fork's pull request of a branch below", () => {
     const prs = [pr(30, "b", "a", true), ...STACK.filter((p) => p.number !== 2)]
     const fake = fakeGh({ ...WORLD, prs })
-    expect(runCancelBelow(fake.gh, "o/r", "CI", "b", false).lines[0]).toStartWith(
+    expect(runCancelBelow(fake.gh, "o/r", "CI", "b", "sha-c", false).lines[0]).toStartWith(
       "0 pull request(s) below",
     )
     expect(fake.cancelled()).toEqual([])
@@ -348,10 +392,15 @@ describe("the command line", () => {
     Bun.spawnSync(["bun", script, ...args], { stdout: "pipe", stderr: "pipe" })
 
   it("prints its usage and exits 2 for a command it does not have", () => {
+    const sha = "0123456789abcdef0123456789abcdef01234567"
     for (const args of [
       [],
       ["decide", "o/r", "head"],
-      ["cancel-below", "o/r", "CI", "b", "--now"],
+      ["decide", "o/r", "head", "not-a-sha"],
+      ["cancel-below", "o/r", "CI", "b"],
+      // The form before the tip's head sha: --dry-run must not be taken for the sha.
+      ["cancel-below", "o/r", "CI", "b", "--dry-run"],
+      ["cancel-below", "o/r", "CI", "b", sha, "--now"],
     ]) {
       const result = runScript(...args)
       expect(result.exitCode).toBe(2)
