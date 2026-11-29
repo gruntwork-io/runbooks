@@ -493,6 +493,49 @@ tests:
     expect(seen.runs).toBe(0)
   })
 
+  it("names each input its field holds invalid, and why, in the step of the form or of a block that waits for it", async () => {
+    runbook(
+      [
+        '<Form id="cfg">\n```yaml\n- name: tags\n  type: list\n- name: port\n  type: int\n- name: toString\n  type: string\n- name: zone\n  type: string\n  required: true\n```\n</Form>',
+        '<Script id="show" say={["hi"]} inputsId="cfg" />',
+      ].join("\n\n"),
+      [
+        "version: 1",
+        "tests:",
+        "  - name: waits",
+        "    inputs: { cfg.tags: abc, cfg.port: 80, cfg.toString: x }",
+        "    steps: [{ block: show }]",
+        "  - name: form",
+        "    inputs: { cfg.tags: abc, cfg.port: eighty }",
+        "    steps: [{ block: cfg }]",
+        "  - name: fuzzed",
+        "    inputs: { cfg.tags: { fuzz: { type: list, count: 2 } } }",
+        "    steps: [{ block: show }]",
+        "  - name: refused",
+        "    inputs: { cfg.port: eighty }",
+        "    steps: [{ block: cfg, expect: fail }]",
+        "",
+      ].join("\n"),
+    )
+    const { stdout } = await runTest(["rb", "--output", "json"])
+    const tests = decodeReport(JSON.parse(stdout)).runbooks[0]!.tests
+    const tags = "The test's input cfg.tags is invalid: Expected a list."
+    const port = "The test's input cfg.port is invalid: Expected a whole number."
+    // zone, required and left empty, is not an input the test set.
+    expect(tests.map((t) => [t.name, t.outcome, t.message])).toEqual([
+      ["waits", "failed", `show: Expected success, got blocked: Waiting for cfg. ${tags}`],
+      [
+        "form",
+        "failed",
+        `cfg: Expected success, got fail: Needs input: tags, port, zone. ${tags} ${port}`,
+      ],
+      ["fuzzed", "failed", `show: Expected success, got blocked: Waiting for cfg. ${tags}`],
+      // A test may set a value its field refuses, to see the form fail.
+      ["refused", "passed", undefined],
+    ])
+    expect(seen.runs).toBe(0)
+  })
+
   it("fails a fuzz value whose size is over its cap as its runbook's config test, at its line, drawing and running nothing", async () => {
     runbook(
       BUILD,
