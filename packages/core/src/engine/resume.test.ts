@@ -359,6 +359,38 @@ describe("resuming a session", () => {
     expect(resumed.after).toEqual({ _tag: "Done", outcome: "success" })
   })
 
+  it("brings back a chooser's block that changed variant as its new one, and the one that kept its variant with its values", async () => {
+    const asked = '<Ask id="where" question="Region?" answers={["region"]} />'
+    const on = machine(`${asked}\n\n<Ask id="zone" question="Zone?" answers={["zone"]} />`)
+    await start(
+      on,
+      Effect.gen(function* () {
+        const rb = yield* open
+        yield* rb.trust
+        yield* rb.set("where", { region: "eu-west-1" })
+        yield* rb.set("zone", { zone: "a" })
+        yield* rb.run("where")
+        yield* rb.run("zone")
+        yield* rb.close
+      }),
+    )
+    // The author takes `where`'s answers away: a display block now.
+    on.files[RUNBOOK] =
+      `<Ask id="where" question="Region?" />\n\n<Ask id="zone" question="Zone?" answers={["zone"]} />`
+    const resumed = await start(
+      on,
+      Effect.gen(function* () {
+        const rb = yield* open
+        const where = (yield* (yield* Engine).getDocument({ session: rb.view.session })).blocks[0]
+        return {
+          where: where?._tag === "Configured" ? where.class : where?._tag,
+          zone: valuesOf((yield* rb.block("zone")).fields),
+        }
+      }),
+    )
+    expect(resumed).toEqual({ where: "display", zone: { zone: { _tag: "Shown", value: "a" } } })
+  })
+
   it("drops the run of a block whose script changed, and the session's trust; the other blocks keep theirs", async () => {
     const on = machine(
       `<Run id="deploy" command="deploy" path="deploy.sh" />\n\n<Run id="check" command="deploy" />`,

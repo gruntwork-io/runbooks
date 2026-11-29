@@ -7,7 +7,7 @@
  */
 import { describe, expect, it } from "bun:test"
 import { Effect, Layer, Option, Redacted, Result, Schema } from "effect"
-import { BlockId, CredentialError } from "@runbooks/blocks-core/contract"
+import { BlockId, CredentialError, defineChooser } from "@runbooks/blocks-core/contract"
 import type { BlockStatus } from "@runbooks/blocks-core/status"
 import type { CredentialEnv, CredentialValue } from "../credential/provider.ts"
 import { revealed, type UseEnvSession, withEnvSession } from "../test-utils/envSessions.ts"
@@ -99,6 +99,21 @@ describe("the base environment", () => {
     const base = baseEnvironment({ ...AMBIENT, GITHUB_TOKENS: "kept" }, registry)
     expect(Array.from(base.keys()).sort()).toEqual(["GITHUB_TOKENS", "HOME", "PATH"])
     expect(baseEnvironment(AMBIENT, { Still: TOY_REGISTRY.Run }).has("GITHUB_TOKEN")).toBe(true)
+  })
+
+  it("strips the names of a chooser's credential variant", () => {
+    const shown = { ...TOY_REGISTRY.Note, name: "Login" }
+    const login = { ...TOY_REGISTRY.CloudLogin, name: "Login" }
+    const registry = {
+      Login: defineChooser({
+        name: "Login",
+        since: "0.3.0",
+        variants: [shown, login],
+        choose: (written) => ("account" in written ? login : shown),
+      }),
+    }
+    const base = baseEnvironment({ ...AMBIENT, CLOUD_TOKEN: "tok", CLOUD_ACCOUNT: "1" }, registry)
+    expect(Array.from(base.keys()).sort()).toEqual(["GITHUB_TOKEN", "GITLAB_TOKEN", "HOME", "PATH"])
   })
 })
 

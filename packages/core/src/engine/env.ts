@@ -17,7 +17,7 @@ import {
   type RunEnv,
   TaskFailed,
 } from "@runbooks/blocks-core/contract"
-import { isAlias, type Registry } from "@runbooks/blocks-core/registry"
+import { blocksOf, type Registry } from "@runbooks/blocks-core/registry"
 import type { CredentialEnv } from "../credential/provider.ts"
 import { isReservedEnvName } from "../document/document.ts"
 import { renderValueTemplate, type ValueSources } from "../document/valueTemplate.ts"
@@ -67,9 +67,9 @@ export function baseEnvironment(
   registry: Registry,
 ): BaseEnvironment {
   const credentialNames = new Set(
-    Object.values(registry).flatMap((entry) =>
-      !isAlias(entry) && entry.class === "credential" ? entry.envNames : [],
-    ),
+    Object.keys(registry)
+      .flatMap((tag) => blocksOf(registry, tag))
+      .flatMap((block) => (block.class === "credential" ? block.envNames : [])),
   )
   return new Map(
     Object.entries(processEnvironment).flatMap(([name, value]) =>

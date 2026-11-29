@@ -786,6 +786,36 @@ const SECRET_VALUE = "fake-secret-value-8b2c"
 const SECRET_SIGN_IN_DEFAULT = "fake-secret-sign-in-3a9f"
 
 describe("the session's document", () => {
+  it("runs a chooser's tag as the variant the parser chose: a display block, or a form with its fields", async () => {
+    const runbook = [
+      '<Ask question="Shown?" />',
+      '<Ask id="where" question="Region?" answers={["region"]} />',
+    ].join("\n\n")
+    await withClients({ runbook }, ({ person }) =>
+      Effect.gen(function* () {
+        const view = yield* opened(person)
+        const { session } = view
+        const [shown, asked] = (yield* person.GetDocument({ session })).blocks
+        expect([shown?._tag, shown?._tag === "Configured" && shown.class]).toEqual([
+          "Configured",
+          "display",
+        ])
+        expect(asked?._tag === "Configured" && [asked.class, asked.props]).toEqual([
+          "form",
+          { question: "Region?" },
+        ])
+        const where = { session, block: blockId("where") }
+        expect((yield* person.GetBlock(where)).fields?.map((f) => f.name)).toEqual(["region"])
+        yield* person.SetValues({ ...where, values: { region: "eu-west-1" } })
+        yield* person.TrustSession({ session, hash: view.trust.hash })
+        expect(yield* person.RunBlock(where)).toMatchObject({ _tag: "Submitted" })
+        expect((yield* person.GetOutputs({ session })).where).toEqual({
+          region: { _tag: "Shown", value: "eu-west-1" },
+        })
+      }),
+    )
+  })
+
   it("gives the tree with each block in place, its encoded props or its errors, and no edges", async () => {
     await withClients({ runbook: DOCUMENT }, ({ person }) =>
       Effect.gen(function* () {

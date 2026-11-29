@@ -915,7 +915,15 @@ export const BEFORE_TRUST = {
   instruction: true,
   request: true,
   run: false,
-} as const satisfies { readonly [F in BlockFunction]: GetsNoServices<F> }
+  // A chooser's (`Chooser`), not a block's: it returns a variant, no effect.
+  choose: true,
+} as const satisfies { readonly [F in BlockFunction]: GetsNoServices<F> } & {
+  readonly choose: [ServicesIn<ReturnType<Chooser<ReadonlyArray<Variant>>["choose"]>>] extends [
+    never,
+  ]
+    ? true
+    : false
+}
 
 // ---------------------------------------------------------------------------
 // Definitions
@@ -954,3 +962,37 @@ export interface Alias<P> {
   /** Props the alias sets. An author who sets one of them gets a configuration error. */
   readonly locked: Partial<P>
 }
+
+/** A block as a chooser names its variants: its name and class. */
+interface Variant {
+  readonly name: string
+  readonly class: BlockClass
+}
+
+/**
+ * One MDX tag for two or more blocks of different classes, which the props
+ * as written choose between: an Iframe is a display block without
+ * `outputs` and a form with them. Each variant is a block named for the
+ * tag, of a class no other variant has (`registryProblems`), so a parsed
+ * block's class names its variant from then on. One registry line.
+ *
+ * `choose` picks by presence and shape only: whether a prop is written,
+ * and whether its value is a string, a number, a boolean, an array, an
+ * object or empty, and how long an array is. Never by what a value means,
+ * so the chosen variant's own schema decodes every prop and reports each
+ * problem at its line, as for any block, and no value moves a block
+ * between classes unseen. It is pure: it reads only `written`, each prop
+ * as the author wrote it, before any decode, and returns one of
+ * `variants`. The parser calls it before trust (`BEFORE_TRUST.choose`).
+ */
+export interface Chooser<V extends ReadonlyArray<Variant>> {
+  readonly name: string
+  readonly since: string
+  readonly variants: V
+  readonly choose: (written: Readonly<Record<string, unknown>>) => V[number]
+}
+
+/** As `define*`: the identity, so the compiler infers the variants. */
+export const defineChooser = <const V extends ReadonlyArray<Variant>>(
+  chooser: Chooser<V>,
+): Chooser<V> => chooser

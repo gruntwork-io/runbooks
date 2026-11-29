@@ -1,11 +1,20 @@
 import { describe, expect, expectTypeOf, it } from "bun:test"
 import { Context, Effect, Schema, Stream } from "effect"
-import { type Alias, defineDisplay, defineTask, type TaskBlock } from "./contract.ts"
 import {
+  type Alias,
+  defineChooser,
+  defineDisplay,
+  defineForm,
+  defineTask,
+  type TaskBlock,
+} from "./contract.ts"
+import {
+  blocksOf,
   type BlockTags,
   type PropsOf,
   type Registry,
   registryProblems,
+  resolveNode,
   resolveTag,
   type ServicesOf,
   type TagsOfClass,
@@ -58,7 +67,47 @@ const bash: Alias<typeof ShellProps.Type> = {
   locked: { shell: "bash" },
 }
 
-const toy = { Note: note, Shell: shell, Bash: bash } satisfies Registry
+/** Pick without `keys`: a display block of its text. */
+const pickShown = defineDisplay({
+  name: "Pick",
+  since: "0.31.0",
+  class: "display",
+  props: Schema.Struct({ text: Schema.String }),
+  children: none,
+  references: {},
+  runbookFiles: () => [],
+  provides: [],
+  effects: [],
+})
+
+const PickProps = Schema.Struct({ text: Schema.String, keys: Schema.Array(Schema.String) })
+
+/** Pick with `keys`: a form with a field for each. */
+const pickAsked = defineForm({
+  name: "Pick",
+  since: "0.31.0",
+  class: "form",
+  props: PickProps,
+  children: none,
+  references: {},
+  runbookFiles: () => [],
+  provides: ["values"],
+  effects: [],
+  outputs: (p) => Object.fromEntries(p.keys.map((key) => [key, { field: key }])),
+  fields: () => Effect.succeed({ fields: [], sections: [] }),
+  plugins: [],
+})
+
+/** A non-empty `keys` array makes a Pick a form. */
+const pick = defineChooser({
+  name: "Pick",
+  since: "0.31.0",
+  variants: [pickShown, pickAsked],
+  choose: (written) =>
+    Array.isArray(written["keys"]) && written["keys"].length > 0 ? pickAsked : pickShown,
+})
+
+const toy = { Note: note, Shell: shell, Bash: bash, Pick: pick } satisfies Registry
 type Toy = typeof toy
 
 /** Shell, showing its `command`. */
@@ -72,11 +121,15 @@ describe("the registry's types", () => {
   it("give each tag's props, through an alias too", () => {
     expectTypeOf<PropsOf<Toy["Note"]>>().toEqualTypeOf<{ readonly title: string }>()
     expectTypeOf<PropsOf<Toy["Bash"]>>().toEqualTypeOf<typeof ShellProps.Type>()
+    expectTypeOf<PropsOf<Toy["Pick"]>>().toEqualTypeOf<
+      { readonly text: string } | typeof PickProps.Type
+    >()
   })
 
   it("tell blocks from aliases, and blocks by class", () => {
-    expectTypeOf<BlockTags<Toy>>().toEqualTypeOf<"Note" | "Shell">()
-    expectTypeOf<TagsOfClass<Toy, "display">>().toEqualTypeOf<"Note">()
+    expectTypeOf<BlockTags<Toy>>().toEqualTypeOf<"Note" | "Shell" | "Pick">()
+    expectTypeOf<TagsOfClass<Toy, "display">>().toEqualTypeOf<"Note" | "Pick">()
+    expectTypeOf<TagsOfClass<Toy, "form">>().toEqualTypeOf<"Pick">()
     expectTypeOf<TagsOfClass<Toy, "task">>().toEqualTypeOf<"Shell">()
   })
 
@@ -88,26 +141,118 @@ describe("the registry's types", () => {
 
 describe("resolveTag", () => {
   it("finds a block by its tag", () => {
-    expect(resolveTag(toy, "Shell")).toEqual({ tag: "Shell", block: shell, locked: {} })
+    expect(resolveTag(toy, "Shell", {})).toEqual({ tag: "Shell", block: shell, locked: {} })
   })
 
   it("finds an alias's block, with the props it locks", () => {
-    expect(resolveTag(toy, "Bash")).toEqual({
+    expect(resolveTag(toy, "Bash", {})).toEqual({
       tag: "Bash",
       block: shell,
       locked: { shell: "bash" },
     })
   })
 
+  it("picks a chooser's variant by the props as written", () => {
+    const variant = (written: Record<string, unknown>) => resolveTag(toy, "Pick", written)?.block
+    expect(variant({ text: "Region?", keys: ["region"] })).toBe(pickAsked)
+    for (const written of [{ text: "Region?" }, { keys: [] }, { keys: "region" }, { keys: {} }])
+      expect(variant(written)).toBe(pickShown)
+  })
+
+  it("asks a chooser the props as written, and nothing more, and gets one answer for one shape", () => {
+    // Pure on its input: the props it is given, frozen, are all it reads, and
+    // values of one shape, whatever they say, pick one variant.
+    const asked: unknown[] = []
+    const watched = defineChooser({
+      ...pick,
+      choose: (written) => {
+        asked.push(written)
+        return pick.choose(written)
+      },
+    })
+    const written = Object.freeze({ text: "Region?", keys: Object.freeze(["region"]) })
+    const picked = [1, 2].map(() => resolveTag({ Pick: watched }, "Pick", written)?.block)
+    expect(picked).toEqual([pickAsked, pickAsked])
+    expect(asked).toEqual([written, written])
+    for (const keys of [["zone"], [""], ["region", "zone"]])
+      expect(resolveTag(toy, "Pick", { text: "anything", keys })?.block).toBe(pickAsked)
+  })
+
+  it("resolves no alias of a chooser, which registryProblems names", () => {
+    const aliased = { ...toy, Picks: { name: "Picks", since: "0.31.0", of: "Pick", locked: {} } }
+    expect(resolveTag(aliased, "Picks", { keys: ["a"] })).toBeUndefined()
+    expect(resolveNode(aliased, { tag: "Picks", class: "form" })).toBeUndefined()
+    expect(blocksOf(aliased, "Picks")).toEqual([])
+  })
+
   it("knows no tag outside the registry, inherited ones included", () => {
-    expect(resolveTag(toy, "Missing")).toBeUndefined()
-    expect(resolveTag(toy, "toString")).toBeUndefined()
+    expect(resolveTag(toy, "Missing", {})).toBeUndefined()
+    expect(resolveTag(toy, "toString", {})).toBeUndefined()
+  })
+})
+
+describe("resolveNode", () => {
+  it("finds a parsed block's variant by the class the parser recorded", () => {
+    expect(resolveNode(toy, { tag: "Pick", class: "form" })?.block).toBe(pickAsked)
+    expect(resolveNode(toy, { tag: "Pick", class: "display" })?.block).toBe(pickShown)
+    expect(resolveNode(toy, { tag: "Pick", class: "task" })).toBeUndefined()
+  })
+
+  it("finds a block, and an alias's, whatever the class", () => {
+    expect(resolveNode(toy, { tag: "Shell", class: "task" })?.block).toBe(shell)
+    expect(resolveNode(toy, { tag: "Bash", class: "task" })).toEqual({
+      tag: "Bash",
+      block: shell,
+      locked: { shell: "bash" },
+    })
+    expect(resolveNode(toy, { tag: "Missing", class: "task" })).toBeUndefined()
+  })
+})
+
+describe("blocksOf", () => {
+  it("gives every block a tag may name", () => {
+    expect(blocksOf(toy, "Pick")).toEqual([pickShown, pickAsked])
+    expect(blocksOf(toy, "Bash")).toEqual([shell])
+    expect(blocksOf(toy, "Note")).toEqual([note])
+    expect(blocksOf(toy, "Missing")).toEqual([])
+    expect(blocksOf({ Lost: { ...bash, name: "Lost", of: "Missing" } }, "Lost")).toEqual([])
   })
 })
 
 describe("registryProblems", () => {
   it("finds none in a sound registry", () => {
     expect(registryProblems(toy)).toEqual([])
+  })
+
+  it("names a chooser with one variant, a variant named for another tag, two of one class, and an alias of one", () => {
+    const broken = {
+      Pick: pick,
+      Lone: { ...pick, name: "Lone", variants: [{ ...pickShown, name: "Lone" }] },
+      Mixed: {
+        ...pick,
+        name: "Mixed",
+        variants: [
+          { ...pickShown, name: "Mixed" },
+          { ...pickShown, name: "Mixed" },
+          { ...pickAsked, name: "Other" },
+        ],
+      },
+      Picks: { name: "Picks", since: "0.31.0", of: "Pick", locked: {} },
+    } satisfies Registry
+    expect(registryProblems(broken)).toEqual([
+      "Lone: a chooser has two or more variants",
+      "Mixed: two of its variants are display blocks",
+      "Mixed: its form variant is named Other",
+      "Picks: aliases Pick, which is a chooser",
+    ])
+  })
+
+  it("checks each of a chooser's variants as a block", () => {
+    const paged = { ...pickShown, page: { noun: "Page" }, children: { kind: "markdown" } as const }
+    const broken = { Pick: { ...pick, variants: [paged, pickAsked] } } satisfies Registry
+    expect(registryProblems(broken)).toEqual([
+      'Pick (display): a page\'s noun is lower-case words, as "chapter"',
+    ])
   })
 
   it("names a task that provides a repository without naming its path, or the reverse", () => {

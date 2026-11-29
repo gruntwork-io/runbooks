@@ -8,6 +8,7 @@ import { Effect, Option, Schema, Stream } from "effect"
 import {
   type Alias,
   BlockId,
+  defineChooser,
   defineCredential,
   defineDisplay,
   defineForm,
@@ -378,6 +379,58 @@ const bash: Alias<typeof RunProps.Type> = {
   locked: { shell: "bash" },
 }
 
+/** Ask's props: a question, and the answers it asks for, as Iframe's `outputs`. */
+const AskProps = Schema.Struct({
+  question: Schema.String,
+  answers: Schema.optionalKey(Schema.NonEmptyArray(Schema.String)),
+})
+
+/** Ask without answers: a display block that shows its question. */
+const askShown = defineDisplay({
+  name: "Ask",
+  since: "0.3.0",
+  class: "display",
+  props: Schema.Struct({ question: Schema.String }),
+  children: { kind: "none" },
+  references: {},
+  runbookFiles: () => [],
+  provides: [],
+  effects: [],
+})
+
+/** Ask with answers: a form with a field for each, as Iframe's with outputs. */
+const askAsked = defineForm({
+  name: "Ask",
+  since: "0.3.0",
+  class: "form",
+  props: AskProps,
+  children: { kind: "none" },
+  references: {},
+  runbookFiles: () => [],
+  provides: ["values"],
+  effects: [],
+  outputs: (p) =>
+    Object.fromEntries((p.answers ?? []).map((answer) => [answer, { field: answer }])),
+  fields: (p) =>
+    Effect.succeed(
+      toyFormSpec((p.answers ?? []).map((answer) => ({ name: answer, type: "string" }))),
+    ),
+  plugins: [],
+  shown: { props: ["question"] },
+})
+
+/**
+ * A chooser (`Chooser`), as Iframe is: a display block without `answers`,
+ * a form with a non-empty array of them. It picks by shape only.
+ */
+const ask = defineChooser({
+  name: "Ask",
+  since: "0.3.0",
+  variants: [askShown, askAsked],
+  choose: (written) =>
+    Array.isArray(written["answers"]) && written["answers"].length > 0 ? askAsked : askShown,
+})
+
 export const TOY_REGISTRY = {
   Note: note,
   Part: part,
@@ -391,4 +444,5 @@ export const TOY_REGISTRY = {
   GitHubLogin: gitHubLogin,
   CloudLogin: cloudLogin,
   Bash: bash,
+  Ask: ask,
 } satisfies Registry

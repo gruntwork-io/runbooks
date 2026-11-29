@@ -239,6 +239,25 @@ describe("the reference graph", () => {
       ])
     })
 
+    it("reads a chooser's block by the variant it is, and names the chooser among the blocks with a capability", () => {
+      const reads = '<Run id="go" command="ls" inputsId={["shown", "asked"]} />'
+      expect(
+        brief(
+          errors([
+            '<Ask id="shown" question="Shown?" />',
+            '<Ask id="asked" question="Region?" answers={["region"]} />',
+            reads,
+          ]),
+        ),
+      ).toEqual([
+        [
+          "missingCapability",
+          5,
+          '`inputsId` on <Run id="go"> names <Ask id="shown">, which doesn\'t give values. Blocks that do: <Ask>, <Embed>, <Form>, <Picker>, <Publisher>.',
+        ],
+      ])
+    })
+
     it("refuses a reference to a block without the capability, and names the blocks with it", () => {
       expect(
         brief(

@@ -20,15 +20,17 @@ import { type ComponentType, createElement, type ReactNode } from "react"
 import { Option, Schema } from "effect"
 import type { Rpc } from "effect/rpc"
 import {
+  type AnyBlock,
   type BlockTags,
   type PropsOf,
   type Registry,
   isAlias,
+  isChooser,
   type TagsOfClass,
   type ViewPropsOf,
   viewPropsSchema,
 } from "@runbooks/blocks-core/registry"
-import type { StringPropOf } from "@runbooks/blocks-core/contract"
+import type { BlockClass, StringPropOf } from "@runbooks/blocks-core/contract"
 import type { BlockStatus } from "@runbooks/blocks-core/status"
 import type {
   ActOnCredential,
@@ -147,23 +149,44 @@ function fromJson<P>(tag: string, schema: Schema.Codec<P, unknown>, Own: View<P>
   }
 }
 
+/** A view map the frame draws from: by block name, and for a chooser's variant, by its name and class (`variantViewKey`). */
+export type JsonViews = Readonly<Partial<Record<string, JsonView>>>
+
+/**
+ * The key a chooser's variant's view is under, by the block's name and
+ * class as the document names it: one per class, as each variant decodes
+ * its own props. Any other block's view is under its name, so the frame
+ * looks a block up under this, then under its name.
+ */
+export const variantViewKey = (block: {
+  readonly block: string
+  readonly class: BlockClass
+}): string => `${block.block} ${block.class}`
+
 /**
  * The map the frame draws from: each of `own`'s views behind the decode of
- * the props its block's view gets (`viewPropsSchema`), by tag. The frame
- * looks a view up by its block's name, which an alias's block has too, so
- * only a tag that names a block keeps its view, as `ViewsFor` has no slot
- * for an alias. A block whose shown props cannot be picked, which
- * `registryProblems` names, keeps none.
+ * the props its block's view gets (`viewPropsSchema`), by tag, and a
+ * chooser's view once for each variant, behind that variant's decode. The
+ * frame looks a view up by its block's name and class (`variantViewKey`), and an
+ * alias's block has its block's name, so only a tag that names a block or a
+ * chooser keeps its view, as `ViewsFor` has no slot for an alias. A block
+ * whose shown props cannot be picked, which `registryProblems` names, keeps
+ * none.
  */
-export function viewsFromJson<R extends Registry>(
-  blocks: R,
-  own: ViewsFor<R>,
-): Readonly<Partial<Record<string, JsonView>>> {
+export function viewsFromJson<R extends Registry>(blocks: R, own: ViewsFor<R>): JsonViews {
   return Object.fromEntries(
     Object.entries<View<any>>(own).flatMap(([tag, Own]) => {
       const entry = Object.hasOwn(blocks, tag) ? blocks[tag] : undefined
-      const schema = entry === undefined || isAlias(entry) ? undefined : viewPropsSchema(entry)
-      return schema === undefined ? [] : [[tag, fromJson(tag, schema, Own)]]
+      if (entry === undefined || isAlias(entry)) return []
+      const drawn = (key: string, block: AnyBlock): ReadonlyArray<readonly [string, JsonView]> => {
+        const schema = viewPropsSchema(block)
+        return schema === undefined ? [] : [[key, fromJson(tag, schema, Own)]]
+      }
+      return isChooser(entry)
+        ? entry.variants.flatMap((variant) =>
+            drawn(variantViewKey({ block: tag, class: variant.class }), variant),
+          )
+        : drawn(tag, entry)
     }),
   )
 }

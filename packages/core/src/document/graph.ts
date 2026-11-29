@@ -6,7 +6,7 @@
  * declare, or closes a cycle.
  */
 import type { BlockId, Capability } from "@runbooks/blocks-core/contract"
-import { type AnyBlock, type Registry, resolveTag } from "@runbooks/blocks-core/registry"
+import { type AnyBlock, blocksOf, type Registry, resolveNode } from "@runbooks/blocks-core/registry"
 import type { BlockErrorCode, Span } from "./configError.ts"
 import type { BlockNode, Edge, EdgeSource } from "./document.ts"
 import { nearest } from "./nearest.ts"
@@ -102,7 +102,7 @@ export function referenceGraph(
       })
       continue
     }
-    const block = resolveTag(registry, target.tag)?.block
+    const block = resolveNode(registry, target)?.block
     if (block !== undefined && !fits(reference, from, target, block, registry, report)) continue
     if (reference.shown) continue
     const key = `${reference.from} ${target.index} ${JSON.stringify(reference.source)}`
@@ -163,10 +163,7 @@ function fits(
     const { capability } = source
     if (provides(block, capability)) return true
     const providers = Object.keys(registry)
-      .filter((tag) => {
-        const entry = resolveTag(registry, tag)
-        return entry !== undefined && provides(entry.block, capability)
-      })
+      .filter((tag) => blocksOf(registry, tag).some((each) => provides(each, capability)))
       .sort()
       .map((tag) => `<${tag}>`)
     report(
