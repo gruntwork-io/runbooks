@@ -100,14 +100,14 @@ interface Undelivered {
 }
 
 /** How a test case sends each of its commands, and gets the engine's answer. */
-type CaseClient = {
+export type CaseClient = {
   readonly [Tag in CaseCommand]: (
     payload: Rpc.PayloadConstructor<CommandOf<Tag>>,
   ) => Effect.Effect<Rpc.Success<CommandOf<Tag>>, Rpc.Error<CommandOf<Tag>> | Undelivered>
 }
 
 /** A test case's session, open and trusted. */
-interface CaseSession {
+export interface CaseSession {
   readonly client: CaseClient
   readonly session: SessionId
   /** The session's `generated/` folder, where a file assertion's relative path resolves. */
@@ -825,7 +825,7 @@ const openInProcess =
  * each step in order, then its assertions. However it ends, its report
  * says how; the session closes with the scope.
  */
-const runCase = <R extends Registry, E, Q>(
+export const runCase = <R extends Registry, E, Q>(
   options: CaseOptions<R>,
   loaded: Loaded,
   test: TestCase,

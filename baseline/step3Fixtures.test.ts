@@ -1,0 +1,304 @@
+/**
+ * Step 3's Done when, in the test CLI and MCP: each of `STEP_3_FIXTURES`
+ * passes `runbooks test`, and passes again when an agent drives headless
+ * `runbooks mcp <runbook>` through it, as its `runbook_test.yml` says.
+ *
+ * The agent runs each test case with `runbooks test`'s own runner
+ * (`runCase`), each command a tool's call and each answer decoded with the
+ * command's schema: the same steps, expectations and assertions, over MCP.
+ * It differs from `runbooks test` where an agent must:
+ *
+ * - `runbooks mcp` opens and trusts the runbook, as the person who started
+ *   it, in one process per test case, as `runbooks test` gives each test
+ *   case an engine of its own. The test case's `env` is that process's.
+ * - A form's values reach its readers once it is submitted, which each
+ *   fixture's steps do, where `runbooks test` gives them as they are typed.
+ * - Before it runs a block, the agent confirms, as shown, each form the
+ *   engine asks it to review (`NeedsReview`).
+ *
+ * Credential blocks sign in against the fake providers the `runbooks`
+ * binary ships with in this phase. Each command runs with only PATH from
+ * this process's environment, and a home and temporary folder of its own.
+ */
+import { describe, expect, it } from "bun:test"
+import { spawnSync } from "node:child_process"
+import * as nodeFs from "node:fs"
+import * as os from "node:os"
+import path from "node:path"
+import { Client } from "@modelcontextprotocol/client"
+import { StdioClientTransport } from "@modelcontextprotocol/client/stdio"
+import { Data, Deferred, Effect, Predicate, Result, Schedule, Schema, type Scope } from "effect"
+import * as registry from "@runbooks/blocks"
+import { TestReport } from "@runbooks/cli/contract"
+import { boundTestFile, readTestFile, targetsOf } from "@runbooks/cli/testFile"
+import { type CaseClient, type CaseSession, type Loaded, runCase } from "@runbooks/cli/testRun"
+import { loadRunbook } from "@runbooks/core/document/load"
+import {
+  ActOnCredential,
+  CancelBlock,
+  ConfirmValues,
+  GetBlock,
+  GetOutputs,
+  LIMITS,
+  ListSessions,
+  RunBlock,
+  SetValues,
+  WaitForBlock,
+} from "@runbooks/core/protocol"
+import { TOOLS } from "@runbooks/platform-node/mcp/contract"
+import { NodeFileSystemLive } from "@runbooks/platform-node/layers/NodeFileSystem"
+import { RUNBOOKS_VERSION } from "../src/runbooks-version.ts"
+import { BLOCK_TESTDATA, LEFT_OUT, STEP_3_FIXTURES } from "./step3.ts"
+
+const ROOT = path.resolve(import.meta.dir, "..")
+const MAIN = path.join(ROOT, "packages", "cli", "src", "main.ts")
+const RUNBOOKS = STEP_3_FIXTURES.map((fixture) => path.dirname(fixture))
+
+/** A folder of its own for one command, removed after it. */
+const freshFolder = () =>
+  nodeFs.realpathSync(nodeFs.mkdtempSync(path.join(nodeFs.realpathSync(os.tmpdir()), "step-3-")))
+
+/**
+ * What every command starts with: this process's PATH, `home` as its home
+ * and temporary folder, and no transpiler cache to write there.
+ */
+const isolated = (home: string) => ({
+  PATH: process.env["PATH"] ?? "",
+  HOME: home,
+  TMPDIR: home,
+  BUN_RUNTIME_TRANSPILER_CACHE_PATH: "0",
+})
+
+describe("step 3's fixtures", () => {
+  it("are each folder of the four blocks' testdata, each with a test file, and the demo", () => {
+    const folders = ["admonition", "aws-auth", "command", "inputs"].flatMap((block) =>
+      nodeFs
+        .readdirSync(path.join(ROOT, "blocks", block, "testdata"))
+        .map((name) => `blocks/${block}/testdata/${name}`),
+    )
+    expect(BLOCK_TESTDATA).toEqual(folders.sort())
+    expect(RUNBOOKS).toEqual([
+      "testdata/feature-demos/admonition",
+      ...folders.filter((folder) => folder !== "blocks/command/testdata/stop"),
+    ])
+    for (const runbook of RUNBOOKS)
+      expect({
+        runbook,
+        test: nodeFs.existsSync(path.join(ROOT, runbook, "runbook_test.yml")),
+      }).toEqual({ runbook, test: true })
+  })
+
+  it("leave out only folders that are there, each with why", () => {
+    for (const [folder, why] of Object.entries(LEFT_OUT))
+      expect({ folder, there: BLOCK_TESTDATA.includes(folder), why: why.length > 0 }).toEqual({
+        folder,
+        there: true,
+        why: true,
+      })
+  })
+})
+
+describe("step 3's fixtures, through runbooks test", () => {
+  it("passes every test case of each", () => {
+    const home = freshFolder()
+    try {
+      const ran = spawnSync(process.execPath, [MAIN, "test", "--output", "json", ...RUNBOOKS], {
+        cwd: ROOT,
+        env: isolated(home),
+        encoding: "utf8",
+        timeout: 120_000,
+      })
+      const report = Schema.decodeUnknownSync(Schema.fromJsonString(TestReport))(ran.stdout)
+      expect(report.runbooks.map((runbook) => runbook.path)).toEqual(
+        RUNBOOKS.map((runbook) => path.join(ROOT, runbook, "runbook.mdx")).sort(),
+      )
+      for (const runbook of report.runbooks)
+        expect({ runbook: runbook.path, tests: runbook.tests.map(outcomeOf) }).toEqual({
+          runbook: runbook.path,
+          tests: runbook.tests.map(({ name }) => ({ name, outcome: "passed" })),
+        })
+      expect(ran.status).toBe(0)
+    } finally {
+      nodeFs.rmSync(home, { recursive: true, force: true })
+    }
+  }, 120_000)
+})
+
+describe("step 3's fixtures, driven through runbooks mcp by an agent", () => {
+  for (const runbook of RUNBOOKS)
+    it(`passes every test case of ${runbook}`, async () => {
+      const { loaded, reports } = await Effect.runPromise(
+        runOverMcp(path.join(ROOT, runbook)).pipe(Effect.provide(NodeFileSystemLive)),
+      )
+      expect(reports.map(outcomeOf)).toEqual(
+        loaded.testFile.tests.map(({ name }) => ({ name, outcome: "passed" })),
+      )
+    }, 120_000)
+})
+
+/** A test case's report, as much of it as says whether it passed and why not. */
+const outcomeOf = (report: {
+  readonly name: string
+  readonly outcome: string
+  readonly message?: string
+}) => ({
+  name: report.name,
+  outcome: report.outcome,
+  ...(report.message === undefined ? {} : { message: report.message }),
+})
+
+/** The fixture in `folder`, and each of its test cases' reports, run over MCP. */
+const runOverMcp = (folder: string) =>
+  Effect.gen(function* () {
+    const file = path.join(folder, "runbook.mdx")
+    const parsed = yield* loadRunbook(file, registry, { appVersion: RUNBOOKS_VERSION })
+    if (parsed._tag !== "Parsed") return yield* Effect.die(`${file} does not open.`)
+    const targets = targetsOf(parsed.document, registry)
+    const testFile = yield* readTestFile(
+      path.join(folder, "runbook_test.yml"),
+      boundTestFile(targets),
+    )
+    const loaded: Loaded = { file, label: file, document: parsed.document, targets, testFile }
+    const stop = yield* Deferred.make<void>()
+    const options = { registry, verbose: false, stop, fuzzSeed: "step-3" }
+    const reports = yield* Effect.forEach(testFile.tests, (test) =>
+      runCase(options, loaded, test, openOverMcp(folder)),
+    )
+    return { loaded, reports }
+  })
+
+/** A tool's call that got no answer the command's schemas read: an MCP fault, or no answer at all. */
+class ToolCallFailed extends Data.TaggedError("ToolCallFailed")<{
+  readonly tool: string
+  readonly message: string
+}> {}
+
+/** How long a tool's call may take: longer than the longest wait an agent may ask for. */
+const CALL_TIMEOUT_MILLIS = LIMITS.maxWaitMillis + 30_000
+
+/** The schemas of an engine command, which its tool's arguments and answers are encoded with. */
+interface CommandSchemas<P extends Schema.Top, S extends Schema.Top, E extends Schema.Top> {
+  readonly _tag: keyof typeof TOOLS
+  readonly payloadSchema: P
+  readonly successSchema: S
+  readonly errorSchema: E
+}
+
+/**
+ * The command `rpc`, sent as its tool's call: the payload encoded as the
+ * protocol encodes it, and the answer decoded, its success or its error.
+ */
+const toolOf =
+  <
+    P extends Schema.Codec<unknown, unknown, never, never>,
+    S extends Schema.Codec<unknown, unknown, never, never>,
+    E extends Schema.Codec<unknown, unknown, never, never>,
+  >(
+    mcp: Client,
+    rpc: CommandSchemas<P, S, E>,
+  ) =>
+  (payload: P["~type.make.in"]): Effect.Effect<S["Type"], E["Type"] | ToolCallFailed> =>
+    Effect.gen(function* () {
+      const tool = TOOLS[rpc._tag].name
+      const args = yield* Schema.encodeEffect(Schema.toCodecJson(rpc.payloadSchema))(
+        rpc.payloadSchema.make(payload),
+      ).pipe(Effect.orDie)
+      const answer = yield* Effect.tryPromise({
+        try: (signal) =>
+          mcp.callTool(
+            { name: tool, arguments: Predicate.isObject(args) ? args : {} },
+            { signal, timeout: CALL_TIMEOUT_MILLIS },
+          ),
+        catch: (cause) => new ToolCallFailed({ tool, message: String(cause) }),
+      })
+      const structured: unknown = answer.structuredContent
+      if (answer.isError !== true && Predicate.hasProperty(structured, "result"))
+        return yield* Schema.decodeUnknownEffect(Schema.toCodecJson(rpc.successSchema))(
+          structured.result,
+        ).pipe(Effect.orDie)
+      const error = Predicate.hasProperty(structured, "error") ? structured.error : undefined
+      const typed = Schema.decodeUnknownExit(Schema.toCodecJson(rpc.errorSchema))(error)
+      if (typed._tag === "Success") return yield* Effect.fail(typed.value)
+      return yield* new ToolCallFailed({ tool, message: JSON.stringify(answer.content) })
+    })
+
+/** Each command a test case sends, as a tool's call. RunBlock first confirms each form it is asked to review. */
+const mcpClientOf = (mcp: Client): CaseClient => {
+  const run = toolOf(mcp, RunBlock)
+  const confirm = toolOf(mcp, ConfirmValues)
+  return {
+    SetValues: toolOf(mcp, SetValues),
+    RunBlock: (payload) =>
+      Effect.gen(function* () {
+        const confirmed = new Set<string>()
+        for (;;) {
+          const result = yield* run(payload)
+          if (result._tag !== "Refused" || result.reason._tag !== "NeedsReview") return result
+          // A form confirmed once that is named again stays refused.
+          if (confirmed.has(result.reason.form)) return result
+          confirmed.add(result.reason.form)
+          yield* confirm({ session: payload.session, block: result.reason.form })
+        }
+      }),
+    WaitForBlock: toolOf(mcp, WaitForBlock),
+    CancelBlock: toolOf(mcp, CancelBlock),
+    GetBlock: toolOf(mcp, GetBlock),
+    GetOutputs: toolOf(mcp, GetOutputs),
+    ActOnCredential: toolOf(mcp, ActOnCredential),
+  }
+}
+
+/** The line `runbooks mcp` writes to stderr naming the sessions' working folders. */
+const WORKING_FOLDERS = /^Working folders, kept: (.+)$/mu
+
+/** How long `runbooks mcp` has to name its working folders once it serves. */
+const STARTED_WITHIN_MILLIS = 10_000
+
+/**
+ * Opens a test case's session as an agent finds it: `runbooks mcp` started
+ * on the runbook in `folder`, with `env` on top of its own, which opens and
+ * trusts it as the person; the session the agent lists. Its process ends,
+ * and its home with it, when the scope closes.
+ */
+const openOverMcp =
+  (folder: string) =>
+  (
+    env: Readonly<Record<string, string>>,
+  ): Effect.Effect<Result.Result<CaseSession, string>, never, Scope.Scope> =>
+    Effect.gen(function* () {
+      const home = yield* Effect.acquireRelease(Effect.sync(freshFolder), (made) =>
+        Effect.sync(() => nodeFs.rmSync(made, { recursive: true, force: true })),
+      )
+      const transport = new StdioClientTransport({
+        command: process.execPath,
+        args: [MAIN, "mcp", folder],
+        env: { ...isolated(home), ...env },
+        cwd: home,
+        stderr: "pipe",
+      })
+      let stderr = ""
+      transport.stderr?.on("data", (chunk: Buffer) => (stderr += chunk.toString()))
+      const mcp = new Client({ name: "step-3-fixtures", version: "0.0.0" })
+      yield* Effect.acquireRelease(
+        Effect.promise(() => mcp.connect(transport)),
+        () => Effect.promise(() => mcp.close()),
+      )
+      const working = yield* Effect.sync(() => WORKING_FOLDERS.exec(stderr)?.[1]).pipe(
+        Effect.repeat({
+          until: (found) => found !== undefined,
+          schedule: Schedule.spaced("50 millis"),
+        }),
+        Effect.timeoutOption(STARTED_WITHIN_MILLIS),
+      )
+      if (working._tag === "None" || working.value === undefined)
+        return Result.fail(`runbooks mcp named no working folder:\n${stderr}`)
+      const sessions = yield* toolOf(mcp, ListSessions)(undefined).pipe(Effect.orDie)
+      const opened = sessions.find((summary) => summary.path === path.join(folder, "runbook.mdx"))
+      if (opened === undefined)
+        return Result.fail(`runbooks mcp lists no session of the runbook:\n${stderr}`)
+      return Result.succeed({
+        client: mcpClientOf(mcp),
+        session: opened.session,
+        generated: path.join(working.value, opened.session, "generated"),
+      })
+    })
