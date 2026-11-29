@@ -495,6 +495,10 @@ describe("createPullRequest retry (real git)", () => {
   let tmp: string
   let work: string
   let remote: string
+  /** `remote` as a hosted remote: Runbooks refuses to push to one on this machine. */
+  let hosted: string
+  /** Stands in for ssh to the host: runs the command git asks the remote to run, here. */
+  let fakeSsh: string
 
   // git (the helper above and the live GitCliClient alike) runs with a
   // sandboxed HOME and no global or system config.
@@ -532,10 +536,17 @@ describe("createPullRequest retry (real git)", () => {
     const home = path.join(tmp, "home")
     fs.mkdirSync(home)
     process.env.HOME = home
-    process.env.GIT_CONFIG_GLOBAL = "/dev/null"
+    fakeSsh = path.join(tmp, "ssh")
+    fs.writeFileSync(fakeSsh, '#!/bin/sh\nfor last; do :; done\nexec sh -c "git ${last#git-}"\n', {
+      mode: 0o755,
+    })
+    const globalConfig = path.join(tmp, "gitconfig")
+    fs.writeFileSync(globalConfig, `[core]\n\tsshCommand = ${fakeSsh}\n`)
+    process.env.GIT_CONFIG_GLOBAL = globalConfig
     process.env.GIT_CONFIG_SYSTEM = "/dev/null"
 
     remote = path.join(tmp, "remote.git")
+    hosted = `ssh://runbooks.test${remote}`
     work = path.join(tmp, "work")
     fs.mkdirSync(work)
     git(tmp, "init", "--bare", remote)
@@ -562,7 +573,7 @@ describe("createPullRequest retry (real git)", () => {
 
     // Attempt 1: origin points nowhere, so the push fails after the branch was
     // created and the change committed on it.
-    git(work, "remote", "add", "origin", path.join(tmp, "missing.git"))
+    git(work, "remote", "add", "origin", `ssh://runbooks.test${path.join(tmp, "missing.git")}`)
     const first = await Effect.runPromise(
       createPullRequest("tok", retryParams).pipe(Effect.result, Effect.provide(layer)),
     )
@@ -570,7 +581,7 @@ describe("createPullRequest retry (real git)", () => {
     expect(git(work, "rev-parse", "--abbrev-ref", "HEAD").trim()).toBe("runbook/123")
 
     // Attempt 2: same branch name, remote fixed, nothing new to stage.
-    git(work, "remote", "set-url", "origin", remote)
+    git(work, "remote", "set-url", "origin", hosted)
     const logs: string[] = []
     const second = await Effect.runPromise(
       createPullRequest("tok", retryParams, (l) => logs.push(l)).pipe(
@@ -591,7 +602,7 @@ describe("createPullRequest retry (real git)", () => {
     fs.writeFileSync(path.join(work, "generated.tf"), "resource {}\n")
 
     // Attempt 1 fails at the push, leaving the change committed on runbook/123.
-    git(work, "remote", "add", "origin", path.join(tmp, "missing.git"))
+    git(work, "remote", "add", "origin", `ssh://runbooks.test${path.join(tmp, "missing.git")}`)
     const first = await Effect.runPromise(
       createPullRequest("tok", { ...params, repoPath: work }).pipe(
         Effect.result,
@@ -601,7 +612,7 @@ describe("createPullRequest retry (real git)", () => {
     expect(first._tag).toBe("Failure")
 
     // Attempt 2: a new name, with nothing left to stage.
-    git(work, "remote", "set-url", "origin", remote)
+    git(work, "remote", "set-url", "origin", hosted)
     const logs: string[] = []
     const second = await Effect.runPromise(
       createPullRequest("tok", { ...params, headBranch: "runbook/124", repoPath: work }, (l) =>
@@ -620,8 +631,8 @@ describe("createPullRequest retry (real git)", () => {
   })
 
   it("after a PR was opened, refuses a new branch name with nothing new instead of repeating its commits", async () => {
-    git(work, "remote", "add", "origin", remote)
-    git(work, "push", "-u", "origin", "main")
+    git(work, "remote", "add", "origin", hosted)
+    git(work, "-c", `core.sshCommand=${fakeSsh}`, "push", "-u", "origin", "main")
     fs.writeFileSync(path.join(work, "generated.tf"), "resource {}\n")
 
     // Attempt 1 succeeds: runbook/123 is pushed and its PR opened. HEAD stays
@@ -660,8 +671,8 @@ describe("createPullRequest retry (real git)", () => {
   })
 
   it("opens the PR on a same-name retry after the push landed but the API call failed", async () => {
-    git(work, "remote", "add", "origin", remote)
-    git(work, "push", "-u", "origin", "main")
+    git(work, "remote", "add", "origin", hosted)
+    git(work, "-c", `core.sshCommand=${fakeSsh}`, "push", "-u", "origin", "main")
     fs.writeFileSync(path.join(work, "generated.tf"), "resource {}\n")
 
     // Attempt 1: the push lands on origin, then opening the PR fails.
@@ -703,10 +714,10 @@ describe("createPullRequest retry (real git)", () => {
   }
 
   it("opens the PR from commits already pushed to the head branch, without an empty commit", async () => {
-    git(work, "remote", "add", "origin", remote)
-    git(work, "push", "-u", "origin", "main")
+    git(work, "remote", "add", "origin", hosted)
+    git(work, "-c", `core.sshCommand=${fakeSsh}`, "push", "-u", "origin", "main")
     const head = commitOnHeadBranch()
-    git(work, "push", "-u", "origin", "runbook/123")
+    git(work, "-c", `core.sshCommand=${fakeSsh}`, "push", "-u", "origin", "runbook/123")
 
     const logs: string[] = []
     const result = await Effect.runPromise(
@@ -724,8 +735,8 @@ describe("createPullRequest retry (real git)", () => {
   })
 
   it("pushes commits on the head branch that never reached origin, without an empty commit", async () => {
-    git(work, "remote", "add", "origin", remote)
-    git(work, "push", "-u", "origin", "main")
+    git(work, "remote", "add", "origin", hosted)
+    git(work, "-c", `core.sshCommand=${fakeSsh}`, "push", "-u", "origin", "main")
     const head = commitOnHeadBranch()
 
     const result = await Effect.runPromise(
