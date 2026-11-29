@@ -22,6 +22,7 @@
  * trusts that, until the page draws another runbook (`changeOver`).
  */
 import { Effect } from "effect"
+import { AlertTriangle } from "lucide-react"
 import { useContext } from "react"
 import type { DocumentBlock, DocumentView } from "@runbooks/core/protocol"
 import {
@@ -95,38 +96,41 @@ export function TrustPrompt({ document }: { readonly document: DocumentView }) {
   if (!configured.some((block) => waitsForTrust(block.class))) return null
   const declaring = configured.filter((block) => block.effects.length > 0)
   return (
-    <section className="trust" aria-label="Trust this runbook">
-      <h2>Make sure you trust this runbook</h2>
-      {changed === undefined ? null : (
-        <p className="trust-changed">
-          This runbook changed since the window showed it, so nothing was trusted. This is what it
-          holds now.
+    <section className="trust runbook-block" aria-label="Trust this runbook">
+      <AlertTriangle />
+      <div>
+        <h2>Make sure you trust this runbook</h2>
+        {changed === undefined ? null : (
+          <p className="trust-changed">
+            This runbook changed since the window showed it, so nothing was trusted. This is what it
+            holds now.
+          </p>
+        )}
+        <p>
+          Runbooks can execute arbitrary code directly in your environment. Until you trust this
+          one, nothing in it runs.
+          {declaring.length === 0
+            ? " No block in it declares that it does anything to this computer or over the network."
+            : " Once you do:"}
         </p>
-      )}
-      <p>
-        Runbooks can execute arbitrary code directly in your environment. Until you trust this one,
-        nothing in it runs.
-        {declaring.length === 0
-          ? " No block in it declares that it does anything to this computer or over the network."
-          : " Once you do:"}
-      </p>
-      {declaring.length === 0 ? null : (
-        <ul aria-label="What trusting it allows">
-          {declaring.map((block) => (
-            <li key={block.index}>
-              <code>{`<${block.tag}>`}</code>
-              {block.id === undefined ? "" : ` ${block.id}`}
-              {block.title === undefined ? "" : ` (${block.title})`}
-              {` may ${joined(block.effects.map(allows))}.`}
-            </li>
-          ))}
-        </ul>
-      )}
-      <p>Trust it only if you trust its author and have reviewed its code.</p>
-      {failed === undefined ? null : <p className="trust-failed">{failed}</p>}
-      <button type="button" onClick={() => Effect.runFork(following.trust())}>
-        I trust this runbook
-      </button>
+        {declaring.length === 0 ? null : (
+          <ul aria-label="What trusting it allows">
+            {declaring.map((block) => (
+              <li key={block.index}>
+                <code>{`<${block.tag}>`}</code>
+                {block.id === undefined ? "" : ` ${block.id}`}
+                {block.title === undefined ? "" : ` (${block.title})`}
+                {` may ${joined(block.effects.map(allows))}.`}
+              </li>
+            ))}
+          </ul>
+        )}
+        <p>Trust it only if you trust its author and have reviewed its code.</p>
+        {failed === undefined ? null : <p className="trust-failed">{failed}</p>}
+        <button type="button" onClick={() => Effect.runFork(following.trust())}>
+          I trust this runbook
+        </button>
+      </div>
     </section>
   )
 }
