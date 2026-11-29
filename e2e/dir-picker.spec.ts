@@ -1,12 +1,12 @@
 /**
  * DirPicker in the window, end to end: each of its test runbooks
  * (blocks/dir-picker/testdata) opened in place and trusted through the
- * trust prompt, then used as its runbook_test.yml uses it: the path typed
- * into the block's one field and submitted, and the block that reads
- * `PATH` run, with each block's status and outputs as the window shows
- * them; and each configuration error in its block's place. The old app's
- * kitchen-sink check ("renders with labels", "has no errors") runs on
- * these runbooks.
+ * trust prompt, then used as its runbook_test.yml uses it: the path picked
+ * through the folder dropdowns, one level at a time, and submitted, and
+ * the block that reads `PATH` run, with each block's status and outputs as
+ * the window shows them; a typed path that the dropdowns follow; and each
+ * configuration error in its block's place. The old app's kitchen-sink
+ * check ("renders with labels", "has no errors") runs on these runbooks.
  *
  * Runs against the build in app-out/: `just app-test-e2e` builds it first.
  */
@@ -23,7 +23,7 @@ async function expectWaitingFor(block: Locator, waiting: ReadonlyArray<string>) 
 }
 
 test.describe("DirPicker in the window", () => {
-  test("root-dir: one Path field, Submit gives PATH to the block that reads it, and an empty path takes PATH back", async ({
+  test("root-dir: the dropdowns pick the Path, Submit gives PATH to the block that reads it, and Select takes PATH back", async ({
     launch,
   }) => {
     const { page } = await launch({ args: [testdata("root-dir")] })
@@ -39,9 +39,37 @@ test.describe("DirPicker in the window", () => {
     )
     await expect(target.locator(".block-status")).toHaveText("Needs input: Path")
     await expectWaitingFor(show, ["target to run successfully"])
+    await expect(target.getByText("Target Path", { exact: true })).toBeVisible()
+    await expect(target.getByText("The folder show reads.")).toBeVisible()
 
+    // One level at a time: each dropdown lists the folders in the one picked above it.
     const field = target.getByRole("textbox", { name: "Path" })
-    await field.fill("production/us-east-1")
+    const environment = target.getByRole("combobox", { name: "Environment" })
+    const region = target.getByRole("combobox", { name: "Region" })
+    await expect(environment.locator("option")).toHaveText([
+      "Select environment...",
+      "production",
+      "staging",
+    ])
+    await expect(region).toHaveCount(0)
+    // The pick shows at once, as the change event ends: the dropdown doesn't snap back while
+    // the engine lists the folders in it.
+    const shownAtOnce = await environment.evaluate((select: HTMLSelectElement) => {
+      select.value = "production"
+      select.dispatchEvent(new Event("change", { bubbles: true }))
+      return select.value
+    })
+    expect(shownAtOnce).toBe("production")
+    await expect(field).toHaveValue("production")
+    await expect(region.locator("option")).toHaveText([
+      "Select region...",
+      "eu-west-1",
+      "us-east-1",
+    ])
+    await region.selectOption("us-east-1")
+    await expect(field).toHaveValue("production/us-east-1")
+    // Two labels, two levels: us-east-1 has no folders, and none is listed below it anyway.
+    await expect(target.getByRole("combobox")).toHaveCount(2)
     await expect(target.locator(".block-status")).toHaveText("Ready")
     // Until the first Submit, the reader still waits.
     await expectWaitingFor(show, ["target to run successfully"])
@@ -55,8 +83,16 @@ test.describe("DirPicker in the window", () => {
       "production/us-east-1/terragrunt.hcl",
     ])
 
-    // An empty path takes PATH back: the reader keeps its run, and once reset it waits again.
-    await field.fill("")
+    // A typed path moves the dropdowns to it.
+    await field.fill("staging/us-east-1")
+    await expect(environment).toHaveValue("staging")
+    await expect(region).toHaveValue("us-east-1")
+    await expect(region.locator("option")).toHaveText(["Select region...", "us-east-1"])
+
+    // Select empties the path, which takes PATH back: the reader keeps its run, and once reset it waits again.
+    await environment.selectOption("")
+    await expect(field).toHaveValue("")
+    await expect(region).toHaveCount(0)
     await expect(target.locator(".block-status")).toHaveText("Needs input: Path")
     await show.getByRole("button", { name: "Reset" }).click()
     await expectWaitingFor(show, ["target to run successfully"])

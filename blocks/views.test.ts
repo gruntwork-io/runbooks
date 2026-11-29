@@ -176,11 +176,17 @@ describe("a view map drawing from the props the engine sends", () => {
 })
 
 describe("the app's view map", () => {
-  it("has a view for each display block in the registry", () => {
-    const display = Object.entries(registry as Registry).flatMap(([tag, entry]) =>
-      !isAlias(entry) && entry.class === "display" ? [tag] : [],
+  it("has a view for each display block in the registry, and others only for its blocks of another class", () => {
+    const blocks = Object.entries(registry as Registry).flatMap(([tag, entry]) =>
+      isAlias(entry) ? [] : [[tag, entry.class] as const],
     )
+    const display = blocks.flatMap(([tag, kind]) => (kind === "display" ? [tag] : []))
     expect(display.length).toBeGreaterThan(0)
-    expect(Object.keys(views).sort()).toEqual(display.sort())
+    const drawn = Object.keys(views)
+    expect(drawn.filter((tag) => display.includes(tag)).sort()).toEqual(display.sort())
+    // A form's own view draws above its fields: one form has one.
+    const others = blocks.filter(([tag, kind]) => kind !== "display" && drawn.includes(tag))
+    expect(others.map(([, kind]) => kind)).toEqual(["form"])
+    expect(drawn.sort()).toEqual([...display, ...others.map(([tag]) => tag)].sort())
   })
 })
