@@ -613,6 +613,16 @@ export const Finished = Schema.Struct({
 export type Finished = typeof Finished.Type
 
 /**
+ * The runbook's most recently used session was finished (`Finished`), so
+ * the engine started this one in its place, and did not resume that one.
+ */
+export const PreviousFinished = Schema.Struct({
+  /** When that session finished. */
+  at: Schema.DateTimeUtc,
+})
+export type PreviousFinished = typeof PreviousFinished.Type
+
+/**
  * Why a session that reloads its runbook when it is saved holds the
  * runbook it had, not the one on disk. Each clears when the session takes
  * the runbook on disk (`DocumentChanged`), or the runbook on disk is the
@@ -661,6 +671,8 @@ export const SessionView = Schema.Struct({
   warnings: Schema.Array(ConfigWarning),
   /** Present when the engine resumed the runbook's saved session. */
   resumed: Schema.optionalKey(Resumed),
+  /** Present when the engine started this session because the runbook's last one was finished. */
+  previousFinished: Schema.optionalKey(PreviousFinished),
   /** Present while the session holds back a reload of its runbook: why. */
   reloadHeld: Schema.optionalKey(ReloadHeld),
   /** Present once the session watches nothing its watch mode watches: why. */
@@ -1295,7 +1307,8 @@ export const EngineEvent = Schema.Union([
    * logs its `BlockStatusChanged` to Done: `SessionView.finished` says so
    * from now on. It comes once: no later run, reset or reload finishes the
    * session again or undoes it. The session stays open, and its blocks
-   * still run.
+   * still run, but it is not resumed: the runbook's next open starts a new
+   * session (`SessionView.previousFinished`).
    */
   Schema.TaggedStruct("SessionFinished", { block: BlockId }),
   Schema.TaggedStruct("SessionClosed", {}),

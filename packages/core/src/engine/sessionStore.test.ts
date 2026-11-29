@@ -23,6 +23,7 @@ import {
   MAX_SAVED_PAYLOAD_CHARS,
   MAX_SESSION_AGE_MILLIS,
   fileHashesOf,
+  type LatestSession,
   resumeOf,
   SAVED_SESSION_VERSION,
   SEQUENCE_RESERVE,
@@ -62,6 +63,10 @@ const withStore = async <A>(
   )
   return { result, warnings }
 }
+
+/** The session `latest` gives to resume, if it gives one. */
+const resumable = (latest: LatestSession): Option.Option<SavedSession> =>
+  latest._tag === "Resumable" ? Option.some(latest.session) : Option.none()
 
 const keep = (createdAt = 0, firstSequence = 0) =>
   Effect.flatMap(SessionStore, (store) =>
@@ -131,7 +136,7 @@ describe("saving a session", () => {
         yield* saver.put(blockId("deploy"), DONE, { "deploy.sh": hashOf("c") })
         yield* saver.put(blockId("cloud"), LOGIN, {})
         yield* saver.put(blockId("form"), values({ name: "vpc-2", token: null }), {})
-        return yield* (yield* SessionStore).latest(RUNBOOK)
+        return resumable(yield* (yield* SessionStore).latest(RUNBOOK))
       }),
       { database },
     )
@@ -188,7 +193,7 @@ describe("saving a session", () => {
         yield* saver.trust(hashOf("d"))
         yield* TestClock.setTime(2_000)
         yield* saver.close(12)
-        return { kept, latest: yield* (yield* SessionStore).latest(RUNBOOK) }
+        return { kept, latest: resumable(yield* (yield* SessionStore).latest(RUNBOOK)) }
       }),
       { database },
     )
@@ -200,6 +205,7 @@ describe("saving a session", () => {
         usedAt: 1_000,
         trusted: Option.none(),
         nextSequence: 7 + SEQUENCE_RESERVE,
+        finishedAt: Option.none(),
       },
     ])
     expect(database.sessions()).toEqual([
@@ -210,6 +216,7 @@ describe("saving a session", () => {
         usedAt: 2_000,
         trusted: Option.some(hashOf("d")),
         nextSequence: 12,
+        finishedAt: Option.none(),
       },
     ])
     expect(
@@ -270,13 +277,86 @@ describe("saving a session", () => {
         yield* saver.put(blockId("form"), values({ a: "1" }), {})
         yield* saver.drop(blockId("form"), "values")
         yield* saver.trust(hashOf("d"))
+        yield* saver.finish(1)
         yield* saver.close(1)
         return yield* (yield* SessionStore).latest(RUNBOOK)
       }),
       { database },
     )
-    expect(result).toEqual(Option.none())
-    expect(warnings).toHaveLength(6)
+    expect(result).toEqual({ _tag: "None" })
+    expect(warnings).toHaveLength(7)
+  })
+})
+
+describe("a finished session", () => {
+  const keepAs = (n: number) =>
+    Effect.flatMap(SessionStore, (store) =>
+      store.keep({
+        id: idOf(n),
+        runbook: RUNBOOK,
+        runbookHash: hashOf("a"),
+        createdAt: 0,
+        firstSequence: 0,
+      }),
+    )
+  const latest = Effect.flatMap(SessionStore, (store) => store.latest(RUNBOOK))
+
+  it("saves when it finished, once, through its close, and its next open resumes nothing and is told when", async () => {
+    const database = memorySessionDatabase()
+    const { result } = await withStore(
+      Effect.gen(function* () {
+        yield* TestClock.setTime(1_000)
+        const saver = yield* keep()
+        yield* saver.put(blockId("form"), values({ a: "1" }), {})
+        yield* saver.finish(1_500)
+        yield* saver.finish(1_800)
+        yield* TestClock.setTime(2_000)
+        yield* saver.close(12)
+        return yield* latest
+      }),
+      { database },
+    )
+    expect(database.sessions().map(({ usedAt, finishedAt }) => ({ usedAt, finishedAt }))).toEqual([
+      { usedAt: 2_000, finishedAt: Option.some(1_500) },
+    ])
+    expect(result).toEqual({ _tag: "Finished", at: 1_500 })
+  })
+
+  it("leaves an unfinished session to resume, and only the most recently used one counts", async () => {
+    const { result } = await withStore(
+      Effect.gen(function* () {
+        yield* TestClock.setTime(1_000)
+        const unfinished = yield* keepAs(1)
+        const before = resumable(yield* latest)
+        yield* TestClock.setTime(2_000)
+        yield* (yield* keepAs(2)).finish(2_500)
+        const afterFinish = yield* latest
+        yield* TestClock.setTime(3_000)
+        yield* unfinished.close(1)
+        return { before, afterFinish, afterUse: resumable(yield* latest) }
+      }),
+    )
+    expect(Option.map(result.before, ({ id }) => id)).toEqual(Option.some(idOf(1)))
+    expect(result.afterFinish).toEqual({ _tag: "Finished", at: 2_500 })
+    // The unfinished one, used since, is the most recently used again.
+    expect(Option.map(result.afterUse, ({ id }) => id)).toEqual(Option.some(idOf(1)))
+  })
+
+  it("resumes a newer session, not Finished, when a finished one closes after it opened", async () => {
+    const { result } = await withStore(
+      Effect.gen(function* () {
+        yield* TestClock.setTime(1_000)
+        const finished = yield* keepAs(1)
+        yield* finished.finish(1_500)
+        yield* TestClock.setTime(2_000)
+        yield* keepAs(2)
+        yield* TestClock.setTime(3_000)
+        yield* finished.close(1)
+        return yield* latest
+      }),
+    )
+    expect(result._tag).toBe("Resumable")
+    expect(Option.map(resumable(result), ({ id }) => id)).toEqual(Option.some(idOf(2)))
   })
 })
 
@@ -316,7 +396,7 @@ describe("reading a saved session", () => {
     ]
     for (const saved of rows) database.put(saved)
     const { result } = await withStore(
-      Effect.flatMap(SessionStore, (store) => store.latest(RUNBOOK)),
+      Effect.flatMap(SessionStore, (store) => Effect.map(store.latest(RUNBOOK), resumable)),
       { database, cipher: { key: 1 } },
     )
     expect(
@@ -350,7 +430,7 @@ describe("reading a saved session", () => {
       }),
       { database },
     )
-    expect(result).toEqual(Option.none())
+    expect(result).toEqual({ _tag: "None" })
   })
 })
 

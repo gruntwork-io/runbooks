@@ -29,6 +29,7 @@ const session = (id: string, over: Partial<SessionRow> = {}): SessionRow => ({
   usedAt: 1,
   trusted: Option.none(),
   nextSequence: 0,
+  finishedAt: Option.none(),
   ...over,
 })
 
@@ -87,12 +88,48 @@ export function sessionDatabaseContract(name: string, open: () => Promise<Opened
       })
     })
 
+    it("finds a runbook's most recently used unfinished session used since its last finish, in whichever session that was", async () => {
+      const finished = (id: string, usedAt: number, at: number, runbook = "/rb/a.mdx") =>
+        session(id, { usedAt, finishedAt: Option.some(at), runbook })
+      const found = await withDatabase(
+        Effect.gen(function* () {
+          const db = yield* SessionDatabase
+          // a.mdx: finished at 20; s2 was last used before it, s3 and s4 since.
+          yield* db.putSession(finished("s1", 40, 20))
+          yield* db.putSession(session("s2", { usedAt: 10 }))
+          yield* db.putSession(session("s3", { usedAt: 20 }))
+          yield* db.putSession(session("s4", { usedAt: 30 }))
+          yield* db.putSession(session("s5", { usedAt: 50, runbook: "/rb/other.mdx" }))
+          // b.mdx: finished at 10, then at 30; s7 was used between.
+          yield* db.putSession(finished("s6", 40, 10, "/rb/b.mdx"))
+          yield* db.putSession(session("s7", { usedAt: 20, runbook: "/rb/b.mdx" }))
+          yield* db.putSession(finished("s8", 30, 30, "/rb/b.mdx"))
+          // c.mdx: never finished.
+          yield* db.putSession(session("s9", { usedAt: 10, runbook: "/rb/c.mdx" }))
+          // d.mdx: s11 was last used as s10 finished.
+          yield* db.putSession(finished("s10", 40, 20, "/rb/d.mdx"))
+          yield* db.putSession(session("s11", { usedAt: 20, runbook: "/rb/d.mdx" }))
+          return {
+            a: yield* db.latestUnfinishedSinceFinish("/rb/a.mdx"),
+            b: yield* db.latestUnfinishedSinceFinish("/rb/b.mdx"),
+            c: yield* db.latestUnfinishedSinceFinish("/rb/c.mdx"),
+            d: yield* db.latestUnfinishedSinceFinish("/rb/d.mdx"),
+          }
+        }),
+      )
+      expect(Option.map(found.a, ({ id }) => id)).toEqual(Option.some("s4"))
+      expect(found.b).toEqual(Option.none())
+      expect(found.c).toEqual(Option.none())
+      expect(Option.map(found.d, ({ id }) => id)).toEqual(Option.some("s11"))
+    })
+
     it("replaces a session's row, and keeps its events", async () => {
       // A sequence past 32 bits, as a session that did not save its close leaves.
       const trusted = session("s1", {
         usedAt: 50,
         trusted: Option.some(HASH),
         nextSequence: 2 ** 40,
+        finishedAt: Option.some(45),
       })
       const found = await withDatabase(
         Effect.gen(function* () {

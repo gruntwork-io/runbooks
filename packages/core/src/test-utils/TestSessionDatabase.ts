@@ -86,6 +86,19 @@ export function memorySessionDatabase(): MemorySessionDatabase {
       call("latest", () =>
         Option.fromUndefinedOr(byUse().find(({ row }) => row.runbook === runbook)?.row),
       ),
+    latestUnfinishedSinceFinish: (runbook) =>
+      call("latestUnfinishedSinceFinish", () => {
+        const of = Array.from(sessions.values()).filter((row) => row.runbook === runbook)
+        const finishes = of.flatMap((row) => Option.toArray(row.finishedAt))
+        if (finishes.length === 0) return Option.none()
+        const since = Math.max(...finishes)
+        return Option.fromUndefinedOr(
+          byUse().find(
+            ({ row }) =>
+              row.runbook === runbook && Option.isNone(row.finishedAt) && row.usedAt >= since,
+          )?.row,
+        )
+      }),
     putSession: (row) => call("putSession", () => void sessions.set(row.id, row)),
     events: (session) =>
       call("events", () =>

@@ -32,8 +32,8 @@
  * what the agent asked for, as it would start now. A session saves none.
  *
  * Saving: after every change the session saves each block's form, run,
- * submit and credential that changed, and its trust, through its
- * `SessionSaver`, one save at a time. A resumed session starts from what `resumeOf` let it take
+ * submit and credential that changed, its trust, and that it finished,
+ * through its `SessionSaver`, one save at a time. A resumed session starts from what `resumeOf` let it take
  * back, and its first save writes every block as it holds it, so what it
  * did not take back is not offered again.
  */
@@ -136,6 +136,7 @@ import {
   LIMITS,
   type Origin,
   type OutputView,
+  type PreviousFinished,
   type Refusal,
   RunId,
   type ScriptFile,
@@ -1325,6 +1326,8 @@ export const makeSession = Effect.fnUntraced(function* (options: {
   readonly network: Effect.Effect<ProviderNetwork>
   /** What the runbook's saved session lets this one take back, when the engine resumes it. */
   readonly resume: Option.Option<Resume>
+  /** When the runbook's last session finished, when the engine starts this one in its place. */
+  readonly previousFinished: Option.Option<PreviousFinished>
   /** Where the session saves what it holds. */
   readonly saver: SessionSaver
   /** The sequence of the session's first event: where a resumed session's earlier one ended. */
@@ -1349,6 +1352,7 @@ export const makeSession = Effect.fnUntraced(function* (options: {
 }) {
   const { id, roots, baseEnvironment, saver, registry, appVersion } = options
   const resume = Option.getOrUndefined(options.resume)
+  const previousFinished = Option.getOrUndefined(options.previousFinished)
   const opening = yield* readBlocks(options.runbook.document, registry, options.runbook.texts)
   // What the session holds of its runbook: what it opened, until it reloads (`reload`).
   let document = opening.document
@@ -1497,6 +1501,8 @@ export const makeSession = Effect.fnUntraced(function* (options: {
   let chosen = false
   /** Whether trust is saved for the document the session holds. */
   let savedTrust = false
+  /** Whether that the session finished is saved. */
+  let savedFinish = false
   /** The runbook hash the saver records: the one the session opened with, until it reloads. */
   let savedRunbook = document.hash.runbook
   const saving = yield* Semaphore.make(1)
@@ -1554,6 +1560,10 @@ export const makeSession = Effect.fnUntraced(function* (options: {
         if (chosen && !savedTrust) {
           savedTrust = true
           writes.push(saver.trust(document.hash.combined))
+        }
+        if (finished !== undefined && !savedFinish) {
+          savedFinish = true
+          writes.push(saver.finish(DateTime.toEpochMillis(finished.at)))
         }
         for (const slot of slots) {
           const last = saved.get(slot.index) ?? {
@@ -3378,6 +3388,7 @@ export const makeSession = Effect.fnUntraced(function* (options: {
       shown: Array.from(shownLogged.values()).sort((a, b) => a.index - b.index),
       warnings: document.warnings,
       ...(resume === undefined ? {} : { resumed: resume.resumed }),
+      ...(previousFinished === undefined ? {} : { previousFinished }),
       ...(heldShown === undefined ? {} : { reloadHeld: heldShown }),
       ...(unwatched === undefined ? {} : { unwatched }),
       ...(finished === undefined ? {} : { finished }),

@@ -61,6 +61,8 @@ export const MIGRATIONS = [
      payload BLOB NOT NULL,
      PRIMARY KEY (session_id, block, kind)
    ) STRICT;`,
+  // When a run finished the session (`SessionRow.finishedAt`).
+  "ALTER TABLE sessions ADD COLUMN finished_at INTEGER;",
 ]
 
 const SessionRecord = Schema.Struct({
@@ -70,6 +72,7 @@ const SessionRecord = Schema.Struct({
   used_at: Schema.Number,
   trusted: Schema.NullOr(Schema.String),
   next_sequence: Schema.Number,
+  finished_at: Schema.NullOr(Schema.Number),
 })
 
 const EventRecord = Schema.Struct({
@@ -104,6 +107,7 @@ const toSessionRow = (row: unknown): SessionRow => {
     usedAt: record.used_at,
     trusted: Option.fromNullOr(record.trusted),
     nextSequence: record.next_sequence,
+    finishedAt: Option.fromNullOr(record.finished_at),
   }
 }
 
@@ -292,20 +296,37 @@ export const nodeSessionDatabase = (dataFolder: string): Layer.Layer<SessionData
             ),
           ),
 
+        latestUnfinishedSinceFinish: (runbook) =>
+          attempt("find a runbook's unfinished session", () =>
+            Option.map(
+              Option.fromUndefinedOr(
+                db
+                  .prepare(
+                    `SELECT * FROM sessions WHERE runbook = ? AND finished_at IS NULL
+                       AND used_at >= (SELECT MAX(finished_at) FROM sessions WHERE runbook = ?)
+                     ORDER BY used_at DESC, rowid DESC LIMIT 1`,
+                  )
+                  .get(runbook, runbook),
+              ),
+              toSessionRow,
+            ),
+          ),
+
         putSession: (row) =>
           attempt("save a session", () =>
             run(
-              `INSERT INTO sessions (id, runbook, created_at, used_at, trusted, next_sequence)
-               VALUES (?, ?, ?, ?, ?, ?)
+              `INSERT INTO sessions (id, runbook, created_at, used_at, trusted, next_sequence, finished_at)
+               VALUES (?, ?, ?, ?, ?, ?, ?)
                ON CONFLICT (id) DO UPDATE SET runbook = excluded.runbook, created_at = excluded.created_at,
                  used_at = excluded.used_at, trusted = excluded.trusted,
-                 next_sequence = excluded.next_sequence`,
+                 next_sequence = excluded.next_sequence, finished_at = excluded.finished_at`,
               row.id,
               row.runbook,
               row.createdAt,
               row.usedAt,
               Option.getOrNull(row.trusted),
               row.nextSequence,
+              Option.getOrNull(row.finishedAt),
             ),
           ),
 
