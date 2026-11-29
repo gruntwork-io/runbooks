@@ -47,6 +47,7 @@ import { view as chapter } from "./chapter/View.tsx"
 import { view as dirPicker } from "./dir-picker/View.tsx"
 import { view as finish } from "./finish/View.tsx"
 import { view as iframe } from "./iframe/View.tsx"
+import { view as prerequisites } from "./prerequisites/View.tsx"
 import * as registry from "./index.ts"
 
 type ViewRpc =
@@ -205,4 +206,5 @@ export const views = viewsFromJson(registry, {
   ...dirPicker,
   ...finish,
   ...iframe,
+  ...prerequisites,
 })
