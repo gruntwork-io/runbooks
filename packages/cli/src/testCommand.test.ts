@@ -849,6 +849,105 @@ tests:
     })
   })
 
+  const SHOWN_AFTER = [
+    "# Shown after",
+    '<Script id="check" exit={1} />',
+    '<Script id="fix" say={["fixing"]} showWhenBlock={{ id: "check", status: "fail" }} />',
+    '<Script id="apply" say={["applying"]} showWhenBlock={{ id: "check", status: "success" }} />',
+    '<Script id="pick" outputs={["P=b"]} />',
+    '<When id="for-a" of="pick" key="P" is={["a"]}>',
+    '<Script id="inner" say={["inner"]} />',
+    "</When>",
+  ].join("\n\n")
+
+  it("runs no hidden task: says why it is hidden, and runs none a step expects hidden", async () => {
+    runbook(
+      SHOWN_AFTER,
+      `version: 1
+tests:
+  - name: as the app shows them
+    steps:
+      - block: check
+        expect: fail
+      - block: fix
+      - block: apply
+        expect: hidden
+      - block: inner
+        expect: skip
+      - block: pick
+      - block: inner
+        expect: hidden
+  - name: runs a hidden one
+    steps:
+      - block: check
+        expect: fail
+      - block: apply
+  - name: expects one that shows hidden
+    steps:
+      - block: check
+        expect: fail
+      - block: fix
+        expect: hidden
+  - name: runs one inside a block that hides
+    steps:
+      - block: pick
+      - block: inner
+  - name: expects one with no condition hidden
+    steps:
+      - block: pick
+        expect: hidden
+`,
+    )
+    const { code, stdout } = await runTest(["rb", "--output", "json"])
+    expect(code).toBe(1)
+    const [shown, hidden, expected, inside, none] = decodeReport(JSON.parse(stdout)).runbooks[0]!
+      .tests
+    expect(shown!.outcome).toBe("passed")
+    expect(shown!.steps.map((step) => [step.block, step.actual, step.message])).toEqual([
+      ["check", "fail", "The script exited with code 1."],
+      ["fix", "success", undefined],
+      ["apply", "hidden", "It shows only when check succeeds, and check ended in fail."],
+      ["inner", "skip", undefined],
+      ["pick", "success", undefined],
+      [
+        "inner",
+        "hidden",
+        'It is inside <When id="for-a">, which shows only when pick.P is "a", and it is "b".',
+      ],
+    ])
+    expect([hidden, expected, inside, none].map((test) => test!.message)).toEqual([
+      "apply: Expected success, got hidden: It shows only when check succeeds, and check ended in fail.",
+      "fix: Expected hidden, got shown: It shows only when check fails, and check ended in fail.",
+      'inner: Expected success, got hidden: It is inside <When id="for-a">, which shows only when pick.P is "a", and it is "b".',
+      "pick: Expected hidden, got shown: It has no showWhenBlock and is inside no block that hides it.",
+    ])
+    // check three times, fix once and pick twice: no hidden task, nor one a step expects hidden.
+    expect(seen.runs).toBe(6)
+  })
+
+  it("passes a hidden task in a test that lists no steps, as the app does not show it", async () => {
+    runbook(
+      [
+        "# Implicit",
+        '<Script id="check" />',
+        '<Script id="fix" showWhenBlock={{ id: "check", status: "fail" }} />',
+        '<Script id="after" />',
+      ].join("\n\n"),
+      "version: 1\ntests:\n  - name: every block\n",
+    )
+    const { code, stdout } = await runTest(["rb", "--output", "json"])
+    expect(code).toBe(0)
+    const [test] = decodeReport(JSON.parse(stdout)).runbooks[0]!.tests
+    expect(
+      test!.steps.map((step) => [step.block, step.expected, step.actual, step.passed]),
+    ).toEqual([
+      ["check", "success", "success", true],
+      ["fix", "success", "hidden", true],
+      ["after", "success", "success", true],
+    ])
+    expect(seen.runs).toBe(2)
+  })
+
   it("fails a test that uses a key this build does not run yet, never passing it", async () => {
     runbook(BUILD, `${BUILD_TEST}    cleanup:\n      - command: rm -f out.txt\n`)
     const { code, stdout } = await runTest(["rb", "--output", "json"])

@@ -30,11 +30,19 @@ import {
   Stream,
 } from "effect"
 import type { Rpc } from "effect/rpc"
-import { BlockId } from "@runbooks/blocks-core/contract"
+import { BlockId, type ShowCondition } from "@runbooks/blocks-core/contract"
 import type { FieldValue } from "@runbooks/blocks-core/form"
 import { type Registry, resolveNode, type ServicesOf } from "@runbooks/blocks-core/registry"
 import type { CredentialProviders } from "@runbooks/core/credential/provider"
 import type { BlockNode, RunbookDocument } from "@runbooks/core/document/document"
+import { blockName } from "@runbooks/core/document/graph"
+import {
+  type ConditionReads,
+  conditionHolds,
+  describeShowCondition,
+  enclosingConditions,
+  endingOf,
+} from "@runbooks/core/document/showCondition"
 import { serveEngine } from "@runbooks/core/handlers"
 import { makeInProcessClient } from "@runbooks/core/inProcess"
 import {
@@ -42,6 +50,7 @@ import {
   type EngineClient,
   type EngineCommand,
   LIMITS,
+  type OutputView,
   type SessionId,
 } from "@runbooks/core/protocol"
 import { FileSystem } from "@runbooks/core/services/FileSystem"
@@ -426,6 +435,10 @@ const runBlock = (
           message: refused.map(([name, why]) => `set_outputs.${name}: ${why}`).join("; "),
         } satisfies Ended
     }
+    if (node?.class === "task") {
+      const shows = yield* showing(s, node, block, expect)
+      if (shows !== undefined) return shows
+    }
     const result = yield* s.client.RunBlock({ session: s.session, block })
     switch (result._tag) {
       case "Submitted":
@@ -450,6 +463,7 @@ const runBlock = (
             }
           case "AlreadyRunning":
             return { actual: "fail", message: "The block is already running.", view }
+          // It hid after `showing` looked: as the app's, its button went before a click reached it.
           case "Hidden":
             return { actual: "hidden", message: "The block is hidden.", view }
         }
@@ -468,6 +482,95 @@ const runBlock = (
     }
   })
 
+/**
+ * For a task, the step's end when whether it shows decides it, as the app's
+ * window has it (`BlockSummary.hidden`): `hidden`, and why, when it is, so
+ * it does not run; `shown`, and why, when the step expects it hidden. A
+ * task that shows and is expected to run gets undefined, and runs.
+ */
+const showing = (s: Session, node: BlockNode, block: BlockId, expect: ExpectedStatus) =>
+  Effect.gen(function* () {
+    const view = yield* s.client.GetBlock({ session: s.session, block, logLimit: 0 })
+    if (view.hidden !== true && expect !== "hidden") return undefined
+    // The conditions that apply, outermost first: a misconfigured block's applies to nothing.
+    const around = (enclosingConditions(s.document).get(node.index) ?? []).flatMap((index) => {
+      const outer = s.document.blocks[index]
+      return outer?.showWhen === undefined || outer.errors.length > 0
+        ? []
+        : [{ outer, condition: outer.showWhen }]
+    })
+    const own = node.errors.length > 0 ? undefined : node.showWhen
+    const outputs = yield* s.client.GetOutputs({ session: s.session })
+    const statuses = new Map<BlockId, BlockView["status"]>()
+    for (const { _tag, block: named } of [
+      ...around.map(({ condition }) => condition),
+      ...(own === undefined ? [] : [own]),
+    ])
+      if (_tag === "Result" && !statuses.has(named))
+        statuses.set(
+          named,
+          (yield* s.client.GetBlock({ session: s.session, block: named, logLimit: 0 })).status,
+        )
+    const now = (condition: ShowCondition) => conditionNow(condition, statuses, outputs)
+    const reads: ConditionReads = {
+      status: (condition) => statuses.get(condition.block),
+      output: (condition) => {
+        const value = outputs[condition.block]?.[condition.key]
+        return value === undefined ? undefined : value._tag === "Shown" ? value.value : "<redacted>"
+      },
+    }
+    const holding = (condition: ShowCondition) =>
+      `shows only when ${describeShowCondition(condition)}, and ${now(condition)}`
+    if (view.hidden === true) {
+      // The first that doesn't hold, outermost first, hides it: the engine said it is hidden.
+      const hider = around.find(({ condition }) => !conditionHolds(condition, reads))
+      return {
+        actual: "hidden",
+        message:
+          hider !== undefined
+            ? `It is inside ${blockName(hider.outer)}, which ${holding(hider.condition)}.`
+            : own !== undefined
+              ? `It ${holding(own)}.`
+              : "It is hidden.",
+        view,
+      } satisfies Ended
+    }
+    return {
+      actual: "shown",
+      message:
+        own === undefined && around.length === 0
+          ? "It has no showWhenBlock and is inside no block that hides it."
+          : own !== undefined
+            ? `It ${holding(own)}.`
+            : "Every block around it shows it.",
+      view,
+    } satisfies Ended
+  })
+
+/** What a condition reads now, as words: "check ended in fail", "it is \"github\"". */
+function conditionNow(
+  condition: ShowCondition,
+  statuses: ReadonlyMap<BlockId, BlockView["status"]>,
+  outputs: Readonly<Record<string, Readonly<Record<string, OutputView>>>>,
+): string {
+  switch (condition._tag) {
+    case "Result": {
+      const status = statuses.get(condition.block)
+      const ending = endingOf(status)
+      if (ending !== undefined) return `${condition.block} ended in ${ending}`
+      if (status?._tag === "Running") return `${condition.block} is running`
+      return status?._tag === "Failed"
+        ? `${condition.block}'s run was stopped`
+        : `${condition.block} has not run`
+    }
+    case "Output": {
+      const value = outputs[condition.block]?.[condition.key]
+      if (value === undefined) return `${condition.block} has not output ${condition.key}`
+      return value._tag === "Hidden" ? "it is <redacted>" : `it is ${JSON.stringify(value.value)}`
+    }
+  }
+}
+
 /** The last lines of the block's latest run's log, as text. */
 const logOf = (s: Session, block: BlockId) =>
   Effect.gen(function* () {
@@ -483,10 +586,19 @@ const logOf = (s: Session, block: BlockId) =>
     return (page.log?.lines ?? []).map((line) => line.text).join("\n")
   })
 
-/** Whether `ended` is what the step expects, and why not. */
-function verdict(step: Step, expect: ExpectedStatus, ended: Ended, node: BlockNode | undefined) {
-  if (expect === "hidden")
-    return { passed: false, message: "No block is hidden: this version has no showWhenBlock." }
+/**
+ * Whether `ended` is what the step expects, and why not. A step the test
+ * does not list (`implicit`) passes a hidden block, as the app does not
+ * show it either.
+ */
+function verdict(
+  step: Step,
+  expect: ExpectedStatus,
+  ended: Ended,
+  node: BlockNode | undefined,
+  implicit: boolean,
+) {
+  if (implicit && ended.actual === "hidden") return { passed: true, message: ended.message }
   if (ended.actual !== expect)
     return {
       passed: false,
@@ -507,7 +619,13 @@ function verdict(step: Step, expect: ExpectedStatus, ended: Ended, node: BlockNo
 /** `outputs.<block>.<key>`, as `missing_outputs` writes one. */
 const OUTPUT_REFERENCE = /^outputs\.([^.]+)\.(.+)$/u
 
-const runStep = (s: Session, step: Step, target: Target | undefined, verbose: boolean) =>
+const runStep = (
+  s: Session,
+  step: Step,
+  target: Target | undefined,
+  verbose: boolean,
+  implicit: boolean,
+) =>
   Effect.gen(function* () {
     const started = yield* Clock.currentTimeMillis
     const expect = step.expect ?? DEFAULT_EXPECT
@@ -538,7 +656,7 @@ const runStep = (s: Session, step: Step, target: Target | undefined, verbose: bo
       toBlockId(step.block),
       s.invalidInputs,
     )
-    let { passed, message } = verdict(step, expect, ended, node)
+    let { passed, message } = verdict(step, expect, ended, node, implicit)
     if (passed && expect === "blocked" && step.missing_outputs !== undefined) {
       const outputs = yield* s.client.GetOutputs({ session: s.session })
       const present = step.missing_outputs.filter((reference) => {
@@ -875,10 +993,8 @@ export const runCase = <R extends Registry, E, Q>(
       invalidInputs,
     }
 
-    const steps =
-      test.steps === undefined || test.steps === null || test.steps.length === 0
-        ? everyBlock(loaded)
-        : test.steps
+    const implicit = test.steps === undefined || test.steps === null || test.steps.length === 0
+    const steps = implicit ? everyBlock(loaded) : test.steps
     const reports: StepReport[] = []
     let failure: string | undefined
     for (const step of steps) {
@@ -886,7 +1002,13 @@ export const runCase = <R extends Registry, E, Q>(
         failure = "Stopped by Ctrl-C or SIGTERM."
         break
       }
-      const report = yield* runStep(s, step, loaded.targets.get(step.block), options.verbose)
+      const report = yield* runStep(
+        s,
+        step,
+        loaded.targets.get(step.block),
+        options.verbose,
+        implicit,
+      )
       const assertions = report.passed && step.assertions ? yield* checkAll(s, step.assertions) : []
       reports.push({ ...report, assertions })
       if (!report.passed) {
