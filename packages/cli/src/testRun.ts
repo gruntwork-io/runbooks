@@ -742,13 +742,9 @@ const check = (s: Session, a: Assertion) =>
       case "file_matches": {
         const read = yield* readText(a.path)
         if ("error" in read) return assertion(a.type, read.error)
-        const pattern = Effect.try(() => new RegExp(a.pattern))
-        const regex = yield* Effect.option(pattern)
-        if (Option.isNone(regex))
-          return assertion(a.type, `${a.pattern} is not a regular expression.`)
         return assertion(
           a.type,
-          regex.value.test(read.text) ? undefined : `${a.path} does not match ${a.pattern}.`,
+          a.pattern.test(read.text) ? undefined : `${a.path} does not match ${a.pattern.source}.`,
         )
       }
       case "file_equals": {
@@ -782,14 +778,11 @@ const check = (s: Session, a: Assertion) =>
               ? undefined
               : `${a.block}.${a.output} is "${value.value}", not "${a.value}".`,
           )
-        const regex = yield* Effect.option(Effect.try(() => new RegExp(a.pattern)))
-        if (Option.isNone(regex))
-          return assertion(a.type, `${a.pattern} is not a regular expression.`)
         return assertion(
           a.type,
-          regex.value.test(value.value)
+          a.pattern.test(value.value)
             ? undefined
-            : `${a.block}.${a.output} is "${value.value}", which does not match ${a.pattern}.`,
+            : `${a.block}.${a.output} is "${value.value}", which does not match ${a.pattern.source}.`,
         )
       }
       case "files_generated": {
