@@ -1,0 +1,247 @@
+/**
+ * AzureAuth: signs in to Azure, and gives the blocks that name it in
+ * `envFrom` (or `azureAuthId`) the sign-in's environment. A credential
+ * block: it does no I/O, and turns its props into one request for the
+ * `azure` provider, whose answers the engine moves the block through. The
+ * common auth view draws it.
+ *
+ * - It must have a `title` (`requiredTitle`): today's default, "Azure
+ *   Authentication", is gone.
+ * - Its sign-in methods are the provider's: Azure CLI, Device Code and
+ *   Service Principal, each through `az`. The view draws each field the
+ *   provider describes, so a Service Principal's federated token shows
+ *   once the plugin offers it. `defaultTab` names the tab it opens on; any
+ *   other value, or none, opens Azure CLI, as today's block does.
+ * - `detectCredentials` lists where to look for a login first: a service
+ *   principal in the environment (`"env"`), the environment under a
+ *   prefix, the person's own `az` login (`"cli"`), and a block's outputs
+ *   (`{ block }`, at most one). `false` turns detection off. By default it
+ *   looks in the environment, then the `az` login. A `{ block }` source is
+ *   a reference: an id no block has is a configuration error, and so is a
+ *   block that runs nothing, such as a form or another sign-in block.
+ *   Detection waits there for that block to run unless a source before it
+ *   has a login. A prefix is one the plugin reads (`PREFIX`), so another is
+ *   a configuration error at its line, not a refusal once the block starts.
+ * - It takes `inputsId`, and the engine fills its props from the forms that
+ *   names and other blocks' outputs (the block contract's Filling), each
+ *   form as of its latest Submit. A change to a value a sign-in prop reads
+ *   starts the block over; one only its title or description reads does
+ *   not.
+ * - `tenantId` pins the tenant, by id or domain, and fills in each tab's
+ *   Tenant ID; `subscriptionId` pins the subscription, by id or name. A
+ *   login that can't reach a pinned one is refused, and one that can needs
+ *   no confirmation. `requiredRoles` are the roles the principal must
+ *   hold, each at an ARM scope or the chosen subscription (the plugin's
+ *   rule when it names no scope).
+ * - Its outputs are identity: the tenant, the subscription, the client id
+ *   of a service principal, the principal's name, object id and kind, and
+ *   the sign-in method. The secret, the certificate, and the `az` login's
+ *   folder reach a run only through `envFrom`.
+ */
+import { Option, Schema } from "effect"
+import {
+  BlockId,
+  type CredentialRequest,
+  defineCredential,
+  type DetectSource,
+  inlineCode,
+  type InstructionStep,
+  requiredTitle,
+} from "@runbooks/blocks-core/contract"
+
+/**
+ * Every name the provider may set for a run, the plugin's `names` at the
+ * version resources/plugins.lock pins (0.2.1): every one is stripped from
+ * every run's base environment, and the provider starts with the
+ * machine's own values of them. 0.3.0 adds the names it reads a
+ * federated token from; they come with the lock's bump.
+ */
+const AZURE_NAMES = [
+  "AZURE_CONFIG_DIR",
+  "AZURE_EXTENSION_DIR",
+  "AZURE_TENANT_ID",
+  "AZURE_SUBSCRIPTION_ID",
+  "ARM_TENANT_ID",
+  "ARM_SUBSCRIPTION_ID",
+  "ARM_USE_CLI",
+  "ARM_CLIENT_ID",
+  "ARM_CLIENT_SECRET",
+  "ARM_CLIENT_CERTIFICATE_PATH",
+  "AZURE_CLIENT_ID",
+  "AZURE_CLIENT_SECRET",
+  "AZURE_CLIENT_CERTIFICATE_PATH",
+  "AZURE_AUTH_TYPE",
+  "AZURE_PRINCIPAL_NAME",
+  "AZURE_PRINCIPAL_OBJECT_ID",
+  "AZURE_PRINCIPAL_TYPE",
+  "AZURE_TENANT_NAME",
+  "AZURE_SUBSCRIPTION_NAME",
+] as const
+
+/** The names among them that say who signed in and where: what another block may read. */
+const IDENTITY_OUTPUTS = [
+  "AZURE_TENANT_ID",
+  "ARM_TENANT_ID",
+  "AZURE_TENANT_NAME",
+  "AZURE_SUBSCRIPTION_ID",
+  "ARM_SUBSCRIPTION_ID",
+  "AZURE_SUBSCRIPTION_NAME",
+  "ARM_CLIENT_ID",
+  "AZURE_CLIENT_ID",
+  "AZURE_PRINCIPAL_NAME",
+  "AZURE_PRINCIPAL_OBJECT_ID",
+  "AZURE_PRINCIPAL_TYPE",
+  "AZURE_AUTH_TYPE",
+] as const satisfies ReadonlyArray<(typeof AZURE_NAMES)[number]>
+
+/** The provider's sign-in methods, the block's tabs, in its order. */
+const METHODS = ["cli", "device_code", "service_principal"] as const
+
+/** Where today's block looks with no `detectCredentials`. */
+const DEFAULT_SOURCES = ["env", "cli"] as const
+
+/** The plugin's rule for a prefix (`is_prefix`): it refuses any other. */
+const PREFIX = /^[A-Z][A-Z0-9_]*_$/
+
+const Prefix = Schema.String.check(
+  Schema.isPattern(PREFIX, {
+    message:
+      "a prefix is upper-case letters, digits and `_`, starting with a letter and ending with `_`, such as CI_",
+  }),
+)
+
+/** Where to look for a login. */
+const Source = Schema.Union([
+  Schema.Literals(["env", "cli"]),
+  Schema.Struct({ env: Schema.Struct({ prefix: Schema.optionalKey(Prefix) }) }),
+  Schema.Struct({ block: BlockId }),
+])
+
+/** A role the principal must hold, at an ARM scope or `subscription`, the chosen one. */
+const RequiredRole = Schema.Struct({
+  role: Schema.String,
+  scope: Schema.optionalKey(Schema.String),
+})
+
+/** Text with something in it, trimmed, or undefined for none: a blank prop sets nothing, as today. */
+const given = (text: string | undefined): string | undefined => {
+  const trimmed = text?.trim()
+  return trimmed === undefined || trimmed === "" ? undefined : trimmed
+}
+
+const AzureAuthProps = Schema.Struct({
+  title: requiredTitle('name it, such as title="Sign in to Azure"'),
+  tenantId: Schema.optionalKey(Schema.String),
+  subscriptionId: Schema.optionalKey(Schema.String),
+  requiredRoles: Schema.optionalKey(Schema.Array(RequiredRole)),
+  defaultTab: Schema.optionalKey(Schema.String),
+  detectCredentials: Schema.optionalKey(
+    Schema.Union([Schema.Literal(false), Schema.Array(Source)]),
+  ),
+}).check(
+  Schema.makeFilter((p) =>
+    Array.isArray(p.detectCredentials) &&
+    p.detectCredentials.filter((source) => typeof source === "object" && "block" in source).length >
+      1
+      ? {
+          path: ["detectCredentials"],
+          issue:
+            "it names more than one block: an AzureAuth block reads one block's outputs at most",
+        }
+      : undefined,
+  ),
+)
+export type AzureAuthProps = typeof AzureAuthProps.Type
+
+const sourceOf = (source: typeof Source.Type): DetectSource => {
+  if (source === "env") return { kind: "env", prefix: Option.none() }
+  if (source === "cli") return { kind: "named", name: source }
+  if ("block" in source) return { kind: "outputs", from: source.block }
+  return { kind: "env", prefix: Option.fromUndefinedOr(source.env.prefix) }
+}
+
+/** The roles it requires, each named, its scope trimmed; a role with no name requires nothing. */
+const rolesOf = (p: AzureAuthProps) =>
+  (p.requiredRoles ?? []).flatMap(({ role, scope }) => {
+    const name = given(role)
+    if (name === undefined) return []
+    const at = given(scope)
+    return [at === undefined ? { role: name } : { role: name, scope: at }]
+  })
+
+export const request = (p: AzureAuthProps): CredentialRequest => {
+  const tenant = given(p.tenantId)
+  const subscription = given(p.subscriptionId)
+  const roles = rolesOf(p)
+  const tenantField = tenant === undefined ? {} : { tenantId: tenant }
+  return {
+    detect:
+      p.detectCredentials === false ? [] : (p.detectCredentials ?? DEFAULT_SOURCES).map(sourceOf),
+    pins: {
+      ...(tenant === undefined ? {} : { tenant }),
+      ...(subscription === undefined ? {} : { subscription }),
+    },
+    requirements: roles.length === 0 ? [] : [{ kind: "roles", roles }],
+    settings: {},
+    defaultMethod: Option.some(METHODS.find((method) => method === p.defaultTab) ?? "cli"),
+    methodDefaults: Object.fromEntries(METHODS.map((method) => [method, tenantField] as const)),
+  }
+}
+
+/**
+ * Instruction mode's "Sign in to Azure", as today's: the tenant it pins
+ * in the heading, then the tenant, the subscription and each role it
+ * requires, at its scope or the subscription.
+ */
+export const instruction = (p: AzureAuthProps): ReadonlyArray<InstructionStep> => {
+  const tenant = given(p.tenantId)
+  const subscription = given(p.subscriptionId)
+  const hints = [
+    ...(tenant === undefined ? [] : [`- Tenant: ${inlineCode(tenant)}`]),
+    ...(subscription === undefined ? [] : [`- Subscription: ${inlineCode(subscription)}`]),
+    ...rolesOf(p).map(
+      ({ role, scope }) =>
+        `- Required role: ${inlineCode(`${role} at ${scope ?? "subscription"}`)}`,
+    ),
+  ]
+  return [
+    {
+      kind: "text",
+      markdown:
+        tenant === undefined
+          ? "Sign in to Azure."
+          : `Sign in to Azure in tenant ${inlineCode(tenant)}.`,
+    },
+    ...(hints.length === 0 ? [] : [{ kind: "text" as const, markdown: hints.join("\n") }]),
+  ]
+}
+
+export const azureAuth = defineCredential({
+  name: "AzureAuth",
+  since: "0.30.0",
+  class: "credential",
+  props: AzureAuthProps,
+  children: { kind: "none" },
+  references: {
+    // A source reads the block's outputs once it has run, as `{{ .outputs }}` does.
+    detectCredentials: {
+      capability: "run",
+      ids: (sources) =>
+        sources === false
+          ? []
+          : sources.flatMap((source) =>
+              typeof source === "object" && "block" in source ? [source.block] : [],
+            ),
+    },
+  },
+  runbookFiles: () => [],
+  provides: ["env"],
+  effects: ["network", "browser"],
+  scope: "azure",
+  provider: "azure",
+  envNames: AZURE_NAMES,
+  outputs: () =>
+    Object.fromEntries(IDENTITY_OUTPUTS.map((name) => [name, { sensitive: false }] as const)),
+  request,
+  instruction,
+})
