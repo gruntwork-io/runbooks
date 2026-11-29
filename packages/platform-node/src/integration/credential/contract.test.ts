@@ -19,8 +19,40 @@
  * `[account]` cases,
  * `RUNBOOKS_CONTRACT_SCENARIOS` names a JSON file holding
  * `ContractScenarios`, with `environment` (more variables for the plugin)
- * and `settings` (the block's) when it needs them. Only the account cases
- * reach the cloud. `-t '\[account\]'` runs only those.
+ * and `settings` (the block's) when it needs them. Its keys are closed:
+ * the suite refuses an unknown key, or a missing or malformed one, at its
+ * path, quoting no value. Only the account cases reach the cloud.
+ * `-t '\[account\]'` runs only those.
+ *
+ * Its `account.detections` are the detection paths the plugin reads, each
+ * the case `[account] detects <name>`:
+ *
+ *   { "name": "a profile in ~/.aws/config",
+ *     "sources": [{ "kind": "env" }],
+ *     "environment": { "AWS_PROFILE": "contract" },
+ *     "files": { ".aws/config": "[profile contract]\n..." },
+ *     "expect": { "source": "env" } }
+ *
+ * `sources` are what detect gets, as the engine resolves them: `env`
+ * with an optional `prefix`, `values` (`from`, and each value as `{
+ * "value", "secret" }`) and `named`. `pins` and `requirements` are a
+ * sign-in's. `environment` is merged over the case's (HOME itself is the
+ * case's own). `files` are written under that HOME, by relative path,
+ * owner-only, before the plugin is configured. `${HOME}` in any value
+ * the scenarios give, a variable's, a file's text, a sign-in's field or
+ * a values source's value, is the case's HOME. The case runs detect,
+ * which must find a login in `expect.source`, by `expect.method` when
+ * given. `expect.source` is one of `sources`, as a found login names it:
+ * `env` for an env source, whatever its prefix, a named source's name,
+ * or a values source's `from`. Then env must give declared names only,
+ * secrets sensitive and files owner-only in the state folder; then
+ * signOut must delete the plugin's own files, drop the login, and leave
+ * each of `files` byte for byte. `account.signIns` are more sign-ins
+ * beside `signIn`, each with a `name`, an `environment` and `files` of
+ * its own, checked as `signIn` is. Every value the scenarios give
+ * (fields, variables, files, secret values), and each run of 8 or more
+ * token characters in one, is hidden from what any case reports or
+ * throws, and a `name` may hold none of them.
  *
  * Each case gets a temporary folder holding a bin folder with a copy of the
  * binary, pinned by the given hash (the owner refuses another), a HOME of
@@ -40,6 +72,7 @@ import type { PluginEntry } from "@runbooks/core/plugin/transport"
 import {
   ContractScenarios,
   credentialProviderContract,
+  decodeScenarios,
   FAKE_SCENARIOS,
   type OpenedSubject,
   type Reach,
@@ -237,11 +270,11 @@ if (binary !== undefined) {
   if (plugin === undefined || plugin === "")
     throw new Error("RUNBOOKS_CONTRACT_PLUGIN must name the plugin.")
   const file = process.env["RUNBOOKS_CONTRACT_SCENARIOS"]
-  const scenarios =
+  const decoded =
     file === undefined
       ? OFFLINE[plugin]
-      : Schema.decodeUnknownSync(ScenariosFile)(JSON.parse(readFileSync(file, "utf8")))
-  if (scenarios === undefined)
+      : decodeScenarios(ScenariosFile, JSON.parse(readFileSync(file, "utf8")), file)
+  if (decoded === undefined)
     throw new Error(`RUNBOOKS_CONTRACT_SCENARIOS must name the scenarios for ${plugin}.`)
   if (
     file === undefined &&
@@ -251,7 +284,7 @@ if (binary !== undefined) {
     throw new Error(
       `azure's waiting sign-in runs az: RUNBOOKS_CONTRACT_PATH must name the folder holding it. The case's PATH is ${CASE_PATH.join(path.delimiter)}.`,
     )
-  const { environment, settings } = scenarios as typeof ScenariosFile.Type
+  const { environment, settings, ...scenarios } = decoded as typeof ScenariosFile.Type
   credentialProviderContract(`${plugin}, ${fileName}`, {
     scenarios,
     open: subject(plugin, (binDir) => installBinary(binDir, plugin, binary, sha256), {
