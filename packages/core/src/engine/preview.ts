@@ -58,10 +58,19 @@ export function cutPreview(text: string): { readonly text: string; readonly cut?
 }
 
 /**
+ * The renderer's start, before a preview's render: a render of nothing,
+ * which takes no time once the renderer has started, and as long as its
+ * start takes before (the WASM's worker loads in about a second). The time
+ * limit is the template's, so its clock starts after this.
+ */
+const START = ""
+
+/**
  * Renders `request` within the preview's bounds: a template over
  * `LIMITS.maxPreviewChars` is not rendered, a text over it is cut, and a
- * render past `LIMITS.previewTimeLimitMillis` is stopped. A failure is
- * the renderer's message, cut as a text is.
+ * render past `LIMITS.previewTimeLimitMillis` is stopped, the renderer's
+ * start (`START`) not counted. A failure is the renderer's message, cut as
+ * a text is.
  */
 export const renderPreview = (
   render: RenderPreview,
@@ -69,8 +78,10 @@ export const renderPreview = (
 ): Effect.Effect<PreviewView> =>
   template.length > LIMITS.maxPreviewChars
     ? Effect.succeed({ _tag: "TooLarge", file })
-    : render(template, variables).pipe(
-        Effect.timeoutOption(LIMITS.previewTimeLimitMillis),
+    : render(START, {}).pipe(
+        Effect.andThen(
+          render(template, variables).pipe(Effect.timeoutOption(LIMITS.previewTimeLimitMillis)),
+        ),
         Effect.map((rendered): PreviewView =>
           Option.isNone(rendered)
             ? { _tag: "TookTooLong", file }
