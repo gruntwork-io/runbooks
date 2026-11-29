@@ -1,6 +1,5 @@
 import { describe, expect, it } from "bun:test"
-import { Effect, Fiber, Layer, Schema, Stream } from "effect"
-import { TestClock } from "effect/testing"
+import { Effect, Fiber, Layer, Option, Schema, Stream } from "effect"
 import { BlockId } from "@runbooks/blocks-core/contract"
 import { RenderError } from "../errors/index.ts"
 import { BoilerplateRenderer } from "../services/BoilerplateRenderer.ts"
@@ -23,10 +22,14 @@ import {
 const RUNBOOK = "/rb/runbook.mdx"
 const blockId = Schema.decodeSync(BlockId)
 
-/** Each render the engine asked for: its template and variables, and whether it was interrupted. */
+/**
+ * Each render the engine asked for: its template and variables, the time
+ * limit it gave, and whether the render was interrupted.
+ */
 interface Call {
   readonly template: string
   readonly variables: Readonly<Record<string, unknown>>
+  readonly timeLimitMillis: number | undefined
   interrupted: boolean
 }
 
@@ -47,7 +50,9 @@ const fakeRender = (template: string, variables: Readonly<Record<string, unknown
 
 /**
  * Runs `program` against an engine over `runbook` whose previews render with
- * `render` (`fakeRender` by default), each call noted in `calls`.
+ * `render` (`fakeRender` by default), each call noted in `calls`. A render
+ * past the time limit the engine gives is stopped, as the WASM runtime
+ * stops one (NodeWasmRuntime).
  */
 const withPreviews = <A, E>(
   runbook: string,
@@ -59,19 +64,33 @@ const withPreviews = <A, E>(
     Effect.sync(() => fakeRender(template, variables)),
 ): Promise<A> => {
   const calls: Call[] = []
-  const noted: RenderPreview = (template, variables) =>
+  const noted = (
+    template: string,
+    variables: Readonly<Record<string, unknown>>,
+    timeLimitMillis?: number,
+  ): Effect.Effect<string, RenderError> =>
     Effect.suspend(() => {
-      // The renderer's start, an empty render before each preview's, is no preview's render.
-      if (template === "") return render(template, variables)
-      const call: Call = { template, variables, interrupted: false }
+      const call: Call = { template, variables, timeLimitMillis, interrupted: false }
       calls.push(call)
-      return render(template, variables).pipe(
+      const rendering = render(template, variables).pipe(
         Effect.onInterrupt(() =>
           Effect.sync(() => {
             call.interrupted = true
           }),
         ),
       )
+      return timeLimitMillis === undefined
+        ? rendering
+        : rendering.pipe(
+            Effect.timeoutOption(timeLimitMillis),
+            Effect.flatMap(
+              Option.match({
+                onNone: () =>
+                  Effect.fail(new RenderError({ message: "took too long", tookTooLong: true })),
+                onSome: (text) => Effect.succeed(text),
+              }),
+            ),
+          )
     })
   return Effect.runPromise(
     program(calls).pipe(
@@ -339,9 +358,11 @@ describe("a block's preview", () => {
             file: "slow.txt",
           })
           expect(Date.now() - started).toBeGreaterThanOrEqual(LIMITS.previewTimeLimitMillis - 50)
-          expect(calls.map((call) => call.interrupted)).toEqual([true])
+          expect(calls.map((call) => [call.timeLimitMillis, call.interrupted])).toEqual([
+            [LIMITS.previewTimeLimitMillis, true],
+          ])
         }),
-      (template) => (template === "" ? Effect.succeed("") : Effect.never),
+      () => Effect.never,
     )
   })
 
@@ -416,10 +437,7 @@ describe("a block's preview", () => {
           )
           expect(shown).toEqual(["Rendering", "Failed"])
         }),
-      (template) =>
-        template === ""
-          ? Effect.succeed("")
-          : Effect.fail(new RenderError({ message: 'function "bad" not defined' })),
+      () => Effect.fail(new RenderError({ message: 'function "bad" not defined' })),
     )
   })
 })
@@ -441,48 +459,23 @@ describe("renderPreview", () => {
     expect(cutPreview("short")).toEqual({ text: "short" })
   })
 
-  it("stops a render at `previewTimeLimitMillis`, not before", async () => {
-    const result = await Effect.runPromise(
-      Effect.gen(function* () {
-        const fiber = yield* Effect.forkChild(
-          renderPreview(
-            (template) => (template === "" ? Effect.succeed("") : Effect.never),
-            request,
-          ),
-        )
-        yield* TestClock.adjust(LIMITS.previewTimeLimitMillis - 1)
-        expect(fiber.pollUnsafe()).toBeUndefined()
-        yield* TestClock.adjust(1)
-        return yield* Fiber.join(fiber)
-      }).pipe(Effect.provide(TestClock.layer())),
-    )
-    expect(result).toEqual({ _tag: "TookTooLong", file: "f.txt" })
+  it("asks the renderer to stop the render at `previewTimeLimitMillis`, and shows one it stopped as one that took too long", async () => {
+    const limits: number[] = []
+    const stopped: RenderPreview = (_template, _variables, timeLimitMillis) =>
+      Effect.suspend(() => {
+        limits.push(timeLimitMillis)
+        return Effect.fail(new RenderError({ message: "stopped", tookTooLong: true }))
+      })
+    expect(await Effect.runPromise(renderPreview(stopped, request))).toEqual({
+      _tag: "TookTooLong",
+      file: "f.txt",
+    })
+    expect(limits).toEqual([LIMITS.previewTimeLimitMillis])
   })
 
-  it("starts its clock once the renderer has started, which a render of nothing waits for", async () => {
-    const result = await Effect.runPromise(
-      Effect.gen(function* () {
-        const fiber = yield* Effect.forkChild(
-          renderPreview(
-            (template) =>
-              template === ""
-                ? Effect.as(Effect.sleep(LIMITS.previewTimeLimitMillis * 3), "")
-                : Effect.as(Effect.sleep(LIMITS.previewTimeLimitMillis - 1), "rendered"),
-            request,
-          ),
-        )
-        yield* TestClock.adjust(LIMITS.previewTimeLimitMillis * 3)
-        expect(fiber.pollUnsafe()).toBeUndefined()
-        yield* TestClock.adjust(LIMITS.previewTimeLimitMillis - 1)
-        return yield* Fiber.join(fiber)
-      }).pipe(Effect.provide(TestClock.layer())),
-    )
-    expect(result).toEqual({ _tag: "Rendered", file: "f.txt", text: "rendered" })
-  })
-
-  it("fails as the renderer's start does, and renders nothing after", async () => {
+  it("shows any other failure as the renderer's message, the renderer's own among them, rendering once", async () => {
     const templates: string[] = []
-    const cannotStart = (template: string) =>
+    const cannotStart: RenderPreview = (template) =>
       Effect.suspend(() => {
         templates.push(template)
         return Effect.fail(new RenderError({ message: "could not load the WASM: reinstall" }))
@@ -492,14 +485,14 @@ describe("renderPreview", () => {
       file: "f.txt",
       message: "could not load the WASM: reinstall",
     })
-    expect(templates).toEqual([""])
+    expect(templates).toEqual(["t"])
   })
 
   it("renders a template of `maxPreviewChars`, and none longer", async () => {
     let renders = 0
     const counting = (template: string) =>
       Effect.sync(() => {
-        if (template !== "") renders++
+        renders++
         return template.slice(0, 3)
       })
     const at = { ...request, template: "z".repeat(LIMITS.maxPreviewChars) }

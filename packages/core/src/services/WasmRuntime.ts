@@ -144,10 +144,16 @@ export interface WasmRuntimeShape {
    * The WASM build hard-codes `OnMissingKey=ExitWithError`, so an unresolved
    * `{{ .typo }}` surfaces as a `WasmError` with `kind="internal"`. Callers
    * that need a permissive UX should map that to a placeholder string.
+   *
+   * With `timeLimitMillis`, a render that takes longer is stopped and fails
+   * with `kind="tookTooLong"`. The clock starts once the render has the
+   * runtime to itself: the time it waits for another's render, or for the
+   * runtime to start, is not counted.
    */
   readonly renderTemplate: (
     templateStr: string,
     varsJSON: string,
+    timeLimitMillis?: number,
   ) => Effect.Effect<string, WasmError>
 
   /**

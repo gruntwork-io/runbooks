@@ -259,12 +259,25 @@ export const wasmBoilerplate = (cli: BoilerplateCli) =>
             ),
           ),
 
-        renderFileStrict: (templateContent: string, variables: Record<string, unknown>) =>
-          wasm.renderTemplate(templateContent, JSON.stringify(variables ?? {})).pipe(
-            // No inline fallback: the caller executes the result, so a
-            // template error must fail rather than become the script text.
-            Effect.mapError((err) => new RenderError({ message: err.message, cause: err })),
-          ),
+        renderFileStrict: (
+          templateContent: string,
+          variables: Record<string, unknown>,
+          timeLimitMillis?: number,
+        ) =>
+          wasm
+            .renderTemplate(templateContent, JSON.stringify(variables ?? {}), timeLimitMillis)
+            .pipe(
+              // No inline fallback: the caller executes the result, so a
+              // template error must fail rather than become the script text.
+              Effect.mapError(
+                (err) =>
+                  new RenderError({
+                    message: err.message,
+                    cause: err,
+                    ...(err.kind === "tookTooLong" ? { tookTooLong: true as const } : {}),
+                  }),
+              ),
+            ),
 
         renderTemplate: (
           templateDir: string,
