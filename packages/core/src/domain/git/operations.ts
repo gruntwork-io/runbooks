@@ -1,7 +1,6 @@
 /**
  * Git operations: clone, push, branch management, and pull request creation.
  */
-import path from "path"
 import { Effect, Stream } from "effect"
 import { GitClient } from "../../services/GitClient.ts"
 import type { GitIdentity } from "../../services/GitClient.ts"
@@ -69,11 +68,6 @@ export interface SeedDefaultBranchParams {
   readonly host?: string
 }
 
-export interface ResolvedClonePaths {
-  readonly absolutePath: string
-  readonly relativePath: string
-}
-
 export interface OwnerRepo {
   readonly owner: string
   readonly repo: string
@@ -129,6 +123,14 @@ export const deleteBranch = (repoPath: string, branch: string) =>
  * Best-effort: any failure (status error, fs error) resolves to an empty list
  * so detection never blocks MR/PR creation.
  */
+/**
+ * `rel`, a path git lists with `/` between its parts, in `repoPath`. Not
+ * node:path, which a block's code may not load (a block opens a pull
+ * request with this module).
+ */
+const inRepo = (repoPath: string, rel: string) =>
+  repoPath.endsWith("/") ? `${repoPath}${rel}` : `${repoPath}/${rel}`
+
 const detectEmbeddedRepos = (repoPath: string) =>
   Effect.gen(function* () {
     const git = yield* GitClient
@@ -139,7 +141,7 @@ const detectEmbeddedRepos = (repoPath: string) =>
       .map((e) => e.path.replace(/\/+$/, ""))
     const embedded: string[] = []
     for (const rel of dirs) {
-      if (yield* fs.exists(path.join(repoPath, rel, ".git"))) {
+      if (yield* fs.exists(inRepo(repoPath, `${rel}/.git`))) {
         embedded.push(rel)
       }
     }
@@ -620,29 +622,6 @@ export const unbornBranchName = (repoPath: string) =>
     Effect.scoped,
     Effect.orElseSucceed(() => undefined),
   )
-
-// ---------------------------------------------------------------------------
-// Path Resolution
-// ---------------------------------------------------------------------------
-
-/**
- * Resolve absolute and relative clone paths from a local path, URL, and
- * working directory. If localPath is provided it is used directly; otherwise
- * the repository name is extracted from the URL.
- */
-export const resolveClonePaths = (localPath: string | undefined, url: string, workingDir: string) =>
-  Effect.sync(() => {
-    // Use the explicit localPath, else derive the dir name from the repo URL.
-    const dirName = localPath ? localPath : (parseOwnerRepoFromURL(url)?.repo ?? "repo")
-
-    const isAbsolute = path.isAbsolute(dirName)
-    const absolutePath = isAbsolute ? path.resolve(dirName) : path.resolve(workingDir, dirName)
-
-    // Compute relative path from working directory
-    const relativePath = isAbsolute ? path.relative(workingDir, absolutePath) : dirName
-
-    return { absolutePath, relativePath } as ResolvedClonePaths
-  })
 
 // ---------------------------------------------------------------------------
 // File Counting
