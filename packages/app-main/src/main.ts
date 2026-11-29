@@ -54,16 +54,7 @@
  */
 import path from "node:path"
 import { pathToFileURL } from "node:url"
-import {
-  app,
-  BrowserWindow,
-  net,
-  protocol,
-  safeStorage,
-  type Session,
-  session,
-  shell,
-} from "electron"
+import { app, BrowserWindow, net, protocol, safeStorage, session, shell } from "electron"
 import { Cause, Effect, Fiber, FiberSet, Layer, type Scope, Semaphore } from "effect"
 import { makeInProcessClient } from "@runbooks/core/inProcess"
 import type { EngineServed } from "@runbooks/core/protocol"
@@ -238,6 +229,13 @@ const QUIT_DEADLINE = "10 seconds"
 let engine: Fiber.Fiber<void> | undefined
 let quitting: "no" | "stopping the engine" | "stopped" = "no"
 
+/**
+ * What answers the window's `runbook-asset:` requests while the engine
+ * serves them (`serveRunbookAssets`). Before and after, no session is open,
+ * so the window's session answers each with a 404.
+ */
+let assetServer: ((request: Request) => Promise<Response>) | undefined
+
 app.on("will-quit", (event) => {
   if (engine === undefined || quitting === "stopped") return
   event.preventDefault()
@@ -285,10 +283,10 @@ if (firstInstance)
           // does. The single-instance lock keeps every other app off them.
           yield* removeClonesFolder
           // The page asks for an asset only once the engine has answered it,
-          // and serveLaunch answers it only after the handler is in place.
+          // and serveLaunch answers it only once the engine serves assets.
           return yield* Effect.andThen(
             Effect.andThen(
-              serveRunbookAssets(appWindow.webContents.session),
+              serveRunbookAssets,
               serveAgentAccess({
                 userData: app.getPath("userData"),
                 version: __RUNBOOKS_VERSION__,
@@ -368,6 +366,13 @@ function openWindow(devServer: URL | undefined): BrowserWindow {
     })
   })
   windowSession.protocol.handle(PAGE_SCHEME, servePage)
+  // Before the page loads, while the engine starts: Electron gives a frame a
+  // loader for each scheme its session handles as the frame commits its
+  // page, and none for a scheme handled after (RegisterURLLoaderFactories
+  // in Electron's shell/browser/protocol_registry.cc).
+  windowSession.protocol.handle(ASSET_SCHEME, (request) =>
+    assetServer === undefined ? Promise.resolve(notFound()) : assetServer(request),
+  )
 
   const appWindow = new BrowserWindow({
     width: 1280,
@@ -412,22 +417,20 @@ function servePage(request: Request): Promise<Response> {
 const MAX_ASSET_LOOKUPS = 16
 
 /**
- * Serves the assets of the runbooks the engine has open on `windowSession`,
- * through the path guard (runbookAssets.ts), until the scope closes. It asks
- * the engine in context which runbook a host's session has open.
+ * Serves the assets of the runbooks the engine has open, through the path
+ * guard (runbookAssets.ts), as `assetServer`, until the scope closes. It
+ * asks the engine in context which runbook a host's session has open.
  */
-const serveRunbookAssets = (
-  windowSession: Session,
-): Effect.Effect<void, never, Scope.Scope | FileSystem | EngineServed> =>
+const serveRunbookAssets: Effect.Effect<void, never, Scope.Scope | FileSystem | EngineServed> =
   Effect.gen(function* () {
     const runbookOf = sessionRunbook(yield* makeInProcessClient("person"))
     const lookups = yield* Semaphore.make(MAX_ASSET_LOOKUPS)
     const run = yield* FiberSet.makeRuntimePromise<FileSystem>()
-    windowSession.protocol.handle(ASSET_SCHEME, (request) =>
-      run(lookups.withPermits(1)(serveRunbookAsset(request, runbookOf))),
-    )
+    assetServer = (request) => run(lookups.withPermits(1)(serveRunbookAsset(request, runbookOf)))
     yield* Effect.addFinalizer(() =>
-      Effect.sync(() => windowSession.protocol.unhandle(ASSET_SCHEME)),
+      Effect.sync(() => {
+        assetServer = undefined
+      }),
     )
   })
 
