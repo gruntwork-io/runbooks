@@ -12,6 +12,9 @@ import * as registry from "@runbooks/blocks"
 import { fakeScripts } from "@runbooks/blocks/fakes"
 import { fakeCredentialProviders } from "@runbooks/core/credential/fake"
 import { ChildProcessSpawnerLive } from "@runbooks/platform-node/layers/ChildProcessSpawner"
+import { GitCliClientLive } from "@runbooks/platform-node/layers/GitCliClient"
+import { GitHubHttpClientLive } from "@runbooks/platform-node/layers/GitHubHttpClient"
+import { GitLabHttpClientLive } from "@runbooks/platform-node/layers/GitLabHttpClient"
 import { NodeCliEnvironmentLive } from "@runbooks/platform-node/layers/NodeCliEnvironment"
 import { NodeFileSystemLive } from "@runbooks/platform-node/layers/NodeFileSystem"
 import { NodeWasmRuntimeLive } from "@runbooks/platform-node/layers/NodeWasmRuntime"
@@ -76,6 +79,9 @@ process.exitCode = await Effect.runPromise(
         NodeCliEnvironmentLive,
         NodeFileSystemLive,
         ChildProcessSpawnerLive,
+        GitCliClientLive.pipe(Layer.provide(ChildProcessSpawnerLive)),
+        GitHubHttpClientLive,
+        GitLabHttpClientLive,
         wasmBoilerplate(BOILERPLATE).pipe(
           Layer.provide(
             Layer.mergeAll(NodeFileSystemLive, ChildProcessSpawnerLive, NodeWasmRuntimeLive),

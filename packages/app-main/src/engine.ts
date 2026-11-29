@@ -35,6 +35,9 @@ import type { SessionCipher } from "@runbooks/core/services/SessionCipher"
 import { SessionStore } from "@runbooks/core/sessionStore"
 import { SettingsStore } from "@runbooks/core/settings"
 import { ChildProcessSpawnerLive } from "@runbooks/platform-node/layers/ChildProcessSpawner"
+import { GitCliClientLive } from "@runbooks/platform-node/layers/GitCliClient"
+import { GitHubHttpClientLive } from "@runbooks/platform-node/layers/GitHubHttpClient"
+import { GitLabHttpClientLive } from "@runbooks/platform-node/layers/GitLabHttpClient"
 import { NodeFileSystemLive } from "@runbooks/platform-node/layers/NodeFileSystem"
 import { nodeSessionDatabase } from "@runbooks/platform-node/layers/NodeSessionDatabase"
 import { nodeSettingsFile } from "@runbooks/platform-node/layers/NodeSettingsFile"
@@ -107,5 +110,12 @@ export const appEngine = (options: AppEngineOptions): Layer.Layer<EngineServed> 
       ),
     ),
     Layer.provide(wasmBoilerplate(options.boilerplate).pipe(Layer.provide(NodeWasmRuntimeLive))),
+    Layer.provide(
+      Layer.mergeAll(
+        GitCliClientLive.pipe(Layer.provide(ChildProcessSpawnerLive)),
+        GitHubHttpClientLive,
+        GitLabHttpClientLive,
+      ),
+    ),
     Layer.provide(Layer.mergeAll(NodeFileSystemLive, ChildProcessSpawnerLive)),
   )
