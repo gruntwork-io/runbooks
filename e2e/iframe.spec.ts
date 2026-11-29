@@ -22,7 +22,7 @@
  */
 import fs from "node:fs"
 import path from "node:path"
-import type { ElectronApplication, Page } from "@playwright/test"
+import type { ElectronApplication, Locator, Page } from "@playwright/test"
 import { readFromMain, runInMain } from "../electron/e2e/main-process.ts"
 import { inGuest } from "../electron/e2e/webview-guests.ts"
 import { expect, test, trust } from "./fixtures.ts"
@@ -32,6 +32,12 @@ const testdata = (name: string) =>
 
 /** The block with id `id`. */
 const blockOf = (page: Page, id: string) => page.locator(`#runbook-block-${id}`)
+
+/**
+ * A frame's height as the page lays it out. Its CSS height reads the same
+ * when it is laid out inline, where the height doesn't apply.
+ */
+const laidOutHeight = async (frame: Locator) => (await frame.boundingBox())?.height
 
 /** Has the app record each URL it would open in the browser, and returns a reader of that list. */
 async function recordBrowserOpens(app: ElectronApplication): Promise<() => Promise<unknown>> {
@@ -99,6 +105,7 @@ test.describe("Iframe in the window", () => {
     )
     await expect(frame).toHaveAttribute("title", "Local site")
     await expect(frame).toHaveCSS("height", "260px")
+    await expect.poll(() => laidOutHeight(frame)).toBe(260)
     const src = (await frame.getAttribute("src")) ?? ""
     await expect
       .poll(() =>
@@ -135,6 +142,7 @@ test.describe("Iframe in the window", () => {
     )
     await expect(frame).toHaveAttribute("title", "Command block docs")
     await expect(frame).toHaveCSS("height", "600px")
+    await expect.poll(() => laidOutHeight(frame)).toBe(600)
     await expect(docs.getByText(GATE)).toHaveCount(0)
     // The other frames are still held back.
     await expect(blockOf(page, "half").getByText(GATE)).toBeVisible()
@@ -154,6 +162,7 @@ test.describe("Iframe in the window", () => {
     await expect(half.locator("webview")).toHaveAttribute("title", "runbooks.gruntwork.io")
     const viewport = await page.evaluate(() => window.innerHeight)
     await expect(half.locator("webview")).toHaveCSS("height", `${viewport / 2}px`)
+    await expect.poll(() => laidOutHeight(half.locator("webview"))).toBe(viewport / 2)
 
     // Each loaded frame is one guest in the web partition: the one Reload
     // replaced is gone. Whether the site answers doesn't matter here.
