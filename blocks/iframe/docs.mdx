@@ -9,7 +9,7 @@ The `<Iframe>` block shows a web page in your runbook. It can show an external s
 The page doesn't load when the runbook opens. The block shows a **Load page** button, so a runbook can't run its author's scripts until you ask for it.
 
 <Aside type="caution">
-This version of Runbooks draws the block's title bar and its **Load page** button, but doesn't load the page yet, and doesn't show a page from the `assets/` folder. **Open in browser** opens an external site in your browser.
+This version of Runbooks doesn't show a page from the `assets/` folder yet: the block says so in its place. External sites load.
 </Aside>
 
 ## Basic usage
@@ -87,9 +87,19 @@ A local page can only load files inside the runbook's `assets/` folder. It can't
 
 `assets/` must be a real folder. If `assets` is a symlink, Runbooks serves nothing from it, so local pages, images and videos all fail to load. A symlink to a file inside `assets/` works as long as it points to another file inside `assets/`.
 
+A local page can load HTML, CSS and JavaScript from `assets/`, and the images, audio, video and PDFs a runbook shows. Any other file, such as JSON, a font or WebAssembly, comes as `application/octet-stream`.
+
+The local pages of each session of a runbook get an origin of their own. A page can keep data in `localStorage` or other browser storage, and it's still there when Runbooks resumes that session, but a new session of the runbook starts with none, and pages from other runbooks can't read it.
+
 ## External sites
 
 The title bar's **Open in browser** opens an external site in your default browser. A local page has none.
+
+An external page can navigate to other `https://` pages, and to `http://` pages on `localhost` or `127.0.0.1`. It can't load files from the runbook's `assets/` folder.
+
+External pages share one browser session, kept between app restarts, so signing in to a site in one runbook signs you in wherever it's embedded. That session is separate from your web browser's.
+
+Runbooks loads the page as a top-level page rather than a frame, so a site that forbids framing with an `X-Frame-Options` or `Content-Security-Policy: frame-ancestors` header still loads.
 
 ## Behavior
 
@@ -97,6 +107,11 @@ The title bar's **Open in browser** opens an external site in your default brows
 - A host too long for the title bar is shortened from the start, so its end, which names the site, stays visible.
 - Once the page is loaded, the title bar has a **Reload** button that loads `src` again.
 - The page runs in a browser session of its own, not in the runbook's window, so it can't read what you type into the runbook's other blocks or move keyboard focus into itself while you type elsewhere.
+- The page can't open new windows: links with `target="_blank"` and calls to `window.open` do nothing. Use **Open in browser** to open an external site in your default browser.
+- The page can't show dialogs or start downloads. `alert()`, `confirm()` and `prompt()` return at once, and a download is cancelled.
+- The page gets no browser permissions. Requests for the microphone, camera, location, notifications, fullscreen, USB devices and the like are denied without asking.
+- The page runs its own scripts, but it can't navigate the runbook away or call into Runbooks. It stays where its `src` is: an external page on the web, a local page in its runbook's `assets/` folder.
+- Runbooks never sends a client certificate, so a site that requires one to sign in won't load.
 
 ## Exchanging values with a page
 
