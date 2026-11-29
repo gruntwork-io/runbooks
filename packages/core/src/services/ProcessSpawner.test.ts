@@ -1,6 +1,14 @@
 import { describe, it, expect } from "bun:test"
 import { Cause, Effect, Fiber, Stream } from "effect"
-import { collectOutput, linesCut, scopedSpawner, wholeLines } from "./ProcessSpawner.ts"
+import {
+  ERROR_TEXT_BOUNDS,
+  collectOutput,
+  drainOutput,
+  linesCut,
+  quoteLines,
+  scopedSpawner,
+  wholeLines,
+} from "./ProcessSpawner.ts"
 import type { OutputLine, SpawnedProcess } from "./ProcessSpawner.ts"
 
 /** A fake child whose output/exit are supplied by the test; counts kills. */
@@ -58,6 +66,100 @@ describe("linesCut", () => {
       { line: "toolo", source: "stderr", cut: 2 },
       // Output that ended mid-line.
       { line: "half", source: "stdout", cut: 0 },
+    ])
+  })
+})
+
+describe("drainOutput", () => {
+  const { headLines, tailLines, lineChars } = ERROR_TEXT_BOUNDS
+  const drain = (pieces: ReadonlyArray<OutputLine>) =>
+    Effect.runPromise(drainOutput(Stream.fromIterable(pieces)))
+  const errLines = (count: number) =>
+    Array.from({ length: count }, (_, i): OutputLine => ({ line: `e${i}`, source: "stderr" }))
+
+  it("keeps every stdout line whole, however long, joining its pieces", async () => {
+    const long = "x".repeat(lineChars * 3)
+    const drained = await drain([
+      { line: long, source: "stdout", continues: true },
+      { line: "y", source: "stdout" },
+      { line: "z", source: "stdout" },
+      { line: "from a log file", source: "file" },
+    ])
+    expect(drained.stdout).toEqual([`${long}y`, "z"])
+    expect(drained.stderr).toEqual([])
+  })
+
+  it(`keeps all of a stderr of ${headLines + tailLines} lines, its first ${headLines} and last ${tailLines}`, async () => {
+    const drained = await drain(errLines(headLines + tailLines))
+    expect(drained.stderr).toEqual(errLines(headLines + tailLines).map(({ line }) => line))
+  })
+
+  it("leaves out the lines between the first and the last, and says how many", async () => {
+    const one = await drain(errLines(headLines + tailLines + 1))
+    expect(one.stderr).toHaveLength(headLines + tailLines + 1)
+    expect(one.stderr[headLines]).toBe("[1 line left out]")
+    expect(one.stderr.at(-1)).toBe(`e${headLines + tailLines}`)
+    const many = await drain(errLines(400_000))
+    expect(many.stderr[0]).toBe("e0")
+    expect(many.stderr[headLines]).toBe(`[${400_000 - headLines - tailLines} lines left out]`)
+    expect(many.stderr.at(-1)).toBe("e399999")
+  })
+
+  it(`keeps a stderr line of ${lineChars} characters whole, and cuts a longer one, across its pieces`, async () => {
+    const whole = "a".repeat(lineChars)
+    const drained = await drain([
+      { line: whole, source: "stderr" },
+      { line: whole, source: "stderr", continues: true },
+      { line: "b", source: "stderr" },
+      { line: "c".repeat(lineChars + 5_000_000), source: "stderr" },
+    ])
+    expect(drained.stderr).toEqual([
+      whole,
+      `${whole} [1 more character]`,
+      `${"c".repeat(lineChars)} [5000000 more characters]`,
+    ])
+  })
+
+  it("holds no more of a stderr line than it keeps, however many pieces it comes in", async () => {
+    // 2,200,000 pieces of 1,000 characters: more than a string holds under
+    // Bun (2^31 - 1), so a drain that held the line, or a part of each
+    // piece, would fail.
+    const PIECES = 2_200_000
+    const piece = "c".repeat(1_000)
+    function* line(): Generator<OutputLine> {
+      for (let i = 0; i < PIECES; i++) yield { line: piece, source: "stderr", continues: true }
+      yield { line: "", source: "stderr" }
+    }
+    const drained = await Effect.runPromise(drainOutput(Stream.fromIterable(line())))
+    expect(drained.stderr).toEqual([
+      `${"c".repeat(lineChars)} [${PIECES * 1_000 - lineChars} more characters]`,
+    ])
+  })
+
+  it("keeps a line left open when output ends mid-line", async () => {
+    const drained = await drain([
+      { line: "out", source: "stdout", continues: true },
+      { line: "err", source: "stderr", continues: true },
+    ])
+    expect(drained).toEqual({ stdout: ["out"], stderr: ["err"] })
+  })
+})
+
+describe("quoteLines", () => {
+  const { headLines, tailLines, lineChars } = ERROR_TEXT_BOUNDS
+
+  it("keeps lines already read as drainOutput keeps stderr", () => {
+    const lines = Array.from({ length: headLines + tailLines + 2 }, (_, i) => `l${i}`)
+    lines[0] = "x".repeat(lineChars + 1)
+    expect(quoteLines(lines)).toEqual([
+      `${"x".repeat(lineChars)} [1 more character]`,
+      ...lines.slice(1, headLines),
+      "[2 lines left out]",
+      ...lines.slice(-tailLines),
+    ])
+    expect(quoteLines(lines.slice(0, 2))).toEqual([
+      `${"x".repeat(lineChars)} [1 more character]`,
+      "l1",
     ])
   })
 })

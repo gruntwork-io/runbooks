@@ -11,6 +11,25 @@ export interface CloneOptions {
   readonly force?: boolean
 }
 
+/**
+ * How long a cloneSimple may run, checkout included, before Runbooks stops
+ * it: 10 minutes. A remote chooses what it sends, and the stall bound
+ * (gitSpawnEnv) ends only a remote that stops sending, not one that sends
+ * slowly, or without end. A runbook repository clones in seconds; this lets
+ * a large repository through on a slow link (CLONE_MAX_BYTES in 10 minutes
+ * is about 3.6 MB/s).
+ */
+export const CLONE_DEADLINE_MS = 10 * 60_000
+
+/**
+ * How much a cloneSimple's folder may hold, counted as the sum of its files'
+ * sizes, before Runbooks stops it: 2 GiB. The clone is a copy in the app's
+ * user data, kept while the runbook is open. GitHub asks that a repository
+ * stay under 1 GB, and a checkout on disk is its packed history plus its
+ * files, about twice that.
+ */
+export const CLONE_MAX_BYTES = 2 * 1024 ** 3
+
 export interface PushOptions {
   readonly token?: string
   /** Basic-auth username sent with `token` (see gitCredentialUsername); defaults to `x-access-token`. */
@@ -70,6 +89,12 @@ export interface CommitOptions {
 }
 
 export interface GitClientShape {
+  /**
+   * Clones `url` into `dest`, for a remote runbook. Fails with a GitError
+   * when it runs past CLONE_DEADLINE_MS or `dest` holds more than
+   * CLONE_MAX_BYTES, having stopped git; git's error text is the first and
+   * last lines ERROR_TEXT_BOUNDS keeps.
+   */
   readonly cloneSimple: (
     url: string,
     dest: string,

@@ -29,11 +29,11 @@
  *    real error instead of the marker text being run as the script.
  */
 import path from "node:path"
-import { Effect, Layer, Stream } from "effect"
+import { Effect, Layer } from "effect"
 import { BoilerplateRenderer } from "@runbooks/core/services/BoilerplateRenderer"
 import type { BoilerplateRendererShape } from "@runbooks/core/services/BoilerplateRenderer"
 import { FileSystem } from "@runbooks/core/services/FileSystem"
-import { ProcessSpawner, wholeLines } from "@runbooks/core/services/ProcessSpawner"
+import { drainOutput, ProcessSpawner } from "@runbooks/core/services/ProcessSpawner"
 import type { SpawnedProcess } from "@runbooks/core/services/ProcessSpawner"
 import { WasmRuntime } from "@runbooks/core/services/WasmRuntime"
 import { RenderError } from "@runbooks/core/errors"
@@ -132,15 +132,9 @@ export function runBoilerplateCli(
     const awaitExit = (proc: SpawnedProcess, dSpawn: number) =>
       Effect.gen(function* () {
         const tExec = Date.now()
-        // Drain output (the spawner collects lines and emits them once the
-        // process exits; stderr lines carry user-facing error detail).
-        const lines = yield* Stream.runCollect(wholeLines(proc.output))
-        const stdout: string[] = []
-        const stderr: string[] = []
-        for (const l of lines) {
-          if (l.source === "stdout") stdout.push(l.line)
-          else stderr.push(l.line)
-        }
+        // Drain output: stdout is the data asked for, stderr the error
+        // detail a failure quotes, as much of it as a failure keeps.
+        const { stdout, stderr } = yield* drainOutput(proc.output)
 
         const code = yield* proc.exitCode
         const dExec = Date.now() - tExec

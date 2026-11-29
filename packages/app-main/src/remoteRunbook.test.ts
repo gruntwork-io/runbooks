@@ -5,7 +5,11 @@ import * as nodeNet from "node:net"
 import * as os from "node:os"
 import * as nodePath from "node:path"
 import { Effect, Layer } from "effect"
-import { ProcessSpawner, type SpawnOptions } from "@runbooks/core/services/ProcessSpawner"
+import {
+  ERROR_TEXT_BOUNDS,
+  ProcessSpawner,
+  type SpawnOptions,
+} from "@runbooks/core/services/ProcessSpawner"
 import { VcsCredentials, type VcsCredentialsShape } from "@runbooks/core/services/VcsCredentials"
 import { ChildProcessSpawnerLive } from "@runbooks/platform-node/layers/ChildProcessSpawner"
 import { GitCliClientLive } from "@runbooks/platform-node/layers/GitCliClient"
@@ -905,6 +909,55 @@ describe("resolveRemoteRunbook (real git)", () => {
     expect(spawns.some((s) => s.args[0] === "ls-remote")).toBe(true)
     expect(spawns.some((s) => s.args[0] === "clone")).toBe(false)
   }, 30_000)
+
+  describe("a git whose failure floods its error", () => {
+    // A stub git first on PATH, as a remote that sends `remote:` lines
+    // without end would make git print them: 400,000 lines, then git's
+    // own last word.
+    const FLOOD = 400_000
+    const LAST = "fatal: the remote hung up after all that"
+    let savedPath: string | undefined
+
+    beforeAll(() => {
+      const bin = nodePath.join(root, "flooding-git")
+      nodeFs.mkdirSync(bin)
+      nodeFs.writeFileSync(
+        nodePath.join(bin, "git"),
+        "#!/bin/sh\n" +
+          'if [ "$1" = config ]; then exit 0; fi\n' +
+          `seq 1 ${FLOOD} | sed 's/^/remote: line /' >&2\n` +
+          `echo '${LAST}' >&2\n` +
+          "exit 128\n",
+        { mode: 0o755 },
+      )
+      savedPath = process.env.PATH
+      process.env.PATH = `${bin}${nodePath.delimiter}${savedPath ?? ""}`
+    })
+
+    afterAll(() => {
+      process.env.PATH = savedPath
+    })
+
+    const { headLines, tailLines } = ERROR_TEXT_BOUNDS
+    const all = [...Array.from({ length: FLOOD }, (_, i) => `remote: line ${i + 1}`), LAST]
+    const kept = [
+      ...all.slice(0, headLines),
+      `[${all.length - headLines - tailLines} lines left out]`,
+      ...all.slice(-tailLines),
+    ]
+
+    it.each([
+      ["clone", "git::https://git.example.com/org/repo.git//runbooks/vpc"],
+      ["ref lookup", "https://git.example.com/org/repo/tree/main/runbooks/vpc"],
+    ])(
+      "a failed %s quotes git's first and last lines, and says how many it left out",
+      async (_step, source) => {
+        const err = await openError(source)
+        expect(err.message).toBe(`failed to download runbook: ${kept.join("\n")}`)
+      },
+      30_000,
+    )
+  })
 
   describe("a server that takes the connection and never answers", () => {
     // stall.example.com goes to it. git gives up after 2 seconds without a

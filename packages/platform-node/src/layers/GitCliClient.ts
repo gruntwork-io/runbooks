@@ -7,7 +7,7 @@
 import * as fs from "node:fs"
 import * as path from "node:path"
 import { Effect, Layer, Stream } from "effect"
-import { GitClient } from "@runbooks/core/services/GitClient"
+import { CLONE_DEADLINE_MS, CLONE_MAX_BYTES, GitClient } from "@runbooks/core/services/GitClient"
 import type {
   GitClientShape,
   CloneOptions,
@@ -18,8 +18,10 @@ import type {
   CommitOptions,
 } from "@runbooks/core/services/GitClient"
 import {
+  drainOutput,
   ProcessSpawner,
   type ProcessSpawnerShape,
+  quoteLines,
   wholeLines,
 } from "@runbooks/core/services/ProcessSpawner"
 import { GitError } from "@runbooks/core/errors"
@@ -56,27 +58,23 @@ function runGit(
       stdin,
       env: env ?? (yield* repoEnv(spawner, cwd)),
     })
-    const lines = yield* Stream.runCollect(wholeLines(proc.output))
+    // stderr as a failure quotes it: a remote's `remote:` lines reach it,
+    // as many as the remote sends.
+    const { stdout, stderr } = yield* drainOutput(proc.output)
     const code = yield* proc.exitCode
 
     if (code !== 0) {
-      const pick = (source: "stderr" | "stdout") =>
-        lines
-          .filter((l) => l.source === source)
-          .map((l) => l.line)
-          .join("\n")
       // Some git failures report only on stdout — notably `git commit` printing
       // "nothing to commit, working tree clean" and exiting 1. Fall back to
       // stdout so the real reason surfaces instead of a bare "exit 1".
-      const stderr = pick("stderr") || pick("stdout")
       return yield* new GitError({
         command: `git ${args.join(" ")}`,
-        stderr,
+        stderr: stderr.join("\n") || quoteLines(stdout).join("\n"),
         exitCode: code,
       })
     }
 
-    return lines.filter((l) => l.source === "stdout").map((l) => l.line)
+    return stdout
   }).pipe(Effect.scoped)
 }
 
@@ -199,6 +197,53 @@ function clearSkipWorktreeOfPresentFiles(spawner: ProcessSpawnerShape, repoPath:
   })
 }
 
+/**
+ * How often cloneSimple measures its folder against CLONE_MAX_BYTES while
+ * git runs: each second. A clone that writes 100 MB/s overshoots the bound
+ * by about 100 MB before it is stopped; each measure walks the folder, so
+ * a shorter interval costs more in a large checkout.
+ */
+export const CLONE_SIZE_POLL_MS = 1_000
+
+/** The failure of a cloneSimple that Runbooks stopped, saying why. */
+const stoppedClone = (why: string) =>
+  new GitError({ command: "git clone", stderr: `Runbooks stopped the clone: ${why}`, exitCode: 1 })
+
+/**
+ * The sum of the sizes of the files under `dir`, links counted as
+ * themselves; 0 for a folder not there yet. A file that goes while it is
+ * walked (git renames its temporary files) counts as nothing.
+ */
+async function folderBytes(dir: string): Promise<number> {
+  const entries = await fs.promises.readdir(dir, { withFileTypes: true }).catch(() => [])
+  const sizes = await Promise.all(
+    entries.map((entry) => {
+      const at = path.join(dir, entry.name)
+      return entry.isDirectory()
+        ? folderBytes(at)
+        : fs.promises.lstat(at).then(
+            (stat) => stat.size,
+            () => 0,
+          )
+    }),
+  )
+  return sizes.reduce((sum, size) => sum + size, 0)
+}
+
+/** Fails, as stoppedClone, when `dest` holds more than CLONE_MAX_BYTES. */
+const refuseOverSize = (dest: string) =>
+  Effect.flatMap(
+    Effect.promise(() => folderBytes(dest)),
+    (bytes) =>
+      bytes > CLONE_MAX_BYTES
+        ? Effect.fail(stoppedClone(`it holds more than ${CLONE_MAX_BYTES / 1024 ** 3} GiB`))
+        : Effect.void,
+  )
+
+/** Measures `dest` each CLONE_SIZE_POLL_MS, and fails at the first measure over CLONE_MAX_BYTES. */
+const watchSize = (dest: string): Effect.Effect<never, GitError> =>
+  Effect.forever(Effect.andThen(Effect.sleep(CLONE_SIZE_POLL_MS), refuseOverSize(dest)))
+
 /** A full or abbreviated commit id (SHA-1 or SHA-256). */
 const COMMIT_SHA = /^[0-9a-f]{7,64}$/i
 
@@ -254,7 +299,19 @@ function makeGitClient(spawner: ProcessSpawnerShape): GitClientShape {
         if (commit) {
           yield* runGit(spawner, ["checkout", "--detach", rev], dest, undefined, env)
         }
-      }),
+        // A clone that ends between two measures is measured once more.
+        yield* refuseOverSize(dest)
+      }).pipe(
+        // Whichever ends first: the clone, or a measure over the bound.
+        Effect.raceFirst(watchSize(dest)),
+        Effect.timeoutOrElse({
+          duration: CLONE_DEADLINE_MS,
+          orElse: () =>
+            Effect.fail(
+              stoppedClone(`it was still running after ${CLONE_DEADLINE_MS / 60_000} minutes`),
+            ),
+        }),
+      ),
 
     push: (repoPath: string, remote: string, branch: string, options?: PushOptions) =>
       Effect.gen(function* () {

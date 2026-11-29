@@ -7,6 +7,7 @@ import {
 } from "@runbooks/core/services/BoilerplateRenderer"
 import { WasmRuntime, type WasmRuntimeShape } from "@runbooks/core/services/WasmRuntime"
 import { makeTestFileSystem } from "@runbooks/core/test-utils/TestFileSystem"
+import { ERROR_TEXT_BOUNDS, type OutputLine } from "@runbooks/core/services/ProcessSpawner"
 import { makeControlledSpawner, makeTestSpawner } from "@runbooks/core/test-utils/TestSpawner"
 import { resolveBoilerplateBinary, varFileContent, WasmBoilerplateLive } from "./WasmBoilerplate.ts"
 
@@ -151,6 +152,30 @@ describe("WasmBoilerplateLive.renderTemplate", () => {
       expect(result.failure.message).toBe(
         "boilerplate exited with code 1: missing required variable Name",
       )
+    }
+  })
+
+  it("quotes the first and last lines of a flood of stderr, and how many it left out", async () => {
+    const { spawner, renderer } = makeRenderer()
+    const { headLines, tailLines } = ERROR_TEXT_BOUNDS
+    const lines = Array.from({ length: 400_000 }, (_, i): OutputLine => ({
+      line: `template error ${i + 1}`,
+      source: "stderr",
+    }))
+
+    const render = Effect.runPromise(Effect.result(renderer.renderTemplate("/tpl", "/out", {})))
+    await until(() => spawner.processes.length === 1)
+    spawner.processes[0]!.finish(1, lines)
+
+    const result = await render
+    expect(Result.isFailure(result)).toBe(true)
+    if (Result.isFailure(result)) {
+      const kept = [
+        ...lines.slice(0, headLines).map(({ line }) => line),
+        `[${lines.length - headLines - tailLines} lines left out]`,
+        ...lines.slice(-tailLines).map(({ line }) => line),
+      ]
+      expect(result.failure.message).toBe(`boilerplate exited with code 1: ${kept.join("\n")}`)
     }
   })
 

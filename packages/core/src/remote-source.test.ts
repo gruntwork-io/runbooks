@@ -1,11 +1,14 @@
 import { describe, it, expect } from "bun:test"
-import { Effect, Layer } from "effect"
+import { Effect, Layer, Result } from "effect"
 import {
   isRemoteSource,
   parseRemoteSource,
   redactSourceCredentials,
+  REF_LIST_MAX_CHARS,
   resolveRef,
 } from "./remote-source.ts"
+import { GitError } from "./errors/index.ts"
+import type { OutputLine } from "./services/ProcessSpawner.ts"
 import { makeTestEnvironment } from "./test-utils/TestEnvironment.ts"
 import { makeRecordingSpawner, makeTestSpawner } from "./test-utils/TestSpawner.ts"
 
@@ -684,7 +687,7 @@ describe("resolveRef", () => {
     const spawner = makeTestSpawner([
       {
         command: "git",
-        args: ["ls-remote", "--refs", "--", "https://github.com/o/r.git"],
+        args: ["ls-remote", "--refs", "--heads", "--tags", "--", "https://github.com/o/r.git"],
         outputLines: refOutput([
           "refs/heads/main",
           "refs/heads/release/v1",
@@ -708,7 +711,7 @@ describe("resolveRef", () => {
     const spawner = makeTestSpawner([
       {
         command: "git",
-        args: ["ls-remote", "--refs", "--", "https://github.com/o/r.git"],
+        args: ["ls-remote", "--refs", "--heads", "--tags", "--", "https://github.com/o/r.git"],
         outputLines: refOutput(["refs/heads/main"]),
         exitCode: 0,
       },
@@ -728,7 +731,7 @@ describe("resolveRef", () => {
     const spawner = makeTestSpawner([
       {
         command: "git",
-        args: ["ls-remote", "--refs", "--", "https://github.com/o/r.git"],
+        args: ["ls-remote", "--refs", "--heads", "--tags", "--", "https://github.com/o/r.git"],
         outputLines: refOutput(["refs/heads/main"]),
         exitCode: 0,
       },
@@ -748,7 +751,7 @@ describe("resolveRef", () => {
     const spawner = makeTestSpawner([
       {
         command: "git",
-        args: ["ls-remote", "--refs", "--", "https://github.com/o/r.git"],
+        args: ["ls-remote", "--refs", "--heads", "--tags", "--", "https://github.com/o/r.git"],
         outputLines: refOutput(["refs/tags/v1.0.0"]),
         exitCode: 0,
       },
@@ -764,12 +767,63 @@ describe("resolveRef", () => {
     expect(result.path).toBe("README.md")
   })
 
+  describe(`with a listing of ${REF_LIST_MAX_CHARS} characters`, () => {
+    const SHA = "a".repeat(40)
+    const URL = "https://github.com/o/r.git"
+    /** One branch line of `chars` characters on stdout. */
+    const branchOf = (chars: number): OutputLine => ({
+      line: `${SHA}\trefs/heads/${"b".repeat(chars - 52)}`,
+      source: "stdout",
+    })
+    const MAIN: OutputLine = { line: `${SHA}\trefs/heads/main`, source: "stdout" }
+    /** git's stderr, which does not count. */
+    const WARNING: OutputLine = { line: "w".repeat(1_000), source: "stderr" }
+    const resolveWith = async (lines: OutputLine[]) => {
+      const spawner = makeRecordingSpawner((_command, args) =>
+        args[0] === "ls-remote" ? { lines, exitCode: 0 } : { lines: [], exitCode: 1 },
+      )
+      const result = await Effect.runPromise(
+        resolveRef(URL, "main/runbooks/x").pipe(
+          Effect.provide(Layer.merge(spawner.layer, makeTestEnvironment())),
+          Effect.result,
+        ),
+      )
+      expect(spawner.calls.at(-1)?.args).toEqual([
+        "ls-remote",
+        "--refs",
+        "--heads",
+        "--tags",
+        "--",
+        URL,
+      ])
+      return result
+    }
+
+    it("reads it all, git's stderr not counted", async () => {
+      const result = await resolveWith([branchOf(REF_LIST_MAX_CHARS - 56), WARNING, MAIN])
+      expect(result).toEqual(Result.succeed({ ref: "main", path: "runbooks/x" }))
+    })
+
+    it("fails on one character more, saying the remote lists more than Runbooks reads", async () => {
+      const result = await resolveWith([branchOf(REF_LIST_MAX_CHARS - 55), WARNING, MAIN])
+      expect(result).toEqual(
+        Result.fail(
+          new GitError({
+            command: "git ls-remote",
+            stderr: `the remote lists more than ${REF_LIST_MAX_CHARS} characters of branches and tags, more than Runbooks reads`,
+            exitCode: 1,
+          }),
+        ),
+      )
+    })
+  })
+
   it("fails with a redacted GitError instead of guessing a ref when ls-remote fails", async () => {
     const url = "https://x-access-token:ghp_abcdefghijklmnopqrstuvwxyz0123@github.com/o/r.git"
     const spawner = makeTestSpawner([
       {
         command: "git",
-        args: ["ls-remote", "--refs", "--", url],
+        args: ["ls-remote", "--refs", "--heads", "--tags", "--", url],
         outputLines: [`fatal: unable to access '${url}/': Could not resolve host: github.com`],
         source: "stderr",
         exitCode: 128,
