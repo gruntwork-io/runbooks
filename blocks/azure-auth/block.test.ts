@@ -155,7 +155,7 @@ describe("AzureAuth's request", () => {
     expect(asked.methodDefaults["cli"]).toEqual({ tenantId: "contoso.onmicrosoft.com" })
   })
 
-  it("declares every name the Azure plugin it pins may set for a run, and publishes identity, no credential or its folder", () => {
+  it("declares every name the Azure plugin may set for a run, a federated token's too, and publishes identity, no credential or its folder", () => {
     expect(azureAuth.envNames).toEqual([
       "AZURE_CONFIG_DIR",
       "AZURE_EXTENSION_DIR",
@@ -176,6 +176,12 @@ describe("AzureAuth's request", () => {
       "AZURE_PRINCIPAL_TYPE",
       "AZURE_TENANT_NAME",
       "AZURE_SUBSCRIPTION_NAME",
+      "ARM_USE_OIDC",
+      "ARM_OIDC_TOKEN",
+      "ARM_OIDC_TOKEN_FILE_PATH",
+      "AZURE_FEDERATED_TOKEN_FILE",
+      "ARM_OIDC_REQUEST_URL",
+      "ARM_OIDC_REQUEST_TOKEN",
     ])
     const outputs = azureAuth.outputs(props({}))
     expect(Object.keys(outputs)).toEqual([
