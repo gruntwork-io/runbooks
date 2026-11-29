@@ -1,7 +1,7 @@
 import { describe, it, expect } from "bun:test"
 import { Effect, Layer } from "effect"
 import path from "node:path"
-import { gitSpawnEnvIn, MAX_GITLINK_DEPTH, MAX_GITLINKS } from "./env.ts"
+import { GITLINK_CONCURRENCY, gitSpawnEnvIn, MAX_GITLINK_DEPTH, MAX_GITLINKS } from "./env.ts"
 import { FileSystem } from "../../services/FileSystem.ts"
 import { makeTestFileSystem, testFileSystem } from "../../test-utils/TestFileSystem.ts"
 import { makeRecordingSpawner } from "../../test-utils/TestSpawner.ts"
@@ -201,32 +201,43 @@ describe("gitSpawnEnvIn", () => {
           .join(""),
       )
 
-    /** gitSpawnEnvIn in /repo over `folders`, by path, and the folders git was asked about. */
-    const envIn = async (
+    /**
+     * gitSpawnEnvIn in /repo over `folders`, by path, each git running for
+     * `delayMs` (none): its result, the folders git was asked about, and the
+     * most gits running at once.
+     */
+    const runIn = async (
       folders: Readonly<Record<string, Folder>>,
       workTree: boolean | "ENOENT" = true,
+      delayMs?: (args: string[], cwd: string | undefined) => number,
     ) => {
       const asked: string[] = []
-      const spawner = makeRecordingSpawner((_command, args, cwd = "") => {
-        if (args[0] === "rev-parse" && args[1] === "--resolve-git-dir") {
-          const at = path.join(cwd, path.dirname(args[2]!))
-          asked.push(at)
-          return { lines: [], exitCode: folders[at]?.populated === false ? 128 : 0 }
-        }
-        if (args[0] === "rev-parse" && workTree === "ENOENT") return "ENOENT"
-        if (args[0] === "rev-parse")
-          return workTree
-            ? { lines: out("true"), exitCode: 0 }
-            : { lines: [{ line: "fatal: not a git repository", source: "stderr" }], exitCode: 128 }
-        const folder = folders[cwd] ?? {}
-        if (args[0] === "ls-files")
-          return {
-            lines: index(folder.gitlinks ?? [], folder.stages),
-            exitCode: folder.indexExit ?? 0,
+      const spawner = makeRecordingSpawner(
+        (_command, args, cwd = "") => {
+          if (args[0] === "rev-parse" && args[1] === "--resolve-git-dir") {
+            const at = path.join(cwd, path.dirname(args[2]!))
+            asked.push(at)
+            return { lines: [], exitCode: folders[at]?.populated === false ? 128 : 0 }
           }
-        expect(args).toEqual(LIST)
-        return { lines: configList(folder.config ?? []), exitCode: folder.configExit ?? 0 }
-      })
+          if (args[0] === "rev-parse" && workTree === "ENOENT") return "ENOENT"
+          if (args[0] === "rev-parse")
+            return workTree
+              ? { lines: out("true"), exitCode: 0 }
+              : {
+                  lines: [{ line: "fatal: not a git repository", source: "stderr" }],
+                  exitCode: 128,
+                }
+          const folder = folders[cwd] ?? {}
+          if (args[0] === "ls-files")
+            return {
+              lines: index(folder.gitlinks ?? [], folder.stages),
+              exitCode: folder.indexExit ?? 0,
+            }
+          expect(args).toEqual(LIST)
+          return { lines: configList(folder.config ?? []), exitCode: folder.configExit ?? 0 }
+        },
+        delayMs === undefined ? {} : { delayMs },
+      )
       // A `.git` in each folder, but those that hold none.
       const files = Layer.succeed(FileSystem, {
         ...testFileSystem(),
@@ -242,6 +253,16 @@ describe("gitSpawnEnvIn", () => {
           Effect.result,
         ),
       )
+      return { result, asked, peak: spawner.maxConcurrent() }
+    }
+
+    /** gitSpawnEnvIn in /repo over `folders`, by path, and the folders git was asked about. */
+    const envIn = async (
+      folders: Readonly<Record<string, Folder>>,
+      workTree: boolean | "ENOENT" = true,
+      delayMs?: (args: string[], cwd: string | undefined) => number,
+    ) => {
+      const { result, asked } = await runIn(folders, workTree, delayMs)
       if (result._tag === "Failure") return { failure: result.failure, asked }
       const env = result.success
       const overrides = Array.from({ length: Number(env.GIT_CONFIG_COUNT) }, (_, i) => [
@@ -379,7 +400,8 @@ describe("gitSpawnEnvIn", () => {
         "/repo/sub": { gitlinks: inSub.names },
         ...inSub.folders,
       })
-      expect(past.asked).toHaveLength(MAX_GITLINKS)
+      // Refused before git is asked about any gitlink of the level past it.
+      expect(past.asked).toEqual(["/repo/sub"])
       expect(past.failure).toMatchObject({
         _tag: "GitError",
         stderr: expect.stringContaining(`at most ${MAX_GITLINKS} gitlinks`),
@@ -395,6 +417,38 @@ describe("gitSpawnEnvIn", () => {
       expect(conflicted.failure).toBeUndefined()
       expect(new Set(conflicted.asked).size).toBe(MAX_GITLINKS)
       expect(conflicted.asked).toHaveLength(MAX_GITLINKS)
+    })
+
+    // Review of #930: one gitlink after another, 160 ms each when populated.
+    it(`reads ${GITLINK_CONCURRENCY} gitlinks at once, and no more`, async () => {
+      const names = Array.from({ length: 3 * GITLINK_CONCURRENCY }, (_, i) => `g${i}`)
+      const { result, asked, peak } = await runIn({ "/repo": { gitlinks: names } }, true, () => 5)
+      expect(result._tag).toBe("Success")
+      expect(asked).toHaveLength(names.length)
+      expect(peak).toBe(GITLINK_CONCURRENCY)
+    })
+
+    it("lists the gitlinks' config in the index's order, whichever git answers first", async () => {
+      const { overrides } = await envIn(
+        {
+          "/repo": { gitlinks: ["a", "b", "c"] },
+          "/repo/a": { config: [["local", "filter.a.clean", "/a/planted"]] },
+          "/repo/b": { config: [["local", "filter.b.clean", "/b/planted"]] },
+          "/repo/c": { config: [["local", "filter.c.clean", "/c/planted"]] },
+        },
+        true,
+        // a's gits answer last, c's first.
+        (_args, cwd) => ({ "/repo/a": 30, "/repo/b": 15 })[cwd ?? ""] ?? 0,
+      )
+      expect(overrides).toEqual([
+        ["core.hooksPath", "/dev/null"],
+        ["filter.a.clean", ""],
+        ["filter.b.clean", ""],
+        ["filter.c.clean", ""],
+        ["filter.a.required", "true"],
+        ["filter.b.required", "true"],
+        ["filter.c.required", "true"],
+      ])
     })
 
     it(`follows gitlinks ${MAX_GITLINK_DEPTH} deep, and fails past that`, async () => {

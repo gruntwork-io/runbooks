@@ -342,6 +342,16 @@ export const MAX_GITLINKS = 1_000
  */
 export const MAX_GITLINK_DEPTH = 8
 
+/**
+ * How many gitlinks gitSpawnEnvIn reads at once, so how many gits one
+ * call runs at once: each gitlink's run one after another. Such a git
+ * spends most of its time in ChildProcessSpawner's 50 ms wait for output,
+ * not on a CPU, so up to 16 the time halves as the pool doubles (50
+ * populated gitlinks: 1.2 s at 8, 0.73 s at 16). At 32 it took 0.59 s,
+ * where spawning itself starts to cost, for twice the gits at once.
+ */
+export const GITLINK_CONCURRENCY = 16
+
 const LIST_CONFIG = ["config", "--list", "--show-scope", "-z"]
 
 /**
@@ -468,6 +478,30 @@ const populated = (
 const pastBound = (stderr: string) => new GitError({ command: "git ls-files", stderr, exitCode: 1 })
 
 /**
+ * What readSubmoduleConfig reads of the gitlink at `gitlink`, a path from
+ * `parent`, `depth` gitlinks below the work tree: its folder, config and
+ * own gitlinks, or undefined where git does not enter it. Fails where its
+ * config or index can't be read, and past MAX_GITLINK_DEPTH.
+ */
+const readGitlink = (
+  inherited: Readonly<Record<string, string | undefined>>,
+  parent: string,
+  gitlink: string,
+  depth: number,
+) =>
+  Effect.gen(function* () {
+    if (!(yield* populated(inherited, parent, gitlink))) return undefined
+    const folder = inFolder(parent, gitlink)
+    if (depth > MAX_GITLINK_DEPTH)
+      return yield* pastBound(
+        `Runbooks follows gitlinks at most ${MAX_GITLINK_DEPTH} deep, and ${folder} is deeper.`,
+      )
+    const config = yield* readConfig(inherited, folder)
+    const index = yield* gitStdout(inherited, LIST_INDEX, "git ls-files", folder)
+    return { folder, config, gitlinks: parseGitlinks(index) }
+  })
+
+/**
  * The repository's own config (local and worktree scopes) of each
  * populated gitlink of the work tree `cwd` is in, nested ones too: those
  * .gitmodules names (submodules) and those it doesn't alike. git runs
@@ -475,11 +509,14 @@ const pastBound = (stderr: string) => new GitError({ command: "git ls-files", st
  * own config, so the overrides must cover its keys too.
  *
  * The gitlinks come from the index (LIST_INDEX), and each git enters
- * (populated) has its config read and its own gitlinks followed. None
- * outside a work tree, where git enters no gitlink. Fails as readConfig
- * does where the index can't be read in a work tree (or git can't say
- * whether `cwd` is in one), where a populated gitlink's config or index
- * can't be read, and past MAX_GITLINKS or MAX_GITLINK_DEPTH.
+ * (populated) has its config read and its own gitlinks followed, one level
+ * at a time, GITLINK_CONCURRENCY at once, the entries in the index's order.
+ * None outside a work tree, where git enters no gitlink. Fails as
+ * readConfig does where the index can't be read in a work tree (or git
+ * can't say whether `cwd` is in one), where a populated gitlink's config
+ * or index can't be read, and past MAX_GITLINKS or MAX_GITLINK_DEPTH: a
+ * level that would take the count past MAX_GITLINKS before any of it is
+ * read.
  */
 const readSubmoduleConfig = (
   inherited: Readonly<Record<string, string | undefined>>,
@@ -497,26 +534,25 @@ const readSubmoduleConfig = (
     )
     const entries: ScopedConfigEntry[] = []
     let seen = 0
-    // Each work tree's gitlinks, with the folder they are paths from and how deep it is.
-    const pending = [{ folder: cwd, depth: 0, gitlinks: top }]
-    for (let next = pending.pop(); next !== undefined; next = pending.pop()) {
-      for (const gitlink of next.gitlinks) {
-        seen += 1
-        if (seen > MAX_GITLINKS)
-          return yield* pastBound(
-            `Runbooks reads the config of at most ${MAX_GITLINKS} gitlinks in a work tree, nested ones included, and ${cwd} holds more.`,
-          )
-        if (!(yield* populated(inherited, next.folder, gitlink))) continue
-        const folder = inFolder(next.folder, gitlink)
-        if (next.depth + 1 > MAX_GITLINK_DEPTH)
-          return yield* pastBound(
-            `Runbooks follows gitlinks at most ${MAX_GITLINK_DEPTH} deep, and ${folder} is deeper.`,
-          )
-        const config = yield* readConfig(inherited, folder)
+    // One level's gitlinks, each with the folder it is a path from.
+    let level = top.map((gitlink) => ({ parent: cwd, gitlink }))
+    for (let depth = 1; level.length > 0; depth += 1) {
+      seen += level.length
+      if (seen > MAX_GITLINKS)
+        return yield* pastBound(
+          `Runbooks reads the config of at most ${MAX_GITLINKS} gitlinks in a work tree, nested ones included, and ${cwd} holds more.`,
+        )
+      const read = yield* Effect.forEach(
+        level,
+        ({ parent, gitlink }) => readGitlink(inherited, parent, gitlink, depth),
+        { concurrency: GITLINK_CONCURRENCY },
+      )
+      const entered = read.filter((gitlink) => gitlink !== undefined)
+      for (const { config } of entered)
         entries.push(...config.filter((entry) => REPO_SCOPES.has(entry.scope)))
-        const gitlinks = yield* gitStdout(inherited, LIST_INDEX, "git ls-files", folder)
-        pending.push({ folder, depth: next.depth + 1, gitlinks: parseGitlinks(gitlinks) })
-      }
+      level = entered.flatMap(({ folder, gitlinks }) =>
+        gitlinks.map((gitlink) => ({ parent: folder, gitlink })),
+      )
     }
     return entries
   })

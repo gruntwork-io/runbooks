@@ -31,10 +31,14 @@ export interface RecordedSpawn {
   readonly stdin?: string | undefined
 }
 
-/** A spawner that records each spawn and answers it with `respond`, given the folder it runs in. */
+/**
+ * A spawner that records each spawn and answers it with `respond`, given
+ * the folder it runs in. `delayMs` is how long each process runs, for all
+ * of them or for each one's args and folder.
+ */
 export const makeRecordingSpawner = (
   respond: (command: string, args: string[], cwd: string | undefined) => SpawnResponse | "ENOENT",
-  opts: { delayMs?: number } = {},
+  opts: { delayMs?: number | ((args: string[], cwd: string | undefined) => number) } = {},
 ) => {
   const calls: RecordedSpawn[] = []
   let active = 0
@@ -56,10 +60,12 @@ export const makeRecordingSpawner = (
         }
         active++
         maxConcurrent = Math.max(maxConcurrent, active)
+        const delayMs =
+          typeof opts.delayMs === "function" ? opts.delayMs(args, options?.cwd) : opts.delayMs
         return Effect.succeed({
           output: Stream.fromIterable(response.lines),
           exitCode: Effect.gen(function* () {
-            if (opts.delayMs) yield* Effect.sleep(opts.delayMs)
+            if (delayMs) yield* Effect.sleep(delayMs)
             active--
             return response.exitCode
           }),
