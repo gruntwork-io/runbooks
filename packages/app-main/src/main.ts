@@ -131,6 +131,17 @@ const PRELOAD = path.join(import.meta.dirname, "../preload/index.cjs")
 /** The preload of a guest that shows a page in a runbook's assets/: the relay (`embedPreload.ts`). */
 const EMBED_PRELOAD = path.join(import.meta.dirname, "../preload/embed.cjs")
 
+/**
+ * The vendored boilerplate CLI (`just fetch-boilerplate`): beside app.asar in
+ * a packaged app (electron-builder's extraResources), else the repository's
+ * resources/bin. Never a `boilerplate` on PATH, which could be any version.
+ */
+const BOILERPLATE = path.join(
+  app.isPackaged ? process.resourcesPath : path.join(import.meta.dirname, "../../resources"),
+  "bin",
+  process.platform === "win32" ? "boilerplate.exe" : "boilerplate",
+)
+
 // The app's user data folder, in the OS's app data folder: APP_USER_DATA.
 // The old app's is `runbooks`. An app Electron starts from a file, as
 // electron-vite and Playwright start this one, is named "Electron", and
@@ -355,6 +366,7 @@ if (firstInstance)
                   appVersion: __RUNBOOKS_VERSION__,
                   processEnvironment,
                   fakeCredentials,
+                  boilerplateBinary: BOILERPLATE,
                   sessionCipher: safeStorageCipher(safeStorage, {
                     platform: process.platform,
                     insecureKey,

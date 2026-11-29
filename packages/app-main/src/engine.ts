@@ -38,6 +38,8 @@ import { ChildProcessSpawnerLive } from "@runbooks/platform-node/layers/ChildPro
 import { NodeFileSystemLive } from "@runbooks/platform-node/layers/NodeFileSystem"
 import { nodeSessionDatabase } from "@runbooks/platform-node/layers/NodeSessionDatabase"
 import { nodeSettingsFile } from "@runbooks/platform-node/layers/NodeSettingsFile"
+import { NodeWasmRuntimeLive } from "@runbooks/platform-node/layers/NodeWasmRuntime"
+import { wasmBoilerplate } from "@runbooks/platform-node/layers/WasmBoilerplate"
 
 export interface AppEngineOptions {
   /** The app's user data folder. */
@@ -50,6 +52,8 @@ export interface AppEngineOptions {
   readonly fakeCredentials: boolean
   /** What encrypts each saved session's payloads: in the app, `safeStorageCipher`. */
   readonly sessionCipher: Layer.Layer<SessionCipher>
+  /** The vendored boilerplate CLI, which a task that renders a template runs. */
+  readonly boilerplateBinary: string
 }
 
 /** The variable that asks an app that is not packaged for the fake credential providers. */
@@ -98,6 +102,9 @@ export const appEngine = (options: AppEngineOptions): Layer.Layer<EngineServed> 
           ),
         ),
       ),
+    ),
+    Layer.provide(
+      wasmBoilerplate(options.boilerplateBinary).pipe(Layer.provide(NodeWasmRuntimeLive)),
     ),
     Layer.provide(Layer.mergeAll(NodeFileSystemLive, ChildProcessSpawnerLive)),
   )

@@ -9,9 +9,9 @@ import { AwsSdkClientLive } from "./AwsSdkClient.ts"
 import { GoogleSdkClientLive } from "./GoogleSdkClient.ts"
 import { GitHubHttpClientLive } from "./GitHubHttpClient.ts"
 import { GitLabHttpClientLive } from "./GitLabHttpClient.ts"
-import { WasmBoilerplateLive } from "./WasmBoilerplate.ts"
+import { wasmBoilerplate } from "./WasmBoilerplate.ts"
 import { NodeWasmRuntimeLive } from "./NodeWasmRuntime.ts"
-import { NodeBundleProducerLive } from "./NodeBundleProducer.ts"
+import { nodeBundleProducer } from "./NodeBundleProducer.ts"
 import { NodeWarmRenderDispatcherLive } from "./NodeWarmRenderDispatcher.ts"
 import { GitCliClientLive } from "./GitCliClient.ts"
 import { VcsCredentialsLive } from "./VcsCredentialsLive.ts"
@@ -52,25 +52,28 @@ const BaseLive = Layer.mergeAll(
  * and WasmRuntime (for the in-process renderFile / renderFileStrict paths used
  * by previews and Command/Check execution).
  */
-const BoilerplateLive = Layer.provide(
-  WasmBoilerplateLive,
-  Layer.mergeAll(NodeFileSystemLive, ChildProcessSpawnerLive, NodeWasmRuntimeLive),
-)
+const boilerplateLive = (binary: string) =>
+  Layer.provide(
+    wasmBoilerplate(binary),
+    Layer.mergeAll(NodeFileSystemLive, ChildProcessSpawnerLive, NodeWasmRuntimeLive),
+  )
 
 /**
  * Bundle producer shells out to the same boilerplate binary (just with the
  * `inputs map --include-bundle` subcommand) so it only needs ProcessSpawner.
  */
-const BundleProducerLive = Layer.provide(NodeBundleProducerLive, ChildProcessSpawnerLive)
+const bundleProducerLive = (binary: string) =>
+  Layer.provide(nodeBundleProducer(binary), ChildProcessSpawnerLive)
 
 /**
  * Warm dispatcher needs BundleProducer (for bundle JSON) and WasmRuntime (to
  * actually call the WASM exports).
  */
-const WarmRenderLive = Layer.provide(
-  NodeWarmRenderDispatcherLive,
-  Layer.mergeAll(BundleProducerLive, NodeWasmRuntimeLive),
-)
+const warmRenderLive = (binary: string) =>
+  Layer.provide(
+    NodeWarmRenderDispatcherLive,
+    Layer.mergeAll(bundleProducerLive(binary), NodeWasmRuntimeLive),
+  )
 
 /**
  * Git layer requires ProcessSpawner — provide it explicitly from BaseLive.
@@ -78,16 +81,18 @@ const WarmRenderLive = Layer.provide(
 const GitLive = Layer.provide(GitCliClientLive, ChildProcessSpawnerLive)
 
 /**
- * Full application layer with all services wired together.
+ * Full application layer with all services wired together, the boilerplate
+ * ones over the vendored CLI at `boilerplateBinary`.
  *
  * Usage:
- *   Effect.runPromise(myProgram.pipe(Effect.provide(AppLive)))
+ *   Effect.runPromise(myProgram.pipe(Effect.provide(appLive(binary))))
  */
-export const AppLive = Layer.mergeAll(
-  BaseLive,
-  GitLive,
-  BoilerplateLive,
-  BundleProducerLive,
-  NodeWasmRuntimeLive,
-  WarmRenderLive,
-)
+export const appLive = (boilerplateBinary: string) =>
+  Layer.mergeAll(
+    BaseLive,
+    GitLive,
+    boilerplateLive(boilerplateBinary),
+    bundleProducerLive(boilerplateBinary),
+    NodeWasmRuntimeLive,
+    warmRenderLive(boilerplateBinary),
+  )

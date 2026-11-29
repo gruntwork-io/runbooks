@@ -292,6 +292,7 @@ describe("sessionRunbook", () => {
         Effect.provide(NodeFileSystemLive),
         Effect.provide(
           appEngine({
+            boilerplateBinary: "/app/resources/bin/boilerplate",
             userData: path.join(root, "user data"),
             appVersion: "0.31.0",
             processEnvironment: {},

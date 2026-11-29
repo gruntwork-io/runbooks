@@ -6,6 +6,7 @@
  */
 import { writeSync } from "node:fs"
 import { constants } from "node:os"
+import path from "node:path"
 import { Effect, Layer } from "effect"
 import * as registry from "@runbooks/blocks"
 import { fakeScripts } from "@runbooks/blocks/fakes"
@@ -13,11 +14,24 @@ import { fakeCredentialProviders } from "@runbooks/core/credential/fake"
 import { ChildProcessSpawnerLive } from "@runbooks/platform-node/layers/ChildProcessSpawner"
 import { NodeCliEnvironmentLive } from "@runbooks/platform-node/layers/NodeCliEnvironment"
 import { NodeFileSystemLive } from "@runbooks/platform-node/layers/NodeFileSystem"
+import { NodeWasmRuntimeLive } from "@runbooks/platform-node/layers/NodeWasmRuntime"
+import { wasmBoilerplate } from "@runbooks/platform-node/layers/WasmBoilerplate"
 import { appVersion } from "./appVersion.ts" with { type: "macro" }
 import { runCli } from "./cli.ts"
 
 const env: Record<string, string> = {}
 for (const [name, value] of Object.entries(process.env)) if (value !== undefined) env[name] = value
+
+/**
+ * The vendored boilerplate CLI (`just fetch-boilerplate`): beside a compiled
+ * `runbooks`, as resources/bin holds both, or the repository's resources/bin
+ * when Bun runs this file. Never a `boilerplate` on PATH.
+ */
+const boilerplateName = process.platform === "win32" ? "boilerplate.exe" : "boilerplate"
+const BOILERPLATE =
+  path.basename(process.execPath, ".exe") === "bun"
+    ? path.resolve(import.meta.dir, "../../../resources/bin", boilerplateName)
+    : path.join(path.dirname(process.execPath), boilerplateName)
 
 /** What the next Ctrl-C or SIGTERM does while `runbooks test` or `mcp` waits for one: stop it. */
 let onStop: (() => void) | undefined
@@ -61,7 +75,16 @@ process.exitCode = await Effect.runPromise(
     stdio: { input: process.stdin, output: process.stdout },
   }).pipe(
     Effect.provide(
-      Layer.mergeAll(NodeCliEnvironmentLive, NodeFileSystemLive, ChildProcessSpawnerLive),
+      Layer.mergeAll(
+        NodeCliEnvironmentLive,
+        NodeFileSystemLive,
+        ChildProcessSpawnerLive,
+        wasmBoilerplate(BOILERPLATE).pipe(
+          Layer.provide(
+            Layer.mergeAll(NodeFileSystemLive, ChildProcessSpawnerLive, NodeWasmRuntimeLive),
+          ),
+        ),
+      ),
     ),
   ),
 )
