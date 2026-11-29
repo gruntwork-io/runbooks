@@ -357,6 +357,35 @@ describe("the window following a session", () => {
     )
   })
 
+  it("re-reads a block that a ShownChanged hides or shows again, whose actions change with it, and no other", async () => {
+    const engine: Engine = { fix: task("fix", { actions: [] }), apply: task("apply") }
+    const main = fakeMain((tag, payload) =>
+      tag === "GetDocument"
+        ? documentOf(RELOADED, "Fix", ["fix", "apply"])
+        : answering(engine, {
+            trust: { trusted: true, hash: RELOADED },
+            shown: [{ index: 0, hidden: true }],
+          })(tag, payload),
+    )
+    await following(main, (next) =>
+      Effect.gen(function* () {
+        expect((yield* next).blocks.get("fix")?.actions).toEqual([])
+        engine.fix = task("fix")
+        main.stream("Events", [
+          // Shown again: read again, for its run.
+          event({ _tag: "ShownChanged", shown: { index: 0 } }),
+          // Filled text alone, still shown: nothing to read.
+          event({ _tag: "ShownChanged", shown: { index: 1, title: "Apply now" } }),
+        ])
+        expect((yield* next).blocks.get("fix")?.actions).toEqual(["run"])
+        engine.fix = task("fix", { actions: [] })
+        main.stream("Events", [event({ _tag: "ShownChanged", shown: { index: 0, hidden: true } })])
+        expect((yield* next).blocks.get("fix")?.actions).toEqual([])
+        expect(blocksRead(main)).toEqual(["fix", "apply", "fix", "fix"])
+      }),
+    )
+  })
+
   it("re-reads a block whose log grows, and shows the last page of a long log", async () => {
     const lines = (count: number) =>
       Array.from({ length: count }, (_, n) => ({
