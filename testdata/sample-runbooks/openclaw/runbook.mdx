@@ -213,6 +213,7 @@ Check if the infra-live repo contains a `root.hcl`. If found, the generated `ter
 
 <Check
   id="check-root-hcl"
+  outputs={["has_root_hcl"]}
   path="checks/check-root-hcl.sh"
   title="Detect root.hcl"
   description="Check if root.hcl exists in the infra-live repo."
