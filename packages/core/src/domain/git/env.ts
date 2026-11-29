@@ -324,34 +324,32 @@ const repoCommandOverrides = (
   return overrides
 }
 
-/** How long Runbooks waits on git reading its config before giving up. */
+/** How long Runbooks waits on git reading its config, or its submodules', before giving up. */
 const CONFIG_READ_TIMEOUT_MS = 5_000
 
+const LIST_CONFIG = ["config", "--list", "--show-scope", "-z"]
+
 /**
- * Every config entry git reads in `cwd` (or the process's own cwd), with
- * its scope. Fails as the git that runs there would: a SpawnError when git
- * can't start there, a GitError when it can't read its config, or not
- * within CONFIG_READ_TIMEOUT_MS.
+ * What git prints for `args` in `cwd` (or the process's own cwd), as
+ * config entries with their scopes. Fails as the git that runs there
+ * would: a SpawnError when git can't start there, a GitError when it
+ * exits non-zero, or not within CONFIG_READ_TIMEOUT_MS. `command` names
+ * it in the error.
  */
-const readConfig = (
+const listConfig = (
   inherited: Readonly<Record<string, string | undefined>>,
+  args: ReadonlyArray<string>,
+  command: string,
   cwd?: string,
 ): Effect.Effect<ScopedConfigEntry[], GitError | SpawnError, ProcessSpawner> =>
   Effect.gen(function* () {
     const spawner = yield* ProcessSpawner
-    const proc = yield* spawner.spawn("git", ["config", "--list", "--show-scope", "-z"], {
-      cwd,
-      env: gitSpawnEnv(inherited),
-    })
+    const proc = yield* spawner.spawn("git", [...args], { cwd, env: gitSpawnEnv(inherited) })
     const { exitCode, lines } = yield* collectOutput(proc, CONFIG_READ_TIMEOUT_MS)
     const stdout = lines.filter((l) => l.source === "stdout").map((l) => l.line)
     if (exitCode !== 0) {
       const stderr = lines.filter((l) => l.source === "stderr").map((l) => l.line)
-      return yield* new GitError({
-        command: "git config --list",
-        stderr: stderr.join("\n"),
-        exitCode,
-      })
+      return yield* new GitError({ command, stderr: stderr.join("\n"), exitCode })
     }
     return parseConfigList(stdout.join("\n"))
   }).pipe(
@@ -359,10 +357,59 @@ const readConfig = (
     Effect.catchTag("TimeoutError", () =>
       Effect.fail(
         new GitError({
-          command: "git config --list",
-          stderr: `git did not read its config within ${CONFIG_READ_TIMEOUT_MS / 1000} seconds.`,
+          command,
+          stderr: `${command} did not finish within ${CONFIG_READ_TIMEOUT_MS / 1000} seconds.`,
           exitCode: 1,
         }),
+      ),
+    ),
+  )
+
+/** Every config entry git reads in `cwd` (or the process's own cwd), with its scope. Fails as listConfig does. */
+const readConfig = (inherited: Readonly<Record<string, string | undefined>>, cwd?: string) =>
+  listConfig(inherited, LIST_CONFIG, "git config --list", cwd)
+
+/**
+ * Whether `cwd` is in a work tree, as git finds it: false outside a
+ * repository, or in a `.git` directory or a bare one. Fails when git can't
+ * start there or doesn't answer within CONFIG_READ_TIMEOUT_MS.
+ */
+const insideWorkTree = (inherited: Readonly<Record<string, string | undefined>>, cwd: string) =>
+  Effect.gen(function* () {
+    const spawner = yield* ProcessSpawner
+    const proc = yield* spawner.spawn("git", ["rev-parse", "--is-inside-work-tree"], {
+      cwd,
+      env: gitSpawnEnv(inherited),
+    })
+    const { exitCode, lines } = yield* collectOutput(proc, CONFIG_READ_TIMEOUT_MS)
+    return exitCode === 0 && lines.some((l) => l.source === "stdout" && l.line.trim() === "true")
+  }).pipe(Effect.scoped)
+
+/**
+ * The repository's own config (local and worktree scopes) of each
+ * initialized submodule of the work tree `cwd` is in, nested ones too, as
+ * `git submodule foreach` lists them. git runs status, diff and add again
+ * inside each one, and that git reads the submodule's own config, so the
+ * overrides must cover its keys too. None outside a work tree, where git
+ * enters no submodule. In one, a list git can't give fails, as readConfig
+ * does: a submodule's path that .gitmodules does not name is one. It fails
+ * the same way when git can't say whether `cwd` is in a work tree.
+ */
+const readSubmoduleConfig = (
+  inherited: Readonly<Record<string, string | undefined>>,
+  cwd: string,
+) =>
+  listConfig(
+    inherited,
+    ["submodule", "foreach", "--quiet", "--recursive", "git", ...LIST_CONFIG],
+    "git submodule foreach",
+    cwd,
+  ).pipe(
+    Effect.map((entries) => entries.filter((entry) => REPO_SCOPES.has(entry.scope))),
+    Effect.catchTag("GitError", (error) =>
+      insideWorkTree(inherited, cwd).pipe(
+        Effect.mapError(() => error),
+        Effect.flatMap((inside) => (inside ? Effect.fail(error) : Effect.succeed([]))),
       ),
     ),
   )
@@ -388,19 +435,23 @@ export const resolveSshCommand = (
 
 /**
  * The environment for a git that runs in `cwd`: gitSpawnEnv, with the user's
- * core.sshCommand, plus repoCommandOverrides of the config git reads there.
- * Every git Runbooks runs in a repository (or in a directory a clone lands
- * under) is spawned with it, so none runs a command the repository's own
- * config names or a hook it keeps. Fails as readConfig does, since which
- * commands the repository names is then unknown.
+ * core.sshCommand, plus repoCommandOverrides of the config git reads there
+ * and of each initialized submodule's own config. Every git Runbooks runs in
+ * a repository (or in a directory a clone lands under) is spawned with it,
+ * so none runs a command the repository's own config, or a submodule's,
+ * names, or a hook either keeps. Command-scope config reaches the git that
+ * runs inside a submodule, so one set of overrides covers them all. Fails as
+ * readConfig does, since which commands they name is then unknown.
  */
 export const gitSpawnEnvIn = (
   cwd: string,
   inherited: Readonly<Record<string, string | undefined>>,
 ): Effect.Effect<Record<string, string | undefined>, GitError | SpawnError, ProcessSpawner> =>
-  Effect.map(readConfig(inherited, cwd), (entries) =>
-    withGitConfig(
-      gitSpawnEnv(inherited, userValue(entries, "core.sshcommand")),
-      repoCommandOverrides(entries, inherited.GIT_SSH),
-    ),
+  Effect.map(
+    Effect.all([readConfig(inherited, cwd), readSubmoduleConfig(inherited, cwd)]),
+    ([entries, submodules]) =>
+      withGitConfig(
+        gitSpawnEnv(inherited, userValue(entries, "core.sshcommand")),
+        repoCommandOverrides([...entries, ...submodules], inherited.GIT_SSH),
+      ),
   )
