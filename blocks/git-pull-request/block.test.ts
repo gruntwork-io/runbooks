@@ -577,6 +577,21 @@ describe("GitPullRequest's run", () => {
     expect([...result.steps, ...result.pushes, ...result.spawns]).toEqual([])
   })
 
+  it("refuses a typed base branch git takes for no branch, before it stages, commits or pushes anything", async () => {
+    for (const [base, why] of [
+      ["-x", "it starts with -"],
+      ["a..b", "it holds .."],
+    ] as const) {
+      const result = await run(
+        {},
+        { repo: github() },
+        { values: { branchName: "b", baseBranch: base } },
+      )
+      expect(result.failure).toBe(`The base branch ${base} is no branch name: ${why}.`)
+      expect([...result.steps, ...result.pushes, ...result.spawns, ...result.opened]).toEqual([])
+    }
+  })
+
   it("asks for the base branch when the form leaves it empty and origin's default branch isn't known", async () => {
     const repo: Repo = { ...github() }
     delete repo.defaultBranch
@@ -651,6 +666,26 @@ describe("GitPullRequest's run", () => {
         "A pull request for add-vpc already exists. The commits were pushed to its branch, so they are part of it now.",
       ),
     ])
+    expect(result.outputs).toEqual({})
+  })
+
+  it("fails on any other 422: only a request already open from the branch is a warning", async () => {
+    const result = await run(
+      {},
+      {
+        repo: { ...github(), current: "add-vpc", branches: new Set(["main", "add-vpc"]) },
+        github: () =>
+          Effect.fail(
+            new GitHubApiError({
+              status: 422,
+              message: "Validation Failed: No commits between main and add-vpc",
+            }),
+          ),
+      },
+      { values: { branchName: "add-vpc" } },
+    )
+    expect(result.failure).toBe("Validation Failed: No commits between main and add-vpc")
+    expect(result.warnings).toEqual([])
     expect(result.outputs).toEqual({})
   })
 
