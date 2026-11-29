@@ -238,6 +238,30 @@ describe("the common auth view", () => {
     expect(labels).toEqual(["Key JSON", "Key file", "Project ID (optional)", "Account*"])
   })
 
+  it("names each field of a oneOf group by its label", () => {
+    const servicePrincipal = {
+      name: "service_principal",
+      label: "Service Principal",
+      fields: [
+        { name: "clientId", label: "Client ID", required: true, secret: false },
+        { name: "clientSecret", label: "Client Secret", required: false, secret: true },
+        {
+          name: "clientCertificatePath",
+          label: "Certificate (PEM file path)",
+          required: false,
+          secret: false,
+        },
+        { name: "federatedToken", label: "Federated Token", required: false, secret: true },
+      ],
+      oneOf: [["clientSecret", "clientCertificatePath", "federatedToken"]],
+      defaults: {},
+    }
+    drawn({ _tag: "SignedOut", methods: [servicePrincipal] })
+    expect(screen.getByText(/^Give one of:/).textContent).toBe(
+      "Give one of: Client Secret, Certificate (PEM file path), Federated Token.",
+    )
+  })
+
   it("offers Check again above the tabs while signed out", async () => {
     const sent = drawn({ _tag: "SignedOut", methods: METHODS })
     const again = screen.getByRole("button", { name: "Check again" })

@@ -349,7 +349,7 @@ function SignIn({
           <p
             key={group.join()}
             className="form-description"
-          >{`Give one of: ${group.join(", ")}.`}</p>
+          >{`Give one of: ${group.map((name) => labelOf(method, name)).join(", ")}.`}</p>
         ))}
         {method.unavailable === undefined ? (
           <div className="block-actions">
@@ -502,6 +502,10 @@ function ToolLink({ name, url }: { readonly name: string; readonly url: string }
     </p>
   )
 }
+
+/** A field of `method` as the person reads it: its label, or its name when the method has no such field. */
+const labelOf = (method: Method, name: string) =>
+  method.fields.find((field) => field.name === name)?.label ?? name
 
 const targetName = (target: { readonly id: string; readonly name: string }) =>
   target.name === target.id ? target.id : `${target.name} (${target.id})`
