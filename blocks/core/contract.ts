@@ -37,6 +37,17 @@ export const MachineEffect = Schema.Literals([
 ])
 export type MachineEffect = typeof MachineEffect.Type
 
+/**
+ * A task's own words for its run, where "Run" doesn't say what it does:
+ * Check's "Check". The frame draws `run` on its run button and `running` as
+ * its status while a run goes, in place of its own "Run" and "Running".
+ */
+export const TaskLabels = Schema.Struct({
+  run: Schema.String,
+  running: Schema.String,
+})
+export type TaskLabels = typeof TaskLabels.Type
+
 /** The levels a block may use a driver plugin at. Anything beyond `read` makes a task external. */
 export const PluginLevel = Schema.Literals(["read", "create", "update", "delete"])
 export type PluginLevel = typeof PluginLevel.Type
@@ -558,6 +569,8 @@ export interface TaskBlock<P, K extends string, R, N extends string = never> ext
    * it returns.
    */
   readonly instruction: (p: P, reads: TaskReads) => Instruction
+  /** Its own words for its run (`TaskLabels`), which an alias of it has too. Absent: "Run" and "Running". */
+  readonly labels?: TaskLabels
   readonly plugins: ReadonlyArray<PluginUse>
   readonly step?: (p: P) => boolean
 }

@@ -736,6 +736,25 @@ describe("a task's default view", () => {
     expect(shown({ _tag: "Blocked", by: [{ _tag: "Untrusted" }] }, [])).not.toContain("<button")
   })
 
+  it("says a run in its block's own words, on its button and while it runs", () => {
+    const probes = placed({ id: "tools", labels: { run: "Probe", running: "Probing" } })
+    const shown = (status: Record<string, unknown>, actions: string[]) =>
+      page(followingViews(view("tools", status, { actions })), probes)
+    const ready = shown({ _tag: "Idle" }, ["run"])
+    expect(ready).toContain('<button type="button">Probe</button>')
+    expect(ready).not.toContain(">Run<")
+    const running = shown({ _tag: "Running" }, ["cancel", "reset"])
+    expect(running).toContain('<p class="block-status">Probing</p>')
+    expect(running).not.toContain(">Running<")
+    // Its other actions keep the frame's words.
+    expect(running).toContain('<button type="button">Cancel</button>')
+    expect(running).toContain('<button type="button">Reset</button>')
+    // A block without its own words says Run and Running.
+    expect(
+      page(followingViews(view("setup", { _tag: "Running" })), placed({ id: "setup" })),
+    ).toContain('<p class="block-status">Running</p>')
+  })
+
   it("draws a form's fields under its markdown, then Submit and Reset as the engine offers them", () => {
     const shown = page(
       followingViews(
@@ -1251,6 +1270,19 @@ describe("instruction mode", () => {
     )
     expect(shown).not.toContain(">Run</button>")
     expect(shown).not.toContain("block-status")
+  })
+
+  it("offers no run in a task's own words either, nor says it runs", () => {
+    const probes = placed({ id: "tools", labels: { run: "Probe", running: "Probing" } })
+    const shown = (status: Record<string, unknown>) =>
+      page(
+        inInstructionMode(
+          followingViews(view("tools", status, { actions: ["run"], instruction: DEPLOY })),
+        ),
+        probes,
+      )
+    expect(shown({ _tag: "Idle" })).not.toContain(">Probe</button>")
+    expect(shown({ _tag: "Running" })).not.toContain("Probing")
   })
 
   it("draws a text step's markdown from its tree, and one with no tree as written", () => {

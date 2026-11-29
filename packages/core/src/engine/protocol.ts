@@ -19,7 +19,13 @@
  */
 import { Context, Schema, Struct } from "effect"
 import { Rpc, type RpcClient, type RpcClientError, RpcGroup, RpcMiddleware } from "effect/rpc"
-import { BlockClass, BlockId, MachineEffect, RunbookPath } from "@runbooks/blocks-core/contract"
+import {
+  BlockClass,
+  BlockId,
+  MachineEffect,
+  RunbookPath,
+  TaskLabels,
+} from "@runbooks/blocks-core/contract"
 import { Field, FieldType, FieldValue, Section, Validation } from "@runbooks/blocks-core/form"
 import { Blocker, BlockStatus } from "@runbooks/blocks-core/status"
 import { CredentialAction, CredentialState } from "../credential/lifecycle.ts"
@@ -643,6 +649,12 @@ export const DocumentBlock = Schema.Union([
      */
     effects: Schema.Array(MachineEffect),
     /**
+     * For a task whose block has its own words for its run, for an alias its
+     * block's (`TaskBlock.labels`): what its run button and its status line
+     * say. Absent for every other block: the window says "Run" and "Running".
+     */
+    labels: Schema.optionalKey(TaskLabels),
+    /**
      * The block's own props, encoded with its own schema after alias locks:
      * what the author wrote. Sent for a display block, and for a task with no
      * form of its own. Any other block's props can hold a default the engine
@@ -671,12 +683,15 @@ export const DocumentBlock = Schema.Union([
         readonly step: boolean
         readonly nestedIn?: number
         readonly markdown?: MarkdownTrees
+        readonly labels?: TaskLabels
       }) =>
         block.nestedIn !== undefined && (block.class !== "form" || block.step)
           ? "Expected a form nested in a task to be a form that is no step."
           : block.markdown !== undefined && block.class !== "display"
             ? "Expected markdown trees on a display block only."
-            : undefined,
+            : block.labels !== undefined && block.class !== "task"
+              ? "Expected labels on a task only."
+              : undefined,
     ),
   ),
   /**

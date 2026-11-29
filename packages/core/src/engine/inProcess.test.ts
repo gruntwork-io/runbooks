@@ -90,6 +90,14 @@ const registryWith = (scripts: Readonly<Record<string, Script>>) => ({
       { kind: "link", label: "The cloud's console", url: "https://console.example.com/" },
     ],
   }),
+  /** A task with its own words for its run, as Check has. */
+  Probe: defineTask({
+    ...TOY_REGISTRY.Run,
+    name: "Probe",
+    labels: { run: "Probe", running: "Probing" },
+  }),
+  /** An alias of Probe, which has its words. */
+  Prober: { name: "Prober", since: "0.1.0", of: "Probe", locked: { shell: "sh" } },
   /** A task whose instruction prints each value it reads, as a careless block's might. */
   Says: defineTask({
     name: "Says",
@@ -907,6 +915,31 @@ describe("the session's document", () => {
         ])
         // A misconfigured block never runs, so trusting the session lets it do nothing.
         expect(blocks[5]).not.toHaveProperty("effects")
+      }),
+    )
+  })
+
+  it("says a task's own words for its run, an alias its block's, and none for a block without", async () => {
+    const runbook = [
+      FORM,
+      '<Probe id="tools" command="x" />',
+      '<Prober id="more-tools" command="x" />',
+      '<Bash id="greet" command="echo hi" />',
+      '<Probe id="broken" args="not-a-list" />',
+    ].join("\n\n")
+    await withClients({ runbook }, ({ person }) =>
+      Effect.gen(function* () {
+        const { blocks } = yield* person.GetDocument({ session: (yield* opened(person)).session })
+        const probing = { run: "Probe", running: "Probing" }
+        expect(blocks.map((block) => [block.tag, block._tag, "labels" in block])).toEqual([
+          ["Form", "Configured", false],
+          ["Probe", "Configured", true],
+          ["Prober", "Configured", true],
+          ["Bash", "Configured", false],
+          ["Probe", "Misconfigured", false],
+        ])
+        expect(blocks[1]).toMatchObject({ labels: probing })
+        expect(blocks[2]).toMatchObject({ labels: probing })
       }),
     )
   })

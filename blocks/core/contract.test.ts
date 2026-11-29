@@ -20,6 +20,7 @@ import {
   type TaskEvent,
   TaskFailed,
   type TaskInput,
+  type TaskLabels,
   type TaskReads,
   type TaskValues,
 } from "./contract.ts"
@@ -151,6 +152,15 @@ describe("what the compiler rejects", () => {
       Pick<FormBlock<object>, "effects">
     >()
     expectTypeOf<{ effects: readonly [] }>().toExtend<Pick<FormBlock<object>, "effects">>()
+  })
+
+  it("words for a run on a block that is no task, or a task's with one of its two words", () => {
+    // A form's button is Submit, and a credential block's view has its own words.
+    expectTypeOf<"labels">().toExtend<keyof TaskBlock<object, never, never>>()
+    expectTypeOf<"labels">().not.toExtend<keyof FormBlock<object>>()
+    expectTypeOf<"labels">().not.toExtend<keyof CredentialBlock<object>>()
+    expectTypeOf<{ run: "Probe" }>().not.toExtend<TaskLabels>()
+    expectTypeOf<{ run: "Probe"; running: "Probing" }>().toExtend<TaskLabels>()
   })
 
   it("a run that streams an output the block did not declare", () => {

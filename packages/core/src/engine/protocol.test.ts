@@ -703,6 +703,36 @@ describe("engine protocol", () => {
     )
   })
 
+  it("carries a task's own words for its run through JSON, and no other block's", () => {
+    const json = Schema.toCodecJson(DocumentBlock)
+    const span = { start: { line: 3, column: 1 }, end: { line: 3, column: 30 } }
+    const probe = {
+      _tag: "Configured",
+      index: 0,
+      tag: "Probe",
+      block: "Probe",
+      class: "task",
+      id: "tools",
+      span,
+      step: true,
+      effects: ["process"],
+      labels: { run: "Probe", running: "Probing" },
+    }
+    const wire = JSON.parse(
+      JSON.stringify(Schema.encodeSync(json)(Schema.decodeUnknownSync(json)(probe))),
+    )
+    expect(wire).toEqual(probe)
+    // A form's button is Submit, and a credential block's view has its own words.
+    for (const kind of ["form", "credential", "display"])
+      expect(() =>
+        Schema.decodeUnknownSync(json)({ ...probe, class: kind, effects: [], step: false }),
+      ).toThrow(/Expected labels on a task only/)
+    // Both words, or neither.
+    expect(() => Schema.decodeUnknownSync(json)({ ...probe, labels: { run: "Probe" } })).toThrow(
+      /at \["labels"\]\["running"\]/,
+    )
+  })
+
   it("names a task's script files in its document, never their text", () => {
     const json = Schema.toCodecJson(DocumentView)
     const span = { start: { line: 3, column: 1 }, end: { line: 3, column: 30 } }
