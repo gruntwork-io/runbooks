@@ -28,6 +28,7 @@ import {
   type Instruction,
   PathOutsideRoot,
   PropError,
+  type PropErrors,
   RunbookPath,
   type RunbookTexts,
   type TaskError,
@@ -95,26 +96,26 @@ function templateFiles(p: TemplateProps, files: RunbookTexts): ReadonlyMap<strin
 }
 
 /** The form the template's config gives, or why there is none. */
-function templateForm(p: TemplateProps, files: RunbookTexts): Effect.Effect<FormSpec, PropError> {
+function templateForm(p: TemplateProps, files: RunbookTexts): Effect.Effect<FormSpec, PropErrors> {
   if (files.has(p.path))
-    return Effect.fail(
+    return Effect.fail([
       new PropError({
         prop: "path",
         message: `${p.path} is a file. \`path\` names the template's folder, which holds its boilerplate.yml and the files it renders.`,
       }),
-    )
+    ])
   const found = boilerplateFileIn(files, p.path)
   if (found === undefined)
-    return Effect.fail(
+    return Effect.fail([
       new PropError({
         prop: "path",
         message: `There is no boilerplate.yml or boilerplate.yaml in ${p.path}.`,
       }),
-    )
+    ])
   const read = readBoilerplateFile(found.file, found.text)
   // One error, each problem a sentence of it with its line, as an Inputs block's.
   return Result.isFailure(read)
-    ? Effect.fail(new PropError({ prop: "path", message: read.failure.join(" ") }))
+    ? Effect.fail([new PropError({ prop: "path", message: read.failure.join(" ") })])
     : Effect.succeed(read.success)
 }
 

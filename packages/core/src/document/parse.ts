@@ -411,7 +411,7 @@ class Parse {
     for (const { path: relative, text } of texts) {
       const inFile = {
         path: relative,
-        location: posix.join(posix.dirname(this.options.file), relative),
+        location: namedFileLocation(this.options.file, relative),
       }
       for (const reference of templateReferences(text)) {
         if (reference._tag !== "Output") continue
@@ -1385,8 +1385,13 @@ function lineSpan(line: number): Span {
   return { start: { line, column: 1 }, end: { line: line + 1, column: 1 } }
 }
 
+/** A file a block names, `relative` to the folder of `runbook`, as a location names it. */
+export function namedFileLocation(runbook: string, relative: string): string {
+  return posix.join(posix.dirname(runbook), relative)
+}
+
 /** From `column` of `line` to the line's end. */
-function pointSpan(line: number, column: number): Span {
+export function pointSpan(line: number, column: number): Span {
   return { start: { line, column }, end: { line: line + 1, column: 1 } }
 }
 

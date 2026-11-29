@@ -255,9 +255,9 @@ const registryWith = (scripts: Readonly<Record<string, Script>>) => ({
     effects: [],
     outputs: () => ({}),
     fields: () =>
-      Effect.fail(
+      Effect.fail([
         new PropError({ prop: "path", message: "There is no boilerplate.yml at ./gone." }),
-      ),
+      ]),
     plugins: [],
   }),
 })

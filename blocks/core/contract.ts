@@ -6,7 +6,7 @@
  * This file imports `effect` only. Status, blockers and the form live beside
  * it in `status.ts` and `form.ts`.
  */
-import type { Effect, Option, Redacted } from "effect"
+import type { Array as Arr, Effect, Option, Redacted } from "effect"
 import { Predicate, Schema, SchemaGetter, Stream } from "effect"
 import type { FieldValue, FormSpec } from "./form.ts"
 
@@ -329,11 +329,30 @@ interface BlockBase<P> {
 // Errors
 // ---------------------------------------------------------------------------
 
-/** The block's verdict on one of its props. The parser adds the block and the line. */
+/** A 1-based line or column. */
+const Place = Schema.Int.check(Schema.isGreaterThanOrEqualTo(1))
+
+/**
+ * The block's verdict on one of its props. The parser adds the block and
+ * the line, or the engine, for a form it reads when the session opens.
+ */
 export class PropError extends Schema.TaggedError<PropError>()("PropError", {
   prop: Schema.String,
   message: Schema.String,
+  /**
+   * Where the problem is, when it is in a file the prop names (a
+   * boilerplate.yml): the file as the block names it, from the runbook's
+   * folder, and the line and column in it. The error is placed there, not
+   * at the block.
+   */
+  at: Schema.optionalKey(Schema.Struct({ file: Schema.String, line: Place, column: Place })),
 }) {}
+
+/**
+ * Why a form's fields cannot be read: every problem found, each its own
+ * PropError, so each is an error at its own place.
+ */
+export type PropErrors = Arr.NonEmptyReadonlyArray<PropError>
 
 export class TaskBlocked extends Schema.TaggedError<TaskBlocked>()("TaskBlocked", {
   by: Schema.Array(BlockId),
@@ -737,8 +756,12 @@ export interface FormBlock<P, S extends keyof P & string = never> extends BlockB
   readonly provides: readonly ["values"]
   readonly effects: readonly []
   readonly outputs: (p: P) => FormOutputDecls
-  /** Read when the runbook opens, before trust: from the props and the files the block names. */
-  readonly fields: (p: P, files: RunbookTexts) => Effect.Effect<FormSpec, PropError>
+  /**
+   * Read when the runbook opens, before trust: from the props and the files
+   * the block names. It fails with every problem it finds, each a
+   * configuration error of the block's.
+   */
+  readonly fields: (p: P, files: RunbookTexts) => Effect.Effect<FormSpec, PropErrors>
   readonly plugins: ReadonlyArray<PluginUse<"read">>
   /** Whether it is a progress step, for a block whose props decide. Absent means yes. */
   readonly step?: (p: P) => boolean
@@ -799,7 +822,7 @@ export interface TaskBlock<
   readonly effects: ReadonlyArray<MachineEffect>
   readonly outputs: (p: P) => OutputDecls<K>
   /** As a form block's: read when the runbook opens, before trust. */
-  readonly fields?: (p: P, files: RunbookTexts) => Effect.Effect<FormSpec, PropError>
+  readonly fields?: (p: P, files: RunbookTexts) => Effect.Effect<FormSpec, PropErrors>
   /**
    * Each path the task reads or writes, by name, inside a root. Before a run
    * the engine resolves each one and fails the run with `PathOutsideRoot` if

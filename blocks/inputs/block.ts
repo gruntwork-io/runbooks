@@ -20,7 +20,7 @@
  * - It publishes no outputs: its values reach other blocks as values.
  */
 import { Effect, Result, Schema } from "effect"
-import { defineForm, PropError, RunbookPath } from "@runbooks/blocks-core/contract"
+import { defineForm, PropError, type PropErrors, RunbookPath } from "@runbooks/blocks-core/contract"
 import { FieldValue, type FormSpec } from "@runbooks/blocks-core/form"
 import {
   boilerplateFileIn,
@@ -74,27 +74,27 @@ type InputsProps = typeof InputsProps.Type
 function fileForm(
   p: InputsProps & { readonly path: RunbookPath },
   files: ReadonlyMap<string, string>,
-): Effect.Effect<FormSpec, PropError> {
+): Effect.Effect<FormSpec, PropErrors> {
   const found = boilerplateFileIn(files, p.path)
   if (found === undefined)
-    return Effect.fail(
+    return Effect.fail([
       new PropError({
         prop: "path",
         message: `There is no boilerplate.yml or boilerplate.yaml in ${p.path}.`,
       }),
-    )
+    ])
   const read = readBoilerplateFile(found.file, found.text)
   // `fields` gives one error: each problem is a sentence of it, with its line.
   if (Result.isFailure(read))
-    return Effect.fail(new PropError({ prop: "path", message: read.failure.join(" ") }))
+    return Effect.fail([new PropError({ prop: "path", message: read.failure.join(" ") })])
   const problems = prefilledProblems(read.success, p.prefilledVariables)
   if (problems.length > 0)
-    return Effect.fail(
+    return Effect.fail([
       new PropError({
         prop: "prefilledVariables",
         message: `the \`prefilledVariables\` prop of <Inputs>: ${problems.map(({ message }) => message).join("; ")}`,
       }),
-    )
+    ])
   return Effect.succeed(withPrefilled(read.success, p.prefilledVariables))
 }
 
