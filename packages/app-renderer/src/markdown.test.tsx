@@ -270,12 +270,12 @@ describe("the walk", () => {
     expect(shown).toContain('id="user-content-fn-1"')
   })
 
-  it("creates an HTML element it names with its title and style, and no other prop", () => {
+  it("creates an HTML element it names with its title and the style it allows, and no other prop", () => {
     const shown = html(
       el(
         "div",
         {
-          style: { position: "fixed", inset: 0, zIndex: 99999 },
+          style: { position: "fixed", inset: 0, zIndex: 99999, background: "red" },
           title: "kept",
           onClick: "alert(1)",
           onclick: "alert(1)",
@@ -288,9 +288,117 @@ describe("the walk", () => {
         text("inside"),
       ),
     )
-    expect(shown).toBe(
-      '<div style="position:fixed;inset:0;z-index:99999" title="kept">inside</div>',
+    expect(shown).toBe('<div style="background:red" title="kept">inside</div>')
+  })
+
+  // Review of rebuild/main at ea085423, finding 8: a style inside the body
+  // could cover a block's approval request, its Run button or the page bar,
+  // or hide them.
+  it("keeps only the style that changes an element's own look in its own box", () => {
+    const styled = (style: Record<string, string | number>) =>
+      html(el("span", { style }, text("x")))
+    // Each property it keeps, and how React writes it.
+    const kept: ReadonlyArray<readonly [string, string | number, string]> = [
+      ["color", "red", "color:red"],
+      ["background", "white", "background:white"],
+      ["backgroundColor", "white", "background-color:white"],
+      ["fontFamily", "serif", "font-family:serif"],
+      ["fontSize", 14, "font-size:14px"],
+      ["fontStyle", "italic", "font-style:italic"],
+      ["fontWeight", "bold", "font-weight:bold"],
+      ["fontVariant", "small-caps", "font-variant:small-caps"],
+      ["textAlign", "center", "text-align:center"],
+      ["text-align", "center", "text-align:center"],
+      ["textDecoration", "underline", "text-decoration:underline"],
+      ["textDecorationLine", "underline", "text-decoration-line:underline"],
+      ["textDecorationColor", "red", "text-decoration-color:red"],
+      ["textDecorationStyle", "wavy", "text-decoration-style:wavy"],
+      ["textTransform", "uppercase", "text-transform:uppercase"],
+      ["whiteSpace", "pre", "white-space:pre"],
+      ["wordBreak", "break-all", "word-break:break-all"],
+      ["overflowWrap", "anywhere", "overflow-wrap:anywhere"],
+      ["padding", "4px", "padding:4px"],
+      ["paddingTop", 4, "padding-top:4px"],
+      ["paddingRight", 4, "padding-right:4px"],
+      ["paddingBottom", 4, "padding-bottom:4px"],
+      ["paddingLeft", 4, "padding-left:4px"],
+      ["border", "1px solid gray", "border:1px solid gray"],
+      ["borderWidth", 1, "border-width:1px"],
+      ["borderStyle", "solid", "border-style:solid"],
+      ["borderColor", "gray", "border-color:gray"],
+      ["borderRadius", 4, "border-radius:4px"],
+      ["borderTop", "1px solid gray", "border-top:1px solid gray"],
+      ["borderRight", "1px solid gray", "border-right:1px solid gray"],
+      ["borderBottom", "1px solid gray", "border-bottom:1px solid gray"],
+      ["borderLeft", "1px solid gray", "border-left:1px solid gray"],
+      ["borderCollapse", "collapse", "border-collapse:collapse"],
+      ["width", "50%", "width:50%"],
+      ["minWidth", 10, "min-width:10px"],
+      ["maxWidth", 10, "max-width:10px"],
+      ["height", "300vh", "height:300vh"],
+      ["minHeight", 10, "min-height:10px"],
+      ["maxHeight", 10, "max-height:10px"],
+      ["listStyleType", "square", "list-style-type:square"],
+    ]
+    expect(kept.map(([name, value]) => styled({ [name]: value }))).toEqual(
+      kept.map(([, , written]) => `<span style="${written}">x</span>`),
     )
+    // Each that moves, layers or hides an element, or paints past its box.
+    const dropped = {
+      position: "relative",
+      top: "-200px",
+      left: 0,
+      inset: 0,
+      zIndex: 10,
+      margin: "-200px",
+      marginTop: "-200px",
+      transform: "translateY(-200px)",
+      translate: "0 -200px",
+      float: "left",
+      verticalAlign: "200px",
+      lineHeight: 0,
+      display: "none",
+      visibility: "hidden",
+      opacity: 0,
+      overflow: "hidden",
+      filter: "opacity(0)",
+      clipPath: "inset(50%)",
+      contentVisibility: "hidden",
+      outline: "2000px solid white",
+      boxShadow: "0 0 0 2000px white",
+      textShadow: "0 -200px 0 black",
+      textIndent: "-9999px",
+      WebkitTransform: "translateY(-200px)",
+      "--primary": "transparent",
+    }
+    expect(Object.entries(dropped).map(([name, value]) => styled({ [name]: value }))).toEqual(
+      Object.keys(dropped).map(() => "<span>x</span>"),
+    )
+    expect(styled({ ...dropped, color: "red" })).toBe('<span style="color:red">x</span>')
+  })
+
+  it("keeps no style on an element that holds a block, as what it holds would take it on", () => {
+    const shown = html(
+      root(
+        el(
+          "div",
+          { style: { color: "white", fontSize: 0 }, title: "kept" },
+          el(
+            "section",
+            { style: { color: "white" } },
+            {
+              type: "block",
+              index: 0,
+              children: [],
+            },
+          ),
+        ),
+        el("div", { style: { color: "red" } }, text("beside")),
+      ),
+      [block({ id: "deploy" })],
+    )
+    expect(shown).toContain('<div title="kept"><section>')
+    expect(shown).toContain('<div style="color:red">beside</div>')
   })
 
   it("drops a style that is not an object of strings and numbers", () => {
