@@ -8,7 +8,11 @@
  */
 import { Context, Effect, Layer } from "effect"
 import { VcsCredentials } from "@runbooks/core/services/VcsCredentials"
-import type { ForgeUser } from "@runbooks/core/services/ForgeClient"
+import type {
+  ForgeApiError,
+  ForgeClientShape,
+  ForgeUser,
+} from "@runbooks/core/services/ForgeClient"
 import type {
   CliValidation,
   DetectionResult,
@@ -24,7 +28,7 @@ import { FileSystem } from "@runbooks/core/services/FileSystem"
 import { ProcessSpawner, collectOutput } from "@runbooks/core/services/ProcessSpawner"
 import { GitHubClient } from "@runbooks/core/services/GitHubClient"
 import { GitLabClient } from "@runbooks/core/services/GitLabClient"
-import { GitHubApiError, GitLabApiError, VcsCliError } from "@runbooks/core/errors"
+import { VcsCliError } from "@runbooks/core/errors"
 import {
   detectEnvCredentials as detectGitHubEnvCredentials,
   detectCliCredentials as detectGitHubCliToken,
@@ -243,15 +247,19 @@ export const VcsCredentialsLive = Layer.effect(
 
     // --- Direct validation (one transport: global fetch via the clients) ---
 
-    const validateGitHubDirect = (token: string, host: string): Effect.Effect<DirectValidation> =>
-      githubClient.validateToken(token, host).pipe(
+    const validateWith = (
+      client: ForgeClientShape<ForgeApiError>,
+      token: string,
+      host: string,
+    ): Effect.Effect<DirectValidation> =>
+      client.validateToken(token, host).pipe(
         Effect.map((v): DirectValidation => ({
           ok: true,
           user: v.user,
           scopes: v.scopes,
           expiresAt: v.expiresAt,
         })),
-        Effect.catch((err: GitHubApiError) =>
+        Effect.catch((err) =>
           Effect.succeed<DirectValidation>({
             ok: false,
             status: err.status,
@@ -261,23 +269,11 @@ export const VcsCredentialsLive = Layer.effect(
         ),
       )
 
-    const validateGitLabDirect = (token: string, host: string): Effect.Effect<DirectValidation> =>
-      gitlabClient.validateToken(token, normalizeGitLabBaseUrl(host)).pipe(
-        Effect.map((v): DirectValidation => ({
-          ok: true,
-          user: v.user,
-          scopes: v.scopes,
-          expiresAt: v.expiresAt,
-        })),
-        Effect.catch((err: GitLabApiError) =>
-          Effect.succeed<DirectValidation>({
-            ok: false,
-            status: err.status,
-            kind: err.kind,
-            message: err.message,
-          }),
-        ),
-      )
+    const validateGitHubDirect = (token: string, host: string) =>
+      validateWith(githubClient, token, host)
+
+    const validateGitLabDirect = (token: string, host: string) =>
+      validateWith(gitlabClient, token, normalizeGitLabBaseUrl(host))
 
     // --- Detection legs -----------------------------------------
 
