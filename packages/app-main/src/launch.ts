@@ -16,6 +16,12 @@
  *   serves the page only once that open is done. A page that asks before then
  *   waits in main's queue (`ipcServer.ts`), and `ListSessions` finds the
  *   session.
+ * - It asks with `LaunchRunbook`, which records the folder the launch came
+ *   from (`Launch.launchedFrom`) in the session. A launch that names no
+ *   runbook resumes the session last used of those launched from its folder,
+ *   or of all of them from none (the dock, a shortcut, the home folder). When
+ *   there is none, the page shows its welcome screen. File > Open Runbook...
+ *   came from no folder, and the session keeps its own.
  * - It opens in the watch mode the command line's flags ask for
  *   (`watchModeOf`), as does each runbook a later launch names: the flags are
  *   read only when they start the app, as the old app's were, so a later
@@ -29,7 +35,10 @@
  *   app, which opens them one at a time once the first is open. Each that
  *   opens is shown (`Launches.show`): main reloads the page, and the page
  *   shows the session the engine opened last. One that doesn't open leaves
- *   the page as it is, and its line goes to this app's standard error.
+ *   the page as it is, and its line goes to this app's standard error. A
+ *   later launch that names no runbook resumes one only from a folder, and
+ *   one already open is not shown again, as today's app does
+ *   (electron/main/launch-session.ts `planSecondLaunch`).
  */
 import path from "node:path"
 import { Cause, Effect, Queue } from "effect"
@@ -142,8 +151,15 @@ export const findLaunchRunbook = (
 
 /** What a launch gives: the argument, and the folder it was started in. */
 export interface Launch {
-  readonly argument: string
+  /** The runbook it names; absent, it resumes the session last launched from `launchedFrom`. */
+  readonly argument?: string
   readonly startedIn: string | undefined
+  /**
+   * The folder the sessions know the launch came from (`launchFolder`):
+   * absent for one the desktop starts the app in, or File > Open
+   * Runbook….
+   */
+  readonly launchedFrom?: string
   /**
    * Opens in place of the runbook the window shows, as File > Open
    * Runbook… does: once it opens, the session a person opened last
@@ -164,6 +180,14 @@ export const makeLaterLaunches = (): Effect.Effect<Queue.Queue<Launch>> =>
 const shownArgument = (argument: string): string =>
   isRemoteSource(argument) ? redactSourceCredentials(argument) : argument
 
+/** What `launch` opens, as a line shows it. */
+const shownLaunch = ({ argument, launchedFrom }: Launch): string => {
+  if (argument !== undefined) return shownArgument(argument)
+  return launchedFrom === undefined
+    ? "the last session"
+    : `the session last launched from ${launchedFrom}`
+}
+
 /**
  * Puts `launch` in `later` to open, or says on `log` that it can't when
  * `MAX_WAITING_LAUNCHES` already wait.
@@ -176,7 +200,7 @@ export function waitToOpen(
   if (Queue.offerUnsafe(later, launch)) return
   log(
     redactSecrets(
-      `Runbooks could not open ${shownArgument(launch.argument)}: ${MAX_WAITING_LAUNCHES} launches already wait to open. Launch it again once they have.`,
+      `Runbooks could not open ${shownLaunch(launch)}: ${MAX_WAITING_LAUNCHES} launches already wait to open. Launch it again once they have.`,
     ),
   )
 }
@@ -242,40 +266,54 @@ export interface Launches {
   readonly show: () => void
 }
 
+/** The runbook file `argument` names, a remote source's cloned into `clones`. */
+const runbookOf = (argument: string, startedIn: string | undefined, clones: string) =>
+  isRemoteSource(argument)
+    ? resolveRemoteRunbook(argument, clones)
+    : findLaunchRunbook(argument, startedIn)
+
 /**
- * Opens the runbook `launch` names, as the person who launched the app, on
- * the engine in context, in the app's watch mode (`Launches.watch`), and
- * succeeds with whether it opened. A remote
+ * Opens what `launch` asks for, as the person who launched the app, on the
+ * engine in context, in the app's watch mode (`Launches.watch`), and
+ * succeeds with whether it opened a session that wasn't open. A remote
  * source is cloned into `clones` first. What kept it from opening goes to
  * `log`: a line for the runbook, then one for each error the engine found
  * in it. When the engine fails instead of answering, as a runbook nested
  * deep enough to overflow its stack makes it, that is one line too, and
- * main still serves the page.
+ * main still serves the page. Nothing to resume is no line: the page shows
+ * its welcome screen.
  */
 const openLaunch = (
   launch: Launch,
   { clones, log, watch }: Launches,
 ): Effect.Effect<boolean, never, EngineServed | FileSystem | RemoteServices> => {
   const say = (line: string) => log(redactSecrets(line))
-  const remote = isRemoteSource(launch.argument)
-  const shown = shownArgument(launch.argument)
+  const { argument, launchedFrom } = launch
+  const shown = shownLaunch(launch)
   return Effect.gen(function* () {
-    const runbook = remote
-      ? yield* resolveRemoteRunbook(launch.argument, clones)
-      : yield* findLaunchRunbook(launch.argument, launch.startedIn)
+    const runbook =
+      argument === undefined ? undefined : yield* runbookOf(argument, launch.startedIn, clones)
     const client = yield* makeInProcessClient("person")
-    const replaced =
-      launch.inPlace === true ? shownSession(yield* client.ListSessions()) : undefined
-    const result = yield* client.OpenSession({ path: runbook, watch })
+    const listed = yield* client.ListSessions()
+    const replaced = launch.inPlace === true ? shownSession(listed) : undefined
+    const result = yield* client.LaunchRunbook({
+      ...(runbook === undefined ? {} : { path: runbook }),
+      ...(launchedFrom === undefined ? {} : { launchedFrom }),
+      watch,
+    })
+    if (result._tag === "NothingToResume") return false
     if (result._tag === "Opened") {
       if (replaced !== undefined)
         yield* client
           .CloseSession({ session: replaced.session })
           // Closed meanwhile: nothing is left to close.
           .pipe(Effect.catchTag("UnknownSession", () => Effect.void))
-      return true
+      // One open already is the page's to show as it is.
+      return !listed.some(({ session }) => session === result.session.session)
     }
-    say(`Runbooks could not open ${remote ? shown : runbook}:`)
+    say(
+      `Runbooks could not open ${argument === undefined || isRemoteSource(argument) ? shown : runbook}:`,
+    )
     for (const error of result.errors) {
       const { file, span } = error.location
       say(`  ${file}:${span.start.line}:${span.start.column}: ${error.message}`)

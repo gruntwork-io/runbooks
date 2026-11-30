@@ -583,10 +583,10 @@ const noCredentials = Layer.succeed(VcsCredentials, {
 
 /**
  * The engine a launch's runbook opens on, over the test's user data folder,
- * with what cloning takes. `openSession`, given last, takes the place of the
- * engine's own handler.
+ * with what cloning takes. `launchRunbook`, given last, takes the place of
+ * the engine's own handler.
  */
-const launchEngine = (openSession?: Layer.Layer<Rpc.Handler<"OpenSession">>) => {
+const launchEngine = (launchRunbook?: Layer.Layer<Rpc.Handler<"LaunchRunbook">>) => {
   const engine = Layer.mergeAll(
     appEngine({
       boilerplate: {
@@ -611,14 +611,14 @@ const launchEngine = (openSession?: Layer.Layer<Rpc.Handler<"OpenSession">>) => 
     ProcessEnvironmentLive,
     noCredentials,
   )
-  return openSession === undefined ? engine : Layer.merge(engine, openSession)
+  return launchRunbook === undefined ? engine : Layer.merge(engine, launchRunbook)
 }
 
-/** An `OpenSession` that keeps each payload main sends in `asked`, and opens nothing. */
-const recordingOpens = (asked: unknown[]) =>
-  EngineProtocol.toLayerHandler("OpenSession", (payload) => {
+/** A `LaunchRunbook` that keeps each payload main sends in `asked`, and opens nothing. */
+const recordingLaunches = (asked: unknown[]) =>
+  EngineProtocol.toLayerHandler("LaunchRunbook", (payload) => {
     asked.push(payload)
-    return Effect.fail(new RunbookUnreadable({ path: payload.path, message: "recorded" }))
+    return Effect.fail(new RunbookUnreadable({ path: payload.path ?? "", message: "recorded" }))
   })
 
 /**
@@ -646,8 +646,9 @@ describe("a runbook the launch names", () => {
    */
   const listFirst = (
     argument: string,
-    openSession?: Layer.Layer<Rpc.Handler<"OpenSession">>,
+    launchRunbook?: Layer.Layer<Rpc.Handler<"LaunchRunbook">>,
     watch?: WatchMode,
+    launchedFrom?: string,
   ) =>
     Effect.runPromise(
       Effect.scoped(
@@ -664,8 +665,17 @@ describe("a runbook the launch names", () => {
           const later = yield* makeLaterLaunches()
           yield* serveLaunch(
             protocol,
-            launchesOf({ argument, startedIn: folder }, later, [], watch),
-          ).pipe(Effect.provide(launchEngine(openSession)), Effect.forkScoped)
+            launchesOf(
+              {
+                argument,
+                startedIn: folder,
+                ...(launchedFrom === undefined ? {} : { launchedFrom }),
+              },
+              later,
+              [],
+              watch,
+            ),
+          ).pipe(Effect.provide(launchEngine(launchRunbook)), Effect.forkScoped)
           return yield* Fiber.join(listed)
         }),
       ),
@@ -681,10 +691,18 @@ describe("a runbook the launch names", () => {
     "opens in the watch mode the app's command line asks for: %s",
     async (watch) => {
       const asked: unknown[] = []
-      await listFirst(FIXTURE, recordingOpens(asked), watch)
+      await listFirst(FIXTURE, recordingLaunches(asked), watch)
       expect(asked).toEqual([{ path: path.join(FIXTURE, "runbook.mdx"), watch }])
     },
   )
+
+  it("asks the engine to record the folder it was launched from, for a launch there with no runbook to resume", async () => {
+    const asked: unknown[] = []
+    await listFirst(FIXTURE, recordingLaunches(asked), "notice", "/work/infra")
+    expect(asked).toEqual([
+      { path: path.join(FIXTURE, "runbook.mdx"), launchedFrom: "/work/infra", watch: "notice" },
+    ])
+  })
 
   it("is not open when the engine refuses it, and main logs each error with its line", async () => {
     const runbook = path.join(folder, "refused.mdx")
@@ -698,7 +716,7 @@ describe("a runbook the launch names", () => {
 
   it("is not open when the engine fails opening it, and main says so and serves the page", async () => {
     // As a runbook nested deep enough to overflow the engine's stack does.
-    const dies = EngineProtocol.toLayerHandler("OpenSession", () =>
+    const dies = EngineProtocol.toLayerHandler("LaunchRunbook", () =>
       Effect.die(new RangeError("Maximum call stack size exceeded")),
     )
     const sessions = await listFirst(FIXTURE, dies)
@@ -721,7 +739,7 @@ describe("a runbook the launch names", () => {
   it("names no token the engine's failure holds", async () => {
     // Assembled at runtime so no credential-shaped literal sits in the source.
     const token = "ghp_" + "a".repeat(36)
-    const dies = EngineProtocol.toLayerHandler("OpenSession", () =>
+    const dies = EngineProtocol.toLayerHandler("LaunchRunbook", () =>
       Effect.die(new Error(`the engine read ${token}`)),
     )
     const sessions = await listFirst(FIXTURE, dies)
@@ -760,7 +778,7 @@ describe("a runbook a later launch names", () => {
     first: string | undefined,
     later: ReadonlyArray<Launch>,
     done: (shown: ReadonlyArray<string>) => boolean,
-    openSession?: Layer.Layer<Rpc.Handler<"OpenSession">>,
+    launchRunbook?: Layer.Layer<Rpc.Handler<"LaunchRunbook">>,
     watch?: WatchMode,
   ) =>
     Effect.runPromise(
@@ -783,7 +801,7 @@ describe("a runbook a later launch names", () => {
           )
           for (const launch of later) waitToOpen(waiting, launch, launches.log)
           yield* serveLaunch(protocol, launches).pipe(
-            Effect.provide(launchEngine(openSession)),
+            Effect.provide(launchEngine(launchRunbook)),
             Effect.forkScoped,
           )
           yield* until(() => done(shown))
@@ -819,7 +837,7 @@ describe("a runbook a later launch names", () => {
       FIXTURE,
       [{ argument: one, startedIn: folder }],
       () => logged.length === 2,
-      recordingOpens(asked),
+      recordingLaunches(asked),
       "runbook",
     )
     expect(asked).toEqual([
@@ -933,6 +951,91 @@ describe("a runbook a later launch names", () => {
       `Runbooks could not open https://github.com/acme/runbooks/tree/main/walk: ${MAX_WAITING_LAUNCHES} launches already wait to open. Launch it again once they have.`,
     ])
     expect(await Effect.runPromise(Queue.size(waiting))).toBe(MAX_WAITING_LAUNCHES)
+  })
+})
+
+describe("a launch that names no runbook", () => {
+  /**
+   * One start of the app over the test's user data folder: serves `first`,
+   * puts each of `later` in line, waits until main has shown `shows` of
+   * them, and returns the sessions the page lists, each time main showed
+   * one, and what it logged.
+   */
+  const startApp = (first: Launch, later: ReadonlyArray<Launch> = [], shows = 0) =>
+    Effect.runPromise(
+      Effect.scoped(
+        Effect.gen(function* () {
+          const protocol = yield* makeIpcServerProtocol({
+            contents,
+            page: PAGE,
+            log: (line) => logged.push(line),
+          })
+          contents.navigate()
+          const client = yield* pageClient()
+          const waiting = yield* makeLaterLaunches()
+          const shown: string[] = []
+          const launches = launchesOf(first, waiting, shown)
+          for (const launch of later) waitToOpen(waiting, launch, launches.log)
+          yield* serveLaunch(protocol, launches).pipe(
+            Effect.provide(launchEngine()),
+            Effect.forkScoped,
+          )
+          yield* until(() => shown.length === shows)
+          yield* settle
+          const sessions = yield* client.ListSessions()
+          return { sessions: sessions.map(({ session, path: file }) => ({ session, file })), shown }
+        }),
+      ),
+    )
+  const one = () => {
+    const file = path.join(folder, "one.mdx")
+    writeFileSync(file, "# One\n")
+    return file
+  }
+  const fixture = path.join(FIXTURE, "runbook.mdx")
+
+  it("resumes the session last launched from its folder, in the next start of the app, or the last of all from none", async () => {
+    const launched = await startApp({
+      argument: FIXTURE,
+      startedIn: folder,
+      launchedFrom: "/work/infra",
+    })
+    expect(launched.sessions.map(({ file }) => file)).toEqual([fixture])
+    const again = await startApp({ startedIn: folder, launchedFrom: "/work/infra" })
+    const fromDock = await startApp({ startedIn: folder })
+    expect(again.sessions).toEqual(launched.sessions)
+    expect(fromDock.sessions).toEqual(launched.sessions)
+    expect(logged).toEqual([])
+  })
+
+  it("shows the welcome screen, and says nothing, when no session was launched from its folder", async () => {
+    await startApp({ argument: FIXTURE, startedIn: folder, launchedFrom: "/work/infra" })
+    const { sessions } = await startApp({ startedIn: folder, launchedFrom: "/work/elsewhere" })
+    expect(sessions).toEqual([])
+    expect(logged).toEqual([])
+  })
+
+  it("resumes, for a later launch, the session launched from its folder and shows it, and leaves one already open as it is", async () => {
+    const other = one()
+    const before = await startApp(
+      { argument: FIXTURE, startedIn: folder, launchedFrom: "/work/infra" },
+      [{ argument: other, startedIn: folder, launchedFrom: "/work/app" }],
+      1,
+    )
+    const [infra, app] = before.sessions
+    if (infra === undefined || app === undefined)
+      throw new Error("The first start opened two runbooks.")
+    const { sessions, shown } = await startApp(
+      { argument: other, startedIn: folder, launchedFrom: "/work/app" },
+      [
+        { startedIn: folder, launchedFrom: "/work/app" },
+        { startedIn: folder, launchedFrom: "/work/infra" },
+      ],
+      1,
+    )
+    expect(sessions).toEqual([app, infra])
+    expect(shown).toEqual(["shown"])
+    expect(logged).toEqual([])
   })
 })
 

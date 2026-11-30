@@ -137,6 +137,7 @@ import { startUpdater } from "./system/updater.ts"
 import { appBoilerplate } from "./vendoredBoilerplate.ts"
 import { appTrash, testTrashFolderOn } from "./sessions/trash.ts"
 import { SESSIONS_MENU } from "./sessions/menu.ts"
+import { desktopFolders, launchFolder } from "./sessions/launchFolder.ts"
 
 /** The repository's version, set by the build (electron.vite.app.config.ts). */
 declare const __RUNBOOKS_VERSION__: string
@@ -234,12 +235,13 @@ protocol.registerSchemesAsPrivileged([
  * One app per user data folder, whose lock Chromium keeps in it. A second
  * launch on the folder hands its arguments and folder to the first and
  * quits. The first focuses its window, and puts the runbook they name, if
- * any, in line to open (`launch.ts`).
+ * any, in line to open (`launch.ts`). One that names none resumes the
+ * session last launched from its folder, if it has one.
  */
 const firstInstance = app.requestSingleInstanceLock()
 if (!firstInstance) app.quit()
 
-/** The runbook the command line names, if any. */
+/** The runbook the command line names, or, naming none, the session it resumes. */
 const launch = launched(process.argv, startedIn())
 
 /** The runbooks later launches name, waiting to open. */
@@ -254,7 +256,9 @@ app.on("second-instance", (_event, argv, workingDirectory) => {
   // A folder that is not absolute names nothing: a relative argument then
   // names nothing, rather than a runbook in this app's folder.
   const later = launched(argv, path.isAbsolute(workingDirectory) ? workingDirectory : undefined)
-  if (later !== undefined) waitToOpen(laterLaunches, later, (line) => console.error(line))
+  // From no folder, the window, focused, already shows a session or the welcome screen.
+  if (later.argument !== undefined || later.launchedFrom !== undefined)
+    waitToOpen(laterLaunches, later, (line) => console.error(line))
 })
 
 // A desktop launch's scripts get the login shell profile's variables and
@@ -514,10 +518,15 @@ if (firstInstance)
       app.exit(1)
     })
 
-/** The runbook `argv` names, if any, with the folder its launch started in. */
-function launched(argv: ReadonlyArray<string>, folder: string | undefined): Launch | undefined {
+/** The runbook `argv` names, if any, with the folder its launch started in, and the sessions' name for it. */
+function launched(argv: ReadonlyArray<string>, folder: string | undefined): Launch {
   const argument = launchArgument(argv, process.defaultApp === true)
-  return argument === undefined ? undefined : { argument, startedIn: folder }
+  const launchedFrom = launchFolder(folder, desktopFolders())
+  return {
+    ...(argument === undefined ? {} : { argument }),
+    startedIn: folder,
+    ...(launchedFrom === undefined ? {} : { launchedFrom }),
+  }
 }
 
 /** The folder the app was started in, which `process.cwd()` can't read once it is deleted. */
