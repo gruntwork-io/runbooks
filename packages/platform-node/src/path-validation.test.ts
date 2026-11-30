@@ -1,5 +1,13 @@
 import { describe, it, expect, beforeAll, afterAll } from "bun:test"
-import { existsSync, mkdtempSync, mkdirSync, writeFileSync, symlinkSync, rmSync } from "node:fs"
+import {
+  existsSync,
+  mkdtempSync,
+  mkdirSync,
+  realpathSync,
+  writeFileSync,
+  symlinkSync,
+  rmSync,
+} from "node:fs"
 import { tmpdir } from "node:os"
 import path from "node:path"
 import { isContainedIn } from "@runbooks/core/path-validation"
@@ -173,6 +181,36 @@ describe("isContainedInReal", () => {
     const seg = "x".repeat(120)
     symlinkSync(path.join(outside, "long-ghost.txt"), path.join(container, "long-alias", seg))
     expect(await isContainedInReal(path.join(container, "long-alias", seg), container)).toBe(false)
+  })
+
+  // Bun's realpath on macOS takes a `\` in a name for a separator: on
+  // `a\b` it fails, or, when `a/b` exists, gives `a/b`. Its lstat and
+  // readlink take the name as it is, and so does the walk.
+  describe("a link whose name holds a backslash", () => {
+    beforeAll(() => {
+      mkdirSync(path.join(container, "bs", "a"), { recursive: true })
+      writeFileSync(path.join(container, "bs", "a", "b"), "the a/b file")
+      symlinkSync(path.join(outside, "secret.txt"), path.join(container, "bs", "a\\b"))
+      symlinkSync(path.join(outside, "secret.txt"), path.join(container, "bs", "c\\d"))
+      symlinkSync(path.join(container, "real.txt"), path.join(container, "bs", "e\\f"))
+    })
+
+    it("is refused when it leads outside, whatever the runtime's realpath makes of the name", async () => {
+      expect(await isContainedInReal(path.join(container, "bs", "a\\b"), container)).toBe(false)
+      expect(await isContainedInReal(path.join(container, "bs", "c\\d"), container)).toBe(false)
+    })
+
+    it("inside, is allowed only where the runtime's realpath resolves the name: there and with none, it fails closed", async () => {
+      const link = path.join(container, "bs", "e\\f")
+      const resolves = (() => {
+        try {
+          return realpathSync(link) === realpathSync(path.join(container, "real.txt"))
+        } catch {
+          return false
+        }
+      })()
+      expect(await isContainedInReal(link, container)).toBe(resolves)
+    })
   })
 
   it("fails closed on a symlink cycle", async () => {
