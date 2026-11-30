@@ -1,0 +1,293 @@
+/**
+ * The window's commands: one list, which the command palette shows and
+ * runs, and the application menu runs by id (`WindowCommands.run`). Each
+ * package's commands are one entry in `COMMAND_SOURCES`, a function from
+ * what the window has now (`CommandWindow`) to its commands, so a package
+ * adds its own with one line here and a module of its own.
+ *
+ * A command is one of three:
+ *
+ * - an action (`Action`), which the palette closes to run; one the menus
+ *   run and the palette doesn't list is `unlisted`;
+ * - a list (`Choices`), which the palette opens in its place, as Jump to
+ *   section… lists the sections; with something typed, each choice that
+ *   matches shows in the palette's own list too, as "Jump to section ›
+ *   Verify";
+ * - a search (`Search`), the palette's last row while something is typed,
+ *   which runs on the text: what Find in page provides, as "findText".
+ */
+import {
+  BookMarked,
+  BookOpen,
+  Bug,
+  Hash,
+  ListChecks,
+  type LucideIcon,
+  Monitor,
+  Moon,
+  SquareTerminal,
+  Sun,
+} from "lucide-react"
+import type { EngineClient, Settings, SettingsChange } from "@runbooks/core/protocol"
+import type { PageMoves } from "../pages.tsx"
+import type { Section } from "./sections.ts"
+import { shortcutOf } from "./shortcut.ts"
+
+/** The palette's groups, in the order it shows them with nothing typed. */
+export const COMMAND_GROUPS = [
+  "Runbook",
+  "Navigate",
+  "Logs",
+  "Appearance",
+  "Certificates",
+  "Command line",
+  "Help",
+] as const
+export type CommandGroup = (typeof COMMAND_GROUPS)[number]
+
+interface Listed {
+  /** Unique among the window's commands, and stable: what a menu item runs. */
+  readonly id: string
+  readonly group: CommandGroup
+  readonly label: string
+  readonly icon: LucideIcon
+  /** Words a search matches besides the label. */
+  readonly keywords?: ReadonlyArray<string>
+}
+
+export interface Action extends Listed {
+  readonly _tag: "Action"
+  /** Its shortcut, as the platform shows it (`shortcutOf`). */
+  readonly shortcut?: string
+  /** The choice in force, of a set of them, as the theme is: the palette marks it. */
+  readonly current?: boolean
+  readonly disabled?: boolean
+  /** The menus run it, and the palette doesn't list it. */
+  readonly unlisted?: boolean
+  readonly run: () => void
+}
+
+export interface Choice {
+  /** Unique among its list's choices. */
+  readonly key: string
+  readonly label: string
+  /** How far in the palette sets it: 0 for none. */
+  readonly depth: number
+  readonly current?: boolean
+  readonly run: () => void
+}
+
+export interface Choices extends Listed {
+  readonly _tag: "Choices"
+  /** What a choice is, as "section": a typed search's row says it. */
+  readonly noun: string
+  /** The heading of the choices, as "Sections". */
+  readonly heading: string
+  /** How many there are, as "3 sections": the palette's row shows it. */
+  readonly count: string
+  /** What the palette says when none matches, as "No matching sections.". */
+  readonly empty: string
+  /** The word for Enter in the list, as "Jump". */
+  readonly verb: string
+  readonly choices: ReadonlyArray<Choice>
+}
+
+export interface Search {
+  readonly _tag: "Search"
+  readonly id: string
+  readonly icon: LucideIcon
+  /** The row's words before and after the text, in quotes: `Find "text" in page`. */
+  readonly before: string
+  readonly after: string
+  readonly run: (text: string) => void
+}
+
+export type PaletteCommand = Action | Choices | Search
+
+/** The runbook's places, as the palette moves to them: published by the runbook (`navigation.ts`). */
+export interface Navigation {
+  /** The sections on screen: outside every page, and on the page shown. */
+  readonly sections: ReadonlyArray<Section>
+  /** Scrolls the runbook to the heading of `section`. */
+  readonly jump: (section: Section) => void
+  /** The runbook's pages, when it has two or more. */
+  readonly pages: PageMoves | undefined
+}
+
+/** What the window has now, for its commands. */
+export interface CommandWindow {
+  readonly engine: EngineClient
+  /** As the engine streams them (`WatchSettings`). Absent until it has. */
+  readonly settings: Settings | undefined
+  /** Asks the engine to change the settings `changes` names (`ChangeSettings`). */
+  readonly changeSettings: (changes: SettingsChange) => void
+  /** The open runbook's. Absent while none is open. */
+  readonly navigation: Navigation | undefined
+  readonly setPalette: (open: boolean) => void
+  /** Opens the palette when it is closed, and closes it when it is open. */
+  readonly togglePalette: () => void
+  /** Opens `url`, an http or https URL, in the browser. */
+  readonly openInBrowser: (url: string) => void
+}
+
+/** A package's commands, as the window has them now. */
+export type CommandSource = (window: CommandWindow) => ReadonlyArray<PaletteCommand>
+
+// The same pages as the Help menu (electron/main/menu.ts).
+const DOCS_URL = "https://docs.gruntwork.io/runbooks"
+const ISSUES_URL = "https://github.com/gruntwork-io/runbooks/issues"
+
+/** The themes, as the palette offers them. Keywords are each theme's: a shared "dark mode" would make "dark" match all three. */
+const THEMES: ReadonlyArray<{
+  readonly value: Settings["theme"]
+  readonly name: string
+  readonly icon: LucideIcon
+  readonly keywords: ReadonlyArray<string>
+}> = [
+  { value: "light", name: "Light", icon: Sun, keywords: ["appearance", "light mode"] },
+  { value: "dark", name: "Dark", icon: Moon, keywords: ["appearance", "dark mode"] },
+  { value: "system", name: "System", icon: Monitor, keywords: ["appearance", "auto"] },
+]
+
+const INSTRUCTION_MODE_NAME = "Instruction mode"
+
+const capitalized = (word: string): string => word.charAt(0).toUpperCase() + word.slice(1)
+
+/** The palette's own: opening it, as View > Command Palette… does. */
+const windowCommands: CommandSource = (window) => [
+  {
+    _tag: "Action",
+    id: "commandPalette",
+    group: "Navigate",
+    label: "Command Palette…",
+    icon: SquareTerminal,
+    shortcut: shortcutOf("K"),
+    unlisted: true,
+    run: window.togglePalette,
+  },
+]
+
+/** Each section's label: its text, with " (2)", " (3)"… when an earlier one reads the same. */
+function sectionLabels(sections: ReadonlyArray<Section>): ReadonlyArray<string> {
+  const seen = new Map<string, number>()
+  return sections.map(({ text }) => {
+    const count = (seen.get(text) ?? 0) + 1
+    seen.set(text, count)
+    return count > 1 ? `${text} (${count})` : text
+  })
+}
+
+/** Go to a page, when the runbook has two or more, and Jump to section, when it has any. */
+const navigationCommands: CommandSource = ({ navigation }) => {
+  if (navigation === undefined) return []
+  const { pages, sections, jump } = navigation
+  const commands: PaletteCommand[] = []
+  if (pages !== undefined)
+    commands.push({
+      _tag: "Choices",
+      id: "goToPage",
+      group: "Navigate",
+      label: `Go to ${pages.noun}…`,
+      icon: BookMarked,
+      keywords: ["page", "contents", "table of contents"],
+      noun: pages.noun,
+      heading: `${capitalized(pages.noun)}s`,
+      count: `${pages.names.length} ${pages.noun}s`,
+      empty: `No matching ${pages.noun}s.`,
+      verb: "Go",
+      choices: pages.names.map((name, page) => ({
+        key: String(page),
+        label: `${page + 1}. ${name}`,
+        depth: 0,
+        current: page === pages.current,
+        run: () => pages.goTo(page),
+      })),
+    })
+  if (sections.length > 0) {
+    const labels = sectionLabels(sections)
+    const top = Math.min(...sections.map(({ level }) => level))
+    commands.push({
+      _tag: "Choices",
+      id: "jumpToSection",
+      group: "Navigate",
+      label: "Jump to section…",
+      icon: Hash,
+      keywords: ["heading", "go to", "outline"],
+      noun: "section",
+      heading: "Sections",
+      count: sections.length === 1 ? "1 section" : `${sections.length} sections`,
+      empty: "No matching sections.",
+      verb: "Jump",
+      choices: sections.map((section, place) => ({
+        key: section.id,
+        label: labels[place] ?? section.text,
+        depth: section.level - top,
+        run: () => jump(section),
+      })),
+    })
+  }
+  return commands
+}
+
+/** The theme, and instruction mode, which are settings. */
+const appearanceCommands: CommandSource = ({ settings, changeSettings }) => [
+  ...THEMES.map(({ value, name, icon, keywords }): Action => ({
+    _tag: "Action",
+    id: `theme${name}`,
+    group: "Appearance",
+    label: `Theme: ${name}`,
+    icon,
+    keywords,
+    current: settings?.theme === value,
+    run: () => changeSettings({ theme: value }),
+  })),
+  {
+    _tag: "Action",
+    id: "instructionMode",
+    group: "Appearance",
+    label: `${settings?.instructionMode === true ? "Turn off" : "Turn on"} ${INSTRUCTION_MODE_NAME}`,
+    icon: ListChecks,
+    keywords: ["mode", "interactive", "copy"],
+    // Until the settings are read, which way it turns is unknown.
+    disabled: settings === undefined,
+    run: () => changeSettings({ instructionMode: settings?.instructionMode !== true }),
+  },
+]
+
+const helpCommands: CommandSource = ({ openInBrowser }) => [
+  {
+    _tag: "Action",
+    id: "documentation",
+    group: "Help",
+    label: "Open documentation",
+    icon: BookOpen,
+    keywords: ["help", "learn", "guide"],
+    run: () => openInBrowser(DOCS_URL),
+  },
+  {
+    _tag: "Action",
+    id: "reportIssue",
+    group: "Help",
+    label: "Report an issue",
+    icon: Bug,
+    keywords: ["bug", "feedback", "github"],
+    run: () => openInBrowser(ISSUES_URL),
+  },
+]
+
+/**
+ * The window's commands, by package, in the order the palette lists each
+ * group's. A package adds its commands here, with one entry.
+ */
+export const COMMAND_SOURCES: ReadonlyArray<CommandSource> = [
+  windowCommands,
+  navigationCommands,
+  appearanceCommands,
+  helpCommands,
+]
+
+/** Every command the window has now, from `sources`. */
+export const commandsOf = (
+  window: CommandWindow,
+  sources: ReadonlyArray<CommandSource> = COMMAND_SOURCES,
+): ReadonlyArray<PaletteCommand> => sources.flatMap((source) => source(window))

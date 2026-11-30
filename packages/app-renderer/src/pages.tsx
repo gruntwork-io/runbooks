@@ -101,6 +101,23 @@ interface Entry {
   readonly total: number
 }
 
+/**
+ * The runbook's pages, for a move to one by its number, as the command
+ * palette's Go to page makes (`palette/commands.ts`).
+ */
+export interface PageMoves {
+  /** The page shown's noun, as "chapter". */
+  readonly noun: string
+  /** Each page's name, as the bar shows it, in order. */
+  readonly names: ReadonlyArray<string>
+  /** The number of the page shown, from 0. */
+  readonly current: number
+  /** The place in `DocumentView.blocks` of the page shown's block. */
+  readonly shown: number
+  /** Shows page `page`, as Contents does. */
+  readonly goTo: (page: number) => void
+}
+
 /** `noun` as it starts a sentence. */
 const capitalized = (noun: string): string => noun.charAt(0).toUpperCase() + noun.slice(1)
 
@@ -133,9 +150,10 @@ function showIn(at: (next: At) => void, id: string, position: ScrollLogicalPosit
 
 /**
  * The runbook's pages for the window: `pages`, what a link sees of them,
- * for the page's context; `draw`, for the walk (`Markdown.page`), absent
- * when the runbook has fewer than two; and `onClick`, for the runbook's
- * box, which shows the page a fragment link goes to.
+ * for the page's context; `draw`, for the walk (`Markdown.page`), and
+ * `moves`, for the command palette, each absent when the runbook has fewer
+ * than two; and `onClick`, for the runbook's box, which shows the page a
+ * fragment link goes to.
  */
 export function usePages(document: Pick<DocumentView, "tree" | "blocks">) {
   const pages = pagesOf(document)
@@ -223,7 +241,19 @@ export function usePages(document: Pick<DocumentView, "tree" | "blocks">) {
     if (linked.show(id, "start")) event.preventDefault()
   }
 
-  return { pages: linked, draw: paged ? draw : undefined, onClick }
+  const shown = pages[current]
+  const moves: PageMoves | undefined =
+    paged && shown !== undefined
+      ? {
+          noun: shown.noun,
+          names: entries.map(({ name }) => name),
+          current,
+          shown: shown.index,
+          goTo,
+        }
+      : undefined
+
+  return { pages: linked, draw: paged ? draw : undefined, moves, onClick }
 }
 
 /** A page: hidden unless it is the one shown, and focused when a move shows it. */

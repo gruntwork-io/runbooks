@@ -1,11 +1,13 @@
 /**
- * The window: the app's header, and the runbook of the session the engine
- * opened last, or a welcome screen when none is open. Main opens a runbook
- * the command line names before it answers the page
- * (packages/app-main/src/launch.ts), so `ListSessions` finds it. A later
- * launch's runbook opens while the page is up, and main then reloads it.
- * Agent access shows over either (agentAccess/). Each window command main
- * sends, the window runs with `runWindowCommand` (`system/windowCommands.ts`).
+ * The window: the app's header, the runbook of the session the engine
+ * opened last, or a welcome screen when none is open, and the command
+ * palette (`palette/`), which Cmd+K on macOS and Ctrl+K elsewhere opens
+ * and closes. Main opens a runbook the command line names before it
+ * answers the page (packages/app-main/src/launch.ts), so `ListSessions`
+ * finds it. A later launch's runbook opens while the page is up, and main
+ * then reloads it. Agent access shows over either (agentAccess/). Each
+ * window command main sends, the window runs with `runWindowCommand`
+ * (`system/windowCommands.ts`).
  */
 import { Effect } from "effect"
 import { useEffect, useState } from "react"
@@ -23,6 +25,9 @@ import { FollowingContext, followingOf } from "./following.ts"
 import { catchUnlessInterrupted, failureLines } from "./defect.ts"
 import { FindBar } from "./find/findBar.tsx"
 import { FIND_IGNORE } from "./find/matches.ts"
+import { CommandPalette } from "./palette/palette.tsx"
+import { useShortcut } from "./palette/shortcut.ts"
+import { type WindowCommands, WindowCommandsContext } from "./palette/windowCommands.ts"
 import { Runbook } from "./runbook.tsx"
 import { followWindowCommands } from "./system/windowCommands.ts"
 import { Welcome } from "./welcome.tsx"
@@ -67,10 +72,13 @@ export const ask = (engine: EngineClient): Effect.Effect<Shown> =>
 export function App({
   engine,
   runWindowCommand,
+  commands,
 }: {
   readonly engine: EngineClient
   /** Runs a window command main sends: the command palette's lookup of its action. */
   readonly runWindowCommand: (command: WindowCommand) => void
+  /** The window's commands, which the application menu runs too (`WindowCommands.run`). */
+  readonly commands: WindowCommands
 }) {
   const [shown, setShown] = useState<Shown>({ _tag: "Asking" })
   const [agentAccess] = useState(() => agentAccessOf(engine))
@@ -84,17 +92,22 @@ export function App({
     const fiber = Effect.runFork(followWindowCommands(engine, runWindowCommand))
     return () => fiber.interruptUnsafe()
   }, [engine, runWindowCommand])
+  useEffect(() => commands.follow(), [commands])
+  useShortcut("K", () => commands.run("commandPalette"))
   return (
-    <div className="app">
-      <header className="app-header" {...FIND_IGNORE}>
-        Runbooks
-      </header>
-      <main className="app-main">
-        <Content engine={engine} shown={shown} />
-      </main>
-      <FindBar />
-      <AgentAccess control={agentAccess} />
-    </div>
+    <WindowCommandsContext value={commands}>
+      <div className="app">
+        <header className="app-header" {...FIND_IGNORE}>
+          Runbooks
+        </header>
+        <main className="app-main">
+          <Content engine={engine} shown={shown} />
+        </main>
+        <FindBar />
+        <AgentAccess control={agentAccess} />
+        <CommandPalette commands={commands} />
+      </div>
+    </WindowCommandsContext>
   )
 }
 

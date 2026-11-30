@@ -1,0 +1,95 @@
+/**
+ * The window's commands for the page: whether the command palette is
+ * open, the settings as the engine streams them, the open runbook's
+ * places, and `run`, which runs a command by its id, as the application
+ * menu does (View > Command Palette… runs "commandPalette").
+ * The page makes one (`main.tsx`) and the window draws from it (`app.tsx`).
+ */
+import { Effect } from "effect"
+import { createContext } from "react"
+import type { EngineClient, Settings } from "@runbooks/core/protocol"
+import { catchUnlessInterrupted } from "../defect.ts"
+import { followSettings, makeSettingsStore, type SettingsStore } from "../settings.ts"
+import { makeStore, type Store } from "../store.ts"
+import {
+  COMMAND_SOURCES,
+  type CommandSource,
+  type CommandWindow,
+  commandsOf,
+  type Navigation,
+  type PaletteCommand,
+} from "./commands.ts"
+
+export interface WindowCommands {
+  /** Whether the command palette is open. */
+  readonly palette: Store<boolean>
+  readonly setPalette: (open: boolean) => void
+  readonly settings: SettingsStore
+  /** The open runbook's places. Absent while none is open. */
+  readonly navigation: Store<Navigation | undefined>
+  readonly setNavigation: (navigation: Navigation | undefined) => void
+  /** What the window has now, for its commands. */
+  readonly now: () => CommandWindow
+  /** The window's commands, given what it has now. */
+  readonly commands: (now: CommandWindow) => ReadonlyArray<PaletteCommand>
+  /**
+   * Runs the action whose id is `id`, if the window has it now, and says
+   * whether it did. A list or a search runs only in the palette.
+   */
+  readonly run: (id: string) => boolean
+  /** Follows the settings until the function it returns is called. */
+  readonly follow: () => () => void
+}
+
+/**
+ * The commands of a window whose engine is `engine`, with the palette
+ * closed, from `sources`.
+ */
+export function makeWindowCommands(
+  engine: EngineClient,
+  sources: ReadonlyArray<CommandSource> = COMMAND_SOURCES,
+): WindowCommands {
+  const palette = makeStore(false)
+  const settings = makeSettingsStore(undefined)
+  const navigation = makeStore<Navigation | undefined>(undefined)
+  const now = (): CommandWindow => ({
+    engine,
+    settings: settings.get(),
+    changeSettings: (changes) => {
+      // Refused (Forbidden, SettingsNotSaved, a settings file it can't
+      // replace), unanswered or failed, the settings stay as they are, as
+      // a hidden note's do (hidden.ts).
+      Effect.runFork(
+        engine.ChangeSettings({ changes }).pipe(catchUnlessInterrupted(() => Effect.void)),
+      )
+    },
+    navigation: navigation.get(),
+    setPalette: palette.set,
+    togglePalette: () => palette.set(!palette.get()),
+    // Main opens it in the browser, and the window stays (main.ts's window open handler).
+    openInBrowser: (url) => void globalThis.window.open(url),
+  })
+  const commands = (window: CommandWindow) => commandsOf(window, sources)
+  return {
+    palette,
+    setPalette: palette.set,
+    settings,
+    navigation,
+    setNavigation: navigation.set,
+    now,
+    commands,
+    run: (id) => {
+      const found = commands(now()).find((command) => command.id === id)
+      if (found?._tag !== "Action" || found.disabled === true) return false
+      found.run()
+      return true
+    },
+    follow: () => {
+      const fiber = Effect.runFork(followSettings(engine, (next: Settings) => settings.set(next)))
+      return () => fiber.interruptUnsafe()
+    },
+  }
+}
+
+/** The window's commands. Without them, as in a test of the runbook alone, the runbook publishes no places. */
+export const WindowCommandsContext = createContext<WindowCommands | undefined>(undefined)
