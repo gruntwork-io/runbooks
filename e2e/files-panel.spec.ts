@@ -12,9 +12,8 @@
  * The tests pin what the panel shows the person: the generated file tree
  * and how it matches the folder on disk, a changed repository file's diff,
  * the list of changed files, switching between the repository and the
- * generated files, and the divider between the runbook and the panel. The
- * marks on generated files changed since the person last reviewed them
- * come with the review marks.
+ * generated files, the marks on generated files changed since the person
+ * last reviewed them, and the divider between the runbook and the panel.
  * No network, no credentials: git runs with a sandboxed HOME and
  * GIT_CONFIG_GLOBAL/SYSTEM=/dev/null.
  *
@@ -445,6 +444,76 @@ test("a registered repository shows in the panel, and the panel switches between
   await repository.click()
   await expect(treeItem(page, "main.tf")).toBeVisible()
   await expect(treeItem(page, "config")).toHaveCount(0)
+})
+
+const ADDED = "Added since you last reviewed it"
+const MODIFIED = "Modified since you last reviewed it"
+const HOLDS_CHANGES = "Holds files changed since you last reviewed them"
+/** The header's count of files changed: not "unchanged", which static.txt's text is. */
+const CHANGED_COUNT = /^\d+ changed$/
+
+test("generated files changed since the user reviewed them are marked until reviewed", async ({
+  launch,
+}) => {
+  const { page } = await open(launch)
+  await generate(page)
+  await expect(panelText(page, "3 files generated")).toBeVisible({ timeout: 20_000 })
+
+  // Every new file is unreviewed.
+  await expect(panelText(page, "3 changed")).toBeVisible()
+  await expect(treeItem(page, "README.md")).toHaveAccessibleDescription(ADDED)
+  await expect(treeItem(page, "config")).toHaveAccessibleDescription(HOLDS_CHANGES)
+  await expect(generatedFile(page, "README.md")).toContainText("Added")
+
+  await page.getByRole("button", { name: "Dismiss all" }).filter({ visible: true }).click()
+  await expect(panelText(page, "3 changed")).toHaveCount(0)
+  await expect(treeItem(page, "README.md")).toHaveAccessibleDescription("")
+  await expect(treeItem(page, "config")).toHaveAccessibleDescription("")
+
+  // A new input value, once Generate renders the Template again: only the
+  // files it changed are marked, with their line counts.
+  await block(page, "app").getByRole("textbox", { name: "Name" }).fill("beta")
+  await generate(page)
+  await expect(panelText(page, "2 changed")).toBeVisible({ timeout: 20_000 })
+  await treeItem(page, "config").click()
+  await expect(treeItem(page, "README.md")).toHaveAccessibleDescription(MODIFIED)
+  await expect(treeItem(page, "app.yaml")).toHaveAccessibleDescription(MODIFIED)
+  await expect(treeItem(page, "static.txt")).toHaveAccessibleDescription("")
+  await expect(treeItem(page, "config")).toHaveAccessibleDescription(HOLDS_CHANGES)
+  await expect(generatedFile(page, "README.md")).toContainText("Modified +1 -1")
+
+  // A selected file stays marked; it counts as reviewed once the user
+  // selects another.
+  await treeItem(page, "README.md").click()
+  await expect(treeItem(page, "README.md")).toHaveAccessibleDescription(MODIFIED)
+  await treeItem(page, "app.yaml").click()
+  await expect(treeItem(page, "README.md")).toHaveAccessibleDescription("")
+  await expect(treeItem(page, "app.yaml")).toHaveAccessibleDescription(MODIFIED)
+  await expect(panelText(page, "1 changed")).toBeVisible()
+
+  // Dismiss on the file reviews it.
+  await generatedFile(page, "config/app.yaml")
+    .getByRole("button", { name: "Dismiss", exact: true })
+    .click()
+  await expect(treeItem(page, "app.yaml")).toHaveAccessibleDescription("")
+  await expect(treeItem(page, "config")).toHaveAccessibleDescription("")
+  await expect(panelText(page, CHANGED_COUNT)).toHaveCount(0)
+})
+
+test("scrolling down past a changed generated file reviews it", async ({ launch }) => {
+  const { page } = await open(launch)
+  await generate(page)
+  await expect(panelText(page, "3 changed")).toBeVisible({ timeout: 20_000 })
+
+  // The wheel over the files, once the panel has stopped sliding in: a
+  // scroll the app or the test makes doesn't count, only the user's.
+  await settled(page)
+  const box = await generatedFile(page, "README.md").boundingBox()
+  if (!box) throw new Error("README.md isn't on screen")
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2)
+  await page.mouse.wheel(0, 3_000)
+  await expect(panelText(page, CHANGED_COUNT)).toHaveCount(0, { timeout: 10_000 })
+  await expect(treeItem(page, "README.md")).toHaveAccessibleDescription("")
 })
 
 /**
