@@ -14,6 +14,7 @@ afterAll(uninstall)
 const { App } = await import("../app.tsx")
 const { useState } = await import("react")
 const { act, cleanup, render, screen, waitFor } = await import("@testing-library/react")
+const { userEvent } = await import("@testing-library/user-event")
 
 const scopes: Scope.Closeable[] = []
 afterEach(async () => {
@@ -169,5 +170,59 @@ describe("the window's session requests", () => {
     )
     expect(one.asked.some(({ tag }) => tag === "ListSavedSessions")).toBe(false)
     expect(screen.getAllByRole("dialog", { name: "Sessions" })).toHaveLength(1)
+  })
+})
+
+describe("the Header menu's session items", () => {
+  /** The Header menu's items and separators, opened, as their text says them. */
+  const menuItems = () =>
+    [...screen.getByRole("menu").querySelectorAll("[role=menuitem], [role=separator]")].map(
+      (each) =>
+        each.getAttribute("role") === "separator"
+          ? "separator"
+          : `${each.textContent}${each.getAttribute("aria-disabled") === "true" ? " (disabled)" : ""}`,
+    )
+
+  it("are Switch Session…, Rename Session and Reset Session after Command Palette…, as today's, the last two disabled with no runbook open", async () => {
+    const user = userEvent.setup()
+    const main = welcomeMain()
+    render(<Window engine={await engineOf(main)} />)
+    await screen.findByRole("heading", { name: "Open a runbook" })
+    await user.click(screen.getByRole("button", { name: "Menu" }))
+    expect(menuItems().slice(0, 6)).toEqual([
+      "Command Palette…Ctrl+K",
+      "separator",
+      "Switch Session…",
+      "Rename Session (disabled)",
+      "Reset Session (disabled)",
+      "separator",
+    ])
+    await user.click(screen.getByRole("menuitem", { name: "Switch Session…" }))
+    expect(await screen.findByRole("dialog", { name: "Sessions" })).toBeDefined()
+    expect(await screen.findByText("No saved sessions yet.")).toBeDefined()
+  })
+
+  it("with a runbook open, Rename Session gives the name's field the focus, and Reset Session starts the session over", async () => {
+    const user = userEvent.setup()
+    const main = runbookMain()
+    render(<Window engine={await engineOf(main)} />)
+    await screen.findByRole("heading", { name: "Deploy" })
+    await user.click(screen.getByRole("button", { name: "Menu" }))
+    expect(menuItems().slice(2, 5)).toEqual(["Switch Session…", "Rename Session", "Reset Session"])
+    await user.click(screen.getByRole("menuitem", { name: "Rename Session" }))
+    // The menu gives the focus back to its button as it closes: the field takes it after.
+    await waitFor(() =>
+      expect(globalThis.document.activeElement).toBe(
+        screen.getByRole("textbox", { name: "Session name" }),
+      ),
+    )
+    await user.keyboard("{Escape}")
+    await user.click(screen.getByRole("button", { name: "Menu" }))
+    await user.click(screen.getByRole("menuitem", { name: "Reset Session" }))
+    await waitFor(() =>
+      expect(
+        main.asked.filter(({ tag }) => tag === "ResetSession").map(({ payload }) => payload),
+      ).toEqual([{ session: "s-1" }]),
+    )
   })
 })
