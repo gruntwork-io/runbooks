@@ -17,8 +17,11 @@ import {
 } from "@runbooks/core/protocol"
 import type { MenuEntry } from "./menu.ts"
 
-/** The docs, which Help > Learn More opens. */
-export const DOCS_URL = "https://runbooks.gruntwork.io"
+/**
+ * The docs, which Help > Learn More opens, as openInBrowser passes it to
+ * the OS (`URL.parse(...).href`, which adds the root's slash).
+ */
+export const DOCS_URL = "https://runbooks.gruntwork.io/"
 
 /** The issue tracker, which Help > Report Issue opens. */
 export const ISSUES_URL = "https://github.com/gruntwork-io/runbooks/issues"

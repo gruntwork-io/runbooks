@@ -153,7 +153,7 @@ describe("the system package's menu entries", () => {
     choose("Help", "Learn More")
     choose("Help", "Report Issue")
     expect(opened).toEqual([DOCS_URL, ISSUES_URL])
-    expect(DOCS_URL).toBe("https://runbooks.gruntwork.io")
+    expect(DOCS_URL).toBe("https://runbooks.gruntwork.io/")
 
     choose("File", "Open Runbook…")
     choose("File", "Close Runbook")
