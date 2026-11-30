@@ -9,7 +9,12 @@
  */
 import { Effect } from "effect"
 import type { RpcClientError } from "effect/rpc"
-import type { EngineClient, Forbidden, UnknownSession } from "@runbooks/core/protocol"
+import {
+  type EngineClient,
+  type Forbidden,
+  shownSession,
+  type UnknownSession,
+} from "@runbooks/core/protocol"
 import type { MenuEntry } from "./menu.ts"
 
 /** The docs, which Help > Learn More opens. */
@@ -99,15 +104,15 @@ export function systemMenu(platform: NodeJS.Platform, actions: SystemActions): M
 }
 
 /**
- * Closes the session the window shows, the one the engine opened last
- * (`ListSessions` lists it last, and the window's page shows that one), as
- * a person. Succeeds with whether one was open to close.
+ * Closes the session the window shows, the one a person opened last
+ * (`shownSession`), as a person. An agent's sessions stay open. Succeeds
+ * with whether one was open to close.
  */
 export const closeShownSession = (
   client: EngineClient,
 ): Effect.Effect<boolean, UnknownSession | Forbidden | RpcClientError.RpcClientError> =>
   Effect.gen(function* () {
-    const shown = (yield* client.ListSessions()).at(-1)
+    const shown = shownSession(yield* client.ListSessions())
     if (shown === undefined) return false
     yield* client.CloseSession({ session: shown.session })
     return true

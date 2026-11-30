@@ -38,7 +38,13 @@ import { redactSecrets } from "@runbooks/core/domain/vcs/redact"
 import type { FileNotFoundError, FileReadError, RemoteSourceError } from "@runbooks/core/errors"
 import { errorMessage } from "@runbooks/core/errors/message"
 import { makeInProcessClient } from "@runbooks/core/inProcess"
-import type { EngineServed, Forbidden, RunbookUnreadable, WatchMode } from "@runbooks/core/protocol"
+import {
+  type EngineServed,
+  type Forbidden,
+  type RunbookUnreadable,
+  shownSession,
+  type WatchMode,
+} from "@runbooks/core/protocol"
 import { isRemoteSource, redactSourceCredentials } from "@runbooks/core/remote-source"
 import type { Environment } from "@runbooks/core/services/Environment"
 import { FileSystem } from "@runbooks/core/services/FileSystem"
@@ -140,8 +146,9 @@ export interface Launch {
   readonly startedIn: string | undefined
   /**
    * Opens in place of the runbook the window shows, as File > Open
-   * Runbook… does: once it opens, the session the engine opened last
-   * before it closes. A later launch opens beside it.
+   * Runbook… does: once it opens, the session a person opened last
+   * before it (`shownSession`) closes, and an agent's stay open. A later
+   * launch opens beside it.
    */
   readonly inPlace?: boolean
 }
@@ -257,7 +264,8 @@ const openLaunch = (
       ? yield* resolveRemoteRunbook(launch.argument, clones)
       : yield* findLaunchRunbook(launch.argument, launch.startedIn)
     const client = yield* makeInProcessClient("person")
-    const replaced = launch.inPlace === true ? (yield* client.ListSessions()).at(-1) : undefined
+    const replaced =
+      launch.inPlace === true ? shownSession(yield* client.ListSessions()) : undefined
     const result = yield* client.OpenSession({ path: runbook, watch })
     if (result._tag === "Opened") {
       if (replaced !== undefined)

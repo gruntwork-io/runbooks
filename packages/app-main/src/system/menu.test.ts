@@ -3,9 +3,9 @@ import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "nod
 import os from "node:os"
 import path from "node:path"
 import type { MenuItemConstructorOptions } from "electron"
-import { Effect } from "effect"
+import { Effect, type Scope } from "effect"
 import { makeInProcessClient } from "@runbooks/core/inProcess"
-import type { EngineClient } from "@runbooks/core/protocol"
+import type { EngineClient, EngineServed } from "@runbooks/core/protocol"
 import { testSessionCipher } from "@runbooks/core/test-utils/TestSessionCipher"
 import { appEngine } from "../engine.ts"
 import { applicationMenu, type MenuEntry } from "./menu.ts"
@@ -194,7 +194,9 @@ describe("closing the runbook the window shows", () => {
   afterEach(() => rmSync(folder, { recursive: true, force: true }))
 
   /** Runs `use` with a person's client of the app's engine. */
-  const withEngine = <A>(use: (client: EngineClient) => Effect.Effect<A, unknown>) =>
+  const withEngine = <A>(
+    use: (client: EngineClient) => Effect.Effect<A, unknown, Scope.Scope | EngineServed>,
+  ) =>
     Effect.runPromise(
       Effect.flatMap(makeInProcessClient("person"), use).pipe(
         Effect.scoped,
@@ -230,6 +232,38 @@ describe("closing the runbook the window shows", () => {
       }),
     )
     expect(left).toEqual({ closed: true, open: ["first"] })
+  })
+
+  it("closes the session a person opened last, and leaves an agent's opened since open", async () => {
+    const left = await withEngine((person) =>
+      Effect.gen(function* () {
+        yield* person.ChangeSettings({ changes: { agentAccess: true } })
+        const agent = yield* makeInProcessClient("agent")
+        yield* person.OpenSession({ path: path.join(folder, "first", "runbook.mdx") })
+        yield* agent.OpenSession({ path: path.join(folder, "second", "runbook.mdx") })
+        const closed = yield* closeShownSession(person)
+        return {
+          closed,
+          open: (yield* person.ListSessions()).map((s) => path.basename(path.dirname(s.path))),
+        }
+      }),
+    )
+    expect(left).toEqual({ closed: true, open: ["second"] })
+  })
+
+  it("closes nothing when only an agent's runbook is open", async () => {
+    const left = await withEngine((person) =>
+      Effect.gen(function* () {
+        yield* person.ChangeSettings({ changes: { agentAccess: true } })
+        const agent = yield* makeInProcessClient("agent")
+        yield* agent.OpenSession({ path: path.join(folder, "second", "runbook.mdx") })
+        return {
+          closed: yield* closeShownSession(person),
+          open: (yield* person.ListSessions()).length,
+        }
+      }),
+    )
+    expect(left).toEqual({ closed: false, open: 1 })
   })
 
   it("closes nothing when no runbook is open", async () => {
