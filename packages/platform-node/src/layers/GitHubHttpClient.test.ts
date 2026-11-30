@@ -400,6 +400,14 @@ describe("GitHubHttpClient OAuth device flow", () => {
     const exit = await pollExit()
     expect(Exit.isFailure(exit)).toBe(true)
   })
+
+  it("takes an empty access_token with no error as no grant, and fails", async () => {
+    mockFetch(() => json({ access_token: "" }))
+
+    const exit = await pollExit()
+    expect(Exit.isFailure(exit)).toBe(true)
+    expect(String(exit)).toContain("neither a token nor an error")
+  })
 })
 
 // ---------------------------------------------------------------------------
