@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it } from "bun:test"
 import * as nodeFs from "node:fs"
 import * as os from "node:os"
 import * as nodePath from "node:path"
-import { Effect, Option, Result, Stream } from "effect"
+import { Effect, Option, Predicate, Result, Stream } from "effect"
 import { FileSystem, type FileSystemShape } from "@runbooks/core/services/FileSystem"
 import { NodeFileSystemLive, WALK_BUFFER, watchErrorOf } from "./NodeFileSystem.ts"
 
@@ -122,6 +122,37 @@ describe("isSymbolicLink", () => {
     expect(await link("folder")).toEqual(Result.succeed(false))
     const missing = await link("none")
     expect(Result.isFailure(missing) && missing.failure._tag).toBe("FileNotFoundError")
+  })
+})
+
+// API audit B7: every failure of these three was a FileNotFoundError.
+describe("stat, realpath and isSymbolicLink", () => {
+  /** What each of the three fails with at `at`: its tag, and its cause's code for a read error. */
+  const failures = (at: string) =>
+    withFs((fs) =>
+      Effect.forEach(
+        [Effect.asVoid(fs.stat(at)), Effect.asVoid(fs.realpath(at)), fs.isSymbolicLink(at)],
+        (call) =>
+          Effect.flip(call).pipe(
+            Effect.map((error): string =>
+              error._tag === "FileReadError" && Predicate.hasProperty(error.cause, "code")
+                ? `${error._tag} ${String(error.cause.code)}`
+                : error._tag,
+            ),
+          ),
+      ),
+    )
+
+  it("say a path where nothing is is not found", async () => {
+    expect(await failures(nodePath.join(root, "none"))).toEqual(Array(3).fill("FileNotFoundError"))
+  })
+
+  it("fail with a read error, its cause kept, where a path can't be followed", async () => {
+    // A link to itself: following it is ELOOP, for root too.
+    nodeFs.symlinkSync("loop", nodePath.join(root, "loop"))
+    expect(await failures(nodePath.join(root, "loop", "inside"))).toEqual(
+      Array(3).fill("FileReadError ELOOP"),
+    )
   })
 })
 
