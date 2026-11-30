@@ -2728,11 +2728,32 @@ describe("a resumed run its block checks (TaskBlock.checkResumed)", () => {
     expect(lost.gone).toBeUndefined()
   })
 
-  /** The `<Checked>` urls in `checksAsked` after a short wait, which lets in any check the step before forked, in order. */
+  /**
+   * Lets every fiber the step before forked or woke run until it waits:
+   * each check runs in a fiber of its own (`checkResumed`), and applies its
+   * answer in the same fiber, with nothing to wait on in between.
+   */
+  const settle = Effect.gen(function* () {
+    for (let turn = 0; turn < 50; turn++) yield* Effect.yieldNow
+  })
+
+  /** The `<Checked>` urls in `checksAsked`, in order, once every check the step before forked has started. */
   const askedSoFar = Effect.andThen(
-    Effect.sleep("50 millis"),
+    settle,
     Effect.sync(() => [...checksAsked]),
   )
+
+  /** The `<Checked>` urls in `checksAsked`, in order, once it holds `count`, polling each millisecond. Dies after five seconds. */
+  const askedAtLeast = (count: number) =>
+    Effect.gen(function* () {
+      for (let tries = 0; tries < 5000; tries++) {
+        if (checksAsked.length >= count) return [...checksAsked]
+        yield* Effect.sleep("1 millis")
+      }
+      return yield* Effect.die(
+        new Error(`Fewer than ${count} checks started: ${checksAsked.join(", ")}`),
+      )
+    })
 
   it("checks nothing of a session that comes back untrusted until the person trusts it, then each run once", async () => {
     const { on, disk } = machineWithDisk(
@@ -2769,7 +2790,7 @@ describe("a resumed run its block checks (TaskBlock.checkResumed)", () => {
         }
         yield* rb.trust
         yield* withdrawn(rb.view.session, "lost")
-        return { untrusted, asked: yield* askedSoFar, lost: yield* rb.block("lost") }
+        return { untrusted, asked: yield* askedAtLeast(2), lost: yield* rb.block("lost") }
       }),
     )
     expect(resumed.untrusted.trusted).toBe(false)
@@ -2809,7 +2830,7 @@ describe("a resumed run its block checks (TaskBlock.checkResumed)", () => {
       Effect.gen(function* () {
         const rb = yield* open
         yield* withdrawn(rb.view.session, "lost")
-        const first = yield* askedSoFar
+        const first = yield* askedAtLeast(2)
         yield* rb.trust
         yield* rb.trust
         return { trusted: rb.view.trust.trusted, first, again: yield* askedSoFar }
@@ -2849,8 +2870,9 @@ describe("a resumed run its block checks (TaskBlock.checkResumed)", () => {
         yield* rb.reset("reset")
         yield* Deferred.succeed(slowCheck.release, undefined)
         yield* Deferred.await(slowCheck.answered)
-        // Each answer is applied in the step after it, which a short wait lets in.
-        yield* Effect.sleep("50 millis")
+        // Each answer is applied in its check's fiber after `answered`, and
+        // the answer the test expects changes nothing it could wait for.
+        yield* settle
         return { ran: yield* rb.block("ran"), reset: yield* rb.block("reset") }
       }),
     )
