@@ -8,6 +8,7 @@ import path from "node:path"
 import { Clock, Context, DateTime, Effect, Layer, Option, Schema, Scope, Stream } from "effect"
 import type { Rpc } from "effect/rpc"
 import {
+  type BlockId,
   type RunbookPath,
   type TaskError,
   type TaskEvent,
@@ -64,6 +65,11 @@ import {
 } from "./protocol.ts"
 import { baseEnvironment, leftOutOfBase, providerEnvironment, withLiveEnvironment } from "./env.ts"
 import { readRepositoryChanges } from "../domain/files/changes.ts"
+import {
+  readRepositoryFile,
+  readRepositoryFolder,
+  readRepositoryInfo,
+} from "../domain/files/repositoryFiles.ts"
 import { readGeneratedFiles } from "../domain/files/generated.ts"
 import { listFolders } from "./folders.ts"
 import { resolvePaths, sessionRoots } from "./roots.ts"
@@ -362,6 +368,16 @@ export class Engine extends Context.Service<Engine, EngineShape>()("@runbooks/co
             : Effect.succeed(found)
         }
 
+        /** The top folder of the repository `block`'s latest run registered, done. */
+        const registered = (session: SessionId, block: BlockId) =>
+          Effect.gen(function* () {
+            const found = yield* lookup(session)
+            const repository = found.repositories().find((ref) => ref.block === block)
+            if (repository === undefined)
+              return yield* new NoRepository({ session: found.id, block })
+            return repository.path
+          })
+
         /** Refuses an agent a command only a person sends (`PERSON_ONLY`). */
         const personOnly = (command: PersonOnly) =>
           Effect.gen(function* () {
@@ -638,35 +654,40 @@ export class Engine extends Context.Service<Engine, EngineShape>()("@runbooks/co
             block,
           }) {
             yield* personOnly("GetRepositoryChanges")
-            const found = yield* lookup(session)
-            const repository = found.repositories().find((ref) => ref.block === block)
-            if (repository === undefined)
-              return yield* new NoRepository({ session: found.id, block })
-            return yield* Effect.provideContext(
-              readRepositoryChanges(repository.path),
-              repositoryReads,
-            )
+            const folder = yield* registered(session, block)
+            return yield* Effect.provideContext(readRepositoryChanges(folder), repositoryReads)
           }),
 
           getRepositoryInfo: Effect.fn("Engine.getRepositoryInfo")(function* ({ session, block }) {
             yield* personOnly("GetRepositoryInfo")
-            const found = yield* lookup(session)
-            return yield* new NoRepository({ session: found.id, block })
+            const folder = yield* registered(session, block)
+            return yield* Effect.provideContext(readRepositoryInfo(folder), repositoryReads)
           }),
 
           getRepositoryFolder: Effect.fn("Engine.getRepositoryFolder")(function* ({
             session,
             block,
+            path: relative,
           }) {
             yield* personOnly("GetRepositoryFolder")
-            const found = yield* lookup(session)
-            return yield* new NoRepository({ session: found.id, block })
+            const folder = yield* registered(session, block)
+            return yield* Effect.provideContext(
+              readRepositoryFolder(folder, relative),
+              repositoryReads,
+            )
           }),
 
-          getRepositoryFile: Effect.fn("Engine.getRepositoryFile")(function* ({ session, block }) {
+          getRepositoryFile: Effect.fn("Engine.getRepositoryFile")(function* ({
+            session,
+            block,
+            path: relative,
+          }) {
             yield* personOnly("GetRepositoryFile")
-            const found = yield* lookup(session)
-            return yield* new NoRepository({ session: found.id, block })
+            const folder = yield* registered(session, block)
+            return yield* Effect.provideContext(
+              readRepositoryFile(folder, relative),
+              repositoryReads,
+            )
           }),
 
           setValues: Effect.fn("Engine.setValues")(function* ({ session, block, values }) {
