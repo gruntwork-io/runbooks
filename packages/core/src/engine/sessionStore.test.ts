@@ -77,7 +77,14 @@ const resumable = (latest: LatestSession): Option.Option<SavedSession> =>
 
 const keep = (createdAt = 0, firstSequence = 0) =>
   Effect.flatMap(SessionStore, (store) =>
-    store.keep({ id: ID, runbook: RUNBOOK, runbookHash: hashOf("a"), createdAt, firstSequence }),
+    store.keep({
+      id: ID,
+      name: "brave-badger",
+      runbook: RUNBOOK,
+      runbookHash: hashOf("a"),
+      createdAt,
+      firstSequence,
+    }),
   )
 
 const values = (named: Record<string, string | null>): Saved => ({
@@ -207,6 +214,7 @@ describe("saving a session", () => {
     expect(result.kept).toEqual([
       {
         id: ID,
+        name: "brave-badger",
         runbook: RUNBOOK,
         createdAt: 5,
         usedAt: 1_000,
@@ -218,6 +226,7 @@ describe("saving a session", () => {
     expect(database.sessions()).toEqual([
       {
         id: ID,
+        name: "brave-badger",
         runbook: RUNBOOK,
         createdAt: 5,
         usedAt: 2_000,
@@ -295,11 +304,72 @@ describe("saving a session", () => {
   })
 })
 
+describe("a session's name", () => {
+  it("saves a new name, and the next open resumes the session by it", async () => {
+    const database = memorySessionDatabase()
+    const { result } = await withStore(
+      Effect.gen(function* () {
+        const saver = yield* keep()
+        yield* saver.rename("prod-deploy")
+        yield* saver.close(3)
+        return resumable(yield* (yield* SessionStore).latest(RUNBOOK))
+      }),
+      { database },
+    )
+    expect(database.sessions().map(({ name }) => name)).toEqual(["prod-deploy"])
+    expect(Option.map(result, ({ name }) => name)).toEqual(Option.some("prod-deploy"))
+  })
+
+  it("keeps the saved name when the database refuses a new one, so its later saves still go in", async () => {
+    const database = memorySessionDatabase()
+    const { result, warnings } = await withStore(
+      Effect.gen(function* () {
+        const store = yield* SessionStore
+        // Another Runbooks took the name after the engine checked it.
+        yield* store.keep({
+          id: idOf(2),
+          name: "prod-deploy",
+          runbook: "/rb/other.mdx",
+          runbookHash: hashOf("a"),
+          createdAt: 0,
+          firstSequence: 0,
+        })
+        const saver = yield* keep()
+        yield* saver.rename("prod-deploy")
+        yield* saver.trust(hashOf("d"))
+        return resumable(yield* store.latest(RUNBOOK))
+      }),
+      { database },
+    )
+    expect(warnings).toHaveLength(1)
+    expect(Option.map(result, ({ name, trusted }) => ({ name, trusted }))).toEqual(
+      Option.some({ name: "brave-badger", trusted: Option.some(hashOf("d")) }),
+    )
+  })
+
+  it("says which names saved sessions have, and none when the database can't say", async () => {
+    const database = memorySessionDatabase()
+    const { result, warnings } = await withStore(
+      Effect.gen(function* () {
+        const store = yield* SessionStore
+        yield* keep()
+        const taken = yield* store.namesTaken(["brave-badger", "calm-cedar"])
+        database.failing.add("namesTaken")
+        return { taken, unknown: yield* store.namesTaken(["brave-badger"]) }
+      }),
+      { database },
+    )
+    expect(result).toEqual({ taken: ["brave-badger"], unknown: [] })
+    expect(warnings).toHaveLength(1)
+  })
+})
+
 describe("a finished session", () => {
   const keepAs = (n: number) =>
     Effect.flatMap(SessionStore, (store) =>
       store.keep({
         id: idOf(n),
+        name: `session-${n}`,
         runbook: RUNBOOK,
         runbookHash: hashOf("a"),
         createdAt: 0,
@@ -326,7 +396,7 @@ describe("a finished session", () => {
     expect(database.sessions().map(({ usedAt, finishedAt }) => ({ usedAt, finishedAt }))).toEqual([
       { usedAt: 2_000, finishedAt: Option.some(1_500) },
     ])
-    expect(result).toEqual({ _tag: "Finished", at: 1_500 })
+    expect(result).toEqual({ _tag: "Finished", at: 1_500, name: "brave-badger" })
   })
 
   it("leaves an unfinished session to resume, and only the most recently used one counts", async () => {
@@ -344,7 +414,7 @@ describe("a finished session", () => {
       }),
     )
     expect(Option.map(result.before, ({ id }) => id)).toEqual(Option.some(idOf(1)))
-    expect(result.afterFinish).toEqual({ _tag: "Finished", at: 2_500 })
+    expect(result.afterFinish).toEqual({ _tag: "Finished", at: 2_500, name: "session-2" })
     // The unfinished one, used since, is the most recently used again.
     expect(Option.map(result.afterUse, ({ id }) => id)).toEqual(Option.some(idOf(1)))
   })
@@ -452,6 +522,7 @@ describe("the generated files a person reviewed, saved", () => {
     })
     const session = (events: ReadonlyArray<SavedEvent>): SavedSession => ({
       id: ID,
+      name: "brave-badger",
       createdAt: 0,
       usedAt: 0,
       trusted: Option.none(),
@@ -599,6 +670,7 @@ describe("reading a saved session", () => {
         const store = yield* SessionStore
         yield* store.keep({
           id: sessionId("../../elsewhere"),
+          name: "elsewhere",
           runbook: RUNBOOK,
           runbookHash: hashOf("a"),
           createdAt: 0,
@@ -626,6 +698,7 @@ describe("retention", () => {
           yield* TestClock.setTime(usedAt)
           yield* store.keep({
             id: sessionId(id),
+            name: `named-${id}`,
             runbook: RUNBOOK,
             runbookHash: hashOf("a"),
             createdAt: 0,
@@ -710,7 +783,15 @@ const readEvent = (
 const savedSession = (
   events: ReadonlyArray<SavedEvent>,
   trusted: Option.Option<ContentHash> = Option.none(),
-): SavedSession => ({ id: ID, createdAt: 0, usedAt: 86_400_000, trusted, nextSequence: 0, events })
+): SavedSession => ({
+  id: ID,
+  name: "brave-badger",
+  createdAt: 0,
+  usedAt: 86_400_000,
+  trusted,
+  nextSequence: 0,
+  events,
+})
 
 const SUBMITTED: Saved = { kind: "run", payload: { _tag: "Submitted" } }
 

@@ -63,10 +63,16 @@ export const MIGRATIONS = [
    ) STRICT;`,
   // When a run finished the session (`SessionRow.finishedAt`).
   "ALTER TABLE sessions ADD COLUMN finished_at INTEGER;",
+  // The session's name (`SessionRow.name`). One saved before sessions had
+  // names is named by its id, which no other session has.
+  `ALTER TABLE sessions ADD COLUMN name TEXT NOT NULL DEFAULT '';
+   UPDATE sessions SET name = id;
+   CREATE UNIQUE INDEX sessions_by_name ON sessions (name);`,
 ]
 
 const SessionRecord = Schema.Struct({
   id: Schema.String,
+  name: Schema.String,
   runbook: Schema.String,
   created_at: Schema.Number,
   used_at: Schema.Number,
@@ -90,6 +96,7 @@ const UserVersion = Schema.Struct({ user_version: Schema.Number })
 const ApplicationId = Schema.Struct({ application_id: Schema.Number })
 const QuickCheck = Schema.Struct({ quick_check: Schema.String })
 const Id = Schema.Struct({ id: Schema.String })
+const Name = Schema.Struct({ name: Schema.String })
 
 const decodeSession = Schema.decodeUnknownSync(SessionRecord)
 const decodeEvent = Schema.decodeUnknownSync(EventRecord)
@@ -97,11 +104,13 @@ const decodeUserVersion = Schema.decodeUnknownSync(UserVersion)
 const decodeApplicationId = Schema.decodeUnknownSync(ApplicationId)
 const decodeQuickCheck = Schema.decodeUnknownSync(QuickCheck)
 const decodeId = Schema.decodeUnknownSync(Id)
+const decodeName = Schema.decodeUnknownSync(Name)
 
 const toSessionRow = (row: unknown): SessionRow => {
   const record = decodeSession(row)
   return {
     id: record.id,
+    name: record.name,
     runbook: record.runbook,
     createdAt: record.created_at,
     usedAt: record.used_at,
@@ -312,15 +321,24 @@ export const nodeSessionDatabase = (dataFolder: string): Layer.Layer<SessionData
             ),
           ),
 
+        namesTaken: (names) =>
+          attempt("find which names sessions have", () =>
+            all(
+              "SELECT name FROM sessions WHERE name IN (SELECT value FROM json_each(?))",
+              JSON.stringify(names),
+            ).map((row) => decodeName(row).name),
+          ),
+
         putSession: (row) =>
           attempt("save a session", () =>
             run(
-              `INSERT INTO sessions (id, runbook, created_at, used_at, trusted, next_sequence, finished_at)
-               VALUES (?, ?, ?, ?, ?, ?, ?)
-               ON CONFLICT (id) DO UPDATE SET runbook = excluded.runbook, created_at = excluded.created_at,
-                 used_at = excluded.used_at, trusted = excluded.trusted,
+              `INSERT INTO sessions (id, name, runbook, created_at, used_at, trusted, next_sequence, finished_at)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+               ON CONFLICT (id) DO UPDATE SET name = excluded.name, runbook = excluded.runbook,
+                 created_at = excluded.created_at, used_at = excluded.used_at, trusted = excluded.trusted,
                  next_sequence = excluded.next_sequence, finished_at = excluded.finished_at`,
               row.id,
+              row.name,
               row.runbook,
               row.createdAt,
               row.usedAt,

@@ -22,7 +22,7 @@ const RUNBOOK = "/work/demo/runbook.mdx"
 
 const session = Schema.decodeUnknownSync(SessionSummary)({
   session: "s-1",
-  name: "demo",
+  name: "brave-badger",
   path: RUNBOOK,
   blocks: 0,
   openedBy: "person",
@@ -90,8 +90,12 @@ describe("the runbook page", () => {
     expect(shown.indexOf("<h1>")).toBeLessThan(shown.indexOf('class="runbook-body"'))
   })
 
-  it("is headed by the session's name when the front matter has no title", () => {
+  it("is headed by its folder's name when the front matter has no title, on Windows too", () => {
     expect(page()).toContain("<h1>demo</h1>")
+    const onWindows = { ...session, path: "C:\\work\\deploy-vpc\\runbook.mdx" }
+    expect(renderToStaticMarkup(<Runbook session={onWindows} document={document({})} />)).toContain(
+      "<h1>deploy-vpc</h1>",
+    )
   })
 
   it("shows each warning with its line", () => {

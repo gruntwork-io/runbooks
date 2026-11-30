@@ -41,6 +41,13 @@ import { place } from "./place.ts"
 import { TrustPrompt } from "./trustPrompt.tsx"
 import { WatchNotes } from "./watchNotes.tsx"
 
+/**
+ * The name of the folder that holds the runbook, which heads a runbook with
+ * no title, as in today's app. The engine's path is the system's: on
+ * Windows its separator is `\`.
+ */
+const folderOf = (file: string) => file.split(/[\\/]/).at(-2) ?? file
+
 export function Runbook({
   session,
   document: opened,
@@ -62,7 +69,7 @@ export function Runbook({
       <article className="runbook markdown-body">
         <div className="runbook-name" {...FIND_IGNORE}>
           <FileText />
-          <h1>{document.title ?? session.name}</h1>
+          <h1>{document.title ?? folderOf(session.path)}</h1>
         </div>
         {ended === undefined ? null : <p className="ended">{ended}</p>}
         {instructionMode ? (

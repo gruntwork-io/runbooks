@@ -24,6 +24,7 @@ const HASH = `sha256:${"a".repeat(64)}`
 
 const session = (id: string, over: Partial<SessionRow> = {}): SessionRow => ({
   id,
+  name: `name-${id}`,
   runbook: "/rb/a.mdx",
   createdAt: 1,
   usedAt: 1,
@@ -184,6 +185,53 @@ export function sessionDatabaseContract(name: string, open: () => Promise<Opened
       expect(found.s2).toEqual([event("s2", "a", "values", { payload: Uint8Array.of(9) })])
       expect(found.gone).toEqual([])
       expect(found.refused).toBeInstanceOf(SessionDatabaseError)
+    })
+
+    it("keeps each session's name, and refuses a second session one, changing nothing", async () => {
+      const found = await withDatabase(
+        Effect.gen(function* () {
+          const db = yield* SessionDatabase
+          yield* db.putSession(session("s1", { name: "brave-badger" }))
+          yield* db.putSession(session("s2", { name: "calm-cedar", usedAt: 5 }))
+          const refused = yield* Effect.match(
+            db.putSession(session("s2", { name: "brave-badger", usedAt: 9 })),
+            { onFailure: (error) => error, onSuccess: () => undefined },
+          )
+          const added = yield* Effect.match(
+            db.putSession(session("s3", { name: "brave-badger" })),
+            { onFailure: (error) => error, onSuccess: () => undefined },
+          )
+          // Its own name again, and a name no session has any more, are its to take.
+          yield* db.putSession(session("s1", { name: "brave-badger", usedAt: 2 }))
+          yield* db.putSession(session("s1", { name: "deft-delta", usedAt: 3 }))
+          yield* db.putSession(session("s2", { name: "brave-badger", usedAt: 4 }))
+          return { refused, added, latest: yield* db.latest("/rb/a.mdx") }
+        }),
+      )
+      expect(found.refused).toBeInstanceOf(SessionDatabaseError)
+      expect(found.added).toBeInstanceOf(SessionDatabaseError)
+      expect(found.latest).toEqual(Option.some(session("s2", { name: "brave-badger", usedAt: 4 })))
+    })
+
+    it("says which of the names it is asked about sessions have", async () => {
+      const found = await withDatabase(
+        Effect.gen(function* () {
+          const db = yield* SessionDatabase
+          yield* db.putSession(session("s1", { name: "brave-badger" }))
+          yield* db.putSession(session("s2", { name: "calm-cedar", runbook: "/rb/b.mdx" }))
+          yield* db.putSession(session("s3", { name: "deft-delta" }))
+          yield* db.deleteSession("s3")
+          return {
+            some: yield* db.namesTaken(["calm-cedar", "deft-delta", "brave-badger", "zesty-zebra"]),
+            none: yield* db.namesTaken([]),
+            // Quotes, a percent and an underscore are names to look for, not syntax.
+            odd: yield* db.namesTaken(["'", '"', "%", "brave_badger", "name-s1"]),
+          }
+        }),
+      )
+      expect([...found.some].sort()).toEqual(["brave-badger", "calm-cedar"])
+      expect(found.none).toEqual([])
+      expect(found.odd).toEqual([])
     })
 
     it("deletes one event, or a session with its events; deleting what is not there does nothing", async () => {

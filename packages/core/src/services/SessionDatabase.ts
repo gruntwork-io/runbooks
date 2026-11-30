@@ -16,6 +16,8 @@ export const MAX_SESSION_EVENTS = 10_000
 
 export interface SessionRow {
   readonly id: string
+  /** What the person calls the session (`SessionSummary.name`): no two rows have one name. */
+  readonly name: string
   /** The runbook file, as an absolute path: a session is found by it. */
   readonly runbook: string
   readonly createdAt: number
@@ -61,7 +63,14 @@ export interface SessionDatabaseShape {
   readonly latestUnfinishedSinceFinish: (
     runbook: string,
   ) => Effect.Effect<Option.Option<SessionRow>, SessionDatabaseError>
-  /** Adds the session, or replaces its row. Its events stay. */
+  /** Those of `names` a session has, in no order. A caller asks about a few: one new session's candidates. */
+  readonly namesTaken: (
+    names: ReadonlyArray<string>,
+  ) => Effect.Effect<ReadonlyArray<string>, SessionDatabaseError>
+  /**
+   * Adds the session, or replaces its row. Its events stay. A name another
+   * session has fails it, and changes nothing.
+   */
   readonly putSession: (row: SessionRow) => Effect.Effect<void, SessionDatabaseError>
   /** The session's events, oldest first, at most `MAX_SESSION_EVENTS`. */
   readonly events: (session: string) => Effect.Effect<ReadonlyArray<EventRow>, SessionDatabaseError>

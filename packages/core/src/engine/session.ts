@@ -37,7 +37,6 @@
  * back, and its first save writes every block as it holds it, so what it
  * did not take back is not offered again.
  */
-import path from "node:path"
 import type { Duration } from "effect"
 import {
   Array as Arr,
@@ -1372,6 +1371,14 @@ function approvedAction(
 
 export interface Session {
   readonly id: SessionId
+  /** What the person calls the session now (`SessionSummary.name`). */
+  readonly name: () => string
+  /**
+   * Calls the session `name`, saves it, and says so (`SessionRenamed`). The
+   * engine checked that no other session has it, and that it is not the
+   * session's own.
+   */
+  readonly rename: (name: string) => Effect.Effect<void, UnknownSession>
   /** Who opened it is the engine's to say (`SessionSummary.openedBy`). */
   readonly summary: () => Omit<SessionSummary, "openedBy">
   readonly view: () => SessionView
@@ -1523,6 +1530,8 @@ export const SessionWork = Context.Reference<SessionWork>("runbooks/engine/Sessi
 
 export const makeSession = Effect.fnUntraced(function* (options: {
   readonly id: SessionId
+  /** What the person calls the session: one the engine chose, or the saved session's. */
+  readonly name: string
   /** The runbook, as loaded. */
   readonly runbook: ParsedRunbook
   /** What the session parses its runbook again for, to take files a block names (`reloadFiles`). */
@@ -1736,6 +1745,9 @@ export const makeSession = Effect.fnUntraced(function* (options: {
   let savedFinish = false
   /** The runbook hash the saver records: the one the session opened with, until it reloads. */
   let savedRunbook = document.hash.runbook
+  /** What the person calls the session (`rename`), and the name the saver records. */
+  let sessionName = options.name
+  let savedName = sessionName
   const saving = yield* Semaphore.make(1)
   let fileHashes = fileHashesOf(document, registry)
 
@@ -1795,6 +1807,10 @@ export const makeSession = Effect.fnUntraced(function* (options: {
         if (finished !== undefined && !savedFinish) {
           savedFinish = true
           writes.push(saver.finish(DateTime.toEpochMillis(finished.at)))
+        }
+        if (sessionName !== savedName) {
+          savedName = sessionName
+          writes.push(saver.rename(sessionName))
         }
         for (const slot of slots) {
           const last = saved.get(slot.index) ?? {
@@ -4139,16 +4155,24 @@ export const makeSession = Effect.fnUntraced(function* (options: {
         ),
   )
 
-  // The runbook's folder, until sessions get names of their own.
-  const name = path.basename(path.dirname(document.file))
-
   const session: Session = {
     id,
+    name: () => sessionName,
+    rename: (next) =>
+      lock.withPermit(
+        Effect.andThen(
+          notClosing,
+          update((emit) => {
+            sessionName = next
+            emit({ _tag: "SessionRenamed", name: next })
+          }),
+        ),
+      ),
     summary: () => {
       const { title } = document.frontMatter
       return {
         session: id,
-        name,
+        name: sessionName,
         path: document.file,
         ...(title === undefined ? {} : { title }),
         blocks: slots.length,
@@ -4157,7 +4181,7 @@ export const makeSession = Effect.fnUntraced(function* (options: {
 
     view: () => ({
       session: id,
-      name,
+      name: sessionName,
       path: document.file,
       ...(document.frontMatter.title === undefined ? {} : { title: document.frontMatter.title }),
       // Read in the same step as the statuses: a change logs its events as it makes them.

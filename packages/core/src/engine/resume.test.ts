@@ -12,6 +12,7 @@ import {
   Fiber,
   Layer,
   Option,
+  Random,
   Redacted,
   Schema,
   Stream,
@@ -58,7 +59,7 @@ import { testSettingsStore } from "../test-utils/TestSettingsFile.ts"
 import { makeTestBoilerplate, makeTestGitClient } from "../test-utils/TestLayer.ts"
 import { TOY_REGISTRY } from "../test-utils/toyRegistry.ts"
 import { Engine } from "./engine.ts"
-import { Caller, type EventEnvelope, LIMITS } from "./protocol.ts"
+import { Caller, type EventEnvelope, LIMITS, SessionId } from "./protocol.ts"
 import {
   MAX_SAVED_FILES_CHARS,
   MAX_SAVED_LOG_CHARS,
@@ -1309,6 +1310,185 @@ const detectedIn = (calls: ReadonlyArray<ProviderCall>) =>
       : [],
   )
 
+const V7 = /^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/
+
+/** A random source that always gives 0: every name candidate is `agile-acorn`, then numbered. */
+const alwaysFirst = Effect.provideService(Random.Random, {
+  nextIntUnsafe: () => 0,
+  nextDoubleUnsafe: () => 0,
+})
+
+const savedRow = (id: string, name: string): SessionRow => ({
+  id,
+  name,
+  runbook: "/rb/other/runbook.mdx",
+  createdAt: 0,
+  usedAt: Date.now(),
+  trusted: Option.none(),
+  nextSequence: 0,
+  finishedAt: Option.none(),
+})
+
+describe("a session's name", () => {
+  const rename = (session: SessionId, name: string) =>
+    Effect.flatMap(Engine, (engine) => engine.renameSession({ session, name }))
+  const listed = Effect.flatMap(Engine, (engine) => engine.listSessions)
+
+  it("is an adjective and a noun for a new session, whose id is a version 7 UUID, and a resumed one keeps both", async () => {
+    const on = machine(FORM)
+    const first = await start(
+      on,
+      Effect.map(open, (rb) => rb.view),
+    )
+    expect(first.name).toMatch(/^[a-z]+-[a-z]+$/)
+    expect(first.session).toMatch(V7)
+    expect(on.database.sessions().map(({ id, name }) => ({ id, name }))).toEqual([
+      { id: first.session, name: first.name },
+    ])
+
+    const again = await start(
+      on,
+      Effect.map(open, (rb) => rb.view),
+    )
+    expect({ session: again.session, name: again.name }).toEqual({
+      session: first.session,
+      name: first.name,
+    })
+  })
+
+  it("changes as a person renames it, said once in an event, and the next open resumes it by that name", async () => {
+    const on = machine(FORM)
+    const first = await start(
+      on,
+      Effect.gen(function* () {
+        const rb = yield* open
+        const renamed = yield* rename(rb.view.session, "prod-deploy")
+        const again = yield* rename(rb.view.session, "prod-deploy")
+        const summary = yield* listed
+        const view = yield* Effect.flatMap(Engine, (engine) =>
+          engine.getSession({ session: rb.view.session }),
+        )
+        const events = yield* rb.close
+        return { renamed, again, summary, view, events }
+      }),
+    )
+    expect(first.renamed).toEqual({ _tag: "Renamed", name: "prod-deploy" })
+    expect(first.again).toEqual({ _tag: "Renamed", name: "prod-deploy" })
+    expect(first.summary.map(({ name }) => name)).toEqual(["prod-deploy"])
+    expect(first.view.name).toBe("prod-deploy")
+    expect(
+      first.events.flatMap(({ event }) => (event._tag === "SessionRenamed" ? [event.name] : [])),
+    ).toEqual(["prod-deploy"])
+    expect(on.database.sessions().map(({ name }) => name)).toEqual(["prod-deploy"])
+
+    const again = await start(
+      on,
+      Effect.map(open, (rb) => rb.view.name),
+    )
+    expect(again).toBe("prod-deploy")
+  })
+
+  it("refuses a name a session may not have, one another open or saved session has, and an agent's rename", async () => {
+    const on = machine(FORM)
+    await putSession(on, savedRow("0199a5c2-7e3b-7c4d-9a1f-3b2c4d5e6f70", "calm-cedar"))
+    const found = await start(
+      on,
+      Effect.gen(function* () {
+        const a = yield* open
+        // The runbook's session is open, so it opens a second.
+        const b = yield* open
+        const { session } = b.view
+        return {
+          empty: yield* rename(session, ""),
+          spaced: yield* rename(session, "Prod Deploy"),
+          long: yield* rename(session, "a".repeat(64)),
+          open: yield* rename(session, a.view.name),
+          saved: yield* rename(session, "calm-cedar"),
+          agent: yield* Effect.flip(
+            rename(session, "agent-pick").pipe(Effect.provideService(Caller, { origin: "agent" })),
+          ),
+          unknown: yield* Effect.flip(rename(Schema.decodeSync(SessionId)("nope"), "fine")),
+          names: (yield* listed).map(({ name }) => name),
+          before: { a: a.view.name, b: b.view.name },
+        }
+      }),
+    )
+    expect(found.empty).toEqual({ _tag: "NameInvalid", problem: "Enter a name." })
+    expect(found.spaced).toEqual({
+      _tag: "NameInvalid",
+      problem:
+        "Use lowercase letters, digits and hyphens, with a letter or digit at each end and no two hyphens in a row.",
+    })
+    expect(found.long).toEqual({
+      _tag: "NameInvalid",
+      problem: "A session name can be at most 63 characters.",
+    })
+    expect(found.open).toEqual({ _tag: "NameTaken" })
+    expect(found.saved).toEqual({ _tag: "NameTaken" })
+    expect(found.agent).toMatchObject({
+      _tag: "Forbidden",
+      command: "RenameSession",
+      reason: "personOnly",
+    })
+    expect(found.unknown).toMatchObject({ _tag: "UnknownSession" })
+    expect(found.names).toEqual([found.before.a, found.before.b])
+  })
+
+  it("is not an open session's when nothing is saved, as in a database that refuses every save", async () => {
+    const on = machine(FORM)
+    on.database.failing.add("putSession")
+    const found = await start(
+      on,
+      Effect.gen(function* () {
+        const a = (yield* open).view
+        const b = (yield* open).view
+        return { a: a.name, b: b.name, renamed: yield* rename(b.session, a.name) }
+      }).pipe(alwaysFirst),
+    )
+    expect(on.database.sessions()).toEqual([])
+    expect(found).toEqual({ a: "agile-acorn", b: "agile-acorn-2", renamed: { _tag: "NameTaken" } })
+  })
+
+  it("is one no open, opening or saved session has, ending with the session's id", async () => {
+    const on = machine(FORM)
+    await putSession(on, savedRow("0199a5c2-7e3b-7c4d-9a1f-3b2c4d5e6f70", "agile-acorn-3"))
+    const names = await start(
+      on,
+      Effect.gen(function* () {
+        const first = (yield* open).view.name
+        // Two opening at once: the first waits in its first save, its name chosen.
+        const held = makeHold()
+        on.database.holding.set("putSession", held)
+        const second = yield* Effect.forkChild(Effect.map(open, (rb) => rb.view.name))
+        yield* Deferred.await(held.reached)
+        const alsoHeld = makeHold()
+        on.database.holding.set("putSession", alsoHeld)
+        const third = yield* Effect.forkChild(Effect.map(open, (rb) => rb.view.name))
+        yield* Deferred.await(alsoHeld.reached)
+        on.database.holding.delete("putSession")
+        yield* Deferred.succeed(held.release, undefined)
+        yield* Deferred.succeed(alsoHeld.release, undefined)
+        const opening = [yield* Fiber.join(second), yield* Fiber.join(third)]
+        // Every numbered name saved: the last candidate holds the id.
+        for (let n = 5; n <= 20; n++)
+          yield* Effect.flatMap(SessionDatabase, (db) =>
+            db.putSession(
+              savedRow(
+                `0199a5c2-7e3b-7c4d-9a1f-${String(n).padStart(12, "0")}`,
+                `agile-acorn-${n}`,
+              ),
+            ),
+          ).pipe(Effect.provide(on.database.layer))
+        const last = (yield* open).view
+        return { first, opening, last }
+      }).pipe(alwaysFirst),
+    )
+    expect(names.first).toBe("agile-acorn")
+    expect(names.opening).toEqual(["agile-acorn-2", "agile-acorn-4"])
+    expect(names.last.name).toBe(`agile-acorn-${names.last.session}`)
+  })
+})
+
 describe("a finished session", () => {
   const getSession = (session: Parameters<Engine["Service"]["getSession"]>[0]["session"]) =>
     Effect.flatMap(Engine, (engine) => engine.getSession({ session }))
@@ -1339,7 +1519,8 @@ describe("a finished session", () => {
       }),
     )
     expect(second.view.session).not.toBe(first.session)
-    expect(second.view.previousFinished).toEqual({ at: finished!.at, name: "" })
+    expect(second.view.previousFinished).toEqual({ at: finished!.at, name: first.name })
+    expect(second.view.name).not.toBe(first.name)
     expect(second.view.resumed).toBeUndefined()
     expect(second.view.finished).toBeUndefined()
     // Nothing of the finished session comes back: not its trust, values or runs.
@@ -1580,6 +1761,7 @@ describe("retention", () => {
     const on = machine(FORM_AND_DEPLOY)
     await putSession(on, {
       id: "../rb",
+      name: "rb",
       runbook: RUNBOOK,
       createdAt: 0,
       usedAt: STALE,

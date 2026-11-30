@@ -99,7 +99,29 @@ export function memorySessionDatabase(): MemorySessionDatabase {
           )?.row,
         )
       }),
-    putSession: (row) => call("putSession", () => void sessions.set(row.id, row)),
+    namesTaken: (names) =>
+      call("namesTaken", () =>
+        Array.from(sessions.values(), (row) => row.name).filter((name) => names.includes(name)),
+      ),
+    putSession: (row) =>
+      Effect.flatMap(
+        call("putSession", () => {
+          const other = Array.from(sessions.values()).find(
+            (saved) => saved.name === row.name && saved.id !== row.id,
+          )
+          if (other === undefined) sessions.set(row.id, row)
+          return other
+        }),
+        (other) =>
+          other === undefined
+            ? Effect.void
+            : Effect.fail(
+                new SessionDatabaseError({
+                  action: "putSession",
+                  cause: new Error(`Session ${other.id} is called ${row.name}.`),
+                }),
+              ),
+      ),
     events: (session) =>
       call("events", () =>
         Array.from(events.values())
