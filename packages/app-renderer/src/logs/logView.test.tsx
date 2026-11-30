@@ -1084,6 +1084,59 @@ describe("a task's log download", () => {
 
   const NAME = /^runbook-apply_vpc-\d{4}-\d{2}-\d{2}T\d{2}-\d{2}-\d{2}-\d{3}Z\.(log|json)$/
 
+  it("opens Download Logs again at once after a download, while its menu fades out", () =>
+    withLog(APPLY, async () => {
+      // The page's menus fade out (tw-animate-css), and Radix keeps a closing
+      // menu on the page until its animation ends, which jsdom never runs:
+      // the menu's content animates as a browser's would, and never ends.
+      const computed = getComputedStyle
+      Reflect.set(globalThis, "getComputedStyle", (element: Element) => {
+        const style = computed(element)
+        if (!(element instanceof HTMLElement) || !element.hasAttribute("data-radix-menu-content"))
+          return style
+        return new Proxy(style, {
+          get: (target, key) =>
+            key === "animationName"
+              ? element.dataset["state"] === "closed"
+                ? "exit"
+                : "enter"
+              : Reflect.get(target, key),
+        })
+      })
+      const user = userEvent.setup()
+      const { saved, restore } = downloads()
+      try {
+        await user.click(button("Download Logs"))
+        await user.click(screen.getByRole("menuitem", { name: "Raw Logs (.log)" }))
+        await until(() => saved.length === 1)
+        // Still fading out.
+        expect(
+          document.querySelector('[data-radix-menu-content][data-state="closed"]'),
+        ).not.toBeNull()
+        await user.click(button("Download Logs"))
+        expect(button("Download Logs").getAttribute("aria-expanded")).toBe("true")
+        // The button still closes an open menu, and opens it again.
+        await user.click(button("Download Logs"))
+        expect(button("Download Logs").getAttribute("aria-expanded")).toBe("false")
+        await user.click(button("Download Logs"))
+        expect(button("Download Logs").getAttribute("aria-expanded")).toBe("true")
+        await user.click(screen.getByRole("menuitem", { name: "Structured Logs (.json)" }))
+        await until(() => saved.length === 2)
+        expect(saved[1]?.name.endsWith(".json")).toBe(true)
+
+        // A click anywhere else still closes it, on the page as on a button.
+        for (const elsewhere of [document.body, button("Elsewhere")]) {
+          await user.click(button("Download Logs"))
+          expect(button("Download Logs").getAttribute("aria-expanded")).toBe("true")
+          await user.click(elsewhere)
+          expect(button("Download Logs").getAttribute("aria-expanded")).toBe("false")
+        }
+      } finally {
+        restore()
+        Reflect.set(globalThis, "getComputedStyle", computed)
+      }
+    }))
+
   it("saves the whole run log as raw lines, or as structured entries", () =>
     withLog(
       [
