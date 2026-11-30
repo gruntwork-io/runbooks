@@ -127,6 +127,7 @@ describe("a view map drawing from the props the engine sends", () => {
           act: () => {},
           hidden: { has: () => false, hide: () => {} },
           assetUrl: (url) => `asset:${url}`,
+          instructionMode: false,
         },
         "Its markdown.",
       ),

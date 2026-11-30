@@ -123,6 +123,13 @@ export interface ViewProps<P> {
    */
   readonly blockers?: (by: ReadonlyArray<Blocker>) => ReactNode
   /**
+   * Whether the window is in instruction mode (`Settings.instructionMode`),
+   * where it runs nothing and asks for no trust. A view that would ask the
+   * person to trust the runbook, or to act, says instead what to do by
+   * hand.
+   */
+  readonly instructionMode: boolean
+  /**
    * The URL main serves the file `url` names in the runbook's assets/
    * folder at, for the block's session, or undefined when it names none:
    * the core's `assetUrl` (packages/core/src/document/assetUrl.ts),
