@@ -1,6 +1,7 @@
 import { describe, expect, it } from "bun:test"
 import os from "node:os"
 import path from "node:path"
+import { LIMITS } from "@runbooks/core/protocol"
 import { desktopFolders, launchFolder } from "./launchFolder.ts"
 
 describe("launchFolder", () => {
@@ -10,6 +11,8 @@ describe("launchFolder", () => {
     expect(launchFolder("/home/me/project", desktop)).toBe("/home/me/project")
     expect(launchFolder("/home/me/project/", desktop)).toBe("/home/me/project")
     expect(launchFolder("/home/me/project/../infra", desktop)).toBe("/home/me/infra")
+    const longest = `/${"a".repeat(LIMITS.maxLaunchFolderLength - 1)}`
+    expect(launchFolder(longest, desktop)).toBe(longest)
   })
 
   it.each([
@@ -19,6 +22,7 @@ describe("launchFolder", () => {
     ["the app's own folder, where a Windows shortcut starts it", "/opt/Runbooks"],
     ["a folder that is not absolute", "project"],
     ["a folder that can't be read", undefined],
+    ["a folder longer than the engine takes", `/${"a".repeat(LIMITS.maxLaunchFolderLength)}`],
   ])("is none for %s", (_name, folder) => {
     expect(launchFolder(folder, desktop)).toBeUndefined()
   })

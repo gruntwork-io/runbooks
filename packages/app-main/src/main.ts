@@ -105,8 +105,8 @@ import { appEngine, FAKE_CREDENTIALS, fakeCredentialsOn } from "./engine.ts"
 import { agentPort, serveAgentAccess } from "./agentAccess.ts"
 import { makeIpcServerProtocol } from "./ipcServer.ts"
 import {
-  type Launch,
-  launchArgument,
+  launchOf,
+  laterLaunch,
   makeLaterLaunches,
   serveLaunch,
   waitToOpen,
@@ -137,7 +137,7 @@ import { startUpdater } from "./system/updater.ts"
 import { appBoilerplate } from "./vendoredBoilerplate.ts"
 import { appTrash, testTrashFolderOn } from "./sessions/trash.ts"
 import { SESSIONS_MENU } from "./sessions/menu.ts"
-import { desktopFolders, launchFolder } from "./sessions/launchFolder.ts"
+import { desktopFolders } from "./sessions/launchFolder.ts"
 
 /** The repository's version, set by the build (electron.vite.app.config.ts). */
 declare const __RUNBOOKS_VERSION__: string
@@ -241,8 +241,11 @@ protocol.registerSchemesAsPrivileged([
 const firstInstance = app.requestSingleInstanceLock()
 if (!firstInstance) app.quit()
 
+/** Whether this is an unpackaged run, and the folders the desktop starts the app in. */
+const launchContext = { defaultApp: process.defaultApp === true, desktop: desktopFolders() }
+
 /** The runbook the command line names, or, naming none, the session it resumes. */
-const launch = launched(process.argv, startedIn())
+const launch = launchOf(process.argv, startedIn(), launchContext)
 
 /** The runbooks later launches name, waiting to open. */
 const laterLaunches = Effect.runSync(makeLaterLaunches())
@@ -253,12 +256,8 @@ app.on("second-instance", (_event, argv, workingDirectory) => {
     if (appWindow.isMinimized()) appWindow.restore()
     appWindow.focus()
   }
-  // A folder that is not absolute names nothing: a relative argument then
-  // names nothing, rather than a runbook in this app's folder.
-  const later = launched(argv, path.isAbsolute(workingDirectory) ? workingDirectory : undefined)
-  // From no folder, the window, focused, already shows a session or the welcome screen.
-  if (later.argument !== undefined || later.launchedFrom !== undefined)
-    waitToOpen(laterLaunches, later, (line) => console.error(line))
+  const later = laterLaunch(argv, workingDirectory, launchContext)
+  if (later !== undefined) waitToOpen(laterLaunches, later, (line) => console.error(line))
 })
 
 // A desktop launch's scripts get the login shell profile's variables and
@@ -517,17 +516,6 @@ if (firstInstance)
       console.error("The app could not open its window:", error)
       app.exit(1)
     })
-
-/** The runbook `argv` names, if any, with the folder its launch started in, and the sessions' name for it. */
-function launched(argv: ReadonlyArray<string>, folder: string | undefined): Launch {
-  const argument = launchArgument(argv, process.defaultApp === true)
-  const launchedFrom = launchFolder(folder, desktopFolders())
-  return {
-    ...(argument === undefined ? {} : { argument }),
-    startedIn: folder,
-    ...(launchedFrom === undefined ? {} : { launchedFrom }),
-  }
-}
 
 /** The folder the app was started in, which `process.cwd()` can't read once it is deleted. */
 function startedIn(): string | undefined {

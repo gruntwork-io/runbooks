@@ -12,6 +12,7 @@
  */
 import os from "node:os"
 import path from "node:path"
+import { LIMITS } from "@runbooks/core/protocol"
 
 /** The folders the desktop starts the app in. */
 export interface DesktopFolders {
@@ -29,7 +30,8 @@ export const desktopFolders = (): DesktopFolders => ({
 /**
  * The folder `startedIn` names for the sessions, or none: when it is not
  * known (`startedIn` undefined, as when the folder was deleted), not
- * absolute, or one the desktop starts the app in.
+ * absolute, one the desktop starts the app in, or longer than the engine
+ * takes (`LIMITS.maxLaunchFolderLength`), so the launch still opens.
  */
 export function launchFolder(
   startedIn: string | undefined,
@@ -41,5 +43,5 @@ export function launchFolder(
     folder === path.parse(folder).root ||
     folder === path.resolve(desktop.home) ||
     folder === path.resolve(desktop.appFolder)
-  return fromDesktop ? undefined : folder
+  return fromDesktop || folder.length > LIMITS.maxLaunchFolderLength ? undefined : folder
 }

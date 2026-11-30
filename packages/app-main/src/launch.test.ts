@@ -5,7 +5,62 @@ import path from "node:path"
 import { Effect, Result } from "effect"
 import type { WatchMode } from "@runbooks/core/protocol"
 import { NodeFileSystemLive } from "@runbooks/platform-node/layers/NodeFileSystem"
-import { findLaunchRunbook, launchArgument, watchModeOf } from "./launch.ts"
+import { findLaunchRunbook, launchArgument, launchOf, laterLaunch, watchModeOf } from "./launch.ts"
+
+describe("what a launch opens", () => {
+  const context = { defaultApp: false, desktop: { home: "/home/me", appFolder: "/opt/Runbooks" } }
+
+  it("is, for the first launch, the runbook it names, or the session it resumes, from a folder or none", () => {
+    expect(launchOf(["Runbooks", "./rb"], "/home/me/project", context)).toEqual({
+      argument: "./rb",
+      startedIn: "/home/me/project",
+      launchedFrom: "/home/me/project",
+    })
+    expect(
+      launchOf(["electron", "app-out/main/index.js"], "/home/me/project", {
+        ...context,
+        defaultApp: true,
+      }),
+    ).toEqual({ startedIn: "/home/me/project", launchedFrom: "/home/me/project" })
+    // The dock: the last session of all.
+    expect(launchOf(["Runbooks", "-psn_0_12345"], "/", context)).toEqual({ startedIn: "/" })
+    expect(launchOf(["Runbooks"], undefined, context)).toEqual({ startedIn: undefined })
+  })
+
+  it("is, for a later launch, the runbook it names, or from a folder the session launched from it", () => {
+    expect(laterLaunch(["Runbooks", "./rb"], "/home/me/project", context)).toEqual({
+      argument: "./rb",
+      startedIn: "/home/me/project",
+      launchedFrom: "/home/me/project",
+    })
+    expect(laterLaunch(["Runbooks"], "/home/me/project", context)).toEqual({
+      startedIn: "/home/me/project",
+      launchedFrom: "/home/me/project",
+    })
+    // A runbook it names opens from a folder the sessions don't record too.
+    expect(laterLaunch(["Runbooks", "/rb"], "/home/me", context)).toEqual({
+      argument: "/rb",
+      startedIn: "/home/me",
+    })
+    // A relative folder names nothing, so neither does a relative argument (`findLaunchRunbook`).
+    expect(laterLaunch(["Runbooks", "./rb"], "project", context)).toEqual({
+      argument: "./rb",
+      startedIn: undefined,
+    })
+  })
+
+  it.each([
+    ["the dock", "/"],
+    ["the home folder", "/home/me"],
+    ["the app's own folder", "/opt/Runbooks"],
+    ["a relative folder", "project"],
+  ])(
+    "is nothing for a later launch that names no runbook, from %s: the window shows what it showed",
+    (_name, folder) => {
+      expect(laterLaunch(["Runbooks"], folder, context)).toBeUndefined()
+    },
+  )
+})
 
 describe("launchArgument", () => {
   const cases: Array<[string, ReadonlyArray<string>, boolean, string | undefined]> = [

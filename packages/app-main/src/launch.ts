@@ -62,6 +62,7 @@ import type { ProcessSpawner } from "@runbooks/core/services/ProcessSpawner"
 import type { VcsCredentials } from "@runbooks/core/services/VcsCredentials"
 import { serveEngineToPage } from "./ipcServer.ts"
 import { resolveRemoteRunbook } from "./remoteRunbook.ts"
+import { type DesktopFolders, launchFolder } from "./sessions/launchFolder.ts"
 
 /** The file a folder given on the command line names. */
 export const RUNBOOK_FILE = "runbook.mdx"
@@ -167,6 +168,50 @@ export interface Launch {
    * launch opens beside it.
    */
   readonly inPlace?: boolean
+}
+
+/** What main knows of where a launch starts. */
+export interface LaunchContext {
+  /** `process.defaultApp`: true in an unpackaged run (`launchArgument`). */
+  readonly defaultApp: boolean
+  readonly desktop: DesktopFolders
+}
+
+/**
+ * The launch `argv` makes, started in `folder`: the runbook it names, if
+ * any, and the folder the sessions record for it (`launchFolder`). The first
+ * launch always opens it: with no runbook, the session it resumes.
+ */
+export function launchOf(
+  argv: ReadonlyArray<string>,
+  folder: string | undefined,
+  { defaultApp, desktop }: LaunchContext,
+): Launch {
+  const argument = launchArgument(argv, defaultApp)
+  const launchedFrom = launchFolder(folder, desktop)
+  return {
+    ...(argument === undefined ? {} : { argument }),
+    startedIn: folder,
+    ...(launchedFrom === undefined ? {} : { launchedFrom }),
+  }
+}
+
+/**
+ * What a later launch on the same user data folder opens, started in
+ * `workingDirectory`, or none. A folder that is not absolute names nothing:
+ * a relative argument then names nothing, rather than a runbook in this
+ * app's folder. A launch that names no runbook and comes from no folder (the
+ * dock, a shortcut, the home folder) opens nothing, as today's does: the
+ * window, which main focuses, already shows a session or the welcome screen.
+ */
+export function laterLaunch(
+  argv: ReadonlyArray<string>,
+  workingDirectory: string,
+  context: LaunchContext,
+): Launch | undefined {
+  const folder = path.isAbsolute(workingDirectory) ? workingDirectory : undefined
+  const later = launchOf(argv, folder, context)
+  return later.argument === undefined && later.launchedFrom === undefined ? undefined : later
 }
 
 /** How many later launches may wait to open. One past them is refused. */
