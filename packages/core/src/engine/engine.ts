@@ -359,10 +359,15 @@ export class Engine extends Context.Service<Engine, EngineShape>()("@runbooks/co
           mode === "off"
             ? {}
             : {
-                watch: (session: Session, held: () => ReadonlyMap<RunbookPath, FileFact>) =>
+                watch: (
+                  session: Session,
+                  held: () => ReadonlyMap<RunbookPath, FileFact>,
+                  source: () => string,
+                ) =>
                   watchSession(mode, {
                     runbook: file,
                     files: held,
+                    source,
                     sequence: () => session.view().sequence,
                     events: session.events,
                     filesChanged: (paths) => filesChangedOf(session, paths),

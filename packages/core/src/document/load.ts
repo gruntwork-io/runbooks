@@ -20,7 +20,7 @@ import { startParse } from "./parse.ts"
  * expression attribute that holds many braces: one `env` of about 150 KB
  * took 9 s.
  */
-const MAX_RUNBOOK_BYTES = 256 * 1024
+export const MAX_RUNBOOK_BYTES = 256 * 1024
 
 /** The `tooLarge` error that refuses the runbook at `file`, which is `size` bytes. */
 const tooLarge = (file: string, size: number): ParseResult => ({

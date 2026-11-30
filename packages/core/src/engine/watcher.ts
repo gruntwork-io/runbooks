@@ -8,6 +8,11 @@
  * - A save of the runbook reloads it in `runbook`, each named file at the
  *   text the session holds, and in `runbookAndFiles`, each read again.
  *
+ * Once a watch is ready (`WatchEvent`), the watcher reads the runbook and
+ * each named file again, and takes what differs from what the session holds
+ * as a save, so one made before, as the session opened or as it watched
+ * again, is not lost.
+ *
  * Saves less than `WATCH_DEBOUNCE` apart are taken together, once the last
  * is that old, as the old app's watcher took them. The watcher takes one
  * batch at a time, so a reload's reads come after every read before them.
@@ -20,6 +25,7 @@ import path from "node:path"
 import { Duration, Effect, Option, Stream } from "effect"
 import type { RunbookPath } from "@runbooks/blocks-core/contract"
 import type { FileFact } from "../document/files.ts"
+import { MAX_RUNBOOK_BYTES } from "../document/load.ts"
 import type { FileWatchError, FileWatchLimitError } from "../errors/index.ts"
 import { isContainedIn } from "../path-validation.ts"
 import { type FileChangeEvent, FileSystem } from "../services/FileSystem.ts"
@@ -35,6 +41,8 @@ export interface Watched {
   readonly runbook: string
   /** What the session holds at each path its runbook names, now. */
   readonly files: () => ReadonlyMap<RunbookPath, FileFact>
+  /** The runbook's text the session holds, now. */
+  readonly source: () => string
   /** The sequence of the last event the session logged. */
   readonly sequence: () => number | undefined
   readonly events: (after: number | undefined) => Stream.Stream<EventEnvelope, UnknownSequence>
@@ -141,6 +149,27 @@ export const watchSession = (
     })
 
     /**
+     * What may have changed before a watch was ready, as the session opened
+     * or as a reload's paths were watched anew, taken as a save of it: the
+     * runbook, when it reloads and its text on disk is not the one the
+     * session holds, read as `loadRunbook` reads it; and each named path,
+     * which the session compares with what it holds (`filesChanged`), so
+     * one that changed nothing gives nothing.
+     */
+    const changedBeforeReady = Effect.suspend(() =>
+      Effect.map(
+        reloads
+          ? Effect.match(fs.readFileUpTo(watched.runbook, MAX_RUNBOOK_BYTES), {
+              // Unread or over the cap: the reload says so, as for a save.
+              onFailure: () => true,
+              onSuccess: (head) => head.truncated || head.text !== watched.source(),
+            })
+          : Effect.succeed(false),
+        (runbook) => ({ runbook, paths: [...watched.files().keys()] }),
+      ),
+    )
+
+    /**
      * Watches what the session names now until a reload names other paths.
      * A batch and the reload's news are taken in turn, so a batch is taken
      * whole before the watch ends.
@@ -148,15 +177,20 @@ export const watchSession = (
     const watchOnce = Effect.suspend(() => {
       const after = watched.sequence()
       const set = watchSetOf(watched.runbook, watched.files())
-      const seen = Stream.mergeAll(
-        [
-          fs.watch([...set.shallow], { depth: 0 }),
-          ...(set.deep.length === 0 ? [] : [fs.watch([...set.deep])]),
-        ],
-        { concurrency: "unbounded" },
-      ).pipe(
-        Stream.filter((event): event is FileChangeEvent => event.type !== "ready"),
-        Stream.map((event) => touched(event, watched.runbook, watched.files())),
+      const watches = [
+        fs.watch([...set.shallow], { depth: 0 }),
+        ...(set.deep.length === 0 ? [] : [fs.watch([...set.deep])]),
+      ]
+      // The watch is ready once each of its streams is.
+      let starting = watches.length
+      const seen = Stream.mergeAll(watches, { concurrency: "unbounded" }).pipe(
+        Stream.mapEffect((event) =>
+          event.type !== "ready"
+            ? Effect.succeed(touched(event, watched.runbook, watched.files()))
+            : --starting === 0
+              ? changedBeforeReady
+              : Effect.succeed({ runbook: false, paths: [] }),
+        ),
         // Before the debounce, so an event the mode ignores keeps no other waiting.
         Stream.filter((news) => (reloads && news.runbook) || news.paths.length > 0),
         Stream.tap((news) =>
