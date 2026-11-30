@@ -5,8 +5,9 @@
  * macOS's Preferences…, File > Open from URL…, Edit > Find…, Find Next
  * and Find Previous and View > Command Palette…, each with today's id
  * and accelerator (electron/main/menu.ts). What an item does in main
- * comes in as `SystemActions`; what it does in the engine is
- * `closeShownSession`.
+ * comes in as `SystemActions`. Open Runbook…'s is `askToOpenRunbook`,
+ * which the welcome screen's Open Runbook (the `openRunbook` app command)
+ * runs too; Close Runbook's in the engine is `closeShownSession`.
  *
  * The window binds Cmd/Ctrl+K, F and G itself (packages/app-renderer/src:
  * app.tsx, find/commands.ts), so those items show the key without
@@ -15,8 +16,11 @@
  *
  * Only `import type` from electron, so bun tests it.
  */
-import { Effect } from "effect"
+import path from "node:path"
+import type { BrowserWindow, OpenDialogOptions, OpenDialogReturnValue } from "electron"
+import { Effect, type Queue } from "effect"
 import type { RpcClientError } from "effect/rpc"
+import { errorMessage } from "@runbooks/core/errors/message"
 import {
   DOCS_URL,
   type EngineClient,
@@ -25,6 +29,7 @@ import {
   shownSession,
   type UnknownSession,
 } from "@runbooks/core/protocol"
+import { type Launch, waitToOpen } from "../launch.ts"
 import type { MenuEntry } from "./menu.ts"
 
 /** What the system package's items do in main. */
@@ -173,3 +178,57 @@ export const closeShownSession = (
     yield* client.CloseSession({ session: shown.session })
     return true
   })
+
+/** What Open Runbook… asks in, and opens with. */
+export interface OpenRunbookOptions {
+  /** The app's window: the dialog's parent. */
+  readonly window: BrowserWindow
+  readonly dialog: {
+    readonly showOpenDialog: (
+      window: BrowserWindow,
+      options: OpenDialogOptions,
+    ) => Promise<OpenDialogReturnValue>
+  }
+  /** The runbooks waiting to open, which the one chosen joins. */
+  readonly later: Queue.Enqueue<Launch>
+  /** Main's standard error, one line at a time. */
+  readonly log: (line: string) => void
+}
+
+/**
+ * Asks for a runbook file or folder in the OS's dialog over `window`, and
+ * opens the one chosen as a later launch does (`waitToOpen`), in place of
+ * the runbook the window shows. The dialog starts in the shown runbook's
+ * folder, as today's (electron/main/menu.ts:38), and in the OS's own when
+ * none is shown: `client`, a person's, lists the sessions `shownSession`
+ * finds it in. Cancelled, it does nothing. Why it could not ask goes to
+ * `log`.
+ */
+export const askToOpenRunbook = (
+  client: EngineClient,
+  { window, dialog, later, log }: OpenRunbookOptions,
+): Effect.Effect<void> =>
+  Effect.gen(function* () {
+    const shown = shownSession(yield* client.ListSessions())
+    const { canceled, filePaths } = yield* Effect.tryPromise({
+      try: () =>
+        dialog.showOpenDialog(window, {
+          properties: ["openFile", "openDirectory"],
+          ...(shown === undefined ? {} : { defaultPath: path.dirname(shown.path) }),
+          filters: [
+            { name: "Runbook files", extensions: ["mdx", "md"] },
+            { name: "All Files", extensions: ["*"] },
+          ],
+        }),
+      catch: (cause) => cause,
+    })
+    const chosen = filePaths[0]
+    if (!canceled && chosen !== undefined)
+      waitToOpen(later, { argument: chosen, startedIn: undefined, inPlace: true }, log)
+  }).pipe(
+    Effect.catch((error) =>
+      Effect.sync(() =>
+        log(`Runbooks could not ask for a runbook to open: ${errorMessage(error)}`),
+      ),
+    ),
+  )

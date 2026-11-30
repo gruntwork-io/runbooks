@@ -126,9 +126,10 @@ import {
 import { PAGE_SCHEME } from "./schemes.ts"
 import { INSECURE_SESSION_KEY, insecureSessionKeyOn, safeStorageCipher } from "./sessionCipher.ts"
 import { serveAppCommands } from "./system/appCommands.ts"
-import { askToOpenRunbook, serveApplicationMenu } from "./system/applicationMenu.ts"
+import { serveApplicationMenu } from "./system/applicationMenu.ts"
 import { cliActions, cliMenu } from "./system/cliInstallDialogs.ts"
 import { chooseCustomCa, customCaMenu } from "./system/customCaChoice.ts"
+import { askToOpenRunbook } from "./system/systemMenu.ts"
 import { todaysUserDataFolder } from "./system/userData.ts"
 import { makeLivePath, populateShellEnv } from "./system/shellEnvironment.ts"
 import { serveTheme, windowBackground } from "./system/theme.ts"
@@ -401,15 +402,20 @@ if (firstInstance)
       const serveTrust = Effect.gen(function* () {
         yield* serveCustomCa(trust, (line) => console.warn(line))
         const run = yield* FiberSet.makeRuntimePromise<EngineServed | FileSystem>()
+        const person = yield* makeInProcessClient("person")
         yield* serveAppCommands(
           {
             chooseCustomCa: () =>
               void run(Effect.scoped(chooseCustomCa({ window: appWindow, dialog, trust }))),
-            openRunbook: askToOpenRunbook({
-              window: appWindow,
-              later: laterLaunches,
-              log: (line) => console.error(line),
-            }),
+            openRunbook: () =>
+              void run(
+                askToOpenRunbook(person, {
+                  window: appWindow,
+                  dialog,
+                  later: laterLaunches,
+                  log: (line) => console.error(line),
+                }),
+              ),
             ...cli,
           },
           (line) => console.error(line),
