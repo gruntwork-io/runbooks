@@ -572,15 +572,115 @@ describe("a task's maximized log", () => {
       expect(screen.queryByRole("dialog")).toBeNull()
     }))
 
-  it("closes on a click outside it, not in it", () =>
+  it("keeps Tab and Shift+Tab inside, and Escape closes it with focus back on Maximize logs", () =>
+    withLog(APPLY, async () => {
+      const user = userEvent.setup()
+      const maximize = button("Maximize logs")
+      await user.click(maximize)
+      const dialog = screen.getByRole("dialog", { name: `Logs: ${BLOCK}` })
+      // Focus is in the dialog, or it has closed and focus is back on
+      // Maximize logs: never on the page behind its backdrop.
+      const held = () =>
+        dialog.isConnected
+          ? dialog.contains(document.activeElement)
+          : document.activeElement === maximize
+      /** Presses `key` `times` times, and gives each element focus went to. */
+      const visit = async (key: "{Tab}" | "{Shift>}{Tab}{/Shift}", times: number) => {
+        const visited = new Set<Element | null>()
+        for (let i = 0; i < times; i++) {
+          await user.keyboard(key)
+          await until(held)
+          visited.add(document.activeElement)
+        }
+        return visited
+      }
+      // Round its controls and its log, more than once each way.
+      expect((await visit("{Tab}", 12)).size).toBeGreaterThan(4)
+      expect((await visit("{Shift>}{Tab}{/Shift}", 12)).size).toBeGreaterThan(4)
+      // With the search open, through its input and toggles too.
+      expect(find("open")).toBe(true)
+      expect((await visit("{Tab}", 16)).has(logInput(dialog))).toBe(true)
+      expect(dialog.isConnected).toBe(true)
+
+      await user.keyboard("{Escape}")
+      expect(within(dialog).queryByRole("search")).toBeNull()
+      await user.keyboard("{Escape}")
+      expect(screen.queryByRole("dialog")).toBeNull()
+      await until(() => document.activeElement === maximize)
+    }))
+
+  it("from the dialog itself, after a click on its title, Shift+Tab never strands focus", () =>
+    withLog(APPLY, async () => {
+      const user = userEvent.setup()
+      const maximize = button("Maximize logs")
+      await user.click(maximize)
+      const dialog = screen.getByRole("dialog", { name: `Logs: ${BLOCK}` })
+      await user.click(within(dialog).getByRole("heading", { name: `Logs: ${BLOCK}` }))
+      expect(document.activeElement).toBe(dialog)
+      await user.keyboard("{Shift>}{Tab}{/Shift}")
+      await until(() =>
+        dialog.isConnected
+          ? dialog.contains(document.activeElement)
+          : document.activeElement === maximize,
+      )
+    }))
+
+  it("stays open while its Download Logs menu, on the page outside it, has focus", () =>
     withLog(APPLY, async () => {
       const user = userEvent.setup()
       await user.click(button("Maximize logs"))
       const dialog = screen.getByRole("dialog", { name: `Logs: ${BLOCK}` })
-      fireEvent.mouseDown(logBody(dialog))
-      expect(screen.getByRole("dialog")).toBeDefined()
-      fireEvent.mouseDown(dialog.parentElement!)
+      await user.click(within(dialog).getByRole("button", { name: "Download Logs" }))
+      const menu = screen.getByRole("menu")
+      expect(dialog.contains(menu)).toBe(false)
+      await user.keyboard("{ArrowDown}")
+      expect(menu.contains(document.activeElement)).toBe(true)
+      expect(dialog.isConnected).toBe(true)
+      // Escape closes the menu, then the log.
+      await user.keyboard("{Escape}")
+      await until(() => screen.queryByRole("menu") === null)
+      expect(dialog.isConnected).toBe(true)
+      await user.keyboard("{Escape}")
+      expect(dialog.isConnected).toBe(false)
+    }))
+
+  it("closes when another dialog takes focus, and leaves focus there", () =>
+    withLog(APPLY, async () => {
+      const user = userEvent.setup()
+      await user.click(button("Maximize logs"))
+      // As the menu's AI Agent Access… opens its dialog over the log.
+      const other = document.createElement("div")
+      other.setAttribute("role", "dialog")
+      const input = document.createElement("input")
+      other.append(input)
+      document.body.append(other)
+      try {
+        act(() => input.focus())
+        await until(() => screen.queryByRole("dialog", { name: `Logs: ${BLOCK}` }) === null)
+        // Past Radix's focus on close, a timer after the dialog goes.
+        await act(
+          () =>
+            new Promise<void>((resolve) => {
+              setTimeout(resolve, 20)
+            }),
+        )
+        expect(document.activeElement).toBe(input)
+      } finally {
+        other.remove()
+      }
+    }))
+
+  it("closes on a click on its backdrop, not in it, with focus back on Maximize logs", () =>
+    withLog(APPLY, async () => {
+      const user = userEvent.setup()
+      const maximize = button("Maximize logs")
+      await user.click(maximize)
+      const dialog = screen.getByRole("dialog", { name: `Logs: ${BLOCK}` })
+      await user.click(logBody(dialog))
+      expect(screen.getByRole("dialog")).toBe(dialog)
+      await user.click(screen.getByTestId("maximized-log-backdrop"))
       expect(screen.queryByRole("dialog")).toBeNull()
+      await until(() => document.activeElement === maximize)
     }))
 
   it("keeps the search across maximizing and minimizing", () =>
@@ -590,17 +690,25 @@ describe("a task's maximized log", () => {
       await user.type(logInput(), "creat")
       await user.keyboard("{Enter}")
       expect(logStatus().textContent).toBe("1 of 4")
+      const first = revealedLine()
 
       await user.click(button("Maximize logs"))
       const dialog = screen.getByRole("dialog")
       expect(logInput(dialog).value).toBe("creat")
       expect(document.activeElement).toBe(logInput(dialog))
       expect(logStatus(dialog).textContent).toBe("1 of 4")
+      // Each view coming up shows the current match.
+      expect(dialog.contains(revealed.at(-1) ?? null)).toBe(true)
+      expect(revealedLine()).toBe(first)
       await user.keyboard("{Enter}")
+      const second = revealedLine()
+      expect(second).not.toBe(first)
 
       await user.click(within(dialog).getByRole("button", { name: "Minimize logs" }))
       expect(screen.queryByRole("dialog")).toBeNull()
       expect(logStatus().textContent).toBe("2 of 4")
+      expect(logBody().contains(revealed.at(-1) ?? null)).toBe(true)
+      expect(revealedLine()).toBe(second)
     }))
 
   it("returns focus to the inline log when the maximized log closes, so Find Next stays on it", () =>

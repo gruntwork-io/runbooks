@@ -26,8 +26,9 @@
  *   and Shift+Cmd/Ctrl+G, reach the search while focus is in the log: find
  *   in page offers each to the log first (`takeFindCommands`).
  * - Maximize logs: the same log and search in a dialog over the page
- *   (`maximized.tsx`), until Minimize logs, Escape or a click outside it.
- *   Escape closes an open search first.
+ *   (`maximized.tsx`), until Minimize logs, Escape, a click outside it or
+ *   focus leaving it. Escape closes an open search first. Focus then comes
+ *   back to the inline search, or else to Maximize logs.
  * - Copy prompt for LLM: a prompt naming the block and the runbook file,
  *   with the log's last lines, asking what the block's status asks
  *   (`llmPrompt.ts`).
@@ -302,11 +303,10 @@ function RunLog({
     // A maximized log opens at its end.
     if (next) maximizedFollowing.current = true
     setMaximized(next)
-    if (find.open) {
-      // The search carries over: the view coming up shows it and its match.
-      setFocusRequest((n) => n + 1)
-      setRevealRequest((n) => n + 1)
-    }
+    // The search carries over: the view coming up shows it and its match,
+    // the maximized one once it is on the page (its onOpen). The inline one
+    // takes focus once the dialog has gone (onFocusBack).
+    if (find.open && !next) setRevealRequest((n) => n + 1)
   }
 
   const save = (format: LogFormat) => {
@@ -505,14 +505,16 @@ function RunLog({
               dialogRef={dialogRef}
               block={block}
               onOpen={() => {
-                if (find.open) maximizedInput.current?.focus()
-                else maximizedBody.current?.focus({ preventScroll: true })
+                if (find.open) {
+                  setFocusRequest((n) => n + 1)
+                  setRevealRequest((n) => n + 1)
+                } else maximizedBody.current?.focus({ preventScroll: true })
               }}
-              onClose={() => {
-                changeMaximized(false)
-                // The overlay has no trigger to hand focus back to: the
-                // inline search takes it, else the button that maximized.
-                if (!find.open) maximizeButton.current?.focus()
+              onClose={() => changeMaximized(false)}
+              onFocusBack={() => {
+                // The inline search takes it, else the button that maximized.
+                if (find.open) setFocusRequest((n) => n + 1)
+                else maximizeButton.current?.focus()
               }}
               onEscape={() => {
                 if (!find.open) return false
