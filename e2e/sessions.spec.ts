@@ -25,10 +25,13 @@
  * - a new session asks for trust again (finish.spec.ts), so each wait for
  *   the runbook trusts it if the app asks.
  *
- * Where a step needs what another package builds (the header's and the
- * application's menus, File > Open, the clipboard, the welcome screen's
- * words), it is kept as today's spec has it, and the sessions package's
- * commit says which tests wait for it.
+ * Steps that use what other packages build (the Header menu, the
+ * clipboard, the welcome screen's words) are today's. File > Open Runbook…
+ * and View > Reload are clicked in the application menu, the native file
+ * dialog made to pick the runbook, where today's spec sent the page
+ * `file:open-runbook` and called `webContents.reload()`: the rebuilt main
+ * asks for the runbook itself (system/applicationMenu.ts), and its page
+ * takes no such message.
  *
  * The user data folder has a space in its path, as macOS's "Application
  * Support" has: every session's folder, and so every script's $PWD, has
@@ -42,7 +45,7 @@ import fs from "node:fs"
 import path from "node:path"
 import type { Locator, Page } from "@playwright/test"
 import { runInMain } from "../electron/e2e/main-process.ts"
-import { expect, type Launched, type LaunchOptions, test } from "./fixtures.ts"
+import { clickMenuItem, expect, type Launched, type LaunchOptions, test } from "./fixtures.ts"
 
 const RUNBOOK = `# Session runbook
 
@@ -676,27 +679,25 @@ test.describe("Saved sessions", () => {
     const { app, page } = await launchApp(terminalDir("project"), [runbookDir])
     try {
       await expectRunbook(page)
-      // File > Open of another runbook.
+      // File > Open Runbook… of another runbook. The native file dialog can't
+      // be driven: make it pick that runbook.
       await runInMain(
         app,
-        ({ BrowserWindow }, dir) => {
-          BrowserWindow.getAllWindows()[0]?.webContents.send("file:open-runbook", { path: dir })
+        ({ dialog }, dir) => {
+          dialog.showOpenDialog = (async () => ({ canceled: false, filePaths: [dir] })) as never
         },
         historyDir,
       )
+      await clickMenuItem(app, ["File", "Open Runbook…"])
       await expect(historyHeading(page)).toBeVisible({ timeout: 60_000 })
       await expectRunbook(page, "History runbook")
       const name = await sessionName(page)
       await run(page, "greet")
 
-      // What View > Reload does.
-      await runInMain(
-        app,
-        ({ BrowserWindow }) => {
-          BrowserWindow.getAllWindows()[0]?.webContents.reload()
-        },
-        undefined,
-      )
+      // The page loads again, so what it shows next is the reloaded page's.
+      const reloaded = page.waitForEvent("domcontentloaded")
+      await clickMenuItem(app, ["View", "Reload"])
+      await reloaded
 
       await expect(historyHeading(page)).toBeVisible({ timeout: 60_000 })
       await expect(page.getByRole("heading", { name: "Session runbook" })).toHaveCount(0)

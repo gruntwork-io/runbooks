@@ -210,6 +210,30 @@ export function runAsPage(app: ElectronApplication, script: string): Promise<unk
   )
 }
 
+/**
+ * Clicks the native menu item at `labels`, a top-level menu and then an
+ * item in it, as a click in the menu bar does: with the app's window
+ * focused.
+ */
+export function clickMenuItem(app: ElectronApplication, labels: readonly string[]): Promise<void> {
+  return runInMain(
+    app,
+    ({ BrowserWindow, Menu }, itemPath) => {
+      let items = Menu.getApplicationMenu()?.items ?? []
+      let item: Electron.MenuItem | undefined
+      for (const label of itemPath) {
+        item = items.find((candidate) => candidate.label === label)
+        if (!item) throw new Error(`no menu item ${itemPath.join(" > ")}`)
+        items = item.submenu?.items ?? []
+      }
+      const [win] = BrowserWindow.getAllWindows()
+      if (!item || !win) throw new Error(`no window to click ${itemPath.join(" > ")} in`)
+      item.click(undefined, win, win.webContents)
+    },
+    labels,
+  )
+}
+
 /** Trusts the runbook through the trust prompt. */
 export async function trust(page: Page) {
   const prompt = page.getByRole("region", { name: "Trust this runbook" })
