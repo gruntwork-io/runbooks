@@ -90,6 +90,8 @@ interface Node {
   readonly declaration?: Node | null
   readonly body?: ReadonlyArray<Node>
   readonly property?: Node
+  readonly object?: Node
+  readonly callee?: Node
   readonly imported?: Node
   readonly properties?: ReadonlyArray<Node>
 }
@@ -499,6 +501,24 @@ const nameOf = (node: Node | undefined): string | undefined =>
  */
 const THROWS = /Sync$|^getOrThrow(With)?$|^asserts$/
 
+/** Members that end an Effect with a defect, which no caller takes as the block's failure. */
+const DIES = /^(die|orDie)$/
+
+/**
+ * Globals that throw on a bad value, by how they are used: called, or
+ * constructed. `URL.parse` gives null, and a regex literal is checked as
+ * the file is read.
+ */
+const THROWING_CALLS: ReadonlySet<string> = new Set([
+  "BigInt",
+  "RegExp",
+  "decodeURI",
+  "decodeURIComponent",
+  "encodeURI",
+  "encodeURIComponent",
+])
+const THROWING_NEWS: ReadonlySet<string> = new Set(["RegExp", "URL"])
+
 const noThrowInBlocks = {
   meta: {
     type: "problem",
@@ -507,6 +527,7 @@ const noThrowInBlocks = {
       throw:
         "Block code throws nothing, because the parser and the engine call it and a throw would end them: fail an Effect, or return a Result.",
       call: "{{name}} throws on a bad value. Block code throws nothing, because the parser and the engine call it and a throw would end them: decode in the block's props schema, or use the Effect or Result form.",
+      die: "{{name}} ends the Effect with a defect, which no caller takes as the block's failure: fail the Effect with the block's error.",
     },
     schema: ROOT_OPTION,
   },
@@ -518,13 +539,29 @@ const noThrowInBlocks = {
     // A throwing member reaches block code as `Schema.x`, as an imported
     // name (`import { x } from "effect/Schema"`) or as a destructured key.
     const report = (node: Node | undefined, name: string | undefined) => {
-      if (node !== undefined && name !== undefined && THROWS.test(name))
+      if (node === undefined || name === undefined) return
+      if (THROWS.test(name)) context.report({ node, messageId: "call", data: { name } })
+      else if (DIES.test(name)) context.report({ node, messageId: "die", data: { name } })
+    }
+    // A throwing global, called (`decodeURIComponent(x)`) or constructed (`new URL(x)`).
+    const global = (node: Node, names: ReadonlySet<string>) => {
+      const name = node.callee?.type === "Identifier" ? node.callee.name : undefined
+      if (name !== undefined && names.has(name))
         context.report({ node, messageId: "call", data: { name } })
     }
     return {
       ThrowStatement: (node: Node) => context.report({ node, messageId: "throw" }),
-      MemberExpression: (node: Node) =>
-        report(node.property, node.computed === true ? undefined : node.property?.name),
+      CallExpression: (node: Node) => global(node, THROWING_CALLS),
+      NewExpression: (node: Node) => global(node, THROWING_NEWS),
+      MemberExpression: (node: Node) => {
+        if (
+          node.object?.type === "Identifier" &&
+          node.object.name === "JSON" &&
+          nameOf(node.property) === "parse"
+        )
+          context.report({ node, messageId: "call", data: { name: "JSON.parse" } })
+        report(node.property, node.computed === true ? undefined : node.property?.name)
+      },
       ImportSpecifier: (node: Node) => report(node.imported, nameOf(node.imported)),
       ObjectPattern: (node: Node) => {
         for (const property of node.properties ?? [])

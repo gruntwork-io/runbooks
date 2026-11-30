@@ -471,6 +471,48 @@ describe("no-throw-in-blocks", () => {
     expect(found[1]?.message).toContain("decode in the block's props schema")
     expect(found[3]?.message).toContain("fail an Effect, or return a Result")
   })
+
+  // Review of rebuild/main at ea085423, finding 14, with the plan's own
+  // list (JSON.parse, new URL, decodeURIComponent).
+  it("reports JSON.parse, new URL, the URI coders, RegExp, BigInt, Effect.die and orDie in block code, and not URL.parse, a regex literal or String", () => {
+    const code = [
+      'import { Effect } from "effect"',
+      'import { orDie as crash } from "effect/Effect"',
+      "export const a = (x: string) => JSON.parse(x)",
+      "export const b = (x: string) => new URL(x)",
+      "export const c = (x: string) => decodeURIComponent(x)",
+      "export const d = (x: string) => decodeURI(x)",
+      "export const e = (x: string) => encodeURIComponent(x)",
+      "export const f = (x: string) => new RegExp(x)",
+      "export const g = (x: string) => RegExp(x)",
+      "export const h = (x: string) => BigInt(x)",
+      'export const i = Effect.die("no")',
+      "export const j = (e: Effect.Effect<number, string>) => Effect.orDie(e)",
+      "export const k = (x: string) => URL.parse(x)",
+      "export const l = /a+/",
+      "export const m = (x: string) => JSON.stringify(x)",
+      "export const n = (x: string) => String(x)",
+      "export const o = crash",
+    ].join("\n")
+    const found = lint({
+      "blocks/command/block.ts": code,
+      "blocks/command/helper.ts": code,
+      "blocks/core/contract.ts": code,
+      "blocks/command/block.test.ts": code,
+      "blocks/command/View.tsx": code,
+      "packages/core/src/x.ts": code,
+    }).filter((f) => f.rule === "no-throw-in-blocks")
+    expect(brief(found)).toEqual(
+      ["blocks/command/block.ts", "blocks/command/helper.ts", "blocks/core/contract.ts"].flatMap(
+        (file) =>
+          [2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12].map((line) => `no-throw-in-blocks ${file}:${line}`),
+      ),
+    )
+    expect(found[0]?.message).toStartWith("orDie ends the Effect with a defect")
+    expect(found[1]?.message).toStartWith("JSON.parse throws on a bad value.")
+    expect(found[2]?.message).toStartWith("URL throws on a bad value.")
+    expect(found[9]?.message).toStartWith("die ends the Effect with a defect")
+  })
 })
 
 describe("blocks-core-imports-only-effect", () => {
