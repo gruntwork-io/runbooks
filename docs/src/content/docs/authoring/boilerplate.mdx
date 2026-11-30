@@ -604,7 +604,7 @@ The fields of a folded section keep their values, and the block uses them as it 
 
 ### `x-locked`
 
-`x-locked: true` shows a field read-only, marked **(locked)**. Its value is the variable's `default`, or in a `<Template>`, the value the block [imports through `inputsId`](/authoring/blocks/template/#variable-categories). Nobody filling in the form can change it.
+`x-locked: true` shows a field read-only, marked **(locked)**. Its value is the variable's `default`, or in a `<Template>`, the value the block [imports through `inputsId`](/authoring/blocks/template/#whats-different-from-earlier-versions). Nobody filling in the form can change it.
 
 A locked `default` that [uses other variables or block outputs](#defaults-that-use-other-variables) still follows them. This field shows the provider that the `<GitAuth>` block with the id `git-auth` signed in to, from its [`GIT_PROVIDER` output](/authoring/blocks/gitauth/#block-outputs):
 

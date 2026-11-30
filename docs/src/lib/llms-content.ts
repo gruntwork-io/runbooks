@@ -128,6 +128,9 @@ function toMarkdown(body: string, pageId: string): string {
 
     if (/^import\s.+\sfrom\s+["'][^"']+["'];?$/.test(trimmed)) continue;
 
+    // An MDX comment, such as the markers around a block's generated props table
+    if (/^\{\/\*.*\*\/\}$/.test(trimmed)) continue;
+
     const aside =
       /^<Aside(?:\s+type="(\w+)")?(?:\s+title="([^"]*)")?\s*>$/.exec(trimmed) ??
       /^:::(\w+)(?:\[([^\]]*)\])?$/.exec(trimmed);

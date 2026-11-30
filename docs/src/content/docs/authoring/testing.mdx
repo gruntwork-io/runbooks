@@ -163,7 +163,7 @@ steps:
 | `warn` | Block completed with warning (exit code 2). |
 | `blocked` | Block is blocked: an auth block it depends on hasn't run or was skipped, a block its `dependsOn` names hasn't finished with a success or a warning, or the outputs listed in `missing_outputs` don't exist yet. The block doesn't run. |
 | `skip` | Don't run this block, for example an `<AwsAuth>` in a test that has no AWS credentials. [Pull request blocks](#testing-pull-request-blocks) can only be tested with `skip` or `blocked`. |
-| `hidden` | Block is hidden by its [`showWhenBlock`](/authoring/blocks/command/#showing-a-block-after-another-one-fails): the block it names hasn't run, or its latest run didn't end with the status the prop gives. Or it is inside a [`<ShowWhen>`](/authoring/blocks/showwhen/) whose condition doesn't hold for the outputs so far. The block doesn't run. |
+| `hidden` | Block is hidden by its [`showWhenBlock`](/authoring/blocks/showwhen/#show-a-block-after-another-ones-result): the block it names hasn't run, or its latest run didn't end with the status the prop gives. Or it is inside a [`<ShowWhen>`](/authoring/blocks/showwhen/) whose condition doesn't hold for the outputs so far. The block doesn't run. |
 | `config_error` | Block has a configuration error, such as a missing prop. |
 
 A script that runs past the `timeout` setting gets the status `timeout`. No `expect` value matches it, so the step fails. For `dependsOn` and `showWhenBlock`, it counts as `fail`.
@@ -795,7 +795,7 @@ Runbooks are tested one at a time. The `--max-parallel` flag is accepted but cur
 
 ### Warnings
 
-The runner warns about each `<Command>`, `<Check>` and `<Finish>` script that inserts `{{ .inputs.X }}` or `{{ .outputs.B.K }}` into its source, since [`env`](/authoring/blocks/command/#passing-values-as-environment-variables) passes those values as data. The warnings appear under the runbook's name and are counted in the summary line. In a JUnit report they go in the suite's `<system-err>`. A warning doesn't fail a test.
+The runner warns about each `<Command>`, `<Check>` and `<Finish>` script that inserts `{{ .inputs.X }}` or `{{ .outputs.B.K }}` into its source, since [`env`](/authoring/blocks/command/#setting-variables-with-env) passes those values as data. The warnings appear under the runbook's name and are counted in the summary line. In a JUnit report they go in the suite's `<system-err>`. A warning doesn't fail a test.
 
 ### CI output
 

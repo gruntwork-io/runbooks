@@ -4,10 +4,11 @@
  * (`| \`name\` | ...`). The frozen copy is `props.json`; regenerate it on
  * purpose with `bun baseline/props.ts`, never to make a check pass.
  */
-import { readdirSync, readFileSync, writeFileSync } from "node:fs"
+import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs"
 import path from "node:path"
 
-export const DOCS_DIR = path.resolve(import.meta.dir, "../docs/src/content/docs/authoring/blocks")
+/** A block's docs page is blocks/<folder>/docs.mdx, which the docs site serves. */
+export const DOCS_DIR = path.resolve(import.meta.dir, "../blocks")
 export const FROZEN = path.resolve(import.meta.dir, "props.json")
 
 const HEADING = /^(#{2,6})\s+(.*)$/
@@ -35,33 +36,39 @@ export function propsOnPage(markdown: string): string[] {
 }
 
 /**
- * Pages that document their props in a sentence: "accepts the same props as
- * <GitAuth> except provider and hideProviderSelect".
+ * Aliases, which their block's page documents in a sentence: "They take
+ * every other prop of GitAuth's".
  */
 const SAME_PROPS_AS: Record<
   string,
   { readonly as: string; readonly except: ReadonlyArray<string> }
 > = {
+  GitHubAuth: { as: "GitAuth", except: ["provider", "hideProviderSelect"] },
   GitLabAuth: { as: "GitAuth", except: ["provider", "hideProviderSelect"] },
+  GitHubPullRequest: { as: "GitPullRequest", except: ["provider"] },
   GitLabMergeRequest: { as: "GitPullRequest", except: ["provider"] },
 }
+
+/** The tag a page documents: `title: <AwsAuth>`. */
+const TITLE = /^title: <(\w+)>$/mu
 
 /** Every documented tag and its props, keyed by tag. */
 export function documentedProps(dir: string = DOCS_DIR): Record<string, string[]> {
   const pages: Record<string, string[]> = {}
-  for (const file of readdirSync(dir).sort((a, b) => a.localeCompare(b))) {
-    const tag = file.replace(/\.mdx?$/, "")
-    if (tag === file || tag === "index") continue
-    pages[tag] = propsOnPage(readFileSync(path.join(dir, file), "utf8"))
+  for (const folder of readdirSync(dir).sort((a, b) => a.localeCompare(b))) {
+    const file = path.join(dir, folder, "docs.mdx")
+    if (!existsSync(file)) continue
+    const page = readFileSync(file, "utf8")
+    const tag = TITLE.exec(page)?.[1]
+    if (tag === undefined) throw new Error(`${file}: no "title: <Tag>" line`)
+    const props = propsOnPage(page)
+    if (props.length === 0)
+      throw new Error(`${tag}: no props found under a "Props" heading in ${file}`)
+    pages[tag] = props
   }
-  const result: Record<string, string[]> = {}
-  for (const [tag, props] of Object.entries(pages)) {
-    const same = SAME_PROPS_AS[tag]
-    if (props.length > 0) result[tag] = props
-    else if (same) result[tag] = (pages[same.as] ?? []).filter((p) => !same.except.includes(p))
-    else throw new Error(`${tag}: no props found under a "Props" heading in ${dir}`)
-  }
-  return result
+  for (const [tag, same] of Object.entries(SAME_PROPS_AS))
+    pages[tag] = (pages[same.as] ?? []).filter((p) => !same.except.includes(p))
+  return pages
 }
 
 if (import.meta.main) {

@@ -7,6 +7,8 @@ dist/
 
 # generated assets
 public/my-first-runbook.zip
+# each block's page, copied from blocks/<folder>/docs.mdx by astro.config.mjs
+src/content/docs/authoring/blocks/
 
 # environment variables
 .env
