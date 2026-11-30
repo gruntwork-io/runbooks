@@ -131,7 +131,11 @@ const registryWith = (scripts: Readonly<Record<string, Script>>) => {
         return { root: { root: "repository", path: "." }, field: "path", depth: undefined }
       },
     }),
-    /** A form whose fields cannot be read, as a template whose `boilerplate.yml` is missing. */
+    /**
+     * A form whose fields cannot be read, as a template whose
+     * `boilerplate.yml` is missing, or holds two problems: one in the
+     * file, at its line, and one in no file.
+     */
     BadForm: defineForm({
       name: "BadForm",
       since: "0.1.0",
@@ -144,9 +148,14 @@ const registryWith = (scripts: Readonly<Record<string, Script>>) => {
       effects: [],
       outputs: () => ({}),
       fields: () =>
-        Effect.fail(
+        Effect.fail([
           new PropError({ prop: "path", message: "There is no boilerplate.yml at ./gone." }),
-        ),
+          new PropError({
+            prop: "path",
+            message: "The YAML in vpc/boilerplate.yml isn't valid: a key appears twice.",
+            at: { file: "vpc/boilerplate.yml", line: 4, column: 5 },
+          }),
+        ]),
       plugins: [],
     }),
   }
@@ -2021,6 +2030,42 @@ describe("Engine values", () => {
         yield* rb.run("deploy")
         yield* rb.wait("deploy")
         expect(seen).toEqual([{ mode: "standard", endpoint: "" }])
+      }),
+    )
+  })
+
+  // Review of rebuild/main at ea085423, finding 25.
+  it("makes each problem a form's fields fail with an error of its own, one in a file at its place there", async () => {
+    await withEngine(
+      '# Broken\n\n<BadForm id="broken" />',
+      {},
+      Effect.gen(function* () {
+        const view = yield* open
+        const document = yield* (yield* Engine).getDocument({ session: view.session })
+        const broken = document.blocks[0]
+        const errors = broken?._tag === "Misconfigured" ? broken.errors : []
+        expect(errors.map(({ code, message, location }) => ({ code, message, location }))).toEqual([
+          {
+            code: "badProp",
+            message: "There is no boilerplate.yml at ./gone.",
+            location: {
+              file: "/rb/runbook.mdx",
+              span: { start: { line: 3, column: 1 }, end: { line: 3, column: 24 } },
+              block: { tag: "BadForm", id: "broken" },
+              prop: "path",
+            },
+          },
+          {
+            code: "badProp",
+            message: "The YAML in vpc/boilerplate.yml isn't valid: a key appears twice.",
+            location: {
+              file: "/rb/vpc/boilerplate.yml",
+              span: { start: { line: 4, column: 5 }, end: { line: 5, column: 1 } },
+              block: { tag: "BadForm", id: "broken" },
+              prop: "path",
+            },
+          },
+        ])
       }),
     )
   })

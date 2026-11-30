@@ -17,6 +17,7 @@ import {
   type NestedReference,
   type Preview,
   type PropError,
+  type PropErrors,
   type References,
   type RunbookPath,
   type ScriptSource,
@@ -303,9 +304,14 @@ describe("what the compiler rejects", () => {
     class Disk extends Context.Service<Disk, { readonly read: Effect.Effect<string> }>()("Disk") {}
     type FormFields = FormBlock<object>["fields"]
     type TaskFields = NonNullable<TaskBlock<object, never, Disk>["fields"]>
-    expectTypeOf<() => Effect.Effect<FormSpec, PropError, Disk>>().not.toExtend<FormFields>()
-    expectTypeOf<() => Effect.Effect<FormSpec, PropError, Disk>>().not.toExtend<TaskFields>()
-    expectTypeOf<() => Effect.Effect<FormSpec, PropError>>().toExtend<FormFields>()
+    expectTypeOf<() => Effect.Effect<FormSpec, PropErrors, Disk>>().not.toExtend<FormFields>()
+    expectTypeOf<() => Effect.Effect<FormSpec, PropErrors, Disk>>().not.toExtend<TaskFields>()
+    expectTypeOf<() => Effect.Effect<FormSpec, PropErrors>>().toExtend<FormFields>()
+    // Every problem, each its own error: one PropError alone, or an array that may be empty, is not one.
+    expectTypeOf<() => Effect.Effect<FormSpec, PropError>>().not.toExtend<FormFields>()
+    expectTypeOf<
+      () => Effect.Effect<FormSpec, ReadonlyArray<PropError>>
+    >().not.toExtend<FormFields>()
     // A run gets the services its block asks for.
     expectTypeOf<() => Stream.Stream<TaskEvent<never>, never, Disk>>().toExtend<
       TaskBlock<object, never, Disk>["run"]

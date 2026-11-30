@@ -77,7 +77,13 @@ import type {
   TaskReads,
   TaskValues,
 } from "@runbooks/blocks-core/contract"
-import { labelsOf, PropError, TaskCancelled, TaskFailed } from "@runbooks/blocks-core/contract"
+import {
+  labelsOf,
+  PropError,
+  type PropErrors,
+  TaskCancelled,
+  TaskFailed,
+} from "@runbooks/blocks-core/contract"
 import { type FieldValue, type FormSpec, templateText } from "@runbooks/blocks-core/form"
 import {
   type AnyBlock,
@@ -111,7 +117,13 @@ import {
 } from "../document/fill.ts"
 import { markdownTree } from "../document/markdown.ts"
 import { nearest } from "../document/nearest.ts"
-import { onlyShows, SHOWN_SHARED_PROPS, startParse } from "../document/parse.ts"
+import {
+  namedFileLocation,
+  onlyShows,
+  pointSpan,
+  SHOWN_SHARED_PROPS,
+  startParse,
+} from "../document/parse.ts"
 import { outputsRead, templateReferences } from "../document/templateReferences.ts"
 import { valueAt } from "../document/valueTemplate.ts"
 import { maskOutput } from "../domain/exec/outputValues.ts"
@@ -553,7 +565,7 @@ const readBlocks = Effect.fnUntraced(function* (
 const readForm = (
   document: RunbookDocument,
   node: BlockNode,
-  fields: Effect.Effect<FormSpec, PropError>,
+  fields: Effect.Effect<FormSpec, PropErrors>,
 ): Effect.Effect<BlockRead> =>
   Effect.match(fields, {
     onSuccess: (spec) =>
@@ -567,8 +579,10 @@ const readForm = (
           props: Option.none(),
         }),
       }),
-    onFailure: (error) => ({
-      node: withError(node, openError(document, node, error.message, { prop: error.prop })),
+    onFailure: (errors) => ({
+      node: errors
+        .map(({ message, prop, at }) => openError(document, node, message, { prop, at }))
+        .reduce(withError, node),
       form: Option.none(),
       props: Option.none(),
     }),
@@ -668,14 +682,23 @@ const openError = (
   document: RunbookDocument,
   node: BlockNode,
   message: string,
-  { prop, suggestion }: { readonly prop?: string; readonly suggestion?: string } = {},
+  {
+    prop,
+    suggestion,
+    at,
+  }: {
+    readonly prop?: string
+    readonly suggestion?: string
+    /** In a file the block names, rather than at the block: `PropError.at`. */
+    readonly at?: PropError["at"]
+  } = {},
 ) =>
   new ConfigError({
     code: "badProp",
     message,
     location: {
-      file: document.file,
-      span: node.span,
+      file: at === undefined ? document.file : namedFileLocation(document.file, at.file),
+      span: at === undefined ? node.span : pointSpan(at.line, at.column),
       block: { tag: node.tag, ...(node.idAsWritten === undefined ? {} : { id: node.idAsWritten }) },
       ...(prop === undefined ? {} : { prop }),
     },

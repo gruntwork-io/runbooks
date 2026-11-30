@@ -58,10 +58,12 @@ const fileForm = defineForm({
   fields: (p, files) => {
     const text = files.get(p.path)
     if (text === undefined)
-      return Effect.fail(new PropError({ prop: "path", message: `${p.path} was not read.` }))
+      return Effect.fail([new PropError({ prop: "path", message: `${p.path} was not read.` })])
     return decodeFields(YAML.parse(text)).pipe(
       Effect.map(toyFormSpec),
-      Effect.mapError((issue) => new PropError({ prop: "path", message: String(issue) })),
+      Effect.mapError(
+        (issue) => [new PropError({ prop: "path", message: String(issue) })] as const,
+      ),
     )
   },
   plugins: [],
