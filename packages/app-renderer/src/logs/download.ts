@@ -84,12 +84,17 @@ const TYPES: Record<LogFormat, string> = {
   json: "application/json;charset=utf-8",
 }
 
+/** Hands `text` to the browser's download as `name` (`downloadBlob`). */
+export function download(text: string, name: string, format: LogFormat): void {
+  downloadBlob(new Blob([text], { type: TYPES[format] }), name)
+}
+
 /**
- * Hands `text` to the browser's download as `name`: Electron's main asks
+ * Hands `blob` to the browser's download as `name`: Electron's main asks
  * the person where to save it. The URL goes once the download has it.
  */
-export function download(text: string, name: string, format: LogFormat): void {
-  const url = URL.createObjectURL(new Blob([text], { type: TYPES[format] }))
+export function downloadBlob(blob: Blob, name: string): void {
+  const url = URL.createObjectURL(blob)
   const link = document.createElement("a")
   link.href = url
   link.download = name
