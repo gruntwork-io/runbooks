@@ -443,14 +443,21 @@ test.describe("Saved sessions", () => {
       await expect(replyAgain.locator(".block-blockers")).toContainText(
         "Waiting for you to trust this runbook.",
       )
+      await expect(replyAgain.locator(".block-blockers li")).toHaveText([
+        "greet to run successfully",
+      ])
 
-      // Trusted again, greet waits for the form, as on a first launch, so it is not done
-      // (today's spec checks it shows no success).
+      // Trusted again, greet is ready, not done (today's spec checks it shows no success):
+      // a person's run takes the form's starting values, as today's does (H1). reply still
+      // waits for greet's output.
       await trust(second.page)
-      await expect(greet).toHaveAttribute("data-status", "Blocked")
-      await expect(greet.locator(".block-blockers li")).toHaveText(["config to have its values"])
-      await expect(greet.locator(".block-blockers")).not.toContainText("trust")
+      await expect(greet).toHaveAttribute("data-status", "Idle")
+      await expect(greet.locator(".block-status")).toHaveText("Ready")
       await expect(replyAgain).toHaveAttribute("data-status", "Blocked")
+      await expect(replyAgain.locator(".block-blockers li")).toHaveText([
+        "greet to run successfully",
+      ])
+      await expect(replyAgain.locator(".block-blockers")).not.toContainText("trust")
       await expect(
         blockOf(second.page, "reply").getByRole("button", { name: "Run", exact: true }),
       ).toHaveCount(0)
