@@ -19,7 +19,7 @@ const uninstall = installDom()
 afterAll(uninstall)
 const { act, cleanup, fireEvent, render, screen, within } = await import("@testing-library/react")
 const { userEvent } = await import("@testing-library/user-event")
-const { LogView } = await import("./logView.tsx")
+const { LogView, logFindCommand } = await import("./logView.tsx")
 const { RunLogContext } = await import("./runLog.ts")
 afterEach(cleanup)
 
@@ -179,6 +179,15 @@ const withLog = (
   )
 }
 
+/** Edit > Find…, Find Next or Find Previous, as find in page hands it on; true when a log took it. */
+const find = (action: "open" | "next" | "previous") => {
+  let taken = false
+  act(() => {
+    taken = logFindCommand(action, document.activeElement)
+  })
+  return taken
+}
+
 /** Waits until `holds`, as the store reads the whole log on later turns. */
 const until = async (holds: () => boolean) => {
   for (let i = 0; i < 100 && !holds(); i++)
@@ -308,6 +317,59 @@ describe("a task's log search", () => {
       expect(current()).toEqual(["Creation"])
     }))
 
+  it("matches case and regular expressions, keeping the last results while a regex doesn't parse", () =>
+    withLog(APPLY, async () => {
+      const user = userEvent.setup()
+      await user.click(button("Search logs"))
+      await user.type(logInput(), "error")
+      expect(logStatus().textContent).toBe("1 of 1")
+
+      await user.click(button("Match case"))
+      expect(button("Match case").getAttribute("aria-pressed")).toBe("true")
+      expect(logStatus().textContent).toBe("No results")
+      await user.keyboard("{Alt>}c{/Alt}")
+      expect(logStatus().textContent).toBe("1 of 1")
+
+      await user.keyboard("{Alt>}r{/Alt}")
+      expect(button("Use regular expression").getAttribute("aria-pressed")).toBe("true")
+      await user.clear(logInput())
+      // Pasted: user.type reads "[" as the start of a key name.
+      await user.paste("main\\[\\d\\]")
+      expect(logStatus().textContent).toBe("3 of 3")
+      expect(marked()).toEqual(["main[0]", "main[0]", "main[2]"])
+
+      // One more "(" doesn't parse: the last results stay.
+      await user.type(logInput(), "(")
+      expect(logStatus().textContent).toBe("Invalid regex")
+      expect(logInput().getAttribute("aria-invalid")).toBe("true")
+      expect(marked()).toHaveLength(3)
+      await user.type(logInput(), ")")
+      expect(logStatus().textContent).toBe("3 of 3")
+      expect(logInput().hasAttribute("aria-invalid")).toBe(false)
+    }))
+
+  it("shows only the matching lines, with how many of the lines show", () =>
+    withLog(APPLY, async () => {
+      const user = userEvent.setup()
+      await user.click(button("Search logs"))
+      await user.type(logInput(), "nat_gateway")
+      await user.keyboard("{Alt>}l{/Alt}")
+
+      expect(button("Show only matching lines").getAttribute("aria-pressed")).toBe("true")
+      expect(screen.getByText("Showing 3 of 4 lines")).toBeDefined()
+      expect(logBody().textContent).not.toContain("aws_route_table.private: Creating...")
+
+      await user.clear(logInput())
+      await user.type(logInput(), "nothing like this")
+      expect(screen.getByText("Showing 0 of 4 lines")).toBeDefined()
+      expect(screen.getByText("No matching lines.")).toBeDefined()
+
+      // A closed search shows the whole log again.
+      await user.keyboard("{Escape}")
+      expect(screen.queryByText(/^Showing/)).toBeNull()
+      expect(logBody().textContent).toContain("aws_route_table.private: Creating...")
+    }))
+
   it("counts matching lines as they stream in, keeping the current match", () =>
     withLog(
       APPLY.slice(0, 2),
@@ -397,6 +459,26 @@ describe("a task's log search", () => {
     withLog([], async () => {
       expect(screen.queryByRole("button", { name: "Search logs" })).toBeNull()
       expect(logBody().textContent).toBe("")
+    }))
+})
+
+describe("a task's log and the Edit menu's Find items", () => {
+  it("takes Find… and Find Next while the log has focus, leaving the rest to the find bar", () =>
+    withLog(APPLY, async () => {
+      const user = userEvent.setup()
+      logBody().focus()
+      expect(find("open")).toBe(true)
+      expect(document.activeElement).toBe(logInput())
+
+      await user.type(logInput(), "creat")
+      expect(logStatus().textContent).toBe("4 of 4")
+      expect(find("next")).toBe(true)
+      expect(logStatus().textContent).toBe("1 of 4")
+      expect(find("previous")).toBe(true)
+      expect(logStatus().textContent).toBe("4 of 4")
+
+      button("Elsewhere").focus()
+      expect(find("open")).toBe(false)
     }))
 })
 

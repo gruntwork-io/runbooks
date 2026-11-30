@@ -4,6 +4,7 @@ import {
   findLogMatches,
   type LogMatch,
   matchAtOrAfter,
+  matchingLines,
   matchMarks,
   MAX_MATCHES,
   queryPattern,
@@ -128,6 +129,17 @@ describe("startMatch", () => {
 
   it("has no start without matches", () => {
     expect(startMatch([], { first: 0, last: 10 })).toBe(-1)
+  })
+})
+
+describe("matchingLines", () => {
+  it("lists each line with a match once", () => {
+    const matches: LogMatch[] = [
+      { line: 1, start: 0, end: 1 },
+      { line: 1, start: 4, end: 5 },
+      { line: 3, start: 0, end: 1 },
+    ]
+    expect([...matchingLines(matches)]).toEqual([1, 3])
   })
 })
 

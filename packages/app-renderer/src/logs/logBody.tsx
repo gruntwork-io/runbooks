@@ -3,7 +3,8 @@
  * (web/src/components/mdx/_shared/components/ViewLogs.tsx): a run's lines
  * on a dark box, each a text node of its own, which find in page reads.
  * Its search's matches are painted over the text (`highlights.ts`), the
- * current one as such, and marked along its right edge. It scrolls itself and keeps to its end as lines arrive while it is
+ * current one as such, and marked along its right edge; with only matching
+ * lines shown, those, and how many of the lines show. It scrolls itself and keeps to its end as lines arrive while it is
  * there. Jump to top and Jump to bottom show when they would move it, as
  * Home and End do; while a run goes, the second counts the lines that
  * arrived since the person scrolled up.
@@ -20,7 +21,7 @@ import {
 import type { LogPage } from "@runbooks/core/protocol"
 import { cn } from "@runbooks/ui/cn"
 import { clearLogMatches, paintLogMatches } from "./highlights.ts"
-import { type LogMatch, matchMarks } from "./logSearch.ts"
+import { type LogMatch, matchingLines, matchMarks } from "./logSearch.ts"
 
 /** Leaves the view's own words out of find in page, as today's FIND_IGNORE does. */
 export const FIND_IGNORE = { "data-find-ignore": "" }
@@ -39,6 +40,7 @@ export function LogBody({
   running,
   matches,
   current,
+  filtering,
 }: {
   readonly bodyRef: RefObject<HTMLPreElement | null>
   /** Whether new lines scroll the body to its end: until the person scrolls up. */
@@ -49,6 +51,8 @@ export function LogBody({
   /** The search's matches, in order, and the index of the current one. */
   readonly matches: ReadonlyArray<LogMatch>
   readonly current: number
+  /** Whether it shows only the lines with a match. */
+  readonly filtering: boolean
 }) {
   const [showTop, setShowTop] = useState(false)
   const [showBottom, setShowBottom] = useState(false)
@@ -63,7 +67,7 @@ export function LogBody({
   useLayoutEffect(() => {
     const el = bodyRef.current
     if (el !== null && followingRef.current) el.scrollTop = el.scrollHeight
-  }, [bodyRef, followingRef, page])
+  }, [bodyRef, followingRef, page, filtering])
 
   // Who painted this body's matches (`highlights.ts`).
   const [owner] = useState(() => ({}))
@@ -91,7 +95,7 @@ export function LogBody({
       ranges.filter((range) => range !== null),
       ranges[current] ?? null,
     )
-  }, [bodyRef, owner, page, matches, current])
+  }, [bodyRef, owner, page, matches, current, filtering])
   useEffect(() => () => clearLogMatches(owner), [owner])
 
   /** Shows the jump buttons that would move the view, and counts new lines from when it left the end. */
@@ -103,8 +107,9 @@ export function LogBody({
     else if (pausedAt === null) setPausedAt({ run: page.run, total: page.total })
   }
 
-  // A change in size without a scroll, such as a resized window: a
-  // following view keeps to its end, and the jump buttons keep up.
+  // A change in size without a scroll, such as only matching lines leaving
+  // nothing below, or a resized window: a following view keeps to its end,
+  // and the jump buttons keep up.
   const onResize = useEffectEvent(() => {
     const el = bodyRef.current
     if (el === null) return
@@ -139,10 +144,15 @@ export function LogBody({
     el.focus({ preventScroll: true })
   }
 
+  const kept = filtering ? matchingLines(matches) : undefined
+  const lines = page.lines.flatMap((line, at) => {
+    const number = page.offset + at
+    return kept === undefined || kept.has(number) ? [{ number, line }] : []
+  })
   const whole = page.offset === 0 && page.lines.length === page.total
   const newLines = running && pausedAt !== null ? page.total - pausedAt.total : 0
   const edge =
-    matches.length > 0
+    kept === undefined && matches.length > 0
       ? matchMarks(
           matches.map((match) => ({ ...match, line: match.line - page.offset })),
           page.lines.length,
@@ -159,6 +169,16 @@ export function LogBody({
       {whole ? null : (
         <p className="block-log-part" {...FIND_IGNORE}>
           {`Lines ${page.offset + 1} to ${page.offset + page.lines.length} of ${page.total}.`}
+        </p>
+      )}
+      {kept === undefined ? null : (
+        <p className="block-log-part" {...FIND_IGNORE}>
+          {`Showing ${lines.length} of ${page.lines.length} ${page.lines.length === 1 ? "line" : "lines"}`}
+        </p>
+      )}
+      {kept === undefined || lines.length > 0 ? null : (
+        <p className="block-log-part" {...FIND_IGNORE}>
+          No matching lines.
         </p>
       )}
       <div className="relative">
@@ -187,12 +207,8 @@ export function LogBody({
             jump(to)
           }}
         >
-          {page.lines.map((line, at) => (
-            <span
-              key={page.offset + at}
-              className={`log-${line.stream}`}
-              data-log-line={page.offset + at}
-            >
+          {lines.map(({ number, line }) => (
+            <span key={number} className={`log-${line.stream}`} data-log-line={number}>
               {line.text}
               {"\n"}
             </span>
