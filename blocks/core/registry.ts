@@ -234,6 +234,9 @@ function blockProblems(tag: string, block: AnyBlock): ReadonlyArray<string> {
   }
   if (block.class !== "display" && block.shown !== undefined && !isStruct(block.props))
     problems.push(`${tag}: shows props, but its props schema is no struct to pick them from`)
+  for (const prop of isStruct(block.props) ? Object.keys(block.props.fields) : [])
+    if (prop.includes("."))
+      problems.push(`${tag}: ${prop} has a dot, as a nested markdown key does`)
   for (const prop of cosmeticPropsOf(block)) {
     if (Object.hasOwn(block.references, prop))
       problems.push(`${tag}: ${prop} names blocks it reads (references), so it is not cosmetic`)

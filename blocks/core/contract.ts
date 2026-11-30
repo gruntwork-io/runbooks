@@ -793,7 +793,7 @@ export type NestedMarkdownKey<P> = `${keyof P & string}.${string}`
 /**
  * Where the engine sends the tree of the text a block's `nestedMarkdown`
  * names `key` in `prop`, and where its view finds it. No prop's name has a
- * dot, so no such key is a prop's.
+ * dot (`registryProblems` refuses one), so no such key is a prop's.
  */
 export const nestedMarkdownKey = <P>(prop: keyof P & string, key: string): NestedMarkdownKey<P> =>
   `${prop}.${key}`
