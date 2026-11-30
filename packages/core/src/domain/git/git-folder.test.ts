@@ -16,8 +16,8 @@ describe("gitFolderPart", () => {
     ["git~1", "git~1"],
     ["sub/GIT~1/config", "GIT~1"],
     // HFS+ ignores these code points.
-    [".g‌it", ".g‌it"],
-    ["﻿.git", "﻿.git"],
+    [".g\u200cit", ".g\u200cit"],
+    ["\ufeff.git", "\ufeff.git"],
   ])("finds %p naming the folder git keeps a repository in, as %p", (written, part) => {
     expect(gitFolderPart(written)).toBe(part)
   })

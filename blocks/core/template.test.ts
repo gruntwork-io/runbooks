@@ -43,7 +43,7 @@ describe("a render's failure without the run's values", () => {
   })
 
   it("redacts a value as Go's strconv.Quote writes it, each rune it escapes escaped", () => {
-    const note = "n o​t\u{e0001}e\u001b\u0007\b\f\v\r\t\u{1f600}é w"
+    const note = "n o\u200bt\u{e0001}e\u001b\u0007\b\f\v\r\t\u{1f600}é w"
     expect(
       withoutValues(
         [
