@@ -1,8 +1,17 @@
 import { describe, expect, it } from "bun:test"
 import { Redacted, Result, Schema } from "effect"
+import { BlockId } from "@runbooks/blocks-core/contract"
 import type { OutputValue } from "../domain/exec/outputValues.ts"
 import type { TreeNode } from "./document.ts"
-import { type FillSources, fill, fillMarkdown, fillProps, holdsReference } from "./fill.ts"
+import {
+  type FillSources,
+  fill,
+  fillMarkdown,
+  fillProps,
+  holdsReference,
+  referencesIn,
+  unfilledPart,
+} from "./fill.ts"
 import { MAX_NESTING } from "./mdx.ts"
 
 /**
@@ -152,6 +161,44 @@ const paragraph = (...children: ReadonlyArray<TreeNode>): TreeNode => ({
   children: [{ type: "paragraph", children }],
 })
 const text = (value: string): TreeNode => ({ type: "text", value })
+
+describe("a fill of a boilerplate default, which names a value as boilerplate does", () => {
+  const named = (template: string, from: FillSources) => fill(template, from, "boilerplate").value
+
+  it("reads a value by name, or under .inputs, a map's key too, and a condition on one", () => {
+    const from = sources({ Name: "web", "Tags.env": "prod" })
+    expect(named("{{ .Name }}-{{ .inputs.Name }}-{{ .Tags.env }}", from)).toBe("web-web-prod")
+    expect(named('{{ if eq .Tags.env "prod" }}large{{ else }}small{{ end }}', from)).toBe("large")
+    // Elsewhere a name is no reference: the text a block shows reads only .inputs.
+    expect(fill("{{ .Name }}", from).value).toBe("{{ .Name }}")
+  })
+
+  it("never takes .inputs or .outputs alone as a name", () => {
+    expect(unfilledPart("{{ .inputs }}", "boilerplate")).toEqual({ at: 0, why: "action" })
+    expect(unfilledPart("{{ .outputs.build }}", "boilerplate")).toEqual({ at: 0, why: "action" })
+    expect(referencesIn("{{ .inputs }}{{ .outputs.build }}", "boilerplate")).toEqual([])
+  })
+
+  it("says where it would leave part of a default as written, whatever its values", () => {
+    expect(unfilledPart("{{ .Name }}", "boilerplate")).toBeUndefined()
+    expect(unfilledPart("a-{{ .Name | upper }}", "boilerplate")).toEqual({ at: 2, why: "action" })
+    expect(unfilledPart("{{ .Name }} {{ .Rest", "boilerplate")).toEqual({
+      at: 12,
+      why: "unclosed",
+    })
+    expect(unfilledPart("{{ if .Name }}x", "boilerplate")).toEqual({ at: 0, why: "unpaired" })
+  })
+
+  it("lists each reference it reads, a condition's operands among them, in order", () => {
+    expect(
+      referencesIn("{{ if eq .Env .outputs.acct.env }}{{ .Tags.team }}{{ end }}", "boilerplate"),
+    ).toEqual([
+      { _tag: "Input", path: ["Env"] },
+      { _tag: "Output", block: Schema.decodeSync(BlockId)("acct"), key: "env" },
+      { _tag: "Input", path: ["Tags", "team"] },
+    ])
+  })
+})
 
 describe("a markdown fill", () => {
   it("parses the author's markdown alone, and puts each value in as text: it opens no link, image, emphasis or HTML", () => {

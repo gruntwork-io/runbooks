@@ -14,6 +14,15 @@ import { Redacted, Result, Schema } from "effect"
 import { BlockId, type BlockOutputs, type TaskValues } from "@runbooks/blocks-core/contract"
 import { type FieldValue, templateText } from "@runbooks/blocks-core/form"
 
+/**
+ * How a template names a form's values: `inputs`, only under `.inputs`, as
+ * a block's props, the text it shows and its `env` do; `boilerplate`, also
+ * by name at the top (`.Name`, `.Tags.env`), as a boilerplate config's
+ * defaults and a template's files do. `.inputs` and `.outputs` are never a
+ * name.
+ */
+export type ValueNames = "inputs" | "boilerplate"
+
 /** A reference to a value, as an action or a condition holds it. */
 type Reference =
   /** `.inputs.<name>`, or a map field's key: `.inputs.tags.env`. */
@@ -114,8 +123,11 @@ export function* actionSpans(text: string): Generator<ActionSpan | UnclosedActio
   }
 }
 
-/** Each action in `text`, in order, as `actionSpans` finds them, with what each holds. */
-export function* templateActions(text: string): Generator<TemplateAction | UnclosedAction> {
+/** Each action in `text`, in order, as `actionSpans` finds them, with what each holds, its values named as `names` says. */
+export function* templateActions(
+  text: string,
+  names: ValueNames = "inputs",
+): Generator<TemplateAction | UnclosedAction> {
   for (const span of actionSpans(text)) {
     if (span._tag === "Unclosed") {
       yield span
@@ -129,7 +141,7 @@ export function* templateActions(text: string): Generator<TemplateAction | Unclo
       written: text.slice(start, end),
       trimBefore,
       trimAfter,
-      holds: holdsOf(text.slice(span.codeStart, span.codeEnd).trim()),
+      holds: holdsOf(text.slice(span.codeStart, span.codeEnd).trim(), names),
     }
   }
 }
@@ -278,11 +290,24 @@ export function renderValueTemplate(
 
 const INPUT = /^\.inputs((?:\.[A-Za-z0-9_-]+)+)$/
 const OUTPUT = /^\.outputs\.([A-Za-z0-9_-]+)\.(\w+)$/
+/** A value by name at the top, as boilerplate reads it: a Go identifier, then a map's keys. */
+const NAMED = /^\.([A-Za-z_][A-Za-z0-9_]*)((?:\.[A-Za-z0-9_-]+)*)$/
 /** An operand of a condition: a reference, or a double-quoted string, as today's app reads one. */
-const OPERAND = String.raw`(\.(?:inputs|outputs)\.[A-Za-z0-9_.-]+|"(?:[^"\\]|\\.)*")`
+const OPERANDS: Record<ValueNames, string> = {
+  inputs: String.raw`(\.(?:inputs|outputs)\.[A-Za-z0-9_.-]+|"(?:[^"\\]|\\.)*")`,
+  boilerplate: String.raw`(\.[A-Za-z0-9_.-]+|"(?:[^"\\]|\\.)*")`,
+}
 const BRANCH = /^(if|else\s+if)\s+([\s\S]+)$/
-const COMPARE = new RegExp(String.raw`^(eq|ne)\s+${OPERAND}\s+${OPERAND}$`)
-const BARE = new RegExp(String.raw`^${OPERAND}$`)
+const COMPARE: Record<ValueNames, RegExp> = {
+  inputs: new RegExp(String.raw`^(eq|ne)\s+${OPERANDS.inputs}\s+${OPERANDS.inputs}$`),
+  boilerplate: new RegExp(
+    String.raw`^(eq|ne)\s+${OPERANDS.boilerplate}\s+${OPERANDS.boilerplate}$`,
+  ),
+}
+const BARE: Record<ValueNames, RegExp> = {
+  inputs: new RegExp(String.raw`^${OPERANDS.inputs}$`),
+  boilerplate: new RegExp(String.raw`^${OPERANDS.boilerplate}$`),
+}
 const toBlockId = Schema.decodeSync(BlockId)
 /** White space as Go's template trim markers trim it. */
 const LEADING_SPACE = /^[ \t\r\n]+/
@@ -349,7 +374,7 @@ function constantEnd(text: string, start: number): number {
 }
 
 /** What an action's code, its trims and spaces removed, holds. */
-function holdsOf(code: string): ActionHolds {
+function holdsOf(code: string, names: ValueNames): ActionHolds {
   if (code.startsWith("/*")) return { _tag: "Comment" }
   if (/^`[^`]*`$/.test(code)) return { _tag: "Constant", text: code.slice(1, -1) }
   if (code.startsWith('"') && code.endsWith('"')) {
@@ -364,39 +389,41 @@ function holdsOf(code: string): ActionHolds {
   if (code === "end") return { _tag: "End" }
   const branch = BRANCH.exec(code)
   if (branch) {
-    const condition = conditionOf(branch[2]!.trim())
+    const condition = conditionOf(branch[2]!.trim(), names)
     return condition === undefined
       ? { _tag: "Other" }
       : { _tag: "If", elseIf: branch[1] !== "if", condition }
   }
-  return referenceOf(code) ?? { _tag: "Other" }
+  return referenceOf(code, names) ?? { _tag: "Other" }
 }
 
-function referenceOf(code: string): Reference | undefined {
+function referenceOf(code: string, names: ValueNames): Reference | undefined {
   const input = INPUT.exec(code)
   if (input) return { _tag: "Input", path: input[1]!.slice(1).split(".") }
   const output = OUTPUT.exec(code)
   if (output) return { _tag: "Output", block: toBlockId(output[1]!), key: output[2]! }
-  return undefined
+  const named = names === "boilerplate" ? NAMED.exec(code) : null
+  if (named === null || named[1] === "inputs" || named[1] === "outputs") return undefined
+  return { _tag: "Input", path: code.slice(1).split(".") }
 }
 
 /** The condition `code` is, if it is one the fill evaluates. */
-function conditionOf(code: string): Condition | undefined {
-  const compare = COMPARE.exec(code)
+function conditionOf(code: string, names: ValueNames): Condition | undefined {
+  const compare = COMPARE[names].exec(code)
   if (compare) {
-    const left = operandOf(compare[2]!)
-    const right = operandOf(compare[3]!)
+    const left = operandOf(compare[2]!, names)
+    const right = operandOf(compare[3]!, names)
     return left === undefined || right === undefined
       ? undefined
       : { _tag: "Compare", equal: compare[1] === "eq", left, right }
   }
-  const bare = BARE.exec(code)
-  const operand = bare === null ? undefined : operandOf(bare[1]!)
+  const bare = BARE[names].exec(code)
+  const operand = bare === null ? undefined : operandOf(bare[1]!, names)
   return operand === undefined ? undefined : { _tag: "Set", operand }
 }
 
-function operandOf(code: string): Operand | undefined {
-  if (!code.startsWith('"')) return referenceOf(code)
+function operandOf(code: string, names: ValueNames): Operand | undefined {
+  if (!code.startsWith('"')) return referenceOf(code, names)
   try {
     const text: unknown = JSON.parse(code)
     return typeof text === "string" ? { _tag: "Constant", text } : undefined
