@@ -9,8 +9,8 @@
     "build": "astro build",
     "preview": "astro preview",
     "astro": "astro",
-    "spellcheck": "cspell \"src/content/**/*.{md,mdx}\" --no-progress",
-    "spellcheck:fix": "cspell \"src/content/**/*.{md,mdx}\" --no-progress --show-suggestions",
+    "spellcheck": "cspell --no-progress",
+    "spellcheck:fix": "cspell --no-progress --show-suggestions",
     "linkcheck": "linkinator ./dist --recurse --skip 'github.com' --skip 'localhost' --skip 'gnu.org' --skip 'runbooks.gruntwork.io'",
     "linkcheck:external": "linkinator ./dist --recurse"
   },
