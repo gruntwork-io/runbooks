@@ -17,7 +17,9 @@
  * Its steps are today's, in the new window's words:
  * - a block is `#runbook-block-<id>`, its status `.block-status`, its run's
  *   log `getByLabel("Log")` and its outputs `getByLabel("Outputs")`;
- * - a block that waits for another offers no Run, where today's disabled it;
+ * - a block that waits for another offers no Run, where today's disabled it,
+ *   and so does a Finish with no final check once it is done
+ *   (`TaskBlock.staysDone`);
  * - a submitted form is Done and offers Undo Submit, where today's hid
  *   Submit;
  * - a new session asks for trust again (finish.spec.ts), so each wait for
@@ -641,7 +643,9 @@ test.describe("Saved sessions", () => {
       const finish = finishBlock(second.page)
       await expect(finish.locator(".block-status")).toHaveText("Done")
       await expect(finish.getByText("Next: tell your team.")).toBeVisible()
-      await expect(finish.getByRole("button", { name: "Finish", exact: true })).toBeDisabled()
+      // It offers what it can do: a reset, and no Finish, which would do nothing.
+      await expect(finish.getByRole("button", { name: "Reset", exact: true })).toBeVisible()
+      await expect(finish.getByRole("button", { name: "Finish", exact: true })).toHaveCount(0)
     } finally {
       await second.app.close()
     }

@@ -124,6 +124,32 @@ describe("a finish", () => {
     expect(spawns).toBe(0)
   })
 
+  it("without a final check, offers no Finish once done and refuses one, until a reset; with one, it runs again after a pass", async () => {
+    const offered = await withSession(
+      '<Finish title="Finish" id="done" />\n\n<Finish title="Finish" id="checked" command="ok" />',
+      (s) =>
+        Effect.gen(function* () {
+          const target = (block: string) => ({ session: s.session, block: blockId(block) })
+          const actions = (block: string) =>
+            Effect.map(s.client.GetBlock(target(block)), (view) => view.actions)
+          yield* s.run("done")
+          yield* s.run("checked")
+          const done = yield* actions("done")
+          const again = yield* s.client.RunBlock(target("done"))
+          const checked = yield* actions("checked")
+          yield* s.client.ResetBlock(target("done"))
+          return { done, again, checked, reset: yield* actions("done") }
+        }),
+      () => ({ exit: 0 }),
+    )
+    expect(offered).toEqual({
+      done: ["reset"],
+      again: { _tag: "Refused", reason: { _tag: "AlreadyDone" } },
+      checked: ["run", "reset"],
+      reset: ["run"],
+    })
+  })
+
   it("with a final check, ends by its exit code: 0 passes, 2 is a warning, any other fails", async () => {
     const ends = await withSession(
       ["zero", "two", "three"]
