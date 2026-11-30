@@ -425,6 +425,8 @@ export class Engine extends Context.Service<Engine, EngineShape>()("@runbooks/co
         const openers = new Map<SessionId, Origin>()
         /** Each open session's watch mode, which a session that replaces it takes. */
         const watches = new Map<SessionId, WatchMode>()
+        /** The folder each open session was launched from, if any, which a session that replaces it takes. */
+        const launches = new Map<SessionId, Option.Option<string>>()
         /** Saved sessions being deleted, which nothing may resume meanwhile. */
         const deleting = new Set<SessionId>()
         /** Saved sessions an open is resuming now, so a second open at once starts a new one. */
@@ -492,6 +494,7 @@ export class Engine extends Context.Service<Engine, EngineShape>()("@runbooks/co
                 openers.delete(session)
                 reviews.delete(session)
                 watches.delete(session)
+                launches.delete(session)
               }
             }),
           )
@@ -613,8 +616,13 @@ export class Engine extends Context.Service<Engine, EngineShape>()("@runbooks/co
           name: string,
           watch: WatchMode,
           opener: Origin,
+          /** The folder a launch opened it from, if one did: else a resumed one keeps its own. */
+          launchedFrom: Option.Option<string>,
         ) {
           const finishedAt = Option.flatMap(saved, (found) => found.finishedAt)
+          const launched = Option.orElse(launchedFrom, () =>
+            Option.flatMap(saved, (found) => found.launchedFrom),
+          )
           const { document } = loaded
           const firstSequence = Option.match(saved, {
             onNone: () => 0,
@@ -632,6 +640,7 @@ export class Engine extends Context.Service<Engine, EngineShape>()("@runbooks/co
             firstSequence,
             // A finished session the person resumed stays finished.
             finishedAt,
+            launchedFrom: launched,
           })
           // A resumed session keeps its id, and with it its working and state folders.
           const session = yield* makeSession({
@@ -673,10 +682,111 @@ export class Engine extends Context.Service<Engine, EngineShape>()("@runbooks/co
             one: Semaphore.makeUnsafe(1),
           })
           watches.set(session.id, watch)
+          launches.set(session.id, launched)
           // Trust comes back only for the content it was given for: `trust` refuses another hash.
           const trusted = Option.flatMap(saved, (found) => found.trusted)
           if (Option.isSome(trusted)) yield* session.trust(trusted.value, runner)
           return { _tag: "Opened", session: session.view() } as const
+        })
+
+        /**
+         * Opens the runbook `file` for `origin` in `watch` (`off` with none),
+         * as `OpenSession` does: its latest session, unless a run finished
+         * it. A launch passes the folder it came from (`launchedFrom`).
+         */
+        const openRunbook = Effect.fnUntraced(function* (
+          file: string,
+          watch: WatchMode | undefined,
+          origin: Origin,
+          launchedFrom: Option.Option<string>,
+        ) {
+          // A transport decodes the payload; an in-process caller may not.
+          if (!isAbsolute(file)) return yield* unreadable(file, `${file} is not an absolute path.`)
+          const result = yield* load(file)
+          if (result._tag === "Invalid")
+            return { _tag: "Invalid", errors: result.errors, warnings: result.warnings } as const
+          const latest = yield* store.latest(file)
+          // Taken in the step that checks it: two opens of one runbook at once
+          // would otherwise both resume it, as two sessions with one id.
+          const saved = Option.filter(
+            latest._tag === "Resumable" ? Option.some(latest.session) : Option.none(),
+            // One being deleted is none to resume: its folders are going.
+            (found) =>
+              !sessions.has(found.id) && !resuming.has(found.id) && !deleting.has(found.id),
+          )
+          if (Option.isSome(saved)) resuming.add(saved.value.id)
+          const previousFinished =
+            latest._tag === "Finished"
+              ? Option.some({ at: latest.at, name: latest.name })
+              : Option.none()
+          if (Option.isSome(saved)) {
+            const { id, name } = saved.value
+            return yield* Effect.ensuring(
+              opened(
+                file,
+                result,
+                saved,
+                previousFinished,
+                id,
+                name,
+                watch ?? "off",
+                origin,
+                launchedFrom,
+              ),
+              Effect.sync(() => resuming.delete(id)),
+            )
+          }
+          const id = yield* newSessionId
+          const name = yield* claimName(id)
+          return yield* Effect.ensuring(
+            opened(
+              file,
+              result,
+              saved,
+              previousFinished,
+              id,
+              name,
+              watch ?? "off",
+              origin,
+              launchedFrom,
+            ),
+            Effect.sync(() => claimed.delete(name)),
+          )
+        })
+
+        /**
+         * Opens the saved session `session` for a person in `watch`, as
+         * `ResumeSession` does: UnknownSession when it is not saved, or is
+         * being resumed or deleted now.
+         */
+        const resumeSaved = Effect.fnUntraced(function* (
+          session: SessionId,
+          watch: WatchMode,
+          launchedFrom: Option.Option<string>,
+        ) {
+          // Taken in the step that checks it, as `openRunbook` takes a resume.
+          if (resuming.has(session) || deleting.has(session))
+            return yield* new UnknownSession({ session })
+          resuming.add(session)
+          return yield* Effect.gen(function* () {
+            const saved = yield* store.saved(session).pipe(Effect.mapError(sessionsUnreadable))
+            if (Option.isNone(saved)) return yield* new UnknownSession({ session })
+            const { runbook: file, name } = saved.value
+            const result = yield* load(file)
+            if (result._tag === "Invalid")
+              return { _tag: "Invalid", errors: result.errors, warnings: result.warnings } as const
+            return yield* opened(
+              file,
+              result,
+              saved,
+              Option.none(),
+              session,
+              name,
+              watch,
+              "person",
+              launchedFrom,
+            )
+          }).pipe(Effect.ensuring(Effect.sync(() => resuming.delete(session))))
         })
 
         // Every session at once, so each one's running scripts are stopped together.
@@ -708,39 +818,7 @@ export class Engine extends Context.Service<Engine, EngineShape>()("@runbooks/co
                 origin,
                 reason: "watchReloads",
               })
-            // A transport decodes the payload; an in-process caller may not.
-            if (!isAbsolute(file))
-              return yield* unreadable(file, `${file} is not an absolute path.`)
-            const result = yield* load(file)
-            if (result._tag === "Invalid")
-              return { _tag: "Invalid", errors: result.errors, warnings: result.warnings } as const
-            const latest = yield* store.latest(file)
-            // Taken in the step that checks it: two opens of one runbook at once
-            // would otherwise both resume it, as two sessions with one id.
-            const saved = Option.filter(
-              latest._tag === "Resumable" ? Option.some(latest.session) : Option.none(),
-              // One being deleted is none to resume: its folders are going.
-              (found) =>
-                !sessions.has(found.id) && !resuming.has(found.id) && !deleting.has(found.id),
-            )
-            if (Option.isSome(saved)) resuming.add(saved.value.id)
-            const previousFinished =
-              latest._tag === "Finished"
-                ? Option.some({ at: latest.at, name: latest.name })
-                : Option.none()
-            if (Option.isSome(saved)) {
-              const { id, name } = saved.value
-              return yield* Effect.ensuring(
-                opened(file, result, saved, previousFinished, id, name, watch ?? "off", origin),
-                Effect.sync(() => resuming.delete(id)),
-              )
-            }
-            const id = yield* newSessionId
-            const name = yield* claimName(id)
-            return yield* Effect.ensuring(
-              opened(file, result, saved, previousFinished, id, name, watch ?? "off", origin),
-              Effect.sync(() => claimed.delete(name)),
-            )
+            return yield* openRunbook(file, watch, origin, Option.none())
           }),
 
           closeSession: Effect.fn("Engine.closeSession")(function* ({ session }) {
@@ -800,10 +878,37 @@ export class Engine extends Context.Service<Engine, EngineShape>()("@runbooks/co
             )
           }),
 
-          // Where a launch came from comes in the next commit: it opens and resumes nothing.
-          launchRunbook: Effect.fn("Engine.launchRunbook")(function* () {
+          launchRunbook: Effect.fn("Engine.launchRunbook")(function* ({
+            path: file,
+            launchedFrom,
+            watch,
+          }) {
             yield* personOnly("LaunchRunbook")
-            return { _tag: "NothingToResume" } as const
+            const from = Option.fromUndefinedOr(launchedFrom)
+            if (file !== undefined) return yield* openRunbook(file, watch, "person", from)
+            const nothing = { _tag: "NothingToResume" } as const
+            return yield* Effect.gen(function* () {
+              const last = yield* store.lastLaunched(from).pipe(Effect.mapError(sessionsUnreadable))
+              if (Option.isNone(last)) return nothing
+              const { id, runbook, finishedAt } = last.value
+              const open = sessions.get(id)
+              if (open !== undefined && openers.get(id) !== "agent")
+                return { _tag: "Opened", session: open.view() } as const
+              if (!(yield* files.exists(runbook))) return nothing
+              // A finished session is not resumed, and an agent's open one is not the
+              // window's to take over: its runbook opens, as an open of it does.
+              if (Option.isSome(finishedAt) || open !== undefined)
+                return yield* openRunbook(runbook, watch, "person", from)
+              return yield* resumeSaved(id, watch ?? "off", from)
+            }).pipe(
+              // Deleted or resumed meanwhile: none to resume.
+              Effect.catchTag("UnknownSession", () => Effect.succeed(nothing)),
+              // A launch the database can't answer shows the welcome screen, as
+              // today's does, and the engine's log says why (LaunchRunbook).
+              Effect.catchTag("SessionsUnreadable", (error) =>
+                Effect.as(Effect.logWarning(error.message), nothing),
+              ),
+            )
           }),
 
           listSavedSessions: Effect.fn("Engine.listSavedSessions")(function* () {
@@ -849,26 +954,7 @@ export class Engine extends Context.Service<Engine, EngineShape>()("@runbooks/co
               return { _tag: "SessionOpen" } as const
             if (open !== undefined)
               return yield* replace({ _tag: "Opened", session: open.view() } as const, replaced)
-            // Taken in the step that checks it, as `openSession` takes a resume.
-            if (resuming.has(session) || deleting.has(session))
-              return yield* new UnknownSession({ session })
-            resuming.add(session)
-            return yield* Effect.gen(function* () {
-              const saved = yield* store.saved(session).pipe(Effect.mapError(sessionsUnreadable))
-              if (Option.isNone(saved)) return yield* new UnknownSession({ session })
-              const { runbook: file, name } = saved.value
-              const result = yield* load(file)
-              if (result._tag === "Invalid")
-                return {
-                  _tag: "Invalid",
-                  errors: result.errors,
-                  warnings: result.warnings,
-                } as const
-              return yield* replace(
-                yield* opened(file, result, saved, Option.none(), session, name, watch, "person"),
-                replaced,
-              )
-            }).pipe(Effect.ensuring(Effect.sync(() => resuming.delete(session))))
+            return yield* replace(yield* resumeSaved(session, watch, Option.none()), replaced)
           }),
 
           resetSession: Effect.fn("Engine.resetSession")(function* ({ session }) {
@@ -890,6 +976,8 @@ export class Engine extends Context.Service<Engine, EngineShape>()("@runbooks/co
                 name,
                 replacedWatch(session),
                 "person",
+                // It takes over the launch folder of the session it replaces, as today's does.
+                launches.get(session) ?? Option.none(),
               ),
               Effect.sync(() => claimed.delete(name)),
             )

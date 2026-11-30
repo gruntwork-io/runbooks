@@ -32,6 +32,12 @@ export interface SessionRow {
    * then starts a new session.
    */
   readonly finishedAt: Option.Option<number>
+  /**
+   * The folder the person last launched the app from to open it, if any
+   * (`LaunchRunbook.launchedFrom`): a launch there with no runbook resumes
+   * it.
+   */
+  readonly launchedFrom: Option.Option<string>
 }
 
 /** A block's latest event of one kind. Saving another of the same block and kind replaces it. */
@@ -68,6 +74,13 @@ export interface SessionDatabaseShape {
    * session first among those used at once, at most `limit`.
    */
   readonly recent: (limit: number) => Effect.Effect<ReadonlyArray<SessionRow>, SessionDatabaseError>
+  /**
+   * The most recently used session launched from `folder`, the later of
+   * two used at once. None when none was.
+   */
+  readonly lastLaunchedFrom: (
+    folder: string,
+  ) => Effect.Effect<Option.Option<SessionRow>, SessionDatabaseError>
   /** The session `id`'s row. None when there is no such session. */
   readonly session: (id: string) => Effect.Effect<Option.Option<SessionRow>, SessionDatabaseError>
   /** Those of `names` a session has, in no order. A caller asks about a few: one new session's candidates. */

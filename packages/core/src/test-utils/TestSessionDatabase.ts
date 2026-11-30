@@ -105,6 +105,12 @@ export function memorySessionDatabase(): MemorySessionDatabase {
           .slice(0, limit)
           .map(({ row }) => row),
       ),
+    lastLaunchedFrom: (folder) =>
+      call("lastLaunchedFrom", () =>
+        Option.fromUndefinedOr(
+          byUse().find(({ row }) => Option.contains(row.launchedFrom, folder))?.row,
+        ),
+      ),
     session: (id) => call("session", () => Option.fromUndefinedOr(sessions.get(id))),
     namesTaken: (names) =>
       call("namesTaken", () =>

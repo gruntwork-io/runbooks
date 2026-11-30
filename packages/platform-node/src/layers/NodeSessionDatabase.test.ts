@@ -68,6 +68,7 @@ const session: SessionRow = {
   trusted: Option.none(),
   nextSequence: 0,
   finishedAt: Option.none(),
+  launchedFrom: Option.none(),
 }
 
 describe("the sessions database file", () => {
@@ -202,6 +203,27 @@ describe("the sessions database file", () => {
     )
     expect([...found.taken].sort()).toEqual(["s1", "s2"])
     expect(found.refused).toBe("SessionDatabaseError")
+  })
+
+  it("gives each session a database from before launch folders holds none, and finds it by its folder once one is saved", async () => {
+    nodeFs.mkdirSync(data)
+    const earlier = new DatabaseSync(file)
+    earlier.exec(`
+      PRAGMA application_id = ${SESSIONS_APPLICATION_ID}; ${MIGRATIONS[0]} ${MIGRATIONS[1]} ${MIGRATIONS[2]}
+      PRAGMA user_version = 3;
+      INSERT INTO sessions (id, name, runbook, created_at, used_at, trusted, next_sequence, finished_at)
+        VALUES ('s1', 's1', '/rb/a.mdx', 1, 2, NULL, 0, NULL);`)
+    earlier.close()
+
+    const launched: SessionRow = { ...session, launchedFrom: Option.some("/work/infra") }
+    const found = await run((db) =>
+      Effect.gen(function* () {
+        const before = yield* db.latest("/rb/a.mdx")
+        yield* db.putSession(launched)
+        return { before, after: yield* db.lastLaunchedFrom("/work/infra") }
+      }),
+    )
+    expect(found).toEqual({ before: Option.some(session), after: Option.some(launched) })
   })
 
   it("leaves a file that is not a database as it is, and keeps this run's sessions in memory", async () => {

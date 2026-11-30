@@ -31,6 +31,7 @@ const session = (id: string, over: Partial<SessionRow> = {}): SessionRow => ({
   trusted: Option.none(),
   nextSequence: 0,
   finishedAt: Option.none(),
+  launchedFrom: Option.none(),
   ...over,
 })
 
@@ -89,6 +90,35 @@ export function sessionDatabaseContract(name: string, open: () => Promise<Opened
       })
     })
 
+    it("finds the most recently used session launched from a folder, the later of two used at once, of any runbook", async () => {
+      const from = (folder: string) => ({ launchedFrom: Option.some(folder) })
+      const found = await withDatabase(
+        Effect.gen(function* () {
+          const db = yield* SessionDatabase
+          yield* db.putSession(session("s1", { usedAt: 10, ...from("/work/infra") }))
+          yield* db.putSession(session("s2", { usedAt: 20, ...from("/work/infra") }))
+          yield* db.putSession(
+            session("s3", { usedAt: 20, runbook: "/rb/b.mdx", ...from("/work/infra") }),
+          )
+          yield* db.putSession(session("s4", { usedAt: 40, ...from("/work/other") }))
+          // The most recent of all, launched from no folder.
+          yield* db.putSession(session("s5", { usedAt: 50 }))
+          return {
+            infra: yield* db.lastLaunchedFrom("/work/infra"),
+            other: yield* db.lastLaunchedFrom("/work/other"),
+            none: yield* db.lastLaunchedFrom("/work"),
+          }
+        }),
+      )
+      expect(found).toEqual({
+        infra: Option.some(
+          session("s3", { usedAt: 20, runbook: "/rb/b.mdx", ...from("/work/infra") }),
+        ),
+        other: Option.some(session("s4", { usedAt: 40, ...from("/work/other") })),
+        none: Option.none(),
+      })
+    })
+
     it("finds a runbook's most recently used unfinished session used since its last finish, in whichever session that was", async () => {
       const finished = (id: string, usedAt: number, at: number, runbook = "/rb/a.mdx") =>
         session(id, { usedAt, finishedAt: Option.some(at), runbook })
@@ -131,6 +161,7 @@ export function sessionDatabaseContract(name: string, open: () => Promise<Opened
         trusted: Option.some(HASH),
         nextSequence: 2 ** 40,
         finishedAt: Option.some(45),
+        launchedFrom: Option.some("/work/infra"),
       })
       const found = await withDatabase(
         Effect.gen(function* () {

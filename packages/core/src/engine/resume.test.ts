@@ -11,6 +11,7 @@ import {
   Effect,
   Fiber,
   Layer,
+  Logger,
   Option,
   Random,
   Redacted,
@@ -60,7 +61,14 @@ import { testSettingsStore } from "../test-utils/TestSettingsFile.ts"
 import { makeTestBoilerplate, makeTestGitClient } from "../test-utils/TestLayer.ts"
 import { TOY_REGISTRY } from "../test-utils/toyRegistry.ts"
 import { Engine } from "./engine.ts"
-import { Caller, type EventEnvelope, LIMITS, SessionId, SessionsUnreadable } from "./protocol.ts"
+import {
+  Caller,
+  type EventEnvelope,
+  type LaunchResult,
+  LIMITS,
+  SessionId,
+  SessionsUnreadable,
+} from "./protocol.ts"
 import {
   MAX_SAVED_FILES_CHARS,
   MAX_SAVED_LOG_CHARS,
@@ -1333,6 +1341,7 @@ const savedRow = (id: string, name: string): SessionRow => ({
   trusted: Option.none(),
   nextSequence: 0,
   finishedAt: Option.none(),
+  launchedFrom: Option.none(),
 })
 
 describe("a session's name", () => {
@@ -1855,6 +1864,8 @@ describe("the saved sessions", () => {
         Effect.flip(engineDo((engine) => engine.resumeSession({ session: id }))),
         Effect.flip(engineDo((engine) => engine.resetSession({ session: id }))),
         Effect.flip(engineDo((engine) => engine.deleteSavedSession({ session: id }))),
+        Effect.flip(engineDo((engine) => engine.launchRunbook({}))),
+        Effect.flip(engineDo((engine) => engine.launchRunbook({ path: RUNBOOK }))),
       ]).pipe(Effect.provideService(Caller, { origin: "agent" })),
     )
     expect(refused.map((error) => error._tag === "Forbidden" && error.command)).toEqual([
@@ -1862,8 +1873,220 @@ describe("the saved sessions", () => {
       "ResumeSession",
       "ResetSession",
       "DeleteSavedSession",
+      "LaunchRunbook",
+      "LaunchRunbook",
     ])
     expect(on.database.sessions().map((saved) => saved.id)).toEqual([row.id])
+  })
+})
+
+describe("a launch", () => {
+  const OTHER_RUNBOOK = "/rb/other/runbook.mdx"
+  const launch = (payload: Parameters<Engine["Service"]["launchRunbook"]>[0]) =>
+    Effect.flatMap(Engine, (engine) => engine.launchRunbook(payload))
+  /** The session a launch opened, or what it answered instead. */
+  const sessionOf = (result: LaunchResult) =>
+    result._tag === "Opened" ? result.session.session : result._tag
+  /** The view of the session a launch opened: any other answer fails the test. */
+  const launched = (payload: Parameters<Engine["Service"]["launchRunbook"]>[0]) =>
+    Effect.flatMap(launch(payload), (result) =>
+      result._tag === "Opened"
+        ? Effect.succeed(result.session)
+        : Effect.die(new Error(`The launch answered ${result._tag}.`)),
+    )
+  /** Each saved session's folder, by id. */
+  const foldersOf = (on: Machine) =>
+    Object.fromEntries(
+      on.database.sessions().map(({ id, launchedFrom }) => [id, Option.getOrNull(launchedFrom)]),
+    )
+  /** `program`, and every warning it logged. */
+  const warned = <A, E, R>(program: Effect.Effect<A, E, R>) =>
+    Effect.suspend(() => {
+      const warnings: string[] = []
+      const logger = Logger.make(({ logLevel, message }) => {
+        if (logLevel === "Warn")
+          warnings.push(Array.isArray(message) ? message.join(" ") : String(message))
+      })
+      return program.pipe(
+        Effect.map((result) => ({ result, warnings })),
+        Effect.provide(Logger.layer([logger])),
+      )
+    })
+
+  it("with no runbook, resumes the session last used of those launched from its folder, of any runbook, or of all with none", async () => {
+    const on = machine(FORM, { [OTHER_RUNBOOK]: FORM })
+    const infra = await start(
+      on,
+      Effect.gen(function* () {
+        const { session } = yield* launched({ path: RUNBOOK, launchedFrom: "/work/infra" })
+        yield* Effect.flatMap(Engine, (engine) =>
+          engine.setValues({ session, block: blockId("form"), values: { region: "eu-west-1" } }),
+        )
+        return session
+      }),
+    )
+    const app = await start(
+      on,
+      Effect.map(
+        launched({ path: OTHER_RUNBOOK, launchedFrom: "/work/app" }),
+        (view) => view.session,
+      ),
+    )
+    const found = await start(
+      on,
+      Effect.gen(function* () {
+        const first = sessionOf(yield* launch({ launchedFrom: "/work/infra" }))
+        const form = yield* Effect.flatMap(Engine, (engine) =>
+          engine.getBlock({ session: infra, block: blockId("form"), logLimit: 10 }),
+        )
+        return {
+          first,
+          region: valuesOf(form.fields).region,
+          app: sessionOf(yield* launch({ launchedFrom: "/work/app" })),
+          // Open already: its view, no other session.
+          again: sessionOf(yield* launch({ launchedFrom: "/work/infra" })),
+          // The dock, a shortcut, the home folder: the last used of all.
+          anywhere: sessionOf(yield* launch({})),
+          nowhere: sessionOf(yield* launch({ launchedFrom: "/work/nowhere" })),
+          open: (yield* Effect.flatMap(Engine, (engine) => engine.listSessions)).length,
+        }
+      }),
+    )
+    expect(found).toEqual({
+      first: infra,
+      region: { _tag: "Shown", value: "eu-west-1" },
+      app,
+      again: infra,
+      anywhere: app,
+      nowhere: "NothingToResume",
+      open: 2,
+    })
+    expect(foldersOf(on)).toEqual({ [infra]: "/work/infra", [app]: "/work/app" })
+  })
+
+  it("records the folder each launch opens a runbook from, kept when one opens it from none, and taken over by a reset", async () => {
+    const on = machine(FORM)
+    const first = await start(
+      on,
+      Effect.map(launched({ path: RUNBOOK, launchedFrom: "/work/infra" }), (view) => view.session),
+    )
+    // File > Open, or an agent: no folder, so the session keeps its own.
+    await start(on, open)
+    expect(foldersOf(on)).toEqual({ [first]: "/work/infra" })
+    const found = await start(
+      on,
+      Effect.gen(function* () {
+        const moved = (yield* launched({ path: RUNBOOK, launchedFrom: "/work/app" })).session
+        const fromInfra = sessionOf(yield* launch({ launchedFrom: "/work/infra" }))
+        const reset = yield* Effect.flatMap(Engine, (engine) =>
+          engine.resetSession({ session: moved }),
+        )
+        if (reset._tag !== "Opened") throw new Error("The reset opened nothing.")
+        return { moved, fromInfra, reset: reset.session.session }
+      }),
+    )
+    expect(found.moved).toBe(first)
+    expect(found.fromInfra).toBe("NothingToResume")
+    expect(foldersOf(on)).toEqual({ [first]: "/work/app", [found.reset]: "/work/app" })
+    // The reset's session is the one used last, so a launch there resumes it.
+    expect(await start(on, Effect.map(launch({ launchedFrom: "/work/app" }), sessionOf))).toBe(
+      found.reset,
+    )
+  })
+
+  it("opens a finished session's runbook in a new session, and an agent's open one's in another, taking over neither", async () => {
+    const on = machine(`${FORM}\n\n<Wrap id="done" />`)
+    const finished = await start(
+      on,
+      Effect.gen(function* () {
+        const view = yield* launched({ path: RUNBOOK, launchedFrom: "/work/infra" })
+        const { session } = view
+        const engine = yield* Engine
+        yield* engine.trustSession({ session, hash: view.trust.hash })
+        yield* engine.runBlock({ session, block: blockId("done") })
+        yield* engine.waitForBlock({ session, block: blockId("done"), timeoutMillis: 5_000 })
+        return session
+      }),
+    )
+    const found = await start(
+      on,
+      Effect.gen(function* () {
+        const engine = yield* Engine
+        const after = yield* launched({ launchedFrom: "/work/infra" })
+        const started = after.session
+        yield* engine.closeSession({ session: started })
+        // An agent opens the runbook, resuming that one.
+        const agents = yield* engine
+          .openSession({ path: RUNBOOK })
+          .pipe(Effect.provideService(Caller, { origin: "agent" }))
+        const taken = agents._tag === "Opened" ? agents.session.session : undefined
+        const beside = (yield* launched({ launchedFrom: "/work/infra" })).session
+        return {
+          started,
+          previous: after.previousFinished?.name,
+          taken,
+          beside,
+          open: (yield* engine.listSessions).map(({ session, openedBy }) => [session, openedBy]),
+        }
+      }),
+    )
+    expect(found.started).not.toBe(finished)
+    expect(found.previous).toBe(on.database.sessions().find(({ id }) => id === finished)?.name)
+    expect(found.taken).toBe(found.started)
+    expect(found.beside).not.toBe(found.started)
+    expect(found.beside).not.toBe(finished)
+    expect(found.open).toEqual([
+      [found.started, "agent"],
+      [found.beside, "person"],
+    ])
+  })
+
+  it("shows the welcome screen when the session's runbook is gone, or the database can't say, warning why", async () => {
+    const on = machine(FORM)
+    const first = await start(
+      on,
+      Effect.map(launched({ path: RUNBOOK, launchedFrom: "/work/infra" }), (view) => view.session),
+    )
+    const runbook = on.files[RUNBOOK]!
+    delete on.files[RUNBOOK]
+    const gone = await start(on, Effect.map(launch({ launchedFrom: "/work/infra" }), sessionOf))
+    on.files[RUNBOOK] = runbook
+    const failed = await start(
+      on,
+      Effect.gen(function* () {
+        on.database.failing.add("lastLaunchedFrom")
+        on.database.failing.add("recent")
+        const fromFolder = yield* warned(
+          Effect.map(launch({ launchedFrom: "/work/infra" }), sessionOf),
+        )
+        const fromNone = yield* warned(Effect.map(launch({}), sessionOf))
+        on.database.failing.clear()
+        // Found, and then its saved state can't be read.
+        on.database.failing.add("session")
+        const unread = yield* warned(Effect.map(launch({ launchedFrom: "/work/infra" }), sessionOf))
+        on.database.failing.clear()
+        return { fromFolder, fromNone, unread }
+      }),
+    )
+    expect(gone).toBe("NothingToResume")
+    expect(failed).toEqual({
+      fromFolder: {
+        result: "NothingToResume",
+        warnings: ["The session store could not lastLaunchedFrom: disk error"],
+      },
+      fromNone: {
+        result: "NothingToResume",
+        warnings: ["The session store could not recent: disk error"],
+      },
+      unread: {
+        result: "NothingToResume",
+        warnings: ["The session store could not session: disk error"],
+      },
+    })
+    // Nothing opened or changed: a launch once the database answers resumes it.
+    expect(await start(on, Effect.map(launch({ launchedFrom: "/work/infra" }), sessionOf))).toBe(
+      first,
+    )
   })
 })
 
@@ -2190,6 +2413,7 @@ describe("retention", () => {
       trusted: Option.none(),
       nextSequence: 0,
       finishedAt: Option.none(),
+      launchedFrom: Option.none(),
     })
     await start(on, Effect.void)
     expect(on.files[RUNBOOK]).toBe(FORM_AND_DEPLOY)
