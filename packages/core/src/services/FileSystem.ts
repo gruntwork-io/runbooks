@@ -85,9 +85,17 @@ export interface FileSystemShape {
   readonly readdirWithTypes: (
     path: string,
   ) => Effect.Effect<Array<{ name: string; isFile: boolean; isDirectory: boolean }>, FileReadError>
-  readonly stat: (path: string) => Effect.Effect<FileStat, FileNotFoundError>
+  /**
+   * What is at `path`, its links followed. A FileNotFoundError says nothing
+   * is there; any other failure, such as a folder on the way it may not
+   * search or a cycle of links, is a FileReadError with its cause.
+   * `realpath` and `isSymbolicLink` fail the same way.
+   */
+  readonly stat: (path: string) => Effect.Effect<FileStat, FileNotFoundError | FileReadError>
   /** Whether `path` is a symbolic link itself, which it does not follow. Fails when nothing is there. */
-  readonly isSymbolicLink: (path: string) => Effect.Effect<boolean, FileNotFoundError>
+  readonly isSymbolicLink: (
+    path: string,
+  ) => Effect.Effect<boolean, FileNotFoundError | FileReadError>
   readonly exists: (path: string) => Effect.Effect<boolean>
   readonly writeFile: (
     path: string,
@@ -107,7 +115,7 @@ export interface FileSystemShape {
   ) => Effect.Effect<void, FileWriteError>
   readonly copyFile: (src: string, dest: string) => Effect.Effect<void, FileWriteError>
   readonly mkdtemp: (prefix: string) => Effect.Effect<string, FileWriteError>
-  readonly realpath: (path: string) => Effect.Effect<string, FileNotFoundError>
+  readonly realpath: (path: string) => Effect.Effect<string, FileNotFoundError | FileReadError>
   /**
    * `path` with every symbolic link in it followed, part by part, as the
    * kernel follows them for a write: a link whose target doesn't exist
