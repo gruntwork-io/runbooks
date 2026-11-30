@@ -38,22 +38,22 @@ import { DEFAULT_FILE, filePathProblem, templateInline } from "./block.ts"
 const RUNBOOK = "/rb/runbook.mdx"
 const blockId = Schema.decodeSync(BlockId)
 
-/** A task that publishes `account`, and `token`, which is sensitive. */
+/** A task that publishes `account`, and `token`, which is sensitive: `secret`, or t0ken. */
 const publisher = defineTask({
   name: "Publish",
   since: "0.1.0",
   class: "task",
-  props: Schema.Struct({}),
+  props: Schema.Struct({ secret: Schema.optionalKey(Schema.String) }),
   children: { kind: "none" },
   references: {},
   runbookFiles: () => [],
   provides: ["run"],
   effects: [],
   outputs: () => ({ account: { sensitive: false }, token: { sensitive: true } }),
-  run: () =>
+  run: (p) =>
     Stream.make(
       { _tag: "Output", key: "account", value: "1234" },
-      { _tag: "Output", key: "token", value: "t0ken" },
+      { _tag: "Output", key: "token", value: p.secret ?? "t0ken" },
     ),
   instruction: () => [],
   plugins: [],
@@ -813,6 +813,30 @@ describe("TemplateInline's Generate", () => {
       (r) => `${JSON.stringify(r)} ${r?._tag === "Failed" ? r.error.message : ""}`,
     )
     expect(said.join("\n")).not.toContain(SECRET)
+  })
+
+  // A block's output fills the path as a form's value does, and the refusal
+  // shows it `<redacted>` the same way.
+  it("shows a refused path a sensitive output fills redacted", async () => {
+    const SECRET = "FAKESECRET1234"
+    const runbook = [
+      `<Publish id="account" secret="../${SECRET}" />`,
+      inline('id="gen" outputPath="{{ .outputs.account.token }}/config" generateFile', "a"),
+    ].join("\n\n")
+    const ran = await withSession(runbook, (s) => Effect.andThen(s.run("account"), s.run("gen")))
+    expect(ran).toEqual({
+      _tag: "Failed",
+      error: expect.objectContaining({
+        _tag: "PathOutsideRoot",
+        root: "generated",
+        path: "<redacted>/config",
+        message: expect.stringContaining(
+          "The file's path `<redacted>/config` is not one Runbooks writes",
+        ),
+      }),
+    })
+    const said = `${JSON.stringify(ran)} ${ran?._tag === "Failed" ? ran.error.message : ""}`
+    expect(said).not.toContain(SECRET)
   })
 
   it("refuses a file that would leave its folder through a symbolic link, and writes nothing there", async () => {

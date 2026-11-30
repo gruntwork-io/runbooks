@@ -958,6 +958,45 @@ describe("Template's Generate", () => {
     )
     expect(said.join("\n")).not.toContain(SECRET)
   })
+
+  // A block's output fills a file's name as a variable does, and the refusal
+  // shows it `<redacted>` the same way. The file's text reads the output too:
+  // a run reads the outputs the files' texts read, not their names.
+  it("shows a refused file's path a sensitive output fills redacted", async () => {
+    const SECRET = "FAKESECRET1234"
+    const runbook = [
+      `<Publish id="account" secret="out-${SECRET}" />`,
+      '<Template id="vpc" path="templates/dir" />',
+    ].join("\n\n")
+    const base = fileSystemOf(runbook, {
+      "templates/dir/boilerplate.yml": "variables: []\n",
+      "templates/dir/{{ .outputs.account.token }}/config": "{{ .outputs.account.token }}\n",
+    })
+    const fs: FileSystemShape = {
+      ...base,
+      // As if out-<secret> were a link out of the generated folder.
+      isContainedInReal: (file, container) =>
+        file.includes(`out-${SECRET}`)
+          ? Effect.succeed(false)
+          : base.isContainedInReal(file, container),
+    }
+    const ran = await withSession(runbook, (s) => Effect.andThen(s.run("account"), s.run("vpc")), {
+      fs,
+    })
+    expect(ran).toEqual({
+      _tag: "Failed",
+      error: expect.objectContaining({
+        _tag: "PathOutsideRoot",
+        root: "generated",
+        path: "<redacted>/config",
+        message: expect.stringContaining(
+          "The template's file <redacted>/config would be written outside the generated folder",
+        ),
+      }),
+    })
+    const said = `${JSON.stringify(ran)} ${ran?._tag === "Failed" ? ran.error.message : ""}`
+    expect(said).not.toContain(SECRET)
+  })
 })
 
 // Audit 2026-11-19, finding "a resumed session with a generated Template
