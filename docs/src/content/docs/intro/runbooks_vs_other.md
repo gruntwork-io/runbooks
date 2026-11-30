@@ -24,9 +24,9 @@ End users cannot preview the code they will generate as they fill in values, and
 
 Template authors have to run the same template repeatedly and work through Backstage configuration issues. Backstage itself takes real effort to set up and maintain.
 
-With Runbooks, a consumer installs the desktop app and runs `runbooks open /path/to/runbook`, or `runbooks open https://github.com/org/repo/tree/main/path/to/runbook` for a remote runbook. In one window they read the documentation, see the files they will generate as they type, run commands, and run checks.
+With Runbooks, a consumer installs the desktop app and opens the runbook from a local folder, or from a remote URL such as `https://github.com/org/repo/tree/main/path/to/runbook`. In one window they read the documentation, see the files they will generate as they type, run commands, and run checks.
 
-An author installs the same app, writes a `runbook.mdx` file, and sees each save reloaded with `runbooks open --watch /path/to/runbook`. Authors can test template generation in Runbooks, or run the [Gruntwork Boilerplate](https://github.com/gruntwork-io/boilerplate) templating engine directly.
+An author installs the same app, writes a `runbook.mdx` file, and sees each save reloaded by starting the app with `--watch` and the runbook's path ([watch mode](/commands/watch/)). Authors can test template generation in Runbooks, or run the [Gruntwork Boilerplate](https://github.com/gruntwork-io/boilerplate) templating engine directly.
 
 ## vs. Jupyter notebooks
 
@@ -38,7 +38,7 @@ A Jupyter notebook is optimized for its author, who uses it as a canvas to evolv
 
 A runbook is optimized for its consumer. The author writes down what they know about a specific DevOps pattern, and the consumer applies it.
 
-Running a notebook means setting up Python and Jupyter first. Opening a runbook takes the desktop app and one command, `runbooks open /path/to/runbook`, or the same command with a remote URL such as `runbooks open https://github.com/org/repo/tree/main/runbooks/my-runbook`.
+Running a notebook means setting up Python and Jupyter first. Opening a runbook takes the desktop app and its path, or a remote URL such as `https://github.com/org/repo/tree/main/runbooks/my-runbook`.
 
 ### What each step produces
 

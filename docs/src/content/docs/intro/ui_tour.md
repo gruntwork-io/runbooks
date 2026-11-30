@@ -10,11 +10,7 @@ There is a [written walkthrough](#written-walkthrough) and a [video walkthrough]
 
 ## Written walkthrough
 
-The user installs Runbooks, downloads the `lambda` sample runbook, and opens it:
-
-```bash
-runbooks open /path/to/lambda
-```
+The user installs Runbooks, downloads the `lambda` sample runbook, and opens its folder with **File > Open Runbook…**.
 
 The Runbooks window opens and renders the runbook.
 
