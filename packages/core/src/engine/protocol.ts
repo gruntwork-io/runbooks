@@ -1843,12 +1843,23 @@ export class TrustSession extends Rpc.make("TrustSession", {
 }) {}
 
 /**
+ * The engine's sessions database could not answer, so the engine can't say
+ * which sessions are saved: `message` says what it could not do, and why.
+ * The command opened, closed and deleted nothing.
+ */
+export class SessionsUnreadable extends Schema.TaggedError<SessionsUnreadable>()(
+  "SessionsUnreadable",
+  { message: Schema.String },
+) {}
+
+/**
  * Person only. The sessions the engine saved, open or not, the most
  * recently used first, at most `LIMITS.maxSavedSessions`.
+ * `SessionsUnreadable` when the database can't list them.
  */
 export class ListSavedSessions extends Rpc.make("ListSavedSessions", {
   success: SavedSessions,
-  error: Forbidden,
+  error: Schema.Union([Forbidden, SessionsUnreadable]),
 }) {}
 
 /**
@@ -1859,11 +1870,12 @@ export class ListSavedSessions extends Rpc.make("ListSavedSessions", {
  * view, and closes `replacing`; one an agent has open answers
  * `SessionOpen`, and closes nothing. Opening it counts as using it: it is
  * the one its runbook resumes next, unless it is finished.
+ * `SessionsUnreadable` when the database can't read it, and nothing closes.
  */
 export class ResumeSession extends Rpc.make("ResumeSession", {
   payload: { ...session, replacing: Schema.optionalKey(SessionId) },
   success: ResumeResult,
-  error: Schema.Union([UnknownSession, RunbookUnreadable, Forbidden]),
+  error: Schema.Union([UnknownSession, RunbookUnreadable, Forbidden, SessionsUnreadable]),
 }) {}
 
 /**
@@ -1882,11 +1894,13 @@ export class ResetSession extends Rpc.make("ResetSession", {
  * Person only. Deletes a saved session that is not open: its folder goes to
  * the system's trash, its credential provider state is deleted, and so is
  * what it saved. A folder that can't be moved keeps the session.
+ * `SessionsUnreadable` when the database can't find it, and nothing is
+ * deleted: `UnknownSession` says only that it is not saved.
  */
 export class DeleteSavedSession extends Rpc.make("DeleteSavedSession", {
   payload: session,
   success: DeleteResult,
-  error: Schema.Union([UnknownSession, Forbidden]),
+  error: Schema.Union([UnknownSession, Forbidden, SessionsUnreadable]),
 }) {}
 
 /**
