@@ -1655,6 +1655,42 @@ describe("the saved sessions", () => {
     expect(found.open.map(({ session }) => session)).toEqual([found.a.session])
   })
 
+  it("refuses a session an agent has open, closing nothing, as the window does not take it over", async () => {
+    const on = machine(FORM)
+    const found = await start(
+      on,
+      Effect.gen(function* () {
+        const agents = yield* engineDo((engine) => engine.openSession({ path: RUNBOOK })).pipe(
+          Effect.provideService(Caller, { origin: "agent" }),
+        )
+        if (agents._tag !== "Opened") throw new Error("not opened")
+        const mine = (yield* open).view
+        const refused = yield* engineDo((engine) =>
+          engine.resumeSession({ session: agents.session.session, replacing: mine.session }),
+        )
+        const alone = yield* engineDo((engine) =>
+          engine.resumeSession({ session: agents.session.session }),
+        )
+        return {
+          agents: agents.session.session,
+          mine: mine.session,
+          refused,
+          alone,
+          open: yield* opens,
+        }
+      }),
+    )
+    expect(found.refused).toEqual({ _tag: "SessionOpen" })
+    expect(found.alone).toEqual({ _tag: "SessionOpen" })
+    expect(found.open.map(({ session, openedBy }) => ({ session, openedBy }))).toEqual(
+      expect.arrayContaining([
+        { session: found.agents, openedBy: "agent" },
+        { session: found.mine, openedBy: "person" },
+      ]),
+    )
+    expect(found.open).toHaveLength(2)
+  })
+
   it("starts the open session's runbook over in a new session, in its place, keeping the old one saved", async () => {
     const on = machine(FORM)
     const found = await start(

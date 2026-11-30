@@ -35,6 +35,7 @@ const GONE = id("0199a5c2-7e3b-7c4d-9a1f-000000000004")
 const AGENTS = id("0199a5c2-7e3b-7c4d-9a1f-000000000005")
 const FRESH = id("0199a5c2-7e3b-7c4d-9a1f-000000000006")
 const OTHER2 = id("0199a5c2-7e3b-7c4d-9a1f-000000000007")
+const TAKEN = id("0199a5c2-7e3b-7c4d-9a1f-000000000008")
 const DEPLOY = "/work/deploy/runbook.mdx"
 
 const current = Schema.decodeUnknownSync(SessionSummary)({
@@ -283,6 +284,8 @@ describe("the Sessions dialog", () => {
       [OLDER]: fails({ _tag: "UnknownSession", session: OLDER }),
       // The shown session closed meanwhile.
       [OTHER2]: fails({ _tag: "UnknownSession", session: SHOWN }),
+      // An agent opened it since the dialog listed it.
+      [TAKEN]: { _tag: "SessionOpen" },
     }
     const { opened, open } = await sessionsOf({
       ListSavedSessions: () => ({
@@ -290,6 +293,7 @@ describe("the Sessions dialog", () => {
         sessions: [
           ...LISTED.sessions,
           saved(OTHER2, "steady-heron", DEPLOY, { usedAt: hoursAgo(9) }),
+          saved(TAKEN, "bold-falcon", DEPLOY, { usedAt: hoursAgo(10) }),
         ],
       }),
       ResumeSession: (payload) => answers[(payload as { session: string }).session],
@@ -308,6 +312,11 @@ describe("the Sessions dialog", () => {
     await settle()
     expect(within(dialog()).getByRole("alert").textContent).toBe(
       "This runbook's session closed, so the window shows the session it had.",
+    )
+    await user.click(row("bold-falcon"))
+    await settle()
+    expect(within(dialog()).getByRole("alert").textContent).toBe(
+      "An agent has bold-falcon open, so bold-falcon can't be opened.",
     )
     expect(opened).toEqual([])
   })
