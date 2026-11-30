@@ -9,8 +9,12 @@ import { isOwnerOnly, prepareStateDir, stateDirOf } from "./stateDir.ts"
 const DIR = "/state/s1/cloud"
 
 /** Prepares `DIR` in an in-memory filesystem holding `files` and `folders`, and reads its mode back. */
-const prepare = (files: Record<string, string> = {}, folders: ReadonlyArray<string> = []) => {
-  const fs = testFileSystem(files, folders)
+const prepare = (
+  files: Record<string, string> = {},
+  folders: ReadonlyArray<string> = [],
+  links: Readonly<Record<string, string>> = {},
+) => {
+  const fs = testFileSystem(files, folders, links)
   return Effect.runPromise(
     Effect.gen(function* () {
       const result = yield* Effect.result(prepareStateDir(DIR))
@@ -53,6 +57,17 @@ describe("a credential block's state folder", () => {
       expect(result.failure.message).toContain(DIR)
       expect(result.failure.message).toContain("mode 755")
       expect(result.failure.message).toContain("chmod 700")
+    }
+  })
+
+  it("is refused, saying it can't be read, when it can't be followed", async () => {
+    const { result } = await prepare({}, [], { [DIR]: DIR })
+    expect(Result.isFailure(result)).toBe(true)
+    if (Result.isFailure(result)) {
+      expect(result.failure.kind).toBe("providerFailed")
+      expect(result.failure.message).toBe(
+        `The credential state folder ${DIR} can't be read: too many symbolic links`,
+      )
     }
   })
 

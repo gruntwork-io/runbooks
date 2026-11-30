@@ -6,8 +6,9 @@
  */
 import { createHash } from "node:crypto"
 import path from "node:path"
-import { Effect, Option, Schema } from "effect"
+import { Effect, Option, Result, Schema } from "effect"
 import type { RunbookPath } from "@runbooks/blocks-core/contract"
+import type { FileNotFoundError, FileReadError } from "../errors/index.ts"
 import { isContainedIn } from "../path-validation.ts"
 import { type FileStat, FileSystem } from "../services/FileSystem.ts"
 import { ContentHash } from "./document.ts"
@@ -75,6 +76,9 @@ const VCS_DIRS: ReadonlySet<string> = new Set([".git", ".svn", ".hg"])
 const toHash = Schema.decodeSync(ContentHash)
 const MISSING: FileFact = { _tag: "Missing" }
 const OUTSIDE: FileFact = { _tag: "Outside" }
+/** Missing where nothing is; unreadable, shown as `shown`, where something is but can't be read. */
+const notRead = (error: FileNotFoundError | FileReadError, shown: string): FileFact =>
+  error._tag === "FileNotFoundError" ? MISSING : { _tag: "Unreadable", path: shown }
 const encoder = new TextEncoder()
 const decoder = new TextDecoder()
 
@@ -87,18 +91,18 @@ export const readRunbookFile = (
     const fs = yield* FileSystem
     const resolved = path.resolve(folder, file)
     if (!isContainedIn(resolved, folder)) return OUTSIDE
-    const stat = yield* fs.stat(resolved).pipe(Effect.option)
-    if (Option.isNone(stat)) return MISSING
+    const stat = yield* Effect.result(fs.stat(resolved))
+    if (Result.isFailure(stat)) return notRead(stat.failure, file)
     const real = yield* fs.realpath(resolved).pipe(Effect.option)
-    const realFolder = yield* fs.realpath(folder).pipe(Effect.option)
-    if (Option.isNone(realFolder)) return MISSING
+    const realFolder = yield* Effect.result(fs.realpath(folder))
+    if (Result.isFailure(realFolder)) return notRead(realFolder.failure, file)
     // It exists: macOS resolves no path to a file its user can't read.
     if (Option.isNone(real)) return { _tag: "Unreadable", path: file }
-    if (!isContainedIn(real.value, realFolder.value)) return OUTSIDE
+    if (!isContainedIn(real.value, realFolder.success)) return OUTSIDE
 
-    if (stat.value.isDirectory) return yield* readFolder(real.value, file)
-    if (!stat.value.isFile) return { _tag: "NotAFile", path: file }
-    const read = yield* readBytes(real.value, file, stat.value)
+    if (stat.success.isDirectory) return yield* readFolder(real.value, file)
+    if (!stat.success.isFile) return { _tag: "NotAFile", path: file }
+    const read = yield* readBytes(real.value, file, stat.success)
     if (read._tag !== "Read") return read.fact
     return {
       _tag: "Found",
