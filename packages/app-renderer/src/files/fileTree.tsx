@@ -15,6 +15,7 @@ export function FileTree({
   onPick,
   icons,
   descriptions,
+  dimmed,
 }: {
   /** The tree's name. */
   readonly label: string
@@ -29,6 +30,8 @@ export function FileTree({
   readonly icons?: ReadonlyMap<string, ReactNode>
   /** What a tree item's description says of it, by path. */
   readonly descriptions?: ReadonlyMap<string, string>
+  /** The items shown dimmed, by path: what git ignores, as today's panel. */
+  readonly dimmed?: ReadonlySet<string>
 }) {
   return (
     <ul className="files-tree" role="tree" aria-label={label}>
@@ -43,6 +46,7 @@ export function FileTree({
           aria-posinset={position}
           aria-expanded={node._tag === "Folder" ? open.has(node.path) : undefined}
           aria-selected={node._tag === "File" ? selected === node.path : undefined}
+          data-dimmed={dimmed?.has(node.path) === true ? "" : undefined}
           tabIndex={0}
           style={{ paddingLeft: `${(level - 1) * 0.875 + 0.25}rem` }}
           onClick={() => onPick(node)}

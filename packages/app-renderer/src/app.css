@@ -1034,6 +1034,10 @@
   .files-tree > li > span {
     @apply truncate;
   }
+  /* What git ignores, in a repository's All files (files/allFilesTab.tsx), as today's. */
+  .files-tree > li[data-dimmed] {
+    @apply text-muted-foreground [&>svg]:opacity-60;
+  }
   .files-card {
     @apply mb-4 overflow-hidden rounded-md border border-border;
   }

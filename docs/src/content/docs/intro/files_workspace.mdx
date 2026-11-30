@@ -98,7 +98,7 @@ echo '{}' > "$GENERATED_FILES/config/app.json"
 
 ## Repository files
 
-Repository files come from a git repository that a [GitClone](/authoring/blocks/gitclone/) block cloned, or from a local checkout the user selected in one. When the block is done, the workspace switches to the **Repository** tab. If the block is reset or runs again, the repository leaves the workspace until the block is done again.
+Repository files come from a git repository that a [GitClone](/authoring/blocks/gitclone/) block cloned, or from a local checkout the user selected in one. When the block is done, the workspace switches to the **Repository** tab, on its **All files** tab. The first time a change appears in the repository, the workspace switches to its **Changed files** tab, even from **Generated files**. If the block is reset or runs again, the repository leaves the workspace until the block is done again.
 
 The clone is stored at the local path set in the GitClone block, relative to the working directory. The working directory starts as the runbook's [session directory](/commands/sessions/), and it [follows any `cd`](/authoring/blocks/command/#execution-context) that an earlier script made.
 
@@ -108,7 +108,16 @@ The Repository tab shows the repository's folder, for example `./infra`, and the
 
 ### All files
 
-The **All files** tab shows the complete file tree of the cloned repository. Click any file to view its contents with syntax highlighting.
+The **All files** tab shows the repository as it is on disk.
+
+- A tree lists its files and folders, folders first, each folder closed until you click it. Files and folders that git ignores are dimmed.
+- Click a file to show its text below the tree.
+
+The workspace reads the open folders and the file you clicked again each time what changed in the repository changes, so an edit shows up here too. An edit only to files git ignores shows up the next time something else changes, or when you switch tabs.
+
+#### What the workspace shows of a repository's files
+
+The workspace lists the first 1000 entries of a folder, and says when the folder holds more. It shows a file's text when the file is at most 512 KB. It says a larger file is too large to display, and a file with a zero byte in it is shown as a binary file, without its text. It doesn't list or show anything in `.git`. A symlink is listed as a file and isn't followed outside the repository: clicking one that leads outside says so instead of showing its target.
 
 ### Changed files
 
