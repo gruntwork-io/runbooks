@@ -119,7 +119,7 @@ import {
 import { PAGE_SCHEME } from "./schemes.ts"
 import { INSECURE_SESSION_KEY, insecureSessionKeyOn, safeStorageCipher } from "./sessionCipher.ts"
 import { serveApplicationMenu } from "./system/applicationMenu.ts"
-import { serveTheme } from "./system/theme.ts"
+import { serveTheme, windowBackground } from "./system/theme.ts"
 import { appBoilerplate } from "./vendoredBoilerplate.ts"
 
 /** The repository's version, set by the build (electron.vite.app.config.ts). */
@@ -454,6 +454,10 @@ function openWindow(devServer: URL | undefined): BrowserWindow {
   const appWindow = new BrowserWindow({
     width: 1280,
     height: 900,
+    // Hidden until its page's first paint, in the theme's colors
+    // (app-renderer/src/main.tsx), as today's window is.
+    show: false,
+    backgroundColor: windowBackground(nativeTheme),
     webPreferences: {
       session: windowSession,
       preload: PRELOAD,
@@ -477,6 +481,7 @@ function openWindow(devServer: URL | undefined): BrowserWindow {
     event.preventDefault()
     openInBrowser(url)
   })
+  appWindow.once("ready-to-show", () => appWindow.show())
   return appWindow
 }
 
