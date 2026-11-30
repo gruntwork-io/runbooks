@@ -23,11 +23,14 @@ const { find } = await import("./commands.ts")
 afterEach(cleanup)
 
 // jsdom draws nothing, so it has no checkVisibility: this stands in for
-// Chromium's answer for an element under a `hidden` one, which is false.
+// Chromium's answers. An element under a `hidden` one is not drawn, and one
+// under Tailwind's `invisible` (visibility: hidden) is not either, but only
+// when the call asks about the visibility property.
 const ownCheckVisibility = Object.getOwnPropertyDescriptor(Element.prototype, "checkVisibility")
 beforeEach(() => {
-  Element.prototype.checkVisibility = function (this: Element) {
-    return this.closest("[hidden]") === null
+  Element.prototype.checkVisibility = function (this: Element, options?: CheckVisibilityOptions) {
+    if (this.closest("[hidden]") !== null) return false
+    return options?.visibilityProperty !== true || this.closest(".invisible") === null
   }
 })
 afterEach(() => {
@@ -91,11 +94,38 @@ const DOCUMENT = Schema.decodeUnknownSync(DocumentView)({
   warnings: [],
 })
 
-const PartView: View<Schema.Json, Schema.Json> = ({ children }) => <section>{children}</section>
+/** A display block with no props, such as `hint(index)`. */
+const hint = (index: number) => ({
+  _tag: "Configured",
+  props: {},
+  index,
+  tag: "Hint",
+  block: "Hint",
+  class: "display",
+  span: SPAN,
+  step: false,
+  effects: [],
+})
 
-function page() {
+/** Intro text, then a block that draws a hint it keeps room for but hides. */
+const HINTED = Schema.decodeUnknownSync(DocumentView)({
+  hash: `sha256:${"1".repeat(64)}`,
+  tree: { type: "root", children: [p("Intro needle."), at(0)] },
+  blocks: [hint(0)],
+  warnings: [],
+})
+
+const PartView: View<Schema.Json, Schema.Json> = ({ children }) => <section>{children}</section>
+/** As Prerequisites (blocks/prerequisites/View.tsx) draws a tool's install hint once its check passes. */
+const HintView: View<Schema.Json, Schema.Json> = () => (
+  <div className="invisible" aria-hidden>
+    Install: needle
+  </div>
+)
+
+function page(shown: DocumentView = DOCUMENT) {
   const live = makeLiveStore()
-  live.set({ blocks: new Map(), document: DOCUMENT, shown: new Map() })
+  live.set({ blocks: new Map(), document: shown, shown: new Map() })
   const following: Following = {
     live,
     settings: makeSettingsStore(undefined),
@@ -111,8 +141,8 @@ function page() {
   }
   render(
     <FollowingContext value={following}>
-      <ViewsContext value={{ Part: PartView }}>
-        <Runbook session={session} document={DOCUMENT} />
+      <ViewsContext value={{ Part: PartView, Hint: HintView }}>
+        <Runbook session={session} document={shown} />
       </ViewsContext>
       <FindBar />
     </FollowingContext>,
@@ -148,5 +178,18 @@ describe("find in page over a runbook", () => {
       target: { value: "first part" },
     })
     expect(status()).toBe("No results")
+  })
+
+  it("leaves out a hint drawn with visibility: hidden, which keeps its room but shows nothing", async () => {
+    page(HINTED)
+    expect(screen.getByText("Install: needle")).toBeDefined()
+    await act(async () => {
+      find("open")
+    })
+    fireEvent.change(screen.getByRole("textbox", { name: "Find in page" }), {
+      target: { value: "needle" },
+    })
+    // The intro's only, not the hint's.
+    expect(status()).toBe("1 of 1")
   })
 })

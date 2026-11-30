@@ -146,6 +146,10 @@ export function findTextRanges(root: Node, query: string): Range[] {
     }
     return result
   }
+  // A closed <details> draws only its summary, so checkVisibility is true for
+  // it: text directly inside it, outside any element, isn't drawn.
+  const drawsTextIn = (parent: Element): boolean =>
+    !(parent.tagName === "DETAILS" && !parent.hasAttribute("open")) && isVisible(parent)
   const containers = new Map<Element, Element | null>()
   const containerOf = (el: Element): Element | null => {
     let container = containers.get(el)
@@ -193,7 +197,7 @@ export function findTextRanges(root: Node, query: string): Range[] {
       continue
     }
     const parent = node.parentElement
-    if (!parent || !node.data || !isVisible(parent)) continue
+    if (!parent || !node.data || !drawsTextIn(parent)) continue
     const container = containerOf(parent)
     if (container !== runContainer) {
       flush()
