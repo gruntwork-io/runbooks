@@ -371,13 +371,13 @@ const run = async (
     addLabels: () => Effect.sync(() => void steps.push("labels")),
   })
   const gitlab = makeTestGitLabClient({
-    createMergeRequest: (token, params) =>
+    createMergeRequest: (token, params, host) =>
       Effect.suspend(() => {
-        opened.push({ token, params })
+        opened.push({ token, params, ...(host === undefined ? {} : { host }) })
         return (
           world.gitlab?.(params) ??
           Effect.succeed({
-            url: `${params.baseUrl}/${params.owner}/${params.repo}/-/merge_requests/3`,
+            url: `${host}/${params.owner}/${params.repo}/-/merge_requests/3`,
             number: 3,
             branch: params.headBranch,
           })
@@ -586,10 +586,10 @@ describe("GitPullRequest's run", () => {
         params: expect.objectContaining({
           owner: "platform/team",
           repo: "infra",
-          baseUrl: "https://gitlab.example.com",
           labels: ["infra"],
           headBranch: "add-vpc",
         }),
+        host: "https://gitlab.example.com",
       },
     ])
     expect(result.outputs).toEqual({

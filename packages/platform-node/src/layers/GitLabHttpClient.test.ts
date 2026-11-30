@@ -611,7 +611,7 @@ describe("GitLabHttpClient — self-hosted base URL", () => {
     expect(urls.every((u) => u.startsWith("https://gitlab.example.com/"))).toBe(true)
   })
 
-  it("createMergeRequest posts to the instance from params.baseUrl", async () => {
+  it("createMergeRequest posts to the instance its host names", async () => {
     let requestedUrl: string | null = null
     mockFetch((url) => {
       requestedUrl = url
@@ -621,14 +621,11 @@ describe("GitLabHttpClient — self-hosted base URL", () => {
     const result = await Effect.runPromise(
       Effect.gen(function* () {
         const client = yield* GitLabClient
-        return yield* client.createMergeRequest("glpat-abc", {
-          owner: "g",
-          repo: "p",
-          title: "t",
-          baseBranch: "main",
-          headBranch: "b",
-          baseUrl: SELF_HOSTED,
-        })
+        return yield* client.createMergeRequest(
+          "glpat-abc",
+          { owner: "g", repo: "p", title: "t", baseBranch: "main", headBranch: "b" },
+          SELF_HOSTED,
+        )
       }).pipe(Effect.provide(GitLabHttpClientLive)),
     )
 
@@ -685,14 +682,11 @@ describe("GitLabHttpClient — self-hosted base URL", () => {
             yield* Effect.result(client.validateToken("glpat-abc", baseUrl)),
             yield* Effect.result(client.listLabels("glpat-abc", "g", "p", baseUrl)),
             yield* Effect.result(
-              client.createMergeRequest("glpat-abc", {
-                owner: "g",
-                repo: "p",
-                title: "t",
-                baseBranch: "main",
-                headBranch: "b",
+              client.createMergeRequest(
+                "glpat-abc",
+                { owner: "g", repo: "p", title: "t", baseBranch: "main", headBranch: "b" },
                 baseUrl,
-              }),
+              ),
             ),
           ]
         }).pipe(Effect.provide(GitLabHttpClientLive)),
@@ -876,7 +870,9 @@ describe("GitLabHttpClient — repository browser", () => {
         : paged([{ name: "main" }, { name: "feature" }])
     })
 
-    const refs = await client((c) => c.listRefs("glpat-abc", "acme/platform/infra", SELF_HOSTED))
+    const refs = await client((c) =>
+      c.listRefs("glpat-abc", "acme/platform", "infra", undefined, SELF_HOSTED),
+    )
 
     expect(refs).toEqual([
       { ref: "main", type: "branch" },
@@ -886,6 +882,40 @@ describe("GitLabHttpClient — repository browser", () => {
     expect(urls.map((u) => new URL(u).origin + new URL(u).pathname).sort()).toEqual([
       `${SELF_HOSTED}/api/v4/projects/acme%2Fplatform%2Finfra/repository/branches`,
       `${SELF_HOSTED}/api/v4/projects/acme%2Fplatform%2Finfra/repository/tags`,
+    ])
+  })
+
+  it("lists only the refs whose name holds the query, in any case, as GitHub's client does", async () => {
+    mockFetch((url) =>
+      new URL(url).pathname.endsWith("/tags")
+        ? paged([{ name: "v1.0.0" }, { name: "Feature-v2" }])
+        : paged([{ name: "main" }, { name: "feature" }]),
+    )
+
+    const refs = await client((c) => c.listRefs("glpat-abc", "acme", "infra", "FEAT", SELF_HOSTED))
+
+    expect(refs).toEqual([
+      { ref: "feature", type: "branch" },
+      { ref: "Feature-v2", type: "tag" },
+    ])
+  })
+
+  // A path of "..", escaped whole, was the dot segment ".." (review of #1117).
+  it.each([
+    ["..", "..", "..%2F.."],
+    [".", "", ".%2F"],
+  ])("keeps the project %s/%s in one path segment", async (owner, repo, segment) => {
+    const paths: string[] = []
+    mockFetch((url) => {
+      paths.push(new URL(url).pathname)
+      return paged([])
+    })
+
+    await client((c) => c.listRefs("glpat-abc", owner, repo, undefined, SELF_HOSTED))
+
+    expect(paths.sort()).toEqual([
+      `/api/v4/projects/${segment}/repository/branches`,
+      `/api/v4/projects/${segment}/repository/tags`,
     ])
   })
 })

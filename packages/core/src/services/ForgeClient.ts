@@ -63,4 +63,12 @@ export interface ForgeClientShape<E> {
     repo: string,
     host?: string,
   ) => Effect.Effect<string[], E>
+  /** A repository's branches, then its tags; with a `query`, those whose name holds it, in any case. */
+  readonly listRefs: (
+    token: string,
+    owner: string,
+    repo: string,
+    query?: string,
+    host?: string,
+  ) => Effect.Effect<ForgeRef[], E>
 }
