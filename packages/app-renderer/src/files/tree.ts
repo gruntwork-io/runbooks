@@ -20,7 +20,8 @@ interface Building {
   readonly files: Array<string>
 }
 
-const byName = (a: { readonly name: string }, b: { readonly name: string }) =>
+/** Today's panel's order of names in a folder (`localeCompare`), for every tree it shows. */
+export const byName = (a: { readonly name: string }, b: { readonly name: string }) =>
   a.name.localeCompare(b.name)
 
 const nodesOf = (building: Building, at: string): ReadonlyArray<TreeNode> => {
