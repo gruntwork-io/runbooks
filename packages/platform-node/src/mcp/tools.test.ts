@@ -33,6 +33,7 @@ const SCRIPTS: Readonly<Record<string, Script>> = {
     ),
   loud: () =>
     Stream.fromIterable(LOUD.map((line) => ({ _tag: "Log", stream: "stdout", line }) as const)),
+  regions: () => Stream.make({ _tag: "Output", key: "names", value: '["us-east-1", "eu-west-1"]' }),
 }
 
 /** The toy registry, with `<Run>` running the script its `command` names; an output named `secret…` is sensitive. */
@@ -74,6 +75,35 @@ const FINISHING = "/rb/finishing.mdx"
 /** A runbook whose one block is a form with a field only its view sets (`Field.setBy`). */
 const ASKING = "/rb/asking.mdx"
 
+/** A form whose defaults read its other fields, a sensitive one too, and whose dropdown's options are an output. */
+const LINKED = "/rb/linked.mdx"
+const LINKED_TEXT = [
+  '<Run id="regions" command="regions" outputs={["names"]} />',
+  [
+    '<Form id="config">',
+    "```yaml",
+    "- name: project",
+    "  type: string",
+    "  default: acme",
+    "- name: bucket",
+    "  type: string",
+    '  default: "{{ .project }}-state"',
+    "- name: password",
+    "  type: string",
+    "  sensitive: true",
+    `  default: ${SECRET_FIELD}-default`,
+    "- name: login",
+    "  type: string",
+    '  default: "admin:{{ .password }}"',
+    "- name: region",
+    "  type: enum",
+    "  optionsFrom: { block: regions, output: names }",
+    "  default: eu-west-1",
+    "```",
+    "</Form>",
+  ].join("\n"),
+].join("\n\n")
+
 const served = (settings: SettingsChange) =>
   serveEngine({
     registry: REGISTRY,
@@ -91,6 +121,7 @@ const served = (settings: SettingsChange) =>
         [RUNBOOK]: RUNBOOK_TEXT,
         [FINISHING]: '<Wrap id="done" />',
         [ASKING]: '<Ask id="where" question="Region?" answers={["region"]} />',
+        [LINKED]: LINKED_TEXT,
       }),
     ),
   )
@@ -370,6 +401,35 @@ describe("the MCP tools", () => {
       expect(all).toContain("greeting")
       expect(all).toContain('"hi"')
       for (const secret of [SECRET_FIELD, SECRET_OUTPUT]) expect(all).not.toContain(secret)
+    })
+  })
+
+  it("shows what a linked default comes to, a sensitive one Hidden, and options from an output once its block runs", async () => {
+    await withTools({ agentAccess: true, confirmAgentRuns: false }, async ({ mcp, person }) => {
+      const session = await person((client) => openTrusted(client, LINKED))
+      const seen: Array<string> = []
+      const fields = async () => {
+        const { text, structured } = await call(mcp, "get_block", { session, block: "config" })
+        seen.push(text)
+        const listed: Array<Record<string, any>> = structured?.result.fields ?? []
+        return Object.fromEntries(listed.map((field) => [field["name"], field]))
+      }
+      const before = await fields()
+      expect(before["bucket"]?.resolvedValue).toEqual({ _tag: "Shown", value: "acme-state" })
+      expect(before["login"]?.resolvedValue).toEqual({ _tag: "Hidden" })
+      expect(before["region"]).not.toHaveProperty("options")
+      expect(before["region"]?.unresolved).toEqual([
+        "Waits for regions to run: the options are its output names.",
+      ])
+
+      await call(mcp, "set_inputs", { session, block: "config", values: { project: "shop" } })
+      expect((await call(mcp, "run_block", { session, block: "regions" })).isError).toBe(false)
+      await call(mcp, "wait_for_block", { session, block: "regions", timeoutMillis: 10_000 })
+      const after = await fields()
+      expect(after["bucket"]?.resolvedValue).toEqual({ _tag: "Shown", value: "shop-state" })
+      expect(after["region"]?.options).toEqual(["us-east-1", "eu-west-1"])
+      expect(after["region"]?.unresolved).toEqual([])
+      expect(seen.join("\n")).not.toContain(SECRET_FIELD)
     })
   })
 
