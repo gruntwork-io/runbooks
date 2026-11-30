@@ -23,7 +23,7 @@ import { markdownTree } from "../document/markdown.ts"
 import { MAX_NESTING } from "../document/mdx.ts"
 import { nearest } from "../document/nearest.ts"
 import { valueAt } from "../document/valueTemplate.ts"
-import { hiddenVariables } from "../domain/boilerplate/showWhen.ts"
+import { showsOf } from "../domain/boilerplate/showWhen.ts"
 import { validateVariableValue } from "../domain/boilerplate/validators.ts"
 import { type Held, hold, reveal, visible } from "./held.ts"
 import { fieldLabel } from "./label.ts"
@@ -299,13 +299,14 @@ const followsLink = ({ field, value }: Entry): boolean =>
 
 /**
  * What the field's linked default comes to in `form`, with `sources`: a
- * field it reads by name is the form's own, as it gives itself, else one of
- * the forms its block reads. `linkProblems` refused a default that reads
+ * field it reads by name is the form's own, as `readOwn` reads it, else one
+ * of the forms its block reads. `linkProblems` refused a default that reads
  * itself, so a field met again on the way gives nothing.
  */
 function linksOf(
   form: Form,
   sources: FormSources,
+  readOwn: (entry: Entry) => Linked<Held<FieldValue>>,
 ): (field: Field) => Linked<Held<FieldValue>> | undefined {
   const done = new Map<string, Linked<Held<FieldValue>>>()
   const linking = new Set<string>()
@@ -319,8 +320,7 @@ function linksOf(
       field: (name) => {
         const own = form.find((entry) => entry.field.name === name)
         if (own === undefined) return sources.field(name)
-        if (followsLink(own)) return of(own.field)
-        return { _tag: "Ready", value: own.value ?? hold(own.field.sensitive, emptyOf(own.field)) }
+        return readOwn(own)
       },
       output: sources.output,
     })
@@ -331,32 +331,40 @@ function linksOf(
   return of
 }
 
+/**
+ * Each field of `form`, checked: whether its `showWhen` asks for it, what
+ * it gives, and its error. One function decides what a field gives
+ * (`givenWhen`), for the `showWhen` of another field and for a linked
+ * default that reads it (`readBy`) as for its readers. `linkProblems`
+ * refused a loop through defaults and `showWhen`, so each field is
+ * checked once, the first time it is read.
+ */
 function check(form: Form, sources: FormSources): ReadonlyArray<Checked> {
-  const linked = linksOf(form, sources)
-  const read = form.map((entry) => ({ entry, follows: followsLink(entry) }))
-  const fields = form.map((entry) => entry.field)
-  const values = Object.fromEntries(
-    read.map(({ entry, follows }) => {
-      const linkedTo = follows ? linked(entry.field) : undefined
-      return [
-        entry.field.name,
-        linkedTo === undefined
-          ? revealed(entry)
-          : linkedTo._tag === "Ready"
-            ? reveal(linkedTo.value)
-            : undefined,
-      ]
-    }),
+  const entries = new Map(form.map((entry) => [entry.field.name, entry]))
+  const checked = new Map<string, Checked>()
+  const linked = linksOf(form, sources, (entry) => readBy(checkedOf(entry)))
+  /**
+   * What `entry` gives while it is asked for: what it holds, or what its
+   * linked default comes to while it follows it; and while it is not: its
+   * start, or what its linked default comes to.
+   */
+  const givenWhen = (entry: Entry, asked: boolean): Linked<Held<FieldValue> | undefined> =>
+    (asked ? followsLink(entry) : isLinkedDefault(entry.field))
+      ? (linked(entry.field) ?? { _tag: "Ready", value: undefined })
+      : { _tag: "Ready", value: asked ? entry.value : startHeld(entry.field) }
+  const shows = showsOf(
+    form.map((entry) => entry.field),
+    (field, shown) => {
+      const gives = givenWhen(entries.get(field.name)!, shown)
+      return gives._tag === "Ready" && gives.value !== undefined ? reveal(gives.value) : undefined
+    },
   )
-  const conditional = hiddenVariables(fields, values, startOf)
-  return read.map(({ entry, follows }) => {
+  const checkedOf = (entry: Entry): Checked => {
     const { field } = entry
-    const asked = !conditional.has(field.name)
-    const gives: Linked<Held<FieldValue> | undefined> = (
-      asked ? follows : field.default !== undefined && isLinked(field.default)
-    )
-      ? (linked(field) ?? { _tag: "Ready", value: undefined })
-      : { _tag: "Ready", value: asked ? entry.value : startHeld(field) }
+    const known = checked.get(field.name)
+    if (known !== undefined) return known
+    const asked = shows(field)
+    const gives = givenWhen(entry, asked)
     const waits = gives._tag === "Waiting" ? waitMessages(gives.outputs) : []
     const error = !asked
       ? undefined
@@ -365,9 +373,24 @@ function check(form: Form, sources: FormSources): ReadonlyArray<Checked> {
         : gives._tag === "Waiting"
           ? undefined
           : fieldError(field, gives.value === undefined ? undefined : reveal(gives.value))
-    return { ...entry, asked, gives, follows, waits, error }
-  })
+    const result = { ...entry, asked, gives, follows: followsLink(entry), waits, error }
+    checked.set(field.name, result)
+    return result
+  }
+  return form.map(checkedOf)
 }
+
+/** Whether the field's default is linked: a `{{ }}` in it. */
+const isLinkedDefault = (field: Field): boolean =>
+  field.default !== undefined && isLinked(field.default)
+
+/**
+ * What a linked default that reads the field gets: what the field's
+ * readers get (`givenOf`), or, while it waits or its own default can't be
+ * filled in, that.
+ */
+const readBy = (checked: Checked): Linked<Held<FieldValue>> =>
+  checked.gives._tag === "Ready" ? { _tag: "Ready", value: givenOf(checked) } : checked.gives
 
 /**
  * A client is shown the field: it is asked for, and not `hidden`, or hidden
@@ -602,10 +625,11 @@ export const valuesOf = (form: Form, sources: FormSources): TaskValues =>
 
 /**
  * Each field as a linked default of another form reads it
- * (`FormSources.field`): what the form's readers get (`givenOf`), or,
- * while the field has an error, that error, without its value, and while
- * it waits, that. The form's readers wait for both, and the other form's
- * readers do not, so a default that reads the field must.
+ * (`FormSources.field`): as one of its own form reads it (`readBy`), or,
+ * while the field has an error, that error, without its value. Its own
+ * form's readers wait for that error, so one of its defaults may read the
+ * field as they get it, empty; the other form's readers do not, so a
+ * default there must.
  */
 export const linkedFieldsOf = (
   form: Form,
@@ -614,11 +638,7 @@ export const linkedFieldsOf = (
   new Map(check(form, sources).map((checked) => [checked.field.name, readAcross(checked)]))
 
 const readAcross = (checked: Checked): Linked<Held<FieldValue>> =>
-  checked.error !== undefined
-    ? { _tag: "Failed", error: checked.error }
-    : checked.gives._tag === "Ready"
-      ? { _tag: "Ready", value: givenOf(checked) }
-      : checked.gives
+  checked.error === undefined ? readBy(checked) : { _tag: "Failed", error: checked.error }
 
 /** The values `valuesOf` gives, each held sensitive as `givenOf` holds it, for the engine's fill. */
 export const heldValuesOf = (

@@ -76,8 +76,11 @@ const WHY = {
 /**
  * Why the form cannot hold its fields' linked defaults: for each field in
  * order, one whose default the fill can't fill in, then each that reads
- * itself, by name or through the fields it reads. Nothing is quoted of a
- * default, which may be a secret, but the character it goes wrong at.
+ * itself, by name or through the fields it reads, their defaults or their
+ * `showWhen`: a field's readers get its default while its `showWhen` hides
+ * it (form.ts), so a default that reads it reads what decides that too.
+ * Nothing is quoted of a default, which may be a secret, but the character
+ * it goes wrong at.
  */
 export function linkProblems(fields: ReadonlyArray<Field>): ReadonlyArray<string> {
   const linked = new Map(
@@ -97,34 +100,56 @@ export function linkProblems(fields: ReadonlyArray<Field>): ReadonlyArray<string
     return []
   })
   if (unfillable.length > 0) return unfillable
+  const names = new Set(fields.map((field) => field.name))
   const reads = new Map(
-    Array.from(linked, ([name, value]) => [
-      name,
-      namesRead(value).filter((read) => linked.has(read)),
+    fields.map((field): [string, ReadonlyArray<Step>] => [
+      field.name,
+      [
+        ...namesRead(linked.get(field.name) ?? "").map((to): Step => ({ to, by: "default" })),
+        ...Object.keys(field.showWhen ?? {}).map((to): Step => ({ to, by: "showWhen" })),
+      ].filter(({ to }) => names.has(to)),
     ]),
   )
   return Array.from(linked.keys()).flatMap((name) => {
     const loop = loopFrom(name, reads)
-    return loop === undefined
-      ? []
-      : [
-          `The default of the field "${name}" reads ${loop.map((read) => `"${read}"`).join(", which reads ")}: a default can't read itself, or a field whose default reads it.`,
-        ]
+    if (loop === undefined) return []
+    const path = loop
+      .map(({ to, by }, at) =>
+        at === 0
+          ? `"${to}"`
+          : `${by === "default" ? "which reads" : "whose showWhen reads"} "${to}"`,
+      )
+      .join(", ")
+    const why = loop.some(({ by }) => by === "showWhen")
+      ? "a default can't read a field whose showWhen depends on it."
+      : "a default can't read itself, or a field whose default reads it."
+    return [`The default of the field "${name}" reads ${path}: ${why}`]
   })
 }
 
-/** The fields `name`'s default reads, one after another, back to `name`, or undefined if none leads back. */
+/** A field a field reads: by its default, or by its `showWhen`. */
+interface Step {
+  readonly to: string
+  readonly by: "default" | "showWhen"
+}
+
+/**
+ * The fields `name` reads, one after another, back to `name`, its default
+ * first, or undefined if none leads back. Each step names how the field
+ * before reads the next (`by`).
+ */
 function loopFrom(
   name: string,
-  reads: ReadonlyMap<string, ReadonlyArray<string>>,
-): ReadonlyArray<string> | undefined {
+  reads: ReadonlyMap<string, ReadonlyArray<Step>>,
+): ReadonlyArray<Step> | undefined {
   const seen = new Set<string>()
-  const walk = (at: string, path: ReadonlyArray<string>): ReadonlyArray<string> | undefined => {
-    for (const next of reads.get(at) ?? []) {
-      if (next === name) return [...path, next]
-      if (seen.has(next)) continue
-      seen.add(next)
-      const found = walk(next, [...path, next])
+  const walk = (at: string, path: ReadonlyArray<Step>): ReadonlyArray<Step> | undefined => {
+    for (const step of reads.get(at) ?? []) {
+      if (at === name && step.by !== "default") continue
+      if (step.to === name) return [...path, step]
+      if (seen.has(step.to)) continue
+      seen.add(step.to)
+      const found = walk(step.to, [...path, step])
       if (found !== undefined) return found
     }
     return undefined

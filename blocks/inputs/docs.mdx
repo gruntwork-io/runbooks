@@ -116,7 +116,7 @@ Each setting in the YAML is checked when Runbooks opens the runbook. A malformed
 
 Two settings are read leniently, and are not errors: a `type` Runbooks doesn't know, or none, is `string`, and a type in another case is read in lowercase (`Enum` is `enum`); a validation Runbooks doesn't know is never checked. A config with no `variables` is a form with no fields.
 
-A [default that uses other values](#defaults-that-use-other-values) is a configuration error, naming the variable and the character it goes wrong at, when it holds a `{{ }}` Runbooks can't fill in, or uses itself.
+A [default that uses other values](#defaults-that-use-other-values) is a configuration error, naming the variable and the character it goes wrong at, when it holds a `{{ }}` Runbooks can't fill in, uses itself, or uses a variable whose `x-show-when` depends on it.
 
 <Aside type="caution">
 [Options from a block's output](/authoring/boilerplate/#options-from-a-blocks-output) aren't supported yet. They're a configuration error that names the variable.
@@ -160,9 +160,9 @@ A default may use:
 - A block's output, `{{ .outputs.create_account.account_id }}`.
 - `if`, `else if`, `else` and `end`, on a value, or comparing two with `eq` or `ne`.
 
-Each item of a `list` default may use them, and each key and value of a `map` default. Anything else, such as a function (`{{ .Name | upper }}`, `{{ printf "%s" .Name }}`), an `if` without its `end`, or a default that uses itself, directly or through other defaults, is a configuration error.
+Each item of a `list` default may use them, and each key and value of a `map` default. Anything else, such as a function (`{{ .Name | upper }}`, `{{ printf "%s" .Name }}`), an `if` without its `end`, a default that uses itself, directly or through other defaults, or one that uses a variable whose `x-show-when` depends on the default, is a configuration error.
 
-While a field holds its default as written, every block that reads the form gets what the default comes to at that moment: a Command's or Check's script, a Template's files, another field's default, and a prop that reads it through `{{ .inputs.X }}`. When a value it uses changes, so does what it gives. Once someone enters another value, the field holds that. Entering the default as written, or clicking **Reset**, links it again. What a default comes to is text, which a field of another type reads as its type: `8080` for an `int`, `true` for a `bool`, JSON for a `list` or a `map`.
+While a field holds its default as written, every block that reads the form gets what the default comes to at that moment: a Command's or Check's script, a Template's files, another field's default, and a prop that reads it through `{{ .inputs.X }}`. When a value it uses changes, so does what it gives. It reads a variable as the blocks that read the variable's form get it: one its `x-show-when` hides gives its default, and one of its own form with an error gives nothing, since the blocks that read the form wait for that error anyway. Once someone enters another value, the field holds that. Entering the default as written, or clicking **Reset**, links it again. What a default comes to is text, which a field of another type reads as its type: `8080` for an `int`, `true` for a `bool`, JSON for a `list` or a `map`.
 
 A default that uses an output waits for that output's block, and so does one that uses a variable of another form whose default waits for it. Until the block has run, the field says which block it waits for, and the blocks that read the form wait for it. The form can be submitted meanwhile: the field still holds its default, and the blocks that read it get what it comes to once the block has run. Enter another value and nothing waits.
 

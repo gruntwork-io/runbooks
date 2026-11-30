@@ -100,6 +100,24 @@ export function hiddenVariables<T extends ShowWhenVariable>(
   values: Readonly<Record<string, unknown>>,
   defaultOf: (variable: T) => unknown = configDefault,
 ): Set<string> {
+  const isShown = showsOf(variables, (variable, shown) =>
+    shown ? values[variable.name] : defaultOf(variable),
+  )
+  return new Set(variables.filter((variable) => !isShown(variable)).map((v) => v.name))
+}
+
+/**
+ * Whether `x-show-when` shows each variable, decided when it is first
+ * asked: a condition sees `valueOf` the variable it names, told whether
+ * that variable is shown itself, so a caller gives a hidden one's default
+ * (`hiddenVariables`). A condition naming a variable the form doesn't
+ * have doesn't hide the field, and nor does a cycle, as for
+ * `hiddenVariables`.
+ */
+export function showsOf<T extends ShowWhenVariable>(
+  variables: readonly T[],
+  valueOf: (variable: T, shown: boolean) => unknown,
+): (variable: T) => boolean {
   const byName = new Map(variables.map((variable) => [variable.name, variable]))
   const shown = new Map<string, boolean>()
   const resolving = new Set<string>()
@@ -113,14 +131,13 @@ export function hiddenVariables<T extends ShowWhenVariable>(
     const result = Object.entries(variable.showWhen).every(([name, accepted]) => {
       const other = byName.get(name)
       if (!other) return true
-      return meets(isShown(other) ? values[name] : defaultOf(other), accepted)
+      return meets(valueOf(other, isShown(other)), accepted)
     })
     resolving.delete(variable.name)
     shown.set(variable.name, result)
     return result
   }
-
-  return new Set(variables.filter((variable) => !isShown(variable)).map((v) => v.name))
+  return isShown
 }
 
 /** The values with each hidden variable's replaced by its default (defaultOf). */

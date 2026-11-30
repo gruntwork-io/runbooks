@@ -243,6 +243,25 @@ describe("a form's problems", () => {
     ])
   })
 
+  it("are a linked default that reads a field its own value shows or hides", () => {
+    const spec = toyFormSpec([
+      field("tier", { default: "{{ .size }}" }),
+      field("size", { default: "small", showWhen: { tier: ["small", "large"] } }),
+      field("zone", { default: "a", showWhen: { region: ["eu"] } }),
+      field("region", { default: "{{ .label }}" }),
+      field("label", { default: "{{ .zone }}-1" }),
+      // A loop of showWhen alone, through a linked field, is showWhen's own problem, not its default's.
+      field("p", { default: "{{ .x }}", showWhen: { q: ["1"] } }),
+      field("q", { default: "1", showWhen: { p: ["1"] } }),
+      field("x", { default: "1" }),
+    ])
+    expect(problemsOf(spec)).toEqual([
+      'The default of the field "tier" reads "size", whose showWhen reads "tier": a default can\'t read a field whose showWhen depends on it.',
+      'The default of the field "region" reads "label", which reads "zone", whose showWhen reads "region": a default can\'t read a field whose showWhen depends on it.',
+      'The default of the field "label" reads "zone", whose showWhen reads "region", which reads "label": a default can\'t read a field whose showWhen depends on it.',
+    ])
+  })
+
   it("quote none of a default, which may be a secret", () => {
     const spec = toyFormSpec([
       field("token", { sensitive: true, default: "fake-secret-{{ .Seed | b64enc }}" }),
@@ -534,6 +553,45 @@ describe("a linked default", () => {
     expect(viewOf(form, "replicas")).toBeDefined()
     const dev = enter(form, { env: "dev" }, "person", NONE).form
     expect(viewOf(dev, "replicas")).toBeUndefined()
+  })
+
+  it("reads a field its showWhen hides as the field's readers get it: its default, or what that comes to", () => {
+    const form = formOf(
+      toyFormSpec([
+        field("mode", { type: "enum", options: ["a", "b"], default: "a" }),
+        field("extra", { default: "x-default", showWhen: { mode: ["b"] } }),
+        field("linked", { default: "{{ .mode }}-linked", showWhen: { mode: ["b"] } }),
+        field("label", { default: "[{{ .extra }}] [{{ .linked }}]" }),
+      ]),
+    )
+    const typed = enter(form, { mode: "b", extra: "mine", linked: "typed" }, "person", NONE).form
+    expect(given(typed)).toMatchObject({ extra: "mine", linked: "typed", label: "[mine] [typed]" })
+    const hidden = enter(typed, { mode: "a" }, "person", NONE).form
+    expect(given(hidden)).toMatchObject({ extra: "x-default", linked: "a-linked" })
+    expect(given(hidden).label).toBe("[x-default] [a-linked]")
+  })
+
+  it("reads a field with an error as the field's readers get it: empty", () => {
+    const form = formOf(
+      toyFormSpec([
+        field("port", { type: "int", default: 80 }),
+        field("url", { default: "http://host:{{ .port }}" }),
+      ]),
+    )
+    const typed = enter(form, { port: "eighty" }, "person", NONE).form
+    expect(given(typed)).toEqual({ port: "", url: "http://host:" })
+  })
+  it("is what a showWhen sees of a hidden field: what its default comes to", () => {
+    const form = formOf(
+      toyFormSpec([
+        field("mode", { type: "enum", options: ["a", "b"], default: "a" }),
+        field("env", { default: "prod" }),
+        field("stage", { default: "{{ .env }}", showWhen: { mode: ["b"] } }),
+        field("replicas", { default: "3", showWhen: { stage: ["prod"] } }),
+      ]),
+    )
+    expect(viewOf(form, "stage")).toBeUndefined()
+    expect(viewOf(form, "replicas")).toBeDefined()
   })
 
   it("gives what it comes to for a field its showWhen hides, whatever was typed in it", () => {
