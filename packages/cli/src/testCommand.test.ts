@@ -1302,6 +1302,67 @@ tests:
     expect(seen.runs).toBe(2)
   })
 
+  describe("a form the test gives no inputs, in a test that lists no steps", () => {
+    const FORMS = [
+      "# Forms",
+      '<Form id="where">\n```yaml\n- name: path\n  type: string\n  required: true\n```\n</Form>',
+      '<Form id="pair">\n```yaml\n- name: a\n  type: string\n  required: true\n- name: b\n  type: string\n  required: true\n```\n</Form>',
+      // Valid as it starts: its step submits it, as any form's.
+      '<Form id="region">\n```yaml\n- name: name\n  type: string\n  required: true\n  default: us-east-1\n```\n</Form>',
+      '<Script id="after" />',
+    ].join("\n\n")
+
+    /** Each step as block, expected, actual, passed. */
+    const stepsOf = (stdout: string) =>
+      decodeReport(JSON.parse(stdout)).runbooks[0]!.tests[0]!.steps.map((step) => [
+        step.block,
+        step.expected,
+        step.actual,
+        step.passed,
+      ])
+
+    it("is left as it is when it needs input, as today's runner left a DirPicker out", async () => {
+      runbook(
+        FORMS,
+        "version: 1\ntests:\n  - name: every block\n    inputs:\n      pair.a: x\n      pair.b: y\n",
+      )
+      const { code, stdout } = await runTest(["rb", "--output", "json"])
+      expect(code).toBe(0)
+      expect(stepsOf(stdout)).toEqual([
+        ["where", "success", "skip", true],
+        ["pair", "success", "success", true],
+        ["region", "success", "success", true],
+        ["after", "success", "success", true],
+      ])
+      const [where] = decodeReport(JSON.parse(stdout)).runbooks[0]!.tests[0]!.steps
+      expect(where!.message).toContain("path")
+      expect(seen.runs).toBe(1)
+    })
+
+    it("is still checked once the test names it in its inputs", async () => {
+      runbook(FORMS, "version: 1\ntests:\n  - name: every block\n    inputs:\n      pair.a: x\n")
+      const { code, stdout } = await runTest(["rb", "--output", "json"])
+      expect(code).toBe(1)
+      expect(stepsOf(stdout)).toEqual([
+        ["where", "success", "skip", true],
+        ["pair", "success", "fail", false],
+      ])
+    })
+
+    it("still holds up a block that reads it", async () => {
+      runbook(
+        [FORMS, '<Script id="use" inputsId="where" env={{ P: "{{ .inputs.path }}" }} />'].join(
+          "\n\n",
+        ),
+        "version: 1\ntests:\n  - name: every block\n    inputs:\n      pair.a: x\n      pair.b: y\n",
+      )
+      const { code, stdout } = await runTest(["rb", "--output", "json"])
+      expect(code).toBe(1)
+      expect(stepsOf(stdout).at(-1)).toEqual(["use", "success", "blocked", false])
+      expect(stdout).toContain("got blocked: Waiting for where")
+    })
+  })
+
   it("fails a test that uses a key this build does not run yet, never passing it", async () => {
     runbook(BUILD, `${BUILD_TEST}    cleanup:\n      - command: rm -f out.txt\n`)
     const { code, stdout } = await runTest(["rb", "--output", "json"])

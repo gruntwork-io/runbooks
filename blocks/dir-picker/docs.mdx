@@ -83,6 +83,8 @@ tests:
         expect: success
 ```
 
+A test with no `steps` whose `inputs` don't name the block leaves it as it is, and skips its step, as `runbooks test` left the block out before. A block that reads its `PATH` is blocked.
+
 ## What changed
 
 - The user submits the path. Before, each change to the path set `PATH` at once.

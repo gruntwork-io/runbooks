@@ -356,6 +356,8 @@ interface Session {
   readonly timeout: number
   readonly stop: Deferred.Deferred<void>
   readonly invalidInputs: InvalidInputs
+  /** Each block the test case's `inputs` name, given a value or left empty. */
+  readonly named: ReadonlySet<BlockId>
 }
 
 /**
@@ -676,6 +678,22 @@ const runStep = (
         false,
         `The runbook has no block with the id "${step.block}".`,
       )
+    // Today's runner ran no DirPicker in a test with no steps. So a form the
+    // test's inputs don't name is left as it is when it needs input, and a
+    // block that reads it waits for it.
+    if (implicit && node.class === "form" && !s.named.has(toBlockId(step.block))) {
+      const view = yield* s.client.GetBlock({
+        session: s.session,
+        block: toBlockId(step.block),
+        logLimit: 0,
+      })
+      if (view.status?._tag === "NeedsInput")
+        return yield* report(
+          { actual: "skip", view },
+          true,
+          `Left as it is: the test's inputs don't name it, and it needs ${view.status.fields.join(", ")}. A block that reads it waits for it.`,
+        )
+    }
     const ended = withInvalidInputs(
       yield* runBlock(s, step, target, node),
       toBlockId(step.block),
@@ -1030,6 +1048,9 @@ export const runCase = <R extends Registry, E, Q>(
       timeout: timeoutMillis(loaded.testFile.settings?.timeout),
       stop: options.stop,
       invalidInputs,
+      named: new Set(
+        Object.keys(test.inputs ?? {}).map((key) => toBlockId(key.slice(0, key.indexOf(".")))),
+      ),
     }
 
     const implicit = test.steps === undefined || test.steps === null || test.steps.length === 0

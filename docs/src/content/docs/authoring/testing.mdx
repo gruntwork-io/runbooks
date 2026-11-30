@@ -111,7 +111,7 @@ tests:
 | `description` | string | No | Human-readable description of what the test validates. |
 | `env` | map | No | Environment variables for this test case, added to the environment `runbooks test` started with. Keys and values are strings. See [Test case environment](#test-case-environment). |
 | `inputs` | map | No | Variable values for the test. Keys use `inputsID.varName` format. Values can be literals or fuzz configs. |
-| `steps` | array | No | Blocks to execute, in the order listed. A block can be listed more than once, and blocks that aren't listed don't run. A step whose `block` matches no block in the runbook fails the test. If empty, every block runs once in document order and is expected to succeed, except [pull request blocks](#testing-pull-request-blocks), which are expected to skip. |
+| `steps` | array | No | Blocks to execute, in the order listed. A block can be listed more than once, and blocks that aren't listed don't run. A step whose `block` matches no block in the runbook fails the test. If empty, every block runs once in document order and is expected to succeed, except [pull request blocks](#testing-pull-request-blocks), which are expected to skip, and a form that needs input and that the test's `inputs` don't name, such as a [`<DirPicker>`](#testing-dirpicker-blocks), which is left as it is and skipped. |
 | `assertions` | array | No | Validations to run after all steps complete. |
 | `cleanup` | array | No | Not built yet. See [Cleanup](#cleanup). |
 
@@ -504,7 +504,7 @@ tests:
         expect: success
 ```
 
-A `set_outputs` that names an output the block's `outputs` prop doesn't list is an error at its line in `runbook_test.yml`. Without `set_outputs`, the step fails with `Needs input`, naming the outputs, and so does a test with no `steps`. An `<Iframe>` without `outputs` sets nothing, and its step succeeds.
+A `set_outputs` that names an output the block's `outputs` prop doesn't list is an error at its line in `runbook_test.yml`. Without `set_outputs`, the step fails with `Needs input`, naming the outputs. A test with no `steps` leaves an `<Iframe>` with `outputs` that its `inputs` don't name as it is, and skips its step, so blocks that read its outputs stay blocked. An `<Iframe>` without `outputs` sets nothing, and its step succeeds.
 
 ## Testing DirPicker blocks
 
@@ -522,7 +522,16 @@ tests:
         expect: success
 ```
 
-Without one, its step fails with `Needs input: path`, and so does a test with no `steps`.
+or as the block's `path` input, as a test gives any form its values:
+
+```yaml
+tests:
+  - name: picks a folder
+    inputs:
+      target_path.path: production/us-east-1
+```
+
+A step with neither fails with `Needs input: path`. A test with no `steps` whose `inputs` don't name the block leaves it as it is, and skips its step. Its `PATH` output isn't set, so a block that reads it is blocked.
 
 ## Running tests
 
