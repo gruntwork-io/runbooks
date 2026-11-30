@@ -1,7 +1,6 @@
 /**
- * Sets the application menu from the system package's entries and every
- * other package's (`menu.ts`), once the engine serves, with the system
- * items' actions in main:
+ * Sets the application menu from every package's entries (`menuEntries`),
+ * once the engine serves, with the system items' actions in main:
  *
  * - Open Runbook… asks for a runbook file or folder in the OS's dialog,
  *   starting in the shown runbook's folder, then opens it as a later
@@ -18,8 +17,10 @@ import { Effect, FiberSet, type Queue, type Scope } from "effect"
 import { makeInProcessClient } from "@runbooks/core/inProcess"
 import type { EngineServed, WindowCommand } from "@runbooks/core/protocol"
 import type { Launch } from "../launch.ts"
-import { applicationMenu, type MenuEntry } from "./menu.ts"
-import { askToOpenRunbook, closeShownSession, systemMenu } from "./systemMenu.ts"
+import type { CliActions } from "./cliInstallDialogs.ts"
+import { applicationMenu } from "./menu.ts"
+import { menuEntries } from "./menuEntries.ts"
+import { askToOpenRunbook, closeShownSession } from "./systemMenu.ts"
 
 export interface ApplicationMenuOptions {
   /** The app's window: the dialog's parent, and the page Close Runbook reloads. */
@@ -29,8 +30,8 @@ export interface ApplicationMenuOptions {
   readonly openInBrowser: (url: string) => void
   /** Main's standard error, one line at a time. */
   readonly log: (line: string) => void
-  /** Every other package's entries, as main.ts collects them. */
-  readonly entries: ReadonlyArray<MenuEntry>
+  /** Installing and uninstalling the `runbooks` command, as the window's buttons do. */
+  readonly cli: CliActions
 }
 
 /** Sets the menu, whose actions run until the scope closes. */
@@ -38,7 +39,7 @@ export const serveApplicationMenu = (
   options: ApplicationMenuOptions,
 ): Effect.Effect<void, never, Scope.Scope | EngineServed> =>
   Effect.gen(function* () {
-    const { window, later, openInBrowser, log, entries } = options
+    const { window, later, openInBrowser, log, cli } = options
     const client = yield* makeInProcessClient("person")
     const run = yield* FiberSet.makeRuntimePromise()
     const reload = () => {
@@ -67,7 +68,7 @@ export const serveApplicationMenu = (
           ),
       )
     const template = applicationMenu(
-      [...systemMenu(process.platform, { openRunbook, closeRunbook, openInBrowser }), ...entries],
+      menuEntries(process.platform, { openRunbook, closeRunbook, openInBrowser, ...cli }),
       app.name,
       send,
     )

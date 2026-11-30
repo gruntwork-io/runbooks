@@ -1,8 +1,9 @@
 /**
  * The application menu, as one list of entries. Each package that has a
- * menu item exports its entries, and main.ts collects every package's
- * list into the one `applicationMenu` builds the menu bar from. An entry
- * names its menu and its section there; adding one changes no code here.
+ * menu item exports its entries, and `menuEntries` collects every
+ * package's list into the one `applicationMenu` builds the menu bar from.
+ * An entry names its menu and its section there; adding one changes no
+ * code here.
  *
  * An item main runs has its own `click`. An item the window runs names
  * its window command instead (`command`, one of the protocol's
@@ -14,7 +15,7 @@
  * the bar shows them, and each menu's sections are in groups: a separator
  * goes between two groups that hold items, none between the sections of
  * one group, and a menu with none is left out. Within a section, entries
- * keep the order of the list main.ts collects.
+ * keep the order of the list `menuEntries` collects.
  *
  * Only `import type` from electron, so bun tests it.
  */
