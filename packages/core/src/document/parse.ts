@@ -187,6 +187,61 @@ function takes(block: AnyBlock, key: SharedKey): boolean {
   }
 }
 
+/** Whether `block` must have an `id`: every block but a display one, which nothing names. */
+const needsId = (block: AnyBlock): boolean => block.class !== "display"
+
+/** The prop `block`'s YAML or fenced children fill, which is read only from them. */
+const childrenPropOf = (block: AnyBlock): string | undefined =>
+  block.children.kind === "yaml" || block.children.kind === "fence"
+    ? block.children.prop
+    : undefined
+
+/** The prop of `block`'s own that names the block whose git credential it uses. */
+const credentialPropOf = (block: AnyBlock): string | undefined =>
+  Object.entries(block.references).find(([, entry]) => entry === "git-credential")?.[0]
+
+/** A prop a block takes as written in a runbook (`writtenProps`). */
+export type WrittenProp =
+  | { readonly kind: "id"; readonly required: boolean }
+  /** One of its props schema's: the props schema says whether it is required. */
+  | { readonly kind: "own"; readonly name: string }
+  /** A shared prop it takes and has no own prop of that name (`SharedProps`). */
+  | { readonly kind: "shared"; readonly name: SharedKey }
+  /** A name read as the prop `readAs`, with a `deprecatedProp` warning. */
+  | { readonly kind: "deprecated"; readonly name: string; readonly readAs: string }
+
+/**
+ * Each prop `block` takes as written, as the parser reads it: its `id`, its
+ * own props but the one its children fill, the shared props it takes, then
+ * the deprecated names it still reads. Any other prop is an `unknownProp`.
+ * Own props come from the props schema's encoded side, so none are listed
+ * for a schema that takes any key.
+ */
+export function writtenProps(block: AnyBlock): ReadonlyArray<WrittenProp> {
+  const own = propKeys(block.props) ?? new Set<string>()
+  const childrenProp = childrenPropOf(block)
+  const credentialProp = credentialPropOf(block)
+  const deprecated: WrittenProp[] = []
+  for (const name of ENV_FROM_ALIASES.keys()) {
+    if (own.has(name)) continue
+    if (name === GIT_AUTH_ID_ALIAS && credentialProp !== undefined)
+      deprecated.push({ kind: "deprecated", name, readAs: credentialProp })
+    else if (takes(block, "envFrom"))
+      deprecated.push({ kind: "deprecated", name, readAs: "envFrom" })
+  }
+  return [
+    { kind: "id", required: needsId(block) },
+    ...[...own]
+      .filter((name) => name !== childrenProp)
+      .map((name) => ({ kind: "own" as const, name })),
+    ...[...SHARED_KEYS]
+      .filter(isShared)
+      .filter((name) => !own.has(name) && takes(block, name))
+      .map((name) => ({ kind: "shared" as const, name })),
+    ...deprecated,
+  ]
+}
+
 /** The id `written` names, if it is one: letters, digits, `-` and `_`. */
 const blockIdOf = (written: unknown): Option.Option<BlockId> =>
   Schema.decodeUnknownOption(BlockId)(written)
@@ -642,13 +697,8 @@ class Parse {
       )
     }
     const own = propKeys(block.props)
-    const childrenProp =
-      block.children.kind === "yaml" || block.children.kind === "fence"
-        ? block.children.prop
-        : undefined
-    const credentialProp = Object.entries(block.references).find(
-      ([, entry]) => entry === "git-credential",
-    )?.[0]
+    const childrenProp = childrenPropOf(block)
+    const credentialProp = credentialPropOf(block)
     // The name `githubAuthId` is read as on this block, if any.
     const gitAuthName = credentialProp ?? (takes(block, "envFrom") ? GIT_AUTH_ID : undefined)
 
@@ -692,10 +742,9 @@ class Parse {
           key,
         )
       } else if (!ownsKey) {
-        const known = [
-          ...[...(own ?? [])].filter((k) => k !== childrenProp),
-          ...[...SHARED_KEYS].filter(isShared).filter((k) => takes(block, k)),
-        ]
+        const known = writtenProps(block).flatMap((p) =>
+          p.kind === "own" || p.kind === "shared" ? [p.name] : [],
+        )
         const suggestion = nearest(key, known)
         this.warn(
           "unknownProp",
@@ -956,7 +1005,7 @@ class Parse {
       )
       return undefined
     }
-    if (block.class !== "display") {
+    if (needsId(block)) {
       this.error(
         "missingId",
         `<${tag}> needs an id, such as id="deploy", so other blocks and the runbook's tests can name it.`,

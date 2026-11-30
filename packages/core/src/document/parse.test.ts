@@ -9,12 +9,13 @@ import {
   RunbookPath,
 } from "@runbooks/blocks-core/contract"
 import { MAX_VALUE_DEPTH } from "@runbooks/blocks-core/form"
+import { blocksOf, isAlias, isChooser } from "@runbooks/blocks-core/registry"
 import { TOY_REGISTRY } from "../test-utils/toyRegistry.ts"
 import type { ConfigError, ConfigWarning } from "./configError.ts"
 import { configErrors, ContentHash, type RunbookDocument } from "./document.ts"
 import type { FileFact } from "./files.ts"
 import { MAX_NESTING, parseMdx, splitFrontMatter } from "./mdx.ts"
-import { parseRunbook } from "./parse.ts"
+import { parseRunbook, writtenProps } from "./parse.ts"
 
 const id = Schema.decodeSync(BlockId)
 const toPath = Schema.decodeSync(RunbookPath)
@@ -1554,5 +1555,92 @@ describe("parseRunbook", () => {
       expect(doc.blocks[0]?.shared).toEqual({})
       expect(doc.warnings).toEqual([])
     })
+  })
+})
+
+describe("writtenProps", () => {
+  const shared = <N extends string>(...names: ReadonlyArray<N>) =>
+    names.map((name) => ({ kind: "shared" as const, name }))
+  const own = (...names: ReadonlyArray<string>) =>
+    names.map((name) => ({ kind: "own" as const, name }))
+
+  it("lists a task's id, its own props, the shared props of a task that runs a process, and the *AuthId names it reads as envFrom", () => {
+    expect(writtenProps(TOY_REGISTRY.Run)).toEqual([
+      { kind: "id", required: true },
+      ...own("command", "path", "shell", "args", "outputs", "doneMessage"),
+      ...shared(
+        "title",
+        "description",
+        "autoCollapse",
+        "inputsId",
+        "dependsOn",
+        "envFrom",
+        "env",
+        "showWhenBlock",
+      ),
+      ...["awsAuthId", "googleAuthId", "azureAuthId", "githubAuthId", "gitAuthId"].map((name) => ({
+        kind: "deprecated" as const,
+        name,
+        readAs: "envFrom",
+      })),
+    ])
+  })
+
+  it("lists a display block's id as optional, its own title and description as its own, and only the shared inputsId", () => {
+    expect(writtenProps(TOY_REGISTRY.Note)).toEqual([
+      { kind: "id", required: false },
+      ...own("type", "title", "description", "confirmationText", "allowPermanentHide"),
+      ...shared("inputsId"),
+    ])
+  })
+
+  it("leaves out the prop a block's children fill", () => {
+    expect(writtenProps(TOY_REGISTRY.Form)).toEqual([
+      { kind: "id", required: true },
+      ...shared("title", "description", "autoCollapse", "inputsId"),
+    ])
+  })
+
+  it("reads githubAuthId as a block's own git credential prop, on a block that runs no process", () => {
+    expect(writtenProps(TOY_REGISTRY.Clone)).toEqual([
+      { kind: "id", required: true },
+      ...own("url", "gitAuthId"),
+      ...shared("title", "description", "autoCollapse", "inputsId", "dependsOn", "showWhenBlock"),
+      { kind: "deprecated", name: "githubAuthId", readAs: "gitAuthId" },
+    ])
+  })
+
+  /** A block of the scope each deprecated name reads, as SCOPED has them. */
+  const SCOPE_BLOCK: Readonly<Record<string, string>> = {
+    awsAuthId: "CloudLogin",
+    googleAuthId: "GoogleLogin",
+    azureAuthId: "AzureLogin",
+    githubAuthId: "GitLogin",
+    gitAuthId: "GitLogin",
+  }
+
+  it("names each prop the parser takes: each own or shared one draws no warning, and each deprecated one a deprecatedProp", () => {
+    let checked = 0
+    for (const [tag, entry] of Object.entries(SCOPED)) {
+      if (isAlias(entry) || isChooser(entry)) continue
+      for (const prop of blocksOf(SCOPED, tag).flatMap(writtenProps)) {
+        if (prop.kind === "id") continue
+        const target = prop.kind === "deprecated" ? `<${SCOPE_BLOCK[prop.name]} id="x" />\n\n` : ""
+        const result = parse(`${target}<${tag} id="a" ${prop.name}="x" />`)
+        const warnings = result._tag === "Parsed" ? result.document.warnings : result.warnings
+        expect(
+          warnings.filter((w) => w.location.prop === prop.name).map((w) => w.code),
+          `<${tag}> ${prop.name}`,
+        ).toEqual(prop.kind === "deprecated" ? ["deprecatedProp"] : [])
+        checked++
+      }
+      const result = parse(`<${tag} id="a" notAProp="x" />`)
+      const warnings = result._tag === "Parsed" ? result.document.warnings : result.warnings
+      expect(
+        warnings.map((w) => w.code),
+        `<${tag}> notAProp`,
+      ).toEqual(["unknownProp"])
+    }
+    expect(checked).toBeGreaterThan(50)
   })
 })
