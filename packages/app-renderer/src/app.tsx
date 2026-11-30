@@ -28,10 +28,15 @@ import { catchUnlessInterrupted, failureLines } from "./defect.ts"
 import { FilesSplit } from "./files/filesPanel.tsx"
 import { FindBar } from "./find/findBar.tsx"
 import { FIND_IGNORE } from "./find/matches.ts"
+import type { SessionLogs } from "./logs/commands.ts"
 import { HeaderMenu } from "./palette/headerMenu.tsx"
 import { CommandPalette } from "./palette/palette.tsx"
 import { useShortcut } from "./palette/shortcut.ts"
-import { type WindowCommands, WindowCommandsContext } from "./palette/windowCommands.ts"
+import {
+  usePublished,
+  type WindowCommands,
+  WindowCommandsContext,
+} from "./palette/windowCommands.ts"
 import { Runbook } from "./runbook.tsx"
 import { SessionBar } from "./sessions/sessionBar.tsx"
 import type { SessionRequests } from "./sessions/requests.ts"
@@ -199,6 +204,8 @@ function Followed({
 }) {
   const [following] = useState(() => followingOf(engine, session.session, { document, settings }))
   const [runLogs] = useState(() => makeRunLogStore(engine, session.session, following.live))
+  const [logs] = useState<SessionLogs>(() => ({ store: runLogs, live: following.live }))
+  usePublished("logs", logs)
   useEffect(() => following.start(), [following])
   return (
     <FollowingContext value={following}>

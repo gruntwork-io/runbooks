@@ -185,14 +185,13 @@ describe("the Header menu's session items", () => {
           : `${each.textContent}${each.getAttribute("aria-disabled") === "true" ? " (disabled)" : ""}`,
     )
 
-  it("are Switch Session…, Rename Session and Reset Session after Command Palette…, as today's, the last two disabled with no runbook open", async () => {
+  it("are Switch Session…, Rename Session and Reset Session after the logs' section, as today's, the last two disabled with no runbook open", async () => {
     const user = userEvent.setup()
     const main = welcomeMain()
     render(<Window engine={await engineOf(main)} />)
     await screen.findByRole("heading", { name: "Open a runbook to get started." })
     await user.click(screen.getByRole("button", { name: "Menu" }))
-    expect(menuItems().slice(0, 6)).toEqual([
-      "Command Palette…Ctrl+K",
+    expect(menuItems().slice(4, 9)).toEqual([
       "separator",
       "Switch Session…",
       "Rename Session (disabled)",
@@ -210,7 +209,7 @@ describe("the Header menu's session items", () => {
     render(<Window engine={await engineOf(main)} />)
     await screen.findByRole("heading", { name: "Deploy" })
     await user.click(screen.getByRole("button", { name: "Menu" }))
-    expect(menuItems().slice(2, 5)).toEqual(["Switch Session…", "Rename Session", "Reset Session"])
+    expect(menuItems().slice(5, 8)).toEqual(["Switch Session…", "Rename Session", "Reset Session"])
     await user.click(screen.getByRole("menuitem", { name: "Rename Session" }))
     // The menu gives the focus back to its button as it closes: the field takes it after.
     await waitFor(() =>
