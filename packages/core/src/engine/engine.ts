@@ -22,6 +22,7 @@ import {
 import type { Rpc } from "effect/rpc"
 import {
   type BlockId,
+  type Gone,
   type RunbookPath,
   type TaskError,
   type TaskEvent,
@@ -407,6 +408,15 @@ export class Engine extends Context.Service<Engine, EngineShape>()("@runbooks/co
                     ),
                   )
             return Stream.provideContext(limited, Context.add(services, Scope.Scope, scope))
+          },
+          checkResumed: (block, props, resumed) => {
+            // As `start`'s run: the block is one of `registry`'s.
+            const check: Effect.Effect<
+              Option.Option<Gone>,
+              never,
+              ServicesOf<R>
+            > = block.checkResumed?.(props, resumed) ?? Effect.succeedNone
+            return Effect.provideContext(check, services)
           },
           resolve: (at, named, repository) =>
             resolvePaths(at, named, repository).pipe(Effect.provideContext(fileSystem)),

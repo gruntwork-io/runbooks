@@ -52,6 +52,18 @@ export const TaskLabels = Schema.Struct({
 export type TaskLabels = typeof TaskLabels.Type
 
 /**
+ * What is gone of a task's done run, in its block's words, as the block's
+ * check finds once a resumed session takes the run back
+ * (`TaskBlock.checkResumed`): a GitClone's repository, gone from disk since
+ * the session closed. The window draws `heading` over `message`.
+ */
+export const Gone = Schema.Struct({
+  heading: Schema.String,
+  message: Schema.String,
+})
+export type Gone = typeof Gone.Type
+
+/**
  * A task's words for its run (`TaskBlock.labels`): the same for every
  * block, or a function of its decoded props and its own form's values, but
  * its sensitive fields'.
@@ -535,6 +547,17 @@ export interface TaskInput<N extends string = never> extends TaskReads {
 }
 
 /**
+ * What a task's check is given of a done run that a resumed session took
+ * back (`TaskBlock.checkResumed`).
+ */
+export interface ResumedRun {
+  /** What a run's environment starts from: the app's, with no variable of its block's. */
+  readonly env: RunEnv
+  /** The repository the run made, for a task that names it with `repository`. */
+  readonly repository: Option.Option<RepositoryRef>
+}
+
+/**
  * What a run streams to the engine. Outputs are held until the run ends,
  * then published. A run gives environment only through `$RUNBOOK_ENV`,
  * which the engine reads once the run ends well. `F` is what its block's
@@ -971,7 +994,11 @@ export interface TaskBlock<
    * runs beside them.
    */
   readonly exclusive?: (p: P) => boolean
-  /** The one function that gets services. The engine calls it only in a trusted session. */
+  /**
+   * The run itself, which gets its block's services, as `checkResumed`
+   * does and no other function does. The engine calls each only in a
+   * trusted session.
+   */
   readonly run: (p: P, input: TaskInput<N>) => Stream.Stream<TaskEvent<K, F>, TaskError, R>
   /**
    * The schema of what its runs find for its view, such as what a
@@ -1034,6 +1061,24 @@ export interface TaskBlock<
    * it runs again after a pass too.
    */
   readonly staysDone?: (p: P) => boolean
+  /**
+   * Whether what a done run of it left is still there, which the engine
+   * asks as a resumed session takes the run back, once the session is
+   * trusted: a GitClone's repository may have gone from disk while the
+   * session was closed. Only a run that ended Done is asked about. Some
+   * says what is gone: the engine starts the block over, as a reset does
+   * (its outputs and repository withdrawn, and the blocks that wait for it
+   * waiting again), and its view says so (the protocol's `BlockView.gone`)
+   * until it runs again or is reset. None keeps the run, and so does a
+   * check that fails, or answers once the block ran or was reset since.
+   * It gets its block's services, as `run` does, so it says None when it
+   * can't tell, as when it can't start a program it needs. Absent: a
+   * resumed run is kept as it was saved.
+   */
+  readonly checkResumed?: (
+    p: P,
+    resumed: ResumedRun,
+  ) => Effect.Effect<Option.Option<Gone>, never, R>
   readonly plugins: ReadonlyArray<PluginUse>
   readonly step?: (p: P) => boolean
   readonly shown?: ShownProps<P, S>
@@ -1255,6 +1300,7 @@ export const BEFORE_TRUST = {
   timeLimit: true,
   exclusive: true,
   staysDone: true,
+  checkResumed: false,
   step: true,
   folders: true,
   viewValues: true,

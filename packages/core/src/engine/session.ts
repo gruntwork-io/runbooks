@@ -63,6 +63,7 @@ import type {
   CredentialRequest,
   FormOutputDecls,
   GitCredentialRef,
+  Gone,
   OutputDecls,
   PathOutsideRoot,
   RepositoryRef,
@@ -71,6 +72,7 @@ import type {
   RunbookPath,
   RunbookTexts,
   RunEnv,
+  ResumedRun,
   TaskError,
   TaskEvent,
   TaskInput,
@@ -298,6 +300,17 @@ export interface Runner {
     input: TaskInput<string>,
     scope: Scope.Scope,
   ) => Stream.Stream<TaskEvent<string, unknown>, TaskError>
+  /**
+   * Asks a task's block whether what a done run that a resumed session
+   * took back left is still there (`TaskBlock.checkResumed`): None for a
+   * block that doesn't check. It fails as the block's check does, which
+   * the session takes as an answer that can't tell.
+   */
+  readonly checkResumed: (
+    block: TaskOf<AnyBlock>,
+    props: unknown,
+    resumed: ResumedRun,
+  ) => Effect.Effect<Option.Option<Gone>>
   /** Makes the working folder and resolves each path a run names inside its root (`resolvePaths`). */
   readonly resolve: (
     at: RunRoots,
@@ -1597,6 +1610,12 @@ export const makeSession = Effect.fnUntraced(function* (options: {
   const disk = new Map<RunbookPath, FileFact>()
   /** Each block's `filesOnDisk`, by id, while it has one. */
   const onDisk = new Map<BlockId, FilesOnDisk>()
+  /**
+   * What is gone of each task a resumed session started over, by id, as its
+   * block's check said (`BlockView.gone`), until the task runs again or is
+   * reset. Not saved.
+   */
+  const gone = new Map<BlockId, Gone>()
   /** Each form's folders, by block index, as last listed (`BlockView.folders`). */
   const folderViews = new Map<number, FolderView>()
   /**
@@ -1662,6 +1681,12 @@ export const makeSession = Effect.fnUntraced(function* (options: {
   /** Whether the close has started: the session is closing or closed. */
   const closing = () => closeState !== "open"
   const runs = new Map<number, Run>()
+  /**
+   * The done runs the session took back whose block checks them
+   * (`TaskBlock.checkResumed`), until the session is trusted and checks
+   * each once (`checkResumed`).
+   */
+  const unchecked: Run[] = []
   /** Each block's pending approval, by block id: at most one. */
   const approvals = new Map<BlockId, Pending>()
   /** Each block's form, by block index: a form block's, or a task's own. */
@@ -1723,6 +1748,11 @@ export const makeSession = Effect.fnUntraced(function* (options: {
       }
     const run = slot.node.class === "task" ? restoredRun(slot, saved) : undefined
     if (run !== undefined) runs.set(slot.index, run)
+    if (
+      run?.state._tag === "Done" &&
+      Option.exists(slot.runnable, ({ block }) => block.checkResumed !== undefined)
+    )
+      unchecked.push(run)
   }
 
   /**
@@ -3194,6 +3224,55 @@ export const makeSession = Effect.fnUntraced(function* (options: {
 
   const isCurrent = (run: Run) => runs.get(run.slot.index) === run
 
+  /**
+   * Asks `run`'s block whether what the run left is still there
+   * (`TaskBlock.checkResumed`). One that is gone starts the block over, as a
+   * reset does, and the block's view says what is gone, unless the block
+   * ran, was reset or moved with a reload since: the answer is not about
+   * the run it has then. A check that fails says nothing, so the run stays.
+   */
+  const checkRun = (run: Run, runner: Runner, env: RunEnv) =>
+    Effect.gen(function* () {
+      const { slot, state } = run
+      if (state._tag !== "Done" || Option.isNone(slot.runnable)) return
+      const answer = yield* Effect.exit(
+        runner.checkResumed(slot.runnable.value.block, slot.node.props, {
+          env,
+          repository: state.repository,
+        }),
+      )
+      if (Exit.isFailure(answer) || Option.isNone(answer.value)) return
+      const found = answer.value.value
+      yield* update((emit) => {
+        if (!isCurrent(run)) return
+        emit({ _tag: "OutputsWithdrawn", block: slot.id })
+        runs.delete(slot.index)
+        gone.set(slot.id, found)
+      })
+    })
+
+  /**
+   * Checks each done run the session took back whose block checks one, once
+   * the session is trusted (`unchecked`): each in a fiber of its own in the
+   * session's scope, apart from the step that trusted it, so a slow check
+   * holds up no other command, and closing the session stops it.
+   */
+  const checkResumed = (runner: Runner): Effect.Effect<void> =>
+    Effect.suspend(() => {
+      const runsToCheck = unchecked.splice(0)
+      if (runsToCheck.length === 0) return Effect.void
+      return Effect.flatMap(baseEnvironment, (base) => {
+        const env: RunEnv = Object.fromEntries(base)
+        return Effect.forEach(
+          runsToCheck,
+          (run) => Effect.forkIn(checkRun(run, runner, env), scope),
+          {
+            discard: true,
+          },
+        )
+      })
+    })
+
   /** Each form the task reads, from its value sources (`valueSourcesOf`), as its run would read it now. */
   const formsReadBy = (slot: Slot): ReadonlyArray<Form | undefined> =>
     valueSourcesOf(slot.node).map((index) => readFormAt(index))
@@ -3707,6 +3786,7 @@ export const makeSession = Effect.fnUntraced(function* (options: {
           yield* update((emit) => {
             if (previous?.state._tag === "Done") emit({ _tag: "OutputsWithdrawn", block: slot.id })
             runs.set(slot.index, run)
+            gone.delete(slot.id)
           })
           // Started at once, so a cancel that comes before the run's first step still ends it.
           yield* Effect.forkIn(
@@ -3923,6 +4003,7 @@ export const makeSession = Effect.fnUntraced(function* (options: {
     const shown = onDisk.get(slot.id)
     const folders = folderViews.get(slot.index)
     const sections = form === undefined ? [] : sectionsOf(form)
+    const lost = gone.get(slot.id)
     return {
       ...summaryOf(slot),
       ...lastLogged(),
@@ -3943,6 +4024,7 @@ export const makeSession = Effect.fnUntraced(function* (options: {
         : { findings: run.findings }),
       ...(shown === undefined ? {} : { filesOnDisk: shown }),
       ...(folders === undefined ? {} : { folders }),
+      ...(lost === undefined ? {} : { gone: lost }),
     }
   }
 
@@ -4222,7 +4304,9 @@ export const makeSession = Effect.fnUntraced(function* (options: {
           emit({ _tag: "TrustChanged", trust: { trusted: true, hash: current } })
         }
         return { _tag: "Trusted" }
-      }),
+      }).pipe(
+        Effect.tap((result) => (result._tag === "Trusted" ? checkResumed(runner) : Effect.void)),
+      ),
 
     events: (after) =>
       Stream.unwrap(
@@ -4452,6 +4536,7 @@ export const makeSession = Effect.fnUntraced(function* (options: {
           yield* stop(slot)
           yield* update((emit) => {
             if (submits.has(slot.index)) submits.set(slot.index, "reset")
+            gone.delete(slot.id)
             const run = runs.get(slot.index)
             if (run === undefined) return
             if (run.state._tag === "Done") emit({ _tag: "OutputsWithdrawn", block: slot.id })
