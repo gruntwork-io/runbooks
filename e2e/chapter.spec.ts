@@ -137,7 +137,10 @@ test.describe("Chapter in the window", () => {
       .boundingBox()
     if (toggle === null) throw new Error("the toggle has no box")
     expect(toggle.y + toggle.height).toBeLessThanOrEqual(paneBox.y)
-    for (const name of ["Previous chapter", "Next chapter: Deploy hello-world"])
+    // What is at the middle of each of the bar's buttons is the button, or
+    // for Previous, disabled in the first chapter and so not hit at all
+    // (`pointer-events: none`), the bar.
+    for (const name of ["Contents", "Previous chapter", "Next chapter: Deploy hello-world"])
       expect(
         await bar.getByRole("button", { name }).evaluate((button) => {
           const box = button.getBoundingClientRect()
@@ -145,7 +148,8 @@ test.describe("Chapter in the window", () => {
             box.x + box.width / 2,
             box.y + box.height / 2,
           )
-          return hit !== null && button.contains(hit)
+          const own = button.hasAttribute("disabled") ? button.closest("nav") : button
+          return hit !== null && own !== null && own.contains(hit)
         }),
         name,
       ).toBe(true)
