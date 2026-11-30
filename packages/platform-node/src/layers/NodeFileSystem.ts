@@ -138,13 +138,13 @@ const impl: FileSystemShape = {
           mode: process.platform === "win32" ? Option.none() : Option.some(s.mode & 0o777),
         }
       },
-      catch: () => new FileNotFoundError({ path: filePath }),
+      catch: (err) => mapReadError(err, filePath),
     }),
 
   isSymbolicLink: (filePath: string) =>
     Effect.tryPromise({
       try: async () => (await fs.lstat(filePath)).isSymbolicLink(),
-      catch: () => new FileNotFoundError({ path: filePath }),
+      catch: (err) => mapReadError(err, filePath),
     }),
 
   exists: (filePath: string) =>
@@ -200,7 +200,7 @@ const impl: FileSystemShape = {
   realpath: (filePath: string) =>
     Effect.tryPromise({
       try: () => fs.realpath(filePath),
-      catch: () => new FileNotFoundError({ path: filePath }),
+      catch: (err) => mapReadError(err, filePath),
     }),
 
   canonicalPath: (filePath: string) =>

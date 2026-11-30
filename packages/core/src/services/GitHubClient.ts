@@ -1,24 +1,6 @@
 import { Context, type Effect, type Redacted } from "effect"
 import type { GitHubApiError } from "../errors/index.ts"
-
-export interface GitHubUser {
-  readonly login: string
-  readonly name?: string | undefined
-  readonly avatarUrl?: string | undefined
-  readonly email?: string | undefined
-}
-
-export interface GitHubTokenValidation {
-  readonly user: GitHubUser
-  /** Scopes parsed from the X-OAuth-Scopes response header. Undefined for fine-grained PATs and GitHub App tokens. */
-  readonly scopes?: string[] | undefined
-  /**
-   * When the token expires, as an ISO timestamp, from the
-   * GitHub-Authentication-Token-Expiration response header. Undefined for a
-   * token that doesn't expire.
-   */
-  readonly expiresAt?: string | undefined
-}
+import type { ForgeClientShape } from "./ForgeClient.ts"
 
 export interface DeviceFlowStart {
   readonly deviceCode: string
@@ -63,26 +45,6 @@ export interface GitHubRepo {
   readonly defaultBranch: string
 }
 
-export interface GitHubRef {
-  readonly ref: string
-  readonly type: "branch" | "tag"
-}
-
-export interface CreatePRParams {
-  readonly owner: string
-  readonly repo: string
-  readonly title: string
-  readonly body?: string | undefined
-  readonly baseBranch: string
-  readonly headBranch: string
-}
-
-export interface PullRequestResult {
-  readonly url: string
-  readonly number: number
-  readonly branch: string
-}
-
 export type GitHubTokenType =
   | "classic_pat"
   | "fine_grained_pat"
@@ -97,11 +59,7 @@ export type GitHubTokenType =
  * FAILS the call rather than falling back to github.com, so a token is never
  * sent to a host other than the one the caller named.
  */
-export interface GitHubClientShape {
-  readonly validateToken: (
-    token: string,
-    host?: string,
-  ) => Effect.Effect<GitHubTokenValidation, GitHubApiError>
+export interface GitHubClientShape extends ForgeClientShape<GitHubApiError> {
   readonly startOAuthDeviceFlow: (
     clientId: string,
     scopes: string[],
@@ -125,32 +83,6 @@ export interface GitHubClientShape {
     repo: string,
     host?: string,
   ) => Effect.Effect<GitHubRepo, GitHubApiError>
-  readonly listRefs: (
-    token: string,
-    owner: string,
-    repo: string,
-    query?: string,
-    host?: string,
-  ) => Effect.Effect<GitHubRef[], GitHubApiError>
-  readonly listLabels: (
-    token: string,
-    owner: string,
-    repo: string,
-    host?: string,
-  ) => Effect.Effect<string[], GitHubApiError>
-  readonly createPullRequest: (
-    token: string,
-    params: CreatePRParams,
-    host?: string,
-  ) => Effect.Effect<PullRequestResult, GitHubApiError>
-  readonly addLabels: (
-    token: string,
-    owner: string,
-    repo: string,
-    prNumber: number,
-    labels: string[],
-    host?: string,
-  ) => Effect.Effect<void, GitHubApiError>
 }
 
 export class GitHubClient extends Context.Service<GitHubClient, GitHubClientShape>()(

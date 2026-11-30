@@ -20,7 +20,7 @@ import {
 } from "@runbooks/core/domain/git/operations"
 import type { CreatePullRequestParams } from "@runbooks/core/domain/git/operations"
 import { makeTestLayer, makeTestGitHubClient } from "@runbooks/core/test-utils/TestLayer"
-import type { CreatePRParams } from "@runbooks/core/services/GitHubClient"
+import type { PullRequestParams } from "@runbooks/core/services/ForgeClient"
 import { GitError, GitHubApiError, GitLabApiError } from "@runbooks/core/errors"
 import { GitCliClientLive } from "../../../layers/GitCliClient.ts"
 import { ChildProcessSpawnerLive } from "../../../layers/ChildProcessSpawner.ts"
@@ -41,7 +41,7 @@ const params: CreatePullRequestParams = {
   repoPath: "/repo",
 }
 
-const openedPr = (p: CreatePRParams) =>
+const openedPr = (p: PullRequestParams) =>
   Effect.succeed({ url: "https://github.com/acme/infra/pull/42", number: 42, branch: p.headBranch })
 
 // ---------------------------------------------------------------------------
@@ -171,8 +171,8 @@ describe("runGitSteps", () => {
         push: () => Effect.sync(() => void steps.push("push")),
       },
       gitlab: {
-        createMergeRequest: (_token, p) =>
-          Effect.sync(() => void steps.push("createMergeRequest")).pipe(
+        createPullRequest: (_token, p) =>
+          Effect.sync(() => void steps.push("createPullRequest")).pipe(
             Effect.as({
               url: "https://gitlab.com/acme/infra/-/merge_requests/8",
               number: 8,
@@ -252,7 +252,7 @@ describe("runGitSteps", () => {
         push: () => Effect.sync(() => void steps.push("push")),
       },
       gitlab: {
-        createMergeRequest: (_token, p) =>
+        createPullRequest: (_token, p) =>
           Effect.succeed({
             url: "https://gitlab.com/acme/infra/-/merge_requests/7",
             number: 7,
@@ -318,7 +318,7 @@ describe("head branch with an open PR/MR", () => {
     const layer = makeTestLayer({
       git: onOpenBranch(steps),
       gitlab: {
-        createMergeRequest: () =>
+        createPullRequest: () =>
           Effect.fail(
             new GitLabApiError({
               status: 409,
@@ -380,84 +380,39 @@ describe("createPullRequest labels", () => {
     push: () => Effect.void,
   }
 
-  it("opens the PR without labels, then adds them exactly once", async () => {
-    let prParams: CreatePRParams | undefined
-    const labelCalls: unknown[][] = []
-
-    const layer = makeTestLayer({
-      git: gitOk,
-      github: {
-        createPullRequest: (_token, p) => {
-          prParams = p
-          return openedPr(p)
-        },
-        addLabels: (...args) => Effect.sync(() => void labelCalls.push(args)),
-      },
-    })
-
-    const pr = await Effect.runPromise(
-      createPullRequest("tok", { ...params, labels: ["enhancement", "terraform"] }).pipe(
-        Effect.provide(layer),
-      ),
-    )
-
-    expect(pr.number).toBe(42)
-    expect(prParams).toBeDefined()
-    expect(prParams && "labels" in prParams).toBe(false)
-    expect(labelCalls).toEqual([["tok", "acme", "infra", 42, ["enhancement", "terraform"]]])
-  })
-
-  it("adds the labels on the PR's own host (GitHub Enterprise)", async () => {
-    // Without the host, addLabels would POST the GHES token to api.github.com.
-    const hosts: Array<string | undefined> = []
+  it("asks for the pull request with its labels, on the PR's own host (GitHub Enterprise)", async () => {
+    // Without the host, the labels' request would take the GHES token to api.github.com.
+    const asked: Array<{ labels: ReadonlyArray<string> | undefined; host: string | undefined }> = []
 
     const layer = makeTestLayer({
       git: gitOk,
       github: {
         createPullRequest: (_token, p, host) =>
-          Effect.sync(() => void hosts.push(`pulls ${host}`)).pipe(Effect.andThen(openedPr(p))),
-        addLabels: (_token, _owner, _repo, _number, _labels, host) =>
-          Effect.sync(() => void hosts.push(`labels ${host}`)),
+          Effect.sync(() => void asked.push({ labels: p.labels, host })).pipe(
+            Effect.andThen(openedPr(p)),
+          ),
       },
     })
 
     await Effect.runPromise(
       createPullRequest("tok", {
         ...params,
-        labels: ["enhancement"],
+        labels: ["enhancement", "terraform"],
         host: "github.example.com",
       }).pipe(Effect.provide(layer)),
     )
 
-    expect(hosts).toEqual(["pulls github.example.com", "labels github.example.com"])
+    expect(asked).toEqual([{ labels: ["enhancement", "terraform"], host: "github.example.com" }])
   })
 
-  it("makes no label call when there are no labels", async () => {
-    let labelCalls = 0
-
-    const layer = makeTestLayer({
-      git: gitOk,
-      github: {
-        createPullRequest: (_token, p) => openedPr(p),
-        addLabels: () => Effect.sync(() => void labelCalls++),
-      },
-    })
-
-    await Effect.runPromise(
-      createPullRequest("tok", { ...params, labels: [] }).pipe(Effect.provide(layer)),
-    )
-
-    expect(labelCalls).toBe(0)
-  })
-
-  it("still returns the PR when labeling fails, and reports a warning", async () => {
+  it("still returns the PR when GitHub refuses its labels, and reports a warning", async () => {
     const logs: string[] = []
 
     const layer = makeTestLayer({
       git: gitOk,
       github: {
-        createPullRequest: (_token, p) => openedPr(p),
-        addLabels: () => Effect.fail(new GitHubApiError({ status: 502, message: "Bad Gateway" })),
+        createPullRequest: (_token, p) =>
+          Effect.map(openedPr(p), (pr) => ({ ...pr, labelsRefused: "Bad Gateway" })),
       },
     })
 
@@ -475,6 +430,23 @@ describe("createPullRequest labels", () => {
     expect(logs).toContain(
       "Warning: PR #42 was created but labels could not be applied: Bad Gateway",
     )
+  })
+
+  it("reports no warning when GitHub takes the labels", async () => {
+    const logs: string[] = []
+
+    const layer = makeTestLayer({
+      git: gitOk,
+      github: { createPullRequest: (_token, p) => openedPr(p) },
+    })
+
+    await Effect.runPromise(
+      createPullRequest("tok", { ...params, labels: ["enhancement"] }, (l) => logs.push(l)).pipe(
+        Effect.provide(layer),
+      ),
+    )
+
+    expect(logs.filter((l) => l.startsWith("Warning:"))).toEqual([])
   })
 })
 

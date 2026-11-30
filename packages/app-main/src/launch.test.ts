@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from "bun:test"
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs"
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs"
 import os from "node:os"
 import path from "node:path"
 import { Effect, Result } from "effect"
@@ -127,6 +127,27 @@ describe("findLaunchRunbook", () => {
   it("finds nothing at a path that does not exist", async () => {
     expect(await find("gone", folder)).toEqual(
       Result.fail({ _tag: "Missing", path: path.join(folder, "gone") }),
+    )
+  })
+
+  // API audit B7: any stat failure read as nothing there. A link to itself
+  // can't be followed (ELOOP), for root too.
+  it("can't read, saying why, a path that is there but can't be followed", async () => {
+    symlinkSync("loop", path.join(folder, "loop"))
+    expect(await find("loop/inside", folder)).toEqual(
+      Result.fail({
+        _tag: "Unreadable",
+        path: path.join(folder, "loop", "inside"),
+        message: expect.stringMatching(/^ELOOP/),
+      }),
+    )
+    symlinkSync("runbook.mdx", path.join(folder, "without", "runbook.mdx"))
+    expect(await find("without", folder)).toEqual(
+      Result.fail({
+        _tag: "Unreadable",
+        path: path.join(folder, "without", "runbook.mdx"),
+        message: expect.stringMatching(/^ELOOP/),
+      }),
     )
   })
 

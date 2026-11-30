@@ -50,6 +50,7 @@ import {
   parseVersion,
 } from "@runbooks/core/domain/prerequisites/version"
 import { shellQuote } from "@runbooks/core/domain/exec/blockEnv"
+import { errorMessage } from "@runbooks/core/errors/message"
 import { LIMITS } from "@runbooks/core/protocol"
 import { FileSystem } from "@runbooks/core/services/FileSystem"
 import {
@@ -440,11 +441,17 @@ const checkout = (
       // Before any git looks at the folder.
       yield* requireSafeGit(gitSpawnEnv(inherited))
       const fs = yield* FileSystem
+      const cantRead = (cause: unknown) =>
+        failed(
+          `Runbooks can't read ${written} in the session's working folder (${folder}): ${errorMessage(cause)}`,
+        )
       const stat = yield* fs
         .stat(folder)
         .pipe(
-          Effect.mapError(() =>
-            failed(`There is no folder ${written} in the session's working folder (${folder}).`),
+          Effect.mapError((error) =>
+            error._tag === "FileNotFoundError"
+              ? failed(`There is no folder ${written} in the session's working folder (${folder}).`)
+              : cantRead(error.cause),
           ),
         )
       if (!stat.isDirectory) return yield* failed(`${written} is a file, not a checkout's folder.`)
@@ -455,7 +462,16 @@ const checkout = (
           failed(`git could not read the config in ${written}, so Runbooks can't run git there.`),
         ),
       )
-      const real = yield* fs.realpath(folder).pipe(Effect.orElseSucceed(() => folder))
+      // A path git names that is gone resolves to itself; one that can't be
+      // read fails, as compared unresolved it may not match its checkout.
+      const resolve = (at: string, unreadable: (cause: unknown) => TaskFailed) =>
+        fs.realpath(at).pipe(
+          Effect.catchTags({
+            FileNotFoundError: () => Effect.succeed(at),
+            FileReadError: ({ cause }) => Effect.fail(unreadable(cause)),
+          }),
+        )
+      const real = yield* resolve(folder, cantRead)
       const top = yield* gitQuery(["-C", folder, "rev-parse", "--show-toplevel"], env).pipe(
         Effect.map(({ exitCode, stdout }) =>
           exitCode === 0 ? stdout.find((l) => l !== "") : undefined,
@@ -464,7 +480,11 @@ const checkout = (
       )
       if (top === undefined)
         return yield* failed(`${written} is not a git checkout: git finds no repository there.`)
-      const realTop = yield* fs.realpath(top).pipe(Effect.orElseSucceed(() => top))
+      const realTop = yield* resolve(top, (cause) =>
+        failed(
+          `Runbooks can't read the top folder of the checkout ${written} is in, ${top}: ${errorMessage(cause)}`,
+        ),
+      )
       if (realTop !== real)
         return yield* failed(
           `${written} is a folder inside the checkout at ${top}. Set Local Checkout to the checkout's top folder.`,

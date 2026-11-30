@@ -93,7 +93,16 @@ const runbooksWithTests = (paths: ReadonlyArray<string>, cwd: string) =>
       )
       for (const file of files) {
         if (found.has(file)) continue
-        if (yield* fs.exists(path.join(path.dirname(file), TEST_FILE))) found.add(file)
+        // A test file there that can't be read is tested, to fail its
+        // `config` test saying why: only one that isn't there is skipped.
+        const tested = yield* fs.stat(path.join(path.dirname(file), TEST_FILE)).pipe(
+          Effect.as(true),
+          Effect.catchTags({
+            FileNotFoundError: () => Effect.succeed(false),
+            FileReadError: () => Effect.succeed(true),
+          }),
+        )
+        if (tested) found.add(file)
         else if (!pattern.endsWith("/..."))
           yield* Console.error(
             `warning: ${shownPath(file, cwd)} has no ${TEST_FILE} next to it, so it was not tested.`,

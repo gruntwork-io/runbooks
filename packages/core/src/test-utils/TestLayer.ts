@@ -63,10 +63,6 @@ const makeStubGitHubClient = (overrides: Partial<GitHubClientShape> = {}): GitHu
         message: notConfigured("GitHubClient", "createPullRequest"),
       }),
     ),
-  addLabels: (_token, _owner, _repo, _prNumber, _labels) =>
-    Effect.fail(
-      new GitHubApiError({ status: 0, message: notConfigured("GitHubClient", "addLabels") }),
-    ),
   ...overrides,
 })
 
@@ -75,11 +71,11 @@ const makeStubGitLabClient = (overrides: Partial<GitLabClientShape> = {}): GitLa
     Effect.fail(
       new GitLabApiError({ status: 0, message: notConfigured("GitLabClient", "validateToken") }),
     ),
-  createMergeRequest: (_token, _params) =>
+  createPullRequest: (_token, _params) =>
     Effect.fail(
       new GitLabApiError({
         status: 0,
-        message: notConfigured("GitLabClient", "createMergeRequest"),
+        message: notConfigured("GitLabClient", "createPullRequest"),
       }),
     ),
   listLabels: (_token, _owner, _repo) =>
@@ -94,7 +90,7 @@ const makeStubGitLabClient = (overrides: Partial<GitLabClientShape> = {}): GitLa
     Effect.fail(
       new GitLabApiError({ status: 0, message: notConfigured("GitLabClient", "listProjects") }),
     ),
-  listRefs: (_token, _projectPath) =>
+  listRefs: (_token, _owner, _repo, _query) =>
     Effect.fail(
       new GitLabApiError({ status: 0, message: notConfigured("GitLabClient", "listRefs") }),
     ),

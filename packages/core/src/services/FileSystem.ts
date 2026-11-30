@@ -58,6 +58,11 @@ export interface FileHead {
   readonly truncated: boolean
 }
 
+/**
+ * Each method reads or writes when the Effect or Stream it gives runs,
+ * never when it is made, so one made once reads what is there at each run
+ * (`fileSystemContract` holds both layers to it).
+ */
 export interface FileSystemShape {
   readonly readFile: (path: string) => Effect.Effect<string, FileNotFoundError | FileReadError>
   /**
@@ -85,9 +90,22 @@ export interface FileSystemShape {
   readonly readdirWithTypes: (
     path: string,
   ) => Effect.Effect<Array<{ name: string; isFile: boolean; isDirectory: boolean }>, FileReadError>
-  readonly stat: (path: string) => Effect.Effect<FileStat, FileNotFoundError>
+  /**
+   * What is at `path`, its links followed. A FileNotFoundError says nothing
+   * is there; any other failure, such as a folder on the way it may not
+   * search or a cycle of links, is a FileReadError with its cause.
+   * `realpath` and `isSymbolicLink` fail the same way.
+   */
+  readonly stat: (path: string) => Effect.Effect<FileStat, FileNotFoundError | FileReadError>
   /** Whether `path` is a symbolic link itself, which it does not follow. Fails when nothing is there. */
-  readonly isSymbolicLink: (path: string) => Effect.Effect<boolean, FileNotFoundError>
+  readonly isSymbolicLink: (
+    path: string,
+  ) => Effect.Effect<boolean, FileNotFoundError | FileReadError>
+  /**
+   * Whether something is at `path`. It is false too for a path that can't
+   * be read, so a caller for which that differs from a missing path uses
+   * `stat`, which fails with a FileReadError there.
+   */
   readonly exists: (path: string) => Effect.Effect<boolean>
   readonly writeFile: (
     path: string,
@@ -107,7 +125,7 @@ export interface FileSystemShape {
   ) => Effect.Effect<void, FileWriteError>
   readonly copyFile: (src: string, dest: string) => Effect.Effect<void, FileWriteError>
   readonly mkdtemp: (prefix: string) => Effect.Effect<string, FileWriteError>
-  readonly realpath: (path: string) => Effect.Effect<string, FileNotFoundError>
+  readonly realpath: (path: string) => Effect.Effect<string, FileNotFoundError | FileReadError>
   /**
    * `path` with every symbolic link in it followed, part by part, as the
    * kernel follows them for a write: a link whose target doesn't exist

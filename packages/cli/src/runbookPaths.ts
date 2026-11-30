@@ -6,6 +6,7 @@
  */
 import path from "node:path"
 import { Effect } from "effect"
+import type { FileNotFoundError, FileReadError } from "@runbooks/core/errors"
 import { FileSystem } from "@runbooks/core/services/FileSystem"
 import type { CliFailure } from "./contract.ts"
 
@@ -21,6 +22,18 @@ const isSkipped = (name: string): boolean => name === "node_modules" || name.sta
 
 const causeText = (cause: unknown): string =>
   cause instanceof Error ? cause.message : String(cause)
+
+/**
+ * A failed stat of `at` as the command reports it: `absent` where nothing
+ * is, and where something is that can't be read (a cycle of links, a folder
+ * on the way it may not search), why.
+ */
+const failureAt =
+  (at: string, absent: CliFailure) =>
+  (error: FileNotFoundError | FileReadError): CliFailure =>
+    error._tag === "FileNotFoundError"
+      ? absent
+      : { _tag: "Unreadable", path: at, message: causeText(error.cause) }
 
 /** Every `runbook.mdx` under `folder`, sorted by path. */
 const walk = (
@@ -68,13 +81,14 @@ const runbooksOf = (
     const written = recursive ? pattern.slice(0, -RECURSIVE.length) || "." : pattern
     const target = path.resolve(cwd, written)
     const notFound: CliFailure = { _tag: "PathNotFound", path: pattern }
-    const stat = yield* fs.stat(target).pipe(Effect.mapError(() => notFound))
+    const stat = yield* fs.stat(target).pipe(Effect.mapError(failureAt(target, notFound)))
     if (recursive)
       return stat.isDirectory ? yield* walk(pattern, target) : yield* Effect.fail(notFound)
     if (!stat.isDirectory) return [target]
     const runbook = path.join(target, RUNBOOK_FILE)
-    if (!(yield* fs.exists(runbook)))
-      return yield* Effect.fail<CliFailure>({ _tag: "PathNotFound", path: runbook })
+    yield* fs
+      .stat(runbook)
+      .pipe(Effect.mapError(failureAt(runbook, { _tag: "PathNotFound", path: runbook })))
     return [runbook]
   })
 

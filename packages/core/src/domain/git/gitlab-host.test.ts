@@ -1,7 +1,6 @@
 import { describe, it, expect } from "bun:test"
 import {
-  DEFAULT_GITLAB_BASE_URL,
-  normalizeGitLabBaseUrl,
+  tryNormalizeGitLabBaseUrl,
   gitlabApiBase,
   hostToBaseUrl,
   gitHostFromRemoteUrl,
@@ -9,38 +8,76 @@ import {
   isGitLabHost,
 } from "./gitlab-host.ts"
 
-describe("normalizeGitLabBaseUrl", () => {
-  it("defaults to gitlab.com for empty/nullish input", () => {
-    expect(normalizeGitLabBaseUrl(undefined)).toBe(DEFAULT_GITLAB_BASE_URL)
-    expect(normalizeGitLabBaseUrl(null)).toBe(DEFAULT_GITLAB_BASE_URL)
-    expect(normalizeGitLabBaseUrl("")).toBe(DEFAULT_GITLAB_BASE_URL)
-    expect(normalizeGitLabBaseUrl("   ")).toBe(DEFAULT_GITLAB_BASE_URL)
+describe("tryNormalizeGitLabBaseUrl", () => {
+  it("names no instance for empty or nullish input, never gitlab.com", () => {
+    expect(tryNormalizeGitLabBaseUrl(undefined)).toBeUndefined()
+    expect(tryNormalizeGitLabBaseUrl(null)).toBeUndefined()
+    expect(tryNormalizeGitLabBaseUrl("")).toBeUndefined()
+    expect(tryNormalizeGitLabBaseUrl("   ")).toBeUndefined()
   })
 
   it("keeps a full https URL's origin and drops path/query/trailing slash", () => {
-    expect(normalizeGitLabBaseUrl("https://gitlab.example.com")).toBe("https://gitlab.example.com")
-    expect(normalizeGitLabBaseUrl("https://gitlab.example.com/")).toBe("https://gitlab.example.com")
-    expect(normalizeGitLabBaseUrl("https://gitlab.example.com/api/v4")).toBe(
+    expect(tryNormalizeGitLabBaseUrl("https://gitlab.example.com")).toBe(
       "https://gitlab.example.com",
     )
-    expect(normalizeGitLabBaseUrl("https://gitlab.example.com:8443/foo?x=1")).toBe(
+    expect(tryNormalizeGitLabBaseUrl("https://gitlab.example.com/")).toBe(
+      "https://gitlab.example.com",
+    )
+    expect(tryNormalizeGitLabBaseUrl("https://gitlab.example.com/api/v4")).toBe(
+      "https://gitlab.example.com",
+    )
+    expect(tryNormalizeGitLabBaseUrl("https://gitlab.example.com:8443/foo?x=1")).toBe(
       "https://gitlab.example.com:8443",
     )
   })
 
   it("assumes https when the scheme is missing", () => {
-    expect(normalizeGitLabBaseUrl("gitlab.example.com")).toBe("https://gitlab.example.com")
-    expect(normalizeGitLabBaseUrl("gitlab.example.com:8443")).toBe(
+    expect(tryNormalizeGitLabBaseUrl("gitlab.example.com")).toBe("https://gitlab.example.com")
+    expect(tryNormalizeGitLabBaseUrl("gitlab.example.com:8443")).toBe(
       "https://gitlab.example.com:8443",
     )
   })
 
   it("preserves an explicit http scheme", () => {
-    expect(normalizeGitLabBaseUrl("http://gitlab.internal")).toBe("http://gitlab.internal")
+    expect(tryNormalizeGitLabBaseUrl("http://gitlab.internal")).toBe("http://gitlab.internal")
   })
 
-  it("falls back to gitlab.com for a non-http(s) or unparseable scheme", () => {
-    expect(normalizeGitLabBaseUrl("ftp://gitlab.example.com")).toBe(DEFAULT_GITLAB_BASE_URL)
+  it("names no instance for a non-http(s) scheme or a host no URL can carry", () => {
+    expect(tryNormalizeGitLabBaseUrl("ftp://gitlab.example.com")).toBeUndefined()
+    expect(tryNormalizeGitLabBaseUrl("https://ho%st")).toBeUndefined()
+  })
+
+  // Review of #1168 at 8f7ac935: the URL parser keeps these in a host, so
+  // they reached glab's argv and the login command a person copies.
+  it.each([
+    ["a command substitution", "https://a$(id).example"],
+    ["a backtick", "https://a`id`.example"],
+    ["a semicolon", "https://a;id.example"],
+    ["a quote", "https://a'id.example"],
+    ["a star", "https://a*.example"],
+    ["no scheme, a command substitution", "a$(touch${IFS}x).example"],
+  ])("names no instance for a host with %s, as GitHub's parse refuses one", (_, input) => {
+    expect(tryNormalizeGitLabBaseUrl(input)).toBeUndefined()
+  })
+
+  it.each([
+    ["a user", "https://gitlab.corp.example@evil.example"],
+    ["no scheme, a user", "gitlab.corp.example@evil.example"],
+    ["a user and password", "https://user:pw@gitlab.corp.example"],
+    ["a bare a@b", "a@b"],
+  ])(
+    "names no instance for a URL with %s in it, which shows one host and binds another",
+    (_, input) => {
+      expect(tryNormalizeGitLabBaseUrl(input)).toBeUndefined()
+    },
+  )
+
+  it("keeps an IPv6 literal, as a remote's host may be one", () => {
+    expect(tryNormalizeGitLabBaseUrl("https://[::1]:8443/x")).toBe("https://[::1]:8443")
+    expect(tryNormalizeGitLabBaseUrl("[fd00::1]")).toBe("https://[fd00::1]")
+    expect(tryNormalizeGitLabBaseUrl("HTTPS://GitLab.Example.COM")).toBe(
+      "https://gitlab.example.com",
+    )
   })
 })
 

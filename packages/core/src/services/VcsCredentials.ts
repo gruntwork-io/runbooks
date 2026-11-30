@@ -15,15 +15,9 @@
 import { Context, Effect } from "effect"
 import type { VcsCliError, VcsTransportErrorKind } from "../errors/index.ts"
 import type { CliStatus } from "../domain/vcs/cli-status.ts"
+import type { ForgeUser } from "./ForgeClient.ts"
 
 export type VcsProvider = "github" | "gitlab"
-
-export interface VcsUserInfo {
-  readonly login: string
-  readonly name?: string | undefined
-  readonly avatarUrl?: string | undefined
-  readonly email?: string | undefined
-}
 
 /** Where a detected credential came from. "manual" = user-pasted PAT. */
 export type VcsCredentialSource = "env" | "cli" | "config" | "manual"
@@ -35,7 +29,7 @@ export interface DetectionResult {
   readonly outcome: "valid" | "invalid" | "unreachable" | "absent"
   readonly token?: string
   readonly source?: "env" | "cli" | "config"
-  readonly user?: VcsUserInfo | undefined
+  readonly user?: ForgeUser | undefined
   readonly scopes?: string[] | undefined
   /** When a valid token expires, as an ISO timestamp; undefined when it doesn't or isn't known. */
   readonly expiresAt?: string | undefined
@@ -57,7 +51,7 @@ export interface DetectionResult {
 
 /** Successful probe result. */
 export interface CliValidation {
-  readonly user: VcsUserInfo
+  readonly user: ForgeUser
   readonly scopes?: string[] | undefined
 }
 
@@ -91,9 +85,10 @@ export interface VcsCredentialsShape {
   //     author's detectCredentials order — `invalid` continues, `unreachable`
   //     stops) runs in the renderer (useGitAuth.ts) ---------------------------
   // The GitLab `instance` parameters take the instance origin
-  // (normalizeGitLabBaseUrl output — a manually-entered `http://` scheme must
+  // (tryNormalizeGitLabBaseUrl output — a manually-entered `http://` scheme must
   // survive through validation); the legs derive the bare host internally for
-  // glab/config reads. A bare host normalizes to its https origin.
+  // glab/config reads. A bare host normalizes to its https origin; an
+  // instance that doesn't parse is `absent`, never gitlab.com.
   // The GitHub `host` parameters take a bare host (github.com, a GHES host,
   // or a `<sub>.ghe.com` tenant); an unparseable host is `absent`, never
   // github.com.

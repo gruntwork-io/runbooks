@@ -200,6 +200,8 @@ assertions:
 | `files_generated` | `block` | `min_count` | Check that a block generated files. |
 | `script` | `command` | none | Run a shell command. Exit code 0 passes. |
 
+A path that is there but can't be read, such as one inside a folder the test may not search or a cycle of symbolic links, fails every path assertion, with the reason. `file_not_exists` and `dir_not_exists` pass only where nothing is.
+
 `files_generated` counts only the files the named block wrote during the test case: the files a `<Template>` rendered, the file a `<TemplateInline>` with `generateFile` wrote, or the files a `<Command>` or `<Check>` wrote to `$GENERATED_FILES`. Templates with `target="worktree"` count too, though they write into the cloned repository. Files that other blocks or earlier test cases left in the output directory don't count.
 
 #### Assertion fields

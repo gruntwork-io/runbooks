@@ -17,7 +17,7 @@ import { FileSystem } from "../../services/FileSystem.ts"
 import { ProcessSpawner, collectOutput } from "../../services/ProcessSpawner.ts"
 import { buildCliEnv } from "../git/cli-token.ts"
 import type { CliEnvOverrides } from "../git/cli-token.ts"
-import { normalizeGitLabBaseUrl, tryNormalizeGitLabHost } from "../git/gitlab-host.ts"
+import { tryNormalizeGitLabBaseUrl, tryNormalizeGitLabHost } from "../git/gitlab-host.ts"
 import { ENV_PREFIX_PATTERN } from "../env-prefix.ts"
 import { errorMessage } from "../../errors/message.ts"
 
@@ -426,6 +426,7 @@ export const configuredEnvHost = (
  * A bare host means https; an explicit `http://` origin never qualifies, since
  * the target can come from a runbook (`instanceUrl`) and the token must never
  * cross the network in cleartext. (A pasted token still works over http.)
+ * A target that doesn't parse is no host at all, never gitlab.com.
  */
 export const mayAutoSendEnvToken = (
   target: string,
@@ -433,8 +434,10 @@ export const mayAutoSendEnvToken = (
   prefix = "",
 ): boolean => {
   const bound = envTokenHost(env, prefix)
-  const origin = new URL(normalizeGitLabBaseUrl(target))
-  return bound !== undefined && origin.protocol === "https:" && origin.host === bound
+  const parsed = tryNormalizeGitLabBaseUrl(target)
+  if (bound === undefined || parsed === undefined) return false
+  const origin = new URL(parsed)
+  return origin.protocol === "https:" && origin.host === bound
 }
 
 /**
@@ -700,11 +703,14 @@ export const detectHostMeta = (host: string) =>
  * to it (the host's `api_protocol`). The target can come from a runbook
  * (`instanceUrl`), so `http://gitlab.com` must never send glab's gitlab.com
  * token in cleartext, while an instance glab is set up to reach over http
- * keeps working. A bare host means https.
+ * keeps working. A bare host means https. A target that doesn't parse is no
+ * host at all, never gitlab.com.
  */
 export const mayAutoSendGlabToken = (target: string, host: string) =>
   Effect.gen(function* () {
-    const origin = new URL(normalizeGitLabBaseUrl(target))
+    const parsed = tryNormalizeGitLabBaseUrl(target)
+    if (parsed === undefined) return false
+    const origin = new URL(parsed)
     if (origin.host !== host) return false
     if (origin.protocol === "https:") return true
     return (yield* detectHostMeta(host))?.apiProtocol === "http"

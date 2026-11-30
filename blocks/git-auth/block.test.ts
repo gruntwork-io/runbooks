@@ -317,6 +317,22 @@ describe("GitAuth's props, as the parser reports them", () => {
     ).toEqual([])
   })
 
+  // Review of #1168 at 8f7ac935: this host passed validate, and the
+  // instruction mode's glab login command, copied, ran what it held.
+  it("refuses an instance URL whose host holds a shell's characters or a user, as a GitHub host's", () => {
+    const errors = errorsIn(
+      '<GitLabAuth id="a" title="t" instanceUrl="https://a$(touch${IFS}x)`id`.example" />',
+      '<GitLabAuth id="b" title="t" instanceUrl="https://gitlab.corp.example@evil.example" />',
+      '<GitAuth id="c" title="t" provider="gitlab" host="a;id.example" />',
+    )
+    expect(errors.map(({ line, prop }) => [line, prop])).toEqual([
+      [1, "instanceUrl"],
+      [3, "instanceUrl"],
+      [5, "host"],
+    ])
+    for (const error of errors) expect(error.message).toContain("not a GitLab")
+  })
+
   it("checks a host or instance URL with an unclosed {{ as written: it reads no value", () => {
     const errors = errorsIn(
       '<GitHubAuth id="gh" title="t" host="{{ .inputs.Host" />',

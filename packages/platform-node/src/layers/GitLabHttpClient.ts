@@ -1,9 +1,9 @@
 /**
  * Live implementation of the GitLabClient service using fetch.
  *
- * Mirrors GitHubHttpClient, but targets GitLab's REST API. The instance origin
- * is per-call (`baseUrl`: gitlab.com when omitted, an error when it doesn't
- * parse: see resolveBaseUrl) so a self-hosted GitLab is
+ * Mirrors GitHubHttpClient, but targets GitLab's REST API. The instance
+ * is per-call (each method's trailing `host`: gitlab.com when omitted, an
+ * error when it doesn't parse: see resolveBaseUrl) so a self-hosted GitLab is
  * supported. The auth block supplies either a picked host or a manually-entered
  * instance URL, and operations on a cloned repo derive it from the repo's own
  * remote. A bare host or a full URL is accepted; the client normalizes it.
@@ -19,11 +19,8 @@
  */
 import { Effect, Layer, Schema } from "effect"
 import { GitLabClient } from "@runbooks/core/services/GitLabClient"
-import type {
-  GitLabClientShape,
-  GitLabTokenValidation,
-  GitLabProject,
-} from "@runbooks/core/services/GitLabClient"
+import type { GitLabClientShape, GitLabProject } from "@runbooks/core/services/GitLabClient"
+import type { ForgeRef, TokenValidation } from "@runbooks/core/services/ForgeClient"
 import { GitLabApiError } from "@runbooks/core/errors"
 import {
   DEFAULT_GITLAB_BASE_URL,
@@ -37,21 +34,21 @@ type AuthScheme = "private" | "bearer"
 const http = makeForgeHttp("GitLab", (fields) => new GitLabApiError(fields))
 
 /**
- * Resolve the caller's `baseUrl` (default gitlab.com) with the STRICT parse,
+ * The origin of the caller's `host` (default gitlab.com), with the STRICT parse,
  * as GitHubHttpClient resolves its host: one that was given but doesn't parse
  * fails instead of falling back to gitlab.com, so a token meant for a
  * self-hosted instance is never sent to gitlab.com (status 400: a caller
  * error, not a transport failure).
  */
-const resolveBaseUrl = (baseUrl?: string): Effect.Effect<string, GitLabApiError> => {
-  if (baseUrl === undefined) return Effect.succeed(DEFAULT_GITLAB_BASE_URL)
-  const normalized = tryNormalizeGitLabBaseUrl(baseUrl)
+const resolveBaseUrl = (host?: string): Effect.Effect<string, GitLabApiError> => {
+  if (host === undefined) return Effect.succeed(DEFAULT_GITLAB_BASE_URL)
+  const normalized = tryNormalizeGitLabBaseUrl(host)
   return normalized
     ? Effect.succeed(normalized)
     : Effect.fail(
         new GitLabApiError({
           status: 400,
-          message: `invalid GitLab instance URL: ${JSON.stringify(baseUrl)}`,
+          message: `invalid GitLab instance URL: ${JSON.stringify(host)}`,
         }),
       )
 }
@@ -308,6 +305,14 @@ const toProject = (p: typeof RawProject.Type): GitLabProject => ({
   visibility: p.visibility ?? "private",
 })
 
+/**
+ * A project's `:id` in an API path: its full path, `owner/repo`, as one
+ * segment. encodeURIComponent turns the slashes of a nested group path
+ * (group/subgroup/project) into %2F, so the segment always holds one and
+ * is never a dot segment.
+ */
+const projectIdOf = (owner: string, repo: string): string => encodeURIComponent(`${owner}/${repo}`)
+
 /** A numeric id for a URL path segment; anything else fails the call. */
 const numericId = (id: unknown, what: string): Effect.Effect<number, GitLabApiError> =>
   typeof id === "number" && Number.isSafeInteger(id) && id >= 0
@@ -321,7 +326,7 @@ const byPath = (a: string, b: string) => a.localeCompare(b, undefined, { sensiti
 const validateUserToken = (
   token: string,
   baseUrl: string,
-): Effect.Effect<GitLabTokenValidation, GitLabApiError> =>
+): Effect.Effect<TokenValidation, GitLabApiError> =>
   Effect.gen(function* () {
     // Bearer-first: Bearer accepts both glpat- PATs and glab's
     // unprefixed OAuth tokens (which PRIVATE-TOKEN rejects with 401), so the
@@ -357,18 +362,16 @@ const validateUserToken = (
 export const makeGitLabHttpClient = (
   originFor: (instanceUrl: string) => string = (instanceUrl) => instanceUrl,
 ): GitLabClientShape => {
-  const reach = (baseUrl?: string) => Effect.map(resolveBaseUrl(baseUrl), originFor)
-  const apiBaseFor = (baseUrl?: string) => Effect.map(reach(baseUrl), gitlabApiBase)
+  const reach = (host?: string) => Effect.map(resolveBaseUrl(host), originFor)
+  const apiBaseFor = (host?: string) => Effect.map(reach(host), gitlabApiBase)
   return {
-    validateToken: (token, baseUrl) =>
-      Effect.flatMap(reach(baseUrl), (origin) => validateUserToken(token, origin)),
+    validateToken: (token, host) =>
+      Effect.flatMap(reach(host), (origin) => validateUserToken(token, origin)),
 
-    createMergeRequest: (token, params) =>
+    createPullRequest: (token, params, host) =>
       Effect.gen(function* () {
-        const apiBase = yield* apiBaseFor(params.baseUrl)
-        // `:id` is the URL-encoded full project path; encodeURIComponent turns
-        // the slashes of a nested group path (group/subgroup/project) into %2F.
-        const projectId = encodeURIComponent(`${params.owner}/${params.repo}`)
+        const apiBase = yield* apiBaseFor(host)
+        const projectId = projectIdOf(params.owner, params.repo)
         const body: Record<string, unknown> = {
           source_branch: params.headBranch,
           target_branch: params.baseBranch,
@@ -396,10 +399,10 @@ export const makeGitLabHttpClient = (
         return { url: data.web_url, number: data.iid, branch: data.source_branch }
       }),
 
-    listLabels: (token, owner, repo, baseUrl) =>
+    listLabels: (token, owner, repo, host) =>
       Effect.gen(function* () {
-        const apiBase = yield* apiBaseFor(baseUrl)
-        const projectId = encodeURIComponent(`${owner}/${repo}`)
+        const apiBase = yield* apiBaseFor(host)
+        const projectId = projectIdOf(owner, repo)
         const labels = yield* paginateAll(
           `${apiBase}/projects/${projectId}/labels?include_ancestor_groups=true`,
           token,
@@ -409,9 +412,9 @@ export const makeGitLabHttpClient = (
         return labels.map((l) => l.name)
       }),
 
-    listNamespaces: (token, baseUrl) =>
+    listNamespaces: (token, host) =>
       Effect.gen(function* () {
-        const apiBase = yield* apiBaseFor(baseUrl)
+        const apiBase = yield* apiBaseFor(host)
         // min_access_level=10 (Guest) keeps groups the user is a member of,
         // directly or through a parent group; all_available=false drops the
         // public groups they merely can see.
@@ -436,9 +439,9 @@ export const makeGitLabHttpClient = (
         ]
       }),
 
-    listProjects: (token, namespace, search, baseUrl) =>
+    listProjects: (token, namespace, search, host) =>
       Effect.gen(function* () {
-        const apiBase = yield* apiBaseFor(baseUrl)
+        const apiBase = yield* apiBaseFor(host)
         const params = new URLSearchParams({ simple: "true", order_by: "last_activity_at" })
         if (namespace.kind === "group") {
           // with_shared=false keeps projects from other namespaces that are
@@ -465,10 +468,9 @@ export const makeGitLabHttpClient = (
         return { projects, truncated }
       }),
 
-    listRefs: (token, projectPath, baseUrl) =>
+    listRefs: (token, owner, repo, query, host) =>
       Effect.gen(function* () {
-        const projectId = encodeURIComponent(projectPath)
-        const repoBase = `${yield* apiBaseFor(baseUrl)}/projects/${projectId}/repository`
+        const repoBase = `${yield* apiBaseFor(host)}/projects/${projectIdOf(owner, repo)}/repository`
         const [branches, tags] = yield* Effect.all(
           [
             paginateAll(`${repoBase}/branches`, token, Named, "branches"),
@@ -476,10 +478,13 @@ export const makeGitLabHttpClient = (
           ],
           { concurrency: 2 },
         )
-        return [
+        const refs: ForgeRef[] = [
           ...branches.map((b) => ({ ref: b.name, type: "branch" as const })),
           ...tags.map((t) => ({ ref: t.name, type: "tag" as const })),
         ]
+        if (!query) return refs
+        const q = query.toLowerCase()
+        return refs.filter((r) => r.ref.toLowerCase().includes(q))
       }),
   }
 }
