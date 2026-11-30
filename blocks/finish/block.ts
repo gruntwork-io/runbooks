@@ -5,7 +5,8 @@
  * script written in its `command` prop or in the file its `path` names, and
  * ends by the script's exit code, as a Check does: 0 passes, 2 is a
  * warning, any other fails (`endWithExitCode`). A Finish with neither runs
- * nothing, and is done at once. Its first clean pass finishes the session
+ * nothing, and is done at once, and then runs no more until a reset
+ * (`staysDone`). Its first clean pass finishes the session
  * (`finishesSession`), so the runbook's next open starts a new one; a
  * warning does not. It must have a `title`. It is a script task
  * (`@runbooks/core/domain/exec/scriptTask`), as Command and Check are.
@@ -96,6 +97,8 @@ export const finish = defineTask({
   // Today's button and running line. The frame's status line has no ellipsis, as Check's "Checking" has none.
   labels: { run: "Finish", running: "Running the final check" },
   finishesSession: true,
+  // As today's, whose button a Finish with no final check disables once it passed: a run again would do nothing.
+  staysDone: (p) => !hasFinalCheck(p),
   shown: {
     props: ["successMessage", "warnMessage", "failMessage", "runningMessage"],
     markdown: ["successMessage", "warnMessage", "failMessage", "runningMessage"],
