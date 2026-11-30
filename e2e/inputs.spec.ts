@@ -21,7 +21,8 @@ const runbook = (name: string) => path.join(import.meta.dirname, "runbooks", nam
 /** Runs a task block and waits for it to be done. */
 async function run(block: Locator) {
   await block.getByRole("button", { name: "Run" }).click()
-  await expect(block.locator(".block-status")).toHaveText("Done")
+  await expect(block).toHaveAttribute("data-status", "Done")
+  await expect(block).toHaveAttribute("data-outcome", "success")
 }
 
 /** The outputs a task block shows, by name, in the order shown. */
@@ -78,7 +79,8 @@ test.describe("Inputs in the window", () => {
     await expect(config.locator(".form-error")).toHaveCount(0)
     await expect(config.locator(".block-status")).toHaveText("Ready")
     await config.getByRole("button", { name: "Submit" }).click()
-    await expect(config.locator(".block-status")).toHaveText("Done")
+    await expect(config).toHaveAttribute("data-status", "Done")
+    await expect(config).toHaveAttribute("data-outcome", "success")
     // A submitted form offers Submit again, and Undo Submit.
     await expect(config.locator(".block-actions").getByRole("button")).toHaveText([
       "Submit",
@@ -114,7 +116,8 @@ test.describe("Inputs in the window", () => {
     await name.pressSequentially(typed.slice(1))
     await submit.click()
     await expect(name).toHaveValue(typed)
-    await expect(config.locator(".block-status")).toHaveText("Done")
+    await expect(config).toHaveAttribute("data-status", "Done")
+    await expect(config).toHaveAttribute("data-outcome", "success")
 
     await run(deploy)
     await expectOutputs(deploy, { seen: `${typed}/us-east-1/2` })
@@ -133,10 +136,12 @@ test.describe("Inputs in the window", () => {
     await expectWaitingFor(describe, ["tags to have its values"])
 
     await network.getByRole("button", { name: "Submit" }).click()
-    await expect(network.locator(".block-status")).toHaveText("Done")
+    await expect(network).toHaveAttribute("data-status", "Done")
+    await expect(network).toHaveAttribute("data-outcome", "success")
     await tags.getByRole("textbox", { name: "Owner" }).fill("platform")
     await tags.getByRole("button", { name: "Submit" }).click()
-    await expect(tags.locator(".block-status")).toHaveText("Done")
+    await expect(tags).toHaveAttribute("data-status", "Done")
+    await expect(tags).toHaveAttribute("data-outcome", "success")
 
     await run(describe)
     await expectOutputs(describe, { summary: "platform:10.0.0.0/16" })
@@ -156,7 +161,8 @@ test.describe("Inputs in the window", () => {
     await expect(environment).toBeDisabled()
 
     await settings.getByRole("button", { name: "Submit" }).click()
-    await expect(settings.locator(".block-status")).toHaveText("Done")
+    await expect(settings).toHaveAttribute("data-status", "Done")
+    await expect(settings).toHaveAttribute("data-outcome", "success")
     await run(show)
     await expectOutputs(show, { where: "production@eu-west-1" })
   })
@@ -175,7 +181,8 @@ test.describe("Inputs in the window", () => {
     await expectOutputs(show, { where: "production@eu-west-1" })
 
     await settings.getByRole("button", { name: "Submit" }).click()
-    await expect(settings.locator(".block-status")).toHaveText("Done")
+    await expect(settings).toHaveAttribute("data-status", "Done")
+    await expect(settings).toHaveAttribute("data-outcome", "success")
     await run(show)
     await expectOutputs(show, { where: "production@ap-south-1" })
 
@@ -323,7 +330,8 @@ test.describe("Inputs in the window", () => {
     await form.getByRole("textbox", { name: "Secret Field" }).fill("hunter22")
 
     await form.getByRole("button", { name: "Submit" }).click()
-    await expect(form.locator(".block-status")).toHaveText("Done")
+    await expect(form).toHaveAttribute("data-status", "Done")
+    await expect(form).toHaveAttribute("data-outcome", "success")
     await run(show)
     await expectOutputs(show, {
       plain: "hello world",
@@ -364,7 +372,8 @@ test.describe("Inputs in the window", () => {
     await page.keyboard.type("5")
     await expect(pin).toHaveValue("-5")
     await form.getByRole("button", { name: "Submit" }).click()
-    await expect(form.locator(".block-status")).toHaveText("Done")
+    await expect(form).toHaveAttribute("data-status", "Done")
+    await expect(form).toHaveAttribute("data-outcome", "success")
     await run(show)
     await expectOutputs(show, { pin_plus_one: "-4" })
   })
@@ -439,9 +448,11 @@ test.describe("Inputs in the window", () => {
     await expect(overrides.getByRole("textbox", { name: "Size" })).toHaveValue("large")
     await defaults.getByRole("textbox", { name: "Size" }).fill("small")
     await defaults.getByRole("button", { name: "Submit" }).click()
-    await expect(defaults.locator(".block-status")).toHaveText("Done")
+    await expect(defaults).toHaveAttribute("data-status", "Done")
+    await expect(defaults).toHaveAttribute("data-outcome", "success")
     await overrides.getByRole("button", { name: "Submit" }).click()
-    await expect(overrides.locator(".block-status")).toHaveText("Done")
+    await expect(overrides).toHaveAttribute("data-status", "Done")
+    await expect(overrides).toHaveAttribute("data-outcome", "success")
 
     await run(merged)
     await expectOutputs(merged, { picked: "blue/large" })

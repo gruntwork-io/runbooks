@@ -102,10 +102,12 @@ test.describe("Prerequisites in the window", () => {
     await expect(before.getByRole("button", CHECK)).toHaveCount(0)
 
     await install.getByRole("button", { name: "Run", exact: true }).click()
-    await expect(install.locator(".block-status")).toHaveText("Done")
+    await expect(install).toHaveAttribute("data-status", "Done")
+    await expect(install).toHaveAttribute("data-outcome", "success")
 
     await tools.getByRole("button", CHECK).click()
-    await expect(tools.locator(".block-status")).toHaveText("Done, with warnings")
+    await expect(tools).toHaveAttribute("data-status", "Done")
+    await expect(tools).toHaveAttribute("data-outcome", "warning")
     await expect(
       tools.getByText("The optional tool isn't installed. The runbook works without it."),
     ).toBeVisible()
@@ -139,7 +141,8 @@ test.describe("Prerequisites in the window", () => {
     await expect(tools.getByRole("button", AGAIN)).toBeVisible()
 
     await uses.getByRole("button", { name: "Run", exact: true }).click()
-    await expect(uses.locator(".block-status")).toHaveText("Done")
+    await expect(uses).toHaveAttribute("data-status", "Done")
+    await expect(uses).toHaveAttribute("data-outcome", "success")
 
     await broken.getByRole("button", CHECK).click()
     await expect(broken.locator(".block-status")).toHaveText(

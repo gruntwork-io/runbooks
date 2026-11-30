@@ -66,7 +66,8 @@ test.describe("TemplateInline in the window", () => {
     expect(filesNamed(userDataDir, "web.env")).toEqual([])
 
     await generated.getByRole("button", { name: "Generate" }).click()
-    await expect(generated.locator(".block-status")).toHaveText("Done")
+    await expect(generated).toHaveAttribute("data-status", "Done")
+    await expect(generated).toHaveAttribute("data-outcome", "success")
     const written = filesNamed(userDataDir, "web.yaml")
     expect(written).toEqual([
       expect.stringMatching(/^v0\/sessions\/dirs\/[\w-]+\/generated\/config\/web\.yaml$/),
@@ -126,7 +127,8 @@ test.describe("TemplateInline in the window", () => {
     await trust(first.page)
     const service = first.page.locator("#runbook-block-service")
     await service.getByRole("button", { name: "Submit" }).click()
-    await expect(service.locator(".block-status")).toHaveText("Done")
+    await expect(service).toHaveAttribute("data-status", "Done")
+    await expect(service).toHaveAttribute("data-outcome", "success")
     await first.app.close()
 
     const { page } = await launch({

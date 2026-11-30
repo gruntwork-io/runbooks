@@ -44,7 +44,8 @@ test.describe("Template in the window", () => {
     expect(filesNamed(userDataDir, "main.tf")).toEqual([])
 
     await vpc.getByRole("button", { name: "Generate" }).click()
-    await expect(vpc.locator(".block-status")).toHaveText("Done")
+    await expect(vpc).toHaveAttribute("data-status", "Done")
+    await expect(vpc).toHaveAttribute("data-outcome", "success")
     const written = filesNamed(userDataDir, "main.tf")
     expect(written).toEqual([
       expect.stringMatching(/^v0\/sessions\/dirs\/[\w-]+\/generated\/main\.tf$/),
@@ -67,7 +68,8 @@ test.describe("Template in the window", () => {
     const vpc = first.page.locator("#runbook-block-vpc")
     await trust(first.page)
     await vpc.getByRole("button", { name: "Generate" }).click()
-    await expect(vpc.locator(".block-status")).toHaveText("Done")
+    await expect(vpc).toHaveAttribute("data-status", "Done")
+    await expect(vpc).toHaveAttribute("data-outcome", "success")
     const [written] = filesNamed(userDataDir, "main.tf")
     const main = path.join(userDataDir, written!)
     fs.writeFileSync(main, "edited by hand\n")
@@ -75,7 +77,11 @@ test.describe("Template in the window", () => {
 
     const second = await launch({ args: [GENERATE], env: INSECURE_KEY })
     // The session comes back with its run, and the file as the person left it.
-    await expect(second.page.locator("#runbook-block-vpc .block-status")).toHaveText("Done")
+    await expect(second.page.locator("#runbook-block-vpc")).toHaveAttribute("data-status", "Done")
+    await expect(second.page.locator("#runbook-block-vpc")).toHaveAttribute(
+      "data-outcome",
+      "success",
+    )
     expect(fs.readFileSync(main, "utf8")).toBe("edited by hand\n")
   })
 })

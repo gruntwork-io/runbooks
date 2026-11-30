@@ -148,7 +148,8 @@ test.describe("GitPullRequest in the window", () => {
       const pr = block("pr")
       const run = async (id: string, button = "Run") => {
         await block(id).getByRole("button", { name: button, exact: true }).click()
-        await expect(block(id).locator(".block-status")).toHaveText("Done")
+        await expect(block(id)).toHaveAttribute("data-status", "Done")
+        await expect(block(id)).toHaveAttribute("data-outcome", "success")
       }
 
       const prompt = page.getByRole("region", { name: "Trust this runbook" })
@@ -193,7 +194,8 @@ test.describe("GitPullRequest in the window", () => {
       await run("github")
 
       await pr.getByRole("button", { name: "Create Pull Request", exact: true }).click()
-      await expect(pr.locator(".block-status")).toHaveText("Done")
+      await expect(pr).toHaveAttribute("data-status", "Done")
+      await expect(pr).toHaveAttribute("data-outcome", "success")
       await expect(pr.getByLabel("Log")).toContainText(
         `Opening a pull request on ${github.host} for acme/infra, from add-vpc into main`,
       )
@@ -235,7 +237,8 @@ test.describe("GitPullRequest in the window", () => {
       // Running it again with the same branch adds the new commit to the open request.
       await run("more")
       await pr.getByRole("button", { name: "Create Pull Request", exact: true }).click()
-      await expect(pr.locator(".block-status")).toHaveText("Done, with warnings")
+      await expect(pr).toHaveAttribute("data-status", "Done")
+      await expect(pr).toHaveAttribute("data-outcome", "warning")
       await expect(pr.getByLabel("Log")).toContainText(
         "A pull request for add-vpc already exists. The commits were pushed to its branch, so they are part of it now.",
       )
@@ -292,7 +295,8 @@ test.describe("GitPullRequest in the window", () => {
       .locator("#runbook-block-infra")
       .getByRole("button", { name: "Use This Repo", exact: true })
       .click()
-    await expect(page.locator("#runbook-block-infra .block-status")).toHaveText("Done")
+    await expect(page.locator("#runbook-block-infra")).toHaveAttribute("data-status", "Done")
+    await expect(page.locator("#runbook-block-infra")).toHaveAttribute("data-outcome", "success")
     await expect(mr.getByText("Needs input: MR Title")).toBeVisible()
     await mr.getByRole("textbox", { name: "MR Title" }).fill("Add the VPC module")
     await expect(

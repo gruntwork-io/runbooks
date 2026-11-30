@@ -125,7 +125,8 @@ test.describe("GitAuth in the window", () => {
     for (const id of ["deploy", "release", "unnamed", "host"]) {
       const block = blockOf(page, id)
       await block.getByRole("button", { name: "Run" }).click()
-      await expect(block.locator(".block-status")).toHaveText("Done")
+      await expect(block).toHaveAttribute("data-status", "Done")
+      await expect(block).toHaveAttribute("data-outcome", "success")
     }
 
     // No message the window's page got holds a token; they hold the sign-ins.

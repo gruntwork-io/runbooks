@@ -66,7 +66,8 @@ async function editRunbook(page: Page, file: string): Promise<void> {
 async function runGreet(page: Page): Promise<Locator> {
   const block = page.locator("#runbook-block-greet")
   await block.getByRole("button", { name: "Run" }).click()
-  await expect(block.locator(".block-status")).toHaveText("Done", { timeout: 30_000 })
+  await expect(block).toHaveAttribute("data-status", "Done", { timeout: 30_000 })
+  await expect(block).toHaveAttribute("data-outcome", "success")
   return block
 }
 

@@ -61,14 +61,17 @@ test.describe("Finish in the window", () => {
 
     // No final check: nothing runs, so its run's log is empty.
     await done.getByRole("button", { name: "Finish", exact: true }).click()
-    await expect(done.locator(".block-status")).toHaveText("Done")
+    await expect(done).toHaveAttribute("data-status", "Done")
+    await expect(done).toHaveAttribute("data-outcome", "success")
     await expect(done.getByLabel("Log")).toHaveText("")
 
     await setup.getByRole("button", { name: "Run", exact: true }).click()
-    await expect(setup.locator(".block-status")).toHaveText("Done")
+    await expect(setup).toHaveAttribute("data-status", "Done")
+    await expect(setup).toHaveAttribute("data-outcome", "success")
 
     await checked.getByRole("button", { name: "Finish", exact: true }).click()
-    await expect(checked.locator(".block-status")).toHaveText("Done")
+    await expect(checked).toHaveAttribute("data-status", "Done")
+    await expect(checked).toHaveAttribute("data-outcome", "success")
     await expect(checked.getByLabel("Log")).toHaveText(/^\[[\dTZ:-]+\] \[INFO\] +the setup ran\n$/)
     await expect(checked.getByLabel("Outputs").locator("dt")).toHaveText(["state"])
     await expect(checked.getByLabel("Outputs").locator("dd")).toHaveText(["ready"])
@@ -106,7 +109,8 @@ test.describe("Finish in the window", () => {
     await expect(waits.getByRole("button", { name: "Cancel" })).toBeVisible()
 
     fs.writeFileSync(go, "")
-    await expect(waits.locator(".block-status")).toHaveText("Done")
+    await expect(waits).toHaveAttribute("data-status", "Done")
+    await expect(waits).toHaveAttribute("data-outcome", "success")
   })
 
   test("a warning leaves the session to resume when the runbook opens again; a clean pass finishes it, so the next open is a new session", async ({
@@ -127,7 +131,8 @@ test.describe("Finish in the window", () => {
     await expect(prompt(second.page)).toHaveCount(0)
     const done = second.page.locator("#runbook-block-done")
     await done.getByRole("button", { name: "Finish", exact: true }).click()
-    await expect(done.locator(".block-status")).toHaveText("Done")
+    await expect(done).toHaveAttribute("data-status", "Done")
+    await expect(done).toHaveAttribute("data-outcome", "success")
     await second.app.close()
 
     // Finished, so not resumed: a new session, which asks for trust again and has run nothing.

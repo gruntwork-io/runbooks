@@ -55,7 +55,8 @@ test.describe("GitClone in the window", () => {
     await expect(clone.getByText("Waiting for:")).toBeVisible()
 
     await origin.getByRole("button", { name: "Run", exact: true }).click()
-    await expect(origin.locator(".block-status")).toHaveText("Done")
+    await expect(origin).toHaveAttribute("data-status", "Done")
+    await expect(origin).toHaveAttribute("data-outcome", "success")
 
     // The button says what the form's source picks, as the person switches it.
     const source = clone.getByRole("combobox", { name: "Source" })
@@ -66,7 +67,8 @@ test.describe("GitClone in the window", () => {
     await expect(clone.getByRole("button", { name: "Use This Repo", exact: true })).toHaveCount(0)
 
     await clone.getByRole("button", { name: "Clone", exact: true }).click()
-    await expect(clone.locator(".block-status")).toHaveText("Done")
+    await expect(clone).toHaveAttribute("data-status", "Done")
+    await expect(clone).toHaveAttribute("data-outcome", "success")
     await expect(clone.getByLabel("Log")).toContainText("Cloning into")
     await expect(clone.getByLabel("Log")).toContainText("Clone complete: 3 files.")
     // After a run: the run button again, and Reset, in place of today's Clone again.
@@ -82,7 +84,8 @@ test.describe("GitClone in the window", () => {
     ])
 
     await after.getByRole("button", { name: "Run", exact: true }).click()
-    await expect(after.locator(".block-status")).toHaveText("Done")
+    await expect(after).toHaveAttribute("data-status", "Done")
+    await expect(after).toHaveAttribute("data-outcome", "success")
 
     // A second clone into the same folder: refused, then Replace Existing clones in its place.
     await clone.getByRole("button", { name: "Clone", exact: true }).click()
@@ -100,15 +103,18 @@ test.describe("GitClone in the window", () => {
     ])
     await clone.getByRole("checkbox", { name: "Replace Existing" }).check()
     await clone.getByRole("button", { name: "Clone", exact: true }).click()
-    await expect(clone.locator(".block-status")).toHaveText("Done")
+    await expect(clone).toHaveAttribute("data-status", "Done")
+    await expect(clone).toHaveAttribute("data-outcome", "success")
 
     await vpc.getByRole("button", { name: "Additional Settings" }).click()
     await expect(vpc.getByRole("textbox", { name: "Repo Path" })).toHaveValue("modules/vpc")
     await expect(vpc.getByRole("textbox", { name: "Local Path" })).toHaveValue("infra-vpc")
     await vpc.getByRole("button", { name: "Clone", exact: true }).click()
-    await expect(vpc.locator(".block-status")).toHaveText("Done")
+    await expect(vpc).toHaveAttribute("data-status", "Done")
+    await expect(vpc).toHaveAttribute("data-outcome", "success")
     await sparse.getByRole("button", { name: "Run", exact: true }).click()
-    await expect(sparse.locator(".block-status")).toHaveText("Done")
+    await expect(sparse).toHaveAttribute("data-status", "Done")
+    await expect(sparse).toHaveAttribute("data-outcome", "success")
 
     // The local source asks for the checkout only.
     await expect(checkout.locator(".form-label")).toHaveText(["Source*", "Local Checkout*"])
@@ -116,7 +122,8 @@ test.describe("GitClone in the window", () => {
     // Its button says so: today's Use This Repo.
     await expect(checkout.getByRole("button", { name: "Clone", exact: true })).toHaveCount(0)
     await checkout.getByRole("button", { name: "Use This Repo", exact: true }).click()
-    await expect(checkout.locator(".block-status")).toHaveText("Done")
+    await expect(checkout).toHaveAttribute("data-status", "Done")
+    await expect(checkout).toHaveAttribute("data-outcome", "success")
     await expect(checkout.getByLabel("Log")).toContainText(
       "from https://git.example.com/acme/infra.git.",
     )
@@ -146,10 +153,12 @@ test.describe("GitClone in the window", () => {
     await trust(page)
 
     await plant.getByRole("button", { name: "Run", exact: true }).click()
-    await expect(plant.locator(".block-status")).toHaveText("Done")
+    await expect(plant).toHaveAttribute("data-status", "Done")
+    await expect(plant).toHaveAttribute("data-outcome", "success")
 
     await planted.getByRole("button", { name: "Use This Repo", exact: true }).click()
-    await expect(planted.locator(".block-status")).toHaveText("Done")
+    await expect(planted).toHaveAttribute("data-status", "Done")
+    await expect(planted).toHaveAttribute("data-outcome", "success")
     await expect(planted.getByLabel("Log")).toContainText(": 1 file, which has no remote.")
     const ran = fs
       .readdirSync(userDataDir, { recursive: true, encoding: "utf8" })

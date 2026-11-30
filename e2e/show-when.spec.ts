@@ -78,7 +78,8 @@ test.describe("ShowWhen in the window", () => {
     await expect(other).toBeVisible()
     await expect(frameOf(page, "gitlab_extra")).toBeVisible()
     // What it held while hidden is still there: gitlab_step ran before GitHub was picked.
-    await expect(frameOf(page, "gitlab_step").locator(".block-status")).toHaveText("Done")
+    await expect(frameOf(page, "gitlab_step")).toHaveAttribute("data-status", "Done")
+    await expect(frameOf(page, "gitlab_step")).toHaveAttribute("data-outcome", "success")
     await run(page, "gitlab_extra")
   })
 
@@ -101,7 +102,8 @@ test.describe("ShowWhen in the window", () => {
     // The check passes: the fix hides again, done, and the apply shows.
     await run(page, "check_plan", "Check", "The plan passed.")
     await expect(frameOf(page, "fix_plan")).toBeHidden()
-    await expect(frameOf(page, "fix_plan").locator(".block-status")).toHaveText("Done")
+    await expect(frameOf(page, "fix_plan")).toHaveAttribute("data-status", "Done")
+    await expect(frameOf(page, "fix_plan")).toHaveAttribute("data-outcome", "success")
     await expect(frameOf(page, "apply")).toBeVisible()
     await run(page, "apply")
   })
