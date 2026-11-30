@@ -967,6 +967,175 @@ describe("GitHubHttpClient host routing", () => {
       ])
     })
   })
+
+  // Review of #1069 at 427d8f5d: the owner and the repository went into the
+  // request's path as given, so a clone whose origin was
+  // git@github.com:../../user/keys.git sent its pull request, token and all,
+  // to /user/keys/pulls.
+  describe("owner and repository names", () => {
+    const OWNER_RULE = 'an owner\'s name holds only letters, digits, "-" and "_"'
+    const REPO_RULE =
+      'a repository\'s name holds only letters, digits, ".", "-" and "_", and is neither "." nor ".."'
+
+    /** Names no GitHub repository has, and what the refusal says of them. */
+    const NOT_NAMES: ReadonlyArray<{
+      readonly owner: string
+      readonly repo: string
+      readonly says: ReadonlyArray<string>
+    }> = [
+      // An origin of git@github.com:../../user/keys.git.
+      {
+        owner: "../../user",
+        repo: "keys",
+        says: ['"../../user" is not a GitHub owner', OWNER_RULE],
+      },
+      // An origin of git@github.com:o/r?x=1#.git.
+      { owner: "o", repo: "r?x=1#", says: ['"r?x=1#" is not a GitHub repository', REPO_RULE] },
+      { owner: "o", repo: "..", says: ['".." is not a GitHub repository', REPO_RULE] },
+      { owner: "o", repo: ".", says: ['"." is not a GitHub repository', REPO_RULE] },
+      {
+        owner: "..",
+        repo: "..",
+        says: [
+          '".." is not a GitHub owner',
+          OWNER_RULE,
+          '".." is not a GitHub repository',
+          REPO_RULE,
+        ],
+      },
+      // A GitLab subgroup's path.
+      { owner: "group/sub", repo: "r", says: ['"group/sub" is not a GitHub owner', OWNER_RULE] },
+      { owner: "o", repo: "r%2F..", says: ['"r%2F.." is not a GitHub repository', REPO_RULE] },
+      { owner: "", repo: "r", says: ['"" is not a GitHub owner', OWNER_RULE] },
+    ]
+
+    /** Names GitHub gives, which need no escaping. */
+    const NAMES: ReadonlyArray<{ readonly owner: string; readonly repo: string }> = [
+      { owner: "octocat", repo: "hello-world" },
+      // A managed user's name ends in "_" and the enterprise's shortcode.
+      { owner: "octocat_acme", repo: ".github" },
+      { owner: "Org-2", repo: "my.repo_v2" },
+    ]
+
+    const repository = {
+      id: 1,
+      name: "r",
+      full_name: "o/r",
+      private: false,
+      default_branch: "main",
+      owner: { id: 2 },
+    }
+
+    /** Each call that names a repository, and the URLs it requests for the path `repos/{owner}/{repo}`. */
+    const REPO_CALLS: ReadonlyArray<{
+      readonly name: string
+      readonly call: (
+        client: GitHubClientShape,
+        owner: string,
+        repo: string,
+      ) => Effect.Effect<unknown, GitHubApiError>
+      readonly answer: () => Response
+      readonly urls: (path: string) => ReadonlyArray<string>
+    }> = [
+      {
+        name: "getRepo",
+        call: (c, owner, repo) => c.getRepo("ghp_t", owner, repo),
+        answer: () => json(repository),
+        urls: (path) => [`https://api.github.com/${path}`],
+      },
+      {
+        name: "listRefs",
+        call: (c, owner, repo) => c.listRefs("ghp_t", owner, repo),
+        answer: () => json([]),
+        urls: (path) => [
+          `https://api.github.com/${path}/branches?per_page=100&page=1`,
+          `https://api.github.com/${path}/tags?per_page=100&page=1`,
+        ],
+      },
+      {
+        name: "listLabels",
+        call: (c, owner, repo) => c.listLabels("ghp_t", owner, repo),
+        answer: () => json([]),
+        urls: (path) => [`https://api.github.com/${path}/labels?per_page=100&page=1`],
+      },
+      {
+        name: "createPullRequest",
+        call: (c, owner, repo) =>
+          c.createPullRequest("ghp_t", {
+            owner,
+            repo,
+            title: "T",
+            body: "",
+            baseBranch: "main",
+            headBranch: "feat",
+          }),
+        answer: () =>
+          json(
+            { html_url: "https://github.com/o/r/pull/7", number: 7, head: { ref: "feat" } },
+            201,
+          ),
+        urls: (path) => [`https://api.github.com/${path}/pulls`],
+      },
+      {
+        name: "addLabels",
+        call: (c, owner, repo) => c.addLabels("ghp_t", owner, repo, 7, ["bug"]),
+        answer: () => json([]),
+        urls: (path) => [`https://api.github.com/${path}/issues/7/labels`],
+      },
+    ]
+
+    for (const { name, call, answer, urls } of REPO_CALLS) {
+      describe(name, () => {
+        for (const { owner, repo, says } of NOT_NAMES) {
+          it(`refuses ${JSON.stringify(`${owner}/${repo}`)} with status 400, sending no request`, async () => {
+            const calls = recordFetch(answer)
+            const result = await runResult((c) => call(c, owner, repo))
+            expect(calls).toEqual([])
+            if (result._tag !== "Failure") throw new Error(`${name} took ${owner}/${repo}`)
+            expect(result.failure).toBeInstanceOf(GitHubApiError)
+            expect(result.failure.status).toBe(400)
+            for (const part of says) expect(result.failure.message).toContain(part)
+          })
+        }
+
+        it("requests the repository's own path for names GitHub gives", async () => {
+          for (const { owner, repo } of NAMES) {
+            const calls = recordFetch(answer)
+            await run((c) => call(c, owner, repo))
+            expect(calls.map((c) => c.url).sort()).toEqual(
+              [...urls(`repos/${owner}/${repo}`)].sort(),
+            )
+          }
+        })
+      })
+    }
+
+    describe("listRepos", () => {
+      for (const owner of ["..", "../../user", "o?x=1#", "group/sub", ""]) {
+        it(`refuses the owner ${JSON.stringify(owner)} with status 400, sending no request`, async () => {
+          const calls = recordFetch()
+          const result = await runResult((c) => c.listRepos("ghp_t", owner))
+          expect(calls).toEqual([])
+          if (result._tag !== "Failure") throw new Error(`listRepos took ${owner}`)
+          expect(result.failure).toBeInstanceOf(GitHubApiError)
+          expect(result.failure.status).toBe(400)
+          expect(result.failure.message).toContain(`${JSON.stringify(owner)} is not a GitHub owner`)
+          expect(result.failure.message).toContain(OWNER_RULE)
+        })
+      }
+
+      it("requests the owner's own path for a name GitHub gives", async () => {
+        const calls = recordFetch((url) =>
+          url.endsWith("/orgs/octocat_acme") ? json({ login: "octocat_acme" }) : json([]),
+        )
+        await run((c) => c.listRepos("ghp_t", "octocat_acme"))
+        expect(calls.map((c) => c.url)).toEqual([
+          "https://api.github.com/orgs/octocat_acme",
+          "https://api.github.com/orgs/octocat_acme/repos?per_page=100&page=1",
+        ])
+      })
+    })
+  })
 })
 
 describe("GitHubHttpClient over a replaced endpoint resolver", () => {

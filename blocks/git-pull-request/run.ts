@@ -9,6 +9,8 @@
  * - the provider: the block's own, else the one whose token the run holds;
  * - the token: the provider's, sent only when the host it is for is the
  *   host of the repository's origin, and never over plain http;
+ * - on GitHub, that origin names a GitHub owner and repository
+ *   (githubRepoProblem);
  * - the branch names, and the base branch: the form's, else origin's
  *   default branch;
  * - that no change it would commit is a symbolic link into a `.git`
@@ -29,6 +31,7 @@ import {
 } from "@runbooks/blocks-core/contract"
 import { gitFolderPart, gitFolderPartReal } from "@runbooks/core/domain/git/git-folder"
 import { DEFAULT_GITHUB_HOST, tryNormalizeGitHubHost } from "@runbooks/core/domain/git/github-host"
+import { githubRepoProblem } from "@runbooks/core/domain/git/github-name"
 import { gitHostFromRemoteUrl, tryNormalizeGitLabHost } from "@runbooks/core/domain/git/gitlab-host"
 import {
   createMergeRequest,
@@ -318,6 +321,12 @@ const pullRequest = (p: GitPullRequestProps, input: TaskInput, say: (line: strin
     if (ownerRepo === undefined)
       return yield* failed(
         `Runbooks couldn't read an owner and a repository from this repository's origin, ${remoteUrl}.`,
+      )
+    const notOnGitHub =
+      provider === "github" ? githubRepoProblem(ownerRepo.owner, ownerRepo.repo) : undefined
+    if (notOnGitHub !== undefined)
+      return yield* failed(
+        `This repository's origin, ${remoteUrl}, names no repository on GitHub. ${notOnGitHub} Point origin at the repository on ${credential.host}, then run this block again.`,
       )
 
     const base =

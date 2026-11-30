@@ -652,6 +652,36 @@ describe("GitPullRequest's run", () => {
     expect([...wrongHost.opened, ...plainHttp.opened, ...noOrigin.opened]).toEqual([])
   })
 
+  // Review of #1069 at 427d8f5d: the owner and the repository came from
+  // origin's path as given, and GitHub's client put them in the request's
+  // path, so ../../user/keys sent the pull request to /user/keys/pulls.
+  it("refuses an origin that names no GitHub owner and repository, before anything is committed", async () => {
+    for (const [remote, says] of [
+      ["git@github.com:../../user/keys.git", '"../../user" is not a GitHub owner'],
+      ["git@github.com:o/r?x=1#.git", '"r?x=1#" is not a GitHub repository'],
+    ] as const) {
+      const result = await run({ provider: "github" }, { repo: { ...github(), remote } })
+      expect(result.failure).toContain(
+        `This repository's origin, ${remote}, names no repository on GitHub.`,
+      )
+      expect(result.failure).toContain(says)
+      expect(result.failure).toContain("Point origin at the repository on github.com")
+      expect([...result.steps, ...result.pushes, ...result.opened]).toEqual([])
+    }
+  })
+
+  it("opens the request for any owner and repository GitHub names", async () => {
+    // A managed user's name ends in "_" and the enterprise's shortcode.
+    const repo: Repo = { ...github(), remote: "git@github.com:octocat_acme/.github.git" }
+    const result = await run({}, { repo }, { values: { branchName: "b" } })
+    expect(result.failure).toBeUndefined()
+    expect(result.opened).toEqual([
+      expect.objectContaining({
+        params: expect.objectContaining({ owner: "octocat_acme", repo: ".github" }),
+      }),
+    ])
+  })
+
   it("names a new branch runbook/<the time, in seconds> when the form leaves it empty", async () => {
     const result = await run({}, { repo: github() })
     expect(result.failure).toBeUndefined()

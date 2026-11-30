@@ -42,7 +42,7 @@ Nothing runs before the user trusts the runbook and clicks the button: opening a
 
 `repository` names the block whose repository the request is opened from, such as a GitClone. It is required: a `<GitPullRequest>` without it is a configuration error. The block can't run until that block is done.
 
-The request is opened on the host of the repository's `origin` remote, for the owner and repository its URL names, such as `acme/infrastructure-live` or, on GitLab, `group/sub/infra`. A repository with no `origin` fails the run.
+The request is opened on the host of the repository's `origin` remote, for the owner and repository its URL names, such as `acme/infrastructure-live` or, on GitLab, `group/sub/infra`. A repository with no `origin` fails the run. On GitHub, so does an `origin` that names no GitHub owner and repository, before anything is committed: an owner's name holds only letters, digits, `-` and `_`, and a repository's only letters, digits, `.`, `-` and `_`, and is neither `.` nor `..`.
 
 ## The form
 
@@ -80,7 +80,7 @@ The block doesn't wait for them: a value that isn't there yet, such as an output
 
 ## What a run does
 
-1. It checks, before changing anything: the provider and its token (see [The token](#the-token)), the branch names, and the changes it would commit. A change that is in a `.git` folder, or a symbolic link that leads into one, such as `x -> .git/config` or `x -> .git/hooks/pre-commit` before that hook exists, fails the run: a branch that carries it would let a later write through it change git's config or hooks. So does a symbolic link Runbooks can't follow, such as two links that point at each other, since where it leads can't be told. A link to a file that isn't there yet, outside `.git`, is committed.
+1. It checks, before changing anything: the provider and its token (see [The token](#the-token)), on GitHub that `origin` names a GitHub owner and repository (see [The repository](#the-repository)), the branch names, and the changes it would commit. A change that is in a `.git` folder, or a symbolic link that leads into one, such as `x -> .git/config` or `x -> .git/hooks/pre-commit` before that hook exists, fails the run: a branch that carries it would let a later write through it change git's config or hooks. So does a symbolic link Runbooks can't follow, such as two links that point at each other, since where it leads can't be told. A link to a file that isn't there yet, outside `.git`, is committed.
 2. It stages every change in the repository, except a folder that is a repository of its own, which it leaves out and names in the log.
 3. It makes the branch from the one checked out, and commits.
 4. It pushes the branch to `origin`, with the token.
@@ -191,6 +191,7 @@ A `<GitPullRequest>` pushes, so a [runbook test](/authoring/testing/) can only s
 - An empty **Commit Message** is "Changes from runbook". Before, it was `Changes from runbook "<the runbook's name>"`.
 - A change that leads into a `.git` folder, or a symbolic link Runbooks can't follow, fails the run before anything is committed. Before, the block committed it.
 - A branch name git wouldn't take fails the run before any git runs, and in `prefilledBranchName` it is a configuration error. Before, git refused it when the user clicked.
+- On GitHub, an `origin` that names no GitHub owner and repository, such as `git@github.com:../../user/keys.git`, fails the run before anything is committed. Before, the block pushed the branch, then sent the request, with the token, to whatever API path the owner and repository made.
 - **Git Push** is gone: to add changes to the request, run the block again with the same **Branch Name**. Before, **Git Push** pushed commits made since the request was opened, without committing.
 - "Delete branch and retry" is **Replace Existing Branch**, and "create another" is running the block again with an empty **Branch Name**, which needs new changes: see [Running it again](#running-it-again).
 - A request already open from the branch ends the run with a warning. Before, the block showed it as an error.
