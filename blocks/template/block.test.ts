@@ -319,20 +319,21 @@ describe("Template's contract", () => {
     })
   })
 
-  it("refuses a folder with no config, a file in place of a folder, and a malformed config, at `path`", async () => {
+  it("refuses a folder with no config and a file in place of a folder at `path`, and each problem in a malformed config at its place there", async () => {
     const runbook = [
       '<Template id="none" path="templates/empty" />',
       '<Template id="file" path="templates/vpc/boilerplate.yml" />',
       '<Template id="bad" path="templates/bad" />',
     ].join("\n\n")
-    const errors = await withSession(runbook, (s) => Effect.succeed(errorsOf(s.blocks)), {
+    const blocks = await withSession(runbook, (s) => Effect.succeed(s.blocks), {
       files: {
         ...VPC,
         "templates/empty/main.tf": "x",
-        "templates/bad/boilerplate.yml": "variables:\n  - name: A\n  - name: A\n",
+        "templates/bad/boilerplate.yml":
+          "variables:\n  - name: A\n  - name: A\n  - name: B\n    order: x\n",
       },
     })
-    expect(errors).toEqual([
+    expect(errorsOf(blocks)).toEqual([
       [
         "none",
         [["badProp", "There is no boilerplate.yml or boilerplate.yaml in templates/empty."]],
@@ -346,7 +347,33 @@ describe("Template's contract", () => {
           ],
         ],
       ],
-      ["bad", [["badProp", expect.stringContaining("templates/bad/boilerplate.yml, line 3")]]],
+      [
+        "bad",
+        [
+          [
+            "badProp",
+            'The YAML in templates/bad/boilerplate.yml isn\'t valid: two fields are named "A": each field needs a name of its own.',
+          ],
+          [
+            "badProp",
+            'The YAML in templates/bad/boilerplate.yml isn\'t valid: the `order` of the field "B" must be a whole number, such as 2.',
+          ],
+        ],
+      ],
+    ])
+    const placed = blocks.flatMap((block) =>
+      block._tag === "Misconfigured" && block.id === "bad"
+        ? block.errors.map(({ location: { file, span, prop } }) => [
+            file,
+            span.start.line,
+            span.start.column,
+            prop,
+          ])
+        : [],
+    )
+    expect(placed).toEqual([
+      ["/rb/templates/bad/boilerplate.yml", 3, 5, "path"],
+      ["/rb/templates/bad/boilerplate.yml", 5, 5, "path"],
     ])
   })
 

@@ -527,7 +527,7 @@ describe("a boilerplate file", () => {
     expect(joinedPath("a", "..")).toBe(path.posix.join("a", ".."))
   })
 
-  it("gives its form, or each problem at its line, quoting none of the file", () => {
+  it("gives its form, or each problem at its line and column, quoting none of the file", () => {
     expect(readBoilerplateFile("t/boilerplate.yml", "variables:\n  - name: a\n")).toEqual(
       Result.succeed({ fields: [plain("a")], sections: [] }),
     )
@@ -539,7 +539,11 @@ describe("a boilerplate file", () => {
       ),
     ).toEqual(
       Result.fail([
-        "t/boilerplate.yml isn't valid YAML at line 4, column 5: a key appears twice in one map.",
+        {
+          line: 4,
+          column: 5,
+          message: "The YAML in t/boilerplate.yml isn't valid: a key appears twice in one map.",
+        },
       ]),
     )
     expect(
@@ -549,13 +553,28 @@ describe("a boilerplate file", () => {
       ),
     ).toEqual(
       Result.fail([
-        't/boilerplate.yml, line 4: the `order` of the field "a" must be a whole number, such as 2.',
-        't/boilerplate.yml, line 5: two fields are named "a": each field needs a name of its own.',
+        {
+          line: 4,
+          column: 5,
+          message:
+            'The YAML in t/boilerplate.yml isn\'t valid: the `order` of the field "a" must be a whole number, such as 2.',
+        },
+        {
+          line: 5,
+          column: 5,
+          message:
+            'The YAML in t/boilerplate.yml isn\'t valid: two fields are named "a": each field needs a name of its own.',
+        },
       ]),
     )
     expect(readBoilerplateFile("t/boilerplate.yml", "loop: &l [*l]\n")).toEqual(
       Result.fail([
-        "t/boilerplate.yml can't be read at line 1: An alias names a node that holds it, so the data would hold itself.",
+        {
+          line: 1,
+          column: 11,
+          message:
+            "The YAML in t/boilerplate.yml isn't valid: An alias names a node that holds it, so the data would hold itself.",
+        },
       ]),
     )
   })

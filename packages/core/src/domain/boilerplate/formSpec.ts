@@ -17,7 +17,7 @@
  * `custom`, never checked. A config with no `variables` is a form with no
  * fields, as a template's may be.
  */
-import { Result, Schema } from "effect"
+import { Array as Arr, Result, Schema } from "effect"
 import type { RunbookTexts } from "@runbooks/blocks-core/contract"
 import {
   type Field,
@@ -523,34 +523,40 @@ export function boilerplateFileIn(
   return undefined
 }
 
+/** A problem in a boilerplate file, at its 1-based line and column there. */
+export interface FileProblem {
+  readonly line: number
+  readonly column: number
+  readonly message: string
+}
+
 /**
- * The form a boilerplate file gives, or each problem in it, each saying the
- * file and the line, and quoting no value or default: a sensitive field's
- * default may be beside the mistake.
+ * The form a boilerplate file gives, or every problem in it, each at its
+ * place in the file and saying which file, quoting no value or default: a
+ * sensitive field's default may be beside the mistake.
  */
 export function readBoilerplateFile(
   file: string,
   text: string,
-): Result.Result<FormSpec, ReadonlyArray<string>> {
+): Result.Result<FormSpec, Arr.NonEmptyReadonlyArray<FileProblem>> {
+  const invalid = (why: string) => `The YAML in ${file} isn't valid: ${why}`
   const { doc, lines, problems } = parseYaml(text)
-  if (problems.length > 0)
-    return Result.fail(
-      problems.map(
-        ({ line, column, reason }) =>
-          `${file} isn't valid YAML at line ${line}, column ${column}: ${reason}.`,
-      ),
-    )
+  const at = (offset: number, message: string): FileProblem => {
+    const { line, col } = lines.linePos(offset)
+    return { line, column: col, message }
+  }
+  const unparsed = problems.map(({ line, column, reason }) => ({
+    line,
+    column,
+    message: invalid(`${reason}.`),
+  }))
+  if (Arr.isReadonlyArrayNonEmpty(unparsed)) return Result.fail(unparsed)
   const data = yamlData(doc)
   if (Result.isFailure(data))
-    return Result.fail([
-      `${file} can't be read at line ${lines.linePos(data.failure.offset).line}: ${data.failure.message}`,
-    ])
+    return Result.fail([at(data.failure.offset, invalid(data.failure.message))])
   const read = readBoilerplateForm(data.success)
-  if (read.problems.length === 0) return Result.succeed(read.spec)
-  return Result.fail(
-    read.problems.map(({ path: at, message }) => {
-      const { line } = lines.linePos(nodeAt(doc.contents, at)?.range?.[0] ?? 0)
-      return `${file}, line ${line}: ${message}.`
-    }),
+  const unread = read.problems.map(({ path, message }) =>
+    at(nodeAt(doc.contents, path)?.range?.[0] ?? 0, invalid(`${message}.`)),
   )
+  return Arr.isReadonlyArrayNonEmpty(unread) ? Result.fail(unread) : Result.succeed(read.spec)
 }

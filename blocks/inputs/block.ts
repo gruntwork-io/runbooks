@@ -19,7 +19,7 @@
  *   Submit, so its values are always live. The engine keeps both rules.
  * - It publishes no outputs: its values reach other blocks as values.
  */
-import { Effect, Result, Schema } from "effect"
+import { Array as Arr, Effect, Result, Schema } from "effect"
 import { defineForm, PropError, type PropErrors, RunbookPath } from "@runbooks/blocks-core/contract"
 import { FieldValue, type FormSpec } from "@runbooks/blocks-core/form"
 import {
@@ -84,9 +84,15 @@ function fileForm(
       }),
     ])
   const read = readBoilerplateFile(found.file, found.text)
-  // `fields` gives one error: each problem is a sentence of it, with its line.
+  // Each problem is an error of its own, at its place in the file.
   if (Result.isFailure(read))
-    return Effect.fail([new PropError({ prop: "path", message: read.failure.join(" ") })])
+    return Effect.fail(
+      Arr.map(
+        read.failure,
+        ({ line, column, message }) =>
+          new PropError({ prop: "path", message, at: { file: found.file, line, column } }),
+      ),
+    )
   const problems = prefilledProblems(read.success, p.prefilledVariables)
   if (problems.length > 0)
     return Effect.fail([
