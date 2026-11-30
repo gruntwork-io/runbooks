@@ -136,6 +136,8 @@ const Handlers = EngineProtocol.toLayer({
   WatchAgentListener: () => Stream.die("not used in this test"),
   SendWindowCommand: unused,
   WatchWindowCommands: () => Stream.die("not used in this test"),
+  SendAppCommand: unused,
+  WatchAppCommands: () => Stream.die("not used in this test"),
 })
 
 /** What each transport does: say who is calling. */
