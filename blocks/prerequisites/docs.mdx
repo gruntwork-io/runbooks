@@ -26,7 +26,7 @@ tools:
 </Prerequisites>
 ````
 
-The block lists the tools. When the user clicks **Check the tools**, it looks for each one, and says how the check went: every tool installed, only optional ones missing (a warning), or a required one missing or out of date (a failure). The log has a line for each tool: where it is and the version it read, or what is wrong.
+The block lists the tools. When the user clicks **Check the tools**, it looks for each one, and says how the check went: every tool installed, only optional ones missing (a warning), or a required one missing or out of date (a failure). It marks each tool with what it found, under the tool's name: the version it read and where the tool is, or what is wrong, and the install hint of each tool with a problem. A failed check marks its tools too. The log has a line for each tool as well. Once a check has ended, the button says **Check again**.
 
 ## vs. Check
 
@@ -45,7 +45,7 @@ A [Check](/authoring/blocks/check/) can test anything, but you write the script,
 - `autoCollapse` (boolean): whether the block folds down to its title once it's done. Defaults to `false`. See [Folding done blocks](/authoring/blocks/#folding-done-blocks).
 - `successMessage` (string): message shown when every tool is installed. Default "The tools this runbook needs are installed." Supports inline markdown.
 - `warnMessage` (string): message shown when only optional tools are missing or out of date. Default "The required tools are installed. Some optional ones are missing or out of date." Supports inline markdown.
-- `failMessage` (string): message shown when a required tool is missing or out of date. Default "Install or update the tools the log names, then check again." Supports inline markdown.
+- `failMessage` (string): message shown when a required tool is missing or out of date. Default "Install or update the tools marked below, then check again." Supports inline markdown.
 - `runningMessage` (string): message shown while the check runs. Default "Checking the tools...". Supports inline markdown.
 - `envFrom` (string | string[]): ID of a block, or an array of IDs, whose variables the check runs with, such as a Command that installs a tool and writes its folder to `PATH` in `$RUNBOOK_ENV`. Later IDs override earlier ones. The block can't run until each one is done. See [Tools a runbook installs](#tools-a-runbook-installs).
 - `env` (object): environment variables the check runs with, by name, such as `env={{ PATH: "/opt/tools/bin:/usr/bin:/bin" }}`. Each value can read inputs and block outputs.
@@ -65,7 +65,7 @@ The block's content is a YAML code fence with a `tools:` list, and nothing else.
 | `install` | How to install the tool. |
 | `optional` | `true` for a tool the runbook can do without. A missing or outdated optional tool makes the check warn. Default `false`. |
 
-The block shows a tool's `description` and `install` as text. A value they read, such as `{{ .inputs.mirror }}`, is filled in, and waiting for it doesn't hold the check back.
+A tool's `description` and `install`, and an `anyOf` list's `description`, support inline markdown. A value they read, such as `{{ .inputs.mirror }}`, is filled in as text, so it can't add a link or formatting, and waiting for it doesn't hold the check back.
 
 Every mistake in the list, such as a key that isn't one of these or a version constraint Runbooks can't read, is a configuration error at its own line, and the block can't run.
 
@@ -117,7 +117,7 @@ When the user clicks **Check the tools**, Runbooks:
 3. Reads the first version number in what each tool that ran printed, on stdout or stderr. A version number is two or more numbers joined by dots, such as `1.8.2`.
 4. Compares each version with the tool's constraint.
 
-The check runs only when the user clicks **Check the tools**. Opening the runbook runs nothing, and neither does resuming its [session](/commands/sessions/). While the check runs, **Cancel** stops it.
+The check runs only when the user clicks **Check the tools**, or **Check again** after a check. Opening the runbook runs nothing, and neither does resuming its [session](/commands/sessions/). While the check runs, **Cancel** stops it.
 
 ### What it runs
 
@@ -146,6 +146,8 @@ A tool with neither `version` nor `versionArgs` is only looked for on PATH, sinc
 Separate conditions with commas to require all of them, as in `">= 1.6, < 2.0"`. Versions compare number by number, and a missing number counts as 0, so `1.6` is the same version as `1.6.0`. Only the numbers count: a tool that prints `1.7.0-beta1` is at version 1.7.0, and a constraint can't name a pre-release.
 
 ### Status
+
+The block marks each tool with what the check found, and its line says the version and where the tool is, or what is wrong. A broken tool's line shows what its version command printed. A tool's install hint shows only while it has a problem. An `anyOf` list's mark is its own: found when the check found one of its tools, whose others are marked not needed, with no problem and no install hint.
 
 A tool is one of:
 
@@ -246,6 +248,4 @@ tests:
 - An argument in `versionArgs` that reads a value is a configuration error. Before, it reached the tool as text.
 - Every mistake in the tool list is reported, each at its own line. Before, the block showed the first.
 - Each of a tool's outputs is published, empty when it doesn't apply: `<tool>_version` and `<tool>_error` for each tool with a `version` or `versionArgs`. Before, `<tool>_version` was published only for a tool found on PATH, and `<tool>_error` only for a broken tool, so a block that read one waited.
-- The block lists the tools, with every install hint, and the command it runs for each, and the log says each tool's result. Before, the block marked each tool found, missing or broken, with its version and path, and showed an install hint only for a tool with a problem.
-- The button says **Check the tools**, in place of **Check** and **Check again**. The default `failMessage` points at the log, in place of the tools marked below.
-- `description` and `install` show as text. Before, they supported inline markdown.
+- The button says **Check the tools** before the first check, in place of **Check**. After a check it says **Check again**, as before.

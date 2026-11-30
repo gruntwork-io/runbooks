@@ -3,6 +3,8 @@ import { Result, Schema, SchemaIssue } from "effect"
 import {
   checkCommands,
   DEFAULT_VERSION_ARGS,
+  listTexts,
+  textKey,
   type ToolList,
   ToolListYaml,
   toolOutputKey,
@@ -220,6 +222,34 @@ describe("a tool list that cannot be read", () => {
       ["tools.0.anyOf.0.optional", expect.stringContaining("set `optional` on its `anyOf` list")],
       ["tools.0.anyOf.1", expect.stringContaining("They can't be nested")],
     ])
+  })
+})
+
+describe("the markdown in a tool list", () => {
+  it("is each tool's description and install hint, and an anyOf list's description, by its place in the list", () => {
+    const list = read({
+      tools: [
+        { name: "git", install: "Run `brew install git`." },
+        "jq",
+        {
+          anyOf: [
+            { name: "gh", description: "**GitHub**" },
+            { name: "glab", install: "[Get it](https://gitlab.com)" },
+          ],
+          description: "Opens the pull request.",
+        },
+        { name: "tofu", description: "Runs the plan.", install: "Use mise." },
+      ],
+    })
+    expect(listTexts(list)).toEqual({
+      "0.install": "Run `brew install git`.",
+      "2.description": "Opens the pull request.",
+      "2.0.description": "**GitHub**",
+      "2.1.install": "[Get it](https://gitlab.com)",
+      "3.description": "Runs the plan.",
+      "3.install": "Use mise.",
+    })
+    expect(textKey([2, 1], "install")).toBe("2.1.install")
   })
 })
 

@@ -5,7 +5,9 @@
  * its tools and the command it runs to read each version. Then, trusted, it
  * runs in the window as its runbook_test.yml runs it, block by block, with
  * the "Check the tools" button: each block's status, the view's message,
- * the log and the outputs, the tool list where it was.
+ * each tool's mark and result line, a failed check's too, an install hint
+ * only for a tool with a problem, the log and the outputs, the tool list
+ * where it was, and "Check again" once a check has ended.
  *
  * Runs against the build in app-out/: `just app-test-e2e` builds it first.
  */
@@ -16,6 +18,7 @@ const testdata = (name: string) =>
   path.join(import.meta.dirname, "..", "blocks", "prerequisites", "testdata", name)
 
 const CHECK = { name: "Check the tools", exact: true } as const
+const AGAIN = { name: "Check again", exact: true } as const
 
 test.describe("Prerequisites in the window", () => {
   test("shows what each check runs before it is trusted: the trust prompt names it, and its view lists its tools and their version commands", async ({
@@ -46,6 +49,9 @@ test.describe("Prerequisites in the window", () => {
     await expect(
       page.locator("#runbook-block-broken").locator('[data-testid="tool-runbooks-demo-tool"]'),
     ).toContainText("Reads its version with runbooks-demo-tool --refused")
+    // Nothing is checked yet: no tool is marked, and an install hint waits for a problem.
+    await expect(list.locator('[data-status="unchecked"]')).toHaveCount(6)
+    await expect(list.locator('[data-testid="install-runbooks-optional-tool"]')).toBeHidden()
   })
 
   test("runs end-to-end's checks with Check the tools: a tool not yet installed, then found once installed, a warning that gives its outputs, and a tool that doesn't run", async ({
@@ -77,15 +83,23 @@ test.describe("Prerequisites in the window", () => {
       "Failed: Tools to install or update: runbooks-demo-tool.",
     )
     await expect(
-      before.getByText("Install or update the tools the log names, then check again."),
+      before.getByText("Install or update the tools marked below, then check again."),
     ).toBeVisible()
+    // The failed check marks the tool it didn't find, says so, and shows its install hint, as markdown.
+    const demo = before.locator('[data-testid="tool-runbooks-demo-tool"]')
+    await expect(demo).toHaveAttribute("data-status", "missing")
+    await expect(demo).toContainText("Not found on PATH.")
+    const hint = before.locator('[data-testid="install-runbooks-demo-tool"]')
+    await expect(hint).toBeVisible()
+    await expect(hint.locator("code")).toHaveText("install")
     await expect(before.getByLabel("Log")).toHaveText(
       /^\[[\dTZ:-]+\] \[ERROR\] runbooks-demo-tool: not found on PATH\.\n\[[\dTZ:-]+\] \[ERROR\] Tools to install or update: runbooks-demo-tool\.\n$/,
     )
     // The message's line was there before the run, so the tools stay where they were.
     expect(await layout()).toEqual(listBefore)
-    // A failed check can run again.
-    await expect(before.getByRole("button", CHECK)).toBeVisible()
+    // A failed check can run again, and its button says so.
+    await expect(before.getByRole("button", AGAIN)).toBeVisible()
+    await expect(before.getByRole("button", CHECK)).toHaveCount(0)
 
     await install.getByRole("button", { name: "Run", exact: true }).click()
     await expect(install.locator(".block-status")).toHaveText("Done")
@@ -112,6 +126,17 @@ test.describe("Prerequisites in the window", () => {
       "runbooks_optional_tool_path",
     ])
     await expect(outputs.locator("dd").nth(4)).toHaveText("1.2.3")
+    // Each tool marked: the anyOf list met by sh, so the tool it didn't find isn't needed.
+    const status = (tool: string) => tools.locator(`[data-testid="${tool}"]`)
+    await expect(status("tool-runbooks-demo-tool")).toContainText(
+      /1\.2\.3 at \/.*\/bin\/runbooks-demo-tool/,
+    )
+    await expect(status("any-of-runbooks-no-such-tool-sh")).toHaveAttribute("data-status", "met")
+    await expect(status("tool-runbooks-no-such-tool")).toHaveAttribute("data-status", "missing")
+    await expect(status("tool-sh")).toHaveAttribute("data-status", "found")
+    await expect(status("tool-runbooks-optional-tool")).toContainText("Not found on PATH.")
+    await expect(tools.locator('[data-testid="install-runbooks-optional-tool"]')).toBeVisible()
+    await expect(tools.getByRole("button", AGAIN)).toBeVisible()
 
     await uses.getByRole("button", { name: "Run", exact: true }).click()
     await expect(uses.locator(".block-status")).toHaveText("Done")
@@ -119,6 +144,14 @@ test.describe("Prerequisites in the window", () => {
     await broken.getByRole("button", CHECK).click()
     await expect(broken.locator(".block-status")).toHaveText(
       "Failed: Tools to install or update: runbooks-demo-tool.",
+    )
+    // The tool that doesn't run, and what it printed, in the view as in the log.
+    await expect(broken.locator('[data-testid="tool-runbooks-demo-tool"]')).toHaveAttribute(
+      "data-status",
+      "broken",
+    )
+    await expect(broken.locator('[data-testid="tool-error-runbooks-demo-tool"]')).toContainText(
+      '"runbooks-demo-tool --refused" exited with code 3. It printed:',
     )
     await expect(broken.getByLabel("Log")).toContainText(
       '"runbooks-demo-tool --refused" exited with code 3. It printed:',
