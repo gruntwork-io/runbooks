@@ -54,8 +54,13 @@ export const DEFAULT_FILE = "template.txt"
  * What a path must be that `written` is not, as the path of the file in
  * its folder, or undefined: relative, with `/` between its folders, inside
  * the folder, into no folder git reads as `.git`, and ending in a name.
+ * The `.git` part it names goes through `shown`: in a filled path, a value
+ * may fill it.
  */
-export function filePathProblem(written: string): string | undefined {
+export function filePathProblem(
+  written: string,
+  shown: (part: string) => string = (part) => part,
+): string | undefined {
   if (written === "") return "a file's path, such as config/app.yaml, not an empty one"
   if (isAbsoluteAnywhere(written))
     return "a path relative to the output folder, such as config/app.yaml, not an absolute one"
@@ -63,7 +68,7 @@ export function filePathProblem(written: string): string | undefined {
   if (hasUpPart(written)) return "a path inside the output folder, with no `..` in it"
   const git = gitFolderPart(written)
   if (git !== undefined)
-    return `a path into no folder named ${git}, which git reads as a repository's own`
+    return `a path into no folder named ${shown(git)}, which git reads as a repository's own`
   const name = written.split("/").at(-1)
   if (name === "" || name === ".") return "a file's path, which ends in the file's name"
   return undefined
@@ -213,7 +218,7 @@ const generate = Effect.fnUntraced(function* (
   // shown redacted, as the run's values don't say which one is sensitive.
   const redacted = (text: string) => withoutValues(text, input.values, input.outputs)
   const shown = redacted(name)
-  const problem = filePathProblem(name)
+  const problem = filePathProblem(name, redacted)
   if (problem !== undefined) {
     const message = `The file's path ${inlineCode(shown)} is not one Runbooks writes: it must be ${problem}.`
     return yield* leaves(name)

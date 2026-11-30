@@ -633,7 +633,8 @@ describe("TemplateInline's Generate", () => {
           _tag: "PathOutsideRoot",
           root: "generated",
           path: "<redacted>/hooks/post-commit",
-          message: expect.stringContaining("a path into no folder named .git"),
+          // The `.git` is the value Dir, so it shows redacted.
+          message: expect.stringContaining("a path into no folder named <redacted>"),
         }),
       },
       {
@@ -776,6 +777,7 @@ describe("TemplateInline's Generate", () => {
           const runWith = (Dir: string) => Effect.andThen(s.enter("where", { Dir }), s.run("gen"))
           return [
             yield* runWith(`../${SECRET}`),
+            yield* runWith(`.git:${SECRET}`),
             yield* runWith(`out-${SECRET}`),
             yield* runWith(`git-${SECRET}`),
             yield* runWith(`loop-${SECRET}`),
@@ -795,6 +797,7 @@ describe("TemplateInline's Generate", () => {
     })
     expect(ran).toEqual([
       outside("The file's path `<redacted>/config` is not one Runbooks writes"),
+      outside("must be a path into no folder named <redacted>, which git reads"),
       outside("The file <redacted>/config would be written outside the repository folder"),
       outside("The file <redacted>/config would be written into .git"),
       outside("in the place of the file <redacted>/config."),
