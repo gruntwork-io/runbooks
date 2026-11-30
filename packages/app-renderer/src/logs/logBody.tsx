@@ -36,6 +36,7 @@ export const atEnd = (el: HTMLElement) =>
 
 /** A run's log in a body: inline under the block, or filling the maximized log. */
 export function LogBody({
+  id,
   variant,
   bodyRef,
   followingRef,
@@ -47,6 +48,8 @@ export function LogBody({
   filtering,
   paints,
 }: {
+  /** The log's id, which the View Logs button names as what it opens and closes. */
+  readonly id?: string | undefined
   readonly variant: "inline" | "maximized"
   readonly bodyRef: RefObject<HTMLPreElement | null>
   /** Whether new lines scroll the body to its end: until the person scrolls up. */
@@ -209,6 +212,7 @@ export function LogBody({
                   wrap ? "whitespace-pre-wrap" : "whitespace-pre",
                 )
           }
+          id={id}
           role="region"
           aria-label="Log output"
           // Focusable, so Home, End and the arrow keys scroll it, and Find…

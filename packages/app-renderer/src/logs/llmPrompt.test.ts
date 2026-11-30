@@ -24,6 +24,7 @@ describe("a log's prompt for an LLM", () => {
         runbook: RUNBOOK,
         status: status({ _tag: "Failed", error: { _tag: "TaskFailed", message: "exit 128" } }),
         lines: ["Cloning into 'repo'...", "fatal: repository not found"],
+        total: 2,
       }),
     ).toBe(
       `Here are the logs for step \`clone_repo\` of the Gruntwork Runbook ${RUNBOOK}:\n` +
@@ -63,21 +64,49 @@ describe("a log's prompt for an LLM", () => {
       runbook: RUNBOOK,
       status: status(shown),
       lines: ["done"],
+      total: 1,
     })
     expect(prompt.endsWith(`\`\`\`\n\n${instruction}`)).toBe(true)
   })
 
   it("holds only the last 200 lines, and says so", () => {
     const lines = Array.from({ length: 250 }, (_, n) => `line ${n + 1}`)
-    const prompt = llmPrompt({ block: "deploy", runbook: RUNBOOK, status: undefined, lines })
+    const prompt = llmPrompt({
+      block: "deploy",
+      runbook: RUNBOOK,
+      status: undefined,
+      lines,
+      total: 250,
+    })
     expect(prompt).toContain(":\n\n(Only the last 200 of 250 lines are shown.)\n\n```\nline 51\n")
     expect(prompt).not.toMatch(/^line 50$/m)
     expect(prompt).toContain("\nline 250\n```\n")
   })
 
+  it("counts the lines the run wrote, when the session kept fewer", () => {
+    // The session dropped the first 10,000 of 10,150.
+    const lines = Array.from({ length: 150 }, (_, n) => `line ${n + 10_001}`)
+    const prompt = llmPrompt({
+      block: "deploy",
+      runbook: RUNBOOK,
+      status: undefined,
+      lines,
+      total: 10_150,
+    })
+    expect(prompt).toContain(
+      ":\n\n(Only the last 150 of 10150 lines are shown.)\n\n```\nline 10001\n",
+    )
+  })
+
   it("says nothing of a cut when every line fits", () => {
     const lines = Array.from({ length: 200 }, (_, n) => `line ${n + 1}`)
-    const prompt = llmPrompt({ block: "deploy", runbook: RUNBOOK, status: undefined, lines })
+    const prompt = llmPrompt({
+      block: "deploy",
+      runbook: RUNBOOK,
+      status: undefined,
+      lines,
+      total: 200,
+    })
     expect(prompt).not.toContain("Only the last")
     expect(prompt).toContain("```\nline 1\n")
   })
@@ -88,6 +117,7 @@ describe("a log's prompt for an LLM", () => {
       runbook: RUNBOOK,
       status: undefined,
       lines: ["before", "````", "inside", "````", "after"],
+      total: 5,
     })
     expect(prompt).toContain("\n\n`````\nbefore\n````\ninside\n````\nafter\n`````\n\n")
   })

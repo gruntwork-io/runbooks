@@ -60,6 +60,7 @@ import {
   useContext,
   useEffect,
   useEffectEvent,
+  useId,
   useLayoutEffect,
   useRef,
   useState,
@@ -169,7 +170,7 @@ export function LogView({
       running={running}
       open={open}
       onOpen={setOpen}
-      prompt={(lines) => llmPrompt({ block, runbook, status, lines })}
+      prompt={(lines, total) => llmPrompt({ block, runbook, status, lines, total })}
     />
   )
 }
@@ -188,8 +189,8 @@ function RunLog({
   readonly running: boolean
   readonly open: boolean
   readonly onOpen: (open: boolean) => void
-  /** The prompt for an LLM for the log's lines, as plain text. */
-  readonly prompt: (lines: ReadonlyArray<string>) => string
+  /** The prompt for an LLM for the log's lines, as plain text, of the `total` the run wrote. */
+  readonly prompt: (lines: ReadonlyArray<string>, total: number) => string
 }) {
   const runLogs = useContext(RunLogContext)
   const [find, setFind] = useState<LogFind>(NO_SEARCH)
@@ -215,6 +216,8 @@ function RunLog({
   const inlineFollowing = useRef(true)
   const maximizedFollowing = useRef(true)
 
+  // The inline log's id, which the View Logs button controls.
+  const inlineId = useId()
   const whole = useRunLog(block, true)
   const shown = wholeLog(whole, page) ?? page
 
@@ -403,7 +406,7 @@ function RunLog({
       <CopyButton
         label="Copy prompt for LLM"
         Icon={Sparkles}
-        text={() => prompt(plain())}
+        text={() => prompt(plain(), shown.total)}
         onFailed={setUndone}
       />
       <IconButton
@@ -436,6 +439,7 @@ function RunLog({
 
   const lines = (variant: "inline" | "maximized") => (
     <LogBody
+      id={variant === "inline" ? inlineId : undefined}
       variant={variant}
       bodyRef={variant === "inline" ? inlineBody : maximizedBody}
       followingRef={variant === "inline" ? inlineFollowing : maximizedFollowing}
@@ -464,6 +468,7 @@ function RunLog({
         <button
           type="button"
           aria-expanded={open}
+          aria-controls={open ? inlineId : undefined}
           onClick={() => {
             if (open) closeSearch(false)
             onOpen(!open)
