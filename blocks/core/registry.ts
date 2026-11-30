@@ -180,6 +180,10 @@ const isStruct = (
 export const shownPropsOf = (block: AnyBlock): ReadonlyArray<string> =>
   block.class === "display" ? [] : (block.shown?.props ?? [])
 
+/** The props `block` declares cosmetic (`cosmetic`). None for a display block, which holds nothing a reload keeps. */
+const cosmeticPropsOf = (block: AnyBlock): ReadonlyArray<string> =>
+  block.class === "display" ? [] : (block.cosmetic ?? [])
+
 /** The props whose text is markdown: a display block's (`DisplayBlock.markdown`), or those another shows. */
 export const markdownPropsOf = (block: AnyBlock): ReadonlyArray<string> =>
   (block.class === "display" ? block.markdown : block.shown?.markdown) ?? []
@@ -230,6 +234,12 @@ function blockProblems(tag: string, block: AnyBlock): ReadonlyArray<string> {
   }
   if (block.class !== "display" && block.shown !== undefined && !isStruct(block.props))
     problems.push(`${tag}: shows props, but its props schema is no struct to pick them from`)
+  for (const prop of cosmeticPropsOf(block)) {
+    if (Object.hasOwn(block.references, prop))
+      problems.push(`${tag}: ${prop} names blocks it reads (references), so it is not cosmetic`)
+    if ("prop" in block.children && block.children.prop === prop)
+      problems.push(`${tag}: its children fill ${prop}, so it is not cosmetic`)
+  }
   if (block.class === "display")
     for (const prop of block.asWritten ?? [])
       if (block.markdown?.includes(prop) === true)

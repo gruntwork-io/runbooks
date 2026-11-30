@@ -799,6 +799,24 @@ export const nestedMarkdownKey = <P>(prop: keyof P & string, key: string): Neste
   `${prop}.${key}`
 
 /**
+ * The props of a form, task or credential block that are text it only
+ * shows, such as its own `title` or the message it shows once done. A
+ * reload whose only change to the block is in these, or in its shared
+ * `title` and `description`, keeps what the block holds: its run and
+ * outputs, its form's values and Submit, its login (the protocol's
+ * `DocumentChanged`). Any other change to its props starts it over. A
+ * display block holds nothing a reload could keep.
+ *
+ * Its functions still get them, as any prop, so a prop is cosmetic only
+ * if neither its functions' results nor what its run does depend on it.
+ * One that names a script, a file, a block, a target or a field's default
+ * never is, and `registryProblems` refuses a reference prop and the prop
+ * its children fill. Absent: none, so a change to any of its own props
+ * starts it over.
+ */
+type CosmeticProps<P> = ReadonlyArray<StringPropOf<P>>
+
+/**
  * Gives the runbook values. Edited by the person; done when submitted and
  * valid. It may not declare a machine effect, and may read a driver plugin
  * only at `read`.
@@ -823,6 +841,7 @@ export interface FormBlock<P, S extends keyof P & string = never> extends BlockB
   /** Whether it is a progress step, for a block whose props decide. Absent means yes. */
   readonly step?: (p: P) => boolean
   readonly shown?: ShownProps<P, S>
+  readonly cosmetic?: CosmeticProps<P>
   /**
    * The folders its view picks one from (`FolderPicker`): its props' alone,
    * so callable before trust, though the engine lists them only after.
@@ -973,6 +992,7 @@ export interface TaskBlock<
   readonly plugins: ReadonlyArray<PluginUse>
   readonly step?: (p: P) => boolean
   readonly shown?: ShownProps<P, S>
+  readonly cosmetic?: CosmeticProps<P>
   /** As a display block's: the file it shows rendered before a run (`Preview`). Absent: none. */
   readonly preview?: (p: P) => Preview
 }
@@ -1106,6 +1126,7 @@ export interface CredentialBlock<P, S extends keyof P & string = never> extends 
   /** Its props filled, as `request` gets them. */
   readonly instruction: (p: P) => Instruction
   readonly shown?: ShownProps<P, S>
+  readonly cosmetic?: CosmeticProps<P>
   /**
    * The git credential a task that names this block in a `git-credential`
    * prop gets (`TaskInput.gitCredential`), from the values its provider
