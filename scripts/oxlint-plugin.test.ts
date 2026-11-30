@@ -387,6 +387,24 @@ describe("block-name-outside-its-folder", () => {
     )
     expect(lint({ "blocks/views.ts": "/** No views yet. */\nexport {}\n" })).toEqual([])
   })
+
+  it("holds blocks/fakes.ts to one line per provider, each naming its block's fake.ts, so a fake adds one line", () => {
+    const found = lint({
+      ...tree,
+      "blocks/fakes.ts": [
+        'export { AWS_FAKE as aws } from "./aws-auth/fake.ts"',
+        'import { AZURE_FAKE } from "./azure-auth/fake.ts"',
+        "export const fakeScripts = { azure: AZURE_FAKE }",
+        'export { GOOGLE_FAKE as google } from "./google-auth/block.ts"',
+      ].join("\n"),
+    })
+    expect(brief(found)).toEqual(
+      [2, 3, 4].map((line) => `block-name-outside-its-folder blocks/fakes.ts:${line}`),
+    )
+    expect(found[0]?.message).toBe(
+      'blocks/fakes.ts holds one line per credential provider with a fake, naming the fake in its block\'s fake.ts, `export { AWS_FAKE as aws } from "./aws-auth/fake.ts"`, and nothing else.',
+    )
+  })
 })
 
 describe("plugin-binary-outside-owner", () => {

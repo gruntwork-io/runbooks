@@ -3,18 +3,14 @@
  * block names, by provider name (`fakeCredentialProviders`): what the
  * app's dev mode and `runbooks` from source sign credential blocks in with
  * when RUNBOOKS_FAKE_CREDENTIALS=1 (`fakeCredentialsOn`), in place of the
- * plugins. Nothing here starts a binary. One line per provider, beside its
- * block:
+ * plugins. Nothing here starts a binary. One line per provider, its block's
+ * fake re-exported under the provider's name:
  *
- *   aws: AWS_FAKE,
+ *   export { AWS_FAKE as aws } from "./aws-auth/fake.ts"
+ *
+ * `import * as fakeScripts from "@runbooks/blocks/fakes"` is the
+ * provider-to-script map.
  */
-import type { FakeScript } from "@runbooks/core/credential/fake"
-import { AWS_FAKE } from "./aws-auth/fake.ts"
-import { AZURE_FAKE } from "./azure-auth/fake.ts"
-import { GOOGLE_FAKE } from "./google-auth/fake.ts"
-
-export const fakeScripts: { readonly [provider: string]: FakeScript } = {
-  aws: AWS_FAKE,
-  azure: AZURE_FAKE,
-  google: GOOGLE_FAKE,
-}
+export { AWS_FAKE as aws } from "./aws-auth/fake.ts"
+export { AZURE_FAKE as azure } from "./azure-auth/fake.ts"
+export { GOOGLE_FAKE as google } from "./google-auth/fake.ts"

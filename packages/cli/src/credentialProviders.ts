@@ -13,7 +13,7 @@
  */
 import path from "node:path"
 import type { Layer } from "effect"
-import { fakeScripts } from "@runbooks/blocks/fakes"
+import * as fakeScripts from "@runbooks/blocks/fakes"
 import { fakeCredentialProviders } from "@runbooks/core/credential/fake"
 import { withInProcess } from "@runbooks/core/credential/inProcess"
 import type { CredentialProviders } from "@runbooks/core/credential/provider"
