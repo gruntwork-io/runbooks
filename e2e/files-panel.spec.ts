@@ -215,6 +215,9 @@ async function open(launch: Launch, { resumed = false } = {}): Promise<Launched>
   await expect(page.getByRole("heading", { name: "Files panel" }).first()).toBeVisible({
     timeout: 60_000,
   })
+  // The window draws the runbook before it reads the session, then the
+  // session's trust prompt and each frame's status in one render.
+  await expect(page.locator("[data-status]").first()).toBeAttached()
   if (resumed) await expect(page.getByRole("region", { name: "Trust this runbook" })).toHaveCount(0)
   else await trust(page)
   return launched
