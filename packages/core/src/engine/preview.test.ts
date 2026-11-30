@@ -365,6 +365,21 @@ describe("a block's preview", () => {
     )
   })
 
+  // A block with a configuration error has no props to preview: its file is never rendered.
+  it("renders no file for a block whose configuration is wrong, beside one that renders", async () => {
+    await withPreviews(
+      ['<Snippet file="bad.txt" />', snippet('file="good.txt"', "good")].join("\n\n"),
+      (calls) =>
+        Effect.gen(function* () {
+          const rb = yield* open
+          yield* rb.trust
+          expect(yield* rb.previewOnce(1, isRendered("good"))).toEqual(rendered("good.txt", "good"))
+          expect(yield* rb.preview(0)).toBeUndefined()
+          expect(calls.map((call) => call.template)).toEqual(["good"])
+        }),
+    )
+  })
+
   it("is a task's too, with the values it reads, and its run waits for nothing the preview does not", async () => {
     await withPreviews(
       [
