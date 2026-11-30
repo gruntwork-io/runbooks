@@ -1494,6 +1494,42 @@ describe("a task's default view", () => {
     )
   })
 
+  it("maximizes a log over the window, its backdrop outside the block's frame, which clips", async () => {
+    const live = makeLiveStore()
+    const log = { run: "run-1", offset: 0, total: 1, lines: [{ stream: "stdout", text: "ran" }] }
+    live.set({
+      blocks: new Map([["setup", view("setup", { _tag: "Done", outcome: "success" }, { log })]]),
+    })
+    render(
+      <FollowingContext value={{ ...followingViews(), live }}>
+        <Markdown
+          document={{
+            tree: { type: "root", children: [{ type: "block", index: 0, children: [] }] },
+            blocks: [placed({ id: "setup" })],
+          }}
+          runbook={RUNBOOK}
+          session={SESSION}
+        />
+      </FollowingContext>,
+    )
+    const maximize = screen.getByRole("button", { name: "Maximize logs" })
+    // The frame clips what is drawn past its sides and bottom, a fixed child
+    // of it included (frame.tsx's FRAME_LAYER).
+    const frame = maximize.closest("section")
+    expect(frame?.getAttribute("style")).toContain("clip-path")
+    await userEvent.setup().click(maximize)
+    const dialog = screen.getByRole("dialog", { name: "Logs: setup" })
+    const backdrop = screen.getByTestId("maximized-log-backdrop")
+    expect(frame?.contains(backdrop)).toBe(false)
+    expect(frame?.contains(dialog)).toBe(false)
+    // In Radix's portal: children of the page's body, the backdrop under the dialog.
+    expect(backdrop.parentElement).toBe(document.body)
+    expect(dialog.parentElement).toBe(document.body)
+    expect(backdrop.compareDocumentPosition(dialog) & Node.DOCUMENT_POSITION_FOLLOWING).toBe(
+      Node.DOCUMENT_POSITION_FOLLOWING,
+    )
+  })
+
   it("shows the outputs its latest run gave, each as text, and a hidden one as hidden", () => {
     const shown = (outputs: Record<string, unknown>) =>
       page(

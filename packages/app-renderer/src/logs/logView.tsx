@@ -65,7 +65,6 @@ import {
   useRef,
   useState,
 } from "react"
-import { createPortal } from "react-dom"
 import type { BlockView, LogPage } from "@runbooks/core/protocol"
 import { Button } from "@runbooks/ui/button"
 import {
@@ -504,37 +503,35 @@ function RunLog({
         </p>
       ) : null}
       {open ? lines("inline") : null}
-      {maximized
-        ? createPortal(
-            <Maximized
-              dialogRef={dialogRef}
-              block={block}
-              onOpen={() => {
-                if (find.open) {
-                  setFocusRequest((n) => n + 1)
-                  setRevealRequest((n) => n + 1)
-                } else maximizedBody.current?.focus({ preventScroll: true })
-              }}
-              onClose={() => changeMaximized(false)}
-              onFocusBack={() => {
-                // The inline search takes it, else the button that maximized.
-                if (find.open) setFocusRequest((n) => n + 1)
-                else maximizeButton.current?.focus()
-              }}
-              onEscape={() => {
-                if (!find.open) return false
-                closeSearch(true)
-                return true
-              }}
-              tools={tools}
-              search={search}
-              notes={notes}
-            >
-              {lines("maximized")}
-            </Maximized>,
-            document.body,
-          )
-        : null}
+      {/* In the window's dialog, in Radix's portal, over the page. */}
+      {maximized ? (
+        <Maximized
+          dialogRef={dialogRef}
+          block={block}
+          onOpen={() => {
+            if (find.open) {
+              setFocusRequest((n) => n + 1)
+              setRevealRequest((n) => n + 1)
+            } else maximizedBody.current?.focus({ preventScroll: true })
+          }}
+          onClose={() => changeMaximized(false)}
+          onFocusBack={() => {
+            // The inline search takes it, else the button that maximized.
+            if (find.open) setFocusRequest((n) => n + 1)
+            else maximizeButton.current?.focus()
+          }}
+          onEscape={() => {
+            if (!find.open) return false
+            closeSearch(true)
+            return true
+          }}
+          tools={tools}
+          search={search}
+          notes={notes}
+        >
+          {lines("maximized")}
+        </Maximized>
+      ) : null}
     </div>
   )
 }
