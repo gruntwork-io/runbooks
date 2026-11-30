@@ -1,9 +1,14 @@
 /**
  * The system package's menu entries: the platform's standard items (the
  * app menu on macOS, editing, reload and zoom, the window's), File's Open
- * Runbook… and Close Runbook, and Help's links. What an item does in main
- * comes in as `SystemActions`; what it does in the engine is
- * `closeShownSession`.
+ * Runbook… and Close Runbook, Help's links, and the items the window runs,
+ * View > Command Palette…, each with today's id and accelerator
+ * (electron/main/menu.ts). What an item does in main comes in as
+ * `SystemActions`; what it does in the engine is `closeShownSession`.
+ *
+ * The window binds Cmd/Ctrl+K itself (packages/app-renderer/src/app.tsx),
+ * so its item shows the key without registering it (`registerAccelerator`,
+ * which only Linux and Windows read).
  *
  * Only `import type` from electron, so bun tests it.
  */
@@ -77,6 +82,17 @@ export function systemMenu(platform: NodeJS.Platform, actions: SystemActions): M
     { menu: "Edit", section: "clipboard", item: { role: "copy" } },
     { menu: "Edit", section: "clipboard", item: { role: "paste" } },
     { menu: "Edit", section: "select", item: { role: "selectAll" } },
+    {
+      menu: "View",
+      section: "palette",
+      command: "commandPalette",
+      item: {
+        id: "command-palette",
+        label: "Command Palette…",
+        accelerator: "CmdOrCtrl+K",
+        registerAccelerator: false,
+      },
+    },
     // The page shows the session the engine opened last, so a reload keeps the runbook.
     { menu: "View", section: "reload", item: { role: "reload" } },
     { menu: "View", section: "reload", item: { role: "forceReload" } },
