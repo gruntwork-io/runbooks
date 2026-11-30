@@ -329,6 +329,8 @@ export interface SavedEvent {
 export interface SavedSession {
   readonly id: SessionId
   readonly name: string
+  /** Its runbook's path. */
+  readonly runbook: string
   readonly createdAt: number
   readonly usedAt: number
   /** The content hash the person trusted it for, if they did. */
@@ -516,7 +518,14 @@ export function resumeOf(
     values,
     runs,
     credentials,
-    resumed: { lastUsed: DateTime.makeUnsafe(saved.usedAt), problems },
+    resumed: {
+      lastUsed: DateTime.makeUnsafe(saved.usedAt),
+      problems,
+      ...Option.match(saved.finishedAt, {
+        onNone: () => ({}),
+        onSome: (at) => ({ finishedAt: DateTime.makeUnsafe(at) }),
+      }),
+    },
   }
 }
 
@@ -666,6 +675,7 @@ const make = Effect.gen(function* () {
       const session: SavedSession = {
         id: id.value,
         name: row.name,
+        runbook: row.runbook,
         createdAt: row.createdAt,
         usedAt: row.usedAt,
         trusted: Option.flatMap(row.trusted, decodeContentHash),

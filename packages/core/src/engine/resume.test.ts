@@ -37,6 +37,7 @@ import type {
 } from "../credential/provider.ts"
 import { FileWriteError } from "../errors/index.ts"
 import { FileSystem, type FileSystemShape } from "../services/FileSystem.ts"
+import { Trash, TrashError } from "../services/Trash.ts"
 import { SessionDatabase, type SessionRow } from "../services/SessionDatabase.ts"
 import {
   type ProviderCall,
@@ -198,6 +199,7 @@ const start = <A, E>(
     providers = {},
     calls = [],
     registry = REGISTRY,
+    trash,
   }: {
     cipher?: TestCipherOptions
     testClock?: boolean
@@ -207,6 +209,8 @@ const start = <A, E>(
     calls?: ProviderCall[]
     /** The blocks this start of the app has: `REGISTRY` unless a test gives a later one. */
     registry?: typeof REGISTRY
+    /** The system's trash, as the app has one; none deletes a folder, as in the CLI. */
+    trash?: Layer.Layer<Trash>
   } = {},
 ): Promise<A> =>
   Effect.runPromise(
@@ -228,6 +232,7 @@ const start = <A, E>(
       Effect.provide(on.fileSystem),
       Effect.provideService(Caller, { origin: "person" }),
       testClock ? Effect.provide(TestClock.layer()) : (effect) => effect,
+      trash === undefined ? (effect) => effect : Effect.provide(trash),
     ),
   )
 
@@ -1310,6 +1315,7 @@ const detectedIn = (calls: ReadonlyArray<ProviderCall>) =>
       : [],
   )
 
+const decodeId = Schema.decodeSync(SessionId)
 const V7 = /^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/
 
 /** A random source that always gives 0: every name candidate is `agile-acorn`, then numbered. */
@@ -1486,6 +1492,305 @@ describe("a session's name", () => {
     expect(names.first).toBe("agile-acorn")
     expect(names.opening).toEqual(["agile-acorn-2", "agile-acorn-4"])
     expect(names.last.name).toBe(`agile-acorn-${names.last.session}`)
+  })
+})
+
+describe("the saved sessions", () => {
+  const engineDo = <A, E>(use: (engine: Engine["Service"]) => Effect.Effect<A, E, Caller>) =>
+    Effect.flatMap(Engine, use)
+  const list = engineDo((engine) => engine.listSavedSessions())
+  const opens = engineDo((engine) => engine.listSessions)
+  const FINISHING = `${FORM}\n\n<Wrap id="done" />`
+
+  it("lists every runbook's, the most recently used first, saying which is open, finished, or has no runbook", async () => {
+    const on = machine(FINISHING)
+    const first = await start(
+      on,
+      Effect.gen(function* () {
+        const rb = yield* open
+        yield* rb.trust
+        yield* rb.run("done")
+        return rb.view
+      }),
+    )
+    await putSession(on, {
+      ...savedRow("0199a5c2-7e3b-7c4d-9a1f-3b2c4d5e6f70", "calm-cedar"),
+      usedAt: Date.now() - 86_400_000,
+    })
+    const found = await start(
+      on,
+      Effect.gen(function* () {
+        const second = (yield* open).view
+        // A rename the database refuses: the list names the open session as it is named now.
+        on.database.failing.add("putSession")
+        yield* engineDo((engine) =>
+          engine.renameSession({ session: second.session, name: "steady-heron" }),
+        )
+        on.database.failing.delete("putSession")
+        return { second, listed: yield* list }
+      }),
+    )
+    expect(found.listed.more).toBe(false)
+    expect<unknown>(
+      found.listed.sessions.map(
+        ({ session, name, open: isOpen, runbookFound, finishedAt, path }) => ({
+          session,
+          name,
+          open: isOpen,
+          runbookFound,
+          finished: finishedAt !== undefined,
+          path,
+        }),
+      ),
+    ).toEqual([
+      {
+        session: found.second.session,
+        name: "steady-heron",
+        open: true,
+        runbookFound: true,
+        finished: false,
+        path: RUNBOOK,
+      },
+      {
+        session: first.session,
+        name: first.name,
+        open: false,
+        runbookFound: true,
+        finished: true,
+        path: RUNBOOK,
+      },
+      {
+        session: "0199a5c2-7e3b-7c4d-9a1f-3b2c4d5e6f70",
+        name: "calm-cedar",
+        open: false,
+        runbookFound: false,
+        finished: false,
+        path: "/rb/other/runbook.mdx",
+      },
+    ])
+  })
+
+  it("resumes a finished one in place of the open session, which closes and stays saved, and it stays finished", async () => {
+    const on = machine(FINISHING)
+    const first = await start(
+      on,
+      Effect.gen(function* () {
+        const rb = yield* open
+        yield* rb.trust
+        yield* rb.set("form", { region: "eu-west-1" })
+        yield* rb.run("done")
+        return rb.view
+      }),
+    )
+    const found = await start(
+      on,
+      Effect.gen(function* () {
+        const second = (yield* open).view
+        const resumed = yield* engineDo((engine) =>
+          engine.resumeSession({ session: first.session, replacing: second.session }),
+        )
+        const form = yield* engineDo((engine) =>
+          engine.getBlock({ session: first.session, block: blockId("form"), logLimit: 10 }),
+        )
+        return { second, resumed, form, open: yield* opens }
+      }),
+    )
+    if (found.resumed._tag !== "Opened") throw new Error("not opened")
+    const { session: view } = found.resumed
+    expect(view.session).toBe(first.session)
+    expect(view.name).toBe(first.name)
+    expect(view.resumed?.finishedAt).toBeDefined()
+    expect(valuesOf(found.form.fields).region).toEqual({ _tag: "Shown", value: "eu-west-1" })
+    expect(found.open.map(({ session }) => session)).toEqual([first.session])
+    expect(
+      on.database
+        .sessions()
+        .map(({ id, finishedAt }) => ({ id, finished: Option.isSome(finishedAt) })),
+    ).toEqual(
+      expect.arrayContaining([
+        { id: first.session, finished: true },
+        { id: found.second.session, finished: false },
+      ]),
+    )
+    // Opening the runbook again resumes the session started after the finish, not the finished one.
+    const third = await start(
+      on,
+      Effect.map(open, (rb) => rb.view.session),
+    )
+    expect(third).toBe(found.second.session)
+  })
+
+  it("answers an open session's view, closing the one it replaces, and refuses one that is not saved", async () => {
+    const on = machine(FORM)
+    const found = await start(
+      on,
+      Effect.gen(function* () {
+        const a = (yield* open).view
+        const b = (yield* open).view
+        const again = yield* engineDo((engine) =>
+          engine.resumeSession({ session: a.session, replacing: b.session }),
+        )
+        const self = yield* engineDo((engine) =>
+          engine.resumeSession({ session: a.session, replacing: a.session }),
+        )
+        const unknown = yield* Effect.flip(
+          engineDo((engine) =>
+            engine.resumeSession({ session: decodeId("0199a5c2-0000-7000-8000-000000000000") }),
+          ),
+        )
+        const unknownReplaced = yield* Effect.flip(
+          engineDo((engine) =>
+            engine.resumeSession({ session: a.session, replacing: decodeId("nope") }),
+          ),
+        )
+        return { a, again, self, unknown, unknownReplaced, open: yield* opens }
+      }),
+    )
+    expect(found.again._tag === "Opened" && found.again.session.session).toBe(found.a.session)
+    expect(found.self._tag === "Opened" && found.self.session.session).toBe(found.a.session)
+    expect(found.unknown).toMatchObject({ _tag: "UnknownSession" })
+    expect(found.unknownReplaced).toMatchObject({ _tag: "UnknownSession", session: "nope" })
+    expect(found.open.map(({ session }) => session)).toEqual([found.a.session])
+  })
+
+  it("starts the open session's runbook over in a new session, in its place, keeping the old one saved", async () => {
+    const on = machine(FORM)
+    const found = await start(
+      on,
+      Effect.gen(function* () {
+        const rb = yield* open
+        yield* rb.trust
+        yield* rb.set("form", { region: "eu-west-1" })
+        const reset = yield* engineDo((engine) => engine.resetSession({ session: rb.view.session }))
+        if (reset._tag !== "Opened") throw new Error("not opened")
+        const form = yield* engineDo((engine) =>
+          engine.getBlock({ session: reset.session.session, block: blockId("form"), logLimit: 10 }),
+        )
+        return { old: rb.view, fresh: reset.session, form, open: yield* opens }
+      }),
+    )
+    expect(found.fresh.session).not.toBe(found.old.session)
+    expect(found.fresh.name).not.toBe(found.old.name)
+    expect(found.fresh.trust.trusted).toBe(false)
+    expect(found.fresh.resumed).toBeUndefined()
+    expect(valuesOf(found.form.fields).region).toBeUndefined()
+    expect(found.open.map(({ session }) => session)).toEqual([found.fresh.session])
+    expect(
+      on.database
+        .sessions()
+        .map(({ id }) => id)
+        .sort(),
+    ).toEqual([found.old.session, found.fresh.session].sort())
+    const next = await start(
+      on,
+      Effect.map(open, (rb) => rb.view.session),
+    )
+    expect(next).toBe(found.fresh.session)
+  })
+
+  it("deletes a saved session: its folder to the trash, its state for good, and what it saved", async () => {
+    const on = machine(FORM)
+    const row = await leftAlone(on)
+    const trash = trashOn(on)
+    const found = await start(
+      on,
+      Effect.gen(function* () {
+        const other = (yield* open).view
+        const reset = yield* engineDo((engine) => engine.resetSession({ session: other.session }))
+        const openOne = reset._tag === "Opened" ? reset.session.session : other.session
+        return {
+          refusedOpen: yield* engineDo((engine) => engine.deleteSavedSession({ session: openOne })),
+          deleted: yield* engineDo((engine) =>
+            engine.deleteSavedSession({ session: other.session }),
+          ),
+          again: yield* Effect.flip(
+            engineDo((engine) => engine.deleteSavedSession({ session: other.session })),
+          ),
+          openOne,
+        }
+      }),
+      { trash: trash.layer },
+    )
+    expect(found.refusedOpen).toEqual({ _tag: "SessionOpen" })
+    expect(found.deleted).toEqual({ _tag: "Deleted" })
+    expect(found.again).toMatchObject({ _tag: "UnknownSession" })
+    expect(trash.moved).toEqual([`/work/${row.id}`])
+    expect(on.files[`/trash/${row.id}/repo/main.tf`]).toBe("terraform {}")
+    expect(Object.keys(on.files).filter((file) => file.startsWith(`/state/${row.id}`))).toEqual([])
+    expect(on.database.sessions().map(({ id }) => id)).toEqual([found.openOne])
+  })
+
+  it("resumes no saved session while it is being deleted: its runbook opens a new one", async () => {
+    const on = machine(FORM)
+    const row = await leftAlone(on)
+    const id = decodeId(row.id)
+    const entered = Effect.runSync(Deferred.make<void>())
+    const gate = Effect.runSync(Deferred.make<void>())
+    const slow = Layer.succeed(Trash, {
+      move: () => Effect.andThen(Deferred.succeed(entered, undefined), Deferred.await(gate)),
+    })
+    const found = await start(
+      on,
+      Effect.gen(function* () {
+        const deleting = yield* Effect.forkChild(
+          engineDo((engine) => engine.deleteSavedSession({ session: id })),
+        )
+        yield* Deferred.await(entered)
+        const opened = (yield* open).view.session
+        const resumed = yield* Effect.flip(
+          engineDo((engine) => engine.resumeSession({ session: id })),
+        )
+        const again = yield* engineDo((engine) => engine.deleteSavedSession({ session: id }))
+        yield* Deferred.succeed(gate, undefined)
+        return { opened, resumed, again, deleted: yield* Fiber.join(deleting) }
+      }),
+      { trash: slow },
+    )
+    expect(found.opened).not.toBe(row.id)
+    expect(found.resumed).toMatchObject({ _tag: "UnknownSession" })
+    expect(found.again).toEqual({ _tag: "SessionOpen" })
+    expect(found.deleted).toEqual({ _tag: "Deleted" })
+    expect(on.database.sessions().map((saved) => saved.id)).toEqual([found.opened])
+  })
+
+  it("keeps a saved session whose folder the trash refuses, saying why", async () => {
+    const on = machine(FORM)
+    const row = await leftAlone(on)
+    const deleted = await start(
+      on,
+      engineDo((engine) => engine.deleteSavedSession({ session: decodeId(row.id) })),
+      { trash: trashOn(on, true).layer },
+    )
+    expect(deleted).toEqual({
+      _tag: "NotTrashed",
+      message: `The session was kept: its folder /work/${row.id} could not be moved to the trash: The trash is full.`,
+    })
+    expect(on.database.sessions().map(({ id }) => id)).toEqual([row.id])
+    expect(on.files[`/work/${row.id}/repo/main.tf`]).toBe("terraform {}")
+    // The state goes only after the working folder: the session is kept whole.
+    expect(on.files[`/state/${row.id}/cloud/token`]).toBe("tok-SECRET")
+  })
+
+  it("refuses an agent each command on saved sessions", async () => {
+    const on = machine(FORM)
+    const row = await leftAlone(on)
+    const id = decodeId(row.id)
+    const refused = await start(
+      on,
+      Effect.all([
+        Effect.flip(list),
+        Effect.flip(engineDo((engine) => engine.resumeSession({ session: id }))),
+        Effect.flip(engineDo((engine) => engine.resetSession({ session: id }))),
+        Effect.flip(engineDo((engine) => engine.deleteSavedSession({ session: id }))),
+      ]).pipe(Effect.provideService(Caller, { origin: "agent" })),
+    )
+    expect(refused.map((error) => error._tag === "Forbidden" && error.command)).toEqual([
+      "ListSavedSessions",
+      "ResumeSession",
+      "ResetSession",
+      "DeleteSavedSession",
+    ])
+    expect(on.database.sessions().map((saved) => saved.id)).toEqual([row.id])
   })
 })
 
@@ -1712,7 +2017,51 @@ const leftAlone = async (on: Machine) => {
 
 const STALE = Date.now() - MAX_SESSION_AGE_MILLIS - 60_000
 
+/**
+ * A trash on `on`, as the app's: each folder it takes goes to /trash, named
+ * as it was, files and all; a folder with no files is none to take.
+ * `refusing`, it takes none.
+ */
+const trashOn = (on: Machine, refusing = false) => {
+  const moved: string[] = []
+  const layer = Layer.succeed(Trash, {
+    move: (folder) =>
+      refusing
+        ? Effect.fail(new TrashError({ path: folder, cause: new Error("The trash is full.") }))
+        : Effect.sync(() => {
+            moved.push(folder)
+            for (const file of Object.keys(on.files))
+              if (file.startsWith(`${folder}/`)) {
+                on.files[`/trash/${file.slice("/work/".length)}`] = on.files[file]!
+                delete on.files[file]
+              }
+          }),
+  })
+  return { layer, moved }
+}
+
 describe("retention", () => {
+  it("moves an expired session's folder to the trash where there is one, and deletes its state", async () => {
+    const on = machine(FORM_AND_DEPLOY)
+    const row = await leftAlone(on)
+    await putSession(on, { ...row, usedAt: STALE })
+    const trash = trashOn(on)
+    await start(on, Effect.void, { trash: trash.layer })
+    expect(trash.moved).toEqual([`/work/${row.id}`])
+    expect(on.files[`/trash/${row.id}/repo/main.tf`]).toBe("terraform {}")
+    expect(Object.keys(on.files).filter((file) => file.startsWith(`/state/${row.id}`))).toEqual([])
+    expect(on.database.sessions()).toEqual([])
+  })
+
+  it("keeps an expired session whose folder the trash refuses, for the next start to try again", async () => {
+    const on = machine(FORM_AND_DEPLOY)
+    const row = await leftAlone(on)
+    await putSession(on, { ...row, usedAt: STALE })
+    await start(on, Effect.void, { trash: trashOn(on, true).layer })
+    expect(on.database.sessions().map(({ id }) => id)).toEqual([row.id])
+    expect(on.files[`/work/${row.id}/repo/main.tf`]).toBe("terraform {}")
+  })
+
   it(`drops a session unused for ${MAX_SESSION_AGE_MILLIS / 86_400_000} days, with its folders, when the app starts`, async () => {
     const on = machine(FORM_AND_DEPLOY)
     const row = await leftAlone(on)

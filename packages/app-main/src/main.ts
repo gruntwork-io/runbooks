@@ -135,6 +135,7 @@ import { serveTheme, windowBackground } from "./system/theme.ts"
 import { BUNDLE_FILE, makeMainTrust, serveCustomCa } from "./system/trust.ts"
 import { startUpdater } from "./system/updater.ts"
 import { appBoilerplate } from "./vendoredBoilerplate.ts"
+import { appTrash, testTrashFolderOn } from "./sessions/trash.ts"
 
 /** The repository's version, set by the build (electron.vite.app.config.ts). */
 declare const __RUNBOOKS_VERSION__: string
@@ -483,6 +484,10 @@ if (firstInstance)
                     platform: process.platform,
                     insecureKey,
                   }),
+                  trash: appTrash(
+                    (item) => shell.trashItem(item),
+                    testTrashFolderOn(app.isPackaged, processEnvironment),
+                  ),
                 }),
                 NodeFileSystemLive,
                 RemoteLive,

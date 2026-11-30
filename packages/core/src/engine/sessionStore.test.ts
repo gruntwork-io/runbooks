@@ -665,6 +665,7 @@ describe("the generated files a person reviewed, saved", () => {
     })
     const session = (events: ReadonlyArray<SavedEvent>): SavedSession => ({
       id: ID,
+      runbook: RUNBOOK,
       name: "brave-badger",
       createdAt: 0,
       usedAt: 0,
@@ -930,6 +931,7 @@ const savedSession = (
 ): SavedSession => ({
   id: ID,
   name: "brave-badger",
+  runbook: RUNBOOK,
   createdAt: 0,
   usedAt: 86_400_000,
   trusted,

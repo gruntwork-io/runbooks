@@ -35,6 +35,7 @@ import { loadRunbook } from "../document/load.ts"
 import { BoilerplateRenderer } from "../services/BoilerplateRenderer.ts"
 import { FileSystem } from "../services/FileSystem.ts"
 import { GitClient } from "../services/GitClient.ts"
+import { Trash } from "../services/Trash.ts"
 import {
   AbsolutePath,
   type ActOnCredential,
@@ -226,14 +227,16 @@ export interface EngineOptions<R extends Registry> {
    * The folder that holds each session's working folder, named by the
    * session's id: the app's `<userData>/v0/sessions/dirs`. Only the entry
    * point sets it; no protocol command names a root. A session retention
-   * drops goes with its folder.
+   * drops, or the person deletes, goes with its folder: to the trash where
+   * the engine is given one (`Trash`), so its files can be taken back, and
+   * deleted where it is not, as in the CLI.
    */
   readonly workingFolders: string
   /**
    * The folder that holds each session's credential provider state, by
    * session id and then block id: the app's `<userData>/v0/sessions/state`.
-   * Only the entry point sets it. A session retention drops goes with its
-   * folder.
+   * Only the entry point sets it. A session retention drops, or the person
+   * deletes, goes with its folder, deleted for good: it holds sign-ins.
    */
   readonly stateFolders: string
   /**
@@ -289,9 +292,12 @@ export class Engine extends Context.Service<Engine, EngineShape>()("@runbooks/co
    * Each session saves what it holds through the `SessionStore`, and the
    * engine resumes it when the runbook is opened again (`openSession`).
    * Before it serves anything, it drops the sessions retention names, so
-   * none of them is open: each one's working and state folders first, then
-   * what it saved. A session whose folders cannot be deleted is kept, and
-   * retention names it again at the next start.
+   * none of them is open: each one's working folder first, to the trash
+   * where there is one, then its state folder, then what it saved. A
+   * session whose working folder the trash refuses, or whose folders
+   * cannot be deleted, is kept, and retention names it again at the next
+   * start. The person deletes a saved session the same way
+   * (`deleteSavedSession`).
    */
   static readonly layer = <R extends Registry>(
     options: EngineOptions<R>,
@@ -315,23 +321,32 @@ export class Engine extends Context.Service<Engine, EngineShape>()("@runbooks/co
         const store = yield* SessionStore
         const files = yield* FileSystem
         const renderer = yield* BoilerplateRenderer
-        for (const expired of yield* store.expired) {
-          const deleted = yield* Effect.forEach(
-            [path.join(workingFolders, expired), path.join(stateFolders, expired)],
-            (folder) => files.rm(folder, { recursive: true, force: true }),
-            { discard: true },
-          ).pipe(
-            Effect.as(true),
+        const trash = yield* Effect.serviceOption(Trash)
+        /**
+         * Deletes the session's folders: its working folder to the trash,
+         * where there is one, so its files can be taken back; then its
+         * credential provider state for good, since it holds sign-ins. A
+         * working folder the trash refuses keeps both. Why one could not
+         * go, if one could not.
+         */
+        const dropFolders = (id: SessionId) =>
+          Effect.gen(function* () {
+            const working = path.join(workingFolders, id)
+            if (Option.isSome(trash)) yield* trash.value.move(working)
+            else yield* files.rm(working, { recursive: true, force: true })
+            yield* files.rm(path.join(stateFolders, id), { recursive: true, force: true })
+          }).pipe(
+            Effect.as(undefined),
             Effect.catch((error) =>
-              Effect.as(
-                Effect.logWarning(
-                  `Session ${expired} was kept: its folder ${error.path} could not be deleted: ${error.cause instanceof Error ? error.cause.message : String(error.cause)}`,
-                ),
-                false,
+              Effect.succeed(
+                `its folder ${error.path} could not be ${error._tag === "TrashError" ? "moved to the trash" : "deleted"}: ${error.cause instanceof Error ? error.cause.message : String(error.cause)}`,
               ),
             ),
           )
-          if (deleted) yield* store.forget(expired)
+        for (const expired of yield* store.expired) {
+          const kept = yield* dropFolders(expired)
+          if (kept === undefined) yield* store.forget(expired)
+          else yield* Effect.logWarning(`Session ${expired} was kept: ${kept}`)
         }
         const network = Effect.map(settings.get, ({ settings: { caBundleFile, proxy } }) => ({
           caBundleFile: Option.fromNullOr(caBundleFile),
@@ -404,6 +419,10 @@ export class Engine extends Context.Service<Engine, EngineShape>()("@runbooks/co
         const sessions = new Map<SessionId, Session>()
         /** Who opened each open session: an agent closes only one an agent opened. */
         const openers = new Map<SessionId, Origin>()
+        /** Each open session's watch mode, which a session that replaces it takes. */
+        const watches = new Map<SessionId, WatchMode>()
+        /** Saved sessions being deleted, which nothing may resume meanwhile. */
+        const deleting = new Set<SessionId>()
         /** Saved sessions an open is resuming now, so a second open at once starts a new one. */
         const resuming = new Set<SessionId>()
         /**
@@ -454,6 +473,37 @@ export class Engine extends Context.Service<Engine, EngineShape>()("@runbooks/co
               return name
             }),
           )
+
+        /**
+         * Closes `found`, the open session `session`. It is forgotten once
+         * its close begins, however this ends. One cancelled before it
+         * began stays open, to be closed again.
+         */
+        const closing = (session: SessionId, found: Session) =>
+          Effect.ensuring(
+            found.close,
+            Effect.sync(() => {
+              if (found.closing()) {
+                sessions.delete(session)
+                openers.delete(session)
+                reviews.delete(session)
+                watches.delete(session)
+              }
+            }),
+          )
+
+        /** What a session that replaces `replacing` opens in: its watch mode, or `off`. */
+        const replacedWatch = (replacing: SessionId | undefined): WatchMode =>
+          (replacing === undefined ? undefined : watches.get(replacing)) ?? "off"
+
+        /** Closes `replaced`, which the session `opened` replaces, once it opened, and gives `opened`. */
+        const replace = <A extends { readonly _tag: string }>(
+          opened: A,
+          replaced: { readonly id: SessionId; readonly found: Session } | undefined,
+        ) =>
+          opened._tag === "Opened" && replaced !== undefined
+            ? Effect.as(closing(replaced.id, replaced.found), opened)
+            : Effect.succeed(opened)
 
         const newSessionId = Effect.map(Clock.currentTimeMillis, (millis) =>
           decodeSessionId(
@@ -560,6 +610,7 @@ export class Engine extends Context.Service<Engine, EngineShape>()("@runbooks/co
           watch: WatchMode,
           opener: Origin,
         ) {
+          const finishedAt = Option.flatMap(saved, (found) => found.finishedAt)
           const { document } = loaded
           const firstSequence = Option.match(saved, {
             onNone: () => 0,
@@ -575,6 +626,8 @@ export class Engine extends Context.Service<Engine, EngineShape>()("@runbooks/co
               onSome: (found) => Effect.succeed(found.createdAt),
             }),
             firstSequence,
+            // A finished session the person resumed stays finished.
+            finishedAt,
           })
           // A resumed session keeps its id, and with it its working and state folders.
           const session = yield* makeSession({
@@ -615,6 +668,7 @@ export class Engine extends Context.Service<Engine, EngineShape>()("@runbooks/co
             save: ({ reviewed }) => saver.review(savedReviewOf(reviewed)),
             one: Semaphore.makeUnsafe(1),
           })
+          watches.set(session.id, watch)
           // Trust comes back only for the content it was given for: `trust` refuses another hash.
           const trusted = Option.flatMap(saved, (found) => found.trusted)
           if (Option.isSome(trusted)) yield* session.trust(trusted.value, runner)
@@ -661,7 +715,9 @@ export class Engine extends Context.Service<Engine, EngineShape>()("@runbooks/co
             // would otherwise both resume it, as two sessions with one id.
             const saved = Option.filter(
               latest._tag === "Resumable" ? Option.some(latest.session) : Option.none(),
-              (found) => !sessions.has(found.id) && !resuming.has(found.id),
+              // One being deleted is none to resume: its folders are going.
+              (found) =>
+                !sessions.has(found.id) && !resuming.has(found.id) && !deleting.has(found.id),
             )
             if (Option.isSome(saved)) resuming.add(saved.value.id)
             const previousFinished =
@@ -692,18 +748,7 @@ export class Engine extends Context.Service<Engine, EngineShape>()("@runbooks/co
                 origin,
                 reason: "openedByPerson",
               })
-            // Forgotten once its close begins, however this call ends. One cancelled
-            // before it began leaves the session open, to be closed again.
-            yield* Effect.ensuring(
-              found.close,
-              Effect.sync(() => {
-                if (found.closing()) {
-                  sessions.delete(session)
-                  openers.delete(session)
-                  reviews.delete(session)
-                }
-              }),
-            )
+            yield* closing(session, found)
           }),
 
           listSessions: Effect.sync(() =>
@@ -751,20 +796,105 @@ export class Engine extends Context.Service<Engine, EngineShape>()("@runbooks/co
             )
           }),
 
-          // The saved sessions come in the next commit: none is listed, and none resumes.
-          listSavedSessions: () =>
-            Effect.as(personOnly("ListSavedSessions"), { sessions: [], more: false }),
-          resumeSession: Effect.fn("Engine.resumeSession")(function* ({ session }) {
-            yield* personOnly("ResumeSession")
-            return yield* new UnknownSession({ session })
+          listSavedSessions: Effect.fn("Engine.listSavedSessions")(function* () {
+            yield* personOnly("ListSavedSessions")
+            const { rows, more } = yield* store.list(LIMITS.maxSavedSessions)
+            const listed = yield* Effect.forEach(
+              rows,
+              (row) =>
+                Effect.map(files.exists(row.runbook), (runbookFound) => {
+                  const open = sessions.get(row.id)
+                  return {
+                    session: row.id,
+                    // An open session's name is its own, saved or not.
+                    name: open?.name() ?? row.name,
+                    path: row.runbook,
+                    createdAt: DateTime.makeUnsafe(row.createdAt),
+                    usedAt: DateTime.makeUnsafe(row.usedAt),
+                    ...Option.match(row.finishedAt, {
+                      onNone: () => ({}),
+                      onSome: (at) => ({ finishedAt: DateTime.makeUnsafe(at) }),
+                    }),
+                    open: open !== undefined,
+                    runbookFound,
+                  }
+                }),
+              { concurrency: 8 },
+            )
+            return { sessions: listed, more }
           }),
+
+          resumeSession: Effect.fn("Engine.resumeSession")(function* ({ session, replacing }) {
+            yield* personOnly("ResumeSession")
+            const replaced =
+              replacing === undefined || replacing === session
+                ? undefined
+                : { id: replacing, found: yield* lookup(replacing) }
+            const watch = replacedWatch(replacing)
+            const open = sessions.get(session)
+            if (open !== undefined)
+              return yield* replace({ _tag: "Opened", session: open.view() } as const, replaced)
+            // Taken in the step that checks it, as `openSession` takes a resume.
+            if (resuming.has(session) || deleting.has(session))
+              return yield* new UnknownSession({ session })
+            resuming.add(session)
+            return yield* Effect.gen(function* () {
+              const saved = yield* store.saved(session)
+              if (Option.isNone(saved)) return yield* new UnknownSession({ session })
+              const { runbook: file, name } = saved.value
+              const result = yield* load(file)
+              if (result._tag === "Invalid")
+                return {
+                  _tag: "Invalid",
+                  errors: result.errors,
+                  warnings: result.warnings,
+                } as const
+              return yield* replace(
+                yield* opened(file, result, saved, Option.none(), session, name, watch, "person"),
+                replaced,
+              )
+            }).pipe(Effect.ensuring(Effect.sync(() => resuming.delete(session))))
+          }),
+
           resetSession: Effect.fn("Engine.resetSession")(function* ({ session }) {
             yield* personOnly("ResetSession")
-            return yield* Effect.andThen(lookup(session), new UnknownSession({ session }))
+            const found = yield* lookup(session)
+            const file = found.summary().path
+            const result = yield* load(file)
+            if (result._tag === "Invalid")
+              return { _tag: "Invalid", errors: result.errors, warnings: result.warnings } as const
+            const id = yield* newSessionId
+            const name = yield* claimName(id)
+            const started = yield* Effect.ensuring(
+              opened(
+                file,
+                result,
+                Option.none(),
+                Option.none(),
+                id,
+                name,
+                replacedWatch(session),
+                "person",
+              ),
+              Effect.sync(() => claimed.delete(name)),
+            )
+            return yield* replace(started, { id: session, found })
           }),
+
           deleteSavedSession: Effect.fn("Engine.deleteSavedSession")(function* ({ session }) {
             yield* personOnly("DeleteSavedSession")
-            return yield* new UnknownSession({ session })
+            if (sessions.has(session) || resuming.has(session) || deleting.has(session))
+              return { _tag: "SessionOpen" } as const
+            deleting.add(session)
+            return yield* Effect.gen(function* () {
+              const row = yield* store.find(session)
+              if (Option.isNone(row)) return yield* new UnknownSession({ session })
+              const kept = yield* dropFolders(row.value.id)
+              if (kept !== undefined)
+                return { _tag: "NotTrashed", message: `The session was kept: ${kept}` } as const
+              yield* store.forget(row.value.id)
+              return { _tag: "Deleted" } as const
+            }).pipe(Effect.ensuring(Effect.sync(() => deleting.delete(session))))
           }),
 
           events: ({ session, after }) =>

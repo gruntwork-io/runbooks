@@ -16,7 +16,9 @@
  *   folder and credential provider state, by session id. At each start the
  *   engine drops, with their folders, the sessions retention names
  *   (`SessionStore.expired`): unused for `MAX_SESSION_AGE_MILLIS`, or past
- *   the `MAX_KEPT_SESSIONS` used last.
+ *   the `MAX_KEPT_SESSIONS` used last. A working folder it drops, as one
+ *   the person deletes, goes to the trash the entry point passes in
+ *   (`sessions/trash.ts`).
  *
  * It also gives the store of where agents reach the app (`AgentListener`),
  * which the engine serves and the app's listener sets (`agentAccess.ts`).
@@ -49,6 +51,7 @@ import type { GitHubClient } from "@runbooks/core/services/GitHubClient"
 import type { GitLabClient } from "@runbooks/core/services/GitLabClient"
 import type { ProcessSpawner } from "@runbooks/core/services/ProcessSpawner"
 import type { SessionCipher } from "@runbooks/core/services/SessionCipher"
+import type { Trash } from "@runbooks/core/services/Trash"
 import { SessionStore } from "@runbooks/core/sessionStore"
 import { SettingsStore } from "@runbooks/core/settings"
 import { ChildProcessSpawnerLive } from "@runbooks/platform-node/layers/ChildProcessSpawner"
@@ -97,6 +100,8 @@ export interface AppEngineOptions {
   readonly boilerplate: BoilerplateCli
   /** The vendored boilerplate WASM, from the CLI's release, which renders a single template in process. */
   readonly boilerplateWasm: BoilerplateWasm
+  /** Where a session's working folder goes when it is deleted: in the app, `appTrash`. None deletes it. */
+  readonly trash?: Layer.Layer<Trash>
 }
 
 /** The variable that asks an app that is not packaged for the fake credential providers. */
@@ -186,4 +191,5 @@ export const appEngine = (options: AppEngineOptions): Layer.Layer<EngineServed |
     ),
     Layer.provide(Layer.mergeAll(NodeFileSystemLive, ChildProcessSpawnerLive)),
     Layer.provideMerge(AgentListener.layer),
+    (engine) => (options.trash === undefined ? engine : Layer.provide(engine, options.trash)),
   )
