@@ -1,39 +1,44 @@
 /**
- * What the app's menu asks of the sessions. Each menu item calls one of
- * these functions, and the window does what it asks: the session's bar,
- * while a session is open, renames it; the Sessions dialog
+ * What the app's menus ask of the sessions, in one window. The window makes
+ * its own (`makeSessionRequests`, in App) and passes it down. Each menu item
+ * calls one of its functions, and the window does what it asks: the
+ * session's bar, while a session is open, renames it; the Sessions dialog
  * (`sessionsDialog.tsx`) lists the saved sessions, and starts the open one
- * over. With no session open, a rename or a reset does nothing.
+ * over. With no session open, a rename or a reset does nothing. Two
+ * windows' requests, as two Apps in one process have, don't reach each
+ * other.
  */
 import { makeListeners } from "../store.ts"
 
-const renames = makeListeners()
-const switches = makeListeners()
-const resets = makeListeners()
-
-/** File > Rename Session…: shows the session's name as a field to type a new one in, focused. */
-export function renameSession(): void {
-  renames.notify()
+export interface SessionRequests {
+  /** File > Rename Session…: shows the session's name as a field to type a new one in, focused. */
+  readonly renameSession: () => void
+  /** Calls `listener` at each `renameSession`, until the function it returns is called. */
+  readonly onRenameSession: (listener: () => void) => () => void
+  /** File > Switch Session…: opens the Sessions dialog, with or without a session open. */
+  readonly switchSession: () => void
+  /** Calls `listener` at each `switchSession`, until the function it returns is called. */
+  readonly onSwitchSession: (listener: () => void) => () => void
+  /**
+   * File > Reset Session: starts the open session's runbook over, in a new
+   * session in its place, asking first when a script is running in it.
+   */
+  readonly resetSession: () => void
+  /** Calls `listener` at each `resetSession`, until the function it returns is called. */
+  readonly onResetSession: (listener: () => void) => () => void
 }
 
-/** Calls `listener` at each `renameSession`, until the function it returns is called. */
-export const onRenameSession = (listener: () => void): (() => void) => renames.add(listener)
-
-/** File > Switch Session…: opens the Sessions dialog, with or without a session open. */
-export function switchSession(): void {
-  switches.notify()
+/** A window's requests, which reach only the listeners added to them. */
+export function makeSessionRequests(): SessionRequests {
+  const renames = makeListeners()
+  const switches = makeListeners()
+  const resets = makeListeners()
+  return {
+    renameSession: renames.notify,
+    onRenameSession: renames.add,
+    switchSession: switches.notify,
+    onSwitchSession: switches.add,
+    resetSession: resets.notify,
+    onResetSession: resets.add,
+  }
 }
-
-/** Calls `listener` at each `switchSession`, until the function it returns is called. */
-export const onSwitchSession = (listener: () => void): (() => void) => switches.add(listener)
-
-/**
- * File > Reset Session: starts the open session's runbook over, in a new
- * session in its place, asking first when a script is running in it.
- */
-export function resetSession(): void {
-  resets.notify()
-}
-
-/** Calls `listener` at each `resetSession`, until the function it returns is called. */
-export const onResetSession = (listener: () => void): (() => void) => resets.add(listener)

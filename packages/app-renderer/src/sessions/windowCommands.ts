@@ -3,16 +3,16 @@
  * "switchSession" opens the Sessions dialog (`switchSession`),
  * "renameSession" the session's name as a field (`renameSession`), and
  * "resetSession" starts the shown session's runbook over, asking first
- * while a script runs in it (`resetSession`). Main sends them from File >
- * Switch Session…, Rename Session… and Reset Session
- * (packages/app-main/src/sessions/menu.ts), and the window runs them by id
- * (`WindowCommands.run`). The palette doesn't list them.
+ * while a script runs in it (`resetSession`). Each asks the
+ * window whose commands they are (`CommandWindow.sessions`), and no other.
+ * Main sends them from File > Switch Session…, Rename Session… and Reset
+ * Session (packages/app-main/src/sessions/menu.ts), and the window runs
+ * them by id (`WindowCommands.run`). The palette doesn't list them.
  */
 import { History, Pencil, RotateCcw } from "lucide-react"
 import type { CommandSource } from "../palette/commands.ts"
-import { renameSession, resetSession, switchSession } from "./requests.ts"
 
-export const sessionCommands: CommandSource = () => [
+export const sessionCommands: CommandSource = ({ sessions }) => [
   {
     _tag: "Action",
     id: "switchSession",
@@ -20,7 +20,7 @@ export const sessionCommands: CommandSource = () => [
     label: "Switch Session…",
     icon: History,
     unlisted: true,
-    run: switchSession,
+    run: sessions.switchSession,
   },
   {
     _tag: "Action",
@@ -29,7 +29,7 @@ export const sessionCommands: CommandSource = () => [
     label: "Rename Session…",
     icon: Pencil,
     unlisted: true,
-    run: renameSession,
+    run: sessions.renameSession,
   },
   {
     _tag: "Action",
@@ -38,6 +38,6 @@ export const sessionCommands: CommandSource = () => [
     label: "Reset Session",
     icon: RotateCcw,
     unlisted: true,
-    run: resetSession,
+    run: sessions.resetSession,
   },
 ]

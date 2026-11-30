@@ -1,7 +1,7 @@
 /**
  * The saved sessions, as today's Sessions dialog has them
  * (web/src/components/layout/SessionsDialog.tsx). File > Switch Session…
- * (`switchSession`) opens it, and so does a new session's notice after a
+ * (`SessionRequests.switchSession`) opens it, and so does a new session's notice after a
  * finished one, with a session open or none:
  *
  * - Every saved session, grouped by runbook, the runbook the window shows
@@ -15,7 +15,8 @@
  * - Any session that isn't open can be deleted: its files go to the trash
  *   (`DeleteSavedSession`).
  *
- * File > Reset Session (`resetSession`), and a resumed session's notice,
+ * File > Reset Session (`SessionRequests.resetSession`), and a resumed
+ * session's notice,
  * start the session the window shows over, in a new session in its place
  * (`ResetSession`). A switch or a reset closes that session, which stops a
  * script running in it, so either asks first while the engine says one is.
@@ -34,7 +35,7 @@ import type {
 } from "@runbooks/core/protocol"
 import { Button } from "@runbooks/ui/button"
 import { ago } from "./ago.ts"
-import { onResetSession, onSwitchSession } from "./requests.ts"
+import type { SessionRequests } from "./requests.ts"
 import {
   deleting,
   groupByRunbook,
@@ -55,12 +56,15 @@ export function Sessions({
   engine,
   current,
   onOpened,
+  requests,
 }: {
   readonly engine: EngineClient
   /** The session the window shows, if any: a switch or a reset replaces it. */
   readonly current: SessionSummary | undefined
   /** Shows `session`, which the engine opened in place of `current`. */
   readonly onOpened: (session: SessionId) => void
+  /** The window's: what its menus ask of the sessions. */
+  readonly requests: SessionRequests
 }) {
   // Each time the dialog opens, it lists the sessions afresh: its list mounts.
   const [open, setOpen] = useState(false)
@@ -71,7 +75,7 @@ export function Sessions({
   // What answers once the dialog it was asked from closed is not shown.
   const asked = useRef(0)
 
-  useEffect(() => onSwitchSession(() => setOpen(true)), [])
+  useEffect(() => requests.onSwitchSession(() => setOpen(true)), [requests])
 
   const close = () => {
     asked.current += 1
@@ -120,7 +124,7 @@ export function Sessions({
     })
   }
 
-  useEffect(() => onResetSession(() => reset(false)))
+  useEffect(() => requests.onResetSession(() => reset(false)))
 
   return (
     <>

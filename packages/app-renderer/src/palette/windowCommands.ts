@@ -9,6 +9,7 @@ import { Effect } from "effect"
 import { createContext } from "react"
 import type { EngineClient, Settings } from "@runbooks/core/protocol"
 import { catchUnlessInterrupted, defectText } from "../defect.ts"
+import { makeSessionRequests, type SessionRequests } from "../sessions/requests.ts"
 import { followSettings, makeSettingsStore, type SettingsStore } from "../settings.ts"
 import { makeStore, type Store } from "../store.ts"
 import {
@@ -31,6 +32,8 @@ export interface WindowCommands {
   /** The open runbook's places. Absent while none is open. */
   readonly navigation: Store<Navigation | undefined>
   readonly setNavigation: (navigation: Navigation | undefined) => void
+  /** What the window's menus ask of its sessions, which reach no other window's. */
+  readonly sessions: SessionRequests
   /** What the window has now, for its commands. */
   readonly now: () => CommandWindow
   /** The window's commands, given what it has now. */
@@ -56,6 +59,7 @@ export function makeWindowCommands(
   const menu = makeStore(false)
   const settings = makeSettingsStore(undefined)
   const navigation = makeStore<Navigation | undefined>(undefined)
+  const sessions = makeSessionRequests()
   const now = (): CommandWindow => ({
     engine,
     settings: settings.get(),
@@ -79,6 +83,7 @@ export function makeWindowCommands(
     openMenu: () => menu.set(true),
     // Main opens it in the browser, and the window stays (main.ts's window open handler).
     openInBrowser: (url) => void globalThis.window.open(url),
+    sessions,
   })
   const commands = (window: CommandWindow) => commandsOf(window, sources)
   return {
@@ -89,6 +94,7 @@ export function makeWindowCommands(
     settings,
     navigation,
     setNavigation: navigation.set,
+    sessions,
     now,
     commands,
     run: (id) => {

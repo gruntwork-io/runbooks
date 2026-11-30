@@ -40,6 +40,7 @@ import {
 } from "@runbooks/core/protocol"
 import { find, findInPage } from "../find/commands.ts"
 import type { PageMoves } from "../pages.tsx"
+import type { SessionRequests } from "../sessions/requests.ts"
 import { sessionCommands } from "../sessions/windowCommands.ts"
 import type { Section } from "./sections.ts"
 import { shortcutOf } from "./shortcut.ts"
@@ -147,6 +148,8 @@ export interface CommandWindow {
   readonly openMenu: () => void
   /** Opens `url`, an http or https URL, in the browser. */
   readonly openInBrowser: (url: string) => void
+  /** What the window's menus ask of its sessions (sessions/requests.ts). */
+  readonly sessions: SessionRequests
 }
 
 /** A package's commands, as the window has them now. */

@@ -7,11 +7,11 @@
  *   when it was last used, when its runbook was finished in it if it was,
  *   and what it did not take back (`ResumeProblem`), which today's app
  *   does not say. Start new session starts the runbook over instead
- *   (`resetSession`).
+ *   (`onStartOver`).
  * - The engine started a new session in place of a finished one
  *   (`SessionView.previousFinished`): its name and when it was finished.
- *   Switch session… opens the Sessions dialog (`switchSession`), to go
- *   back to the finished one or another.
+ *   Switch session… opens the Sessions dialog (`onSwitch`), to go back to
+ *   the finished one or another.
  */
 import { DateTime } from "effect"
 import { Flag, History, X } from "lucide-react"
@@ -19,7 +19,6 @@ import type { ResumeProblem } from "@runbooks/core/protocol"
 import { Button } from "@runbooks/ui/button"
 import type { Opened } from "../live.ts"
 import { ago } from "./ago.ts"
-import { resetSession, switchSession } from "./requests.ts"
 
 const list = new Intl.ListFormat("en", { type: "conjunction" })
 
@@ -45,6 +44,8 @@ export function SessionNotice({
   opened,
   now,
   onDismiss,
+  onStartOver,
+  onSwitch,
 }: {
   /** The session's name now. */
   readonly name: string
@@ -52,6 +53,10 @@ export function SessionNotice({
   /** The time to say each time relative to, in milliseconds. */
   readonly now: number
   readonly onDismiss: () => void
+  /** Starts the runbook over, in a new session in this one's place: Reset Session's. */
+  readonly onStartOver: () => void
+  /** Opens the Sessions dialog: Switch Session…'s. */
+  readonly onSwitch: () => void
 }) {
   const { resumed, previousFinished, finished } = opened
   const when = (at: DateTime.Utc) => ago(DateTime.toEpochMillis(at), now)
@@ -78,7 +83,7 @@ export function SessionNotice({
             </ul>
           )}
         </div>
-        <Button variant="outline" size="sm" className="shrink-0" onClick={resetSession}>
+        <Button variant="outline" size="sm" className="shrink-0" onClick={onStartOver}>
           Start new session
         </Button>
         <Dismiss onDismiss={onDismiss} />
@@ -97,7 +102,7 @@ export function SessionNotice({
             saved.
           </p>
         </div>
-        <Button variant="outline" size="sm" className="shrink-0" onClick={switchSession}>
+        <Button variant="outline" size="sm" className="shrink-0" onClick={onSwitch}>
           Switch session…
         </Button>
         <Dismiss onDismiss={onDismiss} />

@@ -1,7 +1,7 @@
 /**
  * The session's name, as today's title bar has it (web/src/components/
  * layout/SessionName.tsx): a click on it, or File > Rename Session…
- * (`renameSession`), turns it into a field. Enter renames the session, and
+ * (`onRenameRequest`), turns it into a field. Enter renames the session, and
  * Escape or clicking elsewhere keeps the name. The field lowercases what is
  * typed, and says why a name is refused, in the engine's words
  * (`sessionNameProblem`) for one it can check itself.
@@ -16,7 +16,6 @@ import {
   sessionNameProblem,
 } from "@runbooks/core/protocol"
 import { catchUnlessInterrupted, failureLines } from "../defect.ts"
-import { onRenameSession } from "./requests.ts"
 
 const NOT_RENAMED = failureLines(", so the session keeps its name")
 
@@ -45,13 +44,16 @@ export function SessionName({
   engine,
   session,
   name,
+  onRenameRequest,
 }: {
   readonly engine: EngineClient
   readonly session: SessionId
   readonly name: string
+  /** Calls its listener at each File > Rename Session… (`SessionRequests.onRenameSession`). */
+  readonly onRenameRequest: (listener: () => void) => () => void
 }) {
   const [editing, setEditing] = useState(false)
-  useEffect(() => onRenameSession(() => setEditing(true)), [])
+  useEffect(() => onRenameRequest(() => setEditing(true)), [onRenameRequest])
   return editing ? (
     <NameField
       // A rename the engine says while the field is open starts it over.
@@ -105,9 +107,12 @@ function NameField({
       Effect.flatMap(renaming(engine, session, draft), (why) =>
         Effect.sync(() => {
           if (why === undefined) return onDone()
-          // The field kept the focus: saving makes it read-only, which keeps it.
           setProblem(why)
           setSaving(false)
+          // Saving makes the field read-only, which keeps the focus, unless
+          // the person clicked elsewhere meanwhile: it takes the focus back,
+          // as today's does, so what was refused can be typed over.
+          field.current?.focus()
         }),
       ),
     )
