@@ -1,10 +1,16 @@
 import { afterAll, afterEach, describe, expect, it } from "bun:test"
-import { Schema } from "effect"
-import { LIMITS, LogPage } from "@runbooks/core/protocol"
+import { Effect, Schema } from "effect"
+import { BlockView, LIMITS, LogPage, SessionId } from "@runbooks/core/protocol"
+import { makeEngineClient } from "../engine.ts"
+import { fails, fakeMain } from "../fakeMain.ts"
+import { makeLiveStore } from "../live.ts"
 import { installDom } from "../testDom.ts"
+import { makeRunLogStore } from "./runLog.ts"
 
 // A task's log view (logView.tsx), as the person reads, scrolls and jumps
-// through its log, in a jsdom page (testDom.ts). Today's log view's tests
+// through its log, in a jsdom page (testDom.ts). Its whole log comes from
+// the real store (runLog.ts), over a main that answers `GetBlock` from the
+// log a test holds. Today's log view's tests
 // (web/src/components/mdx/_shared/components/__tests__/ViewLogsSearch.test.tsx)
 // are its specification.
 
@@ -13,7 +19,12 @@ afterAll(uninstall)
 const { act, cleanup, fireEvent, render, screen } = await import("@testing-library/react")
 const { userEvent } = await import("@testing-library/user-event")
 const { LogView } = await import("./logView.tsx")
+const { RunLogContext } = await import("./runLog.ts")
 afterEach(cleanup)
+
+const SESSION = Schema.decodeSync(SessionId)("3fa85f64-5717-4562-b3fc-2c963f66afa6")
+// The id decodes normalized (blocks/core/contract.ts BlockId): apply_vpc.
+const BLOCK = Schema.decodeSync(BlockView.fields.block)("apply-vpc")
 
 /** A failed apply: three NAT gateway lines. */
 const APPLY = [
@@ -47,39 +58,149 @@ interface Shown {
   readonly write: (texts: string[], running?: boolean) => void
 }
 
-/** The log view of `texts`, as the frame draws it in a block, and runs `test`. */
-const withLog = async (
+/** A run's log as the engine holds it: every line it wrote, and the first it keeps. */
+interface Kept extends Run {
+  start: number
+}
+
+/**
+ * The log view of `texts`, as the frame draws it in a block, with the store
+ * of the page it is on, and runs `test`. `failure` fails every `GetBlock`,
+ * encoded (`fails`); `start` is the first line the session keeps.
+ */
+const withLog = (
   texts: string[],
   test: (shown: Shown) => Promise<void>,
-  { running = false }: { running?: boolean } = {},
+  {
+    running = false,
+    failure,
+    start = 0,
+  }: { running?: boolean; failure?: unknown; start?: number } = {},
 ) => {
-  const run: Run = { run: "run-1", texts }
-  const view = (isRunning: boolean) => (
-    <div className="block">
-      <LogView page={livePage(run)} running={isRunning} />
-    </div>
-  )
-  const { rerender } = render(view(running))
-  await test({
-    write: (next, isRunning = running) => {
-      run.texts = next
-      rerender(view(isRunning))
-    },
+  const run: Kept = { run: "run-1", texts, start }
+  const main = fakeMain((tag, payload) => {
+    if (tag !== "GetBlock") return undefined
+    if (failure !== undefined) return failure
+    const { logOffset = 0, logLimit = 200 } = payload as { logOffset?: number; logLimit?: number }
+    return {
+      block: BLOCK,
+      tag: "Example",
+      class: "task",
+      status: { _tag: "Idle" },
+      actions: ["run"],
+      outputs: {},
+      log: pageOf(run, Math.max(logOffset, run.start), logLimit),
+    }
   })
+  return Effect.runPromise(
+    Effect.scoped(
+      Effect.gen(function* () {
+        const engine = yield* makeEngineClient(main.bridge)
+        const live = makeLiveStore()
+        const store = makeRunLogStore(engine, SESSION, live)
+        const publish = () => {
+          const page = livePage(run)
+          live.set({
+            blocks: new Map([
+              [
+                BLOCK,
+                Schema.decodeUnknownSync(BlockView)({
+                  block: BLOCK,
+                  tag: "Example",
+                  class: "task",
+                  status: { _tag: "Idle" },
+                  actions: ["run"],
+                  outputs: {},
+                  log: page,
+                }),
+              ],
+            ]),
+          })
+          return page
+        }
+        const view = (isRunning: boolean) => (
+          <RunLogContext value={store}>
+            <button type="button">Elsewhere</button>
+            <div className="block">
+              <LogView block={BLOCK} page={publish()} running={isRunning} />
+            </div>
+          </RunLogContext>
+        )
+        const { rerender } = render(view(running))
+        yield* Effect.promise(() =>
+          test({
+            write: (next, isRunning = running) => {
+              run.texts = next
+              rerender(view(isRunning))
+            },
+          }),
+        )
+      }),
+    ),
+  )
+}
+
+/** Waits until `holds`, as the store reads the whole log on later turns. */
+const until = async (holds: () => boolean) => {
+  for (let i = 0; i < 100 && !holds(); i++)
+    await act(
+      () =>
+        new Promise<void>((resolve) => {
+          setTimeout(resolve, 10)
+        }),
+    )
+  expect(holds()).toBe(true)
 }
 
 const logBody = () => screen.getByRole("region", { name: "Log output" })
 const button = (name: string | RegExp) => screen.getByRole("button", { name })
 
 describe("a task's log", () => {
-  it("shows the run's lines as text, one to a line, and says which when it shows part of them", () =>
-    withLog(APPLY, async ({ write }) => {
-      expect(logBody().textContent).toBe(APPLY.map((line) => `${line}\n`).join(""))
-      expect(screen.queryByText(/^Lines /)).toBeNull()
-      write(Array.from({ length: 500 }, (_, n) => `line ${n}`))
-      expect(screen.getByText("Lines 301 to 500 of 500.")).toBeDefined()
+  const LINES = Array.from({ length: 500 }, (_, n) => `line ${n}`)
+
+  it("shows every line the session keeps of the run, not only the page the window follows", () =>
+    withLog(LINES, async () => {
+      // The window's page, until the store has read the rest.
       expect(logBody().textContent?.startsWith("line 300\n")).toBe(true)
+      await until(() => logBody().textContent === LINES.map((line) => `${line}\n`).join(""))
+      expect(screen.queryByText(/^Lines /)).toBeNull()
     }))
+
+  it("follows the run as it writes, a text node a line", () =>
+    withLog(
+      APPLY.slice(0, 2),
+      async ({ write }) => {
+        await until(() => logBody().textContent === `${APPLY[0]}\n${APPLY[1]}\n`)
+        write(APPLY)
+        await until(() => logBody().textContent === APPLY.map((line) => `${line}\n`).join(""))
+        const line = logBody().querySelector('[data-log-line="3"]')
+        expect(line?.firstChild?.textContent).toBe(APPLY[3])
+      },
+      { running: true },
+    ))
+
+  it("says which lines it shows when the session dropped the oldest", () =>
+    withLog(
+      LINES,
+      async () => {
+        await until(() => screen.queryByText("Lines 101 to 500 of 500.") !== null)
+        expect(logBody().textContent?.startsWith("line 100\n")).toBe(true)
+      },
+      { start: 100 },
+    ))
+
+  it("says when it can't read the whole log, and shows the page the window follows", () =>
+    withLog(
+      LINES,
+      async () => {
+        await until(() => screen.queryByText(/can't be read/) !== null)
+        expect(
+          screen.getByText("This runbook's session closed, so the whole log can't be read."),
+        ).toBeDefined()
+        expect(screen.getByText("Lines 301 to 500 of 500.")).toBeDefined()
+      },
+      { failure: fails({ _tag: "UnknownSession", session: SESSION }) },
+    ))
 })
 
 describe("a task's log's jump buttons", () => {

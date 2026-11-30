@@ -20,7 +20,7 @@ import type { LogPage } from "@runbooks/core/protocol"
 import { cn } from "@runbooks/ui/cn"
 
 /** Leaves the view's own words out of find in page, as today's FIND_IGNORE does. */
-const FIND_IGNORE = { "data-find-ignore": "" }
+export const FIND_IGNORE = { "data-find-ignore": "" }
 
 /** A view within this many pixels of its end counts as at its end, and follows new lines. */
 const END_SLACK = 32

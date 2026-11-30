@@ -1067,7 +1067,7 @@ function TaskView({
     <>
       <Actions buttons={buttonsFor(view?.actions ?? [], { ...LABELS.task, run })} act={act} />
       {view?.log === undefined ? null : (
-        <LogView page={view.log} running={view.status?._tag === "Running"} />
+        <LogView block={view.block} page={view.log} running={view.status?._tag === "Running"} />
       )}
       {view === undefined ? null : <Outputs outputs={view.outputs} />}
     </>

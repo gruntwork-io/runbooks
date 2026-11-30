@@ -603,7 +603,7 @@ cp "$REPO_FILES/config.yaml" "$GENERATED_FILES/"
 
 ## Viewing logs
 
-While a command runs, its output streams into the collapsible **View Logs** panel under the block. The panel's toolbar offers:
+While a command runs, its output streams into the collapsible **View Logs** panel under the block. The panel holds the last 10,000 lines of a run. When a run writes more, a note above the log says which lines it shows, such as "Lines 2001 to 12000 of 12000." The panel's toolbar offers:
 
 - **Copy prompt for LLM.** Copies a ready-to-paste prompt for an AI assistant. It names the block's ID and the runbook file, and ends with an instruction that matches the block's status. When the block has failed, for example, it asks the assistant to analyze the failure and suggest a fix.
 - **Search** the logs. Click the search button, or click into the logs and press **Cmd+F** on macOS, or **Ctrl+F** on Windows and Linux. The search covers the whole log, including lines that arrive while it's open, but not the timestamps. Its toggles match case (**Alt+C**), read the search as a regular expression (**Alt+R**), and show only the matching lines (**Alt+L**). Press **Enter** / **Shift+Enter** (or **Cmd/Ctrl+G** / **Shift+Cmd/Ctrl+G**) to move between matches, and **Esc** to close the search.
