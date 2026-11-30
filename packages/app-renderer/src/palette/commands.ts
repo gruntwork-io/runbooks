@@ -254,34 +254,45 @@ const navigationCommands: CommandSource = ({ navigation }) => {
 }
 
 /**
- * Find in page, while a runbook is open, as today's: Find in page…, which
- * opens the find bar as Cmd/Ctrl+F does (`find`), and the last row, which
- * finds what is typed (`findInPage`). A runbook is open while it publishes
- * its places.
+ * Find in page: Find in page…, which opens the find bar as Cmd/Ctrl+F
+ * does (`find`), and the last row, which finds what is typed
+ * (`findInPage`), listed while a runbook is open, as today's; a runbook is
+ * open while it publishes its places. Edit > Find…, Find Next and Find
+ * Previous run "find", "findNext" and "findPrevious" whatever is open, as
+ * the shortcuts do; the palette doesn't list the last two.
  */
-const findCommands: CommandSource = ({ navigation }) =>
-  navigation === undefined
-    ? []
-    : [
-        {
-          _tag: "Action",
-          id: "find",
-          group: "Navigate",
-          label: "Find in page…",
-          icon: SearchIcon,
-          keywords: ["search"],
-          shortcut: shortcutOf("F"),
-          run: () => find("open"),
-        },
-        {
-          _tag: "Search",
-          id: "findText",
-          icon: SearchIcon,
-          before: "Find",
-          after: "in page",
-          run: (text) => findInPage(text),
-        },
-      ]
+const findCommands: CommandSource = ({ navigation }) => {
+  const runbookOpen = navigation !== undefined
+  const moves = (["next", "previous"] as const).map((action): Action => ({
+    _tag: "Action",
+    id: `find${capitalized(action)}`,
+    group: "Navigate",
+    label: `Find ${capitalized(action)}`,
+    icon: SearchIcon,
+    unlisted: true,
+    run: () => find(action),
+  }))
+  const open: Action = {
+    _tag: "Action",
+    id: "find",
+    group: "Navigate",
+    label: "Find in page…",
+    icon: SearchIcon,
+    keywords: ["search"],
+    shortcut: shortcutOf("F"),
+    unlisted: !runbookOpen,
+    run: () => find("open"),
+  }
+  const typed: Search = {
+    _tag: "Search",
+    id: "findText",
+    icon: SearchIcon,
+    before: "Find",
+    after: "in page",
+    run: (text) => findInPage(text),
+  }
+  return runbookOpen ? [open, ...moves, typed] : [open, ...moves]
+}
 
 /** The theme, and instruction mode, which are settings. */
 const appearanceCommands: CommandSource = ({ settings, changeSettings }) => [
