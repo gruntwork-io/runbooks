@@ -174,7 +174,7 @@ describe("the MCP tools", () => {
       const listed = await call(mcp, "list_sessions", {})
       expect(listed.isError).toBe(false)
       expect(listed.structured).toEqual({
-        result: [{ session, name: "rb", path: RUNBOOK, blocks: 3 }],
+        result: [{ session, name: "rb", path: RUNBOOK, blocks: 3, openedBy: "person" }],
       })
       expect(JSON.parse(listed.text)).toEqual(listed.structured)
       expect(await call(mcp, "get_session", { session: "nope" })).toMatchObject({

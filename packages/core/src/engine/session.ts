@@ -1336,7 +1336,8 @@ function approvedAction(
 
 export interface Session {
   readonly id: SessionId
-  readonly summary: () => SessionSummary
+  /** Who opened it is the engine's to say (`SessionSummary.openedBy`). */
+  readonly summary: () => Omit<SessionSummary, "openedBy">
   readonly view: () => SessionView
   /** The document the session holds now, as a window renders it. It changes only as the session reloads. */
   readonly documentView: () => DocumentView

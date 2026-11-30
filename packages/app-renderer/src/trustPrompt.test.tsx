@@ -53,6 +53,7 @@ const session = Schema.decodeUnknownSync(SessionSummary)({
   name: "demo",
   path: RUNBOOK,
   blocks: 0,
+  openedBy: "person",
 })
 
 const placed = (fields: Record<string, unknown>) =>

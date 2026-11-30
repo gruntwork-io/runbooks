@@ -28,6 +28,7 @@ const session = Schema.decodeUnknownSync(SessionSummary)({
   name: "demo",
   path: RUNBOOK,
   blocks: 1,
+  openedBy: "person",
 })
 
 /** The runbook the page draws: one task, `deploy`. */
