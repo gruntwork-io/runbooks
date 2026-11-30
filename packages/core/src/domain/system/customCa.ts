@@ -2,7 +2,8 @@
  * The custom CA certificate: the file the `caBundleFile` setting names,
  * whose certificates Runbooks trusts besides the ones it already does, for
  * servers signed by a private CA. Reading it, as the Custom CA Certificate
- * dialog shows it (`GetCustomCa`) and as main trusts it.
+ * dialog shows it (`GetCustomCa`) and as main trusts it, and the variables
+ * that hand main's trust on to the processes runs start.
  *
  * Ported from today's src/domain/tls/customCa.ts and the reading half of
  * electron/main/custom-ca.ts, with today's sentences. node:crypto's
@@ -14,6 +15,7 @@ import { Effect } from "effect"
 import { errorMessage } from "../../errors/message.ts"
 import type { CaCertificateSummary, CustomCaView } from "../../engine/protocol.ts"
 import { FileSystem } from "../../services/FileSystem.ts"
+import { dedupePems } from "../tls/system-ca.ts"
 
 export type ParsedCustomCa =
   | {
@@ -127,3 +129,52 @@ export const customCaView = (
           ? { path: caBundleFile, certificates: parsed.certificates }
           : { path: caBundleFile, certificates: [], error: parsed.error },
       )
+
+// ---------------------------------------------------------------------------
+// Spawned processes
+// ---------------------------------------------------------------------------
+
+/**
+ * The variables that point a spawned process's TLS client at a CA bundle
+ * file, with what reads each. All but NODE_EXTRA_CA_CERTS replace the tool's
+ * own trust list, so the file they point at holds everything the app trusts
+ * (Node's bundled roots, the OS store) and the custom CA, never the custom
+ * CA alone.
+ *
+ * Go programs (OpenTofu, Terragrunt, gh, glab) read SSL_CERT_FILE on Linux,
+ * and on macOS and Windows from Go 1.27, where it replaces the OS trust store
+ * (GODEBUG x509sslcertoverrideplatform). Built with an older Go, they use the
+ * OS trust store alone there: OpenTofu 1.12 and earlier, for one. Those still
+ * read AWS_CA_BUNDLE for their S3 backend and AWS provider, and fetch git
+ * module sources with git.
+ */
+export const CA_BUNDLE_ENV_VARS = [
+  "NODE_EXTRA_CA_CERTS", // Node, added to its own roots
+  "SSL_CERT_FILE", // OpenSSL's default file (Python's ssl, Ruby); Go, see above
+  "GIT_SSL_CAINFO", // git over HTTPS; outranks http.sslCAInfo in git config
+  "CURL_CA_BUNDLE", // curl
+  "REQUESTS_CA_BUNDLE", // Python requests, which ignores SSL_CERT_FILE
+  "AWS_CA_BUNDLE", // AWS CLI and SDKs
+  "CLOUDSDK_CORE_CUSTOM_CA_CERTS_FILE", // gcloud
+] as const
+
+export type CaBundleEnvVar = (typeof CA_BUNDLE_ENV_VARS)[number]
+
+/** The CA bundle file CA_BUNDLE_ENV_VARS point at: `pems`, deduped, one after another. */
+export const caBundleText = (pems: ReadonlyArray<string>): string =>
+  `${dedupePems([...pems])
+    .map((pem) => pem.trim())
+    .join("\n")}\n`
+
+/**
+ * What to set CA_BUNDLE_ENV_VARS to: all of them to `bundlePath` while a
+ * custom CA is trusted, else back to `original`, the values the app started
+ * with (undefined: unset).
+ */
+export const caBundleEnv = (
+  bundlePath: string | undefined,
+  original: Readonly<Partial<Record<CaBundleEnvVar, string>>>,
+): Record<CaBundleEnvVar, string | undefined> =>
+  Object.fromEntries(
+    CA_BUNDLE_ENV_VARS.map((name) => [name, bundlePath ?? original[name]]),
+  ) as Record<CaBundleEnvVar, string | undefined>

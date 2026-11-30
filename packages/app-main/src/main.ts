@@ -59,10 +59,12 @@
  * SIGKILL the scripts mid-cleanup.
  */
 import path from "node:path"
+import tls from "node:tls"
 import { pathToFileURL } from "node:url"
 import {
   app,
   BrowserWindow,
+  dialog,
   nativeTheme,
   net,
   protocol,
@@ -119,9 +121,12 @@ import {
 } from "./runbookAssets.ts"
 import { PAGE_SCHEME } from "./schemes.ts"
 import { INSECURE_SESSION_KEY, insecureSessionKeyOn, safeStorageCipher } from "./sessionCipher.ts"
+import { serveAppCommands } from "./system/appCommands.ts"
 import { serveApplicationMenu } from "./system/applicationMenu.ts"
+import { chooseCustomCa, customCaMenu } from "./system/customCaChoice.ts"
 import { todaysUserDataFolder } from "./system/userData.ts"
 import { serveTheme, windowBackground } from "./system/theme.ts"
+import { BUNDLE_FILE, makeMainTrust, serveCustomCa } from "./system/trust.ts"
 import { appBoilerplate } from "./vendoredBoilerplate.ts"
 
 /** The repository's version, set by the build (electron.vite.app.config.ts). */
@@ -333,8 +338,27 @@ if (firstInstance)
       const devServerUrl = app.isPackaged ? undefined : process.env.ELECTRON_RENDERER_URL
       const devServer = devServerUrl === undefined ? undefined : new URL(devServerUrl)
       const page = devServer ?? APP_PAGE
+      // Before any TLS connection, and before the engine starts its runs.
+      const trust = makeMainTrust({
+        bundle: path.join(app.getPath("userData"), BUNDLE_FILE),
+        tls,
+        env: process.env,
+        log: (line) => console.warn(line),
+      })
       openEmbedSessions()
       const appWindow = openWindow(devServer)
+      /** The custom CA the settings name, trusted; and the app commands the window sends, run. */
+      const serveTrust = Effect.gen(function* () {
+        yield* serveCustomCa(trust, (line) => console.warn(line))
+        const run = yield* FiberSet.makeRuntimePromise<EngineServed | FileSystem>()
+        yield* serveAppCommands(
+          {
+            chooseCustomCa: () =>
+              void run(Effect.scoped(chooseCustomCa({ window: appWindow, dialog, trust }))),
+          },
+          (line) => console.error(line),
+        )
+      })
       engine = Effect.runFork(
         Effect.gen(function* () {
           // Listening before the page loads, so its first message is heard.
@@ -354,14 +378,17 @@ if (firstInstance)
           return yield* Effect.andThen(
             Effect.andThen(
               Effect.andThen(
-                Effect.andThen(serveRunbookAssets, serveTheme(nativeTheme)),
+                Effect.andThen(
+                  Effect.andThen(serveRunbookAssets, serveTheme(nativeTheme)),
+                  serveTrust,
+                ),
                 // The menu entries of every package with menu items go in `entries`.
                 serveApplicationMenu({
                   window: appWindow,
                   later: laterLaunches,
                   openInBrowser,
                   log: (line) => console.error(line),
-                  entries: [],
+                  entries: [...customCaMenu(process.platform)],
                 }),
               ),
               serveAgentAccess({
@@ -391,6 +418,7 @@ if (firstInstance)
                   legacySettings: todaysUserData,
                   appVersion: __RUNBOOKS_VERSION__,
                   processEnvironment,
+                  liveEnvironment: trust.runEnvironment,
                   fakeCredentials,
                   boilerplate: BOILERPLATE.cli,
                   boilerplateWasm: BOILERPLATE.wasm,

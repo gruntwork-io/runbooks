@@ -9,8 +9,10 @@ import { StrictMode } from "react"
 import { createRoot } from "react-dom/client"
 import { App } from "./app.tsx"
 import { makeEngineClient } from "./engine.ts"
+import { COMMAND_SOURCES } from "./palette/commands.ts"
 import { makeWindowCommands } from "./palette/windowCommands.ts"
 import { DARK_QUERY, followTheme } from "./system/colorScheme.ts"
+import { CustomCaDialog, customCaCommands, makeDialogOpener } from "./system/customCaDialog.tsx"
 
 /**
  * How long the window waits for its first theme before it renders anyway,
@@ -26,7 +28,10 @@ const client = Effect.runSync(
   Effect.flatMap(Scope.make(), (scope) => Scope.provide(makeEngineClient(window.engine), scope)),
 )
 
-const commands = makeWindowCommands(client)
+/** The Custom CA Certificate dialog, which the `customCa` window command opens. */
+const customCa = makeDialogOpener()
+
+const commands = makeWindowCommands(client, [...COMMAND_SOURCES, customCaCommands(customCa)])
 
 let rendered = false
 /** Renders the window, once. */
@@ -36,6 +41,7 @@ const render = () => {
   createRoot(root).render(
     <StrictMode>
       <App engine={client} commands={commands} />
+      <CustomCaDialog engine={client} opener={customCa} />
     </StrictMode>,
   )
 }

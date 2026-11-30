@@ -7,6 +7,9 @@ import { FileReadError } from "../../errors/index.ts"
 import { FileSystem } from "../../services/FileSystem.ts"
 import { testFileSystem } from "../../test-utils/TestFileSystem.ts"
 import {
+  CA_BUNDLE_ENV_VARS,
+  caBundleEnv,
+  caBundleText,
   customCaView,
   MAX_CUSTOM_CA_BYTES,
   parseCustomCa,
@@ -158,5 +161,28 @@ describe("pemCertificateBlocks", () => {
       LEAF.toString().trim(),
     ])
     expect(pemCertificateBlocks("")).toEqual([])
+  })
+})
+
+describe("caBundleText", () => {
+  it("joins the PEMs one per block, deduped, ending in a newline", () => {
+    const a = "-----BEGIN CERTIFICATE-----\nAAA\n-----END CERTIFICATE-----"
+    const b = "-----BEGIN CERTIFICATE-----\nBBB\n-----END CERTIFICATE-----"
+    expect(caBundleText([`${a}\n`, b, a])).toBe(`${a}\n${b}\n`)
+  })
+})
+
+describe("caBundleEnv", () => {
+  it("points every variable at the bundle while a custom CA is trusted", () => {
+    const env = caBundleEnv("/data/custom-ca-bundle.pem", { SSL_CERT_FILE: "/etc/corp.pem" })
+    expect(Object.keys(env)).toEqual([...CA_BUNDLE_ENV_VARS])
+    expect(new Set(Object.values(env))).toEqual(new Set(["/data/custom-ca-bundle.pem"]))
+  })
+
+  it("puts back the values the app started with, unsetting the rest", () => {
+    const env = caBundleEnv(undefined, { SSL_CERT_FILE: "/etc/corp.pem" })
+    expect(env.SSL_CERT_FILE).toBe("/etc/corp.pem")
+    expect(env.GIT_SSL_CAINFO).toBeUndefined()
+    expect(env.NODE_EXTRA_CA_CERTS).toBeUndefined()
   })
 })

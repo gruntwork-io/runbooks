@@ -9,8 +9,8 @@ Runbooks already trusts the CAs in your operating system's trust store. If your 
 
 ## Add a custom CA certificate
 
-1. Open **Custom CA Certificate…** from the **Menu** at the top right of the window, or type "certificate" in the command palette (<kbd>Cmd</kbd>/<kbd>Ctrl</kbd>+<kbd>K</kbd>). On macOS it is also in the **Runbooks** menu.
-2. Click **Choose File…** and pick the CA's certificate file.
+1. Open **Custom CA Certificate…** from the **Runbooks** menu on macOS, or the **Help** menu on Windows and Linux. It is also in the **Menu** at the top right of the window, and you can type "certificate" in the command palette (<kbd>Cmd</kbd>/<kbd>Ctrl</kbd>+<kbd>K</kbd>).
+2. Click **Choose File…** and pick the CA's certificate file. If the file has no certificate Runbooks can read, a message says why and nothing changes.
 3. Check the certificates the dialog lists. Each shows its subject, its issuer, when it expires and its SHA-256 fingerprint. Compare the fingerprint with the one your IT team publishes.
 
 The file can be PEM (`.pem`, `.crt`) with one or more certificates, such as a root CA and its intermediates, or a single DER certificate (`.cer`, the format Windows exports by default).

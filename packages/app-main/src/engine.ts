@@ -30,7 +30,7 @@
  * host and running neither CLI.
  */
 import path from "node:path"
-import { Layer } from "effect"
+import { type Effect, Layer } from "effect"
 import * as registry from "@runbooks/blocks"
 import { fakeScripts } from "@runbooks/blocks/fakes"
 import { fakeCredentialProviders } from "@runbooks/core/credential/fake"
@@ -80,6 +80,8 @@ export interface AppEngineOptions {
   readonly appVersion: string
   /** The app's process environment, read at the entry point. */
   readonly processEnvironment: Readonly<Record<string, string>>
+  /** What main sets over it later, read as each run starts (`EngineOptions.liveEnvironment`). */
+  readonly liveEnvironment?: Effect.Effect<Readonly<Record<string, string | undefined>>>
   /** Whether credential blocks sign in against the fake providers: `fakeCredentialsOn`. */
   readonly fakeCredentials: boolean
   /** What encrypts each saved session's payloads: in the app, `safeStorageCipher`. */
@@ -131,6 +133,7 @@ export const appEngine = (options: AppEngineOptions): Layer.Layer<EngineServed |
     workingFolders: path.join(options.userData, "v0", "sessions", "dirs"),
     stateFolders: path.join(options.userData, "v0", "sessions", "state"),
     processEnvironment: options.processEnvironment,
+    ...(options.liveEnvironment === undefined ? {} : { liveEnvironment: options.liveEnvironment }),
   }).pipe(
     Layer.provide(
       SettingsStore.importing(options.legacySettings).pipe(
