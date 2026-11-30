@@ -2,7 +2,8 @@
  * A log body, as today's log view's LogScroll draws one
  * (web/src/components/mdx/_shared/components/ViewLogs.tsx): a run's lines
  * on a dark box, each a text node of its own, which find in page reads.
- * It scrolls itself and keeps to its end as lines arrive while it is
+ * Its search's matches are painted over the text (`highlights.ts`), the
+ * current one as such, and marked along its right edge. It scrolls itself and keeps to its end as lines arrive while it is
  * there. Jump to top and Jump to bottom show when they would move it, as
  * Home and End do; while a run goes, the second counts the lines that
  * arrived since the person scrolled up.
@@ -18,6 +19,8 @@ import {
 } from "react"
 import type { LogPage } from "@runbooks/core/protocol"
 import { cn } from "@runbooks/ui/cn"
+import { clearLogMatches, paintLogMatches } from "./highlights.ts"
+import { type LogMatch, matchMarks } from "./logSearch.ts"
 
 /** Leaves the view's own words out of find in page, as today's FIND_IGNORE does. */
 export const FIND_IGNORE = { "data-find-ignore": "" }
@@ -34,6 +37,8 @@ export function LogBody({
   followingRef,
   page,
   running,
+  matches,
+  current,
 }: {
   readonly bodyRef: RefObject<HTMLPreElement | null>
   /** Whether new lines scroll the body to its end: until the person scrolls up. */
@@ -41,6 +46,9 @@ export function LogBody({
   readonly page: LogPage
   /** Whether the run goes on, which counts new lines and keeps jumps instant. */
   readonly running: boolean
+  /** The search's matches, in order, and the index of the current one. */
+  readonly matches: ReadonlyArray<LogMatch>
+  readonly current: number
 }) {
   const [showTop, setShowTop] = useState(false)
   const [showBottom, setShowBottom] = useState(false)
@@ -56,6 +64,35 @@ export function LogBody({
     const el = bodyRef.current
     if (el !== null && followingRef.current) el.scrollTop = el.scrollHeight
   }, [bodyRef, followingRef, page])
+
+  // Who painted this body's matches (`highlights.ts`).
+  const [owner] = useState(() => ({}))
+  useLayoutEffect(() => {
+    const el = bodyRef.current
+    if (el === null || matches.length === 0) {
+      clearLogMatches(owner)
+      return
+    }
+    const texts = new Map<number, Text>()
+    for (const line of el.querySelectorAll<HTMLElement>("[data-log-line]")) {
+      const text = line.firstChild
+      if (text instanceof Text) texts.set(Number(line.dataset["logLine"]), text)
+    }
+    const ranges = matches.map((match) => {
+      const text = texts.get(match.line)
+      if (text === undefined || match.end > text.length) return null
+      const range = document.createRange()
+      range.setStart(text, match.start)
+      range.setEnd(text, match.end)
+      return range
+    })
+    paintLogMatches(
+      owner,
+      ranges.filter((range) => range !== null),
+      ranges[current] ?? null,
+    )
+  }, [bodyRef, owner, page, matches, current])
+  useEffect(() => () => clearLogMatches(owner), [owner])
 
   /** Shows the jump buttons that would move the view, and counts new lines from when it left the end. */
   const updateControls = (el: HTMLElement) => {
@@ -104,6 +141,18 @@ export function LogBody({
 
   const whole = page.offset === 0 && page.lines.length === page.total
   const newLines = running && pausedAt !== null ? page.total - pausedAt.total : 0
+  const edge =
+    matches.length > 0
+      ? matchMarks(
+          matches.map((match) => ({ ...match, line: match.line - page.offset })),
+          page.lines.length,
+        )
+      : []
+  const currentMatch = matches[current]
+  const currentEdge =
+    currentMatch !== undefined && edge.length > 0
+      ? (currentMatch.line - page.offset + 0.5) / page.lines.length
+      : undefined
 
   return (
     <>
@@ -149,6 +198,26 @@ export function LogBody({
             </span>
           ))}
         </pre>
+        {edge.length === 0 ? null : (
+          <div
+            aria-hidden="true"
+            className="pointer-events-none absolute top-0.5 right-0.5 bottom-0.5 w-2"
+          >
+            {edge.map((mark) => (
+              <span
+                key={mark}
+                className="absolute right-0 -mt-px h-0.5 w-1.5 rounded-[1px] bg-yellow-300/90"
+                style={{ top: `${mark * 100}%` }}
+              />
+            ))}
+            {currentEdge === undefined ? null : (
+              <span
+                className="absolute right-0 -mt-0.5 h-1 w-1.5 rounded-[1px] bg-orange-400"
+                style={{ top: `${currentEdge * 100}%` }}
+              />
+            )}
+          </div>
+        )}
         <div className="absolute right-4 bottom-3 flex flex-col items-end gap-1.5" {...FIND_IGNORE}>
           {showTop ? (
             <JumpButton label="Jump to top" shortcut="Home" onClick={() => jump("top")}>

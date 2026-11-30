@@ -4,6 +4,7 @@ import {
   findLogMatches,
   type LogMatch,
   matchAtOrAfter,
+  matchMarks,
   MAX_MATCHES,
   queryPattern,
   startMatch,
@@ -127,5 +128,27 @@ describe("startMatch", () => {
 
   it("has no start without matches", () => {
     expect(startMatch([], { first: 0, last: 10 })).toBe(-1)
+  })
+})
+
+describe("matchMarks", () => {
+  it("places each match's line as a fraction of the log", () => {
+    expect(matchMarks([{ line: 0, start: 0, end: 1 }], 2, 100)).toEqual([0.25])
+  })
+
+  it("merges matches too close together to tell apart", () => {
+    const matches: LogMatch[] = Array.from({ length: 1000 }, (_, line) => ({
+      line,
+      start: 0,
+      end: 1,
+    }))
+    const marks = matchMarks(matches, 1000, 200)
+    expect(marks.length).toBeLessThanOrEqual(201)
+    expect(marks[0]).toBe(0)
+    expect(marks.at(-1)).toBe(1)
+  })
+
+  it("has no marks for an empty log", () => {
+    expect(matchMarks([], 0)).toEqual([])
   })
 })
