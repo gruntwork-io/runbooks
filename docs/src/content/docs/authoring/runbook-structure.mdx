@@ -174,7 +174,7 @@ Reference files relative to the runbook's folder:
 
 A script `path` on a `<Command>`, `<Check>` or `<Finish>` block must stay inside the runbook's folder: a path with a `..` segment fails.
 
-These paths are for block props. A script itself starts in the [session's directory](/commands/sessions/), not in the runbook's folder, so it can't use them to find files next to the runbook. See [Execution context](/authoring/blocks/command/#execution-context).
+These paths are for block props. A script itself starts elsewhere, so it can't use them to find files next to the runbook. See [Where scripts start](#where-scripts-start).
 
 Asset paths must start with `./assets/`. Runbooks loads them from the runbook's `assets/` folder when they appear in markdown image syntax, including in a block prop that supports inline markdown such as `title` or `description`, or in one of these tag attributes:
 
@@ -193,3 +193,19 @@ Video and audio are read from the file as they play, and you can seek anywhere i
 `assets/` must be a real folder, not a symlink. If `assets` is a symlink, Runbooks serves nothing from it and every asset fails to load, even when the symlink points inside the runbook's folder. Otherwise `assets -> .` would serve `runbook.mdx` and its scripts to any page the runbook embeds. Symlinks inside `assets/` work when they point to files inside `assets/`.
 
 The [`<Iframe>`](/authoring/blocks/iframe/) block's `src` also takes a `./assets/` path.
+
+### Where scripts start
+
+Every `<Command>`, `<Check>` or `<Finish>` script starts in the [session's directory](/commands/sessions/), not in the runbook's folder. A block that names a repository with `repository` starts in that repository instead.
+
+A `cd` lasts until its own script ends. The next block starts in the same place again:
+
+```mdx
+<Command id="change-workdir" command="cd /tmp" />
+
+<Check id="verify-workdir" command='test "$(pwd)" != /tmp' />
+```
+
+`verify-workdir` succeeds. To work in another folder, `cd` to it in each script that needs it, or name a repository in the block's `repository`. Earlier versions of Runbooks moved every later script with a `cd`. See [Migrating](/authoring/migrating/).
+
+No environment variable names the runbook's folder, so a script can't call another script that ships with the runbook. Give each script file its own block with `path`. See [Execution context](/authoring/blocks/command/#execution-context) for what else a script runs with.
