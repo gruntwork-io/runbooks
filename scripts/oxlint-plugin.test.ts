@@ -7,7 +7,7 @@ import { describe, expect, it } from "bun:test"
 import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import path from "node:path"
-import plugin from "./oxlint-plugin.ts"
+import plugin, { THROWING_CALLS, THROWING_NEWS } from "./oxlint-plugin.ts"
 import { PACKAGES } from "./packages.ts"
 
 const REPO = path.resolve(import.meta.dirname, "..")
@@ -531,6 +531,56 @@ describe("no-throw-in-blocks", () => {
     expect(found[1]?.message).toStartWith("JSON.parse throws on a bad value.")
     expect(found[2]?.message).toStartWith("URL throws on a bad value.")
     expect(found[9]?.message).toStartWith("die ends the Effect with a defect")
+  })
+
+  // Review of #1091 at 4afcb09d: dropping encodeURI from THROWING_CALLS
+  // left this file green, and nothing probed JSON["parse"]. Each global here
+  // and in the plugin's sets is probed, so one dropped from a set fails,
+  // and so does one added to a set and not here.
+  it("reports each global that throws on a bad value, called or constructed, and JSON.parse in each form", () => {
+    const called = [
+      "BigInt",
+      "RegExp",
+      "decodeURI",
+      "decodeURIComponent",
+      "encodeURI",
+      "encodeURIComponent",
+    ]
+    const constructed = ["RegExp", "URL"]
+    /** Each probe: what it uses, the line that uses it, and the name its finding gives. */
+    const probes: ReadonlyArray<readonly [use: string, line: string, name: string]> = [
+      ...[...new Set([...called, ...THROWING_CALLS])].map(
+        (name, i) => [`${name}()`, `export const c${i} = (x: string) => ${name}(x)`, name] as const,
+      ),
+      ...[...new Set([...constructed, ...THROWING_NEWS])].map(
+        (name, i) =>
+          [`new ${name}()`, `export const n${i} = (x: string) => new ${name}(x)`, name] as const,
+      ),
+      ["JSON.parse", "export const j = (x: string) => JSON.parse(x)", "JSON.parse"],
+      ['JSON["parse"]', 'export const k = (x: string) => JSON["parse"](x)', "JSON.parse"],
+      ["JSON?.parse", "export const o = (x: string) => JSON?.parse(x)", "JSON.parse"],
+      ["{ parse } = JSON", "export const { parse } = JSON", "JSON.parse"],
+      ["({ parse: p } = JSON)", "let p\n;({ parse: p } = JSON)", "JSON.parse"],
+    ]
+    const lines = probes.flatMap(([use, line]) => line.split("\n").map(() => use))
+    const found = lint({
+      "blocks/command/block.ts": probes.map(([, line]) => line).join("\n"),
+    }).filter((f) => f.rule === "no-throw-in-blocks")
+    expect(
+      found.map((f) => {
+        const use = lines[f.line - 1] ?? ""
+        const name = probes.find(([probe]) => probe === use)?.[2]
+        return f.message.startsWith(`${name} throws on a bad value.`) ? use : `${use}: ${f.message}`
+      }),
+    ).toEqual([
+      ...called.map((name) => `${name}()`),
+      ...constructed.map((name) => `new ${name}()`),
+      "JSON.parse",
+      'JSON["parse"]',
+      "JSON?.parse",
+      "{ parse } = JSON",
+      "({ parse: p } = JSON)",
+    ])
   })
 })
 
