@@ -4,10 +4,13 @@
  * the command line names before it answers the page
  * (packages/app-main/src/launch.ts), so `ListSessions` finds it. A later
  * launch's runbook opens while the page is up, and main then reloads it.
+ * Agent access shows over either (agentAccess/).
  */
 import { Effect } from "effect"
 import { useEffect, useState } from "react"
 import type { DocumentView, EngineClient, SessionSummary, Settings } from "@runbooks/core/protocol"
+import { AgentAccess } from "./agentAccess/agentAccess.tsx"
+import { agentAccessOf } from "./agentAccess/control.ts"
 import { FollowingContext, followingOf } from "./following.ts"
 import { catchUnlessInterrupted, failureLines } from "./defect.ts"
 import { FindBar } from "./find/findBar.tsx"
@@ -54,6 +57,7 @@ export const ask = (engine: EngineClient): Effect.Effect<Shown> =>
 
 export function App({ engine }: { readonly engine: EngineClient }) {
   const [shown, setShown] = useState<Shown>({ _tag: "Asking" })
+  const [agentAccess] = useState(() => agentAccessOf(engine))
   useEffect(() => {
     const fiber = Effect.runFork(
       Effect.flatMap(ask(engine), (next) => Effect.sync(() => setShown(next))),
@@ -69,6 +73,7 @@ export function App({ engine }: { readonly engine: EngineClient }) {
         <Content engine={engine} shown={shown} />
       </main>
       <FindBar />
+      <AgentAccess control={agentAccess} />
     </div>
   )
 }

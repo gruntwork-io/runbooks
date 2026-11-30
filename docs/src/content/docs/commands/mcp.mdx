@@ -13,7 +13,11 @@ An agent runs blocks with your credentials, exactly as if you clicked **Run**. A
 
 ## Turn it on
 
-Agent access is off by default, and the window has no switch for it yet. To turn it on, quit the app, add `"agentAccess": true` under `settings` in its settings file, and start the app again:
+Agent access is off by default. The **AI Agent Access** dialog turns it on and off: check **Allow AI agents to connect**. Its other switch, **Ask me before an agent runs a block or uses a login**, is `confirmAgentRuns`, which is on by default (see [Approve what an agent asks](#approve-what-an-agent-asks)). A change shows once the app has saved it to its settings file; when it can't save it, the dialog says why, and the setting stays as it was.
+
+While agent access is on, the window says so at its bottom left: **AI agent access is on**. Click it to open the dialog, or click its **×** to turn agent access off.
+
+The menu has no **AI Agent Access…** item yet, so the dialog opens only from that indicator, and the first time takes the settings file. Quit the app, add `"agentAccess": true` under `settings` in its settings file, and start the app again:
 
 ```json
 { "version": 1, "settings": { "agentAccess": true } }
@@ -34,11 +38,11 @@ While it's on, the app serves MCP over Streamable HTTP at `http://127.0.0.1:4782
 - **Only small requests.** It refuses a request over 4 MiB.
 - **Off ends it.** When agent access goes off, the app stops listening and ends the calls in flight, and the engine refuses every command an agent sends.
 
-If another program holds the port, the app says so on its standard error and serves no agent.
+The dialog shows the URL agents reach, with the command and the configuration that connect Claude Code (see [Connect Claude Code](#connect-claude-code)). It never shows the token. If another program holds the port, the dialog says why the app can't listen, the indicator says no agent can reach the app, and the app serves no agent. Once the port is free, turn agent access off and on again, or start the app again.
 
 ## Approve what an agent asks
 
-With `confirmAgentRuns` on, which is the default, two kinds of request wait for you: a run an agent asks for, and a sign-in block's action that uses or forgets a login (`Confirm`, `SignIn`, `SignOut`, and `ChooseTarget` once signed in). The block shows what the agent asks, with **Approve** and **Deny**. Approving starts it, as if you had pressed the block's button. Denying starts nothing. Submitting a form, and the actions that use no login, don't wait.
+With `confirmAgentRuns` on, which is the default and the dialog's **Ask me before an agent runs a block or uses a login**, two kinds of request wait for you: a run an agent asks for, and a sign-in block's action that uses or forgets a login (`Confirm`, `SignIn`, `SignOut`, and `ChooseTarget` once signed in). The block shows what the agent asks, with **Approve** and **Deny**. Approving starts it, as if you had pressed the block's button. Denying starts nothing. Submitting a form, and the actions that use no login, don't wait.
 
 The tool answers at once with `AwaitingApproval` and the request's id. The agent follows it with `wait_for_block`, which waits through the approval, or `read_events`, whose `ApprovalResolved` event says whether it was approved. A request has no time limit. It goes, unapproved, when what it was asked against changes: the runbook, the block's run, the values the run reads, or the sign-in block's state. It also goes when the agent cancels or resets the block, when agent access goes off, and when the session closes. In [instruction mode](/intro/instruction-mode/), which runs nothing, the block offers only **Deny**.
 
@@ -66,7 +70,7 @@ Any MCP client that speaks Streamable HTTP and can send a header can connect to 
 claude mcp add --transport http runbooks http://127.0.0.1:47821/mcp --header "Authorization: Bearer <token>"
 ```
 
-The token changes each time the app starts, so a server added this way stops working at the next launch. To stay connected across launches, add the server to `.mcp.json` or `~/.claude.json` with a [`headersHelper`](https://code.claude.com/docs/en/mcp) that reads the current token from the headers file:
+The token changes each time the app starts, so a server added this way stops working at the next launch. To stay connected across launches, add the server to `.mcp.json` or `~/.claude.json` with a [`headersHelper`](https://code.claude.com/docs/en/mcp) that reads the current token from the headers file. The **AI Agent Access** dialog shows this configuration with the app's own URL and headers file:
 
 ```json
 {
@@ -114,7 +118,9 @@ No tool shows a sensitive value: a form field marked `sensitive`, a sensitive ou
 
 ## Limitations
 
-- **No switch or indicator in the window.** Agent access is turned on in the settings file, and the window doesn't show that an agent is connected.
+- **No menu item.** The **AI Agent Access** dialog opens only from the indicator, which shows while agent access is on, so turning it on the first time takes the settings file.
+- **On, not connected.** The indicator shows that agent access is on, not that an agent is connected or what it last did.
+- **No copy buttons.** Select the command or the configuration in the dialog to copy it.
 - **Cancelling over HTTP.** A client that cancels a call with the 2025 protocol's cancel notification, and keeps the call's request open, doesn't stop it in the app, so a wait runs until its timeout. `runbooks mcp --app` cancels a call by ending its request, which does.
 - **Instruction mode.** While [instruction mode](/intro/instruction-mode/) is on, blocks show instructions and run nothing.
 
