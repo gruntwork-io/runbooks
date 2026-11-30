@@ -7,9 +7,9 @@
  * window whose commands they are (`CommandWindow.sessions`), and no other.
  * Main sends them from File > Switch Session…, Rename Session… and Reset
  * Session (packages/app-main/src/sessions/menu.ts), and the window runs
- * them by id (`WindowCommands.run`). The Header menu lists them, as
- * today's does (web/src/components/layout/Header.tsx), in its words, and
- * the palette doesn't. A rename and a reset need a runbook open, so with
+ * them by id (`WindowCommands.run`). The Header menu lists them in its
+ * Session section, as today's does (web/src/components/layout/Header.tsx),
+ * in its words, and the palette doesn't. A rename and a reset need a runbook open, so with
  * none they are disabled, and the menus run neither.
  */
 import { History, Pencil, RotateCcw } from "lucide-react"
@@ -26,7 +26,7 @@ export const sessionCommands: CommandSource = ({ sessions, navigation }) => {
       label: "Switch Session…",
       icon: History,
       unlisted: true,
-      headerMenu: true,
+      headerMenu: "Session",
       run: sessions.switchSession,
     },
     {
@@ -36,7 +36,7 @@ export const sessionCommands: CommandSource = ({ sessions, navigation }) => {
       label: "Rename Session",
       icon: Pencil,
       unlisted: true,
-      headerMenu: true,
+      headerMenu: "Session",
       disabled: noRunbook,
       run: sessions.renameSession,
     },
@@ -47,7 +47,7 @@ export const sessionCommands: CommandSource = ({ sessions, navigation }) => {
       label: "Reset Session",
       icon: RotateCcw,
       unlisted: true,
-      headerMenu: true,
+      headerMenu: "Session",
       disabled: noRunbook,
       run: sessions.resetSession,
     },

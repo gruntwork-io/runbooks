@@ -2,8 +2,8 @@
  * The Header menu, as today's app draws it at the header's right
  * (Header.tsx): Command Palette… first, as the one place on Windows and
  * Linux, whose menu bar is hidden, that shows the palette's shortcut; then
- * each action of the window's commands that is `headerMenu`, by group;
- * then the theme and instruction mode, which are settings the engine keeps
+ * each action of the window's commands that names a Header menu section
+ * (`headerMenu`), by section, in the menu's order; then the theme and instruction mode, which are settings the engine keeps
  * (`ChangeSettings`). An item runs once the menu has closed. The
  * Preferences… menu item opens it.
  *
@@ -24,7 +24,7 @@ import {
   DropdownMenuShortcut,
   DropdownMenuTrigger,
 } from "@runbooks/ui/dropdown-menu"
-import { type Action, COMMAND_GROUPS, INSTRUCTION_MODE_NAME, THEMES } from "./commands.ts"
+import { type Action, HEADER_MENU_SECTIONS, INSTRUCTION_MODE_NAME, THEMES } from "./commands.ts"
 import { shortcutOf } from "./shortcut.ts"
 import type { WindowCommands } from "./windowCommands.ts"
 
@@ -40,7 +40,7 @@ export function HeaderMenu({ commands }: { readonly commands: WindowCommands }) 
   const actions = commands
     .commands(now)
     .filter(
-      (command): command is Action => command._tag === "Action" && command.headerMenu === true,
+      (command): command is Action => command._tag === "Action" && command.headerMenu !== undefined,
     )
   return (
     <DropdownMenu modal={false} open={open} onOpenChange={commands.setMenu}>
@@ -72,13 +72,13 @@ export function HeaderMenu({ commands }: { readonly commands: WindowCommands }) 
           Command Palette…
           <DropdownMenuShortcut>{shortcutOf("K")}</DropdownMenuShortcut>
         </DropdownMenuItem>
-        {COMMAND_GROUPS.flatMap((group) => {
-          const inGroup = actions.filter((action) => action.group === group)
-          return inGroup.length === 0
+        {HEADER_MENU_SECTIONS.flatMap((section) => {
+          const inSection = actions.filter((action) => action.headerMenu === section)
+          return inSection.length === 0
             ? []
             : [
-                <DropdownMenuSeparator key={group} />,
-                ...inGroup.map(({ id, label, icon: Icon, shortcut, disabled, run }) => (
+                <DropdownMenuSeparator key={section} />,
+                ...inSection.map(({ id, label, icon: Icon, shortcut, disabled, run }) => (
                   <DropdownMenuItem
                     key={id}
                     disabled={disabled === true}

@@ -70,24 +70,24 @@ describe("the sessions package's window commands", () => {
     expect(heard).toEqual(["switch"])
   })
 
-  it("are the Header menu's, as today's: Switch Session… always, Rename Session and Reset Session while a runbook is open", () => {
+  it("are the Header menu's Session section, as today's: Switch Session… always, Rename Session and Reset Session while a runbook is open", () => {
     const listed = (commands: ReturnType<typeof windowCommands>) =>
       commands
         .commands(commands.now())
         .flatMap((command) =>
-          command._tag === "Action" && command.headerMenu === true
-            ? [[command.label, command.group, command.disabled === true]]
+          command._tag === "Action" && command.headerMenu !== undefined
+            ? [[command.label, command.headerMenu, command.disabled === true]]
             : [],
         )
     expect(listed(windowCommands())).toEqual([
-      ["Switch Session…", "Runbook", false],
-      ["Rename Session", "Runbook", true],
-      ["Reset Session", "Runbook", true],
+      ["Switch Session…", "Session", false],
+      ["Rename Session", "Session", true],
+      ["Reset Session", "Session", true],
     ])
     expect(listed(withRunbook())).toEqual([
-      ["Switch Session…", "Runbook", false],
-      ["Rename Session", "Runbook", false],
-      ["Reset Session", "Runbook", false],
+      ["Switch Session…", "Session", false],
+      ["Rename Session", "Session", false],
+      ["Reset Session", "Session", false],
     ])
   })
 
