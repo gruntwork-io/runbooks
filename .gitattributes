@@ -2,3 +2,4 @@
 # text. Stored LF in every checkout, including Windows ones with
 # core.autocrlf; renderWindowsLauncher gives the batch file its CRLF endings.
 electron/main/cli-launcher/* text eol=lf
+packages/app-main/src/system/cli-launcher/* text eol=lf

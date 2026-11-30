@@ -459,14 +459,15 @@ describe("the window commands main sends", () => {
     await windowOver(main)
     await send(main, "find")
     await waitFor(() => expect(globalThis.document.activeElement).toBe(findBox()))
-    // The welcome screen's heading, its line and the command it shows.
+    // The welcome screen's heading, its line, the command it shows, and
+    // its Open Runbook and Install command line tool buttons.
     await user.keyboard("runbook")
-    await waitFor(() => expect(findStatus()).toBe("1 of 6"))
+    await waitFor(() => expect(findStatus()).toBe("1 of 10"))
     await send(main, "findNext")
-    await waitFor(() => expect(findStatus()).toBe("2 of 6"))
+    await waitFor(() => expect(findStatus()).toBe("2 of 10"))
     await send(main, "findPrevious")
     await send(main, "findPrevious")
-    await waitFor(() => expect(findStatus()).toBe("6 of 6"))
+    await waitFor(() => expect(findStatus()).toBe("10 of 10"))
   })
 })
 

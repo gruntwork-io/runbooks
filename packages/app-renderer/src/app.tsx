@@ -119,7 +119,7 @@ function Content({ engine, shown }: { readonly engine: EngineClient; readonly sh
     case "Asking":
       return <p className="asking">Asking the engine.</p>
     case "Welcome":
-      return <Welcome />
+      return <Welcome engine={engine} />
     case "Runbook":
       return (
         <Followed

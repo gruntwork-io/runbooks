@@ -23,7 +23,7 @@ const until = (holds: () => boolean) =>
   })
 
 describe("the app commands the window sends", () => {
-  it("runs each one's action in order, and logs one with no action or whose action throws, running the next", async () => {
+  it("runs each one's action in order, and logs one whose action throws, running the next", async () => {
     const ran: string[] = []
     const logged: string[] = []
     await Effect.runPromise(
@@ -34,6 +34,8 @@ describe("the app commands the window sends", () => {
             openRunbook: () => {
               throw new Error("no window")
             },
+            installCli: () => ran.push("installCli"),
+            uninstallCli: () => ran.push("uninstallCli"),
           },
           (line) => logged.push(line),
         )
@@ -44,9 +46,14 @@ describe("the app commands the window sends", () => {
           yield* Effect.sleep(5)
         }
         ran.length = 0
-        for (const command of ["openRunbook", "installCli", "chooseCustomCa"] as const)
+        for (const command of [
+          "openRunbook",
+          "installCli",
+          "uninstallCli",
+          "chooseCustomCa",
+        ] as const)
           yield* page.SendAppCommand({ command })
-        yield* until(() => ran.length === 1)
+        yield* until(() => ran.length === 3)
       }).pipe(
         Effect.scoped,
         Effect.provide(
@@ -67,10 +74,7 @@ describe("the app commands the window sends", () => {
         ),
       ),
     )
-    expect(ran).toEqual(["chooseCustomCa"])
-    expect(logged).toEqual([
-      "Main could not run openRunbook: Error: no window",
-      "Main has nothing to run for installCli yet.",
-    ])
+    expect(ran).toEqual(["installCli", "uninstallCli", "chooseCustomCa"])
+    expect(logged).toEqual(["Main could not run openRunbook: Error: no window"])
   })
 })

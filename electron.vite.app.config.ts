@@ -49,6 +49,11 @@ export default defineConfig({
           // file's name beside its own (BoilerplateWasm.worker).
           wasmWorker: path.join(ROOT, "packages/platform-node/src/layers/wasmWorker.ts"),
         },
+        // Bundles the templates of the installed `runbooks` launchers
+        // (packages/app-main/src/system/cli-launcher/), which main imports
+        // `with { type: "text" }`, as strings, as Bun does natively for
+        // `bun test`. Rolldown ignores the import attribute itself.
+        moduleTypes: { ".sh": "text", ".cmd": "text" },
       },
     },
   },

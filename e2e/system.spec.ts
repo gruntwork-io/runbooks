@@ -7,7 +7,14 @@
  * Ported:
  *
  * - File > Open Runbook…, View > Reload and File > Close Runbook, as
- *   today's: one runbook in the window, and the welcome screen after.
+ *   today's: one runbook in the window, and the welcome screen after. The
+ *   welcome screen's Open Runbook runs the same action.
+ * - Installing the `runbooks` command, from the welcome screen's button and
+ *   the menu's item: a development build can't, and nothing is written.
+ *   The welcome screen's button runs the menu's action (the `installCli`
+ *   app command), so it says why in the same error box, not in the window
+ *   as today's does. The command palette's command is the palette
+ *   package's, and is checked once it has it.
  * - Help > Report Issue, as today's.
  * - The updater: an unpackaged build never asks the release feed, as
  *   today's. The rebuilt app has no updater yet.
@@ -16,8 +23,6 @@
  *
  * Not ported yet, each for the part it waits on:
  *
- * - Installing the `runbooks` command: the CLI install part, the welcome
- *   screen's button, and the command palette.
  * - File > Open from URL…, Switch Session… and Rename Session…: the
  *   sessions package's actions, which their window commands run.
  * - A desktop launch's scripts get the login shell profile's variables and
@@ -31,6 +36,10 @@ import path from "node:path"
 import type { ElectronApplication, Page, TestInfo } from "@playwright/test"
 import { readFromMain, runInMain } from "../electron/e2e/main-process.ts"
 import { expect, test, trust } from "./fixtures.ts"
+
+/** Where the docs say the command is installed on macOS and Linux. */
+const UNIX_LAUNCHER_PATH = "/usr/local/bin/runbooks"
+const INSTALL_CLI = "Install 'runbooks' command in PATH"
 
 const ISSUES_URL = "https://github.com/gruntwork-io/runbooks/issues"
 const DOCS_URL = "https://runbooks.gruntwork.io/"
@@ -103,6 +112,90 @@ async function recordOpened(app: ElectronApplication): Promise<() => Promise<str
     readFromMain(app, () => [...(Reflect.get(globalThis, "opened") as string[])], undefined)
 }
 
+/** The menu the docs put the command's items in: the app menu on macOS, Help elsewhere. */
+async function cliMenu(app: ElectronApplication): Promise<string> {
+  if (process.platform !== "darwin") return "Help"
+  return readFromMain(app, ({ app: electronApp }) => electronApp.name, undefined)
+}
+
+interface ShownDialog {
+  /** "error" for an error box, otherwise the message box's type. */
+  readonly kind: string
+  readonly text: string
+}
+
+/** Replaces main's native dialogs, which a test can't click, with a record of what they showed. */
+async function recordDialogs(app: ElectronApplication): Promise<void> {
+  await runInMain(
+    app,
+    ({ dialog }) => {
+      const shown: ShownDialog[] = []
+      Object.assign(globalThis, { shownDialogs: shown })
+      dialog.showErrorBox = (title, content) =>
+        void shown.push({ kind: "error", text: `${title}\n${content}` })
+      dialog.showMessageBox = (async (
+        ...args: [Electron.MessageBoxOptions] | [Electron.BaseWindow, Electron.MessageBoxOptions]
+      ) => {
+        const options = args.length === 1 ? args[0] : args[1]
+        shown.push({
+          kind: options.type ?? "none",
+          text: [options.title, options.message, options.detail].join("\n"),
+        })
+        return { response: 0, checkboxChecked: false }
+      }) as never
+    },
+    undefined,
+  )
+}
+
+function shownDialogs(app: ElectronApplication): Promise<ShownDialog[]> {
+  return readFromMain(
+    app,
+    () => [...(Reflect.get(globalThis, "shownDialogs") as ShownDialog[])],
+    undefined,
+  )
+}
+
+/** What is at the launcher path, read without following a link. Null when nothing is. */
+function launcherSnapshot(): { ino: number; size: number; mtimeMs: number } | null {
+  try {
+    const { ino, size, mtimeMs } = fs.lstatSync(UNIX_LAUNCHER_PATH)
+    return { ino, size, mtimeMs }
+  } catch {
+    return null
+  }
+}
+
+test.describe("the runbooks command", () => {
+  test("every way to install it explains that a development build can't, and nothing is written", async ({
+    launch,
+  }) => {
+    const before = launcherSnapshot()
+    const { app, page } = await launch()
+    await recordDialogs(app)
+
+    // The welcome screen's button runs the menu's action, which says why in an error box, and keeps offering the install.
+    await expect(welcome(page)).toBeVisible({ timeout: 60_000 })
+    const install = page.getByRole("button", { name: /Install command line tool/ })
+    await expect(install).toBeEnabled()
+    await install.click()
+    await expect
+      .poll(() => shownDialogs(app))
+      .toEqual([{ kind: "error", text: expect.stringContaining("development build") }])
+    await expect(install).toBeEnabled()
+
+    // The menu's item says it in the same error box.
+    await clickMenuItem(app, [await cliMenu(app), INSTALL_CLI])
+    await expect.poll(async () => (await shownDialogs(app)).length).toBe(2)
+    expect((await shownDialogs(app))[1]).toEqual({
+      kind: "error",
+      text: expect.stringContaining("development build"),
+    })
+
+    expect(launcherSnapshot()).toEqual(before)
+  })
+})
+
 test.describe("the application menu", () => {
   test("File > Open Runbook… opens the chosen runbook, View > Reload keeps it, and File > Close Runbook closes it", async ({
     launch,
@@ -132,6 +225,27 @@ test.describe("the application menu", () => {
     await clickMenuItem(app, ["File", "Close Runbook"])
     await expect(welcome(page)).toBeVisible()
     await expect(page.getByRole("heading", { name: "Second runbook" })).toHaveCount(0)
+  })
+
+  test("the welcome screen's Open Runbook opens the chosen runbook, as File > Open Runbook… does", async ({
+    launch,
+  }, testInfo) => {
+    const chosen = writeRunbook(
+      testInfo,
+      "chosen",
+      "# Chosen runbook\n\nOpened from the welcome.\n",
+    )
+    const { app, page } = await launch()
+    await expect(welcome(page)).toBeVisible({ timeout: 60_000 })
+    await runInMain(
+      app,
+      ({ dialog }, dir) => {
+        dialog.showOpenDialog = (async () => ({ canceled: false, filePaths: [dir] })) as never
+      },
+      chosen,
+    )
+    await page.getByRole("button", { name: /^Open Runbook/ }).click()
+    await expectRunbook(page, "Chosen runbook")
   })
 
   test("Help > Report Issue opens the issue tracker in the browser", async ({ launch }) => {
