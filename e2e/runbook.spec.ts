@@ -141,26 +141,31 @@ test.describe("a runbook given on the command line", () => {
     expect(headerHit).toBe("header")
   })
 
-  // Review of rebuild/main at ea085423, finding 8.
+  // Review of rebuild/main at ea085423, finding 8, and its follow-up: a closed <details>.
   test("keeps an author's element from covering a block, and a block's wrapper from hiding it", async ({
     launch,
   }) => {
     const { page } = await launch({ args: [runbook("cover-block")] })
     await expect(page.getByText("An overlay over the blocks.")).toBeVisible()
     const under: Record<string, string> = {}
-    for (const id of ["covered", "hidden"]) {
+    for (const id of ["covered", "hidden", "folded"]) {
       const waiting = page
         .locator(`#runbook-block-${id}`)
         .getByText("Waiting for you to trust this runbook.")
       under[id] = (await waiting.isVisible())
         ? await waiting.evaluate((element) => {
+            // A point outside the window hits nothing, so the block is brought into it first.
+            element.scrollIntoView({ block: "center" })
             const { x, y, width, height } = element.getBoundingClientRect()
             const hit = document.elementFromPoint(x + width / 2, y + height / 2)
             return element.contains(hit) ? "the block" : (hit?.textContent ?? "nothing")
           })
         : "not visible"
     }
-    expect(under).toEqual({ covered: "the block", hidden: "the block" })
+    expect(under).toEqual({ covered: "the block", hidden: "the block", folded: "the block" })
+    // The person may still close it.
+    await page.getByText("More", { exact: true }).click()
+    await expect(page.locator("#runbook-block-folded")).toBeHidden()
   })
 
   test("shows a runbook nested as deep as a runbook may be, each part to its bottom", async ({
