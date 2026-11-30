@@ -1,7 +1,8 @@
 /**
  * The engine protocol's handlers: each command served by the `Engine`, the
- * settings commands by the `SettingsStore`, and `WatchAgentListener` by the
- * `AgentListener` in context, behind the agent access check
+ * settings commands by the `SettingsStore`, `WatchAgentListener` by the
+ * `AgentListener` in context, and the window commands by a relay of the
+ * handlers' own (`windowCommands.ts`), behind the agent access check
  * (`AgentAccessMiddleware`), which tells that store of each agent command
  * it lets through. Every transport serves this one layer: the in-process
  * transport here, and IPC and MCP (phase 3). A transport adds only
@@ -19,6 +20,7 @@ import {
   Forbidden,
 } from "./protocol.ts"
 import { SettingsStore } from "./settings.ts"
+import { makeWindowCommandRelay } from "../domain/system/windowCommands.ts"
 
 /**
  * An agent's command, while the settings say agents may not drive the app,
@@ -63,6 +65,7 @@ const handlers = EngineProtocol.toLayer(
       onNone: () => NEVER_LISTENING,
       onSome: ({ watch }) => watch,
     })
+    const windowCommands = yield* makeWindowCommandRelay
     return EngineProtocol.of({
       OpenSession: engine.openSession,
       CloseSession: engine.closeSession,
@@ -101,6 +104,8 @@ const handlers = EngineProtocol.toLayer(
             return listener
           }),
         ),
+      SendWindowCommand: ({ command }) => windowCommands.send(command),
+      WatchWindowCommands: () => windowCommands.watch,
     })
   }),
 )
