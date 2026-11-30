@@ -42,19 +42,30 @@ const isControl = (char: string): boolean => {
   return code < 0x20 || (code >= 0x7f && code <= 0x9f)
 }
 
-/** Whether `char` is a format character (`\p{Cf}`): a zero-width space, or a bidi override that reorders a line. */
-const isFormat = (char: string): boolean => /\p{Cf}/u.test(char)
+/**
+ * Whether `char` is a format character (`\p{Cf}`: a zero-width space, or a
+ * bidi override that reorders a line) or another a font draws as nothing
+ * (`\p{Default_Ignorable_Code_Point}`: the combining grapheme joiner
+ * U+034F, the Hangul filler U+3164).
+ */
+const isFormat = (char: string): boolean => /[\p{Cf}\p{Default_Ignorable_Code_Point}]/u.test(char)
 
-/** `text` with each whitespace character a space, and every other control or format character gone. */
+/**
+ * Whether `char` shows as a blank: whitespace, or U+2800, the blank Braille
+ * pattern, which is neither whitespace nor default-ignorable.
+ */
+const isBlank = (char: string): boolean => /[\s\u2800]/u.test(char)
+
+/** `text` with each blank a space, and every control or format character gone. */
 const withoutControls = (text: string): string =>
   Array.from(text, (char) =>
-    /\s/.test(char) ? " " : isControl(char) || isFormat(char) ? "" : char,
+    isBlank(char) ? " " : isControl(char) || isFormat(char) ? "" : char,
   ).join("")
 
-/** `text` with no whitespace, control or format character: what a secret check compares. */
+/** `text` with no blank, control or format character: what a secret check compares. */
 const bare = (text: string): string =>
   Array.from(text)
-    .filter((char) => !/\s/.test(char) && !isControl(char) && !isFormat(char))
+    .filter((char) => !isBlank(char) && !isControl(char) && !isFormat(char))
     .join("")
 
 /**
@@ -63,8 +74,8 @@ const bare = (text: string): string =>
  * terminal, so its control and format characters go (`withoutControls`).
  * A host can echo the token it was sent (fetch, too, quotes a header it
  * refuses), so words that hold `secret` are not shown at all, both
- * compared `bare`: a space, line break, control or zero-width character
- * the host put inside the token, or one the token held, hides nothing.
+ * compared `bare`: a blank, control or format character the host put
+ * inside the token, or one the token held, hides nothing.
  * Other tokens' shapes are redacted, and the rest is put on one line and
  * cut to MAX_QUOTED, after the whole was scanned.
  */
