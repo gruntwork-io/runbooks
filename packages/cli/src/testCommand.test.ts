@@ -1134,6 +1134,27 @@ tests:
     })
   })
 
+  // API audit B7: the test file was looked for with `exists`, false for one
+  // that can't be read, so under /... its runbook dropped out silently: a
+  // false green. A link to itself can't be followed (ELOOP), for root too.
+  it.each([["rb/..."], ["rb"]])(
+    "fails the config test of a runbook whose test file can't be read, named as %s",
+    async (pattern) => {
+      const dir = runbook(BUILD, BUILD_TEST)
+      rmSync(path.join(dir, "runbook_test.yml"))
+      symlinkSync("runbook_test.yml", path.join(dir, "runbook_test.yml"))
+      const { code, stdout, stderr } = await runTest([pattern, "--output", "json"])
+      expect(stderr).toBe("")
+      expect(code).toBe(1)
+      const report = decodeReport(JSON.parse(stdout))
+      expect(report.summary).toMatchObject({ runbooks: 1, failed: 1 })
+      const [test] = report.runbooks[0]!.tests
+      expect(test).toMatchObject({ name: "config", outcome: "failed" })
+      expect(test!.message).toStartWith("rb/runbook_test.yml could not be read: ")
+      expect(test!.message).toContain("ELOOP")
+    },
+  )
+
   const SHOWN_AFTER = [
     "# Shown after",
     '<Script id="check" exit={1} />',
