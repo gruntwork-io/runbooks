@@ -597,21 +597,32 @@ async function scrolled(during: () => Promise<void>) {
 }
 
 /**
- * A layout for jsdom, which lays out nothing: while `during` runs, an
- * element has a box unless it is hidden or in a closed `<details>`, past
- * its `<summary>`, as Chromium lays them out.
+ * What Chromium says is drawn, for jsdom, which has no `checkVisibility`
+ * and lays nothing out: while `during` runs, an element in a closed
+ * `<details>`, past its `<summary>`, or `hidden`, isn't drawn, nor, asked
+ * with `visibilityProperty`, one whose visibility is hidden. As Chromium,
+ * the first still has a box (`getClientRects`): a closed `<details>` hides
+ * its content with content-visibility, which keeps its layout. Only a
+ * `hidden` element has none.
  */
-async function laidOut(during: () => Promise<void>) {
+async function drawnAsChromium(during: () => Promise<void>) {
   const prototype = globalThis.window.Element.prototype
-  const own = prototype.getClientRects
+  const ownRects = prototype.getClientRects
   prototype.getClientRects = function (this: Element) {
-    const hidden = this.closest("[hidden], details:not([open]) > :not(summary)") !== null
-    return (hidden ? [] : [{}]) as unknown as DOMRectList
+    return (this.closest("[hidden]") === null ? [{}] : []) as unknown as DOMRectList
+  }
+  prototype.checkVisibility = function (this: Element, asked?: CheckVisibilityOptions) {
+    if (this.closest("[hidden], details:not([open]) > :not(summary)") !== null) return false
+    return !(
+      asked?.visibilityProperty === true &&
+      globalThis.getComputedStyle(this).visibility === "hidden"
+    )
   }
   try {
     await during()
   } finally {
-    prototype.getClientRects = own
+    prototype.getClientRects = ownRects
+    Reflect.deleteProperty(prototype, "checkVisibility")
   }
 }
 
@@ -640,6 +651,22 @@ const shownPages = () =>
   [...globalThis.document.querySelectorAll("[data-runbook-page]")].map(
     (each) => !each.hasAttribute("hidden"),
   )
+
+/** The palette's dialog element, open or fading out. */
+const dialogContent = () => globalThis.document.querySelector('[data-slot="dialog-content"]')
+
+/** Ends the closing palette's fade, as Chromium does (`closingAnimated`), and waits for it to go. */
+async function fadeOut() {
+  const content = dialogContent()
+  if (content === null) throw new Error("no dialog is fading out")
+  expect(content.getAttribute("data-state")).toBe("closed")
+  const ended = new globalThis.window.Event("animationend", { bubbles: true })
+  Object.defineProperty(ended, "animationName", { value: "exit" })
+  act(() => {
+    content.dispatchEvent(ended)
+  })
+  await waitFor(() => expect(dialogContent()).toBeNull())
+}
 
 /**
  * The palette's dialog as Chromium closes it: the kit's dialog fades out
@@ -735,11 +762,10 @@ describe("the palette in the window, over a runbook in chapters", () => {
 
       await user.keyboard("{Escape}")
       // Closed, and still in the page as it fades out.
-      const content = () => globalThis.document.querySelector('[data-slot="dialog-content"]')
-      expect(content()?.getAttribute("data-state")).toBe("closed")
+      expect(dialogContent()?.getAttribute("data-state")).toBe("closed")
       await user.keyboard("{Control>}k{/Control}")
       await focused()
-      expect(content()?.getAttribute("data-state")).toBe("open")
+      expect(dialogContent()?.getAttribute("data-state")).toBe("open")
       expect(screen.getByRole("combobox").getAttribute("placeholder")).not.toBe("Jump to section…")
       expect(options().slice(0, 2)).toEqual([
         "Go to chapter…3 chapters",
@@ -750,32 +776,34 @@ describe("the palette in the window, over a runbook in chapters", () => {
   it("opens find in page's bar with the focus on Find in page…, and finds the typed text on the last row", async () => {
     const user = userEvent.setup()
     await chaptersWindow()
-    // The focus would go back to the Menu button, but the bar takes it.
+    // The focus would go back to the Menu button as the palette goes, but
+    // the bar has taken it by then: it opens as the palette starts fading
+    // out, and the palette goes when the fade ends.
     screen.getByRole("button", { name: "Menu" }).focus()
-    await user.keyboard("{Control>}k{/Control}")
-    await focused()
-    expect(options()).toContain("Find in page…Ctrl+F")
-    await user.keyboard("find in page{Enter}")
-    await waitFor(() => expect(palette()).toBeNull())
-    await waitFor(() => expect(globalThis.document.activeElement).toBe(findBox()))
-    await new Promise((resolve) => {
-      setTimeout(resolve, 20)
-    })
-    expect(globalThis.document.activeElement).toBe(findBox())
-    // Keys typed right away land in the bar.
-    await user.keyboard("name the app")
-    expect(findBox().value).toBe("name the app")
-    await waitFor(() => expect(findStatus()).toBe("1 of 1"))
+    await closingAnimated(async () => {
+      await user.keyboard("{Control>}k{/Control}")
+      await focused()
+      expect(options()).toContain("Find in page…Ctrl+F")
+      await user.keyboard("find in page{Enter}")
+      await waitFor(() => expect(globalThis.document.activeElement).toBe(findBox()))
+      await fadeOut()
+      expect(globalThis.document.activeElement).toBe(findBox())
+      // Keys typed right away land in the bar.
+      await user.keyboard("name the app")
+      expect(findBox().value).toBe("name the app")
+      await waitFor(() => expect(findStatus()).toBe("1 of 1"))
 
-    await user.keyboard("{Control>}k{/Control}")
-    await focused()
-    await user.keyboard("chapters")
-    expect(options().at(-1)).toBe('Find "chapters" in page')
-    await user.keyboard("{End}{Enter}")
-    await waitFor(() => expect(palette()).toBeNull())
-    await waitFor(() => expect(globalThis.document.activeElement).toBe(findBox()))
-    expect(findBox().value).toBe("chapters")
-    await waitFor(() => expect(findStatus()).toBe("1 of 1"))
+      await user.keyboard("{Control>}k{/Control}")
+      await focused()
+      await user.keyboard("chapters")
+      expect(options().at(-1)).toBe('Find "chapters" in page')
+      await user.keyboard("{End}{Enter}")
+      await waitFor(() => expect(globalThis.document.activeElement).toBe(findBox()))
+      await fadeOut()
+      expect(globalThis.document.activeElement).toBe(findBox())
+      expect(findBox().value).toBe("chapters")
+      await waitFor(() => expect(findStatus()).toBe("1 of 1"))
+    })
   })
 
   it("leaves its rows out of find in page", async () => {
@@ -873,11 +901,11 @@ describe("the palette's places in a runbook", () => {
     expect(ids).toEqual(["runbook-section-3"])
   })
 
-  it("leaves out a heading not laid out, as in a closed <details>, until it shows, as today's does", async () => {
+  it("leaves out a heading find in page says isn't drawn, as in a closed <details>, until it shows", async () => {
     const user = userEvent.setup()
     const commands = makeWindowCommands(engineOf(welcomeMain()))
     runbookIn(commands, FOLDED)
-    await laidOut(async () => {
+    await drawnAsChromium(async () => {
       await openBy(commands)
       expect(options()[0]).toBe("Jump to section…2 sections")
       await user.keyboard("jump{Enter}")
@@ -891,6 +919,14 @@ describe("the palette's places in a runbook", () => {
       await openBy(commands)
       await user.keyboard("jump{Enter}")
       expect(options()).toEqual(["Folded", "Hidden step", "Shown step"])
+      await user.keyboard("{Escape}")
+      await waitFor(() => expect(palette()).toBeNull())
+
+      // Nor is a heading whose visibility is hidden drawn, as find says.
+      screen.getByRole("heading", { name: "Shown step" }).style.visibility = "hidden"
+      await openBy(commands)
+      await user.keyboard("jump{Enter}")
+      expect(options()).toEqual(["Folded", "Hidden step"])
     })
   })
 

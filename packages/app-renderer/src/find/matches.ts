@@ -121,6 +121,20 @@ function rangeInRun(run: TextRun, start: number, end: number): Range {
 }
 
 /**
+ * Whether `el` is drawn, as find in page and the command palette's Jump to
+ * section ask: not when it is `hidden`, display: none, in a closed
+ * `<details>` past its `<summary>`, or visibility: hidden, as Chromium's
+ * `checkVisibility` says. A closed `<details>` keeps its content's layout
+ * box (content-visibility), so a box says nothing. jsdom has no
+ * checkVisibility; every element is drawn there.
+ */
+export function isDrawn(el: Element): boolean {
+  return typeof el.checkVisibility === "function"
+    ? el.checkVisibility({ visibilityProperty: true })
+    : true
+}
+
+/**
  * Every match of `query` in the text drawn under `root`, in document order,
  * as live Ranges. Text that isn't drawn (`hidden`, display: none, a closed
  * `<details>`, visibility: hidden, inert) is left out, as are form fields'
@@ -137,11 +151,7 @@ export function findTextRanges(root: Node, query: string): Range[] {
   const isVisible = (el: Element): boolean => {
     let result = visible.get(el)
     if (result === undefined) {
-      // jsdom has no checkVisibility; every element is drawn there.
-      result =
-        typeof el.checkVisibility === "function"
-          ? el.checkVisibility({ visibilityProperty: true })
-          : true
+      result = isDrawn(el)
       visible.set(el, result)
     }
     return result

@@ -114,7 +114,7 @@ export type PaletteCommand = Action | Choices | Search
 export interface Navigation {
   /**
    * The sections on screen now: outside every page and on the page shown,
-   * and laid out, as an author's closed `<details>` leaves a heading not.
+   * and drawn, as an author's closed `<details>` leaves a heading not.
    * Asked each time the palette lists them, as the page lays them out.
    */
   readonly sections: () => ReadonlyArray<Section>
