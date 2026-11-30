@@ -15,7 +15,7 @@ An agent runs blocks with your credentials, exactly as if you clicked **Run**. A
 
 Agent access is off by default. The **AI Agent Access** dialog turns it on and off: check **Allow AI agents to connect**. Its other switch, **Ask me before an agent runs a block or uses a login**, is `confirmAgentRuns`, which is on by default (see [Approve what an agent asks](#approve-what-an-agent-asks)). A change shows once the app has saved it to its settings file; when it can't save it, the dialog says why, and the setting stays as it was.
 
-While agent access is on, the window says so at its bottom left: **AI agent access is on**. Click it to open the dialog, or click its **×** to turn agent access off.
+While agent access is on, the window says so at its bottom left: **AI agent access is on**. For two minutes after an agent's last command, it says **AI agent connected** instead, with what the agent last did that changes something, such as **Filled in config** or **Asked to run greet**: the command and the block it named, never a value, path or secret the agent sent. Click it to open the dialog, or click its **×** to turn agent access off.
 
 The menu has no **AI Agent Access…** item yet, so the dialog opens only from that indicator, and the first time takes the settings file. Quit the app, add `"agentAccess": true` under `settings` in its settings file, and start the app again:
 
@@ -119,7 +119,6 @@ No tool shows a sensitive value: a form field marked `sensitive`, a sensitive ou
 ## Limitations
 
 - **No menu item.** The **AI Agent Access** dialog opens only from the indicator, which shows while agent access is on, so turning it on the first time takes the settings file.
-- **On, not connected.** The indicator shows that agent access is on, not that an agent is connected or what it last did.
 - **No copy buttons.** Select the command or the configuration in the dialog to copy it.
 - **Cancelling over HTTP.** A client that cancels a call with the 2025 protocol's cancel notification, and keeps the call's request open, doesn't stop it in the app, so a wait runs until its timeout. `runbooks mcp --app` cancels a call by ending its request, which does.
 - **Instruction mode.** While [instruction mode](/intro/instruction-mode/) is on, blocks show instructions and run nothing.

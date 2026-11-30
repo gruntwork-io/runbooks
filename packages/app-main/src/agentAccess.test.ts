@@ -12,7 +12,7 @@ import * as net from "node:net"
 import os from "node:os"
 import path from "node:path"
 import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client"
-import { Effect, Stream } from "effect"
+import { Effect, Option, Stream } from "effect"
 import { makeInProcessClient } from "@runbooks/core/inProcess"
 import type { AgentListenerView, EngineClient } from "@runbooks/core/protocol"
 import { testSessionCipher } from "@runbooks/core/test-utils/TestSessionCipher"
@@ -67,8 +67,9 @@ const connected = async ({ url, headers }: AgentEndpoint) => {
 
 /**
  * Runs `use` with the person's client of an app engine serving agent
- * access on `port`, logging to `logs`, and keeping in `views` where the
- * person's client says agents reach the app (`WatchAgentListener`).
+ * access on `port`, logging to `logs`, and keeping in `views` each change
+ * of where the person's client says agents reach the app
+ * (`WatchAgentListener`).
  */
 const withApp = (
   use: (
@@ -87,7 +88,10 @@ const withApp = (
       if (views !== undefined)
         yield* Effect.forkScoped(
           Stream.runForEach(person.WatchAgentListener(), ({ listener }) =>
-            Effect.sync(() => views.push(listener)),
+            Effect.sync(() => {
+              // Each change of the listener: an agent's command says the listener again.
+              if (JSON.stringify(views.at(-1)) !== JSON.stringify(listener)) views.push(listener)
+            }),
           ),
         )
       yield* serveAgentAccess({
@@ -135,9 +139,8 @@ describe("the app's agent access", () => {
         expect([existsSync(endpointFile()), existsSync(headersFile())]).toEqual([false, false])
         await Bun.sleep(100)
         expect(existsSync(endpointFile())).toBe(false)
-        // Off, said again as the setting is first read.
-        expect(views.length).toBeGreaterThan(0)
-        expect(views.every((view) => view._tag === "NotListening")).toBe(true)
+        // Off.
+        expect(views).toEqual([{ _tag: "NotListening" }])
         const off = views.length
 
         await person(access(true))
@@ -183,6 +186,9 @@ describe("the app's agent access", () => {
           await Bun.sleep(100)
           const page = await mcp.callTool({ name: "read_events", arguments: { session } })
           const { next } = (page.structuredContent as { result: { next?: number } }).result
+          // The window hears an agent is acting: its call came through the app's engine.
+          const now = await person((client) => Stream.runHead(client.WatchAgentListener()))
+          expect(Option.getOrThrow(now).agent).toEqual({ lastAction: null })
           // No event comes, so this waits for one, up to a minute.
           const waiting = mcp
             .callTool(

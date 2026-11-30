@@ -1,7 +1,8 @@
 /**
  * Agent access as the window shows it, with or without a runbook open: the
- * `agentAccess` and `confirmAgentRuns` settings and where agents reach the
- * app, as the engine says them (`WatchSettings`, `WatchAgentListener`), and
+ * `agentAccess` and `confirmAgentRuns` settings, where agents reach the
+ * app and whether an agent is acting, as the engine says them
+ * (`WatchSettings`, `WatchAgentListener`), and
  * the person's changes to the two settings (`ChangeSettings`). The window
  * keeps none of it: the engine's settings store owns the settings, and the
  * app's listener says where it listens.
@@ -13,6 +14,7 @@
  */
 import { Effect, Stream } from "effect"
 import type {
+  AgentAccessState,
   AgentListenerView,
   ChangeSettingsResult,
   EngineClient,
@@ -35,6 +37,8 @@ export interface AgentAccessView {
   readonly settings: AccessSettings | undefined
   /** Where agents reach the app, as the engine last said it. Undefined: not read yet. */
   readonly listener: AgentListenerView | undefined
+  /** An agent acting, and what it last did, as the engine last said it. Null: none. */
+  readonly agent: AgentAccessState["agent"]
   /** The AI Agent Access dialog is open. */
   readonly open: boolean
   /** A change was asked and not yet answered. */
@@ -85,6 +89,7 @@ export function agentAccessOf(engine: EngineClient): AgentAccessControl {
   const view = makeStore<AgentAccessView>({
     settings: undefined,
     listener: undefined,
+    agent: null,
     open: false,
     changing: false,
     said: undefined,
@@ -117,8 +122,8 @@ export function agentAccessOf(engine: EngineClient): AgentAccessControl {
         Effect.all(
           [
             followSettings(engine, (settings) => update({ settings: accessOf(settings) })),
-            Stream.runForEach(engine.WatchAgentListener(), ({ listener }) =>
-              Effect.sync(() => update({ listener })),
+            Stream.runForEach(engine.WatchAgentListener(), ({ listener, agent }) =>
+              Effect.sync(() => update({ listener, agent })),
             ).pipe(catchUnlessInterrupted(() => Effect.void)),
           ],
           { concurrency: 2, discard: true },
