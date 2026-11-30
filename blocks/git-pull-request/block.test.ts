@@ -275,6 +275,14 @@ interface World {
 
 const REPO = "/work/s/infra"
 
+/** What a query of a repository git can't read fails with: git's exit 128. */
+const unreadable = (command: string) =>
+  new GitError({
+    command,
+    stderr: "fatal: not a git repository (or any of the parent directories): .git",
+    exitCode: 128,
+  })
+
 const run = async (
   props: Partial<GitPullRequestProps>,
   world: World,
@@ -310,15 +318,12 @@ const run = async (
     getCurrentBranch: () => Effect.succeed(repo.current),
     getOriginDefaultBranch: () =>
       repo.unreadable === true
-        ? Effect.fail(
-            new GitError({
-              command: "git symbolic-ref --quiet --short refs/remotes/origin/HEAD",
-              stderr: "fatal: not a git repository (or any of the parent directories): .git",
-              exitCode: 128,
-            }),
-          )
+        ? Effect.fail(unreadable("git symbolic-ref --quiet --short refs/remotes/origin/HEAD"))
         : Effect.succeed(repo.defaultBranch),
-    hasLocalBranch: (_path, branch) => Effect.succeed(repo.branches.has(branch)),
+    hasLocalBranch: (_path, branch) =>
+      repo.unreadable === true
+        ? Effect.fail(unreadable(`git rev-parse --verify --quiet refs/heads/${branch}`))
+        : Effect.succeed(repo.branches.has(branch)),
     // Staging makes each untracked change an added one, as `git add -A` does.
     stageAll: () =>
       Effect.sync(() => {
@@ -808,6 +813,16 @@ describe("GitPullRequest's run", () => {
     )
     expect(result.failure).toBe(`Runbooks could not ask git about the repository at ${REPO}.`)
     expect([...result.steps, ...result.pushes]).toEqual([])
+  })
+
+  it("says it could not ask git when asking for the branch to replace fails, and replaces nothing", async () => {
+    const result = await run(
+      {},
+      { repo: { ...github(), branches: new Set(["main", "add-vpc"]), unreadable: true } },
+      { values: { branchName: "add-vpc", baseBranch: "main", replaceExistingBranch: true } },
+    )
+    expect(result.failure).toBe(`Runbooks could not ask git about the repository at ${REPO}.`)
+    expect([...result.steps, ...result.pushes, ...result.opened]).toEqual([])
   })
 
   it("leaves the branch it is on alone when asked to replace it: the run resumes on it", async () => {
