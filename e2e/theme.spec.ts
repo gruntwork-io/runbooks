@@ -1,8 +1,8 @@
 /**
  * The theme, end to end: the `theme` setting, in the settings file the
  * engine keeps, is main's `nativeTheme.themeSource`
- * (packages/app-main/src/system/theme.ts), and the window draws dark while
- * its `prefers-color-scheme` matches dark
+ * (packages/app-main/src/system/theme.ts), and the window draws it: dark,
+ * light, or for system, dark while its `prefers-color-scheme` matches dark
  * (packages/app-renderer/src/system/colorScheme.ts).
  *
  * The old app's electron/e2e/theme.spec.ts picks the theme from the
@@ -64,16 +64,29 @@ test.describe("The theme", () => {
     expect(saved).toMatchObject({ settings: { theme: "dark" } })
   })
 
-  test("the system theme follows the OS's color scheme", async ({ launch }) => {
+  test("the system theme follows the OS's color scheme as it changes", async ({ launch }) => {
     const { app, page } = await launch()
     expect(await readFromMain(app, ({ nativeTheme }) => nativeTheme.themeSource, undefined)).toBe(
       "system",
     )
-    const osDark = await readFromMain(
-      app,
-      ({ nativeTheme }) => nativeTheme.shouldUseDarkColors,
-      undefined,
-    )
-    await expect.poll(() => isDark(page)).toBe(osDark)
+    // Chromium's emulation changes the page's `prefers-color-scheme`, the
+    // query an OS change changes, on every platform. Main's themeSource
+    // does not change it on Linux, so it can't drive this test there.
+    await page.emulateMedia({ colorScheme: "dark" })
+    await expect.poll(() => isDark(page)).toBe(true)
+    await page.emulateMedia({ colorScheme: "light" })
+    await expect.poll(() => isDark(page)).toBe(false)
+    await page.emulateMedia({ colorScheme: "dark" })
+    await expect.poll(() => isDark(page)).toBe(true)
+  })
+
+  test("a dark theme in the settings stays dark while the OS's color scheme is light", async ({
+    launch,
+  }) => {
+    const { page } = await launch({ settings: { theme: "dark" } })
+    await expect.poll(() => isDark(page)).toBe(true)
+    await page.emulateMedia({ colorScheme: "light" })
+    await expect(page.getByRole("banner")).toHaveText("Runbooks")
+    expect(await isDark(page)).toBe(true)
   })
 })
