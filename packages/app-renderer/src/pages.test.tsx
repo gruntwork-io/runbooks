@@ -1,7 +1,13 @@
 import { afterAll, afterEach, describe, expect, it } from "bun:test"
 import { Effect, Schema } from "effect"
 import type { View } from "@runbooks/blocks/views"
-import { BlockView, DocumentView, SessionSummary, type ShownView } from "@runbooks/core/protocol"
+import {
+  BlockView,
+  DocumentView,
+  PreviewView,
+  SessionSummary,
+  type ShownView,
+} from "@runbooks/core/protocol"
 import type { Following } from "./following.ts"
 import { type Live, makeLiveStore } from "./live.ts"
 import { makeReloadingStore } from "./reload.ts"
@@ -103,14 +109,16 @@ const documentOf = (children: ReadonlyArray<TreeNode>, blocks: ReadonlyArray<unk
     warnings: [],
   })
 
-const THREE = documentOf([
+const THREE_CHILDREN: ReadonlyArray<TreeNode> = [
   p(text("Intro. "), { type: "link", url: "#runbook-block-third", children: [text("To third")] }),
   at(0, at(1)),
   at(2, p(text("Untitled text.")), at(3)),
   at(4, at(5), at(6)),
   p(text("After.")),
   at(7),
-])
+]
+
+const THREE = documentOf(THREE_CHILDREN)
 
 const viewOf = (block: string, fields: Record<string, unknown> = {}) =>
   Schema.decodeUnknownSync(BlockView)({
@@ -132,11 +140,22 @@ const PartView: View<Schema.Json> = ({ props, children }) => (
   <section aria-label={String((props as { title?: unknown }).title)}>{children}</section>
 )
 
+/** What a preview that waits for `block` to run waits for, as the engine sends it. */
+const waitingFor = (block: string) => {
+  const preview = Schema.decodeUnknownSync(PreviewView)({
+    _tag: "Waiting",
+    file: "a.txt",
+    by: [{ _tag: "WaitingFor", block, capability: "run" }],
+  })
+  return preview._tag === "Waiting" ? preview.by : []
+}
+
 /** The runbook page over `document`, the engine holding `blocks` and `shown`. */
 function page(
   document: DocumentView = THREE,
   blocks: Live["blocks"] = IDLE,
   shown: ReadonlyMap<number, ShownView> = new Map(),
+  views: Readonly<Record<string, View<Schema.Json>>> = {},
 ) {
   const live = makeLiveStore()
   live.set({ blocks, document, shown })
@@ -155,7 +174,7 @@ function page(
   }
   render(
     <FollowingContext value={following}>
-      <ViewsContext value={{ Part: PartView }}>
+      <ViewsContext value={{ Part: PartView, ...views }}>
         <Runbook session={session} document={document} />
       </ViewsContext>
     </FollowingContext>,
@@ -401,6 +420,22 @@ describe("a runbook's pages", () => {
       status: { _tag: "Blocked", by: [{ _tag: "WaitingFor", block: "fourth", capability: "run" }] },
     }
     page(THREE, new Map([...IDLE, ["first", viewOf("first", waiting)]]))
+    const asked = await scrolls(() => user.click(screen.getByRole("link", { name: "fourth" })))
+    expect(position()).toBe("Part 3 of 3 · Three")
+    expect(asked).toEqual([["runbook-block-fourth", { behavior: "smooth", block: "center" }]])
+  })
+
+  it("shows the page of a block a view's blockers link to, then scrolls its frame to the middle", async () => {
+    const user = userEvent.setup()
+    // A task's own view that says what something of its own waits for.
+    const Waits: View<Schema.Json> = ({ props, blockers }) => {
+      const { waitsFor } = props as { readonly waitsFor?: string }
+      return waitsFor === undefined ? null : blockers?.(waitingFor(waitsFor))
+    }
+    const blocks = BLOCKS.map((block) =>
+      block.index === 1 ? { ...block, props: { waitsFor: "fourth" } } : block,
+    )
+    page(documentOf(THREE_CHILDREN, blocks), IDLE, new Map(), { Example: Waits })
     const asked = await scrolls(() => user.click(screen.getByRole("link", { name: "fourth" })))
     expect(position()).toBe("Part 3 of 3 · Three")
     expect(asked).toEqual([["runbook-block-fourth", { behavior: "smooth", block: "center" }]])

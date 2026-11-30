@@ -705,6 +705,7 @@ function Body({
   const drawn = useContext(ViewsContext)
   const Own = drawn[variantViewKey(block)] ?? drawn[block.block]
   const assetOf = (url: string) => assetUrl(url, session)
+  const blockersOf = (by: ReadonlyArray<Blocker>) => <Blockers by={by} onPage={onPage} />
   // A display or credential block's own view is its whole body.
   if (
     Own !== undefined &&
@@ -720,6 +721,7 @@ function Body({
           act={act}
           hidden={hidden}
           assetUrl={assetOf}
+          blockers={blockersOf}
           {...(values === undefined ? {} : { values })}
           {...(preview === undefined ? {} : { preview })}
         >
@@ -742,6 +744,7 @@ function Body({
         act={act}
         hidden={hidden}
         assetUrl={assetOf}
+        blockers={blockersOf}
         {...(values === undefined ? {} : { values })}
         {...(preview === undefined ? {} : { preview })}
         {...(block.class !== "form" || view?.fields === undefined ? {} : { fields: view.fields })}
