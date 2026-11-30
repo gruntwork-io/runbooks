@@ -1409,7 +1409,7 @@ describe("a block's show condition", () => {
       '<span class="block-title">Fix it</span></header><p class="block-condition">Only when check_plan fails:</p>',
     )
     expect(shown).toContain(
-      '<section class="block-bare" aria-label="&lt;Note&gt; block" data-folded="false" data-class="display"><p class="block-condition">Only when git_auth.GIT_PROVIDER is &quot;gitlab&quot;:</p>',
+      '<section class="block-bare" aria-label="&lt;Note&gt; block" data-folded="false" data-class="display" style="font-size:1rem"><p class="block-condition">Only when git_auth.GIT_PROVIDER is &quot;gitlab&quot;:</p>',
     )
   })
 })

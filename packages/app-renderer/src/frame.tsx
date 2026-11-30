@@ -51,7 +51,11 @@
  *   `hidden` attribute, so it keeps what it holds, as today's ShowWhen
  *   keeps its content mounted. In instruction mode nothing hides, and a
  *   block with a show condition (`DocumentBlock.showWhen`) says it first,
- *   under its header: "Only when check_plan fails:".
+ *   under its header: "Only when check_plan fails:";
+ * - its font size, the root's (`1rem`), set as a style prop: an element the
+ *   author wraps a block in keeps none of the author's style (`markdown.tsx`),
+ *   but the browser's size for it would reach the block, so 60 `<small>`s
+ *   drew its words at 0.03px and an `<h1>` at twice the page's size.
  *
  * A view asks the engine through `act`, which the frame sends for its
  * session and block, and it shows what the engine answered. The window
@@ -327,6 +331,7 @@ export function BlockFrame({
       data-class={block.class}
       data-status={status?._tag}
       data-outcome={done ? status.outcome : undefined}
+      style={{ fontSize: "1rem" }}
     >
       {nested || bare ? null : (
         <header className="block-header">

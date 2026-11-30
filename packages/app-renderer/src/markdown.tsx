@@ -12,7 +12,8 @@
  *   it can't move an element over a block or hide one, and an element that
  *   holds a block keeps none of it and clips nothing (`HOLDER_STYLE`). A
  *   `<details>` that holds a block draws open, so it shows the block until
- *   the person closes it. Any other element is its children.
+ *   the person closes it. A `<br>` or `<hr>` takes no children: any the
+ *   author wrote follow it. Any other element is its children.
  * - A link is clickable only to an http, https or mailto URL, or to a `#`
  *   fragment in the document (`linkTarget`). Any other shows its text and
  *   its URL.
@@ -21,7 +22,8 @@
  *   that file's `runbook-asset:` URL, which main serves through its path
  *   guard, and only the props `MEDIA_PROPS` names. Any other shows its alt
  *   text and URL as text, and loads nothing: a remote URL, a path outside
- *   assets/, a `data:` or `file:` URL.
+ *   assets/, a `data:` or `file:` URL. What one holds that the browser
+ *   would not draw follows it (`mediaElement`).
  * - The parts it knows, and what it reads of each, are the core's
  *   allowlist (`MarkdownPart`), which a field's description is built of
  *   too. A node of a type it doesn't know, or an element it doesn't
@@ -55,7 +57,7 @@ const ELEMENTS: ReadonlySet<string> = new Set(
   ].flatMap((line) => line.split(" ")),
 )
 
-/** Elements that take no children. */
+/** Elements that take no children: what the author wrote in one follows it. */
 const VOID: ReadonlySet<string> = new Set(["br", "hr"])
 
 /** Elements that load a file: created for a runbook asset, else shown as their kind and URL. */
@@ -657,12 +659,23 @@ function isAssetSource(tree: TreeNode, walk: Walk): boolean {
   return src !== undefined && assetUrl(src, walk.session) !== undefined
 }
 
+/** An element the author wrote, named `name`. */
+function isElement(tree: TreeNode, name: string): boolean {
+  const part = read(tree)
+  return (
+    (part.type === "mdxJsxFlowElement" || part.type === "mdxJsxTextElement") && part.name === name
+  )
+}
+
 /**
  * An `<img>`, `<video>`, `<audio>` or `<source>` the author wrote. It is
  * created when its `src` names an asset, or for a video or audio with no
  * `src` that holds a `<source>` that does, with only the props
  * `MEDIA_PROPS` names; else it is its kind, alt text and URL, then its
- * children.
+ * children. A video or audio takes its children as its fallback, which
+ * Chromium never draws, and plays the `<source>`s among them: one that
+ * holds a block keeps inside only the `<source>`s that hold none, and what
+ * else it holds follows it.
  */
 function mediaElement(
   tree: TreeNode,
@@ -674,10 +687,15 @@ function mediaElement(
 ): ReactNode {
   const written = stringProp(props, "src")
   const src = written === undefined ? undefined : assetUrl(written, walk.session)
+  const playable = name === "video" || name === "audio"
+  const holding = playable && holdsBlock(tree)
+  const inside = (child: TreeNode): boolean =>
+    !holding || (isElement(child, "source") && !holdsBlock(child))
+  const all = tree.children ?? []
   const fromSources =
     written === undefined &&
-    (name === "video" || name === "audio") &&
-    (tree.children ?? []).some((child) => isAssetSource(child, walk))
+    playable &&
+    all.some((child) => inside(child) && isAssetSource(child, walk))
   if (src === undefined && !fromSources)
     return (
       <Fragment key={key}>
@@ -699,13 +717,21 @@ function mediaElement(
     if (typeof value === "string" || typeof value === "number" || typeof value === "boolean")
       kept[prop] = value
   }
-  if (name === "video" || name === "audio")
-    return createElement(name, { key, ...kept }, children(tree, walk))
   // An <img> or <source> takes no children: any the author wrote follow it.
+  if (!playable)
+    return (
+      <Fragment key={key}>
+        {createElement(name, kept)}
+        {children(tree, walk)}
+      </Fragment>
+    )
+  if (!holding) return createElement(name, { key, ...kept }, children(tree, walk))
+  const drawn = (within: boolean): ReactNode[] =>
+    all.flatMap((child, index) => (inside(child) === within ? [render(child, index, walk)] : []))
   return (
     <Fragment key={key}>
-      {createElement(name, kept)}
-      {children(tree, walk)}
+      {createElement(name, kept, drawn(true))}
+      {drawn(false)}
     </Fragment>
   )
 }
@@ -734,8 +760,9 @@ function element(
     )
   const kind = MEDIA.get(name)
   if (kind !== undefined) return mediaElement(tree, name, kind, props, key, walk)
-  const holding = holdsBlock(tree)
-  const kept: Record<string, unknown> = holding ? { key, style: HOLDER_STYLE } : { key }
+  const empty = VOID.has(name)
+  const holding = !empty && holdsBlock(tree)
+  const kept: Record<string, unknown> = holding ? { style: HOLDER_STYLE } : {}
   const own = ELEMENT_PROPS.get(name)
   for (const [written, value] of Object.entries(props)) {
     const lower = written.toLowerCase()
@@ -749,5 +776,11 @@ function element(
   }
   // Closed, it would hide the block, its Run button and its approval request.
   if (name === "details" && holding) kept["open"] = true
-  return createElement(name, kept, VOID.has(name) ? undefined : children(tree, walk))
+  if (!empty) return createElement(name, { key, ...kept }, children(tree, walk))
+  return (
+    <Fragment key={key}>
+      {createElement(name, kept)}
+      {children(tree, walk)}
+    </Fragment>
+  )
 }

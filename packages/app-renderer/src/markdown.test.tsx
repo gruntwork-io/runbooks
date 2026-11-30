@@ -454,6 +454,78 @@ describe("the walk", () => {
     expect(shown).toContain('<table style="width:50%"><tr><td>no block</td></tr></table>')
   })
 
+  // Review of #1118 at 972e28d3: 60 <small>s around a block drew its words
+  // at 0.03px, 60 <sub>s at 5e-7px, and an <h1> at twice the page's size.
+  it("draws a block's frame at the root's font size, whatever holds it", () => {
+    const at = (index: number): TreeNode => ({ type: "block", index, children: [] })
+    const shown = html(
+      root(
+        el("small", {}, el("sub", {}, el("h1", {}, at(0)))),
+        el("small", {}, el("small", {}, at(1))),
+      ),
+      [block({ id: "task" }), block({ id: "note", index: 1, class: "display" })],
+    )
+    expect(shown).toMatch(/<section class="block" [^>]*style="font-size:1rem">/)
+    expect(shown).toMatch(/<section class="block-bare" [^>]*style="font-size:1rem">/)
+  })
+
+  // Review of #1118 at 972e28d3: an <hr> or a <br> takes no children, and
+  // Chromium draws none of a video's or an audio's but its <source>s, so a
+  // block in one had no frame on the page: no Run button, no approval request.
+  it("draws what a void element holds after it, and a block a video or audio holds after it", () => {
+    const at = (index: number): TreeNode => ({ type: "block", index, children: [] })
+    const shown = html(
+      root(
+        el("hr", { style: { color: "red" } }, at(0)),
+        el("br", {}, text("after the break")),
+        el(
+          "video",
+          { src: "./assets/demo.webm", controls: true },
+          el("source", { src: "./assets/a.webm" }),
+          at(1),
+        ),
+        el("audio", { controls: true }, el("source", { src: "./assets/tone.wav" }), at(2)),
+        el("video", { controls: true }, el("source", { src: "./assets/c.webm" }, at(3))),
+        el(
+          "video",
+          { controls: true },
+          el("source", { src: "./assets/b.webm" }),
+          text("Fallback."),
+        ),
+      ),
+      [0, 1, 2, 3].map((index) => block({ id: `b${index}`, index })),
+    )
+    expect(shown).toContain('<hr style="color:red"/><section class="block"')
+    expect(shown).toContain("<br/>after the break")
+    // It keeps its <source>s, so it plays as written, one with no src too.
+    expect(shown).toContain(
+      `<video src="${ASSETS}/demo.webm" controls=""><source src="${ASSETS}/a.webm"/></video><section class="block"`,
+    )
+    expect(shown).toContain(
+      `<audio controls=""><source src="${ASSETS}/tone.wav"/></audio><section class="block"`,
+    )
+    // A <source> that holds a block follows it too, and leaves it nothing to play.
+    expect(shown).toContain(
+      `<span class="media" data-media="video">Video</span><source src="${ASSETS}/c.webm"/><section class="block"`,
+    )
+    // One that holds no block keeps its children inside, as its fallback.
+    expect(shown).toContain(`<video controls=""><source src="${ASSETS}/b.webm"/>Fallback.</video>`)
+    expect(shown.match(/<section class="block"/g)).toHaveLength(4)
+  })
+
+  // Each of these draws none of what it holds, or draws it as text: the
+  // page creates none of them, so a block in one is drawn.
+  it("draws a block in a <template>, <noscript>, <select>, <option> or <textarea> as its own", () => {
+    const at = (index: number): TreeNode => ({ type: "block", index, children: [] })
+    const names = ["template", "noscript", "select", "option", "textarea"]
+    const shown = html(
+      root(...names.map((name, index) => el(name, {}, at(index)))),
+      names.map((id, index) => block({ id, index })),
+    )
+    expect(shown).not.toMatch(/<(template|noscript|select|option|textarea)/)
+    for (const id of names) expect(shown).toContain(`id="runbook-block-${id}"`)
+  })
+
   // Review of rebuild/main at ea085423, finding 8 (follow-up): a closed
   // <details> hid a block inside it, its Run button and its approval request.
   it("draws a <details> that holds a block open, and one that holds none as written", () => {

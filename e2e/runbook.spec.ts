@@ -201,6 +201,23 @@ test.describe("a runbook given on the command line", () => {
     })
   })
 
+  test("draws a block at the window's font size, whatever size the markup around it sets", async ({
+    launch,
+  }) => {
+    const { page } = await launch({ args: [runbook("push-block")] })
+    // Under 60 <small>s a block's words were 0.03px, under 60 <sub>s 5e-7px.
+    const sizes: Record<string, string> = {}
+    for (const id of ["small", "sub", "heading"]) {
+      const frame = page.locator(`#runbook-block-${id}`)
+      await expect(frame).toHaveCount(1)
+      sizes[id] = await frame.evaluate((element) => {
+        const size = getComputedStyle(element).fontSize
+        return size === getComputedStyle(document.documentElement).fontSize ? "the root's" : size
+      })
+    }
+    expect(sizes).toEqual({ small: "the root's", sub: "the root's", heading: "the root's" })
+  })
+
   test("shows a runbook nested as deep as a runbook may be, each part to its bottom", async ({
     launch,
   }, testInfo) => {
