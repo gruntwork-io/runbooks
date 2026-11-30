@@ -39,6 +39,7 @@ import {
 } from "@runbooks/blocks-core/contract"
 import type { FormSpec } from "@runbooks/blocks-core/form"
 import { templateVariables, withoutValues } from "@runbooks/blocks-core/template"
+import { boilerplateOptionsConfig } from "@runbooks/core/domain/boilerplate/boilerplateOptions"
 import {
   boilerplateFileIn,
   joinedPath,
@@ -78,7 +79,10 @@ export type TemplateProps = typeof TemplateProps.Type
 /**
  * Each file of the template's folder, by its path in the folder. The CLI
  * reads only a boilerplate.yml, so a folder whose config is a
- * boilerplate.yaml gives it under that name.
+ * boilerplate.yaml gives it under that name. The CLI takes only a list of
+ * strings as an enum's options, and the form has checked each value against
+ * the options already, so a config with options from an output or with
+ * labels is given with options it takes (`boilerplateOptionsConfig`).
  */
 function templateFiles(p: TemplateProps, files: RunbookTexts): ReadonlyMap<string, string> {
   const prefix = `${p.path}/`
@@ -92,6 +96,9 @@ function templateFiles(p: TemplateProps, files: RunbookTexts): ReadonlyMap<strin
     inFolder.delete("boilerplate.yaml")
     inFolder.set("boilerplate.yml", yaml)
   }
+  const config = inFolder.get("boilerplate.yml")
+  const taken = config === undefined ? undefined : boilerplateOptionsConfig(config)
+  if (taken !== undefined) inFolder.set("boilerplate.yml", taken)
   return inFolder
 }
 
