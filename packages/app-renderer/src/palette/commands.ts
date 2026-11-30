@@ -110,8 +110,12 @@ export type PaletteCommand = Action | Choices | Search
 
 /** The runbook's places, as the palette moves to them: published by the runbook (`navigation.ts`). */
 export interface Navigation {
-  /** The sections on screen: outside every page, and on the page shown. */
-  readonly sections: ReadonlyArray<Section>
+  /**
+   * The sections on screen now: outside every page and on the page shown,
+   * and laid out, as an author's closed `<details>` leaves a heading not.
+   * Asked each time the palette lists them, as the page lays them out.
+   */
+  readonly sections: () => ReadonlyArray<Section>
   /** Scrolls the runbook to the heading of `section`. */
   readonly jump: (section: Section) => void
   /** The runbook's pages, when it has two or more. */
@@ -195,7 +199,8 @@ function sectionLabels(sections: ReadonlyArray<Section>): ReadonlyArray<string> 
 /** Go to a page, when the runbook has two or more, and Jump to section, when it has any. */
 const navigationCommands: CommandSource = ({ navigation }) => {
   if (navigation === undefined) return []
-  const { pages, sections, jump } = navigation
+  const { pages, jump } = navigation
+  const sections = navigation.sections()
   const commands: PaletteCommand[] = []
   if (pages !== undefined)
     commands.push({
