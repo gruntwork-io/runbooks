@@ -34,6 +34,9 @@ import {
   type GetGeneratedFiles,
   type GetRepositories,
   type GetRepositoryChanges,
+  type GetRepositoryFile,
+  type GetRepositoryFolder,
+  type GetRepositoryInfo,
   type GetScriptFiles,
   type GetDocument,
   type GetOutputs,
@@ -110,6 +113,12 @@ export interface EngineShape {
   readonly getRepositories: Command<typeof GetRepositories, Caller>
   /** Person only: a repository's file may hold a value no read redacts. */
   readonly getRepositoryChanges: Command<typeof GetRepositoryChanges, Caller>
+  /** Person only, as the Files panel's other reads. */
+  readonly getRepositoryInfo: Command<typeof GetRepositoryInfo, Caller>
+  /** Person only, as the Files panel's other reads. */
+  readonly getRepositoryFolder: Command<typeof GetRepositoryFolder, Caller>
+  /** Person only: a repository's file may hold a value no read redacts. */
+  readonly getRepositoryFile: Command<typeof GetRepositoryFile, Caller>
   /** Enters values as if typed. An agent's are reviewed; a value a person changes is not. */
   readonly setValues: Command<typeof SetValues, Caller>
   /** An agent's counts every field the form shows as reviewed, defaults included; a person's changes nothing. */
@@ -637,6 +646,27 @@ export class Engine extends Context.Service<Engine, EngineShape>()("@runbooks/co
               readRepositoryChanges(repository.path),
               repositoryReads,
             )
+          }),
+
+          getRepositoryInfo: Effect.fn("Engine.getRepositoryInfo")(function* ({ session, block }) {
+            yield* personOnly("GetRepositoryInfo")
+            const found = yield* lookup(session)
+            return yield* new NoRepository({ session: found.id, block })
+          }),
+
+          getRepositoryFolder: Effect.fn("Engine.getRepositoryFolder")(function* ({
+            session,
+            block,
+          }) {
+            yield* personOnly("GetRepositoryFolder")
+            const found = yield* lookup(session)
+            return yield* new NoRepository({ session: found.id, block })
+          }),
+
+          getRepositoryFile: Effect.fn("Engine.getRepositoryFile")(function* ({ session, block }) {
+            yield* personOnly("GetRepositoryFile")
+            const found = yield* lookup(session)
+            return yield* new NoRepository({ session: found.id, block })
           }),
 
           setValues: Effect.fn("Engine.setValues")(function* ({ session, block, values }) {

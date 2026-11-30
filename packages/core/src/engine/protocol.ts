@@ -198,6 +198,12 @@ export const LIMITS = {
    * it comes without them (`RepositoryDiff`'s `Skipped`).
    */
   maxRepositoryDiffChars: 4_194_304,
+  /**
+   * The entries of one folder `GetRepositoryFolder` lists, in name order:
+   * today's panel loaded a folder of more than 500 entries only when it
+   * was opened.
+   */
+  maxRepositoryEntries: 1000,
 } as const
 
 const LogLimit = Schema.Int.check(
@@ -2082,6 +2088,118 @@ export class GetRepositoryChanges extends Rpc.make("GetRepositoryChanges", {
   error: Schema.Union([UnknownSession, Forbidden, NoRepository, RepositoryUnreadable]),
 }) {}
 
+/** What the Files panel says of a repository's checkout, as today's metadata bar. */
+export const RepositoryInfo = Schema.Struct({
+  /** The repository's top folder, absolute. */
+  folder: AbsolutePath,
+  /** The branch checked out, or the tag; `HEAD` when detached. */
+  ref: Schema.String,
+  refType: Schema.Literals(["branch", "tag", "detached"]),
+  /** The commit checked out, absent when git gives none. */
+  commit: Schema.optionalKey(Schema.String),
+  /**
+   * `origin`'s URL, absent when there is none. An http(s) URL comes
+   * without its user name and password, which may be a token; an SSH
+   * URL keeps its user (`git@`), part of the address.
+   */
+  remoteUrl: Schema.optionalKey(Schema.String),
+})
+export type RepositoryInfo = typeof RepositoryInfo.Type
+
+/**
+ * Person only, as the Files panel's other reads. What the block's
+ * repository has checked out, and its `origin`: what the Repository
+ * context's header shows, and the repository dropdown tells apart. A
+ * repository with no commit yet has no ref git can name: it is
+ * `RepositoryUnreadable`.
+ */
+export class GetRepositoryInfo extends Rpc.make("GetRepositoryInfo", {
+  payload: block,
+  success: RepositoryInfo,
+  error: Schema.Union([UnknownSession, Forbidden, NoRepository, RepositoryUnreadable]),
+}) {}
+
+/** One part of a repository path: a file's or a folder's name. */
+const RepositoryName = Schema.NonEmptyString.check(
+  Schema.isPattern(new RegExp(`^${PATH_PART}$`), { expected: "a name, with no / in it" }),
+)
+
+/** A file or a folder in a repository's folder, as `GetRepositoryFolder` lists it. */
+export const RepositoryEntry = Schema.Struct({
+  name: RepositoryName,
+  /** A symbolic link is a `file`, as the engine does not follow one to list it. */
+  kind: Schema.Literals(["file", "folder"]),
+  /** git ignores it: today's panel shows it dimmed. */
+  ignored: Schema.optionalKey(Schema.Literal(true)),
+})
+export type RepositoryEntry = typeof RepositoryEntry.Type
+
+/** One folder of a repository, as the engine listed it. */
+export const RepositoryFolder = Schema.Struct({
+  /** The repository's top folder, absolute. */
+  folder: AbsolutePath,
+  /** The folder listed, from the top; absent for the top. */
+  path: Schema.optionalKey(RepositoryPath),
+  /**
+   * Its entries in code unit order of their names, the first
+   * `LIMITS.maxRepositoryEntries`, with no `.git`: git's own files are
+   * not the repository's.
+   */
+  entries: Schema.Array(RepositoryEntry).check(Schema.isMaxLength(LIMITS.maxRepositoryEntries)),
+  /** Present when the folder holds more entries than `entries` lists. */
+  truncated: Schema.optionalKey(Schema.Literal(true)),
+})
+export type RepositoryFolder = typeof RepositoryFolder.Type
+
+/**
+ * Person only, as the Files panel's other reads. One folder of the
+ * block's repository, the top when `path` is absent: what the All files
+ * tab's tree shows, a folder at a time as the person opens it. A folder
+ * that is gone, or leads outside the repository, is `RepositoryUnreadable`.
+ */
+export class GetRepositoryFolder extends Rpc.make("GetRepositoryFolder", {
+  payload: { ...block, path: Schema.optionalKey(RepositoryPath) },
+  success: RepositoryFolder,
+  error: Schema.Union([UnknownSession, Forbidden, NoRepository, RepositoryUnreadable]),
+}) {}
+
+/** What `GetRepositoryFile` gives of a file's bytes, as a generated file's. */
+export const RepositoryFileContent = Schema.Union([
+  /** Its text, read as UTF-8. */
+  Schema.TaggedStruct("Text", {
+    text: Schema.String.check(Schema.isMaxLength(LIMITS.maxRepositoryFileBytes)),
+  }),
+  /** A NUL byte in it: it is not text. */
+  Schema.TaggedStruct("Binary", {}),
+  /** Over `LIMITS.maxRepositoryFileBytes`. */
+  Schema.TaggedStruct("TooLarge", {}),
+  /**
+   * It could not be read, or isn't read: it is gone, a folder, git's own,
+   * or a link that leads outside the repository. `reason` says which.
+   */
+  Schema.TaggedStruct("Unreadable", { reason: Schema.String }),
+])
+export type RepositoryFileContent = typeof RepositoryFileContent.Type
+
+export const RepositoryFile = Schema.Struct({
+  path: RepositoryPath,
+  /** Its size on disk, in bytes: 0 when it could not be read. */
+  size: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
+  content: RepositoryFileContent,
+})
+export type RepositoryFile = typeof RepositoryFile.Type
+
+/**
+ * Person only: a repository's file may hold a value a run wrote into it,
+ * which no protocol read redacts. One file of the block's repository
+ * now, with its text: what the All files tab shows of the file picked.
+ */
+export class GetRepositoryFile extends Rpc.make("GetRepositoryFile", {
+  payload: { ...block, path: RepositoryPath },
+  success: RepositoryFile,
+  error: Schema.Union([UnknownSession, Forbidden, NoRepository]),
+}) {}
+
 /**
  * At most `LIMITS.maxValues` values, of at most `LIMITS.maxValuesChars`
  * characters as JSON. The error names the limit, never a value, which may
@@ -2408,6 +2526,9 @@ export const EngineProtocol = RpcGroup.make(
   GetGeneratedFiles,
   GetRepositories,
   GetRepositoryChanges,
+  GetRepositoryInfo,
+  GetRepositoryFolder,
+  GetRepositoryFile,
   SetValues,
   ConfirmValues,
   RunBlock,
@@ -2445,8 +2566,9 @@ export type EngineClient = RpcClient.RpcClient<EngineCommand, RpcClientError.Rpc
  * files a block names (which keeps its trust), answering an approval,
  * changing a setting, asking the window or main to act or hearing either
  * asked, reading the custom CA file's certificates, and the Files panel's
- * reads: the generated files and a repository's, which no read redacts,
- * and the repositories it lists.
+ * reads: the generated files and a repository's files, folders and
+ * changes, which no read redacts, the repositories it lists, and what
+ * each has checked out.
  */
 export const PERSON_ONLY = [
   "TrustSession",
@@ -2454,6 +2576,9 @@ export const PERSON_ONLY = [
   "GetGeneratedFiles",
   "GetRepositories",
   "GetRepositoryChanges",
+  "GetRepositoryInfo",
+  "GetRepositoryFolder",
+  "GetRepositoryFile",
   "ResolveApproval",
   "ChangeSettings",
   "SendWindowCommand",
