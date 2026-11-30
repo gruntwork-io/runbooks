@@ -18,10 +18,15 @@ export interface BoilerplateRendererShape {
    * Render a single Go text/template string, strictly: every failure,
    * including template-level ones, fails with `RenderError`. Use this for
    * content that will be executed, such as Command/Check scripts.
+   *
+   * With `timeLimitMillis`, as a preview's render has, a render that takes
+   * longer is stopped and fails with `RenderError`'s `tookTooLong`. Only
+   * the render itself is timed, not its wait for another's.
    */
   readonly renderFileStrict: (
     templateContent: string,
     variables: Record<string, unknown>,
+    timeLimitMillis?: number,
   ) => Effect.Effect<string, RenderError>
 
   /**

@@ -7,6 +7,8 @@
  */
 import { afterAll, describe, expect, it, mock } from "bun:test"
 import * as threads from "node:worker_threads"
+import fs from "node:fs"
+import os from "node:os"
 import path from "node:path"
 import { Cause, Effect, Exit, Fiber, FiberMap, Layer, ManagedRuntime, Option, Result } from "effect"
 import { renderPreview } from "@runbooks/core/preview"
@@ -101,6 +103,61 @@ describe("a template's render, in a worker thread of its own", () => {
     expect(workers.at(-1)?.ended).toBe(true)
     expect(await shared.runPromise(renderWith("{{ .a }}", { a: "next" }))).toBe("next")
     expect(workers.length).toBe(before + 1)
+  }, 20_000)
+
+  // Each block keeps only its latest render, so one waits behind at most one
+  // render of each other block: a preview queued behind an endless one is
+  // not cut for that wait.
+  it("times a render from when it has the worker, so one queued behind a render cut at its limit renders", async () => {
+    const before = workers.length
+    const views = await shared.runPromise(
+      Effect.gen(function* () {
+        const renderer = yield* BoilerplateRenderer
+        const preview = (file: string, template: string) =>
+          renderPreview(renderer.renderFileStrict, { file, template, variables: {} })
+        return yield* Effect.all(
+          [preview("endless.txt", ENDLESS), preview("after.txt", 'still {{ "renders" }}')],
+          { concurrency: "unbounded" },
+        )
+      }),
+    )
+    expect(views).toEqual([
+      { _tag: "TookTooLong", file: "endless.txt" },
+      { _tag: "Rendered", file: "after.txt", text: "still renders" },
+    ])
+    // The cut render's worker ended, and the queued one rendered in a fresh one.
+    expect(workers.length).toBe(before + 1)
+  }, 20_000)
+
+  it("times a render from when its worker has loaded, not while the worker loads", async () => {
+    const folder = fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), "runbooks-slow-worker-"))
+    const slow = path.join(folder, "slowWorker.ts")
+    // A worker that takes longer than the limit to load: it blocks its thread, then loads as the real one.
+    fs.writeFileSync(
+      slow,
+      [
+        `Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ${LIMITS.previewTimeLimitMillis + 500})`,
+        `await import(${JSON.stringify(WORKER)})`,
+        "",
+      ].join("\n"),
+    )
+    const runtime = runtimeOver(slow)
+    try {
+      const view = await runtime.runPromise(
+        Effect.gen(function* () {
+          const renderer = yield* BoilerplateRenderer
+          return yield* renderPreview(renderer.renderFileStrict, {
+            file: "a.txt",
+            template: 'still {{ "renders" }}',
+            variables: {},
+          })
+        }),
+      )
+      expect(view).toEqual({ _tag: "Rendered", file: "a.txt", text: "still renders" })
+    } finally {
+      await runtime.dispose()
+      fs.rmSync(folder, { recursive: true, force: true })
+    }
   }, 20_000)
 
   it("stops a render when a newer one starts in its place, as the engine's previews do", async () => {

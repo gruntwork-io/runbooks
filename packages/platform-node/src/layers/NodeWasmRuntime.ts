@@ -15,7 +15,7 @@
  * so no two calls re-enter the bridge at once.
  */
 import { Worker } from "node:worker_threads"
-import { Effect, Layer, Semaphore } from "effect"
+import { Effect, Layer, Option, Semaphore } from "effect"
 import { WasmRuntime } from "@runbooks/core/services/WasmRuntime"
 import type { WasmRuntimeShape, WasmRenderFilesResult } from "@runbooks/core/services/WasmRuntime"
 import { WasmError } from "@runbooks/core/errors"
@@ -62,7 +62,10 @@ const endedWorker = (code: number): string =>
 
 /**
  * Renders single templates in a worker thread over `wasm`: one worker at a
- * time, which renders one template at a time (`lock`). A render interrupted
+ * time, which renders one template at a time (`lock`). A render given a time
+ * limit is timed from when the worker, loaded, has taken it: its wait for
+ * the lock, behind another's render, and for a worker to load, is not
+ * counted. One past its limit is interrupted. A render interrupted
  * while the worker loads leaves it loading for the next. One interrupted
  * while it renders ends the worker, and the next render starts a fresh one,
  * as does one after the worker ended on its own, could not load the WASM,
@@ -137,7 +140,33 @@ const workerRenderer = (wasm: BoilerplateWasm, lock: Semaphore.Semaphore) => {
         retire(running)
       })
     })
-  const render = (template: string, varsJSON: string): Effect.Effect<string, WasmError> =>
+  /** `rendering` stopped once it has taken `millis`, as one that took too long. */
+  const within = (
+    rendering: Effect.Effect<string, WasmError>,
+    millis: number | undefined,
+  ): Effect.Effect<string, WasmError> =>
+    millis === undefined
+      ? rendering
+      : rendering.pipe(
+          Effect.timeoutOption(millis),
+          Effect.flatMap(
+            Option.match({
+              onNone: () =>
+                Effect.fail(
+                  new WasmError({
+                    message: `The template took over ${millis} ms to render, and was stopped.`,
+                    kind: "tookTooLong",
+                  }),
+                ),
+              onSome: (text) => Effect.succeed(text),
+            }),
+          ),
+        )
+  const render = (
+    template: string,
+    varsJSON: string,
+    timeLimitMillis?: number,
+  ): Effect.Effect<string, WasmError> =>
     Effect.try({
       try: () => (current ??= start()),
       catch: (error) => new WasmError({ message: failedWorker(error), kind: "load", cause: error }),
@@ -145,7 +174,8 @@ const workerRenderer = (wasm: BoilerplateWasm, lock: Semaphore.Semaphore) => {
       Effect.flatMap((running) =>
         Effect.promise(() => running.started).pipe(
           Effect.flatMap((started) => {
-            if (started._tag === "Loaded") return renderIn(running, template, varsJSON)
+            if (started._tag === "Loaded")
+              return within(renderIn(running, template, varsJSON), timeLimitMillis)
             // The next render starts a worker that loads again: the folder may have been fetched since.
             retire(running)
             return Effect.fail(

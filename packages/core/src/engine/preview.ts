@@ -3,7 +3,7 @@
  * it renders, with what, and within which bounds. When it renders, and
  * which render wins, is the session's (session.ts).
  */
-import { Effect, Option, Redacted } from "effect"
+import { Effect, Redacted } from "effect"
 import { type FieldValue, templateText } from "@runbooks/blocks-core/form"
 import { maskOutput } from "../domain/exec/outputValues.ts"
 import type { RenderError } from "../errors/index.ts"
@@ -17,10 +17,17 @@ export interface PreviewRequest {
   readonly variables: Readonly<Record<string, unknown>>
 }
 
-/** Renders `template` with `variables` strictly, as `BoilerplateRenderer.renderFileStrict` does. */
+/**
+ * Renders `template` with `variables` strictly, as
+ * `BoilerplateRenderer.renderFileStrict` does, stopping a render past
+ * `timeLimitMillis` (one that fails with `tookTooLong`). The renderer times
+ * only the render itself: not its wait for another block's render, nor the
+ * renderer's start.
+ */
 export type RenderPreview = (
   template: string,
   variables: Readonly<Record<string, unknown>>,
+  timeLimitMillis: number,
 ) => Effect.Effect<string, RenderError>
 
 /** A held value as a preview shows it: a sensitive one `<redacted>`, or empty when it is, as a fill shows it. */
@@ -58,19 +65,11 @@ export function cutPreview(text: string): { readonly text: string; readonly cut?
 }
 
 /**
- * The renderer's start, before a preview's render: a render of nothing,
- * which takes no time once the renderer has started, and as long as its
- * start takes before (the WASM's worker loads in about a second). The time
- * limit is the template's, so its clock starts after this.
- */
-const START = ""
-
-/**
  * Renders `request` within the preview's bounds: a template over
- * `LIMITS.maxPreviewChars` is not rendered, a text over it is cut, and a
- * render past `LIMITS.previewTimeLimitMillis` is stopped, the renderer's
- * start (`START`) not counted. A failure is the renderer's message, cut as
- * a text is.
+ * `LIMITS.maxPreviewChars` is not rendered, a text over it is cut, and the
+ * renderer stops a render past `LIMITS.previewTimeLimitMillis`, which shows
+ * as one that took too long. A failure is the renderer's message, cut as a
+ * text is.
  */
 export const renderPreview = (
   render: RenderPreview,
@@ -78,20 +77,13 @@ export const renderPreview = (
 ): Effect.Effect<PreviewView> =>
   template.length > LIMITS.maxPreviewChars
     ? Effect.succeed({ _tag: "TooLarge", file })
-    : render(START, {}).pipe(
-        Effect.andThen(
-          render(template, variables).pipe(Effect.timeoutOption(LIMITS.previewTimeLimitMillis)),
-        ),
-        Effect.map((rendered): PreviewView =>
-          Option.isNone(rendered)
-            ? { _tag: "TookTooLong", file }
-            : { _tag: "Rendered", file, ...cutPreview(rendered.value) },
-        ),
+    : render(template, variables, LIMITS.previewTimeLimitMillis).pipe(
+        Effect.map((text): PreviewView => ({ _tag: "Rendered", file, ...cutPreview(text) })),
         Effect.catch((error) =>
-          Effect.succeed<PreviewView>({
-            _tag: "Failed",
-            file,
-            message: cutPreview(error.message).text,
-          }),
+          Effect.succeed<PreviewView>(
+            error.tookTooLong === true
+              ? { _tag: "TookTooLong", file }
+              : { _tag: "Failed", file, message: cutPreview(error.message).text },
+          ),
         ),
       )
