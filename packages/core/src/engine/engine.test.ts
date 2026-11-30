@@ -46,7 +46,7 @@ import {
   UnknownApproval,
   UnknownSequence,
 } from "./protocol.ts"
-import { MAX_RUN_LOG_CHARS, MAX_RUN_LOG_LINES } from "./session.ts"
+import { MAX_RUN_LOG_CHARS, MAX_RUN_LOG_LINES, SessionWork } from "./session.ts"
 import { SettingsStore } from "./settings.ts"
 
 const RUNBOOK = "/rb/runbook.mdx"
@@ -391,12 +391,12 @@ const ladder = (length: number) => {
 
 /**
  * Opens a ladder, trusts it, asks for the session `views` times, as a client
- * does each time it changes, and asks its last block's status: the status,
- * and the time it all took.
+ * does each time it changes, and asks its last block's status, which waits:
+ * how many statuses the session decided on the way (`SessionWork`).
  */
 const openAndAsk = async (length: number, views = 0) => {
   const { runbook, last } = ladder(length)
-  const started = performance.now()
+  let decided = 0
   const status = await withEngine(
     runbook,
     { ok },
@@ -407,20 +407,17 @@ const openAndAsk = async (length: number, views = 0) => {
       const lastStatus = yield* rb.status(last)
       yield* rb.close
       return lastStatus
-    }),
+    }).pipe(
+      Effect.provideService(SessionWork, {
+        decided: () => {
+          decided++
+        },
+        read: () => {},
+      }),
+    ),
   )
-  return { status, ms: performance.now() - started }
-}
-
-/** The median time of three such opens. Each finds the last block waiting. */
-const median = async (length: number, views = 0) => {
-  const runs = [
-    await openAndAsk(length, views),
-    await openAndAsk(length, views),
-    await openAndAsk(length, views),
-  ]
-  expect(runs.map(({ status }) => status?._tag)).toEqual(["Blocked", "Blocked", "Blocked"])
-  return runs.map(({ ms }) => ms).sort((x, y) => x - y)[1]!
+  expect(status?._tag).toBe("Blocked")
+  return decided
 }
 
 describe("Engine", () => {
@@ -516,45 +513,26 @@ describe("Engine", () => {
     )
   })
 
-  it("decides a ladder's statuses in time that grows with its length, not exponentially", async () => {
+  // These count the statuses decided, not the time taken: a busy CI runner
+  // slowed one side of a timed ratio past its bound.
+  it("decides a ladder's statuses in work that grows with its length, not exponentially", async () => {
     // Each block waits for the two before it, and none has run, so each status
-    // asks for both of theirs. Undecided twice over, the 30-block ladder takes
-    // about 1.5^18 times the 12-block one; decided once, about 2.5 times.
-    await openAndAsk(12) // so neither side pays for the first compile
-    const short = await median(12)
-    const long = await median(30)
-    expect(long / short).toBeLessThan(6)
-  }, 60_000)
+    // asks for both of theirs. Decided once a pass, the 20-block ladder
+    // decides 2.5 times as many statuses as the 8-block one; undecided twice
+    // over, about 350 times.
+    expect((await openAndAsk(20)) / (await openAndAsk(8))).toBeLessThan(3)
+  })
 
   it("decides each update's statuses, and the session's, once for all its blocks", async () => {
-    // One ladder of 800 blocks against 16 of 50: the same blocks, so about the
-    // same time when each update decides each block once (1.2 to 1.5 times).
-    // Deciding each block's status apart decides the ones it waits for again,
-    // and the long ladder takes 5 to 8 times as long. The 16 short opens add
-    // up to tens of milliseconds, so a millisecond of jitter barely moves it.
-    // Another process on the machine only ever adds time, so the two sides
-    // are timed in turn and each is its fastest of three: a slow moment then
-    // slows one sample, not one side.
-    await openAndAsk(50, 5)
-    const sixteen = async () => {
-      let ms = 0
-      for (let i = 0; i < 16; i++) {
-        const short = await openAndAsk(50, 5)
-        expect(short.status?._tag).toBe("Blocked")
-        ms += short.ms
-      }
-      return ms
-    }
-    const shorts: number[] = []
-    const longs: number[] = []
-    for (let i = 0; i < 3; i++) {
-      shorts.push(await sixteen())
-      const { status, ms } = await openAndAsk(800, 5)
-      expect(status?._tag).toBe("Blocked")
-      longs.push(ms)
-    }
-    expect(Math.min(...longs) / Math.min(...shorts)).toBeLessThan(3)
-  }, 60_000)
+    // One ladder of 20 blocks against 4 of 5: the same blocks, so as many
+    // statuses when each update decides each block once. Deciding each
+    // block's status in a pass of its own decides the ones it waits for
+    // again, and the long ladder decides about 3.5 times as many. Short, so
+    // that with no memo at all it still ends, and fails.
+    let four = 0
+    for (let i = 0; i < 4; i++) four += await openAndAsk(5, 5)
+    expect((await openAndAsk(20, 5)) / four).toBeLessThan(2)
+  })
 
   it("unblocks a task's dependents when it is done and blocks them again when it is reset", async () => {
     const runbook = [
@@ -3025,13 +3003,15 @@ describe("Engine values", () => {
       ),
     ).join("\n\n")
   /**
-   * The time to open a chain (`chain`), trust it, submit each form but the
-   * last when they read outputs, and read its last form's first field, with
-   * that field.
+   * Opens a chain (`chain`), trusts it, submits each form but the last when
+   * they read outputs, and reads its last form's first field, which it
+   * expects to be what both fields of each form before come to: how many
+   * forms' fields and blocks' outputs the session read on the way
+   * (`SessionWork`).
    */
   const openChain = async (depth: number, by: keyof typeof LINKS) => {
     const runbook = chain(depth, by)
-    const started = performance.now()
+    let read = 0
     const first = await withEngine(
       runbook,
       {},
@@ -3044,49 +3024,36 @@ describe("Engine values", () => {
         const [field] = (yield* rb.fields(`f${depth - 1}`)) ?? []
         yield* rb.close
         return field
-      }),
+      }).pipe(
+        Effect.provideService(SessionWork, {
+          decided: () => {},
+          read: () => {
+            read++
+          },
+        }),
+      ),
     )
-    return { first, ms: performance.now() - started }
+    expect(first?.resolvedValue).toEqual(shown("x0x1".repeat(2 ** (depth - 2))))
+    return read
   }
 
-  /**
-   * How much longer the 12-form chain (`chain`) takes than the one of
-   * `from` forms, each the median of three opens, each finding its last
-   * form's first field what both fields of each form before come to.
-   */
-  const chainGrowth = async (by: keyof typeof LINKS, from: number) => {
-    const medianOf = async (depth: number) => {
-      const runs = [
-        await openChain(depth, by),
-        await openChain(depth, by),
-        await openChain(depth, by),
-      ]
-      const whole = "x0x1".repeat(2 ** (depth - 2))
-      expect(runs.map(({ first }) => first?.resolvedValue)).toEqual(
-        Array.from({ length: 3 }, () => ({ _tag: "Shown", value: whole })),
-      )
-      return runs.map(({ ms }) => ms).sort((x, y) => x - y)[1]!
-    }
-    await openChain(from, by) // so neither side pays for the first compile
-    const short = await medianOf(from)
-    return (await medianOf(12)) / short
-  }
-
-  it("reads a chain of forms whose defaults read the form before in time that grows with its length, not exponentially", async () => {
+  // These count the reads, not the time taken: a busy CI runner slowed one
+  // side of a timed ratio past its bound.
+  it("reads a chain of forms whose defaults read the form before in work that grows with its length, not exponentially", async () => {
     // Each field reads both of the form before's. Read afresh for each field
-    // that reads it, a form is read about 3 times as often as the one after:
-    // the 7-form chain takes about 27 times the 4-form one, and the 12-form
-    // one minutes. Read once for each read of the chain, the 12-form chain
-    // takes about 5 times the 4-form one.
-    expect(await chainGrowth("fields", 4)).toBeLessThan(12)
-  }, 60_000)
+    // that reads it, a form is read about 4 times as often as the one after:
+    // the 8-form chain reads about 270 times as much as the 4-form one, and
+    // the 12-form one runs for minutes. Read once for each read of the
+    // chain, about 5 times.
+    expect((await openChain(8, "fields")) / (await openChain(4, "fields"))).toBeLessThan(12)
+  })
 
-  it("reads a chain of forms whose defaults read the form before's outputs in time that grows with its length, not exponentially", async () => {
+  it("reads a chain of forms whose defaults read the form before's outputs in work that grows with its length, not exponentially", async () => {
     // As by fields, each form submitted in turn, which reads the chain again:
-    // read once for each read, the 12-form chain takes about 5 times the
-    // 6-form one; read afresh, the 9-form one already about 56 times.
-    expect(await chainGrowth("outputs", 6)).toBeLessThan(12)
-  }, 60_000)
+    // read once for each read, the 8-form chain reads about 6 times as much
+    // as the 4-form one; read afresh, about 250 times.
+    expect((await openChain(8, "outputs")) / (await openChain(4, "outputs"))).toBeLessThan(12)
+  })
 
   it("refuses a default that would come to more than a form's values may hold, across forms too", async () => {
     // Each form's fields double the form before's: 2^20 characters, the most, at f19.
