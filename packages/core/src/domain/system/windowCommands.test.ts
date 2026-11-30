@@ -1,6 +1,7 @@
 import { describe, expect, it } from "bun:test"
 import { Deferred, Effect, Exit, Fiber, Scope, Stream } from "effect"
 import {
+  APP_COMMANDS,
   Caller,
   Forbidden,
   type Origin,
@@ -8,7 +9,11 @@ import {
   WINDOW_COMMANDS_HELD,
   type WindowCommand,
 } from "../../engine/protocol.ts"
-import { makeWindowCommandRelay, type WindowCommandRelay } from "./windowCommands.ts"
+import {
+  makeAppCommandRelay,
+  makeWindowCommandRelay,
+  type WindowCommandRelay,
+} from "./windowCommands.ts"
 
 const as = (origin: Origin) => Effect.provideService(Caller, { origin })
 
@@ -135,6 +140,41 @@ describe("the window command relay", () => {
     expect(refused).toEqual([
       new Forbidden({ command: "SendWindowCommand", origin: "agent", reason: "personOnly" }),
       new Forbidden({ command: "WatchWindowCommands", origin: "agent", reason: "personOnly" }),
+    ])
+  })
+})
+
+describe("the app command relay", () => {
+  it("gives a watch each command a person sends, and refuses an agent both, as personOnly", async () => {
+    const result = await Effect.runPromise(
+      Effect.scoped(
+        Effect.gen(function* () {
+          const relay = yield* makeAppCommandRelay
+          const heard: string[] = []
+          yield* Stream.runForEach(relay.watch, ({ command }) =>
+            Effect.sync(() => heard.push(command)),
+          ).pipe(as("person"), Effect.forkScoped)
+          while (heard.length === 0) {
+            yield* relay.send("openRunbook").pipe(as("person"))
+            yield* settle
+          }
+          heard.length = 0
+          for (const command of APP_COMMANDS) yield* relay.send(command).pipe(as("person"))
+          yield* settle
+          return {
+            heard,
+            refused: [
+              yield* Effect.flip(relay.send("installCli").pipe(as("agent"))),
+              yield* Effect.flip(Stream.runCollect(relay.watch).pipe(as("agent"))),
+            ],
+          }
+        }),
+      ),
+    )
+    expect(result.heard).toEqual([...APP_COMMANDS])
+    expect(result.refused).toEqual([
+      new Forbidden({ command: "SendAppCommand", origin: "agent", reason: "personOnly" }),
+      new Forbidden({ command: "WatchAppCommands", origin: "agent", reason: "personOnly" }),
     ])
   })
 })

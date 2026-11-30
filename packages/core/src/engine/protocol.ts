@@ -2049,6 +2049,47 @@ export class WatchWindowCommands extends Rpc.make("WatchWindowCommands", {
 export const WINDOW_COMMANDS_HELD = 16
 
 /**
+ * What main does when the page asks, each id one action main runs: the
+ * one its menu item runs, where it has one. The window's Choose File…
+ * buttons and Install are the page's way to them, as it can show no
+ * dialog of the OS's and reach no file. The page sends one
+ * (`SendAppCommand`), and main runs each it hears (`WatchAppCommands`).
+ * Main shows how it went as it does for its menu item: in a dialog of its
+ * own, by reloading the page, or by a setting it changed.
+ */
+export const APP_COMMANDS = ["openRunbook", "installCli", "uninstallCli", "chooseCustomCa"] as const
+export const AppCommand = Schema.Literals(APP_COMMANDS)
+export type AppCommand = typeof AppCommand.Type
+
+/** One app command, as `WatchAppCommands` streams it. */
+export const AppCommandSent = Schema.Struct({ command: AppCommand })
+export type AppCommandSent = typeof AppCommandSent.Type
+
+/**
+ * Person only. Asks main to run `command`: every `WatchAppCommands` open
+ * now hears it once. With none open, nobody hears it, and nothing keeps it
+ * for later.
+ */
+export class SendAppCommand extends Rpc.make("SendAppCommand", {
+  payload: { command: AppCommand },
+  error: Forbidden,
+}) {}
+
+/**
+ * Person only. Each app command sent from now on, in the order sent. A
+ * reader that falls behind keeps the latest `APP_COMMANDS_HELD` it has not
+ * read. Ends when the engine stops.
+ */
+export class WatchAppCommands extends Rpc.make("WatchAppCommands", {
+  success: AppCommandSent,
+  error: Forbidden,
+  stream: true,
+}) {}
+
+/** How many app commands a reader that falls behind keeps, the latest. */
+export const APP_COMMANDS_HELD = 16
+
+/**
  * While agent access is off (`Settings.agentAccess`), every command an
  * agent sends is `Forbidden`, whatever the command: reads, streams and
  * settings too. Agent access is read as each command arrives, so a command
@@ -2088,6 +2129,8 @@ export const EngineProtocol = RpcGroup.make(
   WatchAgentListener,
   SendWindowCommand,
   WatchWindowCommands,
+  SendAppCommand,
+  WatchAppCommands,
 )
   // Each wraps the ones before it: CallerMiddleware runs first, and gives the next the caller.
   .middleware(AgentAccessMiddleware)
@@ -2104,7 +2147,8 @@ export type EngineClient = RpcClient.RpcClient<EngineCommand, RpcClientError.Rpc
  * The commands only a person sends. An agent's is `Forbidden`, whatever
  * the settings say, and MCP has no tool for it: trusting a session, taking
  * files a block names (which keeps its trust), answering an approval,
- * changing a setting, and asking the window to act or hearing it asked.
+ * changing a setting, and asking the window or main to act or hearing
+ * either asked.
  */
 export const PERSON_ONLY = [
   "TrustSession",
@@ -2113,6 +2157,8 @@ export const PERSON_ONLY = [
   "ChangeSettings",
   "SendWindowCommand",
   "WatchWindowCommands",
+  "SendAppCommand",
+  "WatchAppCommands",
 ] as const satisfies ReadonlyArray<EngineCommand["_tag"]>
 export type PersonOnly = (typeof PERSON_ONLY)[number]
 
