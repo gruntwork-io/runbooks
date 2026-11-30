@@ -137,6 +137,24 @@ export interface GitClientShape {
   /** Absolute path of the repository root containing `repoPath` (`git rev-parse --show-toplevel`). */
   readonly getRepoRoot: (repoPath: string) => Effect.Effect<string, GitError | SpawnError>
   readonly getRemoteUrl: (repoPath: string) => Effect.Effect<string, GitError | SpawnError>
+  /**
+   * origin's default branch as the clone recorded it, without `origin/`
+   * (`git symbolic-ref --quiet --short refs/remotes/origin/HEAD`), or
+   * undefined when the repository records none. Fails when the repository
+   * can't be queried.
+   */
+  readonly getOriginDefaultBranch: (
+    repoPath: string,
+  ) => Effect.Effect<string | undefined, GitError | SpawnError>
+  /**
+   * Whether the repository has a local branch named `branch`
+   * (`git rev-parse --verify --quiet refs/heads/<branch>`). Fails when the
+   * repository can't be queried.
+   */
+  readonly hasLocalBranch: (
+    repoPath: string,
+    branch: string,
+  ) => Effect.Effect<boolean, GitError | SpawnError>
   readonly getInfo: (repoPath: string) => Effect.Effect<GitInfo, GitError | SpawnError>
   /**
    * Changed tracked files, worktree vs HEAD (staged and unstaged alike), with

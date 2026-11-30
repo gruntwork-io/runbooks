@@ -182,6 +182,22 @@ const makeStubGitClient = (overrides: Partial<GitClientShape> = {}): GitClientSh
         exitCode: 1,
       }),
     ),
+  getOriginDefaultBranch: (_repoPath) =>
+    Effect.fail(
+      new GitError({
+        command: "symbolic-ref",
+        stderr: notConfigured("GitClient", "getOriginDefaultBranch"),
+        exitCode: 1,
+      }),
+    ),
+  hasLocalBranch: (_repoPath, _branch) =>
+    Effect.fail(
+      new GitError({
+        command: "rev-parse",
+        stderr: notConfigured("GitClient", "hasLocalBranch"),
+        exitCode: 1,
+      }),
+    ),
   getInfo: (_repoPath) =>
     Effect.fail(
       new GitError({ command: "info", stderr: notConfigured("GitClient", "getInfo"), exitCode: 1 }),

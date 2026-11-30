@@ -454,6 +454,112 @@ describe("GitCliClientLive.hasCommits (real repo)", () => {
   })
 })
 
+describe("GitCliClientLive.getOriginDefaultBranch and hasLocalBranch (real repo)", () => {
+  let root: string
+  let work: string
+  let savedCeiling: string | undefined
+  sandboxGitConfig()
+
+  /** Each git the layer spawns, with the environment it got. */
+  const spawned: Array<{ args: ReadonlyArray<string>; env: SpawnOptions["env"] }> = []
+  const recording = GitCliClientLive.pipe(
+    Layer.provide(
+      Layer.effect(
+        ProcessSpawner,
+        Effect.gen(function* () {
+          const inner = yield* ProcessSpawner
+          return {
+            spawn: (command: string, args: string[], options?: SpawnOptions) => {
+              spawned.push({ args, env: options?.env })
+              return inner.spawn(command, args, options)
+            },
+          }
+        }),
+      ).pipe(Layer.provide(ChildProcessSpawnerLive)),
+    ),
+  )
+  const run = <A>(program: (git: GitClientShape) => Effect.Effect<A, unknown>) =>
+    Effect.runPromise(
+      Effect.gen(function* () {
+        return yield* program(yield* GitClient)
+      }).pipe(Effect.provide(recording), Effect.result),
+    )
+
+  beforeEach(() => {
+    spawned.length = 0
+    root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "runbooks-gitqueries-")))
+    savedCeiling = process.env.GIT_CEILING_DIRECTORIES
+    process.env.GIT_CEILING_DIRECTORIES = root
+    const origin = path.join(root, "origin.git")
+    const seed = path.join(root, "seed")
+    git(root, "init", "--bare", origin)
+    git(root, "clone", origin, seed)
+    git(seed, "commit", "--allow-empty", "-m", "first")
+    git(seed, "push", "origin", "main", "main:feature")
+    // A clone of a repository with commits records origin/HEAD.
+    work = path.join(root, "work")
+    git(root, "clone", origin, work)
+  })
+
+  afterEach(() => {
+    fs.rmSync(root, { recursive: true, force: true })
+    restoreEnv("GIT_CEILING_DIRECTORIES", savedCeiling)
+  })
+
+  it("getOriginDefaultBranch gives origin's default branch as the clone recorded it", async () => {
+    expect(await run((g) => g.getOriginDefaultBranch(work))).toEqual(Result.succeed("main"))
+  })
+
+  it("getOriginDefaultBranch gives undefined when the repository records none", async () => {
+    git(work, "remote", "set-head", "origin", "--delete")
+    expect(await run((g) => g.getOriginDefaultBranch(work))).toEqual(Result.succeed(undefined))
+    // Nor does a repository with no origin.
+    const local = path.join(root, "local")
+    git(root, "init", local)
+    expect(await run((g) => g.getOriginDefaultBranch(local))).toEqual(Result.succeed(undefined))
+  })
+
+  it("hasLocalBranch says whether a local branch has the name, not a branch of origin's", async () => {
+    expect(await run((g) => g.hasLocalBranch(work, "main"))).toEqual(Result.succeed(true))
+    // origin has feature, and the clone made no local branch of it.
+    expect(await run((g) => g.hasLocalBranch(work, "feature"))).toEqual(Result.succeed(false))
+    expect(await run((g) => g.hasLocalBranch(work, "nope"))).toEqual(Result.succeed(false))
+  })
+
+  it("both fail, not answer, for a directory that isn't a repository", async () => {
+    const plain = path.join(root, "plain")
+    fs.mkdirSync(plain)
+    for (const result of [
+      await run((g) => g.getOriginDefaultBranch(plain)),
+      await run((g) => g.hasLocalBranch(plain, "main")),
+    ]) {
+      expect(result._tag).toBe("Failure")
+      if (result._tag === "Failure") {
+        expect(result.failure).toBeInstanceOf(GitError)
+        expect((result.failure as GitError).exitCode).toBe(128)
+      }
+    }
+  })
+
+  it("both run git with the app's environment through gitSpawnEnvIn, as every command does", async () => {
+    await run((g) => g.getOriginDefaultBranch(work))
+    await run((g) => g.hasLocalBranch(work, "main"))
+    const queries = spawned.filter(({ args }) =>
+      ["symbolic-ref", "rev-parse"].includes(args[0] ?? ""),
+    )
+    expect(queries.map(({ args }) => args[0])).toEqual(["symbolic-ref", "rev-parse"])
+    for (const { env } of queries) {
+      // The no-prompt guard and the untrusted repository's config overrides.
+      expect(env?.["GIT_TERMINAL_PROMPT"]).toBe("0")
+      expect(Number(env?.["GIT_CONFIG_COUNT"])).toBeGreaterThan(0)
+      // Nothing but what the app's own environment holds: no run's token.
+      expect(Object.keys(env ?? {}).filter((key) => /TOKEN/.test(key))).toEqual(
+        Object.keys(process.env).filter((key) => /TOKEN/.test(key)),
+      )
+    }
+  })
+})
+
 describe("GitCliClientLive.checkIgnored (real repo)", () => {
   let repoPath: string
   sandboxGitConfig()
