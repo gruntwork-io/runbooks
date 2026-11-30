@@ -331,6 +331,24 @@ describe("registryProblems", () => {
     ])
   })
 
+  it("names a prop with a dot, which a nested markdown key in the same trees would read as its", () => {
+    const broken = {
+      Shows: shows,
+      Dotted: {
+        ...shows,
+        name: "Dotted",
+        props: Schema.Struct({
+          shell: Schema.String,
+          command: Schema.String,
+          "yaml.0": Schema.String,
+        }),
+      },
+    } satisfies Registry
+    expect(registryProblems(broken)).toEqual([
+      "Dotted: yaml.0 has a dot, as a nested markdown key does",
+    ])
+  })
+
   it("names a display that keeps a prop as written and draws it as markdown", () => {
     const snippet = defineDisplay({
       name: "Snippet",

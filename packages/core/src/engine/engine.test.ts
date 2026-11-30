@@ -128,9 +128,12 @@ const registryWith = (scripts: Readonly<Record<string, Script>>) => {
       since: "0.1.0",
       class: "task",
       props: Schema.Struct({
+        // Null as well, which its nestedMarkdown is never given.
         steps: Schema.optionalKey(
-          Schema.Array(
-            Schema.Struct({ name: Schema.String, note: Schema.optionalKey(Schema.String) }),
+          Schema.NullOr(
+            Schema.Array(
+              Schema.Struct({ name: Schema.String, note: Schema.optionalKey(Schema.String) }),
+            ),
           ),
         ),
       }),
@@ -3788,7 +3791,7 @@ describe("what a block shows, filled", () => {
       children: [text("read")],
     })
     await withEngine(
-      [FORM, STEPS, '<Steps id="none" />'].join("\n\n"),
+      [FORM, STEPS, '<Steps id="none" />', '<Steps id="nulled" steps={null} />'].join("\n\n"),
       {},
       Effect.gen(function* () {
         const rb = yield* commandsFor(yield* open)
@@ -3800,8 +3803,10 @@ describe("what a block shows, filled", () => {
         expect(Object.keys((blocks[1]?._tag === "Configured" && blocks[1].markdown) || {})).toEqual(
           ["steps.0.note", "steps.2.note"],
         )
-        // A prop the props leave out has none.
+        // A prop the props leave out, or give as null, has none.
         expect(blocks[2]).not.toHaveProperty("markdown")
+        expect(blocks[3]).toMatchObject({ _tag: "Configured", props: { steps: null } })
+        expect(blocks[3]).not.toHaveProperty("markdown")
         // Filled, the value in it text: a name written as a link stays text.
         expect((yield* rb.view).shown).toContainEqual(
           expect.objectContaining({
