@@ -18,7 +18,7 @@ import {
   views,
   type ViewsFor,
   viewsFromJson,
-} from "./views.ts"
+} from "./viewMap.ts"
 
 const NoteProps = Schema.Struct({ title: Schema.String })
 const ShellProps = Schema.Struct({ shell: Schema.String })

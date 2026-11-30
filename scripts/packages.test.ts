@@ -74,7 +74,7 @@ describe("the packages", () => {
 describe("app-renderer's imports", () => {
   const IMPORTS = [
     { line: 'export type { EventEnvelope } from "@runbooks/core/protocol"', allowed: true },
-    { line: 'export type { ViewProps } from "@runbooks/blocks/views"', allowed: true },
+    { line: 'export type { ViewProps } from "@runbooks/blocks/viewMap"', allowed: true },
     { line: 'export type { Button } from "@runbooks/ui/button"', allowed: true },
     { line: 'export type { Effect } from "effect"', allowed: true },
     { line: 'export type { ReactNode } from "react"', allowed: true },

@@ -14,7 +14,7 @@ import { MarkdownChildren } from "@runbooks/ui/markdown-children"
 import type { AdmonitionProps, AdmonitionType } from "./block.ts"
 
 /**
- * What the person hid in the block's runbook: `blocks/views.ts`'s `Hidden`,
+ * What the person hid in the block's runbook: `blocks/viewMap.ts`'s `Hidden`,
  * which a block may not import (`no-import-between-blocks`). The view map's
  * type checks the view against it, so a change there that breaks this view
  * fails the build.
@@ -169,6 +169,3 @@ export function AdmonitionView({
     </div>
   )
 }
-
-/** This block's line in the view map (`blocks/views.ts`), under its tag. */
-export const view = { Admonition: AdmonitionView }

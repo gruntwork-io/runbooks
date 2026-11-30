@@ -9,10 +9,10 @@ index 23ef02835..cb0082cbb 100644
 +export { toy as Toy } from "./toy/block.ts"
 diff --git a/blocks/toy/View.tsx b/blocks/toy/View.tsx
 new file mode 100644
-index 000000000..b6b88ecac
+index 000000000..954343ff4
 --- /dev/null
 +++ b/blocks/toy/View.tsx
-@@ -0,0 +1,10 @@
+@@ -0,0 +1,7 @@
 +/** Toy's view: the greeting its run will say, above the task's own fields and log. */
 +import type { ViewPropsOf } from "@runbooks/blocks-core/registry"
 +import type { toy } from "./block.ts"
@@ -20,9 +20,6 @@ index 000000000..b6b88ecac
 +export function ToyView({ props }: { readonly props: ViewPropsOf<typeof toy> }) {
 +  return <p className="toy-greeting">Toy will say {props.greeting}.</p>
 +}
-+
-+/** This block's line in the view map (`blocks/views.ts`), under its tag. */
-+export const view = { Toy: ToyView }
 diff --git a/blocks/toy/block.ts b/blocks/toy/block.ts
 new file mode 100644
 index 000000000..f3daaca7b
@@ -116,20 +113,11 @@ index 000000000..603ef0cb1
 +            output: said
 +            value: hello from the toy
 diff --git a/blocks/views.ts b/blocks/views.ts
-index f951a677a..15fdd5f55 100644
+index dddee23b9..7c5a288bc 100644
 --- a/blocks/views.ts
 +++ b/blocks/views.ts
-@@ -53,6 +53,7 @@ import { view as iframe } from "./iframe/View.tsx"
- import { view as prerequisites } from "./prerequisites/View.tsx"
- import { view as showWhen } from "./show-when/View.tsx"
- import { view as templateInline } from "./template-inline/View.tsx"
-+import { view as toy } from "./toy/View.tsx"
- import * as registry from "./index.ts"
- 
- type ViewRpc =
-@@ -268,4 +269,5 @@ export const views = viewsFromJson(registry, {
-   ...prerequisites,
-   ...showWhen,
-   ...templateInline,
-+  ...toy,
- })
+@@ -15,3 +15,4 @@ export { IframeView as Iframe } from "./iframe/View.tsx"
+ export { PrerequisitesView as Prerequisites } from "./prerequisites/View.tsx"
+ export { ShowWhenView as ShowWhen } from "./show-when/View.tsx"
+ export { TemplateInlineView as TemplateInline } from "./template-inline/View.tsx"
++export { ToyView as Toy } from "./toy/View.tsx"

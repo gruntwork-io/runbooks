@@ -31,7 +31,7 @@
  *   folds to its header each time it is done, and opens when the person
  *   opens it. A form never folds, nor a display block, which is never done;
  * - the body: the block's own view, when the view map has a line for it
- *   (`@runbooks/blocks/views`), or its class's default. A display block's
+ *   (`@runbooks/blocks/viewMap`), or its class's default. A display block's
  *   view gets its props filled when they read a value, but those its block
  *   keeps as written (`DisplayBlock.asWritten`). A form's or a
  *   task's own view takes the place of its markdown children, which it
@@ -106,7 +106,7 @@ import {
   type ViewRequest,
   variantViewKey,
   views,
-} from "@runbooks/blocks/views"
+} from "@runbooks/blocks/viewMap"
 import {
   assetUrl,
   type BlockAction,

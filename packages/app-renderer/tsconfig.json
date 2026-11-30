@@ -19,7 +19,7 @@
     "tsBuildInfoFile": "../../node_modules/.tmp/packages/app-renderer.tsbuildinfo",
     "paths": {
       "@runbooks/core/protocol": ["../core/src/engine/protocol.ts"],
-      "@runbooks/blocks/views": ["../../blocks/views.ts"],
+      "@runbooks/blocks/viewMap": ["../../blocks/viewMap.ts"],
       "@runbooks/ui/app-modal": ["../ui/src/app-modal.tsx"],
       "@runbooks/ui/button": ["../ui/src/button/index.ts"],
       "@runbooks/ui/cn": ["../ui/src/cn.ts"],

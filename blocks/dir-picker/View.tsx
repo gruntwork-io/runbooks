@@ -207,5 +207,3 @@ function LevelView({
     }
   }
 }
-
-export const view = { DirPicker: DirPickerView }

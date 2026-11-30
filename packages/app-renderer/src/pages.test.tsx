@@ -1,6 +1,6 @@
 import { afterAll, afterEach, describe, expect, it } from "bun:test"
 import { Effect, Schema } from "effect"
-import type { View } from "@runbooks/blocks/views"
+import type { View } from "@runbooks/blocks/viewMap"
 import {
   BlockView,
   DocumentView,

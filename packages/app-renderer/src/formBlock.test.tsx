@@ -1,6 +1,6 @@
 import { afterAll, afterEach, describe, expect, it } from "bun:test"
 import { Effect, Schema } from "effect"
-import type { ViewRequest } from "@runbooks/blocks/views"
+import type { ViewRequest } from "@runbooks/blocks/viewMap"
 import { BlockView, DocumentBlock, Settings } from "@runbooks/core/protocol"
 import type { Following } from "./following.ts"
 import { makeLiveStore } from "./live.ts"
