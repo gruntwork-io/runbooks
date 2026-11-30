@@ -405,6 +405,7 @@ export const gitAuth = defineCredential({
   request,
   instruction,
   gitCredential,
+  cosmetic: ["title"],
 })
 
 /** GitHubAuth: GitAuth for GitHub, its provider locked. */

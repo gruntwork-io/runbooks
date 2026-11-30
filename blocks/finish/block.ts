@@ -78,4 +78,5 @@ export const finish = defineTask({
   finishesSession: true,
   shown: { props: ["successMessage"], markdown: ["successMessage"] },
   plugins: [],
+  cosmetic: ["title", "successMessage", "warnMessage", "failMessage", "runningMessage"],
 })

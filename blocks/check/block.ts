@@ -7,7 +7,7 @@
  * words and its `warnMessage`.
  */
 import { Schema } from "effect"
-import { defineTask } from "@runbooks/blocks-core/contract"
+import { defineTask, type ScriptSource } from "@runbooks/blocks-core/contract"
 import {
   declaredOutputs,
   oneScript,
@@ -29,6 +29,9 @@ const CheckProps = Schema.Struct({
   runningMessage: Schema.optionalKey(Schema.String),
 }).check(oneScript)
 
+/** Its props, which `scripts` names so that they, not the script task props it shares, are the block's. */
+type CheckProps = typeof CheckProps.Type
+
 export const check = defineTask({
   name: "Check",
   since: "0.1.0",
@@ -37,7 +40,7 @@ export const check = defineTask({
   children: { kind: "markdown" },
   references: { repository: "repository" },
   runbookFiles: scriptFiles,
-  scripts: scriptSources,
+  scripts: (p: CheckProps): ReadonlyArray<ScriptSource<CheckProps>> => scriptSources(p),
   scriptLanguage: (_p, script) => scriptLanguage(script),
   timeLimit: scriptTimeLimit,
   exclusive: (p) => p.exclusive === true,
@@ -51,4 +54,5 @@ export const check = defineTask({
   // Today's button and running line. The frame's status line has no ellipsis, as Command's "Running" has none.
   labels: { run: "Check", running: "Checking" },
   plugins: [],
+  cosmetic: ["successMessage", "warnMessage", "failMessage", "runningMessage"],
 })

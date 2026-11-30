@@ -38,6 +38,30 @@ For a remote runbook, Runbooks watches the local copy it downloaded. It does not
 
 `--disable-live-file-reload` keeps the executable registry that was built when the runbook was opened in this app session. Opening another runbook and coming back rebuilds it. Reloads still update what the app shows, but Runbooks keeps executing the original commands and scripts, and blocks whose script has changed show a "Script changed" warning. A block that runs a script file offers to [reload that script](/security/execution-model/#reloading-a-changed-script-file) from the warning.
 
+## What a reload keeps
+
+A reload keeps each block you left alone as it was: a script's last run, with its log and outputs, a form's values once you submitted it, and an auth block's sign-in. It also keeps a block whose `title` or `description` you changed, and one where you changed only text it shows, as the table below lists.
+
+Any other change to a block starts it over, because what it ran or signed in to may no longer be what the runbook says:
+
+- A script block forgets its last run and its outputs, so the blocks that read them wait for it again. A change to the script file it runs starts it over too.
+- A form keeps the values of the fields it still has, for you to submit again.
+- An auth block drops the sign-in it gave, and looks for one again: it tries the one it had only if it still fits the new props, so a sign-in never carries over to an account, project or role the block now pins.
+
+What an agent asked to run is withdrawn on every reload, in a block it keeps too, so the agent asks again.
+
+Besides `title` and `description`, these blocks keep what they had when you change only the props listed. A block not listed keeps it through a change to its `title` or `description` only.
+
+| Block | Props you can change and keep it |
+| --- | --- |
+| `<Check>` | `successMessage`, `warnMessage`, `failMessage`, `runningMessage` |
+| `<Command>` | `successMessage`, `failMessage`, `runningMessage` |
+| `<DirPicker>` | `pathLabel`, `pathLabelDescription` |
+| `<Finish>` | `successMessage`, `warnMessage`, `failMessage`, `runningMessage` |
+| `<Prerequisites>` | `successMessage`, `warnMessage`, `failMessage`, `runningMessage` |
+
+Every other prop starts the block over, even one it also shows, such as the tool list of a `<Prerequisites>` block, the `dirLabels` of a `<DirPicker>` block, or the `src` and `height` of an `<Iframe>` block.
+
 ## Technical details
 
 ### File watching
@@ -54,4 +78,4 @@ For a remote runbook, Runbooks watches the local copy it downloaded. It does not
 - When the file changes, the main process sends a `watch:file-change` IPC event to the renderer.
 - The renderer reloads the runbook, which re-reads the file and rebuilds the executable registry unless `--disable-live-file-reload` is set.
 - A reload keeps the [session](/commands/sessions/). Environment variables that blocks exported, and the directory a block moved to with `cd`, stay as they were.
-- The blocks resume from the [session's history](/commands/sessions/#the-sessions-history), so a reload keeps the values you typed, each script's last run, cloned repositories and sign-ins. A reload that changes the runbook stops a script that is running, and its block then says the run did not finish.
+- Each block keeps what it had, or starts over, as [What a reload keeps](#what-a-reload-keeps) says. While a block runs, the reload waits until none does.

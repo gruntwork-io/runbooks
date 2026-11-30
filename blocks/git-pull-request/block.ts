@@ -183,6 +183,7 @@ export const gitPullRequest = defineTask({
     return { run: `Create ${title}`, running: `Creating ${title}...` }
   },
   plugins: [],
+  cosmetic: ["title"],
 })
 
 /*

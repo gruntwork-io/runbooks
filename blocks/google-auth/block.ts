@@ -299,4 +299,5 @@ export const googleAuth = defineCredential({
     Object.fromEntries(IDENTITY_OUTPUTS.map((name) => [name, { sensitive: false }] as const)),
   request,
   instruction,
+  cosmetic: ["title"],
 })
