@@ -5,12 +5,8 @@
  */
 import { Effect, Layer, Redacted, Result, Schema, SchemaIssue } from "effect"
 import { GitHubClient } from "@runbooks/core/services/GitHubClient"
-import type {
-  GitHubClientShape,
-  GitHubTokenValidation,
-  GitHubRepo,
-  GitHubRef,
-} from "@runbooks/core/services/GitHubClient"
+import type { GitHubClientShape, GitHubRepo } from "@runbooks/core/services/GitHubClient"
+import type { ForgeRef, TokenValidation } from "@runbooks/core/services/ForgeClient"
 import { GitHubApiError } from "@runbooks/core/errors"
 import {
   DEFAULT_GITHUB_HOST,
@@ -241,7 +237,7 @@ const toRepo = (r: typeof RepoOfOwner.Type): GitHubRepo => ({
 const validateInstallationToken = (
   token: string,
   apiBase: string,
-): Effect.Effect<GitHubTokenValidation, GitHubApiError> =>
+): Effect.Effect<TokenValidation, GitHubApiError> =>
   Effect.gen(function* () {
     const answer = yield* githubSend(`${apiBase}/installation/repositories?per_page=1`, {
       token,
@@ -276,7 +272,7 @@ function tokenExpiration(headers: Headers): string | undefined {
 const validateUserToken = (
   token: string,
   apiBase: string,
-): Effect.Effect<GitHubTokenValidation, GitHubApiError> =>
+): Effect.Effect<TokenValidation, GitHubApiError> =>
   Effect.gen(function* () {
     const answer = yield* githubSend(`${apiBase}/user`, { token }).pipe(Effect.flatMap(http.ok))
     const data = yield* http.decode(User, answer, "a user")
@@ -451,7 +447,7 @@ export const makeGitHubHttpClient = (
           { concurrency: 2 },
         )
 
-        const refs: GitHubRef[] = [
+        const refs: ForgeRef[] = [
           ...branches.map((b) => ({ ref: b.name, type: "branch" as const })),
           ...tags.map((t) => ({ ref: t.name, type: "tag" as const })),
         ]
