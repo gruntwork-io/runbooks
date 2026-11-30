@@ -8,6 +8,7 @@ import { Effect } from "effect"
 import type {
   EngineClient,
   OpenResult,
+  ResumeResult,
   RunbookUnreadable,
   SavedSessionSummary,
   SavedSessions,
@@ -112,7 +113,11 @@ export const resuming = (
   return engine
     .ResumeSession({ session: target.session, ...(replacing === undefined ? {} : { replacing }) })
     .pipe(
-      Effect.map((result) => opened(result, so)),
+      Effect.map((result: ResumeResult) =>
+        result._tag === "SessionOpen"
+          ? said(`An agent has ${target.name} open${so}.`)
+          : opened(result, so),
+      ),
       Effect.catchTags({
         RpcClientError: (error) => Effect.succeed(said(NOT_SWITCHED.unanswered(error))),
         UnknownSession: (error) =>
