@@ -17,7 +17,7 @@ import { NO_SCRIPT_FILES } from "../scriptFiles.ts"
 import { makeSettingsStore } from "../settings.ts"
 import { installDom } from "../testDom.ts"
 import { makeTrustingStore } from "../trust.ts"
-import type { CommandSource, Navigation } from "./commands.ts"
+import type { CommandGroup, CommandSource, HeaderMenuSection, Navigation } from "./commands.ts"
 import type { WindowCommands } from "./windowCommands.ts"
 
 // The command palette (palette.tsx), the Header menu (headerMenu.tsx) and
@@ -531,23 +531,30 @@ describe("the Header menu", () => {
 })
 
 describe("a package's commands in the Header menu", () => {
-  it("list each that is headerMenu under its group, and run it once the menu has closed", async () => {
+  it("list each under its section, in the Header menu's order, not the palette's, and run it once the menu has closed", async () => {
     const user = userEvent.setup()
     const ran: string[] = []
-    const action = (id: string, group: "Runbook" | "Help", headerMenu: boolean) => ({
+    const action = (
+      id: string,
+      group: CommandGroup,
+      headerMenu: HeaderMenuSection | undefined,
+    ) => ({
       _tag: "Action" as const,
       id,
       group,
       label: `${id}…`,
       icon: SearchIcon,
-      headerMenu,
+      ...(headerMenu === undefined ? {} : { headerMenu }),
       run: () =>
         ran.push(`${id} with the menu ${screen.queryByRole("menu") === null ? "closed" : "open"}`),
     })
+    // The palette's groups put Runbook first; today's Header menu puts the
+    // logs first, as its Logs section does.
     const fake: CommandSource = () => [
-      action("switchSession", "Runbook", true),
-      action("aboutRunbooks", "Help", true),
-      action("openFromUrl", "Runbook", false),
+      action("switchSession", "Runbook", "Session"),
+      action("customCa", "Runbook", "Connections"),
+      action("downloadLogsRaw", "Help", "Logs"),
+      action("openFromUrl", "Runbook", undefined),
     ]
     // Its source alone: the packages' own Header menu items are their tests'
     // (sessions/windowRequests.test.tsx).
@@ -561,9 +568,11 @@ describe("a package's commands in the Header menu", () => {
     ).toEqual([
       "Command Palette…Ctrl+K",
       "separator",
+      "downloadLogsRaw…",
+      "separator",
       "switchSession…",
       "separator",
-      "aboutRunbooks…",
+      "customCa…",
       "separator",
       "separator",
     ])

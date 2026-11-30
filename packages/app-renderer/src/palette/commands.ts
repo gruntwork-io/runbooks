@@ -9,7 +9,7 @@
  *
  * - an action (`Action`), which the palette closes to run; one the menus
  *   run and the palette doesn't list is `unlisted`, and one the Header
- *   menu lists too is `headerMenu`;
+ *   menu lists too names its section there (`headerMenu`);
  * - a list (`Choices`), which the palette opens in its place, as Jump to
  *   section… lists the sections; with something typed, each choice that
  *   matches shows in the palette's own list too, as "Jump to section ›
@@ -57,6 +57,15 @@ export const COMMAND_GROUPS = [
 ] as const
 export type CommandGroup = (typeof COMMAND_GROUPS)[number]
 
+/**
+ * The Header menu's sections, in its order, which is today's
+ * (web/src/components/layout/Header.tsx): the logs, then the session's
+ * items, then the dialogs for what reaches the app and what it trusts.
+ * Today's palette orders its groups otherwise, Runbook before Logs.
+ */
+export const HEADER_MENU_SECTIONS = ["Logs", "Session", "Connections"] as const
+export type HeaderMenuSection = (typeof HEADER_MENU_SECTIONS)[number]
+
 interface Listed {
   /** Unique among the window's commands, and stable: what a menu item runs. */
   readonly id: string
@@ -76,8 +85,8 @@ export interface Action extends Listed {
   readonly disabled?: boolean
   /** The menus run it, and the palette doesn't list it. */
   readonly unlisted?: boolean
-  /** The Header menu lists it too, under its group, and runs it once the menu has closed. */
-  readonly headerMenu?: boolean
+  /** The Header menu's section that lists it too, which runs it once the menu has closed. */
+  readonly headerMenu?: HeaderMenuSection
   readonly run: () => void
 }
 
