@@ -20,7 +20,21 @@ import {
 } from "node:fs"
 import { tmpdir } from "node:os"
 import path from "node:path"
-import { Cause, Effect, Exit, Option, Redacted, Schema, Scope, Stream } from "effect"
+import {
+  Cause,
+  Clock,
+  Duration,
+  Effect,
+  Exit,
+  Fiber,
+  Option,
+  Queue,
+  Redacted,
+  Schema,
+  Scope,
+  Stream,
+} from "effect"
+import { TestClock } from "effect/testing"
 import {
   LIMITS,
   type Method,
@@ -721,6 +735,88 @@ describe("standard output closing", () => {
     },
     WAITS_OUT_GRACE,
   )
+
+  /** Answers configure, closes standard output on the next request, and runs until killed. */
+  const CLOSES_STDOUT_IGNORES_STDIN = [
+    "#!/bin/sh",
+    'echo $$ > "$STUB_STARTED"',
+    "read -r request",
+    SHELL_CONFIGURED,
+    "read -r request",
+    "exec 1>&-",
+    "exec sleep 60",
+    "",
+  ].join("\n")
+
+  // The index row: #636's test did not pin this kill, about 10 s after standard output closes.
+  it("while the plugin ignores standard input closing too, kills its group a grace period after the session ends", async () => {
+    writeFileSync(path.join(bin, BINARY), CLOSES_STDOUT_IGNORES_STDIN)
+    const kill = process.kill
+    /** Each SIGKILL sent, with the test clock's time. */
+    const kills: Array<{ readonly pid: number; readonly at: number }> = []
+    let plugin = 0
+    try {
+      const seen = await run(
+        Effect.gen(function* () {
+          const clock = yield* TestClock.testClockWith(Effect.succeed)
+          // Each sleep's millis, noted as it begins: the clock moves only once a wait has begun.
+          const begun = yield* Queue.unbounded<number>()
+          const noting: Clock.Clock = {
+            currentTimeMillisUnsafe: () => clock.currentTimeMillisUnsafe(),
+            currentTimeMillis: clock.currentTimeMillis,
+            currentTimeNanosUnsafe: () => clock.currentTimeNanosUnsafe(),
+            currentTimeNanos: clock.currentTimeNanos,
+            monotonicTimeNanosUnsafe: () => clock.monotonicTimeNanosUnsafe(),
+            monotonicTimeNanos: clock.monotonicTimeNanos,
+            sleep: (duration) =>
+              Effect.andThen(
+                Queue.offer(begun, Duration.toMillis(duration)),
+                clock.sleep(duration),
+              ),
+          }
+          /** Whether a wait of `LIMITS.exitGraceMillis` begins within 2 s. */
+          const graceBegins = clock.withLive(
+            Effect.gen(function* () {
+              let millis = 0
+              while (millis !== LIMITS.exitGraceMillis) millis = yield* Queue.take(begun)
+            }).pipe(Effect.timeoutOption(2_000), Effect.map(Option.isSome)),
+          )
+          process.kill = (pid, signal) => {
+            if (signal === "SIGKILL") kills.push({ pid, at: clock.currentTimeMillisUnsafe() })
+            return kill.call(process, pid, signal)
+          }
+          return yield* Effect.gen(function* () {
+            const session = yield* open()
+            plugin = stubPid()
+            const call = yield* Effect.forkChild(
+              Effect.flip(session.call(echo, { word: "never answered" })),
+            )
+            const outputGrace = yield* graceBegins
+            yield* clock.adjust(LIMITS.exitGraceMillis)
+            const ended = yield* Fiber.join(call)
+            const stopGrace = yield* graceBegins
+            const killsBefore = [...kills]
+            const aliveBefore = alive(plugin)
+            yield* clock.adjust(LIMITS.exitGraceMillis)
+            const stopped = yield* Effect.promise(() => gone(plugin))
+            return { outputGrace, ended, stopGrace, killsBefore, aliveBefore, stopped }
+          }).pipe(Effect.provideService(Clock.Clock, noting))
+        }).pipe(Effect.provide(TestClock.layer())),
+        pinnedText(CLOSES_STDOUT_IGNORES_STDIN),
+      )
+      expect(seen.outputGrace).toBe(true)
+      expect(seen.ended).toMatchObject({ _tag: "PluginProtocolViolation", plugin: "stub" })
+      expect(seen.ended.message).toContain("closed its standard output")
+      expect(seen.stopGrace).toBe(true)
+      expect(seen.killsBefore).toEqual([])
+      expect(seen.aliveBefore).toBe(true)
+      expect(kills).toEqual([{ pid: -plugin, at: 2 * LIMITS.exitGraceMillis }])
+      expect(seen.stopped).toBe(true)
+    } finally {
+      process.kill = kill
+      if (plugin > 0 && alive(plugin)) process.kill(plugin, "SIGKILL")
+    }
+  })
 })
 
 describe("protocol violations", () => {
