@@ -160,6 +160,14 @@ describe("the app's git provider", () => {
     expect(long?.message.length).toBeLessThan(300)
     expect(long?.message).not.toContain("\n")
     expect(plain?.message).toBe("GitLab at https://gitlab.com: 404 Project Not Found")
+    // The cut never leaves half of a character past U+FFFF.
+    const astral = Option.getOrThrow(
+      await signInError(
+        await opened(answering(404)(() => `${"x".repeat(199)}\u{1f600} and more`)),
+        "gitlab",
+      ),
+    )
+    expect(astral.message).toBe(`GitLab at https://gitlab.com: ${"x".repeat(199)}\u{2026}`)
   })
 
   it("shows a host's answer without the control characters a terminal acts on", async () => {

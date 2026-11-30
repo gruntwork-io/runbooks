@@ -12,6 +12,7 @@
 import { DateTime, Effect, Layer, Option, Redacted } from "effect"
 import { CredentialError } from "@runbooks/blocks-core/contract"
 import type { InProcessProvider } from "../../credential/inProcess.ts"
+import { cutText } from "../../cut-text.ts"
 import type { GitHubApiError, GitLabApiError } from "../../errors/index.ts"
 import { Environment } from "../../services/Environment.ts"
 import { FileSystem } from "../../services/FileSystem.ts"
@@ -85,7 +86,7 @@ const quoted = (message: string, secret: string | undefined): string => {
   if (hidden !== "" && bare(message).includes(hidden))
     return "(what it said held a secret the app sent it, so the app does not show it)"
   const line = redactSecrets(shown).replace(/\s+/g, " ").trim()
-  return line.length > MAX_QUOTED ? `${line.slice(0, MAX_QUOTED)}…` : line
+  return line.length > MAX_QUOTED ? `${cutText(line, MAX_QUOTED)}…` : line
 }
 
 /**

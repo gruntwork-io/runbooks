@@ -44,6 +44,7 @@
  * This reports every one, as the parser reports all errors in one pass.
  */
 import type { Node as EstreeNode, Program } from "estree"
+import { cutText } from "../cut-text.ts"
 import type { MdxNode } from "./mdx.ts"
 
 /** One construct the check refuses. */
@@ -251,5 +252,5 @@ function isProtoKey(key: EstreeNode): boolean {
 // A short, single-line excerpt of the offending source.
 function excerpt(source: MdxNode["value"]): string {
   const text = typeof source === "string" ? source.replace(/\s+/g, " ").trim() : ""
-  return text.length > 60 ? `${text.slice(0, 57)}...` : text
+  return text.length > 60 ? `${cutText(text, 57)}...` : text
 }

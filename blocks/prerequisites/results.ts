@@ -5,6 +5,7 @@
  * works out the rest here. Ported from today's
  * src/domain/prerequisites/results.ts, without the PATH it read again.
  */
+import { cutText } from "@runbooks/core/cut-text"
 import {
   extractVersion,
   parseConstraint,
@@ -87,7 +88,7 @@ const MAX_QUOTED_OUTPUT = 200
 const MAX_QUOTED_ERROR_LINES = 3
 
 const quoted = (line: string): string =>
-  line.length > MAX_QUOTED_OUTPUT ? `${line.slice(0, MAX_QUOTED_OUTPUT)}…` : line
+  line.length > MAX_QUOTED_OUTPUT ? `${cutText(line, MAX_QUOTED_OUTPUT)}…` : line
 
 /** The result for `tool` found at `path` that printed `version`, against its constraint. */
 function evaluate(tool: Tool, path: string, version: string | undefined): ToolResult {

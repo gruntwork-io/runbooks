@@ -5,6 +5,7 @@
  */
 import { Effect, Redacted } from "effect"
 import { type FieldValue, templateText } from "@runbooks/blocks-core/form"
+import { cutText } from "../cut-text.ts"
 import { maskOutput } from "../domain/exec/outputValues.ts"
 import type { BoilerplateRendererShape } from "../services/BoilerplateRenderer.ts"
 import type { RenderBounds } from "../services/WasmRuntime.ts"
@@ -64,9 +65,8 @@ export function cutPreview(
   length: number = text.length,
 ): { readonly text: string; readonly cut?: number } {
   if (length <= LIMITS.maxPreviewChars) return { text }
-  const high = text.charCodeAt(LIMITS.maxPreviewChars - 1)
-  const at = high >= 0xd800 && high <= 0xdbff ? LIMITS.maxPreviewChars - 1 : LIMITS.maxPreviewChars
-  return { text: text.slice(0, at), cut: length - at }
+  const kept = cutText(text, LIMITS.maxPreviewChars)
+  return { text: kept, cut: length - kept.length }
 }
 
 /**
