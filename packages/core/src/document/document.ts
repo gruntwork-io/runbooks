@@ -174,28 +174,69 @@ export const SharedProps = Schema.Struct({
    * Filling). Each reference in it is checked as any reference is, but
    * nothing waits for it, and it shows as written until it has a value.
    */
-  title: Schema.optionalKey(Schema.String),
+  title: Schema.optionalKey(
+    Schema.String.annotate({
+      description:
+        "The block's heading, which also names the block to an agent. It can read inputs and outputs, as `{{ .inputs.name }}`.",
+    }),
+  ),
   /**
    * As `title`, under it. A display block draws itself, with no header, so
    * it takes a description only as a prop of its own, as Admonition does.
    */
-  description: Schema.optionalKey(Schema.String),
+  description: Schema.optionalKey(
+    Schema.String.annotate({
+      description:
+        "Text under the block's heading. It can read inputs and outputs, as `title` can.",
+    }),
+  ),
   /** Fold the block to its header once it is done. */
-  autoCollapse: Schema.optionalKey(Schema.Boolean),
+  autoCollapse: Schema.optionalKey(
+    Schema.Boolean.annotate({
+      description:
+        "Whether the block folds down to its heading once it's done. Click it to show the block in full again.",
+      default: false,
+    }),
+  ),
   /** Any block: the forms whose values its props, its title and its description read (capability `values`). */
-  inputsId: Schema.optionalKey(OneOrMoreIds),
+  inputsId: Schema.optionalKey(
+    OneOrMoreIds.annotate({
+      description:
+        "ID of a form block, or an array of IDs, whose values the block's props read, as `{{ .inputs.name }}`. Later IDs override earlier ones.",
+    }),
+  ),
   /** Task: blocks that must be done first (capability `run`). */
-  dependsOn: Schema.optionalKey(OneOrMoreIds),
+  dependsOn: Schema.optionalKey(
+    OneOrMoreIds.annotate({
+      description:
+        "ID of a block, or an array of IDs, that must be done before this block can run. A block that ended with a warning counts.",
+    }),
+  ),
   /** Task with the `process` effect: environment sources, in order, later winning (capability `env`). */
-  envFrom: Schema.optionalKey(OneOrMoreIds),
+  envFrom: Schema.optionalKey(
+    OneOrMoreIds.annotate({
+      description:
+        "ID of a block, or an array of IDs, whose variables a run gets: what a script wrote to `$RUNBOOK_ENV`, or a sign-in block's credentials. Later IDs override earlier ones, and each may appear once. The block can't run until each one is done.",
+    }),
+  ),
   /** Task with the `process` effect: variables set last, before the reserved `RUNBOOK_*` ones. Each value's `{{ }}` is filled in when a run starts. */
-  env: Schema.optionalKey(EnvProp),
+  env: Schema.optionalKey(
+    EnvProp.annotate({
+      description:
+        'Variables a run gets, by name, such as `env={{ REGION: "{{ .inputs.Region }}", DEBUG: true }}`. A value is a string, a number or a boolean, and can read inputs and outputs. Variables `envFrom` gives are overridden.',
+    }),
+  ),
   /**
    * Task: show only while the block `id` names last ran to one of `status`'s
    * endings (`BlockNode.showWhen`). The block it names is checked as a
    * reference (capability `run`), but nothing waits for it.
    */
-  showWhenBlock: Schema.optionalKey(ShowWhenBlock),
+  showWhenBlock: Schema.optionalKey(
+    ShowWhenBlock.annotate({
+      description:
+        'Show this block only while the block `id` names last ran to `status`, one result or a list of them, such as `showWhenBlock={{ id: "check-plan", status: "fail" }}`. Nothing waits for it. While hidden, the block isn\'t a step of the runbook\'s progress, and no one can run it.',
+    }),
+  ),
 })
 export type SharedProps = typeof SharedProps.Type
 
