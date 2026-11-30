@@ -99,7 +99,7 @@ Git runs SSH without prompts. A host whose key isn't in `known_hosts` fails the 
 
 ## Using a local checkout
 
-A user may already have the repository: a long-lived `infrastructure-live` checkout, or one an earlier block cloned. With the **Use local checkout** source, the block uses that checkout instead of cloning: it runs no clone, and nothing is fetched, pulled or changed.
+A user may already have the repository: a long-lived `infrastructure-live` checkout, or one an earlier block cloned. With the **Use local checkout** source, the block uses that checkout instead of cloning: it runs no clone, and nothing is fetched, pulled or changed. Its button says **Use This Repo**, and the block says **Selecting** while it checks the folder.
 
 ```mdx
 <GitClone
@@ -196,7 +196,7 @@ In a [runbook test](/authoring/testing/), a `<GitClone>` runs as in the app, wit
 ## What changed
 
 - The block needs a `title`. Before, it defaulted to "Clone Repository".
-- The clone's settings are a form: the user edits **Ref**, **Repo Path** and **Local Path** in **Additional Settings** and clicks **Clone**. **Delete & Clone** is the **Replace Existing** field, and **Use This Repo** is the same **Clone** button on the local source.
+- The clone's settings are a form: the user edits **Ref**, **Repo Path** and **Local Path** in **Additional Settings** and clicks **Clone**. **Delete & Clone** is the **Replace Existing** field. On the local source the same button says **Use This Repo**, as before.
 - A local checkout must be in the session's working folder, named relative to it. Before, `prefilledRepoDir` and the folder picker took any folder, an absolute path included.
 - A local checkout must be its top folder. Before, any folder inside a checkout worked.
 - A local checkout needs Git 2.38 or later. Before, Git 2.31 to 2.37 worked too, with a check of their own for folders of repository files.

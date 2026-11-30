@@ -101,7 +101,9 @@ test.describe("GitClone in the window", () => {
     // The local source asks for the checkout only.
     await expect(checkout.locator(".form-label")).toHaveText(["Source*", "Local Checkout*"])
     await expect(checkout.getByRole("textbox", { name: "Local Checkout" })).toHaveValue("infra")
-    await checkout.getByRole("button", { name: "Clone", exact: true }).click()
+    // Its button says so: today's Use This Repo.
+    await expect(checkout.getByRole("button", { name: "Clone", exact: true })).toHaveCount(0)
+    await checkout.getByRole("button", { name: "Use This Repo", exact: true }).click()
     await expect(checkout.locator(".block-status")).toHaveText("Done")
     await expect(checkout.getByLabel("Log")).toContainText(
       "from https://git.example.com/acme/infra.git.",
@@ -134,7 +136,7 @@ test.describe("GitClone in the window", () => {
     await plant.getByRole("button", { name: "Run", exact: true }).click()
     await expect(plant.locator(".block-status")).toHaveText("Done")
 
-    await planted.getByRole("button", { name: "Clone", exact: true }).click()
+    await planted.getByRole("button", { name: "Use This Repo", exact: true }).click()
     await expect(planted.locator(".block-status")).toHaveText("Done")
     await expect(planted.getByLabel("Log")).toContainText(": 1 file, which has no remote.")
     const ran = fs
@@ -142,7 +144,7 @@ test.describe("GitClone in the window", () => {
       .filter((file) => path.basename(file) === "fsmonitor-ran")
     expect(ran).toEqual([])
 
-    await files.getByRole("button", { name: "Clone", exact: true }).click()
+    await files.getByRole("button", { name: "Use This Repo", exact: true }).click()
     await expect(files.locator(".block-status")).toHaveText(
       "Failed: files is not a git checkout: git finds no repository there.",
     )

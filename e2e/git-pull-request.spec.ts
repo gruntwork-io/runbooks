@@ -290,7 +290,7 @@ test.describe("GitPullRequest in the window", () => {
       .click()
     await page
       .locator("#runbook-block-infra")
-      .getByRole("button", { name: "Clone", exact: true })
+      .getByRole("button", { name: "Use This Repo", exact: true })
       .click()
     await expect(page.locator("#runbook-block-infra .block-status")).toHaveText("Done")
     await expect(mr.getByText("Needs input: MR Title")).toBeVisible()
