@@ -1,8 +1,9 @@
 /**
  * The engine protocol's handlers: each command served by the `Engine`, the
  * settings commands by the `SettingsStore`, `WatchAgentListener` by the
- * `AgentListener` in context, and the window and app commands by relays of
- * the handlers' own (`windowCommands.ts`), behind the agent access check
+ * `AgentListener` in context, the window and app commands by relays of the
+ * handlers' own (`windowCommands.ts`), and the custom CA file through the
+ * `FileSystem` (`customCa.ts`), behind the agent access check
  * (`AgentAccessMiddleware`), which tells that store of each agent command
  * it lets through. Every transport serves this one layer: the in-process
  * transport here, and IPC and MCP (phase 3). A transport adds only
@@ -11,6 +12,8 @@
 import { Effect, Layer, Option, Stream } from "effect"
 import type { Registry } from "@runbooks/blocks-core/registry"
 import { actionOf, AgentListener, NEVER_LISTENING } from "../domain/agentAccess/listener.ts"
+import { customCaView } from "../domain/system/customCa.ts"
+import { FileSystem } from "../services/FileSystem.ts"
 import { Engine, type EngineOptions } from "./engine.ts"
 import {
   AgentAccessMiddleware,
@@ -67,6 +70,17 @@ const handlers = EngineProtocol.toLayer(
     })
     const windowCommands = yield* makeWindowCommandRelay
     const appCommands = yield* makeAppCommandRelay
+    const fileSystem = yield* FileSystem
+    /** The custom CA file the settings name now, read through the engine's file system. */
+    const getCustomCa = Effect.gen(function* () {
+      const { origin } = yield* Caller
+      if (origin !== "person")
+        return yield* new Forbidden({ command: "GetCustomCa", origin, reason: "personOnly" })
+      const { settings: now } = yield* settings.get
+      return yield* customCaView(now.caBundleFile).pipe(
+        Effect.provideService(FileSystem, fileSystem),
+      )
+    })
     return EngineProtocol.of({
       OpenSession: engine.openSession,
       CloseSession: engine.closeSession,
@@ -109,14 +123,13 @@ const handlers = EngineProtocol.toLayer(
       WatchWindowCommands: () => windowCommands.watch,
       SendAppCommand: ({ command }) => appCommands.send(command),
       WatchAppCommands: () => appCommands.watch,
+      GetCustomCa: () => getCustomCa,
     })
   }),
 )
 
-export const EngineHandlers: Layer.Layer<EngineServed, never, Engine | SettingsStore> = Layer.merge(
-  handlers,
-  agentAccess,
-)
+export const EngineHandlers: Layer.Layer<EngineServed, never, Engine | SettingsStore | FileSystem> =
+  Layer.merge(handlers, agentAccess)
 
 /**
  * `EngineHandlers` over an engine of their own, made from `options`: what an

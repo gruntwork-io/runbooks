@@ -1967,6 +1967,44 @@ export class WatchSettings extends Rpc.make("WatchSettings", {
   stream: true,
 }) {}
 
+/** One certificate of the custom CA file, as the Custom CA Certificate dialog shows it. */
+export const CaCertificateSummary = Schema.Struct({
+  /** The subject's common name, or the whole subject when it has none. */
+  subject: Schema.String,
+  /** The issuer's common name, or the whole issuer when it has none. */
+  issuer: Schema.String,
+  /** ISO 8601. */
+  validFrom: Schema.String,
+  /** ISO 8601. */
+  validTo: Schema.String,
+  /** SHA-256, as colon-separated hex (`openssl x509 -fingerprint -sha256`). */
+  fingerprint256: Schema.String,
+  /** Whether its basic constraints make it a CA certificate. */
+  isCa: Schema.Boolean,
+})
+export type CaCertificateSummary = typeof CaCertificateSummary.Type
+
+/** The custom CA setting (`Settings.caBundleFile`), as the file it names holds it now. */
+export const CustomCaView = Schema.Struct({
+  /** The certificate file, when one is set. */
+  path: Schema.optionalKey(Schema.String),
+  /** The file's certificates, all of which Runbooks trusts. Empty when `error` is set. */
+  certificates: Schema.Array(CaCertificateSummary),
+  /** Why the file's certificates aren't trusted: it is gone, unreadable, or has none. */
+  error: Schema.optionalKey(Schema.String),
+})
+export type CustomCaView = typeof CustomCaView.Type
+
+/**
+ * Person only. The file the custom CA setting names, read now: its
+ * certificates, or why it gives none. An agent reads the setting itself
+ * with `GetSettings`.
+ */
+export class GetCustomCa extends Rpc.make("GetCustomCa", {
+  success: CustomCaView,
+  error: Forbidden,
+}) {}
+
 /**
  * Person only. Agent access now (`AgentAccessState`): where agents reach
  * the app, and whether an agent is acting. Then again after each change,
@@ -2125,6 +2163,7 @@ export const EngineProtocol = RpcGroup.make(
   WatchWindowCommands,
   SendAppCommand,
   WatchAppCommands,
+  GetCustomCa,
 )
   // Each wraps the ones before it: CallerMiddleware runs first, and gives the next the caller.
   .middleware(AgentAccessMiddleware)
@@ -2141,8 +2180,8 @@ export type EngineClient = RpcClient.RpcClient<EngineCommand, RpcClientError.Rpc
  * The commands only a person sends. An agent's is `Forbidden`, whatever
  * the settings say, and MCP has no tool for it: trusting a session, taking
  * files a block names (which keeps its trust), answering an approval,
- * changing a setting, and asking the window or main to act or hearing
- * either asked.
+ * changing a setting, asking the window or main to act or hearing either
+ * asked, and reading the custom CA file's certificates.
  */
 export const PERSON_ONLY = [
   "TrustSession",
@@ -2153,6 +2192,7 @@ export const PERSON_ONLY = [
   "WatchWindowCommands",
   "SendAppCommand",
   "WatchAppCommands",
+  "GetCustomCa",
 ] as const satisfies ReadonlyArray<EngineCommand["_tag"]>
 export type PersonOnly = (typeof PERSON_ONLY)[number]
 
