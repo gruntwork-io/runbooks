@@ -304,7 +304,7 @@ describe("createMergeRequest", () => {
         push: () => Effect.sync(() => void steps.push("push")),
       },
       gitlab: {
-        createMergeRequest: (_token, p) =>
+        createPullRequest: (_token, p) =>
           Effect.sync(() => {
             mrLabels = p.labels
             return {
@@ -342,7 +342,7 @@ describe("createMergeRequest", () => {
         push: () => Effect.void,
       },
       gitlab: {
-        createMergeRequest: (_token, p, host) =>
+        createPullRequest: (_token, p, host) =>
           Effect.sync(() => {
             mrBaseUrl = host
             return {
@@ -378,7 +378,7 @@ describe("createMergeRequest", () => {
         push: () => Effect.void,
       },
       gitlab: {
-        createMergeRequest: (_token, p, host) =>
+        createPullRequest: (_token, p, host) =>
           Effect.sync(() => {
             mrBaseUrl = host
             return { url: `${expected}/g/p/-/merge_requests/7`, number: 7, branch: p.headBranch }
@@ -417,9 +417,9 @@ describe("createMergeRequest", () => {
             used.push(`validateToken ${baseUrl}`)
             return { user: { login: "tanuki" } }
           }),
-        createMergeRequest: (_token, p, host) =>
+        createPullRequest: (_token, p, host) =>
           Effect.sync(() => {
-            used.push(`createMergeRequest ${host}`)
+            used.push(`createPullRequest ${host}`)
             return {
               url: "https://gitlab.com/g/p/-/merge_requests/1",
               number: 1,
@@ -454,7 +454,7 @@ describe("createMergeRequest", () => {
         push: () => Effect.void,
       },
       gitlab: {
-        createMergeRequest: () =>
+        createPullRequest: () =>
           Effect.fail(
             new GitLabApiError({
               status: 409,
@@ -500,7 +500,7 @@ describe("createMergeRequest", () => {
         push: () => Effect.void,
       },
       gitlab: {
-        createMergeRequest: (_token, p) =>
+        createPullRequest: (_token, p) =>
           Effect.succeed({
             url: "https://gitlab.com/group/subgroup/project/-/merge_requests/9",
             number: 9,
@@ -805,7 +805,7 @@ describe("push credential username", () => {
     const layer = makeTestLayer({
       git: recordPush((u) => (username = u)),
       gitlab: {
-        createMergeRequest: (_token, p) =>
+        createPullRequest: (_token, p) =>
           Effect.succeed({
             url: "https://gitlab.com/acme/infra/-/merge_requests/1",
             number: 1,

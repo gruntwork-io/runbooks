@@ -171,8 +171,8 @@ describe("runGitSteps", () => {
         push: () => Effect.sync(() => void steps.push("push")),
       },
       gitlab: {
-        createMergeRequest: (_token, p) =>
-          Effect.sync(() => void steps.push("createMergeRequest")).pipe(
+        createPullRequest: (_token, p) =>
+          Effect.sync(() => void steps.push("createPullRequest")).pipe(
             Effect.as({
               url: "https://gitlab.com/acme/infra/-/merge_requests/8",
               number: 8,
@@ -252,7 +252,7 @@ describe("runGitSteps", () => {
         push: () => Effect.sync(() => void steps.push("push")),
       },
       gitlab: {
-        createMergeRequest: (_token, p) =>
+        createPullRequest: (_token, p) =>
           Effect.succeed({
             url: "https://gitlab.com/acme/infra/-/merge_requests/7",
             number: 7,
@@ -318,7 +318,7 @@ describe("head branch with an open PR/MR", () => {
     const layer = makeTestLayer({
       git: onOpenBranch(steps),
       gitlab: {
-        createMergeRequest: () =>
+        createPullRequest: () =>
           Effect.fail(
             new GitLabApiError({
               status: 409,

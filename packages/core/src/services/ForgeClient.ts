@@ -2,8 +2,9 @@
  * What GitHub's and GitLab's clients have in common (API audit B6): the
  * calls both make, in one shape, and the types they answer with. A caller
  * that serves either forge picks the client by its provider and makes the
- * same call. A call only one forge has (GitHub's device flow, GitLab's
- * namespaces) is on that client's own shape.
+ * same call: opening a merge request is GitLab's `createPullRequest`. A
+ * call only one forge has (GitHub's device flow, GitLab's namespaces) is on
+ * that client's own shape.
  */
 import type { Effect } from "effect"
 
@@ -93,4 +94,15 @@ export interface ForgeClientShape<E> {
     query?: string,
     host?: string,
   ) => Effect.Effect<ForgeRef[], E>
+  /**
+   * Opens a pull request, on GitLab a merge request, with its labels.
+   * GitLab sets them as it opens one. GitHub labels one with a second
+   * request once it is open: a refusal of the labels leaves it open, and is
+   * in the answer's `labelsRefused`.
+   */
+  readonly createPullRequest: (
+    token: string,
+    params: PullRequestParams,
+    host?: string,
+  ) => Effect.Effect<PullRequestResult, E>
 }

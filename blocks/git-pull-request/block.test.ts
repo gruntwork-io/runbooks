@@ -370,7 +370,7 @@ const run = async (
       }),
   })
   const gitlab = makeTestGitLabClient({
-    createMergeRequest: (token, params, host) =>
+    createPullRequest: (token, params, host) =>
       Effect.suspend(() => {
         opened.push({ token, params, ...(host === undefined ? {} : { host }) })
         return (

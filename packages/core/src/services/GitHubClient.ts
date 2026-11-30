@@ -1,6 +1,6 @@
 import { Context, type Effect, type Redacted } from "effect"
 import type { GitHubApiError } from "../errors/index.ts"
-import type { ForgeClientShape, PullRequestParams, PullRequestResult } from "./ForgeClient.ts"
+import type { ForgeClientShape } from "./ForgeClient.ts"
 
 export interface DeviceFlowStart {
   readonly deviceCode: string
@@ -83,16 +83,6 @@ export interface GitHubClientShape extends ForgeClientShape<GitHubApiError> {
     repo: string,
     host?: string,
   ) => Effect.Effect<GitHubRepo, GitHubApiError>
-  /**
-   * Opens the pull request, then labels it with a second request when it
-   * asks for labels. A refusal of the labels leaves the pull request open,
-   * and is in the answer's `labelsRefused`.
-   */
-  readonly createPullRequest: (
-    token: string,
-    params: PullRequestParams,
-    host?: string,
-  ) => Effect.Effect<PullRequestResult, GitHubApiError>
 }
 
 export class GitHubClient extends Context.Service<GitHubClient, GitHubClientShape>()(
