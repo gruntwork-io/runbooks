@@ -370,6 +370,9 @@ describe("the walk", () => {
       textIndent: "-9999px",
       WebkitTransform: "translateY(-200px)",
       "--primary": "transparent",
+      // Custom properties whose names, less their dashes, name kept ones.
+      "--color": "transparent",
+      "--padding": "0",
     }
     expect(Object.entries(dropped).map(([name, value]) => styled({ [name]: value }))).toEqual(
       Object.keys(dropped).map(() => "<span>x</span>"),
@@ -377,7 +380,7 @@ describe("the walk", () => {
     expect(styled({ ...dropped, color: "red" })).toBe('<span style="color:red">x</span>')
   })
 
-  it("keeps no style on an element that holds a block, as what it holds would take it on", () => {
+  it("keeps none of the author's style on an element that holds a block, as what it holds would take it on", () => {
     const shown = html(
       root(
         el(
@@ -397,8 +400,58 @@ describe("the walk", () => {
       ),
       [block({ id: "deploy" })],
     )
-    expect(shown).toContain('<div title="kept"><section>')
+    expect(shown).toContain(
+      '<div style="overflow:visible" title="kept"><section style="overflow:visible">',
+    )
     expect(shown).toContain('<div style="color:red">beside</div>')
+  })
+
+  // Review of #1071 at 2d9104e8: a cell sized beside a block, or quotes
+  // around it, put it past the body's right edge. The pane scrolls to it
+  // there (runbook.tsx), unless a box that holds it clips: github-markdown.css
+  // makes a table and a pre scroll in their own box, which 60 quotes squeeze
+  // to nothing.
+  it("draws an element or a markdown table that holds a block clipping nothing", () => {
+    const at = (index: number): TreeNode => ({ type: "block", index, children: [] })
+    const gfm = (...cells: TreeNode[]): TreeNode => ({
+      type: "table",
+      align: [],
+      children: [
+        {
+          type: "tableRow",
+          children: cells.map((cell) => ({ type: "tableCell", children: [cell] })),
+        },
+      ],
+    })
+    const shown = html(
+      root(
+        el(
+          "table",
+          {},
+          el(
+            "tr",
+            {},
+            el("td", { style: { minWidth: "100000px" } }, text("pad")),
+            el("td", {}, at(0)),
+          ),
+        ),
+        el("pre", { style: { width: 10 } }, at(1)),
+        gfm(text("pad"), at(2)),
+        gfm(text("no block")),
+        el("table", { style: { width: "50%" } }, el("tr", {}, el("td", {}, text("no block")))),
+      ),
+      [block({ id: "first" }), block({ id: "second", index: 1 }), block({ id: "third", index: 2 })],
+    )
+    expect(shown).toContain(
+      '<table style="overflow:visible"><tr style="overflow:visible">' +
+        '<td style="min-width:100000px">pad</td><td style="overflow:visible"><section class="block"',
+    )
+    expect(shown).toContain('<pre style="overflow:visible"><section class="block"')
+    expect(shown).toContain(
+      '<table style="overflow:visible"><thead><tr><th>pad</th><th><section class="block"',
+    )
+    expect(shown).toContain("<table><thead><tr><th>no block</th></tr></thead></table>")
+    expect(shown).toContain('<table style="width:50%"><tr><td>no block</td></tr></table>')
   })
 
   // Review of rebuild/main at ea085423, finding 8 (follow-up): a closed
@@ -414,8 +467,12 @@ describe("the walk", () => {
       ),
       [block({ id: "first" }), block({ id: "second", index: 1 })],
     )
-    expect(shown).toContain('<details open=""><summary>More</summary><section class="block"')
-    expect(shown).toContain('<details open=""><div><section class="block"')
+    expect(shown).toContain(
+      '<details style="overflow:visible" open=""><summary>More</summary><section class="block"',
+    )
+    expect(shown).toContain(
+      '<details style="overflow:visible" open=""><div style="overflow:visible"><section class="block"',
+    )
     expect(shown).toContain("<details><summary>Notes</summary><p>Just text.</p></details>")
     expect(shown).toContain('<details open=""><p>Open text.</p></details>')
   })

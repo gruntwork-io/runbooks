@@ -190,7 +190,25 @@ MDX reads HTML as JSX, so it follows JSX's rules rather than HTML's:
 - Give `style` an object, as above. A string such as `style="color: red;"` fails when the runbook renders.
 - Write comments as `{/* comment */}`. An HTML comment, `<!-- comment -->`, fails to compile.
 
-Because Runbooks never runs JavaScript from your `runbook.mdx`, elements and props that load scripts, load or embed other documents or inject raw HTML are rejected with an error. These include `<script>`, `<iframe>`, `<object>`, `<embed>`, `<meta>`, `<base>`, `<link>`, custom elements such as `<my-widget>`, namespaced elements such as `<svg:script>`, `dangerouslySetInnerHTML`, `srcDoc` and `javascript:` URLs in props, links and images. A `<style>` element is rejected too, because its CSS would restyle the whole app window; use the `style` prop instead. See the [execution security model](/security/execution-model/) for the full list.
+Because Runbooks never runs JavaScript from your `runbook.mdx`, elements and props that load scripts, load or embed other documents or inject raw HTML are rejected with an error. These include `<script>`, `<iframe>`, `<object>`, `<embed>`, `<meta>`, `<base>`, `<link>`, custom elements such as `<my-widget>`, namespaced elements such as `<svg:script>`, `dangerouslySetInnerHTML`, `srcDoc` and `javascript:` URLs in props, links and images. A `<style>` element is rejected too, because its CSS would restyle the whole app window; use the `style` prop instead, which keeps the properties [below](#styles). See the [execution security model](/security/execution-model/) for the full list.
+
+### Styles
+
+The `style` prop keeps only the properties that change an element's own look inside its own box:
+
+- `color`, `background` and `background-color`
+- `font-family`, `font-size`, `font-style`, `font-weight` and `font-variant`
+- `text-align`, `text-decoration`, `text-decoration-line`, `text-decoration-color`, `text-decoration-style`, `text-transform`, `white-space`, `word-break` and `overflow-wrap`
+- `padding` and each side's, such as `padding-left`
+- `border` and each side's, such as `border-left`, `border-width`, `border-style`, `border-color`, `border-radius` and `border-collapse`
+- `width`, `min-width`, `max-width`, `height`, `min-height` and `max-height`
+- `list-style-type`
+
+Runbooks drops every other property without a warning, so it has no effect. That includes margins, `position` and its offsets, `display`, `float`, `transform`, `z-index`, `opacity`, `visibility`, `overflow`, outlines, shadows and custom properties such as `--color`.
+
+An element that holds a block, at any depth, keeps none of its `style`, since the block would take on its color or font size.
+
+Content wider than the runbook's column isn't cut off: scroll the window sideways to see it. That includes a block pushed aside by a wide table cell beside it, or by quotes or lists nested many levels deep around it.
 
 ### Escaping special characters
 

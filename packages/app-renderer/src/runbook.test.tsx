@@ -78,7 +78,10 @@ describe("the runbook page", () => {
   it("is headed by the front matter's title, and holds the walked body", () => {
     const shown = page({ title: "Deploy the VPC" })
     expect(shown).toContain("<h1>Deploy the VPC</h1>")
-    expect(shown).toContain('<div class="runbook-body" style="contain:paint"><p>Body.</p></div>')
+    expect(shown).toContain(
+      '<div class="runbook-body" style="display:flow-root;overflow-y:clip">' +
+        '<div style="transform:translate(0)"><p>Body.</p></div></div>',
+    )
   })
 
   it("keeps its title and warnings outside the body's box", () => {
