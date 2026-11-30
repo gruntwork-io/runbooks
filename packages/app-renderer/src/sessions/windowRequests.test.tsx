@@ -128,7 +128,7 @@ describe("the window's session requests", () => {
   it("open the Sessions dialog on File > Switch Session…, where a rename or a reset with no session open does nothing", async () => {
     const main = welcomeMain()
     render(<Window engine={await engineOf(main)} />)
-    await screen.findByRole("heading", { name: "Open a runbook" })
+    await screen.findByRole("heading", { name: "Open a runbook to get started." })
     await send(main, "renameSession", "resetSession")
     expect(screen.queryByRole("dialog", { name: "Sessions" })).toBeNull()
     await send(main, "switchSession")
@@ -162,7 +162,9 @@ describe("the window's session requests", () => {
     render(<Window engine={await engineOf(one)} />)
     render(<Window engine={await engineOf(other)} />)
     await waitFor(() =>
-      expect(screen.getAllByRole("heading", { name: "Open a runbook" })).toHaveLength(2),
+      expect(
+        screen.getAllByRole("heading", { name: "Open a runbook to get started." }),
+      ).toHaveLength(2),
     )
     await send(other, "switchSession")
     await waitFor(() =>
@@ -187,7 +189,7 @@ describe("the Header menu's session items", () => {
     const user = userEvent.setup()
     const main = welcomeMain()
     render(<Window engine={await engineOf(main)} />)
-    await screen.findByRole("heading", { name: "Open a runbook" })
+    await screen.findByRole("heading", { name: "Open a runbook to get started." })
     await user.click(screen.getByRole("button", { name: "Menu" }))
     expect(menuItems().slice(0, 6)).toEqual([
       "Command Palette…Ctrl+K",
