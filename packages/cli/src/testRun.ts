@@ -356,13 +356,21 @@ interface Session {
   readonly invalidInputs: InvalidInputs
 }
 
+/**
+ * The whole milliseconds since `started`, a `Clock.monotonicTimeNanos`
+ * reading. Not the wall clock's: it can be set back mid-run, and a duration
+ * it measured would be negative, which the report's schema refuses.
+ */
+export const millisSince = (started: bigint): Effect.Effect<number> =>
+  Effect.map(Clock.monotonicTimeNanos, (now) => Number((now - started) / 1_000_000n))
+
 /** Waits for the block to stop running, up to `millis`; then, or on Ctrl-C or SIGTERM, cancels it. */
 const settle = (s: Session, block: BlockId, millis: number) =>
   Effect.gen(function* () {
-    const deadline = (yield* Clock.currentTimeMillis) + millis
+    const started = yield* Clock.monotonicTimeNanos
     const waited = Effect.gen(function* () {
       for (;;) {
-        const left = deadline - (yield* Clock.currentTimeMillis)
+        const left = millis - (yield* millisSince(started))
         if (left <= 0) return undefined
         const { block: view, timedOut } = yield* s.client.WaitForBlock({
           session: s.session,
@@ -639,19 +647,19 @@ const runStep = (
   implicit: boolean,
 ) =>
   Effect.gen(function* () {
-    const started = yield* Clock.currentTimeMillis
+    const started = yield* Clock.monotonicTimeNanos
     const expect = step.expect ?? DEFAULT_EXPECT
     const node = s.document.blocks.find(
       (b) => b.id !== undefined && (b.id === step.block || b.idAsWritten === step.block),
     )
     const report = (ended: Ended, passed: boolean, message: string | undefined, log?: string) =>
-      Effect.map(Clock.currentTimeMillis, (now): StepReport => ({
+      Effect.map(millisSince(started), (durationMillis): StepReport => ({
         block: step.block,
         expected: expect,
         actual: ended.actual,
         passed,
         ...(ended.exitCode === undefined ? {} : { exitCode: ended.exitCode }),
-        durationMillis: now - started,
+        durationMillis,
         ...(message === undefined ? {} : { message }),
         outputs: ended.view?.outputs ?? {},
         ...(log === undefined ? {} : { log }),
@@ -882,11 +890,11 @@ const streamLogs = <R extends Registry>(
 /** How long the log stream has to print the last lines once the session closes. */
 const LOG_DRAIN_MILLIS = 5_000
 
-const failedCase = (name: string, started: number, message: string) =>
-  Effect.map(Clock.currentTimeMillis, (now): TestCaseReport => ({
+const failedCase = (name: string, started: bigint, message: string) =>
+  Effect.map(millisSince(started), (durationMillis): TestCaseReport => ({
     name,
     outcome: "failed",
-    durationMillis: now - started,
+    durationMillis,
     message,
     steps: [],
     assertions: [],
@@ -959,7 +967,7 @@ export const runCase = <R extends Registry, E, Q>(
   open: OpenCase<E, Q>,
 ): Effect.Effect<TestCaseReport, never, FileSystem | Exclude<Q, Scope.Scope>> =>
   Effect.gen(function* () {
-    const started = yield* Clock.currentTimeMillis
+    const started = yield* Clock.monotonicTimeNanos
     const notBuilt = notBuiltForFile(loaded.testFile) ?? notBuiltForCase(test)
     if (notBuilt !== undefined) return yield* failedCase(test.name, started, notBuilt)
     // As today's runner: every input is drawn before anything runs.
@@ -1041,11 +1049,10 @@ export const runCase = <R extends Registry, E, Q>(
     const failedAssertion = assertions.find((a) => !a.passed)
     if (failure === undefined && failedAssertion !== undefined)
       failure = `${failedAssertion.type}: ${failedAssertion.message ?? "failed"}`
-    const now = yield* Clock.currentTimeMillis
     return {
       name: test.name,
       outcome: failure === undefined ? "passed" : "failed",
-      durationMillis: now - started,
+      durationMillis: yield* millisSince(started),
       ...(failure === undefined ? {} : { message: failure }),
       steps: reports,
       assertions,
@@ -1054,7 +1061,7 @@ export const runCase = <R extends Registry, E, Q>(
     Effect.scoped,
     // Anything the engine or the file system refuses fails this test case, not the run.
     Effect.catchCause((cause) =>
-      Effect.flatMap(Clock.currentTimeMillis, (now) =>
+      Effect.flatMap(Clock.monotonicTimeNanos, (now) =>
         failedCase(test.name, now, `runbooks test could not run it: ${Cause.pretty(cause)}`),
       ),
     ),

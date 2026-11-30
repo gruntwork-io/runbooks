@@ -9,7 +9,7 @@ import { afterEach, beforeEach, describe, expect, it } from "bun:test"
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import os from "node:os"
 import path from "node:path"
-import { Deferred, Effect, Redacted, Schema, Stream } from "effect"
+import { Clock, Deferred, Effect, Redacted, Schema, Stream } from "effect"
 import { endWithExitCode, TaskFailed } from "@runbooks/blocks-core/contract"
 import { defineTask, type TaskEvent } from "@runbooks/blocks-core/contract"
 import type { Registry } from "@runbooks/blocks-core/registry"
@@ -276,6 +276,58 @@ describe("runbooks test", () => {
     expect(readdirSync(dir).sort()).toEqual(["runbook.mdx", "runbook_test.yml"])
     expect(readdirSync(folder.path)).toEqual(["rb"])
   })
+
+  // durationMillis was the wall clock's difference, so a clock set back
+  // mid-run (an NTP step) made it negative, which the report's schema
+  // refuses; and a step's time limit was a wall-clock deadline, so a clock
+  // set ahead timed the step out at once.
+  it.each([
+    ["back", -1_000],
+    ["ahead", 3_600_000],
+  ])(
+    "times each duration and step by the time that passed, though the wall clock steps %s each read",
+    async (_way, step) => {
+      runbook(BUILD, BUILD_TEST)
+      const live = Effect.runSync(Clock.clockWith(Effect.succeed))
+      let wall = Date.UTC(2026, 0, 1)
+      const read = () => (wall += step)
+      const stepping: Clock.Clock = {
+        currentTimeMillisUnsafe: read,
+        currentTimeMillis: Effect.sync(read),
+        currentTimeNanosUnsafe: () => BigInt(read()) * 1_000_000n,
+        currentTimeNanos: Effect.sync(() => BigInt(read()) * 1_000_000n),
+        monotonicTimeNanosUnsafe: () => live.monotonicTimeNanosUnsafe(),
+        monotonicTimeNanos: live.monotonicTimeNanos,
+        sleep: (duration) => live.sleep(duration),
+      }
+      const { code, stdout } = await runCliForTest(["test", "rb", "--output", "json"], {
+        registry: REGISTRY,
+        cwd: folder.path,
+        clock: stepping,
+      })
+      const json: unknown = JSON.parse(stdout)
+      const durations: number[] = []
+      const collect = (value: unknown): void => {
+        if (Array.isArray(value)) value.forEach(collect)
+        else if (typeof value === "object" && value !== null)
+          for (const [key, field] of Object.entries(value))
+            if (key === "durationMillis" && typeof field === "number") durations.push(field)
+            else collect(field)
+      }
+      collect(json)
+      // The runbook's, its one test case's, and its four steps': each within the test's own time.
+      expect(durations).toHaveLength(6)
+      expect(durations.filter((millis) => millis < 0 || millis > 60_000)).toEqual([])
+      const report = decodeReport(json)
+      expect(report.runbooks[0]!.tests[0]!.steps.map((s) => s.actual)).toEqual([
+        "success",
+        "success",
+        "success",
+        "warn",
+      ])
+      expect(code).toBe(0)
+    },
+  )
 
   it("matches a pattern as today's CLI does: `$` ends the text, and `\\-` is a hyphen", async () => {
     runbook(

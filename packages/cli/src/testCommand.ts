@@ -41,7 +41,7 @@ import type {
 import { findRunbooks } from "./runbookPaths.ts"
 import { boundTestFile, isFuzzInput, readTestFile, targetsOf, type TestFile } from "./testFile.ts"
 import { renderTestReport } from "./testReport.ts"
-import { type Loaded, runTests } from "./testRun.ts"
+import { type Loaded, millisSince, runTests } from "./testRun.ts"
 
 const TEST_FILE = "runbook_test.yml"
 
@@ -218,7 +218,7 @@ export const test = <R extends Registry>(
         const verbose = args.verbose
         const run = (found: (typeof chosen)[number]) =>
           Effect.gen(function* () {
-            const started = yield* Clock.currentTimeMillis
+            const started = yield* Clock.monotonicTimeNanos
             const { document, testFile } = found
             const tests = Result.isFailure(testFile)
               ? [badTestFile(testFile.failure)]
@@ -238,10 +238,9 @@ export const test = <R extends Registry>(
                     { ...found, document, testFile: testFile.success },
                     found.tests,
                   )
-            const ended = yield* Clock.currentTimeMillis
             return {
               path: found.file,
-              durationMillis: ended - started,
+              durationMillis: yield* millisSince(started),
               errors: found.errors,
               warnings: found.warnings,
               tests,
