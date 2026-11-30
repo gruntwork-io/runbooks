@@ -4,7 +4,7 @@
  * ask itself. Trust takes effect through the session's events
  * (`TrustChanged`, then each block's status), which `live.ts` follows.
  */
-import { Cause, Effect } from "effect"
+import { Effect } from "effect"
 import type {
   DocumentView,
   EngineClient,
@@ -12,7 +12,10 @@ import type {
   TrustResult,
   TrustState,
 } from "@runbooks/core/protocol"
-import { clientErrorText, defectText } from "./defect.ts"
+import { catchUnlessInterrupted, failureLines } from "./defect.ts"
+import { makeStore, type Store } from "./store.ts"
+
+const NOT_TRUSTED = failureLines(", so nothing was trusted")
 
 /** What came of the last ask. Empty before the first, and after one that trusted the session. */
 export interface Trusting {
@@ -33,32 +36,12 @@ export interface Trusting {
 }
 
 /** What came of the last ask, for React to read (`useSyncExternalStore`). */
-export interface TrustingStore {
-  readonly get: () => Trusting
-  /** Calls `listener` after each change, until the function it returns is called. */
-  readonly subscribe: (listener: () => void) => () => void
-}
+export type TrustingStore = Store<Trusting>
 
 /** A store that holds nothing until `set` is called. */
-export function makeTrustingStore(): TrustingStore & {
+export const makeTrustingStore = (): TrustingStore & {
   readonly set: (trusting: Trusting) => void
-} {
-  let trusting: Trusting = {}
-  const listeners = new Set<() => void>()
-  return {
-    get: () => trusting,
-    subscribe: (listener) => {
-      listeners.add(listener)
-      return () => {
-        listeners.delete(listener)
-      }
-    },
-    set: (next) => {
-      trusting = next
-      for (const listener of listeners) listener()
-    },
-  }
-}
+} => makeStore<Trusting>({})
 
 /**
  * What the last ask found the runbook holds now, while the page still draws
@@ -112,16 +95,10 @@ export const askToTrust = (
   return engine.TrustSession({ session, hash }).pipe(
     Effect.flatMap((result) => answered(engine, session, shown, result)),
     Effect.catchTags({
-      UnknownSession: () => failed("This runbook's session closed, so nothing was trusted."),
-      Forbidden: () =>
-        failed("The engine doesn't take trust from this window, so nothing was trusted."),
-      RpcClientError: (error) =>
-        failed(`The engine did not answer, so nothing was trusted: ${clientErrorText(error)}`),
+      UnknownSession: () => failed(NOT_TRUSTED.closed),
+      Forbidden: () => failed(NOT_TRUSTED.refused("trust")),
+      RpcClientError: (error) => failed(NOT_TRUSTED.unanswered(error)),
     }),
-    Effect.catchCause((cause) =>
-      Cause.hasInterruptsOnly(cause)
-        ? Effect.failCause(cause)
-        : failed(`The engine failed, so nothing was trusted: ${defectText(cause)}`),
-    ),
+    catchUnlessInterrupted((cause) => failed(NOT_TRUSTED.failed(cause))),
   )
 }

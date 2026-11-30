@@ -9,8 +9,9 @@
  * ago, and a runbook's oldest key, are forgotten past the most it keeps,
  * and a key or a runbook path it could not keep is not hidden.
  */
-import { Cause, Effect, Schema } from "effect"
+import { Effect, Schema } from "effect"
 import { type EngineClient, HIDDEN_LIMITS, Settings } from "@runbooks/core/protocol"
+import { catchUnlessInterrupted } from "./defect.ts"
 import type { SettingsStore } from "./settings.ts"
 
 type HiddenInRunbooks = Settings["hiddenInRunbooks"]
@@ -66,8 +67,6 @@ export const askToHide = (
         }),
       ),
       // Refused (Forbidden, SettingsNotSaved), unanswered or failed: the settings stay as they are.
-      Effect.catchCause((cause) =>
-        Cause.hasInterruptsOnly(cause) ? Effect.interrupt : Effect.void,
-      ),
+      catchUnlessInterrupted(() => Effect.void),
     )
   })

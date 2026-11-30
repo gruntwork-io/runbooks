@@ -68,8 +68,9 @@ import {
   type TrustState,
   type Unwatched,
 } from "@runbooks/core/protocol"
-import { clientErrorText, defectText } from "./defect.ts"
+import { catchUnlessInterrupted, failureLines } from "./defect.ts"
 import { instructionModeOf, type SettingsStore } from "./settings.ts"
+import { makeStore, type Store } from "./store.ts"
 
 type BlockId = BlockView["block"]
 
@@ -128,7 +129,9 @@ const READS_AT_ONCE = 4
 /** The events the window's queue holds: enough for a round of reads to gather a burst, such as a command's log lines. */
 export const EVENTS_AHEAD = 256
 
-const CLOSED = "This runbook's session closed, so the window shows it as it was left."
+const CLOSED = failureLines(", so the window shows it as it was left").closed
+
+const STOPPED = failureLines(", so the window stopped following this runbook")
 
 /** Marks what `event` changed in `stale`. `approvals` finds the block an approval is for. */
 function mark(
@@ -381,54 +384,17 @@ export const follow = (
           ),
         ),
       // The window is a person, whom the agent access check never refuses; this says so if it ever does.
-      Forbidden: (error) =>
-        Effect.sync(() =>
-          show(
-            `The engine doesn't take ${error.command} from this window, so it stopped following this runbook.`,
-          ),
-        ),
-      RpcClientError: (error) =>
-        Effect.sync(() =>
-          show(
-            `The engine did not answer, so the window stopped following this runbook: ${clientErrorText(error)}`,
-          ),
-        ),
+      Forbidden: (error) => Effect.sync(() => show(STOPPED.refused(error.command))),
+      RpcClientError: (error) => Effect.sync(() => show(STOPPED.unanswered(error))),
     }),
     // A defect, as a block's instruction throwing makes in every read. Unmounting interrupts.
-    Effect.catchCause((cause) =>
-      Cause.hasInterruptsOnly(cause)
-        ? Effect.failCause(cause)
-        : Effect.sync(() =>
-            show(
-              `The engine failed, so the window stopped following this runbook: ${defectText(cause)}`,
-            ),
-          ),
-    ),
+    catchUnlessInterrupted((cause) => Effect.sync(() => show(STOPPED.failed(cause)))),
   )
 }
 
 /** What the window shows of the session now, for React to read (`useSyncExternalStore`). */
-export interface LiveStore {
-  readonly get: () => Live
-  /** Calls `listener` after each change, until the function it returns is called. */
-  readonly subscribe: (listener: () => void) => () => void
-}
+export type LiveStore = Store<Live>
 
 /** A store that shows no block until `set` is called, as `follow`'s `publish`. */
-export function makeLiveStore(): LiveStore & { readonly set: (live: Live) => void } {
-  let live: Live = { blocks: new Map() }
-  const listeners = new Set<() => void>()
-  return {
-    get: () => live,
-    subscribe: (listener) => {
-      listeners.add(listener)
-      return () => {
-        listeners.delete(listener)
-      }
-    },
-    set: (next) => {
-      live = next
-      for (const listener of listeners) listener()
-    },
-  }
-}
+export const makeLiveStore = (): LiveStore & { readonly set: (live: Live) => void } =>
+  makeStore<Live>({ blocks: new Map() })

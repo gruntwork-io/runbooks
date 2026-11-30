@@ -12,7 +12,7 @@
  *   view shows it is reading until the read for the page drawn comes.
  * - The text is the author's, as the session holds it: what a run runs.
  */
-import { Cause, Effect, type Fiber } from "effect"
+import { Effect, type Fiber } from "effect"
 import type {
   BlockView,
   DocumentView,
@@ -20,8 +20,9 @@ import type {
   ScriptFile,
   SessionId,
 } from "@runbooks/core/protocol"
-import { clientErrorText, defectText } from "./defect.ts"
+import { catchUnlessInterrupted, failureLines } from "./defect.ts"
 import type { LiveStore } from "./live.ts"
+import { makeListeners } from "./store.ts"
 
 type BlockId = BlockView["block"]
 
@@ -75,10 +76,8 @@ export function makeScriptFilesStore(
   const opens = new Map<BlockId, number>()
   const answers = new Map<BlockId, Answer>()
   const reads = new Map<BlockId, Fiber.Fiber<void>>()
-  const listeners = new Set<() => void>()
-  const changed = () => {
-    for (const listener of listeners) listener()
-  }
+  const listeners = makeListeners()
+  const changed = listeners.notify
 
   const read = (block: BlockId) => {
     reads.get(block)?.interruptUnsafe()
@@ -108,10 +107,10 @@ export function makeScriptFilesStore(
       return answer.document === live.get().document?.hash ? answer.shown : READING
     },
     subscribe: (listener) => {
-      listeners.add(listener)
+      const unlisten = listeners.add(listener)
       const unsubscribe = live.subscribe(listener)
       return () => {
-        listeners.delete(listener)
+        unlisten()
         unsubscribe()
       }
     },
@@ -156,6 +155,8 @@ export function makeScriptFilesStore(
   }
 }
 
+const NOT_SHOWN = failureLines(", so its script files can't be shown")
+
 /** Reads `block`'s script files in `session`. Every failure is a line that says why there are none. */
 const readScriptFiles = (
   engine: EngineClient,
@@ -170,23 +171,11 @@ const readScriptFiles = (
       shown: { _tag: "Read", files },
     })),
     Effect.catchTags({
-      UnknownSession: () =>
-        failed("This runbook's session closed, so its script files can't be shown."),
-      UnknownBlock: () =>
-        failed(
-          `The engine has no block ${block} in this runbook's session, so it can't show its script files.`,
-        ),
-      Forbidden: () =>
-        failed("The engine doesn't take that from this window, so the script can't be shown."),
-      RpcClientError: (error) =>
-        failed(
-          `The engine did not answer, so the script can't be shown: ${clientErrorText(error)}`,
-        ),
+      UnknownSession: () => failed(NOT_SHOWN.closed),
+      UnknownBlock: () => failed(NOT_SHOWN.noBlock(block)),
+      Forbidden: () => failed(NOT_SHOWN.refused("that")),
+      RpcClientError: (error) => failed(NOT_SHOWN.unanswered(error)),
     }),
-    Effect.catchCause((cause) =>
-      Cause.hasInterruptsOnly(cause)
-        ? Effect.failCause(cause)
-        : failed(`The engine failed, so the script can't be shown: ${defectText(cause)}`),
-    ),
+    catchUnlessInterrupted((cause) => failed(NOT_SHOWN.failed(cause))),
   )
 }

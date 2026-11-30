@@ -4,7 +4,7 @@
  * store React reads, and the ask itself. A reload takes effect through the
  * session's events (`DocumentChanged`), which `live.ts` follows.
  */
-import { Cause, Effect } from "effect"
+import { Effect } from "effect"
 import type {
   BlockView,
   DocumentView,
@@ -13,7 +13,10 @@ import type {
   ReloadFilesResult,
   SessionId,
 } from "@runbooks/core/protocol"
-import { clientErrorText, defectText } from "./defect.ts"
+import { catchUnlessInterrupted, failureLines } from "./defect.ts"
+import { makeStore, type Store } from "./store.ts"
+
+const NOT_RELOADED = failureLines(", so nothing was reloaded")
 
 type BlockId = BlockView["block"]
 
@@ -39,30 +42,17 @@ export interface Reloading {
 }
 
 /** What came of the last ask for each block, by id, for React to read (`useSyncExternalStore`). */
-export interface ReloadingStore {
-  readonly get: () => ReadonlyMap<BlockId, Reloading>
-  /** Calls `listener` after each change, until the function it returns is called. */
-  readonly subscribe: (listener: () => void) => () => void
-}
+export type ReloadingStore = Store<ReadonlyMap<BlockId, Reloading>>
 
 /** A store that holds nothing until `set` is called. */
 export function makeReloadingStore(): ReloadingStore & {
   readonly set: (block: BlockId, reloading: Reloading) => void
 } {
-  let reloading: ReadonlyMap<BlockId, Reloading> = new Map()
-  const listeners = new Set<() => void>()
+  const store = makeStore<ReadonlyMap<BlockId, Reloading>>(new Map())
   return {
-    get: () => reloading,
-    subscribe: (listener) => {
-      listeners.add(listener)
-      return () => {
-        listeners.delete(listener)
-      }
-    },
-    set: (block, next) => {
-      reloading = new Map(reloading).set(block, next)
-      for (const listener of listeners) listener()
-    },
+    get: store.get,
+    subscribe: store.subscribe,
+    set: (block, next) => store.set(new Map(store.get()).set(block, next)),
   }
 }
 
@@ -95,20 +85,11 @@ export const askToReload = (
   const failed = (line: string) => Effect.succeed({ _tag: "Failed", line } as const)
   return engine.ReloadFiles({ session, block, hash }).pipe(
     Effect.catchTags({
-      UnknownSession: () => failed("This runbook's session closed, so nothing was reloaded."),
-      UnknownBlock: () =>
-        failed(
-          `The engine has no block ${block} in this runbook's session, so nothing was reloaded.`,
-        ),
-      Forbidden: () =>
-        failed("The engine doesn't take reloads from this window, so nothing was reloaded."),
-      RpcClientError: (error) =>
-        failed(`The engine did not answer, so nothing was reloaded: ${clientErrorText(error)}`),
+      UnknownSession: () => failed(NOT_RELOADED.closed),
+      UnknownBlock: () => failed(NOT_RELOADED.noBlock(block)),
+      Forbidden: () => failed(NOT_RELOADED.refused("reloads")),
+      RpcClientError: (error) => failed(NOT_RELOADED.unanswered(error)),
     }),
-    Effect.catchCause((cause) =>
-      Cause.hasInterruptsOnly(cause)
-        ? Effect.failCause(cause)
-        : failed(`The engine failed, so nothing was reloaded: ${defectText(cause)}`),
-    ),
+    catchUnlessInterrupted((cause) => failed(NOT_RELOADED.failed(cause))),
   )
 }
