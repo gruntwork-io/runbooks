@@ -50,7 +50,7 @@ index 681bd059..10256232 100644
          block: verify-cwd
          output: cwd
 -        pattern: "/subdir$"
-+        pattern: "^(?!.*/subdir$)"
++        pattern: "/working/[0-9a-f-]+$"
  
      # TODO: issue #94 regression (GitClone after cd resolves paths relative to
      # initial workDir, not drifted CWD) — currently covered only via the
