@@ -1,5 +1,6 @@
 import { describe, expect, it } from "bun:test"
-import { contentSecurityPolicy, DEV_SERVER_NONCE } from "./contentSecurityPolicy.ts"
+import { contentSecurityPolicy } from "./contentSecurityPolicy.ts"
+import { DEV_SERVER_NONCE } from "./devServerNonce.ts"
 
 const directives = (policy: string) =>
   new Map(
