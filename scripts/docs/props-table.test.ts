@@ -409,6 +409,23 @@ describe("propsTable", () => {
   })
 })
 
+describe("parsedTable", () => {
+  /** A table of one row whose Type cell is `type`, as a schema or a constant might give it. */
+  const withType = (type: string) =>
+    [
+      TABLE_START,
+      "| Prop | Type | Required | Default | Shown | Description |",
+      "| --- | --- | --- | --- | --- | --- |",
+      `| region | ${type} | No |  | No | Where it runs. |`,
+      TABLE_END,
+    ].join("\n")
+
+  it("finds a tag in a cell outside code, which the description refusal doesn't guard, and none inside code", () => {
+    expect(parsedTable(withType("<b>string</b>")).mdx).toEqual(["mdxJsxTextElement"])
+    expect(parsedTable(withType("`<b>string</b>`")).mdx).toEqual([])
+  })
+})
+
 describe("tableRegion", () => {
   const table = `${TABLE_START}\n\n| a |\n\n${TABLE_END}`
 
