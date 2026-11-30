@@ -50,6 +50,9 @@ import { gitFolderPartReal } from "@runbooks/core/domain/git/git-folder"
 import { BoilerplateRenderer } from "@runbooks/core/services/BoilerplateRenderer"
 import { FileSystem, type FileSystemShape } from "@runbooks/core/services/FileSystem"
 
+/** Where the files go without `target`: the session's generated folder. */
+const DEFAULT_TARGET = "generated"
+
 const TemplateProps = Schema.Struct({
   /** The template's folder, in the runbook's folder. */
   path: RunbookPath.annotate({
@@ -61,7 +64,7 @@ const TemplateProps = Schema.Struct({
     Schema.Literals(["generated", "worktree"]).annotate({
       description:
         'Where the files go: `"generated"`, the session\'s generated folder, which the Files panel shows, or `"worktree"`, the repository `repository` names.',
-      default: "generated",
+      default: DEFAULT_TARGET,
     }),
   ),
   /** The block that makes the repository `target="worktree"` writes into. */
@@ -255,7 +258,7 @@ const render = (
         fs,
         rendered,
         input.paths.output,
-        p.target === "worktree" ? "repository" : "generated",
+        (p.target ?? DEFAULT_TARGET) === "worktree" ? "repository" : "generated",
         (path) => withoutValues(path, input.values, input.outputs),
       )
     }),

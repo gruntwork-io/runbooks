@@ -108,6 +108,9 @@ const IDENTITY_OUTPUTS = [
 /** The provider's sign-in methods, the block's tabs, in its order. */
 const METHODS = ["cli", "device_code", "service_principal"] as const
 
+/** The tab the block opens on without `defaultTab`. */
+const DEFAULT_TAB: (typeof METHODS)[number] = "cli"
+
 /** The method the block opens on (`methodTab`). */
 const MethodTab = methodTab({
   cli: "Azure CLI",
@@ -167,7 +170,7 @@ const AzureAuthProps = Schema.Struct({
         'Roles the signed-in principal must hold, each at a scope: an ARM scope such as `/`, or `"subscription"`, the chosen subscription, which is the scope of a role that names none. The block refuses a sign-in that lacks one.',
     }),
   ),
-  defaultTab: Schema.optionalKey(MethodTab.annotate({ default: "cli" })),
+  defaultTab: Schema.optionalKey(MethodTab.annotate({ default: DEFAULT_TAB })),
   detectCredentials: Schema.optionalKey(
     Schema.Union([Schema.Literal(false), Schema.Array(Source)]).annotate({
       description:
@@ -220,7 +223,7 @@ export const request = (p: AzureAuthProps): CredentialRequest => {
     },
     requirements: roles.length === 0 ? [] : [{ kind: "roles", roles }],
     settings: {},
-    defaultMethod: Option.some(METHODS.find((method) => method === p.defaultTab) ?? "cli"),
+    defaultMethod: Option.some(METHODS.find((method) => method === p.defaultTab) ?? DEFAULT_TAB),
     methodDefaults: Object.fromEntries(METHODS.map((method) => [method, tenantField] as const)),
   }
 }

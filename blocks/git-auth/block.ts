@@ -75,6 +75,9 @@ import {
 /** Where today's block looks with no `detectCredentials`. */
 const DEFAULT_SOURCES = ["env", CLI_SOURCE] as const
 
+/** The provider the block starts on without `provider` or `instanceUrl`. */
+const DEFAULT_PROVIDER: GitProvider = "github"
+
 /** What instruction mode asks a GitLab login to have when the block names no scopes: today's. */
 const GITLAB_INSTRUCTION_SCOPES = ["read_repository", "write_repository"]
 
@@ -111,9 +114,9 @@ interface Written {
   readonly instanceUrl?: string
 }
 
-/** The provider the block starts on: GitLab's with an `instanceUrl`, else `provider`, github by default. */
+/** The provider the block starts on: GitLab's with an `instanceUrl`, else `provider`, `DEFAULT_PROVIDER` by default. */
 const startOf = (p: Written): GitProvider =>
-  given(p.instanceUrl) !== undefined ? "gitlab" : (p.provider ?? "github")
+  given(p.instanceUrl) !== undefined ? "gitlab" : (p.provider ?? DEFAULT_PROVIDER)
 
 /** The host the block pins, as written: GitLab's `instanceUrl` over `host`. */
 const writtenHost = (p: Written): string | undefined => given(p.instanceUrl) ?? given(p.host)
@@ -134,7 +137,7 @@ const GitAuthProps = Schema.Struct({
     Schema.Literals(GIT_PROVIDERS).annotate({
       description:
         "The provider the block starts on: it looks for that provider's login first. An `instanceUrl` starts it on GitLab.",
-      default: "github",
+      default: DEFAULT_PROVIDER,
     }),
   ),
   hideProviderSelect: Schema.optionalKey(
