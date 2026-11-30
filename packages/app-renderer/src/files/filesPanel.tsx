@@ -13,6 +13,11 @@
  * - The panel shows the session's generated folder as the engine reads it
  *   (`GetGeneratedFiles`): its path, which a button copies, a tree of its
  *   files, folders collapsed at first, and each file's text.
+ * - Once a block registers a repository (`GetRepositories`), the panel
+ *   shows itself as for files, and switches to the Repository context:
+ *   what changed in it (`GetRepositoryChanges`, repository.tsx). With
+ *   generated files too, "Repository" and "Generated files N" switch
+ *   between the two.
  */
 import { PanelRightClose, PanelRightOpen } from "lucide-react"
 import { Effect } from "effect"
@@ -35,7 +40,9 @@ import {
 } from "@runbooks/core/protocol"
 import { FollowingContext } from "../following.ts"
 import { type GeneratedRead, makeGeneratedStore } from "./generatedFiles.ts"
-import { CopyButton } from "./copy.tsx"
+import { makeRepositoriesStore, type RepositoriesRead } from "./repositories.ts"
+import { Counted, RepositoryView } from "./repository.tsx"
+import { FolderPath } from "./copy.tsx"
 import { FileTree } from "./fileTree.tsx"
 import { filesInTreeOrder, type TreeNode, treeOf } from "./tree.ts"
 import { clampWidth, type Held, keyedWidth, shownWidth } from "./width.ts"
@@ -67,14 +74,22 @@ export function FilesSplit({
   const [store] = useState(() => makeGeneratedStore(engine, session, live))
   useEffect(() => store.start(), [store])
   const read = useSyncExternalStore(store.subscribe, store.get, store.get)
+  const [repositoriesStore] = useState(() => makeRepositoriesStore(engine, session, live))
+  useEffect(() => repositoriesStore.start(), [repositoriesStore])
+  const repositories = useSyncExternalStore(
+    repositoriesStore.subscribe,
+    repositoriesStore.get,
+    repositoriesStore.get,
+  )
   const selectWidth = () => settings.get()?.runbookWidth ?? null
   const saved = useSyncExternalStore(settings.subscribe, selectWidth, selectWidth)
   const [held, setHeld] = useState<Held | undefined>(undefined)
-  // Undefined until the person shows or hides the panel: then it shows itself once there are files.
+  // Undefined until the person shows or hides the panel: then it shows itself once there are files or a repository.
   const [chosen, setChosen] = useState<boolean | undefined>(undefined)
   const [narrow, setNarrow] = useState<"runbook" | "files">("runbook")
   const hasFiles = read._tag === "Read" && read.generated.files.length > 0
-  const shown = chosen ?? hasFiles
+  const hasRepository = repositories._tag === "Read" && repositories.repositories.length > 0
+  const shown = chosen ?? (hasFiles || hasRepository)
   const width = shownWidth(saved, held)
 
   const save = (next: number | null) => {
@@ -105,7 +120,7 @@ export function FilesSplit({
         onLive={(next) => setHeld({ width: next, basis: saved })}
         onSave={save}
       />
-      <FilesPanel read={read} onHide={() => setChosen(false)} />
+      <FilesPanel read={read} repositories={repositories} onHide={() => setChosen(false)} />
       <button
         type="button"
         className="files-show"
@@ -200,14 +215,24 @@ function Divider({
   )
 }
 
-/** The panel itself: its header, and what the window has of the generated folder. */
+type Context = "repository" | "generated"
+
+/** The panel itself: its header, and what the window has of the repository and the generated folder. */
 export function FilesPanel({
   read,
+  repositories,
   onHide,
 }: {
   readonly read: GeneratedRead
+  readonly repositories: RepositoriesRead
   readonly onHide: () => void
 }) {
+  // Undefined until the person picks one: the repository, once there is one, as today's.
+  const [chosen, setChosen] = useState<Context | undefined>(undefined)
+  const generated = read._tag === "Read" ? read.generated.files.length : 0
+  const repository = repositories._tag === "Read" ? repositories.shown : undefined
+  // Without a repository, the generated files show whatever this says.
+  const context: Context = generated === 0 ? "repository" : (chosen ?? "repository")
   return (
     <aside className="files-panel" aria-label="Files">
       <header className="files-panel-header">
@@ -221,7 +246,34 @@ export function FilesPanel({
           <PanelRightClose aria-hidden />
         </button>
       </header>
-      <FilesRead read={read} />
+      {repository !== undefined && generated > 0 ? (
+        <div className="files-contexts" role="group" aria-label="Files to show">
+          <button
+            type="button"
+            aria-pressed={context === "repository"}
+            onClick={() => setChosen("repository")}
+          >
+            Repository
+          </button>
+          <button
+            type="button"
+            aria-pressed={context === "generated"}
+            onClick={() => setChosen("generated")}
+          >
+            <Counted label="Generated files" count={generated} />
+          </button>
+        </div>
+      ) : null}
+      {repositories._tag === "Failed" ? (
+        <p className="files-note" role="alert">
+          {repositories.message}
+        </p>
+      ) : null}
+      {context === "repository" && repository !== undefined ? (
+        <RepositoryView shown={repository} />
+      ) : (
+        <FilesRead read={read} />
+      )}
     </aside>
   )
 }
@@ -293,16 +345,6 @@ function Generated({ generated }: { readonly generated: GeneratedFiles }) {
 
 /** The id of a file's card, which a tree item scrolls to. */
 const cardId = (path: string) => `generated-file-${path}`
-
-/** The folder, as today's panel shows it (`./generated`), and a button that copies its full path. */
-function FolderPath({ folder }: { readonly folder: string }) {
-  return (
-    <div className="files-path">
-      <span title={folder}>{`./${folder.split(/[\\/]/).at(-1) ?? ""}`}</span>
-      <CopyButton text={folder} label={`Copy full path: ${folder}`} />
-    </div>
-  )
-}
 
 /** A generated file's card: its path, its lines and its text, or why it has none. */
 function FileCard({ file }: { readonly file: GeneratedFile }) {

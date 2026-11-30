@@ -1049,6 +1049,28 @@
   .files-card > .files-note {
     @apply m-0 px-3 py-2;
   }
+  /* Repository and Generated files, and a repository's tabs (files/repository.tsx), as today's. */
+  .files-contexts {
+    @apply mb-3 flex items-end gap-4 border-b border-border;
+  }
+  .files-contexts > button {
+    @apply -mb-px cursor-pointer border-b-2 border-transparent px-1 pb-2 text-sm font-semibold text-muted-foreground hover:text-foreground;
+  }
+  .files-contexts > button[aria-pressed="true"] {
+    @apply border-foreground text-foreground;
+  }
+  .files-tabs {
+    @apply mb-3 flex items-end gap-1 border-b border-border;
+  }
+  .files-tabs > button {
+    @apply -mb-px cursor-pointer rounded-t-md border border-transparent px-3 py-1.5 text-sm text-muted-foreground hover:text-foreground;
+  }
+  .files-tabs > button[aria-pressed="true"] {
+    @apply border-border border-b-bg-default bg-bg-default text-foreground;
+  }
+  .files-badge {
+    @apply rounded-full bg-muted px-1.5 py-0.5 text-xs font-normal;
+  }
   /* A repository's changed files (files/changedFiles.tsx, files/diffCard.tsx). */
   .files-changes-summary {
     @apply mb-3 flex items-center gap-3 rounded-md bg-muted px-3 py-1.5 text-sm text-muted-foreground;

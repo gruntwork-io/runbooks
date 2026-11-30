@@ -1,4 +1,4 @@
-/** A Files panel button that copies a path, and says whether it did. */
+/** A Files panel button that copies a path, and says whether it did, and a folder shown with one. */
 import { Copy } from "lucide-react"
 import { useState } from "react"
 
@@ -21,5 +21,15 @@ export function CopyButton({ text, label }: { readonly text: string; readonly la
         </span>
       )}
     </>
+  )
+}
+
+/** The folder, as today's panel shows it (`./generated`, `./infra`), and a button that copies its full path. */
+export function FolderPath({ folder }: { readonly folder: string }) {
+  return (
+    <div className="files-path">
+      <span title={folder}>{`./${folder.split(/[\\/]/).at(-1) ?? ""}`}</span>
+      <CopyButton text={folder} label={`Copy full path: ${folder}`} />
+    </div>
   )
 }
