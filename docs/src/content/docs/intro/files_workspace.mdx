@@ -102,9 +102,15 @@ Repository files come from a git repository that a [GitClone](/authoring/blocks/
 
 The clone is stored at the local path set in the GitClone block, relative to the working directory. The working directory starts as the runbook's [session directory](/commands/sessions/), and it [follows any `cd`](/authoring/blocks/command/#execution-context) that an earlier script made.
 
-Later changes to the repository come from a [Template](/authoring/blocks/template/) or [TemplateInline](/authoring/blocks/templateinline/) block that sets `target="worktree"`, or from Command, Check and Finish scripts that write to the directory named by `$REPO_FILES`.
+Later changes to the repository come from blocks that name it with `repository`, set to the GitClone block's `id`: a [Template](/authoring/blocks/template/) or [TemplateInline](/authoring/blocks/templateinline/) block with `target="worktree"`, or a [Command](/authoring/blocks/command/), [Check](/authoring/blocks/check/) or [Finish](/authoring/blocks/finish/) block, whose script starts in the repository and finds its path in `$REPO_FILES`.
 
-The Repository tab shows the repository's folder, for example `./infra`, and the copy button next to it copies the full path. Below it are the tab's sub-tabs.
+The Repository tab starts with what the repository has checked out:
+
+- its name, from its `origin` remote, such as `acme/infra`, which links to its page on the remote's host. A repository without a remote on a host is named by its folder.
+- the branch or tag checked out, or the commit when no branch is.
+- the commit's short hash.
+
+Below that are the repository's folder, for example `./infra`, with a copy button that copies the full path, and the tab's sub-tabs.
 
 ### All files
 
@@ -138,7 +144,9 @@ The workspace lists the first 500 changed files, in path order, and says when th
 
 ### Multiple repositories
 
-If a runbook's `<GitClone>` blocks add more than one repository, a dropdown at the top of the **Repository** tab replaces the repository and branch name and switches between them. The selected repository is the one `$REPO_FILES` points to, that `target="worktree"` writes to, and that a [GitPullRequest](/authoring/blocks/gitpullrequest/) block works on. Until the user selects another, it's the first one added, whether by a clone or a [local checkout](/authoring/blocks/gitclone/#using-a-local-checkout).
+If a runbook's `<GitClone>` blocks add more than one repository, a **Repository shown** dropdown at the top of the **Repository** tab takes the place of what the repository has checked out. It lists each repository with its name, its branch, tag or commit, and its folder, and the tab shows the one you pick. Until you pick another, it shows the first one in the runbook that is done, whether by a clone or a [local checkout](/authoring/blocks/gitclone/#using-a-local-checkout).
+
+The dropdown changes only what the workspace shows. Each block works on the repository its `repository` prop names, whichever one the workspace shows: `$REPO_FILES`, `target="worktree"` and a [GitPullRequest](/authoring/blocks/gitpullrequest/) block all follow `repository`, not the dropdown.
 
 ## Where Runbooks reads and writes files
 

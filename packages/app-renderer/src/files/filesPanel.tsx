@@ -32,7 +32,7 @@ import {
   useState,
   useSyncExternalStore,
 } from "react"
-import type { EngineClient, GeneratedFiles, SessionId } from "@runbooks/core/protocol"
+import type { EngineClient, GeneratedFiles, Repository, SessionId } from "@runbooks/core/protocol"
 import { FollowingContext } from "../following.ts"
 import { type GeneratedRead, makeGeneratedStore } from "./generatedFiles.ts"
 import { makeRepositoriesStore, type RepositoriesRead } from "./repositories.ts"
@@ -116,6 +116,7 @@ export function FilesSplit({
         session={session}
         read={read}
         repositories={repositories}
+        onChoose={repositoriesStore.choose}
         onHide={() => setChosen(false)}
       />
       <button
@@ -220,12 +221,15 @@ export function FilesPanel({
   session,
   read,
   repositories,
+  onChoose,
   onHide,
 }: {
   readonly engine: EngineClient
   readonly session: SessionId
   readonly read: GeneratedRead
   readonly repositories: RepositoriesRead
+  /** Shows another of the session's repositories (`RepositoriesStore.choose`). */
+  readonly onChoose: (block: Repository["block"]) => void
   readonly onHide: () => void
 }) {
   // Undefined until the person picks one: the repository, once there is one, as today's.
@@ -283,10 +287,13 @@ export function FilesPanel({
           {repositories.message}
         </p>
       ) : null}
-      {context === "repository" && repository !== undefined ? (
+      {context === "repository" && repositories._tag === "Read" && repository !== undefined ? (
         <RepositoryView
           engine={engine}
           session={session}
+          repositories={repositories.repositories}
+          infos={repositories.infos}
+          onChoose={onChoose}
           shown={repository}
           tab={tab}
           onTab={setTab}

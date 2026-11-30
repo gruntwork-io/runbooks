@@ -1,0 +1,90 @@
+import { describe, expect, it } from "bun:test"
+import { Schema } from "effect"
+import { Repository, RepositoryInfo } from "@runbooks/core/protocol"
+import { optionText, refText, repositoryName } from "./checkout.tsx"
+
+// What the Repository context's header and dropdown call a repository,
+// from what the engine says it has checked out.
+
+const FOLDER = "/work/3fa85f64/infra"
+const info = (fields: Record<string, unknown>) =>
+  Schema.decodeUnknownSync(RepositoryInfo)({
+    folder: FOLDER,
+    ref: "main",
+    refType: "branch",
+    ...fields,
+  })
+
+describe("a repository's name", () => {
+  it.each([
+    ["https://github.com/acme/infra.git", "acme/infra", "https://github.com/acme/infra"],
+    [
+      "https://gitlab.example.com:8443/group/sub/infra",
+      "group/sub/infra",
+      "https://gitlab.example.com:8443/group/sub/infra",
+    ],
+    ["http://git.local/acme/infra/", "acme/infra", "http://git.local/acme/infra"],
+    ["git@github.com:acme/infra.git", "acme/infra", "https://github.com/acme/infra"],
+    ["git@[::1]:acme/infra.git", "acme/infra", "https://[::1]/acme/infra"],
+    ["ssh://git@gitlab.com:2222/group/infra.git", "group/infra", "https://gitlab.com/group/infra"],
+    ["git://example.com/acme/infra.git", "acme/infra", "https://example.com/acme/infra"],
+  ])("from an origin on a host, %s, is its path, linked to its web page", (remote, label, href) => {
+    expect(repositoryName(FOLDER, remote)).toEqual({ label, href })
+  })
+
+  it.each([
+    ["/tmp/runbooks-e2e/infra.git", "infra"],
+    ["file:///tmp/runbooks-e2e/infra.git", "infra"],
+    ["file://nas/repos/infra.git", "infra"],
+    ["C:\\repos\\infra.git", "infra"],
+    ["../infra", "infra"],
+  ])("from a local origin, %s, is its last part, unlinked", (remote, label) => {
+    expect(repositoryName(FOLDER, remote)).toEqual({ label })
+  })
+
+  it("is its folder's last part with no origin, or one that names no repository", () => {
+    expect(repositoryName(FOLDER, undefined)).toEqual({ label: "infra" })
+    expect(repositoryName(FOLDER, "https://github.com/")).toEqual({ label: "infra" })
+    expect(repositoryName(`${FOLDER}/`, undefined)).toEqual({ label: "infra" })
+  })
+
+  it("keeps an escape in the URL as it is", () => {
+    expect(repositoryName(FOLDER, "https://h.example/a%zz/infra")).toEqual({
+      label: "a%zz/infra",
+      href: "https://h.example/a%zz/infra",
+    })
+  })
+})
+
+describe("what is checked out", () => {
+  it("is the branch or tag, or the short commit when detached", () => {
+    expect(refText(info({ commit: "4b825dc642cb6eb9a060e54bf8d69288fbee4904" }))).toBe("main")
+    expect(refText(info({ ref: "v1.0.0", refType: "tag" }))).toBe("v1.0.0")
+    expect(
+      refText(
+        info({
+          ref: "HEAD",
+          refType: "detached",
+          commit: "4b825dc642cb6eb9a060e54bf8d69288fbee4904",
+        }),
+      ),
+    ).toBe("4b825dc")
+    expect(refText(info({ ref: "HEAD", refType: "detached" }))).toBe("HEAD")
+  })
+})
+
+describe("a repository in the dropdown", () => {
+  const repository = Schema.decodeUnknownSync(Repository)({ block: "repo", folder: FOLDER })
+  it("is its name, what it has checked out and its folder, or its folder until that is read", () => {
+    expect(
+      optionText(repository, {
+        _tag: "Read",
+        info: info({ remoteUrl: "https://github.com/acme/infra.git" }),
+      }),
+    ).toBe("acme/infra (main) in ./infra")
+    expect(optionText(repository, undefined)).toBe("./infra")
+    expect(optionText(repository, { _tag: "Failed", message: "git could not say." })).toBe(
+      "./infra",
+    )
+  })
+})

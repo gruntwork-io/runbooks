@@ -1,16 +1,18 @@
 /**
  * The Files panel's Repository context, as today's
  * (web/src/components/artifacts/workspace/Workspace.tsx): the repository
- * the panel shows, its folder, which a button copies, and its tabs: All
- * files, the repository as it is on disk, and Changed files, with their
- * count, what changed since the commit.
+ * the panel shows, what it has checked out, or with two or more, the
+ * dropdown of them (checkout.tsx), its folder, which a button copies, and
+ * its tabs: All files, the repository as it is on disk, and Changed
+ * files, with their count, what changed since the commit.
  */
-import type { EngineClient, SessionId } from "@runbooks/core/protocol"
+import type { EngineClient, Repository, SessionId } from "@runbooks/core/protocol"
 import { changedKey } from "./allFiles.ts"
 import { AllFilesTab } from "./allFilesTab.tsx"
 import { ChangedFiles } from "./changedFiles.tsx"
+import { CheckoutLine, RepositoryChoice } from "./checkout.tsx"
 import { FolderPath } from "./copy.tsx"
-import type { ChangesRead, RepositoriesRead } from "./repositories.ts"
+import type { ChangesRead, InfoRead, RepositoriesRead } from "./repositories.ts"
 
 /** A repository's tab: All files, or Changed files. */
 export type Tab = "all" | "changed"
@@ -38,19 +40,37 @@ const changedCount = (changes: ChangesRead) => (changes._tag === "Read" ? change
 export function RepositoryView({
   engine,
   session,
+  repositories,
+  infos,
   shown,
   tab,
   onTab,
+  onChoose,
 }: {
   readonly engine: EngineClient
   readonly session: SessionId
+  /** The session's repositories, and what each has checked out. */
+  readonly repositories: ReadonlyArray<Repository>
+  readonly infos: ReadonlyMap<string, InfoRead>
   readonly shown: Shown
   readonly tab: Tab
   readonly onTab: (tab: Tab) => void
+  /** Shows another of the session's repositories. */
+  readonly onChoose: (block: Repository["block"]) => void
 }) {
   const { repository, changes } = shown
   return (
     <section className="files-repository" data-testid="filetree-repository">
+      {repositories.length > 1 ? (
+        <RepositoryChoice
+          repositories={repositories}
+          infos={infos}
+          shown={repository}
+          onChoose={onChoose}
+        />
+      ) : (
+        <CheckoutLine folder={repository.folder} info={infos.get(repository.block)} />
+      )}
       <FolderPath folder={repository.folder} />
       <div className="files-tabs" role="group" aria-label="Repository files">
         <button type="button" aria-pressed={tab === "all"} onClick={() => onTab("all")}>
