@@ -14,7 +14,7 @@
     "packages/app-main/src/{main,preload,embedPreload}.ts",
     "packages/app-renderer/src/main.tsx",
     "{packages,blocks,baseline}/**/*.test.{ts,tsx}",
-    "blocks/core/{contract,form,registry,status}.ts",
+    "blocks/core/{contract,form,registry,status,template}.ts",
     "blocks/{fakes,index,views}.ts",
     "packages/core/src/{credential,document,domain,errors,plugin,services,test-utils}/**/*.ts",
     "packages/core/src/{path-validation,relative-path,remote-source,types}.ts",
