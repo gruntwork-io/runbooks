@@ -14,10 +14,11 @@
  *   (`GetGeneratedFiles`): its path, which a button copies, a tree of its
  *   files, folders collapsed at first, and each file's text.
  * - Once a block registers a repository (`GetRepositories`), the panel
- *   shows itself as for files, and switches to the Repository context:
- *   what changed in it (`GetRepositoryChanges`, repository.tsx). With
- *   generated files too, "Repository" and "Generated files N" switch
- *   between the two.
+ *   shows itself as for files, and switches to the Repository context
+ *   (repository.tsx): its All files tab first, and its Changed files
+ *   (`GetRepositoryChanges`) once changes appear in it. With generated
+ *   files too, "Repository" and "Generated files N" switch between the
+ *   two.
  */
 import { PanelRightClose, PanelRightOpen } from "lucide-react"
 import { Effect } from "effect"
@@ -31,30 +32,20 @@ import {
   useState,
   useSyncExternalStore,
 } from "react"
-import {
-  type EngineClient,
-  type GeneratedFile,
-  type GeneratedFiles,
-  LIMITS,
-  type SessionId,
-} from "@runbooks/core/protocol"
+import type { EngineClient, GeneratedFiles, SessionId } from "@runbooks/core/protocol"
 import { FollowingContext } from "../following.ts"
 import { type GeneratedRead, makeGeneratedStore } from "./generatedFiles.ts"
 import { makeRepositoriesStore, type RepositoriesRead } from "./repositories.ts"
-import { Counted, RepositoryView } from "./repository.tsx"
+import { Counted, RepositoryView, type Tab } from "./repository.tsx"
 import { FolderPath } from "./copy.tsx"
+import { FileCard } from "./fileCard.tsx"
 import { FileTree } from "./fileTree.tsx"
 import { filesInTreeOrder, type TreeNode, treeOf } from "./tree.ts"
 import { clampWidth, type Held, keyedWidth, shownWidth } from "./width.ts"
-import { sizeText } from "./words.ts"
 
 /** "1 file generated", "3 files generated". */
 export const countText = (count: number): string =>
   `${count} ${count === 1 ? "file" : "files"} generated`
-
-/** A text's lines, as a card counts them: a last newline ends a line, it starts none. */
-export const lineCount = (text: string): number =>
-  text === "" ? 0 : text.split("\n").length - (text.endsWith("\n") ? 1 : 0)
 
 /**
  * The runbook's pane, `children`, with the Files panel beside it, for the
@@ -120,7 +111,13 @@ export function FilesSplit({
         onLive={(next) => setHeld({ width: next, basis: saved })}
         onSave={save}
       />
-      <FilesPanel read={read} repositories={repositories} onHide={() => setChosen(false)} />
+      <FilesPanel
+        engine={engine}
+        session={session}
+        read={read}
+        repositories={repositories}
+        onHide={() => setChosen(false)}
+      />
       <button
         type="button"
         className="files-show"
@@ -219,18 +216,35 @@ type Context = "repository" | "generated"
 
 /** The panel itself: its header, and what the window has of the repository and the generated folder. */
 export function FilesPanel({
+  engine,
+  session,
   read,
   repositories,
   onHide,
 }: {
+  readonly engine: EngineClient
+  readonly session: SessionId
   readonly read: GeneratedRead
   readonly repositories: RepositoriesRead
   readonly onHide: () => void
 }) {
   // Undefined until the person picks one: the repository, once there is one, as today's.
   const [chosen, setChosen] = useState<Context | undefined>(undefined)
+  const [tab, setTab] = useState<Tab>("all")
   const generated = read._tag === "Read" ? read.generated.files.length : 0
   const repository = repositories._tag === "Read" ? repositories.shown : undefined
+  // Changes appearing in the repository shown show them, as today's panel:
+  // its Changed files, in the Repository context. A read that is out or
+  // failed changes nothing.
+  const total = repository?.changes._tag === "Read" ? repository.changes.changes.total : undefined
+  const [seenTotal, setSeenTotal] = useState(0)
+  if (total !== undefined && total !== seenTotal) {
+    setSeenTotal(total)
+    if (seenTotal === 0) {
+      setTab("changed")
+      setChosen("repository")
+    }
+  }
   // Without a repository, the generated files show whatever this says.
   const context: Context = generated === 0 ? "repository" : (chosen ?? "repository")
   return (
@@ -270,7 +284,13 @@ export function FilesPanel({
         </p>
       ) : null}
       {context === "repository" && repository !== undefined ? (
-        <RepositoryView shown={repository} />
+        <RepositoryView
+          engine={engine}
+          session={session}
+          shown={repository}
+          tab={tab}
+          onTab={setTab}
+        />
       ) : (
         <FilesRead read={read} />
       )}
@@ -337,59 +357,11 @@ function Generated({ generated }: { readonly generated: GeneratedFiles }) {
       />
       {filesInTreeOrder(tree).map((path) => {
         const file = byPath.get(path)
-        return file === undefined ? null : <FileCard key={path} file={file} />
+        return file === undefined ? null : <FileCard key={path} id={cardId(path)} file={file} />
       })}
     </section>
   )
 }
 
-/** The id of a file's card, which a tree item scrolls to. */
+/** The id of a generated file's card, which a tree item scrolls to. */
 const cardId = (path: string) => `generated-file-${path}`
-
-/** A generated file's card: its path, its lines and its text, or why it has none. */
-function FileCard({ file }: { readonly file: GeneratedFile }) {
-  const { content } = file
-  return (
-    <article className="files-card" id={cardId(file.path)} data-testid={`code-file-${file.path}`}>
-      <header>
-        <span className="files-card-path">{file.path}</span>
-        {content._tag === "Text" ? (
-          <span className="files-card-lines">
-            {`${lineCount(content.text)} ${lineCount(content.text) === 1 ? "line" : "lines"}`}
-          </span>
-        ) : null}
-      </header>
-      <FileText file={file} />
-    </article>
-  )
-}
-
-function FileText({ file }: { readonly file: GeneratedFile }) {
-  const { content } = file
-  switch (content._tag) {
-    case "Text":
-      return (
-        <pre>
-          <code>{content.text}</code>
-        </pre>
-      )
-    case "Binary":
-      return <p className="files-note">{`Binary file (${sizeText(file.size)}), not shown.`}</p>
-    case "TooLarge":
-      return (
-        <p className="files-note">{`File too large to display inline (${sizeText(file.size)}).`}</p>
-      )
-    case "Skipped":
-      return (
-        <p className="files-note">
-          {`The panel shows at most ${sizeText(LIMITS.maxGeneratedChars)} of text at once, so this file's isn't shown.`}
-        </p>
-      )
-    case "Unreadable":
-      return <p className="files-note">{`Can't show this file: ${content.reason}`}</p>
-    default: {
-      const unhandled: never = content
-      throw new Error(`The panel has no view for ${JSON.stringify(unhandled)}.`)
-    }
-  }
-}

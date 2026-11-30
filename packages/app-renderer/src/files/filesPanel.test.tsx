@@ -14,7 +14,8 @@ import { installDom } from "../testDom.ts"
 // The window's modules load in a page, as in the app (testDom.ts).
 const uninstall = installDom()
 afterAll(uninstall)
-const { FilesSplit, lineCount } = await import("./filesPanel.tsx")
+const { FilesSplit } = await import("./filesPanel.tsx")
+const { lineCount } = await import("./fileCard.tsx")
 const { sizeText } = await import("./words.ts")
 const { act, cleanup, fireEvent, render, screen, within } = await import("@testing-library/react")
 const { userEvent } = await import("@testing-library/user-event")
@@ -70,6 +71,10 @@ interface Main {
   changes?: unknown
   /** What `GetRepositoryInfo` answers, given its block: by default, `main` with no origin. */
   info?: (block: string) => unknown
+  /** What `GetRepositoryFolder` answers, given its path: by default, an empty folder. */
+  folder?: (path: string | undefined) => unknown
+  /** What `GetRepositoryFile` answers, given its path. */
+  file?: (path: string) => unknown
   /** What `ChangeSettings` answers, given its changes: by default, the settings changed. */
   change?: (changes: Record<string, unknown>) => unknown
   settings?: Record<string, unknown>
@@ -82,6 +87,11 @@ const shown = async (given: Main = {}) => {
     if (tag === "GetGeneratedFiles") return given.generated ?? { folder: FOLDER, files: [] }
     if (tag === "GetRepositories") return given.repositories ?? []
     if (tag === "GetRepositoryChanges") return given.changes
+    if (tag === "GetRepositoryFolder") {
+      const { path } = payload as { path?: string }
+      return given.folder?.(path) ?? { folder: "/work/3fa85f64/infra", entries: [] }
+    }
+    if (tag === "GetRepositoryFile") return given.file?.((payload as { path: string }).path)
     if (tag === "GetRepositoryInfo") {
       const { block } = payload as { block: string }
       const listed = Array.isArray(given.repositories) ? given.repositories : []
@@ -385,13 +395,13 @@ describe("the Files panel's repository", () => {
       changes: changed([]),
     }
     const { live } = await shown(given)
-    await screen.findByText(
-      "No changes detected. Files changed in the repository will appear here.",
-    )
+    await screen.findByRole("button", { name: "Repository" })
     expect(pressed("Repository")).toBe("true")
     expect(pressed("Generated files 3")).toBe("false")
-    // No count while nothing changed.
-    expect(pressed("Changed files")).toBe("true")
+    // All files first, and no count while nothing changed.
+    expect(pressed("All files")).toBe("true")
+    expect(pressed("Changed files")).toBe("false")
+    await screen.findByText("The repository has no files.")
     expect(screen.queryByText("3 files generated")).toBeNull()
 
     await userEvent.click(screen.getByRole("button", { name: "Generated files 3" }))
@@ -418,6 +428,7 @@ describe("the Files panel's repository", () => {
         message: `git could not list the changes in ${INFRA.folder}.`,
       }),
     })
+    await userEvent.click(await screen.findByRole("button", { name: "Changed files" }))
     expect((await screen.findByRole("alert")).textContent).toBe(
       `git could not list the changes in ${INFRA.folder}.`,
     )
@@ -432,6 +443,194 @@ describe("the Files panel's repository", () => {
       "This runbook's session closed, so the panel can't show the repositories.",
     )
     expect(screen.getByText("3 files generated")).toBeDefined()
+  })
+
+  const entry = (name: string, kind: "file" | "folder", ignored = false) => ({
+    name,
+    kind,
+    ...(ignored ? { ignored: true } : {}),
+  })
+  /** The checkout the e2e spec takes, and a log git ignores, as the engine lists them. */
+  const listed = (path: string | undefined) =>
+    path === undefined
+      ? {
+          folder: INFRA.folder,
+          entries: [
+            entry("README.md", "file"),
+            entry("debug.log", "file", true),
+            entry("main.tf", "file"),
+            entry("modules", "folder"),
+            entry("old.txt", "file"),
+          ],
+        }
+      : { folder: INFRA.folder, path, entries: [entry("vpc", "folder")] }
+  const allItems = () =>
+    within(screen.getByRole("tree", { name: "All files" }))
+      .queryAllByRole("treeitem")
+      .map((item) => `${item.getAttribute("aria-label")}@${item.getAttribute("aria-level")}`)
+
+  it("lists the repository's files on All files first, folders closed and listed as opened, what git ignores dimmed, and shows the file picked", async () => {
+    const { main } = await shown({
+      repositories: [INFRA],
+      changes: changed([]),
+      folder: listed,
+      file: (path) => text(path, 'provider "aws" {\n  region = "us-east-1"\n}\n'),
+    })
+    await screen.findByRole("tree", { name: "All files" })
+    expect(pressed("All files")).toBe("true")
+    expect(allItems()).toEqual([
+      "modules@1",
+      "debug.log@1",
+      "main.tf@1",
+      "old.txt@1",
+      "README.md@1",
+    ])
+    const log = screen.getByRole("treeitem", { name: "debug.log" })
+    expect(log.dataset.dimmed).toBe("")
+    expect(log.getAttribute("aria-description")).toBe("Ignored by git")
+    expect(screen.getByRole("treeitem", { name: "main.tf" }).dataset.dimmed).toBeUndefined()
+    expect(screen.getByText("Select a file to view its contents.")).toBeDefined()
+
+    const mainTf = screen.getByRole("treeitem", { name: "main.tf" })
+    await userEvent.click(mainTf)
+    expect((await screen.findByTestId("code-file-main.tf")).textContent).toContain(
+      'region = "us-east-1"',
+    )
+    expect(mainTf.getAttribute("aria-selected")).toBe("true")
+    expect(screen.getByTestId("code-file-main.tf").textContent).toContain("3 lines")
+
+    const modules = screen.getByRole("treeitem", { name: "modules" })
+    await userEvent.click(modules)
+    await screen.findByRole("treeitem", { name: "vpc" })
+    expect(allItems().slice(0, 2)).toEqual(["modules@1", "vpc@2"])
+    // Closed and opened again, it is listed once.
+    await userEvent.click(modules)
+    expect(screen.queryByRole("treeitem", { name: "vpc" })).toBeNull()
+    await userEvent.click(modules)
+    expect(screen.getByRole("treeitem", { name: "vpc" })).toBeDefined()
+    const folders = main.asked.filter(({ tag }) => tag === "GetRepositoryFolder")
+    expect(folders.map(({ payload }) => payload)).toEqual([
+      { session: SESSION, block: "repo" },
+      { session: SESSION, block: "repo", path: "modules" },
+    ])
+    expect(main.asked.filter(({ tag }) => tag === "GetRepositoryFile").at(-1)?.payload).toEqual({
+      session: SESSION,
+      block: "repo",
+      path: "main.tf",
+    })
+  })
+
+  it("switches to Changed files as changes appear, and reads the file picked on All files again as they change", async () => {
+    const given: Main = {
+      repositories: [INFRA],
+      changes: changed([]),
+      folder: listed,
+      file: (path) => text(path, "# first\n"),
+    }
+    const { live } = await shown(given)
+    await screen.findByRole("tree", { name: "All files" })
+
+    // The first change shows the changes.
+    given.changes = changed(["main.tf"])
+    ran(live)
+    await screen.findByText("1 changed file")
+    expect(pressed("Changed files 1")).toBe("true")
+    expect(pressed("All files")).toBe("false")
+
+    // Back on All files, a file picked is read again as the changes change.
+    await userEvent.click(screen.getByRole("button", { name: "All files" }))
+    await userEvent.click(await screen.findByRole("treeitem", { name: "main.tf" }))
+    expect((await screen.findByTestId("code-file-main.tf")).textContent).toContain("# first")
+    given.file = (path) => text(path, "# second\n")
+    given.changes = changed(["main.tf", "old.txt"])
+    ran(live, { _tag: "Running" })
+    await screen.findByText("# second", { exact: false })
+    // More changes stay on the tab the person chose.
+    expect(pressed("All files")).toBe("true")
+    expect(pressed("Changed files 2")).toBe("false")
+
+    // So do changes read again after a read that failed: they didn't just appear.
+    given.changes = fails({
+      _tag: "RepositoryUnreadable",
+      folder: INFRA.folder,
+      message: "git could not list the changes.",
+    })
+    ran(live)
+    await screen.findByRole("button", { name: "Changed files" })
+    given.changes = changed(["main.tf", "old.txt"])
+    ran(live, { _tag: "Running" })
+    await screen.findByRole("button", { name: "Changed files 2" })
+    expect(pressed("All files")).toBe("true")
+  })
+
+  it("switches from the generated files to the repository's changes as they appear", async () => {
+    const given: Main = {
+      generated: { folder: FOLDER, files: TEMPLATE },
+      repositories: [INFRA],
+      changes: changed([]),
+    }
+    const { live } = await shown(given)
+    await userEvent.click(await screen.findByRole("button", { name: "Generated files 3" }))
+    expect(screen.getByText("3 files generated")).toBeDefined()
+    given.changes = changed(["main.tf"])
+    ran(live)
+    await screen.findByText("1 changed file")
+    expect(pressed("Repository")).toBe("true")
+    expect(pressed("Changed files 1")).toBe("true")
+  })
+
+  it("says why it can't list the repository's files, or show the file picked", async () => {
+    await shown({
+      repositories: [INFRA],
+      changes: changed([]),
+      folder: () =>
+        fails({
+          _tag: "RepositoryUnreadable",
+          folder: INFRA.folder,
+          message: `${INFRA.folder} is no longer there.`,
+        }),
+    })
+    expect((await screen.findByRole("alert")).textContent).toBe(
+      `${INFRA.folder} is no longer there.`,
+    )
+    cleanup()
+
+    await shown({
+      repositories: [INFRA],
+      changes: changed([]),
+      folder: listed,
+      file: () => fails({ _tag: "NoRepository", session: SESSION, block: "repo" }),
+    })
+    await userEvent.click(await screen.findByRole("treeitem", { name: "main.tf" }))
+    expect((await screen.findByRole("alert")).textContent).toBe(
+      "repo has no repository now: it was reset, or runs again.",
+    )
+    cleanup()
+
+    // A folder opened that can't be listed says why, and a top folder with more entries says so.
+    await shown({
+      repositories: [INFRA],
+      changes: changed([]),
+      folder: (path) =>
+        path === undefined
+          ? { ...listed(undefined), truncated: true }
+          : fails({
+              _tag: "RepositoryUnreadable",
+              folder: INFRA.folder,
+              message: "modules is no longer there.",
+            }),
+    })
+    expect(
+      await screen.findByText(
+        "The repository's top folder holds more: the panel lists its first 5 entries.",
+      ),
+    ).toBeDefined()
+    expect(screen.queryByRole("alert")).toBeNull()
+    await userEvent.click(screen.getByRole("treeitem", { name: "modules" }))
+    expect((await screen.findByRole("alert")).textContent).toBe("modules is no longer there.")
+    // Closed, it says nothing of it.
+    await userEvent.click(screen.getByRole("treeitem", { name: "modules" }))
+    expect(screen.queryByRole("alert")).toBeNull()
   })
 })
 

@@ -1,12 +1,19 @@
 /**
  * The Files panel's Repository context, as today's
  * (web/src/components/artifacts/workspace/Workspace.tsx): the repository
- * the panel shows, its folder, which a button copies, and its tabs, each
- * with its count: Changed files, what changed since the commit.
+ * the panel shows, its folder, which a button copies, and its tabs: All
+ * files, the repository as it is on disk, and Changed files, with their
+ * count, what changed since the commit.
  */
+import type { EngineClient, SessionId } from "@runbooks/core/protocol"
+import { changedKey } from "./allFiles.ts"
+import { AllFilesTab } from "./allFilesTab.tsx"
 import { ChangedFiles } from "./changedFiles.tsx"
 import { FolderPath } from "./copy.tsx"
 import type { ChangesRead, RepositoriesRead } from "./repositories.ts"
+
+/** A repository's tab: All files, or Changed files. */
+export type Tab = "all" | "changed"
 
 /** The repository shown, and what the panel has of its changes. */
 export type Shown = NonNullable<Extract<RepositoriesRead, { readonly _tag: "Read" }>["shown"]>
@@ -28,17 +35,41 @@ export function Counted({ label, count }: { readonly label: string; readonly cou
 
 const changedCount = (changes: ChangesRead) => (changes._tag === "Read" ? changes.changes.total : 0)
 
-export function RepositoryView({ shown }: { readonly shown: Shown }) {
+export function RepositoryView({
+  engine,
+  session,
+  shown,
+  tab,
+  onTab,
+}: {
+  readonly engine: EngineClient
+  readonly session: SessionId
+  readonly shown: Shown
+  readonly tab: Tab
+  readonly onTab: (tab: Tab) => void
+}) {
   const { repository, changes } = shown
   return (
     <section className="files-repository" data-testid="filetree-repository">
       <FolderPath folder={repository.folder} />
       <div className="files-tabs" role="group" aria-label="Repository files">
-        <button type="button" aria-pressed>
+        <button type="button" aria-pressed={tab === "all"} onClick={() => onTab("all")}>
+          All files
+        </button>
+        <button type="button" aria-pressed={tab === "changed"} onClick={() => onTab("changed")}>
           <Counted label="Changed files" count={changedCount(changes)} />
         </button>
       </div>
-      {changes._tag === "Reading" ? (
+      {tab === "all" ? (
+        // Keyed by the repository: another one's tab starts as it would.
+        <AllFilesTab
+          key={`${repository.block}:${repository.folder}`}
+          engine={engine}
+          session={session}
+          repository={repository}
+          changed={changes._tag === "Read" ? changedKey(changes.changes) : changes._tag}
+        />
+      ) : changes._tag === "Reading" ? (
         <p className="files-note">Reading what changed in the repository.</p>
       ) : changes._tag === "Failed" ? (
         <p className="files-note" role="alert">
