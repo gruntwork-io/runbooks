@@ -1,12 +1,14 @@
 /**
- * The engine protocol's handlers: each command served by the `Engine`, and
- * the settings commands by the `SettingsStore`, behind the agent access
- * check (`AgentAccessMiddleware`). Every transport serves this one layer:
- * the in-process transport here, and IPC and MCP (phase 3). A transport
- * adds only `CallerMiddleware`, which says who is calling.
+ * The engine protocol's handlers: each command served by the `Engine`, the
+ * settings commands by the `SettingsStore`, and `WatchAgentListener` by the
+ * `AgentListener` in context, behind the agent access check
+ * (`AgentAccessMiddleware`). Every transport serves this one layer: the
+ * in-process transport here, and IPC and MCP (phase 3). A transport adds
+ * only `CallerMiddleware`, which says who is calling.
  */
-import { Effect, Layer } from "effect"
+import { Effect, Layer, Option } from "effect"
 import type { Registry } from "@runbooks/blocks-core/registry"
+import { AgentListener, NEVER_LISTENING } from "../domain/agentAccess/listener.ts"
 import { Engine, type EngineOptions } from "./engine.ts"
 import {
   AgentAccessMiddleware,
@@ -42,6 +44,11 @@ const handlers = EngineProtocol.toLayer(
   Effect.gen(function* () {
     const engine = yield* Engine
     const settings = yield* SettingsStore
+    // Only the app listens for agents, and provides one. No other engine does.
+    const listener = Option.match(yield* Effect.serviceOption(AgentListener), {
+      onNone: () => NEVER_LISTENING,
+      onSome: ({ watch }) => watch,
+    })
     return EngineProtocol.of({
       OpenSession: engine.openSession,
       CloseSession: engine.closeSession,
@@ -66,6 +73,7 @@ const handlers = EngineProtocol.toLayer(
       GetSettings: () => settings.get,
       ChangeSettings: ({ changes }) => settings.change(changes),
       WatchSettings: () => settings.watch,
+      WatchAgentListener: () => listener,
     })
   }),
 )

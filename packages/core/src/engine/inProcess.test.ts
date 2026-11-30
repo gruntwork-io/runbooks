@@ -1761,6 +1761,7 @@ describe("agent access", () => {
       GetSettings: agent.GetSettings(),
       ChangeSettings: agent.ChangeSettings({ changes: { theme: "dark" } }),
       WatchSettings: Stream.runCollect(agent.WatchSettings()),
+      WatchAgentListener: Stream.runCollect(agent.WatchAgentListener()),
     }
     return commands
   }
@@ -1881,6 +1882,7 @@ const UNUSED = {
   GetSettings: unused,
   ChangeSettings: unused,
   WatchSettings: () => Stream.die("not used in this test"),
+  WatchAgentListener: () => Stream.die("not used in this test"),
 }
 
 /** Stand-in `handlers`, served as `EngineHandlers` is, with the agent access check letting every caller through. */
