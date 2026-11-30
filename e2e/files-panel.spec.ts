@@ -10,11 +10,11 @@
  * TemplateInline and a Command generate files; a Command checks out a
  * local bare repository, a GitClone block takes it, and a Command edits it.
  * The tests pin what the panel shows the person: the generated file tree
- * and how it matches the folder on disk, and the divider between the
- * runbook and the panel. A repository's changed files and diffs, switching
- * between it and the generated files, and the marks on generated files
- * changed since the person last reviewed them, come with the parts that
- * draw them.
+ * and how it matches the folder on disk, a changed repository file's diff,
+ * the list of changed files, and the divider between the runbook and the
+ * panel. Switching between the repository and the generated files, and
+ * the marks on generated files changed since the person last reviewed
+ * them, come with the parts that draw them.
  * No network, no credentials: git runs with a sandboxed HOME and
  * GIT_CONFIG_GLOBAL/SYSTEM=/dev/null.
  *
@@ -249,6 +249,11 @@ function generatedFile(page: Page, filePath: string): Locator {
     .getByTestId(`code-file-${filePath}`)
 }
 
+/** A changed repository file's diff, by its path. */
+function fileDiff(page: Page, filePath: string): Locator {
+  return page.getByTestId(`diff-file-${filePath}`).filter({ visible: true })
+}
+
 /** Wait for the panel to finish sliding in. A string, as the e2e specs build without the DOM types. */
 async function settled(page: Page): Promise<void> {
   await page.waitForFunction("document.getAnimations().length === 0")
@@ -267,6 +272,14 @@ async function run(page: Page, id: string, successMessage: string): Promise<void
   // In place of "Done": the block's own words.
   await expect(ran.locator(".block-status")).toHaveText(successMessage)
   await expect(ran.getByText(successMessage, { exact: true })).toBeVisible()
+}
+
+/** Check out the repository in the working folder, and register it through the GitClone block's local source. */
+async function useCheckout(page: Page): Promise<void> {
+  await run(page, "checkout", "Checked out")
+  const repo = block(page, "repo")
+  await repo.getByRole("button", { name: "Use This Repo", exact: true }).click()
+  await expect(repo.locator(".block-status")).toHaveText("Done", { timeout: 20_000 })
 }
 
 test("generated files appear in the tree as blocks write them, and match the folder on disk", async ({
@@ -326,6 +339,55 @@ test("generated files appear in the tree as blocks write them, and match the fol
       await expect(shown).toContainText(line)
     }
   }
+})
+
+test("a changed repository file opens to its diff against the committed version", async ({
+  launch,
+}) => {
+  const { page } = await open(launch)
+  await useCheckout(page)
+  await run(page, "edit-repo", "Edited")
+
+  await page.getByRole("button", { name: /^Changed files/ }).click()
+  await treeItem(page, "main.tf").click()
+  const diff = fileDiff(page, "main.tf")
+  await expect(diff).toBeVisible({ timeout: 20_000 })
+  // The committed line, removed, and the line that replaced it, added.
+  await expect(diff.getByRole("row").filter({ hasText: "us-east-1" })).toHaveText(
+    /-\s*region = "us-east-1"$/,
+  )
+  await expect(diff.getByRole("row").filter({ hasText: "eu-west-1" })).toHaveText(
+    /\+\s*region = "eu-west-1"$/,
+  )
+
+  // Its header folds the diff away and opens it again.
+  const header = diff.getByRole("button", { name: /^main\.tf/ })
+  await header.click()
+  await expect(diff.getByRole("row")).toHaveCount(0)
+  await header.click()
+  await expect(diff.getByRole("row").filter({ hasText: "eu-west-1" })).toBeVisible()
+})
+
+test("the changed files view lists each added, modified and deleted file, and nothing else", async ({
+  launch,
+}) => {
+  const { page } = await open(launch)
+  await useCheckout(page)
+  await expect(page.getByRole("button", { name: "Changed files", exact: true })).toBeVisible()
+
+  await run(page, "edit-repo", "Edited")
+  const changedTab = page.getByRole("button", { name: "Changed files 3" })
+  await expect(changedTab).toBeVisible({ timeout: 20_000 })
+  await changedTab.click()
+
+  await expect(page.getByRole("treeitem")).toHaveText(["added.txt", "main.tf", "old.txt"])
+  await expect(panelText(page, "3 changed files")).toBeVisible()
+  await expect(panelText(page, "+2")).toBeVisible()
+  await expect(panelText(page, "-2")).toBeVisible()
+
+  // An added file is all additions, a deleted one all deletions.
+  await expect(fileDiff(page, "added.txt").getByRole("row")).toHaveText([/\+\s*new file$/])
+  await expect(fileDiff(page, "old.txt").getByRole("row")).toHaveText([/-\s*remove me$/])
 })
 
 /**
