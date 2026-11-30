@@ -12,6 +12,7 @@ import os from "node:os"
 import path from "node:path"
 import { Cause, Effect, Exit, Fiber, FiberMap, Layer, ManagedRuntime, Option, Result } from "effect"
 import { renderPreview } from "@runbooks/core/preview"
+import { RenderError } from "@runbooks/core/errors"
 import { LIMITS } from "@runbooks/core/protocol"
 import { BoilerplateRenderer } from "@runbooks/core/services/BoilerplateRenderer"
 import { WasmRuntime } from "@runbooks/core/services/WasmRuntime"
@@ -25,16 +26,21 @@ const VENDORED = path.join(REPOSITORY, "resources/wasm")
 const FETCH = "Run `just fetch-boilerplate` before these tests."
 const WORKER = path.resolve(import.meta.dir, "../../layers/wasmWorker.ts")
 
-/** Each worker started, in order, and whether it has ended. */
-const workers: Array<{ ended: boolean }> = []
+/** Each worker started, in order, whether it has ended, and its end. */
+const workers: Array<{ ended: boolean; readonly exited: Promise<void> }> = []
 class CountedWorker extends threads.Worker {
   constructor(...args: ConstructorParameters<typeof threads.Worker>) {
     super(...args)
-    const worker = { ended: false }
+    const worker = {
+      ended: false,
+      exited: new Promise<void>((resolve) => {
+        this.once("exit", () => {
+          worker.ended = true
+          resolve()
+        })
+      }),
+    }
     workers.push(worker)
-    this.once("exit", () => {
-      worker.ended = true
-    })
   }
 }
 void mock.module("node:worker_threads", () => ({ ...threads, Worker: CountedWorker }))
@@ -67,6 +73,9 @@ const busy = async (millis: number): Promise<number> => {
   const used = process.cpuUsage(before)
   return (used.user + used.system) / 1000 / millis
 }
+
+/** Ten billion characters, asked for ten million at a time: past what Go's heap can hold in the WASM's memory. */
+const OUT_OF_MEMORY = '{{ range until 1000000 }}{{ repeat 10000000 "x" }}{{ end }}'
 
 /** Four hundred million iterations: far past the engine's limit on any machine. */
 const ENDLESS = "{{ range until 20000 }}{{ range until 20000 }}x{{ end }}{{ end }}"
@@ -159,6 +168,68 @@ describe("a template's render, in a worker thread of its own", () => {
       fs.rmSync(folder, { recursive: true, force: true })
     }
   }, 20_000)
+
+  // Go stops on running out of memory, which takes the render under a second
+  // here, well inside the engine's limit, and its call then returns no text.
+  it("fails a render that runs the WASM out of memory, and renders the next in a fresh worker", async () => {
+    expect(await shared.runPromise(renderWith("{{ .a }}", { a: "warm" }))).toBe("warm")
+    const before = workers.length
+    const view = await shared.runPromise(
+      Effect.gen(function* () {
+        const renderer = yield* BoilerplateRenderer
+        return yield* renderPreview(renderer.renderFileStrict, {
+          file: "huge.txt",
+          template: OUT_OF_MEMORY,
+          variables: {},
+        })
+      }),
+    )
+    expect(view).toEqual({
+      _tag: "Failed",
+      file: "huge.txt",
+      message: expect.stringContaining("as Go does when it runs out of memory"),
+    })
+    expect(workers.at(-1)?.ended).toBe(true)
+    expect(await shared.runPromise(renderWith("{{ .a }}", { a: "next" }))).toBe("next")
+    expect(workers.length).toBe(before + 1)
+  }, 20_000)
+
+  // A worker that answers a render as one that stopped did before this
+  // reply was decoded (Rendered, with no text), and one that starts with a
+  // message no worker sends.
+  it.each([
+    [
+      "a render",
+      [
+        'parentPort.on("message", () => parentPort.postMessage({ _tag: "Rendered", memoryBytes: 0 }))',
+        'parentPort.postMessage({ _tag: "Loaded" })',
+      ],
+    ],
+    ["its start", ['parentPort.postMessage({ _tag: "Ready" })']],
+  ])(
+    "fails a render whose worker answers %s with a message it does not send, and ends that worker",
+    async (_answered, lines) => {
+      const folder = fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), "runbooks-odd-worker-"))
+      const odd = path.join(folder, "oddWorker.ts")
+      fs.writeFileSync(
+        odd,
+        ['import { parentPort } from "node:worker_threads"', ...lines, ""].join("\n"),
+      )
+      const runtime = runtimeOver(odd)
+      try {
+        const failed = await runtime.runPromise(Effect.flip(renderWith("{{ .a }}", { a: "b" })))
+        expect(failed).toBeInstanceOf(RenderError)
+        expect(failed.message).toBe(
+          "The boilerplate WASM's worker answered with a message it does not send.",
+        )
+        await workers.at(-1)?.exited
+      } finally {
+        await runtime.dispose()
+        fs.rmSync(folder, { recursive: true, force: true })
+      }
+    },
+    20_000,
+  )
 
   it("stops a render when a newer one starts in its place, as the engine's previews do", async () => {
     const [during, olderExit, newer] = await shared.runPromise(

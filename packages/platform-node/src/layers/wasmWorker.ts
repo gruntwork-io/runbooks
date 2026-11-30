@@ -4,18 +4,18 @@
  * its thread until it returns, so on the main thread nothing could stop it:
  * here, ending the thread stops it. The worker loads the WASM in the folder
  * its `workerData` names, says whether it could (`WorkerStarted`), and then
- * renders each request in turn.
+ * renders each request in turn, until a render stops Go's program.
  */
 import { parentPort, workerData } from "node:worker_threads"
 import { Schema } from "effect"
 import { errorMessage } from "@runbooks/core/errors/message"
-import { loadWasm, type RenderReply, type WorkerStarted } from "./wasmLoad.ts"
+import { loadWasm, RenderRequest, type RenderReply, type WorkerStarted } from "./wasmLoad.ts"
 
 const Folder = Schema.Struct({ folder: Schema.String, whenMissing: Schema.String })
-const Request = Schema.Struct({
-  template: Schema.String,
-  varsJSON: Schema.String,
-})
+
+/** What a render's call gives when Go's program stopped during it: no text, and none after. */
+const STOPPED =
+  "The boilerplate WASM stopped while it rendered the template, as Go does when it runs out of memory, and gave no text."
 
 const port = parentPort
 if (port === null) throw new Error("wasmWorker runs only as a worker thread.")
@@ -24,13 +24,16 @@ const say = (message: WorkerStarted | RenderReply) => port.postMessage(message)
 loadWasm(Schema.decodeUnknownSync(Folder)(workerData)).then(
   (wasm) => {
     port.on("message", (message: unknown) => {
-      const { template, varsJSON } = Schema.decodeUnknownSync(Request)(message)
+      const { template, varsJSON } = Schema.decodeUnknownSync(RenderRequest)(message)
       const out = wasm.boilerplateRenderTemplate(template, varsJSON)
-      say(
-        out instanceof Error
-          ? { _tag: "Failed", message: out.message }
-          : { _tag: "Rendered", text: out, memoryBytes: wasm.memoryBytes() },
-      )
+      if (typeof out === "string") {
+        say({ _tag: "Rendered", text: out, memoryBytes: wasm.memoryBytes() })
+      } else if (out instanceof Error) {
+        say({ _tag: "Failed", message: out.message })
+      } else {
+        say({ _tag: "Stopped", message: STOPPED })
+        process.exit(1)
+      }
     })
     say({ _tag: "Loaded" })
   },
