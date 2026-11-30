@@ -2,7 +2,7 @@
  * GitPullRequest: a task that commits a repository's changes to a new
  * branch, pushes it, and opens a pull request (GitHub) or merge request
  * (GitLab) from it. GitHubPullRequest and GitLabMergeRequest are this block
- * with `provider` locked (`aliases.ts`).
+ * with `provider` locked (at the end of this file).
  *
  * - The repository is the one `repository` names, a block that provides
  *   one, such as a GitClone. Every GitPullRequest names it.
@@ -18,6 +18,7 @@
  */
 import { Effect, Schema } from "effect"
 import {
+  type Alias,
   BlockId,
   defineTask,
   inlineCode,
@@ -178,3 +179,26 @@ export const gitPullRequest = defineTask({
   },
   plugins: [],
 })
+
+/*
+ * GitPullRequest's two other tags, as today's, each with `provider` locked:
+ * an author who sets `provider` on one gets a configuration error. Each
+ * needs `title` and `repository`, as GitPullRequest does, and its form,
+ * words and instruction are the provider's, from the locked prop.
+ */
+
+export const gitHubPullRequest: Alias<GitPullRequestProps> = {
+  name: "GitHubPullRequest",
+  // It first shipped in v0.11.0 (643473eb), as a block of its own.
+  since: "0.11.0",
+  of: "GitPullRequest",
+  locked: { provider: "github" },
+}
+
+export const gitLabMergeRequest: Alias<GitPullRequestProps> = {
+  name: "GitLabMergeRequest",
+  // It first shipped in v0.17.0 (3c834a0e), with GitPullRequest.
+  since: "0.17.0",
+  of: "GitPullRequest",
+  locked: { provider: "gitlab" },
+}
