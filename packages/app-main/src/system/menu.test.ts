@@ -111,6 +111,8 @@ describe("the system package's menu entries", () => {
     expect(shown(named(mac, "Runbooks"))).toEqual([
       "role:about",
       "-",
+      "Preferences…",
+      "-",
       "role:services",
       "-",
       "role:hide",
@@ -132,6 +134,8 @@ describe("the system package's menu entries", () => {
       expect(other.map((menu) => menu.label)).toEqual(["File", "Edit", "View", "Window", "Help"])
       expect(shown(named(other, "File")).at(-1)).toBe("role:quit")
       expect(shown(named(other, "Window"))).toEqual(["role:minimize", "role:close"])
+      // Today's has Preferences… in macOS's app menu only.
+      expect(other.flatMap((menu) => shown(menu))).not.toContain("Preferences…")
     }
   })
 
@@ -164,6 +168,16 @@ describe("the system package's menu entries", () => {
   // false where the window binds the key itself.
   const WINDOW_ITEMS = [
     {
+      platform: "darwin",
+      menu: "Runbooks",
+      label: "Preferences…",
+      id: undefined,
+      accelerator: "CmdOrCtrl+,",
+      registered: true,
+      command: "preferences",
+    },
+    {
+      platform: "linux",
       menu: "View",
       label: "Command Palette…",
       id: "command-palette",
@@ -172,6 +186,7 @@ describe("the system package's menu entries", () => {
       command: "commandPalette",
     },
     {
+      platform: "linux",
       menu: "Edit",
       label: "Find…",
       id: "find",
@@ -180,6 +195,7 @@ describe("the system package's menu entries", () => {
       command: "find",
     },
     {
+      platform: "linux",
       menu: "Edit",
       label: "Find Next",
       id: "find-next",
@@ -188,6 +204,7 @@ describe("the system package's menu entries", () => {
       command: "findNext",
     },
     {
+      platform: "linux",
       menu: "Edit",
       label: "Find Previous",
       id: "find-previous",
@@ -198,10 +215,10 @@ describe("the system package's menu entries", () => {
   ] as const
 
   it.each(WINDOW_ITEMS)(
-    "sends the window $command from $menu > $label, with today's id and key",
-    ({ menu, label, id, accelerator, registered, command }) => {
+    "sends the window $command from $menu > $label on $platform, with today's id and key",
+    ({ platform, menu, label, id, accelerator, registered, command }) => {
       const sent: WindowCommand[] = []
-      const template = applicationMenu(systemMenu("linux", noActions), "Runbooks", (sending) =>
+      const template = applicationMenu(systemMenu(platform, noActions), "Runbooks", (sending) =>
         sent.push(sending),
       )
       const item = itemOf(template, menu, label)

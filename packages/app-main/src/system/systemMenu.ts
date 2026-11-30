@@ -2,10 +2,10 @@
  * The system package's menu entries: the platform's standard items (the
  * app menu on macOS, editing, reload and zoom, the window's), File's Open
  * Runbook… and Close Runbook, Help's links, and the items the window runs,
- * Edit > Find…, Find Next and Find Previous and View > Command Palette…,
- * each with today's id and accelerator (electron/main/menu.ts). What an
- * item does in main comes in as `SystemActions`; what it does in the
- * engine is `closeShownSession`.
+ * macOS's Preferences…, Edit > Find…, Find Next and Find Previous and
+ * View > Command Palette…, each with today's id and accelerator
+ * (electron/main/menu.ts). What an item does in main comes in as
+ * `SystemActions`; what it does in the engine is `closeShownSession`.
  *
  * The window binds Cmd/Ctrl+K, F and G itself (packages/app-renderer/src:
  * app.tsx, find/commands.ts), so those items show the key without
@@ -42,6 +42,13 @@ export function systemMenu(platform: NodeJS.Platform, actions: SystemActions): M
   const appMenu: MenuEntry[] = mac
     ? [
         { menu: "app", section: "about", item: { role: "about" } },
+        // Today's has no Preferences… on Linux and Windows, nor an id for it.
+        {
+          menu: "app",
+          section: "settings",
+          command: "preferences",
+          item: { label: "Preferences…", accelerator: "CmdOrCtrl+," },
+        },
         { menu: "app", section: "services", item: { role: "services" } },
         { menu: "app", section: "hide", item: { role: "hide" } },
         { menu: "app", section: "hide", item: { role: "hideOthers" } },
