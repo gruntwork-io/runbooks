@@ -5,7 +5,13 @@ import path from "node:path"
 import type { MenuItemConstructorOptions } from "electron"
 import { Effect, type Scope } from "effect"
 import { makeInProcessClient } from "@runbooks/core/inProcess"
-import { DOCS_URL, type EngineClient, type EngineServed, ISSUES_URL } from "@runbooks/core/protocol"
+import {
+  DOCS_URL,
+  type EngineClient,
+  type EngineServed,
+  ISSUES_URL,
+  type WindowCommand,
+} from "@runbooks/core/protocol"
 import { testSessionCipher } from "@runbooks/core/test-utils/TestSessionCipher"
 import { appEngine } from "../engine.ts"
 import { applicationMenu, type MenuEntry } from "./menu.ts"
@@ -69,32 +75,24 @@ describe("the application menu", () => {
   })
 
   it("takes another package's entry into its section beside the system's, with nothing else to change", () => {
-    const palette: MenuEntry = {
-      menu: "View",
-      section: "palette",
-      item: { label: "Command Palette…", accelerator: "CmdOrCtrl+K" },
+    const shortcuts: MenuEntry = {
+      menu: "Help",
+      section: "links",
+      item: { label: "Keyboard Shortcuts" },
       command: "commandPalette",
     }
     const sent: string[] = []
     const template = applicationMenu(
-      [...systemMenu("linux", noActions), palette],
+      [...systemMenu("linux", noActions), shortcuts],
       "Runbooks",
       (command) => sent.push(command),
     )
-    click(itemOf(template, "View", "Command Palette…"))
+    click(itemOf(template, "Help", "Keyboard Shortcuts"))
     expect(sent).toEqual(["commandPalette"])
-    expect(shown(named(template, "View"))).toEqual([
-      "Command Palette…",
-      "-",
-      "role:reload",
-      "role:forceReload",
-      "role:toggleDevTools",
-      "-",
-      "role:zoomIn",
-      "role:zoomOut",
-      "role:resetZoom",
-      "-",
-      "role:togglefullscreen",
+    expect(shown(named(template, "Help"))).toEqual([
+      "Learn More",
+      "Report Issue",
+      "Keyboard Shortcuts",
     ])
   })
 })
@@ -160,6 +158,55 @@ describe("the system package's menu entries", () => {
     expect(asked).toEqual(["open", "close"])
     expect(itemOf(template, "File", "Open Runbook…")?.accelerator).toBe("CmdOrCtrl+O")
     expect(itemOf(template, "File", "Close Runbook")?.accelerator).toBe("CmdOrCtrl+Shift+W")
+  })
+
+  // Today's id and accelerator for each (electron/main/menu.ts); `registered` is
+  // false where the window binds the key itself.
+  const WINDOW_ITEMS = [
+    {
+      menu: "View",
+      label: "Command Palette…",
+      id: "command-palette",
+      accelerator: "CmdOrCtrl+K",
+      registered: false,
+      command: "commandPalette",
+    },
+  ] as const
+
+  it.each(WINDOW_ITEMS)(
+    "sends the window $command from $menu > $label, with today's id and key",
+    ({ menu, label, id, accelerator, registered, command }) => {
+      const sent: WindowCommand[] = []
+      const template = applicationMenu(systemMenu("linux", noActions), "Runbooks", (sending) =>
+        sent.push(sending),
+      )
+      const item = itemOf(template, menu, label)
+      expect({
+        id: item?.id,
+        accelerator: item?.accelerator,
+        registered: item?.registerAccelerator ?? true,
+      }).toEqual({ id, accelerator, registered })
+      click(item)
+      expect(sent).toEqual([command])
+    },
+  )
+
+  it("has View > Command Palette… above View's own items", () => {
+    expect(
+      shown(named(applicationMenu(systemMenu("linux", noActions), "Runbooks", noSend), "View")),
+    ).toEqual([
+      "Command Palette…",
+      "-",
+      "role:reload",
+      "role:forceReload",
+      "role:toggleDevTools",
+      "-",
+      "role:zoomIn",
+      "role:zoomOut",
+      "role:resetZoom",
+      "-",
+      "role:togglefullscreen",
+    ])
   })
 })
 
