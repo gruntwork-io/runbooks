@@ -154,6 +154,27 @@ const registryWith = (scripts: Readonly<Record<string, Script>>) => ({
     run: () =>
       Stream.make({ _tag: "Findings", findings: { count: "1" } } as unknown as TaskEvent<never>),
   }),
+  /** A task whose schema encodes a count as a number, which JSON can't hold when it isn't finite. */
+  FindsNumber: defineTask({
+    ...TOY_REGISTRY.Run,
+    name: "FindsNumber",
+    findings: Schema.Struct({ count: Schema.Number }),
+    run: () => Stream.make({ _tag: "Findings", findings: { count: Number.NaN } } as const),
+  }),
+  /**
+   * A task whose schema encodes a count as a bigint, which isn't JSON: a
+   * block's bug its types rule out (`TaskBlock.findings` encodes JSON), which
+   * the engine must still handle.
+   */
+  FindsBigInt: defineTask({
+    ...TOY_REGISTRY.Run,
+    name: "FindsBigInt",
+    findings: Schema.Struct({ count: Schema.BigInt }) as unknown as Schema.Codec<
+      { readonly count: bigint },
+      Schema.Json
+    >,
+    run: () => Stream.make({ _tag: "Findings", findings: { count: 1n } } as const),
+  }),
   /** A task with its own words for its run, as Check has. */
   Probe: defineTask({
     ...TOY_REGISTRY.Run,
@@ -1032,12 +1053,14 @@ describe("what a task's run found", () => {
     )
   })
 
-  it("keeps none over the limit, none its schema cannot encode, and none of a block that declares none, and says why in the run's log", async () => {
+  it("keeps none over the limit, none its schema cannot encode, none whose encoding isn't JSON, and none of a block that declares none, and says why in the run's log", async () => {
     const runbook = [
       ...["fits", "large", "infinite", "thenLarge"].map(
         (id) => `<Finds id="${id}" command="${id}" />`,
       ),
       '<FindsUndeclared id="undeclared" />',
+      '<FindsNumber id="nan" />',
+      '<FindsBigInt id="bigint" />',
     ].join("\n\n")
     await withClients({ runbook }, ({ person }) =>
       Effect.gen(function* () {
@@ -1050,6 +1073,8 @@ describe("what a task's run found", () => {
           "infinite",
           "thenLarge",
           "undeclared",
+          "nan",
+          "bigint",
         ])
         const fits = yield* person.GetBlock(on("fits"))
         expect(JSON.stringify(fits.findings).length).toBe(LIMITS.maxFindingsChars)
@@ -1068,6 +1093,13 @@ describe("what a task's run found", () => {
         const undeclared = yield* person.GetBlock(on("undeclared"))
         expect(undeclared.findings).toBeUndefined()
         expect(logOf(undeclared)).toContain("its block declares no findings")
+        // An encoding that isn't JSON: JSON holds no NaN, and JSON.stringify throws on a bigint.
+        for (const block of ["nan", "bigint"]) {
+          const notJson = yield* person.GetBlock(on(block))
+          expect(notJson.status).toEqual({ _tag: "Done", outcome: "success" })
+          expect(notJson.findings).toBeUndefined()
+          expect(logOf(notJson)).toContain("its block could not encode it (Expected JSON value")
+        }
       }),
     )
   })

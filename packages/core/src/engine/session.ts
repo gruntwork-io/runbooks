@@ -1068,8 +1068,11 @@ export type FormValues = "afterSubmit" | "live"
 /**
  * What a run found, as its view is sent it (`BlockView.findings`): encoded
  * with its block's schema (`TaskBlock.findings`), JSON of at most
- * `LIMITS.maxFindingsChars` characters. Otherwise none, and the line the
- * run's log says why in.
+ * `LIMITS.maxFindingsChars` characters. The schema's type says it encodes
+ * JSON, but a number that isn't finite, or a schema cast to that type, can
+ * give a value that isn't: `JSON.stringify` throws on a bigint, and the
+ * view's JSON check refuses a NaN. So it is checked here too. Findings that
+ * fail any of this are not kept, and the line says why in the run's log.
  */
 function keptFindings(
   block: TaskOf<AnyBlock>,
