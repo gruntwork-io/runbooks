@@ -2,8 +2,9 @@
  * The engine protocol's handlers: each command served by the `Engine`, the
  * settings commands by the `SettingsStore`, `WatchAgentListener` by the
  * `AgentListener` in context, the window and app commands by relays of the
- * handlers' own (`windowCommands.ts`), and the custom CA file through the
- * `FileSystem` (`customCa.ts`), behind the agent access check
+ * handlers' own (`windowCommands.ts`), and the custom CA by the
+ * `TrustedCustomCa` in context, or else by its default, which reads the
+ * file through the `FileSystem` (`customCa.ts`), behind the agent access check
  * (`AgentAccessMiddleware`), which tells that store of each agent command
  * it lets through. Every transport serves this one layer: the in-process
  * transport here, and IPC and MCP (phase 3). A transport adds only
@@ -12,8 +13,8 @@
 import { Effect, Layer, Option, Stream } from "effect"
 import type { Registry } from "@runbooks/blocks-core/registry"
 import { actionOf, AgentListener, NEVER_LISTENING } from "../domain/agentAccess/listener.ts"
-import { customCaView } from "../domain/system/customCa.ts"
-import { FileSystem } from "../services/FileSystem.ts"
+import { TrustedCustomCa, trustedCustomCaView } from "../domain/system/customCa.ts"
+import type { FileSystem } from "../services/FileSystem.ts"
 import { Engine, type EngineOptions } from "./engine.ts"
 import {
   AgentAccessMiddleware,
@@ -70,16 +71,23 @@ const handlers = EngineProtocol.toLayer(
     })
     const windowCommands = yield* makeWindowCommandRelay
     const appCommands = yield* makeAppCommandRelay
-    const fileSystem = yield* FileSystem
-    /** The custom CA file the settings name now, read through the engine's file system. */
+    // Only the app's main trusts a custom CA, and provides what it trusts.
+    // Every other engine reads the file the settings name, as asked.
+    const trusted = yield* Option.match(yield* Effect.serviceOption(TrustedCustomCa), {
+      onSome: Effect.succeed,
+      onNone: () =>
+        Effect.service(TrustedCustomCa).pipe(Effect.provide(TrustedCustomCa.readingTheFile)),
+    })
+    const caBundleFile = Effect.map(settings.get, ({ settings: now }) => now.caBundleFile)
+    /**
+     * The custom CA as main trusts it, read once per change of the setting,
+     * once main has read the file the setting names now.
+     */
     const getCustomCa = Effect.gen(function* () {
       const { origin } = yield* Caller
       if (origin !== "person")
         return yield* new Forbidden({ command: "GetCustomCa", origin, reason: "personOnly" })
-      const { settings: now } = yield* settings.get
-      return yield* customCaView(now.caBundleFile).pipe(
-        Effect.provideService(FileSystem, fileSystem),
-      )
+      return yield* trustedCustomCaView(trusted.changes, caBundleFile)
     })
     return EngineProtocol.of({
       OpenSession: engine.openSession,

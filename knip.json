@@ -39,7 +39,7 @@
     "web/src/components/ui/**": ["exports", "types"],
     "web/src/types/boilerplateVariable.ts": ["enumMembers"]
   },
-  "ignoreBinaries": ["script", "osascript", "check"],
+  "ignoreBinaries": ["script", "osascript", "check", "mkfifo"],
   "ignoreDependencies": ["tailwindcss", "tw-animate-css"],
   "vitest": {
     "config": ["web/vitest.config.ts", "vitest.integration.config.ts"]

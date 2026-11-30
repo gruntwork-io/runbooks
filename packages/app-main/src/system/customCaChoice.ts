@@ -24,7 +24,7 @@ import { makeInProcessClient } from "@runbooks/core/inProcess"
 import type { EngineServed } from "@runbooks/core/protocol"
 import type { FileSystem } from "@runbooks/core/services/FileSystem"
 import type { MenuEntry } from "./menu.ts"
-import type { MainTrust } from "./trust.ts"
+import { type MainTrust, trustedFrom } from "./trust.ts"
 
 /** The Custom CA Certificate item on `platform`: the app menu's settings on macOS, Help's elsewhere. */
 export function customCaMenu(platform: NodeJS.Platform): MenuEntry[] {
@@ -96,7 +96,7 @@ export const chooseCustomCa = ({
         refuse(detail),
       )
     try {
-      trust.trustCustom(parsed.pems)
+      trust.trustCustom(trustedFrom(file, parsed))
     } catch (error) {
       return yield* undo(
         `The certificate bundle for scripts can't be written: ${errorMessage(error)}`,
