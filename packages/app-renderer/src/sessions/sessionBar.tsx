@@ -1,11 +1,16 @@
 /**
  * The open session, above its runbook: its name, which a click renames
- * (`sessionName.tsx`), and what the window says of how it opened
- * (`notices.tsx`). The window's title is the session's name, as today's
- * is.
+ * (`sessionName.tsx`), a button before it that copies it and one after it
+ * that copies the session's folder (`copyButton.tsx`), and what the window
+ * says of how it opened (`notices.tsx`). The window's title is the
+ * session's name, as today's is.
  */
+import { Cause, Effect } from "effect"
+import { Copy, FolderOpen } from "lucide-react"
 import { useEffect, useState } from "react"
-import type { EngineClient, SessionSummary } from "@runbooks/core/protocol"
+import type { EngineClient, SessionId, SessionSummary } from "@runbooks/core/protocol"
+import { failureLines } from "../defect.ts"
+import { CopyButton } from "./copyButton.tsx"
 import { useSessionName, useOpened } from "./following.ts"
 import { SessionNotice } from "./notices.tsx"
 import type { SessionRequests } from "./requests.ts"
@@ -13,6 +18,20 @@ import { SessionName } from "./sessionName.tsx"
 
 /** The app's name, after the session's in the window's title. */
 const APP_TITLE = "Gruntwork Runbooks"
+
+const NOT_COPIED = failureLines(", so the session directory was not copied")
+
+/** The session's folder, asked of the engine at each copy, or why it can't be copied. */
+const folderOf = (engine: EngineClient, session: SessionId) =>
+  engine.GetSessionFolder({ session }).pipe(
+    Effect.map(({ folder }) => folder),
+    Effect.catchTags({
+      RpcClientError: (error) => Effect.fail(NOT_COPIED.unanswered(error)),
+      UnknownSession: () => Effect.fail(NOT_COPIED.closed),
+      Forbidden: (error) => Effect.fail(NOT_COPIED.refused(error.command)),
+    }),
+    Effect.catchDefect((defect) => Effect.fail(NOT_COPIED.failed(Cause.die(defect)))),
+  )
 
 export function SessionBar({
   engine,
@@ -41,11 +60,18 @@ export function SessionBar({
     <>
       <div className="session-bar">
         <span className="session-bar-label">Session</span>
+        <CopyButton what="session name" icon={Copy} text={Effect.succeed(name)} />
         <SessionName
           engine={engine}
           session={session.session}
           name={name}
           onRenameRequest={requests.onRenameSession}
+        />
+        {/* Where its scripts start and its files are, for a remote runbook too. */}
+        <CopyButton
+          what="session directory"
+          icon={FolderOpen}
+          text={folderOf(engine, session.session)}
         />
       </div>
       {opened === undefined || dismissed ? null : (
