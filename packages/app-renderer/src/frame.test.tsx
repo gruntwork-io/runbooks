@@ -822,6 +822,43 @@ describe("a block's frame, as the engine has the block", () => {
     expect(shown()).toEqual(folded)
   })
 
+  it("says what a resumed session found gone of a block's run, its heading over its message, as a warning in the block", () => {
+    const gone = {
+      heading: "This block's repository is gone",
+      message:
+        "The repository at /work/infra is gone: there is no folder there. Clone it again, or select another checkout.",
+    }
+    render(
+      <FollowingContext value={followingViews(view("repo", { _tag: "Idle" }, { gone }))}>
+        <Markdown
+          document={{
+            tree: { type: "root", children: [{ type: "block", index: 0, children: [] }] },
+            blocks: [placed({ id: "repo", description: "Clones it." })],
+          }}
+          runbook={RUNBOOK}
+          session={SESSION}
+        />
+      </FollowingContext>,
+    )
+    const notice = screen.getByRole("region", { name: gone.heading })
+    expect(notice.className).toBe("block-gone")
+    expect(notice.querySelector("svg")?.getAttribute("aria-hidden")).toBe("true")
+    expect([...notice.querySelectorAll("p")].map((line) => line.textContent)).toEqual([
+      gone.heading,
+      gone.message,
+    ])
+    // Under the block's description, over its status.
+    const frame = screen.getByRole("region", { name: "<Example> block" })
+    const said = frame.textContent ?? ""
+    expect(said.indexOf("Clones it.")).toBeLessThan(said.indexOf(gone.heading))
+    expect(said.indexOf(gone.message)).toBeLessThan(said.indexOf("Ready"))
+  })
+
+  it("says nothing gone of a block whose view has nothing gone", () => {
+    const shown = page(followingViews(view("repo", { _tag: "Idle" })), placed({ id: "repo" }))
+    expect(shown).not.toContain("block-gone")
+  })
+
   it("does not fold a block that is not done, one that doesn't ask to, or a form", () => {
     const shown = (fields: Record<string, unknown>, status: Record<string, unknown>) =>
       page(followingViews(view("setup", status, fields)), placed({ id: "setup", ...fields }))
