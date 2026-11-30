@@ -1278,6 +1278,25 @@ describe("parseRunbook", () => {
       ])
     })
 
+    // Today's Command and Check take all five (src/domain/exec/authEnv.ts).
+    it("reads each of the five *AuthId props as an envFrom source, with a warning that names the envFrom to write", () => {
+      for (const key of ["awsAuthId", "googleAuthId", "azureAuthId", "githubAuthId", "gitAuthId"]) {
+        const doc = parsed(
+          `<Run id="a" command="ls" ${key}="login" />\n\n<CloudLogin id="login" />`,
+        )
+        expect(doc.blocks[0]?.shared.envFrom).toEqual([id("login")])
+        expect(doc.edges.map((e) => [e.from, e.to, e.source])).toEqual([
+          [0, 1, { _tag: "Prop", prop: key, capability: "env" }],
+        ])
+        expect(doc.warnings.map((w) => [w.code, w.location.prop, w.suggestion])).toEqual([
+          ["deprecatedProp", key, 'envFrom={["login"]}'],
+        ])
+        expect(doc.warnings[0]?.message).toBe(
+          `\`${key}\` still works, and \`envFrom\` replaces it: envFrom={["login"]} passes the same variables.`,
+        )
+      }
+    })
+
     it("warns when two credential blocks in one envFrom declare a name in common", () => {
       const doc = parsed(
         '<Run id="a" command="ls" envFrom={["one", "setup", "two"]} />\n\n<Run id="setup" command="make" />\n\n<GitLogin id="one" />\n\n<GitHubLogin id="two" />',

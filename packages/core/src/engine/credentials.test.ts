@@ -2452,6 +2452,22 @@ describe("a run that names the block in envFrom", () => {
     expect(callsOf("cloud").filter((method) => method === "env")).toHaveLength(2)
   })
 
+  it("gives the same variables to a run that names the block in an *AuthId, as today's runbooks do", async () => {
+    await withCloud(
+      runbookOf(pinned, '<Run id="deploy" command="deploy" awsAuthId="cloud" />'),
+      { cloud: ready },
+      (rb) =>
+        Effect.gen(function* () {
+          yield* rb.until("cloud", "Ready")
+          expect(yield* rb.run("deploy")).toEqual(done)
+          expect(rb.envOf("deploy")).toMatchObject({
+            CLOUD_TOKEN: "tok-SECRET",
+            CLOUD_ACCOUNT: "111",
+          })
+        }),
+    )
+  })
+
   // src/domain/exec/executor.test.ts, as env.test.ts ports it, here with a
   // provider in a session.
   it("refuses names no auth block passes, before creating or spawning anything", async () => {
