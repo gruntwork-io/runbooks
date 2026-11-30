@@ -18,7 +18,7 @@ import { makeLaterLaunches } from "../launch.ts"
 import { INSTALL_CLI, UNINSTALL_CLI } from "./cliInstallDialogs.ts"
 import { applicationMenu, type MenuEntry } from "./menu.ts"
 import { menuEntries } from "./menuEntries.ts"
-import { askToOpenRunbook, closeShownSession, systemMenu } from "./systemMenu.ts"
+import { askToOpenRunbook, closeRunbook, closeShownSession, systemMenu } from "./systemMenu.ts"
 
 /** A menu's items, each as its label, its role, or "-" for a separator. */
 const shown = (menu: MenuItemConstructorOptions | undefined): string[] =>
@@ -493,6 +493,25 @@ describe("the runbook the window shows", () => {
 
   it("closes nothing when no runbook is open", async () => {
     expect(await withEngine(closeShownSession)).toBe(false)
+  })
+
+  it("reloads the page once Close Runbook closed the shown runbook, and not when none is open", async () => {
+    const reloads = await withEngine((client) =>
+      Effect.gen(function* () {
+        let reloaded = 0
+        const logged: string[] = []
+        const close = closeRunbook(client, {
+          reload: () => void reloaded++,
+          log: (line) => logged.push(line),
+        })
+        yield* close
+        const none = reloaded
+        yield* client.OpenSession({ path: path.join(folder, "first", "runbook.mdx") })
+        yield* close
+        return { none, closed: reloaded, logged, open: (yield* client.ListSessions()).length }
+      }),
+    )
+    expect(reloads).toEqual({ none: 0, closed: 1, logged: [], open: 0 })
   })
 
   /** The window Open Runbook…'s dialog is over: only passed to the dialog. */

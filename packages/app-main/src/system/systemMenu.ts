@@ -7,7 +7,8 @@
  * and accelerator (electron/main/menu.ts). What an item does in main
  * comes in as `SystemActions`. Open Runbook…'s is `askToOpenRunbook`,
  * which the welcome screen's Open Runbook (the `openRunbook` app command)
- * runs too; Close Runbook's in the engine is `closeShownSession`.
+ * runs too. Close Runbook's is `closeRunbook`, which the window's Header
+ * menu and palette Close Runbook (the `closeRunbook` app command) run too.
  *
  * The window binds Cmd/Ctrl+K, F and G itself (packages/app-renderer/src:
  * app.tsx, find/commands.ts), so those items show the key without
@@ -178,6 +179,23 @@ export const closeShownSession = (
     yield* client.CloseSession({ session: shown.session })
     return true
   })
+
+/**
+ * Close Runbook, from File's item and the window's (the `closeRunbook` app
+ * command): closes the session the window shows (`closeShownSession`),
+ * then reloads the page, which shows what is still open. Why it closed
+ * none goes to `log`.
+ */
+export const closeRunbook = (
+  client: EngineClient,
+  { reload, log }: { readonly reload: () => void; readonly log: (line: string) => void },
+): Effect.Effect<void> =>
+  closeShownSession(client).pipe(
+    Effect.flatMap((closed) => (closed ? Effect.sync(reload) : Effect.void)),
+    Effect.catch((error) =>
+      Effect.sync(() => log(`Runbooks could not close the runbook: ${error.message}`)),
+    ),
+  )
 
 /** What Open Runbook… asks in, and opens with. */
 export interface OpenRunbookOptions {
