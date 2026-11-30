@@ -14,7 +14,7 @@ import {
 } from "../test-utils/TestSessionDatabase.ts"
 import { testSessionStore } from "../test-utils/TestSessionStore.ts"
 import { TOY_REGISTRY } from "../test-utils/toyRegistry.ts"
-import { SessionId } from "./protocol.ts"
+import { GeneratedHash, SessionId } from "./protocol.ts"
 import {
   MAX_EXPIRED_PER_START,
   MAX_KEPT_SESSIONS,
@@ -22,6 +22,8 @@ import {
   MAX_SAVED_LOG_CHARS,
   MAX_SAVED_LOG_LINES,
   MAX_SAVED_PAYLOAD_CHARS,
+  MAX_SAVED_REVIEWED_CHARS,
+  MAX_SAVED_REVIEWED_TEXT_CHARS,
   MAX_SESSION_AGE_MILLIS,
   fileHashesOf,
   type LatestSession,
@@ -32,7 +34,10 @@ import {
   type SavedEvent,
   savedFilesOf,
   savedLogOf,
+  savedReviewIn,
+  savedReviewOf,
   type SavedSession,
+  reviewedOf,
   SessionStore,
 } from "./sessionStore.ts"
 
@@ -400,6 +405,150 @@ describe("the files a run touched, saved", () => {
       files: four,
       filesTruncated: true,
     })
+  })
+})
+
+describe("the generated files a person reviewed, saved", () => {
+  const generatedHash = (letter: string) => Schema.decodeSync(GeneratedHash)(letter.repeat(64))
+
+  it("are the session's own: under no block, encrypted, in place of the last, and read back", async () => {
+    const database = memorySessionDatabase()
+    const first = { files: [{ path: "main.tf", hash: generatedHash("a"), text: "first-SECRET" }] }
+    const second = {
+      files: [
+        { path: "main.tf", hash: generatedHash("b"), text: "second-SECRET" },
+        { path: "big.bin" },
+      ],
+    }
+    const { result, warnings } = await withStore(
+      Effect.gen(function* () {
+        const saver = yield* keep()
+        yield* saver.review(first)
+        yield* saver.review(second)
+        return resumable(yield* (yield* SessionStore).latest(RUNBOOK))
+      }),
+      { database },
+    )
+    expect(
+      database.events().map(({ block, kind, fileHashes }) => [block, kind, fileHashes]),
+    ).toEqual([["", "review", {}]])
+    expect(inClear(database, "SECRET")).toBe(false)
+    expect(Option.flatMap(result, savedReviewIn)).toEqual(Option.some(second))
+    expect(warnings).toEqual([])
+  })
+
+  it("are none read back from a session that saved none, from a newer version, or under a block", () => {
+    const event = (block: string, content: SavedEvent["content"]): SavedEvent => ({
+      block,
+      kind: "review",
+      version: SAVED_SESSION_VERSION,
+      runbookHash: hashOf("a"),
+      fileHashes: {},
+      content,
+    })
+    const session = (events: ReadonlyArray<SavedEvent>): SavedSession => ({
+      id: ID,
+      createdAt: 0,
+      usedAt: 0,
+      trusted: Option.none(),
+      nextSequence: 0,
+      events,
+    })
+    const saved: Saved = { kind: "review", payload: { files: [{ path: "a.tf" }] } }
+    expect(savedReviewIn(session([]))).toEqual(Option.none())
+    expect(savedReviewIn(session([event("", { _tag: "Newer" })]))).toEqual(Option.none())
+    expect(savedReviewIn(session([event("", { _tag: "Unreadable" })]))).toEqual(Option.none())
+    expect(savedReviewIn(session([event("form", { _tag: "Read", saved })]))).toEqual(Option.none())
+    expect(savedReviewIn(session([event("", { _tag: "Read", saved })]))).toEqual(
+      Option.some(saved.payload),
+    )
+  })
+
+  it("keep each file's hash and text, and one reviewed with no hash by its path", () => {
+    const reviewed = new Map([
+      ["a.tf", { hash: generatedHash("a"), text: "a\n" }],
+      ["big.bin", {}],
+      ["c.bin", { hash: generatedHash("c") }],
+    ])
+    const saved = savedReviewOf(reviewed)
+    expect(saved).toEqual({
+      files: [
+        { path: "a.tf", hash: generatedHash("a"), text: "a\n" },
+        { path: "big.bin" },
+        { path: "c.bin", hash: generatedHash("c") },
+      ],
+    })
+    expect(reviewedOf(saved)).toEqual(reviewed)
+  })
+
+  it(`keep the first files whose paths and hashes come to at most ${MAX_SAVED_REVIEWED_CHARS} characters of JSON`, () => {
+    // Four files of a quarter of the bound each, as saved: their JSON and a comma.
+    const quarter = (c: string) => c.repeat(MAX_SAVED_REVIEWED_CHARS / 4 - '{"path":""}'.length - 1)
+    const four = new Map(["a", "b", "c", "d"].map((c) => [quarter(c), {}] as const))
+    const paths = (reviewed: ReadonlyMap<string, object>) =>
+      savedReviewOf(reviewed).files.map(({ path }) => path)
+    expect(paths(four)).toEqual(Array.from(four.keys()))
+    expect(paths(new Map([...four, ["e", {}]]))).toEqual(Array.from(four.keys()))
+    // The commas count: four whose JSON alone is a quarter each don't fit.
+    const tight = ["a", "b", "c", "d"].map((c) =>
+      c.repeat(MAX_SAVED_REVIEWED_CHARS / 4 - '{"path":""}'.length),
+    )
+    expect(paths(new Map(tight.map((path) => [path, {}] as const)))).toEqual(tight.slice(0, 3))
+  })
+
+  it(`keep their texts while those come to at most ${MAX_SAVED_REVIEWED_TEXT_CHARS} characters of JSON, a file past that without its text`, () => {
+    // Two texts of half the bound each, as saved: their JSON and its key.
+    const half = "x".repeat(MAX_SAVED_REVIEWED_TEXT_CHARS / 2 - 2 - ',"text":'.length)
+    const texts = (reviewed: ReadonlyMap<string, { text?: string }>) =>
+      savedReviewOf(reviewed).files.map(({ path, text }) => [path, text?.length])
+    expect(
+      texts(
+        new Map([
+          ["a", { text: half }],
+          ["b", { text: half }],
+          ["c", { text: "y" }],
+        ]),
+      ),
+    ).toEqual([
+      ["a", half.length],
+      ["b", half.length],
+      ["c", undefined],
+    ])
+    // A text counts as JSON: a newline is two characters there.
+    const newlines = "\n".repeat(MAX_SAVED_REVIEWED_TEXT_CHARS / 2)
+    expect(
+      texts(
+        new Map([
+          ["n", { text: newlines }],
+          ["d", { text: "y" }],
+        ]),
+      ),
+    ).toEqual([
+      ["n", undefined],
+      ["d", 1],
+    ])
+  })
+
+  it("fit in a saved state at both bounds", async () => {
+    const database = memorySessionDatabase()
+    const quarter = (c: string) =>
+      c.repeat(MAX_SAVED_REVIEWED_CHARS / 4 - `{"path":"","hash":"${"a".repeat(64)}"}`.length - 1)
+    const half = "x".repeat(MAX_SAVED_REVIEWED_TEXT_CHARS / 2 - 2 - ',"text":'.length)
+    const reviewed = new Map(
+      ["a", "b", "c", "d"].map(
+        (c, i) =>
+          [quarter(c), { hash: generatedHash(c), ...(i < 2 ? { text: half } : {}) }] as const,
+      ),
+    )
+    const saved = savedReviewOf(reviewed)
+    expect(saved.files.filter(({ text }) => text !== undefined)).toHaveLength(2)
+    expect(saved.files).toHaveLength(4)
+    const { warnings } = await withStore(
+      Effect.flatMap(keep(), (saver) => saver.review(saved)),
+      { database },
+    )
+    expect(warnings).toEqual([])
+    expect(database.events()).toHaveLength(1)
   })
 })
 

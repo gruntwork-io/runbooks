@@ -26,6 +26,7 @@ import {
   TaskFailed,
 } from "@runbooks/blocks-core/contract"
 import type { FieldValue } from "@runbooks/blocks-core/form"
+import { hashOf } from "../domain/files/generated.ts"
 import type { CredentialAction, CredentialStateTag } from "../credential/lifecycle.ts"
 import type {
   CredentialEnv,
@@ -34,7 +35,7 @@ import type {
   ResolvedSource,
 } from "../credential/provider.ts"
 import { FileWriteError } from "../errors/index.ts"
-import { FileSystem } from "../services/FileSystem.ts"
+import { FileSystem, type FileSystemShape } from "../services/FileSystem.ts"
 import { SessionDatabase, type SessionRow } from "../services/SessionDatabase.ts"
 import {
   type ProviderCall,
@@ -743,6 +744,104 @@ describe("resuming a session", () => {
     expect(chars + (listed[kept.length]?.path.length ?? 0)).toBeGreaterThan(MAX_SAVED_FILES_CHARS)
     expect(kept).toEqual(listed.slice(0, kept.length))
     expect(many?.filesTruncated).toBe(true)
+  })
+
+  it("brings back which generated files the person reviewed, so one changed since shows its lines", async () => {
+    const on = machine(DEPLOY)
+    const generated = Effect.gen(function* () {
+      const rb = yield* open
+      const engine = yield* Engine
+      return { engine, session: rb.view.session }
+    })
+    const folder = await start(
+      on,
+      Effect.flatMap(generated, ({ engine, session }) =>
+        Effect.map(engine.getGeneratedFiles({ session }), (read) => read.folder),
+      ),
+    )
+    /** Writes `text` at `path` in the generated folder, as a run would between two starts. */
+    const write = (path: string, text: string) =>
+      Effect.runPromise(
+        Effect.gen(function* () {
+          const fs = yield* FileSystem
+          yield* fs.mkdir(folder, { recursive: true })
+          yield* fs.writeFile(`${folder}/${path}`, text)
+        }).pipe(Effect.provide(on.fileSystem)),
+      )
+    await write("main.tf", "a\nb-SECRET\n")
+    await write("vpc.tf", "module\n")
+    await start(
+      on,
+      Effect.gen(function* () {
+        const { engine, session } = yield* generated
+        yield* engine.getGeneratedFiles({ session })
+        yield* engine.reviewGeneratedFiles({
+          session,
+          files: [{ path: "main.tf", hash: hashOf("a\nb-SECRET\n") }],
+        })
+      }),
+    )
+    expect(inClear(on.database, "SECRET")).toBe(false)
+    await write("main.tf", "a\nc\n")
+    const resumed = await start(
+      on,
+      Effect.flatMap(generated, ({ engine, session }) => engine.getGeneratedFiles({ session })),
+    )
+    expect(resumed.files.map(({ path, review }) => [path, review])).toEqual([
+      [
+        "main.tf",
+        {
+          _tag: "Modified",
+          lines: { additions: 1, deletions: 1, changed: [{ from: 2, to: 2 }], removedBefore: [] },
+        },
+      ],
+      ["vpc.tf", { _tag: "Added" }],
+    ])
+  })
+
+  it("forgets a reviewed generated file once it is gone, so it is new again in a resumed session", async () => {
+    const on = machine(DEPLOY)
+    const generated = Effect.gen(function* () {
+      const rb = yield* open
+      const engine = yield* Engine
+      return { engine, session: rb.view.session }
+    })
+    const folder = await start(
+      on,
+      Effect.flatMap(generated, ({ engine, session }) =>
+        Effect.map(engine.getGeneratedFiles({ session }), (read) => read.folder),
+      ),
+    )
+    const onDisk = (change: (fs: FileSystemShape) => Effect.Effect<void, unknown>) =>
+      Effect.runPromise(Effect.flatMap(FileSystem, change).pipe(Effect.provide(on.fileSystem)))
+    await onDisk((fs) =>
+      Effect.andThen(
+        fs.mkdir(folder, { recursive: true }),
+        fs.writeFile(`${folder}/main.tf`, "a\n"),
+      ),
+    )
+    await start(
+      on,
+      Effect.gen(function* () {
+        const { engine, session } = yield* generated
+        yield* engine.getGeneratedFiles({ session })
+        yield* engine.reviewGeneratedFiles({
+          session,
+          files: [{ path: "main.tf", hash: hashOf("a\n") }],
+        })
+        yield* Effect.promise(() => onDisk((fs) => fs.rm(`${folder}/main.tf`)))
+        // The read that finds it gone forgets it.
+        yield* engine.getGeneratedFiles({ session })
+      }),
+    )
+    await onDisk((fs) => fs.writeFile(`${folder}/main.tf`, "a\n"))
+    const resumed = await start(
+      on,
+      Effect.flatMap(generated, ({ engine, session }) => engine.getGeneratedFiles({ session })),
+    )
+    expect(resumed.files.map(({ path, review }) => [path, review])).toEqual([
+      ["main.tf", { _tag: "Added" }],
+    ])
   })
 
   it("shows and hides each block as it did, from the runs and outputs it brings back", async () => {
