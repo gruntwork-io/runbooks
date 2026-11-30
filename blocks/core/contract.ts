@@ -1026,6 +1026,14 @@ export interface TaskBlock<
    * finish nothing.
    */
   readonly finishesSession?: true
+  /**
+   * Whether a run of it that ends Done with outcome `success` leaves it
+   * nothing more to do, as a Finish with no final check: until a reset, its
+   * actions hold no `run`, and the engine refuses one (the protocol's
+   * `AlreadyDone`). A warning or a failure leaves it to run again. Absent:
+   * it runs again after a pass too.
+   */
+  readonly staysDone?: (p: P) => boolean
   readonly plugins: ReadonlyArray<PluginUse>
   readonly step?: (p: P) => boolean
   readonly shown?: ShownProps<P, S>
@@ -1246,6 +1254,7 @@ export const BEFORE_TRUST = {
   scriptLanguage: true,
   timeLimit: true,
   exclusive: true,
+  staysDone: true,
   step: true,
   folders: true,
   viewValues: true,

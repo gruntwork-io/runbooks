@@ -440,6 +440,8 @@ function refused(reason: Refusal): string {
       return `It didn't run: ${reason.unreviewed.map(fieldLabel).join(", ")} in ${reason.form} are not reviewed.`
     case "AlreadyRunning":
       return "It is already running."
+    case "AlreadyDone":
+      return "It is done already: reset it to run it again."
     case "Misconfigured":
       return "Its configuration has errors, so it doesn't run."
     case "Hidden":

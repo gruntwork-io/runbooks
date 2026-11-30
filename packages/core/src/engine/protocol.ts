@@ -1190,6 +1190,12 @@ export const Refusal = Schema.Union([
     unreviewed: Schema.NonEmptyArray(Schema.String),
   }),
   Schema.TaggedStruct("AlreadyRunning", {}),
+  /**
+   * The task passed, and a run of it after a pass does nothing more
+   * (`TaskBlock.staysDone`, as a Finish with no final check): it runs again
+   * once reset.
+   */
+  Schema.TaggedStruct("AlreadyDone", {}),
   /** The block's configuration has errors (its document node's `errors`), so it never runs. */
   Schema.TaggedStruct("Misconfigured", {}),
   /**
