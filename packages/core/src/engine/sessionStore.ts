@@ -41,6 +41,7 @@ import {
   type ResumeProblem,
   type Resumed,
   SessionId,
+  SessionsUnreadable,
 } from "./protocol.ts"
 
 /**
@@ -642,14 +643,13 @@ const problemOf = (error: SessionDatabaseError): string =>
 const warn = (error: SessionDatabaseError) => Effect.logWarning(problemOf(error))
 
 /**
- * `read`, with the database's failure to answer a defect that says why, for
- * a command whose caller must be told the engine failed (`list`, `find`,
- * `saved`), never given none for it.
+ * The database's failure to answer `list`, `find` or `saved`, as the
+ * protocol's error that says what the store could not do, and why: a
+ * command's caller is told the database could not say, never given none
+ * for it.
  */
-export const orDieUnanswered = <A, R>(
-  read: Effect.Effect<A, SessionDatabaseError, R>,
-): Effect.Effect<A, never, R> =>
-  read.pipe(Effect.catch((error) => Effect.die(new Error(problemOf(error), { cause: error }))))
+export const sessionsUnreadable = (error: SessionDatabaseError): SessionsUnreadable =>
+  new SessionsUnreadable({ message: problemOf(error) })
 
 const make = Effect.gen(function* () {
   const db = yield* SessionDatabase

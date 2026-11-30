@@ -13,6 +13,7 @@ import type {
   SavedSessionSummary,
   SavedSessions,
   SessionId,
+  SessionsUnreadable,
 } from "@runbooks/core/protocol"
 import { catchUnlessInterrupted, failureLines } from "../defect.ts"
 
@@ -59,6 +60,10 @@ export interface Said {
 
 const said = (message: string): Said => ({ _tag: "Said", message })
 
+/** The engine's sessions database could not answer: `so`, what came of it, and why. */
+const sessionsUnreadable = (error: SessionsUnreadable, so: string) =>
+  said(`The saved sessions could not be read${so}: ${error.message}`)
+
 const NOT_LISTED = failureLines(", so the sessions can't be listed")
 
 /** The saved sessions, or why there are none to show. */
@@ -67,6 +72,8 @@ export const listing = (engine: EngineClient): Effect.Effect<SavedSessions | Sai
     Effect.catchTags({
       RpcClientError: (error) => Effect.succeed(said(NOT_LISTED.unanswered(error))),
       Forbidden: (error) => Effect.succeed(said(NOT_LISTED.refused(error.command))),
+      SessionsUnreadable: (error) =>
+        Effect.succeed(sessionsUnreadable(error, ", so the sessions can't be listed")),
     }),
     catchUnlessInterrupted((cause) => Effect.succeed(said(NOT_LISTED.failed(cause)))),
   )
@@ -128,6 +135,7 @@ export const resuming = (
           ),
         RunbookUnreadable: (error) => Effect.succeed(unreadable(error, so)),
         Forbidden: (error) => Effect.succeed(said(NOT_SWITCHED.refused(error.command))),
+        SessionsUnreadable: (error) => Effect.succeed(sessionsUnreadable(error, so)),
       }),
       catchUnlessInterrupted((cause) => Effect.succeed(said(NOT_SWITCHED.failed(cause)))),
     )
@@ -160,7 +168,8 @@ export const deleting = (
   engine: EngineClient,
   target: SavedSessionSummary,
 ): Effect.Effect<Said | undefined> => {
-  const NOT_DELETED = failureLines(`, so ${target.name} was not deleted`)
+  const so = `, so ${target.name} was not deleted`
+  const NOT_DELETED = failureLines(so)
   return engine.DeleteSavedSession({ session: target.session }).pipe(
     Effect.map((result) => {
       switch (result._tag) {
@@ -178,6 +187,7 @@ export const deleting = (
       RpcClientError: (error) => Effect.succeed(said(NOT_DELETED.unanswered(error))),
       UnknownSession: () => Effect.succeed(undefined),
       Forbidden: (error) => Effect.succeed(said(NOT_DELETED.refused(error.command))),
+      SessionsUnreadable: (error) => Effect.succeed(sessionsUnreadable(error, so)),
     }),
     catchUnlessInterrupted((cause) => Effect.succeed(said(NOT_DELETED.failed(cause)))),
   )
