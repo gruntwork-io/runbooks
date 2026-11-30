@@ -112,11 +112,12 @@ import {
   type Session,
 } from "./session.ts"
 import {
+  orDieUnanswered,
   resumeOf,
   reviewedOf,
-  type SavedSession,
   savedReviewIn,
   savedReviewOf,
+  type SavedSession,
   SessionStore,
 } from "./sessionStore.ts"
 import { SettingsStore } from "./settings.ts"
@@ -798,7 +799,7 @@ export class Engine extends Context.Service<Engine, EngineShape>()("@runbooks/co
 
           listSavedSessions: Effect.fn("Engine.listSavedSessions")(function* () {
             yield* personOnly("ListSavedSessions")
-            const { rows, more } = yield* store.list(LIMITS.maxSavedSessions)
+            const { rows, more } = yield* orDieUnanswered(store.list(LIMITS.maxSavedSessions))
             const listed = yield* Effect.forEach(
               rows,
               (row) =>
@@ -839,7 +840,7 @@ export class Engine extends Context.Service<Engine, EngineShape>()("@runbooks/co
               return yield* new UnknownSession({ session })
             resuming.add(session)
             return yield* Effect.gen(function* () {
-              const saved = yield* store.saved(session)
+              const saved = yield* orDieUnanswered(store.saved(session))
               if (Option.isNone(saved)) return yield* new UnknownSession({ session })
               const { runbook: file, name } = saved.value
               const result = yield* load(file)
@@ -887,7 +888,7 @@ export class Engine extends Context.Service<Engine, EngineShape>()("@runbooks/co
               return { _tag: "SessionOpen" } as const
             deleting.add(session)
             return yield* Effect.gen(function* () {
-              const row = yield* store.find(session)
+              const row = yield* orDieUnanswered(store.find(session))
               if (Option.isNone(row)) return yield* new UnknownSession({ session })
               const kept = yield* dropFolders(row.value.id)
               if (kept !== undefined)
