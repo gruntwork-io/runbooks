@@ -436,11 +436,11 @@ tools:
 
 describe("its words", () => {
   it("calls its run Check the tools, and says Checking the tools while it runs", async () => {
-    const [document, running] = await withSession(
+    const [view, running] = await withSession(
       block('id="tools" title="Tools"', "tools:\n  - git"),
       (s) =>
         Effect.gen(function* () {
-          const { blocks } = yield* s.client.GetDocument({ session: s.session })
+          const before = yield* s.block("tools")
           yield* s.start("tools")
           const whileRunning = (yield* s.block("tools")).status
           yield* s.client.WaitForBlock({
@@ -448,13 +448,11 @@ describe("its words", () => {
             block: blockId("tools"),
             timeoutMillis: 10_000,
           })
-          return [blocks[0], whileRunning] as const
+          return [before, whileRunning] as const
         }),
       computer(USUAL, { delayMs: 300 }),
     )
-    expect(document).toMatchObject({
-      labels: { run: "Check the tools", running: "Checking the tools" },
-    })
+    expect(view.labels).toEqual({ run: "Check the tools", running: "Checking the tools" })
     expect(running).toEqual({ _tag: "Running" })
   })
 })

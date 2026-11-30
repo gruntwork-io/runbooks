@@ -50,7 +50,7 @@ describe("GitHubPullRequest and GitLabMergeRequest", () => {
   it("say the provider's words for the run, from the props they lock (R2)", () => {
     const words = (tag: string) => {
       const { block, props } = blockOf(tag)
-      return block.class === "task" ? labelsOf(block, props) : undefined
+      return block.class === "task" ? labelsOf(block, props, new Map()) : undefined
     }
     expect(words("GitHubPullRequest")).toEqual({
       run: "Create Pull Request",

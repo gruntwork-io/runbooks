@@ -23,7 +23,7 @@
  * - its status, as the engine has it (`following.ts`), and what it waits
  *   for: each block it waits for is a link that scrolls to that block's
  *   frame, when the page draws one. A task that runs is "Running", or what
- *   its block calls a run going (`DocumentBlock.labels`);
+ *   its block calls a run going (`BlockView.labels`);
  * - folding: a task or credential block that asks to (`autoCollapse`)
  *   folds to its header each time it is done, and opens when the person
  *   opens it. A form never folds, nor a display block, which is never done;
@@ -38,7 +38,8 @@
  *   (`BlockView.fields`, `BlockView.folders`), and a task's what its
  *   latest run found (`BlockView.findings`). A task's default
  *   offers the actions the engine says it takes now (`BlockView.actions`),
- *   a run as Run or its block's own word for one (`DocumentBlock.labels`),
+ *   a run as Run or its block's own word for one, and once a run has
+ *   ended its word for another, as "Check again" (`BlockView.labels`),
  *   and shows its latest run's log and outputs, as text; a form's draws its
  *   fields (`formView.tsx`), then offers its actions, a run as Submit. A
  *   task with its own form (`BlockView.fields`) draws its fields above its
@@ -135,7 +136,7 @@ type BlockStatus = NonNullable<BlockView["status"]>
 type Blocker = Extract<BlockStatus, { readonly _tag: "Blocked" }>["by"][number]
 type Capability = Extract<Blocker, { readonly _tag: "WaitingFor" }>["capability"]
 type Failure = Extract<BlockStatus, { readonly _tag: "Failed" }>["error"]
-type TaskLabels = NonNullable<Configured["labels"]>
+type TaskLabels = NonNullable<BlockView["labels"]>
 
 /**
  * The view map, by registry block. A view draws from the props the
@@ -404,7 +405,7 @@ export function BlockFrame({
           ) : (
             <>
               {status === undefined || instructed || nested || drawsState ? null : (
-                <Status status={status} onPage={onPage} running={runWords(block).running} />
+                <Status status={status} onPage={onPage} running={runWords(view).running} />
               )}
               {said === undefined ? null : <p className="block-said">{said}</p>}
               {instructed ? (
@@ -807,7 +808,7 @@ function Body({
         <div className="block-body">
           {own}
           {fields}
-          <TaskView view={view} act={act} run={runWords(block).run} />
+          <TaskView view={view} act={act} run={runLabel(view)} />
         </div>
       )
     // views.ts requires a view for every display block: this is one the document sent no props for.
@@ -846,9 +847,19 @@ interface Action {
 /** What a task's run is called, on its button and in its status while it runs, unless its block says. */
 const RUN_WORDS: TaskLabels = { run: "Run", running: "Running" }
 
-/** What `block`'s run is called: its block's own words (`DocumentBlock.labels`), or Run and Running. */
-function runWords(block: DocumentBlock): TaskLabels {
-  return block._tag === "Configured" ? (block.labels ?? RUN_WORDS) : RUN_WORDS
+/** What a task's run is called: its block's own words for now (`BlockView.labels`), or Run and Running. */
+function runWords(view: BlockView | undefined): TaskLabels {
+  return view?.labels ?? RUN_WORDS
+}
+
+/**
+ * What a task's run button says: its run word, or once a run has ended,
+ * done or failed, its word for another (`TaskLabels.again`) if it has one.
+ */
+function runLabel(view: BlockView | undefined): string {
+  const words = runWords(view)
+  const ended = view?.status?._tag === "Done" || view?.status?._tag === "Failed"
+  return ended ? (words.again ?? words.run) : words.run
 }
 
 /** What a default view's run and reset buttons say. */
@@ -946,7 +957,7 @@ function TaskView({
 }: {
   readonly view: BlockView | undefined
   readonly act: (request: ViewRequest) => void
-  /** Its run button's label (`runWords`). */
+  /** Its run button's label (`runLabel`). */
   readonly run: string
 }) {
   return (

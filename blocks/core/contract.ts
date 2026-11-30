@@ -41,26 +41,36 @@ export type MachineEffect = typeof MachineEffect.Type
  * A task's own words for its run, where "Run" doesn't say what it does:
  * Check's "Check". The frame draws `run` on its run button and `running` as
  * its status while a run goes, in place of its own "Run" and "Running".
+ * Once a run has ended, done or failed, its run button says `again`, as
+ * Prerequisites' "Check again", or `run` when it has none.
  */
 export const TaskLabels = Schema.Struct({
   run: Schema.String,
   running: Schema.String,
+  again: Schema.optionalKey(Schema.String),
 })
 export type TaskLabels = typeof TaskLabels.Type
 
 /**
- * The words `block`'s run is called by, for its decoded `props`: its
- * `labels`, or what they give for `props` when they are a function of them.
- * Undefined when it has none, so the window says "Run" and "Running".
- * Every reader of a task's labels calls this, so none branches on the two
- * forms. An alias's props hold the props it locks, so an alias's words are
- * its block's for those props.
+ * A task's words for its run (`TaskBlock.labels`): the same for every
+ * block, or a function of its decoded props and the values it reads.
+ */
+export type TaskLabelsOf<P> = TaskLabels | ((p: P, values: TaskValues) => TaskLabels)
+
+/**
+ * The words `block`'s run is called by, for its decoded `props` and the
+ * `values` it reads: its `labels`, or what they give for these when they
+ * are a function of them. Undefined when it has none, so the window says
+ * "Run" and "Running". Every reader of a task's labels calls this, so none
+ * branches on the two forms. An alias's props hold the props it locks, so
+ * an alias's words are its block's for those props.
  */
 export const labelsOf = <P>(
-  block: { readonly labels?: TaskLabels | ((p: P) => TaskLabels) },
+  block: { readonly labels?: TaskLabelsOf<P> },
   props: P,
+  values: TaskValues,
 ): TaskLabels | undefined =>
-  Predicate.isFunction(block.labels) ? block.labels(props) : block.labels
+  Predicate.isFunction(block.labels) ? block.labels(props, values) : block.labels
 
 /** The levels a block may use a driver plugin at. Anything beyond `read` makes a task external. */
 export const PluginLevel = Schema.Literals(["read", "create", "update", "delete"])
@@ -941,12 +951,15 @@ export interface TaskBlock<
   readonly instruction: (p: P, reads: TaskReads, view?: InstructionView) => Instruction
   /**
    * Its own words for its run (`TaskLabels`), or a function of its props
-   * that gives them, as a pull request block's provider picks "Create
-   * Pull Request" or "Create Merge Request". It is pure and called before trust,
-   * as `outputs` is. An alias of it has them too, for the props the alias
+   * and the values it reads that gives them, as a pull request block's
+   * provider picks "Create Pull Request" or "Create Merge Request", and
+   * GitClone's source picks Clone or Use This Repo. It is pure and called
+   * before trust, as `outputs` is, each time its block's view is read. It
+   * reads a value only to choose its words, never to say it: every client
+   * is sent them. An alias of it has them too, for the props the alias
    * locks. Read through `labelsOf`. Absent: "Run" and "Running".
    */
-  readonly labels?: TaskLabels | ((p: P) => TaskLabels)
+  readonly labels?: TaskLabelsOf<P>
   /**
    * Whether a run of it finishes the session, as Finish's does: the
    * session's first run of such a task to end Done with outcome `success`

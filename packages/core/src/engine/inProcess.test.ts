@@ -158,7 +158,18 @@ const registryWith = (scripts: Readonly<Record<string, Script>>) => ({
   Probe: defineTask({
     ...TOY_REGISTRY.Run,
     name: "Probe",
-    labels: { run: "Probe", running: "Probing" },
+    labels: { run: "Probe", running: "Probing", again: "Probe again" },
+  }),
+  /** A task whose words for its run come from a value it reads, as GitClone's source picks them. */
+  Deploys: defineTask({
+    ...TOY_REGISTRY.Run,
+    name: "Deploys",
+    labels: (_p, values) => {
+      const region = values.get("region")
+      return region !== undefined && Redacted.value(region) === "eu-west-1"
+        ? { run: "Deploy to Europe", running: "Deploying to Europe" }
+        : { run: "Deploy", running: "Deploying" }
+    },
   }),
   /** An alias of Probe, which has its words. */
   Prober: { name: "Prober", since: "0.1.0", of: "Probe", locked: { shell: "sh" } },
@@ -877,6 +888,76 @@ const SECRET_DEFAULT = "fake-secret-default-5d1e"
 const SECRET_VALUE = "fake-secret-value-8b2c"
 const SECRET_SIGN_IN_DEFAULT = "fake-secret-sign-in-3a9f"
 
+describe("a task's words for its run", () => {
+  /** Each of `ids`' words for its run, as its view says them. */
+  const labelsIn = (
+    person: EngineClient,
+    session: SessionView["session"],
+    ids: ReadonlyArray<string>,
+  ) =>
+    Effect.forEach(ids, (id) =>
+      Effect.map(person.GetBlock({ session, block: blockId(id) }), (block) => block.labels),
+    )
+
+  it("are in its view, an alias's its block's, and none for a block without or a misconfigured one", async () => {
+    const runbook = [
+      FORM,
+      '<Probe id="tools" command="x" />',
+      '<Prober id="more-tools" command="x" />',
+      '<Bash id="greet" command="echo hi" />',
+      '<Probe id="broken" args="not-a-list" />',
+    ].join("\n\n")
+    await withClients({ runbook }, ({ person }) =>
+      Effect.gen(function* () {
+        const { session } = yield* opened(person)
+        const probing = { run: "Probe", running: "Probing", again: "Probe again" }
+        expect(
+          yield* labelsIn(person, session, ["config", "tools", "more-tools", "greet", "broken"]),
+        ).toEqual([undefined, probing, probing, undefined, undefined])
+        // The document says none: they are the view's, which follows the values they read.
+        const { blocks } = yield* person.GetDocument({ session })
+        expect(blocks.filter((block) => "labels" in block)).toEqual([])
+      }),
+    )
+  })
+
+  it("come from its props, an alias's from the props it locks, and from the values it reads now", async () => {
+    const runbook = [
+      FORM,
+      '<Opens id="on-github" />',
+      '<Opens id="on-gitlab" provider="gitlab" />',
+      '<OpensOnGitLab id="locked" />',
+      '<Deploys id="deploy" inputsId="config" />',
+    ].join("\n\n")
+    await withClients({ runbook }, ({ person }) =>
+      Effect.gen(function* () {
+        const view = yield* opened(person)
+        const { session } = view
+        const pullRequest = { run: "Create Pull Request", running: "Creating Pull Request..." }
+        const mergeRequest = { run: "Create Merge Request", running: "Creating Merge Request..." }
+        expect(
+          yield* labelsIn(person, session, ["on-github", "on-gitlab", "locked", "deploy"]),
+        ).toEqual([
+          pullRequest,
+          mergeRequest,
+          mergeRequest,
+          { run: "Deploy", running: "Deploying" },
+        ])
+        yield* person.TrustSession({ session, hash: view.trust.hash })
+        yield* person.SetValues({
+          session,
+          block: blockId("config"),
+          values: { region: "eu-west-1" },
+        })
+        yield* person.RunBlock({ session, block: blockId("config") })
+        expect(yield* labelsIn(person, session, ["deploy"])).toEqual([
+          { run: "Deploy to Europe", running: "Deploying to Europe" },
+        ])
+      }),
+    )
+  })
+})
+
 describe("what a task's run found", () => {
   /** Runs each of `blocks` to its end, in order. */
   const ranAll = (
@@ -1184,54 +1265,6 @@ describe("the session's document", () => {
         ])
         // A misconfigured block never runs, so trusting the session lets it do nothing.
         expect(blocks[5]).not.toHaveProperty("effects")
-      }),
-    )
-  })
-
-  it("says a task's own words for its run, an alias its block's, and none for a block without", async () => {
-    const runbook = [
-      FORM,
-      '<Probe id="tools" command="x" />',
-      '<Prober id="more-tools" command="x" />',
-      '<Bash id="greet" command="echo hi" />',
-      '<Probe id="broken" args="not-a-list" />',
-    ].join("\n\n")
-    await withClients({ runbook }, ({ person }) =>
-      Effect.gen(function* () {
-        const { blocks } = yield* person.GetDocument({ session: (yield* opened(person)).session })
-        const probing = { run: "Probe", running: "Probing" }
-        expect(blocks.map((block) => [block.tag, block._tag, "labels" in block])).toEqual([
-          ["Form", "Configured", false],
-          ["Probe", "Configured", true],
-          ["Prober", "Configured", true],
-          ["Bash", "Configured", false],
-          ["Probe", "Misconfigured", false],
-        ])
-        expect(blocks[1]).toMatchObject({ labels: probing })
-        expect(blocks[2]).toMatchObject({ labels: probing })
-      }),
-    )
-  })
-
-  it("says a task's words for its run that come from its props, and an alias's from the props it locks", async () => {
-    const runbook = [
-      '<Opens id="on-github" />',
-      '<Opens id="on-gitlab" provider="gitlab" />',
-      '<OpensOnGitLab id="locked" />',
-    ].join("\n\n")
-    await withClients({ runbook }, ({ person }) =>
-      Effect.gen(function* () {
-        const { blocks } = yield* person.GetDocument({ session: (yield* opened(person)).session })
-        expect(blocks.map((block) => [block.tag, block._tag])).toEqual([
-          ["Opens", "Configured"],
-          ["Opens", "Configured"],
-          ["OpensOnGitLab", "Configured"],
-        ])
-        const pullRequest = { run: "Create Pull Request", running: "Creating Pull Request..." }
-        const mergeRequest = { run: "Create Merge Request", running: "Creating Merge Request..." }
-        expect(blocks[0]).toMatchObject({ labels: pullRequest })
-        expect(blocks[1]).toMatchObject({ labels: mergeRequest })
-        expect(blocks[2]).toMatchObject({ labels: mergeRequest })
       }),
     )
   })

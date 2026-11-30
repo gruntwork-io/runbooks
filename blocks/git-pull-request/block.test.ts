@@ -194,7 +194,7 @@ describe("GitPullRequest's form", () => {
 describe("GitPullRequest's words for its run", () => {
   it("are today's button's: Create Pull Request, or Create Merge Request on GitLab", () => {
     const words = (p: Partial<GitPullRequestProps>) =>
-      labelsOf(gitPullRequest, decodeProps({ title: "Open", repository: "infra", ...p }))
+      labelsOf(gitPullRequest, decodeProps({ title: "Open", repository: "infra", ...p }), new Map())
     const pullRequest = { run: "Create Pull Request", running: "Creating Pull Request..." }
     expect(words({})).toEqual(pullRequest)
     expect(words({ provider: "github" })).toEqual(pullRequest)

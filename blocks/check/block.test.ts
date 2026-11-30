@@ -181,16 +181,16 @@ describe("a check", () => {
       '<Check id="c" command="c" />',
       (s) =>
         Effect.gen(function* () {
-          const { blocks } = yield* s.client.GetDocument({ session: s.session })
+          const view = yield* s.client.GetBlock({ session: s.session, block: blockId("c") })
           yield* s.start("c")
           yield* spawned(s, 1)
           const whileRunning = yield* s.status("c")
           yield* s.stop("c")
-          return [blocks[0], whileRunning] as const
+          return [view, whileRunning] as const
         }),
       () => ({ exit: "never" }),
     )
-    expect(block).toMatchObject({ labels: { run: "Check", running: "Checking" } })
+    expect(block.labels).toEqual({ run: "Check", running: "Checking" })
     expect(running).toEqual({ _tag: "Running" })
   })
 })
