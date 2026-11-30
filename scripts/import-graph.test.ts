@@ -16,8 +16,10 @@
  * The core and the blocks reach the OS only through the services the
  * platform gives them, so each of their files loads only modules from
  * outside the tree named here as doing no I/O. A module not named fails,
- * however it is loaded; the lint's no-restricted-imports names only what
- * it denies.
+ * however it is loaded: what importGraph does not read, the lint keeps out
+ * (no-computed-import, no-import-meta-in-core-or-blocks, and `require` and
+ * `module` in no-restricted-globals). The lint's no-restricted-imports
+ * names only what it denies.
  */
 import { describe, expect, it } from "bun:test"
 import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs"
