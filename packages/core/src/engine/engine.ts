@@ -833,6 +833,9 @@ export class Engine extends Context.Service<Engine, EngineShape>()("@runbooks/co
                 : { id: replacing, found: yield* lookup(replacing) }
             const watch = replacedWatch(replacing)
             const open = sessions.get(session)
+            // An agent's open session is not the person's window's to take over.
+            if (open !== undefined && session !== replacing && openers.get(session) === "agent")
+              return { _tag: "SessionOpen" } as const
             if (open !== undefined)
               return yield* replace({ _tag: "Opened", session: open.view() } as const, replaced)
             // Taken in the step that checks it, as `openSession` takes a resume.
