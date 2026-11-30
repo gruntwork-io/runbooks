@@ -52,7 +52,12 @@ interface Checkout {
   readonly files?: ReadonlyArray<string>
   /** Its remotes, by name. */
   readonly remotes?: Readonly<Record<string, string>>
-  /** Its top folder, from the working folder, when the folder is inside it. */
+  /**
+   * Its top folder, from the working folder, as `git rev-parse
+   * --show-toplevel` prints it, when that is not the folder: one the folder
+   * is inside, or the folder a link to it leads to, since git prints the
+   * folder it is in, with no link in its path.
+   */
   readonly top?: string
   /** What `git rev-parse --show-toplevel` finds: nothing, for a folder that is no checkout. */
   readonly repository?: false
@@ -1338,6 +1343,7 @@ describe("a resumed GitClone's check (checkResumed)", () => {
    * What GitClone's check finds of a done run whose repository is at
    * `folder` (none for a run that made none), with `files` and `folders` on
    * disk and git the fake `world` describes, and the gits it started.
+   * `links` are links on disk, each path to the one it leads to.
    * `unreadable` makes the folder's `stat` fail as one that can't be read.
    */
   const checkOf = async (
@@ -1345,12 +1351,13 @@ describe("a resumed GitClone's check (checkResumed)", () => {
     disk: {
       readonly files?: Record<string, string>
       readonly folders?: ReadonlyArray<string>
+      readonly links?: Readonly<Record<string, string>>
       readonly unreadable?: true
     },
     world: World = {},
     env: Record<string, string> = ENV,
   ) => {
-    const fs = testFileSystem(disk.files ?? {}, disk.folders ?? [])
+    const fs = testFileSystem(disk.files ?? {}, disk.folders ?? [], disk.links ?? {})
     const served: FileSystemShape = {
       ...fs,
       stat: (at) =>
@@ -1389,6 +1396,16 @@ describe("a resumed GitClone's check (checkResumed)", () => {
       FOLDER,
       { folders: [FOLDER] },
       { checkouts: { infra: { files: ["README.md"] } } },
+    )
+    expect(found).toBeUndefined()
+  })
+
+  it("keeps a repository the run recorded through a link to its checkout's top folder, as macOS's /var leads to /private/var: git prints the folder the link leads to", async () => {
+    const link = `${WORKING}/infra-link`
+    const { found } = await checkOf(
+      link,
+      { folders: [FOLDER], links: { [link]: FOLDER } },
+      { checkouts: { "infra-link": { top: "infra" } } },
     )
     expect(found).toBeUndefined()
   })
