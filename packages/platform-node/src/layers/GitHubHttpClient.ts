@@ -18,9 +18,40 @@ import {
   tryNormalizeGitHubHost,
   type GitHubEndpoints,
 } from "@runbooks/core/domain/git/github-host"
+import { githubOwnerProblem, githubRepoProblem } from "@runbooks/core/domain/git/github-name"
 import { FORGE_HTTP, type ForgeAnswer, makeForgeHttp } from "./forgeHttp.ts"
 
 const http = makeForgeHttp("GitHub", (fields) => new GitHubApiError(fields))
+
+/**
+ * A name GitHub never gives, refused before any request is made: status 400,
+ * a caller's error, as resolveHost's.
+ */
+const notGitHubName = (problem: string) =>
+  Effect.fail(
+    new GitHubApiError({ status: 400, message: `${problem} Runbooks sent GitHub no request.` }),
+  )
+
+/**
+ * `owner`, as one segment of an API path. Refused when it is no GitHub
+ * owner: a raw `..`, `/`, `?` or `#` would take the request, token and all,
+ * off the owner's path.
+ */
+const ownerSegment = (owner: string): Effect.Effect<string, GitHubApiError> => {
+  const problem = githubOwnerProblem(owner)
+  return problem === undefined ? Effect.succeed(encodeURIComponent(owner)) : notGitHubName(problem)
+}
+
+/**
+ * `repos/{owner}/{repo}`, the API path of a repository. Refused when the two
+ * name no GitHub repository: `repos/../../user/keys/pulls` is `/user/keys/pulls`.
+ */
+const repoPath = (owner: string, repo: string): Effect.Effect<string, GitHubApiError> => {
+  const problem = githubRepoProblem(owner, repo)
+  return problem === undefined
+    ? Effect.succeed(`repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}`)
+    : notGitHubName(problem)
+}
 
 /**
  * Resolve the caller's `host` (default github.com) with the STRICT parse: an
@@ -360,7 +391,7 @@ export const makeGitHubHttpClient = (
         // Determine if owner is an org or user. Only a 404 means "not an
         // org"; any other failure is reported rather than listing some other
         // owner's repos under this one.
-        const ownerPath = encodeURIComponent(owner)
+        const ownerPath = yield* ownerSegment(owner)
         const probe = yield* githubSend(`${API_BASE}/orgs/${ownerPath}`, { token })
         let repos: ReadonlyArray<typeof RepoOfOwner.Type>
         if (probe.ok) {
@@ -402,20 +433,20 @@ export const makeGitHubHttpClient = (
     getRepo: (token, owner, repo, host) =>
       Effect.gen(function* () {
         const API_BASE = yield* apiBaseFor(host)
+        const path = yield* repoPath(owner, repo)
         return toRepo(
-          yield* githubJson(`${API_BASE}/repos/${owner}/${repo}`, RepoOfOwner, "a repository", {
-            token,
-          }),
+          yield* githubJson(`${API_BASE}/${path}`, RepoOfOwner, "a repository", { token }),
         )
       }),
 
     listRefs: (token, owner, repo, query, host) =>
       Effect.gen(function* () {
         const API_BASE = yield* apiBaseFor(host)
+        const path = yield* repoPath(owner, repo)
         const [branches, tags] = yield* Effect.all(
           [
-            paginateAll(`${API_BASE}/repos/${owner}/${repo}/branches`, token, Named, "branches"),
-            paginateAll(`${API_BASE}/repos/${owner}/${repo}/tags`, token, Named, "tags"),
+            paginateAll(`${API_BASE}/${path}/branches`, token, Named, "branches"),
+            paginateAll(`${API_BASE}/${path}/tags`, token, Named, "tags"),
           ],
           { concurrency: 2 },
         )
@@ -435,39 +466,32 @@ export const makeGitHubHttpClient = (
     listLabels: (token, owner, repo, host) =>
       Effect.gen(function* () {
         const API_BASE = yield* apiBaseFor(host)
-        const labels = yield* paginateAll(
-          `${API_BASE}/repos/${owner}/${repo}/labels`,
-          token,
-          Named,
-          "labels",
-        )
+        const path = yield* repoPath(owner, repo)
+        const labels = yield* paginateAll(`${API_BASE}/${path}/labels`, token, Named, "labels")
         return labels.map((l) => l.name)
       }),
 
     createPullRequest: (token, params, host) =>
       Effect.gen(function* () {
         const API_BASE = yield* apiBaseFor(host)
-        const data = yield* githubJson(
-          `${API_BASE}/repos/${params.owner}/${params.repo}/pulls`,
-          PullRequest,
-          "a pull request",
-          {
-            token,
-            ...postJson({
-              title: params.title,
-              body: params.body,
-              base: params.baseBranch,
-              head: params.headBranch,
-            }),
-          },
-        )
+        const path = yield* repoPath(params.owner, params.repo)
+        const data = yield* githubJson(`${API_BASE}/${path}/pulls`, PullRequest, "a pull request", {
+          token,
+          ...postJson({
+            title: params.title,
+            body: params.body,
+            base: params.baseBranch,
+            head: params.headBranch,
+          }),
+        })
         return { url: data.html_url, number: data.number, branch: data.head.ref }
       }),
 
     addLabels: (token, owner, repo, prNumber, labels, host) =>
       Effect.gen(function* () {
         const API_BASE = yield* apiBaseFor(host)
-        yield* githubSend(`${API_BASE}/repos/${owner}/${repo}/issues/${prNumber}/labels`, {
+        const path = yield* repoPath(owner, repo)
+        yield* githubSend(`${API_BASE}/${path}/issues/${prNumber}/labels`, {
           token,
           ...postJson({ labels }),
         }).pipe(Effect.flatMap(http.ok))
