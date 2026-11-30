@@ -14,7 +14,11 @@ const uninstall = installDom()
 afterAll(uninstall)
 const { act, cleanup, render, screen, waitFor, within } = await import("@testing-library/react")
 const { userEvent } = await import("@testing-library/user-event")
-const { actionWords, AgentAccess } = await import("./agentAccess.tsx")
+const { actionWords, AgentAccess, agentAccessCommands } = await import("./agentAccess.tsx")
+const { App } = await import("../app.tsx")
+const { COMMAND_SOURCES } = await import("../palette/commands.ts")
+const { makeWindowCommands } = await import("../palette/windowCommands.ts")
+const { customCaCommands, makeDialogOpener } = await import("../system/customCaDialog.tsx")
 const { findTextRanges } = await import("../find/matches.ts")
 
 const SETTINGS = {
@@ -383,5 +387,57 @@ describe("the agent access indicator", () => {
         "The setting could not be saved, so it is as it was: EROFS: read-only",
       ),
     )
+  })
+})
+
+describe("the Header menu's AI Agent Access… item", () => {
+  it("opens the dialog, after Custom CA Certificate… in the menu's last section, as today's, and the palette doesn't list it", async () => {
+    const user = userEvent.setup()
+    const main = fakeMain(
+      (tag) => (tag === "ListSessions" ? [] : undefined),
+      new Set(["Events", "WatchSettings", "WatchAgentListener", "WatchWindowCommands"]),
+    )
+    const opened = Effect.runSync(Scope.make())
+    scope = opened
+    const engine = Effect.runSync(Scope.provide(makeEngineClient(main.bridge), opened))
+    const control = agentAccessOf(engine)
+    // The page's sources, as main.tsx makes them.
+    const commands = makeWindowCommands(engine, [
+      ...COMMAND_SOURCES,
+      customCaCommands(makeDialogOpener()),
+      agentAccessCommands(control),
+    ])
+    render(
+      <>
+        <App engine={engine} commands={commands} />
+        <AgentAccess control={control} />
+      </>,
+    )
+    await screen.findByRole("heading", { name: "Open a runbook to get started." })
+    await user.click(screen.getByRole("button", { name: "Menu" }))
+    const items = [
+      ...screen.getByRole("menu").querySelectorAll("[role=menuitem], [role=separator]"),
+    ].map((each) => each.textContent || "separator")
+    const at = items.indexOf("AI Agent Access…")
+    expect(items.slice(at - 2, at + 2)).toEqual([
+      "separator",
+      "Custom CA Certificate…",
+      "AI Agent Access…",
+      "separator",
+    ])
+    await user.click(screen.getByRole("menuitem", { name: "AI Agent Access…" }))
+    await waitFor(() => expect(dialog()).toBeDefined())
+    await user.keyboard("{Escape}")
+    await waitFor(() =>
+      expect(screen.queryByRole("dialog", { name: "AI Agent Access" })).toBeNull(),
+    )
+
+    await user.keyboard("{Control>}k{/Control}")
+    await user.keyboard("agent")
+    expect(
+      within(screen.getByRole("dialog", { name: "Command Palette" }))
+        .queryAllByRole("option")
+        .map((option) => option.textContent),
+    ).not.toContain("AI Agent Access…")
   })
 })

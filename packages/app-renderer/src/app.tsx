@@ -5,8 +5,7 @@
  * elsewhere opens and closes. Main opens a runbook the command line names before it
  * answers the page (packages/app-main/src/launch.ts), so `ListSessions`
  * finds it. A later launch's runbook opens while the page is up, and main
- * then reloads it. Agent access shows over either (agentAccess/). Each
- * window command main sends (`system/windowCommands.ts`) runs the window's
+ * then reloads it. Each window command main sends (`system/windowCommands.ts`) runs the window's
  * command of its id (`WindowCommands.run`), and one it has none for does
  * nothing.
  */
@@ -20,8 +19,6 @@ import {
   type Settings,
   shownSession,
 } from "@runbooks/core/protocol"
-import { AgentAccess } from "./agentAccess/agentAccess.tsx"
-import { agentAccessOf } from "./agentAccess/control.ts"
 import { FollowingContext, followingOf } from "./following.ts"
 import { makeRunLogStore, RunLogContext } from "./logs/runLog.ts"
 import { catchUnlessInterrupted, failureLines } from "./defect.ts"
@@ -95,7 +92,6 @@ export function App({
   readonly commands: WindowCommands
 }) {
   const [shown, setShown] = useState<Shown>({ _tag: "Asking" })
-  const [agentAccess] = useState(() => agentAccessOf(engine))
   const [wanted, setWanted] = useState<SessionId | undefined>(undefined)
   const requests = commands.sessions
   useEffect(() => {
@@ -139,7 +135,6 @@ export function App({
           </main>
         )}
         <FindBar />
-        <AgentAccess control={agentAccess} />
         <CommandPalette commands={commands} />
       </div>
     </WindowCommandsContext>
