@@ -183,11 +183,14 @@ const PAGE_CONCURRENCY = 5
 
 /**
  * Up to `maxPages` pages of a GitLab list endpoint of `what`, holding up to
- * `FORGE_HTTP.maxListBytes` (a list with more fails, in either mode),
- * fetched concurrently when GitLab sends `x-total-pages`. It omits that for sets
+ * `FORGE_HTTP.maxListBytes` and read within `FORGE_HTTP.listMillis` (a list
+ * with more, or slower, fails, in either mode), fetched concurrently when
+ * GitLab sends `x-total-pages`. It omits that for sets
  * over 10,000 records (GitLab pagination docs), so then the loop follows
  * `x-next-page`. A list with more pages is `truncated`, or with `past:
- * "fail"` fails as soon as that is known, reading no more.
+ * "fail"` fails as soon as that is known, reading no more. A list cut by
+ * time is never `truncated`: read at once, the pages it has need not be
+ * the first ones.
  */
 const paginate = <A>(
   url: string,

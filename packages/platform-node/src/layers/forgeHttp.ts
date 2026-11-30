@@ -4,8 +4,8 @@
  * given up after `FORGE_HTTP.requestMillis`, its answer read up to
  * `FORGE_HTTP.maxBodyBytes`, and its JSON decoded by a schema. A list reads
  * at most `FORGE_HTTP.maxPages` pages, holding at most
- * `FORGE_HTTP.maxListBytes`. A refused answer's body is quoted as a
- * failure's text is (ERROR_TEXT_BOUNDS).
+ * `FORGE_HTTP.maxListBytes`, in at most `FORGE_HTTP.listMillis`. A refused
+ * answer's body is quoted as a failure's text is (ERROR_TEXT_BOUNDS).
  */
 import { Effect, Schema } from "effect"
 import type { VcsTransportErrorKind } from "@runbooks/core/errors"
@@ -21,6 +21,13 @@ export const FORGE_HTTP = {
   maxBodyBytes: 8 * 1024 * 1024,
   /** The most pages one list reads: one with more fails, rather than reading on. */
   maxPages: 100,
+  /**
+   * How long one list may take, all its pages included, on top of
+   * `requestMillis` for each request: one still reading fails. The human
+   * ruled: "A github/Gitlab List should have an overall time limit of 2
+   * minutes".
+   */
+  listMillis: 2 * 60_000,
   /**
    * The most bytes one list reads across its pages: one with more fails,
    * rather than reading on. A self-hosted GitLab's URL is the runbook
@@ -74,7 +81,9 @@ export interface ForgeHttp<E> {
    * reads each page's answer through `readPage`, which fails one that is
    * not 2xx, fails the list once its pages hold more than
    * `FORGE_HTTP.maxListBytes`, and gives the page's items as `item` reads
-   * them.
+   * them. A list still running after `FORGE_HTTP.listMillis` fails, its
+   * requests in flight cancelled, saying how many pages and items it had
+   * read: it never gives the items it has as the whole list.
    */
   readonly list: <A, B>(
     what: string,
@@ -118,7 +127,9 @@ export const makeForgeHttp = <E>(
   error: (fields: ForgeErrorFields) => E,
 ): ForgeHttp<E> => {
   const seconds = Math.round(FORGE_HTTP.requestMillis / 1000)
+  const minutes = Math.round(FORGE_HTTP.listMillis / 60_000)
   const mebibytes = (bytes: number) => Math.round(bytes / (1024 * 1024))
+  const count = (n: number) => n.toLocaleString("en-US")
 
   const ok: ForgeHttp<E>["ok"] = (answer) =>
     answer.ok
@@ -195,6 +206,8 @@ export const makeForgeHttp = <E>(
       Effect.suspend(() => {
         const pageOf = Schema.Array(item)
         let listed = 0
+        let pagesRead = 0
+        let itemsRead = 0
         const counted = (answer: ForgeAnswer) => {
           listed += answer.bytes
           return listed <= FORGE_HTTP.maxListBytes
@@ -206,11 +219,31 @@ export const makeForgeHttp = <E>(
                 }),
               )
         }
-        return pages((answer) =>
+        const readPage = (answer: ForgeAnswer) =>
           ok(answer).pipe(
             Effect.flatMap(counted),
             Effect.flatMap((page) => decode(pageOf, page, `a page of ${what}`)),
-          ),
+            Effect.tap((items) =>
+              Effect.sync(() => {
+                pagesRead++
+                itemsRead += items.length
+              }),
+            ),
+          )
+        return pages(readPage).pipe(
+          Effect.timeoutOrElse({
+            duration: FORGE_HTTP.listMillis,
+            orElse: () =>
+              Effect.fail(
+                error({
+                  status: 0,
+                  message:
+                    `${forge} took more than ${minutes} minutes to list ${what}: Runbooks read ` +
+                    `${count(pagesRead)} pages (${count(itemsRead)} ${what}), so the list is ` +
+                    `incomplete. Try again.`,
+                }),
+              ),
+          }),
         )
       }),
   }
