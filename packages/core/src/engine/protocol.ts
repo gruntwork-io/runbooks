@@ -1982,6 +1982,17 @@ export class WatchAgentListener extends Rpc.make("WatchAgentListener", {
 }) {}
 
 /**
+ * The docs site (docs/astro.config.mjs's `site`) and the issue tracker:
+ * what main's Help > Learn More and Report Issue open, and the command
+ * palette's Open documentation and Report an issue, one link each for
+ * both. Each is written as openInBrowser passes it to the OS
+ * (`URL.parse(...).href`, which adds the root's slash). Today's menu and
+ * palette (electron/main/menu.ts) open the old docs.gruntwork.io/runbooks.
+ */
+export const DOCS_URL = "https://runbooks.gruntwork.io/"
+export const ISSUES_URL = "https://github.com/gruntwork-io/runbooks/issues"
+
+/**
  * What the window does when a menu item, a shortcut main holds or the
  * command palette asks: each id names one action the page runs. The menu
  * and the palette name them alike, so an item and a palette entry for the

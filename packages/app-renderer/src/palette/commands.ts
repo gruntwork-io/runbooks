@@ -31,7 +31,13 @@ import {
   SquareTerminal,
   Sun,
 } from "lucide-react"
-import type { EngineClient, Settings, SettingsChange } from "@runbooks/core/protocol"
+import {
+  DOCS_URL,
+  type EngineClient,
+  ISSUES_URL,
+  type Settings,
+  type SettingsChange,
+} from "@runbooks/core/protocol"
 import { find, findInPage } from "../find/commands.ts"
 import type { PageMoves } from "../pages.tsx"
 import type { Section } from "./sections.ts"
@@ -144,12 +150,6 @@ export interface CommandWindow {
 
 /** A package's commands, as the window has them now. */
 export type CommandSource = (window: CommandWindow) => ReadonlyArray<PaletteCommand>
-
-// The documentation site (docs/astro.config.mjs), as `URL.parse(...).href`
-// writes it, and the issues. Today's palette and Help menu
-// (electron/main/menu.ts) open the old docs.gruntwork.io/runbooks.
-const DOCS_URL = "https://runbooks.gruntwork.io/"
-const ISSUES_URL = "https://github.com/gruntwork-io/runbooks/issues"
 
 /** The themes, as the palette and the Header menu offer them. Keywords are each theme's: a shared "dark mode" would make "dark" match all three. */
 export const THEMES: ReadonlyArray<{

@@ -5,11 +5,11 @@ import path from "node:path"
 import type { MenuItemConstructorOptions } from "electron"
 import { Effect, type Scope } from "effect"
 import { makeInProcessClient } from "@runbooks/core/inProcess"
-import type { EngineClient, EngineServed } from "@runbooks/core/protocol"
+import { DOCS_URL, type EngineClient, type EngineServed, ISSUES_URL } from "@runbooks/core/protocol"
 import { testSessionCipher } from "@runbooks/core/test-utils/TestSessionCipher"
 import { appEngine } from "../engine.ts"
 import { applicationMenu, type MenuEntry } from "./menu.ts"
-import { closeShownSession, DOCS_URL, ISSUES_URL, systemMenu } from "./systemMenu.ts"
+import { closeShownSession, systemMenu } from "./systemMenu.ts"
 
 /** A menu's items, each as its label, its role, or "-" for a separator. */
 const shown = (menu: MenuItemConstructorOptions | undefined): string[] =>
