@@ -26,7 +26,27 @@ import type { AgentAction, AgentListenerView } from "@runbooks/core/protocol"
 import { AppModal } from "@runbooks/ui/app-modal"
 import { DialogDescription, DialogHeader, DialogTitle } from "@runbooks/ui/dialog"
 import { FIND_IGNORE } from "../find/matches.ts"
+import type { CommandSource } from "../palette/commands.ts"
 import type { AgentAccessControl, AgentAccessView } from "./control.ts"
+
+/**
+ * The Header menu's AI Agent Access… item, as today's (Header.tsx): it
+ * opens the dialog. Today's palette doesn't list it, nor does this one.
+ */
+export const agentAccessCommands =
+  (control: AgentAccessControl): CommandSource =>
+  () => [
+    {
+      _tag: "Action",
+      id: "agentAccess",
+      group: "Help",
+      label: "AI Agent Access…",
+      icon: Bot,
+      unlisted: true,
+      headerMenu: "Connections",
+      run: control.open,
+    },
+  ]
 
 /** Connects Claude Code through `runbooks mcp --app`, which reads the app's endpoint file at each call. */
 const STDIO_COMMAND = "claude mcp add runbooks -- runbooks mcp --app"

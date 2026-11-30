@@ -2,11 +2,15 @@
  * The rebuilt app's window: the React root, over one engine client per
  * page load (`engine.ts`), which lasts as long as the page, and the
  * window's commands (`palette/windowCommands.ts`), which the application
- * menu runs by id.
+ * menu runs by id. The page's two dialogs of the app's settings, Custom
+ * CA Certificate and AI Agent Access, show over the window, and their
+ * commands come last, in the order the Header menu lists them.
  */
 import { Effect, Scope } from "effect"
 import { StrictMode } from "react"
 import { createRoot } from "react-dom/client"
+import { AgentAccess, agentAccessCommands } from "./agentAccess/agentAccess.tsx"
+import { agentAccessOf } from "./agentAccess/control.ts"
 import { App } from "./app.tsx"
 import { makeEngineClient } from "./engine.ts"
 import { COMMAND_SOURCES } from "./palette/commands.ts"
@@ -31,7 +35,14 @@ const client = Effect.runSync(
 /** The Custom CA Certificate dialog, which the `customCa` window command opens. */
 const customCa = makeDialogOpener()
 
-const commands = makeWindowCommands(client, [...COMMAND_SOURCES, customCaCommands(customCa)])
+/** Agent access: the AI Agent Access dialog, and the indicator while access is on. */
+const agentAccess = agentAccessOf(client)
+
+const commands = makeWindowCommands(client, [
+  ...COMMAND_SOURCES,
+  customCaCommands(customCa),
+  agentAccessCommands(agentAccess),
+])
 
 let rendered = false
 /** Renders the window, once. */
@@ -42,6 +53,7 @@ const render = () => {
     <StrictMode>
       <App engine={client} commands={commands} />
       <CustomCaDialog engine={client} opener={customCa} />
+      <AgentAccess control={agentAccess} />
     </StrictMode>,
   )
 }
