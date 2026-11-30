@@ -799,6 +799,36 @@ describe("engine protocol", () => {
     )
   })
 
+  it("carries that a block previews a file through JSON, on a display or task block only", () => {
+    const json = Schema.toCodecJson(DocumentBlock)
+    const span = { start: { line: 3, column: 1 }, end: { line: 3, column: 30 } }
+    const shows = {
+      _tag: "Configured",
+      index: 0,
+      tag: "Snippet",
+      block: "Snippet",
+      class: "display",
+      span,
+      step: false,
+      effects: [],
+      previews: true,
+    }
+    for (const kind of [{}, { class: "task", id: "gen", step: true, effects: ["files"] }]) {
+      const block = { ...shows, ...kind }
+      const wire = JSON.parse(
+        JSON.stringify(Schema.encodeSync(json)(Schema.decodeUnknownSync(json)(block))),
+      )
+      expect(wire).toEqual(block)
+    }
+    for (const kind of ["form", "credential"])
+      expect(() => Schema.decodeUnknownSync(json)({ ...shows, class: kind, id: "x" })).toThrow(
+        /Expected previews on a display or task block only/,
+      )
+    expect(() => Schema.decodeUnknownSync(json)({ ...shows, previews: false })).toThrow(
+      /at \["previews"\]/,
+    )
+  })
+
   it("names a task's script files in its document, never their text", () => {
     const json = Schema.toCodecJson(DocumentView)
     const span = { start: { line: 3, column: 1 }, end: { line: 3, column: 30 } }

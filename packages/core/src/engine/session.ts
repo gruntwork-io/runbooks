@@ -822,6 +822,9 @@ function documentViewOf(
         ...(block.class === "task" && block.finishesSession === true
           ? { finishesSession: true }
           : {}),
+        ...((block.class === "display" || block.class === "task") && block.preview !== undefined
+          ? { previews: true }
+          : {}),
         ...(sent === undefined ? {} : { props: sent }),
         ...(markdown === undefined ? {} : { markdown }),
         ...(scriptFiles.length === 0 ? {} : { scriptFiles: scriptFiles.map((held) => held.path) }),

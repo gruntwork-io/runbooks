@@ -13,7 +13,11 @@
  * - once the window stopped following the session, since a trust given then
  *   would never show;
  * - for a runbook with no block that waits for trust, as one of display
- *   blocks only.
+ *   blocks only, none of which previews a file.
+ *
+ * A block that previews a file (`DocumentBlock.previews`) waits for trust,
+ * a display one too: the engine renders its template only once trusted.
+ * The prompt lists it with what it may do, rendering that file among them.
  *
  * It lists the blocks of the runbook the page draws, and its button trusts
  * that runbook's hash (`DocumentView.hash`). Once the engine said the
@@ -59,20 +63,31 @@ function allows(effect: MachineEffect): string {
   }
 }
 
-/** Whether a block of `kind` waits for trust: every class with a lifecycle does. */
-function waitsForTrust(kind: DocumentBlock["class"]): boolean {
-  switch (kind) {
+/**
+ * Whether `block` waits for trust: every class with a lifecycle does, and a
+ * block that previews a file, whose template the engine renders only then.
+ */
+function waitsForTrust(block: Configured): boolean {
+  switch (block.class) {
     case "form":
     case "task":
     case "credential":
       return true
     case "display":
-      return false
+      return block.previews === true
     default: {
-      const unhandled: never = kind
+      const unhandled: never = block.class
       throw new Error(`The trust prompt has no reading of the class ${String(unhandled)}.`)
     }
   }
+}
+
+/** What trusting the session lets `block` do, after "may": its effects', then its preview's. */
+function allowsOf(block: Configured): ReadonlyArray<string> {
+  return [
+    ...block.effects.map(allows),
+    ...(block.previews === true ? ["render the file its template shows"] : []),
+  ]
 }
 
 /** `phrases` as one: "a", "a and b", "a, b and c". */
@@ -93,8 +108,9 @@ export function TrustPrompt({ document }: { readonly document: DocumentView }) {
   const configured = (changed?.blocks ?? document.blocks).filter(
     (block): block is Configured => block._tag === "Configured",
   )
-  if (!configured.some((block) => waitsForTrust(block.class))) return null
+  if (!configured.some(waitsForTrust)) return null
   const declaring = configured.filter((block) => block.effects.length > 0)
+  const listed = configured.filter((block) => allowsOf(block).length > 0)
   return (
     <section className="trust runbook-block" aria-label="Trust this runbook">
       <AlertTriangle />
@@ -111,16 +127,17 @@ export function TrustPrompt({ document }: { readonly document: DocumentView }) {
           one, nothing in it runs.
           {declaring.length === 0
             ? " No block in it declares that it does anything to this computer or over the network."
-            : " Once you do:"}
+            : ""}
+          {listed.length === 0 ? "" : " Once you do:"}
         </p>
-        {declaring.length === 0 ? null : (
+        {listed.length === 0 ? null : (
           <ul aria-label="What trusting it allows">
-            {declaring.map((block) => (
+            {listed.map((block) => (
               <li key={block.index}>
                 <code>{`<${block.tag}>`}</code>
                 {block.id === undefined ? "" : ` ${block.id}`}
                 {block.title === undefined ? "" : ` (${block.title})`}
-                {` may ${joined(block.effects.map(allows))}.`}
+                {` may ${joined(allowsOf(block))}.`}
               </li>
             ))}
           </ul>

@@ -74,6 +74,8 @@ const SIGN_IN = {
 }
 const FORM = { tag: "Survey", id: "config", class: "form" }
 const NOTE = { tag: "Note", class: "display", step: false }
+const SHOWN_FILE = { tag: "Preview", class: "display", step: false, previews: true }
+const GENERATE = { tag: "Generate", id: "config", effects: ["files"], previews: true }
 const BROKEN = {
   _tag: "Misconfigured",
   tag: "Shell",
@@ -200,6 +202,23 @@ describe("the trust prompt", () => {
       expect(listedIn(shown)).toEqual(listed)
     },
   )
+
+  // The engine renders a preview's template only once trusted: without the prompt, its file would never show.
+  it("is shown when the only block that waits for trust is a display block that previews a file, and says trusting renders it", () => {
+    const shown = page([NOTE, SHOWN_FILE])
+    expect(shown).toContain('aria-label="Trust this runbook"')
+    expect(shown).toContain(
+      "No block in it declares that it does anything to this computer or over the network. Once you do:",
+    )
+    expect(listedIn(shown)).toEqual(["<Preview> may render the file its template shows."])
+  })
+
+  it("says a task that previews a file may render it, after what its effects allow", () => {
+    expect(listedIn(page([COMMAND, GENERATE]))).toEqual([
+      "<Shell> setup (Set up) may run commands and scripts on this computer.",
+      "<Generate> config may create and change files and render the file its template shows.",
+    ])
+  })
 
   it("sits above the runbook's box, so nothing the author styles covers it", () => {
     const shown = page([COMMAND])
