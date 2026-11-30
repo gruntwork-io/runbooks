@@ -92,13 +92,14 @@ test.describe("ShowWhen in the window", () => {
     await expect(frameOf(page, "fix_plan")).toBeHidden()
     await expect(frameOf(page, "apply")).toBeHidden()
 
-    await run(page, "check_plan", "Check", "Failed: The script exited with code 1.")
+    // The check's failMessage and successMessage, in place of the window's words.
+    await run(page, "check_plan", "Check", "The plan failed. Fix it below.")
     await expect(frameOf(page, "fix_plan")).toBeVisible()
     await expect(frameOf(page, "apply")).toBeHidden()
     await run(page, "fix_plan")
 
     // The check passes: the fix hides again, done, and the apply shows.
-    await run(page, "check_plan", "Check")
+    await run(page, "check_plan", "Check", "The plan passed.")
     await expect(frameOf(page, "fix_plan")).toBeHidden()
     await expect(frameOf(page, "fix_plan").locator(".block-status")).toHaveText("Done")
     await expect(frameOf(page, "apply")).toBeVisible()

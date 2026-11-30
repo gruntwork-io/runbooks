@@ -48,10 +48,10 @@ A Check has a **Check** button where a Command has **Run**, and says **Checking*
 - `exclusive` (boolean): whether this block runs alone. Defaults to `false`. While it runs, no other block that runs commands, such as a Command or another Check, can start, and it can't start while one is running. See [Run order](/authoring/blocks/command/#run-order).
 - `repository` (string): ID of a block that gives a repository, such as a [GitClone](/authoring/blocks/gitclone/) block. The script starts in that repository, and `$REPO_FILES` holds its path. The block can't run until that block is done. See [Reading repository files](#reading-repository-files).
 - `timeoutMs` (number): maximum time, in milliseconds, the script may run before it is stopped, with every process it started, and the block fails. A whole number greater than 0. Defaults to `3600000` (60 minutes). Lower it so a hung check fails sooner, for example `timeoutMs={120000}` for a 2-minute probe, or raise it for checks that run longer. [Runbook tests](/authoring/testing/) ignore it: the test's `timeout` setting limits every script instead.
-- `successMessage` (string): message shown when the check succeeds. Default "Success". Supports inline markdown.
-- `warnMessage` (string): message shown when the check ends with a warning (exit code 2). Default "Warning". Supports inline markdown.
-- `failMessage` (string): message shown when the check fails. Default "Failed". Supports inline markdown.
-- `runningMessage` (string): message shown while running. Default "Checking". Supports inline markdown.
+- `successMessage` (string): what the block's status line says once the check exits 0, in place of "Done". Supports inline markdown. See [Messages](#messages).
+- `warnMessage` (string): what the status line says once the check exits 2, a warning, in place of "Done, with warnings". Supports inline markdown. See [Messages](#messages).
+- `failMessage` (string): what the status line says once the check exits with any other code, in place of "Failed:" and the exit code. Supports inline markdown. See [Messages](#messages).
+- `runningMessage` (string): what the status line says while the check runs, in place of "Checking". Supports inline markdown. See [Messages](#messages).
 
 #### Deprecated props
 
@@ -149,13 +149,30 @@ Runbooks reads the script file once, when the runbook opens, and runs that text.
 
 A script that runs past `timeoutMs` fails too.
 
+### Messages
+
+The block's status line says how the check stands: "Checking", "Done", "Done, with warnings", or "Failed:" and why. `runningMessage`, `successMessage`, `warnMessage` and `failMessage` put your own words in its place, in the same line:
+
+```mdx
+<Check
+    id="disk-space"
+    path="checks/disk-space.sh"
+    runningMessage="Measuring free disk space"
+    successMessage="Enough disk space"
+    warnMessage="Low on disk space: free some before you deploy"
+    failMessage="Less than **1GB** free. Free some space and check again."
+/>
+```
+
+A message reads values and waits for none, as a Command's does: a [sensitive](/authoring/boilerplate/#variable-properties) field or output shows `<redacted>`, a value that isn't there yet shows as written, and the check can run with a field a message reads empty. `failMessage` is for the script's failure: a check that is stopped, runs past `timeoutMs`, or fails before its script starts says what happened in Runbooks' own words. An empty message keeps Runbooks' words. See [Messages](/authoring/blocks/command/#messages) in the Command block docs.
+
 ### Logging
 
 Check scripts get the same `log_info`, `log_warn`, `log_error` and `log_debug` functions and log files as Command scripts. See [Logging](/authoring/blocks/command/#logging) in the Command block docs, including [Log files](/authoring/blocks/command/#log-files) and [Local development](/authoring/blocks/command/#local-development).
 
 ### With variables
 
-A Check takes values the same way a Command does: from `inputsId`, from several `inputsId` values, or from a nested `<Inputs>`. A script runs as written, so Runbooks doesn't fill in a `{{ }}` in it. Pass each value to the script with the `env` prop, and reference it as `{{ .inputs.VariableName }}` in the message props:
+A Check takes values the same way a Command does: from `inputsId`, from several `inputsId` values, or from a nested `<Inputs>`. A script runs as written, so Runbooks doesn't fill in a `{{ }}` in it. Pass each value to the script with the `env` prop, and reference it as `{{ .inputs.VariableName }}` in the [message props](#messages), which wait for no value:
 
 ````mdx
 <Inputs id="region-config">

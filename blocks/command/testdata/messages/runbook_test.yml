@@ -1,0 +1,26 @@
+version: 1
+settings:
+  use_temp_working_dir: true
+  timeout: 1m
+tests:
+  # Neither Command waits for the values its messages read: the form is
+  # submitted empty. (An agent's run waits for a form's Submit itself.)
+  - name: an empty form
+    steps:
+      - block: who
+        expect: success
+      - block: greet
+        expect: success
+      - block: fails
+        expect: fail
+  - name: a filled form
+    inputs:
+      who.Name: Ada
+      who.Token: tok-FAKE-e2e-77
+    steps:
+      - block: who
+        expect: success
+      - block: greet
+        expect: success
+      - block: fails
+        expect: fail

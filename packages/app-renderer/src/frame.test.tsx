@@ -478,6 +478,118 @@ describe("a block's frame, as the engine has the block", () => {
     )
   })
 
+  describe("for a task that names its messages", () => {
+    const MESSAGES = {
+      success: "successMessage",
+      warning: "warnMessage",
+      failure: "failMessage",
+      running: "runningMessage",
+    }
+    const PROPS = {
+      command: "deploy",
+      successMessage: "Deployed",
+      warnMessage: "Deployed, with a warning",
+      failMessage: "Not deployed: see the log",
+      runningMessage: "Deploying",
+    }
+    const deploy = (fields: Record<string, unknown> = {}) =>
+      placed({ id: "deploy", props: PROPS, messages: MESSAGES, ...fields })
+    const statusOf = (status: Record<string, unknown>, block: DocumentBlock = deploy()) =>
+      /<p class="block-status">(.*?)<\/p>/.exec(
+        page(followingViews(view("deploy", status)), block),
+      )?.[1]
+
+    it("says its message for its status in place of the frame's words, as today's Command and Check do", () => {
+      expect(
+        [
+          { _tag: "Running" },
+          { _tag: "Done", outcome: "success" },
+          { _tag: "Done", outcome: "warning" },
+          {
+            _tag: "Failed",
+            error: { _tag: "TaskFailed", message: "The script exited with code 1.", exitCode: 1 },
+          },
+          { _tag: "Idle" },
+          { _tag: "NeedsInput", fields: ["region"] },
+          { _tag: "Misconfigured" },
+        ].map((status) => statusOf(status)),
+      ).toEqual([
+        "Deploying",
+        "Deployed",
+        "Deployed, with a warning",
+        "Not deployed: see the log",
+        "Ready",
+        "Needs input: Region",
+        "Its configuration has errors, so it doesn&#x27;t run.",
+      ])
+    })
+
+    it("keeps the frame's words for a failure its script's exit code didn't make: a cancel, a time limit, Runbooks' own", () => {
+      expect(
+        [
+          { _tag: "TaskCancelled" },
+          { _tag: "TaskTimedOut", afterMillis: 90_000 },
+          { _tag: "TaskFailed", message: "Runbooks could not write the script: ENOSPC." },
+          { _tag: "PropError", prop: "env", message: "reads no field" },
+        ].map((error) => statusOf({ _tag: "Failed", error })),
+      ).toEqual([
+        "Cancelled",
+        "Timed out after 90 seconds",
+        "Failed: Runbooks could not write the script: ENOSPC.",
+        "Failed: `env` reads no field",
+      ])
+    })
+
+    it("keeps the frame's words where the author wrote no message, or an empty one, or the block names none", () => {
+      const done = { _tag: "Done", outcome: "success" }
+      expect(statusOf(done, deploy({ props: { command: "deploy" } }))).toBe("Done")
+      expect(statusOf(done, deploy({ props: { ...PROPS, successMessage: " " } }))).toBe("Done")
+      expect(statusOf(done, deploy({ messages: { failure: "failMessage" } }))).toBe("Done")
+      expect(statusOf(done, placed({ id: "deploy", props: PROPS }))).toBe("Done")
+      expect(statusOf({ _tag: "Running" }, deploy({ messages: {} }))).toBe("Running")
+    })
+
+    it("draws a message as markdown from its tree, filled as the engine sent it, and as written before", () => {
+      const plain = (value: string): TreeNode => ({ type: "text", value })
+      const paragraph = (...children: ReadonlyArray<TreeNode>): TreeNode => ({
+        type: "root",
+        children: [{ type: "paragraph", children }],
+      })
+      const strong = (value: string): TreeNode => ({ type: "strong", children: [plain(value)] })
+      const written = deploy({
+        props: { ...PROPS, successMessage: "Deployed **{{ .inputs.name }}**" },
+        markdown: { successMessage: paragraph(plain("Deployed "), strong("{{ .inputs.name }}")) },
+      })
+      const done = view("deploy", { _tag: "Done", outcome: "success" })
+      expect(page(followingViews(done), written)).toContain(
+        '<p class="block-status">Deployed <strong>{{ .inputs.name }}</strong></p>',
+      )
+      const live = makeLiveStore()
+      live.set({
+        blocks: new Map([["deploy", done]]),
+        shown: new Map<number, ShownView>([
+          [
+            0,
+            {
+              index: 0,
+              props: { ...PROPS, successMessage: "Deployed **web** with <redacted>" },
+              markdown: {
+                successMessage: paragraph(
+                  plain("Deployed "),
+                  strong("web"),
+                  plain(" with <redacted>"),
+                ),
+              },
+            },
+          ],
+        ]),
+      })
+      expect(page({ ...followingViews(), live }, written)).toContain(
+        '<p class="block-status">Deployed <strong>web</strong> with &lt;redacted&gt;</p>',
+      )
+    })
+  })
+
   it("shows no status for a block the engine has not sent yet, or one with no lifecycle", () => {
     expect(page(followingViews(), placed({ id: "setup" }))).not.toContain("block-status")
     expect(page(followingViews(), placed({ class: "display", step: false }))).not.toContain(

@@ -1,0 +1,32 @@
+# Command's messages
+
+Each Command says its own words in its status line in place of Runbooks':
+`greet` once its script exits 0, `fails` once its script exits 1. Both read
+the form's values, and neither waits for them: each runs with the form
+empty. The token is sensitive, so it shows as `<redacted>`.
+
+<Inputs id="who">
+```yaml
+variables:
+  - name: Name
+    type: string
+  - name: Token
+    type: string
+    sensitive: true
+```
+</Inputs>
+
+<Command
+  id="greet"
+  inputsId="who"
+  command='echo "greeting"'
+  runningMessage="Greeting {{ .inputs.Name }}"
+  successMessage="Greeted **{{ .inputs.Name }}** with {{ .inputs.Token }}"
+/>
+
+<Command
+  id="fails"
+  inputsId="who"
+  command="exit 1"
+  failMessage="Could not greet {{ .inputs.Name }}: read the log"
+/>
