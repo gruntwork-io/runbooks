@@ -453,6 +453,19 @@
   .block .block-log {
     @apply m-0 max-h-64 overflow-auto rounded-sm border border-border bg-gray-900 p-3 font-mono text-xs whitespace-pre-wrap text-gray-100;
   }
+  /* A run's log under its View Logs bar (logs/logView.tsx), as today's ViewLogs.tsx: one bordered box. */
+  .block .block-logs {
+    @apply rounded-sm border border-border;
+  }
+  .block .block-logs-bar {
+    @apply flex items-center justify-between gap-2 px-3 py-2 transition-colors hover:bg-accent;
+  }
+  .block .block-logs .block-log-part {
+    @apply border-t border-border px-3 py-1;
+  }
+  .block .block-logs .block-log {
+    @apply rounded-none border-0 border-t;
+  }
   /* Long lines scroll unless the log wraps them (logs/logView.tsx), as today's. */
   .block .block-log.block-log-nowrap {
     @apply whitespace-pre;

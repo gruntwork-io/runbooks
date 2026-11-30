@@ -1462,6 +1462,34 @@ describe("a task's default view", () => {
     })
   })
 
+  it("opens a run's log when its first lines come, though the window never saw it running", () => {
+    const live = makeLiveStore()
+    live.set({ blocks: new Map([["setup", view("setup", { _tag: "Idle" })]]) })
+    render(
+      <FollowingContext value={{ ...followingViews(), live }}>
+        <Markdown
+          document={{
+            tree: { type: "root", children: [{ type: "block", index: 0, children: [] }] },
+            blocks: [placed({ id: "setup" })],
+          }}
+          runbook={RUNBOOK}
+          session={SESSION}
+        />
+      </FollowingContext>,
+    )
+    expect(screen.queryByRole("button", { name: "View Logs" })).toBeNull()
+    const log = { run: "run-1", offset: 0, total: 1, lines: [{ stream: "stdout", text: "ran" }] }
+    inReact(() =>
+      live.set({
+        blocks: new Map([["setup", view("setup", { _tag: "Done", outcome: "success" }, { log })]]),
+      }),
+    )
+    expect(screen.getByRole("button", { name: "View Logs" }).getAttribute("aria-expanded")).toBe(
+      "true",
+    )
+    expect(screen.getByRole("region", { name: "Log output" }).textContent).toBe("ran\n")
+  })
+
   it("shows the outputs its latest run gave, each as text, and a hidden one as hidden", () => {
     const shown = (outputs: Record<string, unknown>) =>
       page(
@@ -1532,7 +1560,7 @@ describe("a task's default view", () => {
     expect(shown.split("<p>Its markdown.</p>")).toHaveLength(2)
     // The task's default, below the view: its status, Run, Reset and log.
     expect(shown).toContain('<p class="block-status">Done</p>')
-    const order = ['<div class="toy">', ">Run<", ">Reset<", 'aria-label="Log output"']
+    const order = ['<div class="toy">', ">Run<", ">Reset<", ">View Logs<"]
     const at = order.map((part) => shown.indexOf(part))
     expect(at.every((place) => place >= 0)).toBe(true)
     expect([...at].sort((a, b) => a - b)).toEqual(at)

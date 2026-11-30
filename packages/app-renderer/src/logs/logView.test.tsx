@@ -92,6 +92,8 @@ const livePage = (run: Run) =>
 interface Shown {
   /** Shows `texts` as the run's log now, as the window would draw it next. */
   readonly write: (texts: string[], running?: boolean) => void
+  /** Shows a new run, which wrote `texts`, as the window would draw it next. */
+  readonly rerun: (texts: string[], running?: boolean) => void
   /** Takes the view off the page, as when its block goes. */
   readonly unmount: () => void
 }
@@ -104,7 +106,9 @@ interface Kept extends Run {
 /**
  * The log view of `texts`, as the frame draws it in a block, with the store
  * of the page it is on, and runs `test`. `failure` fails every `GetBlock`,
- * encoded (`fails`); `start` is the first line the session keeps.
+ * encoded (`fails`); `start` is the first line the session keeps. The run
+ * starts while the window shows the block, so its log opens, unless `found`:
+ * the window finds it already written.
  */
 const withLog = (
   texts: string[],
@@ -113,7 +117,8 @@ const withLog = (
     running = false,
     failure,
     start = 0,
-  }: { running?: boolean; failure?: unknown; start?: number } = {},
+    found = false,
+  }: { running?: boolean; failure?: unknown; start?: number; found?: boolean } = {},
 ) => {
   const run: Kept = { run: "run-1", texts, start }
   const main = fakeMain((tag, payload) => {
@@ -156,18 +161,28 @@ const withLog = (
           })
           return page
         }
-        const view = (isRunning: boolean) => (
+        const view = (isRunning: boolean, ran = true) => (
           <RunLogContext value={store}>
             <button type="button">Elsewhere</button>
             <div className="block">
-              <LogView block={BLOCK} page={publish()} running={isRunning} />
+              <LogView
+                block={BLOCK}
+                page={ran ? publish() : undefined}
+                status={isRunning ? { _tag: "Running" } : { _tag: "Idle" }}
+              />
             </div>
           </RunLogContext>
         )
-        const { rerender, unmount } = render(view(running))
+        const { rerender, unmount } = render(view(running, found))
+        if (!found) rerender(view(running))
         yield* Effect.promise(() =>
           test({
             write: (next, isRunning = running) => {
+              run.texts = next
+              rerender(view(isRunning))
+            },
+            rerun: (next, isRunning = running) => {
+              run.run = `run-${Number(run.run.slice("run-".length)) + 1}`
               run.texts = next
               rerender(view(isRunning))
             },
@@ -727,6 +742,81 @@ describe("a task's log's jump buttons", () => {
       },
       { running: true },
     ))
+})
+
+describe("a task's log's View Logs bar", () => {
+  const bar = () => button("View Logs")
+  const expanded = () => bar().getAttribute("aria-expanded")
+
+  it("keeps a log the window finds already written closed, with its tools, until opened", () =>
+    withLog(
+      APPLY,
+      async () => {
+        const user = userEvent.setup()
+        expect(expanded()).toBe("false")
+        expect(screen.queryByRole("region", { name: "Log output" })).toBeNull()
+        expect(button("Copy logs")).toBeDefined()
+        await user.click(bar())
+        expect(expanded()).toBe("true")
+        await until(() => logBody().textContent === APPLY.map((line) => `${line}\n`).join(""))
+      },
+      { found: true },
+    ))
+
+  it("opens when a run starts, and when a new run comes, though closed since", () =>
+    withLog(
+      APPLY,
+      async ({ write, rerun }) => {
+        const user = userEvent.setup()
+        write(APPLY, true)
+        expect(expanded()).toBe("true")
+        await user.click(bar())
+        // The same run, ending: closed stays closed.
+        write(APPLY, false)
+        expect(expanded()).toBe("false")
+        rerun(APPLY.slice(0, 1))
+        expect(expanded()).toBe("true")
+        await until(() => logBody().textContent === `${APPLY[0]}\n`)
+      },
+      { found: true },
+    ))
+
+  it("says a run that wrote nothing wrote nothing", () =>
+    withLog([], async () => {
+      expect(expanded()).toBe("true")
+      expect(screen.getByText("No logs yet.")).toBeDefined()
+    }))
+
+  it("closes when the logs collapse", () =>
+    withLog(APPLY, async () => {
+      const user = userEvent.setup()
+      await user.click(button("Search logs"))
+      await user.type(logInput(), "Creating")
+      expect(marked()).toEqual(["Creating", "Creating", "creating"])
+      expect(current()).toEqual(["creating"])
+      await user.click(bar())
+      expect(expanded()).toBe("false")
+      expect(screen.queryByRole("search", { name: "Search logs" })).toBeNull()
+      expect(marked()).toEqual([])
+      expect(current()).toEqual([])
+    }))
+
+  it("opens a collapsed log's search from its header", () =>
+    withLog(APPLY, async () => {
+      const user = userEvent.setup()
+      await user.click(bar())
+      expect(expanded()).toBe("false")
+      bar().focus()
+      expect(find("open")).toBe(true)
+      expect(expanded()).toBe("true")
+      expect(document.activeElement).toBe(logInput())
+
+      // And Search logs opens a collapsed log, as today's.
+      await user.click(bar())
+      await user.click(button("Search logs"))
+      expect(expanded()).toBe("true")
+      expect(document.activeElement).toBe(logInput())
+    }))
 })
 
 describe("a task's log's wrap and copy", () => {

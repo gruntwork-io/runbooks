@@ -3,6 +3,10 @@
  * as today's log view (web/src/components/mdx/_shared/components/ViewLogs.tsx,
  * LogSearchBar.tsx):
  *
+ * - A View Logs bar, with the log's tools, that opens and closes the log.
+ *   It opens when a run starts, as today's Command and Check open theirs;
+ *   a log the window finds already written stays closed until opened.
+ *   Closing it closes the search; opening the search opens it.
  * - Every line the session keeps of the latest run, read and followed as
  *   the run writes (`runLog.ts`), over the page the window follows
  *   (`live.ts`) until it is read. It says which lines it shows when they
@@ -13,11 +17,11 @@
  *   (Alt+L), Enter and Shift+Enter or the buttons to step, wrapping around,
  *   Escape to close, which hands focus back to the log. A query that
  *   doesn't parse as a regular expression keeps the last results. A closed
- *   search keeps its query and options, and opens again on it, selected. The matches are painted over the
- *   log's text (`highlights.ts`), the current one as such, and marked
- *   along the log's right edge; a new search starts on the first match on
- *   screen, else the closest above, and the current match's line scrolls
- *   into view.
+ *   search keeps its query and options, and opens again on it, selected.
+ *   The matches are painted over the log's text (`highlights.ts`), the
+ *   current one as such, and marked along the log's right edge; a new
+ *   search starts on the first match on screen, else the closest above,
+ *   and the current match's line scrolls into view.
  * - Edit > Find…, Find Next and Find Previous reach the search while focus
  *   is in the log: find in page hands each to `logFindCommand` first.
  * - Maximize logs: the same log and search in a dialog over the page
@@ -28,7 +32,7 @@
  * - Download Logs: the whole log as raw (`.log`) or structured (`.json`)
  *   lines, which Electron asks the person where to save (`download.ts`).
  *
- * The log's lines stay text in the page, a text node each, so find in page
+ * The log's lines stay text in the page (`terminalText.tsx`), so find in page
  * searches them as it searches the runbook; the view's own words (its
  * buttons, the search strip, its notes) carry `data-find-ignore`, as
  * today's. The log is named "Log output", as today's; the buttons with
@@ -36,7 +40,15 @@
  * log is the only element in a block labelled with the word.
  */
 import { Effect } from "effect"
-import { ChevronDown, Download, Maximize2, Search, WrapText } from "lucide-react"
+import {
+  ChevronDown,
+  ChevronRight,
+  Download,
+  Maximize2,
+  Search,
+  SquareTerminal,
+  WrapText,
+} from "lucide-react"
 import {
   type ReactNode,
   useContext,
@@ -149,11 +161,40 @@ function visibleLines(el: HTMLElement | null): LineSpan | null {
 export function LogView({
   block,
   page,
+  status,
+}: {
+  readonly block: BlockView["block"]
+  /** The latest run's page the window follows; none before a run. */
+  readonly page: LogPage | undefined
+  readonly status: BlockView["status"]
+}) {
+  const running = status?._tag === "Running"
+  const [open, setOpen] = useState(running)
+  // A run that starts while the window shows the block opens its log: a
+  // new run's page, or the block going Running, whichever comes first.
+  const [seen, setSeen] = useState({ run: page?.run, running })
+  if (seen.run !== page?.run || seen.running !== running) {
+    setSeen({ run: page?.run, running })
+    if ((page !== undefined && page.run !== seen.run) || (running && !seen.running)) setOpen(true)
+  }
+  return page === undefined ? null : (
+    <RunLog block={block} page={page} running={running} open={open} onOpen={setOpen} />
+  )
+}
+
+/** A run's log, open or closed under its View Logs bar. */
+function RunLog({
+  block,
+  page,
   running,
+  open,
+  onOpen,
 }: {
   readonly block: BlockView["block"]
   readonly page: LogPage
   readonly running: boolean
+  readonly open: boolean
+  readonly onOpen: (open: boolean) => void
 }) {
   const runLogs = useContext(RunLogContext)
   const [find, setFind] = useState<LogFind>(NO_SEARCH)
@@ -228,7 +269,9 @@ export function LogView({
 
   /** Opens the search, or focuses its input again. */
   const openSearch = () => {
-    // Searches again for the kept query, starting where the reader is.
+    // Opens a closed log, and searches again for the kept query, starting
+    // where the reader is.
+    onOpen(true)
     if (!find.open) runSearch({ ...find, open: true, anchor: null })
     setFocusRequest((n) => n + 1)
   }
@@ -409,26 +452,52 @@ export function LogView({
   return (
     <div
       ref={rootRef}
+      className="block-logs"
       onKeyDown={(event) => {
         if (event.key !== "Escape" || event.defaultPrevented || !find.open) return
         event.preventDefault()
         closeSearch(true)
       }}
     >
-      {page.total === 0 ? null : (
-        <div className="flex items-center justify-end gap-1" {...FIND_IGNORE}>
-          {tools}
-          <IconButton
-            ref={maximizeButton}
-            label="Maximize logs"
-            Icon={Maximize2}
-            onClick={() => changeMaximized(true)}
-          />
-        </div>
-      )}
-      {maximized ? null : search}
+      <div className="block-logs-bar" {...FIND_IGNORE}>
+        <button
+          type="button"
+          aria-expanded={open}
+          onClick={() => {
+            if (open) closeSearch(false)
+            onOpen(!open)
+          }}
+          className="flex min-h-6 flex-1 cursor-pointer items-center gap-2 text-left"
+        >
+          {open ? (
+            <ChevronDown className="size-4 text-muted-foreground" aria-hidden="true" />
+          ) : (
+            <ChevronRight className="size-4 text-muted-foreground" aria-hidden="true" />
+          )}
+          <SquareTerminal className="size-4 text-muted-foreground" aria-hidden="true" />
+          <span className="text-sm text-foreground">View Logs</span>
+        </button>
+        {/* The tools need lines; Maximize logs shows from a run's start, as today's. */}
+        {page.total === 0 && !running ? null : (
+          <div className="flex items-center gap-1">
+            {page.total === 0 ? null : tools}
+            <IconButton
+              ref={maximizeButton}
+              label="Maximize logs"
+              Icon={Maximize2}
+              onClick={() => changeMaximized(true)}
+            />
+          </div>
+        )}
+      </div>
+      {open && !maximized ? search : null}
       {notes}
-      {lines("inline")}
+      {open && page.total === 0 && !running ? (
+        <p className="block-log-part" {...FIND_IGNORE}>
+          No logs yet.
+        </p>
+      ) : null}
+      {open ? lines("inline") : null}
       {maximized
         ? createPortal(
             <Maximized
