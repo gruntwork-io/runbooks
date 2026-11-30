@@ -2,12 +2,14 @@ import { afterAll, describe, expect, it } from "bun:test"
 import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import path from "node:path"
+import { Effect } from "effect"
+import { parseTestFile } from "@runbooks/cli/testFile"
 import { configErrors } from "@runbooks/core/document/document"
 import { parseRunbook } from "@runbooks/core/document/parse"
-import { loadConfig } from "../cli/test/config.ts"
-import { RUNBOOKS_VERSION } from "../src/runbooks-version.ts"
-import { E2E_SPECS, FIXTURES, STEP_0_E2E_SPECS } from "./baseline.ts"
+import { version as RUNBOOKS_VERSION } from "../package.json" with { type: "json" }
+import { FIXTURES } from "./baseline.ts"
 import { CHANGES, filesIn, PATCH_DIR, PATCHES, patchFiles } from "./behaviour-changes.ts"
+import { E2E_COUNTERPARTS, itemsOf } from "./gate/e2eSpecs.ts"
 import { BLOCKS } from "./standIns.ts"
 
 const ROOT = path.resolve(import.meta.dir, "..")
@@ -16,15 +18,10 @@ afterAll(() => rmSync(work, { recursive: true, force: true }))
 
 const sorted = (items: Iterable<string>) => [...items].sort((a, b) => a.localeCompare(b))
 
-/** The fixture folders and specs a patch may touch, plus the fixture the e2e specs open. */
-const BASELINE_FILES = [
-  ...FIXTURES.map((f) => `${path.dirname(f)}/`),
-  "testdata/kitchen-sink/",
-  ...E2E_SPECS,
-  ...STEP_0_E2E_SPECS,
-]
+/** The fixture folders a patch may touch, and the kitchen-sink runbook the old e2e specs opened. */
+const BASELINE_FILES = [...FIXTURES.map((f) => `${path.dirname(f)}/`), "testdata/kitchen-sink/"]
 
-/** The runbooks the fixtures and the e2e specs open. */
+/** The runbooks the fixtures and the old e2e specs open. */
 const RUNBOOKS = [
   ...FIXTURES.map((f) => path.join(path.dirname(f), "runbook.mdx")),
   "testdata/kitchen-sink/runbook.mdx",
@@ -53,8 +50,11 @@ describe("the behaviour changes, against today's tree", () => {
     expect(patchFiles()).toEqual(sorted(Object.keys(PATCHES)))
   })
 
-  it("pins each of the seventeen changes with a patch, or says why nothing relies on it", () => {
-    const pinned = new Set(Object.values(PATCHES).flat())
+  it("pins each of the seventeen changes with a patch or an old e2e spec the map names it for, or says why nothing relies on it", () => {
+    const pinned = new Set([
+      ...Object.values(PATCHES).flat(),
+      ...itemsOf(E2E_COUNTERPARTS).flatMap(({ item }) => ("change" in item ? [item.change] : [])),
+    ])
     expect(Object.keys(CHANGES)).toHaveLength(17)
     const neither = Object.entries(CHANGES)
       .filter(
@@ -65,7 +65,7 @@ describe("the behaviour changes, against today's tree", () => {
     expect(neither).toEqual([])
   })
 
-  it("touches only baseline fixtures and e2e specs", () => {
+  it("touches only baseline fixtures and the kitchen-sink runbook", () => {
     const outside = patchFiles().flatMap((patch) =>
       filesIn(patch)
         .filter(
@@ -82,7 +82,10 @@ describe("the behaviour changes, against today's tree", () => {
       expect(stderr).toBe("")
       expect(status).toBe(0)
       for (const file of filesIn(patch).filter((f) => f.endsWith("runbook_test.yml"))) {
-        expect(loadConfig(path.join(dir, file)).tests.length).toBeGreaterThan(0)
+        const parsed = Effect.runSync(
+          parseTestFile(file, readFileSync(path.join(dir, file), "utf8")),
+        )
+        expect(parsed.tests.length).toBeGreaterThan(0)
       }
     })
   }

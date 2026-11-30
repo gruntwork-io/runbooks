@@ -6,10 +6,13 @@
  * 2026-11-28, the required title of 2026-11-29, and Template's Generate
  * and GitClone's local checkout, which the ruling of 2026-11-29 that
  * every listed behaviour change stays keeps), applied to the
- * baseline fixtures and e2e specs that rely on the old behaviour. Each
- * patch in `behaviour-changes/` rewrites one fixture or spec. Today's app
- * still runs the originals, so the patches stay out of the tree until the
- * new tree runs them: `git apply baseline/behaviour-changes/*.patch`.
+ * baseline fixtures, and the kitchen-sink runbook, that rely on the old
+ * behaviour. Each patch in `behaviour-changes/` rewrites one of them.
+ * Today's app still runs the originals, so the patches stay out of the
+ * tree until the new tree runs them: `git apply
+ * baseline/behaviour-changes/*.patch`. The old app's e2e specs that relied
+ * on the old behaviour are not patched: baseline/gate/e2eSpecs.ts names,
+ * for each, the change and where e2e/ covers the new behaviour.
  *
  * `behaviour-changes.test.ts` checks that every patch still applies to
  * today's tree, so a later change to a fixture cannot leave its patch stale.
@@ -190,13 +193,7 @@ export const PATCHES: Record<string, ReadonlyArray<BehaviourChange>> = {
   "file-workspace.patch": ["repository"],
   "github-pull-request.patch": ["repository"],
   "next-app.patch": ["repository"],
-  "e2e-execution-flow.patch": ["runbookEnv", "cd", "repository"],
-  "e2e-kitchen-sink.patch": ["generateButton"],
-  "e2e-sessions.patch": ["runbookEnv", "cd", "scriptTemplates", "requiredTitle", "localCheckout"],
-  "e2e-concurrent-runs.patch": ["scriptTemplates"],
-  "e2e-files-panel.patch": ["generateButton", "repository", "templateGenerate", "localCheckout"],
-  "e2e-watch-mode.patch": ["inlineCommandReloads"],
-  "e2e-agent-access.patch": ["agentTools", "unsubmittedReader"],
+  "kitchen-sink.patch": ["runbookEnv", "cd", "repository"],
 }
 
 /** The patch files on disk. */
