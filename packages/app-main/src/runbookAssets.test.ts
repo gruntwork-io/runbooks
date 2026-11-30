@@ -303,6 +303,11 @@ describe("sessionRunbook", () => {
             appVersion: "0.31.0",
             processEnvironment: {},
             fakeCredentials: false,
+            plugins: {
+              binDir: "/app/resources/bin",
+              lockFile: "/app/resources/plugins.lock",
+              whenMissing: "Reinstall.",
+            },
             sessionCipher: testSessionCipher(),
           }),
         ),
