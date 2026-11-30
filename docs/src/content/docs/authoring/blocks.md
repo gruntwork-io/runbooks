@@ -1,7 +1,5 @@
 ---
 title: Overview
-sidebar:
-   order: 5
 ---
 
 Blocks are the interactive components of a `runbook.mdx` file. Write them as JSX tags within your markdown.
@@ -30,15 +28,15 @@ These are all the blocks a runbook can use. A component that isn't listed here, 
 - [`<GoogleAuth>`](/authoring/blocks/googleauth) signs in to Google Cloud with a service account key, a Google sign-in, or a gcloud configuration.
 - [`<AzureAuth>`](/authoring/blocks/azureauth) signs in to Azure with the Azure CLI, a device code, or a service principal.
 - [`<GitAuth>`](/authoring/blocks/gitauth) signs in to GitHub or GitLab, chosen from a dropdown.
-- [`<GitHubAuth>`](/authoring/blocks/githubauth) is `<GitAuth>` locked to GitHub.
-- [`<GitLabAuth>`](/authoring/blocks/gitlabauth) is `<GitAuth>` locked to GitLab.
+- [`<GitHubAuth>`](/authoring/blocks/gitauth/) is `<GitAuth>` locked to GitHub.
+- [`<GitLabAuth>`](/authoring/blocks/gitauth/) is `<GitAuth>` locked to GitLab.
 
 ### Work with git repositories
 
 - [`<GitClone>`](/authoring/blocks/gitclone) clones a git repository, or uses a checkout the user already has on disk.
 - [`<GitPullRequest>`](/authoring/blocks/gitpullrequest) commits the changes in a cloned repository and opens a GitHub pull request or a GitLab merge request.
-- [`<GitHubPullRequest>`](/authoring/blocks/githubpullrequest) is `<GitPullRequest>` locked to GitHub.
-- [`<GitLabMergeRequest>`](/authoring/blocks/gitlabmergerequest) is `<GitPullRequest>` locked to GitLab.
+- [`<GitHubPullRequest>`](/authoring/blocks/gitpullrequest/#githubpullrequest-and-gitlabmergerequest) is `<GitPullRequest>` locked to GitHub.
+- [`<GitLabMergeRequest>`](/authoring/blocks/gitpullrequest/#githubpullrequest-and-gitlabmergerequest) is `<GitPullRequest>` locked to GitLab.
 
 ### Show content
 
@@ -54,7 +52,7 @@ Interactive blocks take an `id` prop, a unique identifier for the block. When on
 - `inputsId` uses the values collected by an `<Inputs>` or `<Template>` block. See [Wiring blocks with `inputsId`](/authoring/inputs-and-outputs/#wiring-blocks-with-inputsid).
 - `awsAuthId`, `azureAuthId`, `googleAuthId` and `gitAuthId` choose which auth block's credentials a block uses.
 - `dependsOn` names the `<Command>` or `<Check>` blocks that must succeed before a `<Command>`, `<Check>` or `<Finish>` can run. A `<Check>` that ends with a warning counts too. See [Run order](/authoring/blocks/command/#run-order).
-- `showWhenBlock` shows a `<Command>`, `<Check>` or `<Finish>` only while another block's latest run ended a certain way. See [Showing a block after another one fails](/authoring/blocks/command/#showing-a-block-after-another-one-fails).
+- `showWhenBlock` shows a `<Command>`, `<Check>` or `<Finish>` only while another block's latest run ended a certain way. See [Show a block after another one's result](/authoring/blocks/showwhen/#show-a-block-after-another-ones-result).
 - `<ShowWhen output="<block_id>.<OUTPUT_NAME>">` shows its content only while another block's output has a given value. See [`<ShowWhen>`](/authoring/blocks/showwhen/).
 - `gitCloneId` roots a `<DirPicker>` in the repository a `<GitClone>` block cloned.
 - `{{ .outputs.<block_id>.<output_name> }}` reads the outputs of a block that has already run. In template syntax, write any hyphens in the ID as underscores. See [Block outputs](/authoring/inputs-and-outputs/#block-outputs).

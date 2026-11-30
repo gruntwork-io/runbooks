@@ -9,6 +9,7 @@
     "scripts/*.ts",
     "scripts/plugins/lock.ts",
     "scripts/docs/write-props-tables.ts",
+    "scripts/docs/site-pages.ts",
     ".github/scripts/**/*.mjs",
     "{src,electron,cli,scripts,test}/**/*.test.ts",
     "packages/cli/src/{main,writeTestFileSchema}.ts",

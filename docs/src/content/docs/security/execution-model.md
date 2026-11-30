@@ -113,7 +113,7 @@ Runbooks watches the script files that `<Check>`, `<Command>` and `<Finish>` blo
 
 1. The main process checks that the executable ID is in the registry.
 2. It renders template references such as `{{ .inputs.VarName }}` and `{{ .outputs.block_id.name }}` into the script.
-3. It renders the block's [`env`](/authoring/blocks/command/#passing-values-as-environment-variables) values, from the registry's copy of the runbook, with the same values.
+3. It renders the block's [`env`](/authoring/blocks/command/#setting-variables-with-env) values, from the registry's copy of the runbook, with the same values.
 4. It writes the script to a temporary file.
 5. It reads the shebang line to pick the interpreter, defaulting to `bash`.
 6. It runs the interpreter on the file in a non-interactive shell, with the `env` values set as environment variables for this run.
