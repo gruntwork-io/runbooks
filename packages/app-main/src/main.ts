@@ -107,6 +107,7 @@ import {
   waitToOpen,
   watchModeOf,
 } from "./launch.ts"
+import { allowLogDownloads, pageOrigin } from "./logs/downloads.ts"
 import { APP_PAGE, pageFile } from "./pageScheme.ts"
 import { notFound } from "./pathGuard.ts"
 import { clonesFolder, removeClones } from "./remoteRunbook.ts"
@@ -438,6 +439,8 @@ function openWindow(devServer: URL | undefined): BrowserWindow {
   const windowSession = session.fromPartition(PARTITION)
   windowSession.setPermissionRequestHandler((_contents, _permission, callback) => callback(false))
   windowSession.setPermissionCheckHandler(() => false)
+  // Downloads only the logs the page saves, where the person chooses (logs/downloads.ts).
+  allowLogDownloads(windowSession, pageOrigin(devServer ?? APP_PAGE))
   const policy = contentSecurityPolicy(devServer)
   windowSession.webRequest.onHeadersReceived((details, callback) => {
     callback({

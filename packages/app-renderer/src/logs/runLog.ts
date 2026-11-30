@@ -1,6 +1,7 @@
 /**
  * The window reading a block's whole run log, every line the session keeps,
- * for the log views that show it, in a store React reads:
+ * for the log views that show it and the downloads that save it, in a
+ * store React reads:
  *
  * - The frame's view of a block holds its latest run's last page
  *   (`live.ts`). Once a view opens the block here, the store reads the
@@ -53,6 +54,11 @@ export interface RunLogStore {
   readonly subscribe: (listener: () => void) => () => void
   /** A view of `block` is open until the function it returns is called. */
   readonly open: (block: BlockId) => () => void
+  /**
+   * Opens `block` until it holds the whole log `live` shows of it, or fails,
+   * and gives that: what a download saves.
+   */
+  readonly whole: (block: BlockId) => Effect.Effect<Exclude<RunLogShown, { _tag: "Reading" }>>
 }
 
 /** A store no window follows: it reads nothing, and an open view gets nothing. */
@@ -60,6 +66,7 @@ export const NO_RUN_LOGS: RunLogStore = {
   get: () => undefined,
   subscribe: () => () => {},
   open: () => () => {},
+  whole: () => Effect.succeed({ _tag: "Failed", line: "This window follows no session." }),
 }
 
 /** The store the app gives the page's log views (`app.tsx`). */
@@ -271,6 +278,24 @@ export function makeRunLogStore(
     get: (block) => (opens.has(block) ? (shown.get(block) ?? READING) : undefined),
     subscribe: listeners.add,
     open,
+    whole: (block) =>
+      Effect.callback((resume) => {
+        const close = open(block)
+        const check = () => {
+          const now = shown.get(block)
+          if (now === undefined || now._tag === "Reading") return
+          if (now._tag === "Read" && behind(now, live.get().blocks.get(block)?.log)) return
+          unlisten()
+          close()
+          resume(Effect.succeed(now))
+        }
+        const unlisten = listeners.add(check)
+        check()
+        return Effect.sync(() => {
+          unlisten()
+          close()
+        })
+      }),
   }
 }
 
