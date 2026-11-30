@@ -5,12 +5,13 @@
  * sends its app command (`openRunbook`, `installCli`, `uninstallCli`), and
  * main runs its menu item's own action, which shows how it went in the
  * OS's dialogs. A command the engine didn't take goes to the console, as
- * today's does.
+ * today's does. And the app's version, "Runbooks v0.31.0", which copies
+ * it: on Windows and Linux, with no About panel, the one place it shows.
  */
 import { Effect } from "effect"
-import { FolderOpen, type LucideIcon, SquareTerminal, Trash2 } from "lucide-react"
+import { FolderOpen, Info, type LucideIcon, SquareTerminal, Trash2 } from "lucide-react"
 import type { AppCommand, EngineClient } from "@runbooks/core/protocol"
-import { catchUnlessInterrupted, failureLines } from "../defect.ts"
+import { catchUnlessInterrupted, defectText, failureLines } from "../defect.ts"
 import type { Action, CommandGroup, CommandSource } from "../palette/commands.ts"
 import { shortcutOf } from "../palette/shortcut.ts"
 
@@ -62,6 +63,34 @@ const SENT: ReadonlyArray<{
     keywords: ["cli", "terminal", "shell", "remove"],
   },
 ]
+
+/**
+ * The version row, last under Help, for the app's `version`, which the
+ * page is built with (main.tsx): Enter copies it, and the console says why
+ * the clipboard took nothing.
+ */
+export const versionCommands =
+  (version: string): CommandSource =>
+  () => [
+    {
+      _tag: "Action",
+      id: "copyVersion",
+      group: "Help",
+      label: `Runbooks v${version}`,
+      icon: Info,
+      keywords: ["version", "about", "copy"],
+      hint: "Copy",
+      run: () => {
+        Effect.runFork(
+          Effect.tryPromise(() => navigator.clipboard.writeText(version)).pipe(
+            catchUnlessInterrupted((cause) =>
+              Effect.logWarning(`The version was not copied: ${defectText(cause)}`),
+            ),
+          ),
+        )
+      },
+    },
+  ]
 
 export const systemCommands: CommandSource = ({ engine }) =>
   SENT.map(({ command, group, label, icon, keywords, key }): Action => ({
