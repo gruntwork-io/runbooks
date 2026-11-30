@@ -11,6 +11,7 @@ import {
   defineForm,
   defineTask,
 } from "@runbooks/blocks-core/contract"
+import * as registry from "@runbooks/blocks"
 import { SharedProps } from "@runbooks/core/document/document"
 import { toyFormSpec } from "@runbooks/core/test-utils/toyRegistry"
 import {
@@ -147,8 +148,8 @@ const REGISTRY = {
 }
 
 /** The rows `tag`'s table has, or the test fails with its problems. */
-const rowsOf = (registry: Parameters<typeof propRows>[0], tag: string): ReadonlyArray<PropRow> => {
-  const rows = propRows(registry, tag)
+const rowsOf = (from: Parameters<typeof propRows>[0], tag: string): ReadonlyArray<PropRow> => {
+  const rows = propRows(from, tag)
   if (Result.isFailure(rows)) throw new Error(JSON.stringify(rows.failure))
   return rows.success
 }
@@ -414,5 +415,75 @@ describe("folderOf", () => {
       "git-pull-request",
       "template-inline",
     ])
+  })
+})
+
+describe("the registry's tables", () => {
+  it("lists Command's (a task's) id, its script props, its messages it only shows, the shared props a process takes, then the *AuthId names", () => {
+    const rows = rowsOf(registry, "Command")
+    expect(rows.map((r) => r.name)).toEqual([
+      "id",
+      "command",
+      "path",
+      "outputs",
+      "timeoutMs",
+      "exclusive",
+      "repository",
+      "successMessage",
+      "failMessage",
+      "runningMessage",
+      "title",
+      "description",
+      "autoCollapse",
+      "inputsId",
+      "dependsOn",
+      "envFrom",
+      "env",
+      "showWhenBlock",
+      "awsAuthId",
+      "googleAuthId",
+      "azureAuthId",
+      "githubAuthId",
+      "gitAuthId",
+    ])
+    expect(row(rows, "id")).toMatchObject({ required: true })
+    expect(row(rows, "command")).toMatchObject({ type: "string", required: false, shown: false })
+    expect(row(rows, "timeoutMs")).toMatchObject({ type: "number", default: "3600000" })
+    expect(row(rows, "exclusive")).toMatchObject({ type: "boolean", default: "false" })
+    expect(row(rows, "outputs")).toMatchObject({ type: "string[]" })
+    for (const message of ["successMessage", "failMessage", "runningMessage"])
+      expect(row(rows, message)).toMatchObject({ type: "string", shown: true })
+    expect(row(rows, "title")).toMatchObject({ required: false, shown: true })
+  })
+
+  it("lists AwsAuth's (a credential's) required title it only shows, its sign-in props with their defaults, and no prop of a process", () => {
+    const rows = rowsOf(registry, "AwsAuth")
+    expect(rows.map((r) => r.name)).toEqual([
+      "id",
+      "title",
+      "ssoStartUrl",
+      "ssoRegion",
+      "ssoAccountId",
+      "ssoRoleName",
+      "defaultRegion",
+      "defaultTab",
+      "detectCredentials",
+      "description",
+      "autoCollapse",
+      "inputsId",
+    ])
+    expect(row(rows, "title")).toMatchObject({ required: true, shown: true })
+    expect(row(rows, "ssoRegion")).toMatchObject({ default: '"us-east-1"' })
+    expect(row(rows, "defaultRegion")).toMatchObject({ default: '"us-east-1"' })
+    expect(row(rows, "defaultTab")).toMatchObject({
+      type: "string",
+      default: '"credentials"',
+      description:
+        'The tab the block opens on: "credentials" (Static Credentials), "sso" (AWS SSO) or "profile" (Local Profile).',
+    })
+    expect(row(rows, "detectCredentials")).toMatchObject({
+      type: 'false | ("env" | { env: { prefix?: string } } | { block: string })[]',
+      default: '["env"]',
+    })
   })
 })

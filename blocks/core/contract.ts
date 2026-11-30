@@ -151,7 +151,10 @@ export const requiredTitle = (hint: string) =>
     Schema.makeFilter((title: string) =>
       title.trim() === "" ? `it holds no text: ${hint}` : undefined,
     ),
-  )
+  ).annotate({
+    description:
+      "The block's heading, which it must have: one without it, or with a blank one, is a configuration error. It can read inputs and outputs, as `{{ .inputs.name }}`.",
+  })
 
 /** A path relative to the runbook's folder, checked to stay inside it. */
 export const RunbookPath = Schema.NonEmptyString.pipe(Schema.brand("RunbookPath"))

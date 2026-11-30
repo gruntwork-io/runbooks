@@ -79,14 +79,40 @@ const Source = Schema.Union([
 const AwsAuthProps = Schema.Struct({
   /** Its heading, which it must have (`requiredTitle`): today's default, "AWS Authentication", is gone. */
   title: requiredTitle('name it, such as title="Sign in to AWS"'),
-  ssoStartUrl: Schema.optionalKey(Schema.String),
-  ssoRegion: Schema.optionalKey(Schema.String),
-  ssoAccountId: Schema.optionalKey(Schema.String),
-  ssoRoleName: Schema.optionalKey(Schema.String),
-  defaultRegion: Schema.optionalKey(Schema.String),
-  defaultTab: Schema.optionalKey(MethodTab),
+  ssoStartUrl: Schema.optionalKey(
+    Schema.String.annotate({
+      description: "Fills in the SSO tab's start URL, such as `https://my-org.awsapps.com/start`.",
+    }),
+  ),
+  ssoRegion: Schema.optionalKey(
+    Schema.String.annotate({ description: "Fills in the SSO tab's region.", default: US_EAST_1 }),
+  ),
+  ssoAccountId: Schema.optionalKey(
+    Schema.String.annotate({
+      description:
+        "With `ssoRoleName`, the account the block signs in to: it refuses credentials that can't reach it, and after an SSO sign-in it selects it without asking. Alone, it pins nothing.",
+    }),
+  ),
+  ssoRoleName: Schema.optionalKey(
+    Schema.String.annotate({
+      description:
+        "With `ssoAccountId`, the role the block signs in as, in that account: it refuses credentials that can't reach it, and after an SSO sign-in it selects it without asking. Alone, it pins nothing.",
+    }),
+  ),
+  defaultRegion: Schema.optionalKey(
+    Schema.String.annotate({
+      description:
+        "Fills in each tab's Default Region, and is the region a run gets when the credentials name none.",
+      default: US_EAST_1,
+    }),
+  ),
+  defaultTab: Schema.optionalKey(MethodTab.annotate({ default: "credentials" })),
   detectCredentials: Schema.optionalKey(
-    Schema.Union([Schema.Literal(false), Schema.Array(Source)]),
+    Schema.Union([Schema.Literal(false), Schema.Array(Source)]).annotate({
+      description:
+        'Where the block looks for credentials before the user signs in, in order: `"env"`, the AWS environment variables; `{ env: { prefix: "PROD_" } }`, the same under a prefix; `{ block: "id" }`, the outputs of a block that runs, one at most. `false` looks nowhere.',
+      default: ["env"],
+    }),
   ),
 }).check(
   Schema.makeFilter((p) =>

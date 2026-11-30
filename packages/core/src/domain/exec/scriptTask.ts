@@ -60,9 +60,19 @@ const OUTPUT_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/
 /** The props every script task takes. A block adds its own, and checks the struct with `oneScript`. */
 export const scriptProps = {
   /** The script itself. */
-  command: Schema.optionalKey(Schema.String),
+  command: Schema.optionalKey(
+    Schema.String.annotate({
+      description:
+        "The script itself. It runs under bash, unless its shebang names another interpreter. Write `command` or `path`, not both.",
+    }),
+  ),
   /** A script file in the runbook's folder. */
-  path: Schema.optionalKey(RunbookPath),
+  path: Schema.optionalKey(
+    RunbookPath.annotate({
+      description:
+        "A script file, relative to the runbook's folder, such as `scripts/deploy.sh`. A path that leaves the folder, such as `../deploy.sh`, is a configuration error. Write `command` or `path`, not both.",
+    }),
+  ),
   /** The outputs the script writes to `$RUNBOOK_OUTPUT` (open decision 8). */
   outputs: Schema.optionalKey(
     Schema.Array(
@@ -71,19 +81,39 @@ export const scriptProps = {
           message: "an output's name is letters, digits and `_`, and does not start with a digit",
         }),
       ),
-    ),
+    ).annotate({
+      description:
+        'The names of the outputs the script writes to `$RUNBOOK_OUTPUT`, such as `outputs={["account_id"]}`. Runbooks keeps only these, and other blocks can read only these. A name is letters, digits and `_`, and doesn\'t start with a digit.',
+    }),
   ),
-  timeoutMs: Schema.optionalKey(Schema.Int.check(Schema.isGreaterThan(0))),
+  timeoutMs: Schema.optionalKey(
+    Schema.Int.check(Schema.isGreaterThan(0)).annotate({
+      description:
+        "How long the script may run, in milliseconds, before it is stopped, with every process it started, and the block fails. A whole number greater than 0. Runbook tests ignore it: the test's `timeout` limits every script instead.",
+      default: DEFAULT_TIMEOUT_MS,
+    }),
+  ),
   /**
    * It runs alone (`TaskBlock.exclusive`): no other block that runs
    * commands starts while it runs, and it does not start while one runs.
    */
-  exclusive: Schema.optionalKey(Schema.Boolean),
+  exclusive: Schema.optionalKey(
+    Schema.Boolean.annotate({
+      description:
+        "Whether the block runs alone: while it runs, no other block that runs commands can start, and it can't start while one is running.",
+      default: false,
+    }),
+  ),
   /**
    * The block that makes the repository the script starts in, and that
    * `$REPO_FILES` names. A block that works in a repository names it.
    */
-  repository: Schema.optionalKey(BlockId),
+  repository: Schema.optionalKey(
+    BlockId.annotate({
+      description:
+        "ID of a block that gives a repository, such as a GitClone. The script starts in that repository, and `$REPO_FILES` holds its path. The block can't run until that block is done.",
+    }),
+  ),
 }
 
 /** A script task's props, of those `scriptProps` gives. */

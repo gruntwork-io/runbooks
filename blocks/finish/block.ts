@@ -38,11 +38,31 @@ const FinishProps = Schema.Struct({
   /** Its heading, which it must have (`requiredTitle`): today's default, "Finish this runbook", is gone. */
   title: requiredTitle('name it, such as title="Finish this runbook"'),
   /** Shown by the view, once the block passes (`shown`), above the frame's "Done". */
-  successMessage: Schema.optionalKey(Schema.String),
+  successMessage: Schema.optionalKey(
+    Schema.String.annotate({
+      description:
+        'What the block says above the next steps once the runbook is finished, in place of "You finished this runbook!". Inline markdown.',
+    }),
+  ),
   /** Its other messages (`messages`): the window's status line says each in its status. */
-  warnMessage: Schema.optionalKey(Schema.String),
-  failMessage: Schema.optionalKey(Schema.String),
-  runningMessage: Schema.optionalKey(Schema.String),
+  warnMessage: Schema.optionalKey(
+    Schema.String.annotate({
+      description:
+        'What the block\'s status line says once the final check exits 2, in place of "Done, with warnings". Inline markdown.',
+    }),
+  ),
+  failMessage: Schema.optionalKey(
+    Schema.String.annotate({
+      description:
+        'What the status line says once the final check exits with any other code, in place of "Failed:" and the exit code. A check that is stopped, runs past `timeoutMs` or fails before its script starts says what happened in Runbooks\' words. Inline markdown.',
+    }),
+  ),
+  runningMessage: Schema.optionalKey(
+    Schema.String.annotate({
+      description:
+        'What the status line says while the final check runs, in place of "Running the final check". Inline markdown.',
+    }),
+  ),
 }).check(atMostOneScript)
 
 /** Its props, which `scripts` names so that they, not the script task props it shares, are the block's. */
