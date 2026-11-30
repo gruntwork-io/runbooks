@@ -400,9 +400,13 @@ test.describe("Saved sessions", () => {
       await expect(config.locator(".block-status")).toHaveText("Done")
       await expect(config.getByRole("button", { name: "Undo Submit" })).toBeVisible()
 
-      // The script shows as run, with its log and its output.
+      // The script shows as run, with its log and its output. A log the
+      // window finds already written stays closed until opened, as today's.
       const greet = blockOf(second.page, "greet")
       await expect(greet.locator(".block-status")).toHaveText("Done")
+      const viewLogs = greet.getByRole("button", { name: "View Logs", exact: true })
+      await expect(viewLogs).toHaveAttribute("aria-expanded", "false")
+      await viewLogs.click()
       await expect(greet.getByLabel("Log")).toContainText("bonjour from greet")
       await expect(greet.getByLabel("Outputs").locator("dt")).toHaveText(["greeting"])
 
