@@ -157,7 +157,14 @@ describe("reading a repository with real git", () => {
     nodeFs.symlinkSync("../.git/config", at("repo", "k\\l", "m"))
     git("add", "-A")
     git("commit", "-q", "-m", "backslash links")
-    const refusals = ["It is git's own, which the panel doesn't show.", "It is no longer there."]
+    // Each refuses it: as git's own where realpath resolves the name; as
+    // outside where the containment check can't (it fails closed); as gone
+    // where only the read's own realpath can't.
+    const refusals = [
+      "It is git's own, which the panel doesn't show.",
+      "It leads outside the repository.",
+      "It is no longer there.",
+    ]
     for (const path of ["a\\b", "e\\f/config", "k\\l/m"]) {
       const read = await run(readRepositoryFile(at("repo"), path).pipe(Effect.provide(real)))
       expect(read.content._tag, path).toBe("Unreadable")
@@ -171,6 +178,7 @@ describe("reading a repository with real git", () => {
     )
     expect([
       "e\\f is git's own, which the panel doesn't list.",
+      "e\\f leads outside the repository.",
       "e\\f is no longer there.",
     ]).toContain(listed.message)
   })

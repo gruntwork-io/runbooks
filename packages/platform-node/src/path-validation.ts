@@ -111,8 +111,30 @@ export async function canonicalizePath(inputPath: string): Promise<string> {
  *
  * When `filePath` already exists, the OS's own `realpath` must agree too. It
  * backstops the platform semantics the walk models by hand, such as Windows'
- * handling of `..` in link targets.
+ * handling of `..` in link targets. A path that is there but has no real
+ * path fails closed (`osRealpath`).
  */
+/**
+ * The OS's real path of `filePath`, or null when it has none because it is
+ * not there: a missing tail, or a dangling link, which the walk reads
+ * lexically. One that is there (`stat` follows it) with no real path
+ * throws, so the check fails closed: Bun's realpath on macOS takes a `\`
+ * in a name for a separator and fails on `a\b`, though its lstat, readlink
+ * and open take the name as it is.
+ */
+async function osRealpath(filePath: string): Promise<string | null> {
+  try {
+    return await fs.realpath(filePath)
+  } catch (err) {
+    const there = await fs.stat(filePath).then(
+      () => true,
+      () => false,
+    )
+    if (there) throw new Error(`${filePath} is there but has no real path`, { cause: err })
+    return null
+  }
+}
+
 export async function isContainedInReal(filePath: string, container: string): Promise<boolean> {
   try {
     const lexical = path.resolve(filePath)
@@ -122,7 +144,7 @@ export async function isContainedInReal(filePath: string, container: string): Pr
       // An already-normalized absolute path (the common case) reads the same
       // both ways, so the second walk would repeat the first.
       lexical === filePath ? null : canonicalizePath(lexical),
-      fs.realpath(filePath).catch(() => null),
+      osRealpath(filePath),
     ])
     return candidates.every((p) => p === null || isContainedIn(p, resolvedContainer))
   } catch {
