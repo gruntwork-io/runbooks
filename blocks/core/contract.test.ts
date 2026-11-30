@@ -250,6 +250,21 @@ describe("what the compiler rejects", () => {
     }>().toExtend<TaskLabels>()
   })
 
+  it("a message that is no prop the task shows, or not text, or for no status", () => {
+    type Props = { readonly done: string; readonly code: string; readonly count: number }
+    type Messages = NonNullable<TaskBlock<Props, never, never, never, "done" | "count">["messages"]>
+    expectTypeOf<{ success: "done" }>().toExtend<Messages>()
+    expectTypeOf<{ success: "code" }>().not.toExtend<Messages>()
+    expectTypeOf<{ success: "count" }>().not.toExtend<Messages>()
+    expectTypeOf<{ finished: "done" }>().not.toExtend<Messages>()
+    // A task that shows nothing names no message.
+    expectTypeOf<{ success: "done" }>().not.toExtend<
+      NonNullable<TaskBlock<Props, never, never>["messages"]>
+    >()
+    expectTypeOf<"messages">().not.toExtend<keyof FormBlock<Props>>()
+    expectTypeOf<"messages">().not.toExtend<keyof CredentialBlock<Props>>()
+  })
+
   it("a run that streams an output the block did not declare", () => {
     type Run = TaskBlock<object, "status", never>["run"]
     expectTypeOf<
