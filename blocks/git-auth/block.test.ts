@@ -317,10 +317,17 @@ describe("GitAuth's props, as the parser reports them", () => {
     ).toEqual([])
   })
 
-  it("checks a host with an unclosed {{ as written: it reads no value", () => {
-    const errors = errorsIn('<GitHubAuth id="gh" title="t" host="{{ .inputs.Host" />')
-    expect(errors.map(({ prop }) => prop)).toEqual(["host"])
+  it("checks a host or instance URL with an unclosed {{ as written: it reads no value", () => {
+    const errors = errorsIn(
+      '<GitHubAuth id="gh" title="t" host="{{ .inputs.Host" />',
+      '<GitLabAuth id="gl" title="t" instanceUrl="https://{{ .inputs.Host" />',
+    )
+    expect(errors.map(({ line, prop }) => [line, prop])).toEqual([
+      [1, "host"],
+      [3, "instanceUrl"],
+    ])
     expect(errors[0]?.message).toContain("not a GitHub host")
+    expect(errors[1]?.message).toContain("not a GitLab instance URL")
   })
 
   it("refuses two block sources, and a prefix the provider can't read", () => {
