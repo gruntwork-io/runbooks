@@ -1,0 +1,178 @@
+/**
+ * The command palette in the window, end to end: today's checks
+ * (electron/e2e/command-palette.spec.ts) on a runbook with a few sections
+ * far enough apart that the last starts off screen. The Header menu's
+ * item opens it; Jump to section scrolls the runbook, and so does typing
+ * a heading's name. The four that wait on find in page, the system
+ * package's menu item and its theme are held in a commit of their own.
+ *
+ * Today's spec opens the palette by the menu item, as Cmd/Ctrl+K would,
+ * since there the native accelerator is the only binding. The rebuilt
+ * window has the shortcut itself, so these open it by the key, and they
+ * add that the key toggles it, and that Go to chapter… and Jump to
+ * section follow the chapter shown (index line 1229). The page's
+ * Content-Security-Policy refuses nothing meanwhile: a modal dialog's or
+ * menu's `<style>` would be refused.
+ *
+ * Runs against the build in app-out/: `just app-test-e2e` builds it first.
+ */
+import fs from "node:fs"
+import path from "node:path"
+import type { Page } from "@playwright/test"
+import { expect, test, trust } from "./fixtures.ts"
+
+/** Sections far enough apart that the last one starts off screen. */
+const RUNBOOK = [
+  "# Command palette",
+  "## Prepare",
+  ...Array.from({ length: 30 }, (_, i) => `Preparation step ${i + 1}.`),
+  "## Deploy",
+  ...Array.from({ length: 30 }, (_, i) => `Deployment step ${i + 1}.`),
+  "## Verify",
+  "Verify that the deployment worked.",
+].join("\n\n")
+
+/** The runbook, written to a folder of the test's own. */
+function written(folder: string): string {
+  fs.mkdirSync(folder, { recursive: true })
+  fs.writeFileSync(path.join(folder, "runbook.mdx"), RUNBOOK)
+  return fs.realpathSync(folder)
+}
+
+/**
+ * Records what the page's Content-Security-Policy refuses from now on, as
+ * the directive and what it blocked, and returns a reader of it (as
+ * inputs.spec.ts's).
+ */
+async function watchPolicy(page: Page): Promise<() => Promise<string[]>> {
+  await page.evaluate(() => {
+    const refused: string[] = []
+    Object.assign(globalThis, { refusedByPolicy: refused })
+    document.addEventListener("securitypolicyviolation", (event) => {
+      refused.push(`${event.effectiveDirective} ${event.blockedURI}`)
+    })
+  })
+  return () => page.evaluate(() => [...(Reflect.get(globalThis, "refusedByPolicy") as string[])])
+}
+
+const palette = (page: Page) => page.getByRole("dialog", { name: "Command Palette" })
+
+/** Cmd+K on macOS, Ctrl+K elsewhere, and waits for the palette's search to take the focus. */
+async function openPalette(page: Page) {
+  await page.keyboard.press("ControlOrMeta+k")
+  await expect(palette(page)).toBeVisible()
+  await expect(palette(page).getByRole("combobox")).toBeFocused()
+}
+
+/** Types `query` and runs the first matching command. */
+async function run(page: Page, query: string) {
+  await page.keyboard.type(query)
+  await page.keyboard.press("Enter")
+}
+
+test.describe("Command palette", () => {
+  let page: Page
+  let refused: () => Promise<string[]>
+
+  test.beforeEach(async ({ launch }, testInfo) => {
+    ;({ page } = await launch({ args: [written(testInfo.outputPath("runbook"))] }))
+    await expect(
+      page.locator(".runbook-body").getByRole("heading", { name: "Command palette" }),
+    ).toBeVisible({ timeout: 60_000 })
+    refused = await watchPolicy(page)
+  })
+
+  test.afterEach(async () => {
+    expect(await refused()).toEqual([])
+  })
+
+  test("Cmd/Ctrl+K opens and closes it", async () => {
+    await openPalette(page)
+    await page.keyboard.press("ControlOrMeta+k")
+    await expect(palette(page)).toBeHidden()
+    await openPalette(page)
+  })
+
+  test("the Header menu's Command Palette… item opens it with focus", async () => {
+    await page.getByRole("button", { name: "Menu" }).click()
+    await page.getByRole("menuitem", { name: /Command Palette/ }).click()
+    await expect(palette(page)).toBeVisible()
+    await expect(palette(page).getByRole("combobox")).toBeFocused()
+  })
+
+  test("Jump to section scrolls the runbook to the chosen heading", async () => {
+    const runbook = page.getByRole("main")
+    const verify = page.getByRole("heading", { name: "Verify" })
+    expect(await runbook.evaluate((el) => el.scrollTop)).toBe(0)
+
+    await openPalette(page)
+    await run(page, "jump")
+    await expect(palette(page).getByRole("option", { name: "Verify" })).toBeVisible()
+    await run(page, "verify")
+
+    await expect(palette(page)).toBeHidden()
+    await expect(verify).toBeInViewport()
+    await expect.poll(() => runbook.evaluate((el) => el.scrollTop)).toBeGreaterThan(0)
+  })
+
+  test("typing a heading's name jumps to it without the Jump to section step", async () => {
+    const verify = page.getByRole("heading", { name: "Verify" })
+    await openPalette(page)
+    await expect(
+      palette(page).getByRole("option", { name: /Jump to section › Verify/ }),
+    ).toBeHidden()
+
+    await page.keyboard.type("verify")
+    await expect(
+      palette(page).getByRole("option", { name: /Jump to section › Verify/ }),
+    ).toBeVisible()
+    await page.keyboard.press("Enter")
+
+    await expect(palette(page)).toBeHidden()
+    await expect(verify).toBeInViewport()
+  })
+})
+
+test.describe("Command palette in a runbook with chapters", () => {
+  const chapters = fs.realpathSync(
+    path.join(import.meta.dirname, "..", "blocks", "chapter", "testdata", "chapters"),
+  )
+
+  test("Go to chapter… shows the chapter picked, and Jump to section lists the sections on screen", async ({
+    launch,
+  }) => {
+    const { page } = await launch({ args: [chapters] })
+    await trust(page)
+    const refused = await watchPolicy(page)
+    const bar = page.getByRole("navigation", { name: "Chapter bar" })
+    await expect(bar).toContainText("Chapter 1 of 3 · Set up")
+    const options = palette(page).getByRole("option")
+
+    await openPalette(page)
+    await run(page, "jump")
+    await expect(options).toHaveText(["Chapters", "Name the app", "Prepare a workspace"])
+    await page.keyboard.press("Escape")
+
+    await openPalette(page)
+    await expect(palette(page).getByRole("option", { name: /Go to chapter…/ })).toHaveText(
+      /3 chapters/,
+    )
+    await run(page, "go to chapter")
+    await expect(options).toHaveText([
+      /^1\. Set up\s*current$/,
+      "2. Deploy hello-world",
+      "3. Verify",
+    ])
+    await run(page, "3. verify")
+    await expect(palette(page)).toBeHidden()
+    await expect(bar).toContainText("Chapter 3 of 3 · Verify")
+
+    await openPalette(page)
+    await run(page, "jump")
+    await expect(options).toHaveText(["Chapters", "Check the deployment"])
+    await run(page, "check")
+    await expect(palette(page)).toBeHidden()
+    await expect(page.getByRole("heading", { name: "Check the deployment" })).toBeInViewport()
+    expect(await refused()).toEqual([])
+  })
+})
