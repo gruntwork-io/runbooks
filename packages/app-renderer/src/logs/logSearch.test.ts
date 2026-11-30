@@ -44,6 +44,35 @@ describe("queryPattern", () => {
 })
 
 describe("findLogMatches", () => {
+  it("matches each line's text as it is drawn, without its colour codes", () => {
+    const log = lines("\u001b[32mCreation complete\u001b[0m", "nothing here", "creation complete")
+    expect(triples(findLogMatches(log, 0, queryPattern("creation", PLAIN)).matches)).toEqual([
+      [0, 0, 8],
+      [2, 0, 8],
+    ])
+  })
+
+  it("matches the text a coloured line draws, after its backspaces", () => {
+    // Drawn as "Draf! Draft".
+    const log = lines("\u001b[32mDraft\b!\u001b[0m Draft")
+    expect(triples(findLogMatches(log, 0, queryPattern("Draft", PLAIN)).matches)).toEqual([
+      [0, 6, 11],
+    ])
+  })
+
+  it("matches the line at a place, whichever line is there now", () => {
+    // Today's: a progress line that replaced another. Here, a new run's line
+    // at the place an earlier run's was: nothing is kept from the earlier one.
+    const first = lines("10% done", "nothing")
+    expect(findLogMatches(first, 0, queryPattern("done", PLAIN)).matches).toHaveLength(1)
+    const replaced = [first[0]!, ...lines("20% done, done")]
+    expect(triples(findLogMatches(replaced, 0, queryPattern("done", PLAIN)).matches)).toEqual([
+      [0, 4, 8],
+      [1, 4, 8],
+      [1, 10, 14],
+    ])
+  })
+
   it("finds several matches in a line, in order, each named by its line's place in the run's log", () => {
     const { matches, capped } = findLogMatches(
       lines("a nat, a nat", "none", "nat"),

@@ -1,7 +1,8 @@
 /**
  * A log body, as today's log view's LogScroll draws one
  * (web/src/components/mdx/_shared/components/ViewLogs.tsx): a run's lines
- * on a dark box, each a text node of its own, which find in page reads.
+ * on a dark box, each as a terminal shows it (`terminalText.tsx`), as text
+ * find in page reads.
  * While it `paints`, its search's matches are painted over the text
  * (`highlights.ts`), the current one as such, and marked along its right
  * edge; with only matching lines shown, those, and how many of the lines
@@ -21,8 +22,10 @@ import {
 } from "react"
 import type { LogPage } from "@runbooks/core/protocol"
 import { cn } from "@runbooks/ui/cn"
-import { clearLogMatches, paintLogMatches } from "./highlights.ts"
+import { clearLogMatches, paintLogMatches, textRange } from "./highlights.ts"
+import { shownText } from "./ansi.ts"
 import { type LogMatch, matchingLines, matchMarks } from "./logSearch.ts"
+import { TerminalText } from "./terminalText.tsx"
 
 /** Leaves the view's own words out of find in page, as today's FIND_IGNORE does. */
 export const FIND_IGNORE = { "data-find-ignore": "" }
@@ -83,18 +86,25 @@ export function LogBody({
       clearLogMatches(owner)
       return
     }
-    const texts = new Map<number, Text>()
-    for (const line of el.querySelectorAll<HTMLElement>("[data-log-line]")) {
-      const text = line.firstChild
-      if (text instanceof Text) texts.set(Number(line.dataset["logLine"]), text)
+    // Each line's drawn text, where it is the text the search matched
+    // (`shownText`): a line ansi-to-react drew otherwise paints nothing.
+    const drawn = new Map<number, Element | null>()
+    const lineOf = (number: number) => {
+      if (!drawn.has(number)) {
+        const text = el.querySelector(`[data-log-line="${number}"]`)?.firstElementChild ?? null
+        const line = page.lines[number - page.offset]
+        drawn.set(
+          number,
+          text !== null && line !== undefined && text.textContent === shownText(line.text)
+            ? text
+            : null,
+        )
+      }
+      return drawn.get(number) ?? null
     }
     const ranges = matches.map((match) => {
-      const text = texts.get(match.line)
-      if (text === undefined || match.end > text.length) return null
-      const range = document.createRange()
-      range.setStart(text, match.start)
-      range.setEnd(text, match.end)
-      return range
+      const text = lineOf(match.line)
+      return text === null ? null : textRange(text, match.start, match.end)
     })
     paintLogMatches(
       owner,
@@ -219,7 +229,7 @@ export function LogBody({
         >
           {lines.map(({ number, line }) => (
             <span key={number} className={`log-${line.stream}`} data-log-line={number}>
-              {line.text}
+              <TerminalText text={line.text} />
               {"\n"}
             </span>
           ))}
