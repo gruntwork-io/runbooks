@@ -425,7 +425,13 @@ test.describe("Saved sessions", () => {
 
       // A reset session has no history: the form and the scripts start over.
       await expect(greetingField(second.page)).toHaveValue("hello")
-      await expect(blockOf(second.page, "greet").locator(".block-status")).not.toHaveText("Done")
+      // greet waits for the form again, as on a first launch, so it is not done (today's
+      // spec checks it shows no success): its frame names what it waits for, where a
+      // block with a status draws a status line.
+      await expect(greet).toHaveAttribute("data-status", "Blocked")
+      await expect(greet.locator(".block-blockers")).toContainText("Waiting for:")
+      await expect(greet.locator(".block-blockers li")).toHaveText(["config to have its values"])
+      await expect(blockOf(second.page, "reply")).toHaveAttribute("data-status", "Blocked")
       await expect(
         blockOf(second.page, "reply").getByRole("button", { name: "Run", exact: true }),
       ).toHaveCount(0)
