@@ -572,7 +572,10 @@ export type BlockView = typeof BlockView.Type
 /**
  * A block's markdown props (`DisplayBlock.markdown` in the block contract,
  * or those of the props a block shows: `ShownProps.markdown`), each as the
- * tree the window walks, by prop name: the
+ * tree the window walks, by prop name, and each markdown text written
+ * inside a prop it shows that is not text (`ShownProps.nestedMarkdown`),
+ * by the prop's name, a dot and the key its block names
+ * (`nestedMarkdownKey`): the
  * core parses it (`markdownTree`), as plain markdown, not MDX, as a
  * field's description and an instruction's text step are, and the
  * window only walks it. A value filled into one is text in the tree,

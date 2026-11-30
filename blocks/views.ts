@@ -33,7 +33,7 @@ import {
   type ViewPropsOf,
   viewPropsSchema,
 } from "@runbooks/blocks-core/registry"
-import type { BlockClass, StringPropOf } from "@runbooks/blocks-core/contract"
+import type { BlockClass, NestedMarkdownKey, StringPropOf } from "@runbooks/blocks-core/contract"
 import type { Blocker, BlockStatus } from "@runbooks/blocks-core/status"
 import type {
   ActOnCredential,
@@ -88,12 +88,13 @@ export interface ViewProps<P, F = never> {
   readonly props: P
   /**
    * Each of its markdown props (`DisplayBlock.markdown`, or those of the
-   * props it shows: `ShownProps.markdown`) that has a tree, rendered by the
-   * window's walk inline, its paragraphs unwrapped, as today's app's
-   * `InlineMarkdown` draws them. A view draws the prop's text from `props`
-   * where this has none.
+   * props it shows: `ShownProps.markdown`) that has a tree, and each
+   * markdown text nested in a prop it shows (`ShownProps.nestedMarkdown`)
+   * under its `nestedMarkdownKey`, rendered by the window's walk inline,
+   * its paragraphs unwrapped, as today's app's `InlineMarkdown` draws
+   * them. A view draws the text from `props` where this has none.
    */
-  readonly markdown: Readonly<Partial<Record<StringPropOf<P>, ReactNode>>>
+  readonly markdown: Readonly<Partial<Record<StringPropOf<P> | NestedMarkdownKey<P>, ReactNode>>>
   /** Absent for a display block, which has no lifecycle. */
   readonly status: BlockStatus | undefined
   /**
