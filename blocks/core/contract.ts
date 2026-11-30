@@ -53,14 +53,16 @@ export type TaskLabels = typeof TaskLabels.Type
 
 /**
  * A task's words for its run (`TaskBlock.labels`): the same for every
- * block, or a function of its decoded props and the values it reads.
+ * block, or a function of its decoded props and its own form's values, but
+ * its sensitive fields'.
  */
 export type TaskLabelsOf<P> = TaskLabels | ((p: P, values: TaskValues) => TaskLabels)
 
 /**
- * The words `block`'s run is called by, for its decoded `props` and the
- * `values` it reads: its `labels`, or what they give for these when they
- * are a function of them. Undefined when it has none, so the window says
+ * The words `block`'s run is called by, for its decoded `props` and
+ * `values`, its own form's but its sensitive fields' (`TaskBlock.labels`):
+ * its `labels`, or what they give for these when they are a function of
+ * them. Undefined when it has none, so the window says
  * "Run" and "Running". Every reader of a task's labels calls this, so none
  * branches on the two forms. An alias's props hold the props it locks, so
  * an alias's words are its block's for those props.
@@ -972,13 +974,17 @@ export interface TaskBlock<
   readonly instruction: (p: P, reads: TaskReads, view?: InstructionView) => Instruction
   /**
    * Its own words for its run (`TaskLabels`), or a function of its props
-   * and the values it reads that gives them, as a pull request block's
+   * and its own form's values that gives them, as a pull request block's
    * provider picks "Create Pull Request" or "Create Merge Request", and
-   * GitClone's source picks Clone or Use This Repo. It is pure and called
-   * before trust, as `outputs` is, each time its block's view is read. It
-   * reads a value only to choose its words, never to say it: every client
-   * is sent them. An alias of it has them too, for the props the alias
-   * locks. Read through `labelsOf`. Absent: "Run" and "Running".
+   * GitClone's source field picks Clone or Use This Repo. It is pure and
+   * called before trust, as `outputs` is, each time its block's view is
+   * read. The engine gives it the values of its own `fields` only, and none
+   * of a sensitive field: a change to its own fields re-reads its view in
+   * the window (the protocol's `FieldsChanged`), and one to another block's
+   * would not; and every client is sent the words. It reads a value only
+   * to choose its words, never to say it. An alias of it has them too, for
+   * the props the alias locks. Read through `labelsOf`. Absent: "Run" and
+   * "Running".
    */
   readonly labels?: TaskLabelsOf<P>
   /**

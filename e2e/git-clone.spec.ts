@@ -56,6 +56,14 @@ test.describe("GitClone in the window", () => {
     await origin.getByRole("button", { name: "Run", exact: true }).click()
     await expect(origin.locator(".block-status")).toHaveText("Done")
 
+    // The button says what the form's source picks, as the person switches it.
+    const source = clone.getByRole("combobox", { name: "Source" })
+    await source.selectOption("local")
+    await clone.getByRole("textbox", { name: "Local Checkout" }).fill("infra")
+    await expect(clone.getByRole("button", { name: "Use This Repo", exact: true })).toBeVisible()
+    await source.selectOption("clone")
+    await expect(clone.getByRole("button", { name: "Use This Repo", exact: true })).toHaveCount(0)
+
     await clone.getByRole("button", { name: "Clone", exact: true }).click()
     await expect(clone.locator(".block-status")).toHaveText("Done")
     await expect(clone.getByLabel("Log")).toContainText("Cloning into")
