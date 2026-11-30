@@ -137,6 +137,7 @@ export const dirPicker = defineForm({
     props: ["dirLabels", "dirLabelsExtra", "pathLabel", "pathLabelDescription"],
     markdown: ["pathLabelDescription"],
   },
+  cosmetic: ["title", "pathLabel", "pathLabelDescription"],
   folders: (p) => ({
     root:
       p.gitCloneId === undefined

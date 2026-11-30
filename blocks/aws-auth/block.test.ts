@@ -6,13 +6,20 @@ import type { BlockStatus } from "@runbooks/blocks-core/status"
 import { fakeCredentialProviders } from "@runbooks/core/credential/fake"
 import { serveEngine } from "@runbooks/core/handlers"
 import { makeInProcessClient } from "@runbooks/core/inProcess"
-import type { BlockView, DocumentView, EngineClient, SessionId } from "@runbooks/core/protocol"
+import type {
+  BlockView,
+  DocumentView,
+  EngineClient,
+  SessionId,
+  WatchMode,
+} from "@runbooks/core/protocol"
 import { FileSystem } from "@runbooks/core/services/FileSystem"
 import { testFileSystem } from "@runbooks/core/test-utils/TestFileSystem"
 import { testSessionStore } from "@runbooks/core/test-utils/TestSessionStore"
 import { testSettingsStore } from "@runbooks/core/test-utils/TestSettingsFile"
 import { makeTestBoilerplate } from "@runbooks/core/test-utils/TestLayer"
 import { makeTestSpawner } from "@runbooks/core/test-utils/TestSpawner"
+import { saveRunbook } from "@runbooks/core/test-utils/saveRunbook"
 import { TOY_REGISTRY } from "@runbooks/core/test-utils/toyRegistry"
 import { type AwsAuthProps, awsAuth, instruction, request } from "./block.ts"
 import { AWS_FAKE } from "./fake.ts"
@@ -189,19 +196,30 @@ interface Opened {
   readonly view: (block: string) => Effect.Effect<BlockView, unknown>
   /** Every event the session has sent since it was trusted, as it would cross to a window. */
   readonly sent: () => Effect.Effect<ReadonlyArray<unknown>>
+  /** Saves `runbook` as the runbook, and waits until the session reloads it: in a session opened with `watch`. */
+  readonly save: (runbook: string) => Effect.Effect<void, unknown>
 }
 
-/** A trusted session of `runbook` against the fake AWS provider, with `environment` as the process's. */
+/**
+ * A trusted session of `runbook` against the fake AWS provider, with
+ * `environment` as the process's, opened in `watch` mode: none, so it never
+ * reloads, by default.
+ */
 const trusted = <A>(
   runbook: string,
   use: (s: Opened) => Effect.Effect<A, unknown>,
   environment: Record<string, string> = {},
-): Promise<A> =>
-  Effect.runPromise(
+  watch?: WatchMode,
+): Promise<A> => {
+  const fs = testFileSystem({ [RUNBOOK]: runbook }, ["/rb", "/state"])
+  return Effect.runPromise(
     Effect.scoped(
       Effect.gen(function* () {
         const client = yield* makeInProcessClient("person")
-        const open = yield* client.OpenSession({ path: RUNBOOK })
+        const open = yield* client.OpenSession({
+          path: RUNBOOK,
+          ...(watch === undefined ? {} : { watch }),
+        })
         if (open._tag !== "Opened") throw new Error(open.errors.map((e) => e.message).join())
         const { session } = open.session
         yield* client.TrustSession({ session, hash: open.session.trust.hash })
@@ -219,6 +237,7 @@ const trusted = <A>(
                 .Events({ session, ...(sequence === undefined ? {} : { after: sequence }) })
                 .pipe(Stream.interruptWhen(Effect.sleep("200 millis"))),
             ).pipe(Effect.orDie),
+          save: (text) => saveRunbook(client, session, fs, RUNBOOK, text),
         })
       }).pipe(
         Effect.provide(
@@ -240,12 +259,11 @@ const trusted = <A>(
         Effect.provide(makeTestBoilerplate()),
         Effect.provide(testSessionStore()),
         Effect.provide(makeTestSpawner()),
-        Effect.provide(
-          Layer.succeed(FileSystem, testFileSystem({ [RUNBOOK]: runbook }, ["/rb", "/state"])),
-        ),
+        Effect.provide(Layer.succeed(FileSystem, fs)),
       ),
     ),
   )
+}
 
 /** The block's view once its credential is in state `tag`. */
 const once = (s: Opened, block: string, tag: string) =>
@@ -648,6 +666,55 @@ describe("AwsAuth against the fake", () => {
       level: { name: "role" },
       options: [{ id: "Admin", name: "Admin" }],
     })
+  })
+})
+
+describe("AwsAuth across a reload", () => {
+  const written = (title: string, account: string) =>
+    `<AwsAuth title="${title}" id="aws" detectCredentials={false} ssoAccountId="${account}" ssoRoleName="Admin" />`
+  const signIn = (s: Opened) =>
+    s.client.ActOnCredential({
+      session: s.session,
+      block: blockId("aws"),
+      action: {
+        _tag: "SignIn",
+        method: "sso",
+        fields: { ssoStartUrl: Redacted.make("https://example.awsapps.com/start") },
+      },
+    })
+
+  it("keeps its login when only its title changes, and carries none over to an account it pins anew", async () => {
+    await trusted(
+      written("Sign in to AWS", "222222222222"),
+      (s) =>
+        Effect.gen(function* () {
+          yield* once(s, "aws", "SignedOut")
+          yield* signIn(s)
+          const ready = yield* once(s, "aws", "Ready")
+          expect(ready.credential).toMatchObject({
+            identity: { targets: { account: { id: "222222222222" } } },
+          })
+
+          yield* s.save(written("Sign in to the staging account", "222222222222"))
+          expect((yield* s.document()).blocks[0]).toMatchObject({
+            title: "Sign in to the staging account",
+          })
+          const kept = yield* s.view("aws")
+          expect([kept.status, kept.credential]).toEqual([ready.status, ready.credential])
+
+          yield* s.save(written("Sign in to the staging account", "111111111111"))
+          // Once it has looked again: a block started over, by the reload or by its request after, opens anew.
+          const pinnedAnew = yield* viewWhen(
+            s,
+            "aws",
+            (view) => view.credential !== undefined && view.credential._tag !== "Detecting",
+          )
+          expect(pinnedAnew.credential?._tag).toBe("SignedOut")
+          expect(pinnedAnew.status?._tag).not.toBe("Done")
+        }),
+      {},
+      "runbook",
+    )
   })
 })
 

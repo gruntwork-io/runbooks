@@ -287,4 +287,5 @@ export const gitClone = defineTask({
       ? { run: "Use This Repo", running: "Selecting" }
       : { run: "Clone", running: "Cloning" },
   plugins: [],
+  cosmetic: ["title"],
 })

@@ -5,7 +5,7 @@ import type { ConfigError } from "@runbooks/core/document/configError"
 import { parseRunbook } from "@runbooks/core/document/parse"
 import { serveEngine } from "@runbooks/core/handlers"
 import { makeInProcessClient } from "@runbooks/core/inProcess"
-import type { BlockView, DocumentView, SessionView } from "@runbooks/core/protocol"
+import type { BlockView, DocumentView, SessionView, WatchMode } from "@runbooks/core/protocol"
 import { FileSystem } from "@runbooks/core/services/FileSystem"
 import { testCredentialProviders } from "@runbooks/core/test-utils/TestCredentialProviders"
 import { testFileSystem } from "@runbooks/core/test-utils/TestFileSystem"
@@ -13,6 +13,7 @@ import { testSessionStore } from "@runbooks/core/test-utils/TestSessionStore"
 import { testSettingsStore } from "@runbooks/core/test-utils/TestSettingsFile"
 import { makeTestBoilerplate } from "@runbooks/core/test-utils/TestLayer"
 import { makeTestSpawner } from "@runbooks/core/test-utils/TestSpawner"
+import { saveRunbook } from "@runbooks/core/test-utils/saveRunbook"
 import { TOY_REGISTRY } from "@runbooks/core/test-utils/toyRegistry"
 import { cssHeight, iframe, iframeForm, iframePage, type IframeProps } from "./block.ts"
 
@@ -38,15 +39,28 @@ interface Opened {
   readonly id: SessionView["session"]
   /** Trusts the runbook, as the person does. */
   readonly trust: Effect.Effect<void, unknown>
+  /** Saves `runbook` as the runbook, and waits until the session reloads it: in a session opened with `watch`. */
+  readonly save: (runbook: string) => Effect.Effect<void, unknown>
 }
 
-/** An untrusted session of `runbook`: a display block needs no trust to be drawn. */
-const opened = <A>(runbook: string, use: (s: Opened) => Effect.Effect<A, unknown>): Promise<A> =>
-  Effect.runPromise(
+/**
+ * An untrusted session of `runbook`: a display block needs no trust to be
+ * drawn. It opens in `watch` mode: none, so it never reloads, by default.
+ */
+const opened = <A>(
+  runbook: string,
+  use: (s: Opened) => Effect.Effect<A, unknown>,
+  watch?: WatchMode,
+): Promise<A> => {
+  const fs = testFileSystem({ [RUNBOOK]: runbook }, ["/rb"])
+  return Effect.runPromise(
     Effect.scoped(
       Effect.gen(function* () {
         const client = yield* makeInProcessClient("person")
-        const open = yield* client.OpenSession({ path: RUNBOOK })
+        const open = yield* client.OpenSession({
+          path: RUNBOOK,
+          ...(watch === undefined ? {} : { watch }),
+        })
         if (open._tag !== "Opened") throw new Error(open.errors.map((e) => e.message).join())
         const { session } = open.session
         const document = yield* client.GetDocument({ session })
@@ -57,6 +71,7 @@ const opened = <A>(runbook: string, use: (s: Opened) => Effect.Effect<A, unknown
           client,
           id: session,
           trust: Effect.asVoid(client.TrustSession({ session, hash: open.session.trust.hash })),
+          save: (text) => saveRunbook(client, session, fs, RUNBOOK, text),
         })
       }).pipe(
         Effect.provide(
@@ -73,10 +88,11 @@ const opened = <A>(runbook: string, use: (s: Opened) => Effect.Effect<A, unknown
         Effect.provide(makeTestBoilerplate()),
         Effect.provide(testSessionStore()),
         Effect.provide(makeTestSpawner()),
-        Effect.provide(Layer.succeed(FileSystem, testFileSystem({ [RUNBOOK]: runbook }, ["/rb"]))),
+        Effect.provide(Layer.succeed(FileSystem, fs)),
       ),
     ),
   )
+}
 
 /** Each misconfigured block's errors: its code, line and message. */
 const errorsIn = (runbook: string) =>
@@ -363,6 +379,39 @@ describe("Iframe", () => {
           { _tag: "Shown", value: "c" },
         ])
       }),
+    )
+  })
+
+  it("with outputs, keeps its values and Submit across a reload that changes only its title, and starts over when its page does", async () => {
+    const written = (title: string, src: string) =>
+      `<Iframe id="picker" title="${title}" src="${src}" outputs={["region"]} />`
+    await opened(
+      written("Pick a region", "./assets/p.html"),
+      ({ client, id, trust, view, save }) =>
+        Effect.gen(function* () {
+          yield* trust
+          const picker = { session: id, block: blockId("picker") }
+          const outputs = Effect.map(client.GetOutputs({ session: id }), (all) => all["picker"])
+          yield* client.SetValues({ ...picker, values: { region: "eu-west-1" } })
+          expect(yield* client.RunBlock(picker)).toMatchObject({ _tag: "Submitted" })
+          const submitted = yield* view("picker")
+          const region = { region: { _tag: "Shown", value: "eu-west-1" } } as const
+          expect(yield* outputs).toEqual(region)
+
+          yield* save(written("Pick the region to deploy to", "./assets/p.html"))
+          const kept = yield* view("picker")
+          expect((yield* client.GetDocument({ session: id })).blocks[0]).toMatchObject({
+            props: { title: "Pick the region to deploy to" },
+          })
+          expect([kept.status, kept.fields]).toEqual([submitted.status, submitted.fields])
+          expect(yield* outputs).toEqual(region)
+
+          // Another page may set other values: the values typed stay, unreviewed, and the Submit goes.
+          yield* save(written("Pick the region to deploy to", "./assets/q.html"))
+          expect((yield* view("picker")).status).toEqual({ _tag: "Idle" })
+          expect(yield* outputs).toBeUndefined()
+        }),
+      "runbook",
     )
   })
 

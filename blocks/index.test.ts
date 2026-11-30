@@ -2,10 +2,11 @@ import { describe, expect, it } from "bun:test"
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs"
 import path from "node:path"
 import { Effect, Layer, Redacted, Result, Schema } from "effect"
-import type { BlockId, Instruction } from "@runbooks/blocks-core/contract"
+import { type BlockId, type Instruction, labelsOf } from "@runbooks/blocks-core/contract"
 import {
   type AnyBlock,
   blocksOf,
+  cosmeticPropsOf,
   isAlias,
   registryProblems,
   resolveNode,
@@ -227,3 +228,100 @@ const isStruct = (
   schema: unknown,
 ): schema is { readonly fields: Readonly<Record<string, unknown>> } =>
   typeof schema === "function" && "fields" in schema
+
+/** A block of a class that holds what a reload may keep: a form, a task or a credential block. */
+type Holding = Exclude<AnyBlock, { readonly class: "display" }>
+
+/**
+ * What a block's own functions give for props `p`, which a reload that
+ * keeps the block must not change: its outputs, files, fields, script
+ * sources, paths, request and instruction, and the rest it is called for
+ * before trust.
+ */
+function givenFor(block: Holding, p: unknown, files: ReadonlyMap<string, string>): unknown {
+  const common = { outputs: block.outputs(p), files: block.runbookFiles(p) }
+  switch (block.class) {
+    case "form":
+      return {
+        ...common,
+        fields: Effect.runSyncExit(block.fields(p, files)),
+        folders: block.folders?.(p),
+        step: block.step?.(p),
+        viewValues: block.viewValues?.(p),
+      }
+    case "task":
+      return {
+        ...common,
+        fields: block.fields === undefined ? undefined : Effect.runSyncExit(block.fields(p, files)),
+        paths: block.paths?.(p, new Map()),
+        scripts: block.scripts?.(p),
+        timeLimit: block.timeLimit?.(p),
+        exclusive: block.exclusive?.(p),
+        step: block.step?.(p),
+        preview: block.preview?.(p),
+        labels: labelsOf(block, p, new Map()),
+        instruction: block.instruction(p, { values: new Map(), outputs: new Map(), files }),
+      }
+    case "credential":
+      return { ...common, request: block.request(p), instruction: block.instruction(p) }
+  }
+}
+
+/** Each block's tag and the props its variants declare cosmetic, for each tag with any: no alias, which shares its block's. */
+const COSMETIC = Object.entries(registry).flatMap(([tag, entry]) => {
+  if (isAlias(entry)) return []
+  const props = [...new Set(blocksOf(registry, tag).flatMap(cosmeticPropsOf))]
+  return props.length === 0 ? [] : [[tag, props] as const]
+})
+
+/** The page that says what a reload keeps of each block, the props it may change among it. */
+const WATCH_PAGE = path.join(import.meta.dir, "../docs/src/content/docs/commands/watch.mdx")
+
+describe("every block's cosmetic props", () => {
+  it("change nothing its functions give, for each block in each block's testdata", async () => {
+    const seen = new Set<string>()
+    for (const { runbook, node, block, files } of await testdataBlocks()) {
+      if (block.class === "display") continue
+      for (const prop of block.cosmetic ?? []) {
+        seen.add(block.name)
+        const edited = { ...(node.props as object), [prop]: `${prop}, edited` }
+        expect(givenFor(block, edited, files), `${runbook}: ${node.tag}'s ${prop}`).toEqual(
+          givenFor(block, node.props, files),
+        )
+      }
+    }
+    // A block that declares some and has no testdata is no check at all.
+    expect([...seen].sort()).toEqual(
+      [...new Set(COSMETIC.flatMap(([tag]) => blocksOf(registry, tag).map((b) => b.name)))].sort(),
+    )
+  })
+
+  it("include its own title and description, if it has them: a reload keeps any block through a change to either, as the watch mode page says", () => {
+    for (const [tag, entry] of Object.entries(registry)) {
+      if (isAlias(entry)) continue
+      for (const block of blocksOf(registry, tag)) {
+        const { props } = block
+        if (block.class === "display" || !isStruct(props)) continue
+        const own = ["title", "description"].filter((prop) => Object.hasOwn(props.fields, prop))
+        expect(
+          own.filter((prop) => !cosmeticPropsOf(block).includes(prop)),
+          `${tag} (${block.class})`,
+        ).toEqual([])
+      }
+    }
+  })
+
+  it("are the watch mode page's table, but title and description, which every block keeps through", () => {
+    const rows = readFileSync(WATCH_PAGE, "utf8")
+      .split("\n")
+      .flatMap((line) => {
+        const row = /^\| `<(\w+)>` \| (.+) \|$/u.exec(line)
+        return row === null ? [] : [[row[1], row[2]!.split(", ").map((p) => p.replaceAll("`", ""))]]
+      })
+    const listed = COSMETIC.flatMap(([tag, props]) => {
+      const others = props.filter((prop) => prop !== "title" && prop !== "description")
+      return others.length === 0 ? [] : [[tag, others]]
+    })
+    expect(rows).toEqual(listed)
+  })
+})

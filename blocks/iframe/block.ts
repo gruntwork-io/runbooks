@@ -240,6 +240,7 @@ export const iframeForm = defineForm({
   fields: (p) => Effect.succeed(formOf(p)),
   plugins: [],
   shown: { props: ["src", "title", "height", "outputs"] },
+  cosmetic: ["title"],
   viewValues: () => true,
 })
 

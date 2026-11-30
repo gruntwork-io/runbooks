@@ -8,7 +8,7 @@ import { loadRunbook } from "@runbooks/core/document/load"
 import { parseRunbook } from "@runbooks/core/document/parse"
 import { serveEngine } from "@runbooks/core/handlers"
 import { makeInProcessClient } from "@runbooks/core/inProcess"
-import type { EngineClient, SessionId } from "@runbooks/core/protocol"
+import type { BlockView, EngineClient, SessionId, WatchMode } from "@runbooks/core/protocol"
 import { FileSystem } from "@runbooks/core/services/FileSystem"
 import { ProcessSpawner } from "@runbooks/core/services/ProcessSpawner"
 import {
@@ -25,6 +25,7 @@ import { testFileSystem } from "@runbooks/core/test-utils/TestFileSystem"
 import { testSessionStore } from "@runbooks/core/test-utils/TestSessionStore"
 import { testSettingsStore } from "@runbooks/core/test-utils/TestSettingsFile"
 import { makeTestBoilerplate } from "@runbooks/core/test-utils/TestLayer"
+import { saveRunbook } from "@runbooks/core/test-utils/saveRunbook"
 import { TOY_REGISTRY } from "@runbooks/core/test-utils/toyRegistry"
 import { command } from "./block.ts"
 
@@ -49,6 +50,9 @@ interface Session {
   readonly run: (block: string) => Effect.Effect<BlockStatus | undefined, unknown>
   readonly start: (block: string) => Effect.Effect<unknown, unknown>
   readonly status: (block: string) => Effect.Effect<BlockStatus | undefined, unknown>
+  readonly view: (block: string) => Effect.Effect<BlockView, unknown>
+  /** Saves `runbook` as the runbook, and waits until the session reloads it: in a session opened with `watch`. */
+  readonly save: (runbook: string) => Effect.Effect<void, unknown>
 }
 
 /** A session of `runbook` and the files beside it, trusted unless `trusted` is false. */
@@ -59,6 +63,8 @@ const withSession = <A>(
     readonly files?: Record<string, string>
     readonly does?: (spawn: BashSpawn) => BashDoes
     readonly trusted?: boolean
+    /** The watch mode it opens with: none, so it never reloads, by default. */
+    readonly watch?: WatchMode
   } = {},
 ): Promise<A> => {
   const files: Record<string, string> = { [RUNBOOK]: runbook, ...options.files }
@@ -70,7 +76,10 @@ const withSession = <A>(
     Effect.scoped(
       Effect.gen(function* () {
         const client = yield* makeInProcessClient("person")
-        const opened = yield* client.OpenSession({ path: RUNBOOK })
+        const opened = yield* client.OpenSession({
+          path: RUNBOOK,
+          ...(options.watch === undefined ? {} : { watch: options.watch }),
+        })
         if (opened._tag !== "Opened") throw new Error(opened.errors.map((e) => e.message).join())
         const { session, trust } = opened.session
         if (options.trusted !== false) yield* client.TrustSession({ session, hash: trust.hash })
@@ -100,6 +109,8 @@ const withSession = <A>(
           run,
           start,
           status,
+          view: (block) => client.GetBlock(target(block)),
+          save: (text) => saveRunbook(client, session, fs, RUNBOOK, text),
         })
       }).pipe(
         Effect.provide(
@@ -621,6 +632,39 @@ describe("a command that cannot run", () => {
       { service: "FileSystem", method: "readFileUpTo", args: [RUNBOOK, 256 * 1024] },
     ])
     expect(providerCalls).toEqual([])
+  })
+})
+
+describe("across a reload", () => {
+  /** A Command with its title, the messages it shows and its script as given. */
+  const written = (title: string, message: string, script: string) =>
+    `<Command id="deploy" title="${title}" command="${script}" successMessage="${message}" failMessage="${message}" runningMessage="${message}" outputs={["out"]} />`
+
+  it("keeps its run when only its title and the messages it shows change, and starts over when its command does", async () => {
+    await withSession(
+      written("Deploy", "Deployed.", "deploy"),
+      (s) =>
+        Effect.gen(function* () {
+          expect(yield* s.run("deploy")).toEqual(success)
+          const ran = yield* s.view("deploy")
+          expect(ran.outputs).toEqual({ out: { _tag: "Shown", value: "1" } })
+
+          yield* s.save(written("Deploy the VPC", "The VPC is up.", "deploy"))
+          const kept = yield* s.view("deploy")
+          expect(kept.title).toBe("Deploy the VPC")
+          expect([kept.status, kept.log, kept.outputs]).toEqual([success, ran.log, ran.outputs])
+          expect(s.spawns).toHaveLength(1)
+
+          yield* s.save(written("Deploy the VPC", "The VPC is up.", "deploy --again"))
+          const changed = yield* s.view("deploy")
+          expect([changed.status, changed.log, changed.outputs]).toEqual([
+            { _tag: "Idle" },
+            undefined,
+            {},
+          ])
+        }),
+      { watch: "runbook", does: () => ({ outputs: ["out=1"] }) },
+    )
   })
 })
 

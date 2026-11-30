@@ -4,7 +4,7 @@
  * (`@runbooks/core/domain/exec/scriptTask`), which says how the script runs.
  */
 import { Schema } from "effect"
-import { defineTask } from "@runbooks/blocks-core/contract"
+import { defineTask, type ScriptSource } from "@runbooks/blocks-core/contract"
 import {
   declaredOutputs,
   oneScript,
@@ -25,6 +25,9 @@ const CommandProps = Schema.Struct({
   runningMessage: Schema.optionalKey(Schema.String),
 }).check(oneScript)
 
+/** Its props, which `scripts` names so that they, not the script task props it shares, are the block's. */
+type CommandProps = typeof CommandProps.Type
+
 export const command = defineTask({
   name: "Command",
   since: "0.1.0",
@@ -33,7 +36,7 @@ export const command = defineTask({
   children: { kind: "markdown" },
   references: { repository: "repository" },
   runbookFiles: scriptFiles,
-  scripts: scriptSources,
+  scripts: (p: CommandProps): ReadonlyArray<ScriptSource<CommandProps>> => scriptSources(p),
   scriptLanguage: (_p, script) => scriptLanguage(script),
   timeLimit: scriptTimeLimit,
   exclusive: (p) => p.exclusive === true,
@@ -45,4 +48,5 @@ export const command = defineTask({
   instruction: (p, reads) =>
     scriptInstruction(p, reads, { inline: "Run this command:", file: "Run this script:" }),
   plugins: [],
+  cosmetic: ["successMessage", "failMessage", "runningMessage"],
 })
