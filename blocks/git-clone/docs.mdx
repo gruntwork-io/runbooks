@@ -205,7 +205,7 @@ In a [runbook test](/authoring/testing/), a `<GitClone>` runs as in the app, wit
 - `prefilledLocalPath` and `prefilledRepoDir` that leave the working folder, and a `prefilledRepoPath` that leaves the repository, are configuration errors. Before, they failed when the user clicked.
 - A Local Path, `prefilledLocalPath` or `prefilledRepoDir` that names a `.git` folder is refused, and a repository named `.git` clones into `repo`. Before, the block cloned into such a folder.
 - A repository with no commits fails the run. Before, the block offered **Create default branch**, which pushed an empty commit to the remote.
-- A credential `gitAuthId` or `githubAuthId` names is sent only when it signed in to the clone URL's host. For another host, the block uses a `GITHUB_TOKEN` or `GITLAB_TOKEN` among its variables, as for a block that names none. Before, the named block's token was used.
+- A credential `gitAuthId` names is sent only when it signed in to the clone URL's host. For another host, the block uses a `GITHUB_TOKEN` or `GITLAB_TOKEN` among its variables, as for a block that names none. Before, the named block's token was used.
 - Git runs without the token variables gh and glab read (see [Private repositories](#private-repositories)). Before, git ran with them, so a credential helper that reads one could send it to any host.
 - `org_id` and `repo_id` are always given, and always empty: the block can't ask GitHub for them yet. Before, a GitHub clone with a token gave them.
 - The GitHub and GitLab repository browsers, the ref dropdown and the path preview aren't there: the user types the URL and the ref.

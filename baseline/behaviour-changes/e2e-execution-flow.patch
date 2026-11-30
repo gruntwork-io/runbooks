@@ -118,7 +118,7 @@ index 6b7992f9..f29b27db 100644
  <GitHubPullRequest
    id="pr-test"
 +  repository="clone-test"
-   githubAuthId="gh-auth-test"
+   gitAuthId="gh-auth-test"
    title="Create a Pull Request"
    description="Tests the GitHubPullRequest block rendering."
 diff --git a/testdata/kitchen-sink/scripts/use-env-persistence.sh b/testdata/kitchen-sink/scripts/use-env-persistence.sh

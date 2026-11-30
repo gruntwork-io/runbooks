@@ -25,7 +25,7 @@ Scripts in a runbook without this block still see a `GITHUB_TOKEN` set in the en
 
 <GitClone
   id="clone-repo"
-  githubAuthId="gh-auth"
+  gitAuthId="gh-auth"
   title="Clone Repository"
   prefilledUrl="https://github.com/acme-corp/infrastructure-live"
 />
@@ -186,11 +186,11 @@ Later Command and Check blocks have access to these credentials. If you authenti
 
 ### Block outputs
 
-The block also publishes `GITHUB_USER`, `GITHUB_HOST`, `GIT_PROVIDER` (`github`) and `__AUTHENTICATED` as [block outputs](/authoring/blocks/gitauth/#block-outputs). Don't read the token from the outputs. Scripts get it as `GITHUB_TOKEN` through `githubAuthId` or `gitAuthId`, or from the session environment.
+The block also publishes `GITHUB_USER`, `GITHUB_HOST`, `GIT_PROVIDER` (`github`) and `__AUTHENTICATED` as [block outputs](/authoring/blocks/gitauth/#block-outputs). Don't read the token from the outputs. Scripts get it as `GITHUB_TOKEN` through `gitAuthId`, or from the session environment.
 
 ### Explicit block references
 
-A Command or Check block can reference a GitHubAuth block with the `githubAuthId` prop. Its Run or Check button is then disabled until the referenced block has valid credentials. When several GitHubAuth blocks exist, the block runs with the credentials of the one you named.
+A Command or Check block can reference a GitHubAuth block with the `gitAuthId` prop. Its Run or Check button is then disabled until the referenced block has valid credentials. When several GitHubAuth blocks exist, the block runs with the credentials of the one you named.
 
 ```mdx
 <GitHubAuth
@@ -202,7 +202,7 @@ A Command or Check block can reference a GitHubAuth block with the `githubAuthId
   id="verify-auth"
   title="Verify GitHub Access"
   command="gh auth status"
-  githubAuthId="gh-auth"
+  gitAuthId="gh-auth"
   successMessage="Successfully authenticated!"
 />
 
@@ -210,23 +210,23 @@ A Command or Check block can reference a GitHubAuth block with the `githubAuthId
   id="list-repos"
   title="List Repositories"
   command="gh repo list --limit 10"
-  githubAuthId="gh-auth"
+  gitAuthId="gh-auth"
   successMessage="Repositories listed!"
 />
 ```
 
-`gh` reads `GITHUB_TOKEN`, but `git` doesn't. To clone a private repository, use a [`<GitClone>`](/authoring/blocks/gitclone/) block with `githubAuthId`, as in [Basic usage](#basic-usage).
+`gh` reads `GITHUB_TOKEN`, but `git` doesn't. To clone a private repository, use a [`<GitClone>`](/authoring/blocks/gitclone/) block with `gitAuthId`, as in [Basic usage](#basic-usage).
 
 #### How environment variables work with references
 
-When a GitHubAuth block authenticates, it sets the session environment variables (`GITHUB_TOKEN`, `GITHUB_USER`, `GITHUB_HOST`, `GH_HOST`) for all later blocks. It also stores its credentials so that blocks can request them with `githubAuthId`.
+When a GitHubAuth block authenticates, it sets the session environment variables (`GITHUB_TOKEN`, `GITHUB_USER`, `GITHUB_HOST`, `GH_HOST`) for all later blocks. It also stores its credentials so that blocks can request them with `gitAuthId`.
 
-A block that sets `githubAuthId` gets the referenced block's credentials as environment variables that override the session values for that block only. This holds when several GitHubAuth blocks have different credentials, when another auth block set the session `GITHUB_TOKEN`, and when the user later re-authenticated with different credentials.
+A block that sets `gitAuthId` gets the referenced block's credentials as environment variables that override the session values for that block only. This holds when several GitHubAuth blocks have different credentials, when another auth block set the session `GITHUB_TOKEN`, and when the user later re-authenticated with different credentials.
 
-Without `githubAuthId`, a block uses whatever `GITHUB_TOKEN` is in the session environment, set by the most recent authentication.
+Without `gitAuthId`, a block uses whatever `GITHUB_TOKEN` is in the session environment, set by the most recent authentication.
 
 <Aside type="tip">
-We recommend `githubAuthId` even with a single GitHubAuth block. It stops users from running a command before authenticating, and it helps with automated testing.
+We recommend `gitAuthId` even with a single GitHubAuth block. It stops users from running a command before authenticating, and it helps with automated testing.
 </Aside>
 
 ### Credential detection

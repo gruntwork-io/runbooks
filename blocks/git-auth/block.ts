@@ -1,12 +1,12 @@
 /**
  * GitAuth: signs in to GitHub or GitLab, and gives the blocks that name it
- * in `envFrom` (or `gitAuthId`, `githubAuthId` on a block with no git
- * credential prop of its own) the token's environment, and a block whose
- * `gitAuthId` names it its git credential (`gitCredential`). A credential
- * block: it does no I/O, and turns its props into one request for the
- * in-process `git` provider, whose answers the engine moves the block
- * through. The common auth view draws it. GitHubAuth and GitLabAuth are
- * aliases that lock the provider.
+ * in `envFrom` (or `gitAuthId` on a block with no git credential prop of
+ * its own) the token's environment, and a block whose `gitAuthId` names it
+ * its git credential (`gitCredential`). A credential block: it does no
+ * I/O, and turns its props into one request for the in-process `git`
+ * provider, whose answers the engine moves the block through. The common
+ * auth view draws it. GitHubAuth and GitLabAuth are aliases that lock the
+ * provider.
  *
  * - It must have a `title` (`requiredTitle`): today's default, "Git
  *   Authentication", is gone, and the aliases' too.

@@ -69,7 +69,7 @@ On success the token is saved to the session as `GITLAB_TOKEN`, as with any othe
 
 ## Downstream references
 
-Reference the block from other blocks with `gitAuthId` (provider-agnostic). The `githubAuthId` prop is GitHub-only and cannot reference a GitLab block. See [Explicit block references](/authoring/blocks/gitauth/#explicit-block-references).
+Reference the block from other blocks with `gitAuthId`. See [Explicit block references](/authoring/blocks/gitauth/#explicit-block-references).
 
 The block also publishes `GITLAB_USER`, `GITLAB_HOST`, `GIT_PROVIDER` (`gitlab`) and `__AUTHENTICATED` as [block outputs](/authoring/blocks/gitauth/#block-outputs). Don't read the token from the outputs. Scripts get it as `GITLAB_TOKEN` through `gitAuthId`, or from the session environment.
 

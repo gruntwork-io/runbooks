@@ -16,11 +16,11 @@
  *   folder itself (`repository`), and a `prefilledLocalPath` or
  *   `prefilledRepoDir` that does is a configuration error, found when the
  *   runbook opens.
- * - It names a git credential with `gitAuthId` (`githubAuthId` is read as
- *   it); the token goes only to that credential's host, over https. With
- *   none, a `GITHUB_TOKEN` or `GITLAB_TOKEN` its `envFrom` sources give goes
- *   only to its own host (`run.ts`). No git it runs has a forge's token
- *   among its variables, which a credential helper would send anywhere.
+ * - It names a git credential with `gitAuthId`; the token goes only to
+ *   that credential's host, over https. With none, a `GITHUB_TOKEN` or
+ *   `GITLAB_TOKEN` its `envFrom` sources give goes only to its own host
+ *   (`run.ts`). No git it runs has a forge's token among its variables,
+ *   which a credential helper would send anywhere.
  * - Its outputs are always given, each empty where it doesn't apply:
  *   `repo_owner` and `repo_name` for a URL or remote they can't be read
  *   from, and `org_id` and `repo_id`, which no run can look up yet.

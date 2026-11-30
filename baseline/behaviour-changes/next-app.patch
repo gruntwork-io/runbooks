@@ -24,6 +24,6 @@ index 9279d662..90aa5b93 100644
  <GitHubPullRequest
    id="create-pr"
 +  repository="clone-repo"
-   githubAuthId="gh-auth"
+   gitAuthId="gh-auth"
    title="Open a Pull Request"
    description="Create a pull request with the scaffolded Next.js app and custom components"

@@ -591,14 +591,14 @@ These render the authentication UI. Skip if you don't have credentials -- the bl
   successMessage="AWS command ran!"
 />
 
-### Command with githubAuthId
+### Command with gitAuthId
 
 <Command
   id="gh-cmd"
   command="echo 'GitHub auth context would be active here'"
   title="GitHub-Authenticated Command"
   description="This command is gated on GitHub authentication."
-  githubAuthId="gh-auth-test"
+  gitAuthId="gh-auth-test"
   successMessage="GitHub command ran!"
 />
 
@@ -632,7 +632,7 @@ These render the authentication UI. Skip if you don't have credentials -- the bl
 
 <GitHubPullRequest
   id="pr-test"
-  githubAuthId="gh-auth-test"
+  gitAuthId="gh-auth-test"
   title="Create a Pull Request"
   description="Tests the GitHubPullRequest block rendering."
   prefilledPullRequestTitle="Test PR from Kitchen Sink"

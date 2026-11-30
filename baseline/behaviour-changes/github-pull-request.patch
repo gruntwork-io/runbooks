@@ -15,6 +15,6 @@ index 35f6c48f..40cb4c83 100644
  <GitHubPullRequest
    id="create-pr"
 +  repository="clone-repo"
-   githubAuthId="gh-auth"
+   gitAuthId="gh-auth"
    title="Open Pull Request"
    description="Create a pull request with the changes from this runbook"
