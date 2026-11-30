@@ -171,6 +171,24 @@ describe("the Open from URL dialog", () => {
     expect(sources(main)).toEqual(["not a url", "not a url!"])
   })
 
+  it("says a link over 4096 characters is too long and sends main nothing, and sends one of 4096", async () => {
+    const main = mainOpening()
+    const user = await opened(main)
+    const longest = `github.com/org/repo//${"a".repeat(4096 - "github.com/org/repo//".length)}`
+    await user.click(field())
+    await user.paste(`${longest}b`)
+    await user.keyboard("{Enter}")
+    expect((await screen.findByRole("alert")).textContent).toBe(
+      "A link is at most 4096 characters; this one has 4097.",
+    )
+    expect(sources(main)).toEqual([])
+    expect(field()).toHaveProperty("disabled", false)
+    await user.keyboard("{Backspace}")
+    expect(screen.queryByRole("alert")).toBeNull()
+    await user.keyboard("{Enter}")
+    await waitFor(() => expect(sources(main)).toEqual([longest]))
+  })
+
   it("says so when the engine refuses or fails, rather than main's words", async () => {
     let answers = [
       fails({ _tag: "Forbidden", command: "OpenFromUrl", origin: "agent", reason: "personOnly" }),
