@@ -1,0 +1,76 @@
+/**
+ * The system package's palette commands that main runs, as today's
+ * palette has them (web/src/components/layout/CommandPalette.tsx): Open
+ * Runbook…, and installing and uninstalling the `runbooks` command. Each
+ * sends its app command (`openRunbook`, `installCli`, `uninstallCli`), and
+ * main runs its menu item's own action, which shows how it went in the
+ * OS's dialogs. A command the engine didn't take goes to the console, as
+ * today's does.
+ */
+import { Effect } from "effect"
+import { FolderOpen, type LucideIcon, SquareTerminal, Trash2 } from "lucide-react"
+import type { AppCommand, EngineClient } from "@runbooks/core/protocol"
+import { catchUnlessInterrupted, failureLines } from "../defect.ts"
+import type { Action, CommandGroup, CommandSource } from "../palette/commands.ts"
+import { shortcutOf } from "../palette/shortcut.ts"
+
+const NOT_SENT = failureLines(", so nothing was asked of Runbooks")
+
+/** Asks main to run `command`, and logs why the engine didn't take it. */
+const send = (engine: EngineClient, command: AppCommand): void => {
+  Effect.runFork(
+    engine.SendAppCommand({ command }).pipe(
+      Effect.catchTags({
+        Forbidden: (error) => Effect.logWarning(NOT_SENT.refused(error.command)),
+        RpcClientError: (error) => Effect.logWarning(NOT_SENT.unanswered(error)),
+      }),
+      catchUnlessInterrupted((cause) => Effect.logWarning(NOT_SENT.failed(cause))),
+    ),
+  )
+}
+
+/** Each, in today's palette's words. */
+const SENT: ReadonlyArray<{
+  readonly command: AppCommand
+  readonly group: CommandGroup
+  readonly label: string
+  readonly icon: LucideIcon
+  readonly keywords: ReadonlyArray<string>
+  /** Its key with the platform's command key, which main's menu item holds. */
+  readonly key?: string
+}> = [
+  {
+    command: "openRunbook",
+    group: "Runbook",
+    label: "Open Runbook…",
+    icon: FolderOpen,
+    keywords: ["file", "folder"],
+    key: "O",
+  },
+  {
+    command: "installCli",
+    group: "Command line",
+    label: "Install 'runbooks' command in PATH",
+    icon: SquareTerminal,
+    keywords: ["cli", "terminal", "shell"],
+  },
+  {
+    command: "uninstallCli",
+    group: "Command line",
+    label: "Uninstall 'runbooks' command from PATH",
+    icon: Trash2,
+    keywords: ["cli", "terminal", "shell", "remove"],
+  },
+]
+
+export const systemCommands: CommandSource = ({ engine }) =>
+  SENT.map(({ command, group, label, icon, keywords, key }): Action => ({
+    _tag: "Action",
+    id: command,
+    group,
+    label,
+    icon,
+    keywords,
+    ...(key === undefined ? {} : { shortcut: shortcutOf(key) }),
+    run: () => send(engine, command),
+  }))

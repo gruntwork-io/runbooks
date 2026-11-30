@@ -43,6 +43,7 @@ import { logsCommands, type SessionLogs } from "../logs/commands.ts"
 import type { PageMoves } from "../pages.tsx"
 import type { SessionRequests } from "../sessions/requests.ts"
 import { sessionCommands } from "../sessions/windowCommands.ts"
+import { systemCommands } from "../system/commands.ts"
 import type { Section } from "./sections.ts"
 import { shortcutOf } from "./shortcut.ts"
 
@@ -368,6 +369,7 @@ const helpCommands: CommandSource = ({ openInBrowser }) => [
  */
 export const COMMAND_SOURCES: ReadonlyArray<CommandSource> = [
   windowCommands,
+  systemCommands,
   navigationCommands,
   findCommands,
   logsCommands,

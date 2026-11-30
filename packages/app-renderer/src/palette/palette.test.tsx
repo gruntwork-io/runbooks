@@ -140,6 +140,13 @@ const options = () =>
     .map((option) => option.textContent)
 const groups = () =>
   [...globalThis.document.querySelectorAll("[cmdk-group-heading]")].map((each) => each.textContent)
+/** The rows of the palette's group `heading`, as their text says them. */
+const rowsOf = (heading: string) => {
+  const group = [...globalThis.document.querySelectorAll("[cmdk-group]")].find(
+    (each) => each.querySelector("[cmdk-group-heading]")?.textContent === heading,
+  )
+  return [...(group?.querySelectorAll("[role=option]") ?? [])].map((option) => option.textContent)
+}
 
 describe("opening the command palette", () => {
   it("opens and closes on Ctrl+K, with the focus in its search, and closes on Escape", async () => {
@@ -284,16 +291,19 @@ describe("the palette's dialog", () => {
 })
 
 describe("the palette's commands with no runbook open", () => {
-  it("are the theme, instruction mode and help, by group, and none of the menus' own", async () => {
+  it("are Open Runbook…, the theme, instruction mode, the runbooks command and help, by group, and none of the menus' own", async () => {
     const user = userEvent.setup()
     await windowOver(welcomeMain())
     await user.keyboard("{Control>}k{/Control}")
-    expect(groups()).toEqual(["Appearance", "Help"])
+    expect(groups()).toEqual(["Runbook", "Appearance", "Command line", "Help"])
     expect(options()).toEqual([
+      "Open Runbook…Ctrl+O",
       "Theme: Light",
       "Theme: Dark",
       "Theme: System",
       "Turn on Instruction mode",
+      "Install 'runbooks' command in PATH",
+      "Uninstall 'runbooks' command from PATH",
       "Open documentation",
       "Report an issue",
     ])
@@ -835,7 +845,7 @@ describe("the palette in the window, over a runbook in chapters", () => {
     await closingAnimated(async () => {
       await user.keyboard("{Control>}k{/Control}")
       await focused()
-      expect(options().slice(0, 2)).toEqual([
+      expect(rowsOf("Navigate").slice(0, 2)).toEqual([
         "Go to chapter…3 chapters",
         "Jump to section…2 sections",
       ])
@@ -849,7 +859,7 @@ describe("the palette in the window, over a runbook in chapters", () => {
       await focused()
       expect(dialogContent()?.getAttribute("data-state")).toBe("open")
       expect(screen.getByRole("combobox").getAttribute("placeholder")).not.toBe("Jump to section…")
-      expect(options().slice(0, 2)).toEqual([
+      expect(rowsOf("Navigate").slice(0, 2)).toEqual([
         "Go to chapter…3 chapters",
         "Jump to section…2 sections",
       ])
@@ -905,8 +915,11 @@ describe("the palette's places in a runbook", () => {
     const commands = makeWindowCommands(engineOf(welcomeMain()))
     runbookIn(commands)
     await openBy(commands)
-    expect(groups()).toEqual(["Navigate", "Appearance", "Help"])
-    expect(options().slice(0, 2)).toEqual(["Go to part…2 parts", "Jump to section…4 sections"])
+    expect(groups()).toEqual(["Runbook", "Navigate", "Appearance", "Command line", "Help"])
+    expect(rowsOf("Navigate").slice(0, 2)).toEqual([
+      "Go to part…2 parts",
+      "Jump to section…4 sections",
+    ])
 
     await user.keyboard("jump{Enter}")
     expect(screen.getByRole("combobox").getAttribute("placeholder")).toBe("Jump to section…")
@@ -989,7 +1002,7 @@ describe("the palette's places in a runbook", () => {
     runbookIn(commands, FOLDED)
     await drawnAsChromium(async () => {
       await openBy(commands)
-      expect(options()[0]).toBe("Jump to section…2 sections")
+      expect(rowsOf("Navigate")[0]).toBe("Jump to section…2 sections")
       await user.keyboard("jump{Enter}")
       expect(options()).toEqual(["Folded", "Shown step"])
       await user.keyboard("{Escape}")
