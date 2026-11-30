@@ -24,6 +24,7 @@ import {
 import { type CliError, CliOutput, Command, TerminalCapabilities } from "effect/cli"
 import type { Registry, ServicesOf } from "@runbooks/blocks-core/registry"
 import type { CredentialProviders } from "@runbooks/core/credential/provider"
+import type { BoilerplateRenderer } from "@runbooks/core/services/BoilerplateRenderer"
 import type { FileSystem } from "@runbooks/core/services/FileSystem"
 import type { StdioStreams } from "@runbooks/platform-node/mcp/stdio"
 import { describeFailure } from "./cliFailure.ts"
@@ -166,9 +167,12 @@ export const runCli = <R extends Registry>(
 ): Effect.Effect<
   ExitCode,
   never,
-  Command.Environment | FileSystem | Exclude<ServicesOf<R>, Scope.Scope>
+  Command.Environment | FileSystem | BoilerplateRenderer | Exclude<ServicesOf<R>, Scope.Scope>
 > => {
-  const cli = makeCli<CommandFailed | NotBuilt, FileSystem | Exclude<ServicesOf<R>, Scope.Scope>>({
+  const cli = makeCli<
+    CommandFailed | NotBuilt,
+    FileSystem | BoilerplateRenderer | Exclude<ServicesOf<R>, Scope.Scope>
+  >({
     open: notBuilt("open", "phase 3, with the app frame"),
     mcp: (args) =>
       Effect.flatMap(

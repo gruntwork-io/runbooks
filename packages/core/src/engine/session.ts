@@ -41,6 +41,7 @@ import path from "node:path"
 import type { Duration } from "effect"
 import {
   Cause,
+  Clock,
   DateTime,
   Effect,
   Equal,
@@ -111,6 +112,7 @@ import {
 import { markdownTree } from "../document/markdown.ts"
 import { nearest } from "../document/nearest.ts"
 import { onlyShows, SHOWN_SHARED_PROPS, startParse } from "../document/parse.ts"
+import { outputsRead, templateReferences } from "../document/templateReferences.ts"
 import { valueAt } from "../document/valueTemplate.ts"
 import { maskOutput } from "../domain/exec/outputValues.ts"
 import { conditionHolds, enclosingConditions } from "../document/showCondition.ts"
@@ -140,6 +142,7 @@ import {
   LIMITS,
   type Origin,
   type OutputView,
+  type PreviewView,
   type PreviousFinished,
   type Refusal,
   RunId,
@@ -200,6 +203,12 @@ import {
 import { filesOnDiskOf, sameFiles } from "./filesOnDisk.ts"
 import { folderDepth, type FolderRequest } from "./folders.ts"
 import { type Held, hold, redacted, reveal, visible } from "./held.ts"
+import {
+  type PreviewRequest,
+  previewVariables,
+  type RenderPreview,
+  renderPreview,
+} from "./preview.ts"
 import type { Copied, CopyFailed, RunFiles, RunWrote } from "./runFiles.ts"
 import type { RunRoots } from "./roots.ts"
 import {
@@ -271,6 +280,12 @@ export interface Runner {
   readonly openProvider: OpenProvider
   /** Lists a form's folders for its view (`listFolders`): a read, which no machine effect names. */
   readonly listFolders: (request: FolderRequest) => Effect.Effect<ReadonlyArray<FolderLevel>>
+  /**
+   * Renders a block's preview (`preview` in the block contract): the
+   * template's own code, which writes no file, starts no process and reads
+   * no environment, so no machine effect names it either.
+   */
+  readonly renderPreview: RenderPreview
 }
 
 /** Whether the person trusts the session. Only a trusted one can run a block. */
@@ -1391,6 +1406,15 @@ export const makeSession = Effect.fnUntraced(function* (options: {
    * as a key: a listing that comes back for another is stale, and dropped.
    */
   const foldersAsked = new Map<number, { readonly key: string; readonly request: FolderRequest }>()
+  /** Each block's preview as it shows now (`ShownView.preview`), by block index. */
+  const previews = new Map<number, PreviewView>()
+  /**
+   * What each block's preview last asked to render, by block index, with its
+   * request as a key: a render that ends for another is stale, and dropped.
+   */
+  const previewAsked = new Map<number, { readonly key: string; readonly request: PreviewRequest }>()
+  /** When each block's latest render started, in milliseconds: the next starts `previewEveryMillis` after. */
+  const previewStarts = new Map<number, number>()
   /** Why the session holds back the runbook on disk, refused or unread, until a reload takes one. */
   let refused: Exclude<ReloadHeld, { readonly _tag: "Running" }> | undefined
   /** A reload that waits for the blocks running to end: the session takes it once none runs. */
@@ -1419,6 +1443,13 @@ export const makeSession = Effect.fnUntraced(function* (options: {
    */
   const listings = yield* Scope.provide(FiberMap.make<number>(), scope)
   const startListing = yield* FiberMap.runtime(listings)()
+  /**
+   * Each preview's render while it runs or waits its turn, by block index:
+   * one at most, as a newer one interrupts it (latest wins), and the
+   * scope's close ends them all.
+   */
+  const renders = yield* Scope.provide(FiberMap.make<number>(), scope)
+  const startRender = yield* FiberMap.runtime(renders)()
   const lock = yield* Semaphore.make(1)
   /** Wakes `events` and `waitForBlock` readers. Each keeps one pending wake at most. */
   const changed = yield* PubSub.sliding<void>(1)
@@ -1774,13 +1805,23 @@ export const makeSession = Effect.fnUntraced(function* (options: {
    * own, the last with the field, as for its values. An input that no form
    * it reads has holds nothing: its run fails, naming it.
    */
-  const emptyInputsOf = (slot: Slot): ReadonlyArray<Blocker> => {
-    const formAt = formReaderOf(slot.node.class)
-    const lastFirst = [...slot.reads, slot].reverse().flatMap((read) => {
+  const emptyInputsOf = (slot: Slot): ReadonlyArray<Blocker> =>
+    emptyInputsIn([...slot.reads, slot], slot.node.inputs, formReaderOf(slot.node.class))
+
+  /**
+   * Each of `inputs` that has no value yet, with the form it waits on: of
+   * the forms `reads` names, the last with the field, as for values.
+   */
+  const emptyInputsIn = (
+    reads: ReadonlyArray<{ readonly index: number; readonly id: BlockId }>,
+    inputs: ReadonlyArray<string>,
+    formAt: (index: number) => Form | undefined,
+  ): ReadonlyArray<Blocker> => {
+    const lastFirst = [...reads].reverse().flatMap((read) => {
       const form = formAt(read.index)
       return form === undefined ? [] : [{ block: read.id, form }]
     })
-    return slot.node.inputs.flatMap((input) => {
+    return inputs.flatMap((input) => {
       for (const { block, form } of lastFirst) {
         switch (inputIn(form, input)) {
           case "absent":
@@ -1999,17 +2040,19 @@ export const makeSession = Effect.fnUntraced(function* (options: {
     const shows = showingOf(node)
     const values = viewValuesFor(node)
     const hidden = mayHide(node) ? hiddenAt(node.index) : undefined
+    const preview = previews.get(node.index)
     const reads =
       (title !== undefined && holdsReference(title)) ||
       (description !== undefined && holdsReference(description)) ||
       (shows !== undefined && jsonHoldsReference(shows.showing))
     if (!reads)
-      return values === undefined && hidden === undefined
+      return values === undefined && hidden === undefined && preview === undefined
         ? undefined
         : {
             index: node.index,
             ...(values === undefined ? {} : { values }),
             ...(hidden === true ? { hidden } : {}),
+            ...(preview === undefined ? {} : { preview }),
           }
     const sources = fillSourcesOf(node)
     // Props their schema refuses filled show as written, their trees too.
@@ -2034,6 +2077,7 @@ export const makeSession = Effect.fnUntraced(function* (options: {
       ...(markdown === undefined ? {} : { markdown }),
       ...(values === undefined ? {} : { values }),
       ...(hidden === true ? { hidden } : {}),
+      ...(preview === undefined ? {} : { preview }),
     }
   }
 
@@ -2458,6 +2502,129 @@ export const makeSession = Effect.fnUntraced(function* (options: {
     })
 
   /**
+   * What `node`'s preview is short of a render (`preview` in the block
+   * contract): none outside a trusted session, for a block that declares
+   * none, or one with configuration errors; `Waiting` while a field its
+   * file or template reads is empty, or a block whose outputs they read is
+   * not done; else what to render.
+   * What it reads holds nothing else up: it is no edge.
+   */
+  const previewOf = (
+    node: BlockNode,
+  ): PreviewView | { readonly _tag: "Render"; readonly request: PreviewRequest } | undefined => {
+    if (trust._tag === "Untrusted" || node.errors.length > 0) return undefined
+    const block = blockOf(node, registry)
+    if ((block.class !== "display" && block.class !== "task") || block.preview === undefined)
+      return undefined
+    const { file: name, template } = block.preview(node.props)
+    const file = fill(name, fillSourcesOf(node)).value
+    const reads = [
+      ...inputsReadBy(node, blockIndices),
+      ...(node.id === undefined ? [] : [{ index: node.index, id: node.id }]),
+    ]
+    const inputs = new Set(
+      [name, template].flatMap((text) =>
+        templateReferences(text).flatMap((ref) => (ref._tag === "Input" ? [ref.path] : [])),
+      ),
+    )
+    const outputs = new Map<string, ReadonlyMap<string, Held<string>>>()
+    const unpublished = new Set<BlockId>()
+    for (const read of outputsRead(name, template)) {
+      const slot = slots.find((candidate) => candidate.id === read.block)
+      const given = slot === undefined ? undefined : outputsAsRead(slot, readFormAt)
+      if (given === undefined) {
+        unpublished.add(read.block)
+        continue
+      }
+      const held = given.get(read.key)
+      if (held !== undefined)
+        outputs.set(read.block, new Map([...(outputs.get(read.block) ?? []), [read.key, held]]))
+    }
+    const by: ReadonlyArray<Blocker> = [
+      ...emptyInputsIn(reads, Array.from(inputs), readFormAt),
+      ...Array.from(unpublished, (target): Blocker => ({
+        _tag: "WaitingFor",
+        block: target,
+        capability: "run",
+      })),
+    ]
+    if (by.length > 0) return { _tag: "Waiting", file, by }
+    const values = new Map<string, Held<FieldValue>>()
+    for (const index of valueSourcesOf(node)) {
+      const form = readFormAt(index)
+      if (form !== undefined) for (const [key, held] of heldValuesOf(form)) values.set(key, held)
+    }
+    return {
+      _tag: "Render",
+      request: { file, template, variables: previewVariables(values, outputs) },
+    }
+  }
+
+  /**
+   * The previews whose render starts over, in the caller's step: each whose
+   * request (`previewOf`) changed since it last asked, and each with a
+   * render running that it asks for no more. Each other preview takes what
+   * `previewOf` says: none or `Waiting`. One that asks again
+   * keeps what it shows until its render ends, unless it shows none yet.
+   */
+  const previewsToRender = (): ReadonlyArray<number> => {
+    for (const index of previews.keys())
+      if (index >= document.blocks.length) {
+        previews.delete(index)
+        previewAsked.delete(index)
+      }
+    const asking = document.blocks.flatMap((node) => {
+      const now = previewOf(node)
+      if (now === undefined || now._tag !== "Render") {
+        previewAsked.delete(node.index)
+        if (now === undefined) previews.delete(node.index)
+        else previews.set(node.index, now)
+        return []
+      }
+      const key = JSON.stringify(now.request)
+      if (key === previewAsked.get(node.index)?.key) return []
+      previewAsked.set(node.index, { key, request: now.request })
+      const before = previews.get(node.index)
+      if (before === undefined || before._tag === "Waiting")
+        previews.set(node.index, { _tag: "Rendering", file: now.request.file })
+      return [node.index]
+    })
+    // Once the session is closing, its scope's close ends every render, and
+    // a closed FiberMap cannot be iterated: its iterator throws.
+    const unasked = closing
+      ? []
+      : Array.from(renders, ([index]) => index).filter((index) => !previewAsked.has(index))
+    return [...asking, ...unasked]
+  }
+
+  /**
+   * Renders the preview the block at `index` asks for when its turn comes,
+   * `previewEveryMillis` after its last render started, and takes it if it
+   * still asks for it when the render ends: a newer request interrupts this
+   * one (`startRender`), waiting or rendering. What it renders is read at
+   * its start, so the last to start renders what the block asks for last.
+   */
+  const renderPreviewFor = (index: number): Effect.Effect<void> =>
+    Effect.suspend(() => {
+      const asked = previewAsked.get(index)
+      if (asked === undefined || trust._tag === "Untrusted") return Effect.void
+      const render: RenderPreview = trust.runner.renderPreview
+      return Effect.gen(function* () {
+        const last = previewStarts.get(index)
+        const wait =
+          last === undefined
+            ? 0
+            : last + LIMITS.previewEveryMillis - (yield* Clock.currentTimeMillis)
+        if (wait > 0) yield* Effect.sleep(wait)
+        previewStarts.set(index, yield* Clock.currentTimeMillis)
+        const view = yield* renderPreview(render, asked.request)
+        yield* update(() => {
+          if (previewAsked.get(index)?.key === asked.key) previews.set(index, view)
+        })
+      })
+    })
+
+  /**
    * Applies `change` and logs the events it emits; logs each form's and
    * credential block's outputs that moved; starts the lifecycle of each
    * credential block that nothing blocks now; then withdraws each approval
@@ -2493,6 +2660,7 @@ export const makeSession = Effect.fnUntraced(function* (options: {
         const restarted = restarts(emit)
         const started = credentials.enter(startWith, emit)
         const relist = foldersToList(emit)
+        const rerender = previewsToRender()
         events.push(
           ...inOnePass(() => [
             ...approvalChanges(),
@@ -2504,7 +2672,15 @@ export const makeSession = Effect.fnUntraced(function* (options: {
           ]),
         )
         if (closed)
-          return { result, logged: false, started, restarted, relist: [], last: lastLogged() }
+          return {
+            result,
+            logged: false,
+            started,
+            restarted,
+            relist: [],
+            rerender: [],
+            last: lastLogged(),
+          }
         const first = log.end()
         log.push(events.map((event, i) => ({ session: id, sequence: first + i, at, event })))
         return {
@@ -2513,6 +2689,7 @@ export const makeSession = Effect.fnUntraced(function* (options: {
           started,
           restarted,
           relist,
+          rerender,
           last: lastLogged(),
         }
       }),
@@ -2548,6 +2725,12 @@ export const makeSession = Effect.fnUntraced(function* (options: {
       Effect.tap(({ relist }) =>
         Effect.sync(() => {
           for (const index of relist) startListing(index, listFoldersFor(index))
+        }),
+      ),
+      // Each preview's render starts over, interrupting the one before.
+      Effect.tap(({ rerender }) =>
+        Effect.sync(() => {
+          for (const index of rerender) startRender(index, renderPreviewFor(index))
         }),
       ),
       Effect.map(({ result, last }) => ({ result, ...last })),

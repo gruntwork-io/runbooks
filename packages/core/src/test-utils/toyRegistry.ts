@@ -109,6 +109,7 @@ const snippet = defineDisplay({
   runbookFiles: () => [],
   provides: [],
   effects: [],
+  preview: (p) => ({ file: p.file ?? "snippet.txt", template: p.text }),
 })
 
 /**
@@ -129,6 +130,7 @@ const render = defineTask({
   run: () => Stream.empty,
   instruction: (p) => [{ kind: "code", language: "text", code: p.template }],
   plugins: [],
+  preview: (p) => ({ file: p.file, template: p.template }),
 })
 
 const RunProps = Schema.Struct({

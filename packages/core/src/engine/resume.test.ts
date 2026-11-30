@@ -54,6 +54,7 @@ import {
 } from "../test-utils/TestSessionDatabase.ts"
 import { testSessionStore } from "../test-utils/TestSessionStore.ts"
 import { testSettingsStore } from "../test-utils/TestSettingsFile.ts"
+import { makeTestBoilerplate } from "../test-utils/TestLayer.ts"
 import { TOY_REGISTRY } from "../test-utils/toyRegistry.ts"
 import { Engine } from "./engine.ts"
 import { Caller, type EventEnvelope } from "./protocol.ts"
@@ -169,6 +170,7 @@ const start = <A, E>(
       ),
       Effect.provide(testCredentialProviders(providers, calls)),
       Effect.provide(testSettingsStore()),
+      Effect.provide(makeTestBoilerplate()),
       Effect.provide(testSessionStore({ database: on.database, cipher })),
       Effect.provide(on.fileSystem),
       Effect.provideService(Caller, { origin: "person" }),

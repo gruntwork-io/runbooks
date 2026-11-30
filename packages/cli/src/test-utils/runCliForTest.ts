@@ -15,6 +15,7 @@ import { withInProcess } from "@runbooks/core/credential/inProcess"
 import type { CredentialProviders } from "@runbooks/core/credential/provider"
 import { faceValueGitCredentialProvider } from "@runbooks/core/domain/gitAuth/live"
 import { FileSystem as RunbooksFileSystem } from "@runbooks/core/services/FileSystem"
+import { makeTestBoilerplate } from "@runbooks/core/test-utils/TestLayer"
 import { NodeFileSystemLive } from "@runbooks/platform-node/layers/NodeFileSystem"
 import { type ExitCode, runCli } from "../cli.ts"
 import { NoCredentialProviders } from "../testIsolation.ts"
@@ -100,7 +101,14 @@ export async function runCliForTest(
         output: new Writable({ write: (_chunk, _encoding, done) => done() }),
       },
     }).pipe(
-      Effect.provide(Layer.merge(parserLayer, options.fileSystem ?? NodeFileSystemLive)),
+      Effect.provide(
+        Layer.mergeAll(
+          parserLayer,
+          options.fileSystem ?? NodeFileSystemLive,
+          // A preview gives each template as written: these runs show none.
+          makeTestBoilerplate(),
+        ),
+      ),
       Effect.provideService(Console.Console, console),
     ),
   )

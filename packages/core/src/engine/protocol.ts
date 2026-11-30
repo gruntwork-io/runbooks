@@ -144,6 +144,16 @@ export const LIMITS = {
   maxFolderLevels: 32,
   /** The folders one level sends, the first in its order: `FolderLevel.truncated` says it held more. */
   maxFoldersPerLevel: 1_000,
+  /**
+   * The characters of a preview's template, and of its text (`PreviewView`):
+   * 256 KB, counted in characters as the protocol's other bounds are. A
+   * longer template is not rendered; a longer text is cut, saying so.
+   */
+  maxPreviewChars: 262_144,
+  /** How long one preview's render may take: one that takes longer is stopped. */
+  previewTimeLimitMillis: 2_000,
+  /** The least time between two renders of one block's preview: four a second at most. */
+  previewEveryMillis: 250,
 } as const
 
 const LogLimit = Schema.Int.check(
@@ -526,6 +536,37 @@ export type BlockView = typeof BlockView.Type
 export const MarkdownTrees = Schema.Record(Schema.String, TreeNode)
 export type MarkdownTrees = typeof MarkdownTrees.Type
 
+const PreviewText = Schema.String.check(Schema.isMaxLength(LIMITS.maxPreviewChars))
+
+/**
+ * The file a display or task block shows rendered before a run (`preview`
+ * in the block contract), as the engine last rendered it. `file` is its
+ * name, filled as the text a block shows is. A sensitive value in either
+ * is `<redacted>`.
+ */
+export const PreviewView = Schema.Union([
+  /** A field it reads is empty, or a block whose outputs it reads is not done: it renders once none is. */
+  Schema.TaggedStruct("Waiting", { file: Schema.String, by: Schema.Array(Blocker) }),
+  /** Its first render since it last waited, or since the session was trusted, is under way. */
+  Schema.TaggedStruct("Rendering", { file: Schema.String }),
+  /**
+   * The text. One over `LIMITS.maxPreviewChars` is cut there, and `cut`
+   * says how many characters it left out.
+   */
+  Schema.TaggedStruct("Rendered", {
+    file: Schema.String,
+    text: PreviewText,
+    cut: Schema.optionalKey(Schema.Int.check(Schema.isGreaterThan(0))),
+  }),
+  /** The template could not be rendered: boilerplate's message, which holds no sensitive value. */
+  Schema.TaggedStruct("Failed", { file: Schema.String, message: PreviewText }),
+  /** The render took over `LIMITS.previewTimeLimitMillis`, and was stopped. */
+  Schema.TaggedStruct("TookTooLong", { file: Schema.String }),
+  /** The template is over `LIMITS.maxPreviewChars`, so it is not rendered. */
+  Schema.TaggedStruct("TooLarge", { file: Schema.String }),
+])
+export type PreviewView = typeof PreviewView.Type
+
 /**
  * What a block shows, its text filled from what it reads now, as the
  * block contract's Filling says (blocks/core/contract.ts): references,
@@ -542,7 +583,8 @@ export type MarkdownTrees = typeof MarkdownTrees.Type
  * a display block whose props do, or a block whose shown props do
  * (`ShownProps` in the block contract), or one whose view is sent its
  * forms' values (`values`), or one that has a show condition or is
- * written inside a block that has one (`hidden`). Any other block shows
+ * written inside a block that has one (`hidden`), or, in a trusted
+ * session, one that previews a file (`preview`). Any other block shows
  * them as `DocumentBlock` has them, which never changes while the
  * document doesn't.
  */
@@ -586,6 +628,12 @@ export const ShownView = Schema.Struct({
    * task can't be started (`Refusal`'s `Hidden`). Absent: it shows.
    */
   hidden: Schema.optionalKey(Schema.Literal(true)),
+  /**
+   * The file the block previews (`PreviewView`), for a block that declares
+   * `preview`, without configuration errors, in a trusted session: before
+   * trust a render could run the template's code, so there is none.
+   */
+  preview: Schema.optionalKey(PreviewView),
 }).check(
   Schema.makeFilter((shown: { readonly props?: unknown; readonly markdown?: unknown }) =>
     shown.markdown === undefined || shown.props !== undefined

@@ -14,6 +14,7 @@ import { testFileSystem } from "../test-utils/TestFileSystem.ts"
 import { type Hold, makeHold } from "../test-utils/TestSessionDatabase.ts"
 import { testSessionStore } from "../test-utils/TestSessionStore.ts"
 import { testSettingsStore } from "../test-utils/TestSettingsFile.ts"
+import { makeTestBoilerplate } from "../test-utils/TestLayer.ts"
 import { TOY_REGISTRY } from "../test-utils/toyRegistry.ts"
 import { Engine } from "./engine.ts"
 import { Caller } from "./protocol.ts"
@@ -107,6 +108,7 @@ const withEngine = <A, E>(
       ),
       Effect.provide(testCredentialProviders({}, [])),
       Effect.provide(testSettingsStore()),
+      Effect.provide(makeTestBoilerplate()),
       Effect.provide(testSessionStore()),
       Effect.provide(
         Layer.succeed(FileSystem, testFileSystem({ [RUNBOOK]: runbook, ...files }, ["/rb"])),

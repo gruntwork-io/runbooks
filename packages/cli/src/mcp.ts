@@ -26,6 +26,7 @@ import type { Registry, ServicesOf } from "@runbooks/blocks-core/registry"
 import type { CredentialProviders } from "@runbooks/core/credential/provider"
 import { serveEngine } from "@runbooks/core/handlers"
 import { makeInProcessClient } from "@runbooks/core/inProcess"
+import type { BoilerplateRenderer } from "@runbooks/core/services/BoilerplateRenderer"
 import { FileSystem } from "@runbooks/core/services/FileSystem"
 import { NoSavedSessions } from "@runbooks/core/sessionStore"
 import { defaultAppUserData, serveAppOnStdio } from "@runbooks/platform-node/mcp/forward"
@@ -51,7 +52,10 @@ export interface McpOptions<R extends Registry> {
   readonly stdio: StdioStreams
 }
 
-type Services<R extends Registry> = FileSystem | Exclude<ServicesOf<R>, Scope.Scope>
+type Services<R extends Registry> =
+  | FileSystem
+  | BoilerplateRenderer
+  | Exclude<ServicesOf<R>, Scope.Scope>
 
 /** Why the command could not start: the lines it writes to stderr. */
 class NotStarted extends Data.TaggedError("NotStarted")<{

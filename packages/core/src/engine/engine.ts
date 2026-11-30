@@ -18,6 +18,7 @@ import { CredentialProviders } from "../credential/provider.ts"
 import { prepareStateDir } from "../credential/stateDir.ts"
 import { type FileFact, readRunbookFile } from "../document/files.ts"
 import { loadRunbook } from "../document/load.ts"
+import { BoilerplateRenderer } from "../services/BoilerplateRenderer.ts"
 import { FileSystem } from "../services/FileSystem.ts"
 import {
   AbsolutePath,
@@ -215,6 +216,7 @@ export class Engine extends Context.Service<Engine, EngineShape>()("@runbooks/co
     | CredentialProviders
     | SettingsStore
     | SessionStore
+    | BoilerplateRenderer
     | Exclude<ServicesOf<R>, Scope.Scope>
   > =>
     Layer.effect(
@@ -225,6 +227,7 @@ export class Engine extends Context.Service<Engine, EngineShape>()("@runbooks/co
         const settings = yield* SettingsStore
         const store = yield* SessionStore
         const files = yield* FileSystem
+        const renderer = yield* BoilerplateRenderer
         for (const expired of yield* store.expired) {
           const deleted = yield* Effect.forEach(
             [path.join(workingFolders, expired), path.join(stateFolders, expired)],
@@ -294,6 +297,7 @@ export class Engine extends Context.Service<Engine, EngineShape>()("@runbooks/co
               providers.open(provider, config),
             ),
           listFolders: (request) => Effect.provideContext(listFolders(request), fileSystem),
+          renderPreview: (template, variables) => renderer.renderFileStrict(template, variables),
         }
         const sessions = new Map<SessionId, Session>()
         /** Who opened each open session: an agent closes only one an agent opened. */
