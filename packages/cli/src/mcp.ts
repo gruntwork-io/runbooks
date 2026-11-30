@@ -18,7 +18,8 @@
  *   command ends.
  * - Nothing but the protocol goes to stdout.
  * - It ends when the agent closes stdin, or at the first Ctrl-C or SIGTERM,
- *   which stops what still runs.
+ *   which stops what still runs. A message over 4 MiB closes the
+ *   connection, and it ends with `messageTooLarge`.
  */
 import path from "node:path"
 import { Cause, Console, Data, Effect, Layer, type Scope } from "effect"
@@ -31,7 +32,7 @@ import type { GitClient } from "@runbooks/core/services/GitClient"
 import { FileSystem } from "@runbooks/core/services/FileSystem"
 import { NoSavedSessions } from "@runbooks/core/sessionStore"
 import { defaultAppUserData, serveAppOnStdio } from "@runbooks/platform-node/mcp/forward"
-import { serveOnStdio, type StdioStreams } from "@runbooks/platform-node/mcp/stdio"
+import { serveOnStdio, type StdioEnd, type StdioStreams } from "@runbooks/platform-node/mcp/stdio"
 import { describeFailure } from "./cliFailure.ts"
 import { problemLines, shownPath } from "./configProblems.ts"
 import type { McpArgs } from "./contract.ts"
@@ -65,6 +66,24 @@ class NotStarted extends Data.TaggedError("NotStarted")<{
 }> {}
 
 const notStarted = (...lines: ReadonlyArray<string>) => Effect.fail(new NotStarted({ lines }))
+
+/**
+ * How `runbooks mcp` ended: `served` until the agent closed stdin or
+ * Ctrl-C; `messageTooLarge`, its connection closed on a message over
+ * 4 MiB; `failed`, with why on stderr, when it could not start or the
+ * engine failed.
+ */
+export type McpEnd = "served" | "messageTooLarge" | "failed"
+
+/** Serves until `serving` ends or the first Ctrl-C, and gives how it ended. */
+const servedUntil = (
+  serving: Effect.Effect<StdioEnd>,
+  interrupted: Effect.Effect<void>,
+): Effect.Effect<McpEnd> =>
+  Effect.raceFirst(
+    Effect.map(serving, (end) => (end === "inputClosed" ? "served" : end)),
+    Effect.as(interrupted, "served" as const),
+  )
 
 /** The engine, over `folder`, with no settings file and no saved sessions. */
 const engineFor = <R extends Registry>(options: McpOptions<R>, folder: string) =>
@@ -123,22 +142,17 @@ const forwardToApp = <R extends Registry>(args: McpArgs, options: McpOptions<R>)
         ? path.resolve(options.cwd, args.userDataDir.value)
         : defaultAppUserData(options.env)
     yield* Console.error(`Serving the Runbooks MCP tools on stdio, for the app in ${userData}.`)
-    yield* Effect.raceFirst(
+    return yield* servedUntil(
       serveAppOnStdio(userData, options.appVersion, options.stdio),
       options.interrupted,
     )
-    return true
   })
 
-/**
- * Runs `runbooks mcp`. True when it served until the agent closed stdin or
- * Ctrl-C; false, with why on stderr, when it could not start or the engine
- * failed.
- */
+/** Runs `runbooks mcp`, and gives how it ended. */
 export const mcp = <R extends Registry>(
   args: McpArgs,
   options: McpOptions<R>,
-): Effect.Effect<boolean, never, Services<R>> =>
+): Effect.Effect<McpEnd, never, Services<R>> =>
   Effect.gen(function* () {
     if (args.app)
       return args.runbooks.length > 0
@@ -165,18 +179,17 @@ export const mcp = <R extends Registry>(
         fs.rm(serving ? path.join(folder, "state") : folder, { recursive: true, force: true }),
       ),
     )
-    yield* Effect.gen(function* () {
+    return yield* Effect.gen(function* () {
       yield* openTrusted(runbooks, options)
       const agent = yield* makeInProcessClient("agent")
       serving = true
       yield* Console.error(`Working folders, kept: ${path.join(folder, "working")}`)
       yield* Console.error("Serving the Runbooks MCP tools on stdio.")
-      yield* Effect.raceFirst(
+      return yield* servedUntil(
         serveOnStdio(agent, options.appVersion, options.stdio),
         options.interrupted,
       )
     }).pipe(Effect.provide(engineFor(options, folder)))
-    return true
   }).pipe(
     Effect.scoped,
     Effect.catchCause((cause) => {
@@ -187,7 +200,7 @@ export const mcp = <R extends Registry>(
           : [`runbooks mcp stopped: ${Cause.pretty(cause)}`]
       return Effect.as(
         Effect.forEach(lines, (line) => Console.error(line)),
-        false,
+        "failed" as const,
       )
     }),
   )

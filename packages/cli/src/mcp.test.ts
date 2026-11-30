@@ -11,6 +11,7 @@ import type { EngineClient, SettingsView } from "@runbooks/core/protocol"
 import { DEFAULT_SETTINGS } from "@runbooks/core/settings"
 import { ENDPOINT_FILE } from "@runbooks/platform-node/mcp/contract"
 import { listen } from "@runbooks/platform-node/mcp/listener"
+import { EXIT } from "./contract.ts"
 import { runCliForTest, tempFolder } from "./test-utils/runCliForTest.ts"
 
 // `runbooks mcp` as an agent's host starts it: the binary, over the
@@ -104,12 +105,22 @@ describe("runbooks mcp, headless", () => {
     expect(ran.stderr).toContain(`Working folders, kept: ${path.join(home, made ?? "", "working")}`)
   })
 
-  it("closes the connection on a message over 4 MiB, saying so on stderr", () => {
-    const ran = mcpWith(["headless"], `${"x".repeat(4 * 1024 * 1024 + 1)}\n`)
-    expect(ran.stderr).toContain(
-      "MCP over stdio: ReadBuffer exceeded maximum size of 4194304 bytes",
-    )
+  // #770's review: it ended with 0 here, as on a closed stdin.
+  it("closes the connection on a message over 4 MiB, saying so on stderr, and exits with messageTooLarge", () => {
+    for (const argv of [["headless"], ["--app"]]) {
+      const ran = mcpWith(argv, `${"x".repeat(4 * 1024 * 1024 + 1)}\n`)
+      expect(ran.stderr).toContain(
+        "MCP over stdio: ReadBuffer exceeded maximum size of 4194304 bytes",
+      )
+      expect(ran.stdout).toBe("")
+      expect({ argv, status: ran.status }).toEqual({ argv, status: EXIT.messageTooLarge })
+    }
+  })
+
+  it("with --app, ends with 0 when the agent closes stdin", () => {
+    const ran = mcpWith(["--app"], "")
     expect(ran.stdout).toBe("")
+    expect(ran.status).toBe(EXIT.success)
   })
 
   it("holds no secret in any tool's result: a sensitive field's default and value, and a key typed into AwsAuth", async () => {

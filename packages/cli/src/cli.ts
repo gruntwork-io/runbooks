@@ -37,7 +37,7 @@ import type { FileSystem } from "@runbooks/core/services/FileSystem"
 import type { StdioStreams } from "@runbooks/platform-node/mcp/stdio"
 import { describeFailure } from "./cliFailure.ts"
 import { type CliFailure, EXIT, makeCli, TestReport, ValidateReport } from "./contract.ts"
-import { mcp } from "./mcp.ts"
+import { mcp, type McpEnd } from "./mcp.ts"
 import { test } from "./testCommand.ts"
 import { validate } from "./validate.ts"
 
@@ -87,6 +87,21 @@ const notBuilt = (command: string, instead: string) => () =>
   Effect.fail(new NotBuilt({ command, instead }))
 
 const failUnless = (passed: boolean) => (passed ? Effect.void : Effect.fail(new CommandFailed()))
+
+/** `runbooks mcp` closed its connection on a message over 4 MiB. */
+class McpMessageTooLarge extends Data.TaggedError("McpMessageTooLarge")<{}> {}
+
+/** How `runbooks mcp` ended, as the failure that gives its exit code. */
+const mcpEnded = (end: McpEnd): Effect.Effect<void, CommandFailed | McpMessageTooLarge> => {
+  switch (end) {
+    case "served":
+      return Effect.void
+    case "failed":
+      return Effect.fail(new CommandFailed())
+    case "messageTooLarge":
+      return Effect.fail(new McpMessageTooLarge())
+  }
+}
 
 /** Help a person asked for on stdout, anything else the parser presents on stderr. */
 const presenter: CliOutput.Presenter = {
@@ -213,14 +228,14 @@ export const runCli = <R extends Registry>(
   | Exclude<ServicesOf<R>, Scope.Scope>
 > => {
   const cli = makeCli<
-    CommandFailed | NotBuilt,
+    CommandFailed | McpMessageTooLarge | NotBuilt,
     FileSystem | BoilerplateRenderer | GitClient | Exclude<ServicesOf<R>, Scope.Scope>
   >({
     open: notBuilt("open", "start the Runbooks app with the runbook's path on its command line"),
     mcp: (args) =>
       Effect.flatMap(
         mcp(args, { ...options, credentialProviders: options.credentialProviders.mcp }),
-        failUnless,
+        mcpEnded,
       ),
     test: (args) => Effect.flatMap(testUntilInterrupted(args, options), failUnless),
     validate: (args) => Effect.flatMap(validate(args, options), failUnless),
@@ -229,6 +244,7 @@ export const runCli = <R extends Registry>(
     Effect.as<ExitCode>(EXIT.success),
     Effect.catchTags({
       CommandFailed: () => Effect.succeed(EXIT.failure),
+      McpMessageTooLarge: () => Effect.succeed(EXIT.messageTooLarge),
       NotBuilt: ({ command, instead }) =>
         Console.error(`runbooks ${command} is not built yet: ${instead}.`).pipe(
           Effect.as(EXIT.failure),
