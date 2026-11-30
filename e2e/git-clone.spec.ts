@@ -4,7 +4,8 @@
  * prompt, then run in the window as their runbook_test.yml runs them, with
  * a real git and no network: each repository is made in the session's
  * working folder by the runbook's own Commands. The trust prompt's words
- * for a GitClone; the form, its folded settings and Replace Existing; each
+ * for a GitClone; the form, its folded settings and Replace Existing; the
+ * run button's words for each source, and the buttons after a run; each
  * block's status, log and outputs as the window shows them; a block that
  * names the clone in `repository`; a local checkout; and the two folders
  * whose own config no git the block runs may obey.
@@ -22,7 +23,7 @@ const testdata = (name: string) =>
 const OUTPUT_NAMES = ["clone_path", "repo_owner", "repo_name", "org_id", "repo_id"]
 
 test.describe("GitClone in the window", () => {
-  test("runs end-to-end's clones with Clone: a clone, a block in it, Replace Existing, a sparse clone, a local checkout and a failed clone", async ({
+  test("runs end-to-end's clones with Clone, and its local checkout with Use This Repo: a clone, a block in it, Replace Existing, a sparse clone, a local checkout and a failed clone", async ({
     launch,
   }) => {
     const { page } = await launch({ args: [testdata("end-to-end")] })
@@ -68,6 +69,9 @@ test.describe("GitClone in the window", () => {
     await expect(clone.locator(".block-status")).toHaveText("Done")
     await expect(clone.getByLabel("Log")).toContainText("Cloning into")
     await expect(clone.getByLabel("Log")).toContainText("Clone complete: 3 files.")
+    // After a run: the run button again, and Reset, in place of today's Clone again.
+    await expect(clone.getByRole("button", { name: "Clone", exact: true })).toBeVisible()
+    await expect(clone.getByRole("button", { name: "Reset", exact: true })).toBeVisible()
     await expect(clone.getByLabel("Outputs").locator("dt")).toHaveText(OUTPUT_NAMES)
     await expect(clone.getByLabel("Outputs").locator("dd")).toHaveText([
       /\/infra$/,
