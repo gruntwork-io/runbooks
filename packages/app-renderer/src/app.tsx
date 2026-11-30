@@ -22,6 +22,7 @@ import {
 import { AgentAccess } from "./agentAccess/agentAccess.tsx"
 import { agentAccessOf } from "./agentAccess/control.ts"
 import { FollowingContext, followingOf } from "./following.ts"
+import { makeRunLogStore, RunLogContext } from "./logs/runLog.ts"
 import { catchUnlessInterrupted, failureLines } from "./defect.ts"
 import { FindBar } from "./find/findBar.tsx"
 import { FIND_IGNORE } from "./find/matches.ts"
@@ -153,10 +154,13 @@ function Followed({
   readonly settings: Settings
 }) {
   const [following] = useState(() => followingOf(engine, session.session, { document, settings }))
+  const [runLogs] = useState(() => makeRunLogStore(engine, session.session, following.live))
   useEffect(() => following.start(), [following])
   return (
     <FollowingContext value={following}>
-      <Runbook session={session} document={document} />
+      <RunLogContext value={runLogs}>
+        <Runbook session={session} document={document} />
+      </RunLogContext>
     </FollowingContext>
   )
 }
