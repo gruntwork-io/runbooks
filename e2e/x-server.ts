@@ -2,8 +2,9 @@
  * The run's global setup: before any spec launches the app, it checks that
  * the X server on DISPLAY keeps a connection it is still setting up when its
  * last running client leaves. Without an X server (macOS, Windows, or no
- * DISPLAY), or on a display that isn't local, it checks nothing; on one that
- * refuses its connection, it says so and checks nothing.
+ * DISPLAY), or on a display that isn't local, it checks nothing. When it
+ * can't connect (a stale or missing socket file) or the server refuses its
+ * connection, it says so and checks nothing.
  *
  * An X server started without `-noreset` resets when its last running client
  * leaves, and the reset closes each connection it has accepted and not yet
@@ -26,7 +27,9 @@ const REPLY_WITHIN = 5_000
 /**
  * How long the check waits, once A has left, for a reset to close B before
  * it sets B up. Set up sooner, B could run before the server acts on A
- * leaving, and then no reset follows.
+ * leaving, and then no reset follows. A server that keeps B, as CI's Xvfb
+ * with -noreset does, costs the run all of it: each Linux run under X
+ * starts about 1 s later.
  */
 const RESET_WITHIN = 1_000
 
@@ -39,6 +42,9 @@ const FAMILY_WILD = 65535
 
 type SetUp = "success" | "failed" | "authenticate" | "closed"
 
+/** A connection to the server's socket, or the error code its connect failed with. */
+type Connected = { readonly socket: net.Socket } | { readonly failed: string }
+
 export default async function checkXServer(): Promise<void> {
   const display = process.env.DISPLAY
   if (process.platform !== "linux" || display === undefined) return
@@ -48,19 +54,25 @@ export default async function checkXServer(): Promise<void> {
   const socketPath = `/tmp/.X11-unix/X${number}`
   const request = setupRequest(cookieFor(number))
 
-  // B is queued before A's setup is sent, so the server accepts B no later
-  // than the wait in which it reads A's setup: once A runs, B is accepted
-  // and not set up.
-  const a = await connect(socketPath)
-  const b = await connect(socketPath)
+  const skip = (reason: string) =>
+    console.warn(`Did not check the X server on DISPLAY=${display}: ${reason}.`)
+  const opened: net.Socket[] = []
   try {
+    // B is queued before A's setup is sent, so the server accepts B no later
+    // than the wait in which it reads A's setup: once A runs, B is accepted
+    // and not set up.
+    const connectedA = await connect(socketPath)
+    if ("failed" in connectedA)
+      return skip(`connecting to ${socketPath} failed with ${connectedA.failed}`)
+    const a = connectedA.socket
+    opened.push(a)
+    const connectedB = await connect(socketPath)
+    if ("failed" in connectedB)
+      return skip(`connecting to ${socketPath} failed with ${connectedB.failed}`)
+    const b = connectedB.socket
+    opened.push(b)
     const first = await setUp(a, request, display)
-    if (first !== "success") {
-      console.warn(
-        `Did not check the X server on DISPLAY=${display}: it answered the check's connection with "${first}".`,
-      )
-      return
-    }
+    if (first !== "success") return skip(`it answered the check's connection with "${first}"`)
     a.destroy()
     if (await closedWithin(b, RESET_WITHIN))
       throw new Error(
@@ -72,8 +84,7 @@ export default async function checkXServer(): Promise<void> {
         `The X server on DISPLAY=${display} answered a second connection with "${second}" after the first left.`,
       )
   } finally {
-    a.destroy()
-    b.destroy()
+    for (const socket of opened) socket.destroy()
   }
 }
 
@@ -120,16 +131,19 @@ function padded(bytes: Buffer): Buffer {
   return Buffer.concat([bytes, Buffer.alloc((4 - (bytes.length % 4)) % 4)])
 }
 
-function connect(socketPath: string): Promise<net.Socket> {
-  return new Promise((resolve, reject) => {
+/** Connects to `socketPath`: a stale socket file refuses (ECONNREFUSED), a missing one fails with ENOENT. */
+function connect(socketPath: string): Promise<Connected> {
+  return new Promise((resolve) => {
     const socket = net.createConnection(socketPath)
-    socket.once("error", reject)
+    const onError = (error: NodeJS.ErrnoException) =>
+      resolve({ failed: error.code ?? error.message })
+    socket.once("error", onError)
     socket.once("connect", () => {
-      socket.off("error", reject)
+      socket.off("error", onError)
       // A write to a connection the server closed fails with EPIPE; its
       // "close" event, which setUp and closedWithin read, follows.
       socket.on("error", () => {})
-      resolve(socket)
+      resolve({ socket })
     })
   })
 }
