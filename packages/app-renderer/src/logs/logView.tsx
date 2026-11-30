@@ -534,12 +534,19 @@ function RunLog({
   )
 }
 
-/** Download Logs, in the inline view's bar and the maximized one's. */
+/**
+ * Download Logs, in the inline view's bar and the maximized one's. A click
+ * on it while its menu fades out opens the menu again: Radix keeps the
+ * closing menu on the page until its animation ends, and the menu would
+ * take that click as one outside it and close again at once.
+ */
 function DownloadMenu({ onSave }: { readonly onSave: (format: LogFormat) => void }) {
+  const trigger = useRef<HTMLButtonElement>(null)
   return (
     <DropdownMenu modal={false}>
       <DropdownMenuTrigger asChild>
         <Button
+          ref={trigger}
           type="button"
           variant="ghost"
           size="sm"
@@ -550,7 +557,14 @@ function DownloadMenu({ onSave }: { readonly onSave: (format: LogFormat) => void
           <ChevronDown className="size-3" aria-hidden="true" />
         </Button>
       </DropdownMenuTrigger>
-      <DropdownMenuContent align="end">
+      <DropdownMenuContent
+        align="end"
+        onPointerDownOutside={(event) => {
+          // The trigger opens and closes the menu itself.
+          if (event.target instanceof Node && trigger.current?.contains(event.target))
+            event.preventDefault()
+        }}
+      >
         <DropdownMenuItem onSelect={() => onSave("raw")}>Raw Logs (.log)</DropdownMenuItem>
         <DropdownMenuItem onSelect={() => onSave("json")}>Structured Logs (.json)</DropdownMenuItem>
       </DropdownMenuContent>
