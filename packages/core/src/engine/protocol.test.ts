@@ -82,6 +82,8 @@ import {
   UnknownSequence,
   UnknownSession,
   WaitForBlock,
+  WINDOW_COMMANDS,
+  WindowCommandSent,
   type WatchMode,
 } from "./protocol.ts"
 
@@ -1959,6 +1961,25 @@ describe("engine protocol", () => {
     expect(wire.event).toEqual({ _tag: "SessionRenamed", name: "prod-deploy" })
     expect(Schema.decodeUnknownSync(json)(wire)).toEqual(envelope)
     expect(PERSON_ONLY).toContain("RenameSession")
+  })
+
+  it("names each window command main sends the page, File > Reset Session's among them, through JSON", () => {
+    expect(WINDOW_COMMANDS).toEqual([
+      "find",
+      "findNext",
+      "findPrevious",
+      "commandPalette",
+      "openFromUrl",
+      "switchSession",
+      "renameSession",
+      "resetSession",
+      "preferences",
+      "customCa",
+    ])
+    const sent = Schema.toCodecJson(WindowCommandSent)
+    const wire = JSON.parse(JSON.stringify(Schema.encodeSync(sent)({ command: "resetSession" })))
+    expect(wire).toEqual({ command: "resetSession" })
+    expect(Schema.decodeUnknownSync(sent)(wire)).toEqual({ command: "resetSession" })
   })
 
   it("says when a resumed session was finished, if it was, through JSON", () => {

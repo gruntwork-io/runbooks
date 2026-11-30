@@ -2636,6 +2636,7 @@ export const WINDOW_COMMANDS = [
   "openFromUrl",
   "switchSession",
   "renameSession",
+  "resetSession",
   "preferences",
   "customCa",
 ] as const
