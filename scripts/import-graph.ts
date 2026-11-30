@@ -61,6 +61,17 @@ function resolveAlias(root: string, paths: Paths, spec: string): string | undefi
 
 const LOADERS = { ".ts": "ts", ".tsx": "tsx", ".js": "js" } as const
 
+/**
+ * Whether the graph reads `file` as code: a `.ts`, `.tsx` or `.js` file, or
+ * one with no extension, as a `#!` entry may be. Any other, as a
+ * `with { type: "text" }` import names (cli-launcher/runbooks.sh), imports
+ * nothing.
+ */
+export const readsAsCode = (file: string): boolean => {
+  const extension = path.extname(file)
+  return extension === "" || extension in LOADERS
+}
+
 /** The file a relative import's resolved path names: a `.js` file, else the `.ts` or `.tsx` beside it. */
 function fileOf(target: string): string {
   if (!target.endsWith(".js") || existsSync(target)) return target
@@ -90,13 +101,14 @@ const STRING_OR_COMMENT =
  * `typeOnly`, what the type forms name that Bun's scan does not, read from
  * its text without comments. A `#!` first line, as the CLI's entry has, is
  * Bun's to run the file with; the scanner refuses it, so it is dropped
- * first.
+ * first. A file that is not code (`readsAsCode`) imports nothing.
  */
 function importsOf(
   file: string,
   staticOnly: boolean,
   types: boolean,
 ): { readonly loads: ReadonlyArray<string>; readonly typeOnly: ReadonlyArray<string> } {
+  if (!readsAsCode(file)) return { loads: [], typeOnly: [] }
   const loader = LOADERS[path.extname(file) as keyof typeof LOADERS] ?? "ts"
   const text = readFileSync(file, "utf8").replace(/^#!.*/, "")
   const scanned = new Bun.Transpiler({ loader }).scanImports(text)
