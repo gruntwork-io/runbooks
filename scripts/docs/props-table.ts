@@ -39,6 +39,7 @@ export type PropsProblem =
   | { readonly kind: "notAStruct"; readonly tag: string }
   | { readonly kind: "noDescription"; readonly tag: string; readonly prop: string }
   | { readonly kind: "multilineDescription"; readonly tag: string; readonly prop: string }
+  | { readonly kind: "mdxInDescription"; readonly tag: string; readonly prop: string }
   | { readonly kind: "anyValue"; readonly tag: string; readonly prop: string }
   | {
       readonly kind: "variantsDisagree"
@@ -58,6 +59,8 @@ export function problemMessage(problem: PropsProblem): string {
       return `${problem.tag}: \`${problem.prop}\` has no description. Annotate its value schema: .annotate({ description: "..." }).`
     case "multilineDescription":
       return `${problem.tag}: \`${problem.prop}\`'s description has a line break, which ends a table row. Write it on one line.`
+    case "mdxInDescription":
+      return `${problem.tag}: \`${problem.prop}\`'s description has \`{\`, \`}\` or \`<\` outside backticks, which MDX reads as an expression or a tag. Put that part in backticks, as \`{{ .inputs.name }}\`.`
     case "anyValue":
       return `${problem.tag}: \`${problem.prop}\`'s schema takes any value, so its type can't say what to write. Give it a schema of the values it takes.`
     case "variantsDisagree":
@@ -73,6 +76,13 @@ const deprecatedDescription = (readAs: string): string =>
   readAs === "envFrom"
     ? "Deprecated: write its block in `envFrom` instead. Read as one more `envFrom` source, with a warning."
     : `Deprecated: the old name of \`${readAs}\`, read as it, with a warning.`
+
+/**
+ * Whether `text` has, outside its code spans, a character MDX reads as
+ * the start of an expression or a tag: a description is written into the
+ * page as it is, so `{{ .inputs.x }}` there would break it.
+ */
+const readsAsMdx = (text: string): boolean => /[{}<]/u.test(text.replaceAll(/(`+)[\s\S]*?\1/gu, ""))
 
 /** One variant's row, its type as the union's members. */
 interface VariantRow {
@@ -154,6 +164,8 @@ function variantRows(
         const { description, default: value } = documented(field.ast)
         if (description?.includes("\n") === true)
           problems.push({ kind: "multilineDescription", tag, prop: prop.name })
+        if (description !== undefined && readsAsMdx(description))
+          problems.push({ kind: "mdxInDescription", tag, prop: prop.name })
         return {
           name: prop.name,
           members: writtenType(field.ast),

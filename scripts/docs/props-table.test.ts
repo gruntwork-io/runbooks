@@ -1,9 +1,5 @@
 import { describe, expect, it } from "bun:test"
 import { Effect, Option, Result, Schema, Stream } from "effect"
-import remarkGfm from "remark-gfm"
-import remarkMdx from "remark-mdx"
-import remarkParse from "remark-parse"
-import { unified } from "unified"
 import {
   defineChooser,
   defineCredential,
@@ -15,6 +11,7 @@ import * as registry from "@runbooks/blocks"
 import { FieldValue } from "@runbooks/blocks-core/form"
 import { SharedProps } from "@runbooks/core/document/document"
 import { toyFormSpec } from "@runbooks/core/test-utils/toyRegistry"
+import { parsedTable } from "./mdx-table.ts"
 import {
   folderOf,
   type PropRow,
@@ -257,7 +254,7 @@ describe("propRows", () => {
       expect(propRows(REGISTRY, tag)).toEqual(Result.fail([{ kind: "unknownTag", tag }]))
   })
 
-  it("names each prop with no description, a description of two lines, a schema that takes any value, and variants that disagree, all at once", () => {
+  it("names each prop with no description, a description of two lines or with MDX outside its code, a schema that takes any value, and variants that disagree, all at once", () => {
     const bare = defineDisplay({
       name: "Bare",
       since: "0.1.0",
@@ -290,6 +287,29 @@ describe("propRows", () => {
       ],
       choose: () => splitShown,
     })
+    const marked = defineDisplay({
+      name: "Marked",
+      since: "0.1.0",
+      class: "display",
+      children: { kind: "none" },
+      references: {},
+      runbookFiles: () => [],
+      provides: [],
+      effects: [],
+      props: Schema.Struct({
+        braces: Schema.String.annotate({ description: "Reads {like this}." }),
+        tag: Schema.String.annotate({ description: "Is <b>bold</b>." }),
+        coded: Schema.String.annotate({
+          description: "Reads `{{ .inputs.x }}`, as ``a `<b>` tag`` does.",
+        }),
+      }),
+    })
+    expect(propRows({ Marked: marked }, "Marked")).toEqual(
+      Result.fail([
+        { kind: "mdxInDescription", tag: "Marked", prop: "braces" },
+        { kind: "mdxInDescription", tag: "Marked", prop: "tag" },
+      ]),
+    )
     expect(propRows({ Bare: bare }, "Bare")).toEqual(
       Result.fail([
         { kind: "multilineDescription", tag: "Bare", prop: "lines" },
@@ -336,29 +356,6 @@ describe("writtenType", () => {
 })
 
 describe("propsTable", () => {
-  /** The table `markdown` holds, as the docs site's MDX parser reads it: each row's cells' text. */
-  function parsedTable(markdown: string): {
-    readonly first: string
-    readonly last: string
-    readonly rows: ReadonlyArray<ReadonlyArray<string>>
-  } {
-    interface Node {
-      readonly type: string
-      readonly value?: string
-      readonly children?: ReadonlyArray<Node>
-    }
-    const tree = unified().use(remarkParse).use(remarkMdx).use(remarkGfm).parse(markdown) as Node
-    const text = (node: Node): string =>
-      node.value ?? (node.children ?? []).map((child) => text(child)).join("")
-    const nodes = tree.children ?? []
-    const table = nodes.find((node) => node.type === "table")
-    return {
-      first: nodes[0]?.type ?? "",
-      last: nodes.at(-1)?.type ?? "",
-      rows: (table?.children ?? []).map((tableRow) => (tableRow.children ?? []).map(text)),
-    }
-  }
-
   it("is a table of six columns, a row a prop, between the markers, each cell's pipes kept", () => {
     const rows = rowsOf(REGISTRY, "Deploy")
     const markdown = propsTable(rows)
