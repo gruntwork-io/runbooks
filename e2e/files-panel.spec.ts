@@ -205,9 +205,10 @@ type Launch = (options?: LaunchOptions) => Promise<Launched>
 
 /**
  * Launch on the runbook, wait for it to render, and trust it. A launch
- * after the first in a test keeps its user data, so it resumes the session.
+ * after the first in a test keeps its user data, so it resumes the session,
+ * and with it the session's trust (`resumed`): it asks for none.
  */
-async function open(launch: Launch): Promise<Launched> {
+async function open(launch: Launch, { resumed = false } = {}): Promise<Launched> {
   const launched = await launch({ args: [runbookDir], env, cwd: tmpDir })
   const { app, page } = launched
   await resizeMainWindow(app, WINDOW_WIDTH, WINDOW_HEIGHT)
@@ -215,7 +216,8 @@ async function open(launch: Launch): Promise<Launched> {
   await expect(page.getByRole("heading", { name: "Files panel" }).first()).toBeVisible({
     timeout: 60_000,
   })
-  await trust(page)
+  if (resumed) await expect(page.getByRole("region", { name: "Trust this runbook" })).toHaveCount(0)
+  else await trust(page)
   return launched
 }
 
@@ -495,7 +497,7 @@ test("the divider between the runbook and the panel drags, keeps its place acros
   await expect.poll(async () => Math.abs((await dividerX(page)) - (defaultX + 120))).toBeLessThan(1)
 
   await app.close()
-  ;({ app, page } = await open(launch))
+  ;({ app, page } = await open(launch, { resumed: true }))
   await showFiles(page)
   // The saved width comes from the engine's settings after the page draws.
   await expect.poll(async () => Math.abs((await dividerX(page)) - (defaultX + 120))).toBeLessThan(1)
@@ -509,7 +511,7 @@ test("the divider between the runbook and the panel drags, keeps its place acros
   await expect.poll(async () => Math.abs((await dividerX(page)) - defaultX)).toBeLessThan(1)
 
   await app.close()
-  ;({ app, page } = await open(launch))
+  ;({ app, page } = await open(launch, { resumed: true }))
   await showFiles(page)
   await expect.poll(async () => Math.abs((await dividerX(page)) - defaultX)).toBeLessThan(1)
 })
