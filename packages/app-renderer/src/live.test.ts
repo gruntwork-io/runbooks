@@ -395,14 +395,17 @@ describe("the window following a session", () => {
     const engine: Engine = {
       greet: task("greet", {
         status: { _tag: "Running" },
-        log: { offset: 0, total: 1, lines: lines(1) },
+        log: { run: "run-1", offset: 0, total: 1, lines: lines(1) },
       }),
     }
     const main = fakeMain(answering(engine))
     await following(main, (next) =>
       Effect.gen(function* () {
         expect((yield* next).blocks.get("greet")?.log?.lines).toEqual(lines(1))
-        engine.greet = { ...engine.greet, log: { offset: 0, total: 500, lines: lines(500) } }
+        engine.greet = {
+          ...engine.greet,
+          log: { run: "run-1", offset: 0, total: 500, lines: lines(500) },
+        }
         main.stream("Events", [
           event({
             _tag: "LogLines",

@@ -3761,7 +3761,12 @@ export const makeSession = Effect.fnUntraced(function* (options: {
 
   const logPage = (run: Run, offset: number, limit: number): LogPage => {
     const from = Math.max(offset, run.log.start())
-    return { offset: from, total: run.log.end(), lines: run.log.slice(from, from + limit) }
+    return {
+      run: run.id,
+      offset: from,
+      total: run.log.end(),
+      lines: run.log.slice(from, from + limit),
+    }
   }
 
   /**

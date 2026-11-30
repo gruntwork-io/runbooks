@@ -992,7 +992,7 @@ describe("Engine", () => {
         const rb = yield* commandsFor(yield* open)
         const recording = yield* rb.record
         yield* rb.trust
-        yield* rb.run("a")
+        const started = yield* rb.run("a")
         expect((yield* rb.wait("a")).block.status).toEqual({ _tag: "Done", outcome: "warning" })
 
         const view = yield* rb.block("a")
@@ -1002,7 +1002,9 @@ describe("Engine", () => {
         expect(lines[2]?.text).toContain('"undeclared"')
         expect(lines[3]?.text).toContain('"toString"')
         expect(lines[4]).toEqual({ stream: "stderr", text: "careful" })
+        if (started._tag !== "Started") throw new Error(`not started: ${started._tag}`)
         expect((yield* rb.block("a", { logOffset: 1, logLimit: 1 })).log).toEqual({
+          run: started.run,
           offset: 1,
           total: 5,
           lines: [{ stream: "stderr", text: "two" }],
@@ -1014,6 +1016,8 @@ describe("Engine", () => {
         )
         expect(logged.flatMap((e) => e.lines)).toEqual([...lines])
         expect(logged[0]?.offset).toBe(0)
+        // A page names the run its events name.
+        expect(new Set(logged.map((e) => e.run))).toEqual(new Set([started.run]))
       }),
     )
   })
@@ -4541,9 +4545,11 @@ describe("a run's lines", () => {
       Effect.gen(function* () {
         const rb = yield* commandsFor(yield* open)
         yield* rb.trust
-        yield* rb.run("a")
+        const started = yield* rb.run("a")
         yield* rb.wait("a")
+        if (started._tag !== "Started") throw new Error(`not started: ${started._tag}`)
         expect((yield* rb.block("a", { logOffset: 0, logLimit: 2 })).log).toEqual({
+          run: started.run,
           offset: 5,
           total: MAX_RUN_LOG_LINES + 5,
           lines: [
