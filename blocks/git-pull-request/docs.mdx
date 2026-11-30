@@ -46,7 +46,7 @@ The request is opened on the host of the repository's `origin` remote, for the o
 
 ## The form
 
-The block's form has these fields. The `prefilled*` props set their starting values, and the user can change each one before clicking the button, as an [AI agent](/commands/mcp/) can with `set_inputs`.
+The block's form has these fields. The `prefilled*` props set their starting values, and the user can change each one before clicking the button, as an [AI agent](/commands/mcp/) can with `set_inputs`. A `prefilled*` prop can read the values of the forms `inputsId` names, as `prefilledBranchName="feature/{{ .inputs.module }}"` does: the field starts from the value it comes to.
 
 - **PR Title** (**MR Title** on GitLab): the request's title. Required.
 - **PR Description** (**MR Description**): the request's description, in markdown, in a box of several lines.
@@ -63,7 +63,7 @@ A branch name git wouldn't take for a new branch fails the run before any git ru
 
 ## Values in the title and description
 
-The `title` and `description` can show a form's values and other blocks' outputs. `{{ .inputs.name }}` is a field of an [Inputs](/authoring/blocks/inputs/) block that `inputsId` names, and `{{ .outputs.<id>.<key> }}` is an output of the block with that id:
+The `title` and `description` can show a form's values and other blocks' outputs. `{{ .inputs.name }}` is a field of a form block that `inputsId` names, such as an [Inputs](/authoring/blocks/inputs/) block, and `{{ .outputs.<id>.<key> }}` is an output of the block with that id:
 
 ```mdx
 <GitPullRequest
@@ -76,7 +76,7 @@ The `title` and `description` can show a form's values and other blocks' outputs
 />
 ```
 
-The block doesn't wait for them: a value that isn't there yet, such as an output of a block that hasn't run, shows as written, and the text fills in as the values come. A value shows as text in the markdown, as in an [Admonition](/authoring/blocks/admonition/#values-in-the-text). The `prefilled*` props don't read values yet: see [What changed](#what-changed).
+The block doesn't wait for them: a value that isn't there yet, such as an output of a block that hasn't run, shows as written, and the text fills in as the values come. The title and description show as plain text, the values in them too. The `prefilled*` props read values as well: see [The form](#the-form).
 
 ## What a run does
 
@@ -207,6 +207,5 @@ A `<GitPullRequest>` pushes, so a [runbook test](/authoring/testing/) can only s
 - **Git Push** is gone: to add changes to the request, run the block again with the same **Branch Name**. Before, **Git Push** pushed commits made since the request was opened, without committing.
 - "Delete branch and retry" is **Replace Existing Branch**, and "create another" is running the block again with an empty **Branch Name**, which needs new changes: see [Running it again](#running-it-again).
 - A request already open from the branch ends the run with a warning. Before, the block showed it as an error.
-- A `{{ }}` in a `prefilled*` prop, such as `prefilledBranchName="feature/{{ .inputs.module }}"`, is a configuration error for now, which says the form doesn't fill one yet: give the prop a plain value. Before, the block filled it in from the inputs and outputs it read.
 - A push that stalls stops after 10 minutes. Before, it waited until the user stopped it.
 - An [AI agent](/commands/mcp/) sets the form with `set_inputs` and runs the block, as for any task. Before, the in-app agent had the block's own `push` and `delete_branch_and_retry` actions.

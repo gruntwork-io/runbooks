@@ -4,13 +4,19 @@ import { BlockId, labelsOf, type TaskInput } from "@runbooks/blocks-core/contrac
 import type { FieldValue } from "@runbooks/blocks-core/form"
 import { registryProblems } from "@runbooks/blocks-core/registry"
 import { configErrors } from "@runbooks/core/document/document"
+import { serveEngine } from "@runbooks/core/handlers"
+import { makeInProcessClient } from "@runbooks/core/inProcess"
 import { parseRunbook } from "@runbooks/core/document/parse"
 import { GitError, GitHubApiError, GitLabApiError } from "@runbooks/core/errors"
 import { FileSystem } from "@runbooks/core/services/FileSystem"
 import type { StatusEntry } from "@runbooks/core/services/GitClient"
 import type { PullRequestParams, PullRequestResult } from "@runbooks/core/services/ForgeClient"
+import { testCredentialProviders } from "@runbooks/core/test-utils/TestCredentialProviders"
 import { testFileSystem } from "@runbooks/core/test-utils/TestFileSystem"
+import { testSessionStore } from "@runbooks/core/test-utils/TestSessionStore"
+import { testSettingsStore } from "@runbooks/core/test-utils/TestSettingsFile"
 import {
+  makeTestBoilerplate,
   makeTestGitClient,
   makeTestGitHubClient,
   makeTestGitLabClient,
@@ -213,6 +219,67 @@ describe("GitPullRequest's form", () => {
   it("starts with no default where no prop gives one", () => {
     const form = formOf(decodeProps({ title: "Open", repository: "infra" }))
     expect(form.fields.filter((f) => "default" in f)).toEqual([])
+  })
+})
+
+describe("GitPullRequest's form in a session", () => {
+  it("fills a {{ }} in a prefilled prop from the forms it reads, as GitClone's does", async () => {
+    const runbook = [
+      '<Form id="config">',
+      "```yaml",
+      "- name: module",
+      "  type: string",
+      "  default: vpc",
+      "```",
+      "</Form>",
+      "",
+      CLONE,
+      '<GitPullRequest id="pr" title="Open" repository="infra" inputsId="config" prefilledBranchName="feature/{{ .inputs.module }}" prefilledCommitMessage="Add {{ .inputs.module }}" />',
+    ].join("\n")
+    const spawner = makeRecordingSpawner(() => ({ lines: [], exitCode: 0 }))
+    const fields = await Effect.runPromise(
+      Effect.scoped(
+        Effect.gen(function* () {
+          const client = yield* makeInProcessClient("person")
+          const opened = yield* client.OpenSession({ path: RUNBOOK })
+          if (opened._tag !== "Opened") throw new Error(opened.errors.map((e) => e.message).join())
+          const { session, trust } = opened.session
+          yield* client.TrustSession({ session, hash: trust.hash })
+          const view = yield* client.GetBlock({ session, block: blockId("pr") })
+          return view.fields ?? []
+        }).pipe(
+          Effect.provide(
+            serveEngine({
+              registry: REGISTRY,
+              appVersion: "0.31.0",
+              workingFolders: "/work",
+              stateFolders: "/state",
+              processEnvironment: { PATH: "/usr/bin:/bin", HOME: "/home/someone" },
+            }),
+          ),
+          Effect.provide(testCredentialProviders({}, [])),
+          Effect.provide(testSettingsStore()),
+          Effect.provide(makeTestBoilerplate()),
+          Effect.provide(testSessionStore()),
+          Effect.provide(
+            Layer.mergeAll(
+              Layer.succeed(FileSystem, testFileSystem({ [RUNBOOK]: runbook }, ["/rb"])),
+              spawner.layer,
+              makeTestGitClient({}),
+              makeTestGitHubClient({}),
+              makeTestGitLabClient({}),
+            ),
+          ),
+        ),
+      ),
+    )
+    const field = (name: string) => fields.find((f) => f.name === name)
+    expect(field("branchName")?.value).toEqual({
+      _tag: "Shown",
+      value: "feature/{{ .inputs.module }}",
+    })
+    expect(field("branchName")?.resolvedValue).toEqual({ _tag: "Shown", value: "feature/vpc" })
+    expect(field("commitMessage")?.resolvedValue).toEqual({ _tag: "Shown", value: "Add vpc" })
   })
 })
 

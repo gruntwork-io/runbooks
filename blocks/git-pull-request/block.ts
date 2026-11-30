@@ -38,8 +38,8 @@ export const COMMIT_SECTION = "Customize commit"
 /**
  * A branch prop: empty means unset, as today; otherwise a name git takes
  * for a new branch. One that reads other values (`add-{{ .inputs.Name }}`)
- * is the form's to refuse, as a default it can't fill yet, and a run
- * checks the name it comes to.
+ * is not checked here: the form fills it from the forms the block reads,
+ * and a run checks the name it comes to.
  */
 const BranchName = Schema.String.check(
   Schema.makeFilter((written: string) =>

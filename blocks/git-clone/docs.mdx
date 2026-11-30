@@ -33,7 +33,7 @@ Nothing runs before the user trusts the runbook and clicks **Clone**: opening a 
 
 ## The form
 
-The block's form has these fields. The `prefilled*` props set their starting values, and the user can change each one before clicking **Clone**, as an [AI agent](/commands/mcp/) can with `set_inputs`.
+The block's form has these fields. The `prefilled*` props set their starting values, and the user can change each one before clicking **Clone**, as an [AI agent](/commands/mcp/) can with `set_inputs`. A `prefilled*` prop can read the values of the forms `inputsId` names, as `prefilledUrl="https://github.com/acme/{{ .inputs.repo }}"` does: the field starts from the value it comes to.
 
 - **Source**: **Clone from remote**, or **Use local checkout**. See [Using a local checkout](#using-a-local-checkout).
 - **Git URL**: the repository to clone. Required.
@@ -220,5 +220,4 @@ In a [runbook test](/authoring/testing/), a `<GitClone>` runs as in the app, wit
 - `org_id` and `repo_id` are always given, and always empty: the block can't ask GitHub for them yet. Before, a GitHub clone with a token gave them.
 - The GitHub and GitLab repository browsers, the ref dropdown and the path preview aren't there: the user types the URL and the ref.
 - `showFileTree` has no effect: the window has no file workspace yet.
-- A `{{ }}` in a `prefilled*` prop, such as `prefilledUrl="https://github.com/acme/{{ .inputs.repo }}"`, is a configuration error for now, which says the form doesn't fill one yet: give the prop a plain value. Before, the block filled it in from the inputs and outputs it read.
 - An [AI agent](/commands/mcp/) sets the form with `set_inputs` and runs the block, as for any task. Before, the in-app agent had the block's own `clone` and `use_local_checkout` actions.
