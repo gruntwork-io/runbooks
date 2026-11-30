@@ -1798,6 +1798,12 @@ describe("the window asking the engine for a block", () => {
       { _tag: "RunBlock" },
       "It didn't run: it was hidden by then.",
     ],
+    // Its script or a value its env reads changed between what the person read and the run.
+    [
+      { _tag: "Refused", reason: { _tag: "NextRunChanged" } },
+      { _tag: "RunBlock" },
+      "It didn't run: its script or a value it reads changed since it was shown. Check them, then run it again.",
+    ],
     [
       { _tag: "AwaitingApproval", approval: "a-1" },
       { _tag: "RunBlock" },

@@ -1,0 +1,14 @@
+// scripts/source/ checks the repo's tracked files. It is not a package: it
+// reaches the core's invisible-character rule by name, so the repo is
+// scanned with the rule a next run's scripts are.
+{
+  "extends": "../../tsconfig.packages.json",
+  "compilerOptions": {
+    "composite": false,
+    "noEmit": true,
+    "emitDeclarationOnly": false,
+    "tsBuildInfoFile": "../../node_modules/.tmp/scripts-source.tsbuildinfo"
+  },
+  "references": [{ "path": "../../packages/core" }],
+  "include": ["**/*"]
+}

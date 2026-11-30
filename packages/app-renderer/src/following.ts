@@ -446,6 +446,8 @@ function refused(reason: Refusal): string {
       return "Its configuration has errors, so it doesn't run."
     case "Hidden":
       return "It didn't run: it was hidden by then."
+    case "NextRunChanged":
+      return "It didn't run: its script or a value it reads changed since it was shown. Check them, then run it again."
     default: {
       const unhandled: never = reason
       throw new Error(`The window has no words for ${JSON.stringify(unhandled)}.`)

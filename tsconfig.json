@@ -7,6 +7,7 @@
     { "path": "./baseline" },
     { "path": "./scripts/plugins" },
     { "path": "./scripts/docs" },
+    { "path": "./scripts/source" },
     { "path": "./blocks/core" },
     { "path": "./blocks" },
     { "path": "./packages/ui" },
