@@ -67,7 +67,7 @@ Every value is text. A value, or an output, that holds `{{ }}` is rendered as wr
 
 Nothing renders until someone clicks **Generate**, or an agent runs the block. Opening the runbook, coming back to a session that generated before, or changing a value renders nothing: click **Generate** again to render the new values.
 
-The block renders the files as Runbooks read them when the runbook opened, the ones you trusted, not the folder as it is when you click. Each file it writes is listed in the block, as created or modified.
+The block renders the files as Runbooks read them when the runbook opened, the ones you trusted, not the folder as it is when you click. The block doesn't list the files it writes yet.
 
 A template that can't be rendered fails the block with the `boilerplate` CLI's reason. Each value and output the template reads is `<redacted>` in it, a sensitive one or not, wherever the CLI quotes it, as given or escaped. A short value, such as `1` or `dev`, is redacted wherever that text appears in the reason.
 
