@@ -281,6 +281,12 @@ const run = async (
   options: {
     readonly env?: Record<string, string>
     readonly values?: Record<string, FieldValue>
+    /** The git credential of the block `gitAuthId` names, `signin`, as the engine hands it. */
+    readonly credential?: {
+      readonly provider: string
+      readonly host: string
+      readonly token: string
+    }
   } = {},
 ) => {
   const { repo } = world
@@ -388,7 +394,15 @@ const run = async (
       path: REPO,
       remoteUrl: Option.none(),
     }),
-    gitCredential: Option.none(),
+    gitCredential:
+      options.credential === undefined
+        ? Option.none()
+        : Option.some({
+            block: blockId("signin"),
+            provider: options.credential.provider,
+            host: options.credential.host,
+            token: Redacted.make(options.credential.token),
+          }),
     values: new Map(
       Object.entries({ PRTitle: "Add the VPC", ...options.values }).map(([k, v]) => [
         k,
@@ -476,6 +490,57 @@ describe("GitPullRequest's run", () => {
     )
     expect(result.logs.at(-1)).toBe("Opened pull request #7: https://github.com/acme/infra/pull/7")
     expect(result.logs.join("\n")).not.toContain(GITHUB)
+  })
+
+  describe("with a login gitAuthId names", () => {
+    const NAMED = "fake-named-token-3c9a"
+
+    it("sends that login's token, not the run's variable, to the host it is for", async () => {
+      const result = await run(
+        { provider: "github" },
+        { repo: github() },
+        {
+          credential: { provider: "github", host: "github.com", token: NAMED },
+          values: { branchName: "add-vpc" },
+        },
+      )
+      expect(result.failure).toBeUndefined()
+      expect(result.pushes).toEqual([
+        { branch: "add-vpc", token: NAMED, username: "x-access-token" },
+      ])
+      expect(result.opened).toEqual([expect.objectContaining({ token: NAMED, host: "github.com" })])
+    })
+
+    it("opens the request on that login's provider when the block sets none", async () => {
+      const result = await run(
+        {},
+        { repo: { ...github(), remote: "https://gitlab.com/acme/infra.git" } },
+        {
+          env: {},
+          credential: { provider: "gitlab", host: "gitlab.com", token: NAMED },
+          values: { MRTitle: "Add the VPC", branchName: "add-vpc" },
+        },
+      )
+      expect(result.failure).toBeUndefined()
+      expect(result.opened).toEqual([expect.objectContaining({ token: NAMED })])
+    })
+
+    it("refuses a login of another provider, naming the block and both providers, and sends no token", async () => {
+      // A GitHubPullRequest (provider locked to github) whose gitAuthId names a GitLab login,
+      // with a GITHUB_TOKEN among the run's variables that it must not fall back to.
+      const result = await run(
+        { provider: "github" },
+        { repo: github() },
+        {
+          credential: { provider: "gitlab", host: "gitlab.com", token: NAMED },
+          values: { branchName: "add-vpc" },
+        },
+      )
+      expect(result.failure).toBe(
+        "`gitAuthId` names signin, which signs in to GitLab, but this block opens a pull request on GitHub. Name a block that signs in to GitHub in `gitAuthId`.",
+      )
+      expect([...result.steps, ...result.pushes, ...result.opened]).toEqual([])
+    })
   })
 
   it("opens a merge request on the GitLab instance origin is on, with the GitLab token", async () => {

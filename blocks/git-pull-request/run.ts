@@ -126,30 +126,48 @@ const providerOf = (p: GitPullRequestProps, input: TaskInput) => {
   )
 }
 
-/** The token for `provider`: the named git credential's when it is that provider's, else the run's variable. */
-const credentialOf = (provider: Provider, input: TaskInput): Credential | undefined => {
-  const named = Option.getOrUndefined(input.gitCredential)
-  if (named !== undefined && named.provider === provider)
-    return {
-      token: Redacted.value(named.token),
-      host: hostFor(provider, named.host),
-      from: `the credential of ${named.block}`,
+/** A provider's name, for a message: GitHub, GitLab, or the name a credential gave. */
+const providerName = (provider: string): string =>
+  provider === "github" || provider === "gitlab" ? TOKEN_VARIABLES[provider].name : provider
+
+/**
+ * The token for `provider`: the git credential `gitAuthId` names, else the
+ * run's variable. A named credential of another provider is refused, not
+ * passed over for the variable: the author named that login for this
+ * block, and a token of another provider's would go unremarked.
+ */
+const credentialOf = (provider: Provider, input: TaskInput) =>
+  Effect.gen(function* () {
+    const named = Option.getOrUndefined(input.gitCredential)
+    if (named !== undefined) {
+      const { name } = TOKEN_VARIABLES[provider]
+      if (named.provider !== provider)
+        return yield* failed(
+          `\`gitAuthId\` names ${named.block}, which signs in to ${providerName(named.provider)}, but this block opens a ${NOUN[provider].lower} on ${name}. Name a block that signs in to ${name} in \`gitAuthId\`.`,
+        )
+      const credential: Credential = {
+        token: Redacted.value(named.token),
+        host: hostFor(provider, named.host),
+        from: `the credential of ${named.block}`,
+      }
+      return credential
     }
-  const { token, host } = TOKEN_VARIABLES[provider]
-  const value = variable(input.env, token)
-  if (value === "") return undefined
-  const bound = variable(input.env, host)
-  return {
-    token: value,
-    host:
-      bound === ""
-        ? provider === "github"
-          ? DEFAULT_GITHUB_HOST
-          : DEFAULT_GITLAB_HOST
-        : hostFor(provider, bound),
-    from: bound === "" ? token : `${token} (for ${host}=${bound})`,
-  }
-}
+    const { token, host } = TOKEN_VARIABLES[provider]
+    const value = variable(input.env, token)
+    if (value === "") return undefined
+    const bound = variable(input.env, host)
+    const credential: Credential = {
+      token: value,
+      host:
+        bound === ""
+          ? provider === "github"
+            ? DEFAULT_GITHUB_HOST
+            : DEFAULT_GITLAB_HOST
+          : hostFor(provider, bound),
+      from: bound === "" ? token : `${token} (for ${host}=${bound})`,
+    }
+    return credential
+  })
 
 /**
  * The token the run sends, bound to the repository's origin: refused when
@@ -160,7 +178,7 @@ const boundCredential = (provider: Provider, input: TaskInput, remoteUrl: string
   Effect.gen(function* () {
     const { name, token, host } = TOKEN_VARIABLES[provider]
     const noun = NOUN[provider].lower
-    const credential = credentialOf(provider, input)
+    const credential = yield* credentialOf(provider, input)
     if (credential === undefined)
       return yield* failed(
         `This block has no ${token}, which opening a ${noun} on ${name} needs. Name the block that signs in to ${name} in \`envFrom\`, such as envFrom={["${provider}"]}.`,
