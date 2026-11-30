@@ -398,7 +398,9 @@ test.describe("Saved sessions", () => {
       await expect(greetingField(second.page)).toHaveValue("hello")
       await expect(greet.locator('[data-testid="icon-success"]')).toHaveCount(0)
       await expect(
-        second.page.locator('[data-testid="reply"]').getByRole("button", { name: "Run", exact: true }),
+        second.page
+          .locator('[data-testid="reply"]')
+          .getByRole("button", { name: "Run", exact: true }),
       ).toBeDisabled()
     } finally {
       await second.app.close()
@@ -484,7 +486,9 @@ test.describe("Saved sessions", () => {
       await expect(block.getByRole("button", { name: "Stop using this repo" })).toHaveCount(0)
       // Its outputs went with it.
       await expect(
-        third.page.locator('[data-testid="where"]').getByRole("button", { name: "Run", exact: true }),
+        third.page
+          .locator('[data-testid="where"]')
+          .getByRole("button", { name: "Run", exact: true }),
       ).toBeDisabled()
     } finally {
       await third.app.close()
