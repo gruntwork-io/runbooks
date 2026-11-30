@@ -28,7 +28,7 @@ import { shortcutOf } from "../palette/shortcut.ts"
 const NOT_SENT = failureLines(", so nothing was asked of Runbooks")
 
 /** Asks main to run `command`, and logs why the engine didn't take it. */
-const send = (engine: EngineClient, command: AppCommand): void => {
+export const sendAppCommand = (engine: EngineClient, command: AppCommand): void => {
   Effect.runFork(
     engine.SendAppCommand({ command }).pipe(
       Effect.catchTags({
@@ -111,7 +111,7 @@ export const systemCommands: CommandSource = ({ engine, setOpenFromUrl }) => [
     icon,
     keywords,
     ...(key === undefined ? {} : { shortcut: shortcutOf(key) }),
-    run: () => send(engine, command),
+    run: () => sendAppCommand(engine, command),
   })),
   {
     _tag: "Action",

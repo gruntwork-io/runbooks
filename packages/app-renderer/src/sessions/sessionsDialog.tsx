@@ -8,8 +8,9 @@
  *   first, each with when it was last used, and Finished when a run
  *   finished it. A filter narrows them by name or runbook.
  * - A click opens one in place of the session the window shows
- *   (`ResumeSession`), which closes and stays saved. The window then shows
- *   the one that opened (`onOpened`). One whose runbook file is gone can't
+ *   (`ResumeSession`), which closes and stays saved. The window then asks
+ *   again what is shown (`onOpened`): the one that opened, which the
+ *   engine lists last. One whose runbook file is gone can't
  *   be opened, nor can one that is open: the window's own, or one an agent
  *   opened.
  * - Any session that isn't open can be deleted: its files go to the trash

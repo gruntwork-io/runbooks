@@ -7,9 +7,13 @@
  * finds it. A later launch's runbook opens while the page is up, and main
  * then reloads it. Each window command main sends (`system/windowCommands.ts`) runs the window's
  * command of its id (`WindowCommands.run`), and one it has none for does
- * nothing. Close Runbook (`SessionRequests.closeRunbook`) closes the
- * session the window shows, and the window then shows what is open. The
- * Open from URL dialog (`system/openFromUrl.tsx`) shows over it while
+ * nothing. The window shows the session the engine says is shown
+ * (`shownSession`), and nothing of its own: a switch or a reset in the
+ * Sessions dialog opens a session the engine lists last, and the window
+ * then asks again. So Close Runbook, from the Header menu or the palette,
+ * asks main to close it (the `closeRunbook` app command,
+ * sessions/windowCommands.ts), as File > Close Runbook does, and main
+ * reloads the page, which shows what is open then. The Open from URL dialog (`system/openFromUrl.tsx`) shows over it while
  * `WindowCommands.openFromUrl` says so.
  */
 import { Effect } from "effect"
@@ -17,7 +21,6 @@ import { type ReactNode, useEffect, useState } from "react"
 import {
   type DocumentView,
   type EngineClient,
-  type SessionId,
   type SessionSummary,
   type Settings,
   shownSession,
@@ -57,24 +60,19 @@ type Shown =
   | { readonly _tag: "Failed"; readonly message: string }
 
 const NOT_SHOWN = failureLines(", so the window can't show the runbook")
-const NOT_CLOSED = failureLines(", so the runbook stays open")
 
 const failed = (message: string) => Effect.succeed<Shown>({ _tag: "Failed", message })
 
 /**
  * What the engine has open, as the window shows it: the session a person
- * opened last (`shownSession`), not an agent's. When the engine fails instead of
- * answering, as a runbook nested deep enough to overflow its stack makes
- * it, the window says so rather than asking forever.
- *
- * `wanted` is a session a switch or a reset opened in place of the one the
- * window showed (sessions/sessionsDialog.tsx): the window shows that one
- * while it is open.
+ * opened last (`shownSession`), not an agent's, the one main's File >
+ * Close Runbook closes. When the engine fails instead of answering, as a
+ * runbook nested deep enough to overflow its stack makes it, the window
+ * says so rather than asking forever.
  */
-export const ask = (engine: EngineClient, wanted?: SessionId): Effect.Effect<Shown> =>
+export const ask = (engine: EngineClient): Effect.Effect<Shown> =>
   Effect.gen(function* () {
-    const listed = yield* engine.ListSessions()
-    const session = listed.find((open) => open.session === wanted) ?? shownSession(listed)
+    const session = shownSession(yield* engine.ListSessions())
     if (session === undefined) return { _tag: "Welcome" } as const
     const document = yield* engine.GetDocument({ session: session.session })
     const { settings } = yield* engine.GetSettings()
@@ -88,25 +86,6 @@ export const ask = (engine: EngineClient, wanted?: SessionId): Effect.Effect<Sho
     catchUnlessInterrupted((cause) => failed(NOT_SHOWN.failed(cause))),
   )
 
-/**
- * Closes `session`, the one the window shows, as main's File > Close
- * Runbook does (packages/app-main/src/system/systemMenu.ts): whether it
- * closed, so the window asks again what is open. One the engine had closed
- * already counts; the console says why it closed none.
- */
-const close = (engine: EngineClient, session: SessionId): Effect.Effect<boolean> =>
-  engine.CloseSession({ session }).pipe(
-    Effect.as(true),
-    Effect.catchTags({
-      UnknownSession: () => Effect.succeed(true),
-      Forbidden: (error) => Effect.as(Effect.logWarning(NOT_CLOSED.refused(error.command)), false),
-      RpcClientError: (error) => Effect.as(Effect.logWarning(NOT_CLOSED.unanswered(error)), false),
-    }),
-    catchUnlessInterrupted((cause) =>
-      Effect.as(Effect.logWarning(NOT_CLOSED.failed(cause)), false),
-    ),
-  )
-
 export function App({
   engine,
   commands,
@@ -116,34 +95,15 @@ export function App({
   readonly commands: WindowCommands
 }) {
   const [shown, setShown] = useState<Shown>({ _tag: "Asking" })
-  const [wanted, setWanted] = useState<SessionId | undefined>(undefined)
-  // Each close asks again what is open.
-  const [closes, setCloses] = useState(0)
+  // Each switch or reset asks again what is shown.
+  const [asks, setAsks] = useState(0)
   const requests = commands.sessions
   useEffect(() => {
     const fiber = Effect.runFork(
-      Effect.flatMap(ask(engine, wanted), (next) => Effect.sync(() => setShown(next))),
+      Effect.flatMap(ask(engine), (next) => Effect.sync(() => setShown(next))),
     )
     return () => fiber.interruptUnsafe()
-  }, [engine, wanted, closes])
-  const showing = shown._tag === "Runbook" ? shown.session.session : undefined
-  useEffect(
-    () =>
-      requests.onCloseRunbook(() => {
-        if (showing === undefined) return
-        Effect.runFork(
-          Effect.flatMap(close(engine, showing), (closed) =>
-            closed
-              ? Effect.sync(() => {
-                  setWanted(undefined)
-                  setCloses((n) => n + 1)
-                })
-              : Effect.void,
-          ),
-        )
-      }),
-    [requests, engine, showing],
-  )
+  }, [engine, asks])
   useEffect(() => {
     const fiber = Effect.runFork(
       followWindowCommands(engine, (command) => {
@@ -159,7 +119,7 @@ export function App({
     <Sessions
       engine={engine}
       current={shown._tag === "Runbook" ? shown.session : undefined}
-      onOpened={setWanted}
+      onOpened={() => setAsks((n) => n + 1)}
       requests={requests}
     />
   )
