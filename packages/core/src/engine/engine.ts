@@ -31,15 +31,19 @@ import {
   Forbidden,
   type GetBlock,
   type GetGeneratedFiles,
+  type GetRepositories,
+  type GetRepositoryChanges,
   type GetScriptFiles,
   type GetDocument,
   type GetOutputs,
   type GetSession,
   LIMITS,
+  NoRepository,
   type ConfirmValues,
   type ListSessions,
   type OpenSession,
   type Origin,
+  type PersonOnly,
   type ReadEvents,
   type ReloadFiles,
   type ResetBlock,
@@ -100,6 +104,10 @@ export interface EngineShape {
   readonly getScriptFiles: Command<typeof GetScriptFiles>
   /** Person only: a generated file may hold a value no read redacts. */
   readonly getGeneratedFiles: Command<typeof GetGeneratedFiles, Caller>
+  /** Person only, as the Files panel's other reads. */
+  readonly getRepositories: Command<typeof GetRepositories, Caller>
+  /** Person only: a repository's file may hold a value no read redacts. */
+  readonly getRepositoryChanges: Command<typeof GetRepositoryChanges, Caller>
   /** Enters values as if typed. An agent's are reviewed; a value a person changes is not. */
   readonly setValues: Command<typeof SetValues, Caller>
   /** An agent's counts every field the form shows as reviewed, defaults included; a person's changes nothing. */
@@ -336,6 +344,14 @@ export class Engine extends Context.Service<Engine, EngineShape>()("@runbooks/co
             ? Effect.fail(new UnknownSession({ session }))
             : Effect.succeed(found)
         }
+
+        /** Refuses an agent a command only a person sends (`PERSON_ONLY`). */
+        const personOnly = (command: PersonOnly) =>
+          Effect.gen(function* () {
+            const { origin } = yield* Caller
+            if (origin !== "person")
+              return yield* new Forbidden({ command, origin, reason: "personOnly" })
+          })
 
         /** The runbook at `file`, which is absolute, and the files its blocks name, read from disk now. */
         const load = (file: string) =>
@@ -587,16 +603,25 @@ export class Engine extends Context.Service<Engine, EngineShape>()("@runbooks/co
           }),
 
           getGeneratedFiles: Effect.fn("Engine.getGeneratedFiles")(function* ({ session }) {
-            const { origin } = yield* Caller
-            if (origin !== "person")
-              return yield* new Forbidden({
-                command: "GetGeneratedFiles",
-                origin,
-                reason: "personOnly",
-              })
+            yield* personOnly("GetGeneratedFiles")
             const found = yield* lookup(session)
             const { generated } = sessionRoots(found.summary().path, workingFolders, found.id)
             return yield* Effect.provideContext(readGeneratedFiles(generated), fileSystem)
+          }),
+
+          getRepositories: Effect.fn("Engine.getRepositories")(function* ({ session }) {
+            yield* personOnly("GetRepositories")
+            yield* lookup(session)
+            return []
+          }),
+
+          getRepositoryChanges: Effect.fn("Engine.getRepositoryChanges")(function* ({
+            session,
+            block,
+          }) {
+            yield* personOnly("GetRepositoryChanges")
+            const found = yield* lookup(session)
+            return yield* new NoRepository({ session: found.id, block })
           }),
 
           setValues: Effect.fn("Engine.setValues")(function* ({ session, block, values }) {

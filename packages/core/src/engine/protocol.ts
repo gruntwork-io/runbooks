@@ -182,6 +182,22 @@ export const LIMITS = {
    * it comes without its text (`GeneratedContent`'s `Skipped`).
    */
   maxGeneratedChars: 4_194_304,
+  /**
+   * The changed files `GetRepositoryChanges` lists, in path order, as
+   * today's Files panel lists at most 500.
+   */
+  maxRepositoryChanges: 500,
+  /**
+   * The bytes of a changed file, the committed version or the one on disk,
+   * whose lines `GetRepositoryChanges` diffs: as a generated file's.
+   */
+  maxRepositoryFileBytes: 524_288,
+  /**
+   * The characters of diff lines one `GetRepositoryChanges` gives, every
+   * file's together, as `maxGeneratedChars`. Each file after the lines reach
+   * it comes without them (`RepositoryDiff`'s `Skipped`).
+   */
+  maxRepositoryDiffChars: 4_194_304,
 } as const
 
 const LogLimit = Schema.Int.check(
@@ -1940,6 +1956,133 @@ export class GetGeneratedFiles extends Rpc.make("GetGeneratedFiles", {
 }) {}
 
 /**
+ * A repository a block's latest run registered: a task that provides
+ * `repository`, as GitClone does, once its run is done.
+ */
+export const Repository = Schema.Struct({
+  block: BlockId,
+  /** The repository's top folder, absolute: a folder in the session's working folder. */
+  folder: AbsolutePath,
+})
+export type Repository = typeof Repository.Type
+
+/**
+ * Person only, as the Files panel's other reads. The repositories the
+ * session's blocks registered, in the runbook's order: each block's whose
+ * latest run is done and registered one. A block that is reset, or runs
+ * again, has none until its run is done.
+ */
+export class GetRepositories extends Rpc.make("GetRepositories", {
+  payload: session,
+  success: Schema.Array(Repository),
+  error: Schema.Union([UnknownSession, Forbidden]),
+}) {}
+
+/** A file's path in a repository, from its top folder, its parts joined with `/`. */
+export const RepositoryPath = Schema.NonEmptyString.check(
+  Schema.isPattern(new RegExp(`^${PATH_PART}(?:/${PATH_PART})*$`), {
+    expected: "a path inside the repository, its parts joined with /",
+  }),
+)
+
+/** What `GetRepositoryChanges` gives of a changed file's lines. */
+export const RepositoryDiff = Schema.Union([
+  /**
+   * Every line of the committed version and of the version on disk, in
+   * order, each without its line ending: `context` in both, `deletion`
+   * only in the committed one, `addition` only on disk. Empty when only
+   * line endings or a final newline differ.
+   */
+  Schema.TaggedStruct("Lines", { lines: Schema.Array(DiffLine) }),
+  /** A NUL byte in either version, or git counts it as binary. */
+  Schema.TaggedStruct("Binary", {}),
+  /** Either version is over `LIMITS.maxRepositoryFileBytes`. */
+  Schema.TaggedStruct("TooLarge", {}),
+  /** Its lines would take the answer's past `LIMITS.maxRepositoryDiffChars`. */
+  Schema.TaggedStruct("Skipped", {}),
+  /** It could not be read, as when it went after git listed it: `reason` says why. */
+  Schema.TaggedStruct("Unreadable", { reason: Schema.String }),
+])
+export type RepositoryDiff = typeof RepositoryDiff.Type
+
+const LineCount = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))
+
+/**
+ * A file whose version on disk is not the committed one (`HEAD`), or that
+ * git neither tracks nor ignores. `change` is against the commit: `created`
+ * for a file it doesn't hold, `deleted` for one gone from disk.
+ */
+export const RepositoryChange = Schema.Struct({
+  path: RepositoryPath,
+  change: FileChange.fields.change,
+  /**
+   * The lines added and deleted: its `Lines` diff's, or else git's count,
+   * and 0 for a file neither counts (binary, or one git doesn't track whose
+   * lines aren't read).
+   */
+  additions: LineCount,
+  deletions: LineCount,
+  diff: RepositoryDiff,
+})
+export type RepositoryChange = typeof RepositoryChange.Type
+
+/** What `LIMITS.maxRepositoryDiffChars` counts. */
+const repositoryDiffChars = (files: ReadonlyArray<RepositoryChange>): number =>
+  files.reduce(
+    (total, { diff }) =>
+      diff._tag === "Lines"
+        ? diff.lines.reduce((chars, line) => chars + line.text.length + 1, total)
+        : total,
+    0,
+  )
+
+/** A repository's changed files, as git and the engine read them, which the Files panel shows. */
+export const RepositoryChanges = Schema.Struct({
+  folder: AbsolutePath,
+  /** In path order, the first `LIMITS.maxRepositoryChanges`. */
+  files: Schema.Array(RepositoryChange).check(Schema.isMaxLength(LIMITS.maxRepositoryChanges)),
+  /** How many files changed: more than `files` lists when past the limit. */
+  total: LineCount,
+}).check(
+  Schema.makeFilter(
+    (changes: { readonly files: ReadonlyArray<RepositoryChange>; readonly total: number }) =>
+      changes.total < changes.files.length
+        ? `Expected a total of at least the ${changes.files.length} files listed.`
+        : repositoryDiffChars(changes.files) <= LIMITS.maxRepositoryDiffChars
+          ? undefined
+          : `Expected at most ${LIMITS.maxRepositoryDiffChars} characters of diff lines.`,
+  ),
+)
+export type RepositoryChanges = typeof RepositoryChanges.Type
+
+/**
+ * The block has no repository: there is no such block, or its latest run
+ * hasn't registered one (it hasn't run or isn't done, or was reset).
+ */
+export class NoRepository extends Schema.TaggedError<NoRepository>()("NoRepository", {
+  session: SessionId,
+  block: Schema.String,
+}) {}
+
+/** git could not list the repository's changes: `message` says why. */
+export class RepositoryUnreadable extends Schema.TaggedError<RepositoryUnreadable>()(
+  "RepositoryUnreadable",
+  { folder: Schema.String, message: Schema.String },
+) {}
+
+/**
+ * Person only, as `GetGeneratedFiles`: a repository's files may hold a
+ * value a run wrote into them, which no protocol read redacts. The block's
+ * repository's changed files now, each with its line diff against the
+ * committed version: what the Files panel's Changed files shows.
+ */
+export class GetRepositoryChanges extends Rpc.make("GetRepositoryChanges", {
+  payload: block,
+  success: RepositoryChanges,
+  error: Schema.Union([UnknownSession, Forbidden, NoRepository, RepositoryUnreadable]),
+}) {}
+
+/**
  * At most `LIMITS.maxValues` values, of at most `LIMITS.maxValuesChars`
  * characters as JSON. The error names the limit, never a value, which may
  * be a secret.
@@ -2263,6 +2406,8 @@ export const EngineProtocol = RpcGroup.make(
   GetBlock,
   GetScriptFiles,
   GetGeneratedFiles,
+  GetRepositories,
+  GetRepositoryChanges,
   SetValues,
   ConfirmValues,
   RunBlock,
@@ -2299,13 +2444,16 @@ export type EngineClient = RpcClient.RpcClient<EngineCommand, RpcClientError.Rpc
  * the settings say, and MCP has no tool for it: trusting a session, taking
  * files a block names (which keeps its trust), answering an approval,
  * changing a setting, asking the window or main to act or hearing either
- * asked, reading the custom CA file's certificates, and reading the
- * generated files, which no read redacts.
+ * asked, reading the custom CA file's certificates, and the Files panel's
+ * reads: the generated files and a repository's, which no read redacts,
+ * and the repositories it lists.
  */
 export const PERSON_ONLY = [
   "TrustSession",
   "ReloadFiles",
   "GetGeneratedFiles",
+  "GetRepositories",
+  "GetRepositoryChanges",
   "ResolveApproval",
   "ChangeSettings",
   "SendWindowCommand",

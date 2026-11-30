@@ -36,6 +36,8 @@ import {
   GeneratedFiles,
   GeneratedFolderUnreadable,
   GetGeneratedFiles,
+  GetRepositories,
+  GetRepositoryChanges,
   GetScriptFiles,
   type Instruction,
   type FileChange,
@@ -44,6 +46,7 @@ import {
   HIDDEN_LIMITS,
   LIMITS,
   NEVER_WAITING_CREDENTIAL_ACTIONS,
+  NoRepository,
   OpenSession,
   type Origin,
   PERSON_ONLY,
@@ -51,6 +54,8 @@ import {
   ReloadFiles,
   Refusal,
   ReloadFilesResult,
+  RepositoryChanges,
+  RepositoryUnreadable,
   RunBlock,
   RunId,
   RunResult,
@@ -70,6 +75,7 @@ import {
 } from "./protocol.ts"
 
 const session = Schema.decodeUnknownSync(SessionId)("s1")
+const blockId = Schema.decodeUnknownSync(BlockId)
 const greet = Schema.decodeUnknownSync(BlockId)("greet")
 const config = Schema.decodeUnknownSync(BlockId)("config")
 const hash = Schema.decodeUnknownSync(ContentHash)(`sha256:${"a".repeat(64)}`)
@@ -114,6 +120,8 @@ const Handlers = EngineProtocol.toLayer({
   GetBlock: unused,
   GetScriptFiles: unused,
   GetGeneratedFiles: unused,
+  GetRepositories: unused,
+  GetRepositoryChanges: unused,
   SetValues: unused,
   ConfirmValues: unused,
   RunBlock: ({ session: id }) =>
@@ -867,6 +875,137 @@ describe("engine protocol", () => {
     }
     expect(errors(unlisted)).toBeInstanceOf(GeneratedFolderUnreadable)
     expect(PERSON_ONLY).toContain("GetGeneratedFiles")
+  })
+
+  it("lists the repositories blocks registered, and a repository's changed files with their lines, through JSON, for a person only", () => {
+    const repositories = Schema.decodeUnknownSync(Schema.toCodecJson(GetRepositories.successSchema))
+    const listed = [{ block: "repo", folder: "/work/s1/infra" }]
+    expect(repositories(listed)).toEqual([{ block: blockId("repo"), folder: "/work/s1/infra" }])
+    expect(() => repositories([{ block: "repo", folder: "infra" }])).toThrow(
+      /Expected an absolute path/,
+    )
+    const payload = Schema.decodeUnknownSync(Schema.toCodecJson(GetRepositoryChanges.payloadSchema))
+    expect(payload({ session: "s1", block: "repo" })).toEqual({ session, block: blockId("repo") })
+
+    const json = Schema.toCodecJson(RepositoryChanges)
+    const decode = Schema.decodeUnknownSync(json)
+    const line = (kind: string, text: string) => ({ kind, text })
+    const read = {
+      folder: "/work/s1/infra",
+      files: [
+        {
+          path: "added.txt",
+          change: "created",
+          additions: 1,
+          deletions: 0,
+          diff: { _tag: "Lines", lines: [line("addition", "new file")] },
+        },
+        {
+          path: "main.tf",
+          change: "modified",
+          additions: 1,
+          deletions: 1,
+          diff: {
+            _tag: "Lines",
+            lines: [
+              line("context", "provider {"),
+              line("deletion", 'region = "us-east-1"'),
+              line("addition", 'region = "eu-west-1"'),
+            ],
+          },
+        },
+        {
+          path: "logo.png",
+          change: "modified",
+          additions: 0,
+          deletions: 0,
+          diff: { _tag: "Binary" },
+        },
+        {
+          path: "big.log",
+          change: "created",
+          additions: 0,
+          deletions: 0,
+          diff: { _tag: "TooLarge" },
+        },
+        {
+          path: "next.txt",
+          change: "deleted",
+          additions: 0,
+          deletions: 4,
+          diff: { _tag: "Skipped" },
+        },
+        {
+          path: "gone.txt",
+          change: "created",
+          additions: 0,
+          deletions: 0,
+          diff: { _tag: "Unreadable", reason: "It is no longer there." },
+        },
+      ],
+      total: 7,
+    }
+    expect(JSON.parse(JSON.stringify(Schema.encodeSync(json)(decode(read))))).toEqual(read)
+    expect(() => decode({ ...read, folder: "infra" })).toThrow(/Expected an absolute path/)
+    expect(() => decode({ ...read, total: 5 })).toThrow(/a total of at least the 6 files listed/)
+    expect(() => decode({ ...read, files: [{ ...read.files[0], additions: -1 }] })).toThrow(
+      /at \["files"\]\[0\]\["additions"\]/,
+    )
+
+    // A path stays inside the repository, as a generated file's in its folder.
+    const named = (path: string) => ({
+      folder: "/r",
+      files: [{ path, change: "created", additions: 0, deletions: 0, diff: { _tag: "Binary" } }],
+      total: 1,
+    })
+    expect(decode(named("modules/..vpc/.env")).files[0]?.path).toBe("modules/..vpc/.env")
+    for (const outside of ["", "/etc/passwd", "../up", "a/../b", "./a", "a/.", "a//b", "a/"])
+      expect(() => decode(named(outside)), outside).toThrow(/at \["files"\]\[0\]\["path"\]/)
+
+    // Bounded: the files listed, and every file's lines together.
+    const file = (i: number, diff: unknown) => ({
+      path: `f${i}`,
+      change: "modified",
+      additions: 0,
+      deletions: 0,
+      diff,
+    })
+    const many = Array.from({ length: LIMITS.maxRepositoryChanges + 1 }, (_, i) =>
+      file(i, { _tag: "Skipped" }),
+    )
+    expect(() => decode({ folder: "/r", files: many, total: many.length })).toThrow(
+      /at \["files"\]/,
+    )
+    expect(decode({ folder: "/r", files: many.slice(1), total: 9000 }).files).toHaveLength(
+      LIMITS.maxRepositoryChanges,
+    )
+    // A line counts its text and its line ending.
+    const lines = (chars: number) => ({
+      _tag: "Lines",
+      lines: [line("context", "x".repeat(chars - 1))],
+    })
+    const full = { folder: "/r", files: [file(0, lines(LIMITS.maxRepositoryDiffChars))], total: 1 }
+    expect(decode(full).files).toHaveLength(1)
+    expect(() => decode({ ...full, files: [...full.files, file(1, lines(1))], total: 2 })).toThrow(
+      /Expected at most 4194304 characters of diff lines/,
+    )
+
+    // Person only, both: an agent's is Forbidden, as the engine refuses it.
+    const errors = Schema.decodeUnknownSync(Schema.toCodecJson(GetRepositoryChanges.errorSchema))
+    const refused = {
+      _tag: "Forbidden",
+      command: "GetRepositoryChanges",
+      origin: "agent",
+      reason: "personOnly",
+    }
+    expect(errors(refused)).toBeInstanceOf(Forbidden)
+    expect(errors({ _tag: "UnknownSession", session: "gone" })).toBeInstanceOf(UnknownSession)
+    expect(errors({ _tag: "NoRepository", session: "s1", block: "repo" })).toBeInstanceOf(
+      NoRepository,
+    )
+    const unlisted = { _tag: "RepositoryUnreadable", folder: "/r", message: "git failed." }
+    expect(errors(unlisted)).toBeInstanceOf(RepositoryUnreadable)
+    expect(PERSON_ONLY).toEqual(expect.arrayContaining(["GetRepositories", "GetRepositoryChanges"]))
   })
 
   it("holds a script file's text to its bytes in characters, refusing one longer, never cutting it", () => {
