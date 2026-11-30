@@ -124,6 +124,8 @@ describe("the app's agent access", () => {
         await person(access(true))
         const first = await endpoint()
         expect(first.url).toStartWith("http://127.0.0.1:")
+        // Logged once the endpoint file is written, so it may come a turn after it.
+        await until(() => logs.length > 0, "logged")
         expect(logs).toEqual([`Agent access is on: agents reach the app at ${first.url}.`])
         const mcp = await connected(first)
         try {
