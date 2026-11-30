@@ -13,7 +13,7 @@ The files workspace is the panel on the right side of the Runbooks window, label
 
 Drag the divider between the runbook and the workspace to change how wide each one is, or focus it and press the left and right arrow keys. The runbook stays at least 400 pixels wide, and the workspace keeps at least 27rem. Runbooks keeps the width in its settings, so it comes back the next time you open the app. Double-click the divider to put back the default widths.
 
-The workspace starts hidden and opens by itself the first time the runbook generates a file. Hide it with the button at its top right, and bring it back with **Show generated files** at the top right of the runbook. In a window narrower than 1250 pixels, the runbook and the workspace take turns: the **Markdown** and **Code** buttons switch between them.
+The workspace starts hidden and opens by itself the first time the runbook generates a file or adds a repository. Hide it with the button at its top right, and bring it back with **Show generated files** at the top right of the runbook. In a window narrower than 1250 pixels, the runbook and the workspace take turns: the **Markdown** and **Code** buttons switch between them.
 
 <Aside type="tip">
 A runbook that only generates files shows only the **Generated files** tab. A runbook that only clones a repository shows only the **Repository** tab. When both are present, switch between them with the tabs at the top of the workspace.
@@ -98,13 +98,13 @@ echo '{}' > "$GENERATED_FILES/config/app.json"
 
 ## Repository files
 
-Repository files come from a git repository that a [GitClone](/authoring/blocks/gitclone/) block cloned, or from a local checkout the user selected in one. When the clone completes, the workspace switches to the **Repository** tab.
+Repository files come from a git repository that a [GitClone](/authoring/blocks/gitclone/) block cloned, or from a local checkout the user selected in one. When the block is done, the workspace switches to the **Repository** tab. If the block is reset or runs again, the repository leaves the workspace until the block is done again.
 
 The clone is stored at the local path set in the GitClone block, relative to the working directory. The working directory starts as the runbook's [session directory](/commands/sessions/), and it [follows any `cd`](/authoring/blocks/command/#execution-context) that an earlier script made.
 
 Later changes to the repository come from a [Template](/authoring/blocks/template/) or [TemplateInline](/authoring/blocks/templateinline/) block that sets `target="worktree"`, or from Command, Check and Finish scripts that write to the directory named by `$REPO_FILES`.
 
-The Repository tab has two sub-tabs.
+The Repository tab shows the repository's folder, for example `./infra`, and the copy button next to it copies the full path. Below it are the tab's sub-tabs.
 
 ### All files
 
@@ -112,15 +112,20 @@ The **All files** tab shows the complete file tree of the cloned repository. Cli
 
 ### Changed files
 
-The **Changed files** tab shows a diff of the files that changed since the repository was cloned:
+The **Changed files** tab shows what changed in the repository since its last commit, staged or not, including new files that git doesn't ignore. The tab shows how many files changed.
 
-- Which files were added, modified, or deleted
-- Line-by-line additions and deletions
-- A summary of total changes at the top
+- The top of the tab shows how many files changed, and how many lines were added and deleted across all of them.
+- A tree lists the changed files, each with an icon for whether it was added, modified or deleted. Click a file to jump to its diff.
+- Each file's diff shows its lines numbered in the committed version and in the file now. Added lines are green and start with `+`, deleted lines are red and start with `-`. Unchanged lines more than three lines from a change are folded away: click **Expand N hidden lines** to show them.
+- Click a file's header to fold its diff, and again to open it. With more than 25 changed files, every diff starts folded. The copy button in the header copies the file's path in the repository.
 
-<Aside type="note">
-The **Changed files** tab appears the first time Runbooks detects a change.
-</Aside>
+A file renamed with `git mv` shows as its old path deleted and its new path added.
+
+The workspace reads the changes again after each block runs, and every 3 seconds while the runbook has a repository, so it also shows changes made outside Runbooks, such as in an editor.
+
+#### What the workspace shows of a change
+
+The workspace lists the first 500 changed files, in path order, and says when the repository has more. It shows a file's diff when both its committed version and the file now are text of at most 512 KB, and it shows at most 4 MB of diffs at once: a file whose diff would go past that is listed without it. A binary file is listed without a diff, and so is a symlink that leads outside the repository, which Runbooks doesn't read. A folder that git doesn't track and that is a repository of its own is listed as one entry.
 
 ### Multiple repositories
 
