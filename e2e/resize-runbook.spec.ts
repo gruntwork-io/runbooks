@@ -40,22 +40,26 @@ test.describe("runbook resize handle", () => {
     const runbook = page.locator(".app-main")
     const handle = page.getByRole("separator", { name: "Resize the runbook" })
     const width = async () => (await runbook.boundingBox())?.width
+    // How far the width is from `expected` as a drag or a key lands it: on
+    // a whole pixel, where the layout's own width may not be one.
+    const off = (expected: number) => async () =>
+      Math.abs(((await width()) ?? Number.NaN) - Math.round(expected))
 
     await showFiles(page)
     const defaultWidth = (await width()) ?? 0
     expect(defaultWidth).toBeGreaterThan(0)
 
     await drag(page, handle, 120)
-    await expect.poll(width).toBeCloseTo(defaultWidth + 120, 0)
+    await expect.poll(off(defaultWidth + 120)).toBeLessThanOrEqual(1)
 
     // The arrow keys move a focused handle.
     await handle.focus()
     await page.keyboard.press("ArrowLeft")
-    await expect.poll(width).toBeCloseTo(defaultWidth + 104, 0)
+    await expect.poll(off(defaultWidth + 104)).toBeLessThanOrEqual(1)
 
     // A click doesn't change the width.
     await handle.click()
-    await expect.poll(width).toBeCloseTo(defaultWidth + 104, 0)
+    await expect.poll(off(defaultWidth + 104)).toBeLessThanOrEqual(1)
 
     // The runbook can't be dragged narrower than 400px.
     await drag(page, handle, -1000)
@@ -64,9 +68,10 @@ test.describe("runbook resize handle", () => {
     // The dragged width comes back after a reload.
     await drag(page, handle, 50)
     await expect.poll(width).toBeCloseTo(450, 0)
+    // The saved width comes from the engine's settings after the page draws.
     await page.reload()
     await showFiles(page)
-    expect(await width()).toBeCloseTo(450, 0)
+    await expect.poll(width).toBeCloseTo(450, 0)
 
     // Double-clicking the handle puts back the default width.
     await handle.dblclick()
@@ -74,7 +79,7 @@ test.describe("runbook resize handle", () => {
 
     await page.reload()
     await showFiles(page)
-    expect(await width()).toBeCloseTo(defaultWidth, 0)
+    await expect.poll(width).toBeCloseTo(defaultWidth, 0)
 
     expect(errors).toEqual([])
   })
