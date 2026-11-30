@@ -60,6 +60,11 @@ describe("the app's theme", () => {
             appVersion: "0.31.0",
             processEnvironment: { PATH: process.env["PATH"] ?? "/usr/bin:/bin" },
             fakeCredentials: false,
+            plugins: {
+              binDir: "/app/resources/bin",
+              lockFile: "/app/resources/plugins.lock",
+              whenMissing: "Reinstall.",
+            },
             sessionCipher: testSessionCipher({ key: 1 }),
           }),
         ),

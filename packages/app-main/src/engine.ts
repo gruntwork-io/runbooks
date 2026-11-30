@@ -17,14 +17,17 @@
  *   engine drops, with their folders, the sessions retention names
  *   (`SessionStore.expired`): unused for `MAX_SESSION_AGE_MILLIS`, or past
  *   the `MAX_KEPT_SESSIONS` used last.
+ * - `v0/plugins`: where the transport owner copies each credential plugin
+ *   it starts, a folder of its own per start, removed when it stops.
  *
  * It also gives the store of where agents reach the app (`AgentListener`),
  * which the engine serves and the app's listener sets (`agentAccess.ts`).
  *
  * GitAuth's `git` provider runs in process: it checks each token with its
- * host, reads gh's and glab's logins, and offers Sign in with GitHub. Until
- * the plugin transport, no other real credential provider opens. In dev
- * mode (`fakeCredentialsOn`), credential blocks sign in against the fakes
+ * host, reads gh's and glab's logins, and offers Sign in with GitHub. Every
+ * other credential block signs in through the plugin its provider names,
+ * from the vendored plugins the entry point gives (`nodeCredentialProviders`).
+ * In dev mode (`fakeCredentialsOn`), credential blocks sign in against the fakes
  * (`@runbooks/blocks/fakes`), which run in memory and start no binary, and
  * `git` takes a token at face value, as `runbooks test` does, asking no
  * host and running neither CLI.
@@ -35,7 +38,7 @@ import * as registry from "@runbooks/blocks"
 import { fakeScripts } from "@runbooks/blocks/fakes"
 import { fakeCredentialProviders } from "@runbooks/core/credential/fake"
 import { withInProcess } from "@runbooks/core/credential/inProcess"
-import { type CredentialProviders, noCredentialProviders } from "@runbooks/core/credential/provider"
+import type { CredentialProviders } from "@runbooks/core/credential/provider"
 import { AgentListener } from "@runbooks/core/domain/agentAccess/listener"
 import {
   faceValueGitCredentialProvider,
@@ -54,6 +57,10 @@ import { ChildProcessSpawnerLive } from "@runbooks/platform-node/layers/ChildPro
 import { GitCliClientLive } from "@runbooks/platform-node/layers/GitCliClient"
 import { GitHubHttpClientLive } from "@runbooks/platform-node/layers/GitHubHttpClient"
 import { GitLabHttpClientLive } from "@runbooks/platform-node/layers/GitLabHttpClient"
+import {
+  nodeCredentialProviders,
+  type VendoredPlugins,
+} from "@runbooks/platform-node/layers/NodeCredentialProviders"
 import { NodeFileSystemLive } from "@runbooks/platform-node/layers/NodeFileSystem"
 import { nodeSessionDatabase } from "@runbooks/platform-node/layers/NodeSessionDatabase"
 import { nodeSettingsFile } from "@runbooks/platform-node/layers/NodeSettingsFile"
@@ -82,6 +89,8 @@ export interface AppEngineOptions {
   readonly processEnvironment: Readonly<Record<string, string>>
   /** Whether credential blocks sign in against the fake providers: `fakeCredentialsOn`. */
   readonly fakeCredentials: boolean
+  /** The vendored credential plugins the other blocks sign in through, outside dev mode: `appPlugins`. */
+  readonly plugins: VendoredPlugins
   /** What encrypts each saved session's payloads: in the app, `safeStorageCipher`. */
   readonly sessionCipher: Layer.Layer<SessionCipher>
   /** The vendored boilerplate CLI, which a task that renders a template runs. */
@@ -108,20 +117,27 @@ export const fakeCredentialsOn = (
  * What credential blocks sign in with, in dev mode or not. Outside dev mode,
  * `git` checks a token with the GitHub and GitLab clients the engine's tasks
  * use: `appEngine` provides them once, below this layer, so the provider and
- * a pull request block share one of each.
+ * a pull request block share one of each. The others are the plugins, each
+ * start copied into `v0/plugins` in the user data folder.
  */
 const credentialProviders = (
-  fake: boolean,
+  options: AppEngineOptions,
 ): Layer.Layer<
   CredentialProviders,
   never,
   GitHubClient | GitLabClient | ProcessSpawner | FileSystem
 > =>
-  fake
+  options.fakeCredentials
     ? withInProcess({ git: faceValueGitCredentialProvider }, fakeCredentialProviders(fakeScripts))
-    : withInProcess({ git: gitCredentialProvider }, noCredentialProviders("The app")).pipe(
-        Layer.provide(ProcessEnvironmentLive),
-      )
+    : withInProcess(
+        { git: gitCredentialProvider },
+        nodeCredentialProviders({
+          plugins: options.plugins,
+          runDir: path.join(options.userData, "v0", "plugins"),
+          caller: `runbooks/${options.appVersion}`,
+          host: { platform: process.platform, arch: process.arch },
+        }),
+      ).pipe(Layer.provide(ProcessEnvironmentLive))
 
 /** The engine's protocol handlers, over an engine of their own, and the listener's store. */
 export const appEngine = (options: AppEngineOptions): Layer.Layer<EngineServed | AgentListener> =>
@@ -137,7 +153,7 @@ export const appEngine = (options: AppEngineOptions): Layer.Layer<EngineServed |
         Layer.provide(Layer.mergeAll(nodeSettingsFile(options.userData), NodeFileSystemLive)),
       ),
     ),
-    Layer.provide(credentialProviders(options.fakeCredentials)),
+    Layer.provide(credentialProviders(options)),
     Layer.provide(
       SessionStore.layer.pipe(
         Layer.provide(
