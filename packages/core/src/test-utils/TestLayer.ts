@@ -63,10 +63,6 @@ const makeStubGitHubClient = (overrides: Partial<GitHubClientShape> = {}): GitHu
         message: notConfigured("GitHubClient", "createPullRequest"),
       }),
     ),
-  addLabels: (_token, _owner, _repo, _prNumber, _labels) =>
-    Effect.fail(
-      new GitHubApiError({ status: 0, message: notConfigured("GitHubClient", "addLabels") }),
-    ),
   ...overrides,
 })
 
