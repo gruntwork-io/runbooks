@@ -98,6 +98,12 @@ export interface PluginProcessConfig {
   readonly plugins: ReadonlyArray<PluginEntry>
   /** The calling app and its version, sent in `configure`: runbooks/0.31.0. */
   readonly caller: string
+  /**
+   * What the person can do when a binary is not there or is not the pinned
+   * one, a sentence, as `BoilerplateCli.whenMissing`: `PluginNotInstalled`
+   * and `PluginHashMismatch` carry it.
+   */
+  readonly whenMissing: string
 }
 
 export const nodePluginProcess = (config: PluginProcessConfig): Layer.Layer<PluginProcess> =>
@@ -140,22 +146,30 @@ const verify = (
   Effect.gen(function* () {
     const entry = config.plugins.find((pinned) => pinned.kind === kind && pinned.name === plugin)
     const expected = entry?.sha256[config.platform]
-    const notInstalled = new PluginNotInstalled({ plugin, platform: config.platform })
+    const name = binaryName(kind, plugin, config.platform)
+    const binary = path.join(config.binDir, name)
+    const { whenMissing } = config
+    const notInstalled = new PluginNotInstalled({
+      plugin,
+      platform: config.platform,
+      binary,
+      whenMissing,
+    })
     if (expected === undefined) return yield* notInstalled
     const spawnFailed = (error: Error) => new PluginSpawnFailed({ plugin, message: error.message })
     const folder = yield* makeRunFolder(config.runDir).pipe(Effect.mapError(spawnFailed))
     // Added before `start` adds the stop, so it runs after it: Windows cannot remove a running program.
     yield* Scope.addFinalizer(scope, removeFolder(folder))
-    const name = binaryName(kind, plugin, config.platform)
     const copy = path.join(folder, name)
-    const actual = yield* copyHashing(path.join(config.binDir, name), copy).pipe(
+    const actual = yield* copyHashing(binary, copy).pipe(
       Effect.mapError(({ stage, error }) =>
         stage === "read" && Predicate.hasProperty(error, "code") && error.code === "ENOENT"
           ? notInstalled
           : spawnFailed(error),
       ),
     )
-    if (actual !== expected) return yield* new PluginHashMismatch({ plugin, expected, actual })
+    if (actual !== expected)
+      return yield* new PluginHashMismatch({ plugin, expected, actual, binary, whenMissing })
     return copy
   })
 

@@ -61,6 +61,8 @@ const PLATFORM = Schema.decodeUnknownSync(Platform)(
   `${process.platform}-${process.arch === "x64" ? "amd64" : process.arch}`,
 )
 const BINARY = binaryName("credential", "stub", PLATFORM)
+/** What the owner is told the person can do about a binary that is missing or not the pinned one. */
+const WHEN_MISSING = "Install the stub again."
 /** Bun for the stub's `#!`, and `/bin` for its `sleep`: the only environment a test gives it. */
 const PATH = `${path.dirname(process.execPath)}:/usr/bin:/bin`
 
@@ -242,6 +244,7 @@ const run = <A, E>(
           platform: PLATFORM,
           plugins,
           caller: "runbooks/test",
+          whenMissing: WHEN_MISSING,
         }),
       ),
     ),
@@ -354,13 +357,21 @@ describe("starting a plugin", () => {
       plugin: "stub",
       expected: STUB_SHA256,
       actual,
+      binary: path.join(bin, BINARY),
+      whenMissing: WHEN_MISSING,
     })
     expect(existsSync(started)).toBe(false)
     expect(readdirSync(runDir)).toEqual([])
   })
 
   it("refuses a plugin that is not pinned, not pinned for this platform, or has no binary", async () => {
-    const notInstalled = { _tag: "PluginNotInstalled", plugin: "stub", platform: PLATFORM }
+    const notInstalled = {
+      _tag: "PluginNotInstalled",
+      plugin: "stub",
+      platform: PLATFORM,
+      binary: path.join(bin, BINARY),
+      whenMissing: WHEN_MISSING,
+    }
     expect(await run(Effect.flip(open()), [])).toMatchObject(notInstalled)
     const other = PLATFORM === "linux-amd64" ? "darwin-arm64" : "linux-amd64"
     expect(await run(Effect.flip(open()), [pinned({ [other]: STUB_SHA256 })])).toMatchObject(
