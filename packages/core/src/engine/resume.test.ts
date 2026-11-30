@@ -5,10 +5,12 @@
  */
 import { describe, expect, it } from "bun:test"
 import {
+  Cause,
   DateTime,
   Deferred,
   Duration,
   Effect,
+  Exit,
   Fiber,
   Layer,
   Option,
@@ -1769,6 +1771,37 @@ describe("the saved sessions", () => {
     expect(on.files[`/work/${row.id}/repo/main.tf`]).toBe("terraform {}")
     // The state goes only after the working folder: the session is kept whole.
     expect(on.files[`/state/${row.id}/cloud/token`]).toBe("tok-SECRET")
+  })
+
+  it("fails, saying why, when the database can't list or find saved sessions, and deletes nothing", async () => {
+    const on = machine(FORM)
+    const row = await leftAlone(on)
+    const id = decodeId(row.id)
+    /** What the command's caller is told: the defect's text, or the exit when it is none. */
+    const told = <A, E>(command: Effect.Effect<A, E, Engine | Caller>) =>
+      Effect.map(Effect.exit(command), (exit) =>
+        Exit.isFailure(exit) && Cause.hasDies(exit.cause) ? String(Cause.squash(exit.cause)) : exit,
+      )
+    const found = await start(
+      on,
+      Effect.gen(function* () {
+        on.database.failing.add("recent")
+        on.database.failing.add("session")
+        return {
+          listed: yield* told(list),
+          deleted: yield* told(engineDo((engine) => engine.deleteSavedSession({ session: id }))),
+          resumed: yield* told(engineDo((engine) => engine.resumeSession({ session: id }))),
+        }
+      }),
+      { trash: trashOn(on).layer },
+    )
+    expect(found).toEqual({
+      listed: "Error: The session store could not recent: disk error",
+      deleted: "Error: The session store could not session: disk error",
+      resumed: "Error: The session store could not session: disk error",
+    })
+    expect(on.database.sessions().map((saved) => saved.id)).toEqual([row.id])
+    expect(on.files[`/work/${row.id}/repo/main.tf`]).toBe("terraform {}")
   })
 
   it("refuses an agent each command on saved sessions", async () => {

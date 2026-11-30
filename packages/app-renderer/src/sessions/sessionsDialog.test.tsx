@@ -2,7 +2,7 @@ import { afterAll, afterEach, describe, expect, it } from "bun:test"
 import { Effect, Exit, Schema, Scope } from "effect"
 import { type EngineClient, SessionId, SessionSummary } from "@runbooks/core/protocol"
 import { makeEngineClient } from "../engine.ts"
-import { fails, fakeMain, type FakeMain } from "../fakeMain.ts"
+import { dies, fails, fakeMain, type FakeMain } from "../fakeMain.ts"
 import { installDom } from "../testDom.ts"
 
 // The window's modules load in a page, as in the app (testDom.ts).
@@ -377,6 +377,36 @@ describe("the Sessions dialog", () => {
     const none = await sessionsOf({ ListSavedSessions: () => ({ sessions: [], more: false }) })
     act(() => none.requests.switchSession())
     expect(await within(dialog()).findByText("No saved sessions yet.")).toBeDefined()
+  })
+
+  it("says the engine failed, and why, when it can't list the sessions or find one to delete, and keeps its row", async () => {
+    const user = userEvent.setup()
+    const first = await sessionsOf({
+      ListSavedSessions: () =>
+        dies({
+          name: "Error",
+          message: "The session store could not list the sessions: disk I/O error",
+        }),
+    })
+    act(() => first.requests.switchSession())
+    expect((await within(dialog()).findByRole("alert")).textContent).toBe(
+      "The engine failed, so the sessions can't be listed: The session store could not list the sessions: disk I/O error",
+    )
+    cleanup()
+    const { open } = await sessionsOf({
+      DeleteSavedSession: () =>
+        dies({
+          name: "Error",
+          message: "The session store could not find a session: disk I/O error",
+        }),
+    })
+    await open()
+    await user.click(within(dialog()).getByRole("button", { name: "Delete calm-cedar" }))
+    await user.click(within(dialog()).getByRole("button", { name: "Delete" }))
+    expect((await within(dialog()).findByRole("alert")).textContent).toBe(
+      "The engine failed, so calm-cedar was not deleted: The session store could not find a session: disk I/O error",
+    )
+    expect(row("calm-cedar")).toBeDefined()
   })
 
   it("says when the engine has more saved than it listed", async () => {

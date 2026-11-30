@@ -1,9 +1,10 @@
 import { describe, expect, it } from "bun:test"
-import { DateTime, Effect, Logger, Option, Schema } from "effect"
+import { Cause, DateTime, Effect, Exit, Logger, Option, Schema } from "effect"
 import { TestClock } from "effect/testing"
 import { BlockId, TaskFailed } from "@runbooks/blocks-core/contract"
 import { ContentHash, type RunbookDocument } from "../document/document.ts"
 import { loadRunbook } from "../document/load.ts"
+import { SessionDatabaseError } from "../errors/index.ts"
 import { FileSystem } from "../services/FileSystem.ts"
 import type { EventRow } from "../services/SessionDatabase.ts"
 import { makeTestFileSystem } from "../test-utils/TestFileSystem.ts"
@@ -27,6 +28,7 @@ import {
   MAX_SESSION_AGE_MILLIS,
   fileHashesOf,
   type LatestSession,
+  orDieUnanswered,
   resumeOf,
   SAVED_SESSION_VERSION,
   SEQUENCE_RESERVE,
@@ -52,8 +54,8 @@ const idOf = (n: number) => sessionId(`00000000-0000-4000-8000-${String(n).padSt
 const ID = idOf(1)
 
 /** Runs `program` against a store over `database` on the test clock, and gives every warning it logged. */
-const withStore = async <A>(
-  program: Effect.Effect<A, never, SessionStore>,
+const withStore = async <A, E>(
+  program: Effect.Effect<A, E, SessionStore>,
   options: { readonly database?: MemorySessionDatabase; readonly cipher?: TestCipherOptions } = {},
 ) => {
   const warnings: string[] = []
@@ -482,28 +484,46 @@ describe("the saved sessions", () => {
     expect(result.latest).toEqual({ _tag: "Finished", at: 1_500, name: "session-1" })
   })
 
-  it("lists and finds none when the database can't say, and warns", async () => {
+  it("fails to list, find or read one when the database can't say, rather than giving none", async () => {
     const database = memorySessionDatabase()
-    const { result, warnings } = await withStore(
+    const { result } = await withStore(
       Effect.gen(function* () {
         const store = yield* SessionStore
         yield* keepAs(1)
         database.failing.add("recent")
         database.failing.add("session")
-        return {
-          list: yield* store.list(10),
-          find: yield* store.find(idOf(1)),
-          saved: yield* store.saved(idOf(1)),
-        }
+        return yield* Effect.all([
+          Effect.flip(store.list(10)),
+          Effect.flip(store.find(idOf(1))),
+          Effect.flip(store.saved(idOf(1))),
+        ])
       }),
       { database },
     )
-    expect(result).toEqual({
-      list: { rows: [], more: false },
-      find: Option.none(),
-      saved: Option.none(),
-    })
-    expect(warnings).toHaveLength(3)
+    expect(result.map(({ _tag, action }) => `${_tag} ${action}`)).toEqual([
+      "SessionDatabaseError recent",
+      "SessionDatabaseError session",
+      "SessionDatabaseError session",
+    ])
+  })
+
+  it("says what the database could not do, and why, as the defect a command passes on", async () => {
+    const exit = await Effect.runPromise(
+      Effect.exit(
+        orDieUnanswered(
+          Effect.fail(
+            new SessionDatabaseError({
+              action: "list the sessions",
+              cause: new Error("disk I/O error"),
+            }),
+          ),
+        ),
+      ),
+    )
+    expect(Exit.isFailure(exit) && Cause.hasDies(exit.cause)).toBe(true)
+    expect(Exit.isFailure(exit) && String(Cause.squash(exit.cause))).toBe(
+      "Error: The session store could not list the sessions: disk I/O error",
+    )
   })
 })
 

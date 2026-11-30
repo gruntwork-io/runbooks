@@ -608,15 +608,24 @@ export interface SessionStoreShape {
   /**
    * Every runbook's saved sessions, the most recently used first, at most
    * `limit`, and whether more are saved. A row whose id is no session's is
-   * not listed. None when the database can't say.
+   * not listed. Fails when the database can't say, which is not none: a
+   * caller that took it for none would tell the person there are none.
    */
   readonly list: (
     limit: number,
-  ) => Effect.Effect<{ readonly rows: ReadonlyArray<SavedRow>; readonly more: boolean }>
-  /** The saved session `id`'s row. None when there is none, or the database can't say. */
-  readonly find: (id: SessionId) => Effect.Effect<Option.Option<SavedRow>>
-  /** The saved session `id`, read to resume, finished or not. None as `find` gives none. */
-  readonly saved: (id: SessionId) => Effect.Effect<Option.Option<SavedSession>>
+  ) => Effect.Effect<
+    { readonly rows: ReadonlyArray<SavedRow>; readonly more: boolean },
+    SessionDatabaseError
+  >
+  /**
+   * The saved session `id`'s row, or none when there is none. Fails when the
+   * database can't say, as `list` does: a delete would take it for gone.
+   */
+  readonly find: (id: SessionId) => Effect.Effect<Option.Option<SavedRow>, SessionDatabaseError>
+  /** The saved session `id`, read to resume, finished or not. None and failing as `find`. */
+  readonly saved: (
+    id: SessionId,
+  ) => Effect.Effect<Option.Option<SavedSession>, SessionDatabaseError>
 }
 
 /** A session id the engine made: a UUID, so it names a folder and nothing outside it. */
@@ -626,10 +635,21 @@ const sessionIdOf = (id: string): Option.Option<SessionId> =>
   SAVED_ID.test(id) ? decodeSessionId(id) : Option.none()
 const decodeContentHash = Schema.decodeUnknownOption(ContentHash)
 
-const warn = (error: SessionDatabaseError) =>
-  Effect.logWarning(
-    `The session store could not ${error.action}: ${error.cause instanceof Error ? error.cause.message : String(error.cause)}`,
-  )
+/** What the store could not do, and why, as a sentence. */
+const problemOf = (error: SessionDatabaseError): string =>
+  `The session store could not ${error.action}: ${error.cause instanceof Error ? error.cause.message : String(error.cause)}`
+
+const warn = (error: SessionDatabaseError) => Effect.logWarning(problemOf(error))
+
+/**
+ * `read`, with the database's failure to answer a defect that says why, for
+ * a command whose caller must be told the engine failed (`list`, `find`,
+ * `saved`), never given none for it.
+ */
+export const orDieUnanswered = <A, R>(
+  read: Effect.Effect<A, SessionDatabaseError, R>,
+): Effect.Effect<A, never, R> =>
+  read.pipe(Effect.catch((error) => Effect.die(new Error(problemOf(error), { cause: error }))))
 
 const make = Effect.gen(function* () {
   const db = yield* SessionDatabase
@@ -842,26 +862,23 @@ const make = Effect.gen(function* () {
         rows: rows.flatMap((row) => Option.toArray(rowOf(row))).slice(0, limit),
         more: rows.length > limit,
       })),
-      Effect.catch((error) => Effect.as(warn(error), { rows: [], more: false })),
     )
 
   const find: SessionStoreShape["find"] = (id) =>
-    db.session(id).pipe(
-      Effect.map(Option.flatMap(rowOf)),
-      Effect.catch((error) => Effect.as(warn(error), Option.none())),
-    )
+    db.session(id).pipe(Effect.map(Option.flatMap(rowOf)))
 
   const saved: SessionStoreShape["saved"] = (id) =>
-    db.session(id).pipe(
-      Effect.flatMap((row) =>
-        Option.isNone(row)
-          ? Effect.succeedNone
-          : Effect.map(resume(row.value), (found) =>
-              found._tag === "Resumable" ? Option.some(found.session) : Option.none(),
-            ),
-      ),
-      Effect.catch((error) => Effect.as(warn(error), Option.none())),
-    )
+    db
+      .session(id)
+      .pipe(
+        Effect.flatMap((row) =>
+          Option.isNone(row)
+            ? Effect.succeedNone
+            : Effect.map(resume(row.value), (found) =>
+                found._tag === "Resumable" ? Option.some(found.session) : Option.none(),
+              ),
+        ),
+      )
 
   return SessionStore.of({ latest, keep, expired, forget, namesTaken, list, find, saved })
 })
