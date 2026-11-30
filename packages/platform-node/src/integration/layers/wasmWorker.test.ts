@@ -80,6 +80,13 @@ const MILLION = '{{ repeat 1000000 "x" }}'
 /** Ten billion characters, asked for ten million at a time: past what Go's heap can hold in the WASM's memory. */
 const OUT_OF_MEMORY = '{{ range until 1000000 }}{{ repeat 10000000 "x" }}{{ end }}'
 
+/**
+ * The time limit OUT_OF_MEMORY's render is given: far past the 0.3 to 0.5 s
+ * it takes on a laptop, 1.0 to 1.7 s at background priority, and the over
+ * 2 s a CI runner took, so it fails for its memory, not its time.
+ */
+const OUT_OF_MEMORY_LIMIT_MILLIS = 12_000
+
 /** Four hundred million iterations: far past the engine's limit on any machine. */
 const ENDLESS = "{{ range until 20000 }}{{ range until 20000 }}x{{ end }}{{ end }}"
 
@@ -236,19 +243,23 @@ describe("a template's render, in a worker thread of its own", () => {
     })
   }, 20_000)
 
-  // Go stops on running out of memory, which takes the render under a second
-  // here, well inside the engine's limit, and its call then returns no text.
+  // Go stops on running out of memory, and its call then returns no text.
+  // A slow CI runner took past the preview's two seconds to get there, so
+  // this render has OUT_OF_MEMORY_LIMIT_MILLIS, through the renderer's bounds.
   it("fails a render that runs the WASM out of memory, and renders the next in a fresh worker", async () => {
     expect(await shared.runPromise(renderWith("{{ .a }}", { a: "warm" }))).toBe("warm")
     const before = workers.length
     const view = await shared.runPromise(
       Effect.gen(function* () {
         const renderer = yield* BoilerplateRenderer
-        return yield* renderPreview(renderer.renderPreview, {
-          file: "huge.txt",
-          template: OUT_OF_MEMORY,
-          variables: {},
-        })
+        return yield* renderPreview(
+          (template, variables, bounds) =>
+            renderer.renderPreview(template, variables, {
+              ...bounds,
+              timeLimitMillis: OUT_OF_MEMORY_LIMIT_MILLIS,
+            }),
+          { file: "huge.txt", template: OUT_OF_MEMORY, variables: {} },
+        )
       }),
     )
     expect(view).toEqual({
@@ -256,6 +267,8 @@ describe("a template's render, in a worker thread of its own", () => {
       file: "huge.txt",
       message: expect.stringContaining("as Go does when it runs out of memory"),
     })
+    // The runtime ends the worker as it fails the render, and does not wait for its end.
+    await workers.at(-1)?.exited
     expect(workers.at(-1)?.ended).toBe(true)
     expect(await shared.runPromise(renderWith("{{ .a }}", { a: "next" }))).toBe("next")
     expect(workers.length).toBe(before + 1)
