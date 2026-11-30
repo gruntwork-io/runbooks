@@ -38,6 +38,9 @@ import {
   GetGeneratedFiles,
   GetRepositories,
   GetRepositoryChanges,
+  GetRepositoryFile,
+  GetRepositoryFolder,
+  GetRepositoryInfo,
   GetScriptFiles,
   type Instruction,
   type FileChange,
@@ -122,6 +125,9 @@ const Handlers = EngineProtocol.toLayer({
   GetGeneratedFiles: unused,
   GetRepositories: unused,
   GetRepositoryChanges: unused,
+  GetRepositoryInfo: unused,
+  GetRepositoryFolder: unused,
+  GetRepositoryFile: unused,
   SetValues: unused,
   ConfirmValues: unused,
   RunBlock: ({ session: id }) =>
@@ -1006,6 +1012,91 @@ describe("engine protocol", () => {
     const unlisted = { _tag: "RepositoryUnreadable", folder: "/r", message: "git failed." }
     expect(errors(unlisted)).toBeInstanceOf(RepositoryUnreadable)
     expect(PERSON_ONLY).toEqual(expect.arrayContaining(["GetRepositories", "GetRepositoryChanges"]))
+  })
+
+  it("lists a repository's folder, gives one of its files and what it has checked out, through JSON, for a person only", () => {
+    const through = <S extends Schema.Codec<unknown, unknown>>(schema: S, value: unknown) => {
+      const json = Schema.toCodecJson(schema)
+      return JSON.parse(
+        JSON.stringify(Schema.encodeUnknownSync(json)(Schema.decodeUnknownSync(json)(value))),
+      )
+    }
+    const info = {
+      folder: "/work/s1/infra",
+      ref: "main",
+      refType: "branch",
+      commit: "4b825dc642cb6eb9a060e54bf8d69288fbee4904",
+      remoteUrl: "https://github.com/acme/infra.git",
+    }
+    expect(through(GetRepositoryInfo.successSchema, info)).toEqual(info)
+    const detached = { folder: "/work/s1/infra", ref: "HEAD", refType: "detached" }
+    expect(through(GetRepositoryInfo.successSchema, detached)).toEqual(detached)
+    expect(() => through(GetRepositoryInfo.successSchema, { ...info, refType: "remote" })).toThrow(
+      /at \["refType"\]/,
+    )
+
+    const folder = {
+      folder: "/work/s1/infra",
+      path: "modules",
+      entries: [
+        { name: "vpc", kind: "folder" },
+        { name: ".terraform", kind: "folder", ignored: true },
+        { name: "main.tf", kind: "file" },
+      ],
+      truncated: true,
+    }
+    expect(through(GetRepositoryFolder.successSchema, folder)).toEqual(folder)
+    const top = { folder: "/work/s1/infra", entries: [] }
+    expect(through(GetRepositoryFolder.successSchema, top)).toEqual(top)
+    const payload = Schema.decodeUnknownSync(Schema.toCodecJson(GetRepositoryFolder.payloadSchema))
+    expect(payload({ session: "s1", block: "repo" })).toEqual({ session, block: blockId("repo") })
+    expect(() => payload({ session: "s1", block: "repo", path: "../up" })).toThrow(/\["path"\]/)
+    // A name is one part of a path; the list is bounded.
+    for (const name of ["", ".", "..", "a/b"])
+      expect(
+        () =>
+          through(GetRepositoryFolder.successSchema, { ...top, entries: [{ name, kind: "file" }] }),
+        name,
+      ).toThrow(/\["entries"\]\[0\]\["name"\]/)
+    const many = Array.from({ length: LIMITS.maxRepositoryEntries + 1 }, (_, i) => ({
+      name: `f${i}`,
+      kind: "file",
+    }))
+    expect(() => through(GetRepositoryFolder.successSchema, { ...top, entries: many })).toThrow(
+      /\["entries"\]/,
+    )
+
+    const file = { path: "modules/vpc/vpc.tf", size: 6, content: { _tag: "Text", text: "# vpc\n" } }
+    expect(through(GetRepositoryFile.successSchema, file)).toEqual(file)
+    for (const content of [
+      { _tag: "Binary" },
+      { _tag: "TooLarge" },
+      { _tag: "Unreadable", reason: "It is no longer there." },
+    ])
+      expect(through(GetRepositoryFile.successSchema, { ...file, content }).content).toEqual(
+        content,
+      )
+    const text = (chars: number) => ({
+      ...file,
+      content: { _tag: "Text", text: "x".repeat(chars) },
+    })
+    expect(
+      through(GetRepositoryFile.successSchema, text(LIMITS.maxRepositoryFileBytes)),
+    ).toBeDefined()
+    expect(() =>
+      through(GetRepositoryFile.successSchema, text(LIMITS.maxRepositoryFileBytes + 1)),
+    ).toThrow(/\["content"\]/)
+    const filePayload = Schema.decodeUnknownSync(
+      Schema.toCodecJson(GetRepositoryFile.payloadSchema),
+    )
+    for (const outside of ["", "/etc/passwd", "../up", "a/../b"])
+      expect(() => filePayload({ session: "s1", block: "repo", path: outside }), outside).toThrow(
+        /\["path"\]/,
+      )
+
+    expect(PERSON_ONLY).toEqual(
+      expect.arrayContaining(["GetRepositoryInfo", "GetRepositoryFolder", "GetRepositoryFile"]),
+    )
   })
 
   it("holds a script file's text to its bytes in characters, refusing one longer, never cutting it", () => {
