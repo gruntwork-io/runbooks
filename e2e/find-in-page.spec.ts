@@ -7,7 +7,8 @@
  *   in main by id (`command`), as the old spec does. Each sends the page
  *   its window command, which runs the same `find` as its shortcut,
  *   Cmd+F, Cmd+G and Shift+Cmd+G on macOS, Ctrl elsewhere
- *   (find/findBar.test.tsx).
+ *   (find/findBar.test.tsx). The first test presses Find's and Find Next's
+ *   keys too, which off macOS only the page binds.
  * - The app launches through fixtures.ts.
  * - One test is new: a search covers the chapter on screen and what is
  *   outside the chapters, not the window's own words, as today's Chapter
@@ -216,6 +217,16 @@ test.describe("Find in page", () => {
     await expect(page.getByRole("search")).toBeHidden()
     expect(await highlightSize("runbooks-find-match")).toBe(0)
     expect(await highlightSize("runbooks-find-active")).toBe(0)
+
+    // The keys themselves: off macOS the menu leaves them to the page
+    // (`registerAccelerator: false`), whose own handler is what a person's
+    // Ctrl+F and Ctrl+G reach; on macOS the page has Cmd's first.
+    await page.keyboard.press("ControlOrMeta+f")
+    await expect(input).toBeFocused()
+    await expect(status).toHaveText("1 of 3")
+    await page.keyboard.press("ControlOrMeta+g")
+    await expect(status).toHaveText("2 of 3")
+    await expect(input).toBeFocused()
   })
 
   test("reopens with the last query and reports no results", async ({ launch }, testInfo) => {
