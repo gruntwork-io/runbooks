@@ -13,6 +13,6 @@
     "tsBuildInfoFile": "../../node_modules/.tmp/packages/app-renderer.test.tsbuildinfo"
   },
   "references": [{ "path": "../core" }, { "path": "../../blocks" }, { "path": "../ui" }],
-  "include": ["**/*.test.ts", "**/*.test.tsx", "src/jsdom.d.ts"],
+  "include": ["**/*.test.ts", "**/*.test.tsx"],
   "exclude": []
 }

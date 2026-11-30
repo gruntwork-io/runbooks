@@ -1,0 +1,16 @@
+// The kit's tests. They run under bun test, so they get Bun's types, which
+// the kit's own files do not (tsconfig.json). Like app-renderer's, this is
+// not a package: it compiles the files the tests import as its own.
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "composite": false,
+    "noEmit": true,
+    "emitDeclarationOnly": false,
+    "declarationDir": null,
+    "types": ["bun-types"],
+    "tsBuildInfoFile": "../../node_modules/.tmp/packages/ui.test.tsbuildinfo"
+  },
+  "include": ["**/*.test.ts", "**/*.test.tsx", "src/jsdom.d.ts"],
+  "exclude": []
+}

@@ -25,8 +25,8 @@
     "packages/platform-node/src/mcp/{contract,forward,listener,stdio}.ts",
     "packages/core/src/plugin/transport.ts",
     "packages/platform-node/src/fixtures/*.ts",
-    "packages/ui/src/{command,dialog,dropdown-menu,markdown-children}.tsx",
-    "packages/ui/src/{cn,button/index}.ts"
+    "packages/ui/src/{app-modal,command,dialog,dropdown-menu,markdown-children}.tsx",
+    "packages/ui/src/{cn,button/index,test-dom}.ts"
   ],
   "project": [
     "{src,electron,web,cli,scripts,test,e2e}/**/*.{ts,tsx}",

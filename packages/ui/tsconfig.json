@@ -12,5 +12,6 @@
     "declarationDir": "../../node_modules/.tmp/packages/ui",
     "tsBuildInfoFile": "../../node_modules/.tmp/packages/ui.tsbuildinfo"
   },
-  "include": ["**/*"]
+  "include": ["**/*"],
+  "exclude": ["**/*.test.ts", "**/*.test.tsx"]
 }

@@ -8,10 +8,10 @@
  * block's folder loads one in another's, nor the registry, or imports a
  * type from one, so a block is added or removed as one folder.
  *
- * A window test file installs its page (testDom.ts) before it loads what
- * decides, as it loads, whether there is one: bun runs every test file in
- * one global, so what loaded without a page in one file has none in the
- * files after it.
+ * A window or kit test file installs its page (test-dom.ts) before it
+ * loads what decides, as it loads, whether there is one: bun runs every
+ * test file in one global, so what loaded without a page in one file has
+ * none in the files after it.
  *
  * The core and the blocks reach the OS only through the services the
  * platform gives them, so each of their files loads only modules from
@@ -282,9 +282,9 @@ describe("each file of the core and the blocks", () => {
  */
 const DECIDES_AS_IT_LOADS = /^(react-dom\/client|@testing-library\/react|@radix-ui\/|cmdk$)/
 
-describe("each window test file", () => {
+describe("each window or kit test file", () => {
   const tests = [
-    ...new Bun.Glob("packages/app-renderer/src/**/*.test.{ts,tsx}").scanSync({ cwd: REPO }),
+    ...new Bun.Glob("packages/{app-renderer,ui}/src/**/*.test.{ts,tsx}").scanSync({ cwd: REPO }),
   ].sort()
 
   it("is found", () => {
