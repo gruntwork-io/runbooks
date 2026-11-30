@@ -114,7 +114,8 @@ const snippet = defineDisplay({
 
 /**
  * Task whose `template` is the last code fence in it, as TemplateInline's
- * Generate is: what the fence reads, it waits for.
+ * Generate is: what the fence reads, it waits for. Its instruction says
+ * whether the file it previews is drawn above it (`InstructionView`).
  */
 const render = defineTask({
   name: "Render",
@@ -128,7 +129,10 @@ const render = defineTask({
   effects: ["files"],
   outputs: () => ({}),
   run: () => Stream.empty,
-  instruction: (p) => [{ kind: "code", language: "text", code: p.template }],
+  instruction: (p, _reads, view) => [
+    { kind: "text", markdown: view?.previewed === true ? "Save the file above." : "Save this:" },
+    { kind: "code", language: "text", code: p.template },
+  ],
   plugins: [],
   preview: (p) => ({ file: p.file, template: p.template }),
 })

@@ -123,6 +123,7 @@ const commandsFor = (view: SessionView) =>
         (got) => got.shown.find((shown) => shown.index === index)?.preview,
       )
     return {
+      session,
       trust: engine.trustSession({ session, hash: view.trust.hash }),
       set: (block: string, values: Record<string, string>) =>
         engine.setValues({ ...target(block), values }),
@@ -359,6 +360,34 @@ describe("a block's preview", () => {
           )
           expect((yield* rb.status("gen"))?._tag).toBe("Idle")
         }),
+    )
+  })
+
+  // The window reads the block again on its BlockStatusChanged, which
+  // trust sends, and so gets the instruction for a preview it now draws.
+  it("tells a task's instruction its preview is drawn once the session is trusted, the block read again on the BlockStatusChanged trust sends", async () => {
+    await withPreviews('<Render id="gen" file="b.txt">\n```\nb\n```\n</Render>', () =>
+      Effect.gen(function* () {
+        const engine = yield* Engine
+        const rb = yield* open
+        const said = Effect.map(
+          engine.getBlock({ session: rb.session, block: blockId("gen") }),
+          (got) => got.instruction?.[0],
+        )
+        expect(yield* said).toMatchObject({ kind: "text", markdown: "Save this:" })
+        const record = yield* rb.record
+        yield* rb.trust
+        yield* rb.previewOnce(0, isRendered("b"))
+        const reread = yield* said
+        yield* rb.close
+        const log: Iterable<EventEnvelope> = yield* Fiber.join(record)
+        expect(
+          Array.from(log).some(
+            ({ event }) => event._tag === "BlockStatusChanged" && event.block === "gen",
+          ),
+        ).toBe(true)
+        expect(reread).toMatchObject({ kind: "text", markdown: "Save the file above." })
+      }),
     )
   })
 
