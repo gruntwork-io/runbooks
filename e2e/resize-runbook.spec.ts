@@ -35,8 +35,7 @@ test.describe("runbook resize handle", () => {
       if (message.type() === "error") errors.push(message.text())
     })
     await resizeMainWindow(app, 1280, 900)
-    // A string, as the e2e specs build without the DOM types.
-    await expect.poll(() => page.evaluate("window.innerWidth")).toBe(1280)
+    await expect.poll(() => page.evaluate(() => window.innerWidth)).toBe(1280)
     // The pane, which scrolls: the width the handle drags, scrollbar included.
     const runbook = page.locator(".app-main")
     const handle = page.getByRole("separator", { name: "Resize the runbook" })
@@ -85,8 +84,7 @@ test.describe("runbook resize handle", () => {
 async function showFiles(page: Page) {
   await expect(page.locator(".runbook")).toBeVisible({ timeout: 15_000 })
   await page.getByTitle("Show generated files").click()
-  // A string, as the e2e specs build without the DOM types.
-  await page.waitForFunction("document.getAnimations().length === 0")
+  await page.waitForFunction(() => document.getAnimations().length === 0)
 }
 
 /**

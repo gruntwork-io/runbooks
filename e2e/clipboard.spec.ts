@@ -44,8 +44,7 @@ test.describe("the window's clipboard", () => {
     const { app, page } = await launch({ args: [folder] })
     // Wide enough for the panel beside the runbook (from 1250px).
     await resizeMainWindow(app, 1280, 900)
-    // A string, as the e2e specs build without the DOM types.
-    await expect.poll(() => page.evaluate("window.innerWidth")).toBe(1280)
+    await expect.poll(() => page.evaluate(() => window.innerWidth)).toBe(1280)
     await trust(page)
 
     const hello = page.locator("#runbook-block-hello")
