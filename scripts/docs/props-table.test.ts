@@ -249,6 +249,28 @@ describe("propRows", () => {
     })
   })
 
+  it("reads Required from what an author writes: a key a decode fills when it is missing is not required", () => {
+    const filled = defineDisplay({
+      name: "Filled",
+      since: "0.1.0",
+      class: "display",
+      props: Schema.Struct({
+        mode: Schema.String.pipe(Schema.withDecodingDefaultKey(Effect.succeed("fast"))).annotate({
+          description: "How it goes.",
+        }),
+      }),
+      children: { kind: "none" },
+      references: {},
+      runbookFiles: () => [],
+      provides: [],
+      effects: [],
+    })
+    expect(row(rowsOf({ Filled: filled }, "Filled"), "mode")).toMatchObject({
+      type: "string",
+      required: false,
+    })
+  })
+
   it("refuses an alias and an unknown tag: an alias's props are its block's", () => {
     for (const tag of ["Ship", "Nope"])
       expect(propRows(REGISTRY, tag)).toEqual(Result.fail([{ kind: "unknownTag", tag }]))
@@ -489,5 +511,11 @@ describe("the registry's tables", () => {
       type: 'false | ("env" | { env: { prefix?: string } } | { block: string })[]',
       default: '["env"]',
     })
+  })
+
+  it("gives GitAuth's defaultTab no one default: the tab it opens on hangs on the provider and the host", () => {
+    const tab = row(rowsOf(registry, "GitAuth"), "defaultTab")
+    expect(tab).toMatchObject({ default: undefined })
+    expect(tab?.description).toContain("and Personal Access Token otherwise")
   })
 })

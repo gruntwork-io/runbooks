@@ -2,10 +2,10 @@
  * `just props-tables`: writes each block's props table into its docs page,
  * blocks/<folder>/docs.mdx, between the page's markers (`TABLE_START`,
  * `TABLE_END`). A page without them is left as it is. Exits 1, naming each
- * prop at fault, when a block's table can't be generated; then no page is
- * written.
+ * prop at fault, when a block's table can't be generated, and each block
+ * with no page; then no page is written.
  */
-import { readFileSync, writeFileSync } from "node:fs"
+import { existsSync, readFileSync, writeFileSync } from "node:fs"
 import path from "node:path"
 import { Result } from "effect"
 import * as registry from "@runbooks/blocks"
@@ -19,6 +19,12 @@ const failures: string[] = []
 for (const [tag, entry] of Object.entries(registry)) {
   if (isAlias(entry)) continue
   const file = path.join(BLOCKS, folderOf(entry.name), "docs.mdx")
+  if (!existsSync(file)) {
+    failures.push(
+      `${tag}: no docs page at ${path.relative(process.cwd(), file)}. Write it, with the table markers under its Props heading.`,
+    )
+    continue
+  }
   const page = readFileSync(file, "utf8")
   const region = tableRegion(page)
   if (region.kind === "none") continue
