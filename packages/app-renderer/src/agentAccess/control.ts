@@ -117,7 +117,7 @@ export function agentAccessOf(engine: EngineClient): AgentAccessControl {
         Effect.all(
           [
             followSettings(engine, (settings) => update({ settings: accessOf(settings) })),
-            Stream.runForEach(engine.WatchAgentListener(), (listener) =>
+            Stream.runForEach(engine.WatchAgentListener(), ({ listener }) =>
               Effect.sync(() => update({ listener })),
             ).pipe(catchUnlessInterrupted(() => Effect.void)),
           ],

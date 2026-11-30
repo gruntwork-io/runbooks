@@ -45,6 +45,9 @@ const saved = (payload: unknown, before: Access = {}) => ({
   settings: settingsView({ ...before, ...(payload as { readonly changes: Access }).changes }),
 })
 
+/** Agent access as main sends it: the listener at `listener`, and no agent acting. */
+const quiet = (listener: unknown) => ({ listener, agent: null })
+
 const URL = "http://127.0.0.1:47821/mcp"
 /** A headers file in a folder whose name has a quote, which the shell command must keep. */
 const HEADERS_FILE = "/data/it's here/agent-mcp-headers.json"
@@ -143,14 +146,18 @@ describe("the AI Agent Access dialog", () => {
     const { main, control } = await shown()
     await streamed(main, "WatchSettings", settingsView({ agentAccess: true }))
     act(() => control.open())
-    await streamed(main, "WatchAgentListener", { _tag: "NotListening" })
+    await streamed(main, "WatchAgentListener", quiet({ _tag: "NotListening" }))
     expect(dialog().textContent).toContain("Starting to listen for agents.")
 
-    await streamed(main, "WatchAgentListener", {
-      _tag: "Listening",
-      url: URL,
-      headersFile: HEADERS_FILE,
-    })
+    await streamed(
+      main,
+      "WatchAgentListener",
+      quiet({
+        _tag: "Listening",
+        url: URL,
+        headersFile: HEADERS_FILE,
+      }),
+    )
     // The first code is the URL, as today's dialog's first command holds it.
     expect(dialog().querySelector("code")?.textContent).toBe(URL)
     expect(dialog().textContent).toContain("claude mcp add runbooks -- runbooks mcp --app")
@@ -170,7 +177,7 @@ describe("the AI Agent Access dialog", () => {
   it("says nothing of where agents reach the app while access is off", async () => {
     const { main, control } = await shown()
     await streamed(main, "WatchSettings", settingsView({}))
-    await streamed(main, "WatchAgentListener", { _tag: "NotListening" })
+    await streamed(main, "WatchAgentListener", quiet({ _tag: "NotListening" }))
     act(() => control.open())
     expect(dialog().textContent).not.toContain("listen")
     expect(dialog().querySelector("code")).toBeNull()
@@ -180,7 +187,7 @@ describe("the AI Agent Access dialog", () => {
     const { main, control } = await shown()
     await streamed(main, "WatchSettings", settingsView({ agentAccess: true }))
     const reason = "listen EADDRINUSE: address already in use 127.0.0.1:47821"
-    await streamed(main, "WatchAgentListener", { _tag: "CannotListen", reason })
+    await streamed(main, "WatchAgentListener", quiet({ _tag: "CannotListen", reason }))
     expect(indicator()?.textContent).toContain(
       "AI agent access is on, but no agent can reach the app",
     )

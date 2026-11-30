@@ -1,21 +1,21 @@
 /**
- * What the engine serves of the app's MCP listener (`WatchAgentListener`):
- * where agents reach the app, as the listener says it. The app provides the
- * store (`AgentListener.layer`) to its engine and to its listener, which
- * sets it as it starts, fails and stops. An engine with none, as the CLI's,
- * serves `NEVER_LISTENING`.
+ * What the engine serves of agent access (`WatchAgentListener`): where
+ * agents reach the app, as the app's MCP listener says it, and whether an
+ * agent is acting. The app provides the store (`AgentListener.layer`) to
+ * its engine and to its listener, which sets it as it starts, fails and
+ * stops. An engine with none, as the CLI's, serves `NEVER_LISTENING`.
  */
 import { Context, Deferred, Effect, Layer, Option, PubSub, Stream } from "effect"
-import type { AgentListenerView } from "../../engine/protocol.ts"
+import type { AgentAccessState, AgentListenerView } from "../../engine/protocol.ts"
 
 export const NOT_LISTENING: AgentListenerView = { _tag: "NotListening" }
 
 export interface AgentListenerShape {
   /**
-   * Where agents reach the app now, then again after each `set`: the latest
-   * only for a reader that falls behind. It ends when the store closes.
+   * Agent access now, then again after each change: the latest only for a
+   * reader that falls behind. It ends when the store closes.
    */
-  readonly watch: Stream.Stream<AgentListenerView>
+  readonly watch: Stream.Stream<AgentAccessState>
   /** Says where agents reach the app now. */
   readonly set: (view: AgentListenerView) => Effect.Effect<void>
 }
@@ -45,7 +45,7 @@ export class AgentListener extends Context.Service<AgentListener, AgentListenerS
             Stream.paginate(true, (first: boolean) =>
               Effect.map(
                 first ? Effect.void : PubSub.take(wake),
-                () => [[view], Option.some(false)] as const,
+                () => [[{ listener: view, agent: null }], Option.some(false)] as const,
               ),
             ),
           ),
@@ -55,8 +55,8 @@ export class AgentListener extends Context.Service<AgentListener, AgentListenerS
   )
 }
 
-/** What an engine with no listener serves: not listening, until the engine stops. */
-export const NEVER_LISTENING: Stream.Stream<AgentListenerView> = Stream.concat(
-  Stream.succeed(NOT_LISTENING),
+/** What an engine with no listener serves: not listening, and no agent, until the engine stops. */
+export const NEVER_LISTENING: Stream.Stream<AgentAccessState> = Stream.concat(
+  Stream.succeed({ listener: NOT_LISTENING, agent: null }),
   Stream.never,
 )
