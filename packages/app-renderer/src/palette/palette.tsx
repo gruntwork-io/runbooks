@@ -38,10 +38,16 @@ import type { WindowCommands } from "./windowCommands.ts"
 
 export function CommandPalette({ commands }: { readonly commands: WindowCommands }) {
   const open = useSyncExternalStore(commands.palette.subscribe, commands.palette.get)
+  // Each opening is a dialog of its own. The dialog stays in the page as it
+  // fades out, so one opened again before then would keep the list and the
+  // search it closed on; the closing one goes at once instead.
+  const [openings, setOpenings] = useState({ open, count: 0 })
+  if (openings.open !== open) setOpenings({ open, count: openings.count + (open ? 1 : 0) })
   return (
     <>
       {open ? <div aria-hidden className="palette-backdrop" /> : null}
       <CommandDialog
+        key={openings.count}
         modal={false}
         open={open}
         onOpenChange={commands.setPalette}
