@@ -23,10 +23,30 @@ import {
 const CheckProps = Schema.Struct({
   ...scriptProps,
   /** Its messages (`messages`): the window's status line says each in its status. */
-  successMessage: Schema.optionalKey(Schema.String),
-  warnMessage: Schema.optionalKey(Schema.String),
-  failMessage: Schema.optionalKey(Schema.String),
-  runningMessage: Schema.optionalKey(Schema.String),
+  successMessage: Schema.optionalKey(
+    Schema.String.annotate({
+      description:
+        'What the block\'s status line says once the check exits 0, in place of "Done". Inline markdown.',
+    }),
+  ),
+  warnMessage: Schema.optionalKey(
+    Schema.String.annotate({
+      description:
+        'What the status line says once the check exits 2, a warning, in place of "Done, with warnings". Inline markdown.',
+    }),
+  ),
+  failMessage: Schema.optionalKey(
+    Schema.String.annotate({
+      description:
+        'What the status line says once the check exits with any other code, in place of "Failed:" and the exit code. Inline markdown.',
+    }),
+  ),
+  runningMessage: Schema.optionalKey(
+    Schema.String.annotate({
+      description:
+        'What the status line says while the check runs, in place of "Checking". Inline markdown.',
+    }),
+  ),
 }).check(oneScript)
 
 /** Its props, which `scripts` names so that they, not the script task props it shares, are the block's. */

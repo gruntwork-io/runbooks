@@ -19,5 +19,5 @@ export const methodTab = (methods: Readonly<Record<string, string>>) => {
         ? undefined
         : `it is ${choices}: the method the block opens on`,
     ),
-  )
+  ).annotate({ description: `The tab the block opens on: ${choices}.` })
 }

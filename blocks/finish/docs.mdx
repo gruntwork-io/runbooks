@@ -76,33 +76,44 @@ A runbook can have more than one `<Finish>`, for example one at the end of each 
 
 ## Props
 
-### Required props
+`command` or `path` is the final check. Write at most one, or neither for a block without a final check: both is a configuration error, and the block can't run.
 
-- `id` (string): unique identifier for this block.
-- `title` (string): heading shown in the block. Supports inline markdown. A `<Finish>` without one, or with a blank one, is a configuration error, and the block can't run.
+{/* The props table: generated from the block's schema by `just props-tables`. Edit the schema, not the table. */}
 
-### Optional props
+| Prop | Type | Required | Default | Shown | Description |
+| --- | --- | --- | --- | --- | --- |
+| `id` | `string` | Yes |  | No | The block's id: letters, digits, `-` and `_`. Other blocks and the runbook's tests name the block by it. |
+| `title` | `string` | Yes |  | Yes | The block's heading, which it must have: one without it, or with a blank one, is a configuration error. It can read inputs and outputs, as `{{ .inputs.name }}`. |
+| `command` | `string` | No |  | No | The script itself. It runs under bash, unless its shebang names another interpreter. Write `command` or `path`, not both. |
+| `path` | `string` | No |  | No | A script file, relative to the runbook's folder, such as `scripts/deploy.sh`. A path that leaves the folder, such as `../deploy.sh`, is a configuration error. Write `command` or `path`, not both. |
+| `outputs` | `string[]` | No |  | No | The names of the outputs the script writes to `$RUNBOOK_OUTPUT`, such as `outputs={["account_id"]}`. Runbooks keeps only these, and other blocks can read only these. A name is letters, digits and `_`, and doesn't start with a digit. |
+| `timeoutMs` | `number` | No | `3600000` | No | How long the script may run, in milliseconds, before it is stopped, with every process it started, and the block fails. A whole number greater than 0. Runbook tests ignore it: the test's `timeout` limits every script instead. |
+| `exclusive` | `boolean` | No | `false` | No | Whether the block runs alone: while it runs, no other block that runs commands can start, and it can't start while one is running. |
+| `repository` | `string` | No |  | No | ID of a block that gives a repository, such as a GitClone. The script starts in that repository, and `$REPO_FILES` holds its path. The block can't run until that block is done. |
+| `successMessage` | `string` | No |  | Yes | What the block says above the next steps once the runbook is finished, in place of "You finished this runbook!". Inline markdown. |
+| `warnMessage` | `string` | No |  | Yes | What the block's status line says once the final check exits 2, in place of "Done, with warnings". Inline markdown. |
+| `failMessage` | `string` | No |  | Yes | What the status line says once the final check exits with any other code, in place of "Failed:" and the exit code. A check that is stopped, runs past `timeoutMs` or fails before its script starts says what happened in Runbooks' words. Inline markdown. |
+| `runningMessage` | `string` | No |  | Yes | What the status line says while the final check runs, in place of "Running the final check". Inline markdown. |
+| `description` | `string` | No |  | Yes | Text under the block's heading. It can read inputs and outputs, as `title` can. |
+| `autoCollapse` | `boolean` | No | `false` | No | Whether the block folds down to its heading once it's done. Click it to show the block in full again. |
+| `inputsId` | `string \| string[]` | No |  | No | ID of a form block, or an array of IDs, whose values the block's props read, as `{{ .inputs.name }}`. Later IDs override earlier ones. |
+| `dependsOn` | `string \| string[]` | No |  | No | ID of a block, or an array of IDs, that must be done before this block can run. A block that ended with a warning counts. |
+| `envFrom` | `string \| string[]` | No |  | No | ID of a block, or an array of IDs, whose variables a run gets: what a script wrote to `$RUNBOOK_ENV`, or a sign-in block's credentials. Later IDs override earlier ones, and each may appear once. The block can't run until each one is done. |
+| `env` | `{ [key: string]: string \| number \| boolean }` | No |  | No | Variables a run gets, by name, such as `env={{ REGION: "{{ .inputs.Region }}", DEBUG: true }}`. A value is a string, a number or a boolean, and can read inputs and outputs. Variables `envFrom` gives are overridden. |
+| `showWhenBlock` | `{ id: string, status: "success" \| "warn" \| "fail" \| ("success" \| "warn" \| "fail")[] }` | No |  | No | Show this block only while the block `id` names last ran to `status`, one result or a list of them, such as `showWhenBlock={{ id: "check-plan", status: "fail" }}`. Nothing waits for it. While hidden, the block isn't a step of the runbook's progress, and no one can run it. |
+| `awsAuthId` | `string` | No |  | No | Deprecated: write its block in `envFrom` instead. Read as one more `envFrom` source, with a warning. |
+| `googleAuthId` | `string` | No |  | No | Deprecated: write its block in `envFrom` instead. Read as one more `envFrom` source, with a warning. |
+| `azureAuthId` | `string` | No |  | No | Deprecated: write its block in `envFrom` instead. Read as one more `envFrom` source, with a warning. |
+| `githubAuthId` | `string` | No |  | No | Deprecated: write its block in `envFrom` instead. Read as one more `envFrom` source, with a warning. |
+| `gitAuthId` | `string` | No |  | No | Deprecated: write its block in `envFrom` instead. Read as one more `envFrom` source, with a warning. |
 
-- `description` (string): text shown under the title. Supports inline markdown.
-- `autoCollapse` (boolean): whether the block folds down to its title once it's done, which hides the next steps until the user opens it again, and skips the celebration. Defaults to `false`. See [Folding done blocks](/authoring/blocks/#folding-done-blocks).
-- `command` or `path`: the final check. Set at most one, or neither for a block without a final check. Setting both is a configuration error, and the block can't run.
-  - `command` (string): the script itself.
-  - `path` (string): path to a script file, relative to the runbook's folder, such as `checks/health.sh`. The file must be inside that folder, so a path that leaves it, such as `../check.sh`, is a configuration error.
-- `outputs` (string[]): the names of the outputs the final check writes to `$RUNBOOK_OUTPUT`, such as `outputs={["url"]}`. Runbooks keeps only these, and other blocks can read only these. See [Block outputs](/authoring/blocks/check/#block-outputs) in the Check docs.
-- `inputsId` (string | string[]): ID of an [Inputs](/authoring/blocks/inputs/) block to read values from. Can be a single ID or an array of IDs. When multiple IDs are provided, values are merged in order, and later IDs override earlier ones. Pass a value to the final check with `env`.
-- `envFrom` (string | string[]): ID of a block, or an array of IDs, whose variables the final check runs with: a Command's or a Check's, from what its script wrote to `$RUNBOOK_ENV`, or an auth block's credentials. Later IDs override earlier ones, so each ID may appear once. The block can't run until each one is done. See [Variables from other blocks](/authoring/blocks/command/#variables-from-other-blocks).
-- `env` (object): environment variables the final check runs with, by name, such as `env={{ URL: "{{ .outputs.deploy.url }}" }}`. Each value can read inputs and block outputs. See [Setting variables with env](/authoring/blocks/command/#setting-variables-with-env).
-- `dependsOn` (string | string[]): ID of a block, or an array of IDs, that must be done before the runbook can be finished, such as a Command or a Check. A block that ended with a warning counts. See [Run order](/authoring/blocks/command/#run-order).
-- `showWhenBlock` (`{ id: string, status: string | string[] }`): show this block only while another block's latest run ended with `status`: `success`, `warn` or `fail`, or a list of them, such as `showWhenBlock={{ id: "check-plan", status: "fail" }}`. `id` names any block that runs. It makes no wait. While it's hidden, the block isn't a step of the runbook's progress, and neither you nor an agent can run it. See [Show a block after another one's result](/authoring/blocks/showwhen/#show-a-block-after-another-ones-result).
-- `exclusive` (boolean): whether the final check runs alone. Defaults to `false`. While it runs, no other block that runs commands, such as a Command or a Check, can start, and it can't start while one is running. See [Run order](/authoring/blocks/command/#run-order).
-- `repository` (string): ID of a block that gives a repository, such as a [GitClone](/authoring/blocks/gitclone/) block. The final check starts in that repository, and `$REPO_FILES` holds its path. The block can't run until that block is done.
-- `timeoutMs` (number): maximum time, in milliseconds, the final check may run before it is stopped, with every process it started, and the block fails. A whole number greater than 0. Defaults to `3600000` (60 minutes). [Runbook tests](/authoring/testing/) ignore it: the test's `timeout` setting limits every script instead.
-- `successMessage` (string): message shown above the next steps once the runbook is finished. Default "You finished this runbook!". Supports inline markdown.
-- `warnMessage` (string): what the block's status line says once the final check exits with code 2, in place of "Done, with warnings". Supports inline markdown.
-- `failMessage` (string): what the status line says once the final check exits with any other code, in place of "Failed:" and the exit code. A check that is stopped, runs past `timeoutMs`, or fails before its script starts says what happened in Runbooks' words. Supports inline markdown.
-- `runningMessage` (string): what the status line says while the final check runs, in place of "Running the final check". Supports inline markdown.
+**Shown**: the block only shows the prop. What it reads, such as `{{ .inputs.name }}`, fills in once it has a value, and the block doesn't wait for it.
 
-#### Deprecated props
+{/* End of the props table. */}
+
+Folding a Finish block hides its next steps until the user opens it again, and skips [the celebration](#the-celebration). More on [block outputs](/authoring/blocks/check/#block-outputs) in the Check docs, and, in the Command docs, [run order](/authoring/blocks/command/#run-order) (`dependsOn`, `exclusive`), [variables from other blocks](/authoring/blocks/command/#variables-from-other-blocks) (`envFrom`) and [setting variables with env](/authoring/blocks/command/#setting-variables-with-env).
+
+### Deprecated props
 
 `awsAuthId`, `gitAuthId`, `googleAuthId` and `azureAuthId` (string) each name an auth block of one kind: `awsAuthId` an [AwsAuth](/authoring/blocks/awsauth/), `googleAuthId` a [GoogleAuth](/authoring/blocks/googleauth/), `azureAuthId` an [AzureAuth](/authoring/blocks/azureauth/), and `gitAuthId` a [GitAuth](/authoring/blocks/gitauth/), GitHubAuth or GitLabAuth, signed in to GitHub or GitLab. They still work: each is read as one more `envFrom` source, after the ones `envFrom` names, and Runbooks shows a warning that names the one `envFrom` to write in place of them and the block's own `envFrom`. One that names a block `envFrom` names already adds nothing. One that names another kind of block, such as `awsAuthId` naming a GoogleAuth or a Command, is a configuration error: name that block in `envFrom` to give the final check its variables.
 

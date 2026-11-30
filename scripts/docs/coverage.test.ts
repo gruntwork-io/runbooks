@@ -105,13 +105,9 @@ const BLOCKS = path.join(import.meta.dir, "..", "..", "blocks")
  */
 const NOT_YET_GENERATED: ReadonlySet<string> = new Set([
   "Admonition",
-  "AwsAuth",
   "AzureAuth",
   "Chapter",
-  "Check",
-  "Command",
   "DirPicker",
-  "Finish",
   "GitAuth",
   "GitClone",
   "GitPullRequest",
