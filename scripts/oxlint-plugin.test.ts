@@ -569,6 +569,39 @@ describe(".oxlintrc.json", () => {
     expect(found.at(-1)?.message).toContain("The core keeps time through Effect")
   })
 
+  // Review of rebuild/main at ea085423, finding 13: no lint stopped a
+  // hand-written useMemo or useCallback in the window or a block's view.
+  it("keeps hand-written useMemo, useCallback and memo, and React's default and namespace imports, out of the window and the blocks, their tests too, and not ui", () => {
+    const code = [
+      'import { useMemo } from "react"',
+      'import { useCallback as cb } from "react"',
+      'import { memo } from "react"',
+      'import React from "react"',
+      'import * as R from "react"',
+      'import { useState } from "react"',
+      "export const x = [useMemo, cb, memo, React, R, useState]",
+    ].join("\n")
+    const files = {
+      "packages/app-renderer/src/memo.tsx": code,
+      "packages/app-renderer/src/memo.test.tsx": code,
+      "blocks/command/View.tsx": code,
+      "blocks/command/View.test.tsx": code,
+      "packages/ui/src/memo.tsx": code,
+    }
+    const found = reported("eslint(no-restricted-imports)", files)
+    expect(brief(found)).toEqual(
+      Object.keys(files)
+        .filter((file) => !file.startsWith("packages/ui/"))
+        .sort()
+        .flatMap((file) =>
+          [1, 2, 3, 4, 5].map((line) => `eslint(no-restricted-imports) ${file}:${line}`),
+        ),
+    )
+    expect(found.find(({ line }) => line === 5)?.message).toContain(
+      "'useMemo, useCallback, memo, default' from 'react' is restricted",
+    )
+  })
+
   it("keeps the core and the blocks from importing process, module or bun, and not their tests", () => {
     const imports = [
       'import { env } from "node:process"',

@@ -339,6 +339,27 @@
       }
     },
     {
+      "files": ["packages/app-renderer/**"],
+      "rules": {
+        "no-restricted-imports": [
+          "error",
+          {
+            "paths": [
+              {
+                "name": "electron",
+                "message": "Only packages/app-main imports Electron: the core, the layers and the blocks run in the CLI too (scripts/packages.ts)."
+              },
+              {
+                "name": "react",
+                "importNames": ["useMemo", "useCallback", "memo", "default"],
+                "message": "The React Compiler memoizes the window's components at build time (scripts/vite-react.ts): memoize nothing by hand. React's default export and a namespace import would reach useMemo, useCallback and memo as members."
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
       "files": ["blocks/**", "packages/core/**"],
       "rules": {
         "no-restricted-imports": [
@@ -520,6 +541,11 @@
               {
                 "name": "bun:ffi",
                 "message": "The core and the blocks do no I/O themselves: reach the OS through an Effect service. Only packages/platform-node imports Node I/O (scripts/packages.ts)."
+              },
+              {
+                "name": "react",
+                "importNames": ["useMemo", "useCallback", "memo", "default"],
+                "message": "The React Compiler memoizes the window's components at build time (scripts/vite-react.ts): memoize nothing by hand. React's default export and a namespace import would reach useMemo, useCallback and memo as members."
               }
             ],
             "patterns": [
@@ -839,6 +865,11 @@
               {
                 "name": "electron",
                 "message": "Only packages/app-main imports Electron: the core, the layers and the blocks run in the CLI too (scripts/packages.ts)."
+              },
+              {
+                "name": "react",
+                "importNames": ["useMemo", "useCallback", "memo", "default"],
+                "message": "The React Compiler memoizes the window's components at build time (scripts/vite-react.ts): memoize nothing by hand. React's default export and a namespace import would reach useMemo, useCallback and memo as members."
               }
             ],
             "patterns": [
