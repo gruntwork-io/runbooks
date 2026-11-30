@@ -5,7 +5,8 @@
  * runs through `GitClient`, which runs no command the repository's own
  * config names. Nothing in a `.git` is listed or read, however it is
  * named, no link is followed out of the repository, and a read writes
- * nothing.
+ * nothing. A path is read at the real path it was checked at, and not at
+ * all when it has none.
  */
 import path from "node:path"
 import { Effect, Option } from "effect"
@@ -35,20 +36,27 @@ const isGits = (relative: string): boolean =>
   relative.split("/").some((part) => part.toLowerCase() === ".git")
 
 /**
- * Whether `at`, in the repository at `folder`, is git's own once every
- * link in it is followed, as `isGits` says of its real path: a committed
- * link to `.git`, or into it, is. False when either path has no real one,
- * as a file that is gone: the read then says what it found.
+ * Where `at`, in the repository at `folder`, is once every link in it is
+ * followed: its real path, and that path in the repository, its parts
+ * joined with `/`, which `isGits` and the containment judge. None when
+ * either has no real path: a file that is gone, or a name the runtime
+ * can't resolve. Bun's realpath on macOS takes a `\` in a name for a
+ * separator, and fails, or gives another file. The read is of the real
+ * path, so it reads what was judged, or nothing.
  */
-const leadsIntoGits = (folder: string, at: string) =>
+const realIn = (folder: string, at: string) =>
   Effect.gen(function* () {
     const fs = yield* FileSystem
     const real = yield* Effect.all([fs.realpath(folder), fs.realpath(at)]).pipe(Effect.option)
-    return Option.match(real, {
-      onNone: () => false,
-      onSome: ([top, resolved]) => isGits(path.relative(top, resolved).split(path.sep).join("/")),
-    })
+    return Option.map(real, ([top, resolved]) => ({
+      resolved,
+      inside: path.relative(top, resolved).split(path.sep).join("/"),
+    }))
   })
+
+/** Whether a path `realIn` gives is outside the repository. */
+const outside = (inside: string): boolean =>
+  inside === ".." || inside.startsWith("../") || path.isAbsolute(inside)
 
 /** A name no file can have: one holding a NUL byte. */
 const hasNul = (relative: string): boolean => relative.includes("\0")
@@ -107,10 +115,15 @@ export const readRepositoryFolder = (
     if (relative !== undefined && isGits(relative)) return yield* gits()
     if (relative !== undefined && hasNul(relative))
       return yield* unreadable("names no folder: a name can't hold a NUL byte.")
-    const at = relative === undefined ? folder : under(folder, relative)
-    if (!(yield* fs.isContainedInReal(at, folder)))
+    const asked = relative === undefined ? folder : under(folder, relative)
+    if (!(yield* fs.isContainedInReal(asked, folder)))
       return yield* unreadable("leads outside the repository.")
-    if (relative !== undefined && (yield* leadsIntoGits(folder, at))) return yield* gits()
+    const real = yield* realIn(folder, asked)
+    if (Option.isNone(real)) return yield* unreadable("is no longer there.")
+    const { resolved: at, inside } = real.value
+    if (outside(inside)) return yield* unreadable("leads outside the repository.")
+    // Nor into git's own folder, by another name.
+    if (isGits(inside)) return yield* gits()
     const stat = yield* fs
       .stat(at)
       .pipe(
@@ -164,12 +177,16 @@ export const readRepositoryFile = (
     const gits = "It is git's own, which the panel doesn't show."
     if (isGits(relative)) return without(gits)
     if (hasNul(relative)) return without("It names no file: a name can't hold a NUL byte.")
-    const at = under(folder, relative)
+    const asked = under(folder, relative)
     // A link the repository holds may lead anywhere: none is read past its folder.
-    if (!(yield* fs.isContainedInReal(at, folder)))
+    if (!(yield* fs.isContainedInReal(asked, folder)))
       return without("It leads outside the repository.")
+    const real = yield* realIn(folder, asked)
+    if (Option.isNone(real)) return without("It is no longer there.")
+    const { resolved: at, inside } = real.value
+    if (outside(inside)) return without("It leads outside the repository.")
     // Nor into git's own folder, by another name.
-    if (yield* leadsIntoGits(folder, at)) return without(gits)
+    if (isGits(inside)) return without(gits)
     const stat = yield* fs.stat(at)
     if (stat.isDirectory) return without("It is a folder.")
     const file = (content: RepositoryFile["content"]): RepositoryFile => ({
