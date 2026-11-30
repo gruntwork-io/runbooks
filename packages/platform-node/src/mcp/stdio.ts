@@ -19,48 +19,69 @@ export interface StdioStreams {
 }
 
 /**
+ * How serving on stdio ended: `inputClosed`, the agent closed its end of
+ * `input` (or a stream failed), or `messageTooLarge`, the transport closed
+ * the connection on a message over `MCP_LIMITS.maxRequestBytes`.
+ */
+export type StdioEnd = "inputClosed" | "messageTooLarge"
+
+/**
  * Stdio refusing a message over `MCP_LIMITS.maxRequestBytes`, and telling
- * `ended` when it closes: the agent closed its end of `input`, or a stream
- * failed. Every way the transport closes goes through `close`.
+ * `ended` how it closed. Every way the transport closes goes through `close`.
  */
 class EndingTransport extends StdioServerTransport {
-  readonly #ended: () => void
+  readonly #ended: (end: StdioEnd) => void
+  /** Whether the SDK's handler of a chunk of `input` is running. */
+  #reading = false
 
-  constructor(streams: StdioStreams, ended: () => void) {
+  constructor(streams: StdioStreams, ended: (end: StdioEnd) => void) {
     super(streams.input, streams.output, { maxBufferSize: MCP_LIMITS.maxRequestBytes })
     this.#ended = ended
+    // The SDK refuses a message over the limit with a plain Error, then
+    // closes from inside its chunk handler; nothing else closes there.
+    const ondata = this._ondata
+    this._ondata = (chunk) => {
+      this.#reading = true
+      try {
+        ondata(chunk)
+      } finally {
+        this.#reading = false
+      }
+    }
   }
 
   override async close(): Promise<void> {
+    const end = this.#reading ? "messageTooLarge" : "inputClosed"
     await super.close()
-    this.#ended()
+    this.#ended(end)
   }
 }
 
 /**
  * Serves the tools, each call sent with `client`, on `streams` until the
- * agent closes `input`, or until interrupted. A problem the transport
- * reports out of band is logged, never written to `output`: a message
- * over `MCP_LIMITS.maxRequestBytes` is one, and closes the connection.
+ * agent closes `input`, or until interrupted, and gives how it ended. A
+ * problem the transport reports out of band is logged, never written to
+ * `output`: a message over `MCP_LIMITS.maxRequestBytes` is one, and
+ * closes the connection.
  */
 export const serveOnStdio = (
   client: EngineClient,
   version: string,
   streams: StdioStreams,
-): Effect.Effect<void> => serveServerOnStdio(() => makeMcpServer(client, version), streams)
+): Effect.Effect<StdioEnd> => serveServerOnStdio(() => makeMcpServer(client, version), streams)
 
 /** Serves the tools `server` makes on `streams`, as `serveOnStdio` does. */
 export const serveServerOnStdio = (
   server: () => McpServer,
   streams: StdioStreams,
-): Effect.Effect<void> =>
+): Effect.Effect<StdioEnd> =>
   Effect.gen(function* () {
     const context = yield* Effect.context<never>()
     const report = (error: Error) => {
       Effect.runForkWith(context)(Effect.logWarning(`MCP over stdio: ${error.message}`))
     }
-    yield* Effect.callback<void>((resume) => {
-      const transport = new EndingTransport(streams, () => resume(Effect.void))
+    return yield* Effect.callback<StdioEnd>((resume) => {
+      const transport = new EndingTransport(streams, (end) => resume(Effect.succeed(end)))
       const served = serveStdio(server, { transport, onerror: report })
       return Effect.promise(() => served.close())
     })

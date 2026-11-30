@@ -21,7 +21,7 @@ import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/cli
 import { Effect, Exit, Schema } from "effect"
 import { LIMITS } from "@runbooks/core/protocol"
 import { AgentEndpoint, APP_USER_DATA, ENDPOINT_FILE, TOOLS } from "./contract.ts"
-import { serveServerOnStdio, type StdioStreams } from "./stdio.ts"
+import { serveServerOnStdio, type StdioEnd, type StdioStreams } from "./stdio.ts"
 import { faultAnswer, makeToolServer, type ToolCall } from "./tools.ts"
 
 /** Electron's `app.getPath("appData")` on `platform`, for a person whose home is `home`. */
@@ -108,11 +108,11 @@ export function forwardToApp(userData: string, version: string): ToolCall {
 /**
  * Serves the tools on `streams`, each call forwarded to the app whose user
  * data folder is `userData`, until the agent closes `input` or until
- * interrupted, as `serveOnStdio` serves them.
+ * interrupted, as `serveOnStdio` serves them, and gives how it ended.
  */
 export const serveAppOnStdio = (
   userData: string,
   version: string,
   streams: StdioStreams,
-): Effect.Effect<void> =>
+): Effect.Effect<StdioEnd> =>
   serveServerOnStdio(() => makeToolServer(forwardToApp(userData, version), version), streams)

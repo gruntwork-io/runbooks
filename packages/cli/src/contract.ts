@@ -44,6 +44,11 @@ export const EXIT = {
    * it was given did not open, or runbooks were given with `--app`.
    */
   failure: 1,
+  /**
+   * `runbooks mcp` closed the connection on a message over 4 MiB
+   * (`MCP_LIMITS.maxRequestBytes`), which it refuses, and served no more.
+   */
+  messageTooLarge: 2,
 } as const
 
 // ---------------------------------------------------------------------------
@@ -187,11 +192,12 @@ export const validateConfig = { paths, output: validateOutput }
 
 /**
  * `runbooks mcp` serves the MCP tools on stdio until stdin closes, then
- * exits 0. Headless, it opens and trusts each runbook it is given, as the
- * person who started it, before it serves anything: one that does not open
- * is a failure, on stderr, and nothing is served. With `--app`, it serves
- * the same tools, each call forwarded to the app; runbooks are refused
- * there, as the app opens its own.
+ * exits 0; a message over 4 MiB closes the connection, and it exits
+ * `EXIT.messageTooLarge`. Headless, it opens and trusts each runbook it is
+ * given, as the person who started it, before it serves anything: one that
+ * does not open is a failure, on stderr, and nothing is served. With
+ * `--app`, it serves the same tools, each call forwarded to the app;
+ * runbooks are refused there, as the app opens its own.
  */
 export const mcpConfig = {
   runbooks: Argument.String("runbooks").pipe(

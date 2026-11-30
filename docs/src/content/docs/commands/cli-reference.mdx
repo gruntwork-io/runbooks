@@ -58,7 +58,7 @@ A runbook with warnings and no errors is valid. The first path that names nothin
 
 ## `runbooks mcp`
 
-Serves the MCP tools on stdio until the client closes stdin. [AI agents (MCP)](/commands/mcp/) covers the tools and how to connect an agent.
+Serves the MCP tools on stdio until the client closes stdin, then exits `0`. A message over 4 MiB closes the connection, and it exits `2`. [AI agents (MCP)](/commands/mcp/) covers the tools and how to connect an agent.
 
 ```bash
 runbooks mcp [flags] [runbooks...]
@@ -92,6 +92,7 @@ runbooks open [flags] [<source>]
 |------|---------|
 | `0` | It did what was asked: every test passed, every runbook is valid, or the MCP client closed stdin. `--help` and `--version` exit 0 too. |
 | `1` | A test failed or a runbook is invalid. Or the command couldn't do what was asked: no runbook matched, `--test` named no test case, a flag was wrong, a runbook given to `runbooks mcp` didn't open, or runbooks were given with `--app`. With `--output json`, the report's `failure` says which. A `runbook_test.yml` that can't be loaded is a failed test case named `config`, whose message says why. |
+| `2` | `runbooks mcp` closed the connection on a message over 4 MiB, which it refuses, and served no more. |
 | `130` | A second Ctrl-C ended `runbooks test` before it wrote its report, so there is no report. This is 128 plus the signal's number, as a shell reports a process that a signal ended. |
 | `143` | A second SIGTERM ended `runbooks test` before it wrote its report, so there is no report. |
 
