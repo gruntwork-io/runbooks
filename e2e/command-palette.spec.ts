@@ -94,10 +94,16 @@ test.describe("Command palette", () => {
   })
 
   test("the Header menu's Command Palette… item opens it with focus", async () => {
-    await page.getByRole("button", { name: "Menu" }).click()
+    const menu = page.getByRole("button", { name: "Menu" })
+    await menu.click()
     await page.getByRole("menuitem", { name: /Command Palette/ }).click()
     await expect(palette(page)).toBeVisible()
     await expect(palette(page).getByRole("combobox")).toBeFocused()
+
+    // Escape gives the focus back to the menu's button, once the palette has gone.
+    await page.keyboard.press("Escape")
+    await expect(palette(page)).toBeHidden()
+    await expect(menu).toBeFocused()
   })
 
   test("Jump to section scrolls the runbook to the chosen heading", async () => {

@@ -35,6 +35,7 @@ export function HeaderMenu({ commands }: { readonly commands: WindowCommands }) 
   // What an item runs, once the menu has closed: run sooner, what it opens
   // would lose the focus to the menu giving it back to its button.
   const afterClose = useRef<(() => void) | undefined>(undefined)
+  const button = useRef<HTMLButtonElement>(null)
   const now = { ...commands.now(), settings, navigation }
   const actions = commands
     .commands(now)
@@ -43,7 +44,7 @@ export function HeaderMenu({ commands }: { readonly commands: WindowCommands }) 
     )
   return (
     <DropdownMenu modal={false} open={open} onOpenChange={commands.setMenu}>
-      <DropdownMenuTrigger className="header-menu">
+      <DropdownMenuTrigger className="header-menu" ref={button}>
         Menu
         <ChevronDown className="size-4" />
       </DropdownMenuTrigger>
@@ -59,7 +60,12 @@ export function HeaderMenu({ commands }: { readonly commands: WindowCommands }) 
       >
         <DropdownMenuItem
           onSelect={() => {
-            afterClose.current = () => commands.setPalette(true)
+            // The palette gives the focus back to what had it as it opened:
+            // the menu's button, as the menu would have.
+            afterClose.current = () => {
+              button.current?.focus({ preventScroll: true })
+              commands.setPalette(true)
+            }
           }}
         >
           <SquareTerminal className="size-4" />
