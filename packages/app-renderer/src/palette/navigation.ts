@@ -11,10 +11,24 @@ import type { Section } from "./sections.ts"
 import { WindowCommandsContext } from "./windowCommands.ts"
 
 /**
+ * Whether the heading `id` names is laid out, as today's palette asks
+ * (CommandPalette.tsx, `collectHeadings`): one in an author's closed
+ * `<details>`, or hidden any other way, has no box, and a jump to it
+ * would scroll to nothing. Only while the runbook itself is laid out, as
+ * today's: a runbook not laid out (jsdom) says nothing of any heading.
+ */
+function laidOut(id: string): boolean {
+  const heading = globalThis.document.getElementById(id)
+  const runbook = heading?.closest(".runbook-body")
+  if (heading == null || runbook == null || runbook.getClientRects().length === 0) return true
+  return heading.getClientRects().length > 0
+}
+
+/**
  * The places of a runbook with `sections`, and pages as `pages` has them:
  * the sections outside every page and on the page shown, as only those
- * show; a jump scrolls to the heading, showing its page first if it is
- * hidden (`Pages.show`).
+ * show, that are laid out as the palette asks; a jump scrolls to the
+ * heading, showing its page first if it is hidden (`Pages.show`).
  */
 export function navigationOf(
   sections: ReadonlyArray<Section>,
@@ -22,9 +36,11 @@ export function navigationOf(
 ): Navigation {
   const { moves } = pages
   return {
-    sections: sections.filter(
-      ({ page }) => moves === undefined || page === undefined || page === moves.shown,
-    ),
+    sections: () =>
+      sections.filter(
+        ({ id, page }) =>
+          (moves === undefined || page === undefined || page === moves.shown) && laidOut(id),
+      ),
     jump: ({ id }) => {
       if (pages.pages.show(id, "start")) return
       globalThis.document.getElementById(id)?.scrollIntoView({ behavior: "smooth", block: "start" })

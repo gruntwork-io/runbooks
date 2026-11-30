@@ -515,10 +515,10 @@ const PartView: View<Schema.Json, Schema.Json> = ({ props, children }) => (
   <section aria-label={String((props as { title?: unknown }).title)}>{children}</section>
 )
 
-/** The runbook in the window, with the palette over `commands`. */
-function runbookIn(commands: WindowCommands) {
+/** The runbook of `document` in the window, with the palette over `commands`. */
+function runbookIn(commands: WindowCommands, document: DocumentView = DOCUMENT) {
   const live = makeLiveStore()
-  live.set({ blocks: new Map(), document: DOCUMENT })
+  live.set({ blocks: new Map(), document })
   const following: Following = {
     live,
     settings: makeSettingsStore(undefined),
@@ -543,7 +543,7 @@ function runbookIn(commands: WindowCommands) {
     <WindowCommandsContext value={commands}>
       <FollowingContext value={following}>
         <ViewsContext value={{ Part: PartView }}>
-          <Runbook session={session} document={DOCUMENT} />
+          <Runbook session={session} document={document} />
         </ViewsContext>
       </FollowingContext>
       <CommandPalette commands={commands} />
@@ -569,6 +569,46 @@ async function scrolled(during: () => Promise<void>) {
   }
   return ids
 }
+
+/**
+ * A layout for jsdom, which lays out nothing: while `during` runs, an
+ * element has a box unless it is hidden or in a closed `<details>`, past
+ * its `<summary>`, as Chromium lays them out.
+ */
+async function laidOut(during: () => Promise<void>) {
+  const prototype = globalThis.window.Element.prototype
+  const own = prototype.getClientRects
+  prototype.getClientRects = function (this: Element) {
+    const hidden = this.closest("[hidden], details:not([open]) > :not(summary)") !== null
+    return (hidden ? [] : [{}]) as unknown as DOMRectList
+  }
+  try {
+    await during()
+  } finally {
+    prototype.getClientRects = own
+  }
+}
+
+// A runbook with a heading in a closed <details>, between two outside it.
+const jsxElement = (name: string, ...children: TreeNode[]): TreeNode => ({
+  type: "mdxJsxFlowElement",
+  name,
+  props: {},
+  children,
+})
+const FOLDED = Schema.decodeUnknownSync(DocumentView)({
+  hash: `sha256:${"1".repeat(64)}`,
+  tree: {
+    type: "root",
+    children: [
+      heading(1, "Folded"),
+      jsxElement("details", jsxElement("summary", text("More")), heading(2, "Hidden step")),
+      heading(2, "Shown step"),
+    ],
+  },
+  blocks: [],
+  warnings: [],
+})
 
 const shownPages = () =>
   [...globalThis.document.querySelectorAll("[data-runbook-page]")].map(
@@ -759,10 +799,31 @@ describe("the palette's places in a runbook", () => {
     expect(ids).toEqual(["runbook-section-3"])
   })
 
+  it("leaves out a heading not laid out, as in a closed <details>, until it shows, as today's does", async () => {
+    const user = userEvent.setup()
+    const commands = makeWindowCommands(engineOf(welcomeMain()))
+    runbookIn(commands, FOLDED)
+    await laidOut(async () => {
+      await openBy(commands)
+      expect(options()[0]).toBe("Jump to section…2 sections")
+      await user.keyboard("jump{Enter}")
+      expect(options()).toEqual(["Folded", "Shown step"])
+      await user.keyboard("{Escape}")
+      await waitFor(() => expect(palette()).toBeNull())
+
+      const details = globalThis.document.querySelector("details")
+      if (details === null) throw new Error("the runbook has no <details>")
+      details.open = true
+      await openBy(commands)
+      await user.keyboard("jump{Enter}")
+      expect(options()).toEqual(["Folded", "Hidden step", "Shown step"])
+    })
+  })
+
   it("leaves the runbook's places when it closes", () => {
     const commands = makeWindowCommands(engineOf(welcomeMain()))
     const { unmount } = runbookIn(commands)
-    expect(commands.navigation.get()?.sections).toHaveLength(4)
+    expect(commands.navigation.get()?.sections()).toHaveLength(4)
     unmount()
     expect(commands.navigation.get()).toBeUndefined()
   })

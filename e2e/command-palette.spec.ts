@@ -32,10 +32,10 @@ const RUNBOOK = [
   "Verify that the deployment worked.",
 ].join("\n\n")
 
-/** The runbook, written to a folder of the test's own. */
-function written(folder: string): string {
+/** The runbook, `RUNBOOK` unless given, written to a folder of the test's own. */
+function written(folder: string, runbook = RUNBOOK): string {
   fs.mkdirSync(folder, { recursive: true })
-  fs.writeFileSync(path.join(folder, "runbook.mdx"), RUNBOOK)
+  fs.writeFileSync(path.join(folder, "runbook.mdx"), runbook)
   return fs.realpathSync(folder)
 }
 
@@ -179,6 +179,40 @@ test.describe("Command palette in a runbook with chapters", () => {
     await run(page, "check")
     await expect(palette(page)).toBeHidden()
     await expect(page.getByRole("heading", { name: "Check the deployment" })).toBeInViewport()
+    expect(await refused()).toEqual([])
+  })
+})
+
+test.describe("Command palette in a runbook with a closed <details>", () => {
+  /** A heading inside an author's closed <details>, between two outside it. */
+  const FOLDED = [
+    "# Folded",
+    "<details>\n<summary>\nMore\n</summary>\n\n## Hidden step\n\nInside the details.\n\n</details>",
+    "## Shown step",
+    "Outside the details.",
+  ].join("\n\n")
+
+  test("Jump to section leaves out a heading the closed <details> hides, and lists it once it is open", async ({
+    launch,
+  }, testInfo) => {
+    const { page } = await launch({ args: [written(testInfo.outputPath("runbook"), FOLDED)] })
+    await expect(
+      page.locator(".runbook-body").getByRole("heading", { name: "Folded" }),
+    ).toBeVisible({ timeout: 60_000 })
+    const refused = await watchPolicy(page)
+    const options = palette(page).getByRole("option")
+
+    await openPalette(page)
+    await run(page, "jump")
+    await expect(options).toHaveText(["Folded", "Shown step"])
+    await page.keyboard.press("Escape")
+    await expect(palette(page)).toBeHidden()
+
+    await page.getByText("More", { exact: true }).click()
+    await expect(page.getByRole("heading", { name: "Hidden step" })).toBeVisible()
+    await openPalette(page)
+    await run(page, "jump")
+    await expect(options).toHaveText(["Folded", "Hidden step", "Shown step"])
     expect(await refused()).toEqual([])
   })
 })
