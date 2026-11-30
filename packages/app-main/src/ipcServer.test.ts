@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it } from "bun:test"
 import { EventEmitter } from "node:events"
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs"
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs"
 import os from "node:os"
 import path from "node:path"
 import { Deferred, Effect, Fiber, Layer, Queue, type Scope, Stream } from "effect"
@@ -734,6 +734,16 @@ describe("a runbook the launch names", () => {
     expect(logged).toEqual([
       `Runbooks could not open ${path.join(folder, "missing")}: there is no file or folder there.`,
     ])
+  })
+
+  it("is not open when its path can't be read, and main says why", async () => {
+    symlinkSync("loop", path.join(folder, "loop"))
+    const sessions = await listFirst("loop/runbook.mdx")
+    expect(sessions).toEqual([])
+    expect(logged).toHaveLength(1)
+    expect(logged[0]).toStartWith(
+      `Runbooks could not open ${path.join(folder, "loop", "runbook.mdx")}: it can't be read: ELOOP`,
+    )
   })
 })
 
