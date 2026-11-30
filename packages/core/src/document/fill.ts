@@ -31,6 +31,7 @@ import {
   type Operand,
   type TemplateAction,
   templateActions,
+  type ValueNames,
 } from "./valueTemplate.ts"
 
 /**
@@ -52,9 +53,13 @@ type Item =
   | { readonly _tag: "Text"; text: string }
   | { readonly _tag: "Action"; readonly action: TemplateAction }
 
-/** `text` filled from `sources`. */
-export function fill(text: string, sources: FillSources): Filled<string> {
-  return filledWith(text, sources, (value) => value)
+/** `text` filled from `sources`, its values named as `names` says. */
+export function fill(
+  text: string,
+  sources: FillSources,
+  names: ValueNames = "inputs",
+): Filled<string> {
+  return filledWith(text, sources, (value) => value, names)
 }
 
 /**
@@ -78,7 +83,7 @@ export function fillMarkdown(text: string, sources: FillSources): Filled<TreeNod
     values.set(at, value)
     return at
   }
-  const { value, missing } = filledWith(text, sources, hole)
+  const { value, missing } = filledWith(text, sources, hole, "inputs")
   const tree = short ? undefined : markdownTree(value)
   if (tree === undefined) return { value: undefined, missing }
   const put = (node: TreeNode): TreeNode =>
@@ -109,8 +114,9 @@ function filledWith(
   text: string,
   sources: FillSources,
   put: (value: string) => string,
+  names: ValueNames,
 ): Filled<string> {
-  const items = itemsOf(text)
+  const items = itemsOf(text, names)
   const conditionals = paired(items)
   trim(items, (holds) => {
     switch (holds._tag) {
@@ -285,11 +291,40 @@ export function jsonHoldsReference(value: Schema.Json): boolean {
   return false
 }
 
+/**
+ * Why the fill would leave part of `text` as written whatever its values,
+ * at the index of its `{{`: an unclosed `{{`, an action it does not
+ * evaluate (`Other`: a function, a pipe, another condition), or, at 0,
+ * conditionals that do not pair. Undefined when it fills every part.
+ */
+export function unfilledPart(
+  text: string,
+  names: ValueNames,
+): { readonly at: number; readonly why: "unclosed" | "action" | "unpaired" } | undefined {
+  for (const action of templateActions(text, names)) {
+    if (action._tag === "Unclosed") return { at: action.start, why: "unclosed" }
+    if (action.holds._tag === "Other") return { at: action.start, why: "action" }
+  }
+  return paired(itemsOf(text, names)) ? undefined : { at: 0, why: "unpaired" }
+}
+
+/** Each reference `text` reads, in an action or a condition the fill evaluates, in order. */
+export function referencesIn(text: string, names: ValueNames): ReadonlyArray<Reference> {
+  return Array.from(templateActions(text, names)).flatMap((action): ReadonlyArray<Reference> => {
+    if (action._tag === "Unclosed") return []
+    const { holds } = action
+    if (holds._tag === "Input" || holds._tag === "Output") return [holds]
+    if (holds._tag === "If")
+      return operandsOf(holds.condition).flatMap((o) => (o._tag === "Constant" ? [] : [o]))
+    return []
+  })
+}
+
 /** The text between actions, and each action, in order. An unclosed `{{` is text. */
-function itemsOf(text: string): Item[] {
+function itemsOf(text: string, names: ValueNames): Item[] {
   const items: Item[] = []
   let at = 0
-  for (const action of templateActions(text)) {
+  for (const action of templateActions(text, names)) {
     if (action._tag === "Unclosed") continue
     items.push({ _tag: "Text", text: text.slice(at, action.start) }, { _tag: "Action", action })
     at = action.end
@@ -341,7 +376,8 @@ function trim(items: Item[], evaluated: (holds: ActionHolds) => boolean): void {
   }
 }
 
-type Reference = Extract<ActionHolds, { readonly _tag: "Input" | "Output" }>
+/** A value a template reads: `.inputs.<path>` (or a name, as `boilerplate` reads one), or `.outputs.<block>.<key>`. */
+export type Reference = Extract<ActionHolds, { readonly _tag: "Input" | "Output" }>
 
 function lookup(reference: Reference, sources: FillSources): OutputValue | undefined {
   return reference._tag === "Input"
