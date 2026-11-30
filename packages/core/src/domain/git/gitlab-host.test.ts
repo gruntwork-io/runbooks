@@ -46,6 +46,39 @@ describe("tryNormalizeGitLabBaseUrl", () => {
     expect(tryNormalizeGitLabBaseUrl("ftp://gitlab.example.com")).toBeUndefined()
     expect(tryNormalizeGitLabBaseUrl("https://ho%st")).toBeUndefined()
   })
+
+  // Review of #1168 at 8f7ac935: the URL parser keeps these in a host, so
+  // they reached glab's argv and the login command a person copies.
+  it.each([
+    ["a command substitution", "https://a$(id).example"],
+    ["a backtick", "https://a`id`.example"],
+    ["a semicolon", "https://a;id.example"],
+    ["a quote", "https://a'id.example"],
+    ["a star", "https://a*.example"],
+    ["no scheme, a command substitution", "a$(touch${IFS}x).example"],
+  ])("names no instance for a host with %s, as GitHub's parse refuses one", (_, input) => {
+    expect(tryNormalizeGitLabBaseUrl(input)).toBeUndefined()
+  })
+
+  it.each([
+    ["a user", "https://gitlab.corp.example@evil.example"],
+    ["no scheme, a user", "gitlab.corp.example@evil.example"],
+    ["a user and password", "https://user:pw@gitlab.corp.example"],
+    ["a bare a@b", "a@b"],
+  ])(
+    "names no instance for a URL with %s in it, which shows one host and binds another",
+    (_, input) => {
+      expect(tryNormalizeGitLabBaseUrl(input)).toBeUndefined()
+    },
+  )
+
+  it("keeps an IPv6 literal, as a remote's host may be one", () => {
+    expect(tryNormalizeGitLabBaseUrl("https://[::1]:8443/x")).toBe("https://[::1]:8443")
+    expect(tryNormalizeGitLabBaseUrl("[fd00::1]")).toBe("https://[fd00::1]")
+    expect(tryNormalizeGitLabBaseUrl("HTTPS://GitLab.Example.COM")).toBe(
+      "https://gitlab.example.com",
+    )
+  })
 })
 
 describe("gitlabApiBase", () => {
