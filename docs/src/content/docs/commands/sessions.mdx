@@ -107,7 +107,7 @@ If a resumed session's working directory or one of its cloned repositories has b
 
 Choose **File > Reset Session**, or **Reset Session** in the app's menu, to start the open runbook over. Its blocks go back to their initial state, and scripts run in an empty directory with the environment Runbooks was launched with.
 
-A reset replaces the session with a new one, so the name in the title bar changes. The runbook resumes the new session from then on.
+A reset replaces the session with a new one, so the name in the title bar changes. The runbook resumes the new session from then on. If a script is running, Runbooks asks before it starts over, since the reset stops the script.
 
 Nothing is deleted. The session that was replaced keeps its directory, files and history on disk. [Switch to it](#switching-sessions) to pick it up again, or [delete it](#deleting-sessions).
 
@@ -123,11 +123,11 @@ Switching to a finished session doesn't make it the one the runbook opens in: it
 
 ## Switching sessions
 
-Choose **File > Switch Session…**, or **Switch Session…** in the app's menu, to see the saved sessions. They are grouped by runbook, the open runbook first, and each shows when it was last used and how many scripts it ran. A session you [finished the runbook in](#finishing-a-session) has a **Finished** label. Type in the filter box to narrow the list by session name or runbook.
+Choose **File > Switch Session…**, or **Switch Session…** in the app's menu, to see the saved sessions. They are grouped by runbook, the open runbook first, and each shows when it was last used. A session you [finished the runbook in](#finishing-a-session) has a **Finished** label. Type in the filter box to narrow the list by session name or runbook.
 
-Click a session to open its runbook in it. Its blocks, environment and working directory come back as [Resuming a session](#resuming-a-session) describes. A remote runbook is cloned again first. A session whose local runbook file has been deleted is listed but can't be opened.
+Click a session to open its runbook in it. Its blocks, environment and working directory come back as [Resuming a session](#resuming-a-session) describes. A session whose runbook file has been deleted is listed but can't be opened. So is a session of a remote runbook once Runbooks has quit, since it deletes its clones then. An open session, labelled **Open**, can't be switched to either: it is the one you have open, or one an agent opened.
 
-If a script is running, Runbooks asks before switching, since the switch stops every running script.
+If a script is running, Runbooks asks before switching, since the switch stops it.
 
 The session you switch to counts as launched again. Launching Runbooks from the dock resumes it next, and so does `runbooks` run in the directory it was last launched from, unless it is a finished session.
 
@@ -198,7 +198,7 @@ The rest of the database is not encrypted, including which block each history en
 
 Runbooks keeps a session for 90 days after you last used it, and keeps the 100 sessions you used most recently. Each time it starts, it deletes up to 50 sessions past either limit, the least recently used first, as if you had deleted them: each one's history is deleted, and its directory goes to the Trash. A session whose directory can't be moved to the Trash is kept, for the next start to try again. Until then, sessions' cloned repositories add up, and so do their histories and their logs: every script run adds a history entry and a log file.
 
-To delete a session, open **Switch Session…**, click the trash icon next to it, and click the red trash icon to confirm. Its history is deleted. Its directory, with the files its blocks generated, the repositories they cloned and the logs of its script runs, goes to the Trash (the Recycle Bin on Windows), named after the session's id. Restore it from there if you deleted the session by mistake; the files come back, but the session doesn't. If the directory can't be moved to the Trash, Runbooks says why and keeps the session. The open session can't be deleted: switch to another one first.
+To delete a session, open **Switch Session…**, click the trash icon next to it, and click the red trash icon to confirm. Its history is deleted. Its directory, with the files its blocks generated, the repositories they cloned and the logs of its script runs, goes to the Trash (the Recycle Bin on Windows), named after the session's id. Restore it from there if you deleted the session by mistake; the files come back, but the session doesn't. If the directory can't be moved to the Trash, Runbooks says why and keeps the session. An open session can't be deleted: switch to another one first.
 
 To remove every session, quit Runbooks and delete the `sessions` folder.
 

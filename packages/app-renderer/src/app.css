@@ -1343,4 +1343,105 @@
   .session-notice-dismiss > svg {
     @apply size-4;
   }
+
+  /*
+   * The Sessions dialog and the ask to stop a running script
+   * (sessions/sessionsDialog.tsx), as today's SessionsDialog.tsx and the
+   * kit's Dialog and AlertDialog draw them, on the browser's own modal
+   * dialog: its backdrop is `::backdrop`.
+   */
+  .sessions-dialog,
+  .sessions-confirm {
+    @apply m-auto w-full max-w-[calc(100%-2rem)] rounded-lg border border-border bg-bg-default p-6 text-foreground shadow-lg;
+  }
+  .sessions-dialog::backdrop,
+  .sessions-confirm::backdrop {
+    @apply bg-black/50;
+  }
+  .sessions-dialog[open] {
+    @apply flex flex-col gap-4 sm:max-w-2xl;
+  }
+  .sessions-confirm[open] {
+    @apply grid gap-4 sm:max-w-lg;
+  }
+  .sessions-dialog-header {
+    @apply flex items-center justify-between gap-2;
+  }
+  .sessions-dialog h2,
+  .sessions-confirm h2 {
+    @apply text-lg leading-none font-semibold;
+  }
+  .sessions-dialog-description,
+  .sessions-confirm p {
+    @apply text-sm text-muted-foreground;
+  }
+  .sessions-filter {
+    @apply w-full rounded-md border border-input px-3 py-2 text-sm placeholder:text-muted-foreground focus:border-ring focus:ring-1 focus:ring-ring focus:outline-none;
+  }
+  .sessions-said {
+    @apply text-sm text-destructive;
+  }
+  .sessions-groups {
+    @apply max-h-[60vh] space-y-4 overflow-y-auto;
+  }
+  .sessions-groups ul {
+    @apply mt-1 space-y-1;
+  }
+  .sessions-runbook {
+    @apply truncate font-mono text-xs text-muted-foreground;
+  }
+  .sessions-quiet {
+    @apply flex items-center gap-2 text-sm text-muted-foreground;
+  }
+  .sessions-quiet > svg {
+    @apply size-4;
+  }
+  .sessions-row {
+    @apply flex items-center gap-2 rounded-md border border-border px-3 py-2 transition-colors has-[>button:enabled:hover]:bg-accent/50;
+  }
+  .sessions-row-open {
+    @apply min-w-0 flex-1 cursor-pointer text-left disabled:cursor-default;
+  }
+  .sessions-row-name {
+    @apply flex items-center gap-2 font-medium;
+  }
+  .sessions-row-name > span:first-child {
+    @apply truncate;
+  }
+  .sessions-badge {
+    @apply flex items-center gap-1 rounded bg-accent px-1.5 py-0.5 text-xs font-normal text-muted-foreground;
+  }
+  .sessions-badge > svg {
+    @apply size-3;
+  }
+  .sessions-badge-finished {
+    @apply bg-success/10 text-success;
+  }
+  .sessions-row-used {
+    @apply block text-xs text-muted-foreground;
+  }
+  .sessions-row-gone {
+    @apply block text-xs text-destructive;
+  }
+  .sessions-row-confirm {
+    @apply flex items-center gap-1.5 text-xs;
+  }
+  .sessions-icon {
+    @apply cursor-pointer rounded-md p-1.5 text-muted-foreground transition-colors hover:bg-destructive/10 hover:text-destructive disabled:pointer-events-none disabled:opacity-40;
+  }
+  .sessions-icon > svg {
+    @apply size-4;
+  }
+  .sessions-icon-delete {
+    @apply bg-destructive text-white hover:bg-destructive/90 hover:text-white;
+  }
+  .sessions-confirm-actions {
+    @apply flex flex-col-reverse gap-2 sm:flex-row sm:justify-end;
+  }
+  .sessions-reset-problem {
+    @apply mx-auto mb-3 flex w-full max-w-[55rem] items-start gap-3 rounded-md border border-destructive/40 px-4 py-3 text-sm text-destructive;
+  }
+  .sessions-reset-problem > p {
+    @apply min-w-0 flex-1;
+  }
 }

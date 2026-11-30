@@ -11,10 +11,11 @@
  * nothing.
  */
 import { Effect } from "effect"
-import { useEffect, useState } from "react"
+import { type ReactNode, useEffect, useState } from "react"
 import {
   type DocumentView,
   type EngineClient,
+  type SessionId,
   type SessionSummary,
   type Settings,
   shownSession,
@@ -33,6 +34,7 @@ import { useShortcut } from "./palette/shortcut.ts"
 import { type WindowCommands, WindowCommandsContext } from "./palette/windowCommands.ts"
 import { Runbook } from "./runbook.tsx"
 import { SessionBar } from "./sessions/sessionBar.tsx"
+import { Sessions } from "./sessions/sessionsDialog.tsx"
 import { followWindowCommands } from "./system/windowCommands.ts"
 import { Welcome } from "./welcome.tsx"
 
@@ -56,10 +58,15 @@ const failed = (message: string) => Effect.succeed<Shown>({ _tag: "Failed", mess
  * opened last (`shownSession`), not an agent's. When the engine fails instead of
  * answering, as a runbook nested deep enough to overflow its stack makes
  * it, the window says so rather than asking forever.
+ *
+ * `wanted` is a session a switch or a reset opened in place of the one the
+ * window showed (sessions/sessionsDialog.tsx): the window shows that one
+ * while it is open.
  */
-export const ask = (engine: EngineClient): Effect.Effect<Shown> =>
+export const ask = (engine: EngineClient, wanted?: SessionId): Effect.Effect<Shown> =>
   Effect.gen(function* () {
-    const session = shownSession(yield* engine.ListSessions())
+    const listed = yield* engine.ListSessions()
+    const session = listed.find((open) => open.session === wanted) ?? shownSession(listed)
     if (session === undefined) return { _tag: "Welcome" } as const
     const document = yield* engine.GetDocument({ session: session.session })
     const { settings } = yield* engine.GetSettings()
@@ -83,12 +90,13 @@ export function App({
 }) {
   const [shown, setShown] = useState<Shown>({ _tag: "Asking" })
   const [agentAccess] = useState(() => agentAccessOf(engine))
+  const [wanted, setWanted] = useState<SessionId | undefined>(undefined)
   useEffect(() => {
     const fiber = Effect.runFork(
-      Effect.flatMap(ask(engine), (next) => Effect.sync(() => setShown(next))),
+      Effect.flatMap(ask(engine, wanted), (next) => Effect.sync(() => setShown(next))),
     )
     return () => fiber.interruptUnsafe()
-  }, [engine])
+  }, [engine, wanted])
   useEffect(() => {
     const fiber = Effect.runFork(
       followWindowCommands(engine, (command) => {
@@ -99,6 +107,13 @@ export function App({
   }, [engine, commands])
   useEffect(() => commands.follow(), [commands])
   useShortcut("K", () => commands.run("commandPalette"))
+  const sessions = (
+    <Sessions
+      engine={engine}
+      current={shown._tag === "Runbook" ? shown.session : undefined}
+      onOpened={setWanted}
+    />
+  )
   return (
     <WindowCommandsContext value={commands}>
       <div className="app">
@@ -108,10 +123,11 @@ export function App({
         </header>
         {shown._tag === "Runbook" ? (
           // The runbook's pane, with the Files panel beside it (`Followed`).
-          <Content engine={engine} shown={shown} />
+          <Content engine={engine} shown={shown} sessions={sessions} />
         ) : (
           <main className="app-main">
-            <Content engine={engine} shown={shown} />
+            {sessions}
+            <Content engine={engine} shown={shown} sessions={sessions} />
           </main>
         )}
         <FindBar />
@@ -122,7 +138,16 @@ export function App({
   )
 }
 
-function Content({ engine, shown }: { readonly engine: EngineClient; readonly shown: Shown }) {
+function Content({
+  engine,
+  shown,
+  sessions,
+}: {
+  readonly engine: EngineClient
+  readonly shown: Shown
+  /** The Sessions dialog and its alert, which the runbook's pane draws at its top. */
+  readonly sessions: ReactNode
+}) {
   switch (shown._tag) {
     case "Asking":
       return <p className="asking">Asking the engine.</p>
@@ -136,6 +161,7 @@ function Content({ engine, shown }: { readonly engine: EngineClient; readonly sh
           session={shown.session}
           document={shown.document}
           settings={shown.settings}
+          sessions={sessions}
         />
       )
     case "Failed":
@@ -153,12 +179,14 @@ function Followed({
   session,
   document,
   settings,
+  sessions,
 }: {
   readonly engine: EngineClient
   readonly session: SessionSummary
   /** As the window read them when it opened the runbook. */
   readonly document: DocumentView
   readonly settings: Settings
+  readonly sessions: ReactNode
 }) {
   const [following] = useState(() => followingOf(engine, session.session, { document, settings }))
   const [runLogs] = useState(() => makeRunLogStore(engine, session.session, following.live))
@@ -168,6 +196,7 @@ function Followed({
       <RunLogContext value={runLogs}>
         <FilesSplit engine={engine} session={session.session}>
           <main className="app-main">
+            {sessions}
             <SessionBar engine={engine} session={session} />
             <Runbook session={session} document={document} />
           </main>
