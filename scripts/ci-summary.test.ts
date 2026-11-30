@@ -117,10 +117,11 @@ describe("CI Summary in test.yml", () => {
     expect(run({ ...decided, TESTED: "true", ...allResults("success") }).code).toBe(0)
   })
 
-  it("fails a tested run when any one job failed or was cancelled", () => {
+  it("fails a tested run when any one job failed, was cancelled or was skipped", () => {
     expect(RESULTS.length).toBe(8)
     for (const name of RESULTS)
-      for (const result of ["failure", "cancelled"])
+      // Skipped too: each test job's only condition is run=true, so a tested run skips none.
+      for (const result of ["failure", "cancelled", "skipped"])
         expect({
           name,
           result,

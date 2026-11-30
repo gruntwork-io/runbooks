@@ -418,7 +418,8 @@ jobs:
             exit 1
           fi
           for result in "$LINT_RESULT" "$UNIT_RESULT" "$BUILD_RESULT" "$PLUGINS_RESULT" "$E2E_RESULT" "$RUNBOOKS_RESULT" "$RUNBOOKS_APP_RESULT" "$DOCS_RESULT"; do
-            if [ "$result" != "success" ] && [ "$result" != "skipped" ]; then
+            # Each test job runs on run=true alone, so a skipped one is a failure too.
+            if [ "$result" != "success" ]; then
               echo "CI failed!"
               exit 1
             fi
