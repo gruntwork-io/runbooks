@@ -15,6 +15,7 @@ import { MAX_SETTINGS_BYTES } from "../services/SettingsFile.ts"
 import {
   ActResult,
   AgentAccessMiddleware,
+  APPROVED_CREDENTIAL_ACTIONS,
   Approval,
   ApprovalId,
   BASELINE_MCP_TOOLS,
@@ -39,6 +40,7 @@ import {
   type ForbiddenReason,
   HIDDEN_LIMITS,
   LIMITS,
+  NEVER_WAITING_CREDENTIAL_ACTIONS,
   OpenSession,
   type Origin,
   ReadEvents,
@@ -1067,6 +1069,15 @@ describe("engine protocol", () => {
     for (const action of ["Submit", "Decline", "Cancel", "CheckAgain", "approve"])
       expect(() => Schema.decodeUnknownSync(json)({ approval, block: greet, action })).toThrow()
     expectTypeOf<Exclude<Approval["action"], "run">>().toExtend<CredentialAction["_tag"]>()
+  })
+
+  // Review of #1097 at 1e95cd57: a credential action added later did not
+  // wait for an agent's approval, and nothing failed the build.
+  it("puts each credential action in one of the lists, waits for approval or never waits, and none in both", () => {
+    type Waits = (typeof APPROVED_CREDENTIAL_ACTIONS)[number]
+    type NeverWaits = (typeof NEVER_WAITING_CREDENTIAL_ACTIONS)[number]
+    expectTypeOf<Waits | NeverWaits>().toEqualTypeOf<CredentialAction["_tag"]>()
+    expectTypeOf<Extract<Waits, NeverWaits>>().toBeNever()
   })
 
   it("says which state refused an action: a credential state, Blocked or Misconfigured, and nothing else", () => {

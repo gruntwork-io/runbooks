@@ -131,7 +131,6 @@ import { maskOutput } from "../domain/exec/outputValues.ts"
 import { conditionHolds, enclosingConditions } from "../document/showCondition.ts"
 import {
   type ActResult,
-  APPROVED_CREDENTIAL_ACTIONS,
   type Approval,
   ApprovalId,
   type BlockAction,
@@ -154,6 +153,7 @@ import {
   type LogLine,
   type LogPage,
   LIMITS,
+  NEVER_WAITING_CREDENTIAL_ACTIONS,
   type Origin,
   type OutputView,
   type PreviewView,
@@ -1219,21 +1219,23 @@ interface Upstream {
 const decodeApprovalId = Schema.decodeSync(ApprovalId)
 const sameAction = Schema.toEquivalence(CredentialAction)
 
-const isApprovedAction = (
+const neverWaits = (
   tag: CredentialAction["_tag"],
-): tag is (typeof APPROVED_CREDENTIAL_ACTIONS)[number] =>
-  (APPROVED_CREDENTIAL_ACTIONS as ReadonlyArray<string>).includes(tag)
+): tag is (typeof NEVER_WAITING_CREDENTIAL_ACTIONS)[number] =>
+  (NEVER_WAITING_CREDENTIAL_ACTIONS as ReadonlyArray<string>).includes(tag)
 
 /**
- * The approval an agent's `action` waits for in `state`, if any: one of
- * `APPROVED_CREDENTIAL_ACTIONS`, which says which wait, and ChooseTarget
- * only once the block holds an identity, as a target after sign-in.
+ * The approval an agent's `action` waits for in `state`, if any: every
+ * action but `NEVER_WAITING_CREDENTIAL_ACTIONS` waits, and ChooseTarget only
+ * once the block holds an identity, as a target after sign-in. What waits
+ * is returned as `Approval["action"]`, so an action in neither list does
+ * not compile.
  */
 function approvedAction(
   action: CredentialAction,
   state: CredentialState | undefined,
 ): Approval["action"] | undefined {
-  if (!isApprovedAction(action._tag)) return undefined
+  if (neverWaits(action._tag)) return undefined
   if (action._tag !== "ChooseTarget") return action._tag
   return state?._tag === "Ready" ||
     (state?._tag === "ChoosingTarget" && state.identity !== undefined)
