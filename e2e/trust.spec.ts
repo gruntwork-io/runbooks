@@ -39,6 +39,32 @@ test.describe("the trust prompt", () => {
     expect(ran).toEqual([])
   })
 
+  // The engine renders a template's file only once trusted: a runbook whose
+  // only block previews one still asks, or its file would never show.
+  test("is shown for a runbook whose only block previews a file, and once trusted the file renders, written nowhere", async ({
+    launch,
+    userDataDir,
+  }) => {
+    const { page } = await launch({ args: [runbook("previews")] })
+    const prompt = page.getByRole("region", { name: "Trust this runbook" })
+    const block = page.locator(".template-inline")
+    await expect(prompt).toContainText(
+      "No block in it declares that it does anything to this computer or over the network. Once you do:",
+    )
+    await expect(prompt.getByRole("listitem")).toHaveText([
+      "<TemplateInline> may render the file its template shows.",
+    ])
+    await expect(block).toHaveText("Trust this runbook to see this file rendered.")
+
+    await prompt.getByRole("button", { name: "I trust this runbook" }).click()
+    await expect(prompt).toHaveCount(0)
+    await expect(block.getByLabel("File text")).toContainText("SERVICE_NAME=api")
+    const written = fs
+      .readdirSync(userDataDir, { recursive: true, encoding: "utf8" })
+      .filter((file) => path.basename(file) === "service.env")
+    expect(written).toEqual([])
+  })
+
   test("is not shown in instruction mode, where nothing runs", async ({ launch }) => {
     const { page } = await launch({ args: [runbook("walk")], settings: { instructionMode: true } })
     // The instruction comes with the block's first read, and the session's trust with it.
