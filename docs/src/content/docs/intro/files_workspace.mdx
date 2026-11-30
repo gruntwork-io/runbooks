@@ -11,7 +11,9 @@ The files workspace is the panel on the right side of the Runbooks window, label
 - [Generated files](#generated-files) are new files the runbook creates. Use them when the user will do something with the files outside the runbook, such as copying them into another project.
 - [Repository files](#repository-files) are a git repository the runbook cloned. Use them when later blocks create, modify, or delete files in that repo, usually before pushing the changes or opening a pull request.
 
-Drag the divider between the runbook and the workspace to change how wide each one is. Double-click the divider to put back the default widths.
+Drag the divider between the runbook and the workspace to change how wide each one is, or focus it and press the left and right arrow keys. The runbook stays at least 400 pixels wide, and the workspace keeps at least 27rem. Runbooks keeps the width in its settings, so it comes back the next time you open the app. Double-click the divider to put back the default widths.
+
+The workspace starts hidden and opens by itself the first time the runbook generates a file. Hide it with the button at its top right, and bring it back with **Show generated files** at the top right of the runbook. In a window narrower than 1250 pixels, the runbook and the workspace take turns: the **Markdown** and **Code** buttons switch between them.
 
 <Aside type="tip">
 A runbook that only generates files shows only the **Generated files** tab. A runbook that only clones a repository shows only the **Repository** tab. When both are present, switch between them with the tabs at the top of the workspace.
@@ -29,7 +31,7 @@ The [Template](/authoring/blocks/template/) and [TemplateInline](/authoring/bloc
 <Template id="vpc-setup" path="templates/vpc" />
 ```
 
-Template blocks re-render when you change input values, so the generated files match the form.
+A Template renders its files each time you click **Generate**. After you change its inputs, click **Generate** again to update the files.
 
 ### Command and Check blocks with $GENERATED_FILES
 
@@ -70,7 +72,11 @@ Runbooks writes generated files to a `generated/` folder inside the runbook's [s
       - outputs.tf
 </FileTree>
 
-The files workspace shows the folder as `./generated`, and the copy button next to it copies the full path. Opening the runbook again resumes the same session, so the files are still there. This holds for a [remote runbook](/commands/open/#remote-sources) too: only its clone is temporary.
+The files workspace shows the folder as `./generated`, and the copy button next to it copies the full path. Below it, a tree lists the folder's files, folders first and each folder closed until you click it, and the workspace shows each file's text. Opening the runbook again resumes the same session, so the files are still there. This holds for a [remote runbook](/commands/open/#remote-sources) too: only its clone is temporary.
+
+### What the workspace shows of a file
+
+The workspace shows a file's text when the file is at most 512 KB. It says a larger file is too large to display, and a file with a zero byte in it is shown as a binary file, without its text. It shows at most 4 MB of text at once: a file whose text would go past that is listed without it. It lists the first 500 files it finds, and says when the folder holds more. It doesn't list anything inside a `.git` folder, and it doesn't follow a symlink, so a link in the folder to a file elsewhere isn't shown.
 
 ### Subdirectories
 

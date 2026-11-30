@@ -24,6 +24,7 @@ import { agentAccessOf } from "./agentAccess/control.ts"
 import { FollowingContext, followingOf } from "./following.ts"
 import { makeRunLogStore, RunLogContext } from "./logs/runLog.ts"
 import { catchUnlessInterrupted, failureLines } from "./defect.ts"
+import { FilesSplit } from "./files/filesPanel.tsx"
 import { FindBar } from "./find/findBar.tsx"
 import { FIND_IGNORE } from "./find/matches.ts"
 import { HeaderMenu } from "./palette/headerMenu.tsx"
@@ -104,9 +105,14 @@ export function App({
           <span className="app-title">Runbooks</span>
           <HeaderMenu commands={commands} />
         </header>
-        <main className="app-main">
+        {shown._tag === "Runbook" ? (
+          // The runbook's pane, with the Files panel beside it (`Followed`).
           <Content engine={engine} shown={shown} />
-        </main>
+        ) : (
+          <main className="app-main">
+            <Content engine={engine} shown={shown} />
+          </main>
+        )}
         <FindBar />
         <AgentAccess control={agentAccess} />
         <CommandPalette commands={commands} />
@@ -140,7 +146,7 @@ function Content({ engine, shown }: { readonly engine: EngineClient; readonly sh
   }
 }
 
-/** The runbook, and each block in it, as the engine has them now. */
+/** The runbook, and each block in it, as the engine has them now, beside the Files panel. */
 function Followed({
   engine,
   session,
@@ -159,7 +165,11 @@ function Followed({
   return (
     <FollowingContext value={following}>
       <RunLogContext value={runLogs}>
-        <Runbook session={session} document={document} />
+        <FilesSplit engine={engine} session={session.session}>
+          <main className="app-main">
+            <Runbook session={session} document={document} />
+          </main>
+        </FilesSplit>
       </RunLogContext>
     </FollowingContext>
   )
