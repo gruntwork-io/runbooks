@@ -15,10 +15,10 @@ import { makeTrustingStore } from "../trust.ts"
 import { COMMAND_SOURCES, type CommandSource } from "./commands.ts"
 import { makeWindowCommands, type WindowCommands } from "./windowCommands.ts"
 
-// The command palette (palette.tsx) and the window's commands
-// (commands.ts, windowCommands.ts), in a jsdom page (testDom.ts), over a
-// main that answers as each test says (fakeMain.ts). jsdom's platform is
-// not macOS, so the shortcut is Ctrl+K.
+// The command palette (palette.tsx), the Header menu (headerMenu.tsx) and
+// the window's commands (commands.ts, windowCommands.ts), in a jsdom page
+// (testDom.ts), over a main that answers as each test says (fakeMain.ts).
+// jsdom's platform is not macOS, so the shortcut is Ctrl+K.
 const uninstall = installDom()
 afterAll(uninstall)
 const { act, cleanup, render, screen, waitFor, within } = await import("@testing-library/react")
@@ -135,7 +135,19 @@ describe("opening the command palette", () => {
     expect(palette()).toBeNull()
   })
 
-  it("is what the menu runs by id: commandPalette toggles it", async () => {
+  it("opens from the Header menu's Command Palette… item, which shows the shortcut, with the focus in its search", async () => {
+    const user = userEvent.setup()
+    await windowOver(welcomeMain())
+    await user.click(screen.getByRole("button", { name: "Menu" }))
+    const item = screen.getByRole("menuitem", { name: /Command Palette…/ })
+    expect(item.textContent).toBe("Command Palette…Ctrl+K")
+    await user.click(item)
+    await waitFor(() => expect(palette()).not.toBeNull())
+    await focused()
+    expect(screen.queryByRole("menu")).toBeNull()
+  })
+
+  it("is what the menu runs by id: commandPalette toggles it, and preferences opens the Header menu", async () => {
     const main = welcomeMain()
     const commands = await windowOver(main)
     expect(runBy(commands, "commandPalette")).toBe(true)
@@ -143,6 +155,8 @@ describe("opening the command palette", () => {
     runBy(commands, "commandPalette")
     await waitFor(() => expect(palette()).toBeNull())
 
+    expect(runBy(commands, "preferences")).toBe(true)
+    expect(screen.getByRole("menu")).toBeDefined()
     // An id the window has no action for runs nothing, nor does one disabled:
     // instruction mode, until the settings are read.
     expect(runBy(commands, "nothing")).toBe(false)
@@ -322,6 +336,103 @@ describe("the palette's commands with no runbook open", () => {
     await user.keyboard("{Enter}")
     await waitFor(() => expect(palette()).toBeNull())
     await waitFor(() => expect(found).toEqual(["theme zzzz"]))
+  })
+})
+
+describe("the Header menu", () => {
+  it("is not modal: opening it adds no <style>, which the CSP would refuse", async () => {
+    const user = userEvent.setup()
+    await windowOver(welcomeMain())
+    const styles = globalThis.document.querySelectorAll("style").length
+    await user.click(screen.getByRole("button", { name: "Menu" }))
+    expect(screen.getByRole("menu")).toBeDefined()
+    await new Promise((resolve) => {
+      setTimeout(resolve, 10)
+    })
+    expect(globalThis.document.querySelectorAll("style").length).toBe(styles)
+    await user.keyboard("{Escape}")
+    await waitFor(() => expect(screen.queryByRole("menu")).toBeNull())
+  })
+
+  it("changes the theme and instruction mode through the engine, marking the ones in force once the settings are read", async () => {
+    const user = userEvent.setup()
+    const main = welcomeMain()
+    await windowOver(main)
+    await user.click(screen.getByRole("button", { name: "Menu" }))
+    const checked = () =>
+      [
+        ...screen.getAllByRole("menuitemradio"),
+        screen.getByRole("menuitemcheckbox", { name: "Instruction mode" }),
+      ].map((item) => [item.textContent, item.getAttribute("aria-checked")])
+    expect(checked()).toEqual([
+      ["Light", "false"],
+      ["Dark", "false"],
+      ["System", "false"],
+      ["Instruction mode", "false"],
+    ])
+    // Which way it would turn is unknown until the settings are read.
+    const mode = () => screen.getByRole("menuitemcheckbox", { name: "Instruction mode" })
+    expect(mode().getAttribute("aria-disabled")).toBe("true")
+    await user.keyboard("{Escape}")
+
+    await streamSettings(main)
+    await user.click(screen.getByRole("button", { name: "Menu" }))
+    expect(checked()).toEqual([
+      ["Light", "false"],
+      ["Dark", "false"],
+      ["System", "true"],
+      ["Instruction mode", "false"],
+    ])
+    expect(mode().hasAttribute("aria-disabled")).toBe(false)
+    await user.click(screen.getByRole("menuitemradio", { name: "Dark" }))
+    await user.click(screen.getByRole("button", { name: "Menu" }))
+    await user.click(screen.getByRole("menuitemcheckbox", { name: "Instruction mode" }))
+    await waitFor(() =>
+      expect(changes(main)).toEqual([
+        { changes: { theme: "dark" } },
+        { changes: { instructionMode: true } },
+      ]),
+    )
+  })
+})
+
+describe("a package's commands in the Header menu", () => {
+  it("list each that is headerMenu under its group, and run it once the menu has closed", async () => {
+    const user = userEvent.setup()
+    const ran: string[] = []
+    const action = (id: string, group: "Runbook" | "Help", headerMenu: boolean) => ({
+      _tag: "Action" as const,
+      id,
+      group,
+      label: `${id}…`,
+      icon: SearchIcon,
+      headerMenu,
+      run: () =>
+        ran.push(`${id} with the menu ${screen.queryByRole("menu") === null ? "closed" : "open"}`),
+    })
+    const sessions: CommandSource = () => [
+      action("switchSession", "Runbook", true),
+      action("aboutRunbooks", "Help", true),
+      action("openFromUrl", "Runbook", false),
+    ]
+    await windowOver(welcomeMain(), [...COMMAND_SOURCES, sessions])
+    await user.click(screen.getByRole("button", { name: "Menu" }))
+    const menu = screen.getByRole("menu")
+    expect(
+      [...menu.querySelectorAll("[role=menuitem], [role=separator]")].map(
+        (each) => each.textContent || each.getAttribute("role"),
+      ),
+    ).toEqual([
+      "Command Palette…Ctrl+K",
+      "separator",
+      "switchSession…",
+      "separator",
+      "aboutRunbooks…",
+      "separator",
+      "separator",
+    ])
+    await user.click(screen.getByRole("menuitem", { name: "switchSession…" }))
+    await waitFor(() => expect(ran).toEqual(["switchSession with the menu closed"]))
   })
 })
 
