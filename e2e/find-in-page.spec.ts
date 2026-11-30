@@ -13,10 +13,10 @@
  *   outside the chapters, not the window's own words, as today's Chapter
  *   docs say.
  *
- * One of the old spec's tests comes back with the shell package it needs:
+ * Two of the old spec's tests came back with the shell package each needs:
  * "stays clear of the narrow layout's Markdown/Code toggle" with the files
- * panel package. "searches maximized logs with Find…, where Escape closes
- * the search first" came back with the logs package.
+ * panel package, and "searches maximized logs with Find…, where Escape
+ * closes the search first" with the logs package.
  *
  * A search starts where the reader is, and every match, even one far
  * along a code line or under the find bar, which floats over the top of
@@ -375,5 +375,22 @@ test.describe("Find in page", () => {
     await expect(status).toHaveText("1 of 1")
     await input.fill("first chapter")
     await expect(status).toHaveText("No results")
+  })
+
+  test("stays clear of the narrow layout's Markdown/Code toggle", async ({ launch }, testInfo) => {
+    await launchOn(launch, testInfo, RUNBOOK, "Find in page")
+    // Below 1250px, a Markdown/Code toggle shows above the runbook.
+    await resizeMainWindow(app, 900, 800)
+    const codeTab = page.getByRole("button", { name: "Code", exact: true })
+    await expect(codeTab).toBeVisible()
+
+    await openFind()
+    // The toggle is app chrome, like the header, so its labels aren't matches.
+    await page.keyboard.type("markdown")
+    await expect(page.getByRole("search").getByRole("status")).toHaveText("No results")
+
+    // The open bar doesn't cover the toggle.
+    await codeTab.click({ timeout: 5_000 })
+    await expect(page.getByRole("search")).toBeVisible()
   })
 })
