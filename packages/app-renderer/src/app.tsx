@@ -34,6 +34,7 @@ import { useShortcut } from "./palette/shortcut.ts"
 import { type WindowCommands, WindowCommandsContext } from "./palette/windowCommands.ts"
 import { Runbook } from "./runbook.tsx"
 import { SessionBar } from "./sessions/sessionBar.tsx"
+import type { SessionRequests } from "./sessions/requests.ts"
 import { Sessions } from "./sessions/sessionsDialog.tsx"
 import { followWindowCommands } from "./system/windowCommands.ts"
 import { Welcome } from "./welcome.tsx"
@@ -91,6 +92,7 @@ export function App({
   const [shown, setShown] = useState<Shown>({ _tag: "Asking" })
   const [agentAccess] = useState(() => agentAccessOf(engine))
   const [wanted, setWanted] = useState<SessionId | undefined>(undefined)
+  const requests = commands.sessions
   useEffect(() => {
     const fiber = Effect.runFork(
       Effect.flatMap(ask(engine, wanted), (next) => Effect.sync(() => setShown(next))),
@@ -112,6 +114,7 @@ export function App({
       engine={engine}
       current={shown._tag === "Runbook" ? shown.session : undefined}
       onOpened={setWanted}
+      requests={requests}
     />
   )
   return (
@@ -123,11 +126,11 @@ export function App({
         </header>
         {shown._tag === "Runbook" ? (
           // The runbook's pane, with the Files panel beside it (`Followed`).
-          <Content engine={engine} shown={shown} sessions={sessions} />
+          <Content engine={engine} shown={shown} sessions={sessions} requests={requests} />
         ) : (
           <main className="app-main">
             {sessions}
-            <Content engine={engine} shown={shown} sessions={sessions} />
+            <Content engine={engine} shown={shown} sessions={sessions} requests={requests} />
           </main>
         )}
         <FindBar />
@@ -142,11 +145,13 @@ function Content({
   engine,
   shown,
   sessions,
+  requests,
 }: {
   readonly engine: EngineClient
   readonly shown: Shown
   /** The Sessions dialog and its alert, which the runbook's pane draws at its top. */
   readonly sessions: ReactNode
+  readonly requests: SessionRequests
 }) {
   switch (shown._tag) {
     case "Asking":
@@ -162,6 +167,7 @@ function Content({
           document={shown.document}
           settings={shown.settings}
           sessions={sessions}
+          requests={requests}
         />
       )
     case "Failed":
@@ -180,6 +186,7 @@ function Followed({
   document,
   settings,
   sessions,
+  requests,
 }: {
   readonly engine: EngineClient
   readonly session: SessionSummary
@@ -187,6 +194,8 @@ function Followed({
   readonly document: DocumentView
   readonly settings: Settings
   readonly sessions: ReactNode
+  /** The window's: what its menus ask of the sessions. */
+  readonly requests: SessionRequests
 }) {
   const [following] = useState(() => followingOf(engine, session.session, { document, settings }))
   const [runLogs] = useState(() => makeRunLogStore(engine, session.session, following.live))
@@ -197,7 +206,7 @@ function Followed({
         <FilesSplit engine={engine} session={session.session}>
           <main className="app-main">
             {sessions}
-            <SessionBar engine={engine} session={session} />
+            <SessionBar engine={engine} session={session} requests={requests} />
             <Runbook session={session} document={document} />
           </main>
         </FilesSplit>

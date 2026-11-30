@@ -9,13 +9,14 @@ import { makeReloadingStore } from "../reload.ts"
 import { NO_SCRIPT_FILES } from "../scriptFiles.ts"
 import { makeSettingsStore } from "../settings.ts"
 import { makeTrustingStore } from "../trust.ts"
+import type { SessionRequests } from "./requests.ts"
 import { installDom } from "../testDom.ts"
 
 // The window's modules load in a page, as in the app (testDom.ts).
 const uninstall = installDom()
 afterAll(uninstall)
 const { SessionBar } = await import("./sessionBar.tsx")
-const { onResetSession, onSwitchSession, renameSession } = await import("./requests.ts")
+const { makeSessionRequests } = await import("./requests.ts")
 const { act, cleanup, render, screen } = await import("@testing-library/react")
 const { userEvent } = await import("@testing-library/user-event")
 
@@ -43,7 +44,7 @@ const clientOf = async (main: FakeMain): Promise<EngineClient> => {
   return Effect.runPromise(Scope.provide(makeEngineClient(main.bridge), scope))
 }
 
-/** The bar over `main`, the window following a session it shows as `live`. */
+/** The bar over `main`, the window following a session it shows as `live`, with its own requests. */
 const barOf = async (main: FakeMain, live: Partial<Live> = {}) => {
   const store = makeLiveStore()
   store.set({ blocks: new Map(), ...live })
@@ -61,12 +62,13 @@ const barOf = async (main: FakeMain, live: Partial<Live> = {}) => {
     hide: () => Effect.void,
   }
   const engine = await clientOf(main)
+  const requests = makeSessionRequests()
   const shown = render(
     <FollowingContext value={following}>
-      <SessionBar engine={engine} session={summary} />
+      <SessionBar engine={engine} session={summary} requests={requests} />
     </FollowingContext>,
   )
-  return { store, shown }
+  return { store, shown, requests }
 }
 
 /** A main that answers each `RenameSession` with `answer`, and nothing else. */
@@ -185,14 +187,41 @@ describe("the session's name", () => {
     }
   })
 
-  it("turns into a field, focused, when the menu asks, and only while a session is open", async () => {
-    const { shown } = await barOf(renaming(), { name: "brave-badger" })
-    act(() => renameSession())
+  it("takes the focus back to say why the engine refused a name, after a click elsewhere while it asked", async () => {
+    const user = userEvent.setup()
+    let answer: (value: unknown) => void = () => {}
+    await barOf(
+      renaming(
+        () =>
+          new Promise((resolve) => {
+            answer = resolve
+          }),
+      ),
+      { name: "brave-badger" },
+    )
+    await user.click(nameButton())
+    await user.keyboard("prod-deploy{Enter}")
+    // Saving: a click elsewhere neither closes the field nor keeps the focus in it.
+    await user.click(document.body)
+    expect(document.activeElement).not.toBe(field())
+    await act(async () => answer({ _tag: "NameTaken" }))
+    expect((await screen.findByRole("alert")).textContent).toBe(
+      "Another session is already named prod-deploy.",
+    )
+    expect(document.activeElement).toBe(field())
+  })
+
+  it("turns into a field, focused, when its window's menu asks, and only while a session is open", async () => {
+    const { shown, requests } = await barOf(renaming(), { name: "brave-badger" })
+    // Another window's Rename Session… is not this one's.
+    act(() => makeSessionRequests().renameSession())
+    expect(screen.queryByRole("textbox")).toBeNull()
+    act(() => requests.renameSession())
     expect(document.activeElement).toBe(field())
     expect(field()).toHaveProperty("value", "brave-badger")
     shown.unmount()
     // No session's bar is listening: nothing happens.
-    act(() => renameSession())
+    act(() => requests.renameSession())
     expect(screen.queryByRole("textbox")).toBeNull()
   })
 })
@@ -282,30 +311,32 @@ describe("the notice of how the session opened", () => {
 
   it("starts the runbook over from a resumed session's notice, and opens the Sessions dialog from a new one's", async () => {
     const user = userEvent.setup()
-    let resets = 0
-    let switches = 0
-    const stops = [onResetSession(() => (resets += 1)), onSwitchSession(() => (switches += 1))]
-    try {
+    const heard: string[] = []
+    const listen = ({ requests }: { readonly requests: SessionRequests }) => {
+      requests.onResetSession(() => heard.push("reset"))
+      requests.onSwitchSession(() => heard.push("switch"))
+    }
+    listen(
       await barOf(renaming(), {
         name: "brave-badger",
         opened: openedFrom({ resumed: { lastUsed: new Date().toISOString(), problems: [] } }),
-      })
-      expect(screen.queryByRole("button", { name: "Switch session…" })).toBeNull()
-      await user.click(screen.getByRole("button", { name: "Start new session" }))
-      expect({ resets, switches }).toEqual({ resets: 1, switches: 0 })
-      cleanup()
+      }),
+    )
+    expect(screen.queryByRole("button", { name: "Switch session…" })).toBeNull()
+    await user.click(screen.getByRole("button", { name: "Start new session" }))
+    expect(heard).toEqual(["reset"])
+    cleanup()
+    listen(
       await barOf(renaming(), {
         name: "calm-cedar",
         opened: openedFrom({
           previousFinished: { at: new Date().toISOString(), name: "brave-badger" },
         }),
-      })
-      expect(screen.queryByRole("button", { name: "Start new session" })).toBeNull()
-      await user.click(screen.getByRole("button", { name: "Switch session…" }))
-      expect({ resets, switches }).toEqual({ resets: 1, switches: 1 })
-    } finally {
-      for (const stop of stops) stop()
-    }
+      }),
+    )
+    expect(screen.queryByRole("button", { name: "Start new session" })).toBeNull()
+    await user.click(screen.getByRole("button", { name: "Switch session…" }))
+    expect(heard).toEqual(["reset", "switch"])
   })
 
   it("goes when dismissed, and is not there for a session that opened new, or before the window read it", async () => {
