@@ -7,7 +7,7 @@
  * transport here, and IPC and MCP (phase 3). A transport adds only
  * `CallerMiddleware`, which says who is calling.
  */
-import { Effect, Layer, Option } from "effect"
+import { Effect, Layer, Option, Stream } from "effect"
 import type { Registry } from "@runbooks/blocks-core/registry"
 import { actionOf, AgentListener, NEVER_LISTENING } from "../domain/agentAccess/listener.ts"
 import { Engine, type EngineOptions } from "./engine.ts"
@@ -87,7 +87,20 @@ const handlers = EngineProtocol.toLayer(
       GetSettings: () => settings.get,
       ChangeSettings: ({ changes }) => settings.change(changes),
       WatchSettings: () => settings.watch,
-      WatchAgentListener: () => listener,
+      // Person only: the store says what agents do, which is the person's to watch.
+      WatchAgentListener: () =>
+        Stream.unwrap(
+          Effect.gen(function* () {
+            const { origin } = yield* Caller
+            if (origin !== "person")
+              return yield* new Forbidden({
+                command: "WatchAgentListener",
+                origin,
+                reason: "personOnly",
+              })
+            return listener
+          }),
+        ),
     })
   }),
 )

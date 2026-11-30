@@ -16,10 +16,11 @@
  * - Neither shows the token. The HTTP configuration names the headers file,
  *   which a client's `headersHelper` reads, where today's dialog gave a
  *   command with the token in it.
- * - The dialog is not modal: a modal one locks the page's scroll with a
- *   `<style>` element, which the CSP refuses, as the form's popover says
- *   (formView.tsx). A backdrop dims the page as today's does, and a click
- *   on it, Escape or the dialog's X closes it.
+ * - The dialog is not modal to Radix: a modal one locks the page's scroll
+ *   with a `<style>` element, which the CSP refuses, as the form's popover
+ *   says (formView.tsx). A backdrop dims the page as today's does, and a
+ *   click on it, Escape, the dialog's X or focus leaving it closes it. So
+ *   it says it is modal (`aria-modal`), which Radix sets on neither kind.
  */
 import { Bot, X } from "lucide-react"
 import { useEffect, useSyncExternalStore } from "react"
@@ -149,6 +150,7 @@ function AgentAccessDialog({ view, control }: Shown) {
       {/* One column that can shrink below its content, so long commands wrap
           inside their boxes instead of widening the dialog past its edge */}
       <DialogContent
+        aria-modal="true"
         className="grid-cols-[minmax(0,1fr)] sm:max-w-2xl"
         data-testid="agent-access-dialog"
       >

@@ -146,6 +146,8 @@ describe("the app's agent access", () => {
         await person(access(true))
         const first = await endpoint()
         expect(first.url).toStartWith("http://127.0.0.1:")
+        // Logged once the endpoint's files are written, so not always by the time the test reads them.
+        await until(() => logs.length > 0, "logged")
         expect(logs).toEqual([`Agent access is on: agents reach the app at ${first.url}.`])
         // The window is told where, and which file holds the token, but not the token.
         await until(() => views.length > off, "told it listens")

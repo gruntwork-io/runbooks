@@ -268,17 +268,32 @@ describe("the AI Agent Access dialog", () => {
     expect(within(dialog()).queryByText(/as it was|doesn't change it/)).toBeNull()
   })
 
-  it("adds no <style> as it opens, which the CSP would refuse, and closes on a click on its backdrop", async () => {
+  it("adds no <style> as it opens, which the CSP would refuse, says it is modal, and closes on a click on its backdrop", async () => {
     const { main, control } = await shown()
     await streamed(main, "WatchSettings", settingsView({}))
     const styles = document.querySelectorAll("style").length
     act(() => control.open())
-    expect(dialog()).toBeDefined()
+    // Modal to the person and to assistive technology, though not to Radix.
+    expect(dialog().getAttribute("aria-modal")).toBe("true")
     await Bun.sleep(10)
     expect(document.querySelectorAll("style").length).toBe(styles)
     await userEvent.setup().click(screen.getByTestId("agent-access-backdrop"))
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull())
     expect(screen.queryByTestId("agent-access-backdrop")).toBeNull()
+
+    // Focus leaving it closes it too, so nothing behind it is reached with it open.
+    const behind = document.body.appendChild(document.createElement("button"))
+    try {
+      act(() => control.open())
+      expect(dialog()).toBeDefined()
+      await act(async () => {
+        behind.focus()
+        await Bun.sleep(10)
+      })
+      expect(screen.queryByRole("dialog")).toBeNull()
+    } finally {
+      behind.remove()
+    }
   })
 })
 
