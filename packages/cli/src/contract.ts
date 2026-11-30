@@ -47,6 +47,8 @@ export const EXIT = {
   /**
    * `runbooks mcp` closed the connection on a message over 4 MiB
    * (`MCP_LIMITS.maxRequestBytes`), which it refuses, and served no more.
+   * The cap is on what it holds unread at once, a message not yet ended
+   * and the chunk read after it, so it is approximate at the edge.
    */
   messageTooLarge: 2,
 } as const

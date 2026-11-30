@@ -215,7 +215,11 @@ export type McpFault = typeof McpFault.Type
 export const MCP_LIMITS = {
   /** The characters of a result's JSON. The message carries it twice, as structured content and as text. */
   maxResultChars: 2_097_152,
-  /** The bytes of a request: an HTTP body, or a line on stdin. Today's server's and the SDK's default. */
+  /**
+   * The bytes of a request: an HTTP body, or on stdin what is held unread
+   * at once (a message not yet ended and the chunk read after it). Today's
+   * server's and the SDK's default.
+   */
   maxRequestBytes: 4_194_304,
   /** The values, keys and items of one call's arguments, as the SDK counts them. */
   maxArgumentElements: 10_000,

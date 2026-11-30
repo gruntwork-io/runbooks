@@ -37,8 +37,11 @@ class EndingTransport extends StdioServerTransport {
   constructor(streams: StdioStreams, ended: (end: StdioEnd) => void) {
     super(streams.input, streams.output, { maxBufferSize: MCP_LIMITS.maxRequestBytes })
     this.#ended = ended
-    // The SDK refuses a message over the limit with a plain Error, then
-    // closes from inside its chunk handler; nothing else closes there.
+    // A workaround: @modelcontextprotocol/server 2.4.0 gives no reason when
+    // its transport closes. Its StdioServerTransport._ondata refuses a chunk
+    // that takes what it holds unread past the limit with a plain Error,
+    // then closes from inside that handler, where nothing else closes. On
+    // an upgrade, look for a typed reason, or check that this still holds.
     const ondata = this._ondata
     this._ondata = (chunk) => {
       this.#reading = true
