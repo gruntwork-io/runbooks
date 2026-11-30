@@ -38,6 +38,7 @@ const opened = (
   clients: { readonly github?: GitHubClientShape; readonly gitlab?: GitLabClientShape },
   environment: Record<string, string> = {},
   spawner = makeRecordingSpawner(() => ({ lines: [], exitCode: 1 })),
+  files: Record<string, string> = {},
 ) =>
   Effect.runPromise(
     Effect.scoped(
@@ -54,7 +55,7 @@ const opened = (
             clients.gitlab ?? gitlab(Effect.succeed({ user: { login: "tanuki" } })),
           ),
           spawner.layer,
-          Layer.succeed(FileSystem, testFileSystem({}, ["/home/app"])),
+          Layer.succeed(FileSystem, testFileSystem(files, ["/home/app"])),
           Layer.succeed(Environment, {
             get: (key) => Effect.succeed(key === "GITHUB_TOKEN" ? "fake-app-token" : undefined),
             getAll: () => Effect.succeed({ GITHUB_TOKEN: "fake-app-token", PATH: "/app/bin" }),
@@ -390,5 +391,84 @@ describe("the app's git provider", () => {
     expect(call?.env?.GITHUB_TOKEN).toBeUndefined()
     expect(JSON.stringify(spawner.calls)).not.toContain("fake-app-token")
     expect(JSON.stringify(spawner.calls)).not.toContain("/app/bin")
+  })
+})
+
+describe("the app's git provider, with glab logged into gitlab.com and a self-hosted instance", () => {
+  /** The instance, as `instanceUrl="https://gitlab.corp.example"` pins it (block.test.ts). */
+  const CORP = "https://gitlab.corp.example"
+  /** The token GitLab takes, at CORP only. */
+  const CORP_TOKEN = "fake-corp-glab-token-0001"
+  /** glab's gitlab.com token, which GitLab no longer takes. */
+  const STALE = "fake-stale-glab-token-0001"
+  /** glab's config.yml, which lists the hosts it is logged into. */
+  const GLAB_CONFIG = {
+    "/home/person/.config/glab-cli/config.yml":
+      "hosts:\n    gitlab.com:\n        api_protocol: https\n    gitlab.corp.example:\n        api_protocol: https\n",
+  }
+
+  /** glab, answering `config get token --host H` with `tokens[H]`, and with nothing for another host. */
+  const glab = (tokens: Readonly<Record<string, string>>) =>
+    makeRecordingSpawner((command, args) => {
+      const host = args[4]
+      const token =
+        command === "glab" &&
+        args.slice(0, 4).join(" ") === "config get token --host" &&
+        host !== undefined
+          ? tokens[host]
+          : undefined
+      return {
+        lines: token === undefined ? [] : [{ line: token, source: "stdout" as const }],
+        exitCode: 0,
+      }
+    })
+
+  /** The app's provider over `tokens`' glab, and the hosts GitLab was asked to check a token at. */
+  const withGlab = async (tokens: Readonly<Record<string, string>>) => {
+    const spawner = glab(tokens)
+    const checked: Array<string | undefined> = []
+    const client = {
+      validateToken: (token: string, host?: string) => {
+        checked.push(host)
+        return token === CORP_TOKEN && host === CORP
+          ? Effect.succeed({ user: { login: "tanuki" } })
+          : Effect.fail(new GitLabApiError({ status: 401, message: "401 Unauthorized" }))
+      },
+    } as unknown as GitLabClientShape
+    const provider = await opened(
+      { gitlab: client },
+      { HOME: "/home/person" },
+      spawner,
+      GLAB_CONFIG,
+    )
+    /** Each command run, as typed. */
+    const asked = () => spawner.calls.map((call) => [call.command, ...call.args].join(" "))
+    return { provider, checked, asked }
+  }
+
+  const detectAt = (
+    provider: Awaited<ReturnType<typeof opened>>,
+    pins: { readonly [level: string]: string },
+  ) =>
+    Effect.runPromise(
+      Effect.result(provider.detect([{ kind: "named", name: "cli" }], { pins, requirements: [] })),
+    )
+
+  it("asks glab only for the instance a block pins: gitlab.com's token is never read or sent", async () => {
+    const { provider, checked, asked } = await withGlab({
+      "gitlab.com": STALE,
+      "gitlab.corp.example": CORP_TOKEN,
+    })
+    const result = await detectAt(provider, { provider: "gitlab", host: CORP })
+    if (result._tag === "Failure") throw new Error(`detection failed: ${result.failure.message}`)
+    expect(
+      Option.map(result.success, ({ identity, source }) => [
+        source,
+        identity.targets.host?.id,
+        identity.principal,
+      ]),
+    ).toEqual(Option.some(["cli", CORP, "tanuki"]))
+    expect(asked()).toEqual(["glab config get token --host gitlab.corp.example"])
+    expect(checked).toEqual([CORP])
   })
 })
