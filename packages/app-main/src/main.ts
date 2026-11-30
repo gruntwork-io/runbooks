@@ -114,6 +114,7 @@ import {
 } from "./launch.ts"
 import { allowLogDownloads, pageOrigin } from "./logs/downloads.ts"
 import { APP_PAGE, pageFile } from "./pageScheme.ts"
+import { grants } from "./clipboardPermission.ts"
 import { notFound } from "./pathGuard.ts"
 import { clonesFolder, removeClones } from "./remoteRunbook.ts"
 import {
@@ -521,10 +522,16 @@ function startedIn(): string | undefined {
 /** Opens the window, which loads no page yet, for the build's page or the dev server's at `devServer`. */
 function openWindow(devServer: URL | undefined): BrowserWindow {
   const windowSession = session.fromPartition(PARTITION)
-  windowSession.setPermissionRequestHandler((_contents, _permission, callback) => callback(false))
-  windowSession.setPermissionCheckHandler(() => false)
+  // Every permission refused but the page's own clipboard write (clipboardPermission.ts).
+  const page = devServer ?? APP_PAGE
+  windowSession.setPermissionRequestHandler((_contents, permission, callback, details) =>
+    callback(grants(permission, details.requestingUrl, page)),
+  )
+  windowSession.setPermissionCheckHandler((_contents, permission, requestingOrigin) =>
+    grants(permission, requestingOrigin, page),
+  )
   // Downloads only the logs the page saves, where the person chooses (logs/downloads.ts).
-  allowLogDownloads(windowSession, pageOrigin(devServer ?? APP_PAGE))
+  allowLogDownloads(windowSession, pageOrigin(page))
   const policy = contentSecurityPolicy(devServer)
   windowSession.webRequest.onHeadersReceived((details, callback) => {
     callback({
