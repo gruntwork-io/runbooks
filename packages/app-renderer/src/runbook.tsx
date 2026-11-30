@@ -31,6 +31,7 @@
 import { FileText } from "lucide-react"
 import type { DocumentView, SessionSummary } from "@runbooks/core/protocol"
 import { PagesContext } from "./blockLink.tsx"
+import { FIND_IGNORE } from "./find/matches.ts"
 import { useDocument, useEnded, useInstructionMode } from "./following.ts"
 import { Markdown, unknownParts } from "./markdown.tsx"
 import { usePages } from "./pages.tsx"
@@ -55,7 +56,7 @@ export function Runbook({
   return (
     <PagesContext value={pages.pages}>
       <article className="runbook markdown-body">
-        <div className="runbook-name">
+        <div className="runbook-name" {...FIND_IGNORE}>
           <FileText />
           <h1>{document.title ?? session.name}</h1>
         </div>

@@ -1,0 +1,43 @@
+/*
+ * The find bar (findBar.tsx) and the matches it paints with the CSS Custom
+ * Highlight API (matches.ts), as today's app draws them
+ * (web/src/components/layout/FindBar.tsx, FindBar.css).
+ */
+@layer components {
+  /*
+   * At the top right of the runbook's pane, under the header. Below lg it
+   * sits lower, where it stays clear of today's Markdown/Code toggle.
+   */
+  .find-bar {
+    @apply fixed top-32 right-4 z-50 flex items-center gap-1 rounded-md border border-border bg-popover py-1 pr-1 pl-2 text-popover-foreground shadow-md lg:top-18;
+  }
+  .find-input {
+    @apply w-48 rounded-sm bg-transparent px-1 text-sm text-foreground outline-none placeholder:text-muted-foreground focus-visible:ring-2 focus-visible:ring-ring/50;
+  }
+  .find-status {
+    @apply min-w-16 text-right text-xs whitespace-nowrap text-muted-foreground tabular-nums;
+  }
+  .find-divider {
+    @apply mx-1 h-4 w-px bg-border;
+  }
+  .find-step {
+    @apply size-6 text-muted-foreground hover:text-foreground;
+  }
+  .find-step > svg {
+    @apply size-3.5;
+  }
+}
+
+/*
+ * Fixed colours with black text, not theme tokens, so a match reads the
+ * same in light and dark mode and in a log's dark box.
+ */
+::highlight(runbooks-find-match) {
+  background-color: #fde047; /* yellow-300 */
+  color: #000;
+}
+
+::highlight(runbooks-find-active) {
+  background-color: #fb923c; /* orange-400 */
+  color: #000;
+}

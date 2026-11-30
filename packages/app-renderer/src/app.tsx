@@ -10,6 +10,8 @@ import { useEffect, useState } from "react"
 import type { DocumentView, EngineClient, SessionSummary, Settings } from "@runbooks/core/protocol"
 import { FollowingContext, followingOf } from "./following.ts"
 import { catchUnlessInterrupted, failureLines } from "./defect.ts"
+import { FindBar } from "./find/findBar.tsx"
+import { FIND_IGNORE } from "./find/matches.ts"
 import { Runbook } from "./runbook.tsx"
 import { Welcome } from "./welcome.tsx"
 
@@ -60,10 +62,13 @@ export function App({ engine }: { readonly engine: EngineClient }) {
   }, [engine])
   return (
     <div className="app">
-      <header className="app-header">Runbooks</header>
+      <header className="app-header" {...FIND_IGNORE}>
+        Runbooks
+      </header>
       <main className="app-main">
         <Content engine={engine} shown={shown} />
       </main>
+      <FindBar />
     </div>
   )
 }
