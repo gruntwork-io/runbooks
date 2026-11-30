@@ -1,0 +1,453 @@
+import { afterAll, afterEach, describe, expect, it } from "bun:test"
+import { Effect, Exit, Schema, Scope } from "effect"
+import { type EngineClient, SessionId, SessionSummary } from "@runbooks/core/protocol"
+import { makeEngineClient } from "../engine.ts"
+import { fails, fakeMain, type FakeMain } from "../fakeMain.ts"
+import { installDom } from "../testDom.ts"
+
+// The window's modules load in a page, as in the app (testDom.ts).
+const uninstall = installDom()
+afterAll(uninstall)
+// jsdom has no modal dialogs: these open and close one as the browser does,
+// without the top layer, which jsdom does not draw.
+const dialogs = window.HTMLDialogElement.prototype
+if (!("showModal" in dialogs)) {
+  Reflect.set(dialogs, "showModal", function showModal(this: HTMLDialogElement) {
+    this.setAttribute("open", "")
+  })
+  Reflect.set(dialogs, "close", function close(this: HTMLDialogElement) {
+    this.removeAttribute("open")
+  })
+}
+const { Sessions } = await import("./sessionsDialog.tsx")
+const { resetSession, switchSession } = await import("./requests.ts")
+const { act, cleanup, render, screen, within } = await import("@testing-library/react")
+const { userEvent } = await import("@testing-library/user-event")
+
+// The Sessions dialog and Reset Session, over a main that answers the
+// engine's commands as JSON.
+
+const id = Schema.decodeSync(SessionId)
+const SHOWN = id("0199a5c2-7e3b-7c4d-9a1f-000000000001")
+const OLDER = id("0199a5c2-7e3b-7c4d-9a1f-000000000002")
+const OTHER = id("0199a5c2-7e3b-7c4d-9a1f-000000000003")
+const GONE = id("0199a5c2-7e3b-7c4d-9a1f-000000000004")
+const AGENTS = id("0199a5c2-7e3b-7c4d-9a1f-000000000005")
+const FRESH = id("0199a5c2-7e3b-7c4d-9a1f-000000000006")
+const OTHER2 = id("0199a5c2-7e3b-7c4d-9a1f-000000000007")
+const DEPLOY = "/work/deploy/runbook.mdx"
+
+const current = Schema.decodeUnknownSync(SessionSummary)({
+  session: SHOWN,
+  name: "brave-badger",
+  path: DEPLOY,
+  blocks: 1,
+  openedBy: "person",
+})
+
+const hoursAgo = (hours: number) => new Date(Date.now() - hours * 3_600_000).toISOString()
+
+/** A saved session as `ListSavedSessions` sends it. */
+const saved = (
+  session: string,
+  name: string,
+  path: string,
+  fields: Record<string, unknown> = {},
+) => ({
+  session,
+  name,
+  path,
+  createdAt: hoursAgo(48),
+  usedAt: hoursAgo(1),
+  open: false,
+  runbookFound: true,
+  ...fields,
+})
+
+/** The engine lists these, the most recently used first. */
+const LISTED = {
+  sessions: [
+    saved(SHOWN, "brave-badger", DEPLOY, { open: true, usedAt: hoursAgo(0) }),
+    saved(OTHER, "calm-cedar", "/work/network/runbook.mdx", { usedAt: hoursAgo(2) }),
+    saved(OLDER, "quiet-otter", DEPLOY, { usedAt: hoursAgo(3), finishedAt: hoursAgo(4) }),
+    saved(GONE, "swift-heron", "/work/moved/runbook.mdx", {
+      runbookFound: false,
+      usedAt: hoursAgo(5),
+    }),
+    saved(AGENTS, "lucky-comet", "/work/network/runbook.mdx", { open: true, usedAt: hoursAgo(6) }),
+  ],
+  more: false,
+}
+
+/** The session view `GetSession` sends: one block, running when `running`. */
+const viewWith = (running: boolean) => ({
+  session: SHOWN,
+  name: "brave-badger",
+  path: DEPLOY,
+  trust: { trusted: true, hash: `sha256:${"0".repeat(64)}` },
+  blocks: [
+    {
+      block: "deploy",
+      tag: "Example",
+      class: "task",
+      status: { _tag: running ? "Running" : "Idle" },
+      actions: [],
+      outputs: {},
+    },
+  ],
+  shown: [],
+  warnings: [],
+})
+
+/** An answer that opened `session`. */
+const openedAs = (session: string) => ({ _tag: "Opened", session: { ...viewWith(false), session } })
+
+type Answers = Readonly<Record<string, (payload: unknown) => unknown>>
+
+const DEFAULTS: Answers = {
+  ListSavedSessions: () => LISTED,
+  GetSession: () => viewWith(false),
+  ResumeSession: (payload) => openedAs((payload as { session: string }).session),
+  ResetSession: () => openedAs(FRESH),
+  DeleteSavedSession: () => ({ _tag: "Deleted" }),
+}
+
+const scopes: Scope.Closeable[] = []
+afterEach(async () => {
+  cleanup()
+  for (const scope of scopes.splice(0)) await Effect.runPromise(Scope.close(scope, Exit.void))
+})
+
+const clientOf = async (main: FakeMain): Promise<EngineClient> => {
+  const scope = await Effect.runPromise(Scope.make())
+  scopes.push(scope)
+  return Effect.runPromise(Scope.provide(makeEngineClient(main.bridge), scope))
+}
+
+/** The dialog over a main that answers as `answers` say, `DEFAULTS` otherwise, the window showing `shown`. */
+const sessionsOf = async (answers: Answers = {}, shown: SessionSummary | null = current) => {
+  const all = { ...DEFAULTS, ...answers }
+  const main = fakeMain((tag, payload) => all[tag]?.(payload))
+  const engine = await clientOf(main)
+  const opened: SessionId[] = []
+  render(
+    <Sessions
+      engine={engine}
+      current={shown ?? undefined}
+      onOpened={(session) => opened.push(session)}
+    />,
+  )
+  return { main, opened }
+}
+
+const asked = (main: FakeMain, tag: string) =>
+  main.asked.filter((sent) => sent.tag === tag).map(({ payload }) => payload)
+
+/** Lets main answer what the window asked, and the window draw the answers. */
+const settle = () =>
+  act(async () => {
+    await new Promise((resolve) => {
+      setTimeout(resolve, 10)
+    })
+  })
+
+const dialog = () => screen.getByRole("dialog", { name: "Sessions" })
+const row = (name: string) => within(dialog()).getByRole("button", { name: new RegExp(`^${name}`) })
+
+/** Opens the dialog, as File > Switch Session… does, and waits for its list. */
+const openDialog = async () => {
+  act(() => switchSession())
+  await within(dialog()).findByText("brave-badger")
+}
+
+describe("the Sessions dialog", () => {
+  it("lists every saved session by runbook, the shown one's first, with when each was used and which finished", async () => {
+    const { main } = await sessionsOf()
+    expect(screen.queryByRole("dialog")).toBeNull()
+    await openDialog()
+    expect(asked(main, "ListSavedSessions")).toHaveLength(1)
+    const groups = within(dialog()).getAllByRole("region")
+    expect(groups.map((group) => group.getAttribute("aria-label"))).toEqual([
+      DEPLOY,
+      "/work/network/runbook.mdx",
+      "/work/moved/runbook.mdx",
+    ])
+    expect(
+      within(groups[0]!)
+        .getAllByRole("listitem")
+        .map((item) => item.textContent),
+    ).toEqual(["brave-badgerOpenUsed just now", "quiet-otterFinishedUsed 3 hours ago"])
+    expect(row("calm-cedar").textContent).toBe("calm-cedarUsed 2 hours ago")
+    expect(row("swift-heron").textContent).toContain("Its runbook is gone, so it can't be opened.")
+    // The shown one, one an agent has open, and one with no runbook can't be opened from here.
+    for (const name of ["brave-badger", "lucky-comet", "swift-heron"])
+      expect(row(name)).toHaveProperty("disabled", true)
+    for (const name of ["calm-cedar", "quiet-otter"])
+      expect(row(name)).toHaveProperty("disabled", false)
+    expect(document.activeElement).toBe(screen.getByRole("searchbox", { name: "Filter sessions" }))
+  })
+
+  it("narrows the list by session name or runbook as a filter is typed, ignoring case", async () => {
+    const user = userEvent.setup()
+    await sessionsOf()
+    await openDialog()
+    const filter = screen.getByRole("searchbox", { name: "Filter sessions" })
+    await user.type(filter, "OTTER")
+    expect(
+      within(dialog())
+        .getAllByRole("listitem")
+        .map((item) => item.textContent),
+    ).toEqual(["quiet-otterFinishedUsed 3 hours ago"])
+    await user.clear(filter)
+    await user.type(filter, "network")
+    expect(
+      within(dialog())
+        .getAllByRole("region")
+        .map((g) => g.getAttribute("aria-label")),
+    ).toEqual(["/work/network/runbook.mdx"])
+    await user.type(filter, "-nothing")
+    expect(within(dialog()).getByText("No sessions match network-nothing.")).toBeDefined()
+  })
+
+  it("opens a session in place of the shown one, and has the window show it", async () => {
+    const user = userEvent.setup()
+    const { main, opened } = await sessionsOf()
+    await openDialog()
+    await user.click(row("quiet-otter"))
+    await settle()
+    expect(asked(main, "GetSession")).toEqual([{ session: SHOWN }])
+    expect(asked(main, "ResumeSession")).toEqual([{ session: OLDER, replacing: SHOWN }])
+    expect(opened).toEqual([OLDER])
+    expect(screen.queryByRole("dialog")).toBeNull()
+  })
+
+  it("opens a session with no session shown, replacing none", async () => {
+    const user = userEvent.setup()
+    const { main, opened } = await sessionsOf({}, null)
+    await openDialog()
+    await user.click(row("calm-cedar"))
+    await settle()
+    expect(asked(main, "GetSession")).toEqual([])
+    expect(asked(main, "ResumeSession")).toEqual([{ session: OTHER }])
+    expect(opened).toEqual([OTHER])
+  })
+
+  it("asks before a switch stops a script running in the shown session, and switches only once told to", async () => {
+    const user = userEvent.setup()
+    const { main, opened } = await sessionsOf({ GetSession: () => viewWith(true) })
+    await openDialog()
+    await user.click(row("calm-cedar"))
+    const confirm = await screen.findByRole("alertdialog")
+    expect(confirm.textContent).toContain("Stop the running script?")
+    expect(confirm.textContent).toContain(
+      "A script is still running. Switching to calm-cedar stops it.",
+    )
+    expect(document.activeElement).toBe(
+      within(confirm).getByRole("button", { name: "Keep running" }),
+    )
+    await user.click(within(confirm).getByRole("button", { name: "Keep running" }))
+    expect(screen.queryByRole("alertdialog")).toBeNull()
+    expect(asked(main, "ResumeSession")).toEqual([])
+    expect(row("calm-cedar")).toHaveProperty("disabled", false)
+
+    await user.click(row("calm-cedar"))
+    await user.click(
+      within(await screen.findByRole("alertdialog")).getByRole("button", {
+        name: "Stop and switch",
+      }),
+    )
+    await settle()
+    expect(asked(main, "ResumeSession")).toEqual([{ session: OTHER, replacing: SHOWN }])
+    expect(opened).toEqual([OTHER])
+  })
+
+  it("says in the dialog why a session did not open, and keeps the shown one", async () => {
+    const user = userEvent.setup()
+    const answers: Record<string, unknown> = {
+      [OTHER]: {
+        _tag: "Invalid",
+        errors: [
+          {
+            _tag: "ConfigError",
+            code: "syntax",
+            message: "Unexpected end of file.",
+            location: {
+              file: "/work/network/runbook.mdx",
+              span: { start: { line: 3, column: 1 }, end: { line: 3, column: 1 } },
+            },
+          },
+        ],
+        warnings: [],
+      },
+      [OLDER]: fails({ _tag: "UnknownSession", session: OLDER }),
+      // The shown session closed meanwhile.
+      [OTHER2]: fails({ _tag: "UnknownSession", session: SHOWN }),
+    }
+    const { opened } = await sessionsOf({
+      ListSavedSessions: () => ({
+        ...LISTED,
+        sessions: [
+          ...LISTED.sessions,
+          saved(OTHER2, "steady-heron", DEPLOY, { usedAt: hoursAgo(9) }),
+        ],
+      }),
+      ResumeSession: (payload) => answers[(payload as { session: string }).session],
+    })
+    await openDialog()
+    await user.click(row("calm-cedar"))
+    expect((await within(dialog()).findByRole("alert")).textContent).toBe(
+      "The runbook has errors, so calm-cedar can't be opened: Unexpected end of file.",
+    )
+    await user.click(row("quiet-otter"))
+    await settle()
+    expect(within(dialog()).getByRole("alert").textContent).toBe(
+      "quiet-otter is no longer saved, so quiet-otter can't be opened.",
+    )
+    await user.click(row("steady-heron"))
+    await settle()
+    expect(within(dialog()).getByRole("alert").textContent).toBe(
+      "This runbook's session closed, so the window shows the session it had.",
+    )
+    expect(opened).toEqual([])
+  })
+
+  it("deletes a session once the delete is confirmed, and leaves it listed when the trash refuses it", async () => {
+    const user = userEvent.setup()
+    const results: Record<string, unknown> = {
+      [OTHER]: { _tag: "NotTrashed", message: "The session was kept: the trash is full." },
+      // Already gone from the engine: gone from the list too.
+      [GONE]: fails({ _tag: "UnknownSession", session: GONE }),
+    }
+    const { main } = await sessionsOf({
+      DeleteSavedSession: (payload) =>
+        results[(payload as { session: string }).session] ?? { _tag: "Deleted" },
+    })
+    await openDialog()
+    // An open session can't be deleted.
+    for (const name of ["brave-badger", "lucky-comet"])
+      expect(within(dialog()).getByRole("button", { name: `Delete ${name}` })).toHaveProperty(
+        "disabled",
+        true,
+      )
+    await user.click(within(dialog()).getByRole("button", { name: "Delete quiet-otter" }))
+    expect(within(dialog()).getByText("Delete it? Its files go to the trash.")).toBeDefined()
+    await user.click(within(dialog()).getByRole("button", { name: "Cancel" }))
+    expect(asked(main, "DeleteSavedSession")).toEqual([])
+
+    await user.click(within(dialog()).getByRole("button", { name: "Delete quiet-otter" }))
+    await user.click(within(dialog()).getByRole("button", { name: "Delete" }))
+    await settle()
+    expect(within(dialog()).queryByText("quiet-otter")).toBeNull()
+
+    await user.click(within(dialog()).getByRole("button", { name: "Delete calm-cedar" }))
+    await user.click(within(dialog()).getByRole("button", { name: "Delete" }))
+    expect((await within(dialog()).findByRole("alert")).textContent).toBe(
+      "The session was kept: the trash is full.",
+    )
+    expect(row("calm-cedar")).toBeDefined()
+
+    await user.click(within(dialog()).getByRole("button", { name: "Delete swift-heron" }))
+    await user.click(within(dialog()).getByRole("button", { name: "Delete" }))
+    await settle()
+    expect(within(dialog()).queryByText("swift-heron")).toBeNull()
+    expect(within(dialog()).queryByRole("alert")).toBeNull()
+    expect(asked(main, "DeleteSavedSession")).toEqual([
+      { session: OLDER },
+      { session: OTHER },
+      { session: GONE },
+    ])
+  })
+
+  it("says why it lists nothing when the engine refuses, and that there are none when there are none", async () => {
+    await sessionsOf({
+      ListSavedSessions: () =>
+        fails({
+          _tag: "Forbidden",
+          command: "ListSavedSessions",
+          origin: "agent",
+          reason: "personOnly",
+        }),
+    })
+    act(() => switchSession())
+    expect((await within(dialog()).findByRole("alert")).textContent).toBe(
+      "The engine doesn't take ListSavedSessions from this window, so the sessions can't be listed.",
+    )
+    cleanup()
+    await sessionsOf({ ListSavedSessions: () => ({ sessions: [], more: false }) })
+    act(() => switchSession())
+    expect(await within(dialog()).findByText("No saved sessions yet.")).toBeDefined()
+  })
+
+  it("says when the engine has more saved than it listed", async () => {
+    await sessionsOf({ ListSavedSessions: () => ({ ...LISTED, more: true }) })
+    await openDialog()
+    expect(
+      within(dialog()).getByText("These are the 5 sessions you used most recently."),
+    ).toBeDefined()
+  })
+
+  it("closes on Escape, on Close and beside it, and lists afresh when it opens again", async () => {
+    const user = userEvent.setup()
+    const { main } = await sessionsOf()
+    await openDialog()
+    act(() => {
+      dialog().dispatchEvent(new window.Event("cancel", { cancelable: true }))
+    })
+    expect(screen.queryByRole("dialog")).toBeNull()
+    await openDialog()
+    await user.click(within(dialog()).getByRole("button", { name: "Close" }))
+    expect(screen.queryByRole("dialog")).toBeNull()
+    await openDialog()
+    await user.click(dialog())
+    expect(screen.queryByRole("dialog")).toBeNull()
+    expect(asked(main, "ListSavedSessions")).toHaveLength(3)
+  })
+})
+
+describe("Reset Session", () => {
+  it("starts the shown session's runbook over in a new session, and has the window show it", async () => {
+    const { main, opened } = await sessionsOf()
+    act(() => resetSession())
+    await settle()
+    expect(asked(main, "ResetSession")).toEqual([{ session: SHOWN }])
+    expect(opened).toEqual([FRESH])
+  })
+
+  it("asks first while a script is running in it", async () => {
+    const user = userEvent.setup()
+    const { main, opened } = await sessionsOf({ GetSession: () => viewWith(true) })
+    act(() => resetSession())
+    const confirm = await screen.findByRole("alertdialog")
+    expect(confirm.textContent).toContain(
+      "A script is still running. Starting the runbook over stops it.",
+    )
+    await user.click(within(confirm).getByRole("button", { name: "Stop and start over" }))
+    await settle()
+    expect(asked(main, "ResetSession")).toEqual([{ session: SHOWN }])
+    expect(opened).toEqual([FRESH])
+  })
+
+  it("says why the session was not reset, above the runbook, until dismissed", async () => {
+    const user = userEvent.setup()
+    const { opened } = await sessionsOf({
+      ResetSession: () =>
+        fails({ _tag: "RunbookUnreadable", path: DEPLOY, message: "It was deleted." }),
+    })
+    act(() => resetSession())
+    expect((await screen.findByRole("alert")).textContent).toBe(
+      `The runbook ${DEPLOY} could not be read, so the session was not reset: It was deleted.`,
+    )
+    await user.click(screen.getByRole("button", { name: "Dismiss" }))
+    expect(screen.queryByRole("alert")).toBeNull()
+    expect(opened).toEqual([])
+  })
+
+  it("asks nothing with no session shown", async () => {
+    const { main } = await sessionsOf({}, null)
+    act(() => resetSession())
+    await settle()
+    expect(main.asked).toEqual([])
+    // Nor does it say anything: there was nothing to reset.
+    expect(screen.queryByRole("alert")).toBeNull()
+  })
+})

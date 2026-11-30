@@ -15,7 +15,7 @@ import { installDom } from "../testDom.ts"
 const uninstall = installDom()
 afterAll(uninstall)
 const { SessionBar } = await import("./sessionBar.tsx")
-const { renameSession } = await import("./requests.ts")
+const { onResetSession, onSwitchSession, renameSession } = await import("./requests.ts")
 const { act, cleanup, render, screen } = await import("@testing-library/react")
 const { userEvent } = await import("@testing-library/user-event")
 
@@ -262,6 +262,50 @@ describe("the notice of how the session opened", () => {
     expect(notice()?.textContent).toContain(
       "You finished this runbook in session brave-badger (2 days ago), so it opened in a new one. The finished session is still saved.",
     )
+  })
+
+  it("says a resumed session was finished when it was saved so, with no run of it since", async () => {
+    await barOf(renaming(), {
+      name: "brave-badger",
+      opened: openedFrom({
+        resumed: {
+          lastUsed: new Date(Date.now() - 3 * 60 * 60_000).toISOString(),
+          problems: [],
+          finishedAt: new Date(Date.now() - 4 * 86_400_000).toISOString(),
+        },
+      }),
+    })
+    expect(notice()?.textContent).toContain(
+      "You finished this runbook in it (4 days ago), so opening the runbook again won't resume it.",
+    )
+  })
+
+  it("starts the runbook over from a resumed session's notice, and opens the Sessions dialog from a new one's", async () => {
+    const user = userEvent.setup()
+    let resets = 0
+    let switches = 0
+    const stops = [onResetSession(() => (resets += 1)), onSwitchSession(() => (switches += 1))]
+    try {
+      await barOf(renaming(), {
+        name: "brave-badger",
+        opened: openedFrom({ resumed: { lastUsed: new Date().toISOString(), problems: [] } }),
+      })
+      expect(screen.queryByRole("button", { name: "Switch session…" })).toBeNull()
+      await user.click(screen.getByRole("button", { name: "Start new session" }))
+      expect({ resets, switches }).toEqual({ resets: 1, switches: 0 })
+      cleanup()
+      await barOf(renaming(), {
+        name: "calm-cedar",
+        opened: openedFrom({
+          previousFinished: { at: new Date().toISOString(), name: "brave-badger" },
+        }),
+      })
+      expect(screen.queryByRole("button", { name: "Start new session" })).toBeNull()
+      await user.click(screen.getByRole("button", { name: "Switch session…" }))
+      expect({ resets, switches }).toEqual({ resets: 1, switches: 1 })
+    } finally {
+      for (const stop of stops) stop()
+    }
   })
 
   it("goes when dismissed, and is not there for a session that opened new, or before the window read it", async () => {
