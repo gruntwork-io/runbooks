@@ -157,6 +157,8 @@ function page(
   blocks: Live["blocks"] = IDLE,
   shown: ReadonlyMap<number, ShownView> = new Map(),
   views: Readonly<Record<string, View<Schema.Json, Schema.Json>>> = {},
+  /** The element it is drawn in, as the window's `.app-main`: the body's own by default. */
+  into?: HTMLElement,
 ) {
   const live = makeLiveStore()
   live.set({ blocks, document, shown })
@@ -179,6 +181,7 @@ function page(
         <Runbook session={session} document={document} />
       </ViewsContext>
     </FollowingContext>,
+    into === undefined ? undefined : { container: into },
   )
   return live
 }
@@ -405,6 +408,45 @@ describe("a runbook's pages", () => {
     expect(screen.queryByRole("navigation")).toBeNull()
     expect(pages()).toEqual([])
     expect(screen.getByRole("region", { name: "One" })).toBeDefined()
+  })
+
+  it("brings the next page's start to the top of the pane it scrolls in, when the move starts below that start, and moves nothing otherwise", async () => {
+    const user = userEvent.setup()
+    // The pane that scrolls, as the window's `.app-main`, its top at 100.
+    const pane = globalThis.document.createElement("main")
+    pane.style.overflowY = "auto"
+    globalThis.document.body.append(pane)
+    page(THREE, IDLE, new Map(), {}, pane)
+    let pageTop = -200
+    const prototype = globalThis.window.Element.prototype
+    const ownRect = prototype.getBoundingClientRect
+    const ownScroll = prototype.scrollIntoView
+    // Each element scrolled, as its page number or its tag: a failure prints them.
+    const scrolled: Array<readonly [string, unknown]> = []
+    prototype.getBoundingClientRect = function (this: Element) {
+      const top = this === pane ? 100 : this.hasAttribute("data-runbook-page") ? pageTop : 0
+      return DOMRect.fromRect({ y: top, width: 10, height: 10 })
+    }
+    prototype.scrollIntoView = function (this: Element, options?: unknown) {
+      scrolled.push([this.getAttribute("data-runbook-page") ?? this.tagName, options])
+    }
+    try {
+      // The page shown starts above the pane's top: it is brought to it.
+      await user.click(screen.getByRole("button", { name: "Next part: Part 2" }))
+      expect(position()).toBe("Part 2 of 3 · Part 2")
+      expect(hidden()).toEqual([true, false, true])
+      expect(scrolled).toEqual([["1", { block: "start" }]])
+      // It starts in the pane: nothing scrolls.
+      pageTop = 150
+      scrolled.length = 0
+      await user.click(screen.getByRole("button", { name: "Next part: Three" }))
+      expect(position()).toBe("Part 3 of 3 · Three")
+      expect(scrolled).toEqual([])
+    } finally {
+      prototype.getBoundingClientRect = ownRect
+      prototype.scrollIntoView = ownScroll
+      pane.remove()
+    }
   })
 
   it("shows the page a fragment link goes to, then scrolls to its target", async () => {
