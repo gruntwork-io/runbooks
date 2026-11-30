@@ -17,6 +17,7 @@ import { Effect, Layer, Option } from "effect"
 import { FileReadError, FileWriteError } from "@runbooks/core/errors"
 import type { FileHead } from "@runbooks/core/services/FileSystem"
 import { MAX_SETTINGS_BYTES, SettingsFile } from "@runbooks/core/services/SettingsFile"
+import { readUpTo } from "./NodeFileSystem.ts"
 
 const OWNER_ONLY_FILE = 0o600
 const OWNER_ONLY_FOLDER = 0o700
@@ -28,28 +29,11 @@ const isMissing = (error: unknown): boolean => codeIs(error, "ENOENT")
 
 /** At most `MAX_SETTINGS_BYTES` of a regular file, or none if there is no file. It fails rather than wait on a named pipe. */
 async function readHead(file: string): Promise<Option.Option<FileHead>> {
-  let handle: fs.FileHandle
   try {
-    handle = await fs.open(file, constants.O_RDONLY | (constants.O_NONBLOCK ?? 0))
+    return Option.some(await readUpTo(file, MAX_SETTINGS_BYTES))
   } catch (error) {
     if (isMissing(error)) return Option.none()
     throw error
-  }
-  try {
-    if (!(await handle.stat()).isFile()) throw new Error(`${file} is not a regular file.`)
-    const buffer = Buffer.alloc(MAX_SETTINGS_BYTES + 1)
-    let length = 0
-    while (length < buffer.length) {
-      const { bytesRead } = await handle.read(buffer, length, buffer.length - length, length)
-      if (bytesRead === 0) break
-      length += bytesRead
-    }
-    return Option.some({
-      text: buffer.subarray(0, Math.min(length, MAX_SETTINGS_BYTES)).toString("utf8"),
-      truncated: length > MAX_SETTINGS_BYTES,
-    })
-  } finally {
-    await handle.close()
   }
 }
 

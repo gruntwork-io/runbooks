@@ -130,6 +130,7 @@ import { maskOutput } from "../domain/exec/outputValues.ts"
 import { conditionHolds, enclosingConditions } from "../document/showCondition.ts"
 import {
   type ActResult,
+  APPROVED_CREDENTIAL_ACTIONS,
   type Approval,
   ApprovalId,
   type BlockAction,
@@ -1208,30 +1209,26 @@ interface Upstream {
 const decodeApprovalId = Schema.decodeSync(ApprovalId)
 const sameAction = Schema.toEquivalence(CredentialAction)
 
+const isApprovedAction = (
+  tag: CredentialAction["_tag"],
+): tag is (typeof APPROVED_CREDENTIAL_ACTIONS)[number] =>
+  (APPROVED_CREDENTIAL_ACTIONS as ReadonlyArray<string>).includes(tag)
+
 /**
- * The approval an agent's `action` waits for in `state`, if any
- * (`APPROVED_CREDENTIAL_ACTIONS`): ChooseTarget only once the block holds
- * an identity, as a target after sign-in.
+ * The approval an agent's `action` waits for in `state`, if any: one of
+ * `APPROVED_CREDENTIAL_ACTIONS`, which says which wait, and ChooseTarget
+ * only once the block holds an identity, as a target after sign-in.
  */
 function approvedAction(
   action: CredentialAction,
   state: CredentialState | undefined,
 ): Approval["action"] | undefined {
-  switch (action._tag) {
-    case "Confirm":
-    case "SignIn":
-    case "SignOut":
-      return action._tag
-    case "ChooseTarget":
-      return state?._tag === "Ready" ||
-        (state?._tag === "ChoosingTarget" && state.identity !== undefined)
-        ? action._tag
-        : undefined
-    case "Decline":
-    case "Cancel":
-    case "CheckAgain":
-      return undefined
-  }
+  if (!isApprovedAction(action._tag)) return undefined
+  if (action._tag !== "ChooseTarget") return action._tag
+  return state?._tag === "Ready" ||
+    (state?._tag === "ChoosingTarget" && state.identity !== undefined)
+    ? action._tag
+    : undefined
 }
 
 export interface Session {

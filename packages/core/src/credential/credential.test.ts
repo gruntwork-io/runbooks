@@ -1,5 +1,5 @@
 import { describe, expect, expectTypeOf, it } from "bun:test"
-import { DateTime, Option, Redacted, Schema } from "effect"
+import { DateTime, Effect, Option, Redacted, Schema } from "effect"
 import { CredentialError, type CredentialErrorKind } from "@runbooks/blocks-core/contract"
 import * as Wire from "../plugin/generated/credential.ts"
 import {
@@ -11,7 +11,15 @@ import {
   confirmsDetected,
   statusOf,
 } from "./lifecycle.ts"
-import { Identity, Level, Method, MethodField, ProviderInfo } from "./provider.ts"
+import {
+  CredentialProviders,
+  Identity,
+  Level,
+  Method,
+  MethodField,
+  noCredentialProviders,
+  ProviderInfo,
+} from "./provider.ts"
 
 const decode =
   <S extends Schema.Top & { readonly DecodingServices: never }>(schema: S) =>
@@ -297,5 +305,29 @@ describe("credential lifecycle", () => {
   it("asks to confirm a detected login only when the block pins nothing (decision 7)", () => {
     expect(confirmsDetected({ pins: {} })).toBe(true)
     expect(confirmsDetected({ pins: { account: "123456789012" } })).toBe(false)
+  })
+})
+
+describe("no credential providers", () => {
+  it("fails every open with providerFailed, naming the runner and the provider", async () => {
+    const open = Effect.gen(function* () {
+      const providers = yield* CredentialProviders
+      return yield* providers.open("aws", {
+        stateDir: "/state/sign-in",
+        environment: new Map(),
+        caBundleFile: Option.none(),
+        proxy: Option.none(),
+        settings: {},
+      })
+    })
+    const failed = await Effect.runPromise(
+      open.pipe(Effect.scoped, Effect.flip, Effect.provide(noCredentialProviders("runbooks test"))),
+    )
+    expect(failed).toEqual(
+      new CredentialError({
+        kind: "providerFailed",
+        message: "runbooks test does not run credential providers yet, so aws cannot sign in.",
+      }),
+    )
   })
 })

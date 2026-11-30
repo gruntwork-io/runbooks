@@ -10,6 +10,7 @@ import { watch as chokidarWatch } from "chokidar"
 import { FileSystem } from "@runbooks/core/services/FileSystem"
 import type {
   CreateOptions,
+  FileHead,
   FileSystemShape,
   WalkEntry,
   FileChangeEvent,
@@ -49,6 +50,32 @@ export const watchErrorOf = (err: unknown): FileWatchError | FileWatchLimitError
     ? new FileWatchLimitError({ cause: err })
     : new FileWatchError({ cause: err })
 
+/**
+ * At most `maxBytes` of the regular file at `filePath`, and whether it holds
+ * more. It opens non-blocking, so a named pipe in its place fails the read
+ * instead of waiting for a writer; then only a regular file is read. The
+ * file system's `readFileUpTo` and the settings file read with it.
+ */
+export async function readUpTo(filePath: string, maxBytes: number): Promise<FileHead> {
+  const handle = await fs.open(filePath, fsConstants.O_RDONLY | (fsConstants.O_NONBLOCK ?? 0))
+  try {
+    if (!(await handle.stat()).isFile()) throw new Error(`${filePath} is not a regular file`)
+    const buffer = Buffer.alloc(maxBytes + 1)
+    let length = 0
+    while (length < buffer.length) {
+      const { bytesRead } = await handle.read(buffer, length, buffer.length - length, length)
+      if (bytesRead === 0) break
+      length += bytesRead
+    }
+    return {
+      text: buffer.subarray(0, Math.min(length, maxBytes)).toString("utf8"),
+      truncated: length > maxBytes,
+    }
+  } finally {
+    await handle.close()
+  }
+}
+
 const impl: FileSystemShape = {
   readFile: (filePath: string) =>
     Effect.tryPromise({
@@ -58,27 +85,7 @@ const impl: FileSystemShape = {
 
   readFileUpTo: (filePath: string, maxBytes: number) =>
     Effect.tryPromise({
-      try: async () => {
-        // Non-blocking, so a named pipe in its place fails the read instead of
-        // waiting for a writer; then only a regular file is read.
-        const handle = await fs.open(filePath, fsConstants.O_RDONLY | (fsConstants.O_NONBLOCK ?? 0))
-        try {
-          if (!(await handle.stat()).isFile()) throw new Error(`${filePath} is not a regular file`)
-          const buffer = Buffer.alloc(maxBytes + 1)
-          let length = 0
-          while (length < buffer.length) {
-            const { bytesRead } = await handle.read(buffer, length, buffer.length - length, length)
-            if (bytesRead === 0) break
-            length += bytesRead
-          }
-          return {
-            text: buffer.subarray(0, Math.min(length, maxBytes)).toString("utf8"),
-            truncated: length > maxBytes,
-          }
-        } finally {
-          await handle.close()
-        }
-      },
+      try: () => readUpTo(filePath, maxBytes),
       catch: (err) => mapReadError(err, filePath),
     }),
 
