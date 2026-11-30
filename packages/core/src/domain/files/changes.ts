@@ -62,21 +62,22 @@ const listedOf = (entries: ReadonlyArray<StatusEntry>): ReadonlyArray<Listed> =>
 const byPath = (a: Listed, b: Listed): number => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0)
 
 /**
- * Each changed tracked file's committed text and git's counts, by path:
- * one diff of the whole repository, or, should that fail, one diff per
- * path, so only a path git can't diff goes without them. A blobless sparse
- * clone fails the whole diff when it can't fetch one file's committed
- * version, as for a file edited outside its folder.
+ * Each of `paths`' committed text and git's counts, by path: one diff of
+ * those paths alone, so git reads the committed version of no file the
+ * answer leaves out, or, should that fail, one diff per path, so only a
+ * path git can't diff goes without them. A blobless sparse clone fails the
+ * diff when it can't fetch one file's committed version, as for a file
+ * edited outside its folder.
  */
 const committedOf = (folder: string, paths: ReadonlyArray<string>) =>
   Effect.gen(function* () {
     const git = yield* GitClient
-    const whole = yield* git.diff(folder).pipe(Effect.option)
+    const all = yield* git.diff(folder, paths).pipe(Effect.option)
     const entries =
-      whole._tag === "Some"
-        ? whole.value
+      all._tag === "Some"
+        ? all.value
         : yield* Effect.forEach(paths, (at) =>
-            git.diff(folder, at).pipe(Effect.orElseSucceed((): DiffEntry[] => [])),
+            git.diff(folder, [at]).pipe(Effect.orElseSucceed((): DiffEntry[] => [])),
           ).pipe(Effect.map((each) => each.flat()))
     return new Map(entries.map((entry) => [entry.path, entry]))
   })

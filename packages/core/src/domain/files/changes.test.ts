@@ -73,9 +73,9 @@ describe("reading a repository's changed files", () => {
         { path: "added.txt", status: "??" },
       ],
       diff: (folder, only) =>
-        folder === FOLDER && only === undefined
+        folder === FOLDER && JSON.stringify(only) === JSON.stringify(["main.tf", "old.txt"])
           ? Effect.succeed([tracked("main.tf", MAIN_TF), tracked("old.txt", "remove me\n")])
-          : Effect.die("one diff of the whole repository"),
+          : Effect.die("one diff, of the tracked files shown"),
     })
     expect(changes).toEqual({
       folder: FOLDER,
@@ -242,6 +242,23 @@ describe("reading a repository's changed files", () => {
     expect(changes.files.map(({ path }) => path)).toEqual(paths.slice(0, -1))
   })
 
+  it("asks git for the committed versions of the files it lists only, however many changed", async () => {
+    const count = LIMITS.maxRepositoryChanges + 20
+    const paths = Array.from({ length: count }, (_, i) => `f${String(i).padStart(3, "0")}.txt`)
+    const asked: Array<ReadonlyArray<string> | undefined> = []
+    const changes = await read({
+      files: Object.fromEntries(paths.map((path) => [path, "after\n"])),
+      status: [...paths].reverse().map((path) => ({ path, status: "M" })),
+      diff: (_folder, only) => {
+        asked.push(only)
+        return Effect.succeed((only ?? paths).map((path) => tracked(path, "before\n", [1, 1])))
+      },
+    })
+    expect(changes.total).toBe(count)
+    expect(changes.files).toHaveLength(LIMITS.maxRepositoryChanges)
+    expect(asked).toEqual([paths.slice(0, LIMITS.maxRepositoryChanges)])
+  })
+
   it("leaves out lines that would take the answer past its bound, and gives a later file's that fit", async () => {
     // Files of 1,024-character lines, endings counted. Eight of the largest
     // fill the bound; the eighth here is one line short of it.
@@ -271,7 +288,7 @@ describe("reading a repository's changed files", () => {
   })
 
   it("diffs each path alone when the whole diff fails, so only a path git can't diff goes without its committed version", async () => {
-    const diffed: Array<string | undefined> = []
+    const diffed: Array<ReadonlyArray<string> | undefined> = []
     const changes = await read({
       files: { "a.txt": "a2\n", "outside-cone.txt": "o2\n" },
       status: [
@@ -280,14 +297,14 @@ describe("reading a repository's changed files", () => {
       ],
       diff: (_folder, only) => {
         diffed.push(only)
-        return only === "a.txt"
+        return JSON.stringify(only) === JSON.stringify(["a.txt"])
           ? Effect.succeed([tracked("a.txt", "a1\n")])
           : Effect.fail(
               new GitError({ command: "git diff", stderr: "missing blob", exitCode: 128 }),
             )
       },
     })
-    expect(diffed).toEqual([undefined, "a.txt", "outside-cone.txt"])
+    expect(diffed).toEqual([["a.txt", "outside-cone.txt"], ["a.txt"], ["outside-cone.txt"]])
     expect(changes.files.map(({ path, diff }) => [path, diff])).toEqual([
       [
         "a.txt",

@@ -34,10 +34,12 @@ import type { SpawnOptions } from "@runbooks/core/services/ProcessSpawner"
 import { GitError } from "@runbooks/core/errors"
 import {
   CLONE_SIZE_POLL_MS,
+  DIFF_PATHS_CHARS,
   type FolderReader,
   folderUse,
   GitCliClientLive,
   MEASURE_POOL,
+  pathRuns,
 } from "./GitCliClient.ts"
 import { ChildProcessSpawnerLive } from "./ChildProcessSpawner.ts"
 import { buildCloneSteps } from "@runbooks/core/domain/git/cloneSteps"
@@ -50,11 +52,11 @@ import {
 
 const layer = GitCliClientLive.pipe(Layer.provide(ChildProcessSpawnerLive))
 
-const runDiff = (repoPath: string, filePath?: string) =>
+const runDiff = (repoPath: string, paths?: ReadonlyArray<string>) =>
   Effect.runPromise(
     Effect.gen(function* () {
       const client = yield* GitClient
-      return yield* client.diff(repoPath, filePath)
+      return yield* client.diff(repoPath, paths)
     }).pipe(Effect.provide(layer)),
   )
 
@@ -224,7 +226,7 @@ describe("GitCliClientLive.diff (real repo)", () => {
     git(repoPath, "add", "fresh.txt")
     fs.writeFileSync(path.join(repoPath, "fresh.txt"), "brand new\nmore\n")
 
-    const entries = await runDiff(repoPath, "fresh.txt")
+    const entries = await runDiff(repoPath, ["fresh.txt"])
     const entry = entries.find((e) => e.path === "fresh.txt")
 
     expect(entry).toBeDefined()
@@ -232,6 +234,90 @@ describe("GitCliClientLive.diff (real repo)", () => {
     // Its line counts (against HEAD, where it doesn't exist) are still reported.
     expect(entry?.additions).toBe(2)
     expect(entry?.deletions).toBe(0)
+  })
+
+  it("gives only the files it is asked for, each path taken literally", async () => {
+    fs.mkdirSync(path.join(repoPath, "sub"))
+    const names = ["b*", "bx", "b[x]", ":(glob)c", "c", "sub/x"]
+    for (const name of names) fs.writeFileSync(path.join(repoPath, name), "one\n")
+    git(repoPath, "add", ".")
+    git(repoPath, "commit", "-m", "names")
+    for (const name of [...names, "tracked.txt"])
+      fs.writeFileSync(path.join(repoPath, name), "two\n")
+    const paths = async (asked?: ReadonlyArray<string>) =>
+      (await runDiff(repoPath, asked))
+        .map((entry): [string, string | undefined] => [entry.path, entry.originalContent])
+        .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+    expect(await paths(["b*"])).toEqual([["b*", "one"]])
+    expect(await paths(["b[x]", ":(glob)c"])).toEqual([
+      [":(glob)c", "one"],
+      ["b[x]", "one"],
+    ])
+    expect(await paths([])).toEqual([])
+    // A folder's path names no file of it.
+    expect(await paths(["sub"])).toEqual([])
+    expect((await paths()).map(([at]) => at)).toEqual([
+      ":(glob)c",
+      "b*",
+      "b[x]",
+      "bx",
+      "c",
+      "sub/x",
+      "tracked.txt",
+    ])
+  })
+
+  it("names many paths in more than one diff, so no command line is past what a system takes", async () => {
+    // Added since the commit, so no `git show` runs: the runs are what is counted.
+    const folder = "d".repeat(200)
+    fs.mkdirSync(path.join(repoPath, folder))
+    const names = Array.from(
+      { length: 90 },
+      (_, i) => `${folder}/${"e".repeat(200)}${String(i).padStart(3, "0")}`,
+    )
+    for (const name of names) fs.writeFileSync(path.join(repoPath, name), "new\n")
+    git(repoPath, "add", ".")
+    const diffs: Array<ReadonlyArray<string>> = []
+    const recording = GitCliClientLive.pipe(
+      Layer.provide(
+        Layer.effect(
+          ProcessSpawner,
+          Effect.gen(function* () {
+            const inner = yield* ProcessSpawner
+            return {
+              spawn: (command: string, args: string[], options?: SpawnOptions) => {
+                if (args.includes("diff")) diffs.push(args.slice(args.indexOf("--") + 1))
+                return inner.spawn(command, args, options)
+              },
+            }
+          }),
+        ).pipe(Layer.provide(ChildProcessSpawnerLive)),
+      ),
+    )
+    const entries = await Effect.runPromise(
+      Effect.gen(function* () {
+        return yield* (yield* GitClient).diff(repoPath, names)
+      }).pipe(Effect.provide(recording)),
+    )
+    expect(entries.map((entry) => entry.path).sort()).toEqual(names)
+    expect(entries.every((entry) => entry.additions === 1)).toBe(true)
+    // 90 paths of 404 characters and a separator: three runs.
+    expect(diffs.map((run) => run.length)).toEqual([40, 40, 10])
+    expect(diffs.flat()).toEqual(names)
+    for (const run of diffs)
+      expect(run.reduce((chars, at) => chars + at.length + 1, 0)).toBeLessThanOrEqual(
+        DIFF_PATHS_CHARS,
+      )
+  })
+
+  it("gives a path longer than one run's characters a diff of its own", () => {
+    const long = "l".repeat(DIFF_PATHS_CHARS + 10)
+    expect(pathRuns(["a", long, "b"])).toEqual([["a"], [long], ["b"]])
+    expect(pathRuns([])).toEqual([])
+    const fill = "f".repeat(DIFF_PATHS_CHARS - 1)
+    expect(pathRuns([fill, "c"])).toEqual([[fill], ["c"]])
+    expect(pathRuns([fill.slice(1), "c"])).toEqual([[fill.slice(1)], ["c"]])
+    expect(pathRuns([fill.slice(2), "c"])).toEqual([[fill.slice(2), "c"]])
   })
 
   it("counts a staged modification against HEAD", async () => {
@@ -270,7 +356,7 @@ describe("GitCliClientLive.diff (real repo)", () => {
     fs.writeFileSync(path.join(repoPath, "café.txt"), "after\n")
 
     // Both the whole-worktree pass and the single-file lookup must match it.
-    for (const entries of [await runDiff(repoPath), await runDiff(repoPath, "café.txt")]) {
+    for (const entries of [await runDiff(repoPath), await runDiff(repoPath, ["café.txt"])]) {
       const entry = entries.find((e) => e.path === "café.txt")
       expect(entry?.originalContent).toBe("before")
       expect(entry?.additions).toBe(1)

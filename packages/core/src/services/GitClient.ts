@@ -158,12 +158,14 @@ export interface GitClientShape {
   readonly getInfo: (repoPath: string) => Effect.Effect<GitInfo, GitError | SpawnError>
   /**
    * Changed tracked files, worktree vs HEAD (staged and unstaged alike), with
-   * HEAD content for text files. Omit `filePath` to diff the whole worktree in
-   * one pass. On an unborn branch it falls back to worktree vs index.
+   * HEAD content for text files. `paths`, each a path in the repository
+   * taken literally, are the only files git diffs and reads HEAD content
+   * for; omit them to diff the whole worktree in one pass. On an unborn
+   * branch it falls back to worktree vs index.
    */
   readonly diff: (
     repoPath: string,
-    filePath?: string,
+    paths?: ReadonlyArray<string>,
   ) => Effect.Effect<DiffEntry[], GitError | SpawnError>
   readonly status: (repoPath: string) => Effect.Effect<StatusEntry[], GitError | SpawnError>
   /**
