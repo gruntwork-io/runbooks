@@ -5,10 +5,9 @@ import { Effect, Stream } from "effect"
 import { GitClient } from "../../services/GitClient.ts"
 import type { GitIdentity } from "../../services/GitClient.ts"
 import { FileSystem } from "../../services/FileSystem.ts"
+import type { PullRequestParams } from "../../services/ForgeClient.ts"
 import { GitHubClient } from "../../services/GitHubClient.ts"
-import type { CreatePRParams } from "../../services/GitHubClient.ts"
 import { GitLabClient } from "../../services/GitLabClient.ts"
-import type { CreateMRParams } from "../../services/GitLabClient.ts"
 import { Environment } from "../../services/Environment.ts"
 import { ProcessSpawner, wholeLines } from "../../services/ProcessSpawner.ts"
 import { GitError, GitHubApiError, GitLabApiError } from "../../errors/index.ts"
@@ -414,9 +413,9 @@ const runGitSteps = (
 
 /**
  * Create a pull request by orchestrating: the shared git steps (branch, stage,
- * commit, push), then create the PR via the GitHub API and optionally add
- * labels. Labels are best-effort: once the PR exists, a labeling failure is
- * reported as a progress warning and the PR is still returned.
+ * commit, push), then create the PR, with its labels, via the GitHub API.
+ * Labels are best-effort: once the PR exists, GitHub's refusal of its labels
+ * is reported as a progress warning and the PR is still returned.
  */
 export const createPullRequest = (
   token: string,
@@ -438,13 +437,14 @@ export const createPullRequest = (
     const report = makeReport(onProgress)
 
     yield* report("Opening pull request…")
-    const prParams: CreatePRParams = {
+    const prParams: PullRequestParams = {
       owner: params.owner,
       repo: params.repo,
       title: params.title,
       body: params.body,
       baseBranch: params.baseBranch,
       headBranch: params.headBranch,
+      labels: params.labels,
     }
 
     const pr = yield* ghClient.createPullRequest(token, prParams, params.host).pipe(
@@ -458,20 +458,10 @@ export const createPullRequest = (
       ),
     )
 
-    if (params.labels && params.labels.length > 0) {
-      yield* report("Adding labels…")
-      yield* ghClient
-        .addLabels(token, params.owner, params.repo, pr.number, params.labels, params.host)
-        .pipe(
-          Effect.catch((e) =>
-            report(
-              `Warning: PR #${pr.number} was created but labels could not be applied: ${
-                e.message || `status ${e.status}`
-              }`,
-            ),
-          ),
-        )
-    }
+    if (pr.labelsRefused !== undefined)
+      yield* report(
+        `Warning: PR #${pr.number} was created but labels could not be applied: ${pr.labelsRefused}`,
+      )
 
     return pr
   })
@@ -504,7 +494,7 @@ export const createMergeRequest = (
 
     // Create the MR via GitLab API (labels applied inline)
     yield* report("Opening merge request…")
-    const mrParams: CreateMRParams = {
+    const mrParams: PullRequestParams = {
       owner: params.owner,
       repo: params.repo,
       title: params.title,

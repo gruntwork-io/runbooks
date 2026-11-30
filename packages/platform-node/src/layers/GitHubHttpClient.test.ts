@@ -6,7 +6,7 @@ import { FORGE_HTTP } from "./forgeHttp.ts"
 import { GitHubHttpClientLive, makeGitHubHttpClient } from "./GitHubHttpClient.ts"
 import { makeHangingFetch } from "../test-utils/FakeFetch.ts"
 import { GitHubClient, type GitHubClientShape } from "@runbooks/core/services/GitHubClient"
-import type { CreatePRParams } from "@runbooks/core/services/GitHubClient"
+import type { PullRequestParams } from "@runbooks/core/services/ForgeClient"
 import { GitHubApiError } from "@runbooks/core/errors"
 
 const originalFetch = globalThis.fetch
@@ -400,78 +400,93 @@ describe("GitHubHttpClient listRepos owner resolution", () => {
 })
 
 describe("GitHubHttpClient pull requests", () => {
-  it("createPullRequest makes exactly one request, a POST to /pulls (labeling is the caller's job)", async () => {
+  const params: PullRequestParams = {
+    owner: "o",
+    repo: "r",
+    title: "T",
+    body: "B",
+    baseBranch: "main",
+    headBranch: "feat",
+  }
+  const opened = { url: "https://github.com/o/r/pull/42", number: 42, branch: "feat" }
+
+  /** Answers the pull request with #42, and its labels with `labels`; records each request. */
+  const recordPr = (labels: () => Response = () => json([{ name: "enhancement" }])) => {
     const calls: Array<{ url: string; method?: string | undefined; body?: unknown }> = []
     mockFetch((url, init) => {
-      calls.push({
-        url,
-        method: init?.method,
-        body: jsonBody(init),
-      })
-      return json(
-        { html_url: "https://github.com/o/r/pull/42", number: 42, head: { ref: "feat" } },
-        201,
-      )
+      calls.push({ url, method: init?.method, body: jsonBody(init) })
+      return url.endsWith("/pulls")
+        ? json({ html_url: opened.url, number: 42, head: { ref: "feat" } }, 201)
+        : labels()
     })
+    return calls
+  }
 
-    // A stray `labels` field (as the domain used to pass) must not trigger a
-    // second, label-applying request whose failure would lose the PR.
-    const params = {
-      owner: "o",
-      repo: "r",
-      title: "T",
-      body: "B",
-      baseBranch: "main",
-      headBranch: "feat",
-      labels: ["enhancement"],
-    } as CreatePRParams
-
-    const result = await Effect.runPromise(
+  const create = (p: PullRequestParams) =>
+    Effect.runPromise(
       withClient(
         Effect.gen(function* () {
           const client = yield* GitHubClient
-          return yield* client.createPullRequest("ghp_test", params)
+          return yield* client.createPullRequest("ghp_test", p)
         }),
       ),
     )
 
-    expect(result).toEqual({ url: "https://github.com/o/r/pull/42", number: 42, branch: "feat" })
+  it("createPullRequest with no labels makes one request, a POST to /pulls", async () => {
+    const calls = recordPr()
+
+    for (const labels of [undefined, []]) {
+      calls.length = 0
+      expect(await create({ ...params, labels })).toEqual(opened)
+      expect(calls).toEqual([
+        {
+          url: "https://api.github.com/repos/o/r/pulls",
+          method: "POST",
+          body: { title: "T", body: "B", base: "main", head: "feat" },
+        },
+      ])
+    }
+  })
+
+  it("createPullRequest opens the pull request, then POSTs its labels to its issue", async () => {
+    const calls = recordPr()
+
+    expect(await create({ ...params, labels: ["enhancement", "terraform"] })).toEqual(opened)
     expect(calls).toEqual([
       {
         url: "https://api.github.com/repos/o/r/pulls",
         method: "POST",
         body: { title: "T", body: "B", base: "main", head: "feat" },
       },
-    ])
-  })
-
-  it("addLabels POSTs the labels to the PR's issue", async () => {
-    const calls: Array<{ url: string; method?: string | undefined; body?: unknown }> = []
-    mockFetch((url, init) => {
-      calls.push({
-        url,
-        method: init?.method,
-        body: jsonBody(init),
-      })
-      return json([{ name: "enhancement" }])
-    })
-
-    await Effect.runPromise(
-      withClient(
-        Effect.gen(function* () {
-          const client = yield* GitHubClient
-          return yield* client.addLabels("ghp_test", "o", "r", 42, ["enhancement"])
-        }),
-      ),
-    )
-
-    expect(calls).toEqual([
       {
         url: "https://api.github.com/repos/o/r/issues/42/labels",
         method: "POST",
-        body: { labels: ["enhancement"] },
+        body: { labels: ["enhancement", "terraform"] },
       },
     ])
+  })
+
+  it("answers with the pull request it opened, and why, when GitHub refuses its labels", async () => {
+    recordPr(() => json({ message: "Validation Failed" }, 422))
+    expect(await create({ ...params, labels: ["enhancement"] })).toEqual({
+      ...opened,
+      labelsRefused: '{"message":"Validation Failed"}',
+    })
+
+    recordPr(() => new Response(null, { status: 502, statusText: "Bad Gateway" }))
+    expect(await create({ ...params, labels: ["enhancement"] })).toEqual({
+      ...opened,
+      labelsRefused: "502 Bad Gateway",
+    })
+
+    // A request that failed with no message at all still says something.
+    recordPr(() => {
+      throw new Error("")
+    })
+    expect(await create({ ...params, labels: ["enhancement"] })).toEqual({
+      ...opened,
+      labelsRefused: "status 0",
+    })
   })
 })
 
@@ -810,11 +825,18 @@ describe("GitHubHttpClient host routing", () => {
         runResult((c) =>
           c.createPullRequest(
             "t",
-            { owner: "o", repo: "r", title: "x", body: "", baseBranch: "main", headBranch: "f" },
+            {
+              owner: "o",
+              repo: "r",
+              title: "x",
+              body: "",
+              baseBranch: "main",
+              headBranch: "f",
+              labels: ["bug"],
+            },
             bad,
           ),
         ),
-        runResult((c) => c.addLabels("t", "o", "r", 1, ["bug"], bad)),
       ]
       for (const result of await Promise.all(attempts)) {
         expect(result._tag).toBe("Failure")
@@ -892,7 +914,7 @@ describe("GitHubHttpClient host routing", () => {
           )
         : json([])
 
-    it("GHES: PR POSTed to https://<host>/api/v3 (labels are the caller's addLabels call)", async () => {
+    it("GHES: PR and its labels POSTed to https://<host>/api/v3", async () => {
       const calls = recordFetch(prResponse)
       const result = await run((c) => c.createPullRequest("t", params, "ghes.example.com"))
       expect(result).toEqual({
@@ -902,13 +924,6 @@ describe("GitHubHttpClient host routing", () => {
       })
       expect(calls.map((c) => [c.method, c.url])).toEqual([
         ["POST", "https://ghes.example.com/api/v3/repos/o/r/pulls"],
-      ])
-    })
-
-    it("GHES: addLabels POSTed to https://<host>/api/v3", async () => {
-      const calls = recordFetch(prResponse)
-      await run((c) => c.addLabels("t", "o", "r", 7, ["bug"], "ghes.example.com"))
-      expect(calls.map((c) => [c.method, c.url])).toEqual([
         ["POST", "https://ghes.example.com/api/v3/repos/o/r/issues/7/labels"],
       ])
     })
@@ -1079,19 +1094,17 @@ describe("GitHubHttpClient host routing", () => {
             body: "",
             baseBranch: "main",
             headBranch: "feat",
+            labels: ["bug"],
           }),
         answer: () =>
           json(
             { html_url: "https://github.com/o/r/pull/7", number: 7, head: { ref: "feat" } },
             201,
           ),
-        urls: (path) => [`https://api.github.com/${path}/pulls`],
-      },
-      {
-        name: "addLabels",
-        call: (c, owner, repo) => c.addLabels("ghp_t", owner, repo, 7, ["bug"]),
-        answer: () => json([]),
-        urls: (path) => [`https://api.github.com/${path}/issues/7/labels`],
+        urls: (path) => [
+          `https://api.github.com/${path}/pulls`,
+          `https://api.github.com/${path}/issues/7/labels`,
+        ],
       },
     ]
 

@@ -38,12 +38,34 @@ export interface ForgeRef {
   readonly type: "branch" | "tag"
 }
 
+/**
+ * A pull request to open: on GitLab, a merge request, whose `owner` is the
+ * project's namespace path (`group/subgroup`) and `repo` the project's name.
+ */
+export interface PullRequestParams {
+  readonly owner: string
+  readonly repo: string
+  readonly title: string
+  readonly body?: string | undefined
+  /** The branch it merges into. */
+  readonly baseBranch: string
+  /** The branch it merges from. */
+  readonly headBranch: string
+  readonly labels?: ReadonlyArray<string> | undefined
+}
+
 /** A pull request a forge opened: on GitLab, a merge request. */
 export interface PullRequestResult {
   readonly url: string
   /** GitHub's pull request number, or GitLab's project-scoped iid (`!42`), never its global id. */
   readonly number: number
   readonly branch: string
+  /**
+   * Why the forge refused the labels asked for, when it opened the pull
+   * request but did not label it: GitHub labels one with a request of its
+   * own, after opening it. Undefined when it took them, or none were asked.
+   */
+  readonly labelsRefused?: string | undefined
 }
 
 /**

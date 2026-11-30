@@ -8,8 +8,7 @@ import { parseRunbook } from "@runbooks/core/document/parse"
 import { GitError, GitHubApiError, GitLabApiError } from "@runbooks/core/errors"
 import { FileSystem } from "@runbooks/core/services/FileSystem"
 import type { StatusEntry } from "@runbooks/core/services/GitClient"
-import type { CreatePRParams } from "@runbooks/core/services/GitHubClient"
-import type { CreateMRParams } from "@runbooks/core/services/GitLabClient"
+import type { PullRequestParams, PullRequestResult } from "@runbooks/core/services/ForgeClient"
 import { testFileSystem } from "@runbooks/core/test-utils/TestFileSystem"
 import {
   makeTestGitClient,
@@ -269,8 +268,10 @@ interface World {
   readonly files?: Record<string, string>
   readonly links?: Record<string, string>
   /** What the API answers to a create, by default the request it made. */
-  readonly github?: (p: CreatePRParams) => Effect.Effect<never, GitHubApiError> | undefined
-  readonly gitlab?: (p: CreateMRParams) => Effect.Effect<never, GitLabApiError> | undefined
+  readonly github?: (
+    p: PullRequestParams,
+  ) => Effect.Effect<PullRequestResult, GitHubApiError> | undefined
+  readonly gitlab?: (p: PullRequestParams) => Effect.Effect<never, GitLabApiError> | undefined
 }
 
 const REPO = "/work/s/infra"
@@ -301,8 +302,7 @@ const run = async (
   const steps: string[] = []
   const pushes: Array<{ branch: string; token: string | undefined; username: string | undefined }> =
     []
-  const opened: Array<{ token: string; params: CreatePRParams | CreateMRParams; host?: string }> =
-    []
+  const opened: Array<{ token: string; params: PullRequestParams; host?: string }> = []
   const git = makeTestGitClient({
     getRemoteUrl: () =>
       repo.remote === undefined
@@ -368,7 +368,6 @@ const run = async (
           })
         )
       }),
-    addLabels: () => Effect.sync(() => void steps.push("labels")),
   })
   const gitlab = makeTestGitLabClient({
     createMergeRequest: (token, params, host) =>
@@ -468,7 +467,7 @@ describe("GitPullRequest's run", () => {
       },
     )
     expect(result.failure).toBeUndefined()
-    expect(result.steps).toEqual(["stage", "branch add-vpc", "commit Add the VPC", "labels"])
+    expect(result.steps).toEqual(["stage", "branch add-vpc", "commit Add the VPC"])
     expect(result.pushes).toEqual([
       { branch: "add-vpc", token: GITHUB, username: "x-access-token" },
     ])
@@ -483,6 +482,7 @@ describe("GitPullRequest's run", () => {
           body: "Adds the VPC.",
           baseBranch: "main",
           headBranch: "add-vpc",
+          labels: ["infra"],
         },
       },
     ])
@@ -784,6 +784,29 @@ describe("GitPullRequest's run", () => {
       ),
     ])
     expect(result.outputs).toEqual({})
+  })
+
+  it("opens the pull request and says so when GitHub refuses its labels", async () => {
+    const result = await run(
+      {},
+      {
+        repo: github(),
+        github: (p) =>
+          Effect.succeed({
+            url: "https://github.com/acme/infra/pull/7",
+            number: 7,
+            branch: p.headBranch,
+            labelsRefused: "502 Bad Gateway",
+          }),
+      },
+      { values: { branchName: "add-vpc", labels: ["infra"] } },
+    )
+    expect(result.failure).toBeUndefined()
+    expect(result.outputs).toEqual({ PR_ID: "7", PR_URL: "https://github.com/acme/infra/pull/7" })
+    expect(result.logs.slice(-2)).toEqual([
+      "Warning: PR #7 was created but labels could not be applied: 502 Bad Gateway",
+      "Opened pull request #7: https://github.com/acme/infra/pull/7",
+    ])
   })
 
   it("fails on any other 422: only a request already open from the branch is a warning", async () => {
