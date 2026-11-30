@@ -32,7 +32,20 @@ So a script gets a sign-in block's variables, such as `AWS_ACCESS_KEY_ID` or `GI
 
 ### Starting environment
 
-The first layer is the environment the Runbooks app was started with. If you start it from a terminal, scripts see that terminal's variables, such as its `PATH`, but for the sign-in blocks' variables above.
+The first layer is the environment the Runbooks app was started with. If you start it from a terminal, scripts see that terminal's variables, such as its `PATH`, but for the sign-in blocks' variables above. If you start it from Finder, the Dock or a desktop entry, on macOS or Linux, Runbooks runs your login shell once as it starts and takes its variables, so scripts get the `PATH` and the variables your shell profile sets.
+
+### When PATH is read again
+
+On macOS and Linux, however you started it, Runbooks reads `PATH` again from your login shell:
+
+- each time its window comes to the front;
+- before each [Prerequisites](/authoring/blocks/prerequisites/) check, **Check again** too, which waits for the read.
+
+It adds the folders your login shell's `PATH` has and Runbooks' doesn't to the end of the `PATH` every script starts with. It removes and reorders none, and changes no other variable. So a tool you install in a terminal, even into a folder your profile only now puts on `PATH`, is found once you come back to Runbooks.
+
+One read runs at a time. A read asked for while one runs, by the window or by a check, starts when that one ends, and a check waits for it, so it sees what changed before you clicked. A login shell that doesn't finish within 10 seconds, or that prints more than 1 MiB, is stopped, with what its profile started. A read that is stopped or fails leaves `PATH` as it was. A Prerequisites check that waited for it says so below its tools and in its log, and looks on the `PATH` from before; the app's log says why too.
+
+On Windows, Runbooks doesn't read `PATH` again: restart it to pick up a changed `PATH`.
 
 ### Running scripts at the same time
 
