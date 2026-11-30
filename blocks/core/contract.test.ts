@@ -399,6 +399,23 @@ describe("what the compiler rejects", () => {
     expectTypeOf<NonNullable<TaskBlock<object, never, never>["preview"]>>().toEqualTypeOf<Of>()
   })
 
+  it("a display that previews without naming the props it keeps as written, if only as []", () => {
+    type Props = { readonly text: string; readonly file: string }
+    type Base = Omit<DisplayBlock<Props>, "preview" | "asWritten">
+    type Previews = Base & { readonly preview: (p: Props) => Preview }
+    expectTypeOf<Previews>().not.toExtend<DisplayBlock<Props>>()
+    expectTypeOf<Previews & { readonly asWritten: readonly [] }>().toExtend<DisplayBlock<Props>>()
+    expectTypeOf<Previews & { readonly asWritten: readonly ["text"] }>().toExtend<
+      DisplayBlock<Props>
+    >()
+    expectTypeOf<Previews & { readonly asWritten: readonly ["nope"] }>().not.toExtend<
+      DisplayBlock<Props>
+    >()
+    // One that shows no preview may keep props as written, or name none.
+    expectTypeOf<Base>().toExtend<DisplayBlock<Props>>()
+    expectTypeOf<Base & { readonly asWritten: readonly ["text"] }>().toExtend<DisplayBlock<Props>>()
+  })
+
   it("a script in a prop that does not hold text", () => {
     type Source = ScriptSource<typeof UrlProps.Type>
     expectTypeOf<{ readonly _tag: "Prop"; readonly prop: "url" }>().toExtend<Source>()
