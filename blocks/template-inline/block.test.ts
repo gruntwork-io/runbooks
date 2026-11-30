@@ -409,6 +409,37 @@ describe("TemplateInline's preview", () => {
     })
   })
 
+  // Instruction mode asks for no trust: in a session never trusted, the
+  // display's view draws the template it gets, which must be as written.
+  it("gives its view the template as written, never filled, before trust and after, and its file's name filled", async () => {
+    const runbook = [PREVIEW, inline('inputsId="app"', "name: {{ .inputs.Name }}")].join("\n\n")
+    const [before, after] = await withSession(
+      runbook,
+      (s) =>
+        Effect.gen(function* () {
+          // The props the session sends each block's view filled, in place
+          // of its document's (`ShownView.props`).
+          const props = Effect.map(s.client.GetSession({ session: s.session }), (got) =>
+            [1, 2].map((index) => got.shown.find((shown) => shown.index === index)?.props),
+          )
+          const untrusted = yield* props
+          yield* s.trust
+          yield* s.settled(1)
+          yield* s.settled(2)
+          return [untrusted, yield* props] as const
+        }),
+      { trust: false },
+    )
+    const sent = {
+      template: "name: {{ .inputs.Name }}\nport: {{ .Port }}\npassword: {{ .inputs.Password }}",
+      outputPath: "edge/app.yaml",
+    }
+    // The second reads a value only in its template, so the session sends
+    // none: its view gets its document's props.
+    expect(before).toEqual([sent, undefined])
+    expect(after).toEqual([sent, undefined])
+  })
+
   it("renders again as a value it reads changes", async () => {
     const after = await withSession(PREVIEW, (s) =>
       Effect.gen(function* () {
