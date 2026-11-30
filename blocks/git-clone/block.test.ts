@@ -22,6 +22,7 @@ import { testSettingsStore } from "@runbooks/core/test-utils/TestSettingsFile"
 import { makeTestBoilerplate } from "@runbooks/core/test-utils/TestLayer"
 import { TOY_REGISTRY } from "@runbooks/core/test-utils/toyRegistry"
 import { gitClone } from "./block.ts"
+import { FIELD } from "./fields.ts"
 import { runGitClone } from "./run.ts"
 
 // GitClone through the engine, as a client drives it: the real parser,
@@ -518,6 +519,31 @@ describe("GitClone's form", () => {
     )
     expect(block.labels).toEqual({ run: "Clone", running: "Cloning" })
     expect(running).toEqual({ _tag: "Running" })
+  })
+
+  it("calls its run Use This Repo on the local source, and says Selecting while it runs, as the source the form holds now picks", async () => {
+    const labels = await withSession(
+      [
+        `<GitClone id="c" title="Clone" prefilledUrl="${REPO_URL}" />`,
+        '<GitClone id="local" title="Use it" prefilledRepoDir="infra-live" />',
+      ].join("\n\n"),
+      (s) =>
+        Effect.gen(function* () {
+          const labelsOf = (id: string) =>
+            Effect.map(
+              s.client.GetBlock({ session: s.session, block: blockId(id) }),
+              (view) => view.labels,
+            )
+          const local = yield* labelsOf("local")
+          yield* s.set("c", { [FIELD.source]: "local" })
+          const switched = yield* labelsOf("c")
+          yield* s.set("c", { [FIELD.source]: "clone" })
+          return [local, switched, yield* labelsOf("c")] as const
+        }),
+      REMOTE,
+    )
+    const useIt = { run: "Use This Repo", running: "Selecting" }
+    expect(labels).toEqual([useIt, useIt, { run: "Clone", running: "Cloning" }])
   })
 })
 

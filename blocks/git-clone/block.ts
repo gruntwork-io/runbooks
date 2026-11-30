@@ -280,6 +280,11 @@ export const gitClone = defineTask({
   repository: "clone",
   run: (_p, input) => runGitClone(input),
   instruction: instructionOf,
-  labels: { run: "Clone", running: "Cloning" },
+  // Today's words on each source: Clone and Cloning, or Use This Repo and Selecting. The frame's
+  // status line has no ellipsis, as Check's "Checking" has none.
+  labels: (_p, values) =>
+    sourceOf(values) === "local"
+      ? { run: "Use This Repo", running: "Selecting" }
+      : { run: "Clone", running: "Cloning" },
   plugins: [],
 })
