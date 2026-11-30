@@ -1,5 +1,5 @@
 import { describe, expect, it } from "bun:test"
-import { Clock, DateTime, Effect, Fiber, Option, Redacted, Stream } from "effect"
+import { Clock, DateTime, Effect, Fiber, Layer, Option, Redacted, Stream } from "effect"
 import { TestClock } from "effect/testing"
 import { CredentialError } from "@runbooks/blocks-core/contract"
 import type {
@@ -9,7 +9,10 @@ import type {
   ResolvedSource,
 } from "../../credential/provider.ts"
 import type { OAuthPollResult } from "../../services/GitHubClient.ts"
+import { makeTestEnvironment } from "../../test-utils/TestEnvironment.ts"
+import { makeTestFileSystem } from "../../test-utils/TestFileSystem.ts"
 import { oauthUnavailableMessage } from "../github/auth.ts"
+import { mayAutoSendGlabToken } from "../gitlab/auth.ts"
 import { faceValueGitCredentialProvider } from "./live.ts"
 import { type GitAuthServices, makeGitProvider, type TokenCheck } from "./provider.ts"
 import type { GitProvider } from "./request.ts"
@@ -42,6 +45,8 @@ interface Options {
   readonly polls?: ReadonlyArray<OAuthPollResult>
   readonly cliTokens?: Readonly<Record<string, string>>
   readonly cliHosts?: Partial<Record<GitProvider, ReadonlyArray<string>>>
+  /** glab's config.yml, which says the hosts glab reaches over http (`api_protocol`). */
+  readonly glabConfig?: string
   readonly expired?: boolean
   readonly scopes?: ReadonlyArray<string>
   readonly faceValue?: boolean
@@ -101,6 +106,20 @@ const open = async (options: Options = {}) => {
         seen.cli.push([provider, host])
         return Option.map(Option.fromUndefinedOr(options.cliTokens?.[host]), Redacted.make)
       }),
+    // The app's own gate (live.ts), over glab's config as the test gives it.
+    glabMaySend: (target, host) =>
+      mayAutoSendGlabToken(target, host).pipe(
+        Effect.provide(
+          Layer.merge(
+            makeTestEnvironment({ HOME: "/home/u" }),
+            makeTestFileSystem(
+              options.glabConfig === undefined
+                ? {}
+                : { "/home/u/.config/glab-cli/config.yml": options.glabConfig },
+            ),
+          ),
+        ),
+      ),
     cliHosts: (provider) => Effect.succeed(options.cliHosts?.[provider] ?? []),
     runbooksGithubToken: false,
   }
@@ -368,6 +387,32 @@ describe("the git provider's detection", () => {
       ),
     ).toMatchObject({ host: "https://gitlab.corp.example:8443" })
     expect(gitlab.seen.cli).toEqual([["gitlab", "gitlab.corp.example:8443"]])
+  })
+
+  it("sends glab's token over plain http only to a host glab itself reaches over http, asking glab nothing otherwise", async () => {
+    const token = "fake-gitlab-token-0001"
+    const plain = await open({
+      settings: { providers: "gitlab", host: "http://gitlab.com" },
+      cliTokens: { "gitlab.com": token },
+    })
+    expect(
+      await found(plain.provider, [CLI], pins({ provider: "gitlab", host: "http://gitlab.com" })),
+    ).toBe("none")
+    expect(plain.seen.cli).toEqual([])
+    expect(plain.seen.checks).toEqual([])
+    const corp = await open({
+      settings: { providers: "gitlab", host: "http://git.corp.example" },
+      cliTokens: { "git.corp.example": token },
+      glabConfig: "hosts:\n    git.corp.example:\n        api_protocol: http\n",
+    })
+    expect(
+      await found(
+        corp.provider,
+        [CLI],
+        pins({ provider: "gitlab", host: "http://git.corp.example" }),
+      ),
+    ).toMatchObject({ source: "cli", host: "http://git.corp.example" })
+    expect(corp.seen.checks).toEqual([["gitlab", "http://git.corp.example", token]])
   })
 
   it("finds a token in a block's values, at the host they name, and not at a host the pin doesn't", async () => {

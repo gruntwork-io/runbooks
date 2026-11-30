@@ -19,7 +19,11 @@ import { GitHubClient } from "../../services/GitHubClient.ts"
 import { GitLabClient } from "../../services/GitLabClient.ts"
 import { ProcessSpawner } from "../../services/ProcessSpawner.ts"
 import { detectCliCredentials, detectGhConfigHosts } from "../github/auth.ts"
-import { detectCliCredentialsForHost, detectConfigHosts } from "../gitlab/auth.ts"
+import {
+  detectCliCredentialsForHost,
+  detectConfigHosts,
+  mayAutoSendGlabToken,
+} from "../gitlab/auth.ts"
 import { type GitAuthServices, makeGitProvider, type TokenCheck } from "./provider.ts"
 import { type GitProvider, PROVIDER_LABELS } from "./request.ts"
 
@@ -113,6 +117,8 @@ export const gitCredentialProvider: Effect.Effect<
         Effect.orElseSucceed(() => Option.none<Redacted.Redacted<string>>()),
         Effect.provide(asProvider(environment)),
       ),
+    glabMaySend: (target, host, environment) =>
+      mayAutoSendGlabToken(target, host).pipe(Effect.provide(asProvider(environment))),
     cliHosts: (provider, environment) =>
       (provider === "github"
         ? detectGhConfigHosts()
@@ -133,6 +139,7 @@ export const faceValueGitCredentialProvider: Effect.Effect<InProcessProvider> = 
       Effect.succeed({ user: Option.none(), scopes: Option.none(), expiresAt: Option.none() }),
     deviceFlow: Option.none(),
     cliToken: () => Effect.succeed(Option.none()),
+    glabMaySend: () => Effect.succeed(false),
     cliHosts: () => Effect.succeed([]),
     runbooksGithubToken: true,
   }),
