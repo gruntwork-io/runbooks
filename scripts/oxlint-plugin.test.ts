@@ -4,7 +4,15 @@
  * reports.
  */
 import { describe, expect, it } from "bun:test"
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs"
+import {
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs"
 import { tmpdir } from "node:os"
 import path from "node:path"
 import plugin, { THROWING_CALLS, THROWING_NEWS } from "./oxlint-plugin.ts"
@@ -24,6 +32,7 @@ const RULES = [
   "blocks-core-imports-only-effect",
   "no-throw-in-blocks",
   "no-import-meta-in-core-or-blocks",
+  "no-test-import-in-core-or-blocks",
 ]
 
 interface Finding {
@@ -85,7 +94,9 @@ function repoConfig(): Config {
 
 /**
  * Runs oxlint over `files`, in a temporary folder, with `args`: with every
- * rule of this plugin, or with `config` when one is given.
+ * rule of this plugin, or with `config` when one is given. A config with
+ * `typeAware` gets the repo's tsgolint, which runs the type-aware rules
+ * over the project a `tsconfig.json` in `files` names.
  */
 function oxlint(files: Record<string, string>, args: ReadonlyArray<string>, config?: Config) {
   const root = realpathSync(mkdtempSync(path.join(tmpdir(), "runbooks-lint-")))
@@ -99,6 +110,13 @@ function oxlint(files: Record<string, string>, args: ReadonlyArray<string>, conf
       rules: Object.fromEntries(RULES.map((rule) => [`runbooks/${rule}`, ["error", { root }]])),
     }
     writeFileSync(path.join(root, ".oxlintrc.json"), JSON.stringify(config ?? rules))
+    if (config?.options?.["typeAware"] === true) {
+      mkdirSync(path.join(root, "node_modules", ".bin"), { recursive: true })
+      symlinkSync(
+        path.join(REPO, "node_modules", ".bin", "tsgolint"),
+        path.join(root, "node_modules", ".bin", "tsgolint"),
+      )
+    }
     const run = Bun.spawnSync([OXLINT, "-c", ".oxlintrc.json", ...args, "."], { cwd: root })
     return { exitCode: run.exitCode, output: run.stdout.toString() }
   } finally {
@@ -659,6 +677,50 @@ describe("no-import-meta-in-core-or-blocks", () => {
   })
 })
 
+describe("no-test-import-in-core-or-blocks", () => {
+  // Review of #1119 at bea931e4: `export const fsx =
+  // import.meta.require("node:fs")` in packages/core/src/zz.test.ts,
+  // imported from a file beside it, passed the lint and
+  // scripts/import-graph.test.ts, and read /etc/hosts.
+  it("reports an import of a test file, in any form, in the core's and the blocks' code, and not in their tests or other packages", () => {
+    const code = [
+      'import a from "./zz.test"',
+      'import "./zz.test.ts"',
+      'export * from "./zz.test.tsx"',
+      'export { b } from "./zz.spec"',
+      'export const c = import("@runbooks/core/zz.test.js")',
+      'import d from "./test-utils/zz"',
+      'import e from "./latest"',
+      'import f from "./zz.testing"',
+    ].join("\n")
+    const found = lint({
+      "packages/core/src/a.ts": code,
+      "blocks/core/a.ts": code,
+      "blocks/command/block.ts": code,
+      "blocks/command/helper.ts": code,
+      "blocks/command/View.tsx": code,
+      "packages/core/src/a.test.ts": code,
+      "blocks/command/View.test.tsx": code,
+      "packages/platform-node/src/a.ts": code,
+      "packages/cli/src/a.ts": code,
+    }).filter((f) => f.rule === "no-test-import-in-core-or-blocks")
+    expect(brief(found)).toEqual(
+      [
+        "blocks/command/View.tsx",
+        "blocks/command/block.ts",
+        "blocks/command/helper.ts",
+        "blocks/core/a.ts",
+        "packages/core/src/a.ts",
+      ].flatMap((file) =>
+        [1, 2, 3, 4, 5].map((line) => `no-test-import-in-core-or-blocks ${file}:${line}`),
+      ),
+    )
+    expect(found.at(-1)?.message).toBe(
+      "packages/core does no I/O, and a test may: @runbooks/core/zz.test.js, imported here, would run outside the tests' exemption. Move what both need into a file that is not a test.",
+    )
+  })
+})
+
 describe(".oxlintrc.json", () => {
   /** What the repo's config reports on `files` under `rule`, a built-in rule's code. */
   const reported = (rule: string, files: Record<string, string>) =>
@@ -747,6 +809,65 @@ describe(".oxlintrc.json", () => {
           names.filter((name) => denied.includes(name)),
         ]),
       ),
+    )
+  })
+
+  // Review of #1119 at bea931e4: `(0, eval)("process")` and
+  // `new Function("return Bun")()` in the core were warnings, which
+  // `oxlint .` passes, and reach process and Bun under Bun.
+  it("refuses eval, the Function constructor and a string a timer would run, as errors, in the core's and the blocks' code and their tests, and not in the layers", () => {
+    const code = [
+      'export const a = eval("process")',
+      'export const b = (0, eval)("Bun")',
+      'export const c = new Function("return Bun")()',
+      'export const d = Function("return process")()',
+      'const later = "process.exit()"',
+      "export const e = setTimeout(later, 1)",
+    ].join("\n")
+    const files = [
+      "packages/core/src/a.ts",
+      "packages/core/src/a.test.ts",
+      "blocks/core/a.ts",
+      "blocks/command/block.ts",
+      "blocks/command/helper.ts",
+      "blocks/command/View.tsx",
+      "blocks/command/block.test.ts",
+      "packages/platform-node/src/a.ts",
+    ]
+    const tsconfig = {
+      compilerOptions: { strict: true, target: "ES2022", module: "ESNext", lib: ["ES2022", "DOM"] },
+      include: ["**/*.ts", "**/*.tsx"],
+    }
+    const config = repoConfig()
+    const { diagnostics } = JSON.parse(
+      oxlint(
+        {
+          "tsconfig.json": JSON.stringify(tsconfig),
+          ...Object.fromEntries(files.map((file) => [file, code])),
+        },
+        ["-f", "json"],
+        { ...config, options: { ...config.options, typeAware: true } },
+      ).output,
+    ) as { diagnostics: ReadonlyArray<Diagnostic & { readonly severity: string }> }
+    const EVAL = ["eslint(no-eval)", "eslint(no-new-func)", "typescript(no-implied-eval)"]
+    const errors = diagnostics
+      .filter((d) => EVAL.includes(d.code) && d.severity === "error")
+      .map((d) => `${d.code} ${d.filename}:${d.labels[0]?.span.line ?? 0}`)
+      .sort()
+    expect(errors).toEqual(
+      files
+        .slice(0, -1)
+        .flatMap((file) => [
+          `eslint(no-eval) ${file}:1`,
+          `eslint(no-eval) ${file}:2`,
+          `eslint(no-new-func) ${file}:3`,
+          `eslint(no-new-func) ${file}:4`,
+          // The Function constructor is an implied eval too.
+          `typescript(no-implied-eval) ${file}:3`,
+          `typescript(no-implied-eval) ${file}:4`,
+          `typescript(no-implied-eval) ${file}:6`,
+        ])
+        .sort(),
     )
   })
 
