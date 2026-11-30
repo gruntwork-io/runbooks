@@ -66,7 +66,7 @@ test.describe("a runbook given on the command line", () => {
     expect(fs.existsSync(path.join(runbook("walk"), "ran-on-open"))).toBe(false)
   })
 
-  test("shows a misconfigured block's error and line in place of its view, and the warnings", async ({
+  test("shows a misconfigured block's error and line in place of its view, and the warnings, an *AuthId's too", async ({
     launch,
   }) => {
     const { page } = await launch({ args: [runbook("misconfigured")] })
@@ -76,9 +76,10 @@ test.describe("a runbook given on the command line", () => {
     await expect(broken.getByRole("list", { name: "Configuration errors" })).toHaveText(
       /^Line 5: .*`command`/,
     )
-    await expect(page.getByRole("list", { name: "Warnings" })).toHaveText(
+    await expect(page.getByRole("list", { name: "Warnings" }).getByRole("listitem")).toHaveText([
       /^Line 7: .*`colour` prop/,
-    )
+      'Line 11: `awsAuthId` still works, and `envFrom` replaces it: envFrom={["fine"]} passes the same variables.',
+    ])
   })
 
   test("shows the author's markup as data: no image loads, no handler, popover or off-page link", async ({

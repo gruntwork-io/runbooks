@@ -5,3 +5,7 @@ The block below sets neither `command` nor `path`.
 <Command id="broken" title="Broken step" />
 
 <Command id="fine" command="echo fine" colour="red" />
+
+The block below still names its source with `awsAuthId`, which `envFrom` replaces.
+
+<Command id="aliased" title="Aliased step" command="echo aliased" awsAuthId="fine" />
