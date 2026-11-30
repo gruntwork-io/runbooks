@@ -32,6 +32,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@runbooks/ui/dialog"
+import { FIND_IGNORE } from "../find/matches.ts"
 import type { AgentAccessControl, AgentAccessView } from "./control.ts"
 
 /** Connects Claude Code through `runbooks mcp --app`, which reads the app's endpoint file at each call. */
@@ -103,6 +104,7 @@ function Indicator({ view, control }: Shown) {
     <div
       role="status"
       data-testid="agent-indicator"
+      {...FIND_IGNORE}
       className="fixed bottom-4 left-4 z-50 flex max-w-[calc(100%-2rem)] flex-wrap items-center gap-x-2 rounded-2xl border border-info/40 bg-info-muted px-3 py-1.5 text-sm shadow-md"
     >
       <Bot aria-hidden className="size-4 text-info" />
@@ -151,6 +153,7 @@ function AgentAccessDialog({ view, control }: Shown) {
           inside their boxes instead of widening the dialog past its edge */}
       <DialogContent
         aria-modal="true"
+        {...FIND_IGNORE}
         className="grid-cols-[minmax(0,1fr)] sm:max-w-2xl"
         data-testid="agent-access-dialog"
       >

@@ -15,6 +15,7 @@ afterAll(uninstall)
 const { act, cleanup, render, screen, waitFor, within } = await import("@testing-library/react")
 const { userEvent } = await import("@testing-library/user-event")
 const { actionWords, AgentAccess } = await import("./agentAccess.tsx")
+const { findTextRanges } = await import("../find/matches.ts")
 
 const SETTINGS = {
   theme: "system",
@@ -347,6 +348,20 @@ describe("the agent access indicator", () => {
       "Reset greet",
       "Acted on greet",
     ])
+  })
+
+  it("is not page text to find in page, nor is the dialog it opens", async () => {
+    const { main } = await shown()
+    await streamed(main, "WatchSettings", settingsView({ agentAccess: true }))
+    await streamed(main, "WatchAgentListener", {
+      listener: { _tag: "Listening", url: URL, headersFile: HEADERS_FILE },
+      agent: { lastAction: { command: "SetValues", block: "config" } },
+    })
+    expect(indicator()?.textContent).toContain("AI agent connected")
+    expect(findTextRanges(document.body, "agent")).toEqual([])
+    await userEvent.setup().click(screen.getByRole("button", { name: /AI agent connected/ }))
+    expect(within(dialog()).getAllByText(/agent/i).length).toBeGreaterThan(0)
+    expect(findTextRanges(document.body, "agent")).toEqual([])
   })
 
   it("goes when the settings say access is off, whoever turned it off", async () => {
