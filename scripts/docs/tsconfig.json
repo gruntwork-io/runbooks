@@ -1,0 +1,19 @@
+// scripts/docs/ generates each block's props table for its docs page and
+// checks the pages against the registry. It is not a package: it reaches
+// the registry and the parser by name, so a table lists the props the
+// parser takes.
+{
+  "extends": "../../tsconfig.packages.json",
+  "compilerOptions": {
+    "composite": false,
+    "noEmit": true,
+    "emitDeclarationOnly": false,
+    "tsBuildInfoFile": "../../node_modules/.tmp/scripts-docs.tsbuildinfo"
+  },
+  "references": [
+    { "path": "../../blocks/core" },
+    { "path": "../../packages/core" },
+    { "path": "../../blocks" }
+  ],
+  "include": ["**/*"]
+}

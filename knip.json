@@ -8,6 +8,7 @@
     "cli/index.ts",
     "scripts/*.ts",
     "scripts/plugins/lock.ts",
+    "scripts/docs/write-props-tables.ts",
     ".github/scripts/**/*.mjs",
     "{src,electron,cli,scripts,test}/**/*.test.ts",
     "packages/cli/src/{main,writeTestFileSchema}.ts",
