@@ -332,9 +332,11 @@ test-e2e-run: _no-nested-node-modules fetch-boilerplate
     mise x bun -- bunx playwright test --config web/playwright.config.ts
     mise x bun -- bunx playwright test --config electron/e2e/playwright.config.ts --workers=1
 
-# Run automated runbook tests via compiled CLI
-test-runbooks: build compile-test-cli
-    resources/bin/runbooks-test test testdata/...
+# Run the baseline's fixtures through the rebuilt `runbooks test`, with the
+# behaviour-change patches applied to a copy (baseline/gate/fixtures.ts).
+# Exits 1, naming each fixture and test case, when one does not pass.
+test-runbooks: fetch-boilerplate
+    mise x bun -- bun baseline/gate/fixtures.ts
 
 # Run docs tests (spellcheck + link check). --frozen-lockfile, like every other
 # CI install: a docs/package.json change that docs/bun.lock doesn't record (a
