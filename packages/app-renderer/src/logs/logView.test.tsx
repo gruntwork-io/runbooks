@@ -729,6 +729,60 @@ describe("a task's log's jump buttons", () => {
     ))
 })
 
+describe("a task's log's wrap and copy", () => {
+  it("scrolls long lines, as today's, and wraps them when asked, inline and maximized", () =>
+    withLog(APPLY, async () => {
+      const user = userEvent.setup()
+      expect(logBody().classList.contains("block-log-nowrap")).toBe(true)
+      expect(button("Enable line wrap").getAttribute("aria-pressed")).toBe("false")
+      await user.click(button("Enable line wrap"))
+      expect(button("Disable line wrap").getAttribute("aria-pressed")).toBe("true")
+      expect(logBody().classList.contains("block-log-nowrap")).toBe(false)
+
+      await user.click(button("Maximize logs"))
+      const dialog = screen.getByRole("dialog")
+      expect(logBody(dialog).classList.contains("whitespace-pre-wrap")).toBe(true)
+      await user.click(within(dialog).getByRole("button", { name: "Disable line wrap" }))
+      expect(logBody(dialog).classList.contains("whitespace-pre")).toBe(true)
+    }))
+
+  it("copies every line it holds as plain text, and shows it did", () => {
+    const texts = [
+      "\u001b[31mError:\u001b[0m one",
+      ...Array.from({ length: 300 }, (_, n) => `line ${n}`),
+    ]
+    return withLog(texts, async () => {
+      // The whole log, past the window's page.
+      await until(() => logBody().textContent?.startsWith("Error: one\n") === true)
+      const user = userEvent.setup()
+      await user.click(button("Copy logs"))
+      expect(await window.navigator.clipboard.readText()).toBe(
+        ["Error: one", ...texts.slice(1)].join("\n"),
+      )
+      expect(button("Copy logs").querySelector(".lucide-check")).not.toBeNull()
+      expect(button("Copy logs").getAttribute("title")).toBe("Copied!")
+    })
+  })
+
+  it("says why it copied nothing when the clipboard takes nothing", () =>
+    withLog(APPLY, async () => {
+      const user = userEvent.setup()
+      const { clipboard } = window.navigator
+      const writeText: unknown = Reflect.get(clipboard, "writeText")
+      Reflect.set(clipboard, "writeText", () =>
+        Promise.reject(new Error("Write permission denied.")),
+      )
+      try {
+        await user.click(button("Copy logs"))
+        await until(() => screen.queryByText(/^The clipboard took nothing/) !== null)
+      } finally {
+        Reflect.set(clipboard, "writeText", writeText)
+      }
+      expect(screen.getByText("The clipboard took nothing: Write permission denied.")).toBeDefined()
+      expect(button("Copy logs").querySelector(".lucide-check")).toBeNull()
+    }))
+})
+
 describe("a task's log download", () => {
   /** What the page handed the browser to download: each file's name and text. */
   const downloads = () => {
