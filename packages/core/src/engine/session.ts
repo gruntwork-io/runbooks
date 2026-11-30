@@ -240,7 +240,9 @@ import {
   type Resume,
   sameRecord,
   type Saved,
+  savedFilesOf,
   savedLogOf,
+  type SavedFiles,
   type SavedRun,
   type SessionSaver,
 } from "./sessionStore.ts"
@@ -1137,6 +1139,13 @@ function restoredFindings(slot: Slot, saved: Schema.Json | undefined): Schema.Js
 const savedFindingsOf = (run: Run): { readonly findings?: Schema.Json } =>
   run.findings === undefined ? {} : { findings: run.findings }
 
+/** The files a run touched, as it is saved (`savedFilesOf`). */
+const savedFilesOfRun = (run: Run) =>
+  savedFilesOf(
+    Array.from(run.files, ([file, change]) => ({ path: file, change })),
+    run.filesTruncated,
+  )
+
 /** A run as it is saved. Its log is saved from the end. */
 function savedRunOf(run: Run): SavedRun {
   const { state, log } = run
@@ -1161,6 +1170,7 @@ function savedRunOf(run: Run): SavedRun {
         }),
         log: savedLogOf(log.slice(log.start()), log.end()),
         ...savedFindingsOf(run),
+        ...savedFilesOfRun(run),
       }
     case "Failed":
       return {
@@ -1168,6 +1178,7 @@ function savedRunOf(run: Run): SavedRun {
         error: state.error,
         log: savedLogOf(log.slice(log.start()), log.end()),
         ...savedFindingsOf(run),
+        ...savedFilesOfRun(run),
       }
   }
 }
@@ -1186,6 +1197,8 @@ function restoredRun(slot: Slot, saved: SavedRun): Run | undefined {
       readonly lines: ReadonlyArray<LogLine>
       readonly findings?: Schema.Json
     },
+    // The files it touched, as `BlockView.files` listed them.
+    touched: SavedFiles = {},
   ): Run => {
     const log = makeWindow(RUN_LOG, kept.omitted)
     log.push(kept.lines)
@@ -1195,8 +1208,8 @@ function restoredRun(slot: Slot, saved: SavedRun): Run | undefined {
       log,
       flushed: log.start(),
       state,
-      files: new Map(),
-      filesTruncated: false,
+      files: new Map((touched.files ?? []).map(({ path: file, change }) => [file, change])),
+      filesTruncated: touched.filesTruncated === true,
       findings: restoredFindings(slot, kept.findings),
     }
   }
@@ -1233,11 +1246,13 @@ function restoredRun(slot: Slot, saved: SavedRun): Run | undefined {
           ),
         },
         { ...saved.log, ...(saved.findings === undefined ? {} : { findings: saved.findings }) },
+        saved,
       )
     case "Failed":
       return restore(
         { _tag: "Failed", error: saved.error },
         { ...saved.log, ...(saved.findings === undefined ? {} : { findings: saved.findings }) },
+        saved,
       )
   }
 }

@@ -18,6 +18,7 @@ import { SessionId } from "./protocol.ts"
 import {
   MAX_EXPIRED_PER_START,
   MAX_KEPT_SESSIONS,
+  MAX_SAVED_FILES_CHARS,
   MAX_SAVED_LOG_CHARS,
   MAX_SAVED_LOG_LINES,
   MAX_SAVED_PAYLOAD_CHARS,
@@ -29,6 +30,7 @@ import {
   SEQUENCE_RESERVE,
   type Saved,
   type SavedEvent,
+  savedFilesOf,
   savedLogOf,
   type SavedSession,
   SessionStore,
@@ -375,6 +377,29 @@ describe("a run's saved log", () => {
     const wide = ["a", "b", "c", "d", "e"].map((c) => out(c.repeat(16_384)))
     const saved = savedLogOf([...wide, out("f")], 6)
     expect(saved).toEqual({ omitted: 2, lines: [...wide.slice(2), out("f")] })
+  })
+})
+
+describe("the files a run touched, saved", () => {
+  const file = (path: string) => ({ path, change: "created" as const })
+
+  it("are all the run listed, and say it touched more when it did", () => {
+    const files = [file("/work/a.tf"), { path: "/work/b.tf", change: "deleted" as const }]
+    expect(savedFilesOf(files, false)).toEqual({ files })
+    expect(savedFilesOf(files, true)).toEqual({ files, filesTruncated: true })
+    expect(savedFilesOf([], false)).toEqual({})
+    expect(savedFilesOf([], true)).toEqual({ filesTruncated: true })
+  })
+
+  it(`keep the first whose paths come to at most ${MAX_SAVED_FILES_CHARS} characters, and say there were more`, () => {
+    // Four paths of a quarter of the budget each, then one more character.
+    const quarter = (c: string) => file(`/${c.repeat(MAX_SAVED_FILES_CHARS / 4 - 1)}`)
+    const four = ["a", "b", "c", "d"].map(quarter)
+    expect(savedFilesOf(four, false)).toEqual({ files: four })
+    expect(savedFilesOf([...four, file("/e")], false)).toEqual({
+      files: four,
+      filesTruncated: true,
+    })
   })
 })
 

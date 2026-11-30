@@ -59,6 +59,7 @@ import { TOY_REGISTRY } from "../test-utils/toyRegistry.ts"
 import { Engine } from "./engine.ts"
 import { Caller, type EventEnvelope, LIMITS } from "./protocol.ts"
 import {
+  MAX_SAVED_FILES_CHARS,
   MAX_SAVED_LOG_CHARS,
   MAX_SAVED_LOG_LINES,
   MAX_SESSION_AGE_MILLIS,
@@ -83,6 +84,22 @@ const SCRIPTS: Readonly<Record<string, Stream.Stream<TaskEvent<string>, TaskErro
   wide: Stream.fromIterable(["a", "b", "c", "d", "e"].map((c) => line(c.repeat(16_384)))),
   hang: Stream.never,
   warns: Stream.make({ _tag: "Warning", message: "one service is still starting" }),
+  writes: Stream.make(
+    { _tag: "File", path: "/work/out/main.tf", change: "created" },
+    { _tag: "File", path: "/work/out/old.tf", change: "deleted" },
+    { _tag: "File", path: "/work/out/main.tf", change: "modified" },
+  ),
+  writesThenFails: Stream.concat(
+    Stream.make({ _tag: "File", path: "/work/out/half.tf", change: "created" } as const),
+    Stream.fail(new TaskFailed({ message: "the disk is full" })),
+  ),
+  writesMany: Stream.fromIterable(
+    Array.from({ length: LIMITS.maxRunFiles + 1 }, (_, n): TaskEvent<string> => ({
+      _tag: "File",
+      path: `/work/out/${n}.txt`,
+      change: "created",
+    })),
+  ),
 }
 
 const run = defineTask({
@@ -680,6 +697,52 @@ describe("resuming a session", () => {
     const [later] = await start(on, both, { registry: FINDS_NOTHING })
     expect(later.status).toEqual({ _tag: "Done", outcome: "success" })
     expect(later.findings).toBeUndefined()
+  })
+
+  it("brings back the files each run touched, a failed one's too, and that a run touched more than it lists", async () => {
+    const on = machine(
+      [
+        '<Run id="writes" command="writes" />',
+        '<Run id="fails" command="writesThenFails" />',
+        '<Run id="many" command="writesMany" />',
+        '<Run id="none" command="deploy" />',
+      ].join("\n\n"),
+    )
+    const ids = ["writes", "fails", "many", "none"]
+    const before = await start(
+      on,
+      Effect.gen(function* () {
+        const rb = yield* open
+        yield* rb.trust
+        for (const id of ids) yield* rb.run(id)
+        return yield* Effect.all(ids.map((id) => rb.block(id)))
+      }),
+    )
+    const views = Effect.flatMap(open, (rb) => Effect.all(ids.map((id) => rb.block(id))))
+    const [writes, fails, many, none] = await start(on, views)
+    // Each path once, with its latest change, in the order the run first touched it.
+    expect(writes?.files).toEqual([
+      { path: "/work/out/main.tf", change: "modified" },
+      { path: "/work/out/old.tf", change: "deleted" },
+    ])
+    expect(writes?.filesTruncated).toBeUndefined()
+    expect(fails?.status?._tag).toBe("Failed")
+    expect(fails?.files).toEqual([{ path: "/work/out/half.tf", change: "created" }])
+    expect(none?.files).toBeUndefined()
+    expect(none?.filesTruncated).toBeUndefined()
+    expect([writes, fails, none].map((view) => [view?.files, view?.filesTruncated])).toEqual(
+      [before[0], before[1], before[3]].map((view) => [view?.files, view?.filesTruncated]),
+    )
+    // The run listed its first LIMITS.maxRunFiles; the session keeps the first
+    // of those whose paths fit, which a resumed session lists.
+    const listed = before[2]?.files ?? []
+    expect(listed).toHaveLength(LIMITS.maxRunFiles)
+    const kept = many?.files ?? []
+    const chars = kept.reduce((total, { path }) => total + path.length, 0)
+    expect(chars).toBeLessThanOrEqual(MAX_SAVED_FILES_CHARS)
+    expect(chars + (listed[kept.length]?.path.length ?? 0)).toBeGreaterThan(MAX_SAVED_FILES_CHARS)
+    expect(kept).toEqual(listed.slice(0, kept.length))
+    expect(many?.filesTruncated).toBe(true)
   })
 
   it("shows and hides each block as it did, from the runs and outputs it brings back", async () => {
