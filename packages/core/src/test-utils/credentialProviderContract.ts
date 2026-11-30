@@ -716,6 +716,46 @@ const resolvedSource = (
   }
 }
 
+/** The pin case: a sign-in whose pins the login cannot reach answers pinMismatch. */
+const pinMismatchCase = (subject: CredentialSubject, signIn: ContractSignIn) => ({
+  name: "answers pinMismatch for a pin the login cannot reach",
+  problems: () =>
+    problemsOf(subject, signIn, (context) =>
+      Effect.map(
+        kindOf(
+          Stream.runDrain(signInWith(context.provider, expandedSignIn(signIn, context.expand))),
+        ),
+        (kind) =>
+          kind === "pinMismatch"
+            ? []
+            : kind === "succeeded"
+              ? ["the sign-in succeeded at pins its login cannot reach"]
+              : [`the sign-in answered ${kind}, not pinMismatch`],
+      ),
+    ),
+})
+
+/** The requirement case: a sign-in whose requirements the login does not meet answers requirementNotMet, naming what is unmet. */
+const requirementNotMetCase = (subject: CredentialSubject, signIn: ContractSignIn) => ({
+  name: "answers requirementNotMet, saying what is unmet",
+  problems: () =>
+    problemsOf(subject, signIn, (context) =>
+      Effect.map(
+        Effect.result(
+          Stream.runDrain(signInWith(context.provider, expandedSignIn(signIn, context.expand))),
+        ),
+        (result) =>
+          Result.isSuccess(result)
+            ? ["the sign-in succeeded with requirements its login does not meet"]
+            : result.failure.kind !== "requirementNotMet"
+              ? [`the sign-in answered ${result.failure.kind}, not requirementNotMet`]
+              : (result.failure.unmet?.length ?? 0) === 0
+                ? ["requirementNotMet named nothing unmet"]
+                : [],
+      ),
+    ),
+})
+
 /**
  * A detection path's case: detect finds a login in the source and by the
  * method it expects, env then keeps the rules, and signOut deletes the
@@ -773,7 +813,8 @@ const detectionCase = (
 
 /**
  * The account cases that report problems, by name under the `[account]`
- * group: each sign-in's, then each detection path's. Each answers the
+ * group: each sign-in's, then each detection path's, then the pin case and
+ * the requirement case when the scenarios give them. Each answers the
  * problems it found, with every value the scenarios give hidden; none is a
  * pass.
  */
@@ -790,6 +831,10 @@ export const accountCases = (
       signInCases(subject, account, signIn),
     ),
     ...(account.detections ?? []).map((detection) => detectionCase(subject, account, detection)),
+    ...(account.pinMismatch === undefined ? [] : [pinMismatchCase(subject, account.pinMismatch)]),
+    ...(account.requirementNotMet === undefined
+      ? []
+      : [requirementNotMetCase(subject, account.requirementNotMet)]),
   ]
 }
 
@@ -912,25 +957,6 @@ export function credentialProviderContract(name: string, given: CredentialSubjec
     for (const each of accountCases(subject))
       it(each.name, async () => {
         expect(await each.problems()).toEqual([])
-      })
-
-    const pinMismatch = account.pinMismatch
-    if (pinMismatch !== undefined)
-      it("answers pinMismatch for a pin the login cannot reach", async () => {
-        const kind = await withProvider("account", (provider) =>
-          kindOf(Stream.runDrain(signInWith(provider, pinMismatch))),
-        )
-        expect(kind).toBe("pinMismatch")
-      })
-
-    const requirementNotMet = account.requirementNotMet
-    if (requirementNotMet !== undefined)
-      it("answers requirementNotMet, saying what is unmet", async () => {
-        const error = await withProvider("account", (provider) =>
-          Effect.flip(Stream.runDrain(signInWith(provider, requirementNotMet))),
-        )
-        expect(error.kind).toBe("requirementNotMet")
-        expect(error.unmet?.length ?? 0).toBeGreaterThan(0)
       })
 
     it("answers expired for an expired login, at sign-in or at env", async () => {
