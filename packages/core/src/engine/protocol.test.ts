@@ -65,6 +65,7 @@ import {
   RepositoryChanges,
   RepositoryUnreadable,
   ResetSession,
+  ResumeResult,
   ResumeSession,
   SavedSessions,
   RunBlock,
@@ -2038,6 +2039,14 @@ describe("engine protocol", () => {
     expect(Schema.decodeUnknownSync(resume)({ session: "s1", replacing: "s2" })).toEqual({
       session,
       replacing: Schema.decodeSync(SessionId)("s2"),
+    })
+    // One an agent has open is not the window's to take.
+    const resumed = Schema.toCodecJson(ResumeResult)
+    expect(JSON.parse(JSON.stringify(Schema.encodeSync(resumed)({ _tag: "SessionOpen" })))).toEqual(
+      { _tag: "SessionOpen" },
+    )
+    expect(Schema.decodeUnknownSync(resumed)({ _tag: "SessionOpen" })).toEqual({
+      _tag: "SessionOpen",
     })
     expect(
       Schema.decodeUnknownSync(Schema.toCodecJson(ResetSession.payloadSchema))({ session: "s1" }),

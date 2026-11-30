@@ -1305,6 +1305,16 @@ export const SavedSessions = Schema.Struct({
 })
 export type SavedSessions = typeof SavedSessions.Type
 
+export const ResumeResult = Schema.Union([
+  ...OpenResult.members,
+  /**
+   * An agent has the session open (`SessionSummary.openedBy`), so the
+   * person's window does not take it over: nothing opened or closed.
+   */
+  Schema.TaggedStruct("SessionOpen", {}),
+])
+export type ResumeResult = typeof ResumeResult.Type
+
 export const DeleteResult = Schema.Union([
   /** Its saved state is gone, and its folder is in the system's trash. */
   Schema.TaggedStruct("Deleted", {}),
@@ -1845,13 +1855,14 @@ export class ListSavedSessions extends Rpc.make("ListSavedSessions", {
  * Person only. Opens the saved session `session`, as `OpenSession` resumes
  * one, finished or not, in place of the open session `replacing`, which
  * closes once it has opened and stays saved, in `replacing`'s watch mode
- * (`off` with none). A session open already answers its view, and closes
- * `replacing`. Opening it counts as using it: it is the one its runbook
- * resumes next, unless it is finished.
+ * (`off` with none). A session a person has open already answers its
+ * view, and closes `replacing`; one an agent has open answers
+ * `SessionOpen`, and closes nothing. Opening it counts as using it: it is
+ * the one its runbook resumes next, unless it is finished.
  */
 export class ResumeSession extends Rpc.make("ResumeSession", {
   payload: { ...session, replacing: Schema.optionalKey(SessionId) },
-  success: OpenResult,
+  success: ResumeResult,
   error: Schema.Union([UnknownSession, RunbookUnreadable, Forbidden]),
 }) {}
 
