@@ -227,6 +227,48 @@ describe("running alone", () => {
   })
 })
 
+describe("its messages", () => {
+  it("are its four message props, which the document names, filled and holding nothing: an output not given yet doesn't wait", async () => {
+    const runbook = [
+      '<Check id="disk" command="disk" outputs={["free"]} />',
+      [
+        '<Check id="report" command="report"',
+        '  successMessage="Free: **{{ .outputs.disk.free }}**"',
+        '  warnMessage="Low: {{ .outputs.disk.free }}"',
+        '  failMessage="None free"',
+        '  runningMessage="Looking at {{ .outputs.disk.free }}" />',
+      ].join("\n"),
+    ].join("\n\n")
+    const [block, before, shown] = await withSession(
+      runbook,
+      (s) =>
+        Effect.gen(function* () {
+          const { blocks } = yield* s.client.GetDocument({ session: s.session })
+          const idle = yield* s.status("report")
+          yield* s.run("disk")
+          const session = yield* s.client.GetSession({ session: s.session })
+          return [blocks[1], idle, session.shown.find((one) => one.index === 1)] as const
+        }),
+      ({ script }) => (script.endsWith("disk") ? { outputs: ["free=4GB"] } : {}),
+    )
+    expect(block).toMatchObject({
+      messages: {
+        success: "successMessage",
+        warning: "warnMessage",
+        failure: "failMessage",
+        running: "runningMessage",
+      },
+    })
+    expect(before).toEqual({ _tag: "Idle" })
+    expect(shown?.props).toMatchObject({
+      successMessage: "Free: **4GB**",
+      warnMessage: "Low: 4GB",
+      failMessage: "None free",
+      runningMessage: "Looking at 4GB",
+    })
+  })
+})
+
 describe("a check that cannot run", () => {
   it("is a configuration error, saying what to change, and takes the messages it shows", () => {
     const runbook = [
