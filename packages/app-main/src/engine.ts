@@ -27,13 +27,12 @@
  * host and running neither CLI.
  */
 import path from "node:path"
-import { Effect, Layer } from "effect"
-import { CredentialError } from "@runbooks/blocks-core/contract"
+import { Layer } from "effect"
 import * as registry from "@runbooks/blocks"
 import { fakeScripts } from "@runbooks/blocks/fakes"
 import { fakeCredentialProviders } from "@runbooks/core/credential/fake"
 import { withInProcess } from "@runbooks/core/credential/inProcess"
-import { CredentialProviders } from "@runbooks/core/credential/provider"
+import { type CredentialProviders, noCredentialProviders } from "@runbooks/core/credential/provider"
 import {
   faceValueGitCredentialProvider,
   gitCredentialProvider,
@@ -95,16 +94,6 @@ export const fakeCredentialsOn = (
   environment: Readonly<Record<string, string>>,
 ): boolean => !packaged && environment[FAKE_CREDENTIALS] === "1"
 
-const NoCredentialProviders = Layer.succeed(CredentialProviders, {
-  open: (provider) =>
-    Effect.fail(
-      new CredentialError({
-        kind: "providerFailed",
-        message: `The app does not run credential providers yet, so ${provider} cannot sign in.`,
-      }),
-    ),
-})
-
 /**
  * What credential blocks sign in with, in dev mode or not. Outside dev mode,
  * `git` checks a token with the GitHub and GitLab clients the engine's tasks
@@ -120,7 +109,7 @@ const credentialProviders = (
 > =>
   fake
     ? withInProcess({ git: faceValueGitCredentialProvider }, fakeCredentialProviders(fakeScripts))
-    : withInProcess({ git: gitCredentialProvider }, NoCredentialProviders).pipe(
+    : withInProcess({ git: gitCredentialProvider }, noCredentialProviders("The app")).pipe(
         Layer.provide(ProcessEnvironmentLive),
       )
 
