@@ -359,7 +359,7 @@ See [GitPullRequest](/authoring/blocks/gitpullrequest/).
 ### Template and TemplateInline
 
 - `<Template>` renders only when its block runs, on **Generate**. Its hooks don't run: do that work in a Command after it.
-- A dependency outside the template's folder, and an `output-folder` or a file name that leaves the output folder, fail the block.
+- A dependency outside the runbook's folder, as written or through a symbolic link, and an `output-folder` or a file name that leaves the output folder, fail the block.
 - Values are text: a value holding `{{ }}` isn't rendered as a template.
 - `target="worktree"` needs `repository`.
 - `<TemplateInline>`: see [Generate](#templateinline-writes-its-file-on-generate) and [`generateFile="false"`](#generatefilefalse-writes-nothing) above. In instruction mode, it renders only in a session you trusted before.
