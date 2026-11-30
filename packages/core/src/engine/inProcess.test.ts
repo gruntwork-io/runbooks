@@ -1,4 +1,5 @@
 import { describe, expect, it } from "bun:test"
+import { readFileSync } from "node:fs"
 import { inspect } from "node:util"
 import {
   Cause,
@@ -979,6 +980,55 @@ describe("the in-process transport", () => {
     )
   })
 
+  it("reads a person the custom CA file the settings name, and refuses an agent", async () => {
+    const ca = readFileSync(
+      new URL("../../../../test/fixtures/tls/ca.pem", import.meta.url),
+      "utf8",
+    )
+    await Effect.runPromise(
+      Effect.gen(function* () {
+        const person = yield* makeInProcessClient("person")
+        const agent = yield* makeInProcessClient("agent")
+        expect(yield* person.GetCustomCa()).toEqual({ certificates: [] })
+        yield* person.ChangeSettings({ changes: { caBundleFile: "/certs/ca.pem" } })
+        const view = yield* person.GetCustomCa()
+        expect(view.path).toBe("/certs/ca.pem")
+        expect(view.certificates.map(({ subject }) => subject)).toEqual([
+          "Runbooks TLS Test Fixture CA",
+        ])
+        yield* person.ChangeSettings({ changes: { caBundleFile: "/certs/gone.pem" } })
+        expect(yield* person.GetCustomCa()).toEqual({
+          path: "/certs/gone.pem",
+          certificates: [],
+          error: "The file isn't there anymore.",
+        })
+        expect(yield* Effect.flip(agent.GetCustomCa())).toEqual(
+          new Forbidden({ command: "GetCustomCa", origin: "agent", reason: "personOnly" }),
+        )
+      }).pipe(
+        Effect.scoped,
+        Effect.provide(
+          EngineHandlers.pipe(
+            Layer.provideMerge(
+              Engine.layer({
+                registry: registryWith({}),
+                appVersion: "0.31.0",
+                workingFolders: "/work",
+                stateFolders: "/state",
+                processEnvironment: {},
+              }),
+            ),
+            Layer.provideMerge(testSettingsStore(AGENTS_ALLOWED)),
+            Layer.provideMerge(makeTestBoilerplate()),
+            Layer.provide(testCredentialProviders(cloud([]), [])),
+            Layer.provide(testSessionStore()),
+            Layer.provide(makeTestFileSystem({ [RUNBOOK]: RUNBOOK_TEXT, "/certs/ca.pem": ca })),
+          ),
+        ),
+      ),
+    )
+  })
+
   it("lets a person answer an approval and refuses an agent", async () => {
     await withClients({ runbook: RUNBOOK_TEXT, settings: AGENTS_ALLOWED }, ({ person, agent }) =>
       Effect.gen(function* () {
@@ -1905,6 +1955,7 @@ describe("agent access", () => {
       WatchWindowCommands: Stream.runCollect(agent.WatchWindowCommands()),
       SendAppCommand: agent.SendAppCommand({ command: "installCli" }),
       WatchAppCommands: Stream.runCollect(agent.WatchAppCommands()),
+      GetCustomCa: agent.GetCustomCa(),
     }
     return commands
   }
@@ -2044,6 +2095,7 @@ const UNUSED = {
   WatchWindowCommands: () => Stream.die("not used in this test"),
   SendAppCommand: unused,
   WatchAppCommands: () => Stream.die("not used in this test"),
+  GetCustomCa: unused,
 }
 
 /** Stand-in `handlers`, served as `EngineHandlers` is, with the agent access check letting every caller through. */

@@ -1,0 +1,162 @@
+import { describe, expect, it } from "bun:test"
+import { X509Certificate } from "node:crypto"
+import { readFileSync } from "node:fs"
+import path from "node:path"
+import { Effect, Layer } from "effect"
+import { FileReadError } from "../../errors/index.ts"
+import { FileSystem } from "../../services/FileSystem.ts"
+import { testFileSystem } from "../../test-utils/TestFileSystem.ts"
+import {
+  customCaView,
+  MAX_CUSTOM_CA_BYTES,
+  parseCustomCa,
+  pemCertificateBlocks,
+  readCustomCa,
+} from "./customCa.ts"
+
+// The committed TLS fixtures: a root CA, and a localhost server certificate it issued.
+const FIXTURES = path.resolve(import.meta.dir, "../../../../../test/fixtures/tls")
+const read = (name: string) => readFileSync(path.join(FIXTURES, name))
+const CA = read("ca.pem")
+const LEAF = read("localhost-cert.pem")
+const KEY = read("ca-key.pem")
+const CA_NAME = "Runbooks TLS Test Fixture CA"
+const bytes = (text: string) => new TextEncoder().encode(text)
+
+describe("parseCustomCa", () => {
+  it("reads a PEM CA certificate", () => {
+    const parsed = parseCustomCa(CA)
+    if (!parsed.ok) throw new Error(parsed.error)
+    expect(parsed.certificates).toEqual([
+      {
+        subject: CA_NAME,
+        issuer: CA_NAME,
+        validFrom: "2026-06-11T08:44:39.000Z",
+        validTo: "2126-05-18T08:44:39.000Z",
+        fingerprint256: new X509Certificate(CA).fingerprint256,
+        isCa: true,
+      },
+    ])
+    // Re-encoded the way Node encodes its own lists, so they dedupe.
+    expect(parsed.pems).toEqual([new X509Certificate(CA).toString()])
+  })
+
+  it("reads every certificate of a bundle, in order, ignoring text around them", () => {
+    const bundle = `Acme root, then the server\n${CA.toString()}\n# comment\n${LEAF.toString()}`
+    const parsed = parseCustomCa(bytes(bundle))
+    if (!parsed.ok) throw new Error(parsed.error)
+    expect(parsed.certificates.map((c) => [c.subject, c.issuer, c.isCa])).toEqual([
+      [CA_NAME, CA_NAME, true],
+      ["localhost", CA_NAME, false],
+    ])
+    expect(parsed.pems).toHaveLength(2)
+  })
+
+  it("reads a DER certificate, as Windows exports a .cer, and returns it as PEM", () => {
+    const parsed = parseCustomCa(new X509Certificate(CA).raw)
+    if (!parsed.ok) throw new Error(parsed.error)
+    expect(parsed.certificates[0]!.subject).toBe(CA_NAME)
+    expect(parsed.pems[0]).toStartWith("-----BEGIN CERTIFICATE-----")
+  })
+
+  it("rejects a private key picked by mistake", () => {
+    expect(parseCustomCa(KEY)).toEqual({
+      ok: false,
+      error: "The file has no certificates. Choose the CA's certificate, not a key.",
+    })
+  })
+
+  it("rejects a file that is no certificate at all", () => {
+    const parsed = parseCustomCa(bytes("just some text"))
+    expect(!parsed.ok && parsed.error).toStartWith("The file isn't a certificate.")
+  })
+
+  it("says which certificate of a bundle is broken", () => {
+    const broken = "-----BEGIN CERTIFICATE-----\nnot base64 der\n-----END CERTIFICATE-----"
+    const parsed = parseCustomCa(bytes(`${CA.toString()}\n${broken}`))
+    expect(!parsed.ok && parsed.error).toStartWith("Certificate 2 of 2 in the file can't be read")
+  })
+})
+
+describe("readCustomCa", () => {
+  const reading = (
+    file: string,
+    fileSystem = testFileSystem({ "/certs/ca.pem": CA.toString() }, ["/certs/dir"]),
+  ) =>
+    Effect.runPromise(
+      readCustomCa(file).pipe(Effect.provide(Layer.succeed(FileSystem, fileSystem))),
+    )
+
+  it("reads the certificates of the file it names", async () => {
+    const parsed = await reading("/certs/ca.pem")
+    expect(parsed.ok && parsed.certificates.map((c) => c.subject)).toEqual([CA_NAME])
+  })
+
+  it("says the file is gone, a folder, too big or unreadable, as today's app does", async () => {
+    expect(await reading("/certs/gone.pem")).toEqual({
+      ok: false,
+      error: "The file isn't there anymore.",
+    })
+    expect(await reading("/certs/dir")).toEqual({
+      ok: false,
+      error: "That's a folder. Choose a certificate file.",
+    })
+    const big = testFileSystem({ "/certs/big.pem": "x".repeat(MAX_CUSTOM_CA_BYTES + 1) })
+    expect(await reading("/certs/big.pem", big)).toEqual({
+      ok: false,
+      error: "The file is too big to be a certificate file.",
+    })
+    const denied = {
+      ...big,
+      stat: (file: string) =>
+        Effect.fail(
+          new FileReadError({ path: file, cause: new Error("EACCES: permission denied") }),
+        ),
+    }
+    expect(await reading("/certs/ca.pem", denied)).toEqual({
+      ok: false,
+      error: "The file can't be read: EACCES: permission denied",
+    })
+  })
+})
+
+describe("customCaView", () => {
+  const view = (caBundleFile: string | null) =>
+    Effect.runPromise(
+      customCaView(caBundleFile).pipe(
+        Effect.provide(
+          Layer.succeed(
+            FileSystem,
+            testFileSystem({ "/certs/ca.pem": CA.toString(), "/certs/key.pem": KEY.toString() }),
+          ),
+        ),
+      ),
+    )
+
+  it("is empty with no file set", async () => {
+    expect(await view(null)).toEqual({ certificates: [] })
+  })
+
+  it("names the file and its certificates, or why it gives none", async () => {
+    const trusted = await view("/certs/ca.pem")
+    expect(trusted.path).toBe("/certs/ca.pem")
+    expect(trusted.certificates.map((c) => c.subject)).toEqual([CA_NAME])
+    expect(trusted.error).toBeUndefined()
+    expect(await view("/certs/key.pem")).toEqual({
+      path: "/certs/key.pem",
+      certificates: [],
+      error: "The file has no certificates. Choose the CA's certificate, not a key.",
+    })
+  })
+})
+
+describe("pemCertificateBlocks", () => {
+  it("finds the certificate blocks and nothing else", () => {
+    const text = `${KEY.toString()}\n${CA.toString()}\n${LEAF.toString()}`
+    expect(pemCertificateBlocks(text).map((pem) => pem.trim())).toEqual([
+      CA.toString().trim(),
+      LEAF.toString().trim(),
+    ])
+    expect(pemCertificateBlocks("")).toEqual([])
+  })
+})
