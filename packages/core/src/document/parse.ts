@@ -115,7 +115,8 @@ export function startParse(
  * `envFrom`'s own, with a warning. Today's app gave a run only each one's
  * own variables, from whatever block it named, so one that names a block of
  * another kind is a configuration error: as a source, it would give the run
- * all of that block's.
+ * all of that block's. `githubAuthId`, the old name of `gitAuthId`, has its
+ * scope.
  */
 const ENV_FROM_ALIASES: ReadonlyMap<string, string> = new Map([
   ["awsAuthId", "aws"],
@@ -126,11 +127,13 @@ const ENV_FROM_ALIASES: ReadonlyMap<string, string> = new Map([
 ])
 
 /**
- * The name `gitAuthId` replaced (open decision 5). On a block whose own
- * reference prop needs `git-credential`, it is read as that prop, with a
- * warning; when both are written, the block's own prop wins.
+ * The old name of `gitAuthId` (the human's ruling of 2026-11-30), read as
+ * `gitAuthId` wherever that is read, with a warning: as the block's own
+ * `git-credential` prop on a block that has one, else as an `envFrom`
+ * source. A block that has both is a configuration error.
  */
-const GIT_CREDENTIAL_ALIAS = "githubAuthId"
+const GIT_AUTH_ID_ALIAS = "githubAuthId"
+const GIT_AUTH_ID = "gitAuthId"
 
 type SharedKey = keyof typeof SharedProps.fields
 const SHARED_KEYS: ReadonlySet<string> = new Set(Object.keys(SharedProps.fields))
@@ -646,6 +649,8 @@ class Parse {
     const credentialProp = Object.entries(block.references).find(
       ([, entry]) => entry === "git-credential",
     )?.[0]
+    // The name `githubAuthId` is read as on this block, if any.
+    const gitAuthName = credentialProp ?? (takes(block, "envFrom") ? GIT_AUTH_ID : undefined)
 
     const shared: Record<string, PropValue> = {}
     const aliases: Array<[string, Written]> = []
@@ -657,7 +662,20 @@ class Parse {
       const ownsKey = key !== childrenProp && (own === undefined ? !isShared(key) : own.has(key))
       // A shared prop the block has its own of is a shared one too, as Admonition's `description`.
       if (isShared(key) && (ownsKey || takes(block, key))) shared[key] = prop.value
-      else if (key === GIT_CREDENTIAL_ALIAS && !ownsKey && credentialProp !== undefined) {
+      else if (
+        key === GIT_AUTH_ID_ALIAS &&
+        !ownsKey &&
+        gitAuthName !== undefined &&
+        written.has(gitAuthName)
+      ) {
+        // As for an envFrom that names a block twice, which of the two counts would be unsaid.
+        this.error(
+          "badProp",
+          `\`${key}\` is the old name of \`${gitAuthName}\`, and the block has both. Write only \`${gitAuthName}\`.`,
+          prop.span,
+          { block: where, prop: key, index, expected: `only \`${gitAuthName}\`` },
+        )
+      } else if (key === GIT_AUTH_ID_ALIAS && !ownsKey && credentialProp !== undefined) {
         credentialAlias = prop
       } else if (ENV_FROM_ALIASES.has(key) && !ownsKey && takes(block, "envFrom")) {
         aliases.push([key, prop])
@@ -746,7 +764,7 @@ class Parse {
         if (named === undefined) continue
         // Read from `githubAuthId`: the edge names the prop the author wrote.
         const alias = prop === credentialProp && !written.has(prop) ? credentialAlias : undefined
-        const as = alias === undefined ? prop : GIT_CREDENTIAL_ALIAS
+        const as = alias === undefined ? prop : GIT_AUTH_ID_ALIAS
         this.refer(index, as, named.capability, alias ?? written.get(prop), named.ids, span)
       }
     }
@@ -999,7 +1017,7 @@ class Parse {
     return true
   }
 
-  /** `githubAuthId` read as the block's `git-credential` prop, unless that prop is written too. */
+  /** `githubAuthId` read as the block's `git-credential` prop, which is not written. */
   private credentialAlias(
     alias: Written,
     prop: string,
@@ -1010,11 +1028,11 @@ class Parse {
     if (typeof alias.value !== "string" || Option.isNone(blockIdOf(alias.value))) {
       this.error(
         "badProp",
-        `\`${GIT_CREDENTIAL_ALIAS}\` must be a block id, such as ${prop}="git-auth".`,
+        `\`${GIT_AUTH_ID_ALIAS}\` must be a block id, such as ${prop}="git-auth".`,
         alias.span,
         {
           block: where,
-          prop: GIT_CREDENTIAL_ALIAS,
+          prop: GIT_AUTH_ID_ALIAS,
           index,
           expected: "a block id",
           received: kindOf(alias.value),
@@ -1022,23 +1040,13 @@ class Parse {
       )
       return
     }
-    if (input[prop] !== undefined) {
-      this.warn(
-        "deprecatedProp",
-        `\`${GIT_CREDENTIAL_ALIAS}\` is ignored: \`${prop}\` replaces it, and is set.`,
-        alias.span,
-        where,
-        GIT_CREDENTIAL_ALIAS,
-      )
-      return
-    }
     input[prop] = alias.value
     this.warn(
       "deprecatedProp",
-      `\`${GIT_CREDENTIAL_ALIAS}\` still works, and \`${prop}\` replaces it: ${prop}="${alias.value}" names the same block.`,
+      `\`${GIT_AUTH_ID_ALIAS}\` still works as \`${prop}\`, its generic name: ${prop}="${alias.value}" names the same block.`,
       alias.span,
       where,
-      GIT_CREDENTIAL_ALIAS,
+      GIT_AUTH_ID_ALIAS,
       `${prop}="${alias.value}"`,
     )
   }
@@ -1187,7 +1195,8 @@ class Parse {
       const named = prop.value
       const id = typeof named === "string" ? blockIdOf(named) : Option.none<BlockId>()
       if (typeof named !== "string" || Option.isNone(id)) {
-        this.error("badProp", `\`${key}\` must be a block id, such as ${key}="aws".`, prop.span, {
+        const example = key === GIT_AUTH_ID_ALIAS ? `${GIT_AUTH_ID}="git-auth"` : `${key}="aws"`
+        this.error("badProp", `\`${key}\` must be a block id, such as ${example}.`, prop.span, {
           block: where,
           prop: key,
           index,
@@ -1215,9 +1224,13 @@ class Parse {
     ].map((key) => `\`${key}\``)
     const inPlaceOf = replaced.length > 1 ? `, in place of ${andList(replaced)},` : ""
     for (const [key, prop] of read) {
+      const works =
+        key === GIT_AUTH_ID_ALIAS
+          ? `\`${key}\` still works as \`${GIT_AUTH_ID}\`, its generic name, and \`envFrom\` replaces both`
+          : `\`${key}\` still works, and \`envFrom\` replaces it`
       this.warn(
         "deprecatedProp",
-        `\`${key}\` still works, and \`envFrom\` replaces it: ${suggestion}${inPlaceOf} passes the same variables.`,
+        `${works}: ${suggestion}${inPlaceOf} passes the same variables.`,
         prop.span,
         where,
         key,

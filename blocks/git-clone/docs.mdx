@@ -183,7 +183,7 @@ For a local checkout, the block first reads the config git finds in the folder, 
 
 #### Deprecated props
 
-`githubAuthId` (string) is read as `gitAuthId`, and Runbooks shows a warning that names the `gitAuthId` to write instead. With both set, Runbooks warns that `githubAuthId` is ignored, and uses `gitAuthId`.
+`githubAuthId` (string), the old name of `gitAuthId`, is read as it, and Runbooks shows a warning that names the `gitAuthId` to write instead. A block that has both is a configuration error.
 
 ## Instruction mode
 
@@ -196,6 +196,7 @@ In a [runbook test](/authoring/testing/), a `<GitClone>` runs as in the app, wit
 ## What changed
 
 - The block needs a `title`. Before, it defaulted to "Clone Repository".
+- A block that has both `githubAuthId` and `gitAuthId` is a configuration error. Before, the block read both.
 - The clone's settings are a form: the user edits **Ref**, **Repo Path** and **Local Path** in **Additional Settings** and clicks **Clone**. **Delete & Clone** is the **Replace Existing** field. On the local source the same button says **Use This Repo**, as before.
 - After a run, the block offers **Clone** (or **Use This Repo**) and **Reset**. **Clone** runs it again at once, so a clone into the folder it made fails unless **Replace Existing** is set. **Reset** starts the block over: the blocks that read its outputs or its repository wait for it again, and the folder stays. Before, the block offered one button, **Clone again**, or **Stop using this repo** on the local source, which started it over as **Reset** does.
 - A local checkout must be in the session's working folder, named relative to it. Before, `prefilledRepoDir` and the folder picker took any folder, an absolute path included.

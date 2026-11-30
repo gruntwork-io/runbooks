@@ -1335,16 +1335,16 @@ describe("parseRunbook", () => {
 
     it("names, at each *AuthId of a block, the one envFrom that replaces them all", () => {
       const doc = parsed(
-        '<Run id="a" command="ls" awsAuthId="cloud" githubAuthId="gh" gitAuthId="gh" />\n\n<CloudLogin id="cloud" />\n\n<GitHubLogin id="gh" />',
+        '<Run id="a" command="ls" awsAuthId="cloud" githubAuthId="gh" />\n\n<CloudLogin id="cloud" />\n\n<GitHubLogin id="gh" />',
       )
       expect(doc.warnings.map((w) => [w.location.prop, w.suggestion])).toEqual([
         ["awsAuthId", 'envFrom={["cloud", "gh"]}'],
         ["githubAuthId", 'envFrom={["cloud", "gh"]}'],
-        ["gitAuthId", 'envFrom={["cloud", "gh"]}'],
       ])
-      expect(doc.warnings[1]?.message).toBe(
-        '`githubAuthId` still works, and `envFrom` replaces it: envFrom={["cloud", "gh"]}, in place of `awsAuthId`, `githubAuthId` and `gitAuthId`, passes the same variables.',
-      )
+      expect(doc.warnings.map((w) => w.message)).toEqual([
+        '`awsAuthId` still works, and `envFrom` replaces it: envFrom={["cloud", "gh"]}, in place of `awsAuthId` and `githubAuthId`, passes the same variables.',
+        '`githubAuthId` still works as `gitAuthId`, its generic name, and `envFrom` replaces both: envFrom={["cloud", "gh"]}, in place of `awsAuthId` and `githubAuthId`, passes the same variables.',
+      ])
       // Each id as the author wrote it, envFrom's spelling first.
       const spelled = parsed(
         '<Run id="a" command="ls" envFrom="git_auth" githubAuthId="git-auth" googleAuthId="g-cloud" />\n\n<GitLogin id="git-auth" />\n\n<GoogleLogin id="g-cloud" />',
@@ -1364,14 +1364,20 @@ describe("parseRunbook", () => {
 
     // Today's Command and Check take all five (src/domain/exec/authEnv.ts).
     it("reads each of the five *AuthId props as an envFrom source, with a warning that names the envFrom to write", () => {
+      const replaces = (key: string) =>
+        `\`${key}\` still works, and \`envFrom\` replaces it: envFrom={["login"]} passes the same variables.`
       const kinds = [
-        ["awsAuthId", "CloudLogin"],
-        ["googleAuthId", "GoogleLogin"],
-        ["azureAuthId", "AzureLogin"],
-        ["githubAuthId", "GitHubLogin"],
-        ["gitAuthId", "GitLogin"],
+        ["awsAuthId", "CloudLogin", replaces("awsAuthId")],
+        ["googleAuthId", "GoogleLogin", replaces("googleAuthId")],
+        ["azureAuthId", "AzureLogin", replaces("azureAuthId")],
+        [
+          "githubAuthId",
+          "GitHubLogin",
+          '`githubAuthId` still works as `gitAuthId`, its generic name, and `envFrom` replaces both: envFrom={["login"]} passes the same variables.',
+        ],
+        ["gitAuthId", "GitLogin", replaces("gitAuthId")],
       ] as const
-      for (const [key, tag] of kinds) {
+      for (const [key, tag, message] of kinds) {
         const doc = parsed(`<Run id="a" command="ls" ${key}="login" />\n\n<${tag} id="login" />`)
         expect(doc.blocks[0]?.shared.envFrom).toEqual([id("login")])
         expect(doc.edges.map((e) => [e.from, e.to, e.source])).toEqual([
@@ -1380,15 +1386,68 @@ describe("parseRunbook", () => {
         expect(doc.warnings.map((w) => [w.code, w.location.prop, w.suggestion])).toEqual([
           ["deprecatedProp", key, 'envFrom={["login"]}'],
         ])
-        expect(doc.warnings[0]?.message).toBe(
-          `\`${key}\` still works, and \`envFrom\` replaces it: envFrom={["login"]} passes the same variables.`,
-        )
+        expect(doc.warnings[0]?.message).toBe(message)
       }
     })
 
-    it("adds no second source for an *AuthId that names a block envFrom or another *AuthId names", () => {
+    // The human's ruling of 2026-11-30: `githubAuthId` is the old name of `gitAuthId`, so it names any git sign-in.
+    it("reads githubAuthId as gitAuthId, its old name, on a block that takes envFrom", () => {
       const doc = parsed(
-        '<Run id="a" command="ls" envFrom={["one", "two"]} githubAuthId="one" gitAuthId="one" />\n\n<GitLogin id="one" />\n\n<GitHubLogin id="two" />',
+        '<Run id="a" command="ls" githubAuthId="git-auth" />\n\n<GitLogin id="git-auth" />',
+      )
+      expect(doc.blocks.flatMap((b) => b.errors)).toEqual([])
+      expect(doc.blocks[0]?.shared.envFrom).toEqual([id("git_auth")])
+      expect(doc.warnings.map((w) => [w.code, w.location.prop, w.suggestion])).toEqual([
+        ["deprecatedProp", "githubAuthId", 'envFrom={["git-auth"]}'],
+      ])
+      // An example in its error writes the new name.
+      expect(errors('<Run id="a" command="ls" githubAuthId={3} />').map((e) => e.message)).toEqual([
+        '`githubAuthId` must be a block id, such as gitAuthId="git-auth".',
+      ])
+    })
+
+    // Like an envFrom that names a block twice: which block the run reads is unsaid.
+    it("refuses a block that has both githubAuthId and gitAuthId, saying to write only gitAuthId", () => {
+      const message =
+        "`githubAuthId` is the old name of `gitAuthId`, and the block has both. Write only `gitAuthId`."
+      for (const both of [
+        '<Run id="a" command="ls" githubAuthId="gh" gitAuthId="git" />',
+        '<Run id="a" command="ls" gitAuthId="gh" githubAuthId="gh" />',
+        '<Clone id="a" url="https://example.com/r.git" githubAuthId="gh" gitAuthId="git" />',
+      ]) {
+        const source = `${both}\n\n<GitHubLogin id="gh" />\n\n<GitLogin id="git" />`
+        const found = errors(source)
+        expect(found.map((e) => [e.code, e.location.prop, e.message, e.expected])).toEqual([
+          ["badProp", "githubAuthId", message, "only `gitAuthId`"],
+        ])
+        expect(source.split("\n")[0]?.indexOf("githubAuthId")).toBe(
+          (found[0]?.location.span.start.column ?? 0) - 1,
+        )
+      }
+      // The block reads gitAuthId alone: the old name gives no source, edge or warning.
+      const run = parse(
+        '<Run id="a" command="ls" githubAuthId="gh" gitAuthId="git" />\n\n<GitHubLogin id="gh" />\n\n<GitLogin id="git" />',
+      )
+      const doc = run._tag === "Parsed" ? run.document : undefined
+      expect(doc?.blocks[0]?.shared.envFrom).toEqual([id("git")])
+      expect(doc?.edges.map((e) => [e.to, e.source])).toEqual([
+        [2, { _tag: "Prop", prop: "gitAuthId", capability: "env" }],
+      ])
+      expect(doc?.warnings.map((w) => w.location.prop)).toEqual(["gitAuthId"])
+      const clone = parse(
+        '<Clone id="a" url="https://example.com/r.git" githubAuthId="gh" gitAuthId="git" />\n\n<GitHubLogin id="gh" />\n\n<GitLogin id="git" />',
+      )
+      const cloned = clone._tag === "Parsed" ? clone.document : undefined
+      expect(cloned?.blocks[0]?.props).toMatchObject({ gitAuthId: "git" })
+      expect(cloned?.edges.map((e) => [e.to, e.source])).toEqual([
+        [2, { _tag: "Prop", prop: "gitAuthId", capability: "git-credential" }],
+      ])
+      expect(cloned?.warnings).toEqual([])
+    })
+
+    it("adds no second source for an *AuthId that names a block envFrom names", () => {
+      const doc = parsed(
+        '<Run id="a" command="ls" envFrom={["one", "two"]} gitAuthId="one" />\n\n<GitLogin id="one" />\n\n<GitHubLogin id="two" />',
       )
       expect(doc.blocks.flatMap((b) => b.errors)).toEqual([])
       expect(doc.blocks[0]?.shared.envFrom).toEqual([id("one"), id("two")])
@@ -1468,7 +1527,7 @@ describe("parseRunbook", () => {
       ).toEqual([])
     })
 
-    it("reads githubAuthId as the block's git-credential prop, with a warning", () => {
+    it("reads githubAuthId as the block's git-credential prop, gitAuthId, with a warning", () => {
       const doc = parsed(
         '<Clone id="g" url="https://example.com/r.git" githubAuthId="gh" />\n\n<GitHubLogin id="gh" />',
       )
@@ -1478,20 +1537,10 @@ describe("parseRunbook", () => {
         [
           "deprecatedProp",
           1,
-          '`githubAuthId` still works, and `gitAuthId` replaces it: gitAuthId="gh" names the same block.',
+          '`githubAuthId` still works as `gitAuthId`, its generic name: gitAuthId="gh" names the same block.',
         ],
       ])
       expect(doc.warnings[0]?.suggestion).toBe('gitAuthId="gh"')
-    })
-
-    it("keeps the block's own git-credential prop when githubAuthId is written too", () => {
-      const doc = parsed(
-        '<Clone id="g" url="https://example.com/r.git" githubAuthId="gh" gitAuthId="git" />\n\n<GitHubLogin id="gh" />\n\n<GitLogin id="git" />',
-      )
-      expect(doc.blocks[0]?.props).toMatchObject({ gitAuthId: "git" })
-      expect(brief(doc.warnings)).toEqual([
-        ["deprecatedProp", 1, "`githubAuthId` is ignored: `gitAuthId` replaces it, and is set."],
-      ])
     })
 
     it("leaves an *AuthId prop to a block that has it as its own", () => {

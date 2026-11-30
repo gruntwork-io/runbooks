@@ -17,7 +17,13 @@ import {
 } from "@runbooks/core/test-utils/TestLayer"
 import { makeRecordingSpawner } from "@runbooks/core/test-utils/TestSpawner"
 import { TOY_REGISTRY } from "@runbooks/core/test-utils/toyRegistry"
-import { formOf, gitPullRequest, type GitPullRequestProps, instructionOf } from "./block.ts"
+import {
+  formOf,
+  gitHubPullRequest,
+  gitPullRequest,
+  type GitPullRequestProps,
+  instructionOf,
+} from "./block.ts"
 import { branchProblem } from "./branch.ts"
 import { runPullRequest } from "./run.ts"
 
@@ -66,16 +72,36 @@ describe("GitPullRequest's props", () => {
     expect(withProvider("bitbucket")).not.toEqual([])
   })
 
-  it("names a git credential with gitAuthId, and reads githubAuthId as it", () => {
-    const parsed = parse(
-      `<GitLogin id="gh" />\n\n${CLONE}<GitPullRequest id="pr" title="Open" repository="infra" githubAuthId="gh" />`,
-    )
-    expect(configErrors(parsed)).toEqual([])
-    expect(parsed._tag === "Parsed" ? parsed.document.warnings.map((w) => w.message) : []).toEqual([
-      expect.stringContaining(
-        '`githubAuthId` still works, and `gitAuthId` replaces it: gitAuthId="gh"',
-      ),
-    ])
+  it("names a git credential with gitAuthId, reads githubAuthId, its old name, as it, and refuses both, GitHubPullRequest too", () => {
+    const registry = { ...REGISTRY, GitHubPullRequest: gitHubPullRequest }
+    for (const tag of ["GitPullRequest", "GitHubPullRequest"]) {
+      const request = (props: string) =>
+        parseRunbook(
+          `<GitLogin id="gh" />\n\n<GitLogin id="git" />\n\n${CLONE}<${tag} id="pr" title="Open" repository="infra" ${props} />`,
+          registry,
+          { file: RUNBOOK, appVersion: "0.31.0" },
+        )
+      const warnings = (parsed: ReturnType<typeof request>) =>
+        parsed._tag === "Parsed" ? parsed.document.warnings.map((w) => w.message) : []
+      const named = request('gitAuthId="gh"')
+      expect(configErrors(named), tag).toEqual([])
+      expect(warnings(named), tag).toEqual([])
+      const old = request('githubAuthId="gh"')
+      expect(configErrors(old), tag).toEqual([])
+      expect(old._tag === "Parsed" ? old.document.blocks[3]?.props : undefined).toMatchObject({
+        gitAuthId: "gh",
+      })
+      expect(warnings(old), tag).toEqual([
+        '`githubAuthId` still works as `gitAuthId`, its generic name: gitAuthId="gh" names the same block.',
+      ])
+      expect(
+        configErrors(request('githubAuthId="gh" gitAuthId="git"')).map((e) => [
+          e.code,
+          e.location.prop,
+        ]),
+        tag,
+      ).toEqual([["badProp", "githubAuthId"]])
+    }
     expect(
       errorsOf(
         `${CLONE}<GitPullRequest id="pr" title="Open" repository="infra" gitAuthId="nobody" />`,

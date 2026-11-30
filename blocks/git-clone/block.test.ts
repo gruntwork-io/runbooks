@@ -386,16 +386,30 @@ describe("GitClone's props", () => {
     ).toEqual([])
   })
 
-  it("names a git credential with gitAuthId, and reads githubAuthId as it", () => {
-    const parsed = parse(
-      '<GitLogin id="gh" />\n\n<GitClone id="c" title="Clone" githubAuthId="gh" />',
-    )
-    expect(configErrors(parsed)).toEqual([])
-    expect(parsed._tag === "Parsed" ? parsed.document.warnings.map((w) => w.message) : []).toEqual([
-      expect.stringContaining(
-        '`githubAuthId` still works, and `gitAuthId` replaces it: gitAuthId="gh"',
-      ),
+  it("names a git credential with gitAuthId, reads githubAuthId, its old name, as it, and refuses both", () => {
+    const clone = (props: string) =>
+      parse(
+        `<GitLogin id="gh" />\n\n<GitLogin id="git" />\n\n<GitClone id="c" title="Clone" ${props} />`,
+      )
+    const warnings = (parsed: ReturnType<typeof parse>) =>
+      parsed._tag === "Parsed" ? parsed.document.warnings.map((w) => w.message) : []
+    const named = clone('gitAuthId="gh"')
+    expect(configErrors(named)).toEqual([])
+    expect(warnings(named)).toEqual([])
+    const old = clone('githubAuthId="gh"')
+    expect(configErrors(old)).toEqual([])
+    expect(old._tag === "Parsed" ? old.document.blocks[2]?.props : undefined).toMatchObject({
+      gitAuthId: "gh",
+    })
+    expect(warnings(old)).toEqual([
+      '`githubAuthId` still works as `gitAuthId`, its generic name: gitAuthId="gh" names the same block.',
     ])
+    expect(
+      configErrors(clone('githubAuthId="gh" gitAuthId="git"')).map((e) => [
+        e.code,
+        e.location.prop,
+      ]),
+    ).toEqual([["badProp", "githubAuthId"]])
     expect(errorsOf('<GitClone id="c" title="Clone" gitAuthId="nobody" />')).not.toEqual([])
   })
 
