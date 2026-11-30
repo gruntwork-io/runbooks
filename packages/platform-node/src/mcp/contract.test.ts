@@ -14,7 +14,9 @@ describe("the MCP tools' contract", () => {
     const expected = unary.filter((tag) => !personOnly.includes(tag))
     expect(Object.keys(TOOLS).sort()).toEqual(expected.sort())
     expectTypeOf<AgentCommand>().toEqualTypeOf<keyof typeof TOOLS>()
-    expectTypeOf<"Events" | "WatchSettings" | "TrustSession">().not.toExtend<AgentCommand>()
+    expectTypeOf<
+      "Events" | "WatchSettings" | "WatchAgentListener" | "TrustSession"
+    >().not.toExtend<AgentCommand>()
   })
 
   it("names the ten baseline tools as decision 12 does, and every other by its command in snake case", () => {

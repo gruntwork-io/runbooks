@@ -1332,6 +1332,24 @@ export const ChangeSettingsResult = Schema.Union([
 ])
 export type ChangeSettingsResult = typeof ChangeSettingsResult.Type
 
+/**
+ * Where agents reach the app over HTTP: its MCP listener, which listens
+ * while `Settings.agentAccess` is on. An engine with no listener, as the
+ * CLI's, is never listening.
+ */
+export const AgentListenerView = Schema.Union([
+  /** Nothing listens: agent access is off, or the listener has not started yet. */
+  Schema.TaggedStruct("NotListening", {}),
+  /**
+   * Agents reach the app at `url`, with the headers in `headersFile`, the
+   * bearer token among them, which a client's `headersHelper` reads.
+   */
+  Schema.TaggedStruct("Listening", { url: Schema.String, headersFile: Schema.String }),
+  /** Agent access is on, but the listener could not start (`reason`): another program holds the port. */
+  Schema.TaggedStruct("CannotListen", { reason: Schema.String }),
+])
+export type AgentListenerView = typeof AgentListenerView.Type
+
 // ---------------------------------------------------------------------------
 // Faults
 // ---------------------------------------------------------------------------
@@ -1857,6 +1875,16 @@ export class WatchSettings extends Rpc.make("WatchSettings", {
 }) {}
 
 /**
+ * Where agents reach the app now, then again after each change. A reader
+ * that falls behind gets the latest, not each one. Ends when the engine
+ * stops.
+ */
+export class WatchAgentListener extends Rpc.make("WatchAgentListener", {
+  success: AgentListenerView,
+  stream: true,
+}) {}
+
+/**
  * While agent access is off (`Settings.agentAccess`), every command an
  * agent sends is `Forbidden`, whatever the command: reads, streams and
  * settings too. Agent access is read as each command arrives, so a command
@@ -1893,6 +1921,7 @@ export const EngineProtocol = RpcGroup.make(
   GetSettings,
   ChangeSettings,
   WatchSettings,
+  WatchAgentListener,
 )
   // Each wraps the ones before it: CallerMiddleware runs first, and gives the next the caller.
   .middleware(AgentAccessMiddleware)
