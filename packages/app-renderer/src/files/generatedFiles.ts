@@ -3,13 +3,15 @@
  * engine's `GetGeneratedFiles` gave last. The window reads them when it
  * starts following the session, and again after a block may have written
  * the folder, as its files or the kind of its status change. It never reads
- * the disk itself.
+ * the disk itself. What the person reviewed goes to the engine
+ * (`ReviewGeneratedFiles`), and its marks go at once.
  */
 import { Effect } from "effect"
-import type { EngineClient, GeneratedFiles, SessionId } from "@runbooks/core/protocol"
+import type { EngineClient, GeneratedFiles, ReviewedFile, SessionId } from "@runbooks/core/protocol"
 import { catchUnlessInterrupted, failureLines } from "../defect.ts"
 import type { LiveStore } from "../live.ts"
 import { makeRereadStore, type RereadStore } from "./reread.ts"
+import { unmarked } from "./review.ts"
 
 /** What the panel has of the generated folder. */
 export type GeneratedRead =
@@ -44,10 +46,41 @@ export const readGenerated = (
     ),
   )
 
+export type GeneratedStore = RereadStore<GeneratedRead> & {
+  /**
+   * The person reviewed `files` as the panel showed them: their marks go
+   * now, the engine is told, and the files are read again, so a file that
+   * changed since keeps its mark. A review the engine doesn't take, it
+   * marks again on that read.
+   */
+  readonly review: (files: ReadonlyArray<ReviewedFile>) => void
+}
+
 /** The generated files of `session`, read again as `live` changes. */
 export const makeGeneratedStore = (
   engine: EngineClient,
   session: SessionId,
   live: LiveStore,
-): RereadStore<GeneratedRead> =>
-  makeRereadStore<GeneratedRead>({ _tag: "Reading" }, readGenerated(engine, session), live)
+): GeneratedStore => {
+  const store = makeRereadStore<GeneratedRead>(
+    { _tag: "Reading" },
+    readGenerated(engine, session),
+    live,
+  )
+  return {
+    get: store.get,
+    subscribe: store.subscribe,
+    start: store.start,
+    refresh: store.refresh,
+    review: (files) => {
+      if (files.length === 0) return
+      const read = store.get()
+      if (read._tag === "Read") store.set({ ...read, generated: unmarked(read.generated, files) })
+      Effect.runFork(
+        engine
+          .ReviewGeneratedFiles({ session, files })
+          .pipe(Effect.ignoreCause, Effect.andThen(Effect.sync(store.refresh))),
+      )
+    },
+  }
+}

@@ -1058,6 +1058,70 @@
   .files-card > .files-note {
     @apply m-0 px-3 py-2;
   }
+  /*
+   * A generated file changed since the person reviewed it, as the engine
+   * marks it (files/review.ts), as today's: the card's border, what its
+   * header says, and its changed lines; the tree's A, M, and a folder's dot.
+   */
+  .files-card[data-change="Added"] {
+    @apply border-success;
+  }
+  .files-card[data-change="Modified"] {
+    @apply border-warning;
+  }
+  .files-card-change {
+    @apply ml-auto flex shrink-0 items-center gap-2 font-sans;
+  }
+  .files-card-summary {
+    @apply font-medium;
+  }
+  .files-card-summary[data-change="Added"],
+  .files-card-summary > [data-count="added"] {
+    @apply text-success;
+  }
+  .files-card-summary[data-change="Modified"] {
+    @apply text-warning-foreground;
+  }
+  .files-card-summary > [data-count="removed"] {
+    @apply text-destructive;
+  }
+  .files-card-change > button,
+  .files-dismiss-all {
+    @apply flex cursor-pointer items-center gap-1 rounded border border-border px-1.5 py-0.5 text-xs font-normal text-muted-foreground hover:bg-accent hover:text-foreground [&>svg]:size-3;
+  }
+  .files-line {
+    @apply -mx-3 block min-h-[1lh] px-3;
+  }
+  .files-line[data-changed] {
+    @apply bg-success-muted;
+  }
+  .files-line[data-removed-before] {
+    @apply border-t-2 border-destructive;
+  }
+  .files-count:has(.files-changed) {
+    @apply flex items-center gap-1.5;
+  }
+  .files-changed {
+    @apply text-warning-foreground;
+  }
+  .files-dismiss-all {
+    @apply ml-auto;
+  }
+  .files-mark {
+    @apply ml-auto shrink-0 pl-1 font-mono text-xs font-semibold not-italic;
+  }
+  .files-mark[data-change="Added"] {
+    @apply text-success;
+  }
+  .files-mark[data-change="Modified"] {
+    @apply text-warning-foreground;
+  }
+  .files-dot {
+    @apply ml-auto inline-block size-1.5 shrink-0 rounded-full bg-warning;
+  }
+  .files-contexts > button > .files-dot {
+    @apply mb-0.5 ml-1.5 align-middle;
+  }
   /* Repository and Generated files, and a repository's tabs (files/repository.tsx), as today's. */
   .files-contexts {
     @apply mb-3 flex items-end gap-4 border-b border-border;

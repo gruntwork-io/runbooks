@@ -15,6 +15,7 @@ export function FileTree({
   onPick,
   icons,
   descriptions,
+  badges,
   dimmed,
 }: {
   /** The tree's name. */
@@ -30,6 +31,8 @@ export function FileTree({
   readonly icons?: ReadonlyMap<string, ReactNode>
   /** What a tree item's description says of it, by path. */
   readonly descriptions?: ReadonlyMap<string, string>
+  /** What shows after an item's name, by path: a generated file's review mark. */
+  readonly badges?: ReadonlyMap<string, ReactNode>
   /** The items shown dimmed, by path: what git ignores, as today's panel. */
   readonly dimmed?: ReadonlySet<string>
 }) {
@@ -70,6 +73,7 @@ export function FileTree({
             (icons?.get(node.path) ?? <FileIcon aria-hidden />)
           )}
           <span>{node.name}</span>
+          {badges?.get(node.path)}
         </li>
       ))}
     </ul>
