@@ -100,6 +100,26 @@
   .welcome-way p code {
     @apply rounded bg-accent px-1.5 py-0.5 font-mono text-[11px];
   }
+  /* The ways, with a gap between each, as today's grid has them. */
+  .welcome-ways {
+    @apply grid gap-4;
+  }
+  /* A way main runs, a button (system/welcomeWays.tsx), as today's. */
+  button.welcome-way {
+    @apply w-full cursor-pointer text-left transition-colors hover:border-info/40 hover:bg-info-muted;
+  }
+  .welcome-way-title {
+    @apply flex items-center gap-2 text-sm font-medium text-foreground;
+  }
+  .welcome-way-title > .welcome-way-mark {
+    @apply size-3.5 text-primary;
+  }
+  .welcome-way kbd {
+    @apply rounded bg-accent px-1.5 py-0.5 font-mono text-[10px];
+  }
+  .welcome-said {
+    @apply mt-2 px-1 text-xs text-destructive;
+  }
 
   /*
    * What the window says of the runbook, above its body: as today's

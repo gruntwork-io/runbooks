@@ -6,7 +6,9 @@
  * - Open Runbook… asks for a runbook file or folder in the OS's dialog,
  *   then opens it as a later launch does (`waitToOpen`), in place of the
  *   runbook the window shows: the engine opens it and closes the one shown
- *   before, and main reloads the page, which shows it.
+ *   before, and main reloads the page, which shows it. The welcome
+ *   screen's Open Runbook (the `openRunbook` app command) runs the same
+ *   `askToOpenRunbook`.
  * - Close Runbook closes the session the window shows, as the person,
  *   then reloads the page.
  * - An item with a window command sends it to the page, as the person
@@ -33,6 +35,29 @@ export interface ApplicationMenuOptions {
   readonly entries: ReadonlyArray<MenuEntry>
 }
 
+/**
+ * Asks for a runbook file or folder over `window`, and opens the one chosen
+ * as a later launch does, in place of the runbook the window shows.
+ */
+export const askToOpenRunbook =
+  ({ window, later, log }: Pick<ApplicationMenuOptions, "window" | "later" | "log">) =>
+  (): void =>
+    void dialog
+      .showOpenDialog(window, {
+        properties: ["openFile", "openDirectory"],
+        filters: [
+          { name: "Runbook files", extensions: ["mdx", "md"] },
+          { name: "All Files", extensions: ["*"] },
+        ],
+      })
+      .then(({ canceled, filePaths: [chosen] }) => {
+        if (!canceled && chosen !== undefined)
+          waitToOpen(later, { argument: chosen, startedIn: undefined, inPlace: true }, log)
+      })
+      .catch((error: unknown) =>
+        log(`Runbooks could not ask for a runbook to open: ${errorMessage(error)}`),
+      )
+
 /** Sets the menu, whose actions run until the scope closes. */
 export const serveApplicationMenu = (
   options: ApplicationMenuOptions,
@@ -53,22 +78,7 @@ export const serveApplicationMenu = (
           ),
         ),
       )
-    const openRunbook = () =>
-      void dialog
-        .showOpenDialog(window, {
-          properties: ["openFile", "openDirectory"],
-          filters: [
-            { name: "Runbook files", extensions: ["mdx", "md"] },
-            { name: "All Files", extensions: ["*"] },
-          ],
-        })
-        .then(({ canceled, filePaths: [chosen] }) => {
-          if (!canceled && chosen !== undefined)
-            waitToOpen(later, { argument: chosen, startedIn: undefined, inPlace: true }, log)
-        })
-        .catch((error: unknown) =>
-          log(`Runbooks could not ask for a runbook to open: ${errorMessage(error)}`),
-        )
+    const openRunbook = askToOpenRunbook({ window, later, log })
     const send = (command: WindowCommand) =>
       void run(
         client

@@ -16,5 +16,5 @@
     { "path": "../platform-node" },
     { "path": "../../blocks" }
   ],
-  "include": ["**/*.test.ts"]
+  "include": ["**/*.test.ts", "src/textImports.d.ts"]
 }

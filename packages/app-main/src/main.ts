@@ -122,7 +122,12 @@ import {
 import { PAGE_SCHEME } from "./schemes.ts"
 import { INSECURE_SESSION_KEY, insecureSessionKeyOn, safeStorageCipher } from "./sessionCipher.ts"
 import { serveAppCommands } from "./system/appCommands.ts"
-import { serveApplicationMenu } from "./system/applicationMenu.ts"
+import { askToOpenRunbook, serveApplicationMenu } from "./system/applicationMenu.ts"
+import {
+  cliMenu,
+  installCliWithDialog,
+  uninstallCliWithDialog,
+} from "./system/cliInstallDialogs.ts"
 import { chooseCustomCa, customCaMenu } from "./system/customCaChoice.ts"
 import { todaysUserDataFolder } from "./system/userData.ts"
 import { serveTheme, windowBackground } from "./system/theme.ts"
@@ -347,7 +352,25 @@ if (firstInstance)
       })
       openEmbedSessions()
       const appWindow = openWindow(devServer)
-      /** The custom CA the settings name, trusted; and the app commands the window sends, run. */
+      /** Installing and uninstalling the `runbooks` command, from the menu and the window alike. */
+      const cliDialogs = {
+        host: {
+          platform: process.platform,
+          execPath: process.execPath,
+          isPackaged: app.isPackaged,
+          env: process.env,
+        },
+        dialog,
+        log: (line: string) => console.error(line),
+      }
+      const cli = {
+        installCli: () => void installCliWithDialog(cliDialogs),
+        uninstallCli: () => void uninstallCliWithDialog(cliDialogs),
+      }
+      /**
+       * The custom CA the settings name, trusted; and the app commands the
+       * window sends, run with the menu's actions.
+       */
       const serveTrust = Effect.gen(function* () {
         yield* serveCustomCa(trust, (line) => console.warn(line))
         const run = yield* FiberSet.makeRuntimePromise<EngineServed | FileSystem>()
@@ -355,6 +378,12 @@ if (firstInstance)
           {
             chooseCustomCa: () =>
               void run(Effect.scoped(chooseCustomCa({ window: appWindow, dialog, trust }))),
+            openRunbook: askToOpenRunbook({
+              window: appWindow,
+              later: laterLaunches,
+              log: (line) => console.error(line),
+            }),
+            ...cli,
           },
           (line) => console.error(line),
         )
@@ -388,7 +417,7 @@ if (firstInstance)
                   later: laterLaunches,
                   openInBrowser,
                   log: (line) => console.error(line),
-                  entries: [...customCaMenu(process.platform)],
+                  entries: [...customCaMenu(process.platform), ...cliMenu(process.platform, cli)],
                 }),
               ),
               serveAgentAccess({
