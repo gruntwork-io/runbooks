@@ -1,6 +1,6 @@
 import { describe, it, expect, afterEach } from "bun:test"
 import { Effect } from "effect"
-import { GitLabHttpClientLive } from "./GitLabHttpClient.ts"
+import { GitLabHttpClientLive, makeGitLabHttpClient } from "./GitLabHttpClient.ts"
 import { GitLabClient } from "@runbooks/core/services/GitLabClient"
 import { GitLabApiError } from "@runbooks/core/errors"
 import { makeFakeFetch } from "../test-utils/FakeFetch.ts"
@@ -702,5 +702,44 @@ describe("GitLabHttpClient — repository browser", () => {
       `${SELF_HOSTED}/api/v4/projects/acme%2Fplatform%2Finfra/repository/branches`,
       `${SELF_HOSTED}/api/v4/projects/acme%2Fplatform%2Finfra/repository/tags`,
     ])
+  })
+})
+
+describe("GitLabHttpClient over a replaced origin resolver", () => {
+  it("sends an instance's requests where the resolver says, given the strictly parsed instance URL", async () => {
+    const asked: string[] = []
+    const client = makeGitLabHttpClient((baseUrl) => {
+      asked.push(baseUrl)
+      return "http://127.0.0.1:9/standin"
+    })
+    const urls: string[] = []
+    mockFetch((url) => {
+      urls.push(url)
+      return url.endsWith("/user")
+        ? json({ id: 1, username: "tanuki", name: "Tanuki" })
+        : json({ scopes: ["api"], expires_at: null })
+    })
+
+    const valid = await Effect.runPromise(client.validateToken("glpat-x", "GitLab.example.com"))
+    const bad = await Effect.runPromise(Effect.result(client.validateToken("glpat-x", "not a url")))
+
+    expect(valid.user.login).toBe("tanuki")
+    expect(asked).toEqual(["https://gitlab.example.com"])
+    expect(urls[0]).toBe("http://127.0.0.1:9/standin/api/v4/user")
+    expect(urls.every((url) => url.startsWith("http://127.0.0.1:9/standin/"))).toBe(true)
+    expect(bad._tag).toBe("Failure")
+  })
+
+  it("asks the resolver for gitlab.com when no instance is named", async () => {
+    const asked: string[] = []
+    const client = makeGitLabHttpClient((baseUrl) => {
+      asked.push(baseUrl)
+      return "http://127.0.0.1:9"
+    })
+    mockFetch(() => json({ id: 1, username: "tanuki" }))
+
+    await Effect.runPromise(client.validateToken("glpat-x"))
+
+    expect(asked[0]).toBe("https://gitlab.com")
   })
 })
