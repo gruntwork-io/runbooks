@@ -10,9 +10,9 @@
  * service, so safeStorage has only the key Chromium hardcodes, which the
  * app takes only when RUNBOOKS_TEST_INSECURE_SESSION_KEY=1 asks.
  *
- * The window does not say yet that a session was resumed, or what it could
- * not restore: today's SessionResumedNotice comes with phase 5's sessions
- * package, and today's electron/e2e/sessions.spec.ts with it.
+ * What the window says of a resumed session, and the Sessions dialog that
+ * switches between saved sessions, are sessions.spec.ts's, ported from
+ * today's electron/e2e/sessions.spec.ts.
  *
  * Runs against the build in app-out/: `just app-build` builds it first.
  */
