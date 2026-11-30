@@ -2,13 +2,15 @@
  * The system package's menu entries: the platform's standard items (the
  * app menu on macOS, editing, reload and zoom, the window's), File's Open
  * Runbook… and Close Runbook, Help's links, and the items the window runs,
- * View > Command Palette…, each with today's id and accelerator
- * (electron/main/menu.ts). What an item does in main comes in as
- * `SystemActions`; what it does in the engine is `closeShownSession`.
+ * Edit > Find…, Find Next and Find Previous and View > Command Palette…,
+ * each with today's id and accelerator (electron/main/menu.ts). What an
+ * item does in main comes in as `SystemActions`; what it does in the
+ * engine is `closeShownSession`.
  *
- * The window binds Cmd/Ctrl+K itself (packages/app-renderer/src/app.tsx),
- * so its item shows the key without registering it (`registerAccelerator`,
- * which only Linux and Windows read).
+ * The window binds Cmd/Ctrl+K, F and G itself (packages/app-renderer/src:
+ * app.tsx, find/commands.ts), so those items show the key without
+ * registering it (`registerAccelerator`, which only Linux and Windows
+ * read).
  *
  * Only `import type` from electron, so bun tests it.
  */
@@ -82,6 +84,34 @@ export function systemMenu(platform: NodeJS.Platform, actions: SystemActions): M
     { menu: "Edit", section: "clipboard", item: { role: "copy" } },
     { menu: "Edit", section: "clipboard", item: { role: "paste" } },
     { menu: "Edit", section: "select", item: { role: "selectAll" } },
+    {
+      menu: "Edit",
+      section: "find",
+      command: "find",
+      item: { id: "find", label: "Find…", accelerator: "CmdOrCtrl+F", registerAccelerator: false },
+    },
+    {
+      menu: "Edit",
+      section: "find",
+      command: "findNext",
+      item: {
+        id: "find-next",
+        label: "Find Next",
+        accelerator: "CmdOrCtrl+G",
+        registerAccelerator: false,
+      },
+    },
+    {
+      menu: "Edit",
+      section: "find",
+      command: "findPrevious",
+      item: {
+        id: "find-previous",
+        label: "Find Previous",
+        accelerator: "Shift+CmdOrCtrl+G",
+        registerAccelerator: false,
+      },
+    },
     {
       menu: "View",
       section: "palette",

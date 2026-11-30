@@ -171,6 +171,30 @@ describe("the system package's menu entries", () => {
       registered: false,
       command: "commandPalette",
     },
+    {
+      menu: "Edit",
+      label: "Find…",
+      id: "find",
+      accelerator: "CmdOrCtrl+F",
+      registered: false,
+      command: "find",
+    },
+    {
+      menu: "Edit",
+      label: "Find Next",
+      id: "find-next",
+      accelerator: "CmdOrCtrl+G",
+      registered: false,
+      command: "findNext",
+    },
+    {
+      menu: "Edit",
+      label: "Find Previous",
+      id: "find-previous",
+      accelerator: "Shift+CmdOrCtrl+G",
+      registered: false,
+      command: "findPrevious",
+    },
   ] as const
 
   it.each(WINDOW_ITEMS)(
@@ -206,6 +230,25 @@ describe("the system package's menu entries", () => {
       "role:resetZoom",
       "-",
       "role:togglefullscreen",
+    ])
+  })
+
+  it("has Edit's Find…, Find Next and Find Previous below Select All", () => {
+    expect(
+      shown(named(applicationMenu(systemMenu("linux", noActions), "Runbooks", noSend), "Edit")),
+    ).toEqual([
+      "role:undo",
+      "role:redo",
+      "-",
+      "role:cut",
+      "role:copy",
+      "role:paste",
+      "-",
+      "role:selectAll",
+      "-",
+      "Find…",
+      "Find Next",
+      "Find Previous",
     ])
   })
 })
