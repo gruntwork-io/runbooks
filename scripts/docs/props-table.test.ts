@@ -1,0 +1,418 @@
+import { describe, expect, it } from "bun:test"
+import { Effect, Option, Result, Schema, Stream } from "effect"
+import remarkGfm from "remark-gfm"
+import remarkMdx from "remark-mdx"
+import remarkParse from "remark-parse"
+import { unified } from "unified"
+import {
+  defineChooser,
+  defineCredential,
+  defineDisplay,
+  defineForm,
+  defineTask,
+} from "@runbooks/blocks-core/contract"
+import { SharedProps } from "@runbooks/core/document/document"
+import { toyFormSpec } from "@runbooks/core/test-utils/toyRegistry"
+import {
+  folderOf,
+  type PropRow,
+  propRows,
+  propsTable,
+  TABLE_END,
+  TABLE_START,
+  tableRegion,
+  writtenType,
+} from "./props-table.ts"
+
+/** A task that runs a process, as Command is: it takes `env` and `envFrom`, and the *AuthId names. */
+const deploy = defineTask({
+  name: "Deploy",
+  since: "0.1.0",
+  class: "task",
+  props: Schema.Struct({
+    script: Schema.String.annotate({ description: "The script it runs." }),
+    timeoutMs: Schema.optionalKey(
+      Schema.Int.check(Schema.isGreaterThan(0)).annotate({
+        description: "How long it may run, in milliseconds.",
+        default: 60000,
+      }),
+    ),
+    doneMessage: Schema.optionalKey(
+      Schema.String.annotate({ description: "What it says once done | in place of Done." }),
+    ),
+  }),
+  children: { kind: "markdown" },
+  references: {},
+  runbookFiles: () => [],
+  provides: ["run", "env"],
+  effects: ["process"],
+  outputs: () => ({}),
+  run: () => Stream.empty,
+  instruction: () => [],
+  plugins: [],
+  shown: { props: ["doneMessage"] },
+})
+
+/** A sign-in block, as AwsAuth is: a title of its own it must have, and a note it shows. */
+const signIn = defineCredential({
+  name: "SignIn",
+  since: "0.1.0",
+  class: "credential",
+  props: Schema.Struct({
+    title: Schema.String.annotate({ description: "Its heading, which it must have." }),
+    region: Schema.optionalKey(
+      Schema.String.annotate({ description: "The region it signs in to.", default: "us-east-1" }),
+    ),
+    tab: Schema.optionalKey(
+      Schema.Literals(["keys", "sso"]).annotate({ description: "The tab it opens on." }),
+    ),
+    note: Schema.optionalKey(Schema.String.annotate({ description: "A note it shows." })),
+  }),
+  children: { kind: "none" },
+  references: {},
+  runbookFiles: () => [],
+  provides: ["env"],
+  effects: ["network"],
+  scope: "cloud",
+  provider: "cloud",
+  envNames: ["CLOUD_TOKEN"],
+  outputs: () => ({}),
+  request: () => ({
+    detect: [],
+    pins: {},
+    requirements: [],
+    settings: {},
+    defaultMethod: Option.none(),
+    methodDefaults: {},
+  }),
+  instruction: () => [],
+  shown: { props: ["note"] },
+})
+
+const SRC = "The page it shows."
+const OUTPUTS = "The outputs the page sets."
+
+/** A page without outputs: a display block. */
+const pageShown = defineDisplay({
+  name: "Page",
+  since: "0.1.0",
+  class: "display",
+  props: Schema.Struct({
+    src: Schema.String.annotate({ description: SRC }),
+    outputs: Schema.optionalKey(
+      Schema.Unknown.check(
+        Schema.makeFilter((written) => (Array.isArray(written) ? undefined : "a list")),
+      ).annotate({ description: OUTPUTS }),
+    ),
+  }),
+  children: { kind: "none" },
+  references: {},
+  runbookFiles: () => [],
+  provides: [],
+  effects: [],
+})
+
+/** A page whose page sets its outputs: a form. */
+const pageAsked = defineForm({
+  name: "Page",
+  since: "0.1.0",
+  class: "form",
+  props: Schema.Struct({
+    src: Schema.String.annotate({ description: SRC }),
+    outputs: Schema.Array(Schema.String).annotate({ description: OUTPUTS }),
+  }),
+  children: { kind: "none" },
+  references: {},
+  runbookFiles: () => [],
+  provides: ["values"],
+  effects: [],
+  outputs: () => ({}),
+  fields: () => Effect.succeed(toyFormSpec([])),
+  plugins: [],
+})
+
+/** A chooser, as Iframe is: a page without outputs, a form whose page sets them. */
+const page = defineChooser({
+  name: "Page",
+  since: "0.1.0",
+  variants: [pageShown, pageAsked],
+  choose: (written) => (Array.isArray(written["outputs"]) ? pageAsked : pageShown),
+})
+
+const REGISTRY = {
+  Deploy: deploy,
+  SignIn: signIn,
+  Page: page,
+  Ship: { name: "Ship", since: "0.1.0", of: "Deploy", locked: { script: "ship.sh" } },
+}
+
+/** The rows `tag`'s table has, or the test fails with its problems. */
+const rowsOf = (registry: Parameters<typeof propRows>[0], tag: string): ReadonlyArray<PropRow> => {
+  const rows = propRows(registry, tag)
+  if (Result.isFailure(rows)) throw new Error(JSON.stringify(rows.failure))
+  return rows.success
+}
+
+const row = (rows: ReadonlyArray<PropRow>, name: string) => rows.find((r) => r.name === name)
+
+describe("propRows", () => {
+  it("lists a task's id and required props first, then its own props, the shared props it takes and the deprecated names it reads", () => {
+    const rows = rowsOf(REGISTRY, "Deploy")
+    expect(rows.map((r) => r.name)).toEqual([
+      "id",
+      "script",
+      "timeoutMs",
+      "doneMessage",
+      "title",
+      "description",
+      "autoCollapse",
+      "inputsId",
+      "dependsOn",
+      "envFrom",
+      "env",
+      "showWhenBlock",
+      "awsAuthId",
+      "googleAuthId",
+      "azureAuthId",
+      "githubAuthId",
+      "gitAuthId",
+    ])
+    expect(row(rows, "id")).toMatchObject({ type: "string", required: true, shown: false })
+    expect(row(rows, "script")).toEqual({
+      name: "script",
+      type: "string",
+      required: true,
+      default: undefined,
+      description: "The script it runs.",
+      shown: false,
+    })
+    expect(row(rows, "timeoutMs")).toMatchObject({
+      type: "number",
+      required: false,
+      default: "60000",
+      description: "How long it may run, in milliseconds.",
+    })
+    expect(row(rows, "doneMessage")).toMatchObject({ shown: true })
+    expect(row(rows, "env")).toMatchObject({
+      type: "{ [key: string]: string | number | boolean }",
+      required: false,
+      shown: false,
+    })
+    expect(row(rows, "envFrom")).toMatchObject({ type: "string | string[]" })
+    expect(row(rows, "title")).toMatchObject({ shown: true })
+    expect(row(rows, "autoCollapse")).toMatchObject({ type: "boolean", default: "false" })
+    expect(row(rows, "githubAuthId")).toMatchObject({
+      type: "string",
+      required: false,
+      description: expect.stringContaining("`envFrom`"),
+    })
+  })
+
+  it("lists a sign-in block's own title as required and shown, and no prop of a task's", () => {
+    const rows = rowsOf(REGISTRY, "SignIn")
+    expect(rows.map((r) => r.name)).toEqual([
+      "id",
+      "title",
+      "region",
+      "tab",
+      "note",
+      "description",
+      "autoCollapse",
+      "inputsId",
+    ])
+    expect(row(rows, "title")).toMatchObject({
+      required: true,
+      shown: true,
+      description: "Its heading, which it must have.",
+    })
+    expect(row(rows, "region")).toMatchObject({ default: '"us-east-1"', shown: false })
+    expect(row(rows, "tab")).toMatchObject({ type: '"keys" | "sso"', required: false })
+    expect(row(rows, "note")).toMatchObject({ shown: true })
+  })
+
+  it("merges a chooser's variants: a type from the variant that takes a value, required and shown only where every variant has it so", () => {
+    const rows = rowsOf(REGISTRY, "Page")
+    expect(rows.map((r) => r.name)).toEqual([
+      "src",
+      "id",
+      "outputs",
+      "title",
+      "inputsId",
+      "description",
+      "autoCollapse",
+    ])
+    expect(row(rows, "id")).toMatchObject({ required: false })
+    expect(row(rows, "src")).toMatchObject({ required: true, shown: false })
+    expect(row(rows, "outputs")).toMatchObject({
+      type: "string[]",
+      required: false,
+      description: OUTPUTS,
+    })
+  })
+
+  it("refuses an alias and an unknown tag: an alias's props are its block's", () => {
+    for (const tag of ["Ship", "Nope"])
+      expect(propRows(REGISTRY, tag)).toEqual(Result.fail([{ kind: "unknownTag", tag }]))
+  })
+
+  it("names each prop with no description, a description of two lines, a schema that takes any value, and variants that disagree, all at once", () => {
+    const bare = defineDisplay({
+      name: "Bare",
+      since: "0.1.0",
+      class: "display",
+      props: Schema.Struct({
+        plain: Schema.String,
+        lines: Schema.optionalKey(Schema.String.annotate({ description: "One.\nTwo." })),
+        anything: Schema.optionalKey(Schema.Unknown.annotate({ description: "Any value." })),
+      }),
+      children: { kind: "none" },
+      references: {},
+      runbookFiles: () => [],
+      provides: [],
+      effects: [],
+    })
+    const splitShown = { ...pageShown, name: "Split" }
+    const split = defineChooser({
+      name: "Split",
+      since: "0.1.0",
+      variants: [
+        splitShown,
+        {
+          ...pageAsked,
+          name: "Split",
+          props: Schema.Struct({
+            src: Schema.String.annotate({ description: "Another page." }),
+            outputs: Schema.Array(Schema.String).annotate({ description: OUTPUTS }),
+          }),
+        },
+      ],
+      choose: () => splitShown,
+    })
+    expect(propRows({ Bare: bare }, "Bare")).toEqual(
+      Result.fail([
+        { kind: "multilineDescription", tag: "Bare", prop: "lines" },
+        { kind: "noDescription", tag: "Bare", prop: "plain" },
+        { kind: "anyValue", tag: "Bare", prop: "anything" },
+      ]),
+    )
+    expect(propRows({ Split: split }, "Split")).toEqual(
+      Result.fail([{ kind: "variantsDisagree", tag: "Split", prop: "src", on: "description" }]),
+    )
+  })
+})
+
+describe("writtenType", () => {
+  const typeOf = (schema: Schema.Top) => writtenType(schema.ast).join(" | ")
+
+  it("says what an author writes, from the encoded side", () => {
+    expect(typeOf(Schema.Union([Schema.String, Schema.Array(Schema.String)]))).toBe(
+      "string | string[]",
+    )
+    expect(typeOf(Schema.Array(Schema.Literals(["a", "b"])))).toBe('("a" | "b")[]')
+    expect(typeOf(Schema.NonEmptyArray(Schema.String))).toBe("[string, ...string[]]")
+    expect(
+      typeOf(
+        Schema.Struct({ a: Schema.Boolean, "b-c": Schema.optionalKey(Schema.Literal(false)) }),
+      ),
+    ).toBe('{ a: boolean, "b-c"?: false }')
+    expect(typeOf(Schema.Record(Schema.String, Schema.Number))).toBe("{ [key: string]: number }")
+    expect(typeOf(Schema.NumberFromString)).toBe("string")
+    expect(typeOf(Schema.Unknown)).toBe("unknown")
+  })
+
+  it("reads a record that decodes to a struct, to refuse other keys, as the struct, each field as written", () => {
+    expect(typeOf(SharedProps.fields.showWhenBlock)).toBe(
+      '{ id: string, status: "success" | "warn" | "fail" | ("success" | "warn" | "fail")[] }',
+    )
+  })
+})
+
+describe("propsTable", () => {
+  /** The table `markdown` holds, as the docs site's MDX parser reads it: each row's cells' text. */
+  function parsedTable(markdown: string): {
+    readonly first: string
+    readonly last: string
+    readonly rows: ReadonlyArray<ReadonlyArray<string>>
+  } {
+    interface Node {
+      readonly type: string
+      readonly value?: string
+      readonly children?: ReadonlyArray<Node>
+    }
+    const tree = unified().use(remarkParse).use(remarkMdx).use(remarkGfm).parse(markdown) as Node
+    const text = (node: Node): string =>
+      node.value ?? (node.children ?? []).map((child) => text(child)).join("")
+    const nodes = tree.children ?? []
+    const table = nodes.find((node) => node.type === "table")
+    return {
+      first: nodes[0]?.type ?? "",
+      last: nodes.at(-1)?.type ?? "",
+      rows: (table?.children ?? []).map((tableRow) => (tableRow.children ?? []).map(text)),
+    }
+  }
+
+  it("is a table of six columns, a row a prop, between the markers, each cell's pipes kept", () => {
+    const rows = rowsOf(REGISTRY, "Deploy")
+    const markdown = propsTable(rows)
+    expect(markdown.startsWith(`${TABLE_START}\n`)).toBe(true)
+    expect(markdown.endsWith(`\n${TABLE_END}`)).toBe(true)
+    const table = parsedTable(markdown)
+    expect(table.first).toBe("mdxFlowExpression")
+    expect(table.last).toBe("mdxFlowExpression")
+    expect(table.rows[0]).toEqual(["Prop", "Type", "Required", "Default", "Shown", "Description"])
+    expect(table.rows.slice(1).map((cells) => cells[0])).toEqual(rows.map((r) => r.name))
+    expect(table.rows.find((cells) => cells[0] === "envFrom")).toEqual([
+      "envFrom",
+      "string | string[]",
+      "No",
+      "",
+      "No",
+      row(rows, "envFrom")!.description.replaceAll("`", ""),
+    ])
+    expect(table.rows.find((cells) => cells[0] === "timeoutMs")?.slice(1, 5)).toEqual([
+      "number",
+      "No",
+      "60000",
+      "No",
+    ])
+    expect(table.rows.find((cells) => cells[0] === "doneMessage")?.slice(4)).toEqual([
+      "Yes",
+      "What it says once done | in place of Done.",
+    ])
+  })
+})
+
+describe("tableRegion", () => {
+  const table = `${TABLE_START}\n\n| a |\n\n${TABLE_END}`
+
+  it("finds the table between the markers, and the page around it", () => {
+    expect(tableRegion(`# Deploy\n\n## Props\n\n${table}\n\n## Testing\n`)).toEqual({
+      kind: "found",
+      before: "# Deploy\n\n## Props\n\n",
+      table,
+      after: "\n\n## Testing\n",
+    })
+  })
+
+  it("finds none on a page without markers, and refuses markers out of order, missing one or twice", () => {
+    expect(tableRegion("# Deploy\n")).toEqual({ kind: "none" })
+    for (const written of [
+      `${TABLE_END}\n${TABLE_START}`,
+      `${TABLE_START}\n`,
+      `${TABLE_END}\n`,
+      `${table}\n${table}`,
+    ])
+      expect(tableRegion(written)).toEqual({ kind: "malformed" })
+  })
+})
+
+describe("folderOf", () => {
+  it("is the block's name in kebab case, as blocks/ names its folders", () => {
+    expect(["Command", "AwsAuth", "GitPullRequest", "TemplateInline"].map(folderOf)).toEqual([
+      "command",
+      "aws-auth",
+      "git-pull-request",
+      "template-inline",
+    ])
+  })
+})

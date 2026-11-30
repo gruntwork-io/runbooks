@@ -6,6 +6,7 @@
     { "path": "./tsconfig.src.json" },
     { "path": "./baseline" },
     { "path": "./scripts/plugins" },
+    { "path": "./scripts/docs" },
     { "path": "./blocks/core" },
     { "path": "./blocks" },
     { "path": "./packages/ui" },

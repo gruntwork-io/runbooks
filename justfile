@@ -343,6 +343,16 @@ test-runbooks: build compile-test-cli
 test-docs:
     cd docs && mise x bun -- bun install --frozen-lockfile && mise x bun -- bun run spellcheck && mise x bun -- bun run build && mise x bun -- bun run linkcheck
 
+# Write each block's props table into its docs page, blocks/<folder>/docs.mdx,
+# between the page's table markers: one row for each prop the parser takes on
+# the block's tag, with its type, whether it is required, its default and its
+# description, all from the block's schema. Run it after changing a block's
+# props. Exits 1, naming each prop with no description, and writes nothing.
+#
+# Write each block's props table into its docs page
+props-tables:
+    mise x bun -- bun scripts/docs/write-props-tables.ts
+
 # --- Code Quality ---
 
 # Lint with oxlint
