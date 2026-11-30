@@ -9,8 +9,7 @@ import {
   isGitHubEnterpriseHost,
   githubWebBase,
   githubApiBase,
-  githubDeviceCodeUrl,
-  githubAccessTokenUrl,
+  githubEndpoints,
   isGitHubHost,
 } from "./github-host.ts"
 
@@ -172,19 +171,22 @@ describe("URL builders", () => {
     expect(githubWebBase("ghes.example.com:8443")).toBe("https://ghes.example.com:8443")
   })
 
-  it("device-flow endpoints live on the web origin for every kind", () => {
-    expect(githubDeviceCodeUrl("github.com")).toBe("https://github.com/login/device/code")
-    expect(githubAccessTokenUrl("github.com")).toBe("https://github.com/login/oauth/access_token")
-    expect(githubDeviceCodeUrl("acme.ghe.com")).toBe("https://acme.ghe.com/login/device/code")
-    expect(githubAccessTokenUrl("acme.ghe.com")).toBe(
-      "https://acme.ghe.com/login/oauth/access_token",
-    )
-    expect(githubDeviceCodeUrl("ghes.example.com:8443")).toBe(
-      "https://ghes.example.com:8443/login/device/code",
-    )
-    expect(githubAccessTokenUrl("ghes.example.com")).toBe(
-      "https://ghes.example.com/login/oauth/access_token",
-    )
+  it("githubEndpoints names a host's web origin and API base apart, per kind", () => {
+    expect(githubEndpoints("github.com")).toEqual({
+      host: "github.com",
+      web: "https://github.com",
+      api: "https://api.github.com",
+    })
+    expect(githubEndpoints("acme.ghe.com")).toEqual({
+      host: "acme.ghe.com",
+      web: "https://acme.ghe.com",
+      api: "https://api.acme.ghe.com",
+    })
+    expect(githubEndpoints("ghes.example.com:8443")).toEqual({
+      host: "ghes.example.com:8443",
+      web: "https://ghes.example.com:8443",
+      api: "https://ghes.example.com:8443/api/v3",
+    })
   })
 })
 

@@ -19,10 +19,9 @@ import { errorMessage } from "@runbooks/core/errors/message"
 import { classifyTlsError } from "@runbooks/core/domain/tls/system-ca"
 import {
   DEFAULT_GITHUB_HOST,
-  githubAccessTokenUrl,
-  githubApiBase,
-  githubDeviceCodeUrl,
+  githubEndpoints,
   tryNormalizeGitHubHost,
+  type GitHubEndpoints,
 } from "@runbooks/core/domain/git/github-host"
 
 /**
@@ -42,13 +41,6 @@ function resolveHost(host?: string): string {
   }
   return normalized
 }
-
-/**
- * The REST API base for the caller's `host` (see resolveHost). Each API method
- * binds it to a local `API_BASE` first thing, so its request URLs read the
- * same as they did when the base was a github.com-only module constant.
- */
-const apiBaseFor = (host?: string): string => githubApiBase(resolveHost(host))
 
 // status 0 = no HTTP response; `kind` carries the transport classification.
 const toGitHubApiError = (err: unknown): GitHubApiError =>
@@ -170,274 +162,292 @@ async function validateUserToken(token: string, apiBase: string): Promise<GitHub
   }
 }
 
-const impl: GitHubClientShape = {
-  validateToken: (token: string, host?: string) =>
-    Effect.tryPromise({
-      try: async (): Promise<GitHubTokenValidation> =>
-        token.startsWith("ghs_")
-          ? validateInstallationToken(token, apiBaseFor(host))
-          : validateUserToken(token, apiBaseFor(host)),
-      catch: toGitHubApiError,
-    }),
+/**
+ * The client, reaching each host where `endpointsFor` says: its API base
+ * for API calls, its web origin for the device flow. The live layer uses
+ * `githubEndpoints` (https, per host kind); a test's stand-in names its own
+ * origins. The resolver is given the strictly parsed host (see resolveHost),
+ * github.com when the caller names none.
+ */
+export const makeGitHubHttpClient = (
+  endpointsFor: (host: string) => GitHubEndpoints = githubEndpoints,
+): GitHubClientShape => {
+  /**
+   * The REST API base for the caller's `host`. Each API method binds it to a
+   * local `API_BASE` first thing, so its request URLs read the same as they
+   * did when the base was a github.com-only module constant.
+   */
+  const apiBaseFor = (host?: string): string => endpointsFor(resolveHost(host)).api
+  const webOriginFor = (host?: string): string => endpointsFor(resolveHost(host)).web
+  return {
+    validateToken: (token: string, host?: string) =>
+      Effect.tryPromise({
+        try: async (): Promise<GitHubTokenValidation> =>
+          token.startsWith("ghs_")
+            ? validateInstallationToken(token, apiBaseFor(host))
+            : validateUserToken(token, apiBaseFor(host)),
+        catch: toGitHubApiError,
+      }),
 
-  startOAuthDeviceFlow: (clientId: string, scopes: string[], host?: string) =>
-    Effect.tryPromise({
-      try: async (): Promise<DeviceFlowStart> => {
-        const resp = await fetch(githubDeviceCodeUrl(resolveHost(host)), {
-          method: "POST",
-          headers: {
-            Accept: "application/json",
-            "Content-Type": "application/json",
-          },
-          body: JSON.stringify({
-            client_id: clientId,
-            scope: scopes.join(" "),
-          }),
-        })
-        await assertOk(resp)
-        const data = (await resp.json()) as {
-          device_code: string
-          user_code: string
-          verification_uri: string
-          interval: number
-          expires_in?: number
-        }
-        return {
-          deviceCode: data.device_code,
-          userCode: data.user_code,
-          verificationUri: data.verification_uri,
-          interval: data.interval,
-          expiresIn: data.expires_in ?? 900,
-        }
-      },
-      catch: toGitHubApiError,
-    }),
+    startOAuthDeviceFlow: (clientId: string, scopes: string[], host?: string) =>
+      Effect.tryPromise({
+        try: async (): Promise<DeviceFlowStart> => {
+          const resp = await fetch(`${webOriginFor(host)}/login/device/code`, {
+            method: "POST",
+            headers: {
+              Accept: "application/json",
+              "Content-Type": "application/json",
+            },
+            body: JSON.stringify({
+              client_id: clientId,
+              scope: scopes.join(" "),
+            }),
+          })
+          await assertOk(resp)
+          const data = (await resp.json()) as {
+            device_code: string
+            user_code: string
+            verification_uri: string
+            interval: number
+            expires_in?: number
+          }
+          return {
+            deviceCode: data.device_code,
+            userCode: data.user_code,
+            verificationUri: data.verification_uri,
+            interval: data.interval,
+            expiresIn: data.expires_in ?? 900,
+          }
+        },
+        catch: toGitHubApiError,
+      }),
 
-  pollOAuthToken: (clientId: string, deviceCode: string, host?: string) =>
-    Effect.tryPromise({
-      try: async (): Promise<OAuthPollResult> => {
-        const resp = await fetch(githubAccessTokenUrl(resolveHost(host)), {
-          method: "POST",
-          headers: {
-            Accept: "application/json",
-            "Content-Type": "application/json",
-          },
-          body: JSON.stringify({
-            client_id: clientId,
-            device_code: deviceCode,
-            grant_type: "urn:ietf:params:oauth:grant-type:device_code",
-          }),
-        })
-        await assertOk(resp)
-        const data = (await resp.json()) as {
-          access_token?: string
-          error?: string
-          interval?: number
-        }
-        switch (data.error) {
-          case "authorization_pending":
-            return { _tag: "Pending" }
-          case "slow_down":
-            return data.interval === undefined
-              ? { _tag: "SlowDown" }
-              : { _tag: "SlowDown", interval: data.interval }
-          case "access_denied":
-            return { _tag: "Denied" }
-          case "expired_token":
-            return { _tag: "Expired" }
-          case undefined:
-            if (typeof data.access_token === "string" && data.access_token !== "")
-              return { _tag: "Granted", token: Redacted.make(data.access_token) }
-            throw new GitHubApiError({
-              status: resp.status,
-              message: "GitHub answered the device flow with neither a token nor an error",
-            })
-          default:
-            throw new GitHubApiError({ status: 400, message: data.error })
-        }
-      },
-      catch: toGitHubApiError,
-    }),
+    pollOAuthToken: (clientId: string, deviceCode: string, host?: string) =>
+      Effect.tryPromise({
+        try: async (): Promise<OAuthPollResult> => {
+          const resp = await fetch(`${webOriginFor(host)}/login/oauth/access_token`, {
+            method: "POST",
+            headers: {
+              Accept: "application/json",
+              "Content-Type": "application/json",
+            },
+            body: JSON.stringify({
+              client_id: clientId,
+              device_code: deviceCode,
+              grant_type: "urn:ietf:params:oauth:grant-type:device_code",
+            }),
+          })
+          await assertOk(resp)
+          const data = (await resp.json()) as {
+            access_token?: string
+            error?: string
+            interval?: number
+          }
+          switch (data.error) {
+            case "authorization_pending":
+              return { _tag: "Pending" }
+            case "slow_down":
+              return data.interval === undefined
+                ? { _tag: "SlowDown" }
+                : { _tag: "SlowDown", interval: data.interval }
+            case "access_denied":
+              return { _tag: "Denied" }
+            case "expired_token":
+              return { _tag: "Expired" }
+            case undefined:
+              if (typeof data.access_token === "string" && data.access_token !== "")
+                return { _tag: "Granted", token: Redacted.make(data.access_token) }
+              throw new GitHubApiError({
+                status: resp.status,
+                message: "GitHub answered the device flow with neither a token nor an error",
+              })
+            default:
+              throw new GitHubApiError({ status: 400, message: data.error })
+          }
+        },
+        catch: toGitHubApiError,
+      }),
 
-  listOrgs: (token: string, host?: string) =>
-    Effect.tryPromise({
-      try: async (): Promise<GitHubOrg[]> => {
-        const API_BASE = apiBaseFor(host)
-        const orgs = await paginateAll<{ id: number; login: string; description?: string }>(
-          `${API_BASE}/user/orgs`,
-          token,
-        )
-        return orgs.map((o) => ({ id: o.id, login: o.login, name: o.description }))
-      },
-      catch: toGitHubApiError,
-    }),
+    listOrgs: (token: string, host?: string) =>
+      Effect.tryPromise({
+        try: async (): Promise<GitHubOrg[]> => {
+          const API_BASE = apiBaseFor(host)
+          const orgs = await paginateAll<{ id: number; login: string; description?: string }>(
+            `${API_BASE}/user/orgs`,
+            token,
+          )
+          return orgs.map((o) => ({ id: o.id, login: o.login, name: o.description }))
+        },
+        catch: toGitHubApiError,
+      }),
 
-  listRepos: (token: string, owner: string, query?: string, host?: string) =>
-    Effect.tryPromise({
-      try: async (): Promise<GitHubRepo[]> => {
-        const API_BASE = apiBaseFor(host)
-        type RawRepo = {
-          id: number
-          name: string
-          full_name: string
-          private: boolean
-          default_branch: string
-          owner: { id: number; login: string }
-        }
+    listRepos: (token: string, owner: string, query?: string, host?: string) =>
+      Effect.tryPromise({
+        try: async (): Promise<GitHubRepo[]> => {
+          const API_BASE = apiBaseFor(host)
+          type RawRepo = {
+            id: number
+            name: string
+            full_name: string
+            private: boolean
+            default_branch: string
+            owner: { id: number; login: string }
+          }
 
-        // Determine if owner is an org or user. Only a 404 means "not an
-        // org"; any other failure is reported rather than listing some other
-        // owner's repos under this one.
-        const ownerPath = encodeURIComponent(owner)
-        const probe = await githubFetch(`${API_BASE}/orgs/${ownerPath}`, { token })
-        let repos: RawRepo[]
-        if (probe.ok) {
-          repos = await paginateAll<RawRepo>(`${API_BASE}/orgs/${ownerPath}/repos`, token)
-        } else if (probe.status === 404) {
-          // A user account. /user/repos covers the caller's own private repos
-          // plus every repo they can reach elsewhere, so keep only the ones
-          // this owner owns. For another user those are just the repos shared
-          // with the caller, so add the owner's public repos, each repo once.
-          const o = owner.toLowerCase()
-          const [reachable, pub] = await Promise.all([
-            paginateAll<RawRepo>(`${API_BASE}/user/repos`, token),
-            paginateAll<RawRepo>(`${API_BASE}/users/${ownerPath}/repos`, token),
+          // Determine if owner is an org or user. Only a 404 means "not an
+          // org"; any other failure is reported rather than listing some other
+          // owner's repos under this one.
+          const ownerPath = encodeURIComponent(owner)
+          const probe = await githubFetch(`${API_BASE}/orgs/${ownerPath}`, { token })
+          let repos: RawRepo[]
+          if (probe.ok) {
+            repos = await paginateAll<RawRepo>(`${API_BASE}/orgs/${ownerPath}/repos`, token)
+          } else if (probe.status === 404) {
+            // A user account. /user/repos covers the caller's own private repos
+            // plus every repo they can reach elsewhere, so keep only the ones
+            // this owner owns. For another user those are just the repos shared
+            // with the caller, so add the owner's public repos, each repo once.
+            const o = owner.toLowerCase()
+            const [reachable, pub] = await Promise.all([
+              paginateAll<RawRepo>(`${API_BASE}/user/repos`, token),
+              paginateAll<RawRepo>(`${API_BASE}/users/${ownerPath}/repos`, token),
+            ])
+            const owned = reachable.filter((r) => r.owner.login.toLowerCase() === o)
+            const ownedIds = new Set(owned.map((r) => r.id))
+            repos = [...owned, ...pub.filter((r) => !ownedIds.has(r.id))]
+          } else {
+            await assertOk(probe)
+            repos = []
+          }
+
+          let filtered = repos
+          if (query) {
+            const q = query.toLowerCase()
+            filtered = repos.filter((r) => r.name.toLowerCase().includes(q))
+          }
+
+          return filtered.map((r) => ({
+            id: r.id,
+            ownerId: r.owner.id,
+            name: r.name,
+            fullName: r.full_name,
+            private: r.private,
+            defaultBranch: r.default_branch,
+          }))
+        },
+        catch: toGitHubApiError,
+      }),
+
+    getRepo: (token: string, owner: string, repo: string, host?: string) =>
+      Effect.tryPromise({
+        try: async (): Promise<GitHubRepo> => {
+          const API_BASE = apiBaseFor(host)
+          const data = await githubJson<{
+            id: number
+            name: string
+            full_name: string
+            private: boolean
+            default_branch: string
+            owner: { id: number }
+          }>(`${API_BASE}/repos/${owner}/${repo}`, { token })
+          return {
+            id: data.id,
+            ownerId: data.owner.id,
+            name: data.name,
+            fullName: data.full_name,
+            private: data.private,
+            defaultBranch: data.default_branch,
+          }
+        },
+        catch: toGitHubApiError,
+      }),
+
+    listRefs: (token: string, owner: string, repo: string, query?: string, host?: string) =>
+      Effect.tryPromise({
+        try: async (): Promise<GitHubRef[]> => {
+          const API_BASE = apiBaseFor(host)
+          const [branches, tags] = await Promise.all([
+            paginateAll<{ name: string }>(`${API_BASE}/repos/${owner}/${repo}/branches`, token),
+            paginateAll<{ name: string }>(`${API_BASE}/repos/${owner}/${repo}/tags`, token),
           ])
-          const owned = reachable.filter((r) => r.owner.login.toLowerCase() === o)
-          const ownedIds = new Set(owned.map((r) => r.id))
-          repos = [...owned, ...pub.filter((r) => !ownedIds.has(r.id))]
-        } else {
-          await assertOk(probe)
-          repos = []
-        }
 
-        let filtered = repos
-        if (query) {
-          const q = query.toLowerCase()
-          filtered = repos.filter((r) => r.name.toLowerCase().includes(q))
-        }
+          const refs: GitHubRef[] = [
+            ...branches.map((b) => ({ ref: b.name, type: "branch" as const })),
+            ...tags.map((t) => ({ ref: t.name, type: "tag" as const })),
+          ]
 
-        return filtered.map((r) => ({
-          id: r.id,
-          ownerId: r.owner.id,
-          name: r.name,
-          fullName: r.full_name,
-          private: r.private,
-          defaultBranch: r.default_branch,
-        }))
-      },
-      catch: toGitHubApiError,
-    }),
+          if (query) {
+            const q = query.toLowerCase()
+            return refs.filter((r) => r.ref.toLowerCase().includes(q))
+          }
+          return refs
+        },
+        catch: toGitHubApiError,
+      }),
 
-  getRepo: (token: string, owner: string, repo: string, host?: string) =>
-    Effect.tryPromise({
-      try: async (): Promise<GitHubRepo> => {
-        const API_BASE = apiBaseFor(host)
-        const data = await githubJson<{
-          id: number
-          name: string
-          full_name: string
-          private: boolean
-          default_branch: string
-          owner: { id: number }
-        }>(`${API_BASE}/repos/${owner}/${repo}`, { token })
-        return {
-          id: data.id,
-          ownerId: data.owner.id,
-          name: data.name,
-          fullName: data.full_name,
-          private: data.private,
-          defaultBranch: data.default_branch,
-        }
-      },
-      catch: toGitHubApiError,
-    }),
+    listLabels: (token: string, owner: string, repo: string, host?: string) =>
+      Effect.tryPromise({
+        try: async (): Promise<string[]> => {
+          const API_BASE = apiBaseFor(host)
+          const labels = await paginateAll<{ name: string }>(
+            `${API_BASE}/repos/${owner}/${repo}/labels`,
+            token,
+          )
+          return labels.map((l) => l.name)
+        },
+        catch: toGitHubApiError,
+      }),
 
-  listRefs: (token: string, owner: string, repo: string, query?: string, host?: string) =>
-    Effect.tryPromise({
-      try: async (): Promise<GitHubRef[]> => {
-        const API_BASE = apiBaseFor(host)
-        const [branches, tags] = await Promise.all([
-          paginateAll<{ name: string }>(`${API_BASE}/repos/${owner}/${repo}/branches`, token),
-          paginateAll<{ name: string }>(`${API_BASE}/repos/${owner}/${repo}/tags`, token),
-        ])
+    createPullRequest: (token: string, params: CreatePRParams, host?: string) =>
+      Effect.tryPromise({
+        try: async (): Promise<PullRequestResult> => {
+          const API_BASE = apiBaseFor(host)
+          const data = await githubJson<{
+            html_url: string
+            number: number
+            head: { ref: string }
+          }>(`${API_BASE}/repos/${params.owner}/${params.repo}/pulls`, {
+            method: "POST",
+            token,
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              title: params.title,
+              body: params.body,
+              base: params.baseBranch,
+              head: params.headBranch,
+            }),
+          })
 
-        const refs: GitHubRef[] = [
-          ...branches.map((b) => ({ ref: b.name, type: "branch" as const })),
-          ...tags.map((t) => ({ ref: t.name, type: "tag" as const })),
-        ]
+          return {
+            url: data.html_url,
+            number: data.number,
+            branch: data.head.ref,
+          }
+        },
+        catch: toGitHubApiError,
+      }),
 
-        if (query) {
-          const q = query.toLowerCase()
-          return refs.filter((r) => r.ref.toLowerCase().includes(q))
-        }
-        return refs
-      },
-      catch: toGitHubApiError,
-    }),
-
-  listLabels: (token: string, owner: string, repo: string, host?: string) =>
-    Effect.tryPromise({
-      try: async (): Promise<string[]> => {
-        const API_BASE = apiBaseFor(host)
-        const labels = await paginateAll<{ name: string }>(
-          `${API_BASE}/repos/${owner}/${repo}/labels`,
-          token,
-        )
-        return labels.map((l) => l.name)
-      },
-      catch: toGitHubApiError,
-    }),
-
-  createPullRequest: (token: string, params: CreatePRParams, host?: string) =>
-    Effect.tryPromise({
-      try: async (): Promise<PullRequestResult> => {
-        const API_BASE = apiBaseFor(host)
-        const data = await githubJson<{
-          html_url: string
-          number: number
-          head: { ref: string }
-        }>(`${API_BASE}/repos/${params.owner}/${params.repo}/pulls`, {
-          method: "POST",
-          token,
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            title: params.title,
-            body: params.body,
-            base: params.baseBranch,
-            head: params.headBranch,
-          }),
-        })
-
-        return {
-          url: data.html_url,
-          number: data.number,
-          branch: data.head.ref,
-        }
-      },
-      catch: toGitHubApiError,
-    }),
-
-  addLabels: (
-    token: string,
-    owner: string,
-    repo: string,
-    prNumber: number,
-    labels: string[],
-    host?: string,
-  ) =>
-    Effect.tryPromise({
-      try: async (): Promise<void> => {
-        const API_BASE = apiBaseFor(host)
-        await githubJson(`${API_BASE}/repos/${owner}/${repo}/issues/${prNumber}/labels`, {
-          method: "POST",
-          token,
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ labels }),
-        })
-      },
-      catch: toGitHubApiError,
-    }),
+    addLabels: (
+      token: string,
+      owner: string,
+      repo: string,
+      prNumber: number,
+      labels: string[],
+      host?: string,
+    ) =>
+      Effect.tryPromise({
+        try: async (): Promise<void> => {
+          const API_BASE = apiBaseFor(host)
+          await githubJson(`${API_BASE}/repos/${owner}/${repo}/issues/${prNumber}/labels`, {
+            method: "POST",
+            token,
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ labels }),
+          })
+        },
+        catch: toGitHubApiError,
+      }),
+  }
 }
 
-export const GitHubHttpClientLive = Layer.succeed(GitHubClient, impl)
+export const GitHubHttpClientLive = Layer.succeed(GitHubClient, makeGitHubHttpClient())
