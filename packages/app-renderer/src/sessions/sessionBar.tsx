@@ -10,6 +10,7 @@ import { Copy, FolderOpen } from "lucide-react"
 import { useEffect, useState } from "react"
 import type { EngineClient, SessionId, SessionSummary } from "@runbooks/core/protocol"
 import { failureLines } from "../defect.ts"
+import { FIND_IGNORE } from "../find/matches.ts"
 import { CopyButton } from "./copyButton.tsx"
 import { useSessionName, useOpened } from "./following.ts"
 import { SessionNotice } from "./notices.tsx"
@@ -58,7 +59,8 @@ export function SessionBar({
   }, [name])
   return (
     <>
-      <div className="session-bar">
+      {/* Always on screen, as the header is: find in page leaves it out (find/matches.ts). */}
+      <div className="session-bar" {...FIND_IGNORE}>
         <span className="session-bar-label">Session</span>
         <CopyButton what="session name" icon={Copy} text={Effect.succeed(name)} />
         <SessionName

@@ -1,6 +1,7 @@
 /**
- * What the app's menus ask of the sessions, in one window. The window makes
- * its own (`makeSessionRequests`, in App) and passes it down. Each menu item
+ * What the app's menus ask of the sessions, in one window. The window's
+ * commands make its own (`makeSessionRequests`, in `makeWindowCommands`),
+ * and App passes them down. Each menu item
  * calls one of its functions, and the window does what it asks: the
  * session's bar, while a session is open, renames it; the Sessions dialog
  * (`sessionsDialog.tsx`) lists the saved sessions, and starts the open one
