@@ -56,6 +56,12 @@ export { describeShowCondition } from "../document/showCondition.ts"
  */
 export { fieldLabel } from "./label.ts"
 
+/**
+ * Whether a name may be a session's (`RenameSession`): the window checks
+ * it as the person types, in the engine's words, and the engine again.
+ */
+export { SESSION_NAME_MAX_LENGTH, sessionNameProblem } from "../domain/sessions/names.ts"
+
 // ---------------------------------------------------------------------------
 // Identifiers and limits
 // ---------------------------------------------------------------------------
@@ -786,6 +792,11 @@ export type TrustState = typeof TrustState.Type
 
 export const SessionSummary = Schema.Struct({
   session: SessionId,
+  /**
+   * What the person calls the session, as `elegant-elephant`: the engine
+   * names each session it starts, a resumed session keeps its name, and no
+   * two saved or open sessions share one. `RenameSession` changes it.
+   */
   name: Schema.String,
   /** The runbook file. */
   path: Schema.String,
@@ -866,6 +877,8 @@ export type Finished = typeof Finished.Type
 export const PreviousFinished = Schema.Struct({
   /** When that session finished. */
   at: Schema.DateTimeUtc,
+  /** That session's name (`SessionSummary.name`). */
+  name: Schema.String,
 })
 export type PreviousFinished = typeof PreviousFinished.Type
 
@@ -1256,6 +1269,19 @@ export const SetValuesResult = Schema.Struct({
 export type SetValuesResult = typeof SetValuesResult.Type
 
 export const CancelResult = Schema.Literals(["cancelled", "notRunning"])
+
+export const RenameResult = Schema.Union([
+  /** The session is called `name` now, as `SessionRenamed` says. */
+  Schema.TaggedStruct("Renamed", { name: Schema.String }),
+  /**
+   * The name is not one a session may have (`sessionNameProblem`):
+   * `problem` says why, as a sentence to show the person who typed it.
+   */
+  Schema.TaggedStruct("NameInvalid", { problem: Schema.String }),
+  /** Another saved or open session has the name. */
+  Schema.TaggedStruct("NameTaken", {}),
+])
+export type RenameResult = typeof RenameResult.Type
 
 export const ReloadFilesResult = Schema.Union([
   /**
@@ -1655,6 +1681,8 @@ export const EngineEvent = Schema.Union([
    * session (`SessionView.previousFinished`).
    */
   Schema.TaggedStruct("SessionFinished", { block: BlockId }),
+  /** The session is called `name` now (`RenameSession`). */
+  Schema.TaggedStruct("SessionRenamed", { name: Schema.String }),
   Schema.TaggedStruct("SessionClosed", {}),
 ])
 export type EngineEvent = typeof EngineEvent.Type
@@ -1756,6 +1784,17 @@ export class GetDocument extends Rpc.make("GetDocument", {
 export class TrustSession extends Rpc.make("TrustSession", {
   payload: { ...session, hash: ContentHash },
   success: TrustResult,
+  error: Schema.Union([UnknownSession, Forbidden]),
+}) {}
+
+/**
+ * Person only. Gives the session `name`, as the session's own: a resumed
+ * session keeps it, and no other session may take it while this one is
+ * saved or open. Its own name again is `Renamed`, and changes nothing.
+ */
+export class RenameSession extends Rpc.make("RenameSession", {
+  payload: { ...session, name: Schema.String },
+  success: RenameResult,
   error: Schema.Union([UnknownSession, Forbidden]),
 }) {}
 
@@ -2601,6 +2640,7 @@ export const EngineProtocol = RpcGroup.make(
   GetSession,
   GetDocument,
   TrustSession,
+  RenameSession,
   Events,
   ReadEvents,
   GetBlock,
@@ -2645,16 +2685,18 @@ export type EngineClient = RpcClient.RpcClient<EngineCommand, RpcClientError.Rpc
 
 /**
  * The commands only a person sends. An agent's is `Forbidden`, whatever
- * the settings say, and MCP has no tool for it: trusting a session, taking
- * files a block names (which keeps its trust), answering an approval,
- * changing a setting, asking the window or main to act or hearing either
- * asked, reading the custom CA file's certificates, and the Files
- * panel's: the generated files and a repository's files, folders and
- * changes, which no read redacts, the repositories it lists, what each
- * has checked out, and which generated files the person reviewed.
+ * the settings say, and MCP has no tool for it: trusting a session,
+ * renaming one, taking files a block names (which keeps its trust),
+ * answering an approval, changing a setting, asking the window or main to
+ * act or hearing either asked, reading the custom CA file's certificates,
+ * and the Files panel's: the generated files and a repository's files,
+ * folders and changes, which no read redacts, the repositories it lists,
+ * what each has checked out, and which generated files the person
+ * reviewed.
  */
 export const PERSON_ONLY = [
   "TrustSession",
+  "RenameSession",
   "ReloadFiles",
   "GetGeneratedFiles",
   "ReviewGeneratedFiles",

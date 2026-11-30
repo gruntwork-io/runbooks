@@ -58,6 +58,8 @@ import {
   ReloadFiles,
   Refusal,
   ReloadFilesResult,
+  RenameResult,
+  RenameSession,
   RepositoryChanges,
   RepositoryUnreadable,
   RunBlock,
@@ -101,6 +103,7 @@ const Handlers = EngineProtocol.toLayer({
         return yield* new Forbidden({ command: "TrustSession", origin, reason: "personOnly" })
       return { _tag: "Trusted" as const }
     }),
+  RenameSession: unused,
   ReadEvents: unused,
   Events: () =>
     Stream.make(
@@ -1918,6 +1921,61 @@ describe("engine protocol", () => {
     const viewWire = JSON.parse(JSON.stringify(Schema.encodeSync(view)(finished)))
     expect(viewWire.finished).toEqual({ at: wire.at, block: "done" })
     expect(Schema.decodeUnknownSync(view)(viewWire)).toEqual(finished)
+  })
+
+  it("renames a session as a person, answers each outcome, and says the new name, through JSON", () => {
+    const payload = Schema.toCodecJson(RenameSession.payloadSchema)
+    expect(Schema.decodeUnknownSync(payload)({ session: "s1", name: "prod-deploy" })).toEqual({
+      session,
+      name: "prod-deploy",
+    })
+    expect(() => Schema.decodeUnknownSync(payload)({ session: "s1" })).toThrow(/name/)
+    const result = Schema.toCodecJson(RenameResult)
+    for (const answer of [
+      { _tag: "Renamed", name: "prod-deploy" },
+      { _tag: "NameInvalid", problem: "Enter a name." },
+      { _tag: "NameTaken" },
+    ] as const)
+      expect(Schema.decodeUnknownSync(result)(JSON.parse(JSON.stringify(answer)))).toEqual(answer)
+    expect(() => Schema.decodeUnknownSync(result)({ _tag: "Renamed" })).toThrow(/name/)
+
+    const json = Schema.toCodecJson(EventEnvelope)
+    const envelope: EventEnvelope = {
+      session,
+      sequence: 5,
+      at,
+      event: { _tag: "SessionRenamed", name: "prod-deploy" },
+    }
+    const wire = JSON.parse(JSON.stringify(Schema.encodeSync(json)(envelope)))
+    expect(wire.event).toEqual({ _tag: "SessionRenamed", name: "prod-deploy" })
+    expect(Schema.decodeUnknownSync(json)(wire)).toEqual(envelope)
+    expect(PERSON_ONLY).toContain("RenameSession")
+  })
+
+  it("names the finished session a new one starts in place of, through JSON", () => {
+    const view = Schema.toCodecJson(SessionView)
+    const started: SessionView = {
+      session,
+      name: "brave-badger",
+      path: "/rb/runbook.mdx",
+      blocks: [],
+      shown: [],
+      trust: { trusted: false, hash },
+      warnings: [],
+      previousFinished: { at, name: "elegant-elephant" },
+    }
+    const wire = JSON.parse(JSON.stringify(Schema.encodeSync(view)(started)))
+    expect(wire.previousFinished).toEqual({
+      at: "2026-11-24T12:00:00.000Z",
+      name: "elegant-elephant",
+    })
+    expect(Schema.decodeUnknownSync(view)(wire)).toEqual(started)
+    expect(() =>
+      Schema.decodeUnknownSync(view)({
+        ...wire,
+        previousFinished: { at: wire.previousFinished.at },
+      }),
+    ).toThrow(/name/)
   })
 
   it("carries what a block shows, filled, keyed by its place in the document, through JSON", () => {

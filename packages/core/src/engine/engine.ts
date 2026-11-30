@@ -64,6 +64,7 @@ import {
   type PersonOnly,
   type ReadEvents,
   type ReloadFiles,
+  type RenameSession,
   type ResetBlock,
   type ResolveApproval,
   type RunBlock,
@@ -90,6 +91,7 @@ import {
   type ReviewState,
   reviewFiles,
 } from "../domain/files/review.ts"
+import { sessionNameProblem } from "../domain/sessions/names.ts"
 import { listFolders } from "./folders.ts"
 import { resolvePaths, sessionRoots } from "./roots.ts"
 import { copyGenerated, makeRunFiles, readRunFiles } from "./runFiles.ts"
@@ -132,6 +134,8 @@ export interface EngineShape {
   readonly getDocument: Command<typeof GetDocument>
   /** Person only. */
   readonly trustSession: Command<typeof TrustSession, Caller>
+  /** Person only. */
+  readonly renameSession: Command<typeof RenameSession, Caller>
   readonly events: (
     payload: Rpc.Payload<typeof Events>,
   ) => Stream.Stream<EventEnvelope, UnknownSession | UnknownSequence>
@@ -536,8 +540,10 @@ export class Engine extends Context.Service<Engine, EngineShape>()("@runbooks/co
             network,
             agents,
             resume: Option.map(saved, (found) => resumeOf(document, registry, found)),
+            // The finished session's name comes in a later commit.
             previousFinished: Option.map(previousFinished, (at) => ({
               at: DateTime.makeUnsafe(at),
+              name: "",
             })),
             saver,
             firstSequence,
@@ -664,6 +670,22 @@ export class Engine extends Context.Service<Engine, EngineShape>()("@runbooks/co
             if (origin !== "person")
               return yield* new Forbidden({ command: "TrustSession", origin, reason: "personOnly" })
             return yield* (yield* lookup(session)).trust(hash, runner)
+          }),
+
+          renameSession: Effect.fn("Engine.renameSession")(function* ({ session, name }) {
+            const { origin } = yield* Caller
+            if (origin !== "person")
+              return yield* new Forbidden({
+                command: "RenameSession",
+                origin,
+                reason: "personOnly",
+              })
+            yield* lookup(session)
+            // The session takes the name in a later commit.
+            const problem = sessionNameProblem(name)
+            return problem === undefined
+              ? ({ _tag: "NameTaken" } as const)
+              : ({ _tag: "NameInvalid", problem } as const)
           }),
 
           events: ({ session, after }) =>
