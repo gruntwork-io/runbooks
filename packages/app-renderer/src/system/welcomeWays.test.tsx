@@ -13,7 +13,10 @@ const { userEvent } = await import("@testing-library/user-event")
 const { Welcome } = await import("../welcome.tsx")
 
 const scopes: Scope.Closeable[] = []
-afterEach(() => {
+afterEach(async () => {
+  // React's updates still queued (an answer's alert) run while the page is
+  // there: after the last test, afterAll takes `window` away.
+  await act(() => Bun.sleep(0))
   cleanup()
   for (const scope of scopes.splice(0)) Effect.runSync(Scope.close(scope, Exit.void))
 })

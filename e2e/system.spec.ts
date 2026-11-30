@@ -17,7 +17,8 @@
  *   package's, and is checked once it has it.
  * - Help > Report Issue, as today's.
  * - The updater: an unpackaged build never asks the release feed, as
- *   today's: it never loads electron-updater (system/updater.ts).
+ *   today's: it never reads electron-updater's autoUpdater, which main
+ *   imports (system/updater.ts).
  * - A terminal launch's value reaches a script over the profile's, and a
  *   desktop launch's scripts get the login shell profile's variables and
  *   PATH, as today's (system/shellEnvironment.ts).

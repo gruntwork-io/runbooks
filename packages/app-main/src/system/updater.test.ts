@@ -60,7 +60,7 @@ function starting(packaged: boolean, response = 0, check?: () => Promise<unknown
 const settle = () => Bun.sleep(0)
 
 describe("the updater", () => {
-  it("in an unpackaged app, never loads electron-updater or checks", () => {
+  it("in an unpackaged app, never reads electron-updater's autoUpdater or checks", () => {
     const { loaded, scheduled, logged } = starting(false)
     expect(loaded()).toBe(false)
     expect(scheduled).toEqual([])
