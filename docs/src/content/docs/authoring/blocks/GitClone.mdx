@@ -33,7 +33,7 @@ When paired with a `<GitHubAuth>` block, the GitClone block enables a "Browse Gi
 
 <GitClone
   id="clone-repo"
-  githubAuthId="gh-auth"
+  gitAuthId="gh-auth"
   title="Clone a Repo"
   description="Browse or enter a git URL to clone"
 />
@@ -101,8 +101,8 @@ You can pre-fill the URL, ref, sparse checkout path, and local path fields. User
 | `description` | `string` | No | Description text below the title. Supports inline markdown. |
 | `autoCollapse` | `boolean` | No | Folds the block down to its title once the repository is cloned. Defaults to `false`. See [Folding done blocks](/authoring/blocks/#folding-done-blocks). |
 | `inputsId` | `string \| string[]` | No | ID of one or more [`<Inputs>`](/authoring/blocks/inputs) blocks. `title`, `description`, and the `prefilled*` props resolve `{{ .inputs.VarName }}` expressions against them. |
-| `githubAuthId` | `string` | No | Reference to a [`<GitHubAuth>`](/authoring/blocks/githubauth) block. When set, the block waits for authentication to complete and uses the token for GitHub API access and clone authentication. |
 | `gitAuthId` | `string` | No | Reference to a [`<GitAuth>`](/authoring/blocks/gitauth), [`<GitHubAuth>`](/authoring/blocks/githubauth) or [`<GitLabAuth>`](/authoring/blocks/gitlabauth) block, for either provider. When set, the block waits for authentication to complete and clones with that provider's session token, including from a self-managed GitLab instance. |
+| `githubAuthId` | `string` | No | Deprecated: the old, GitHub-only name of `gitAuthId`. Use `gitAuthId`. |
 | `prefilledUrl` | `string` | No | Pre-fills the Git URL input field. The user can edit this value before cloning. |
 | `prefilledRef` | `string` | No | Pre-fills the ref (branch or tag) to clone. When set, the specified ref is passed to `git clone --branch`. Defaults to the repository's default branch if empty. |
 | `prefilledRepoPath` | `string` | No | Pre-fills the sparse checkout path: a directory relative to the repository root, such as `modules/vpc`. When set, only that directory is checked out, plus the loose files above it such as a top-level `README.md`. Empty or `.` clones the whole repository. See [Sparse checkout](#sparse-checkout). |
@@ -170,7 +170,7 @@ When the block links an auth block that has signed in, and the user enters an SS
 
 The GitClone block resolves GitHub credentials in this order:
 
-1. `githubAuthId`. If set, the block uses the token the referenced GitHubAuth block signed in with, for the host that block authenticated to.
+1. `gitAuthId`. If set, the block uses the token the referenced auth block signed in with, for the host that block authenticated to.
 2. The session environment. The block looks for a GitHub token bound to the host (see [environment variables and hosts](/authoring/blocks/githubauth/#environment-variables-and-hosts)).
 3. No token. The "Browse GitHub repositories" section is hidden. The user can still clone public repos or use SSH URLs.
 
@@ -193,7 +193,7 @@ GitClone follows the GitHub host of the linked auth block (its `GITHUB_HOST` out
 
 <GitClone
   id="clone-repo"
-  githubAuthId="gh-auth"
+  gitAuthId="gh-auth"
   title="Clone a Repo"
   prefilledUrl="https://github.example.com/platform/infrastructure-live"
 />
@@ -359,7 +359,7 @@ The GitClone block has a collapsible **View Logs** section, like the [Command](/
 
 <GitClone
   id="clone-infra"
-  githubAuthId="gh-auth"
+  gitAuthId="gh-auth"
   title="Clone Infrastructure Repo"
   description="Clone the infrastructure repository to make changes"
   prefilledUrl="https://github.com/acme-corp/infrastructure-live"
@@ -369,7 +369,7 @@ The GitClone block has a collapsible **View Logs** section, like the [Command](/
 
 <Command
   id="apply-changes"
-  githubAuthId="gh-auth"
+  gitAuthId="gh-auth"
   title="Apply OpenTofu Changes"
   env={{ REPO_DIR: "{{ .outputs.clone_infra.clone_path }}" }}
   command='cd "$REPO_DIR" && tofu apply -auto-approve'

@@ -36,7 +36,7 @@ Pair it with `<GitAuth>` and `<GitClone>`. The provider comes from the linked `<
 `<GitPullRequest>` determines which provider (GitHub or GitLab) to talk to in this order:
 
 1. An explicit `provider` prop, if set.
-2. The `GIT_PROVIDER` output of the block referenced by `gitAuthId` (or `githubAuthId`).
+2. The `GIT_PROVIDER` output of the block referenced by `gitAuthId`.
 3. The host of the cloned repository's remote URL. `github.com` and `*.ghe.com` tenants are recognized as GitHub and `gitlab.com` as GitLab. A GitHub Enterprise Server or self-managed GitLab host is recognized only through the linked auth block.
 4. Otherwise, `github`.
 
@@ -100,7 +100,7 @@ Template expressions are resolved in real-time as upstream blocks produce output
 | `provider` | `'github' \| 'gitlab'` | No | Locks the provider. Left unset, the provider is derived as described in [Provider detection](#provider-detection). Write the value in lowercase. Any other value, such as `"GitHub"`, makes the block fail to render. |
 | `inputsId` | `string \| string[]` | No | Reference to one or more [`<Inputs>`](/authoring/blocks/inputs) blocks by ID for template variable substitution. When multiple IDs are provided, variables are merged in order (later IDs override earlier ones). |
 | `gitAuthId` | `string` | No | Reference to a [`<GitAuth>`](/authoring/blocks/gitauth) block (either provider). The block waits for authentication to complete and uses its token/provider for this execution. |
-| `githubAuthId` | `string` | No | Reference to a [`<GitHubAuth>`](/authoring/blocks/githubauth) block. GitHub only. Prefer `gitAuthId`. |
+| `githubAuthId` | `string` | No | Deprecated: the old, GitHub-only name of `gitAuthId`. Use `gitAuthId`. |
 | `prefilledPullRequestTitle` | `string` | No | Pre-fills the title field. Supports template expressions. |
 | `prefilledPullRequestDescription` | `string` | No | Pre-fills the description field. Supports template expressions, markdown, and `\n` for newlines. |
 | `prefilledPullRequestLabels` | `string[]` | No | Pre-selects labels by name. Labels must exist in the repository. |
@@ -157,9 +157,9 @@ The block shows **Git Push** until you choose "create another".
 
 ### Prerequisites
 
-The block needs a `<GitClone>` block that has cloned or selected a repository, which the PR/MR is created against. With `gitAuthId` or `githubAuthId`, it also needs the auth block it names to have signed in. It checks both and shows an amber warning for whichever is missing. The create button stays disabled until both are met.
+The block needs a `<GitClone>` block that has cloned or selected a repository, which the PR/MR is created against. With `gitAuthId`, it also needs the auth block it names to have signed in. It checks both and shows an amber warning for whichever is missing. The create button stays disabled until both are met.
 
-For authentication, the block waits for the `__AUTHENTICATED` output that the block referenced by `gitAuthId` or `githubAuthId` sets once it signs in, whichever way the user signed in. Until then, the block displays "Waiting for &lt;provider&gt; authentication" and links to the block to complete. Without `gitAuthId` or `githubAuthId`, the block doesn't wait for an auth block. It creates the PR/MR with the session's token for the provider, and fails if the session has none.
+For authentication, the block waits for the `__AUTHENTICATED` output that the block referenced by `gitAuthId` sets once it signs in, whichever way the user signed in. Until then, the block displays "Waiting for &lt;provider&gt; authentication" and links to the block to complete. Without `gitAuthId`, the block doesn't wait for an auth block. It creates the PR/MR with the session's token for the provider, and fails if the session has none.
 
 For the repository, the block uses the workspace's active repository: the one selected in the workspace's repository dropdown, which is the first one added, whether by a clone or a [local checkout](/authoring/blocks/gitclone/#using-a-local-checkout), until the user selects another. No prop picks a `<GitClone>` block. Until a `<GitClone>` block has added a repository to the workspace, the block displays "No repository available". A `<GitClone>` block with `showFileTree={false}` doesn't add its repository.
 

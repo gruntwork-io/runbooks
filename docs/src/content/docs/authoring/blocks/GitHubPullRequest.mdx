@@ -18,14 +18,14 @@ Pair it with `<GitHubAuth>` and `<GitClone>`:
 
 <GitClone
   id="clone-repo"
-  githubAuthId="gh-auth"
+  gitAuthId="gh-auth"
   title="Clone Repository"
   prefilledUrl="https://github.com/acme-corp/infrastructure"
 />
 
 <GitHubPullRequest
   id="create-pr"
-  githubAuthId="gh-auth"
+  gitAuthId="gh-auth"
   title="Open Pull Request"
   description="Create a PR with the changes made in this runbook"
 />
@@ -38,7 +38,7 @@ You can pre-populate the PR title, description, labels, branch name, and commit 
 ```mdx
 <GitHubPullRequest
   id="create-pr"
-  githubAuthId="gh-auth"
+  gitAuthId="gh-auth"
   prefilledPullRequestTitle="Add VPC module configuration"
   prefilledPullRequestDescription="## Changes\n- Added VPC module\n- Configured NAT gateway"
   prefilledPullRequestLabels={["enhancement", "terraform"]}
@@ -58,7 +58,7 @@ The `prefilledPullRequestTitle`, `prefilledPullRequestDescription`, `prefilledBr
 ```mdx
 <GitHubPullRequest
   id="create-pr"
-  githubAuthId="gh-auth"
+  gitAuthId="gh-auth"
   prefilledPullRequestTitle="Add {{ .outputs.config.MODULE_NAME }} module"
   prefilledBranchName="feature/{{ .outputs.config.MODULE_NAME }}"
 />
@@ -75,8 +75,8 @@ Template expressions are resolved in real-time as upstream blocks produce output
 | `description` | `string` | No | Description text below the title. Supports inline markdown and template expressions. |
 | `autoCollapse` | `boolean` | No | Folds the block down to its title once the pull request is opened. Defaults to `false`. See [Folding done blocks](/authoring/blocks/#folding-done-blocks). |
 | `inputsId` | `string \| string[]` | No | Reference to one or more [`<Inputs>`](/authoring/blocks/inputs) blocks by ID for template variable substitution. When multiple IDs are provided, variables are merged in order (later IDs override earlier ones). |
-| `githubAuthId` | `string` | No | Reference to a [`<GitHubAuth>`](/authoring/blocks/githubauth) block. When set, the block waits for authentication to complete and uses the token for GitHub API access. |
-| `gitAuthId` | `string` | No | Reference to a [`<GitAuth>`](/authoring/blocks/gitauth) or [`<GitHubAuth>`](/authoring/blocks/githubauth) block. Works like `githubAuthId`. If the linked block signed in to GitLab, the block shows a blocking error. |
+| `gitAuthId` | `string` | No | Reference to a [`<GitHubAuth>`](/authoring/blocks/githubauth) or [`<GitAuth>`](/authoring/blocks/gitauth) block. When set, the block waits for authentication to complete and uses the token for GitHub API access. If the linked block signed in to GitLab, the block shows a blocking error. |
+| `githubAuthId` | `string` | No | Deprecated: the old, GitHub-only name of `gitAuthId`. Use `gitAuthId`. |
 | `prefilledPullRequestTitle` | `string` | No | Pre-fills the PR title field. Supports template expressions. |
 | `prefilledPullRequestDescription` | `string` | No | Pre-fills the PR description field. Supports template expressions, markdown, and `\n` for newlines. |
 | `prefilledPullRequestLabels` | `string[]` | No | Pre-selects labels by name. Labels must exist in the repository. |
@@ -133,9 +133,9 @@ The block shows **Git Push** until you choose "create another".
 
 ### Prerequisites
 
-The block needs a `<GitClone>` block that has cloned or selected a repository, which the PR is created against. With `githubAuthId` or `gitAuthId`, it also needs the auth block it names, a `<GitHubAuth>` block or a `<GitAuth provider="github">` block, to have signed in. It checks both and shows an amber warning for whichever is missing. The Create PR button stays disabled until both are met.
+The block needs a `<GitClone>` block that has cloned or selected a repository, which the PR is created against. With `gitAuthId`, it also needs the auth block it names, a `<GitHubAuth>` block or a `<GitAuth provider="github">` block, to have signed in. It checks both and shows an amber warning for whichever is missing. The Create PR button stays disabled until both are met.
 
-For authentication, the block waits for the `__AUTHENTICATED` output that the block referenced by `githubAuthId` or `gitAuthId` sets once it signs in, whichever way the user signed in. Until then, the block displays "Waiting for GitHub authentication" and links to the block to complete. Without `githubAuthId` or `gitAuthId`, the block doesn't wait for an auth block. It creates the PR with the session's GitHub token, and fails if the session has none.
+For authentication, the block waits for the `__AUTHENTICATED` output that the block referenced by `gitAuthId` sets once it signs in, whichever way the user signed in. Until then, the block displays "Waiting for GitHub authentication" and links to the block to complete. Without `gitAuthId`, the block doesn't wait for an auth block. It creates the PR with the session's GitHub token, and fails if the session has none.
 
 For the repository, the block uses the workspace's active repository: the one selected in the workspace's repository dropdown, which is the first one added, whether by a clone or a [local checkout](/authoring/blocks/gitclone/#using-a-local-checkout), until the user selects another. No prop picks a `<GitClone>` block. Until a `<GitClone>` block has added a repository to the workspace, the block displays "No repository available". A `<GitClone>` block with `showFileTree={false}` doesn't add its repository.
 
@@ -159,13 +159,13 @@ That host must be the one the linked auth block authenticated to (its `GITHUB_HO
 
 <GitClone
   id="clone-repo"
-  githubAuthId="gh-auth"
+  gitAuthId="gh-auth"
   prefilledUrl="https://github.example.com/platform/infrastructure-live"
 />
 
 <GitHubPullRequest
   id="create-pr"
-  githubAuthId="gh-auth"
+  gitAuthId="gh-auth"
   title="Open Pull Request"
 />
 ```
@@ -182,7 +182,7 @@ See [GitHub Enterprise support](/authoring/blocks/githubauth/#github-enterprise-
 
 <GitClone
   id="clone-infra"
-  githubAuthId="gh-auth"
+  gitAuthId="gh-auth"
   title="Clone Infrastructure Repo"
   prefilledUrl="https://github.com/acme-corp/infrastructure-live"
 />
@@ -196,7 +196,7 @@ See [GitHub Enterprise support](/authoring/blocks/githubauth/#github-enterprise-
 
 <GitHubPullRequest
   id="open-pr"
-  githubAuthId="gh-auth"
+  gitAuthId="gh-auth"
   title="Open Pull Request"
   prefilledPullRequestTitle="Update infrastructure configuration"
   prefilledPullRequestLabels={["infrastructure"]}

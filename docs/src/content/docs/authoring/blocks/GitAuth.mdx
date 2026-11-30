@@ -159,17 +159,16 @@ The block also publishes block outputs, which later blocks can read as `{{ .outp
 | `GIT_PROVIDER` | `github` or `gitlab` |
 | `__AUTHENTICATED` | `true` once the block has authenticated |
 
-Don't read the token from the outputs. Scripts get it as `GITHUB_TOKEN` or `GITLAB_TOKEN` through `gitAuthId` or `githubAuthId` (below), or from the session environment.
+Don't read the token from the outputs. Scripts get it as `GITHUB_TOKEN` or `GITLAB_TOKEN` through `gitAuthId` (below), or from the session environment.
 
 ### Explicit block references
 
 Blocks can reference an auth block by ID so they wait for authentication and receive its credentials for that execution only:
 
-- `gitAuthId` references a `<GitAuth>` block of either provider and injects the token and user it produced. Use this for GitLab.
-- `githubAuthId` is GitHub only. It reads `GITHUB_TOKEN` and `GITHUB_USER`, so it cannot reference a GitLab block.
+- `gitAuthId` references a `<GitAuth>` block of either provider and injects the token and user it produced.
 
 <Aside type="caution">
-A GitLab `<GitAuth>` block cannot be referenced via `githubAuthId`. Use `gitAuthId`, or rely on the session environment, from which any `<Command>` or `<Check>` inherits `GITLAB_TOKEN` without an explicit reference.
+`githubAuthId`, the old name of `gitAuthId`, is GitHub only: it passes only `GITHUB_TOKEN` and `GITHUB_USER`, so it can't reference a GitLab `<GitAuth>` block. Use `gitAuthId`, or rely on the session environment, from which any `<Command>` or `<Check>` inherits `GITLAB_TOKEN` without an explicit reference.
 </Aside>
 
 ## Provider-locked aliases
