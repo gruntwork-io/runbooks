@@ -5,6 +5,9 @@ settings:
 tests:
   - name: misconfigured
     steps:
+      - block: bad_tab
+        expect: config_error
+        error_contains: '"cli" (Azure CLI), "device_code" (Device Code) or "service_principal" (Service Principal)'
       - block: untitled
         expect: config_error
         error_contains: "<AzureAuth> needs the `title` prop."
