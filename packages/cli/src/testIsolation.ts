@@ -8,9 +8,8 @@
  * - No settings file. The settings are the defaults: no CA bundle and no
  *   proxy. The app's settings file is neither read nor written.
  * - Credential providers the caller gives: the entry point's sign in with
- *   GitAuth's provider at face value, and with the fake's logins
- *   (`@runbooks/blocks/fakes`) for the others until the plugin transport
- *   runs the real ones; a test's own may open none
+ *   GitAuth's provider at face value, and through the plugins for the
+ *   others (`credentialProviders.ts`); a test's own may open none
  *   (`NoCredentialProviders`).
  *
  * The working and state folders are the caller's: a temporary folder per

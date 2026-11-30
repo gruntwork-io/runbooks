@@ -68,6 +68,15 @@ export const GUARDED: Readonly<Record<string, Guard>> = {
     },
     why: "the dev mode (#733): only an app that is not packaged, with RUNBOOKS_FAKE_CREDENTIALS=1",
   },
+  "packages/cli/src/credentialProviders.ts": {
+    guard: "fakeCredentialsOn",
+    proof: {
+      file: "packages/cli/src/credentialProviders.test.ts",
+      test: "are the fakes only from source, when RUNBOOKS_FAKE_CREDENTIALS=1 asks",
+      asserts: "expect(fakeCredentialsOn(true, ON)).toBe(false)",
+    },
+    why: "as the app's dev mode: only a runbooks run from source by Bun, not compiled, with RUNBOOKS_FAKE_CREDENTIALS=1, for the tests whose runbooks sign in with the fakes' logins",
+  },
 }
 
 /** The files whose `import()` names a module chosen at run time, and what each loads. */
