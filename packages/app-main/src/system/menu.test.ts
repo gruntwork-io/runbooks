@@ -123,6 +123,7 @@ describe("the system package's menu entries", () => {
     ])
     expect(shown(named(mac, "File"))).toEqual([
       "Open Runbook…",
+      "Open from URL…",
       "-",
       "Close Runbook",
       "-",
@@ -175,6 +176,15 @@ describe("the system package's menu entries", () => {
       accelerator: "CmdOrCtrl+,",
       registered: true,
       command: "preferences",
+    },
+    {
+      platform: "linux",
+      menu: "File",
+      label: "Open from URL…",
+      id: undefined,
+      accelerator: "CmdOrCtrl+Shift+O",
+      registered: true,
+      command: "openFromUrl",
     },
     {
       platform: "linux",
