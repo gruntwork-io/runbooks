@@ -59,8 +59,9 @@
  *   (`markdown.tsx`), but its own look would reach the block. 60 `<small>`s
  *   drew its words at 0.03px, a `<sub>`'s line-height of 0 drew a paragraph
  *   0px tall, and a `<pre>` kept it from wrapping;
- * - its place above what is around it (`FRAME_LAYER`): no box the markdown
- *   draws paints over a block or takes a click on it.
+ * - its place above what is around it, and the edges that clip what it
+ *   holds (`FRAME_LAYER`): no markdown, inside a block or outside one, paints
+ *   over another block or takes a click on it.
  *
  * A view asks the engine through `act`, which the frame sends for its
  * session and block, and it shows what the engine answered. The window
@@ -224,8 +225,29 @@ const FRAME_TEXT = {
  * markdown draws is above 1. What a block draws past its own box, a menu or
  * a popover, is drawn at the end of the page's body (Radix's portal), out of
  * the frames' order; the page bar's z-index is 10, so it stays over them.
+ *
+ * Every frame is at 1, so of two the later is drawn over the earlier, and
+ * what it holds with it. So a frame clips what it holds at its top: text
+ * larger than its line in an Admonition can't spill over the Command
+ * before it, nor over a block that ends where it starts. What spills past
+ * its bottom is under the next block, so it clips that 4px down, which
+ * holds what a frame draws of its own there: a form card's shadow, and a
+ * focus ring at the edge of a frame that draws itself. At its top that
+ * costs the 1px row of a card's shadow, and of such a ring, above it. Its
+ * sides are not clipped (`infinity` is the longest length), so what a
+ * squeezed frame draws past them is still where the pane scrolls
+ * (runbook.tsx), and takes its clicks. It is a clip path, not
+ * `overflow-y: clip`: Chromium tests a click on a box that clips its
+ * overflow and has rounded corners against its rounded border on both
+ * axes, so the header a squeezed block draws past its side took none, and
+ * it keeps no `overflow-clip-margin` while it clips one axis only. A clip
+ * makes no scroll container: the page bar still sticks.
  */
-const FRAME_LAYER = { position: "relative", zIndex: 1 } as const
+const FRAME_LAYER = {
+  position: "relative",
+  zIndex: 1,
+  clipPath: "inset(0 calc(-1px * infinity) -4px)",
+} as const
 
 const FRAME_STYLE = { ...FRAME_LAYER, ...FRAME_TEXT } as const
 

@@ -67,3 +67,22 @@
 <sup><span style={{ fontSize: "600px" }}>XXXXXXX</span></sup>
 
 <Command id="below" title="Below a tall superscript" command="echo below" />
+
+<Command id="under" title="Before an Admonition's tall superscript" command="echo under" />
+
+<Admonition id="spill" type="note" title="Spills">
+
+x<sup style={{ fontSize: "600px" }}>BIG</sup>
+
+</Admonition>
+
+<Command id="beneath" title="After an Admonition's tall superscript" command="echo beneath" />
+
+<table>
+<tr><td>Beside it.</td><td rowSpan={2}><Command id="spanned" title="In a cell two rows tall" command="echo spanned" /></td></tr>
+<tr><td><Admonition id="unwrapped" type="note" title="Unwrapped">
+
+<div style={{ width: "1px", whiteSpace: "nowrap" }}>Text that runs on to the right, past the cell beside it, over and over again.</div>
+
+</Admonition></td></tr>
+</table>

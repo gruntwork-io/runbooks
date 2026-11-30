@@ -206,7 +206,7 @@ The `style` prop keeps only the properties that change an element's own look ins
 
 Runbooks drops every other property without a warning, so it has no effect. That includes margins, `position` and its offsets, `display`, `float`, `transform`, `z-index`, `opacity`, `visibility`, `overflow`, outlines, shadows and custom properties such as `--color`.
 
-An element that holds a block, at any depth, keeps none of its `style` and none of its other props, since the block would take on its color or font, and a `title` would show its tooltip over the block. A `<details>` that holds a block opens. A block's text is drawn as the page's text is, whatever wraps it: the same font, size, line height, weight and color, upright, aligned to the start, and wrapping at the block's edge. So a `<small>`, `<sub>`, `<pre>`, `<code>`, `<b>`, `<th>` or heading around a block changes none of it.
+An element that holds a block, at any depth, keeps none of its `style` and no `title`, since the block would take on its color or font, and the tooltip would show over the block. A table cell that holds a block keeps no `rowspan`, which would put the block beside the rows after it, where text running out of a later block could cover it. A list's `start` and a cell's `colspan` stay. A `<details>` that holds a block opens. A block's text is drawn as the page's text is, whatever wraps it: the same font, size, line height, weight and color, upright, aligned to the start, and wrapping at the block's edge. So a `<small>`, `<sub>`, `<pre>`, `<code>`, `<b>`, `<th>` or heading around a block changes none of it.
 
 A link that holds a block isn't drawn as a link, so a click in the block follows nothing: the link's text shows, then its URL. Nor does Runbooks draw a `<u>`, `<ins>`, `<s>`, `<del>` or `<abbr>` that holds a block, since its line would run under or through all of the block's text, or a `<summary>`, which a click in the block would close. What each of them holds shows without it.
 
@@ -214,7 +214,7 @@ A block inside an element that shows no content of its own, `<br>`, `<hr>`, `<im
 
 Content wider than the runbook's column isn't cut off: scroll the window sideways to see it. That includes a block pushed aside by a wide table cell beside it, or by quotes or lists nested many levels deep around it.
 
-A block is drawn above the markdown around it, so text larger than its line, such as a big `font-size` inside a `<sup>`, can't cover a block or take a click on it. A `<sup>` or `<sub>` raises or lowers its text within its line rather than moving its box, so it can't move a block either.
+A block is drawn above the markdown around it, and it cuts off its own markdown at its top and 4 pixels below its bottom, where the next block is drawn over it. So no markdown, inside a block or outside one, covers another block or takes a click on it, even text larger than its line, such as a big `font-size` inside a `<sup>`. A `<sup>` or `<sub>` raises or lowers its text within its line rather than moving its box, so it can't move a block either.
 
 ### Escaping special characters
 

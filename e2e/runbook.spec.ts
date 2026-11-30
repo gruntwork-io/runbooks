@@ -177,7 +177,10 @@ test.describe("a runbook given on the command line", () => {
   // Review of #1141 at 48d90d29: 6 headings in superscripts raised a mark
   // over the block before it, 12 drew a block 2,906px above the body's top,
   // and a titled span put its tooltip over a block's Run.
-  test("lets the person reach every block, its Run button under the pointer, whatever the author's markup does around it", async ({
+  // Review of #1154 at a56c1c6b: a <sup> of 600px in an Admonition's own
+  // markdown covered the Run of the Command before it, and the unwrapped
+  // text of an Admonition ran over a Command in a cell two rows tall.
+  test("lets the person reach every block, its Run button under the pointer, whatever the author's markup does around it or in another block", async ({
     launch,
   }) => {
     const { page } = await launch({ args: [runbook("push-block")] })
@@ -206,7 +209,7 @@ test.describe("a runbook given on the command line", () => {
         return "its own"
       })
     }
-    expect(ids.length).toBeGreaterThanOrEqual(21)
+    expect(ids.length).toBeGreaterThanOrEqual(26)
     expect(reached).toEqual(Object.fromEntries(ids.map((id) => [id, "its own"])))
   })
 
