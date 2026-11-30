@@ -211,8 +211,7 @@ async function open(launch: Launch): Promise<Launched> {
   const launched = await launch({ args: [runbookDir], env, cwd: tmpDir })
   const { app, page } = launched
   await resizeMainWindow(app, WINDOW_WIDTH, WINDOW_HEIGHT)
-  // A string, as the e2e specs build without the DOM types.
-  await expect.poll(() => page.evaluate("window.innerWidth")).toBe(WINDOW_WIDTH)
+  await expect.poll(() => page.evaluate(() => window.innerWidth)).toBe(WINDOW_WIDTH)
   await expect(page.getByRole("heading", { name: "Files panel" }).first()).toBeVisible({
     timeout: 60_000,
   })
@@ -262,9 +261,12 @@ function fileDiff(page: Page, filePath: string): Locator {
   return page.getByTestId(`diff-file-${filePath}`).filter({ visible: true })
 }
 
-/** Wait for the panel to finish sliding in. A string, as the e2e specs build without the DOM types. */
+/**
+ * Wait for the panel to finish sliding in. A function, not a string: the
+ * window's CSP refuses the eval a string predicate needs.
+ */
 async function settled(page: Page): Promise<void> {
-  await page.waitForFunction("document.getAnimations().length === 0")
+  await page.waitForFunction(() => document.getAnimations().length === 0)
 }
 
 async function generate(page: Page): Promise<void> {
