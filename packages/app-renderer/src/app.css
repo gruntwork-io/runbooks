@@ -1347,33 +1347,12 @@
   /*
    * The Sessions dialog and the ask to stop a running script
    * (sessions/sessionsDialog.tsx), as today's SessionsDialog.tsx and the
-   * kit's Dialog and AlertDialog draw them, on the browser's own modal
-   * dialog: its backdrop is `::backdrop`.
+   * kit's Dialog and AlertDialog draw them, on the kit's Dialog
+   * (@runbooks/ui/dialog), with a backdrop of their own, as the AI Agent
+   * Access dialog's.
    */
-  .sessions-dialog,
-  .sessions-confirm {
-    @apply m-auto w-full max-w-[calc(100%-2rem)] rounded-lg border border-border bg-bg-default p-6 text-foreground shadow-lg;
-  }
-  .sessions-dialog::backdrop,
-  .sessions-confirm::backdrop {
-    @apply bg-black/50;
-  }
-  .sessions-dialog[open] {
-    @apply flex flex-col gap-4 sm:max-w-2xl;
-  }
-  .sessions-confirm[open] {
-    @apply grid gap-4 sm:max-w-lg;
-  }
-  .sessions-dialog-header {
-    @apply flex items-center justify-between gap-2;
-  }
-  .sessions-dialog h2,
-  .sessions-confirm h2 {
-    @apply text-lg leading-none font-semibold;
-  }
-  .sessions-dialog-description,
-  .sessions-confirm p {
-    @apply text-sm text-muted-foreground;
+  .sessions-backdrop {
+    @apply fixed inset-0 z-50 bg-black/50;
   }
   .sessions-filter {
     @apply w-full rounded-md border border-input px-3 py-2 text-sm placeholder:text-muted-foreground focus:border-ring focus:ring-1 focus:ring-ring focus:outline-none;

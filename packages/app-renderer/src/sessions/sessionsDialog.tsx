@@ -25,7 +25,7 @@
  */
 import { DateTime, Effect } from "effect"
 import { CheckCircle2, Loader2, Trash2, X } from "lucide-react"
-import { type ReactNode, useEffect, useId, useRef, useState } from "react"
+import { type ReactNode, useEffect, useRef, useState } from "react"
 import type {
   EngineClient,
   SavedSessions,
@@ -34,6 +34,15 @@ import type {
   SessionSummary,
 } from "@runbooks/core/protocol"
 import { Button } from "@runbooks/ui/button"
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogHeader,
+  DialogPortal,
+  DialogTitle,
+} from "@runbooks/ui/dialog"
+import { FIND_IGNORE } from "../find/matches.ts"
 import { ago } from "./ago.ts"
 import type { SessionRequests } from "./requests.ts"
 import {
@@ -149,6 +158,7 @@ export function Sessions({
           said={said}
           onSay={setSaid}
           onSwitch={(target) => switchTo(target, false)}
+          held={stopping !== undefined}
           onClose={close}
         />
       ) : null}
@@ -175,6 +185,7 @@ function SessionsList({
   said,
   onSay,
   onSwitch,
+  held,
   onClose,
 }: {
   readonly engine: EngineClient
@@ -185,6 +196,8 @@ function SessionsList({
   readonly said: string | undefined
   readonly onSay: (message: string | undefined) => void
   readonly onSwitch: (target: SavedSessionSummary) => void
+  /** Whether a dialog over this one asks something, which holds this one open. */
+  readonly held: boolean
   readonly onClose: () => void
 }) {
   const [listed, setListed] = useState<SavedSessions | undefined>(undefined)
@@ -193,7 +206,6 @@ function SessionsList({
   const [query, setQuery] = useState("")
   const [confirming, setConfirming] = useState<SessionId | undefined>(undefined)
   const [removing, setRemoving] = useState<SessionId | undefined>(undefined)
-  const title = useId()
   const live = useRef(true)
 
   useEffect(() => {
@@ -228,21 +240,15 @@ function SessionsList({
   const busy = switching !== undefined || removing !== undefined
   const groups = groupByRunbook(listed?.sessions ?? [], query, current?.path)
   return (
-    <Modal className="sessions-dialog" labelledBy={title} onClose={onClose}>
-      <div className="sessions-dialog-header">
-        <h2 id={title}>Sessions</h2>
-        <button
-          type="button"
-          className="session-notice-dismiss"
-          aria-label="Close"
-          onClick={onClose}
-        >
-          <X aria-hidden />
-        </button>
-      </div>
-      <p className="sessions-dialog-description">
-        Open a saved session to pick up where it left off, or delete one you no longer need.
-      </p>
+    <Modal
+      className="sessions-dialog sm:max-w-2xl"
+      backdrop="sessions-backdrop"
+      title="Sessions"
+      description="Open a saved session to pick up where it left off, or delete one you no longer need."
+      closeButton
+      keepOpen={held}
+      onClose={onClose}
+    >
       <input
         type="search"
         className="sessions-filter"
@@ -411,15 +417,19 @@ function StopConfirm({
   readonly onKeep: () => void
   readonly onStop: () => void
 }) {
-  const title = useId()
   return (
-    <Modal className="sessions-confirm" role="alertdialog" labelledBy={title} onClose={onKeep}>
-      <h2 id={title}>Stop the running script?</h2>
-      <p>
-        {stopping._tag === "Switch"
+    <Modal
+      className="sessions-confirm"
+      backdrop="sessions-confirm-backdrop"
+      role="alertdialog"
+      title="Stop the running script?"
+      description={
+        stopping._tag === "Switch"
           ? `A script is still running. Switching to ${stopping.target.name} stops it.`
-          : "A script is still running. Starting the runbook over stops it."}
-      </p>
+          : "A script is still running. Starting the runbook over stops it."
+      }
+      onClose={onKeep}
+    >
       <div className="sessions-confirm-actions">
         <Button variant="outline" data-autofocus onClick={onKeep}>
           Keep running
@@ -433,48 +443,77 @@ function StopConfirm({
 }
 
 /**
- * A modal dialog, the browser's own (`showModal`): the rest of the window
- * is inert while it is up, it takes the focus (the element marked
- * `data-autofocus`, if any), and Escape or a click beside it closes it.
+ * A dialog of the sessions package's, on the kit's (`@runbooks/ui/dialog`)
+ * as the AI Agent Access dialog draws one (agentAccess.tsx): not modal to
+ * Radix, whose modal locks the page's scroll with a `<style>` element the
+ * CSP refuses, so it says it is modal (`aria-modal`) and dims the page with
+ * a backdrop of its own. It takes the focus (the element marked
+ * `data-autofocus`), and Escape, its Close, a click beside it or focus
+ * leaving it closes it (`onClose`), unless `keepOpen` holds it while a
+ * dialog over it asks something. Closed, it gives the focus back to what
+ * had it as it opened, unless the person moved it elsewhere.
  */
 function Modal({
   className,
+  backdrop,
   role,
-  labelledBy,
+  title,
+  description,
+  closeButton = false,
+  keepOpen = false,
   onClose,
   children,
 }: {
+  /** Its content's classes, after the kit's, which they override where they clash. */
   readonly className: string
+  /** Its backdrop's test id. */
+  readonly backdrop: string
   readonly role?: "alertdialog"
-  readonly labelledBy: string
+  readonly title: string
+  readonly description: string
+  /** Draws the kit's Close, the X at its top right. */
+  readonly closeButton?: boolean
+  readonly keepOpen?: boolean
   readonly onClose: () => void
   readonly children: ReactNode
 }) {
-  const ref = useRef<HTMLDialogElement>(null)
-  useEffect(() => {
-    const dialog = ref.current
-    if (dialog === null) return
-    dialog.showModal()
-    dialog.querySelector<HTMLElement>("[data-autofocus]")?.focus()
-    return () => dialog.close()
-  }, [])
+  // Read as it mounts: what had the focus as it opened.
+  const [opener] = useState(() => document.activeElement)
+  const content = useRef<HTMLDivElement>(null)
   return (
-    <dialog
-      ref={ref}
-      className={className}
-      role={role}
-      aria-labelledby={labelledBy}
-      onCancel={(event) => {
-        // Escape: the window closes it, so it stays open while it shows.
-        event.preventDefault()
-        onClose()
-      }}
-      onClick={(event) => {
-        // The dialog's own box is the backdrop beside its content.
-        if (event.target === event.currentTarget) onClose()
-      }}
-    >
-      {children}
-    </dialog>
+    <Dialog modal={false} open onOpenChange={(next) => (next ? undefined : onClose())}>
+      <DialogPortal>
+        <div aria-hidden data-testid={backdrop} className="sessions-backdrop" />
+      </DialogPortal>
+      <DialogContent
+        ref={content}
+        // Radix's own, "dialog", unless it is an alert dialog.
+        {...(role === undefined ? {} : { role })}
+        aria-modal="true"
+        className={className}
+        showCloseButton={closeButton}
+        {...FIND_IGNORE}
+        onOpenAutoFocus={(event) => {
+          event.preventDefault()
+          content.current?.querySelector<HTMLElement>("[data-autofocus]")?.focus()
+        }}
+        onInteractOutside={(event) => {
+          if (keepOpen) event.preventDefault()
+        }}
+        onCloseAutoFocus={(event) => {
+          // Radix gives it to a trigger, which a menu's command has none of.
+          event.preventDefault()
+          const now = document.activeElement
+          const moved = now !== null && now !== document.body && now.isConnected
+          if (!moved && opener instanceof HTMLElement) opener.focus()
+        }}
+      >
+        <DialogHeader>
+          <DialogTitle>{title}</DialogTitle>
+          <DialogDescription>{description}</DialogDescription>
+        </DialogHeader>
+        {children}
+      </DialogContent>
+    </Dialog>
   )
 }
