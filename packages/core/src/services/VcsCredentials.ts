@@ -85,9 +85,10 @@ export interface VcsCredentialsShape {
   //     author's detectCredentials order — `invalid` continues, `unreachable`
   //     stops) runs in the renderer (useGitAuth.ts) ---------------------------
   // The GitLab `instance` parameters take the instance origin
-  // (normalizeGitLabBaseUrl output — a manually-entered `http://` scheme must
+  // (tryNormalizeGitLabBaseUrl output — a manually-entered `http://` scheme must
   // survive through validation); the legs derive the bare host internally for
-  // glab/config reads. A bare host normalizes to its https origin.
+  // glab/config reads. A bare host normalizes to its https origin; an
+  // instance that doesn't parse is `absent`, never gitlab.com.
   // The GitHub `host` parameters take a bare host (github.com, a GHES host,
   // or a `<sub>.ghe.com` tenant); an unparseable host is `absent`, never
   // github.com.
