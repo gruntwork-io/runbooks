@@ -623,7 +623,10 @@ class Parse {
       )
     }
     const own = propKeys(block.props)
-    const childrenProp = block.children.kind === "yaml" ? block.children.prop : undefined
+    const childrenProp =
+      block.children.kind === "yaml" || block.children.kind === "fence"
+        ? block.children.prop
+        : undefined
     const credentialProp = Object.entries(block.references).find(
       ([, entry]) => entry === "git-credential",
     )?.[0]
@@ -643,9 +646,13 @@ class Parse {
       } else if (ENV_FROM_ALIASES.has(key) && !ownsKey && takes(block, "envFrom")) {
         aliases.push([key, prop])
       } else if (key === childrenProp) {
+        const from =
+          block.children.kind === "yaml"
+            ? "its YAML only in a ```yaml code fence"
+            : `its \`${key}\` only from a code fence`
         this.warn(
           "unknownProp",
-          `<${tag}> takes its YAML only in a \`\`\`yaml code fence inside it, so the \`${key}\` prop is ignored.`,
+          `<${tag}> takes ${from} inside it, so the \`${key}\` prop is ignored.`,
           prop.span,
           where,
           key,
@@ -688,7 +695,10 @@ class Parse {
     if (block.children.kind === "markdown") children = this.children(node)
     else this.unshownBlocks(node, block.children.kind, where, index)
     const yamlRead =
-      childrenProp === undefined || this.yamlChildren(node, childrenProp, input, where, index)
+      block.children.kind !== "yaml" ||
+      this.yamlChildren(node, block.children.prop, input, where, index)
+    const fence = block.children.kind === "fence" ? lastFence(node) : undefined
+    if (fence !== undefined && childrenProp !== undefined) input[childrenProp] = fence.value
 
     const decodedShared = this.withNestedForm(
       index,
@@ -702,7 +712,7 @@ class Parse {
       // YAML that did not parse is already reported; its prop's absence is not news.
       const skip =
         yamlRead || childrenProp === undefined ? new Set<string>() : new Set([childrenProp])
-      this.badProps(index, props.failure.issue, written, span, where, childrenProp, skip)
+      this.badProps(index, props.failure.issue, written, span, where, block.children, fence, skip)
     } else {
       for (const file of block.runbookFiles(props.success)) {
         const prop = [...written].find(([, value]) => value.value === file)?.[0]
@@ -746,7 +756,8 @@ class Parse {
       if (scriptProps.has(prop) || read.has(prop)) continue
       read.add(prop)
       const shown = onlyShows(block, prop)
-      const reads = this.templateReads(index, prop, value, written.get(prop)?.span ?? span, shown)
+      const at = written.get(prop)?.span ?? (prop === childrenProp ? fence?.span : undefined)
+      const reads = this.templateReads(index, prop, value, at ?? span, shown)
       if (!shown) for (const path of reads) inputs.add(path)
     }
 
@@ -817,9 +828,18 @@ class Parse {
    * An error for each block written inside a block that shows no markdown,
    * at the inner block: it would never appear or run.
    */
-  private unshownBlocks(node: MdxNode, kind: "none" | "yaml", where: Where, index: number): void {
+  private unshownBlocks(
+    node: MdxNode,
+    kind: Exclude<AnyBlock["children"]["kind"], "markdown">,
+    where: Where,
+    index: number,
+  ): void {
     const reads =
-      kind === "yaml" ? "reads only the YAML inside it" : "shows nothing written inside it"
+      kind === "yaml"
+        ? "reads only the YAML inside it"
+        : kind === "fence"
+          ? "reads only the code fence inside it"
+          : "shows nothing written inside it"
     for (const inner of blocksIn(node)) {
       const id = inner.attributes?.find((a) => a.type === "mdxJsxAttribute" && a.name === "id")
       const idValue = id === undefined ? undefined : attributeValue(id.value)
@@ -1124,7 +1144,7 @@ class Parse {
     const decoded = Schema.decodeUnknownResult(SharedProps)(shared)
     if (Result.isFailure(decoded)) {
       // A shared prop the block has its own of is reported with the block's own props, once.
-      this.badProps(index, decoded.failure.issue, written, span, where, undefined, own)
+      this.badProps(index, decoded.failure.issue, written, span, where, NO_CHILDREN, undefined, own)
       return {}
     }
     for (const [key, capability] of SHARED_REFERENCES) {
@@ -1166,9 +1186,12 @@ class Parse {
     written: ReadonlyMap<string, Written>,
     fallback: Span,
     where: { readonly tag: string; readonly id?: string },
-    childrenProp: string | undefined,
+    children: AnyBlock["children"],
+    fence: { readonly span: Span } | undefined,
     skip: ReadonlySet<string> = new Set(),
   ): void {
+    const childrenProp =
+      children.kind === "yaml" || children.kind === "fence" ? children.prop : undefined
     const byProp = new Map<string, string[]>()
     const yaml = this.yamlRead.get(index)
     for (const { message, path = [] } of formatIssue(issue).issues) {
@@ -1192,20 +1215,25 @@ class Parse {
     }
     for (const [prop, messages] of byProp) {
       if (skip.has(prop)) continue
-      // The YAML children's prop written as an attribute is ignored, so it is not written.
+      // The children's prop written as an attribute is ignored, so it is not written.
       const value = prop === childrenProp ? undefined : written.get(prop)
       const missing = value === undefined && messages.every((m) => m === "Missing key")
       const code: BlockErrorCode = prop === childrenProp ? "badChildren" : "badProp"
       // A problem with YAML children that were read is at its own line, above: here, there are none.
       const message =
-        prop === childrenProp
+        prop !== childrenProp
           ? missing
-            ? `<${where.tag}> needs its YAML, in a \`\`\`yaml code fence inside it.`
-            : `<${where.tag}> has no YAML inside it: ${messages.join("; ")}.`
-          : missing
             ? `<${where.tag}> needs the \`${prop}\` prop.`
             : `the \`${prop}\` prop of <${where.tag}>: ${messages.join("; ")}`
-      this.error(code, message, value?.span ?? fallback, {
+          : children.kind === "fence"
+            ? fence === undefined
+              ? `<${where.tag}> needs its \`${prop}\`, in a code fence inside it.`
+              : `The code fence in <${where.tag}> isn't valid: ${messages.join("; ")}.`
+            : missing
+              ? `<${where.tag}> needs its YAML, in a \`\`\`yaml code fence inside it.`
+              : `<${where.tag}> has no YAML inside it: ${messages.join("; ")}.`
+      const at = prop === childrenProp && fence !== undefined ? fence.span : value?.span
+      this.error(code, message, at ?? fallback, {
         block: where,
         index,
         ...(prop !== "" ? { prop } : {}),
@@ -1248,12 +1276,32 @@ const isBlockTag = (name: string): boolean => /^[A-Z]/.test(name) && !/[.:-]/.te
 /** The blocks written among `node`'s descendants, not looking inside them. */
 function blocksIn(node: MdxNode): MdxNode[] {
   return (node.children ?? []).flatMap((child) =>
-    (child.type === "mdxJsxFlowElement" || child.type === "mdxJsxTextElement") &&
-    child.name &&
-    isBlockTag(child.name)
-      ? [child]
-      : blocksIn(child),
+    isBlockElement(child) ? [child] : blocksIn(child),
   )
+}
+
+/** The children of the shared props, which take none. */
+const NO_CHILDREN: AnyBlock["children"] = { kind: "none" }
+
+/** Whether `node` is a block written as a JSX element. */
+const isBlockElement = (node: MdxNode): boolean =>
+  (node.type === "mdxJsxFlowElement" || node.type === "mdxJsxTextElement") &&
+  typeof node.name === "string" &&
+  isBlockTag(node.name)
+
+/**
+ * The last fenced code block among `node`'s children, at any depth but not
+ * inside a block written in it, as today's TemplateInline takes its
+ * template: its text as written, and where it is.
+ */
+function lastFence(node: MdxNode): { readonly value: string; readonly span: Span } | undefined {
+  let last: { readonly value: string; readonly span: Span } | undefined
+  for (const child of node.children ?? []) {
+    if (child.type === "code" && typeof child.value === "string")
+      last = { value: child.value, span: spanOf(child) }
+    else if (!isBlockElement(child)) last = lastFence(child) ?? last
+  }
+  return last
 }
 
 const isReferenceValue = (value: unknown): value is ReferenceValue =>

@@ -35,6 +35,108 @@ const brief = (problems: ReadonlyArray<ConfigError | ConfigWarning>) =>
   problems.map((p) => [p.code, p.location.span.start.line, p.message] as const)
 
 describe("parseRunbook", () => {
+  describe("a block whose children are a code fence", () => {
+    it("takes the last fence's text as written, in any language, and ignores its other children", () => {
+      const doc = parsed(
+        [
+          '<Snippet file="a.txt">',
+          "Some words, which show nowhere.",
+          "> ```",
+          "> first",
+          "> ```",
+          "```hcl",
+          "second",
+          "```",
+          "```",
+          'third {{ .inputs.x | default "y" }}',
+          "```",
+          "</Snippet>",
+        ].join("\n"),
+      )
+      expect(doc.warnings).toEqual([])
+      expect(doc.blocks[0]?.props).toEqual({
+        file: "a.txt",
+        text: 'third {{ .inputs.x | default "y" }}',
+      })
+      // A fence inside its markdown counts, as today's took one at any depth.
+      const quoted = parsed("<Snippet>\n> ```\n> quoted\n> ```\n</Snippet>")
+      expect(quoted.blocks[0]?.props).toEqual({ text: "quoted" })
+    })
+
+    it("needs one, and says so at the block", () => {
+      expect(brief(errors('<Snippet file="a.txt">\nNo fence here.\n</Snippet>'))).toEqual([
+        ["badChildren", 1, "<Snippet> needs its `text`, in a code fence inside it."],
+      ])
+    })
+
+    it("takes no fence from a block written inside it, which is an error of its own", () => {
+      const source = [
+        "<Snippet>",
+        "```",
+        "outer",
+        "```",
+        '<Note title="Inside">',
+        "```",
+        "inner",
+        "```",
+        "</Note>",
+        "</Snippet>",
+      ].join("\n")
+      expect(brief(errors(source))).toEqual([
+        [
+          "badChildren",
+          5,
+          "<Snippet> reads only the code fence inside it, so <Note> in it never appears or runs. Move it out of <Snippet>.",
+        ],
+      ])
+      expect(parse(source)).toMatchObject({
+        document: { blocks: [{ props: { text: "outer" } }] },
+      })
+    })
+
+    it("ignores the prop written as an attribute: its text is only the fence's", () => {
+      const doc = parsed('<Snippet text="attr">\n```\nfenced\n```\n</Snippet>')
+      expect(doc.blocks[0]?.props).toEqual({ text: "fenced" })
+      expect(brief(doc.warnings)).toEqual([
+        [
+          "unknownProp",
+          1,
+          "<Snippet> takes its `text` only from a code fence inside it, so the `text` prop is ignored.",
+        ],
+      ])
+    })
+
+    it("reads the fence's references as the prop's: a task waits for them, a display block only shows them", () => {
+      const doc = parsed(
+        [
+          '<Run id="make" outputs={["name"]} />',
+          '<Render id="render" file="x.txt">',
+          "```",
+          "{{ .outputs.make.name }} in {{ .inputs.region }}",
+          "```",
+          "</Render>",
+          "<Snippet>",
+          "```",
+          "{{ .outputs.make.name }} in {{ .inputs.zone }}",
+          "```",
+          "</Snippet>",
+        ].join("\n\n"),
+      )
+      expect(doc.blocks.map((block) => block.inputs)).toEqual([[], ["region"], []])
+      // A reference a block only shows is checked, but makes no edge.
+      expect(doc.edges.map((edge) => [edge.from, edge.to, edge.source._tag])).toEqual([
+        [1, 0, "Output"],
+      ])
+    })
+
+    it("places a reference to a block no block is at the fence", () => {
+      const source = ["<Snippet>", "", "```", "{{ .outputs.nobody.name }}", "```", "</Snippet>"]
+      expect(errors(source.join("\n")).map((e) => [e.code, e.location.span.start.line])).toEqual([
+        ["missingReference", 3],
+      ])
+    })
+  })
+
   describe("a chooser's tag", () => {
     it("parses as the variant its props as written pick, which decodes them and sets its class", () => {
       const doc = parsed(

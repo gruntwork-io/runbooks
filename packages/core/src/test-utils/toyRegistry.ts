@@ -95,6 +95,42 @@ const when = defineDisplay({
   }),
 })
 
+/**
+ * Display whose `text` is the last code fence in it (`fence` children), as
+ * TemplateInline's preview is, under the name `file`.
+ */
+const snippet = defineDisplay({
+  name: "Snippet",
+  since: "0.1.0",
+  class: "display",
+  props: Schema.Struct({ file: Schema.optionalKey(Schema.String), text: Schema.String }),
+  children: { kind: "fence", prop: "text" },
+  references: {},
+  runbookFiles: () => [],
+  provides: [],
+  effects: [],
+})
+
+/**
+ * Task whose `template` is the last code fence in it, as TemplateInline's
+ * Generate is: what the fence reads, it waits for.
+ */
+const render = defineTask({
+  name: "Render",
+  since: "0.1.0",
+  class: "task",
+  props: Schema.Struct({ file: Schema.String, template: Schema.String }),
+  children: { kind: "fence", prop: "template" },
+  references: {},
+  runbookFiles: () => [],
+  provides: ["run"],
+  effects: ["files"],
+  outputs: () => ({}),
+  run: () => Stream.empty,
+  instruction: (p) => [{ kind: "code", language: "text", code: p.template }],
+  plugins: [],
+})
+
 const RunProps = Schema.Struct({
   command: Schema.optionalKey(Schema.String),
   path: Schema.optionalKey(RunbookPath),
@@ -508,4 +544,6 @@ export const TOY_REGISTRY = {
   CloudLogin: cloudLogin,
   Bash: bash,
   Ask: ask,
+  Snippet: snippet,
+  Render: render,
 } satisfies Registry
