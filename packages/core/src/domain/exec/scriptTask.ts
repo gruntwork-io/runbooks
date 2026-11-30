@@ -142,6 +142,9 @@ export const oneScript = Schema.makeFilter((p: ScriptProps) => {
 export const scriptFiles = (p: ScriptProps): ReadonlyArray<RunbookPath> =>
   p.path === undefined ? [] : [p.path]
 
+/** What `scriptFiles` names are (`runbookFileNoun`): today's app said "Script file not found". */
+export const SCRIPT_FILE_NOUN = "script file"
+
 /** Where its script is: `scripts`. */
 export const scriptSources = (p: ScriptProps): ReadonlyArray<ScriptSource<ScriptProps>> =>
   p.command !== undefined

@@ -290,6 +290,8 @@ export const template = defineTask({
   children: { kind: "none" },
   references: { repository: "repository" },
   runbookFiles: (p) => [p.path],
+  // Today's app said "Template directory not found".
+  runbookFileNoun: "template directory",
   provides: ["run", "values"],
   effects: ["files"],
   outputs: () => ({}),

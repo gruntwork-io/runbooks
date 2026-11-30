@@ -4,6 +4,7 @@ import { BlockId, RunbookPath } from "@runbooks/blocks-core/contract"
 import type { FieldValue } from "@runbooks/blocks-core/form"
 import type { BlockStatus } from "@runbooks/blocks-core/status"
 import { configErrors } from "@runbooks/core/document/document"
+import { loadRunbook } from "@runbooks/core/document/load"
 import { parseRunbook } from "@runbooks/core/document/parse"
 import { serveEngine } from "@runbooks/core/handlers"
 import { makeInProcessClient } from "@runbooks/core/inProcess"
@@ -271,6 +272,22 @@ describe("its messages", () => {
 })
 
 describe("a check that cannot run", () => {
+  it("says a script file it names that doesn't exist is not found, in today's words, which a test's error_contains may hold", async () => {
+    const loaded = await Effect.runPromise(
+      Effect.provideService(
+        loadRunbook(RUNBOOK, REGISTRY, { appVersion: "0.31.0" }),
+        FileSystem,
+        testFileSystem({ [RUNBOOK]: '<Check id="gone" path="gone.sh" />' }, ["/rb"]),
+      ),
+    )
+    expect(configErrors(loaded).map((error) => [error.code, error.message])).toEqual([
+      [
+        "badFile",
+        '`path` on <Check id="gone"> names gone.sh: script file not found. The path is relative to the runbook\'s folder.',
+      ],
+    ])
+  })
+
   it("is a configuration error, saying what to change, and takes the messages it shows", () => {
     const runbook = [
       '<Check id="both" command="x" path="a.sh" />',
