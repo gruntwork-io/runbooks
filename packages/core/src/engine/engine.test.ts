@@ -33,6 +33,7 @@ import {
   ApprovalId,
   Caller,
   EventEnvelope,
+  type FieldView,
   Forbidden,
   LIMITS,
   type Origin,
@@ -1546,7 +1547,81 @@ describe("Engine values", () => {
     )
   })
 
-  it("refuses a default that reads other values, and options from an output, as not built yet", async () => {
+  it("fills a default from another field, again as that field changes, until someone types over it", async () => {
+    const { script, seen } = recorder()
+    const runbook = [
+      withFields('<Form id="config">', [
+        "- name: Project",
+        "  type: string",
+        "  default: acme",
+        "- name: bucket",
+        "  type: string",
+        '  default: "{{ .Project }}-state"',
+      ]),
+      '<Run id="deploy" command="record" inputsId="config" />',
+    ].join("\n\n")
+    await withEngine(
+      runbook,
+      { record: script },
+      Effect.gen(function* () {
+        const rb = yield* commandsFor(yield* open)
+        const recording = yield* rb.record
+        yield* rb.trust
+        const bucket = (fields: ReadonlyArray<FieldView> | undefined) =>
+          fields?.find((field) => field.name === "bucket")
+        const linked = bucket(yield* rb.fields("config"))
+        expect(linked?.value).toEqual(shown("{{ .Project }}-state"))
+        expect(linked?.resolvedValue).toEqual(shown("acme-state"))
+        yield* rb.set("config", { Project: "web" })
+        yield* rb.run("config")
+        yield* rb.run("deploy")
+        yield* rb.wait("deploy")
+        yield* rb.set("config", { bucket: "mine" })
+        yield* rb.set("config", { Project: "api" })
+        yield* rb.run("config")
+        yield* rb.run("deploy")
+        yield* rb.wait("deploy")
+        expect(seen).toEqual([
+          { Project: "web", bucket: "web-state" },
+          { Project: "api", bucket: "mine" },
+        ])
+        yield* rb.close
+        expect(
+          fieldsChangedOf(yield* Fiber.join(recording), "config").map(
+            (fields) => bucket(fields)?.resolvedValue,
+          ),
+        ).toEqual([shown("acme-state"), shown("web-state"), undefined])
+      }),
+    )
+  })
+
+  it("reads a field of its own form by `.inputs` without waiting on it, an empty one as empty", async () => {
+    const { script, seen } = recorder()
+    const runbook = [
+      withFields('<Form id="config">', [
+        "- name: Team",
+        "  type: string",
+        "- name: owner",
+        "  type: string",
+        '  default: "team-{{ .inputs.Team }}"',
+      ]),
+      '<Run id="deploy" command="record" inputsId="config" />',
+    ].join("\n\n")
+    await withEngine(
+      runbook,
+      { record: script },
+      Effect.gen(function* () {
+        const rb = yield* commandsFor(yield* open)
+        yield* rb.trust
+        expect(yield* rb.status("config")).toEqual({ _tag: "Idle" })
+        yield* rb.run("deploy")
+        yield* rb.wait("deploy")
+        expect(seen).toEqual([{ Team: "", owner: "team-" }])
+      }),
+    )
+  })
+
+  it("refuses a default that reads an output, or a field of another form, and options from an output, as not built yet", async () => {
     await withEngine(
       [
         '<Run id="regions" command="ok" outputs={["names"]} />',
@@ -1554,6 +1629,9 @@ describe("Engine values", () => {
           "- name: bucket",
           "  type: string",
           '  default: "{{ .Project }}-state"',
+          "- name: alias",
+          "  type: string",
+          '  default: "acme-{{ .outputs.regions.names }}"',
           "- name: region",
           "  type: enum",
           "  optionsFrom: { block: regions, output: names }",
@@ -1570,12 +1648,17 @@ describe("Engine values", () => {
           [
             "badProp",
             "config",
-            'The default of the field "bucket" reads other values with {{ }}, which is not built yet: give it a plain value.',
+            'The options of the field "region" come from the output "names" of "regions", which is not built yet: list them in its options.',
           ],
           [
             "badProp",
             "config",
-            'The options of the field "region" come from the output "names" of "regions", which is not built yet: list them in its options.',
+            'The default of the field "bucket" reads other values with {{ }}, which is not built yet for an output or a field of another form: give it a plain value, or read only this form\'s fields.',
+          ],
+          [
+            "badProp",
+            "config",
+            'The default of the field "alias" reads other values with {{ }}, which is not built yet for an output or a field of another form: give it a plain value, or read only this form\'s fields.',
           ],
         ])
         expect((yield* rb.block("config")).status).toEqual({ _tag: "Misconfigured" })
@@ -2583,7 +2666,7 @@ describe("Engine values", () => {
   })
 
   it("never counts as done a form in a loop of forms that wait for each other", async () => {
-    // A default that reads other values is not built yet; any other prop that reads an output still waits for it.
+    // A default that reads an output is not built yet; any other prop that reads an output still waits for it.
     const reading = (id: string, targets: ReadonlyArray<string>) =>
       withFields(`<Form id="${id}">`, [
         "- name: x",
