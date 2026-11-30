@@ -108,14 +108,20 @@ test.describe("a runbook given on the command line", () => {
     await expect(page.locator('a[href^="javascript:"]')).toHaveCount(0)
   })
 
-  test("keeps a fixed element inside the body's box, and the app's header under the pointer", async ({
+  test("keeps an element styled to cover the window inside the body's box, and the app's header under the pointer", async ({
     launch,
   }) => {
     const { page } = await launch({ args: [runbook("fixed-overlay")] })
     const overlay = page.getByText("An overlay that would cover the window.")
     await expect(overlay).toBeVisible()
-    // The author's style applies, set through the CSSOM under the CSP.
-    expect(await overlay.evaluate((element) => getComputedStyle(element).position)).toBe("fixed")
+    // The author's style applies, set through the CSSOM under the CSP, less
+    // what would move the element: its position is not kept.
+    expect(
+      await overlay.evaluate((element) => {
+        const { position, backgroundColor } = getComputedStyle(element)
+        return { position, backgroundColor }
+      }),
+    ).toEqual({ position: "static", backgroundColor: "rgb(255, 0, 0)" })
 
     const box = await page.locator(".runbook-body").boundingBox()
     const covered = await overlay.boundingBox()
@@ -133,6 +139,28 @@ test.describe("a runbook given on the command line", () => {
       return header.contains(hit) ? "header" : (hit?.textContent ?? "nothing")
     })
     expect(headerHit).toBe("header")
+  })
+
+  // Review of rebuild/main at ea085423, finding 8.
+  test("keeps an author's element from covering a block, and a block's wrapper from hiding it", async ({
+    launch,
+  }) => {
+    const { page } = await launch({ args: [runbook("cover-block")] })
+    await expect(page.getByText("An overlay over the blocks.")).toBeVisible()
+    const under: Record<string, string> = {}
+    for (const id of ["covered", "hidden"]) {
+      const waiting = page
+        .locator(`#runbook-block-${id}`)
+        .getByText("Waiting for you to trust this runbook.")
+      under[id] = (await waiting.isVisible())
+        ? await waiting.evaluate((element) => {
+            const { x, y, width, height } = element.getBoundingClientRect()
+            const hit = document.elementFromPoint(x + width / 2, y + height / 2)
+            return element.contains(hit) ? "the block" : (hit?.textContent ?? "nothing")
+          })
+        : "not visible"
+    }
+    expect(under).toEqual({ covered: "the block", hidden: "the block" })
   })
 
   test("shows a runbook nested as deep as a runbook may be, each part to its bottom", async ({

@@ -3,10 +3,12 @@
  * markdown, walked (`markdown.tsx`), as the session holds it now: the page
  * redraws when the session reloads it (`live.ts`).
  *
- * The markdown sits in the body's box, which has `contain: paint`: nothing
- * the author styles inside it paints or takes a click outside it, not even
- * an element with `position: fixed` and a high z-index, since the box is the
- * containing block of its fixed elements and a stacking context of its own.
+ * An author's style keeps nothing that moves or layers an element
+ * (`markdown.tsx`), and the markdown sits in the body's box, which has
+ * `contain: paint`: nothing the author styles inside it paints or takes a
+ * click outside it, not even an element with `position: fixed` and a high
+ * z-index, since the box is the containing block of its fixed elements and
+ * a stacking context of its own.
  * The app's header, the title, the warnings, the instruction mode banner,
  * what the page says of the runbook on disk (`watchNotes.tsx`) and the
  * trust prompt (`trustPrompt.tsx`) stay outside it, so the author can't

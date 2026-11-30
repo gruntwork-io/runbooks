@@ -8,7 +8,9 @@
  * - An HTML element the author wrote (`<div>`, `<kbd>`) is created only when
  *   `ELEMENTS` names it, with only the props `PROPS` names. React sets a
  *   `style` object through the CSSOM, which the CSP's `style-src` leaves
- *   alone. Any other element is its children.
+ *   alone. A style keeps only the properties `STYLE_PROPERTIES` names, so
+ *   it can't move an element over a block or hide one, and an element that
+ *   holds a block keeps none. Any other element is its children.
  * - A link is clickable only to an http, https or mailto URL, or to a `#`
  *   fragment in the document (`linkTarget`). Any other shows its text and
  *   its URL.
@@ -128,6 +130,82 @@ const ELEMENT_PROPS: ReadonlyMap<string, ReadonlyMap<string, string>> = new Map(
 
 const Style = Schema.Record(Schema.String, Schema.Union([Schema.String, Schema.Number]))
 const decodeStyle = Schema.decodeUnknownOption(Style)
+
+/**
+ * The style properties an author's element keeps, by name lowercased with
+ * no hyphens (`textAlign` and `text-align` are one). Each changes the
+ * element's own look in its own box. None moves it (position and its
+ * offsets, margins, transforms, floats, vertical-align, line-height),
+ * layers it (z-index), hides it or what it holds (display, visibility,
+ * opacity, overflow, filters, clipping, a custom property the app's styles
+ * read), or paints past its box (outlines, shadows, text-indent), so none
+ * can cover a block or the page bar, or hide them.
+ */
+const STYLE_PROPERTIES: ReadonlySet<string> = new Set([
+  "color",
+  // A background's image loads only an asset: the CSP's img-src is the asset scheme alone.
+  "background",
+  "backgroundcolor",
+  "fontfamily",
+  "fontsize",
+  "fontstyle",
+  "fontweight",
+  "fontvariant",
+  "textalign",
+  "textdecoration",
+  "textdecorationline",
+  "textdecorationcolor",
+  "textdecorationstyle",
+  "texttransform",
+  "whitespace",
+  "wordbreak",
+  "overflowwrap",
+  "padding",
+  "paddingtop",
+  "paddingright",
+  "paddingbottom",
+  "paddingleft",
+  "border",
+  "borderwidth",
+  "borderstyle",
+  "bordercolor",
+  "borderradius",
+  "bordertop",
+  "borderright",
+  "borderbottom",
+  "borderleft",
+  "bordercollapse",
+  "width",
+  "minwidth",
+  "maxwidth",
+  "height",
+  "minheight",
+  "maxheight",
+  "liststyletype",
+])
+
+/**
+ * `value` as a style an author's element keeps (`STYLE_PROPERTIES`), or
+ * none: none for an element that holds a block (`holdsBlock`), since a
+ * block inherits what the element sets (its color, its font size).
+ */
+function authorStyle(
+  value: unknown,
+  holding: boolean,
+): Record<string, string | number> | undefined {
+  if (holding) return undefined
+  const style = decodeStyle(value)
+  if (Option.isNone(style)) return undefined
+  const kept = Object.entries(style.value).filter(([name]) =>
+    STYLE_PROPERTIES.has(name.toLowerCase().replaceAll("-", "")),
+  )
+  return kept.length === 0 ? undefined : Object.fromEntries(kept)
+}
+
+/** Whether `tree` holds a block at any depth. */
+function holdsBlock(tree: TreeNode): boolean {
+  return (tree.children ?? []).some((child) => read(child).type === "block" || holdsBlock(child))
+}
 
 /** A part, or what the walk doesn't know, by the label `unknownParts` counts it under. */
 type Read = Part | { readonly type: "unknown"; readonly label: string }
@@ -655,8 +733,8 @@ function element(
     const prop = PROPS.get(lower) ?? own?.get(lower)
     if (prop === undefined) continue
     if (prop === "style") {
-      const style = decodeStyle(value)
-      if (Option.isSome(style)) kept[prop] = style.value
+      const style = authorStyle(value, holdsBlock(tree))
+      if (style !== undefined) kept[prop] = style
     } else if (typeof value === "string" || typeof value === "number" || typeof value === "boolean")
       kept[prop] = value
   }
