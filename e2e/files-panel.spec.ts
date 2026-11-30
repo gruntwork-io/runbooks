@@ -220,9 +220,17 @@ async function open(launch: Launch): Promise<Launched> {
   return launched
 }
 
-/** A block in the runbook, by its id. */
+/**
+ * A block's id as the app keeps it and names its frame: each `-` read as
+ * `_`, as `BlockId` decodes one (blocks/core/contract.ts's `sameIdAs`). The
+ * specs import nothing of the packages' (no-relative-import-across-packages),
+ * so this is that rule's copy.
+ */
+const blockId = (written: string): string => written.replaceAll("-", "_")
+
+/** A block in the runbook, by its id as the runbook writes it. */
 function block(page: Page, id: string): Locator {
-  return page.locator(`#runbook-block-${id}`)
+  return page.locator(`#runbook-block-${blockId(id)}`)
 }
 
 /**
