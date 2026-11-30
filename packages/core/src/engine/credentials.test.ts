@@ -236,6 +236,7 @@ const withCloud = <A>(
     readonly settings?: Layer.Layer<SettingsStore>
     readonly processEnvironment?: Readonly<Record<string, string>>
     readonly formValues?: FormValues
+    readonly envPrefixes?: ReadonlyMap<BlockId, string>
   } = {},
 ): Promise<A> => {
   calls = []
@@ -1145,6 +1146,57 @@ describe("detecting a credential", () => {
           expect(yield* rb.until("cloud", "Found")).toMatchObject({ source: "keys" })
         }),
     )
+  })
+})
+
+// ---------------------------------------------------------------------------
+// runbooks test: a step's env_prefix is a source its block asks first
+// ---------------------------------------------------------------------------
+
+describe("a credential block the engine gives a prefix (a test step's env_prefix)", () => {
+  const none = cloud({ detect: () => Effect.succeed(Option.none()) })
+  const CI = { kind: "env", prefix: Option.some("CI_") }
+  const ENV = { kind: "env", prefix: Option.none() }
+  const sourcesOf = (block: string) => argsOf(block, "detect").map(([sources]) => sources)
+
+  it("asks the environment under it first, then its own sources, and another block only its own", async () => {
+    await withCloud(
+      runbookOf(
+        KEYS,
+        '<CloudLogin id="cloud" sources={["env", { block: "keys" }]} />',
+        '<CloudLogin id="other" />',
+      ),
+      { cloud: none },
+      (rb) =>
+        Effect.gen(function* () {
+          expect(yield* rb.wait("other")).toEqual({ _tag: "Idle" })
+          expect(yield* rb.wait("cloud")).toEqual(WAITING_FOR_KEYS)
+        }),
+      { envPrefixes: new Map([[blockId("cloud"), "CI_"]]) },
+    )
+    // The walk asks each source in a call of its own, in order.
+    expect(sourcesOf("cloud")).toEqual([[CI], [ENV]])
+    expect(sourcesOf("other")).toEqual([[ENV]])
+  })
+
+  it("asks it once when the block asks it too, and asks it with detection turned off, as today's runner read it whatever the block said", async () => {
+    await withCloud(
+      runbookOf('<CloudLogin id="cloud" prefix="CI_" />', '<CloudLogin id="off" detect={false} />'),
+      { cloud: none },
+      (rb) =>
+        Effect.gen(function* () {
+          expect(yield* rb.wait("cloud")).toEqual({ _tag: "Idle" })
+          expect(yield* rb.wait("off")).toEqual({ _tag: "Idle" })
+        }),
+      {
+        envPrefixes: new Map([
+          [blockId("cloud"), "CI_"],
+          [blockId("off"), "CI_"],
+        ]),
+      },
+    )
+    expect(sourcesOf("cloud")).toEqual([[CI]])
+    expect(sourcesOf("off")).toEqual([[CI]])
   })
 })
 

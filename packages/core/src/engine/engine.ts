@@ -278,6 +278,14 @@ export interface EngineOptions<R extends Registry> {
    * reads them, with no Submit.
    */
   readonly formValues?: FormValues
+  /**
+   * A prefix for each credential block, by id, that the block asks the
+   * environment under first, before the sources its props give, even when
+   * they turn detection off. `runbooks test` sets each from a test step's
+   * `env_prefix`, as today's test runner read a block's variables under it
+   * first. Absent: none.
+   */
+  readonly envPrefixes?: ReadonlyMap<BlockId, string>
 }
 
 const decodeSessionId = Schema.decodeSync(SessionId)
@@ -680,6 +688,7 @@ export class Engine extends Context.Service<Engine, EngineShape>()("@runbooks/co
             saver,
             firstSequence,
             formValues: options.formValues ?? "afterSubmit",
+            envPrefixes: options.envPrefixes ?? new Map(),
             // For the session's lifetime. Opening its runbook again opens another
             // session, in its own mode, and changes nothing of this one's.
             ...watcherOf(file, watch),
