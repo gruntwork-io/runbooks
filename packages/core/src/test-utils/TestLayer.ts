@@ -3,29 +3,15 @@ import { makeTestFileSystem } from "./TestFileSystem.ts"
 import { NO_GIT_CONFIG, NO_GITLINKS, makeTestSpawner } from "./TestSpawner.ts"
 import type { SpawnExpectation } from "./TestSpawner.ts"
 import { makeTestEnvironment } from "./TestEnvironment.ts"
-import { AwsClient } from "../services/AwsClient.ts"
-import type { AwsClientShape } from "../services/AwsClient.ts"
 import { GitHubClient } from "../services/GitHubClient.ts"
 import type { GitHubClientShape } from "../services/GitHubClient.ts"
 import { GitLabClient } from "../services/GitLabClient.ts"
 import type { GitLabClientShape } from "../services/GitLabClient.ts"
 import { GitClient } from "../services/GitClient.ts"
 import type { GitClientShape } from "../services/GitClient.ts"
-import { GoogleClient } from "../services/GoogleClient.ts"
-import type { GoogleClientShape } from "../services/GoogleClient.ts"
 import { BoilerplateRenderer } from "../services/BoilerplateRenderer.ts"
 import type { BoilerplateRendererShape } from "../services/BoilerplateRenderer.ts"
-import {
-  AwsAuthError,
-  AwsConfigError,
-  AwsSsoError,
-  GitHubApiError,
-  GitLabApiError,
-  GitError,
-  GoogleAuthError,
-  GoogleConfigError,
-  GoogleOAuthError,
-} from "../errors/index.ts"
+import { GitHubApiError, GitLabApiError, GitError } from "../errors/index.ts"
 
 // ---------------------------------------------------------------------------
 // Stub helpers
@@ -33,28 +19,6 @@ import {
 
 const notConfigured = (service: string, method: string) =>
   `TestLayer: ${service}.${method} not configured`
-
-const makeStubAwsClient = (overrides: Partial<AwsClientShape> = {}): AwsClientShape => ({
-  validateCredentials: (_creds, _region) =>
-    Effect.fail(new AwsAuthError({ message: notConfigured("AwsClient", "validateCredentials") })),
-  listProfiles: () =>
-    Effect.fail(new AwsConfigError({ message: notConfigured("AwsClient", "listProfiles") })),
-  authenticateProfile: (_profileName) =>
-    Effect.fail(new AwsAuthError({ message: notConfigured("AwsClient", "authenticateProfile") })),
-  startSsoDeviceAuth: (_startUrl, _region) =>
-    Effect.fail(new AwsSsoError({ message: notConfigured("AwsClient", "startSsoDeviceAuth") })),
-  pollSsoToken: (_params) =>
-    Effect.fail(new AwsSsoError({ message: notConfigured("AwsClient", "pollSsoToken") })),
-  completeSsoAuth: (_params) =>
-    Effect.fail(new AwsSsoError({ message: notConfigured("AwsClient", "completeSsoAuth") })),
-  listSsoAccounts: (_accessToken, _region) =>
-    Effect.fail(new AwsSsoError({ message: notConfigured("AwsClient", "listSsoAccounts") })),
-  listSsoRoles: (_accessToken, _accountId, _region) =>
-    Effect.fail(new AwsSsoError({ message: notConfigured("AwsClient", "listSsoRoles") })),
-  checkRegion: (_region, _creds) =>
-    Effect.fail(new AwsAuthError({ message: notConfigured("AwsClient", "checkRegion") })),
-  ...overrides,
-})
 
 const makeStubGitHubClient = (overrides: Partial<GitHubClientShape> = {}): GitHubClientShape => ({
   validateToken: (_token) =>
@@ -277,52 +241,6 @@ const makeStubGitClient = (overrides: Partial<GitClientShape> = {}): GitClientSh
   ...overrides,
 })
 
-const makeStubGoogleClient = (overrides: Partial<GoogleClientShape> = {}): GoogleClientShape => ({
-  validateServiceAccountKey: (_keyJson, _projectIdOverride) =>
-    Effect.fail(
-      new GoogleAuthError({ message: notConfigured("GoogleClient", "validateServiceAccountKey") }),
-    ),
-  validateAccessToken: (_accessToken, _projectIdOverride) =>
-    Effect.fail(
-      new GoogleAuthError({ message: notConfigured("GoogleClient", "validateAccessToken") }),
-    ),
-  validateAdcDocument: (_adcJson, _projectIdOverride) =>
-    Effect.fail(
-      new GoogleAuthError({ message: notConfigured("GoogleClient", "validateAdcDocument") }),
-    ),
-  readCredentialFile: (_filePath) =>
-    Effect.fail(
-      new GoogleConfigError({ message: notConfigured("GoogleClient", "readCredentialFile") }),
-    ),
-  readCredentialFileContents: (_filePath) =>
-    Effect.fail(
-      new GoogleConfigError({
-        message: notConfigured("GoogleClient", "readCredentialFileContents"),
-      }),
-    ),
-  listGcloudConfigurations: () =>
-    Effect.fail(
-      new GoogleConfigError({ message: notConfigured("GoogleClient", "listGcloudConfigurations") }),
-    ),
-  readApplicationDefaultCredentials: () =>
-    Effect.fail(
-      new GoogleConfigError({
-        message: notConfigured("GoogleClient", "readApplicationDefaultCredentials"),
-      }),
-    ),
-  startOAuthFlow: (_params) =>
-    Effect.fail(new GoogleOAuthError({ message: notConfigured("GoogleClient", "startOAuthFlow") })),
-  pollOAuthFlow: (_flowId) =>
-    Effect.fail(new GoogleOAuthError({ message: notConfigured("GoogleClient", "pollOAuthFlow") })),
-  // No error channel: cancelling a flow that was never started is a no-op.
-  cancelOAuthFlow: (_flowId) => Effect.void,
-  listProjects: (_creds, _query, _pageSize) =>
-    Effect.fail(new GoogleAuthError({ message: notConfigured("GoogleClient", "listProjects") })),
-  checkProject: (_projectId, _creds) =>
-    Effect.fail(new GoogleAuthError({ message: notConfigured("GoogleClient", "checkProject") })),
-  ...overrides,
-})
-
 const makeStubBoilerplate = (
   overrides: Partial<BoilerplateRendererShape> = {},
 ): BoilerplateRendererShape => ({
@@ -338,9 +256,6 @@ const makeStubBoilerplate = (
 // Public layer factories
 // ---------------------------------------------------------------------------
 
-export const makeTestAwsClient = (overrides: Partial<AwsClientShape> = {}) =>
-  Layer.succeed(AwsClient, makeStubAwsClient(overrides))
-
 export const makeTestGitHubClient = (overrides: Partial<GitHubClientShape> = {}) =>
   Layer.succeed(GitHubClient, makeStubGitHubClient(overrides))
 
@@ -349,9 +264,6 @@ export const makeTestGitLabClient = (overrides: Partial<GitLabClientShape> = {})
 
 export const makeTestGitClient = (overrides: Partial<GitClientShape> = {}) =>
   Layer.succeed(GitClient, makeStubGitClient(overrides))
-
-export const makeTestGoogleClient = (overrides: Partial<GoogleClientShape> = {}) =>
-  Layer.succeed(GoogleClient, makeStubGoogleClient(overrides))
 
 export const makeTestBoilerplate = (overrides: Partial<BoilerplateRendererShape> = {}) =>
   Layer.succeed(BoilerplateRenderer, makeStubBoilerplate(overrides))
@@ -364,11 +276,9 @@ export interface TestLayerOptions {
   readonly files?: Record<string, string>
   readonly commands?: SpawnExpectation[]
   readonly env?: Record<string, string>
-  readonly aws?: Partial<AwsClientShape>
   readonly github?: Partial<GitHubClientShape>
   readonly gitlab?: Partial<GitLabClientShape>
   readonly git?: Partial<GitClientShape>
-  readonly google?: Partial<GoogleClientShape>
   readonly boilerplate?: Partial<BoilerplateRendererShape>
 }
 
@@ -378,10 +288,8 @@ export const makeTestLayer = (options: TestLayerOptions = {}) =>
     // A test's own commands first, so one can answer git's config read itself.
     makeTestSpawner([...(options.commands ?? []), NO_GIT_CONFIG, NO_GITLINKS]),
     makeTestEnvironment(options.env),
-    makeTestAwsClient(options.aws),
     makeTestGitHubClient(options.github),
     makeTestGitLabClient(options.gitlab),
     makeTestGitClient(options.git),
-    makeTestGoogleClient(options.google),
     makeTestBoilerplate(options.boilerplate),
   )

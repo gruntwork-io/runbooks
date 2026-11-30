@@ -180,9 +180,6 @@ const CORE_MAY_LOAD: Readonly<Record<string, string>> = {
   "remark-parse": "parses Markdown text in memory",
   "remark-mdx": "parses MDX text in memory",
   "remark-gfm": "parses GitHub's Markdown tables and lists in memory",
-  ini: "parses gcloud's config text in memory (core domain/google; finding 12 deletes it)",
-  "node:util":
-    "formats values to text (core domain/exec/executor.ts and logger.ts; finding 12 deletes them)",
 }
 
 /**
