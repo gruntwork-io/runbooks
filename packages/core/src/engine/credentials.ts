@@ -59,6 +59,7 @@ import {
   Fiber,
   Latch,
   Option,
+  Record as Rec,
   Redacted,
   Scope,
   Stream,
@@ -377,7 +378,7 @@ const TAKEN_IN: {
   SignOut: ["RequirementNotMet", "Ready", "Expired"],
 }
 
-const ACTIONS = Object.keys(TAKEN_IN) as ReadonlyArray<CredentialAction["_tag"]>
+const ACTIONS = Rec.keys(TAKEN_IN)
 
 function takes(
   state: CredentialState,

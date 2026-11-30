@@ -126,6 +126,7 @@ export function parseRunFile(file: RunFile, text: string): ParsedRunFile {
   let index = 0
   while (index < lines.length) {
     const lineNumber = index + 1
+    // Defined: the loop runs while index < lines.length.
     const line = lines[index]!.trim()
     index++
     if (line === "") continue
