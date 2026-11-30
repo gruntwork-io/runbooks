@@ -1264,7 +1264,7 @@ describe("parseRunbook", () => {
       expect(found.map((e) => [e.code, e.location.prop])).toEqual([["badProp", "inputsId"]])
     })
 
-    it("reads an *AuthId prop as an envFrom source, with a warning", () => {
+    it("reads an *AuthId prop as an envFrom source after envFrom's own, with a warning that names the whole envFrom to write", () => {
       const doc = parsed(
         '<Run id="a" command="ls" envFrom={["setup"]} awsAuthId="aws-prod" />\n\n<Run id="setup" command="make" />\n\n<GitLogin id="aws-prod" />',
       )
@@ -1273,8 +1273,35 @@ describe("parseRunbook", () => {
         [
           "deprecatedProp",
           1,
-          '`awsAuthId` still works, and `envFrom` replaces it: envFrom={["aws-prod"]} passes the same variables.',
+          '`awsAuthId` still works, and `envFrom` replaces it: envFrom={["setup", "aws-prod"]}, in place of `envFrom` and `awsAuthId`, passes the same variables.',
         ],
+      ])
+      expect(doc.warnings[0]?.suggestion).toBe('envFrom={["setup", "aws-prod"]}')
+    })
+
+    it("names, at each *AuthId of a block, the one envFrom that replaces them all", () => {
+      const doc = parsed(
+        '<Run id="a" command="ls" awsAuthId="cloud" githubAuthId="gh" gitAuthId="gh" />\n\n<CloudLogin id="cloud" />\n\n<GitHubLogin id="gh" />',
+      )
+      expect(doc.warnings.map((w) => [w.location.prop, w.suggestion])).toEqual([
+        ["awsAuthId", 'envFrom={["cloud", "gh"]}'],
+        ["githubAuthId", 'envFrom={["cloud", "gh"]}'],
+        ["gitAuthId", 'envFrom={["cloud", "gh"]}'],
+      ])
+      expect(doc.warnings[1]?.message).toBe(
+        '`githubAuthId` still works, and `envFrom` replaces it: envFrom={["cloud", "gh"]}, in place of `awsAuthId`, `githubAuthId` and `gitAuthId`, passes the same variables.',
+      )
+      // Each id as the author wrote it, envFrom's spelling first.
+      const spelled = parsed(
+        '<Run id="a" command="ls" envFrom="git_auth" githubAuthId="git-auth" googleAuthId="g-cloud" />\n\n<GitLogin id="git-auth" />\n\n<CloudLogin id="g-cloud" />',
+      )
+      expect(spelled.warnings[0]?.suggestion).toBe('envFrom={["git_auth", "g-cloud"]}')
+      // One that is not an id is an error, and is not in the envFrom the others name.
+      const bad = parse(
+        '<Run id="a" command="ls" awsAuthId="a b" githubAuthId="gh" />\n\n<GitHubLogin id="gh" />',
+      )
+      expect(bad._tag === "Parsed" ? bad.document.warnings.map((w) => w.suggestion) : []).toEqual([
+        'envFrom={["gh"]}',
       ])
     })
 
