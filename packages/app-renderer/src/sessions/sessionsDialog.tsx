@@ -120,12 +120,16 @@ export function Sessions({
         return "running" as const
       return yield* resuming(engine, target, replacing)
     })
-    void Effect.runPromise(ask).then((result) => {
-      if (at !== asked.current) return
-      if (result !== "running") return switched(result)
-      setSwitching(undefined)
-      setStopping({ _tag: "Switch", target, from })
-    })
+    Effect.runFork(
+      Effect.flatMap(ask, (result) =>
+        Effect.sync(() => {
+          if (at !== asked.current) return
+          if (result !== "running") return switched(result)
+          setSwitching(undefined)
+          setStopping({ _tag: "Switch", target, from })
+        }),
+      ),
+    )
   }
 
   const reset = (stop: boolean) => {
@@ -136,11 +140,15 @@ export function Sessions({
       if (!stop && (yield* scriptRunning(engine, session))) return "running" as const
       return yield* resetting(engine, session)
     })
-    void Effect.runPromise(ask).then((result) => {
-      if (result === "running") return setStopping({ _tag: "Reset" })
-      if (result._tag === "Said") return setResetSaid(result.message)
-      onOpened(result.session)
-    })
+    Effect.runFork(
+      Effect.flatMap(ask, (result) =>
+        Effect.sync(() => {
+          if (result === "running") return setStopping({ _tag: "Reset" })
+          if (result._tag === "Said") return setResetSaid(result.message)
+          onOpened(result.session)
+        }),
+      ),
+    )
   }
 
   useEffect(() => requests.onResetSession(() => reset(false)))
@@ -220,12 +228,16 @@ function SessionsList({
 
   useEffect(() => {
     live.current = true
-    void Effect.runPromise(listing(engine)).then((result) => {
-      if (!live.current) return
-      if ("_tag" in result) return onSay(result.message)
-      setNow(Date.now())
-      setListed(result)
-    })
+    Effect.runFork(
+      Effect.flatMap(listing(engine), (result) =>
+        Effect.sync(() => {
+          if (!live.current) return
+          if ("_tag" in result) return onSay(result.message)
+          setNow(Date.now())
+          setListed(result)
+        }),
+      ),
+    )
     return () => {
       live.current = false
     }
@@ -234,17 +246,24 @@ function SessionsList({
   const remove = (target: SavedSessionSummary) => {
     onSay(undefined)
     setRemoving(target.session)
-    void Effect.runPromise(deleting(engine, target)).then((result) => {
-      if (!live.current) return
-      setRemoving(undefined)
-      setConfirming(undefined)
-      if (result !== undefined) return onSay(result.message)
-      setListed((before) =>
-        before === undefined
-          ? before
-          : { ...before, sessions: before.sessions.filter((s) => s.session !== target.session) },
-      )
-    })
+    Effect.runFork(
+      Effect.flatMap(deleting(engine, target), (result) =>
+        Effect.sync(() => {
+          if (!live.current) return
+          setRemoving(undefined)
+          setConfirming(undefined)
+          if (result !== undefined) return onSay(result.message)
+          setListed((before) =>
+            before === undefined
+              ? before
+              : {
+                  ...before,
+                  sessions: before.sessions.filter((s) => s.session !== target.session),
+                },
+          )
+        }),
+      ),
+    )
   }
 
   const busy = switching !== undefined || removing !== undefined
