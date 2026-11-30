@@ -15,7 +15,7 @@
  *   matches shows in the palette's own list too, as "Jump to section ›
  *   Verify";
  * - a search (`Search`), the palette's last row while something is typed,
- *   which runs on the text: what Find in page provides, as "findText".
+ *   which runs on the text: Find in page's, "findText".
  */
 import {
   BookMarked,
@@ -26,11 +26,13 @@ import {
   type LucideIcon,
   Monitor,
   Moon,
+  Search as SearchIcon,
   Settings2,
   SquareTerminal,
   Sun,
 } from "lucide-react"
 import type { EngineClient, Settings, SettingsChange } from "@runbooks/core/protocol"
+import { find, findInPage } from "../find/commands.ts"
 import type { PageMoves } from "../pages.tsx"
 import type { Section } from "./sections.ts"
 import { shortcutOf } from "./shortcut.ts"
@@ -251,6 +253,36 @@ const navigationCommands: CommandSource = ({ navigation }) => {
   return commands
 }
 
+/**
+ * Find in page, while a runbook is open, as today's: Find in page…, which
+ * opens the find bar as Cmd/Ctrl+F does (`find`), and the last row, which
+ * finds what is typed (`findInPage`). A runbook is open while it publishes
+ * its places.
+ */
+const findCommands: CommandSource = ({ navigation }) =>
+  navigation === undefined
+    ? []
+    : [
+        {
+          _tag: "Action",
+          id: "find",
+          group: "Navigate",
+          label: "Find in page…",
+          icon: SearchIcon,
+          keywords: ["search"],
+          shortcut: shortcutOf("F"),
+          run: () => find("open"),
+        },
+        {
+          _tag: "Search",
+          id: "findText",
+          icon: SearchIcon,
+          before: "Find",
+          after: "in page",
+          run: (text) => findInPage(text),
+        },
+      ]
+
 /** The theme, and instruction mode, which are settings. */
 const appearanceCommands: CommandSource = ({ settings, changeSettings }) => [
   ...THEMES.map(({ value, name, icon, keywords }): Action => ({
@@ -304,6 +336,7 @@ const helpCommands: CommandSource = ({ openInBrowser }) => [
 export const COMMAND_SOURCES: ReadonlyArray<CommandSource> = [
   windowCommands,
   navigationCommands,
+  findCommands,
   appearanceCommands,
   helpCommands,
 ]

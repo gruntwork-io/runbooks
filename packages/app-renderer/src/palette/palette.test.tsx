@@ -12,23 +12,27 @@ import { NO_SCRIPT_FILES } from "../scriptFiles.ts"
 import { makeSettingsStore } from "../settings.ts"
 import { installDom } from "../testDom.ts"
 import { makeTrustingStore } from "../trust.ts"
-import { COMMAND_SOURCES, type CommandSource, type Navigation } from "./commands.ts"
-import { makeWindowCommands, type WindowCommands } from "./windowCommands.ts"
+import type { CommandSource, Navigation } from "./commands.ts"
+import type { WindowCommands } from "./windowCommands.ts"
 
 // The command palette (palette.tsx), the Header menu (headerMenu.tsx) and
 // the window's commands (commands.ts, windowCommands.ts), in a jsdom page
 // (testDom.ts), over a main that answers as each test says (fakeMain.ts).
-// jsdom's platform is not macOS, so the shortcut is Ctrl+K.
+// jsdom's platform is not macOS, so the shortcut is Ctrl+K. The commands
+// load after the DOM, too: find's command event (find/commands.ts) extends
+// the page's Event.
 const uninstall = installDom()
 afterAll(uninstall)
 const { act, cleanup, render, screen, waitFor, within } = await import("@testing-library/react")
 const { userEvent } = await import("@testing-library/user-event")
 const { App } = await import("../app.tsx")
+const { findTextRanges } = await import("../find/matches.ts")
 const { FollowingContext } = await import("../following.ts")
 const { ViewsContext } = await import("../frame.tsx")
 const { Runbook } = await import("../runbook.tsx")
+const { COMMAND_SOURCES } = await import("./commands.ts")
 const { CommandPalette } = await import("./palette.tsx")
-const { WindowCommandsContext } = await import("./windowCommands.ts")
+const { makeWindowCommands, WindowCommandsContext } = await import("./windowCommands.ts")
 afterEach(cleanup)
 
 const SETTINGS = {
@@ -252,61 +256,6 @@ describe("the palette's dialog", () => {
     await user.keyboard("{Escape}")
     await waitFor(() => expect(palette()).toBeNull())
     await waitFor(() => expect(globalThis.document.activeElement).toBe(menu))
-  })
-
-  it("leaves the focus where a command puts it, as Find in page's bar takes it, once it has closed", async () => {
-    const user = userEvent.setup()
-    // Find in page's bar, as its package's commands would focus it.
-    const bar = globalThis.document.createElement("input")
-    bar.setAttribute("aria-label", "Find in page")
-    globalThis.document.body.append(bar)
-    const find: CommandSource = () => [
-      {
-        _tag: "Action",
-        id: "find",
-        group: "Navigate",
-        label: "Find in page…",
-        icon: SearchIcon,
-        run: () => bar.focus(),
-      },
-      {
-        _tag: "Search",
-        id: "findText",
-        icon: SearchIcon,
-        before: "Find",
-        after: "in page",
-        run: (text) => {
-          bar.value = text
-          bar.focus()
-        },
-      },
-    ]
-    try {
-      await windowOver(welcomeMain(), [...COMMAND_SOURCES, find])
-      // The focus would go back to the Menu button, but the bar has it.
-      screen.getByRole("button", { name: "Menu" }).focus()
-      await user.keyboard("{Control>}k{/Control}")
-      await focused()
-      await user.keyboard("find in page{Enter}")
-      await waitFor(() => expect(palette()).toBeNull())
-      await waitFor(() => expect(globalThis.document.activeElement).toBe(bar))
-      await new Promise((resolve) => {
-        setTimeout(resolve, 20)
-      })
-      expect(globalThis.document.activeElement).toBe(bar)
-      // Keys typed right away land in the bar.
-      await user.keyboard("Verify")
-      expect(bar.value).toBe("Verify")
-
-      await user.keyboard("{Control>}k{/Control}")
-      await focused()
-      await user.keyboard("Deployment step 7{End}{Enter}")
-      await waitFor(() => expect(palette()).toBeNull())
-      await waitFor(() => expect(globalThis.document.activeElement).toBe(bar))
-      expect(bar.value).toBe("Deployment step 7")
-    } finally {
-      bar.remove()
-    }
   })
 })
 
@@ -743,29 +692,37 @@ const CHAPTERS = {
   warnings: [],
 }
 
+/** The window over a main that has the runbook in chapters open, its first chapter shown. */
+async function chaptersWindow() {
+  const session = {
+    session: "s-1",
+    name: "chapters",
+    path: "/work/chapters/runbook.mdx",
+    blocks: 3,
+    openedBy: "person",
+  }
+  const main = fakeMain((tag) => {
+    if (tag === "ListSessions") return [session]
+    if (tag === "GetDocument") return CHAPTERS
+    if (tag === "GetSettings") return VIEW
+    return undefined
+  })
+  const engine = engineOf(main)
+  render(
+    <ViewsContext value={{ Part: PartView }}>
+      <App engine={engine} runWindowCommand={() => {}} commands={makeWindowCommands(engine)} />
+    </ViewsContext>,
+  )
+  await screen.findByRole("heading", { name: "Name the app" })
+}
+
+const findBox = () => screen.getByRole<HTMLInputElement>("textbox", { name: "Find in page" })
+const findStatus = () => within(screen.getByRole("search")).getByRole("status").textContent
+
 describe("the palette in the window, over a runbook in chapters", () => {
   it("starts afresh when opened again while it is still closing, Go to chapter… among its commands", async () => {
     const user = userEvent.setup()
-    const session = {
-      session: "s-1",
-      name: "chapters",
-      path: "/work/chapters/runbook.mdx",
-      blocks: 3,
-      openedBy: "person",
-    }
-    const main = fakeMain((tag) => {
-      if (tag === "ListSessions") return [session]
-      if (tag === "GetDocument") return CHAPTERS
-      if (tag === "GetSettings") return VIEW
-      return undefined
-    })
-    const engine = engineOf(main)
-    render(
-      <ViewsContext value={{ Part: PartView }}>
-        <App engine={engine} runWindowCommand={() => {}} commands={makeWindowCommands(engine)} />
-      </ViewsContext>,
-    )
-    await screen.findByRole("heading", { name: "Name the app" })
+    await chaptersWindow()
     await closingAnimated(async () => {
       await user.keyboard("{Control>}k{/Control}")
       await focused()
@@ -789,6 +746,46 @@ describe("the palette in the window, over a runbook in chapters", () => {
         "Jump to section…2 sections",
       ])
     })
+  })
+  it("opens find in page's bar with the focus on Find in page…, and finds the typed text on the last row", async () => {
+    const user = userEvent.setup()
+    await chaptersWindow()
+    // The focus would go back to the Menu button, but the bar takes it.
+    screen.getByRole("button", { name: "Menu" }).focus()
+    await user.keyboard("{Control>}k{/Control}")
+    await focused()
+    expect(options()).toContain("Find in page…Ctrl+F")
+    await user.keyboard("find in page{Enter}")
+    await waitFor(() => expect(palette()).toBeNull())
+    await waitFor(() => expect(globalThis.document.activeElement).toBe(findBox()))
+    await new Promise((resolve) => {
+      setTimeout(resolve, 20)
+    })
+    expect(globalThis.document.activeElement).toBe(findBox())
+    // Keys typed right away land in the bar.
+    await user.keyboard("name the app")
+    expect(findBox().value).toBe("name the app")
+    await waitFor(() => expect(findStatus()).toBe("1 of 1"))
+
+    await user.keyboard("{Control>}k{/Control}")
+    await focused()
+    await user.keyboard("chapters")
+    expect(options().at(-1)).toBe('Find "chapters" in page')
+    await user.keyboard("{End}{Enter}")
+    await waitFor(() => expect(palette()).toBeNull())
+    await waitFor(() => expect(globalThis.document.activeElement).toBe(findBox()))
+    expect(findBox().value).toBe("chapters")
+    await waitFor(() => expect(findStatus()).toBe("1 of 1"))
+  })
+
+  it("leaves its rows out of find in page", async () => {
+    const user = userEvent.setup()
+    await chaptersWindow()
+    await user.keyboard("{Control>}k{/Control}")
+    await focused()
+    expect(options()).toContain("Jump to section…2 sections")
+    expect(findTextRanges(globalThis.document.body, "Jump to section")).toEqual([])
+    expect(findTextRanges(globalThis.document.body, "Find in page")).toEqual([])
   })
 })
 

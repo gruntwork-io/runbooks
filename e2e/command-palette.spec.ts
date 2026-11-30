@@ -3,8 +3,9 @@
  * (electron/e2e/command-palette.spec.ts) on a runbook with a few sections
  * far enough apart that the last starts off screen. The Header menu's
  * item opens it; Jump to section scrolls the runbook, and so does typing
- * a heading's name. The four that wait on find in page, the system
- * package's menu item and its theme are held in a commit of their own.
+ * a heading's name; the last row and Find in page hand the focus to the
+ * find bar. The two that wait on the system package, its menu item and
+ * its theme, are held in a commit of their own.
  *
  * Today's spec opens the palette by the menu item, as Cmd/Ctrl+K would,
  * since there the native accelerator is the only binding. The rebuilt
@@ -136,6 +137,33 @@ test.describe("Command palette", () => {
 
     await expect(palette(page)).toBeHidden()
     await expect(verify).toBeInViewport()
+  })
+
+  test("the last row finds the typed text in the page", async () => {
+    await openPalette(page)
+    await page.keyboard.type("Deployment step 7")
+    const findRow = palette(page).getByRole("option", { name: 'Find "Deployment step 7" in page' })
+    await expect(findRow).toBeVisible()
+    await expect(palette(page).getByRole("option").last()).toHaveText(/Find "Deployment step 7"/)
+
+    await page.keyboard.press("End")
+    await page.keyboard.press("Enter")
+    await expect(palette(page)).toBeHidden()
+    const input = page.getByRole("textbox", { name: "Find in page" })
+    await expect(input).toBeFocused()
+    await expect(input).toHaveValue("Deployment step 7")
+    await expect(page.getByRole("search").getByRole("status")).toHaveText("1 of 1")
+  })
+
+  test("Find in page opens the find bar with focus", async () => {
+    await openPalette(page)
+    await run(page, "find")
+    await expect(palette(page)).toBeHidden()
+    await expect(page.getByRole("textbox", { name: "Find in page" })).toBeFocused()
+
+    // Keys typed right away land in the find bar, not on the page.
+    await page.keyboard.type("Verify")
+    await expect(page.getByRole("search").getByRole("status")).toHaveText("1 of 2")
   })
 })
 
