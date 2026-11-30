@@ -119,6 +119,7 @@ import {
 import { PAGE_SCHEME } from "./schemes.ts"
 import { INSECURE_SESSION_KEY, insecureSessionKeyOn, safeStorageCipher } from "./sessionCipher.ts"
 import { serveApplicationMenu } from "./system/applicationMenu.ts"
+import { todaysUserDataFolder } from "./system/userData.ts"
 import { serveTheme, windowBackground } from "./system/theme.ts"
 import { appBoilerplate } from "./vendoredBoilerplate.ts"
 
@@ -147,14 +148,13 @@ const BOILERPLATE = appBoilerplate(
   path.join(import.meta.dirname, "wasmWorker.js"),
 )
 
-/**
- * Today's app's user data folder, whose settings files the first start
- * imports: `--user-data-dir`'s, as today's app takes it too, else
- * `runbooks` in the OS's app data folder.
- */
-const todaysUserData = app.commandLine.hasSwitch("user-data-dir")
-  ? app.getPath("userData")
-  : path.join(app.getPath("appData"), "runbooks")
+/** Today's app's user data folder, whose settings files the first start imports. */
+const todaysUserData = todaysUserDataFolder({
+  userDataDirGiven: app.commandLine.hasSwitch("user-data-dir"),
+  // Read before the line below moves the app's own.
+  userData: app.getPath("userData"),
+  appData: app.getPath("appData"),
+})
 
 // The app's user data folder, in the OS's app data folder: APP_USER_DATA.
 // The old app's is `runbooks`. An app Electron starts from a file, as
