@@ -97,6 +97,7 @@ export default defineConfig({
 					'authoring/opening-runbooks',
 					'authoring/boilerplate',
 					'authoring/testing',
+					'authoring/migrating',
 					{
 						label: 'Blocks',
 						items: ['authoring/blocks', { autogenerate: { directory: 'authoring/blocks' } }],
