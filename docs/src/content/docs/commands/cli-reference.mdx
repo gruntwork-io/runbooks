@@ -13,7 +13,7 @@ This page lists what a script or a CI job can rely on when it runs `runbooks`: e
 - **Flags that set behavior have a variable.** Each command's table names them. The flag wins over its variable, and the variable wins over the default. A variable for an on/off flag takes `true` or `false`, and also `1` or `0`, `yes` or `no`, and `on` or `off`.
 - **Nothing prompts.** No command waits for the keyboard.
 
-`runbooks --help`, or `--help` after a command, prints its flags. `runbooks --version` prints the version.
+`runbooks --help`, or `--help` after a command, prints its flags. `runbooks --version` prints the version. Every command also takes `--log-level LEVEL`, the least level of log line it prints (`all`, `trace`, `debug`, `info`, `warn`, `error`, `fatal` or `none`), and `runbooks --completions SHELL` prints a completion script for `bash`, `zsh`, `fish`, `sh`, `powershell` or `pwsh`.
 
 ## `runbooks test`
 
@@ -69,7 +69,7 @@ Without `--app`, it opens and trusts each runbook you name, as you, before it se
 | Flag | Variable | Default | What it does |
 |------|----------|---------|--------------|
 | `--app` | `RUNBOOKS_APP` | off | Forwards each call to the running app instead of serving with an engine of its own. Name no runbooks with it: the app opens its own. |
-| `--user-data-dir DIR` | `RUNBOOKS_USER_DATA_DIR` | the app's folder | With `--app`, the app's user data folder, when you started the app with `--user-data-dir`. |
+| `--user-data-dir DIR` | `RUNBOOKS_USER_DATA_DIR` | the app's folder | With `--app`, the app's user data folder, when you started the app with `--user-data-dir`. Without `--app`, the command refuses it and fails. |
 
 ## `runbooks open`
 
@@ -91,7 +91,7 @@ runbooks open [flags] [<source>]
 | Code | Meaning |
 |------|---------|
 | `0` | It did what was asked: every test passed, every runbook is valid, or the MCP client closed stdin. `--help` and `--version` exit 0 too. |
-| `1` | A test failed or a runbook is invalid. Or the command couldn't do what was asked: no runbook matched, `--test` named no test case, a flag was wrong, a runbook given to `runbooks mcp` didn't open, or runbooks were given with `--app`. With `--output json`, the report's `failure` says which. A `runbook_test.yml` that can't be loaded is a failed test case named `config`, whose message says why. |
+| `1` | A test failed or a runbook is invalid. Or the command couldn't do what was asked: no runbook matched, `--test` named no test case, a flag was wrong, a runbook given to `runbooks mcp` didn't open, runbooks were given with `--app`, or `--user-data-dir` without it. With `--output json`, the report's `failure` says which. A `runbook_test.yml` that can't be loaded is a failed test case named `config`, whose message says why. |
 | `2` | `runbooks mcp` closed the connection on a message over 4 MiB, which it refuses, and served no more. The 4 MiB is what it holds unread at once, a message not yet ended and the chunk read after it, so a message just under 4 MiB can reach it. |
 | `130` | A second Ctrl-C ended `runbooks test` before it wrote its report, so there is no report. This is 128 plus the signal's number, as a shell reports a process that a signal ended. |
 | `143` | A second SIGTERM ended `runbooks test` before it wrote its report, so there is no report. |
@@ -177,7 +177,7 @@ A command line that is refused still gets its report when it asked for JSON, wit
 |-------|---------------|
 | `block` | The block's id. |
 | `expected` | What the step expects of the block: `success`, `fail`, `warn`, `blocked`, `skip`, `hidden` or `config_error`. |
-| `actual` | What the block did, from the same list. |
+| `actual` | What the block did: one of the `expected` values, or `idle` (it didn't run), `running` (it was still running), `cancelled`, `timeout`, `shown` (a step expected `hidden`, and the block shows), or `missing` (the runbook has no block with that id). |
 | `passed` | Whether the block did what the step expects. The step's assertions run only when it did. |
 | `exitCode` | The script's exit code, when the block ran one. |
 | `durationMillis` | How long it took. |

@@ -17,8 +17,10 @@ Only a save of `runbook.mdx` itself reloads. After you change a file a block nam
 Pass `--watch` when you launch the app from the command line:
 
 ```bash
-runbooks open --watch RUNBOOK_SOURCE
+runbooks open --watch <source>
 ```
+
+`runbooks open` isn't built yet: until it is, pass `--watch` and the source to the Runbooks app itself, as [open](/commands/open/) says.
 
 Then edit `runbook.mdx` in your editor and save it. The app shows the change about 300ms later.
 
@@ -28,7 +30,7 @@ Watch mode stays on for every runbook you open until you quit the app.
 
 ## Arguments
 
-`RUNBOOK_SOURCE` is a local path or remote URL that points to a `runbook.mdx` file or to the directory that contains one. See [`runbooks open`](/commands/open/#remote-sources) for the remote URL formats.
+`<source>` is a local path or remote URL that points to a `runbook.mdx` file or to the directory that contains one. See [`runbooks open`](/commands/open/#remote-sources) for the remote URL formats.
 
 <Aside type="note">
 For a remote runbook, Runbooks watches the local copy it downloaded. It does not detect changes to the remote repository.
