@@ -194,14 +194,24 @@ test.describe("Saved sessions", () => {
     return block
   }
 
+  /**
+   * The directory a script's `pwd=` line in `log` names, once the line is
+   * there: the log view reads the run's log apart from the block's status
+   * (logs/runLog.ts), so a block can show Done before its last lines.
+   */
+  async function pwdIn(log: Locator): Promise<string> {
+    await expect(log).toHaveText(/^pwd=.+$/m)
+    const pwd = /^pwd=(.*)$/m.exec(await log.innerText())?.[1]
+    if (pwd === undefined) throw new Error("The log has no pwd= line.")
+    return pwd
+  }
+
   /** Runs the `show` block and gives the directory its script ran in. */
   async function showSession(page: Page, saved: string): Promise<string> {
     const block = await run(page, "show")
     const log = block.getByLabel("Log")
     await expect(log).toHaveText(new RegExp(`^saved=${saved}$`, "m"))
-    const pwd = /^pwd=(.*)$/m.exec(await log.innerText())?.[1]
-    if (pwd === undefined) throw new Error("The show block's log has no pwd= line.")
-    return pwd
+    return pwdIn(log)
   }
 
   /** The session name the window shows. */
@@ -511,9 +521,7 @@ test.describe("Saved sessions", () => {
     try {
       await expectRunbook(first.page, "Clone runbook")
       const made = await run(first.page, "checkout")
-      const pwd = /^pwd=(.*)$/m.exec(await made.getByLabel("Log").innerText())?.[1]
-      if (pwd === undefined) throw new Error("The checkout block's log has no pwd= line.")
-      checkout = path.join(pwd, "checkout")
+      checkout = path.join(await pwdIn(made.getByLabel("Log")), "checkout")
       const block = blockOf(first.page, "repo")
       const use = block.getByRole("button", { name: "Use This Repo", exact: true })
       await expect(use).toBeEnabled({ timeout: 30_000 })
