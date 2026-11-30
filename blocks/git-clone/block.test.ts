@@ -9,7 +9,8 @@ import { parseRunbook } from "@runbooks/core/document/parse"
 import { serveEngine } from "@runbooks/core/handlers"
 import { makeInProcessClient } from "@runbooks/core/inProcess"
 import type { EngineClient, SessionId } from "@runbooks/core/protocol"
-import { FileSystem } from "@runbooks/core/services/FileSystem"
+import { FileReadError } from "@runbooks/core/errors"
+import { FileSystem, type FileSystemShape } from "@runbooks/core/services/FileSystem"
 import {
   ProcessSpawner,
   scopedSpawner,
@@ -208,14 +209,33 @@ interface Session {
   readonly outputs: (block: string) => Effect.Effect<unknown, unknown>
 }
 
-/** A session of `runbook`, trusted unless `untrusted`, its git the fake one `world` describes. */
+/**
+ * A session of `runbook`, trusted unless `untrusted`, its git the fake one
+ * `world` describes. `unreadable` names calls of the engine's file system
+ * that fail as a path there that can't be read: `stat` or `realpath`, of
+ * paths ending in the name it gives.
+ */
 const withSession = <A>(
   runbook: string,
   use: (s: Session) => Effect.Effect<A, unknown>,
   world: World = {},
-  options: { readonly untrusted?: true; readonly env?: Record<string, string> } = {},
+  options: {
+    readonly untrusted?: true
+    readonly env?: Record<string, string>
+    readonly unreadable?: { readonly call: "stat" | "realpath"; readonly name: string }
+  } = {},
 ): Promise<A> => {
   const fs = testFileSystem({ [RUNBOOK]: runbook }, ["/rb"])
+  const unreadable = options.unreadable
+  const refuses = (at: string) => unreadable !== undefined && at.endsWith(`/${unreadable.name}`)
+  const refused = (at: string) =>
+    Effect.fail(new FileReadError({ path: at, cause: "permission denied" }))
+  const served: FileSystemShape = {
+    ...fs,
+    stat: (at) => (unreadable?.call === "stat" && refuses(at) ? refused(at) : fs.stat(at)),
+    realpath: (at) =>
+      unreadable?.call === "realpath" && refuses(at) ? refused(at) : fs.realpath(at),
+  }
   const git = fakeGit(fs, world)
   return Effect.runPromise(
     Effect.scoped(
@@ -265,7 +285,7 @@ const withSession = <A>(
         Effect.provide(testSettingsStore()),
         Effect.provide(makeTestBoilerplate()),
         Effect.provide(testSessionStore()),
-        Effect.provide(Layer.merge(Layer.succeed(FileSystem, fs), git.spawner)),
+        Effect.provide(Layer.merge(Layer.succeed(FileSystem, served), git.spawner)),
       ),
     ),
   )
@@ -1021,6 +1041,33 @@ describe("a local checkout", () => {
       expect(ended, message).toMatchObject({
         _tag: "Failed",
         error: { message: expect.stringContaining(message) },
+      })
+    }
+  })
+
+  // API audit B7: a checkout folder Runbooks can't read was "no folder",
+  // and one it couldn't resolve was compared unresolved.
+  it("refuses a checkout it can't read, saying why, never as absent", async () => {
+    const inWorking =
+      /^Runbooks can't read infra-live in the session's working folder \(\/work\/[^/]+\/infra-live\): permission denied$/
+    for (const [unreadable, checkout, message] of [
+      [{ call: "stat", name: "infra-live" }, {}, inWorking],
+      [{ call: "realpath", name: "infra-live" }, {}, inWorking],
+      [
+        { call: "realpath", name: "infra" },
+        { top: "infra" },
+        /^Runbooks can't read the top folder of the checkout infra-live is in, \/work\/[^/]+\/infra: permission denied$/,
+      ],
+    ] as const) {
+      const ended = await withSession(
+        LOCAL,
+        (s) => Effect.andThen(made(s), s.run("c")),
+        { checkouts: { "infra-live": checkout } },
+        { unreadable },
+      )
+      expect(ended, `${unreadable.call} ${unreadable.name}`).toMatchObject({
+        _tag: "Failed",
+        error: { message: expect.stringMatching(message) },
       })
     }
   })
