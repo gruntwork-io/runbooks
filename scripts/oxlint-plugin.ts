@@ -101,6 +101,10 @@ interface Node {
   readonly imported?: Node
   readonly properties?: ReadonlyArray<Node>
   readonly meta?: Node
+  readonly id?: Node
+  readonly init?: Node | null
+  readonly left?: Node
+  readonly right?: Node
 }
 
 interface Context {
@@ -538,7 +542,7 @@ const DIES = /^(die|orDie)$/
  * constructed. `URL.parse` gives null, and a regex literal is checked as
  * the file is read.
  */
-const THROWING_CALLS: ReadonlySet<string> = new Set([
+export const THROWING_CALLS: ReadonlySet<string> = new Set([
   "BigInt",
   "RegExp",
   "decodeURI",
@@ -546,7 +550,7 @@ const THROWING_CALLS: ReadonlySet<string> = new Set([
   "encodeURI",
   "encodeURIComponent",
 ])
-const THROWING_NEWS: ReadonlySet<string> = new Set(["RegExp", "URL"])
+export const THROWING_NEWS: ReadonlySet<string> = new Set(["RegExp", "URL"])
 
 const noThrowInBlocks = {
   meta: {
@@ -578,6 +582,14 @@ const noThrowInBlocks = {
       if (name !== undefined && names.has(name))
         context.report({ node, messageId: "call", data: { name } })
     }
+    // JSON.parse taken out of JSON by destructuring: `const { parse } = JSON`.
+    const jsonParse = (pattern: Node | undefined, from: Node | null | undefined) => {
+      if (pattern?.type !== "ObjectPattern" || from?.type !== "Identifier" || from.name !== "JSON")
+        return
+      for (const property of pattern.properties ?? [])
+        if (nameOf(property.key) === "parse")
+          context.report({ node: property, messageId: "call", data: { name: "JSON.parse" } })
+    }
     return {
       ThrowStatement: (node: Node) => context.report({ node, messageId: "throw" }),
       CallExpression: (node: Node) => global(node, THROWING_CALLS),
@@ -592,6 +604,8 @@ const noThrowInBlocks = {
         report(node.property, node.computed === true ? undefined : node.property?.name)
       },
       ImportSpecifier: (node: Node) => report(node.imported, nameOf(node.imported)),
+      VariableDeclarator: (node: Node) => jsonParse(node.id, node.init),
+      AssignmentExpression: (node: Node) => jsonParse(node.left, node.right),
       ObjectPattern: (node: Node) => {
         for (const property of node.properties ?? [])
           if (property.computed !== true) report(property.key, nameOf(property.key))
