@@ -14,19 +14,17 @@ Only a save of `runbook.mdx` itself reloads. After you change a file a block nam
 
 ## Activating watch mode
 
-Pass `--watch` when you launch the app from the command line:
+Pass `--watch` and the runbook's source when you start the Runbooks app from the command line. `runbooks open --watch <source>` will do that once it is built: today it prints "not built yet" and exits 1, so start the app itself, as [Until `runbooks open` is built](/commands/open/#until-runbooks-open-is-built) says. From a checkout:
 
 ```bash
-runbooks open --watch <source>
+mise x node -- npx electron app-out/main/index.js --watch /path/to/runbook
 ```
-
-`runbooks open` isn't built yet: until it is, pass `--watch` and the source to the Runbooks app itself, as [open](/commands/open/) says.
 
 Then edit `runbook.mdx` in your editor and save it. The app shows the change about 300ms later.
 
 Watch mode stays on for every runbook you open until you quit the app.
 
-`--watch` and `--disable-live-file-reload` are read only when they start the app. If Runbooks is already running, a second `runbooks` command opens the runbook in the existing window with that window's modes, whatever flags it passes. To change modes, quit Runbooks first.
+`--watch` and `--disable-live-file-reload` are read only when they start the app. If Runbooks is already running, starting it again with another source opens that runbook in the existing window with that window's modes, whatever flags it passes. To change modes, quit Runbooks first.
 
 ## Arguments
 
