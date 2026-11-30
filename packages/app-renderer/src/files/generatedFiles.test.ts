@@ -4,12 +4,8 @@ import { BlockView, SessionId } from "@runbooks/core/protocol"
 import { makeEngineClient } from "../engine.ts"
 import { dies, fails, fakeMain } from "../fakeMain.ts"
 import { makeLiveStore } from "../live.ts"
-import {
-  type GeneratedRead,
-  makeGeneratedStore,
-  readGenerated,
-  writesKey,
-} from "./generatedFiles.ts"
+import { type GeneratedRead, makeGeneratedStore, readGenerated } from "./generatedFiles.ts"
+import { writesKey } from "./reread.ts"
 
 // The window reading the session's generated files for the Files panel,
 // against a main that answers `GetGeneratedFiles` as a test says. Each
