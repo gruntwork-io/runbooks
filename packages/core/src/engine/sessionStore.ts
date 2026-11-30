@@ -328,6 +328,7 @@ export interface SavedEvent {
 /** A runbook's saved session, as read back. */
 export interface SavedSession {
   readonly id: SessionId
+  readonly name: string
   readonly createdAt: number
   readonly usedAt: number
   /** The content hash the person trusted it for, if they did. */
@@ -344,8 +345,8 @@ export interface SavedSession {
 export type LatestSession =
   /** It is read, and the next open resumes it. */
   | { readonly _tag: "Resumable"; readonly session: SavedSession }
-  /** A run finished it, at `at`: the next open starts a new session. */
-  | { readonly _tag: "Finished"; readonly at: number }
+  /** A run finished it, the session `name`, at `at`: the next open starts a new session. */
+  | { readonly _tag: "Finished"; readonly at: number; readonly name: string }
   /** The runbook has none, or it cannot be read. */
   | { readonly _tag: "None" }
 
@@ -537,6 +538,11 @@ export interface SessionSaver {
   readonly finish: (at: number) => Effect.Effect<void>
   /** Marks the session used now, as it closes, and saves the sequence a later session of it starts from. */
   readonly close: (nextSequence: number) => Effect.Effect<void>
+  /**
+   * Saves the session's new name. The caller checked that no other session
+   * has it (`namesTaken`); one the database refuses all the same is not saved.
+   */
+  readonly rename: (name: string) => Effect.Effect<void>
 }
 
 export interface SessionStoreShape {
@@ -555,6 +561,8 @@ export interface SessionStoreShape {
    */
   readonly keep: (session: {
     readonly id: SessionId
+    /** No other saved session's: the caller checked (`namesTaken`). */
+    readonly name: string
     readonly runbook: string
     /** The runbook's content hash, which each state saved records until `runbookChanged`. */
     readonly runbookHash: ContentHash
@@ -572,6 +580,8 @@ export interface SessionStoreShape {
   readonly expired: Effect.Effect<ReadonlyArray<SessionId>>
   /** Deletes the session and everything it saved. */
   readonly forget: (id: SessionId) => Effect.Effect<void>
+  /** Those of `names` a saved session has. None when the database can't say. */
+  readonly namesTaken: (names: ReadonlyArray<string>) => Effect.Effect<ReadonlyArray<string>>
 }
 
 /** A session id the engine made: a UUID, so it names a folder and nothing outside it. */
@@ -629,6 +639,7 @@ const make = Effect.gen(function* () {
       const events = yield* Effect.forEach(yield* db.events(row.id), readEvent)
       const session: SavedSession = {
         id: id.value,
+        name: row.name,
         createdAt: row.createdAt,
         usedAt: row.usedAt,
         trusted: Option.flatMap(row.trusted, decodeContentHash),
@@ -648,11 +659,16 @@ const make = Effect.gen(function* () {
       const since = yield* db.latestUnfinishedSinceFinish(runbook)
       if (Option.isSome(since)) return yield* resume(since.value)
       // Its events are not read: nothing of a finished session is resumed.
-      return { _tag: "Finished", at: row.value.finishedAt.value } satisfies LatestSession
+      return {
+        _tag: "Finished",
+        at: row.value.finishedAt.value,
+        name: row.value.name,
+      } satisfies LatestSession
     }).pipe(Effect.catch((error) => Effect.as(warn(error), NONE)))
 
   const keep: SessionStoreShape["keep"] = ({
     id,
+    name,
     runbook,
     runbookHash,
     createdAt,
@@ -661,6 +677,7 @@ const make = Effect.gen(function* () {
     Effect.gen(function* () {
       let row: SessionRow = {
         id,
+        name,
         runbook,
         createdAt,
         usedAt: yield* Clock.currentTimeMillis,
@@ -734,6 +751,19 @@ const make = Effect.gen(function* () {
           Effect.flatMap(Clock.currentTimeMillis, (usedAt) =>
             saveRow({ ...row, usedAt, nextSequence }),
           ),
+        // A name the database refuses, as one another Runbooks took at that
+        // moment, is this run's only: the row keeps the name it saved, so its
+        // later saves still go in.
+        rename: (next) =>
+          Effect.suspend(() => {
+            const renamed = { ...row, name: next }
+            return Effect.andThen(
+              db.putSession(renamed),
+              Effect.sync(() => {
+                row = renamed
+              }),
+            )
+          }).pipe(Effect.catch(warn)),
       } satisfies SessionSaver
     })
 
@@ -754,7 +784,10 @@ const make = Effect.gen(function* () {
     ).pipe(Effect.map((found) => found.flat()))
   }).pipe(Effect.catch((error) => Effect.as(warn(error), [])))
 
-  return SessionStore.of({ latest, keep, expired, forget })
+  const namesTaken = (names: ReadonlyArray<string>) =>
+    db.namesTaken(names).pipe(Effect.catch((error) => Effect.as(warn(error), [])))
+
+  return SessionStore.of({ latest, keep, expired, forget, namesTaken })
 })
 
 export class SessionStore extends Context.Service<SessionStore, SessionStoreShape>()(
@@ -780,7 +813,9 @@ export const NoSavedSessions: Layer.Layer<SessionStore> = Layer.succeed(SessionS
       runbookChanged: () => Effect.void,
       finish: () => Effect.void,
       close: () => Effect.void,
+      rename: () => Effect.void,
     }),
   expired: Effect.succeed([]),
   forget: () => Effect.void,
+  namesTaken: () => Effect.succeed([]),
 })

@@ -12,6 +12,7 @@ import {
   Effect,
   Layer,
   Option,
+  Random,
   Ref,
   Schema,
   Scope,
@@ -91,7 +92,8 @@ import {
   type ReviewState,
   reviewFiles,
 } from "../domain/files/review.ts"
-import { sessionNameProblem } from "../domain/sessions/names.ts"
+import { sessionNameCandidates, sessionNameProblem } from "../domain/sessions/names.ts"
+import { RANDOM_BYTES, sessionIdAt } from "../domain/sessions/ids.ts"
 import { listFolders } from "./folders.ts"
 import { resolvePaths, sessionRoots } from "./roots.ts"
 import { copyGenerated, makeRunFiles, readRunFiles } from "./runFiles.ts"
@@ -413,6 +415,40 @@ export class Engine extends Context.Service<Engine, EngineShape>()("@runbooks/co
             : Effect.succeed(found)
         }
 
+        /**
+         * The names of sessions opening, chosen and not yet theirs in
+         * `sessions`. Each name is chosen, or a rename checked, holding
+         * `naming`: one open session's, one opening's and one saved
+         * session's are three different names.
+         */
+        const claimed = new Set<string>()
+        const naming = yield* Semaphore.make(1)
+        const inUse = (name: string) =>
+          claimed.has(name) ||
+          Array.from(sessions.values()).some((session) => session.name() === name)
+
+        /** The first of `sessionNameCandidates` no open, opening or saved session has, claimed. */
+        const claimName = (id: SessionId) =>
+          naming.withPermit(
+            Effect.gen(function* () {
+              const random = yield* Random.Random
+              const candidates = sessionNameCandidates(() => random.nextDoubleUnsafe(), id)
+              const saved = new Set(yield* store.namesTaken(candidates))
+              // The last candidate holds the id, which no other session has.
+              const name =
+                candidates.find((candidate) => !inUse(candidate) && !saved.has(candidate)) ??
+                candidates.at(-1)!
+              claimed.add(name)
+              return name
+            }),
+          )
+
+        const newSessionId = Effect.map(Clock.currentTimeMillis, (millis) =>
+          decodeSessionId(
+            sessionIdAt(millis, crypto.getRandomValues(new Uint8Array(RANDOM_BYTES))),
+          ),
+        )
+
         const lookup = (session: SessionId): Effect.Effect<Session, UnknownSession> => {
           const found = sessions.get(session)
           return found === undefined
@@ -505,9 +541,10 @@ export class Engine extends Context.Service<Engine, EngineShape>()("@runbooks/co
           file: string,
           loaded: ParsedRunbook,
           saved: Option.Option<SavedSession>,
-          /** When the runbook's last session finished, if it did: this one starts in its place. */
-          previousFinished: Option.Option<number>,
+          /** The runbook's last session, if a run finished it: this one starts in its place. */
+          previousFinished: Option.Option<{ readonly at: number; readonly name: string }>,
           id: SessionId,
+          name: string,
           watch: WatchMode,
           opener: Origin,
         ) {
@@ -518,6 +555,7 @@ export class Engine extends Context.Service<Engine, EngineShape>()("@runbooks/co
           })
           const saver = yield* store.keep({
             id,
+            name,
             runbook: file,
             runbookHash: document.hash.runbook,
             createdAt: yield* Option.match(saved, {
@@ -529,6 +567,7 @@ export class Engine extends Context.Service<Engine, EngineShape>()("@runbooks/co
           // A resumed session keeps its id, and with it its working and state folders.
           const session = yield* makeSession({
             id,
+            name,
             runbook: loaded,
             appVersion,
             roots: sessionRoots(file, workingFolders, id),
@@ -540,10 +579,9 @@ export class Engine extends Context.Service<Engine, EngineShape>()("@runbooks/co
             network,
             agents,
             resume: Option.map(saved, (found) => resumeOf(document, registry, found)),
-            // The finished session's name comes in a later commit.
-            previousFinished: Option.map(previousFinished, (at) => ({
-              at: DateTime.makeUnsafe(at),
-              name: "",
+            previousFinished: Option.map(previousFinished, (finished) => ({
+              at: DateTime.makeUnsafe(finished.at),
+              name: finished.name,
             })),
             saver,
             firstSequence,
@@ -614,15 +652,22 @@ export class Engine extends Context.Service<Engine, EngineShape>()("@runbooks/co
               (found) => !sessions.has(found.id) && !resuming.has(found.id),
             )
             if (Option.isSome(saved)) resuming.add(saved.value.id)
-            const id = Option.match(saved, {
-              onNone: () => decodeSessionId(crypto.randomUUID()),
-              onSome: (found) => found.id,
-            })
             const previousFinished =
-              latest._tag === "Finished" ? Option.some(latest.at) : Option.none<number>()
+              latest._tag === "Finished"
+                ? Option.some({ at: latest.at, name: latest.name })
+                : Option.none()
+            if (Option.isSome(saved)) {
+              const { id, name } = saved.value
+              return yield* Effect.ensuring(
+                opened(file, result, saved, previousFinished, id, name, watch ?? "off", origin),
+                Effect.sync(() => resuming.delete(id)),
+              )
+            }
+            const id = yield* newSessionId
+            const name = yield* claimName(id)
             return yield* Effect.ensuring(
-              opened(file, result, saved, previousFinished, id, watch ?? "off", origin),
-              Effect.sync(() => resuming.delete(id)),
+              opened(file, result, saved, previousFinished, id, name, watch ?? "off", origin),
+              Effect.sync(() => claimed.delete(name)),
             )
           }),
 
@@ -680,12 +725,18 @@ export class Engine extends Context.Service<Engine, EngineShape>()("@runbooks/co
                 origin,
                 reason: "personOnly",
               })
-            yield* lookup(session)
-            // The session takes the name in a later commit.
+            const found = yield* lookup(session)
             const problem = sessionNameProblem(name)
-            return problem === undefined
-              ? ({ _tag: "NameTaken" } as const)
-              : ({ _tag: "NameInvalid", problem } as const)
+            if (problem !== undefined) return { _tag: "NameInvalid", problem } as const
+            return yield* naming.withPermit(
+              Effect.gen(function* () {
+                if (name === found.name()) return { _tag: "Renamed", name } as const
+                if (inUse(name) || (yield* store.namesTaken([name])).length > 0)
+                  return { _tag: "NameTaken" } as const
+                yield* found.rename(name)
+                return { _tag: "Renamed", name } as const
+              }),
+            )
           }),
 
           events: ({ session, after }) =>

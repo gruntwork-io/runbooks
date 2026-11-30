@@ -203,10 +203,12 @@ describe("the MCP tools", () => {
   it("answers a success as { result }, its text the same JSON, and a typed error as { error }", async () => {
     await withTools(AGENTS, async ({ mcp, person }) => {
       const session = await person(openTrusted)
+      const { name } = await person((client) => client.GetSession({ session }))
       const listed = await call(mcp, "list_sessions", {})
       expect(listed.isError).toBe(false)
+      expect(name).toMatch(/^[a-z]+-[a-z]+$/)
       expect(listed.structured).toEqual({
-        result: [{ session, name: "rb", path: RUNBOOK, blocks: 3, openedBy: "person" }],
+        result: [{ session, name, path: RUNBOOK, blocks: 3, openedBy: "person" }],
       })
       expect(JSON.parse(listed.text)).toEqual(listed.structured)
       expect(await call(mcp, "get_session", { session: "nope" })).toMatchObject({

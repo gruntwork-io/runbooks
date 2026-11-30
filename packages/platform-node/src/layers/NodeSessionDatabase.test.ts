@@ -60,6 +60,8 @@ const modeOf = (at: string) => nodeFs.statSync(at).mode & 0o777
 
 const session: SessionRow = {
   id: "s1",
+  // A session saved before sessions had names is named by its id.
+  name: "s1",
   runbook: "/rb/a.mdx",
   createdAt: 1,
   usedAt: 2,
@@ -161,6 +163,45 @@ describe("the sessions database file", () => {
     } finally {
       migrated.close()
     }
+  })
+
+  it("names each session a database from before names holds by its id, and keeps names unique after", async () => {
+    nodeFs.mkdirSync(data)
+    const earlier = new DatabaseSync(file)
+    earlier.exec(`
+      PRAGMA application_id = ${SESSIONS_APPLICATION_ID}; ${MIGRATIONS[0]} ${MIGRATIONS[1]}
+      PRAGMA user_version = 2;
+      INSERT INTO sessions (id, runbook, created_at, used_at, trusted, next_sequence, finished_at)
+        VALUES ('s1', '/rb/a.mdx', 1, 2, NULL, 0, NULL), ('s2', '/rb/b.mdx', 1, 2, NULL, 0, 4);`)
+    earlier.close()
+
+    const found = await run((db) =>
+      Effect.gen(function* () {
+        const taken = yield* db.namesTaken(["s1", "s2", "s3"])
+        const refused = yield* Effect.match(db.putSession({ ...session, id: "s3", name: "s2" }), {
+          onFailure: (error) => error._tag,
+          onSuccess: () => undefined,
+        })
+        return {
+          a: yield* db.latest("/rb/a.mdx"),
+          b: yield* db.latest("/rb/b.mdx"),
+          taken,
+          refused,
+        }
+      }),
+    )
+    expect(found.a).toEqual(Option.some(session))
+    expect(found.b).toEqual(
+      Option.some({
+        ...session,
+        id: "s2",
+        name: "s2",
+        runbook: "/rb/b.mdx",
+        finishedAt: Option.some(4),
+      }),
+    )
+    expect([...found.taken].sort()).toEqual(["s1", "s2"])
+    expect(found.refused).toBe("SessionDatabaseError")
   })
 
   it("leaves a file that is not a database as it is, and keeps this run's sessions in memory", async () => {
@@ -273,9 +314,10 @@ describe("a sessions database that is damaged", () => {
     await run((db) => db.putSession(session))
     const filler = new DatabaseSync(file)
     const insert = filler.prepare(
-      "INSERT INTO sessions (id, runbook, created_at, used_at, trusted, next_sequence) VALUES (?, ?, 1, 1, NULL, 0)",
+      "INSERT INTO sessions (id, name, runbook, created_at, used_at, trusted, next_sequence) VALUES (?, ?, ?, 1, 1, NULL, 0)",
     )
-    for (let i = 0; i < 300; i++) insert.run(`filler-${i}`, `/rb/filler-${i}.mdx`.repeat(8))
+    for (let i = 0; i < 300; i++)
+      insert.run(`filler-${i}`, `filler-${i}`, `/rb/filler-${i}.mdx`.repeat(8))
     filler.exec("PRAGMA wal_checkpoint(TRUNCATE)")
     filler.close()
   }
@@ -299,7 +341,7 @@ describe("a sessions database that is damaged", () => {
       damage()
       const before = nodeFs.readFileSync(file)
 
-      const saved = { ...session, id: "s2", runbook: "/rb/b.mdx" }
+      const saved = { ...session, id: "s2", name: "s2", runbook: "/rb/b.mdx" }
       expect(
         await run((db) => Effect.andThen(db.putSession(saved), db.latest("/rb/b.mdx"))),
       ).toEqual(Option.some(saved))
