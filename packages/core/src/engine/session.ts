@@ -1219,11 +1219,12 @@ export interface Session {
   readonly documentView: () => DocumentView
   /** Trusts the session if `hash` is its document's, and takes `runner` to run its blocks with. */
   readonly trust: (hash: ContentHash, runner: Runner) => Effect.Effect<TrustResult>
-  /** Every event after `after`, then each new one. Ends with `SessionClosed`. */
+  /** Every event after `after`, then each new one. Ends with `SessionClosed`, or at once after it. */
   readonly events: (after: number | undefined) => Stream.Stream<EventEnvelope, UnknownSequence>
   /**
    * The events after `after`, one page, as `ReadEvents` gives them: at
-   * once, or once one is logged within `timeoutMillis`, or none.
+   * once, or once one is logged within `timeoutMillis`, or none. After
+   * `SessionClosed` none is logged, so it answers at once.
    */
   readonly readEvents: (
     after: number | undefined,
@@ -1489,6 +1490,8 @@ export const makeSession = Effect.fnUntraced(function* (options: {
   /** The last event the session has logged, as a view's `sequence`: none while it has logged none. */
   const lastLogged = (): { readonly sequence?: number } =>
     log.end() === 0 ? {} : { sequence: log.end() - 1 }
+  /** Whether the log has ended: its last event is `SessionClosed`, and nothing is logged after it. */
+  const logEnded = () => log.slice(log.end() - 1)[0]?.event._tag === "SessionClosed"
 
   /**
    * Takes the form at `index` as its latest Submit. A resumed session saved
@@ -3817,7 +3820,9 @@ export const makeSession = Effect.fnUntraced(function* (options: {
                 const page = log.slice(from, from + LIMITS.maxEventPage)
                 const last = page.at(-1)
                 if (last === undefined)
-                  return Effect.as(PubSub.take(wake), [[], Option.some(next)] as const)
+                  return logEnded()
+                    ? Effect.succeed([[], Option.none()] as const)
+                    : Effect.as(PubSub.take(wake), [[], Option.some(next)] as const)
                 const more =
                   last.event._tag === "SessionClosed"
                     ? Option.none()
@@ -3840,7 +3845,7 @@ export const makeSession = Effect.fnUntraced(function* (options: {
             return batches(page, envelopeChars, LIMITS.maxEventPageChars)[0]?.[1] ?? []
           }
           let events = read()
-          if (events.length === 0 && timeoutMillis > 0) {
+          if (events.length === 0 && timeoutMillis > 0 && !logEnded()) {
             const logged = Effect.gen(function* () {
               while (events.length === 0) {
                 yield* PubSub.take(wake)
