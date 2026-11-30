@@ -46,9 +46,9 @@ describe("GitLabHttpClient bounds", () => {
     const client = yield* GitLabClient
     return yield* client.listLabels("glpat-test", "acme", "infra")
   }).pipe(Effect.provide(GitLabHttpClientLive))
-  const createMergeRequest = Effect.gen(function* () {
+  const createPullRequest = Effect.gen(function* () {
     const client = yield* GitLabClient
-    return yield* client.createMergeRequest("glpat-test", {
+    return yield* client.createPullRequest("glpat-test", {
       owner: "acme",
       repo: "infra",
       title: "t",
@@ -91,7 +91,7 @@ describe("GitLabHttpClient bounds", () => {
         iid: "plugin-text-4242",
       }),
     )
-    const error = await Effect.runPromise(Effect.flip(createMergeRequest))
+    const error = await Effect.runPromise(Effect.flip(createPullRequest))
     expect(error).toMatchObject({ _tag: "GitLabApiError", status: 0 })
     expect(error.message).toBe("GitLab answered with a merge request this app cannot read.")
   })
@@ -475,7 +475,7 @@ describe("GitLabHttpClient.validateToken", () => {
   })
 })
 
-describe("GitLabHttpClient.createMergeRequest", () => {
+describe("GitLabHttpClient.createPullRequest", () => {
   const baseParams = {
     owner: "group/subgroup",
     repo: "project",
@@ -489,7 +489,7 @@ describe("GitLabHttpClient.createMergeRequest", () => {
   const createMR = (token: string, params = baseParams) =>
     Effect.gen(function* () {
       const client = yield* GitLabClient
-      return yield* client.createMergeRequest(token, params)
+      return yield* client.createPullRequest(token, params)
     }).pipe(Effect.provide(GitLabHttpClientLive))
 
   it("URL-encodes the nested project path, maps iid (not id), and sends labels as a comma string", async () => {
@@ -611,7 +611,7 @@ describe("GitLabHttpClient — self-hosted base URL", () => {
     expect(urls.every((u) => u.startsWith("https://gitlab.example.com/"))).toBe(true)
   })
 
-  it("createMergeRequest posts to the instance its host names", async () => {
+  it("createPullRequest posts to the instance its host names", async () => {
     let requestedUrl: string | null = null
     mockFetch((url) => {
       requestedUrl = url
@@ -621,7 +621,7 @@ describe("GitLabHttpClient — self-hosted base URL", () => {
     const result = await Effect.runPromise(
       Effect.gen(function* () {
         const client = yield* GitLabClient
-        return yield* client.createMergeRequest(
+        return yield* client.createPullRequest(
           "glpat-abc",
           { owner: "g", repo: "p", title: "t", baseBranch: "main", headBranch: "b" },
           SELF_HOSTED,
@@ -682,7 +682,7 @@ describe("GitLabHttpClient — self-hosted base URL", () => {
             yield* Effect.result(client.validateToken("glpat-abc", baseUrl)),
             yield* Effect.result(client.listLabels("glpat-abc", "g", "p", baseUrl)),
             yield* Effect.result(
-              client.createMergeRequest(
+              client.createPullRequest(
                 "glpat-abc",
                 { owner: "g", repo: "p", title: "t", baseBranch: "main", headBranch: "b" },
                 baseUrl,
