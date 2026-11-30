@@ -113,7 +113,7 @@ A block that doesn't name it gets none of these, nor `GH_TOKEN` or the other tok
 
 A [GitClone](/authoring/blocks/gitclone/) or [GitPullRequest](/authoring/blocks/gitpullrequest/) block that names it in `gitAuthId` gets its token, with its provider and host: GitClone for the git commands it runs, GitPullRequest for its push and its request. Each sends the token only to the host it signed in to.
 
-`gitAuthId="github"` and `githubAuthId="github"` on a Command still work, with a warning: each is `envFrom={["github"]}`. On a GitClone or GitPullRequest block, `githubAuthId` is read as `gitAuthId`, with a warning.
+`gitAuthId="github"` on a Command still works, with a warning: it is `envFrom={["github"]}`. `githubAuthId`, the old name of `gitAuthId`, is read as it on every block, with a warning, and a block that has both is a configuration error.
 
 <Aside type="caution">
 Earlier versions set the token in the session environment, so every later block got it, from the last GitAuth block to sign in. The token now reaches only the runs of blocks that name the block in `envFrom` or in `gitAuthId`, each from the block it names.
