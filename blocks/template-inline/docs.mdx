@@ -36,20 +36,31 @@ Hello, {{ .inputs.Name }}!
 
 ## Props
 
-### Required props
+The template is a fenced code block inside the `<TemplateInline>` tags. If there are several, the last one is the template. The rendered file is shown without syntax highlighting, whatever language the code block names. A block with no code block is a configuration error.
 
-- The template: a fenced code block inside the `<TemplateInline>` tags. If there are several, the last one is the template. The rendered file is shown without syntax highlighting, whatever language the code block names. A block with no code block is a configuration error.
-- `id` (string), with `generateFile`: unique identifier for this block. See [Block IDs](/authoring/blocks/#block-ids). A block without `generateFile` needs none.
+A block with `generateFile` needs an `id`, and one without needs none: see [Block IDs](/authoring/blocks/#block-ids). `target` or `repository` without `generateFile` is a configuration error, and `description`, `autoCollapse`, `dependsOn` and `showWhenBlock` without it are ignored, with a warning: the block only shows its file.
 
-### Optional props
+{/* The props table: generated from the block's schema by `just props-tables`. Edit the schema, not the table. */}
 
-- `inputsId` (string | string[]): ID of the Inputs block, or blocks, whose values the template reads. With several, a later block's value wins a name both have.
-- `outputPath` (string): the file's path, relative to the folder it is written in, such as `config.yaml` or `docs/account.hcl`. Defaults to `template.txt`. It is the name the block shows above the file, and, with `generateFile`, where Generate writes it, making any folders it needs. It may read values and outputs, as `{{ .inputs.Dir }}/app.yaml` does, but no other part of a template. It must be a relative path with `/` between its folders, with no `..` in it, into no folder named `.git`, and end in a file's name: one that isn't is a configuration error, and so is one a value fills to leave its folder, when Generate runs.
-- `generateFile` (`true` | `false`): whether the block writes its file. Write it as `generateFile`, `generateFile={true}` or `generateFile="true"`. Absent, `{false}` or `"false"`, the block only shows the file. Any other value, such as a `{{ }}` that reads one, is a configuration error: whether the block writes a file is the runbook's to say.
-- `target` (`"generated"` | `"worktree"`), with `generateFile`: where Generate writes the file. Defaults to `"generated"`, the session's generated folder, which the Files panel shows. `"worktree"` writes into the repository `repository` names.
-- `repository` (string), with `target="worktree"`, and only then: ID of a block that gives a repository, such as a [GitClone](/authoring/blocks/gitclone/) block. The block can't run until that block is done.
+| Prop | Type | Required | Default | Shown | Description |
+| --- | --- | --- | --- | --- | --- |
+| `id` | `string` | No |  | No | The block's id: letters, digits, `-` and `_`. Other blocks and the runbook's tests name the block by it. |
+| `outputPath` | `string` | No | `"template.txt"` | No | The file's path, relative to the folder it is written in, such as `config.yaml` or `docs/account.hcl`: the name the block shows above the file and, with `generateFile`, where Generate writes it, making any folders it needs. It may read values and outputs, as `{{ .inputs.Dir }}/app.yaml` does, and no other part of a template. It must be relative, with `/` between its folders, no `..` part and no folder named `.git`, and end in a file's name: one that isn't is a configuration error, and one a value fills to leave its folder fails Generate. |
+| `generateFile` | `false \| "false" \| true \| "true"` | No | `false` | No | Whether the block writes its file. Written as `generateFile`, `generateFile={true}` or `generateFile="true"`, the block is a step whose Generate writes it; absent, `{false}` or `"false"`, it only shows the file. Any other value, such as a `{{ }}` that reads one, is a configuration error: whether the block writes a file is the runbook's to say. |
+| `target` | `"generated" \| "worktree"` | No | `"generated"` | No | With `generateFile`, where Generate writes the file: `"generated"`, the session's generated folder, which the Files panel shows, or `"worktree"`, the repository `repository` names. |
+| `repository` | `string` | No |  | No | With `generateFile`: ID of a block that gives a repository, such as a GitClone, for `target="worktree"` to write into. Write it with `target="worktree"`, and only then: either without the other is a configuration error. The block can't run until that block is done. |
+| `title` | `string` | No |  | Yes | The block's heading, which also names the block to an agent. It can read inputs and outputs, as `{{ .inputs.name }}`. |
+| `inputsId` | `string \| string[]` | No |  | No | ID of a form block, or an array of IDs, whose values the block's props read, as `{{ .inputs.name }}`. Later IDs override earlier ones. |
+| `description` | `string` | No |  | Yes | Text under the block's heading. It can read inputs and outputs, as `title` can. |
+| `autoCollapse` | `boolean` | No | `false` | No | Whether the block folds down to its heading once it's done. Click it to show the block in full again. |
+| `dependsOn` | `string \| string[]` | No |  | No | ID of a block, or an array of IDs, that must be done before this block can run. A block that ended with a warning counts. |
+| `showWhenBlock` | `{ id: string, status: "success" \| "warn" \| "fail" \| ("success" \| "warn" \| "fail")[] }` | No |  | No | Show this block only while the block `id` names last ran to `status`, one result or a list of them, such as `showWhenBlock={{ id: "check-plan", status: "fail" }}`. Nothing waits for it. While hidden, the block isn't a step of the runbook's progress, and no one can run it. |
 
-`target` or `repository` without `generateFile` is a configuration error.
+**Shown**: the block only shows the prop. What it reads, such as `{{ .inputs.name }}`, fills in once it has a value, and the block doesn't wait for it.
+
+{/* End of the props table. */}
+
+More on [what the template reads](#what-the-template-reads) (`inputsId`) and [generating the file](#generating-the-file) (`generateFile`, `outputPath`, `target`, `repository`).
 
 ## What the template reads
 

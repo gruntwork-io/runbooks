@@ -107,15 +107,10 @@ const BLOCKS = path.join(import.meta.dir, "..", "..", "blocks")
 const NOT_YET_GENERATED: ReadonlySet<string> = new Set([
   "Admonition",
   "Chapter",
-  "DirPicker",
-  "GitClone",
-  "GitPullRequest",
   "Iframe",
   "Inputs",
   "Prerequisites",
   "ShowWhen",
-  "Template",
-  "TemplateInline",
 ])
 
 /** A page's text under blocks/, or undefined when there is none. */

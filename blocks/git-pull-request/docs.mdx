@@ -142,30 +142,41 @@ The `prefilledPullRequest*` props fill a merge request's fields too.
 
 ## Props
 
-### Required props
+Every `<GitPullRequest>` needs `repository`: one without it is a configuration error. `<GitHubPullRequest>` and `<GitLabMergeRequest>` take the same props, but not `provider`: see [GitHubPullRequest and GitLabMergeRequest](#githubpullrequest-and-gitlabmergerequest).
 
-- `id` (string): unique identifier for this block. Later blocks read its outputs as `{{ .outputs.<id>.<output> }}`.
-- `title` (string): heading shown in the block. Supports inline markdown, and `{{ .inputs }}` and `{{ .outputs }}`: see [Values in the title and description](#values-in-the-title-and-description). A block without one, or with a blank one, is a configuration error, and the block can't run.
-- `repository` (string): ID of the block whose repository the request is opened from, such as a GitClone. See [The repository](#the-repository).
+{/* The props table: generated from the block's schema by `just props-tables`. Edit the schema, not the table. */}
 
-### Optional props
+| Prop | Type | Required | Default | Shown | Description |
+| --- | --- | --- | --- | --- | --- |
+| `id` | `string` | Yes |  | No | The block's id: letters, digits, `-` and `_`. Other blocks and the runbook's tests name the block by it. |
+| `title` | `string` | Yes |  | Yes | The block's heading, which it must have: one without it, or with a blank one, is a configuration error. It can read inputs and outputs, as `{{ .inputs.name }}`. |
+| `provider` | `"github" \| "gitlab"` | No |  | No | Where the request is opened: `"github"`, a pull request, or `"gitlab"`, a merge request. Without it, the provider of the login `gitAuthId` names, else the one whose token the block has: with both tokens, or neither, the run fails. GitHubPullRequest and GitLabMergeRequest lock it: setting it on one is a configuration error. |
+| `repository` | `string` | No |  | No | ID of the block whose repository the request is opened from, such as a GitClone. A block without it is a configuration error. The block can't run until that block is done. |
+| `gitAuthId` | `string` | No |  | No | ID of a git credential block, such as a GitAuth, whose login's token the push and the API call use, in place of a token from the block's variables. A login of another provider than the request's, or for another host than `origin`'s, fails the run. The block can't run until that block is done. |
+| `prefilledPullRequestTitle` | `string` | No |  | No | The form's starting PR Title (MR Title on GitLab). A `\n` in it starts a new line. |
+| `prefilledPullRequestDescription` | `string` | No |  | No | The form's starting PR Description (MR Description on GitLab), in markdown. A `\n` in it starts a new line. |
+| `prefilledPullRequestLabels` | `string[]` | No |  | No | The form's starting Labels, the labels to apply to the request, such as `prefilledPullRequestLabels={["infra"]}`. They must already exist in the repository. |
+| `prefilledBranchName` | `string` | No |  | No | The form's starting Branch Name: the new branch the changes are committed to and pushed. Empty: `runbook/<the time, in seconds>`, a new one each run. A name git wouldn't take for a new branch is a configuration error. |
+| `prefilledCommitMessage` | `string` | No |  | No | The form's starting Commit Message. Empty: "Changes from runbook". A `\n` in it starts a new line. |
+| `description` | `string` | No |  | Yes | Text under the block's heading. It can read inputs and outputs, as `title` can. |
+| `autoCollapse` | `boolean` | No | `false` | No | Whether the block folds down to its heading once it's done. Click it to show the block in full again. |
+| `inputsId` | `string \| string[]` | No |  | No | ID of a form block, or an array of IDs, whose values the block's props read, as `{{ .inputs.name }}`. Later IDs override earlier ones. |
+| `dependsOn` | `string \| string[]` | No |  | No | ID of a block, or an array of IDs, that must be done before this block can run. A block that ended with a warning counts. |
+| `envFrom` | `string \| string[]` | No |  | No | ID of a block, or an array of IDs, whose variables a run gets: what a script wrote to `$RUNBOOK_ENV`, or a sign-in block's credentials. Later IDs override earlier ones, and each may appear once. The block can't run until each one is done. |
+| `env` | `{ [key: string]: string \| number \| boolean }` | No |  | No | Variables a run gets, by name, such as `env={{ REGION: "{{ .inputs.Region }}", DEBUG: true }}`. A value is a string, a number or a boolean, and can read inputs and outputs. Variables `envFrom` gives are overridden. |
+| `showWhenBlock` | `{ id: string, status: "success" \| "warn" \| "fail" \| ("success" \| "warn" \| "fail")[] }` | No |  | No | Show this block only while the block `id` names last ran to `status`, one result or a list of them, such as `showWhenBlock={{ id: "check-plan", status: "fail" }}`. Nothing waits for it. While hidden, the block isn't a step of the runbook's progress, and no one can run it. |
+| `awsAuthId` | `string` | No |  | No | Deprecated: write its block in `envFrom` instead. Read as one more `envFrom` source, with a warning. |
+| `googleAuthId` | `string` | No |  | No | Deprecated: write its block in `envFrom` instead. Read as one more `envFrom` source, with a warning. |
+| `azureAuthId` | `string` | No |  | No | Deprecated: write its block in `envFrom` instead. Read as one more `envFrom` source, with a warning. |
+| `githubAuthId` | `string` | No |  | No | Deprecated: the old name of `gitAuthId`, read as it, with a warning. |
 
-- `description` (string): text shown under the title. Supports inline markdown, and `{{ .inputs }}` and `{{ .outputs }}`, as `title` does.
-- `provider` (`"github"` | `"gitlab"`): where the request is opened. Without it, the provider whose token the block has. See [The token](#the-token).
-- `prefilledPullRequestTitle` (string): the starting **PR Title**.
-- `prefilledPullRequestDescription` (string): the starting **PR Description**.
-- `prefilledPullRequestLabels` (string[]): the starting **Labels**.
-- `prefilledBranchName` (string): the starting **Branch Name**. A name git wouldn't take for a new branch is a configuration error.
-- `prefilledCommitMessage` (string): the starting **Commit Message**.
-- `gitAuthId` (string): ID of a git credential block, such as a [GitAuth](/authoring/blocks/gitauth/) block. The block can't run until that block is done, and then sends its login's token. See [The token](#the-token).
-- `envFrom` (string | string[]): ID of a block, or an array of IDs, whose variables the block runs with, such as an auth block's `GITHUB_TOKEN`. See [Variables from other blocks](/authoring/blocks/command/#variables-from-other-blocks).
-- `env` (object): environment variables the block runs with, by name. See [Setting variables with env](/authoring/blocks/command/#setting-variables-with-env).
-- `inputsId` (string | string[]): ID of an [Inputs](/authoring/blocks/inputs/) block, or an array of IDs. The block waits until each one's form has no errors. Its values don't fill this block's form yet: see [What changed](#what-changed).
-- `dependsOn` (string | string[]): ID of a block, or an array of IDs, that must be done before the block can run, such as the block that makes the changes.
-- `showWhenBlock` (`{ id: string, status: string | string[] }`): show this block only while another block's latest run ended with `status`: `success`, `warn` or `fail`, or a list of them, such as `showWhenBlock={{ id: "plan", status: "success" }}`. `id` names any block that runs. It makes no wait. While it's hidden, the block isn't a step of the runbook's progress, and neither you nor an agent can run it. See [Show a block after another one's result](/authoring/blocks/showwhen/#show-a-block-after-another-ones-result).
-- `autoCollapse` (boolean): whether the block folds down to its title once it's done. Defaults to `false`. See [Folding done blocks](/authoring/blocks/#folding-done-blocks).
+**Shown**: the block only shows the prop. What it reads, such as `{{ .inputs.name }}`, fills in once it has a value, and the block doesn't wait for it.
 
-#### Deprecated props
+{/* End of the props table. */}
+
+More on [the repository](#the-repository) (`repository`), [the token](#the-token) (`provider`, `gitAuthId`, `envFrom`), [the form](#the-form) (the `prefilled*` props) and [values in the title and description](#values-in-the-title-and-description) (`title`, `description`, `inputsId`). [Variables from other blocks](/authoring/blocks/command/#variables-from-other-blocks) covers `envFrom`, [Setting variables with env](/authoring/blocks/command/#setting-variables-with-env) covers `env`, [Folding done blocks](/authoring/blocks/#folding-done-blocks) covers `autoCollapse`, and [Show a block after another one's result](/authoring/blocks/showwhen/#show-a-block-after-another-ones-result) covers `showWhenBlock`.
+
+### Deprecated props
 
 `githubAuthId` (string), the old name of `gitAuthId`, is read as it, and Runbooks shows a warning that names the `gitAuthId` to write instead. A block that has both is a configuration error.
 

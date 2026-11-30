@@ -95,7 +95,15 @@ const OutputPath = Schema.String.check(
     const problem = filePathProblem(filled)
     return problem === undefined ? undefined : `${problem}`
   }),
-)
+).annotate({
+  description:
+    "The file's path, relative to the folder it is written in, such as `config.yaml` or `docs/account.hcl`: the name the block shows above the file and, with `generateFile`, where Generate writes it, making any folders it needs. It may read values and outputs, as `{{ .inputs.Dir }}/app.yaml` does, and no other part of a template. It must be relative, with `/` between its folders, no `..` part and no folder named `.git`, and end in a file's name: one that isn't is a configuration error, and one a value fills to leave its folder fails Generate.",
+  default: DEFAULT_FILE,
+})
+
+/** What a `generateFile` that is neither true nor false is told, in either variant. */
+const GENERATE_FILE_MESSAGE =
+  "true or false, as generateFile={true} or generateFile=\"true\": whether the block writes a file is the author's to say, not a value's"
 
 /** A prop of a block with no Generate: it says where Generate writes. */
 const onlyWithGenerate = (prop: string) =>
@@ -112,13 +120,12 @@ const DisplayProps = Schema.Struct({
   outputPath: Schema.optionalKey(OutputPath),
   /** Absent, `false` or `"false"` makes the block this display (the chooser reads it as written). */
   generateFile: Schema.optionalKey(
-    Schema.Unknown.check(
-      Schema.makeFilter((written) =>
-        written === false || written === "false"
-          ? undefined
-          : "true or false, as generateFile={true} or generateFile=\"true\": whether the block writes a file is the author's to say, not a value's",
-      ),
-    ),
+    Schema.Literals([false, "false"]).annotate({
+      message: GENERATE_FILE_MESSAGE,
+      description:
+        'Whether the block writes its file. Written as `generateFile`, `generateFile={true}` or `generateFile="true"`, the block is a step whose Generate writes it; absent, `{false}` or `"false"`, it only shows the file. Any other value, such as a `{{ }}` that reads one, is a configuration error: whether the block writes a file is the runbook\'s to say.',
+      default: false,
+    }),
   ),
   target: Schema.optionalKey(onlyWithGenerate("target")),
   repository: Schema.optionalKey(onlyWithGenerate("repository")),
@@ -129,11 +136,22 @@ const TaskProps = Schema.Struct({
   template: Schema.String,
   outputPath: Schema.optionalKey(OutputPath),
   /** `true` or `"true"`, which made the block this task. */
-  generateFile: Schema.Unknown,
+  generateFile: Schema.Literals([true, "true"]).annotate({ message: GENERATE_FILE_MESSAGE }),
   /** Where the file goes: the session's generated folder (the default), or a repository. */
-  target: Schema.optionalKey(Schema.Literals(["generated", "worktree"])),
+  target: Schema.optionalKey(
+    Schema.Literals(["generated", "worktree"]).annotate({
+      description:
+        'With `generateFile`, where Generate writes the file: `"generated"`, the session\'s generated folder, which the Files panel shows, or `"worktree"`, the repository `repository` names.',
+      default: "generated",
+    }),
+  ),
   /** The block that makes the repository `target="worktree"` writes into. */
-  repository: Schema.optionalKey(BlockId),
+  repository: Schema.optionalKey(
+    BlockId.annotate({
+      description:
+        'With `generateFile`: ID of a block that gives a repository, such as a GitClone, for `target="worktree"` to write into. Write it with `target="worktree"`, and only then: either without the other is a configuration error. The block can\'t run until that block is done.',
+    }),
+  ),
 }).check(
   Schema.makeFilter((p) => {
     if (p.target === "worktree" && p.repository === undefined)

@@ -23,24 +23,27 @@ The dropdowns list only folders: not files, not symbolic links, and not folders 
 
 ## Props
 
-### Required props
+Write exactly one of `rootDir` and `gitCloneId`, the root: both, or neither, is a configuration error.
 
-- `id` (string): unique identifier for this block. Later blocks read its path as `{{ .outputs.<id>.PATH }}`.
-- `title` (string): text in the block's header. A `<DirPicker>` without one, or with a blank one, is a configuration error.
-- The root, set in one of two ways. Setting both, or neither, is a configuration error.
-  - `rootDir` (string): a folder relative to the runbook's folder, such as `.` for the runbook's folder itself, or `envs`. The folder must be inside the runbook's folder, so an absolute path, or one that leaves it, such as `../shared`, is a configuration error.
-  - `gitCloneId` (string): the ID of the `<GitClone>` block whose repository is the root. The block waits until that block has cloned its repository, and lists the repository's folders. A block that doesn't clone a repository, such as a `<Command>`, is a configuration error.
+{/* The props table: generated from the block's schema by `just props-tables`. Edit the schema, not the table. */}
 
-### Optional props
+| Prop | Type | Required | Default | Shown | Description |
+| --- | --- | --- | --- | --- | --- |
+| `id` | `string` | Yes |  | No | The block's id: letters, digits, `-` and `_`. Other blocks and the runbook's tests name the block by it. |
+| `title` | `string` | Yes |  | Yes | The block's heading, which it must have: one without it, or with a blank one, is a configuration error. It can read inputs and outputs, as `{{ .inputs.name }}`. |
+| `rootDir` | `string` | No |  | No | The root: a folder relative to the runbook's folder, such as `.` for the runbook's folder itself, or `envs`. An absolute path, or one that leaves the runbook's folder, such as `../shared`, is a configuration error. Write `rootDir` or `gitCloneId`, not both. |
+| `gitCloneId` | `string` | No |  | No | The root: ID of the block whose repository the block lists, such as a GitClone. The block waits until that block has made its repository. Write `rootDir` or `gitCloneId`, not both. |
+| `dirLabels` | `string[]` | No |  | Yes | A label for each dropdown, in order, the root's first, such as `dirLabels={["Environment", "Region"]}`. A dropdown with no label is "Level 1", "Level 2" and so on. There is one dropdown per label, unless `dirLabelsExtra`. |
+| `dirLabelsExtra` | `boolean` | No | `false` | Yes | Whether more dropdowns follow the labelled ones, each "Level N", as deep as the folders go. Without labels, the dropdowns always go as deep as the folders go. |
+| `pathLabel` | `string` | No |  | Yes | A caption over the Path box, such as `Target Path`. |
+| `pathLabelDescription` | `string` | No |  | Yes | Text under the caption, in markdown. |
+| `description` | `string` | No |  | Yes | Text under the block's heading. It can read inputs and outputs, as `title` can. |
+| `autoCollapse` | `boolean` | No | `false` | No | Whether the block folds down to its heading once it's done. Click it to show the block in full again. |
+| `inputsId` | `string \| string[]` | No |  | No | ID of a form block, or an array of IDs, whose values the block's props read, as `{{ .inputs.name }}`. Later IDs override earlier ones. |
 
-- `dirLabels` (string[]): a label for each dropdown, in order, such as `["Environment", "Region"]`. A dropdown with no label is labelled "Level 1", "Level 2", and so on. The labels also set how many dropdowns there are: one per label.
-- `dirLabelsExtra` (boolean): add dropdowns below the labelled ones, as deep as the folders go. Without labels, the dropdowns always go as deep as the folders go.
-- `pathLabel` (string): a caption over the **Path** box, such as `Target Path`.
-- `pathLabelDescription` (string): text under the caption. It supports inline markdown.
-- `inputsId` (string | string[]): ID of one or more [Inputs](/authoring/blocks/inputs/) blocks, for the `{{ .inputs.* }}` expressions in `title`, `description` and the four props above.
-- `description` (string): text under the header.
+**Shown**: the block only shows the prop. What it reads, such as `{{ .inputs.name }}`, fills in once it has a value, and the block doesn't wait for it.
 
-`title`, `description`, `dirLabels`, `pathLabel` and `pathLabelDescription` can read other blocks' values and outputs, such as `{{ .inputs.Environment }}`. The block doesn't wait for them: they show as written until the values are there.
+{/* End of the props table. */}
 
 ## Outputs
 

@@ -89,11 +89,26 @@ const GitCloneProps = Schema.Struct({
   /** Today's default title, "Clone Repository", is gone: every GitClone names itself. */
   title: requiredTitle('name it, such as title="Clone the infrastructure repository"'),
   /** The git credential block whose token the clone sends to its host (capability `git-credential`). */
-  gitAuthId: Schema.optionalKey(BlockId),
+  gitAuthId: Schema.optionalKey(
+    BlockId.annotate({
+      description:
+        "ID of a git credential block, such as a GitAuth, whose token the clone sends when it signed in to the URL's host: only to that host, and only over HTTPS. The block can't run until that block is done.",
+    }),
+  ),
   /** The repository's URL, the form's starting Git URL. */
-  prefilledUrl: Schema.optionalKey(Schema.String),
+  prefilledUrl: Schema.optionalKey(
+    Schema.String.annotate({
+      description:
+        "The form's starting Git URL: the repository to clone, such as `https://github.com/acme/infra` or `git@github.com:acme/infra.git`.",
+    }),
+  ),
   /** The branch or tag to clone. Empty: the remote's default branch. */
-  prefilledRef: Schema.optionalKey(Schema.String),
+  prefilledRef: Schema.optionalKey(
+    Schema.String.annotate({
+      description:
+        "The form's starting Ref: the branch or tag to clone. Empty: the repository's default branch.",
+    }),
+  ),
   /** One folder of the repository to check out (sparse checkout). Empty or `.`: all of it. */
   prefilledRepoPath: Schema.optionalKey(
     Schema.String.check(
@@ -102,21 +117,49 @@ const GitCloneProps = Schema.Struct({
           ? "use a folder inside the repository, relative to its root, such as modules/vpc: not an absolute path, and with no .. part"
           : undefined,
       ),
-    ),
+    ).annotate({
+      description:
+        "The form's starting Repo Path: the one folder of the repository to check out, such as `modules/vpc`, in a sparse clone. Empty or `.`: all of it. An absolute path, or one with a `..` part, is a configuration error.",
+    }),
   ),
   /** Where the clone goes, in the working folder. Empty: a folder named for the repository. */
-  prefilledLocalPath: Schema.optionalKey(WorkingFolderPath),
+  prefilledLocalPath: Schema.optionalKey(
+    WorkingFolderPath.annotate({
+      description:
+        "The form's starting Local Path: where the clone goes, relative to the session's working folder, such as `infra-live`. Empty: a folder named for the repository. An absolute path, one that leads out of the working folder or is the working folder itself, or one that names a `.git` folder is a configuration error.",
+    }),
+  ),
   /** A checkout already in the working folder. It starts the block on the local source. */
-  prefilledRepoDir: Schema.optionalKey(WorkingFolderPath),
+  prefilledRepoDir: Schema.optionalKey(
+    WorkingFolderPath.annotate({
+      description:
+        "The form's starting Local Checkout: the top folder of a checkout already in the session's working folder, relative to it, refused as `prefilledLocalPath` is. One that holds a folder starts the block on the local source.",
+    }),
+  ),
   /** The source the block starts on. Absent: `local` with `prefilledRepoDir`, else `clone`. */
-  source: Schema.optionalKey(Schema.Literals(SOURCES)),
+  source: Schema.optionalKey(
+    Schema.Literals(SOURCES).annotate({
+      description:
+        'The source the block starts on: `"clone"`, to clone from the remote, or `"local"`, to use a checkout already in the working folder. Without it, `"local"` when `prefilledRepoDir` holds a folder, else `"clone"`.',
+    }),
+  ),
   /** Keep the block on its starting source: the source isn't shown, and nobody can change it. */
-  hideSourceSelect: Schema.optionalKey(Schema.Boolean),
+  hideSourceSelect: Schema.optionalKey(
+    Schema.Boolean.annotate({
+      description:
+        "Whether the form hides its Source field, so the block stays on the source it starts on.",
+      default: false,
+    }),
+  ),
   /**
    * Whether the files panel shows the repository. The engine registers the
    * repository either way, for the blocks that name it.
    */
-  showFileTree: Schema.optionalKey(Schema.Boolean),
+  showFileTree: Schema.optionalKey(
+    Schema.Boolean.annotate({
+      description: "Accepted, and has no effect yet: the window has no file workspace.",
+    }),
+  ),
 })
 export type GitCloneProps = typeof GitCloneProps.Type
 
