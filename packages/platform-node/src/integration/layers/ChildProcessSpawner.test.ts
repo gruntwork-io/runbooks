@@ -189,7 +189,8 @@ describe("the spawner, on real processes", () => {
   }, 30_000)
 
   // #594: once the child ended, what was left of a log file was read in one go.
-  it("reads a log file the child filled before it ended no further ahead of its reader than the pause allows", async () => {
+  // #1377's review: nothing held exitCode to every line being in output.
+  it("reads a log file the child filled before it ended no further ahead of its reader than the pause allows, and gives the exit code once it is all in output", async () => {
     const folder = mkdtempSync(path.join(os.tmpdir(), "runbooks-spawn-log-"))
     const log = path.join(folder, "log")
     const done = path.join(folder, "done")
@@ -203,6 +204,8 @@ describe("the spawner, on real processes", () => {
     let read = 0
     let taken = 0
     let ahead = 0
+    /** How many lines were in output when exitCode resolved. */
+    let readAtExit = 0
     const numbers: number[] = []
     try {
       const code = await Effect.runPromise(
@@ -221,6 +224,14 @@ describe("the spawner, on real processes", () => {
               },
             ],
           })
+          // Waiting while the reader holds `start`, when the pause has stopped the reading.
+          const exited = yield* Effect.forkChild(
+            Effect.tap(proc.exitCode, () =>
+              Effect.sync(() => {
+                readAtExit = read
+              }),
+            ),
+          )
           yield* Stream.runForEach(proc.output, (line) =>
             Effect.gen(function* () {
               taken++
@@ -235,10 +246,11 @@ describe("the spawner, on real processes", () => {
               if (taken % 500 === 0) yield* Effect.sleep("5 millis")
             }),
           )
-          return yield* proc.exitCode
+          return yield* Fiber.join(exited)
         }).pipe(Effect.scoped, Effect.provide(ChildProcessSpawnerLive)),
       )
       expect(code).toBe(0)
+      expect(readAtExit).toBe(20_000)
       expect(numbers).toEqual(Array.from({ length: 20_000 }, (_, i) => i + 1))
       // 8M characters, where the pipes pause, are 8,389 of these lines; a
       // read stops at most one 64 KiB chunk, 66 lines, past them.
