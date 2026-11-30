@@ -1,9 +1,9 @@
 /**
  * A runbook given on the command line, as the window shows it: its markdown
  * walked, each block in its frame, a misconfigured block's errors, the
- * author's markup as data, its body in a box its styles can't escape, a
- * block its markup pushes aside still within reach, and one nested as deep
- * as a runbook may be, or deeper.
+ * author's markup as data, its body in a box its styles can't escape, every
+ * block within reach whatever its markup does around it, and one nested as
+ * deep as a runbook may be, or deeper.
  *
  * Runs against the build in app-out/: `just app-test-e2e` builds it first.
  * Each test launches it through the shared fixture (fixtures.ts), with a
@@ -174,31 +174,40 @@ test.describe("a runbook given on the command line", () => {
   // author, put it 100,000 pixels right. 60 quotes around a block, or around
   // a table that holds one, put it past the body's right edge, where the
   // body's clip hid it and nothing scrolled to it.
-  test("lets the person scroll to a block the author's markup pushes aside, its Run button under the pointer", async ({
+  // Review of #1141 at 48d90d29: 6 headings in superscripts raised a mark
+  // over the block before it, 12 drew a block 2,906px above the body's top,
+  // and a titled span put its tooltip over a block's Run.
+  test("lets the person reach every block, its Run button under the pointer, whatever the author's markup does around it", async ({
     launch,
   }) => {
     const { page } = await launch({ args: [runbook("push-block")] })
     await trust(page)
+    const frames = page.locator("section[id^='runbook-block-']")
+    const ids = await frames.evaluateAll((all) => all.map((frame) => frame.id))
     const reached: Record<string, string> = {}
-    for (const id of ["wide", "border", "quoted", "squeezed"]) {
-      const run = page
-        .locator(`#runbook-block-${id}`)
-        .getByRole("button", { name: "Run", exact: true })
-      await expect(run).toHaveCount(1)
-      reached[id] = await run.evaluate((element) => {
-        // A point outside the window hits nothing, so the button is brought into it first.
+    for (const id of ids) {
+      const frame = page.locator(`#${id}`)
+      // A task's Run, once trusted; a display block's view, which has none.
+      const task = (await frame.getAttribute("data-class")) === "task"
+      const run = frame.getByRole("button", { name: "Run", exact: true })
+      if (task) await expect(run).toHaveCount(1)
+      const target = task ? run : frame.locator(":scope > .block-body > *").first()
+      reached[id] = await target.evaluate((element) => {
+        const own = element.closest("section[id^='runbook-block-']")
+        // A point outside the window hits nothing, so it is brought into it first.
         element.scrollIntoView({ block: "center", inline: "center" })
         const { x, y, width, height } = element.getBoundingClientRect()
         const hit = document.elementFromPoint(x + width / 2, y + height / 2)
-        return element.contains(hit) ? "the button" : (hit?.tagName.toLowerCase() ?? "nothing")
+        const titled = own?.parentElement?.closest("[title]")
+        if (titled !== null && titled !== undefined)
+          return `under the title "${titled.getAttribute("title")}"`
+        if (hit?.closest("section[id^='runbook-block-']") !== own)
+          return hit?.localName ?? "nothing"
+        return "its own"
       })
     }
-    expect(reached).toEqual({
-      wide: "the button",
-      border: "the button",
-      quoted: "the button",
-      squeezed: "the button",
-    })
+    expect(ids.length).toBeGreaterThanOrEqual(21)
+    expect(reached).toEqual(Object.fromEntries(ids.map((id) => [id, "its own"])))
   })
 
   test("draws a block in the page's own text, whatever the markup around it sets, and in no link", async ({

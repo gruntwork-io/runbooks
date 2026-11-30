@@ -217,20 +217,26 @@
     font-size: 90%;
   }
 
+  /*
+   * Raised and lowered by vertical-align, which moves their text and grows
+   * the line, not by position and an offset, which moved a block in one as
+   * well, over what came before it, and without bound when they nested
+   * around headings. `static` undoes Tailwind's preflight, which offsets
+   * them as github-markdown-css did.
+   */
   .markdown-body sub,
   .markdown-body sup {
     font-size: 75%;
     line-height: 0;
-    position: relative;
-    vertical-align: baseline;
+    position: static;
   }
 
   .markdown-body sub {
-    bottom: -0.25em;
+    vertical-align: sub;
   }
 
   .markdown-body sup {
-    top: -0.5em;
+    vertical-align: super;
   }
 
   .markdown-body img {

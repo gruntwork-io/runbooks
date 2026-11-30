@@ -58,7 +58,9 @@
  *   the author wraps a block in keeps none of the author's style
  *   (`markdown.tsx`), but its own look would reach the block. 60 `<small>`s
  *   drew its words at 0.03px, a `<sub>`'s line-height of 0 drew a paragraph
- *   0px tall, and a `<pre>` kept it from wrapping.
+ *   0px tall, and a `<pre>` kept it from wrapping;
+ * - its place above what is around it (`FRAME_LAYER`): no box the markdown
+ *   draws paints over a block or takes a click on it.
  *
  * A view asks the engine through `act`, which the frame sends for its
  * session and block, and it shows what the engine answered. The window
@@ -196,10 +198,11 @@ function instructedIn(kind: DocumentBlock["class"]): boolean {
  * property that the browser's or github-markdown.css's style sets on an
  * element the walk creates, at the value `.markdown-body` gives it. The
  * others such a style sets don't hide or garble a block's text: a list's
- * marker style, a table's border collapse and tabular digits, the cursor. No element the walk creates sets the letter or word spacing,
- * a text transform, the direction or the writing mode, and no author style
- * on one is kept. A line through or under a holder's text can't be undone
- * by what it holds, so the walk draws no such element around a block.
+ * marker style, a table's border collapse and tabular digits, the cursor.
+ * No element the walk creates sets the letter or word spacing, a text
+ * transform, the direction or the writing mode, and no author style on one
+ * is kept. A line through or under a holder's text can't be undone by what
+ * it holds, so the walk draws no such element around a block.
  */
 const FRAME_TEXT = {
   color: "var(--fgColor-default)",
@@ -212,6 +215,19 @@ const FRAME_TEXT = {
   textAlign: "start",
   whiteSpace: "normal",
 } as const
+
+/**
+ * A block's place above what is around it: each frame is a stacking context
+ * over the markdown beside it, so no box the markdown draws paints over it,
+ * wherever a default style moves that box. An author sets no position,
+ * z-index, transform, opacity or filter (`markdown.tsx`), so nothing the
+ * markdown draws is above 1. What a block draws past its own box, a menu or
+ * a popover, is drawn at the end of the page's body (Radix's portal), out of
+ * the frames' order; the page bar's z-index is 10, so it stays over them.
+ */
+const FRAME_LAYER = { position: "relative", zIndex: 1 } as const
+
+const FRAME_STYLE = { ...FRAME_LAYER, ...FRAME_TEXT } as const
 
 /**
  * Whether a configured block of `kind` draws all of itself, so the frame
@@ -356,7 +372,7 @@ export function BlockFrame({
       data-class={block.class}
       data-status={status?._tag}
       data-outcome={done ? status.outcome : undefined}
-      style={FRAME_TEXT}
+      style={FRAME_STYLE}
     >
       {nested || bare ? null : (
         <header className="block-header">
