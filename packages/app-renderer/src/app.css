@@ -992,7 +992,7 @@
   }
   .files-panel-header > button,
   .files-show,
-  .files-path > button {
+  .files-copy {
     @apply inline-flex size-7 items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground [&>svg]:size-4;
   }
   .files-show {
@@ -1048,6 +1048,82 @@
   }
   .files-card > .files-note {
     @apply m-0 px-3 py-2;
+  }
+  /* A repository's changed files (files/changedFiles.tsx, files/diffCard.tsx). */
+  .files-changes-summary {
+    @apply mb-3 flex items-center gap-3 rounded-md bg-muted px-3 py-1.5 text-sm text-muted-foreground;
+  }
+  .files-additions {
+    @apply font-medium text-success;
+  }
+  .files-deletions {
+    @apply font-medium text-destructive;
+  }
+  .files-change-icon[data-change="created"] {
+    @apply text-success;
+  }
+  .files-change-icon[data-change="deleted"] {
+    @apply text-destructive;
+  }
+  .files-proportion {
+    @apply inline-flex shrink-0 items-center gap-0.5;
+  }
+  .files-proportion > span {
+    @apply size-2 rounded-sm bg-muted-foreground/20;
+  }
+  .files-proportion > span[data-kind="addition"] {
+    @apply bg-success;
+  }
+  .files-proportion > span[data-kind="deletion"] {
+    @apply bg-destructive;
+  }
+  .files-diff[data-selected] {
+    @apply ring-2 ring-ring;
+  }
+  .files-diff > header {
+    @apply py-0 pl-1;
+  }
+  .files-diff-toggle {
+    @apply flex min-w-0 flex-1 cursor-pointer items-center gap-2 rounded-sm px-2 py-1.5 text-left hover:bg-accent [&>svg]:size-4 [&>svg]:shrink-0 [&>svg]:text-muted-foreground;
+  }
+  .files-diff-toggle > svg[data-open] {
+    @apply rotate-90;
+  }
+  .files-diff-toggle > .files-card-path {
+    @apply min-w-0 truncate text-foreground;
+  }
+  .files-diff-scroll {
+    @apply max-h-[32rem] overflow-auto;
+  }
+  .files-diff-table {
+    @apply w-full border-collapse font-mono text-xs;
+  }
+  .files-diff-table tr[data-kind="addition"] {
+    @apply bg-success-muted;
+  }
+  .files-diff-table tr[data-kind="deletion"] {
+    @apply bg-destructive-muted;
+  }
+  .files-diff-number {
+    @apply w-px px-2 text-right whitespace-nowrap text-muted-foreground select-none;
+  }
+  .files-diff-prefix {
+    @apply w-6 px-1 text-center font-bold select-none;
+  }
+  .files-diff-table tr[data-kind="addition"] > .files-diff-prefix {
+    @apply text-success;
+  }
+  .files-diff-table tr[data-kind="deletion"] > .files-diff-prefix {
+    @apply text-destructive;
+  }
+  .files-diff-text {
+    @apply px-2 whitespace-pre;
+  }
+  .files-diff-fold > td {
+    @apply p-0;
+  }
+  .files-diff-fold button {
+    @apply flex w-full cursor-pointer items-center gap-2 bg-info-muted px-3 py-1.5 text-xs font-medium text-muted-foreground hover:text-foreground [&>svg]:size-4;
   }
   @media (width < 1250px) {
     .files-split[data-narrow="files"] > .app-main {
