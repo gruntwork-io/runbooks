@@ -17,7 +17,7 @@
  *   package's, and is checked once it has it.
  * - Help > Report Issue, as today's.
  * - The updater: an unpackaged build never asks the release feed, as
- *   today's. The rebuilt app has no updater yet.
+ *   today's: it never loads electron-updater (system/updater.ts).
  * - A terminal launch's value reaches a script over the profile's, as
  *   today's. The rebuilt app does not read the login shell yet.
  *

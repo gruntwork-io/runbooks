@@ -74,6 +74,9 @@ import {
   shell,
 } from "electron"
 import { Cause, Effect, Fiber, FiberSet, Layer, type Scope, Semaphore } from "effect"
+// CommonJS, whose `autoUpdater` is a getter that makes the updater: read
+// only in a packaged app (system/updater.ts).
+import electronUpdater from "electron-updater"
 import { ASSET_SCHEME } from "@runbooks/core/document/assetUrl"
 import { makeInProcessClient } from "@runbooks/core/inProcess"
 import type { EngineServed } from "@runbooks/core/protocol"
@@ -131,6 +134,7 @@ import { chooseCustomCa, customCaMenu } from "./system/customCaChoice.ts"
 import { todaysUserDataFolder } from "./system/userData.ts"
 import { serveTheme, windowBackground } from "./system/theme.ts"
 import { BUNDLE_FILE, makeMainTrust, serveCustomCa } from "./system/trust.ts"
+import { startUpdater } from "./system/updater.ts"
 import { appBoilerplate } from "./vendoredBoilerplate.ts"
 
 /** The repository's version, set by the build (electron.vite.app.config.ts). */
@@ -351,6 +355,12 @@ if (firstInstance)
       })
       openEmbedSessions()
       const appWindow = openWindow(devServer)
+      startUpdater({
+        packaged: app.isPackaged,
+        updater: () => electronUpdater.autoUpdater,
+        dialog,
+        log: (line) => console.warn(line),
+      })
       /** Installing and uninstalling the `runbooks` command, from the menu and the window alike. */
       const cliDialogs = {
         host: {
