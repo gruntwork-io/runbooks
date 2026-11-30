@@ -60,6 +60,7 @@
       // ui: packages/ui
       "@runbooks/ui/button": ["./packages/ui/src/button/index.ts"],
       "@runbooks/ui/cn": ["./packages/ui/src/cn.ts"],
+      "@runbooks/ui/dialog": ["./packages/ui/src/dialog.tsx"],
       "@runbooks/ui/dropdown-menu": ["./packages/ui/src/dropdown-menu.tsx"],
       "@runbooks/ui/markdown-children": ["./packages/ui/src/markdown-children.tsx"]
     }
