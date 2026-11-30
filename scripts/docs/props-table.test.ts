@@ -12,6 +12,7 @@ import {
   defineTask,
 } from "@runbooks/blocks-core/contract"
 import * as registry from "@runbooks/blocks"
+import { FieldValue } from "@runbooks/blocks-core/form"
 import { SharedProps } from "@runbooks/core/document/document"
 import { toyFormSpec } from "@runbooks/core/test-utils/toyRegistry"
 import {
@@ -319,6 +320,12 @@ describe("writtenType", () => {
     expect(typeOf(Schema.Record(Schema.String, Schema.Number))).toBe("{ [key: string]: number }")
     expect(typeOf(Schema.NumberFromString)).toBe("string")
     expect(typeOf(Schema.Unknown)).toBe("unknown")
+  })
+
+  it("reads a form's values, a declared type that decodes to a union, as the union, its mention of itself as unknown", () => {
+    expect(typeOf(Schema.Record(Schema.String, FieldValue))).toBe(
+      "{ [key: string]: string | number | boolean | unknown[] | { [key: string]: unknown } }",
+    )
   })
 
   it("reads a record that decodes to a struct, to refuse other keys, as the struct, each field as written", () => {

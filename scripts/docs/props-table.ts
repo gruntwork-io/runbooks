@@ -231,19 +231,19 @@ const opaque = (ast: SchemaAST.AST): boolean =>
 const IDENTIFIER = /^[A-Za-z_$][\w$]*$/u
 
 /**
- * What an author writes for `ast`, as the members of a TypeScript union:
- * its encoded side, or its type side where the encoded side is opaque and
- * the type side is not, as a record that decodes to a struct only to refuse
- * unknown keys. `unknown` for any value.
+ * What an author writes for `ast`, as the members of a TypeScript union.
+ * Each node is read by its encoded side, but where that is opaque and the
+ * node's type side is not: a record that decodes to a struct only to refuse
+ * unknown keys (showWhenBlock), a declared type that decodes to a union (a
+ * form's value). Then its type side is read, each part of it by the same
+ * rule. `unknown` for any value, and for a recursive schema's mention of
+ * itself, which its description says.
  */
-export function writtenType(
-  ast: SchemaAST.AST,
-  seen: ReadonlySet<SchemaAST.AST> = new Set(),
-): ReadonlyArray<string> {
+export function writtenType(ast: SchemaAST.AST): ReadonlyArray<string> {
   const encoded = SchemaAST.toEncoded(ast)
-  const node = opaque(encoded) && !opaque(ast) ? ast : encoded
+  const node = ast.encoding === undefined || (opaque(encoded) && !opaque(ast)) ? ast : encoded
   const inner = (child: SchemaAST.AST): string => {
-    const members = writtenType(child, seen)
+    const members = writtenType(child)
     return members.length === 1 ? members[0]! : members.join(" | ")
   }
   switch (node._tag) {
@@ -276,10 +276,10 @@ export function writtenType(
     case "Enum":
       return node.enums.map(([, value]) => JSON.stringify(value))
     case "Union":
-      return [...new Set(node.types.flatMap((member) => writtenType(member, seen)))]
+      return [...new Set(node.types.flatMap((member) => writtenType(member)))]
     case "Arrays": {
       const element = (child: SchemaAST.AST): string => {
-        const members = writtenType(child, seen)
+        const members = writtenType(child)
         return members.length === 1 ? members[0]! : `(${members.join(" | ")})`
       }
       if (node.elements.length === 0 && node.rest.length === 1)
@@ -302,7 +302,7 @@ export function writtenType(
       return [all.length === 0 ? "object" : `{ ${all.join(", ")} }`]
     }
     case "Suspend":
-      return seen.has(node) ? ["unknown"] : writtenType(node.thunk(), new Set([...seen, node]))
+      return ["unknown"]
   }
 }
 
