@@ -12,11 +12,14 @@
  *   it can't move an element over a block or hide one, and an element that
  *   holds a block keeps none of it and clips nothing (`HOLDER_STYLE`). A
  *   `<details>` that holds a block draws open, so it shows the block until
- *   the person closes it. A `<br>` or `<hr>` takes no children: any the
+ *   the person closes it. One whose line or click reaches all it holds,
+ *   which a block can't undo, is its children when it holds a block
+ *   (`AROUND_NO_BLOCK`). A `<br>` or `<hr>` takes no children: any the
  *   author wrote follow it. Any other element is its children.
  * - A link is clickable only to an http, https or mailto URL, or to a `#`
- *   fragment in the document (`linkTarget`). Any other shows its text and
- *   its URL.
+ *   fragment in the document (`linkTarget`), and only when it holds no
+ *   block: a click on Run or Approve would follow it too. Any other shows
+ *   its text and its URL.
  * - An image, and an `<img>`, `<video>`, `<audio>` or `<source>`, whose URL
  *   names a file in the runbook's assets/ folder (the core's `assetUrl`) is created with
  *   that file's `runbook-asset:` URL, which main serves through its path
@@ -56,6 +59,16 @@ const ELEMENTS: ReadonlySet<string> = new Set(
     "b strong i em u s del ins mark small sub sup abbr cite q dfn time",
   ].flatMap((line) => line.split(" ")),
 )
+
+/**
+ * Elements drawn as their children when they hold a block, at any depth.
+ * The line under or through an `<u>`'s, `<ins>`'s, `<s>`'s, `<del>`'s or
+ * titled `<abbr>`'s text runs through every word of a block in it, and no
+ * style on the block can take it off; a click on a block in a `<summary>`
+ * closes its `<details>`, hiding what else it holds. A link is unlinked
+ * (`link`).
+ */
+const AROUND_NO_BLOCK: ReadonlySet<string> = new Set(["u", "ins", "s", "del", "abbr", "summary"])
 
 /** Elements that take no children: what the author wrote in one follows it. */
 const VOID: ReadonlySet<string> = new Set(["br", "hr"])
@@ -432,7 +445,11 @@ function render(tree: TreeNode, key: number, walk: Walk): ReactNode {
     case "strong":
       return <strong key={key}>{children(tree, walk)}</strong>
     case "delete":
-      return <del key={key}>{children(tree, walk)}</del>
+      return holdsBlock(tree) ? (
+        <Fragment key={key}>{children(tree, walk)}</Fragment>
+      ) : (
+        <del key={key}>{children(tree, walk)}</del>
+      )
     case "thematicBreak":
       return <hr key={key} />
     case "break":
@@ -455,13 +472,13 @@ function render(tree: TreeNode, key: number, walk: Walk): ReactNode {
     case "table":
       return table(tree, part, key, walk)
     case "link":
-      return link(part.url, part.title, children(tree, walk), key)
+      return link(part.url, part.title, children(tree, walk), key, holdsBlock(tree))
     case "linkReference": {
       const definition = walk.definitions.get(part.identifier)
       return definition === undefined ? (
         <Fragment key={key}>{children(tree, walk)}</Fragment>
       ) : (
-        link(definition.url, definition.title, children(tree, walk), key)
+        link(definition.url, definition.title, children(tree, walk), key, holdsBlock(tree))
       )
     }
     case "image":
@@ -611,14 +628,15 @@ function table(
   )
 }
 
-/** A link: clickable to a `linkTarget`, else its text and its URL. */
+/** A link: clickable to a `linkTarget` when it holds no block, else its text and its URL. */
 function link(
   url: string,
   title: string | null | undefined,
   content: ReactNode,
   key: number,
+  holding: boolean,
 ): ReactNode {
-  const target = linkTarget(url)
+  const target = holding ? undefined : linkTarget(url)
   if (target !== undefined)
     return (
       <a key={key} href={target} title={title ?? undefined}>
@@ -757,7 +775,10 @@ function element(
       stringProp(props, "title"),
       children(tree, walk),
       key,
+      holdsBlock(tree),
     )
+  if (AROUND_NO_BLOCK.has(name) && holdsBlock(tree))
+    return <Fragment key={key}>{children(tree, walk)}</Fragment>
   const kind = MEDIA.get(name)
   if (kind !== undefined) return mediaElement(tree, name, kind, props, key, walk)
   const empty = VOID.has(name)

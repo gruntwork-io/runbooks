@@ -29,6 +29,12 @@ const el = (name: string, props: Record<string, unknown>, ...children: TreeNode[
 })
 
 const SPAN = { start: { line: 3, column: 1 }, end: { line: 5, column: 3 } }
+/** The text style every block's frame is drawn with (frame.tsx). */
+const FRAME_TEXT =
+  "color:var(--fgColor-default);font-family:var(--fontStack-sansSerif);font-size:1rem;" +
+  "font-style:normal;font-weight:400;line-height:1.5;overflow-wrap:break-word;" +
+  "text-align:start;white-space:normal"
+
 const block = (fields: Record<string, unknown>): DocumentBlock =>
   Schema.decodeUnknownSync(DocumentBlock)({
     _tag: "Configured",
@@ -456,17 +462,66 @@ describe("the walk", () => {
 
   // Review of #1118 at 972e28d3: 60 <small>s around a block drew its words
   // at 0.03px, 60 <sub>s at 5e-7px, and an <h1> at twice the page's size.
-  it("draws a block's frame at the root's font size, whatever holds it", () => {
+  // Review of #1140 at b0a0b2db: a <sub>'s line-height 0 drew a paragraph
+  // in the block 0px tall, and a <pre> stopped it wrapping.
+  it("draws a block's frame in the page's own text, whatever holds it", () => {
     const at = (index: number): TreeNode => ({ type: "block", index, children: [] })
     const shown = html(
       root(
         el("small", {}, el("sub", {}, el("h1", {}, at(0)))),
-        el("small", {}, el("small", {}, at(1))),
+        el("pre", {}, el("code", {}, el("th", {}, at(1)))),
       ),
       [block({ id: "task" }), block({ id: "note", index: 1, class: "display" })],
     )
-    expect(shown).toMatch(/<section class="block" [^>]*style="font-size:1rem">/)
-    expect(shown).toMatch(/<section class="block-bare" [^>]*style="font-size:1rem">/)
+    expect(shown).toContain(`<section class="block" `)
+    expect(shown.match(/<section class="block(-bare)?" [^>]*>/g)).toEqual([
+      expect.stringContaining(` style="${FRAME_TEXT}">`),
+      expect.stringContaining(` style="${FRAME_TEXT}">`),
+    ])
+    expect(shown).toContain(`<section class="block-bare" `)
+  })
+
+  // Review of #1140 at b0a0b2db: a click on Run in an <a> also followed its
+  // link, and a <del>'s line ran through every word of a block in it.
+  it("draws a link, a line-through or underline element, or a summary that holds a block as its children", () => {
+    const at = (index: number): TreeNode => ({ type: "block", index, children: [] })
+    const holders: TreeNode[] = [
+      el("a", { href: "https://example.com/run" }, text("Go "), at(0)),
+      el("a", { href: "#x" }, at(1)),
+      { type: "link", url: "https://example.com/md", children: [text("Markdown "), at(2)] },
+      el("u", {}, at(3)),
+      el("ins", {}, at(4)),
+      el("s", {}, at(5)),
+      el("del", {}, at(6)),
+      el("abbr", { title: "dotted" }, at(7)),
+      { type: "delete", children: [at(8)] },
+      el("details", {}, el("summary", {}, text("More "), at(9))),
+      { type: "linkReference", identifier: "ref", children: [text("Reference "), at(10)] },
+    ]
+    const shown = html(
+      root(
+        ...holders,
+        el("a", { href: "https://example.com/plain" }, text("plain")),
+        el("del", {}, text("old")),
+        el("abbr", { title: "kept" }, text("A")),
+        el("details", {}, el("summary", {}, text("Notes")), p(text("Just text."))),
+        { type: "definition", identifier: "ref", url: "https://example.com/ref", title: null },
+      ),
+      holders.map((_, index) => block({ id: `b${index}`, index })),
+    )
+    expect(shown.match(/<section class="block"/g)).toHaveLength(holders.length)
+    expect(shown).not.toMatch(/<(a|u|ins|s|del|abbr|summary)\b[^>]*>(?:(?!<\/\1>).)*<section/)
+    expect(shown).toContain('<span class="unlinked">Go <section class="block"')
+    expect(shown).toContain('<span class="unlinked-url"> (https://example.com/run)</span>')
+    expect(shown).toContain('<span class="unlinked-url"> (#x)</span>')
+    expect(shown).toContain('<span class="unlinked">Markdown <section class="block"')
+    expect(shown).toContain('<span class="unlinked">Reference <section class="block"')
+    expect(shown).toContain('<details style="overflow:visible" open="">More <section class="block"')
+    // One that holds no block is drawn as written.
+    expect(shown).toContain('<a href="https://example.com/plain">plain</a>')
+    expect(shown).toContain("<del>old</del>")
+    expect(shown).toContain('<abbr title="kept">A</abbr>')
+    expect(shown).toContain("<details><summary>Notes</summary><p>Just text.</p></details>")
   })
 
   // Review of #1118 at 972e28d3: an <hr> or a <br> takes no children, and

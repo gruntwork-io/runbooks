@@ -201,21 +201,57 @@ test.describe("a runbook given on the command line", () => {
     })
   })
 
-  test("draws a block at the window's font size, whatever size the markup around it sets", async ({
+  test("draws a block in the page's own text, whatever the markup around it sets, and in no link", async ({
     launch,
   }) => {
     const { page } = await launch({ args: [runbook("push-block")] })
-    // Under 60 <small>s a block's words were 0.03px, under 60 <sub>s 5e-7px.
-    const sizes: Record<string, string> = {}
-    for (const id of ["small", "sub", "heading"]) {
-      const frame = page.locator(`#runbook-block-${id}`)
-      await expect(frame).toHaveCount(1)
-      sizes[id] = await frame.evaluate((element) => {
-        const size = getComputedStyle(element).fontSize
-        return size === getComputedStyle(document.documentElement).fontSize ? "the root's" : size
+    // Under 60 <small>s a block's words were 0.03px, under 60 <sub>s 5e-7px
+    // and 0px tall; a <pre> kept them from wrapping; a link took the click
+    // on Run; a <del>'s line ran through them.
+    const ids = [
+      "small",
+      "sub",
+      "sup",
+      "heading",
+      "code",
+      "kbd",
+      "th",
+      "styled",
+      "struck",
+      "linked",
+      "summary",
+    ]
+    const text = (id: string) =>
+      page.locator(`#runbook-block-${id}`).evaluate((element) => {
+        const style = getComputedStyle(element)
+        const kept = [
+          "font-size",
+          "line-height",
+          "white-space",
+          "overflow-wrap",
+          "font-family",
+          "font-style",
+          "font-weight",
+          "color",
+          "text-align",
+          "letter-spacing",
+          "word-spacing",
+          "text-transform",
+          "direction",
+          "writing-mode",
+        ].map((name) => `${name}: ${style.getPropertyValue(name)}`)
+        const around = element.parentElement?.closest("a, u, ins, s, del, abbr, summary")
+        return around === null || around === undefined
+          ? kept
+          : [...kept, `in <${around.localName}>`]
       })
+    const plain = await text("plain")
+    const drawn: Record<string, string[]> = {}
+    for (const id of ids) {
+      const found = await text(id)
+      drawn[id] = found.filter((line, index) => line !== plain[index])
     }
-    expect(sizes).toEqual({ small: "the root's", sub: "the root's", heading: "the root's" })
+    expect(drawn).toEqual(Object.fromEntries(ids.map((id) => [id, []])))
   })
 
   test("shows a runbook nested as deep as a runbook may be, each part to its bottom", async ({

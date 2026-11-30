@@ -52,10 +52,11 @@
  *   keeps its content mounted. In instruction mode nothing hides, and a
  *   block with a show condition (`DocumentBlock.showWhen`) says it first,
  *   under its header: "Only when check_plan fails:";
- * - its font size, the root's (`1rem`), set as a style prop: an element the
- *   author wraps a block in keeps none of the author's style (`markdown.tsx`),
- *   but the browser's size for it would reach the block, so 60 `<small>`s
- *   drew its words at 0.03px and an `<h1>` at twice the page's size.
+ * - its text, the page's own (`FRAME_TEXT`), set as a style prop: an element
+ *   the author wraps a block in keeps none of the author's style
+ *   (`markdown.tsx`), but its own look would reach the block. 60 `<small>`s
+ *   drew its words at 0.03px, a `<sub>`'s line-height of 0 drew a paragraph
+ *   0px tall, and a `<pre>` kept it from wrapping.
  *
  * A view asks the engine through `act`, which the frame sends for its
  * session and block, and it shows what the engine answered. The window
@@ -187,6 +188,28 @@ function instructedIn(kind: DocumentBlock["class"]): boolean {
     }
   }
 }
+
+/**
+ * What a block's text is drawn with, whatever holds it: each inherited
+ * property that the browser's or github-markdown.css's style sets on an
+ * element the walk creates, at the value `.markdown-body` gives it. The
+ * others such a style sets don't hide or garble a block's text: a list's
+ * marker style, a table's border collapse and tabular digits, the cursor. No element the walk creates sets the letter or word spacing,
+ * a text transform, the direction or the writing mode, and no author style
+ * on one is kept. A line through or under a holder's text can't be undone
+ * by what it holds, so the walk draws no such element around a block.
+ */
+const FRAME_TEXT = {
+  color: "var(--fgColor-default)",
+  fontFamily: "var(--fontStack-sansSerif)",
+  fontSize: "1rem",
+  fontStyle: "normal",
+  fontWeight: 400,
+  lineHeight: 1.5,
+  overflowWrap: "break-word",
+  textAlign: "start",
+  whiteSpace: "normal",
+} as const
 
 /**
  * Whether a configured block of `kind` draws all of itself, so the frame
@@ -331,7 +354,7 @@ export function BlockFrame({
       data-class={block.class}
       data-status={status?._tag}
       data-outcome={done ? status.outcome : undefined}
-      style={{ fontSize: "1rem" }}
+      style={FRAME_TEXT}
     >
       {nested || bare ? null : (
         <header className="block-header">
