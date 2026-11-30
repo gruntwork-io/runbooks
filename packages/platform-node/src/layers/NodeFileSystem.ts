@@ -14,6 +14,7 @@ import type {
   FileSystemShape,
   WalkEntry,
   FileChangeEvent,
+  WatchEvent,
   WatchOptions,
 } from "@runbooks/core/services/FileSystem"
 import {
@@ -248,7 +249,7 @@ const impl: FileSystemShape = {
     ),
 
   watch: (paths: string[], options?: WatchOptions) =>
-    Stream.callback<FileChangeEvent, FileWatchError | FileWatchLimitError>((queue) =>
+    Stream.callback<WatchEvent, FileWatchError | FileWatchLimitError>((queue) =>
       Effect.acquireRelease(
         Effect.sync(() => {
           const fail = (err: unknown) => Queue.failCauseUnsafe(queue, Cause.fail(watchErrorOf(err)))
@@ -266,6 +267,8 @@ const impl: FileSystemShape = {
             watcher.on("add", handler("add"))
             watcher.on("change", handler("change"))
             watcher.on("unlink", handler("unlink"))
+            // Once chokidar has scanned what it watches: it reports each change after.
+            watcher.on("ready", () => Queue.offerUnsafe(queue, { type: "ready" }))
             watcher.on("error", fail)
           } catch (err) {
             fail(err)

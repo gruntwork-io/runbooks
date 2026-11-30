@@ -1,6 +1,11 @@
 import { Effect, Layer, Option, Queue, Stream } from "effect"
 import { FileSystem } from "../services/FileSystem.ts"
-import type { FileChangeEvent, FileSystemShape, WalkEntry } from "../services/FileSystem.ts"
+import type {
+  FileChangeEvent,
+  FileSystemShape,
+  WalkEntry,
+  WatchEvent,
+} from "../services/FileSystem.ts"
 import {
   FileNotFoundError,
   FileReadError,
@@ -25,8 +30,9 @@ const MAX_LINKS_FOLLOWED = 40
  * folder in a listing. A file or folder created with a mode that lacks the
  * owner's read bit can't be read, as for any user but root.
  *
- * A watch reports each file written, appended to, copied to or removed
- * after it starts, as chokidar does with `ignoreInitial`: a watched file,
+ * A watch reports that it is `ready` as it starts, then each file written,
+ * appended to, copied to or removed after, as chokidar does with
+ * `ignoreInitial`: a watched file,
  * or a file in a watched folder no more than `depth` folders below it (0:
  * directly in it; unset: at any depth). Folders themselves are not
  * reported, as chokidar's `addDir` and `unlinkDir` are not.
@@ -267,7 +273,7 @@ export const testFileSystem = (
     },
 
     watch: (paths, options) =>
-      Stream.callback<FileChangeEvent, FileWatchError>((queue) =>
+      Stream.callback<WatchEvent, FileWatchError>((queue) =>
         Effect.acquireRelease(
           Effect.sync(() => {
             const watch = {
@@ -278,6 +284,7 @@ export const testFileSystem = (
               },
             }
             watches.add(watch)
+            Queue.offerUnsafe(queue, { type: "ready" })
             return watch
           }),
           (watch) => Effect.sync(() => watches.delete(watch)),
