@@ -189,6 +189,17 @@ describe("the Open from URL dialog", () => {
     await waitFor(() => expect(sources(main)).toEqual([longest]))
   })
 
+  it("counts a link's length without the spaces around it, and sends a 4096-character one with them", async () => {
+    const main = mainOpening()
+    const user = await opened(main)
+    const longest = `github.com/org/repo//${"a".repeat(4096 - "github.com/org/repo//".length)}`
+    await user.click(field())
+    await user.paste(`  ${longest}  `)
+    await user.keyboard("{Enter}")
+    await waitFor(() => expect(sources(main)).toEqual([longest]))
+    expect(screen.queryByRole("alert")).toBeNull()
+  })
+
   it("says so when the engine refuses or fails, rather than main's words", async () => {
     let answers = [
       fails({ _tag: "Forbidden", command: "OpenFromUrl", origin: "agent", reason: "personOnly" }),
