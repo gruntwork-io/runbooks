@@ -8,7 +8,8 @@
  *
  * Tokens in the environment sign in the blocks that pin their provider; a
  * block source is waited for; each run gets its own block's token through
- * `envFrom`. A token typed into the Personal Access Token tab signs in a
+ * `envFrom`, and none of the tokens is in a message, the page, main's
+ * output or the user data folder, as below. A token typed into the Personal Access Token tab signs in a
  * block that pins nothing, the provider chosen after it, and is in no
  * message the window's page gets from main, recorded where its preload
  * gets it (`recordReceivedByPage`), in the page, in what main writes to its
@@ -26,9 +27,15 @@ import { expect, recordReceivedByPage, test, trust } from "./fixtures.ts"
 const testdata = (name: string) =>
   fs.realpathSync(path.join(import.meta.dirname, "..", "blocks", "git-auth", "testdata", name))
 
-/** The tokens the detect testdata's scripts check for. */
+/**
+ * The tokens the detect testdata's scripts check for, and the one its
+ * mint_token makes. The runbook spells each in two pieces, so none is in
+ * its text, and the window holds one only if a block leaked it.
+ */
 const GITHUB_TOKEN = "fake-github-token-0001"
 const GITLAB_TOKEN = "fake-gitlab-token-0001"
+const MINTED_TOKEN = "fake-minted-token-0001"
+const DETECTED = [GITHUB_TOKEN, GITLAB_TOKEN, MINTED_TOKEN]
 
 /** A token typed in, which nothing else holds. */
 const TYPED = "fake-typed-token-7c2d"
@@ -67,10 +74,11 @@ const cardOf = (page: Page, id: string) =>
   blockOf(page, id).getByLabel("Signed in as").locator("dt, dd")
 
 test.describe("GitAuth in the window", () => {
-  test("detect: tokens in the environment sign in the blocks that pin their provider, a block source is waited for, and each run gets its own block's token", async ({
+  test("detect: tokens in the environment sign in the blocks that pin their provider, a block source is waited for, and each run gets its own block's token, which is in no message, page, output or file", async ({
     launch,
-  }) => {
-    const { page } = await launch({
+    userDataDir,
+  }, testInfo) => {
+    const launched = await launch({
       args: [testdata("detect")],
       env: {
         ...DEV_MODE,
@@ -79,6 +87,8 @@ test.describe("GitAuth in the window", () => {
         CORP_GITLAB_HOST: "gitlab.corp.example",
       },
     })
+    const { app, page, output } = launched
+    const read = await recordReceivedByPage(launched, testInfo.outputPath())
     await trust(page)
 
     // GitHubAuth pins its provider, so what it finds needs no confirmation.
@@ -117,6 +127,21 @@ test.describe("GitAuth in the window", () => {
       await block.getByRole("button", { name: "Run" }).click()
       await expect(block.locator(".block-status")).toHaveText("Done")
     }
+
+    // No message the window's page got holds a token; they hold the sign-ins.
+    const { received, unwrapped } = await read()
+    expect(unwrapped).toEqual([])
+    const messages = received.flatMap(({ args }) =>
+      args.filter((arg): arg is string => typeof arg === "string"),
+    )
+    expect(messages.some((message) => message.includes("the token in GITHUB_TOKEN"))).toBe(true)
+    expect(messages.filter((message) => secretsIn(message, DETECTED).length > 0)).toEqual([])
+    expect(secretsIn(await page.content(), DETECTED)).toEqual([])
+
+    // Nor is one in what main wrote to its output, or in a file the app left.
+    await app.close()
+    expect(secretsIn(output(), DETECTED)).toEqual([])
+    expect(filesHolding(userDataDir, DETECTED)).toEqual([])
   })
 
   test("sign-in: a token typed in signs in a block that pins nothing, the provider chosen after it; Sign in with GitHub says why it can't start; the token is in no message, page, output or file", async ({
