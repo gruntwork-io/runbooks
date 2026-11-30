@@ -1,7 +1,7 @@
 /**
  * Live implementation of the GitHubClient service using fetch.
  */
-import { Effect, Layer } from "effect"
+import { Effect, Layer, Redacted } from "effect"
 import { GitHubClient } from "@runbooks/core/services/GitHubClient"
 import type {
   GitHubClientShape,
@@ -234,18 +234,27 @@ const impl: GitHubClientShape = {
           error?: string
           interval?: number
         }
-        if (data.error === "authorization_pending") {
-          return { pending: true }
+        switch (data.error) {
+          case "authorization_pending":
+            return { _tag: "Pending" }
+          case "slow_down":
+            return data.interval === undefined
+              ? { _tag: "SlowDown" }
+              : { _tag: "SlowDown", interval: data.interval }
+          case "access_denied":
+            return { _tag: "Denied" }
+          case "expired_token":
+            return { _tag: "Expired" }
+          case undefined:
+            if (typeof data.access_token === "string" && data.access_token !== "")
+              return { _tag: "Granted", token: Redacted.make(data.access_token) }
+            throw new GitHubApiError({
+              status: resp.status,
+              message: "GitHub answered the device flow with neither a token nor an error",
+            })
+          default:
+            throw new GitHubApiError({ status: 400, message: data.error })
         }
-        // Still pending, but the client must back off; GitHub sends the new
-        // minimum interval with it.
-        if (data.error === "slow_down") {
-          return { pending: true, slowDown: true, interval: data.interval }
-        }
-        if (data.error) {
-          throw new GitHubApiError({ status: 400, message: data.error })
-        }
-        return { token: data.access_token }
       },
       catch: toGitHubApiError,
     }),

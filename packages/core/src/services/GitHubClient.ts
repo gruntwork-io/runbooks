@@ -1,4 +1,4 @@
-import { Context, Effect } from "effect"
+import { Context, type Effect, type Redacted } from "effect"
 import type { GitHubApiError } from "../errors/index.ts"
 
 export interface GitHubUser {
@@ -29,14 +29,21 @@ export interface DeviceFlowStart {
   readonly expiresIn: number
 }
 
-export interface OAuthPollResult {
-  readonly token?: string | undefined
-  readonly pending?: boolean
-  /** GitHub answered slow_down: poll less often (RFC 8628 §3.5). */
-  readonly slowDown?: boolean
-  /** The minimum poll interval in seconds GitHub sent with slow_down. */
-  readonly interval?: number | undefined
-}
+/**
+ * What one poll of the device flow answered (RFC 8628 §3.5). A closed set:
+ * the person's refusal and an expired device code are answers, not
+ * failures. Any other error code fails the call.
+ */
+export type OAuthPollResult =
+  /** authorization_pending: the person has not answered yet. */
+  | { readonly _tag: "Pending" }
+  /** slow_down: poll less often, every `interval` seconds when GitHub sent one. */
+  | { readonly _tag: "SlowDown"; readonly interval?: number }
+  | { readonly _tag: "Granted"; readonly token: Redacted.Redacted<string> }
+  /** access_denied: the person declined. */
+  | { readonly _tag: "Denied" }
+  /** expired_token: the device code ran out before the person answered. */
+  | { readonly _tag: "Expired" }
 
 export interface GitHubOrg {
   /** GitHub numeric database ID — stable across renames. */
