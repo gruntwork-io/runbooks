@@ -169,6 +169,19 @@ export const LIMITS = {
   previewTimeLimitMillis: 2_000,
   /** The least time between two renders of one block's preview: four a second at most. */
   previewEveryMillis: 250,
+  /**
+   * The files `GetGeneratedFiles` lists: the first the engine finds in the
+   * generated folder, as today's Files panel lists its first 500.
+   */
+  maxGeneratedFiles: 500,
+  /** The bytes of a generated file whose text `GetGeneratedFiles` gives, as today's 512 KB. */
+  maxGeneratedFileBytes: 524_288,
+  /**
+   * The characters of text one `GetGeneratedFiles` gives, all its files
+   * together: eight files at their largest. Each file after the texts reach
+   * it comes without its text (`GeneratedContent`'s `Skipped`).
+   */
+  maxGeneratedChars: 4_194_304,
 } as const
 
 const LogLimit = Schema.Int.check(
@@ -1836,6 +1849,96 @@ export class GetScriptFiles extends Rpc.make("GetScriptFiles", {
   error: BlockError,
 }) {}
 
+/** One part of a path: not empty, not `.` or `..`, and no `/` in it. */
+const PATH_PART = String.raw`(?!\.\.?(?:/|$))[^/]+`
+
+/** A file's path in the generated folder, its parts joined with `/` on every system. */
+export const GeneratedPath = Schema.NonEmptyString.check(
+  Schema.isPattern(new RegExp(`^${PATH_PART}(?:/${PATH_PART})*$`), {
+    expected: "a path inside the generated folder, its parts joined with /",
+  }),
+)
+
+/** What `GetGeneratedFiles` gives of a file's bytes. */
+export const GeneratedContent = Schema.Union([
+  /** Its text, read as UTF-8. */
+  Schema.TaggedStruct("Text", {
+    text: Schema.String.check(Schema.isMaxLength(LIMITS.maxGeneratedFileBytes)),
+  }),
+  /** A NUL byte in it: it is not text. */
+  Schema.TaggedStruct("Binary", {}),
+  /** Over `LIMITS.maxGeneratedFileBytes`. */
+  Schema.TaggedStruct("TooLarge", {}),
+  /** Its text would take the answer's texts past `LIMITS.maxGeneratedChars`. */
+  Schema.TaggedStruct("Skipped", {}),
+  /** It could not be read, as when it went after it was listed: `reason` says why. */
+  Schema.TaggedStruct("Unreadable", { reason: Schema.String }),
+])
+export type GeneratedContent = typeof GeneratedContent.Type
+
+export const GeneratedFile = Schema.Struct({
+  path: GeneratedPath,
+  /** Its size on disk, in bytes, as the engine listed it. */
+  size: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
+  content: GeneratedContent,
+})
+export type GeneratedFile = typeof GeneratedFile.Type
+
+/** What `LIMITS.maxGeneratedChars` counts. */
+const generatedChars = (files: ReadonlyArray<GeneratedFile>): number =>
+  files.reduce(
+    (total, { content }) => total + (content._tag === "Text" ? content.text.length : 0),
+    0,
+  )
+
+/**
+ * The session's generated folder as the engine read it: where Template,
+ * TemplateInline and a run's `$GENERATED_FILES` write, which the Files
+ * panel shows.
+ */
+export const GeneratedFiles = Schema.Struct({
+  /** The folder, absolute. It may not be there yet: then `files` is empty. */
+  folder: AbsolutePath,
+  /**
+   * Each regular file in it and its folders, in path order: no folder, no
+   * symbolic link, which the engine does not follow, and nothing in a
+   * folder git reads as `.git`. At most `LIMITS.maxGeneratedFiles`, the
+   * first the engine found.
+   */
+  files: Schema.Array(GeneratedFile).check(Schema.isMaxLength(LIMITS.maxGeneratedFiles)),
+  /**
+   * Present when the folder may hold files `files` does not list: more than
+   * `LIMITS.maxGeneratedFiles`, or past the entries the engine looks at in
+   * one read.
+   */
+  truncated: Schema.optionalKey(Schema.Literal(true)),
+}).check(
+  Schema.makeFilter((generated: { readonly files: ReadonlyArray<GeneratedFile> }) =>
+    generatedChars(generated.files) <= LIMITS.maxGeneratedChars
+      ? undefined
+      : `Expected at most ${LIMITS.maxGeneratedChars} characters of text.`,
+  ),
+)
+export type GeneratedFiles = typeof GeneratedFiles.Type
+
+/** The generated folder, or a folder in it, could not be listed: `message` says which, and why. */
+export class GeneratedFolderUnreadable extends Schema.TaggedError<GeneratedFolderUnreadable>()(
+  "GeneratedFolderUnreadable",
+  { folder: Schema.String, message: Schema.String },
+) {}
+
+/**
+ * Person only. The files in the session's generated folder now, with their
+ * text: what the window's Files panel shows. A file there may hold a value
+ * a run wrote into it, a sensitive one too, which no protocol read
+ * redacts, so an agent's is `Forbidden` and MCP has no tool for it.
+ */
+export class GetGeneratedFiles extends Rpc.make("GetGeneratedFiles", {
+  payload: session,
+  success: GeneratedFiles,
+  error: Schema.Union([UnknownSession, Forbidden, GeneratedFolderUnreadable]),
+}) {}
+
 /**
  * At most `LIMITS.maxValues` values, of at most `LIMITS.maxValuesChars`
  * characters as JSON. The error names the limit, never a value, which may
@@ -2159,6 +2262,7 @@ export const EngineProtocol = RpcGroup.make(
   ReadEvents,
   GetBlock,
   GetScriptFiles,
+  GetGeneratedFiles,
   SetValues,
   ConfirmValues,
   RunBlock,
@@ -2195,11 +2299,13 @@ export type EngineClient = RpcClient.RpcClient<EngineCommand, RpcClientError.Rpc
  * the settings say, and MCP has no tool for it: trusting a session, taking
  * files a block names (which keeps its trust), answering an approval,
  * changing a setting, asking the window or main to act or hearing either
- * asked, and reading the custom CA file's certificates.
+ * asked, reading the custom CA file's certificates, and reading the
+ * generated files, which no read redacts.
  */
 export const PERSON_ONLY = [
   "TrustSession",
   "ReloadFiles",
+  "GetGeneratedFiles",
   "ResolveApproval",
   "ChangeSettings",
   "SendWindowCommand",
