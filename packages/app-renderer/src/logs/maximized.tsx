@@ -11,7 +11,7 @@
 import { Minimize2 } from "lucide-react"
 import { type ReactNode, type RefObject, useEffectEvent, useLayoutEffect } from "react"
 import type { BlockView } from "@runbooks/core/protocol"
-import { FIND_IGNORE } from "./logBody.tsx"
+import { FIND_IGNORE } from "../find/matches.ts"
 import { IconButton } from "./searchBar.tsx"
 
 /**

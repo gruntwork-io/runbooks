@@ -22,8 +22,9 @@
  *   current one as such, and marked along the log's right edge; a new
  *   search starts on the first match on screen, else the closest above,
  *   and the current match's line scrolls into view.
- * - Edit > Find…, Find Next and Find Previous reach the search while focus
- *   is in the log: find in page hands each to `logFindCommand` first.
+ * - Edit > Find…, Find Next and Find Previous, and Cmd/Ctrl+F, Cmd/Ctrl+G
+ *   and Shift+Cmd/Ctrl+G, reach the search while focus is in the log: find
+ *   in page offers each to the log first (`takeFindCommands`).
  * - Maximize logs: the same log and search in a dialog over the page
  *   (`maximized.tsx`), until Minimize logs, Escape or a click outside it.
  *   Escape closes an open search first.
@@ -75,7 +76,9 @@ import { stripAnsi } from "./ansi.ts"
 import { CopyButton } from "./copyButton.tsx"
 import { download, type LogFormat, logFile, logFileName } from "./download.ts"
 import { llmPrompt } from "./llmPrompt.ts"
-import { atEnd, FIND_IGNORE, LogBody } from "./logBody.tsx"
+import { type FindAction, takeFindCommands } from "../find/commands.ts"
+import { FIND_IGNORE } from "../find/matches.ts"
+import { atEnd, LogBody } from "./logBody.tsx"
 import {
   findLogMatches,
   type Found,
@@ -89,33 +92,6 @@ import {
 import { Maximized } from "./maximized.tsx"
 import { RunLogContext, useRunLog, wholeLog } from "./runLog.ts"
 import { IconButton, SearchBar, type SearchOption } from "./searchBar.tsx"
-
-/** What Edit > Find…, Find Next and Find Previous ask of a log's search. */
-export type LogFindAction = "open" | "next" | "previous"
-
-/** Each log view on the page, as `logFindCommand` reaches it. */
-const views = new Set<{
-  /** Whether `node` is inside the view: its inline log or its dialog. */
-  readonly holds: (node: Node) => boolean
-  readonly take: (action: LogFindAction) => void
-}>()
-
-/**
- * Takes Edit > Find…, Find Next or Find Previous for the log view `focused`
- * is in, as find in page hands them on (`takeFindCommands`): Find… opens
- * its search, or focuses it again; Find Next and Find Previous step through
- * its matches, opening it when it is closed. False when `focused` is in no
- * log view, so find in page acts on them.
- */
-export function logFindCommand(action: LogFindAction, focused: Node | null): boolean {
-  if (focused === null) return false
-  for (const view of views) {
-    if (!view.holds(focused)) continue
-    view.take(action)
-    return true
-  }
-  return false
-}
 
 /** A log's search, shared by its inline and maximized views. */
 interface LogFind {
@@ -362,23 +338,26 @@ function RunLog({
     )
   }
 
-  // Edit > Find…, Find Next and Find Previous come here, by way of find in
-  // page, while focus is in this log: inline, or maximized.
-  const take = useEffectEvent((action: LogFindAction) => {
+  // Edit > Find…, Find Next and Find Previous, and their shortcuts, come
+  // here before the find bar while focus is in this log, inline or
+  // maximized (find/commands.ts): Find… opens its search, or focuses it
+  // again; Find Next and Find Previous step through its matches, opening it
+  // when it is closed.
+  const take = useEffectEvent((action: FindAction) => {
     if (action === "open" || !find.open) openSearch()
     else step(action === "next" ? 1 : -1)
   })
-  useEffect(() => {
-    const view = {
-      holds: (node: Node) =>
-        rootRef.current?.contains(node) === true || dialogRef.current?.contains(node) === true,
-      take: (action: LogFindAction) => take(action),
-    }
-    views.add(view)
-    return () => {
-      views.delete(view)
-    }
-  }, [])
+  useEffect(
+    () =>
+      takeFindCommands((action, focused) => {
+        const held =
+          rootRef.current?.contains(focused) === true ||
+          dialogRef.current?.contains(focused) === true
+        if (held) take(action)
+        return held
+      }),
+    [],
+  )
 
   useLayoutEffect(() => {
     if (focusRequest === handledFocus.current) return

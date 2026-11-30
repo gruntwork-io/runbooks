@@ -12,10 +12,10 @@
  *   outside the chapters, not the window's own words, as today's Chapter
  *   docs say.
  *
- * Two of the old spec's tests come back with the shell packages they need:
- * "searches maximized logs with Find…, where Escape closes the search
- * first" with the logs package, and "stays clear of the narrow layout's
- * Markdown/Code toggle" with the files panel package.
+ * One of the old spec's tests comes back with the shell package it needs:
+ * "stays clear of the narrow layout's Markdown/Code toggle" with the files
+ * panel package. "searches maximized logs with Find…, where Escape closes
+ * the search first" came back with the logs package.
  *
  * A search starts where the reader is, and every match, even one far
  * along a code line or under the find bar, which floats over the top of
@@ -27,7 +27,7 @@ import fs from "node:fs"
 import path from "node:path"
 import type { Page, TestInfo } from "@playwright/test"
 import { resizeMainWindow } from "../electron/e2e/main-process.ts"
-import { expect, type Launched, type LaunchOptions, test } from "./fixtures.ts"
+import { expect, type Launched, type LaunchOptions, test, trust } from "./fixtures.ts"
 
 const RUNBOOK = `# Find in page
 
@@ -76,6 +76,13 @@ The second chapter's needle.
 
 </Chapter>
 `
+
+/** print_lines writes 200 lines, every tenth with a needle in it. */
+const LOG_RUNBOOK = `# Log search
+
+<Command id="print_lines" title="Print lines" command="seq -f 'line %g' 1 200 | sed 's/0$/0 needle/'" />
+`
+const LOG_NEEDLES = 20
 
 /** Find…, Find Next and Find Previous, by the keys their Edit menu items bind. */
 const SHORTCUTS = {
@@ -278,6 +285,62 @@ test.describe("Find in page", () => {
       }
     })
   }
+
+  test("searches maximized logs with Find…, where Escape closes the search first", async ({
+    launch,
+  }, testInfo) => {
+    await launchOn(launch, testInfo, LOG_RUNBOOK, "Log search", "logs")
+    await trust(page)
+    const block = page.locator("#runbook-block-print_lines")
+    await block.getByRole("button", { name: "Run", exact: true }).click()
+    await expect(block.locator(".block-status")).toHaveText("Done", { timeout: 30_000 })
+
+    await block.getByRole("button", { name: "Maximize logs" }).click()
+    const dialog = page.getByRole("dialog")
+    await expect(dialog.getByRole("region", { name: "Log output" })).toBeFocused()
+
+    // The reported bug: the find bar opened behind the dialog and closed again.
+    await command("find")
+    const input = dialog.getByRole("textbox", { name: "Find in logs" })
+    await expect(input).toBeFocused()
+    await expect(page.getByRole("textbox", { name: "Find in page" })).toHaveCount(0)
+
+    await page.keyboard.type("needle")
+    const status = dialog.getByRole("search").getByRole("status")
+    await expect(status).toHaveText(new RegExp(`^\\d+ of ${LOG_NEEDLES}$`))
+    // The logs open at their end, so the search starts on a needle there, on screen.
+    const start = Number((await status.textContent())!.split(" ")[0])
+    expect(start).toBeGreaterThan(LOG_NEEDLES / 2)
+    await expect.poll(currentLogMatchInView).toBe(true)
+
+    // Find Next and Find Previous step through the logs' matches.
+    await command("find-previous")
+    await expect(status).toHaveText(`${start - 1} of ${LOG_NEEDLES}`)
+    for (let i = 0; i < start - 2; i++) await page.keyboard.press("Shift+Enter")
+    await expect(status).toHaveText(`1 of ${LOG_NEEDLES}`)
+    await expect.poll(currentLogMatchInView).toBe(true)
+    await command("find-previous")
+    await expect(status).toHaveText(`${LOG_NEEDLES} of ${LOG_NEEDLES}`)
+    await expect.poll(currentLogMatchInView).toBe(true)
+
+    await page.keyboard.press("Escape")
+    await expect(dialog.getByRole("search")).toBeHidden()
+    await expect(dialog).toBeVisible()
+    await page.keyboard.press("Escape")
+    await expect(dialog).toBeHidden()
+  })
+
+  /** Whether the current log match is inside the maximized log's scrolling body. */
+  const currentLogMatchInView = () =>
+    page.evaluate(() => {
+      const active = CSS.highlights.get("runbooks-log-active") as Set<Range> | undefined
+      const body = document.querySelector('[role="dialog"] [aria-label="Log output"]')
+      const range = [...(active ?? [])].find((r) => body?.contains(r.startContainer))
+      if (!body || !range) return false
+      const rect = range.getBoundingClientRect()
+      const box = body.getBoundingClientRect()
+      return rect.top >= box.top - 1 && rect.bottom <= box.bottom + 1
+    })
 
   test("searches the chapter on screen and the text outside the chapters, not the window's own words", async ({
     launch,

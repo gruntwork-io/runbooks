@@ -19,7 +19,8 @@ const uninstall = installDom()
 afterAll(uninstall)
 const { act, cleanup, fireEvent, render, screen, within } = await import("@testing-library/react")
 const { userEvent } = await import("@testing-library/user-event")
-const { LogView, logFindCommand } = await import("./logView.tsx")
+const { LogView } = await import("./logView.tsx")
+const { find: findCommand, onFindCommand } = await import("../find/commands.ts")
 const { RunLogContext } = await import("./runLog.ts")
 afterEach(cleanup)
 
@@ -206,13 +207,22 @@ const withLog = (
   )
 }
 
-/** Edit > Find…, Find Next or Find Previous, as find in page hands it on; true when a log took it. */
+/**
+ * Edit > Find…, Find Next or Find Previous, as the menu and the shortcuts
+ * ask for it (find/commands.ts); true when a log took it, so the find bar
+ * didn't get it.
+ */
 const find = (action: "open" | "next" | "previous") => {
-  let taken = false
-  act(() => {
-    taken = logFindCommand(action, document.activeElement)
+  let reachedBar = false
+  const stop = onFindCommand(() => {
+    reachedBar = true
   })
-  return taken
+  try {
+    act(() => findCommand(action))
+  } finally {
+    stop()
+  }
+  return !reachedBar
 }
 
 /** Waits until `holds`, as the store reads the whole log on later turns. */
