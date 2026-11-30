@@ -8,8 +8,8 @@
  *
  * Enter runs the selected command: an action as the palette closes, a
  * list in the palette's place, whose Backspace on an empty search goes
- * back. Escape, or a click on the backdrop, closes it. It starts afresh
- * each time it opens.
+ * back. Escape, or a click on the backdrop, closes it, and the focus goes
+ * back to what had it. It starts afresh each time it opens.
  *
  * The dialog is not modal: a modal one locks the page's scroll with a
  * `<style>` element, which the CSP refuses, as the form's popover says
@@ -18,7 +18,13 @@
  */
 import { defaultFilter } from "cmdk"
 import { CheckIcon, type LucideIcon } from "lucide-react"
-import { type KeyboardEvent, type ReactNode, useState, useSyncExternalStore } from "react"
+import {
+  type KeyboardEvent,
+  type ReactNode,
+  useEffect,
+  useState,
+  useSyncExternalStore,
+} from "react"
 import {
   CommandDialog,
   CommandGroup,
@@ -98,8 +104,30 @@ const Current = () => (
 /** The words a typed search's row for a choice of `list` starts with, as "Jump to section". */
 const prefixOf = (list: Choices): string => list.label.replace(/…$/, "")
 
+/**
+ * Gives the focus back to what had it as the palette opened, once the
+ * palette has gone, unless something else has taken it, as a command that
+ * focuses: the dialog, not modal, gives none back itself, where today's
+ * did. React runs the cleanup once the content has left the page, which
+ * leaves the focus on the body, so the check sees where the focus ends.
+ * Without scrolling to it, as Radix's own return does: a jump's scroll
+ * stands.
+ */
+function useFocusBack(): void {
+  const [opener] = useState(() => globalThis.document.activeElement)
+  useEffect(
+    () => () => {
+      const { activeElement, body } = globalThis.document
+      if (opener instanceof HTMLElement && (activeElement === null || activeElement === body))
+        opener.focus({ preventScroll: true })
+    },
+    [opener],
+  )
+}
+
 /** Inside the dialog, which unmounts it as it closes: the list and the search start afresh each time it opens. */
 function PaletteBody({ commands }: { readonly commands: WindowCommands }) {
+  useFocusBack()
   const settings = useSyncExternalStore(commands.settings.subscribe, commands.settings.get)
   const navigation = useSyncExternalStore(commands.navigation.subscribe, commands.navigation.get)
   const [listing, setListing] = useState<string | undefined>(undefined)
@@ -109,8 +137,7 @@ function PaletteBody({ commands }: { readonly commands: WindowCommands }) {
 
   /**
    * Closes, then runs `action`. What the action focuses keeps the focus:
-   * the dialog, not modal, gives none back as it closes, where today's
-   * modal one did, so today's ran it on the next tick.
+   * the focus goes back only to a page that has lost it (`useFocusBack`).
    */
   const closeThen = (action: () => void) => {
     commands.setPalette(false)

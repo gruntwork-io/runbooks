@@ -1,4 +1,4 @@
-import { afterAll, afterEach, describe, expect, it } from "bun:test"
+import { afterAll, afterEach, describe, expect, it, spyOn } from "bun:test"
 import { Effect, Schema, Scope } from "effect"
 import { Search as SearchIcon } from "lucide-react"
 import type { View } from "@runbooks/blocks/views"
@@ -185,6 +185,41 @@ describe("the palette's dialog", () => {
     expect(globalThis.document.querySelector(".palette-backdrop")).toBeNull()
   })
 
+  it("gives the focus back to what had it on Escape and on a click on its backdrop, as today's does", async () => {
+    const user = userEvent.setup()
+    await windowOver(welcomeMain())
+    const menu = screen.getByRole("button", { name: "Menu" })
+    menu.focus()
+    const focusing = spyOn(menu, "focus")
+    await user.keyboard("{Control>}k{/Control}")
+    await focused()
+    await user.keyboard("{Escape}")
+    await waitFor(() => expect(palette()).toBeNull())
+    await waitFor(() => expect(globalThis.document.activeElement).toBe(menu))
+    // Without scrolling to it: a jump's scroll stands.
+    expect(focusing).toHaveBeenLastCalledWith({ preventScroll: true })
+
+    await user.keyboard("{Control>}k{/Control}")
+    await focused()
+    const backdrop = globalThis.document.querySelector(".palette-backdrop")
+    if (backdrop === null) throw new Error("the palette has no backdrop")
+    await user.click(backdrop)
+    await waitFor(() => expect(palette()).toBeNull())
+    await waitFor(() => expect(globalThis.document.activeElement).toBe(menu))
+  })
+
+  it("gives the focus back to the Menu button when the Header menu opened it", async () => {
+    const user = userEvent.setup()
+    await windowOver(welcomeMain())
+    const menu = screen.getByRole("button", { name: "Menu" })
+    await user.click(menu)
+    await user.click(screen.getByRole("menuitem", { name: /Command Palette…/ }))
+    await focused()
+    await user.keyboard("{Escape}")
+    await waitFor(() => expect(palette()).toBeNull())
+    await waitFor(() => expect(globalThis.document.activeElement).toBe(menu))
+  })
+
   it("leaves the focus where a command puts it, as Find in page's bar takes it, once it has closed", async () => {
     const user = userEvent.setup()
     // Find in page's bar, as its package's commands would focus it.
@@ -214,6 +249,8 @@ describe("the palette's dialog", () => {
     ]
     try {
       await windowOver(welcomeMain(), [...COMMAND_SOURCES, find])
+      // The focus would go back to the Menu button, but the bar has it.
+      screen.getByRole("button", { name: "Menu" }).focus()
       await user.keyboard("{Control>}k{/Control}")
       await focused()
       await user.keyboard("find in page{Enter}")
