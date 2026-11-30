@@ -39,8 +39,11 @@ The running index of the rebuild stack. Update it whenever the stack changes.
 - At 20:49 UTC on 2026-11-28 the human merged #744 and #746 to #749 (`rebuild/main` 340c076d), which closed stack #743. Rows 3s, 3x and 3v, 3w and 3p were built in parallel worktrees off it (the human asked for phase 3's remaining rows in parallel) and linked as stack #756, on #751. #753's review found that a fill, a run's values and an approval's forms took a block's forms in different orders; #754's, that a credential block whose props stop filling was untested. Both were fixed in their PRs, and everything above was restacked, patch for patch.
 - At 23:55 UTC on 2026-11-28 the human merged #751 and #752 (`rebuild/main` 7c02f101). GitHub rebased #753 to #775 onto it, tree for tree; #776 to #781 were rebased here. Row 3q, phase 3's Done when, went on top as #783 to #787. #771 (to `main`: the session-name field keeps focus after a refused rename, the flake from row 3n) passed review and is ready. Phase 4 began with Chapter, DirPicker and Check, one agent each, in parallel; a block's agent may not edit `blocks/core`, the engine or another block, and writes what it needs there as a request.
 - On 2026-11-29 the human merged #751 to #814 (`rebuild/main` 4612a2d9), then #788 (2ab7f251, once the lead resolved its conflict in `main.ts`) and #789 (`rebuild/main` ea085423), which closed stack #756. Phase 4 goes on as GitHub stack #826 on `rebuild/main`: rows 4e (#815 to #825), 4r (#827 to #829), 4i (#830 to #833), 4k (#835 to #840), 4d (#841 to #853) and 4f (#854 to #858). A native stack takes new PRs only on its top, and GitHub refuses a stacked PR's base change (HTTP 422), so a fix a lower row needs goes into the PR it fixes, as a commit of its own: core's `gitFolderPart` in #831 (#834, opened below it, was closed) and the shared `inlineCode` in #836. The human ruled four things that day (Other rulings): every listed behaviour change stays; the 12 blocks with a default title today require one; a sixth agent fixes runbooks-14's whole-branch review of `rebuild/main` (row 4t); and today's look is ported now (row 4s).
-- **Keep it stacked.** The open PRs are GitHub stack #826, based on `rebuild/main` (`gh api repos/gruntwork-io/runbooks/stacks/826`); #519 holds #496 to #598, #614 holds #599 to #625, #628 holds #626 to #734, #740 holds #735 to #739, #743 holds #741 to #749, and #756 holds #751 to #814. New PRs go only on the top: `gh stack link` refuses an insert below it ("new PRs must be added to the top of the existing stack"). A stack closes once its PRs merge: the next PR opens on `rebuild/main` and links into a new one. A stack holds at most 34 open entries: past that, `gh stack link` refuses ("exceeds maximum stack size") and can reset a PR's base. `.more9s/stack.sh` keeps it that way:
-  - `add <branch> <title> <body-file>` opens each new PR as a draft on the top of the stack, links it into the open stack (#826), and waits until GitHub lists it on top (two adds in a row once based the second on the PR below the first). Once it is green, send it to runbooks-reviewer, and mark it ready with `gh pr ready` only when the review passes. Don't open a rebuild PR with `gh pr create` alone.
+- Later on 2026-11-29 phase 4 went on in GitHub stack #826 to its limit of 94 PRs, at #910: rows 4t (#859 to #871, runbooks-14's Tier 1 fixes), 4s (#872 to #892, the look), 4g (#893 to #903, Template) and lead fixes (L904 to L910). Stack #919 took #911 to #1008 on its top: lead fixes (L911 to L935), 4u (#931), 4l (#937 to #945, AzureAuth), 4q (#946 to #955, ShowWhen), lead fixes (L956 to L963), 4j (#964 to #978, GitPullRequest), 4m (#979 to #993, GitAuth), 4x (#997 to #999, #1007, #1008, lead fixes) and 4j2 (#1000 to #1006, GitPullRequest's review fixes); #994 to #996 were side PRs on #930. Once #919 was full, stack #1025 took rows 4h (#1009 to #1024, TemplateInline) and 4z (#1026 to #1035, GitAuth's review fixes). The human asked for the remaining blocks, one agent each, and then for the fixes #860 waited on first (Other rulings).
+- On 2026-11-29 the human merged, one commit per PR: #815 to #859 (`rebuild/main` d03e648f); #860 to #910 (e1704240), which closed stack #826; #911 to #930 (bd0e4e5e); #994 to #996 and #931 to #971 as stack #1037 (5a784998); and #936, CI's concurrency (`rebuild/main` 9d261626, its head at this index commit). #919 and #1025 were unstacked. #972 to #1035 were restacked onto 9d261626, patch for patch, as stack #1038, with their fixes #1039 to #1060 (rows 4z2, 4h2, 4h3) on top, then reordered for the human's priority on the #972 and #988 fixes into stack #1061: #972 to #1008, #1026 to #1035, #1039 to #1049, #1059, #1009 to #1024, #1050 to #1058, #1060, then #1063 and #1064 (row 4h4), 84 PRs, all ready. Row T1 (#1065 to #1108, runbooks-14's Tier 2) and its fixes T1f (#1110, #1111, #1117 to #1122) and the lead's batch of review nits after it, T1n (#1123 to #1131), are stack #1109, on #1064, as #1061 is full. #1071, #1081, #1089, #1091 and #1097 wait on their fixes, #1118 to #1122. #1062 (CI tests only a stack's tip) and its review fixes (#1112 to #1114, #1116, row CI2) are stack #1115 on `rebuild/main`.
+- The human's rules of 2026-11-29 (Other rulings): Vercel's red holds no rebuild PR until the cutover; no fixes to `main` or the old app, which the rebuild replaces; only a stack's tip runs CI, and its green covers the PRs below; AzureAuth requires a title. A PR whose fix came as a later PR says "Do not merge without #N" in its body, and is marked ready only once #N passes too.
+- **Keep it stacked.** The open PRs are GitHub stacks #1061 (on `rebuild/main`), #1109 (on #1064, #1061's top) and #1115 (on `rebuild/main`) (`gh api repos/gruntwork-io/runbooks/stacks/<n>`); #519 holds #496 to #598, #614 holds #599 to #625, #628 holds #626 to #734, #740 holds #735 to #739, #743 holds #741 to #749, #756 holds #751 to #814, #826 holds #815 to #910, and #1037 holds #994 to #996 and #931 to #971. New PRs go only on the top: `gh stack link` refuses an insert below it ("new PRs must be added to the top of the existing stack"). A stack closes once its PRs merge: the next PR opens on `rebuild/main` and links into a new one. A stack's size is capped: `gh stack link` refused ("exceeds maximum stack size") at 94 entries (#826), 93 (#919) and 84 (#1061), and can reset a PR's base. `.more9s/stack.sh` keeps it that way:
+  - `add <branch> <title> <body-file>` opens each new PR as a draft on the top of the stack, links it into the stack the script's `STACK` names (still #756: set it first), and waits until GitHub lists it on top (two adds in a row once based the second on the PR below the first). Once it is green, send it to runbooks-reviewer, and mark it ready with `gh pr ready` only when the review passes. Don't open a rebuild PR with `gh pr create` alone.
   - `restack` (`--dry-run` first, in a linked worktree) is needed after any commit to `rebuild/main`, such as an index update, or to a lower branch. It rebases each branch onto the one below and force-pushes it with a lease. CI then reruns on every PR above the change, so batch index updates.
   - `check` exits 1 if a PR's base is not the head below it, or if a head lacks commits its base has.
 
@@ -74,6 +77,7 @@ The top of the stack passes, in CI:
 
 Status: planned, open, green (CI passed on the head), red, merged.
 "Green" excludes `Pull Request has non-contributor approval`, which fails on every PR until a human who has not pushed to it approves.
+L<number> names a PR of lead fixes whose body gives a row name this index uses for other work (4n, 4o, 4p, 4q, 4r) or names no row. Row T1's parts are T1-1 to T1-44.
 
 Phase 0 was reordered on 2026-11-24 so dependencies point down the stack: the auth contract owns the credential lifecycle, and the engine protocol carries it.
 
@@ -362,60 +366,315 @@ Phase 0 was reordered on 2026-11-24 so dependencies point down the stack: the au
 | 4a9 | #812 | 4 | `rebuild/p4-chapter-block` | 4a8 | merged | 4.1: `<Chapter>` (display), a page of the runbook whose content is written inside it |
 | 4a10 | #813 | 4 | `rebuild/p4-chapter-docs` | 4a9 | merged | Chapter's docs and testdata (its `verify` a Check, as today's demo) |
 | 4a11 | #814 | 4 | `rebuild/p4-chapter` | 4a10 | merged | Chapter in the window, end to end, with the old app's chapter checks ported |
-| 4e1 | #815 | 4 | `rebuild/p4-finishes-session` | `rebuild/main` | ready | contract change: a task's first clean success can finish the session, and the engine logs and shows it |
-| 4e2 | #816 | 4 | `rebuild/p4-finished-session-store` | 4e1 | ready | the store saves that a session finished, and the runbook's next open starts a new one, told when |
-| 4e3 | #817 | 4 | `rebuild/p4-finish-step-mark` | 4e2 | ready | the window marks a step whose run finishes the session done only after a clean success |
-| 4e4 | #818 | 4 | `rebuild/p4-own-form-false` | 4e3 | ready | contract change: a task's markdown children can take no form of their own (`ownForm: false`) |
-| 4e5 | #819 | 4 | `rebuild/p4-own-view-in-place` | 4e4 | ready | a form's or a task's own view takes the place of its markdown children, with its class's default below |
-| 4e6 | #820 | 4 | `rebuild/p4-finish-block` | 4e5 | ready | Finish, a script task whose final check is optional |
-| 4e7 | #821 | 4 | `rebuild/p4-finish-docs` | 4e6 | ready | Finish's docs page |
-| 4e8 | #822 | 4 | `rebuild/p4-finish-e2e` | 4e7 | ready | test: Finish in the window, end to end |
-| 4e9 | #823 | 4 | `rebuild/p4-finish-view` | 4e8 | ready | Finish's view: its next steps and success message once it passes, with today's confetti |
-| 4e10 | #824 | 4 | `rebuild/p4-required-title` | 4e9 | ready | contract change: one schema for a block's required title (`requiredTitle`) |
-| 4e11 | #825 | 4 | `rebuild/p4-finish-title` | 4e10 | ready | Finish requires a title, as today's default one is gone |
-| 4r1 | #827 | 4 | `rebuild/p4-aws-auth-title` | 4e11 | ready | AwsAuth requires a title, as today's default one is gone |
-| 4r2 | #828 | 4 | `rebuild/p4-dir-picker-title` | 4r1 | ready | DirPicker requires a title, as today's default one is gone |
-| 4r3 | #829 | 4 | `rebuild/p4-required-title-patches` | 4r2 | ready | the requiredTitle behaviour change, and the patches it needs |
-| 4i1 | #830 | 4 | `rebuild/p4-git-clone-standin` | 4r3 | ready | GitClone stands in for the test schema without push, as the block will be |
-| 4i2 | #831 | 4 | `rebuild/p4-git-clone` | 4i1 | ready | GitClone, a task that clones a repository into the working folder or uses a checkout there |
-| 4i3 | #832 | 4 | `rebuild/p4-git-clone-docs` | 4i2 | ready | GitClone's docs page |
-| 4i4 | #833 | 4 | `rebuild/p4-git-clone-e2e` | 4i3 | ready | test: GitClone in the window, end to end |
-| 4k1 | #835 | 4 | `rebuild/p4-only-shows` | 4i4 | ready | fix: what a credential block's own title reads holds up no sign-in, as for every block |
-| 4k2 | #836 | 4 | `rebuild/p4-google-auth` | 4k1 | in review (draft) | GoogleAuth's contract: its props, its request for the google provider, identity outputs and instruction |
-| 4k3 | #837 | 4 | `rebuild/p4-google-auth-fake` | 4k2 | in review (draft) | GoogleAuth against a fake Google provider: detection, sign-in, filling, and its own title |
-| 4k4 | #838 | 4 | `rebuild/p4-google-auth-testdata` | 4k3 | in review (draft) | GoogleAuth's testdata through runbooks test, with the fake Google provider |
-| 4k5 | #839 | 4 | `rebuild/p4-google-auth-docs` | 4k4 | in review (draft) | GoogleAuth's docs page: Filling, "A source must run", workload identity federation, and what changed |
-| 4k6 | #840 | 4 | `rebuild/p4-google-auth-e2e` | 4k5 | in review (draft) | test: GoogleAuth in the window, end to end |
-| 4d1 | #841 | 4 | `rebuild/p4-iframe` | 4k6 | in review (draft) | add Iframe, a web page shown in the runbook, as a display block |
-| 4d2 | #842 | 4 | `rebuild/p4-iframe-testdata` | 4d1 | in review (draft) | Iframe's testdata, and runbooks test on it |
-| 4d3 | #843 | 4 | `rebuild/p4-iframe-docs` | 4d2 | in review (draft) | Iframe's docs page, with what this version does not do yet |
-| 4d4 | #844 | 4 | `rebuild/p4-iframe-e2e` | 4d3 | in review (draft) | Iframe end to end in the window, with the old app's checks it can keep |
-| 4d5 | #845 | 4 | `rebuild/p4-embed-guests` | 4d4 | in review (draft) | a view's embedded pages run in vetted, hardened webview guests (request R-embed) |
-| 4d6 | #846 | 4 | `rebuild/p4-iframe-docs-guests` | 4d5 | in review (draft) | Iframe's docs say a site's page loads, and what its guest can't do |
-| 4d7 | #847 | 4 | `rebuild/p4-view-asset-url` | 4d6 | in review (draft) | a view gets the URL of a file in its runbook's assets/, so Iframe shows a local page (request R-asset) |
-| 4d8 | #848 | 4 | `rebuild/p4-chooser` | 4d7 | in review (draft) | contract change: a chooser, one tag for blocks of different classes that the props as written pick between (row 4d2, R-class) |
-| 4d9 | #849 | 4 | `rebuild/p4-field-set-by-view` | 4d8 | in review (draft) | contract change: a form's field may be set only by the block's own view, never by an agent (`Field.setBy: "view"`, row 4d2) |
-| 4d10 | #850 | 4 | `rebuild/p4-view-values` | 4d9 | in review (draft) | contract change: a display block's or a form's view may be sent the values of the forms it reads, a sensitive one `<redacted>` (`viewValues`, row 4d2, R-values) |
-| 4d11 | #851 | 4 | `rebuild/p4-embed-relay` | 4d10 | in review (draft) | a local page's webview guest gets a relay to its block's view as its preload, and a site's gets none (row 4d2, R-embed's relay) |
-| 4d12 | #852 | 4 | `rebuild/p4-iframe-outputs` | 4d11 | in review (draft) | an Iframe with outputs is a form whose local page sets them through the relay, submitted once the page set each (row 4d2) |
-| 4d13 | #853 | 4 | `rebuild/p4-iframe-docs-exchange` | 4d12 | in review (draft) | Iframe's docs say how a local page exchanges values with the runbook, and what today's app does differently (row 4d2) |
-| 4f1 | #854 | 4 | `rebuild/p4-prerequisites` | 4d13 | in review (draft) | Prerequisites' contract: its tool list's YAML, the outputs it declares, and the commands it runs |
-| 4f2 | #855 | 4 | `rebuild/p4-prerequisites-results` | 4f1 | in review (draft) | what a Prerequisites check found of each tool, how the check went, its log and its outputs |
-| 4f3 | #856 | 4 | `rebuild/p4-prerequisites-task` | 4f2 | in review (draft) | <Prerequisites> (task): its run checks named tools, not a script; waits for and holds an exclusive task; `anyOf` |
-| 4f4 | #857 | 4 | `rebuild/p4-prerequisites-view` | 4f3 | in review (draft) | Prerequisites' view: its tools and the command it runs for each, shown before trust, and how the check stands |
-| 4f5 | #858 | 4 | `rebuild/p4-prerequisites-docs` | 4f4 | in review (draft) | Prerequisites' docs page: the tool list, what the check runs, the PATH it looks on, and what changed |
-| 4g | none | 4 | `rebuild/p4-template` | none | building | 4.1: `<Template>` (task): `boilerplate.yml` readers to `yamlData`; its files as `File` events; inputs read in its files; an inherited field's error, which today's form shows (BoilerplateInputsForm.tsx:266-267), and `TaskValues`' own-form-wins against today's imported value read-only: a contract conflict, the human's to rule if `TaskValues` changes (#761 review) |
-| 4h | none | 4 | `rebuild/p4-template-inline` | none | planned | 4.1: `<TemplateInline>` (task) |
-| 4j | none | 4 | `rebuild/p4-git-pull-request` | none | planned | 4.1: `<GitPullRequest>` (task): `push` and `delete_branch_and_retry` |
-| 4l | none | 4 | `rebuild/p4-azure-auth` | none | planned | 4.1: `<AzureAuth>` (credential): its walk stops at `requirementNotMet` where today's goes past a login lacking roles (#738 review) |
-| 4m | none | 4 | `rebuild/p4-git-auth` | none | planned | 4.1, 4.3: `<GitAuth>` with git as an in-process provider; Filling and "A source must run" in its docs; its docs describe GitAuth as a detection source, which is now refused, so they need a migration note |
-| 4n | none | 4 | `rebuild/p4-aliases` | none | planned | 4.2: GitHubAuth, GitLabAuth, GitHubPullRequest and GitLabMergeRequest, one registry line each |
+| 4e1 | #815 | 4 | `rebuild/p4-finishes-session` | `rebuild/main` | merged | contract change: a task's first clean success can finish the session, and the engine logs and shows it |
+| 4e2 | #816 | 4 | `rebuild/p4-finished-session-store` | 4e1 | merged | the store saves that a session finished, and the runbook's next open starts a new one, told when |
+| 4e3 | #817 | 4 | `rebuild/p4-finish-step-mark` | 4e2 | merged | the window marks a step whose run finishes the session done only after a clean success |
+| 4e4 | #818 | 4 | `rebuild/p4-own-form-false` | 4e3 | merged | contract change: a task's markdown children can take no form of their own (`ownForm: false`) |
+| 4e5 | #819 | 4 | `rebuild/p4-own-view-in-place` | 4e4 | merged | a form's or a task's own view takes the place of its markdown children, with its class's default below |
+| 4e6 | #820 | 4 | `rebuild/p4-finish-block` | 4e5 | merged | Finish, a script task whose final check is optional (phase 4) |
+| 4e7 | #821 | 4 | `rebuild/p4-finish-docs` | 4e6 | merged | Finish's docs page (phase 4) |
+| 4e8 | #822 | 4 | `rebuild/p4-finish-e2e` | 4e7 | merged | test: Finish in the window, end to end (phase 4) |
+| 4e9 | #823 | 4 | `rebuild/p4-finish-view` | 4e8 | merged | Finish's view: its next steps and success message once it passes, with today's confetti (phase 4) |
+| 4e10 | #824 | 4 | `rebuild/p4-required-title` | 4e9 | merged | contract change: one schema for a block's required title (`requiredTitle`) |
+| 4e11 | #825 | 4 | `rebuild/p4-finish-title` | 4e10 | merged | Finish requires a title, as today's default one is gone |
+| 4r1 | #827 | 4 | `rebuild/p4-aws-auth-title` | 4e11 | merged | AwsAuth requires a title, as today's default one is gone |
+| 4r2 | #828 | 4 | `rebuild/p4-dir-picker-title` | 4r1 | merged | DirPicker requires a title, as today's default one is gone |
+| 4r3 | #829 | 4 | `rebuild/p4-required-title-patches` | 4r2 | merged | the requiredTitle behaviour change, and the patches it needs |
+| 4i1 | #830 | 4 | `rebuild/p4-git-clone-standin` | 4r3 | merged | GitClone stands in for the test schema without push, as the block will be |
+| 4i2 | #831 | 4 | `rebuild/p4-git-clone` | 4i1 | merged | GitClone, a task that clones a repository into the working folder or uses a checkout there (phase 4) |
+| 4i3 | #832 | 4 | `rebuild/p4-git-clone-docs` | 4i2 | merged | GitClone's docs page (phase 4) |
+| 4i4 | #833 | 4 | `rebuild/p4-git-clone-e2e` | 4i3 | merged | test: GitClone in the window, end to end (phase 4) |
+| 4k1 | #835 | 4 | `rebuild/p4-only-shows` | 4i4 | merged | fix: what a credential block's own title reads holds up no sign-in, as for every block |
+| 4k2 | #836 | 4 | `rebuild/p4-google-auth` | 4k1 | merged | GoogleAuth's contract: its props, its request for the google provider, identity outputs and instruction (phase 4) |
+| 4k3 | #837 | 4 | `rebuild/p4-google-auth-fake` | 4k2 | merged | GoogleAuth against a fake Google provider: detection, sign-in, filling, and its own title (phase 4) |
+| 4k4 | #838 | 4 | `rebuild/p4-google-auth-testdata` | `rebuild/main` | merged | GoogleAuth's testdata through runbooks test, with the fake Google provider (phase 4) |
+| 4k5 | #839 | 4 | `rebuild/p4-google-auth-docs` | 4k4 | merged | GoogleAuth's docs page: Filling, "A source must run", workload identity federation, and what changed (phase 4) |
+| 4k6 | #840 | 4 | `rebuild/p4-google-auth-e2e` | 4k5 | merged | test: GoogleAuth in the window, end to end (phase 4) |
+| 4d1 | #841 | 4 | `rebuild/p4-iframe` | 4k6 | merged | add Iframe, a web page shown in the runbook, as a display block (phase 4) |
+| 4d2 | #842 | 4 | `rebuild/p4-iframe-testdata` | 4d1 | merged | Iframe's testdata, and runbooks test on it |
+| 4d3 | #843 | 4 | `rebuild/p4-iframe-docs` | 4d2 | merged | Iframe's docs page, with what this version does not do yet |
+| 4d4 | #844 | 4 | `rebuild/p4-iframe-e2e` | 4d3 | merged | Iframe end to end in the window, with the old app's checks it can keep |
+| 4d5 | #845 | 4 | `rebuild/p4-embed-guests` | 4d4 | merged | a view's embedded pages run in vetted, hardened webview guests (request R-embed) |
+| 4d6 | #846 | 4 | `rebuild/p4-iframe-docs-guests` | 4d5 | merged | Iframe's docs say a site's page loads, and what its guest can't do |
+| 4d7 | #847 | 4 | `rebuild/p4-view-asset-url` | 4d6 | merged | a view gets the URL of a file in its runbook's assets/, so Iframe shows a local page (request R-asset) |
+| 4d8 | #848 | 4 | `rebuild/p4-chooser` | 4d7 | merged | contract change: a chooser, one tag for blocks of different classes that the props as written pick between (row 4d2, R-class) |
+| 4d9 | #849 | 4 | `rebuild/p4-field-set-by-view` | 4d8 | merged | contract change: a form's field may be set only by the block's own view, never by an agent (`Field.setBy: "view"`, row 4d2) |
+| 4d10 | #850 | 4 | `rebuild/p4-view-values` | 4d9 | merged | contract change: a display block's or a form's view may be sent the values of the forms it reads, a sensitive one `<redacted>` (`viewValues`, row 4d2, R-values) |
+| 4d11 | #851 | 4 | `rebuild/p4-embed-relay` | 4d10 | merged | a local page's webview guest gets a relay to its block's view as its preload, and a site's gets none (row 4d2, R-embed's relay) |
+| 4d12 | #852 | 4 | `rebuild/p4-iframe-outputs` | 4d11 | merged | an Iframe with outputs is a form whose local page sets them through the relay, submitted once the page set each (row 4d2) |
+| 4d13 | #853 | 4 | `rebuild/p4-iframe-docs-exchange` | 4d12 | merged | Iframe's docs say how a local page exchanges values with the runbook, and what today's app does differently (row 4d2) |
+| 4f1 | #854 | 4 | `rebuild/p4-prerequisites` | 4d13 | merged | Prerequisites' contract: its tool list's YAML, the outputs it declares, and the commands it runs (phase 4) |
+| 4f2 | #855 | 4 | `rebuild/p4-prerequisites-results` | 4f1 | merged | what a Prerequisites check found of each tool, how the check went, its log and its outputs (phase 4) |
+| 4f3 | #856 | 4 | `rebuild/p4-prerequisites-task` | 4f2 | merged | <Prerequisites> (task): its run checks named tools, not a script; waits for and holds an exclusive task; `anyOf` (phase 4) |
+| 4f4 | #857 | 4 | `rebuild/p4-prerequisites-view` | 4f3 | merged | Prerequisites' view: its tools and the command it runs for each, shown before trust, and how the check stands (phase 4) |
+| 4f5 | #858 | 4 | `rebuild/p4-prerequisites-docs` | 4f4 | merged | Prerequisites' docs page: the tool list, what the check runs, the PATH it looks on, and what changed (phase 4) |
+| 4t1 | #859 | 4 | `rebuild/p4-r14-spawn-scope` | 4f5 | merged | a cancelled or timed-out git, CLI or script leaves no process running |
+| 4t2 | #860 | 4 | `rebuild/p4-r14-git-config-commands` | `rebuild/main` | merged | git in a checkout runs no hook or command its own config names |
+| 4t3 | #861 | 4 | `rebuild/p4-r14-windows-up-paths` | 4t2 | merged | rendered files and manifests refuse paths Windows reads as up |
+| 4t4 | #862 | 4 | `rebuild/p4-r14-chained-sign-in` | 4t3 | merged | a sign-in reading a login's or form's outputs starts once done |
+| 4t5 | #863 | 4 | `rebuild/p4-r14-form-latest-submit` | 4t4 | merged | a sign-in reads a form's outputs as of the form's latest Submit |
+| 4t6 | #864 | 4 | `rebuild/p4-r14-remote-clone-bounds` | 4t5 | merged | a remote runbook's clone is bounded in time, size and error text |
+| 4t7 | #865 | 4 | `rebuild/p4-r14-plugin-error-text` | 4t6 | merged | a plugin's protocol error never quotes what the plugin sent |
+| 4t8 | #866 | 4 | `rebuild/p4-r14-mcp-listener-files` | 4t7 | merged | the MCP listener's files name the address it is bound to |
+| 4t9 | #867 | 4 | `rebuild/p4-r14-sensitive-number` | 4t8 | merged | a sensitive number field reads typed text as a number box does |
+| 4t10 | #868 | 4 | `rebuild/p4-r14-ci-on-rebuild-main` | 4t9 | merged | CI runs on every push to rebuild/main |
+| 4t11 | #869 | 4 | `rebuild/p4-r14-git-clone-checkout-config` | 4t10 | merged | GitClone's local checkout runs git with no command the checkout's own config names |
+| 4t12 | #870 | 4 | `rebuild/p4-r14-inline-code` | 4t11 | merged | GitClone's sparse folder and DirPicker's root reach markdown through inlineCode |
+| 4t13 | #871 | 4 | `rebuild/p4-r14-view-values-proto` | 4t12 | merged | a view gets a form's field named __proto__ as a value like any other |
+| 4s1 | #872 | 4 | `rebuild/p4-look-kit` | 4t13 | merged | the window and the blocks' views draw with today's UI kit and theme |
+| 4s2 | #873 | 4 | `rebuild/p4-look-harness` | 4s1 | merged | `just look` shows a runbook in today's app and the rebuilt app, side by side |
+| 4s3 | #874 | 4 | `rebuild/p4-look-harness-names` | 4s2 | merged | `just look` names a runbook it can't find, and skips a chapter not shown |
+| 4s4 | #875 | 4 | `rebuild/p4-look-window` | 4s3 | merged | the window opens on today's cream page, the runbook in today's card, and its header, welcome and trust banner as today's |
+| 4s5 | #876 | 4 | `rebuild/p4-look-harness-press` | 4s4 | merged | `just look` can press a block's buttons in both apps before it screenshots |
+| 4s6 | #877 | 4 | `rebuild/p4-look-harness-tall` | 4s5 | merged | `just look` shows a block taller than the window whole |
+| 4s7 | #878 | 4 | `rebuild/p4-look-lists-chapter-bar` | 4s6 | merged | github-markdown.css draws the runbook's prose, as today's, and a list's entries still sit under their count |
+| 4s8 | #879 | 4 | `rebuild/p4-look-frame` | 4s7 | merged | blocks sit in today's tinted cards, with a status icon column, coloured status, today's buttons and its waiting warning |
+| 4s9 | #880 | 4 | `rebuild/p4-look-chapters` | 4s8 | merged | the chapter bar, Contents and the chapter links look as today's |
+| 4s10 | #881 | 4 | `rebuild/p4-look-forms` | 4s9 | merged | forms and the sign-in view draw today's fields, buttons, chips and amber tabs, in light and dark |
+| 4s11 | #882 | 4 | `rebuild/p4-look-admonition` | 4s10 | merged | an Admonition looks as today's: its type's icon, the theme's colours in light and dark, and its markdown spaced as today's |
+| 4s12 | #883 | 4 | `rebuild/p4-look-aws-auth` | 4s11 | merged | AwsAuth's found login, signed-in card and warnings look as today's |
+| 4s13 | #884 | 4 | `rebuild/p4-look-dir-picker` | 4s12 | merged | DirPicker's dropdowns and Path caption draw in today's classes and the theme's colours, in light and dark |
+| 4s14 | #885 | 4 | `rebuild/p4-look-finish` | 4s13 | merged | Finish says "You finished this runbook!" in today's green, its next steps as today's |
+| 4s15 | #886 | 4 | `rebuild/p4-look-command` | 4s14 | merged | a Command's own form sits in its column as today's, and a list's Add sits level with its box |
+| 4s16 | #887 | 4 | `rebuild/p4-look-iframe` | 4s15 | merged | an Iframe looks as today's: the theme's colours in light and dark, a globe or file icon, and icon buttons to reload and open |
+| 4s17 | #888 | 4 | `rebuild/p4-look-iframe-height` | 4s16 | merged | fix: the Iframe row's loaded page shows at its height, not about 150 px |
+| 4s18 | #889 | 4 | `rebuild/p4-look-harness-two-names` | 4s17 | merged | `just look` can press a button the two apps name differently |
+| 4s19 | #890 | 4 | `rebuild/p4-look-prerequisites` | 4s18 | merged | Prerequisites' line and tool list look as today's: small bold type, blue while it runs, and the theme's colours in light and dark |
+| 4s20 | #891 | 4 | `rebuild/p4-look-auth-optional` | 4s19 | merged | GoogleAuth's and AwsAuth's sign-in mark an optional field and offer Check again above the tabs, as today's |
+| 4s21 | #892 | 4 | `rebuild/p4-look-folded-sections` | 4s20 | merged | GitClone's Additional Settings folds behind today's small chevron toggle, not a large heading |
+| 4g1 | #893 | 4 | `rebuild/p4-template-renderer` | 4s21 | merged | give the engine a template renderer, over the binary each entry point names |
+| 4g2 | #894 | 4 | `rebuild/p4-template-no-hooks` | 4g1 | merged | never run a template's hooks in the cold render |
+| 4g3 | #895 | 4 | `rebuild/p4-template-deps-inside` | 4g2 | merged | keep every file a template's dependencies write inside its output folder |
+| 4g4 | #896 | 4 | `rebuild/p4-template-values-data` | 4g3 | merged | give a template every value as data, never as a template |
+| 4g5 | #897 | 4 | `rebuild/p4-template-no-timing` | 4g4 | merged | keep the cold render's timing off stdout, which runbooks mcp speaks on |
+| 4g6 | #898 | 4 | `rebuild/p4-template-url-allowlist` | 4g5 | merged | refuse every template-url the boilerplate CLI may fetch, by an allow-list of local paths |
+| 4g7 | #899 | 4 | `rebuild/p4-template-url-inside` | 4g6 | merged | refuse a template-url outside the template's folder, which Runbooks didn't read |
+| 4g8 | #900 | 4 | `rebuild/p4-template-names` | 4g7 | merged | fill every file's and folder's name as the boilerplate CLI will, and refuse one that leaves the output folder |
+| 4g9 | #901 | 4 | `rebuild/p4-template-block` | 4g8 | merged | <Template>, a task whose form is a boilerplate template's variables and whose run is Generate |
+| 4g10 | #902 | 4 | `rebuild/p4-template-docs` | 4g9 | merged | <Template>'s docs say which template-urls and names render |
+| 4g11 | #903 | 4 | `rebuild/p4-template-redaction` | 4g10 | merged | <Template> redacts each value it reads from a failed render's reason |
+| L904 | #904 | 4 | `rebuild/p4-lead-prereq-probe-marker` | 4g11 | merged | Prerequisites' real-bash test can tell when a shell ran a version argument |
+| L905 | #905 | 4 | `rebuild/p4-lead-stays-inside-dot-up` | L904 | merged | staysInside's tests refuse a `..` after a `.` or empty part |
+| L906 | #906 | 4 | `rebuild/p4-lead-look-cap-note` | L905 | merged | the look harness's index.html says which shots the window's 12,000 px cap cut |
+| L907 | #907 | 4 | `rebuild/p4-lead-frame-status-tests` | L906 | merged | the frame's tests pin each status's tint attributes and head icon |
+| L908 | #908 | 4 | `rebuild/p4-lead-look-press-errors` | L907 | merged | a look press that can't be pressed fails naming the press and what it expected |
+| L909 | #909 | 4 | `rebuild/p4-lead-contents-no-style` | L908 | merged | a pages test opens Contents and checks no <style> element was added |
+| L910 | #910 | 4 | `rebuild/p4-lead-dir-picker-caption-test` | L909 | merged | DirPicker's caption test reads what the caption says, not a class it lacks |
+| L911 | #911 | 4 | `rebuild/p4-lead-template-url-redacted` | `rebuild/main` | merged | a template-url refusal quotes no userinfo and no query value |
+| L912 | #912 | 4 | `rebuild/p4-lead-engine-boilerplate-cli-test` | L911 | merged | a test shows the app's engine renders with the boilerplate CLI it is given |
+| L913 | #913 | 4 | `rebuild/p4-lead-boilerplate-missing-remedy` | L912 | merged | a missing boilerplate CLI's failure says what its user can do |
+| L914 | #914 | 4 | `rebuild/p4-lead-dependency-hooks-test` | L913 | merged | a test shows the cold render runs no local dependency's hooks |
+| L915 | #915 | 4 | `rebuild/p4-lead-for-each-tests` | L914 | merged | tests show each for_each and for_each_reference item renders, or is refused for leaving |
+| L916 | #916 | 4 | `rebuild/p4-lead-output-folder-empty` | L915 | merged | the cold render refuses an output folder that is not empty |
+| L917 | #917 | 4 | `rebuild/p4-lead-template-link-test` | L916 | merged | a test shows Template writes no symbolic link the template rendered |
+| L918 | #918 | 4 | `rebuild/p4-lead-values-shell-include-test` | L917 | merged | shell and include values render as typed and run nothing, and no unit test pins the escape |
+| L920 | #920 | 4 | `rebuild/p4-lead-git-ssh-over-repo-ssh-command` | L918 | merged | git uses GIT_SSH, a wrapper, not the checkout's core.sshCommand |
+| L921 | #921 | 4 | `rebuild/p4-lead-push-no-local-remote` | L920 | merged | a push reaches no repository on this machine and no submodule |
+| L922 | #922 | 4 | `rebuild/p4-lead-submodule-config-overrides` | L921 | merged | no git runs a filter or command a submodule's own config names |
+| L923 | #923 | 4 | `rebuild/p4-lead-plugin-stopped-stderr` | L922 | merged | a credential plugin that stops says what it last wrote to stderr |
+| L924 | #924 | 4 | `rebuild/p4-lead-plugin-version-quoted` | L923 | merged | a plugin's odd protocol version reads as "another version" |
+| L925 | #925 | 4 | `rebuild/p4-lead-plugin-raw-kind-secret` | L924 | merged | an error kind holding a known secret is not shown |
+| L926 | #926 | 4 | `rebuild/p4-lead-clone-max-files` | L925 | merged | a clone of many small files stops at 100,000 entries |
+| L927 | #927 | 4 | `rebuild/p4-lead-ref-lookup-deadline` | L926 | merged | a ref lookup gives up on a silent remote after a minute |
+| L928 | #928 | 4 | `rebuild/p4-lead-clone-poll-test` | L927 | merged | a test pins the clone's size measure to one each second |
+| L929 | #929 | 4 | `rebuild/p4-lead-plugin-stderr-secret-cut` | L928 | merged | a stopped plugin's quote shows no part of a secret it knows |
+| L930 | #930 | 4 | `rebuild/p4-lead-gitlink-populated` | L929 | merged | git runs in a clone that holds an empty nested repository |
+| L994 | #994 | 4 | `rebuild/p4-lead-gitlink-conflict-count` | `rebuild/main` | merged | a gitlink in a merge conflict counts once toward MAX_GITLINKS, tested |
+| L995 | #995 | 4 | `rebuild/p4-lead-gitlink-no-git-no-spawn` | L994 | merged | no git runs to ask about a gitlink with no .git |
+| L996 | #996 | 4 | `rebuild/p4-lead-gitlink-pool` | L995 | merged | gitSpawnEnvIn reads a level's gitlinks 16 at once |
+| 4u | #931 | 4 | `rebuild/p4-lead-git-folder-links` | L996 | merged | refuse a write a link leads into a repository's .git (row 4u) |
+| L932 | #932 | 4 | `rebuild/p4-lead-url-redaction-cases` | 4u | merged | a template-url refusal's redaction, with a `@` in the password or the query |
+| L933 | #933 | 4 | `rebuild/p4-lead-clone-link-folder-case` | L932 | merged | a clone's measure counts a link to a folder as itself, tested |
+| L934 | #934 | 4 | `rebuild/p4-lead-clone-entries-cleanup` | L933 | merged | the 100,000-entry clone test removes its own files |
+| L935 | #935 | 4 | `rebuild/p4-lead-stderr-cut-no-newline` | L934 | merged | a cut standard error with no line break is quoted not at all, tested |
+| 4l1 | #937 | 4 | `rebuild/p4-fake-oneof-token` | L935 | merged | the fake credential provider reads a token from the filled field of a oneOf group |
+| 4l2 | #938 | 4 | `rebuild/p4-auth-view-oneof-labels` | 4l1 | merged | the auth view names each field of a oneOf group by its label |
+| 4l3 | #939 | 4 | `rebuild/p4-auth-view-role-scope` | 4l2 | merged | the auth view names a role a login lacks with its scope |
+| 4l4 | #940 | 4 | `rebuild/p4-azure-auth` | 4l3 | merged | AzureAuth's contract: its props, its request for the azure provider, identity outputs and instruction |
+| 4l5 | #941 | 4 | `rebuild/p4-azure-auth-fake` | 4l4 | merged | AzureAuth against the fake Azure provider: sign-in, detection, filling, targets |
+| 4l6 | #942 | 4 | `rebuild/p4-azure-auth-testdata` | 4l5 | merged | AzureAuth's testdata through runbooks test, against the fake Azure provider |
+| 4l7 | #943 | 4 | `rebuild/p4-azure-auth-docs` | 4l6 | merged | AzureAuth's docs page: Filling, "A source must run", identity outputs, and what changed |
+| 4l8 | #944 | 4 | `rebuild/p4-azure-auth-e2e` | 4l7 | merged | AzureAuth in the window, end to end, against the fake Azure provider |
+| 4l9 | #945 | 4 | `rebuild/p4-azure-auth-title-count` | 4l8 | merged | the baseline's required-title change counts AzureAuth |
+| 4q1 | #946 | 4 | `rebuild/p4-show-condition-contract` | 4l9 | merged | a show condition in the block contract |
+| 4q2 | #947 | 4 | `rebuild/p4-show-condition-parser` | 4q1 | merged | the parser reads show conditions, checked with no wait |
+| 4q3 | #948 | 4 | `rebuild/p4-show-condition-engine` | 4q2 | merged | the engine hides a block while its show condition doesn't hold |
+| 4q4 | #949 | 4 | `rebuild/p4-summary-hidden` | 4q3 | merged | a block's summary says by id whether it is hidden |
+| 4q5 | #950 | 4 | `rebuild/p4-test-cli-hidden` | 4q4 | merged | runbooks test runs no hidden task, and says why it is hidden |
+| 4q6 | #951 | 4 | `rebuild/p4-window-hidden` | 4q5 | merged | the window hides a block while the engine does, and says its condition in instruction mode |
+| 4q7 | #952 | 4 | `rebuild/p4-show-when` | 4q6 | merged | ShowWhen, a display block that shows its content by another block's output |
+| 4q8 | #953 | 4 | `rebuild/p4-window-reread-on-hide` | 4q7 | merged | the window reads a block again when it hides or shows |
+| 4q9 | #954 | 4 | `rebuild/p4-show-when-e2e` | 4q8 | merged | ShowWhen and showWhenBlock in the window, end to end, and on the task docs |
+| 4q10 | #955 | 4 | `rebuild/p4-drop-old-show-when` | 4q9 | merged | drop the core's unused copy of today's showWhenBlock module |
+| L956 | #956 | 4 | `rebuild/p4-lead-no-cross-block-imports` | 4q10 | merged | a block's folder loads no other block's folder, checked |
+| L957 | #957 | 4 | `rebuild/p4-lead-cross-block-type-imports` | L956 | merged | the cross-block check refuses a type imported from another block |
+| L958 | #958 | 4 | `rebuild/p4-azure-auth-no-ambient-oidc` | L957 | merged | no run gets a federated Azure token from the machine's environment |
+| L959 | #959 | 4 | `rebuild/p4-lead-dangling-link-into-git` | L958 | merged | a dangling link into .git is refused, its links followed as the kernel follows them |
+| L960 | #960 | 4 | `rebuild/p4-show-when-docs-changes` | L959 | merged | ShowWhen's docs name three more changes from earlier versions |
+| L961 | #961 | 4 | `rebuild/p4-show-condition-error-at-output` | L960 | merged | a show condition's error lands at the prop that reads the output |
+| L962 | #962 | 4 | `rebuild/p4-test-cli-hidden-more-tests` | L961 | merged | runbooks test's hidden steps: three more tests |
+| L963 | #963 | 4 | `rebuild/p4-show-condition-naming-linear` | L962 | merged | finding the prop that names a show condition's block is linear in its text |
+| 4j1 | #964 | 4 | `rebuild/p4-baseline-pr-blocks-name-repository` | L963 | merged | baseline: the pull request blocks in the fixtures name their repository |
+| 4j2 | #965 | 4 | `rebuild/p4-lead-fake-canonical-path-kernel-walk` | 4j1 | merged | the test FileSystem's canonicalPath walks links as the kernel does, and fails on a cycle |
+| 4j3 | #966 | 4 | `rebuild/p4-engine-git-clients-entry-points` | 4j2 | merged | give the engine git and the GitHub and GitLab clients, at both entry points |
+| 4j4 | #967 | 4 | `rebuild/p4-push-deadline-silent-remote` | 4j3 | merged | a push stops after 10 minutes |
+| 4j5 | #968 | 4 | `rebuild/p4-contract-task-labels-from-props` | 4j4 | merged | contract change: a task's words for its run may come from its props |
+| 4j6 | #969 | 4 | `rebuild/p4-pr-domain-no-node-path` | 4j5 | merged | the domain's pull request steps load no node:path, so a block can run them |
+| 4j7 | #970 | 4 | `rebuild/p4-required-message-names-label` | 4j6 | merged | a required field's message names the field by its label |
+| 4j8 | #971 | 4 | `rebuild/p4-contract-multiline-field` | 4j7 | merged | contract change: a string field may be multiline, drawn as a box of several lines |
+| L936 | #936 | 4 | `rebuild/ci-concurrency` | `rebuild/main` | merged | a pull request's newer head cancels the CI run of the one before |
+| 4j9 | #972 | 4 | `rebuild/p4-git-pull-request-block` | `rebuild/main` | ready | <GitPullRequest> (task): commit, push and open a pull or merge request from a named repository |
+| 4j10 | #973 | 4 | `rebuild/p4-pr-aliases` | 4j9 | ready | GitHubPullRequest and GitLabMergeRequest: GitPullRequest with its provider locked (row 4n) |
+| 4j11 | #974 | 4 | `rebuild/p4-git-pull-request-docs` | 4j10 | ready | GitPullRequest's docs page, with its aliases and what changed |
+| 4j12 | #975 | 4 | `rebuild/p4-git-pull-request-e2e` | 4j11 | ready | e2e/git-pull-request.spec.ts: GitPullRequest opens a pull request in the window, and adds a commit to it |
+| 4j13 | #976 | 4 | `rebuild/p4-pr-description-multiline` | 4j12 | ready | GitPullRequest's description is a box of several lines |
+| 4j14 | #977 | 4 | `rebuild/p4-pr-docs-show-when-block` | 4j13 | ready | GitPullRequest's docs list showWhenBlock, which it takes as every task does |
+| 4j15 | #978 | 4 | `rebuild/p4-pr-templated-branch-name` | 4j14 | ready | a prefilledBranchName that reads other values is the form's to refuse, not git's |
+| 4m1 | #979 | 4 | `rebuild/p4-device-flow-answers` | 4j15 | ready | a device flow's refusal and expiry are answers, not errors (API audit B2) |
+| 4m2 | #980 | 4 | `rebuild/p4-github-endpoints-apart` | 4m1 | ready | the GitHub client names a host's web origin and API base apart (API audit B5) |
+| 4m3 | #981 | 4 | `rebuild/p4-in-process-providers` | 4m2 | ready | an entry point serves a credential provider in process beside its plugins (lead's R1 for GitAuth) |
+| 4m4 | #982 | 4 | `rebuild/p4-engine-git-credential` | 4m3 | ready | the engine hands a task the git credential its gitAuthId names (lead's R2 for GitAuth) |
+| 4m5 | #983 | 4 | `rebuild/p4-gitlab-client-resolver` | 4m4 | ready | the GitLab client reaches an instance through a resolver a test can replace |
+| 4m6 | #984 | 4 | `rebuild/p4-git-auth-vocabulary` | 4m5 | ready | GitAuth's request vocabulary, shared by the block and its provider |
+| 4m7 | #985 | 4 | `rebuild/p4-lone-target-chosen` | 4m6 | ready | the engine chooses a before-sign-in level's lone target itself (lead's R3 for GitAuth) |
+| 4m8 | #986 | 4 | `rebuild/p4-contract-suite-no-pin-mismatch` | 4m7 | ready | the contract suite takes a provider with no pinMismatch scenario (lead's R4 for GitAuth) |
+| 4m9 | #987 | 4 | `rebuild/p4-git-auth-block` | 4m8 | ready | GitAuth's contract, with GitHubAuth and GitLabAuth as aliases (rows 4m, 4n) |
+| 4m10 | #988 | 4 | `rebuild/p4-git-provider-in-process` | 4m9 | ready | GitAuth's in-process git provider, checked by the contract suite over stand-ins |
+| 4m11 | #989 | 4 | `rebuild/p4-entry-points-git-provider` | 4m10 | ready | the app, runbooks test and runbooks mcp serve GitAuth's git provider in process |
+| 4m12 | #990 | 4 | `rebuild/p4-git-auth-filled-host` | 4m11 | ready | GitAuth checks a host or instance URL its props fill once filled |
+| 4m13 | #991 | 4 | `rebuild/p4-git-login-naming` | 4m12 | ready | the git provider names a login its host names nobody for by where its token came from |
+| 4m14 | #992 | 4 | `rebuild/p4-git-auth-docs` | 4m13 | ready | GitAuth's docs page |
+| 4m15 | #993 | 4 | `rebuild/p4-git-auth-e2e` | 4m14 | ready | GitAuth's e2e spec |
+| 4x1 | #997 | 4 | `rebuild/p4-lead-embedded-repos-doc` | 4m15 | ready | detectEmbeddedRepos' doc comment sits on detectEmbeddedRepos |
+| 4x2 | #998 | 4 | `rebuild/p4-lead-resolve-clone-paths-gone` | 4x1 | ready | resolveClonePaths is gone |
+| 4x3 | #999 | 4 | `rebuild/p4-lead-git-auth-is-template` | 4x2 | ready | GitAuth tells a prop that reads a value as core does |
+| 4j2a | #1000 | 4 | `rebuild/p4-pr-docs-values` | 4x3 | ready | GitPullRequest's docs: values in the title and description, when an empty Branch Name opens another request, and the files disclosure that went |
+| 4j2b | #1001 | 4 | `rebuild/p4-pr-run-again-message` | 4j2a | ready | a run with nothing new under a new branch says to run the block again, not to use Git Push |
+| 4j2c | #1002 | 4 | `rebuild/p4-pr-e2e-loopback` | 4j2b | ready | e2e/git-pull-request.spec.ts: the stand-in on 127.0.0.1 only, the GitLab test's git isolated, and the token looked for everywhere |
+| 4j2d | #1003 | 4 | `rebuild/p4-git-client-branch-queries` | 4j2c | ready | GitClient asks git for origin's default branch and whether a local branch exists |
+| 4j2e | #1004 | 4 | `rebuild/p4-pr-queries-through-git-client` | 4j2d | ready | GitPullRequest asks git about its repository through GitClient, so no git it runs gets the run's token |
+| 4j2f | #1005 | 4 | `rebuild/p4-pr-422-and-base-tests` | 4j2e | ready | GitPullRequest's tests: another 422 fails the run, and a bad base branch is refused |
+| 4j2g | #1006 | 4 | `rebuild/p4-pr-other-provider-login` | 4j2f | ready | GitPullRequest refuses a login gitAuthId names for another provider, not falling back to the run's token |
+| 4x4 | #1007 | 4 | `rebuild/p4-lead-resolve-head-no-diagnostic` | 4j2g | ready | resolveHead reads an unborn HEAD with no diagnostic turned off |
+| 4x5 | #1008 | 4 | `rebuild/p4-lead-clone-template-docs` | 4x4 | ready | GitClone's and Template's docs no longer say what isn't so |
+| 4z1 | #1026 | 4 | `rebuild/p4-git-auth-two-blocks-test` | 4x5 | ready | a task gets the git credential of the block it names, of two (review of #982) |
+| 4z2 | #1027 | 4 | `rebuild/p4-git-auth-glab-http` | 4z1 | ready | glab's token goes over plain http only where glab itself uses http (review of #988) |
+| 4z3 | #1028 | 4 | `rebuild/p4-git-auth-poll-floor` | 4z2 | ready | the device flow polls no faster than every 5 seconds, and waits 15 minutes at most (review of #988) |
+| 4z4 | #1029 | 4 | `rebuild/p4-git-auth-quoted-answer` | 4z3 | ready | a host's answer reaches the person only without the token it was sent (review of #988) |
+| 4z5 | #1030 | 4 | `rebuild/p4-git-auth-github-variable-name` | 4z4 | ready | a test that a GitHub variable's login is named by its variable (review of #991, N1) |
+| 4z6 | #1031 | 4 | `rebuild/p4-contract-pin-requirement-cases` | 4z5 | ready | the contract suite's pin and requirement cases are account cases, registered only when given (review of #986, R4) |
+| 4z7 | #1032 | 4 | `rebuild/p4-github-empty-access-token-test` | 4z6 | ready | a test that an empty access_token is no device flow grant (review of #979, B2b) |
+| 4z8 | #1033 | 4 | `rebuild/p4-git-auth-docs-changes` | 4z7 | ready | GitAuth's docs list the configuration errors, expiry, env_prefix and GitClone changes (review of #992) |
+| 4z9 | #1034 | 4 | `rebuild/p4-git-auth-default-tab` | 4z8 | ready | a defaultTab that names no method is a configuration error (review of #987) |
+| 4z10 | #1035 | 4 | `rebuild/p4-git-auth-detect-no-leak` | 4z9 | ready | the detect e2e test finds no detected token in a message, the page, main's output or the user data folder (review of #993) |
+| 4z2a | #1039 | 4 | `rebuild/p4-credential-method-tab` | 4z10 | ready | a credential block's defaultTab check is core's methodTab, which GitAuth uses |
+| 4z2b | #1040 | 4 | `rebuild/p4-aws-auth-default-tab` | 4z2a | ready | AwsAuth's defaultTab that names no tab is a configuration error, as GitAuth's is |
+| 4z2c | #1041 | 4 | `rebuild/p4-google-auth-default-tab` | 4z2b | ready | GoogleAuth's defaultTab that names no tab is a configuration error, as GitAuth's is |
+| 4z2d | #1042 | 4 | `rebuild/p4-azure-auth-default-tab` | 4z2c | ready | AzureAuth's defaultTab that names no tab is a configuration error, as GitAuth's is |
+| 4z2e | #1043 | 4 | `rebuild/p4-clone-paths-doc-comment` | 4z2d | ready | ResolvedClonePaths' doc comment goes with it (review of #998) |
+| 4z2f | #1044 | 4 | `rebuild/p4-git-auth-instance-url-unclosed-test` | 4z2e | ready | a test that an instanceUrl with an unclosed {{ is checked as written (review of #999) |
+| 4z2g | #1045 | 4 | `rebuild/p4-git-auth-device-flow-bounds` | 4z2f | ready | the device flow ends at its deadline whatever numbers the host sends (review of #1028) |
+| 4z2h | #1046 | 4 | `rebuild/p4-git-auth-quoted-controls` | 4z2g | ready | a host's quoted answer holds no control character a terminal acts on (review of #1029) |
+| 4z2i | #1047 | 4 | `rebuild/p4-git-clone-no-forge-token-vars` | 4z2h | ready | GitClone gives git no forge token variable, so a credential helper can't send a run's token to a host it isn't for |
+| 4z2j | #1048 | 4 | `rebuild/p4-git-pr-branch-query-fails-test` | 4z2i | ready | test that GitPullRequest says it could not ask git when asking for the branch to replace fails |
+| 4z2k | #1049 | 4 | `rebuild/p4-git-pr-gitauth-host-message` | 4z2j | ready | GitPullRequest says to name a login for origin's host in gitAuthId when the one it names is for another host |
+| 4h3a | #1059 | 4 | `rebuild/p4-git-auth-quoted-bare-compare` | 4z2k | ready | a token a host splits with a space, a line break or a zero-width character is still hidden (review of #1046) |
+| 4h1 | #1009 | 4 | `rebuild/p4-fence-text-prop` | 4h3a | ready | contract change: a block may take the last code fence in its children as a text prop |
+| 4h2 | #1010 | 4 | `rebuild/p4-preview-contract` | 4h1 | ready | contract change: a display or task block may name a file it shows rendered before a run |
+| 4h3 | #1011 | 4 | `rebuild/p4-chooser-written-true` | 4h2 | ready | contract change: a chooser may read whether a boolean prop is written true |
+| 4h4 | #1012 | 4 | `rebuild/p4-wasm-folder-per-entry` | 4h3 | ready | load the boilerplate WASM from the folder each entry point names |
+| 4h5 | #1013 | 4 | `rebuild/p4-preview-after-trust` | 4h4 | ready | contract change: the engine renders a block's preview after trust, within its bounds |
+| 4h6 | #1014 | 4 | `rebuild/p4-view-gets-preview` | 4h5 | ready | contract change: a block's own view gets the preview the engine sent it |
+| 4h7 | #1015 | 4 | `rebuild/p4-wasm-worker-thread` | 4h6 | ready | render a single template in a worker thread the runtime owns, so a time limit can stop it |
+| 4h8 | #1016 | 4 | `rebuild/p4-preview-limit-not-start` | 4h7 | ready | contract change: a preview's time limit counts its template's render, not the renderer's start |
+| 4h9 | #1017 | 4 | `rebuild/p4-template-helpers-blocks-core` | 4h8 | ready | contract change: what a template reads of a run, and a failure without its values, move to blocks-core |
+| 4h10 | #1018 | 4 | `rebuild/p4-view-blockers` | 4h9 | ready | contract change: a block's own view draws what something of its own waits for as the frame does |
+| 4h11 | #1019 | 4 | `rebuild/p4-instruction-draws-preview` | 4h10 | ready | contract change: instruction mode draws a task's preview above its instruction |
+| 4h12 | #1020 | 4 | `rebuild/p4-preview-waits-trust` | 4h11 | ready | contract change: a block that previews a file waits for trust, and the trust prompt asks for it |
+| 4h13 | #1021 | 4 | `rebuild/p4-instruction-view-previewed` | 4h12 | ready | contract change: a task's instruction is told whether its preview is drawn above it |
+| 4h14 | #1022 | 4 | `rebuild/p4-preview-limit-in-permit` | 4h13 | ready | a preview's time limit runs once its render has the worker, so one queued behind another's is not cut |
+| 4h15 | #1023 | 4 | `rebuild/p4-template-inline-block` | 4h14 | ready | <TemplateInline>, a display that shows its template rendered, or with generateFile a task whose Generate writes it (row 4h) |
+| 4h16 | #1024 | 4 | `rebuild/p4-template-inline-e2e` | 4h15 | ready | TemplateInline's e2e spec: rendered once trusted, again as values change, written only on Generate (row 4h) |
+| 4h2a | #1050 | 4 | `rebuild/p4-template-inline-stopped-go` | 4h16 | ready | a render that stops the WASM's Go fails, and the next renders in a fresh worker (review of #1015) |
+| 4h2b | #1051 | 4 | `rebuild/p4-template-inline-worker-cut` | 4h2a | ready | a preview's text crosses from the WASM's worker cut to the preview's bound, with its whole length (review of #1015) |
+| 4h2c | #1052 | 4 | `rebuild/p4-preview-misconfigured-test` | 4h2b | ready | a test that a block whose configuration is wrong gets no preview (review of #1013) |
+| 4h2d | #1053 | 4 | `rebuild/p4-preview-exact-bound-test` | 4h2c | ready | a test that a preview's text of exactly the bound shows whole, with no cut (review of #1013) |
+| 4h2e | #1054 | 4 | `rebuild/p4-contract-view-instruction-mode` | 4h2d | ready | contract change: a block's own view is told whether the window is in instruction mode (review of #1023) |
+| 4h2f | #1055 | 4 | `rebuild/p4-template-inline-instruction-mode` | 4h2e | ready | in instruction mode, TemplateInline's display gives its template, and asks for no trust it can't get (review of #1023) |
+| 4h2g | #1056 | 4 | `rebuild/p4-template-inline-redacted-paths` | 4h2f | ready | a refused file's path shows the values that fill it redacted (review of #1023) |
+| 4h2h | #1057 | 4 | `rebuild/p4-template-inline-docs-outputs` | 4h2g | ready | TemplateInline's docs say the template reads only the outputs it names (review of #1023) |
+| 4h2i | #1058 | 4 | `rebuild/p4-template-inline-view-limits` | 4h2h | ready | TemplateInline's view states the engine's limits, a template's in characters (review of #1023) |
+| 4h3b | #1060 | 4 | `rebuild/p4-template-redacted-paths` | 4h2i | ready | Template's refusals show a rendered file's path with the values that fill it redacted, as TemplateInline's do (review of #1056) |
+| 4h4a | #1063 | 4 | `rebuild/p4-display-as-written` | 4h3b | ready | contract change: a display block may keep props as written, so its view gets them unfilled (#1055's e2e at b27d28ea) |
+| 4h4b | #1064 | 4 | `rebuild/p4-template-inline-template-as-written` | 4h4a | ready | TemplateInline's display keeps its template as written, so instruction mode before trust shows it unfilled (#1055's e2e at b27d28ea) |
+| T1-1 | #1065 | 4 | `rebuild/t1-runs-output-costs-same-however` | 4h4b | ready | a run's output costs the same however many blocks a session has |
+| T1-2 | #1066 | 4 | `rebuild/t1-sessions-events-runs-log-are` | T1-1 | ready | a session's events and each run's log are bounded in characters |
+| T1-3 | #1067 | 4 | `rebuild/t1-call-after-plugin-stopped-while` | T1-2 | ready | the call after a plugin stopped while idle starts a fresh one |
+| T1-4 | #1068 | 4 | `rebuild/t1-event-stream-asked-for-after` | T1-3 | ready | an event stream asked for after SessionClosed ends at once |
+| T1-5 | #1069 | 4 | `rebuild/t1-github-gitlab-request-cancelled-timed` | T1-4 | ready | a GitHub or GitLab request is cancelled, timed and size-bounded |
+| T1-6 | #1070 | 4 | `rebuild/t1-reader-finds-agent-endpoint-files` | T1-5 | ready | a reader finds the agent endpoint files whole or not at all |
+| T1-7 | #1071 | 4 | `rebuild/t1-authors-style-cant-cover-block` | T1-6 | in review (draft) | an author's style can't cover a block or hide one |
+| T1-8 | #1072 | 4 | `rebuild/t1-runbooks-test-gives-error-block` | T1-7 | ready | runbooks test gives the error of a block the engine misconfigures |
+| T1-9 | #1073 | 4 | `rebuild/t1-forges-refusal-quoted-short-list` | T1-8 | ready | a forge's refusal is quoted short, and a list holds 64 MiB at most |
+| T1-10 | #1074 | 4 | `rebuild/t1-details-element-holds-block-draws` | T1-9 | ready | a details element that holds a block draws open |
+| T1-11 | #1075 | 4 | `rebuild/t1-forms-fields-fail-with-problem` | T1-10 | ready | a form's fields fail with each problem, placed where it is |
+| T1-12 | #1076 | 4 | `rebuild/t1-problem-boilerplateyml-error-line` | T1-11 | ready | each problem in a boilerplate.yml is an error at its line |
+| T1-13 | #1077 | 4 | `rebuild/t1-bad-pattern-runbooktestyml-fails-line` | T1-12 | ready | a bad pattern in runbook_test.yml fails at its line, before a run |
+| T1-14 | #1078 | 4 | `rebuild/t1-runbooks-wizard-refused-flag-cli` | T1-13 | ready | runbooks --wizard is refused as a flag the CLI does not have |
+| T1-15 | #1079 | 4 | `rebuild/t1-refused-command-lines-json-report` | T1-14 | ready | a refused command line's json report names its command and flag |
+| T1-16 | #1080 | 4 | `rebuild/t1-runbooksmaxparallel-below-1-refused-maxparallel` | T1-15 | ready | RUNBOOKS_MAX_PARALLEL below 1 is refused, as --max-parallel is |
+| T1-17 | #1081 | 4 | `rebuild/t1-every-registered-block-checked-for` | T1-16 | in review (draft) | every registered block is checked for docs, testdata and fixtures |
+| T1-18 | #1082 | 4 | `rebuild/t1-block-any-class-may-have` | T1-17 | ready | a block of any class may have a view without failing a test |
+| T1-19 | #1083 | 4 | `rebuild/t1-test-pins-runbooks-test-never` | T1-18 | ready | a test pins that runbooks test never reads a sensitive output |
+| T1-20 | #1084 | 4 | `rebuild/t1-test-pins-test-files-pattern` | T1-19 | ready | a test pins that a test file's pattern takes no flags |
+| T1-21 | #1085 | 4 | `rebuild/t1-test-pins-child-waits-for` | T1-20 | ready | a test pins that a child waits for a reader 8 MB behind |
+| T1-22 | #1086 | 4 | `rebuild/t1-test-pins-folders-dotfiles-are` | T1-21 | ready | a test pins that a folder's dotfiles are in the trust hash |
+| T1-23 | #1087 | 4 | `rebuild/t1-tests-click-fold-trust-reload` | T1-22 | ready | tests click the fold, trust and Reload script buttons |
+| T1-24 | #1088 | 4 | `rebuild/t1-credentials-kinds-timings-requirements-are` | T1-23 | ready | a credential's kinds, timings and requirements are the wire's |
+| T1-25 | #1089 | 4 | `rebuild/t1-core-block-code-may-load` | T1-24 | in review (draft) | core and block code may load only modules named as doing no I/O |
+| T1-26 | #1090 | 4 | `rebuild/t1-handwritten-usememo-usecallback-memo-fails` | T1-25 | ready | a hand-written useMemo, useCallback or memo fails the lint |
+| T1-27 | #1091 | 4 | `rebuild/t1-jsonparse-url-regexp-bigint-die` | T1-26 | in review (draft) | JSON.parse, URL, RegExp, BigInt or die in block code fails lint |
+| T1-28 | #1092 | 4 | `rebuild/t1-drop-aws-google-executor-logger` | T1-27 | ready | drop the AWS, Google, executor and logger code nothing runs |
+| T1-29 | #1093 | 4 | `rebuild/t1-drop-unused-exports-old-runbookoutput` | T1-28 | ready | drop the unused exports and the old RUNBOOK_OUTPUT parser |
+| T1-30 | #1094 | 4 | `rebuild/t1-import-graph-reads-file-starts` | T1-29 | ready | the import graph reads a file that starts with a #! line |
+| T1-31 | #1095 | 4 | `rebuild/t1-windows-stores-failure-lines-have` | T1-30 | ready | the window's stores and failure lines each have one owner |
+| T1-32 | #1096 | 4 | `rebuild/t1-templates-references-are-read-go` | T1-31 | ready | a template's references are read as Go reads its actions |
+| T1-33 | #1097 | 4 | `rebuild/t1-five-small-duplicates-have-owner` | T1-32 | in review (draft) | five small duplicates each have one owner |
+| T1-34 | #1098 | 4 | `rebuild/t1-just-list-says-appdev-runs` | T1-33 | ready | just --list says app-dev runs under the window's CSP |
+| T1-35 | #1099 | 4 | `rebuild/t1-forms-submit-state-value-two` | T1-34 | ready | a form's submit state is one value, not two sets that disagree |
+| T1-36 | #1100 | 4 | `rebuild/t1-sessions-close-state-so-closed` | T1-35 | ready | a session's close is one state, so closed always means closing |
+| T1-37 | #1101 | 4 | `rebuild/t1-session-chosen-only-while-trusted` | T1-36 | ready | a session is chosen only while trusted, by its trust's type |
+| T1-38 | #1102 | 4 | `rebuild/t1-blocked-status-refusal-names-least` | T1-37 | ready | a Blocked status or refusal names at least one blocker |
+| T1-39 | #1103 | 4 | `rebuild/t1-taskinput-has-own-doc-comment` | T1-38 | ready | taskInput has its own doc comment, and no cast goes unexplained |
+| T1-40 | #1104 | 4 | `rebuild/t1-runbooks-open-says-how-open` | T1-39 | ready | runbooks open says how to open a runbook, not when it lands |
+| T1-41 | #1105 | 4 | `rebuild/t1-apps-engine-fails-signin-with` | T1-40 | ready | the app's engine fails sign-in with core's no-provider layer |
+| T1-42 | #1106 | 4 | `rebuild/t1-servepage-names-only-pages-files` | T1-41 | ready | servePage names only the page's files; the engine's is its own |
+| T1-43 | #1107 | 4 | `rebuild/t1-runbook-assets-url-scheme-cores` | T1-42 | ready | a runbook asset's URL scheme is core's alone, the app's included |
+| T1-44 | #1108 | 4 | `rebuild/t1-reference-page-documents-clis-flags` | T1-43 | ready | a reference page documents the CLI's flags, reports and exits |
+| T1f1 | #1110 | 4 | `rebuild/t1f-window-test-any-order` | T1-44 | ready | the window collector test gives one result in any order |
+| T1f2 | #1111 | 4 | `rebuild/t1f-cli-reference-validate-open` | T1f1 | ready | the CLI reference says what validate misses and that open isn't built |
+| T1f3 | #1117 | 4 | `rebuild/t1f-github-path-names` | T1f2 | ready | GitHub's client builds request paths from GitHub names only |
+| T1f4 | #1118 | 4 | `rebuild/t1f-style-pushed-block-scroll` | T1f3 | in review (draft) | a block the author's markup pushes past the body's edge can be scrolled to, and the docs list the style kept (#1071's fix) |
+| T1f5 | #1119 | 4 | `rebuild/t1f-lint-import-meta` | T1f4 | in review (draft) | the lint keeps `import.meta` out of the core and the blocks, and pins each denied global (#1089's fix) |
+| T1f6 | #1120 | 4 | `rebuild/t1f-lint-throwing-pins` | T1f5 | in review (draft) | the lint test pins each throwing global and JSON.parse in every form (#1091's fix) |
+| T1f7 | #1121 | 4 | `rebuild/t1f-not-driven-fixtures` | T1f6 | in review (draft) | NOT_DRIVEN names each fixture of its blocks, and which spec opens it (#1081's fix) |
+| T1f8 | #1122 | 4 | `rebuild/t1f-credential-actions-exhaustive` | T1f7 | in review (draft) | a credential action added later fails the build until it is sorted (#1097's fix) |
+| T1n1 | #1123 | 4 | `rebuild/t1n-template-inline-git-redacted` | T1f8 | in review (draft) | TemplateInline's `.git` refusal names the part a value fills `<redacted>` |
+| T1n2 | #1124 | 4 | `rebuild/t1n-sensitive-path-redacted-tests` | T1n1 | in review (draft) | a test holds a refused path a sensitive output fills redacted, in Template and TemplateInline |
+| T1n3 | #1125 | 4 | `rebuild/t1n-token-echo-ignorables` | T1n2 | in review (draft) | a host's answer that echoes the token split by a character drawn as nothing still hides it |
+| T1n4 | #1126 | 4 | `rebuild/t1n-invisible-characters-test` | T1n3 | in review (draft) | a test refuses an invisible format character written literally in tracked source |
+| T1n5 | #1127 | 4 | `rebuild/t1n-as-written-not-markdown` | T1n4 | in review (draft) | a display that previews names the props it keeps as written, none of them markdown |
+| T1n6 | #1128 | 4 | `rebuild/t1n-test-durations-monotonic` | T1n5 | in review (draft) | `runbooks test` times durations and step limits by the monotonic clock |
+| T1n7 | #1129 | 4 | `rebuild/t1n-forge-status-line` | T1n6 | in review (draft) | a forge's refusal with no body says its status, `502 Bad Gateway` or `502` |
+| T1n8 | #1130 | 4 | `rebuild/t1n-cut-text-whole-characters` | T1n7 | in review (draft) | no cut of text a person reads leaves half a character (`cutText`) |
+| T1n9 | #1131 | 4 | `rebuild/t1n-oom-test-time-limit` | T1n8 | in review (draft) | the out-of-memory render test fails for its memory on a slow runner |
+| L1062 | #1062 | 4 | `rebuild/ci-stack-tip` | `rebuild/main` | ready | CI tests only a stack's tip, and the tip cancels the runs below it |
+| CI2a | #1112 | 4 | `rebuild/ci-summary-test` | L1062 | ready | a test runs CI Summary's script from test.yml under each case |
+| CI2b | #1113 | 4 | `rebuild/ci-stack-tip-pins` | CI2a | ready | tests pin stack-tip's fork field, its sha's anchors and a run's own head |
+| CI2c | #1114 | 4 | `rebuild/ci-gate-timeouts` | CI2b | ready | the gate jobs fail after 5 minutes rather than hold the tests |
+| CI2d | #1116 | 4 | `rebuild/ci-summary-success-only` | CI2c | ready | CI Summary fails a tested run that skipped a test job |
 | 4o | none | 4 | `rebuild/p4-auth-id-aliases` | none | planned | 4.4: the `*AuthId` aliases for `envFrom`, with their warning |
-| 4p | none | 4 | `rebuild/p4-service-fixes` | none | planned | 4.6: the API audit's service fixes: OAuth terminal states as values, host apart from origin, one shape for the GitHub and GitLab clients, `stat` error mapping |
-| 4q | none | 4 | `rebuild/p4-show-when` | none | planned | `<ShowWhen>`, which came from `main` after the plan (#564) and which the baseline keeps as a display stand-in (#585): not among the plan's 13 blocks, so the phase 6 gate needs it built or ruled out |
-| 4s | none | 4 | `rebuild/look-wip` | 4f5 | building | the look, ported now (the human, 2026-11-29): today's UI kit as `packages/ui` with its theme, `just look` (one runbook in today's app and the rebuilt one, side by side), the window and frame, and the built blocks restyled, Iframe's and Prerequisites' too. From here each block PR shows its pairs, and matching today's is part of its Done when. What needs the protocol (per-block icons and accents, a run's results in a view) is listed, not built |
-| 4t | none | 4 | `rebuild/review14-fixes-wip` | the top | building | runbooks-14's whole-branch review of `rebuild/main` at ea085423, 48 findings (the human: a sixth agent, "cycle through them", Tier 1 first): T1-a to T1-k one commit each; T1-f landed in #836 (`inlineCode`); Tier 2 after, in the review's order. GitClone then spawns with T1-b's `gitSpawnEnvIn` |
-| 4u | none | 4 | none | none | planned | a cloned repository's own symlink can lead a run's write into its `.git` (`repo/x -> .git/config`): `gitFolderPart` on the path once its links resolve, before the first block that writes into a repository's tree or commits (runbooks-reviewer on #831) |
+| 4p | none | 4 | `rebuild/p4-service-fixes` | none | planned | 4.6: the API audit's service fixes left: one shape for the GitHub and GitLab clients, `stat` error mapping. OAuth terminal states as values (#979) and a host's web origin apart from its API base (#980) are in row 4m |
 | 4v | none | 4 | none | none | planned | a task's view gets its run's results, a failed run's too (Prerequisites' R1: per-tool marks and result lines), a shown prop's nested fields as markdown (R2), and per-status run labels, such as Check again (R4, GitClone's R7) |
 | 4w | none | 4 | none | none | planned | a reload keeps a block by `keepKeyOf`, which compares its own props whole, so an edit to its own title alone starts it over (found with #835) |
 | 97 | none | 2 | the rest of the `rebuild/main` review's fixes | none | done | every group is fixed: #590 to #644, and group 10 in #657 |
@@ -444,6 +703,7 @@ The Rust sign-in binaries, on the gruntwork-io-team/rust-base template, as GitHu
 - 2026-11-28: plugins #61 to #64 (the `[account]` fixes) and #65 (transport `PluginError::context`, which prefixes a message and keeps its data) passed review and wait on the human's merge. Then Azure's first refusal names its variable family (`ARM_` or `AZURE_`, with its prefix) and Google's `requirementNotMet` names its variable, then 0.2.2. An Azure values source's service principal and its `AZURE_CONFIG_DIR` are one login: no fallback to the copy.
 - Federated (OIDC) sign-in for all three plugins (the human's ruling 1, 2026-11-28) ships as plugins 0.3.0, after 0.2.2, all additions under protocol "1": Google `external_account` documents (workload identity federation), Azure `--federated-token` and the `ARM_` OIDC and `AZURE_FEDERATED_TOKEN_FILE` variables, AWS web identity. Its D1 to D9 are ruled as that session recommended (Other rulings). Here it needs row 100b and the CI job in Follow-ups.
 - 2026-11-29: #68 to #70 and #72 wait on the human's merge for 0.2.2; #66, #67 (AWS web identity) and #71 (Google `external_account` from a file) are drafts for 0.3.0. #774 and #775 here build the contract suite's detections that their templates are written against.
+- Later on 2026-11-29: Azure's federated sign-in is plugins #77 to #80 and #83, for 0.3.0. #82 holds #923's standard-error wording (`base.schema.json` sha256 50572e4d), which ships in 0.3.0 if it merges before #81; then one PR here changes `plugin/base.schema.json` and bumps the lock (`just check-plugin-schemas` compares bytes).
 - Crates approved by the human: serde, serde_json, thiserror, tokio, reqwest (rustls), time, typify, jsonschema and tempfile (dev), aws-config, aws-sdk-sts/sso/ssooidc/iam/account, aws-runtime, aws-types, aws-smithy-http-client, rustls, base64, subtle, libc, windows-sys. Any other direct crate is ask-first; transitive ones are vetted in the PR body.
 
 ## Work products
@@ -488,21 +748,21 @@ The Rust sign-in binaries, on the gruntwork-io-team/rust-base template, as GitHu
 | 3.3 | `BlockFrame` and the default view for each class | #663, #664, #665; #711 to #716 (the form view, row 3k6); #719 (a display block draws itself); #732 (the credential view) | merged |
 | 3.4 | The common auth view | #732 (row 3m8) | merged |
 | 3.5 | The trust prompt, listing each block's declared effects | #670 (the effects in the document), #671 (the prompt) | merged |
-| 3.6 | The MCP tools generated from the protocol, on both transports | #767 to #770, #772, #773 (row 3p) | ready |
+| 3.6 | The MCP tools generated from the protocol, on both transports | #767 to #770, #772, #773 (row 3p) | merged |
 | 3.7 | Agent run confirmation in the engine | #746 to #749 (row 3o) | merged |
-| 3.8 | Command, AwsAuth, Inputs and Admonition, end to end | #645 (values redacted), #647 (form outputs); #672 to #676 (Command in the app); #677 to #679 (the input wait, `exclusive`); #680 (decision 8 in testdata); #702 to #716 (rows 3k2b to 3k6f); #717 (3k7); #718 to #724 (rows 3l1 to 3l7); #725 to #739 (row 3m, AwsAuth); #751 to #755 (row 3s), #776 to #779 (3t), #780, #781 (3u), #761 to #766 (3w); #783 to #787 (row 3q, phase 3's Done when) | #645, #647, #672 to #680, #698 to #739, #751, #752 merged; the rest open |
+| 3.8 | Command, AwsAuth, Inputs and Admonition, end to end | #645 (values redacted), #647 (form outputs); #672 to #676 (Command in the app); #677 to #679 (the input wait, `exclusive`); #680 (decision 8 in testdata); #702 to #716 (rows 3k2b to 3k6f); #717 (3k7); #718 to #724 (rows 3l1 to 3l7); #725 to #739 (row 3m, AwsAuth); #751 to #755 (row 3s), #776 to #779 (3t), #780, #781 (3u), #761 to #766 (3w); #783 to #787 (row 3q, phase 3's Done when) | merged |
 | A.1 | The binaries' repo, with its build, signing and release | runbooks-plugins | done (that session) |
 | A.2 | The AWS binary | runbooks-plugins | released v0.1.0 |
 | A.3 | The Google binary | runbooks-plugins | released v0.1.0 |
 | A.4 | The Azure binary, wrapping `az` | runbooks-plugins | released v0.1.0 |
 | A.5 | `resources/plugins.lock`, the fetch recipe and the bump recipe | #656, #657; #662 (every pin checked against the release) | merged |
 | A.6 | The hash check before a binary starts | #572; #658 for the packaged bytes | #572, #658 merged |
-| 4.1 | The other 13 blocks, each with its docs page, tests and fixtures | rows 4a to 4m | in review: Check (ready), DirPicker, Chapter; building: Iframe, Finish |
-| 4.2 | The four aliases | row 4n | planned |
-| 4.3 | GitAuth as an in-process provider | row 4m | planned |
+| 4.1 | The other 13 blocks, each with its docs page, tests and fixtures | rows 4a to 4m | merged: Chapter, DirPicker, Check, Finish, GitClone, GoogleAuth, Iframe, Prerequisites, Template, AzureAuth, and ShowWhen (row 4q); ready: GitPullRequest (#964 to #971 merged, #972 to #978 ready), GitAuth (row 4m), TemplateInline (row 4h) |
+| 4.2 | The four aliases | #973 (row 4j), #987 (row 4m) | ready |
+| 4.3 | GitAuth as an in-process provider | row 4m (#979 to #993) | ready |
 | 4.4 | The `*AuthId` aliases for `envFrom`, with their warning | row 4o | planned |
 | 4.5 | The seven parallel shell packages | phase 5 | planned |
-| 4.6 | The service fixes the API audit lists | row 4p | planned |
+| 4.6 | The service fixes the API audit lists | #979, #980 (row 4m); row 4p | #979, #980 ready; the rest planned |
 | 6.1 | The props-table generator for the docs, and docs coverage as a loop over the registry | phase 6 | planned |
 | 6.2 | Authoring docs for `envFrom`, `$RUNBOOK_ENV`, exit code 2, non-persistent `cd` and trust | phase 6 | planned |
 | 6.3 | A migration guide and changelog entries for the nine behaviour changes | phase 6 | planned |
@@ -578,6 +838,12 @@ Other rulings, not among the 18:
 | 2026-11-29 | The lead's choices, rows 98 to 109: accepted | Choices of my own |
 | 2026-11-29 | A sixth agent fixes runbooks-14's whole-branch review ("Add a 6th agent specifically to address it's findings"), all 48 findings ("cycle through them"), Tier 1 first | row 4t |
 | 2026-11-29 | Today's look is ported now ("Port the look now"): the kit and theme first, then the built blocks restyled; every later block PR shows today's block beside the new one, and matching it is part of its Done when | row 4s |
+| 2026-11-29 | The remaining blocks are built now, one agent each ("keep going with the remaining blocks"): TemplateInline, AzureAuth, GitAuth, GitPullRequest, ShowWhen | rows 4h, 4l, 4m, 4j, 4q |
+| 2026-11-29 | Vercel's red holds no rebuild PR until the cutover ("we're not redeploying vercel's docs until we do the cutover") | every rebuild PR |
+| 2026-11-29 | AzureAuth requires `title`, a 13th block beside the 12 ("match azureauth in requiring titles", relayed by runbooks-reviewer) | #940, #945 |
+| 2026-11-29 | The fixes #860 waited on go first ("prioritize work unblocking #860's merge"), then the #972 and #988 fixes (the second relayed by runbooks-reviewer) | the merges of 2026-11-29; stack #1061's order |
+| 2026-11-29 | No fixes to `main` or the old app: the rebuild replaces it | none |
+| 2026-11-29 | Only a stack's tip runs CI, and its green covers the PRs below it; their runs are cancelled | #1062, #1112 to #1114, #1116 |
 
 Choices of my own that need a ruling (not among the 18). All 85 built so far, each with the decision, a suggestion, what it means and the suggestion's impact, are on the page https://claude.ai/artifact/JEuPt5qqeeB22XVE6c8SpL (2026-11-27), numbered 1 to 85; the human rules by those numbers, and an entry not ruled stays as built. The rows below are this index's list; the page's entries it lacked are added at the end as "Page n".
 
@@ -695,9 +961,19 @@ Choices of my own that need a ruling (not among the 18). All 85 built so far, ea
 
 ## Waiting on the human
 
-- The runbooks-plugins v0.2.2 release (its release workflow's dispatch), and then 0.3.0: GoogleAuth's `external_account` (the human's WIF ruling, 2026-11-28) needs the lock bumped to 0.3.0, and AzureAuth's federated sign-in (plugins #77 to #80) needs it too.
+- The runbooks-plugins v0.2.2 release (its release workflow's dispatch), and then 0.3.0: GoogleAuth's `external_account` (the human's WIF ruling, 2026-11-28) needs the lock bumped to 0.3.0, and AzureAuth's federated sign-in (plugins #77 to #80) needs it too. So does #923's standard-error wording (plugins #82): `plugin/base.schema.json` changes with the lock bump.
 - GitClone's local checkout (#831, request R2): it takes only a folder in the session's working folder, where the engine registers repositories; today's takes any folder, an absolute path included. The lead built the narrower rule; keep it, or let it take any folder.
-- The old tree's flakes on rebuild CI (`resize-runbook.spec.ts:12`, `GitAuth.switch`'s reload race, `SessionName.test.tsx` "lets the user edit again after the main process refuses the name"): a fix, or the no-fix ruling for the two not yet named (see Follow-ups owed).
+- ShowWhen's two behaviour changes, which the lead ruled for the build (#952): Q1, a show condition can't read a sensitive output, and a sensitive value compares as `<redacted>` (today's compared the secret); Q2, an agent can't run a hidden task (today's could).
+- Template's new behaviours, each on its docs page for a ruling, which the lead recommends keeping (#901): no render until a run, hooks never run, dependencies refused, values as text, and the rest; and its values from `TaskValues` with its own form last, where today's imported value is read-only and wins, a contract conflict (#761).
+- TemplateInline in instruction mode renders a file only for a session trusted before; otherwise it gives the template. Earlier versions rendered it with no trust (#1023; the lead's R12, "not now").
+- GitAuth's changes from today's (#992's list): no free-typed GitLab instance and no memory of hosts (a contract change: a level that takes a typed target; the lead recommends a follow-up), no switching provider in place, no reading gh's and glab's files when the CLI is missing, no following glab's renewed token.
+- What a string `oauthClientId` means: one OAuth app for every host, as row 4m builds it, or today's, for its host or github.com, which runbooks-reviewer recommends.
+- A plain-http GitLab instance URL gets the token in plaintext, as today; GitHub's client forces https. Refuse http by default, with an explicit opt-in? runbooks-reviewer sent the choice (#983).
+- Whether a red stack tip blocks the merge below it: a covered PR's CI Summary is green whatever the tip's run concludes, and blocking needs `statuses: write` on the tip's run (#1062).
+- Whether to pin the boilerplate CLI and WASM by hash: `just fetch-boilerplate` pins v0.17.1 by version only (runbooks-reviewer asks; #893).
+- runbooks-14's finding 44: the rebuilt app's data folder (`APP_USER_DATA`, `runbooks-rebuild`) becomes `runbooks` before the cutover. Share today's app's data, or migrate it?
+- #1069 bounds each GitHub or GitLab request at 30 s, not a whole call: a list of 100 pages may take 100 times that. An overall deadline is the human's call (the lead's note).
+- GitGuardian fails on #1023 (incident 42430260, "Generic Password": the fake values in blocks/template-inline/block.test.ts:502-507). Mark them test secrets in the dashboard.
 
 ## Failed attempts
 
@@ -711,10 +987,19 @@ Choices of my own that need a ruling (not among the 18). All 85 built so far, ea
 
 | What | Where it lands |
 |---|---|
-| runbooks-14's Tier 2 findings (8, 6, 7, 31, 32, 34, 35, 24 to 30, 18 to 23, 11 to 17, 37 to 39, 42, 36, 48, 43 to 46), in that order once Tier 1 is reported; 47, the index, is the lead's | row 4t |
+| A block the author's markup pushes aside is reachable, not in view: a cell can put it 100,000 px right, and a tall element far down (#1118) | a later look at row T1f |
+| Seen with #1118, not fixed: the walk drops the children of an `<hr>` or `<br>`, a block among them; a block in a `<video>` or `<audio>` is fallback content and not drawn; nested `<small>`, `<sub>` or `<h1>` change the font size a block inherits | a fix PR after row T1n |
+| security/execution-model.md's trust banner paragraph describes today's checkbox, not the rebuilt trust prompt (#1118) | the docs pass before the cutover |
+| Nothing catches a `.oxlintrc.json` override that turns a plugin rule off: the config tests can't probe a plugin rule through the repo's config, as each rule's root defaults to the repo (#1119) | a tooling PR after row T1n |
+| The throwing-globals rule misses an alias: `const J = JSON; J.parse(x)`, `const U = URL; new U(x)` (#1120; none in the tree today) | a lint PR after row T1n |
+| No e2e spec opens git-auth/testdata/prefixed, template-inline/testdata/misconfigured or template-inline/testdata/values in the window; NOT_DRIVEN lists them as unopened (#1121) | the e2e specs for those blocks |
+| Template's docs say a file's name may read `{{ .outputs.<id>.<key> }}`, but parse.ts's fileReads collects references from the file's text only (#1124) | a Template fix PR |
+| `runbooks test` reports a case that died with `durationMillis` 0: runCase's catchCause passes the time it died as its start (#1128) | a CLI fix PR |
+| A cut by bytes (readFileUpTo's file heads, shown in scriptChange's diff) can end in part of a UTF-8 sequence, shown as U+FFFD (#1130) | a fix PR after row T1n |
+| runbooks-14's Tier 2 findings that row T1 (#1065 to #1108) leaves: 38 (the lead's note: "PluginProcess x2 split") and 42's quit.spec item ("quit.spec raw-engine item"), with VCS_DIRS written three times, at document/files.ts:73, domain/workspace/file.ts:19 and domain/boilerplate/templateHash.ts:53 (#1086); 43 (a), 44 and 46 have rows of their own; 47, the index, is the lead's | a lead row after T1 |
 | Iframe's relay bounds each message's size, not how often a page posts (#851); a message over 1 MiB is dropped with no reason shown, and a page isn't told when the engine refuses what it set (#852); `getLastWebPreferences()` leaves out `preload`, so embeds.spec.ts's preload check passes whatever a guest runs (#851) | the next Iframe change |
 | Azure, from runbooks-plugins #78 to #80: a federated sign-in's token for another resource (Graph, Key Vault) fails once the federated token expires, before `expiresAt`; `identity.expiresAt` is unset in Azure's detect, signIn and select, only env answers it; `ARM_USE_AKS_WORKLOAD_IDENTITY` isn't read (AKS works through `AZURE_FEDERATED_TOKEN_FILE`) | row 4l |
-| `agent-access.spec.ts` failed once at launch in a whole e2e run on #858's tree, and passed alone twice (#858 Gaps) | if it recurs in CI |
+| An e2e launch fails at start and passes on a rerun: `agent-access.spec.ts` on #858's tree (#858 Gaps), then in CI "The platform failed to initialize" on #843 (admonition.spec), and launch failures on #869, #889 and #925 | it recurs in CI: a fix before phase 6 |
 | A block's view copies `Hidden` (and `ViewProps`' shape) from `blocks/views.ts`, which a block may not import (`no-import-between-blocks`); the view map's type checks the copy (#723 Gaps) | the next display view: move the view types into `blocks/core` |
 | Hides by runbook path: a URL runbook's hides don't last; a path of many non-ASCII characters can pass the settings file's size; a hide the engine doesn't keep says nothing; two windows hiding at once, last write wins; every settings reader sees the paths (#722, #723 Gaps) | row 3n (settings problems shown); phase 6 |
 | No in-app way to show a hidden note again: only by editing `settings.json`, as the old app's localStorage had no undo either (runbooks-reviewer, #723) | phase 4 or later |
@@ -749,14 +1034,14 @@ Choices of my own that need a ruling (not among the 18). All 85 built so far, ea
 | A plugin's run folder (#635): put `runDir` under userData, owned by the user, 0700, and fail closed if it isn't (a world-writable folder without the sticky bit lets another user swap the copy between close and spawn; `/tmp` may be `noexec`); sweep a crash's leftovers by owner liveness, never by age (macOS kills a program whose file goes early); retry once on `ETXTBSY` if it is ever seen. The first exec of each copy costs about 100 ms on macOS | phase 3, when `runDir` is wired |
 | The plugin-binary lint misses a name built without `runbooks-` in one string | if it matters |
 | An unknown error kind's raw name, and `values` detection-source values, are not scanned for secrets | phase 3 |
-| A bad `RUNBOOKS_OUTPUT` gives `Invalid value for flag --output: "config". Expected: SchemaError(...)`: it names neither the value given nor the variable, and says "flag" though none was given (runbooks-reviewer on #627) | phase 3, with the CLI's help and errors |
+| A bad `RUNBOOKS_OUTPUT` gives `Invalid value for flag --output: "config". Expected: SchemaError(...)`: it names neither the value given nor the variable, and says "flag" though none was given (runbooks-reviewer on #627). Every variable-backed flag does the same, such as `RUNBOOKS_MAX_PARALLEL=abc` | phase 3, with the CLI's help and errors |
 | From group 9 (#632 to #634): in block views, `window.` and `self.` get around `no-restricted-globals`; the import ban names `bun`, `bun:sqlite`, `bun:ffi`, not `bun:*`; the graph test covers `block.ts` only, treats npm packages as leaves and takes each alias's first target; `fs.readdir` still lists a folder whole; a walk that stops when its reader stops is untested; `unbornBranchName` has no caller | if they matter |
 | `GitCliClient` (a layer) builds git's environment from `process.env`, while the core's git reads `Environment`: make it depend on `Environment` (runbooks-reviewer on #632) | phase 3, when `Environment` is wired |
 | `NodeFileSystem.walk`: a file removed between `readdir` and `lstat` fails the whole walk, untested (runbooks-reviewer on #634) | before phase 6 |
 | The CLI tests' own temp folder (#631): `expect(os.tmpdir()).toBe(runsTemp)` in `beforeEach` would make the Windows gap fail loudly | with Windows CI (decision 15) |
 | `literalOnly` (#640): the `style` prop is allowed, so a fixed full-window `div` could still cover the trust banner (inferred: jsdom has no layout); `<fencedframe>` and `<portal>` are not refused; the old tree's `src/remarkLiteralOnly.ts` has the same gaps | phase 3, with the tree walker; the old tree in phase 6 |
 | The contract suite's refresh case (#641) needs an `account.refreshable` scenario: only aws can give one, a `profile` sign-in whose role has `duration_seconds = 900` (about a 10-minute wait, a real account). The suite should say so when a scenario gives `account.refreshable` and the first `env` has no `expiresAt` | the lock PR (row 98) |
-| `runbooks/no-throw-in-blocks` (#642) doesn't name `JSON.parse`, `new URL(…)` or `decodeURIComponent`, and a block can still call a core helper that throws | if it matters |
+| A block can still call a core helper that throws (#642). #1091 makes `JSON.parse`, `URL`, `RegExp`, `BigInt` and `die` in block code fail lint | if it matters |
 | Dev mode is not wired to `fakeCredentialProviders`; `just dev` does not fetch plugins; nothing reads the shipped `plugins.lock` | phase 3 |
 | Bump `resources/plugins.lock` to the plugins release that sends `envValue.file` | track A, when released |
 | Real Developer ID signing and notarization with `mac.signIgnore` | the first release run |
@@ -766,7 +1051,7 @@ Choices of my own that need a ruling (not among the 18). All 85 built so far, ea
 | The app's quit: the spawner's exit hook SIGKILLs a stopped script's group at once, and Electron doesn't wait for ref'd timers, so the quit should wait for the stops' grace or say it can't (runbooks-reviewer on #643) | row 3e |
 | The environment bound (#644): Windows' 32767-character limit on one variable isn't enforced; on Linux with a stack limit under about 4 MiB the real total is below 983040 bytes; `sizeProblem`'s doc comment breaks after "`totalBytes`. The" | if it matters; the comment at the next touch of env.ts |
 | `instruction` unwraps no value only by its doc comment (#645). When a second block has an `instruction`, a test runs every registry block's `instruction` with a fake secret in `values` and looks for it in the result (runbooks-reviewer). Instruction mode's first caller (#665) has only Command, whose block test checks a fake secret | the next task or credential block (rows 3j, 3m) |
-| Untested in #664, each a mutant that passes every test (runbooks-reviewer): a block folding again each time it is done after the person opened it; a link into a misconfigured block's children (`framedIn`); the re-reads on `ApprovalRequested`, `ApprovalResolved`, `CredentialChanged` and `FilesChanged` | the first view that shows each (rows 3m, 3o); the folding and link tests when either is touched |
+| Untested in #664, each a mutant that passes every test (runbooks-reviewer): a link into a misconfigured block's children (`framedIn`); the re-reads on `ApprovalRequested`, `ApprovalResolved`, `CredentialChanged` and `FilesChanged`. #1087 tests the folding again | the first view that shows each (rows 3m, 3o); the link test when it is touched |
 | runbooks-reviewer's re-review of row 3h, non-blocking: app.tsx's leftover "What a defect the engine sent says" doc comment sits on `ask`'s own (delete it); instruction mode letting `ActOnCredential` or `CancelBlock` through passes every test (add a case to the guard's test); swallowing an interrupt in follow's or ask's `catchCause` passes every test (harmless: nothing reads the store after unmount) | the next touch of each |
 | Decision 14's `main` PRs, non-blocking (runbooks-reviewer): #668's handler passing `interval: undefined` for slow_down passes every test (no electron test sends slow_down through the handler); a `refused` OAuth code reaches the person raw, as before; #669's `isMine` keeps a now-redundant `isCurrent()` | the next touch of github.ts's poll handler |
 | A form's, a task-with-a-form's or a credential block's view gets no props (#646 Decision 1: they can hold a secret default). A block whose view needs a prop needs a contract addition naming the props a view may get | phase 4, the first such block (DirPicker) |
@@ -775,7 +1060,7 @@ Choices of my own that need a ruling (not among the 18). All 85 built so far, ea
 | `openFileTail.finish()` reads what is left of a log file in one go when the child ends (#594) | before phase 6 |
 | No saved session keeps `BlockView.files` (#602) | phase 5, the files panel |
 | Template and TemplateInline report their files as `File` events, so `files_generated` counts them | phase 4, Template |
-| Old-tree CI flakes: `GitAuth.switch` Reload (a stale-effect race), and `SessionName.test.tsx`'s refused-name check (#603's first run; on #636, run 45791836449, `aria-invalid` true; on #706, run 46121918218 attempt 1, `toHaveFocus`; `GitAuth.switch` again on #645, run 45820711300) | before phase 6, or with the old tree's deletion |
+| Old-tree CI flakes: `GitAuth.switch` Reload (a stale-effect race), and `SessionName.test.tsx`'s refused-name check (#603's first run; on #636, run 45791836449, `aria-invalid` true; on #706, run 46121918218 attempt 1, `toHaveFocus`; `GitAuth.switch` again on #645, run 45820711300) | with the old tree's deletion (no old-app fixes, 2026-11-29) |
 | MDX parse performance: `parseMdx` (the MDX library) is quadratic on an expression attribute that holds many braces: 8k references in one `env`, about 150 KB, took 9 s. The 256 KB cap (row 3x) bounds it for now. `envNameConflicts` is O(blocks × edges), and one `dependsOn` naming n blocks grows faster than linear (#638 Gaps, runbooks-reviewer) | after the rebuild (the human, 2026-11-28) |
 | Opening a 3200-block runbook takes 42 to 57 times a 200-block one (16 times the blocks), even with #608: something in open or parse grows faster than linear past about 800 blocks. Not investigated | with the bounds (row 97) |
 | `if hasKey` stays refused in `env` (runbooks-reviewer). GitClone's optional output: the block always gives it, empty when it doesn't apply, and a script tests `[ -n "$X" ]` | phase 4, GitClone |
@@ -796,7 +1081,7 @@ Choices of my own that need a ruling (not among the 18). All 85 built so far, ea
 | A second launch's runbook that fails to open is reported only on the first app's stderr; the second exits 0. After a second launch the window can't return to the earlier session, which stays open in the engine. While it clones, the window says "Asking the engine.", not "Cloning…". Connecting over http waits on the system's connect timeout (75 s on macOS); plink gets no stall options (#660). A reload during the page's first load may log `ERR_ABORTED` (#660) | the window's session switcher, with the launch-failure protocol change |
 | Decision 15 ruled Windows supported (2026-11-26): a Windows CI job for the engine, the blocks and the e2e; how a script runs on Windows (bash from Git for Windows, or PowerShell, per block); case-insensitive environment names; a signed Windows build; the plugin binaries already ship windows-amd64 | phases 4 to 6 |
 | No CI job runs the credential contract suite against the released plugin binaries; it was run on darwin-arm64 by hand (#656). No release builds a Linux arm64 app for the `linux-arm64` pins | track A |
-| The welcome screen names a `runbooks` command, which doesn't launch the rebuilt app; task-list checkboxes show their state and aren't saved; light theme only; dev mode logs "reading 'onMessage'" once, unexplained (#650) | the packaging row; if it matters; row 3h |
+| The welcome screen names a `runbooks` command, which doesn't launch the rebuilt app (in this build `runbooks path/to/runbook` gives #1104's message); task-list checkboxes show their state and aren't saved; light theme only; dev mode logs "reading 'onMessage'" once, unexplained (#650) | the packaging row; if it matters; row 3h |
 | A link swapped in between the path guard's check and the read is followed, as in the old app; each asset answer holds its file open until read or cancelled, and nothing caps how many; `<source type>` is dropped; on macOS `./ASSETS/` names the folder but stays text (#651) | if it matters |
 | Form values nest (lists and maps, from YAML or a prop), and nothing bounds their depth as #653 bounds the tree's | row 3k1a (#698) |
 | A tree too deep for the MDX parser itself (about 10000 levels under Bun) is `syntax` with RangeError's reason at 1:1, not `tooDeep` (#653) | if it matters |
@@ -809,7 +1094,7 @@ Choices of my own that need a ruling (not among the 18). All 85 built so far, ea
 | `docs/src/content/docs/security/execution-model.md` describes the old app's watch mode | row 3j2 or phase 6 docs |
 | Invariant `Effect.die`s in session.ts (`envFrom`, ready while untrusted) and four in credentials.ts don't say they are bugs in Runbooks, as `parseHeld`'s does (#685) | phase 6 |
 | The CLI and MCP open sessions with watch `off`; neither has a flag for a watch mode | row 3p |
-| The rebuild's renderer tests are static markup, so nothing clicks: the trust button's and "Reload script"'s click wiring (#692 mutant R20) is covered only by e2e, and a frame keeps its last answer line (`said`) across a reload that starts its block over, so a stale "Refused…" can show; clear it when the status goes back to Idle (#690, #692 reviews). An interaction harness would test both | before row 3q |
+| A frame keeps its last answer line (`said`) across a reload that starts its block over, so a stale "Refused…" can show; clear it when the status goes back to Idle (#690, #692 reviews). #1087 clicks the fold, trust and "Reload script" buttons in jsdom, as `approvalRequest.test.tsx` already did | the next frame change |
 | Command's `instruction` holds the whole held script, and `viewOf` puts it on every `GetBlock`, so a `path` Command sends up to 1 MiB per read with instruction mode off (#692) | row 3j2j or phase 4 |
 | The page's `.unwatched` and `.reload-held` notes have no CSS (#690) | row 3q |
 | `launch.spec.ts:201` failed to launch Electron on CI with "Missing X server or $DISPLAY" (#688, run 46044943484 attempt 1); attempt 2 passed | if it recurs |
@@ -844,15 +1129,15 @@ Choices of my own that need a ruling (not among the 18). All 85 built so far, ea
 | A task with its own view (`ViewsContext`) draws no fields of its own, and no block defines `TaskBlock.fields` yet, so that case is tested from a written view (#714 Gaps) | with the first such block, phase 4 |
 | A form entry can't be edited in place: it is removed and added again, as today (#712 Gaps) | phase 6 |
 | `runbooks test` signs credential blocks in against the fakes (`packages/cli` `main.ts`, #729), and so does headless `runbooks mcp` (#770). It must take the real providers before the rebuilt CLI ships, or a credential step passes against a fake login, and AwsAuth's docs.mdx Testing section changes in the same PR (#729 and #730 reviews) | phase 5, the CLI shell package |
-| A test step's `env_prefix` does nothing (#729 Gaps). The recommendation is to refuse it at its line, as an unknown key; a draft patch was held back from row 3v | the next test CLI row |
+| A test step's `env_prefix` does nothing (#729 Gaps). The recommendation is to refuse it at its line, as an unknown key; a draft patch was held back from row 3v. The baseline's feature-demos/azure-auth "service-principal-wiring" test sets it, and its verify-azure-env.sh needs the real plugin's names (#942) | the next test CLI row |
 | AwsAuth detects no profile or SSO cache by default: the AWS plugin describes no named sources (`sources: []`) (#730 Gaps) | track A, then AwsAuth |
 | The fake gives a run only `AWS_SECRET_ACCESS_KEY`: no region, key id or expiry (#730 Gaps) | the next AwsAuth change |
 | Found says "the environment" for an `env` source under a prefix (#732 Gaps) | with named sources |
 | SignedOut after a failed or cancelled attempt names the block's default method, not the one attempted, which an MCP reader would want (#732 review) | row 3p |
-| A `<select>` field's choice isn't tested as kept across a failed sign-in (#732 review) | the next auth view change |
+| A `<select>` field's choice isn't tested as kept across a failed sign-in (#732 review) | row 4m (GitAuth) |
 | A text step's `assets/` image isn't tested to carry the session (`session=""` survives, #727 review). The first block that puts a form value into a text step must escape it, or use a code step, or `[t](https://…)` becomes a link | the next instruction change; the first such block |
 | Only the first refused source shows, as `lastError`, where today joins a warning per refused environment. A source the provider calls malformed (`invalidParams`, such as a bad prefix) is passed over like a refusal, so an authoring error shows only as that `lastError` (#738 Gaps) | the provider protocol's next change |
-| While a credential block waits at a source, the window offers no Check again, though an MCP or CLI client can send it. The block also shows Detecting briefly before the wait (#738 Gaps) | the next auth view change |
+| While a credential block waits at a source, the window offers no Check again, though an MCP or CLI client can send it. The block also shows Detecting briefly before the wait (#738 Gaps) | row 4m (GitAuth) |
 | The toy's only nested reference needs `run`, so a mutant that sets `NestedReference.capability` to `run` passes. Give the toy a nested `values` reference with a `missingCapability` case (#737 review) | the next contract change |
 | GitHubAuth's, GoogleAuth's and GitAuth's `{ block }` sources declare a `NestedReference`, as AwsAuth does (AGENTS.md's auth-block consistency) | phase 4, each block |
 | Azure's plugin never returns `toolMissing` from detect, so a machine without az reads as no login, not Unavailable (runbooks-plugins#59 Gaps) | track A |
@@ -890,7 +1175,7 @@ Choices of my own that need a ruling (not among the 18). All 85 built so far, ea
 | No test forces the page to commit before the engine starts, so a regression of #788 shows only as a flake under load. Candidate: a launch whose engine start a test-only hook delays, then an asset load (#788 Gaps) | the next app-main change |
 | The window draws no task's messages: Command's `successMessage`, `failMessage` and `runningMessage`, and Check's and its `warnMessage`, which both docs pages describe as shown. Row 4b's shown props let the default task view draw them (#678 decision 1, #793 Gaps) | after row 4b, a commit of its own |
 | Command has no `warnMessage` though exit 2 is a warning, and its docs give `runningMessage` the default "Running..." where the window says Running (#790 Gaps) | with the task messages above |
-| No spellcheck reads the rebuilt docs: the cspell pre-commit hook reads only `docs/src/content/`, so no `blocks/*/docs.mdx` is checked (#793 Gaps). Widen the hook's globs to `blocks/*/docs.mdx` | a commit of its own, before more of phase 4's docs pages land |
+| No spellcheck reads the rebuilt docs: the cspell pre-commit hook reads only `docs/src/content/`, so no `blocks/*/docs.mdx` is checked (#793 Gaps; #1117). Widen the hook's globs to `blocks/*/docs.mdx` | a commit of its own, before more of phase 4's docs pages land |
 | Phase 4's block fixtures aren't driven over MCP or in the window, as step 3's are (`STEP_3_FIXTURES`, #784, #785): phase 4's exit test needs the same drive for every block's testdata (#799 review) | phase 4's exit test |
 | A `FolderView` is bounded by count, not characters: 32 levels of 1,000 long names (about 8 MB) puts `get_block` past MCP's 2 MiB `maxResultChars` (#796 review) | the next MCP change |
 | No test starts two folder listings out of order (#796 Gaps); DirPicker's view calling `pickOf` with no earlier pick survives (#802 Gaps: View.test.tsx draws markup only) | the next DirPicker change |
@@ -903,5 +1188,97 @@ Choices of my own that need a ruling (not among the 18). All 85 built so far, ea
 | The engine's field errors name a field by its raw name ("required_string is required" under "Required String") for the window, the CLI and agents alike (#766 Gaps) | whichever row owns field errors |
 | No plan row builds the window's agent-access switch and its indicator: the contract assumes a person can turn access on (#772) | phase 5, with the shell |
 | `runbooks mcp --app`'s flag description says "session" where it forwards to every session (#772) | the next CLI change |
-| CI's "Runbook Tests" job runs the old CLI, so the rebuilt CLI's fixture check lives in Unit Tests (`baseline/step3Fixtures.test.ts`); the secret check is a substring search; `skip` steps are never checked; the window driver doesn't read a test's `settings` (#784, #785) | phase 6, the baseline gate |
-| The old tree's e2e flakes in rebuild CI: `web/e2e/resize-runbook.spec.ts:12`'s drag (#762, #786, #789) and `GitAuth.switch`'s reload race (#765), rerun each time. The human's no-fix ruling named only `sessions.spec.ts:406`; these are put to the human | phase 6, when the old tree goes, unless the human rules a fix |
+| CI's "Runbook Tests" job runs the old CLI, so the rebuilt CLI's fixture check lives in Unit Tests (`baseline/step3Fixtures.test.ts`); the secret check is a substring search; `skip` steps are never checked (a credential step's `expect: skip` passes whatever the block did, testRun.ts:393, #942); the window driver doesn't read a test's `settings` (#784, #785) | phase 6, the baseline gate |
+| The old tree's flakes in rebuild CI, rerun each time: `web/e2e/resize-runbook.spec.ts:12`'s drag (#762, #786, #789); `GitAuth.switch`'s reload race (#765) and its "keeps the provider picker after detection signs in" (#925, #977); `SessionName.test.tsx`'s "lets the user edit again after the main process refuses the name" (#934, #955) and "shows the main process's reason when it refuses the name, and keeps the field open" (#1029); `electron/e2e/sessions.spec.ts:406` (#907, #960, #980). No fix: the human ruled out old-app fixes on 2026-11-29 (inferred to cover these) | phase 6, when the old tree goes |
+| Inline ProcessSpawner fakes in other test files return unscoped effects and count no kills; no test tells GitClone's per-query scope from the run's, so mutants GQ1 and GQ2 survive (#859) | the next spawner change |
+| A git with no folder (ls-remote of a URL in remote-source and remoteRunbook, the http.sslBackend probe) runs in the process's own directory with gitSpawnEnv: a checkout's credential.helper there still runs, and with GIT_SSH set to a wrapper so does its core.sshCommand (#860, #920) | the next git spawn change |
+| Three core checks refuse only an exact `..` part, so each takes `...` and `.. `, which Windows reads as `..`: cloneSteps.ts:48 and remote-source.ts:432 (`normalizeRepoPath`), assetUrl.ts:42 (`assetPath`). Move them onto hasUpPart and isAbsoluteAnywhere (#861) | decision 15 (Windows) |
+| No test has a credential block whose outputs change while it stays done, such as a Ready credential refreshed through `env` (credentials.ts:34-37), so the mutant "publish between restarts and enter" survives: a test where the fake's refresh changes a declared output and a second sign-in that reads it starts over (runbooks-reviewer; #862, #863) | the next credential change |
+| Six modules write a plain record key by key with a name a runbook, a template or a script gives, so a `__proto__` key is lost: domain/exec/script.ts:528 and :534, engine/env.ts:191, domain/boilerplate/flattenInputs.ts:268, showWhen.ts:78, domain/exec/render.ts:54, logger.ts:136 (`Object.fromEntries` or a `Map`; #871) | the next touch of each |
+| Command draws no command, script metadata or environment variables with their chips, so a person can't see an inline command before Run: the view needs them from the protocol, the most visible gap against today's Command (runbooks-reviewer; #879) | a protocol row, with row 4v |
+| An idle block shows a "Ready" status line, where today's shows none (#879) | the next frame change |
+| The auth blocks' placeholders and help text need a protocol addition (#881). GitAuth's look (#987, L1 to L4): the signed-out hint, the GitHub tab's words and external-link button, the help disclosures, and the GitLab token form's words, placeholder, show/hide toggle and disabled-until-filled button are gone | a protocol row; the next GitAuth change |
+| Finished, Finish's button stays enabled beside Reset; today's is disabled, with a rule above it. That is the frame's behaviour (#885) | the next frame change |
+| A view gets no block id, so no display block's bar has today's ID label: a contract change (#887) | a contract change |
+| Iframe shows the outputs a page set in its form's read-only fields; today's shows them in a footer (ViewOutputs) (#887) | the next Iframe change |
+| Check again shows with `detectCredentials={false}`, and the engine refuses it (`takes`, credentials.ts:388); today's hides it (AwsAuth.mdx:348). SignedOut should say whether it takes CheckAgain, and the view offer the button only then (#891, #944) | the next auth view change |
+| Template's cold render has no deadline, where the bundle build has BUNDLE_BUILD_TIMEOUT: an agent's run or a `runbooks test` render can wait without end (#893) | the next Template change |
+| `just fetch-boilerplate` pins v0.17.1 by version, with no SHA-256 (#893) | the human's ruling (Waiting on the human) |
+| Writes to stdout on paths nothing runs yet (NodeWarmRenderDispatcher.ts, NodeWasmRuntime.ts:158, core logger.ts:210) would break `runbooks mcp` with no failing check, and `no-console` is off: a lint or a stdout guard, with a transport-level test (#897) | a commit of its own |
+| Template's template-url check names only the first outside url; `_gruntwork-landing-zone`'s other 22 aren't listed (#899) | the next Template change |
+| Template's write check refuses names the CLI writes inside (a number, bool or list value; `$.Name`, `index`, `{{ outputFolder }}` or `{{ templateFolder }}` in a name; a `skip_files` form it doesn't read), and fills only the part of a path inside the template's folder, where the CLI renders the whole path (#900) | the next Template change |
+| `.outputs.<id>.<key>` with a `-` in the id is the boilerplate CLI's parse error, and the engine's templateReferences accept it (#900) | the next template-reference change |
+| A dependency whose template-url leaves the template's folder (lambda's `{{ templateFolder }}/../lambda-src`) stays refused (the lead's ruling): reading it needs runbookFiles to read the template's config, a contract change. Until then testdata's lambda runbook fails, and the baseline gate counts it (#901) | a contract change (runbookFiles beyond the named folder) |
+| No end-to-end test of a published output holding `{{ }}` reaching Template: cli.test.ts can't name another block (#901) | the next Template change |
+| Stale files from an earlier Generate stay (today's manifest diff removed them); exec bits and binary files are lost, as RunbookTexts is text (#901) | the next Template change |
+| A task's run button and Reset are the frame's: Template's Generate is a small outline button, not today's primary button below a rule, and once generated it says "Done" and offers Reset, where today's says "Up to date" and has none (#901) | the next frame change |
+| Template's failed-render redaction misses a value the template transforms (`upper`, `b64enc`, `printf "%q"`), a number JS writes with an exponent, a value with U+0085, code points Go and JS class apart, and the copy step's messages, which quote a rendered path (#903) | with engine-wide redaction |
+| No engine-wide guarantee that a sensitive value never leaves a run's messages and log lines: each block redacts its own, the renderer's RenderError holds the value, and a short value garbles a reason, as every value is redacted. The engine knows each field's and output's sensitivity, so it can tell a task which to redact (#903; the run log row, #769). A written file's `File` event keeps its whole path, values in it, as Files shows it (#1056, #1060) | an engine row |
+| Two URL credential redactors: core's `redactSourceCredentials` (drops the userinfo, redacts only `sshkey`) and #911's; one owner. The output-folder refusals quote the folder as written, unredacted (#911) | the next redaction change |
+| No test compiles the CLI, and the packaged app's `whenMissing` has no test (#913) | the packaging row |
+| A link the template folder holds, which the CLI may copy into the output folder before writing a later file through it, is not probed (#916); no CLI test covers a `shell` call the template makes (#918) | the next Template change |
+| A push to a repository on this machine fails, through the user's own pushInsteadOf too, as command scope wins (#921); a later test that pushes through GitClient needs a hosted stand-in, as operations.pr.test.ts has (#921) | if a person needs it; GitPullRequest's tests |
+| gitSpawnEnvIn costs one more git spawn per git, two outside a work tree; a clone inside a work tree whose submodule list fails fails too; a test that answers its reads by hand needs the NO_GIT_SUBMODULES answer or makeTestLayer (#922) | if it matters |
+| A secret a plugin found on its own and never handed the app would show if the plugin logged it (#923) | runbooks-plugins, with #923's wording |
+| Mutant s1h survives: refuseOverSize doesn't hand the walk Effect.promise's AbortSignal, so an interrupted measure finishes its walk in the background, at most 100,001 entries (0.73 s, +54 MB on a 300k-file checkout) (#926) | if it matters |
+| A bound's failure reaches GitClone's local checkout as "git could not read the config in <folder>", not naming the bound (#930) | the next GitClone change |
+| `captureFilesFromDir`, `applyDiffFromContent` and `writeInlineRenderedFiles` write below a folder without the `.git` link check, though no entry point reaches them yet; the docs describe none of the engine's path refusals; a link swapped in between the check and the write isn't caught (#931) | the first entry point that reaches them; phase 6 docs |
+| The fake Azure provider gives a run the federated token in ARM_CLIENT_SECRET and none of the plugin's other names, checks a role at any scope, and takes no tenant by domain or subscription by name (#941) | the next fake change |
+| A credential step doesn't wait for detection a form's change restarted: settle() (testRun.ts:339) returns at once, as a Detecting block's status is Idle, so it reports "idle"; a fake's sign-in can't be typed in runbook_test.yml (#942) | the next test CLI row |
+| Plugins 0.3.0's OIDC paths in AzureAuth's docs: the Federated Token field (#77), detection from ARM_OIDC_TOKEN, ARM_OIDC_TOKEN_FILE_PATH and AZURE_FEDERATED_TOKEN_FILE (#78), renewal from a token file (#79), GitHub Actions' OIDC request (#83); "Expiring sign-ins" changes too (#943) | when the app takes plugins 0.3.0 |
+| Today's User Access Administrator hint is in the plugin's message, which RequirementNotMet doesn't carry (#943) | the provider protocol's next change |
+| The old app's only AzureAuth e2e check, kitchen-sink.spec.ts's "renders with no errors", isn't ported (#944) | phase 6, with the kitchen sink |
+| AzureAuth's look (#944): the Service Principal tab is three fields, not a radio and one field; a pinned tenant can be edited; a detected login reads "Found a login in the cli source."; the card shows no principal type or guest home tenant | the next AzureAuth change |
+| The common view's look: a description's markdown shows raw (`**bold**`), for every block (#944, row 4q); a Done Command keeps Run after its source signs out; a task waiting on a sign-in shows "Waiting for: `sp` to run successfully" with no script and no Run, where today's shows both (#944) and a disabled run button (#972 c); the shared auth view names a target by name and id when they differ, "GitHub (github)" (#993) | the next frame change |
+| A "Waiting for" link to a hidden block scrolls to nothing, as today's did (#951) | the next BlockLink change |
+| No registry block declares a sensitive output yet, so ShowWhen's sensitive refusal is tested with the toy's `token` only (#952) | the first block with a sensitive output |
+| A missing block's nearest id (the error's `suggestion`) isn't shown in the window or printed by the test CLI, so the docs don't promise it (#952) | the next error display change |
+| ShowWhen's differences from today's, which #960 puts in its docs: a misconfigured ShowWhen's look, the instruction line's normalized id (`git_auth.X`), and only a task hidden in tests (#952) | phase 6, the migration guide |
+| The look harness times out on a block that hides after a press (e2e/look/look.ts:284, #952); feature-demos/github-pull-request stays on "Open a runbook" in the rebuilt app there, unexplained (#972) | the next look harness change |
+| GitClone's, Prerequisites' and Template's docs don't list `showWhenBlock`, which every task takes (#954) | the next docs change of each |
+| The GitHub and GitLab HTTP clients' fetches have no deadline (#967, #972): #1069 (row T1) bounds each request at 30 s. An ssh push that stalls (#927) #967 stops after 10 minutes | #1069 |
+| resolveClonePaths has no caller outside its tests (#969): #998 deletes it | #998 |
+| GitPullRequest's description has no Write and Preview tabs (today's MarkdownEditor) (#971, #976) | the next GitPullRequest change |
+| The engine passes no gitCredential yet, so `gitAuthId` only orders a GitPullRequest run, and the three fixtures' GitHubPullRequest blocks (`githubAuthId` without `envFrom`) get no token: GitAuth's R2 (#982) delivers it (#972) | #982 (row 4m) |
+| GitClone's and GitPullRequest's token lookups have drifted: an empty GITHUB_HOST binds GitClone's token to nothing and GitPullRequest's to github.com; with both tokens GitClone takes the URL host's, where GitPullRequest asks for a provider (#972); on a host mismatch GitClone falls back to the run's variables without a word (#982); a GH_TOKEN given through `envFrom` no longer reaches gh's helper, as GitClone reads only GITHUB_TOKEN (#1047). A shared helper should read an empty host as unset | the next GitClone change |
+| openclaw and new-infra-live-repo (testdata/sample-runbooks) have pull request blocks with no `repository`, and openclaw's templated prefilled props are configuration errors until the form fills them (#972) | the next testdata change |
+| GitPullRequest's look (#972, a to g): "Waiting for:" in place of today's amber note; a form that can be edited while it waits; no disabled Create button while it waits (the common view's row); no "What files will be committed?" disclosure (#1000); labels as a typed list, always shown; no Preview tab (the row above); a help line under each field | the next GitPullRequest change |
+| test/fixtures/tls belongs to the old tree, and GitPullRequest's e2e uses it (#975) | phase 6, when the old tree goes |
+| Nothing pins GITLINK_CONCURRENCY's value: the pool test reads the constant (#996) | if it matters |
+| No packaged rebuild has run TemplateInline's worker: the config's `files` are the old app's dist/ (#1012) | the packaging row |
+| ShownChanged carries the text (up to 262,144 characters) and the log keeps 10,000 events by count, so a preview re-rendered with large texts raises the log's worst case (#1013) | the next event log bound |
+| The 2 s limit doesn't bound a preview's WASM memory: a template reaches Go's out-of-memory point (about 3.25 GB) in about half a second, once per worker; the 256 MB JS heap limit is never reached (mutant K10 survives) (#1015). A renderer whose start never ends leaves the preview Rendering until a newer render (#1016) | the next TemplateInline change |
+| `{{ .inputs.Name }}` with no inputsId isn't a configuration error; the run fails with boilerplate's "map has no entry for key" (#1023) | the next template-reference change |
+| TemplateInline's look (#1023, L1 to L3 and L6): no copy-path and copy-text buttons (the lead's R8: one clipboard design for every block), a smaller gap below the file box, a shorter bar with square corners, a dark box where today's Prism coy draws white | the next TemplateInline change |
+| A host that echoes part of the token, or the token transformed (URL-encoded), isn't caught unless redactSecrets' shapes match it (#1029) | the next redaction change |
+| AwsAuth's, GoogleAuth's and AzureAuth's contract registrations don't require both scenarios: which cases each plugin answers is runbooks-plugins' fact, so it needs a run-time rule per plugin (#1031) | runbooks-plugins, per plugin |
+| AwsAuth, GoogleAuth and AzureAuth open their default tab for a `defaultTab` they don't know (#1034): #1039 to #1042 make it a configuration error | #1039 to #1042 |
+| The old tree has #1045's cast (src/layers/GitHubHttpClient.ts:209-210, :243) (#1045) | none: phase 6 deletes the old tree |
+| `runbooks test`'s text report prints each message as it came (testReport.ts:26, :38, :42), so a host's words in any block's error reach the terminal unstripped (#1046) | the next test CLI row |
+| The worker's own exit is a second guard, so mutant N5 survives (#1050). Found by reading: the main thread's bundle renders (NodeWasmRuntime.ts `callBridge`, Template's path) have #1050's fault, so after a stopped Go every later bundle render fails, as "load", until the app restarts (#1050) | a commit of its own |
+| Tip-only CI (#1062): a PR left as a tip when the one above it closes unmerged gets no full run until it is pushed or rerun; the race between decide and a PR opening above isn't closed; it takes effect only once `rebuild/main` holds it and a stack is rebased; CI Summary's shell has no test in the repo (#1112 adds one) | row CI2; the next CI change |
+| No registry check refuses a prop named in both `asWritten` and `markdown` (#1063) | the next registry check change |
+| The derive passes cost O(blocks) per full update, on each typed value and each run's start and end (#1065); an event bigger than keptEventChars would be kept alone, though none comes near it (#1066) | if it matters |
+| A plugin that exits between ensure and the call's write still fails that call; a call on a session whose plugin exited, with a child holding its standard output, waits out its timeout, as only the credential client asks isOpen (#1067) | if it matters |
+| A crash between the endpoint file's write and rename leaves the owner-only .tmp file with that launch's token; the next run removes only the two names (#1070) | the next endpoint file change |
+| A block inside a `<details>` the person closed stays hidden, its approval request with it; a `<summary>` written on one line is MDX text, not the summary, as in today's app (#1074) | phase 5, with the shell |
+| The fuzz configuration's `pattern` key is never read and not documented (#1077) | the next test CLI row |
+| views.ts's single viewsFromJson line and blocks/fakes.ts are shared lines every new block edits (#1082) | if it matters |
+| Finding 12: script.ts's old wrapper (wrapBashScript, prepareScript, parseEnvCapture, parseEnvCaptureContent, isValidEnvVarName) has only tests as users, and those real-bash tests also cover LOGGING_FUNCTIONS and resolveScriptRunner's sh handling, which scriptTask.ts uses: port them to scriptTask's form, then delete it (#1093) | a lead row after T1 |
+| Nothing fails when an unused export comes back (knip runs without --include-entry-exports), and nothing graphs the CLI's entry outside its tests: the reachability test from the five entries waits until the wave-3 blocks land, the lead's ruling (#1093, #1094). It should find domain/exec/authEnv.ts, old copied code (row 4l) | after rows 4h, 4j and 4m |
+| A block's helper files besides block.ts may still use window, document, location and the timers; denying them trips Finish's celebrate.ts (#1089) | the next block lint change |
+| A hook imported through a module that re-exports React's isn't seen; nothing does that yet (#1090) | if it matters |
+| TrustSession is taken while the session closes: it changes trust and answers Trusted after the close starts, a behaviour change not made (#1100) | the next session change |
+| Finding 46: `runbooks open` isn't built; it waits on the packaging row, which decides how the CLI starts the app (#1104, #1108). The CLI reference says so, and what validate misses (#1111): when validate opens a session (#646's `DocumentView` row) or open is built, that page changes with it | the packaging row |
+| Finding 43 (a): testing.mdx drifts from the CLI; open.mdx lists `--verbose` for open and `RUNBOOKS_TELEMETRY_DISABLE`, which this CLI's open neither takes nor reads (#1108) | phase 6, the testing.mdx rewrite, with the CLI packaging row |
+| The other test.yml jobs have no timeout-minutes; their lengths differ, so each needs its own (#1114) | the next CI change |
+| Template's form shows no `inherited` field state, where today's shows a shared variable read-only with its source (BoilerplateInputsForm.tsx:266-267): the engine sends only `locked` (#901, a request) | a contract change |
+| GitAuth's old docs describe it as a detection source, which is now refused: a migration note (planned row 4m) | phase 6, the migration guide |
+| `templateActions` is quadratic in an unclosed `{{` (fill.ts `holdsReference`, `itemsOf`): 160 KB takes 37.5 s, under the 256 KB cap (runbooks-reviewer) | the next fill change |
+| `{{ with }}`, `{{ range }}` and `index` reads of `.outputs` are not found as references (runbooks-reviewer) | the next template-reference change |
+| Azure, from runbooks-plugins #83: Azure DevOps OIDC isn't detected (SYSTEM_ACCESSTOKEN, SYSTEM_OIDCREQUESTURI, ARM_ADO_PIPELINE_SERVICE_CONNECTION_ID or ARM_OIDC_AZURE_SERVICE_CONNECTION_ID); a resumed request-URL or given-token sign-in comes back as a `cli` copy of the az folder that lapses with its token; detect passes over an http request URL (#83) or a relative token file (#78) without saying why; tests/common/id_token_proxy.rs repeats Google's proxy harness | runbooks-plugins: items 1 to 3 after 0.3.0, the harness once plugins #76 is on main |
+| Block icons, provider marks and accents, one design for every block (GitPullRequest's and GitClone's icons, the GitHub and GitLab marks, AzureAuth's logo and blue accent, AWS's and Google's): the lead's R5 on row 4j, "not now" | a design row after phase 4's blocks |
+| baseline/standIns.ts:108-115 still names ShowWhen a display stand-in, though row 4q built it (the lead's review of row 4q) | the next baseline change |
+| The GitHub client put an origin's owner and repo into request paths raw, so `../../user/keys` sent the token to another API path (the lead, reading row T1): #1117 (row T1f) refuses names GitHub never gives and escapes the rest. GitLab's listRefs escapes a project path of ".." as "..", a dot segment in a URL; nothing calls it yet (#1117) | #1117; GitLab's client at its next change |
+| `NodeSessionDatabase`'s "opens a new database the other one is making at that moment" fails in a full unit run only (runbooks-reviewer on row 4d), and in CI on #926 (run 46273970684) | if it recurs |
+| Review nits on row T1: #1081's shared harness asserts `warnings: []` for every fixture; #1089 `new Image`, `FontFace`, `open`, `postMessage`, `RTCPeerConnection` in block.ts; #1090 `(await import("react")).useMemo`; #1091 aliases, `atob`, `structuredClone`, `toISOString`, `fromCodePoint`; #1071's `height: 0` pin and `.block` relative; #1097 readUpTo's regular-file FIFO case; #1087's trust test clicks once; #1108 nested report fields, the exit table's 130 and 143 for validate and mcp, y/n booleans; #1076 a capital after a colon; #1070 a mode-at-creation pin; `NeedsInput.fields` as a NonEmptyArray (status.ts) | a lead batch after row T1 |
