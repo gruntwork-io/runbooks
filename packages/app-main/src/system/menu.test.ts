@@ -15,6 +15,9 @@ import {
 import { testSessionCipher } from "@runbooks/core/test-utils/TestSessionCipher"
 import { appEngine } from "../engine.ts"
 import { makeLaterLaunches } from "../launch.ts"
+import { SESSIONS_MENU } from "../sessions/menu.ts"
+import { cliMenu, INSTALL_CLI, UNINSTALL_CLI } from "./cliInstallDialogs.ts"
+import { customCaMenu } from "./customCaChoice.ts"
 import { applicationMenu, type MenuEntry } from "./menu.ts"
 import { askToOpenRunbook, closeShownSession, systemMenu } from "./systemMenu.ts"
 
@@ -278,6 +281,116 @@ describe("the system package's menu entries", () => {
       "Find Next",
       "Find Previous",
     ])
+  })
+})
+
+describe("the menu bar, as main.ts collects its entries", () => {
+  /** Each menu's items as `shown` gives them, with the accelerator after a label that has one. */
+  const bar = (platform: NodeJS.Platform) =>
+    Object.fromEntries(
+      applicationMenu(
+        [
+          ...systemMenu(platform, noActions),
+          ...SESSIONS_MENU,
+          ...customCaMenu(platform),
+          ...cliMenu(platform, { installCli: () => {}, uninstallCli: () => {} }),
+        ],
+        "Runbooks",
+        noSend,
+      ).map((menu) => [
+        menu.label,
+        (menu.submenu as MenuItemConstructorOptions[]).map((item) =>
+          item.type === "separator"
+            ? "-"
+            : item.label === undefined
+              ? `role:${item.role}`
+              : [item.label, item.accelerator].filter((part) => part !== undefined).join(" "),
+        ),
+      ]),
+    )
+
+  // Today's menu, item by item: electron/main/menu.ts:81-254.
+  const FILE = [
+    "Open Runbook… CmdOrCtrl+O",
+    "Open from URL… CmdOrCtrl+Shift+O",
+    "-",
+    "Switch Session…",
+    "Rename Session…",
+    "Reset Session",
+    "Close Runbook CmdOrCtrl+Shift+W",
+    "-",
+  ]
+  const EDIT = [
+    "role:undo",
+    "role:redo",
+    "-",
+    "role:cut",
+    "role:copy",
+    "role:paste",
+    "-",
+    "role:selectAll",
+    "-",
+    "Find… CmdOrCtrl+F",
+    "Find Next CmdOrCtrl+G",
+    "Find Previous Shift+CmdOrCtrl+G",
+  ]
+  const VIEW = [
+    "Command Palette… CmdOrCtrl+K",
+    "-",
+    "role:reload",
+    "role:forceReload",
+    "role:toggleDevTools",
+    "-",
+    "role:zoomIn",
+    "role:zoomOut",
+    "role:resetZoom",
+    "-",
+    "role:togglefullscreen",
+  ]
+
+  it("is today's on macOS", () => {
+    expect(bar("darwin")).toEqual({
+      Runbooks: [
+        "role:about",
+        "-",
+        "Preferences… CmdOrCtrl+,",
+        "Custom CA Certificate…",
+        "-",
+        INSTALL_CLI,
+        UNINSTALL_CLI,
+        "-",
+        "role:services",
+        "-",
+        "role:hide",
+        "role:hideOthers",
+        "role:unhide",
+        "-",
+        "role:quit",
+      ],
+      File: [...FILE, "role:close"],
+      Edit: EDIT,
+      View: VIEW,
+      Window: ["role:minimize", "role:zoom", "-", "role:front", "-", "role:window"],
+      Help: ["Learn More", "Report Issue"],
+    })
+  })
+
+  it.each(["linux", "win32"] as const)("is today's on %s", (platform) => {
+    expect(bar(platform)).toEqual({
+      File: [...FILE, "role:quit"],
+      Edit: EDIT,
+      View: VIEW,
+      Window: ["role:minimize", "role:close"],
+      Help: [
+        "Learn More",
+        "Report Issue",
+        "-",
+        "Custom CA Certificate…",
+        "-",
+        INSTALL_CLI,
+        UNINSTALL_CLI,
+      ],
+    })
   })
 })
 

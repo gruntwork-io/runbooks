@@ -11,9 +11,10 @@
  * same id.
  *
  * The bar's menus and each menu's sections are closed sets, in the order
- * the bar shows them: a separator goes between two sections that hold
- * items, and a menu with none is left out. Within a section, entries keep
- * the order of the list main.ts collects.
+ * the bar shows them, and each menu's sections are in groups: a separator
+ * goes between two groups that hold items, none between the sections of
+ * one group, and a menu with none is left out. Within a section, entries
+ * keep the order of the list main.ts collects.
  *
  * Only `import type` from electron, so bun tests it.
  */
@@ -24,15 +25,18 @@ import type { WindowCommand } from "@runbooks/core/protocol"
 export const MENUS = ["app", "File", "Edit", "View", "Window", "Help"] as const
 export type MenuName = (typeof MENUS)[number]
 
-/** Each menu's sections, in order. */
+/**
+ * Each menu's sections, in order, in groups. File's Close Runbook runs on
+ * from the session items with no separator, as today's.
+ */
 export const SECTIONS = {
-  app: ["about", "settings", "cli", "services", "hide", "quit"],
-  File: ["open", "session", "close", "window"],
-  Edit: ["history", "clipboard", "select", "find"],
-  View: ["palette", "reload", "zoom", "screen"],
-  Window: ["arrange", "front", "windows"],
-  Help: ["links", "settings", "cli"],
-} as const satisfies Record<MenuName, ReadonlyArray<string>>
+  app: [["about"], ["settings"], ["cli"], ["services"], ["hide"], ["quit"]],
+  File: [["open"], ["session", "close"], ["window"]],
+  Edit: [["history"], ["clipboard"], ["select"], ["find"]],
+  View: [["palette"], ["reload"], ["zoom"], ["screen"]],
+  Window: [["arrange"], ["front"], ["windows"]],
+  Help: [["links"], ["settings"], ["cli"]],
+} as const satisfies Record<MenuName, ReadonlyArray<ReadonlyArray<string>>>
 
 /** What an item does: its own `click`, or the window command it sends the page. */
 type Action =
@@ -46,7 +50,7 @@ type Action =
 export type MenuEntry = {
   readonly [M in MenuName]: {
     readonly menu: M
-    readonly section: (typeof SECTIONS)[M][number]
+    readonly section: (typeof SECTIONS)[M][number][number]
   } & Action
 }[MenuName]
 
@@ -65,7 +69,7 @@ type Labelled = Exclude<MenuName, "app">
 /**
  * The menu bar's template: each menu that has entries, in `MENUS` order,
  * its entries by section in `SECTIONS` order, with a separator between two
- * sections. The app menu takes `appName` as its label. An entry's window
+ * groups. The app menu takes `appName` as its label. An entry's window
  * command goes to `send`.
  */
 export function applicationMenu(
@@ -74,15 +78,17 @@ export function applicationMenu(
   send: (command: WindowCommand) => void,
 ): MenuItemConstructorOptions[] {
   return MENUS.flatMap((menu) => {
-    const sections: ReadonlyArray<string> = SECTIONS[menu]
-    const items = sections
-      .map((section) =>
-        entries.filter((e) => e.menu === menu && e.section === section).map((e) => itemOf(e, send)),
+    const groups: ReadonlyArray<ReadonlyArray<string>> = SECTIONS[menu]
+    const items = groups
+      .map((group) =>
+        group.flatMap((section) =>
+          entries
+            .filter((e) => e.menu === menu && e.section === section)
+            .map((e) => itemOf(e, send)),
+        ),
       )
-      .filter((section) => section.length > 0)
-      .flatMap((section, index) =>
-        index === 0 ? section : [{ type: "separator" } as const, ...section],
-      )
+      .filter((group) => group.length > 0)
+      .flatMap((group, index) => (index === 0 ? group : [{ type: "separator" } as const, ...group]))
     if (items.length === 0) return []
     return [{ label: menu === "app" ? appName : (menu satisfies Labelled), submenu: items }]
   })

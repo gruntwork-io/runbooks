@@ -28,7 +28,6 @@ describe("the sessions package's menu entries", () => {
       "Switch Session…",
       "Rename Session…",
       "Reset Session",
-      "-",
       "Close Runbook",
       "-",
       undefined,
