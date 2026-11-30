@@ -7,6 +7,9 @@ tests:
     env:
       AWS_SECRET_ACCESS_KEY: fake-aws-secret-0001
     steps:
+      - block: bad_tab
+        expect: config_error
+        error_contains: '"credentials" (Static Credentials), "sso" (AWS SSO) or "profile" (Local Profile)'
       - block: two_blocks
         expect: config_error
         error_contains: "it names more than one block"

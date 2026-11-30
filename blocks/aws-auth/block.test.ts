@@ -71,10 +71,15 @@ describe("AwsAuth's request", () => {
     })
   })
 
-  it("turns detection off with false, pins nothing for an account alone, and opens Static Credentials for an unknown tab", () => {
-    const asked = request(
-      props({ detectCredentials: false, ssoAccountId: "111111111111", defaultTab: "keys" }),
+  it("refuses a defaultTab that names no method, naming each it can, and takes one that reads a value", () => {
+    expect(() => props({ defaultTab: "SSO" })).toThrow(
+      'it is "credentials" (Static Credentials), "sso" (AWS SSO) or "profile" (Local Profile): the method the block opens on',
     )
+    expect(props({ defaultTab: "{{ .inputs.Tab }}" }).defaultTab).toBe("{{ .inputs.Tab }}")
+  })
+
+  it("turns detection off with false, pins nothing for an account alone, and opens Static Credentials with no tab", () => {
+    const asked = request(props({ detectCredentials: false, ssoAccountId: "111111111111" }))
     expect(asked.detect).toEqual([])
     expect(asked.pins).toEqual({})
     expect(asked.defaultMethod).toEqual(Option.some("credentials"))

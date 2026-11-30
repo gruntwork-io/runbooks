@@ -42,7 +42,7 @@ Each tab also has a **Default Region**, which `defaultRegion` fills in.
 - `id` (string): the block's id, which `envFrom` names.
 - `inputsId` (string or array): the [Inputs](/authoring/blocks/inputs/) blocks whose values its props read. See [Values in the props](#values-in-the-props).
 - `description` (string): the block's text, under its heading.
-- `defaultTab` (string): the tab the block opens on: `"credentials"`, `"sso"` or `"profile"`. Any other value, or none, opens **Static Credentials**.
+- `defaultTab` (string): the tab the block opens on: `"credentials"`, `"sso"` or `"profile"`. With none, it opens **Static Credentials**. Any other value is a configuration error. Earlier versions opened **Static Credentials** for it.
 - `defaultRegion` (string): fills in each tab's **Default Region**. Default `us-east-1`.
 - `ssoStartUrl` (string): fills in the SSO tab's start URL, such as `https://my-org.awsapps.com/start`.
 - `ssoRegion` (string): fills in the SSO tab's region. Default `us-east-1`.
