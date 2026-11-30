@@ -261,10 +261,11 @@ const alreadyOpenMessage = (noun: string, headBranch: string, providerMessage: s
 /**
  * Why runGitSteps refuses a new head branch name when nothing is staged and
  * the commits HEAD's `branch` has over the base are all on origin already:
- * typically `branch` is the one a PR/MR was just opened from ("create
- * another" fills in a new name), and a PR/MR from `headBranch` would repeat
- * its commits. Creating with `branch`'s own name resumes on it, which also
- * covers a push that landed before the PR/MR call failed.
+ * typically `branch` is the one a PR/MR was just opened from (the block run
+ * again with an empty Branch Name makes a new name), and a PR/MR from
+ * `headBranch` would repeat its commits. Running with `branch`'s own name
+ * resumes on it, which also covers a push that landed before the PR/MR
+ * call failed. The words are the GitPullRequest block's, the one caller.
  */
 const alreadyPushedMessage = (
   noun: string,
@@ -273,7 +274,7 @@ const alreadyPushedMessage = (
   headBranch: string,
 ) =>
   `Nothing to commit: no files changed, and the commits on ${branch} that ${baseBranch} doesn't have are already on origin, so a ${noun} from ${headBranch} would only repeat them. ` +
-  `To add changes to the ${noun} open from ${branch}, make them and use Git Push, or create again with ${branch} as the branch name (which also opens a ${noun} from ${branch} if there is none yet).`
+  `To add changes to the ${noun} open from ${branch}, make them, then run this block again with ${branch} as the Branch Name: that also opens a ${noun} from ${branch} if there is none yet.`
 
 /** Wrap an optional progress callback as an Effect-returning reporter. */
 const makeReport = (onProgress?: (line: string) => void) => (line: string) =>
