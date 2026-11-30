@@ -1984,21 +1984,29 @@ export const CaCertificateSummary = Schema.Struct({
 })
 export type CaCertificateSummary = typeof CaCertificateSummary.Type
 
-/** The custom CA setting (`Settings.caBundleFile`), as the file it names holds it now. */
+/**
+ * The custom CA setting (`Settings.caBundleFile`), as Runbooks trusts it:
+ * the file as it was read when the setting last changed, or when Runbooks
+ * started. A file changed or removed since keeps those certificates
+ * trusted until the setting changes again or Runbooks restarts.
+ */
 export const CustomCaView = Schema.Struct({
   /** The certificate file, when one is set. */
   path: Schema.optionalKey(Schema.String),
   /** The file's certificates, all of which Runbooks trusts. Empty when `error` is set. */
   certificates: Schema.Array(CaCertificateSummary),
-  /** Why the file's certificates aren't trusted: it is gone, unreadable, or has none. */
+  /** Why the file's certificates aren't trusted: it was gone, unreadable, or had none. */
   error: Schema.optionalKey(Schema.String),
 })
 export type CustomCaView = typeof CustomCaView.Type
 
 /**
- * Person only. The file the custom CA setting names, read now: its
- * certificates, or why it gives none. An agent reads the setting itself
- * with `GetSettings`.
+ * Person only. The custom CA Runbooks trusts (`CustomCaView`): the file
+ * the setting names, as the app's main read it. Asked as the setting
+ * changes, it waits for main's read of the file the setting names now, 5
+ * seconds at most, then answers what main trusts; an engine with no main
+ * reads the file now. Its certificates, or why it gives none. An agent
+ * reads the setting itself with `GetSettings`.
  */
 export class GetCustomCa extends Rpc.make("GetCustomCa", {
   success: CustomCaView,

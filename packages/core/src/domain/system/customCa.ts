@@ -1,9 +1,10 @@
 /**
  * The custom CA certificate: the file the `caBundleFile` setting names,
  * whose certificates Runbooks trusts besides the ones it already does, for
- * servers signed by a private CA. Reading it, as the Custom CA Certificate
- * dialog shows it (`GetCustomCa`) and as main trusts it, and the variables
- * that hand main's trust on to the processes runs start.
+ * servers signed by a private CA. Reading it, as main trusts it and the
+ * Custom CA Certificate dialog shows what main trusts (`TrustedCustomCa`,
+ * `GetCustomCa`), and the variables that hand main's trust on to the
+ * processes runs start.
  *
  * Ported from today's src/domain/tls/customCa.ts and the reading half of
  * electron/main/custom-ca.ts, with today's sentences. node:crypto's
@@ -11,9 +12,10 @@
  * FileSystem service.
  */
 import { X509Certificate } from "node:crypto"
-import { Effect } from "effect"
+import { Context, Effect, Layer, Stream } from "effect"
 import { errorMessage } from "../../errors/message.ts"
 import type { CaCertificateSummary, CustomCaView } from "../../engine/protocol.ts"
+import { SettingsStore } from "../../engine/settings.ts"
 import { FileSystem } from "../../services/FileSystem.ts"
 import { dedupePems } from "../tls/system-ca.ts"
 
@@ -129,6 +131,49 @@ export const customCaView = (
           ? { path: caBundleFile, certificates: parsed.certificates }
           : { path: caBundleFile, certificates: [], error: parsed.error },
       )
+
+/**
+ * The custom CA the entry point trusts, as `GetCustomCa` answers: what it
+ * read of the file the setting named when the setting last changed, or
+ * when it started. The app's main provides it (app-main's trust.ts), whose
+ * one read of the file per change serves both its trust and the dialog, so
+ * the dialog lists the certificates main and the scripts trust, though the
+ * file has changed or gone since.
+ */
+export class TrustedCustomCa extends Context.Service<
+  TrustedCustomCa,
+  {
+    /**
+     * What is trusted now, then again after each read the entry point makes
+     * of the file: what `GetCustomCa` waits on, until it is of the file the
+     * setting names now.
+     */
+    readonly changes: Stream.Stream<CustomCaView>
+  }
+>()("@runbooks/core/domain/system/TrustedCustomCa") {
+  /**
+   * For an entry point that trusts no custom CA of its own (the CLI, the
+   * MCP server): the file the settings name, read as each subscriber
+   * subscribes, and nothing after it. GetCustomCa answers by it when no
+   * other `TrustedCustomCa` is in context.
+   */
+  static readonly readingTheFile: Layer.Layer<TrustedCustomCa, never, SettingsStore | FileSystem> =
+    Layer.effect(
+      TrustedCustomCa,
+      Effect.gen(function* () {
+        const settings = yield* SettingsStore
+        const fileSystem = yield* FileSystem
+        return TrustedCustomCa.of({
+          changes: Stream.fromEffect(
+            settings.get.pipe(
+              Effect.flatMap(({ settings: now }) => customCaView(now.caBundleFile)),
+              Effect.provideService(FileSystem, fileSystem),
+            ),
+          ),
+        })
+      }),
+    )
+}
 
 // ---------------------------------------------------------------------------
 // Spawned processes
