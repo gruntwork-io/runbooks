@@ -1,8 +1,10 @@
 import { afterAll, describe, expect, it } from "bun:test"
-import { Effect, Schema } from "effect"
+import { Effect, Queue, Schema } from "effect"
 import { renderToStaticMarkup } from "react-dom/server"
 import { DocumentView, SessionSummary, Settings } from "@runbooks/core/protocol"
-import { type Following, FollowingContext } from "./following.ts"
+import { makeEngineClient } from "./engine.ts"
+import { fakeMain } from "./fakeMain.ts"
+import { type Following, FollowingContext, followingOf } from "./following.ts"
 import { type Live, makeLiveStore } from "./live.ts"
 import { makeReloadingStore } from "./reload.ts"
 import { NO_SCRIPT_FILES } from "./scriptFiles.ts"
@@ -42,6 +44,24 @@ const document = (fields: Record<string, unknown>) =>
 
 const page = (fields: Record<string, unknown> = {}) =>
   renderToStaticMarkup(<Runbook session={session} document={document(fields)} />)
+
+/** The settings as the engine sends them, instruction mode `on`. */
+const settingsWith = (on: boolean) =>
+  Schema.decodeUnknownSync(Settings)({
+    theme: "system",
+    instructionMode: on,
+    runbookWidth: null,
+    askAboutGeneratedFiles: true,
+    caBundleFile: null,
+    proxy: null,
+    agentAccess: false,
+    confirmAgentRuns: true,
+    recentGitHubHosts: [],
+    lastSelectedGitHubHost: null,
+    recentGitLabHosts: [],
+    lastSelectedGitLabHost: null,
+    hiddenInRunbooks: [],
+  })
 
 /** A task block with `id`, at `index`, as the document places it. */
 const taskAt = (index: number, id: string) => ({
@@ -159,6 +179,76 @@ describe("the runbook page", () => {
     expect(shown).toContain("<h1>Before</h1>")
   })
 
+  // The e2e specs wait for a frame's `data-status` to know the window has
+  // read the session, and only then look for the trust prompt.
+  it("draws each block of the runbook it opened with no status and no trust prompt until the window has read the session, then each block's status and the prompt in one render", async () => {
+    const opened = document({
+      tree: { type: "root", children: [{ type: "block", index: 0, children: [] }] },
+      blocks: [taskAt(0, "greet")],
+    })
+    const greet = {
+      block: "greet",
+      tag: "Example",
+      class: "task",
+      status: { _tag: "Blocked", by: [{ _tag: "Untrusted" }] },
+      actions: [],
+      outputs: {},
+    }
+    let answerSession: (view: unknown) => void = () => {}
+    const main = fakeMain((tag) =>
+      tag === "GetSession"
+        ? new Promise((resolve) => {
+            answerSession = resolve
+          })
+        : tag === "GetBlock"
+          ? greet
+          : undefined,
+    )
+    const { before, read } = await Effect.runPromise(
+      Effect.scoped(
+        Effect.gen(function* () {
+          const engine = yield* makeEngineClient(main.bridge)
+          const following = followingOf(engine, session.session, {
+            document: opened,
+            settings: settingsWith(false),
+          })
+          const draw = () =>
+            renderToStaticMarkup(
+              <FollowingContext value={following}>
+                <Runbook session={session} document={opened} />
+              </FollowingContext>,
+            )
+          // The page as drawn at each change of what the window shows.
+          const pages = yield* Queue.unbounded<string>()
+          following.live.subscribe(() => Queue.offerUnsafe(pages, draw()))
+          yield* Effect.acquireRelease(Effect.sync(following.start), (stop) => Effect.sync(stop))
+          while (!main.asked.some(({ tag }) => tag === "GetSession")) yield* Effect.yieldNow
+          const drawnBefore = [draw(), ...(yield* Queue.clear(pages))]
+          answerSession({
+            session: session.session,
+            name: session.name,
+            path: RUNBOOK,
+            trust: { trusted: false, hash: opened.hash },
+            blocks: [greet],
+            shown: [],
+            warnings: [],
+          })
+          let withStatus = yield* Queue.take(pages)
+          while (!withStatus.includes("data-status")) withStatus = yield* Queue.take(pages)
+          return { before: drawnBefore, read: withStatus }
+        }),
+      ).pipe(Effect.timeout("2 seconds")),
+    )
+    for (const drawn of before) {
+      expect(drawn).toContain('id="runbook-block-greet"')
+      expect(drawn).not.toContain("data-status")
+      expect(drawn).not.toContain('aria-label="Trust this runbook"')
+    }
+    // The first page with a status: the session's trust came with it.
+    expect(read).toContain('data-status="Blocked"')
+    expect(read).toContain('aria-label="Trust this runbook"')
+  })
+
   it("says how many parts it shows only as text, and which", () => {
     const shown = page({
       tree: {
@@ -184,23 +274,7 @@ describe("the runbook page", () => {
         <FollowingContext
           value={{
             live: makeLiveStore(),
-            settings: makeSettingsStore(
-              Schema.decodeUnknownSync(Settings)({
-                theme: "system",
-                instructionMode,
-                runbookWidth: null,
-                askAboutGeneratedFiles: true,
-                caBundleFile: null,
-                proxy: null,
-                agentAccess: false,
-                confirmAgentRuns: true,
-                recentGitHubHosts: [],
-                lastSelectedGitHubHost: null,
-                recentGitLabHosts: [],
-                lastSelectedGitLabHost: null,
-                hiddenInRunbooks: [],
-              }),
-            ),
+            settings: makeSettingsStore(settingsWith(instructionMode)),
             trusting: makeTrustingStore(),
             reloading: makeReloadingStore(),
             scriptFiles: NO_SCRIPT_FILES,
