@@ -43,6 +43,7 @@ import {
   type Origin,
   ReadEvents,
   ReloadFiles,
+  Refusal,
   ReloadFilesResult,
   RunBlock,
   RunId,
@@ -150,6 +151,16 @@ const withClient = <A, E>(
   )
 
 describe("engine protocol", () => {
+  // Review of rebuild/main at ea085423, finding 36.
+  it("refuses a run as blocked only with at least one blocker", () => {
+    expect(() => Schema.decodeUnknownSync(Refusal)({ _tag: "Blocked", by: [] })).toThrow(
+      /at \["by"\]/,
+    )
+    expect(
+      Schema.decodeUnknownSync(Refusal)({ _tag: "Blocked", by: [{ _tag: "Untrusted" }] }),
+    ).toEqual({ _tag: "Blocked", by: [{ _tag: "Untrusted" }] })
+  })
+
   it("decodes a command on arrival and names the field that is wrong", () => {
     expect(() =>
       Schema.decodeUnknownSync(RunBlock.payloadSchema)({ session: "s1", block: 5 }),
