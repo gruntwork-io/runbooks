@@ -68,6 +68,7 @@ import {
   type ReloadFiles,
   type RenameSession,
   type LaunchRunbook,
+  type GetSessionFolder,
   type ListSavedSessions,
   type ResumeSession,
   type ResetSession,
@@ -149,6 +150,8 @@ export interface EngineShape {
   readonly listSavedSessions: Command<typeof ListSavedSessions, Caller>
   /** Person only. */
   readonly launchRunbook: Command<typeof LaunchRunbook, Caller>
+  /** Person only. */
+  readonly getSessionFolder: Command<typeof GetSessionFolder, Caller>
   /** Person only. */
   readonly resumeSession: Command<typeof ResumeSession, Caller>
   /** Person only. */
@@ -913,6 +916,12 @@ export class Engine extends Context.Service<Engine, EngineShape>()("@runbooks/co
                 Effect.as(Effect.logWarning(error.message), nothing),
               ),
             )
+          }),
+
+          getSessionFolder: Effect.fn("Engine.getSessionFolder")(function* ({ session }) {
+            yield* personOnly("GetSessionFolder")
+            const found = yield* lookup(session)
+            return { folder: sessionRoots(found.summary().path, workingFolders, found.id).working }
           }),
 
           listSavedSessions: Effect.fn("Engine.listSavedSessions")(function* () {

@@ -50,6 +50,7 @@ import {
   HIDDEN_LIMITS,
   LaunchResult,
   LaunchRunbook,
+  GetSessionFolder,
   LIMITS,
   ListSavedSessions,
   NEVER_WAITING_CREDENTIAL_ACTIONS,
@@ -75,6 +76,7 @@ import {
   RunId,
   RunResult,
   ScriptFiles,
+  SessionFolder,
   SessionId,
   SessionsUnreadable,
   SessionSummary,
@@ -118,6 +120,7 @@ const Handlers = EngineProtocol.toLayer({
   RenameSession: unused,
   ListSavedSessions: unused,
   LaunchRunbook: unused,
+  GetSessionFolder: unused,
   ResumeSession: unused,
   ResetSession: unused,
   DeleteSavedSession: unused,
@@ -2110,7 +2113,9 @@ describe("engine protocol", () => {
       expect(Schema.decodeUnknownSync(payload)(JSON.parse(JSON.stringify(asked)))).toEqual(asked)
     // A folder is an absolute path, as a runbook's is, and is bounded, as the session saves it.
     expect(() => Schema.decodeUnknownSync(payload)({ launchedFrom: "infra" })).toThrow()
-    const longest = `/${"a".repeat(LIMITS.maxLaunchFolderLength - 1)}`
+    // Linux's longest path, as the session saves it.
+    expect(LIMITS.maxLaunchFolderLength).toBe(4096)
+    const longest = `/${"a".repeat(4095)}`
     expect(Schema.decodeUnknownSync(payload)({ launchedFrom: longest })).toEqual({
       launchedFrom: longest,
     })
@@ -2135,6 +2140,30 @@ describe("engine protocol", () => {
       expect(Schema.decodeUnknownSync(answered)(wire)).toEqual(answer)
     }
     expect(PERSON_ONLY).toContain("LaunchRunbook")
+  })
+
+  it("gives the window an open session's folder, an absolute path, for a person only, through JSON", () => {
+    expect(
+      Schema.decodeUnknownSync(Schema.toCodecJson(GetSessionFolder.payloadSchema))({
+        session: "s1",
+      }),
+    ).toEqual({ session })
+    const answer = Schema.toCodecJson(SessionFolder)
+    const folder = { folder: "/data/v0/sessions/s1" }
+    expect(Schema.decodeUnknownSync(answer)(JSON.parse(JSON.stringify(folder)))).toEqual(folder)
+    expect(() => Schema.decodeUnknownSync(answer)({ folder: "sessions/s1" })).toThrow()
+    const errors = Schema.decodeUnknownSync(Schema.toCodecJson(GetSessionFolder.errorSchema))
+    expect(errors({ _tag: "UnknownSession", session: "s1" })).toBeInstanceOf(UnknownSession)
+    expect(
+      errors({
+        _tag: "Forbidden",
+        command: "GetSessionFolder",
+        origin: "agent",
+        reason: "personOnly",
+      }),
+    ).toBeInstanceOf(Forbidden)
+    expect(PERSON_ONLY).toContain("GetSessionFolder")
+    expect(Object.values(BASELINE_MCP_TOOLS)).not.toContain("GetSessionFolder")
   })
 
   it("names the finished session a new one starts in place of, through JSON", () => {
