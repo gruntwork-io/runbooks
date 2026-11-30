@@ -253,7 +253,10 @@ set -euo pipefail
     await trust(page)
     const block = page.locator("#runbook-block-observe")
     await block.getByRole("button", { name: "Run", exact: true }).click()
-    await expect(block.locator(".block-status")).toHaveText("Done", { timeout: 30_000 })
+    // By its status, not its words: its successMessage says "Observed" in the
+    // status line (`DocumentBlock.messages`).
+    await expect(block).toHaveAttribute("data-status", "Done", { timeout: 30_000 })
+    await expect(block).toHaveAttribute("data-outcome", "success")
     expect(fs.readFileSync(observed, "utf8").trimEnd().split("\n")[0]).toBe("greeting=from-launch")
   })
 })
