@@ -9,7 +9,7 @@
   title="Make the repository's origin"
   command={`set -e
 repo="\${ORIGIN_REPO:-$PWD/origin.git}"
-git init -q origin-src
+git init -q -b main origin-src
 echo root > origin-src/main.tf
 git -C origin-src add .
 git -C origin-src -c user.name=Runbooks -c user.email=runbooks@example.com -c commit.gpgsign=false commit -qm "First commit"
@@ -56,4 +56,13 @@ echo "GITHUB_HOST=\${FORGE:-localhost:8443}" >> "$RUNBOOK_ENV"`}
   prefilledPullRequestDescription="## Summary\n- Adds the VPC module"
   prefilledPullRequestLabels={["infra"]}
   prefilledBranchName="add-vpc"
+/>
+
+`more` changes the clone again. Running `pr` again with the same branch commits this change and pushes it to the open pull request.
+
+<Command
+  id="more"
+  title="Add the VPC module's variables"
+  repository="infra"
+  command={`echo 'variable "cidr" {}' > modules/vpc/variables.tf`}
 />
