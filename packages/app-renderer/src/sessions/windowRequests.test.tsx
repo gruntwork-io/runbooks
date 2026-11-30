@@ -11,15 +11,6 @@ import { installDom } from "../testDom.ts"
 // with its own requests (`WindowCommands.sessions`).
 const uninstall = installDom()
 afterAll(uninstall)
-const dialogs = window.HTMLDialogElement.prototype
-if (!("showModal" in dialogs)) {
-  Reflect.set(dialogs, "showModal", function showModal(this: HTMLDialogElement) {
-    this.setAttribute("open", "")
-  })
-  Reflect.set(dialogs, "close", function close(this: HTMLDialogElement) {
-    this.removeAttribute("open")
-  })
-}
 const { App } = await import("../app.tsx")
 const { useState } = await import("react")
 const { act, cleanup, render, screen, waitFor } = await import("@testing-library/react")

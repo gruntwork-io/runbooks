@@ -8,20 +8,9 @@ import { installDom } from "../testDom.ts"
 // The window's modules load in a page, as in the app (testDom.ts).
 const uninstall = installDom()
 afterAll(uninstall)
-// jsdom has no modal dialogs: these open and close one as the browser does,
-// without the top layer, which jsdom does not draw.
-const dialogs = window.HTMLDialogElement.prototype
-if (!("showModal" in dialogs)) {
-  Reflect.set(dialogs, "showModal", function showModal(this: HTMLDialogElement) {
-    this.setAttribute("open", "")
-  })
-  Reflect.set(dialogs, "close", function close(this: HTMLDialogElement) {
-    this.removeAttribute("open")
-  })
-}
 const { Sessions } = await import("./sessionsDialog.tsx")
 const { makeSessionRequests } = await import("./requests.ts")
-const { act, cleanup, render, screen, within } = await import("@testing-library/react")
+const { act, cleanup, render, screen, waitFor, within } = await import("@testing-library/react")
 const { userEvent } = await import("@testing-library/user-event")
 
 // The Sessions dialog and Reset Session, over a main that answers the
@@ -251,6 +240,21 @@ describe("the Sessions dialog", () => {
     expect(screen.queryByRole("alertdialog")).toBeNull()
     expect(asked(main, "ResumeSession")).toEqual([])
     expect(row("calm-cedar")).toHaveProperty("disabled", false)
+    // The Sessions dialog stays, and its row has the focus back.
+    await waitFor(() => expect(document.activeElement).toBe(row("calm-cedar")))
+    // Escape and a click beside the ask keep the script running too, and only close the ask.
+    for (const keeping of [
+      () => user.keyboard("{Escape}"),
+      () => user.click(screen.getByTestId("sessions-confirm-backdrop")),
+    ]) {
+      await user.click(row("calm-cedar"))
+      await screen.findByRole("alertdialog")
+      await keeping()
+      expect(screen.queryByRole("alertdialog")).toBeNull()
+      expect(dialog()).toBeDefined()
+      await waitFor(() => expect(document.activeElement).toBe(row("calm-cedar")))
+    }
+    expect(asked(main, "ResumeSession")).toEqual([])
 
     await user.click(row("calm-cedar"))
     await user.click(
@@ -429,18 +433,62 @@ describe("the Sessions dialog", () => {
   it("closes on Escape, on Close and beside it, and lists afresh when it opens again", async () => {
     const user = userEvent.setup()
     const { main, open } = await sessionsOf()
+    const styles = document.querySelectorAll("style").length
     await open()
-    act(() => {
-      dialog().dispatchEvent(new window.Event("cancel", { cancelable: true }))
-    })
+    // Modal to the person and to assistive technology, with no <style>, which the CSP refuses.
+    expect(dialog().getAttribute("aria-modal")).toBe("true")
+    expect(document.querySelectorAll("style").length).toBe(styles)
+    await user.keyboard("{Escape}")
     expect(screen.queryByRole("dialog")).toBeNull()
     await open()
     await user.click(within(dialog()).getByRole("button", { name: "Close" }))
     expect(screen.queryByRole("dialog")).toBeNull()
     await open()
-    await user.click(dialog())
+    await user.click(screen.getByTestId("sessions-backdrop"))
     expect(screen.queryByRole("dialog")).toBeNull()
+    expect(screen.queryByTestId("sessions-backdrop")).toBeNull()
     expect(asked(main, "ListSavedSessions")).toHaveLength(3)
+  })
+
+  it("takes the focus as it opens, and gives it back to what had it, closed each way", async () => {
+    const user = userEvent.setup()
+    const { open } = await sessionsOf()
+    const opener = document.body.appendChild(document.createElement("button"))
+    try {
+      for (const closing of [
+        () => user.keyboard("{Escape}"),
+        () => user.click(within(dialog()).getByRole("button", { name: "Close" })),
+        () => user.click(screen.getByTestId("sessions-backdrop")),
+      ]) {
+        act(() => opener.focus())
+        await open()
+        expect(document.activeElement).toBe(
+          screen.getByRole("searchbox", { name: "Filter sessions" }),
+        )
+        await closing()
+        await waitFor(() => expect(document.activeElement).toBe(opener))
+      }
+    } finally {
+      opener.remove()
+    }
+  })
+
+  it("keeps the focus where the person moved it, out of the dialog, which closes", async () => {
+    const user = userEvent.setup()
+    const { open } = await sessionsOf()
+    const opener = document.body.appendChild(document.createElement("button"))
+    const elsewhere = document.body.appendChild(document.createElement("input"))
+    try {
+      act(() => opener.focus())
+      await open()
+      await user.click(elsewhere)
+      await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull())
+      await settle()
+      expect(document.activeElement).toBe(elsewhere)
+    } finally {
+      opener.remove()
+      elsewhere.remove()
+    }
   })
 
   it("hears its own window's Switch Session… and Reset Session, not another window's", async () => {
