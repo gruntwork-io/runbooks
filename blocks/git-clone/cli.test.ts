@@ -73,13 +73,6 @@ describe("runbooks test, on a runbook of clones", () => {
     expect(nodeFs.readdirSync(home)).toEqual([])
   })
 
-  it("runs untrusted-folders: a checkout's own fsmonitor command doesn't run, and a folder of repository files isn't taken for one", async () => {
-    const { code, out } = await runbooksTest(testdata("untrusted-folders"))
-    expect(out).toContain("✓ untrusted-folders")
-    expect(out).toContain("Results: 1 passed, 0 failed")
-    expect(code).toBe(0)
-  })
-
   it("refuses a GitClone that names a checkout outside the working folder, as a configuration error", async () => {
     const { code, out } = await runbooksTest(
       runbookOf("outside", {

@@ -1,7 +1,8 @@
 /**
- * Step 3's Done when, in the test CLI and MCP: each of `STEP_3_FIXTURES`
- * passes `runbooks test`, and passes again when an agent drives headless
- * `runbooks mcp <runbook>` through it, as its `runbook_test.yml` says.
+ * Step 3's Done when, in the test CLI and MCP, kept for every block since:
+ * each of `STEP_3_FIXTURES` passes `runbooks test`, and passes again when
+ * an agent drives headless `runbooks mcp <runbook>` through it, as its
+ * `runbook_test.yml` says.
  *
  * The agent runs each test case with `runbooks test`'s own runner
  * (`runCase`), each command a tool's call and each answer decoded with the
@@ -15,6 +16,9 @@
  *   fixture's steps do, where `runbooks test` gives them as they are typed.
  * - Before it runs a block, the agent confirms, as shown, each form the
  *   engine asks it to review (`NeedsReview`).
+ * - A step that does what only a person or a block's own view may (an
+ *   Iframe's outputs, which its page sets) is refused: each test case
+ *   named in `AGENT_REFUSED` fails with that refusal.
  *
  * Credential blocks sign in against the fake providers the `runbooks`
  * binary ships with in this phase. Each command runs with only PATH from
@@ -49,7 +53,7 @@ import {
 import { TOOLS } from "@runbooks/platform-node/mcp/contract"
 import { NodeFileSystemLive } from "@runbooks/platform-node/layers/NodeFileSystem"
 import { RUNBOOKS_VERSION } from "../src/runbooks-version.ts"
-import { BLOCK_TESTDATA, LEFT_OUT, STEP_3_FIXTURES } from "./step3.ts"
+import { AGENT_REFUSED, BLOCK_TESTDATA, LEFT_OUT, NOT_OVER_MCP, STEP_3_FIXTURES } from "./step3.ts"
 
 const ROOT = path.resolve(import.meta.dir, "..")
 const MAIN = path.join(ROOT, "packages", "cli", "src", "main.ts")
@@ -71,12 +75,18 @@ const isolated = (home: string) => ({
 })
 
 describe("step 3's fixtures", () => {
-  it("are each folder of the four blocks' testdata, each with a test file, and the demo", () => {
-    const folders = ["admonition", "aws-auth", "command", "inputs"].flatMap((block) =>
+  // Which folders hold a block, and that they are the registry's blocks,
+  // blocks/index.test.ts checks.
+  it("are each folder of every block's testdata, each with a test file, and the demo", () => {
+    const blocks = nodeFs
+      .readdirSync(path.join(ROOT, "blocks"))
+      .filter((name) => nodeFs.existsSync(path.join(ROOT, "blocks", name, "block.ts")))
+    const folders = blocks.flatMap((block) =>
       nodeFs
         .readdirSync(path.join(ROOT, "blocks", block, "testdata"))
         .map((name) => `blocks/${block}/testdata/${name}`),
     )
+    expect(blocks.length).toBeGreaterThan(4)
     expect(BLOCK_TESTDATA).toEqual(folders.sort())
     expect(RUNBOOKS).toEqual([
       "testdata/feature-demos/admonition",
@@ -96,6 +106,30 @@ describe("step 3's fixtures", () => {
         there: true,
         why: true,
       })
+  })
+
+  it("keep from MCP only fixtures runbooks test runs, each with why", () => {
+    for (const [folder, why] of Object.entries(NOT_OVER_MCP))
+      expect({ folder, run: RUNBOOKS.includes(folder), why: why.length > 0 }).toEqual({
+        folder,
+        run: true,
+        why: true,
+      })
+  })
+
+  it("expect an agent refused only in test cases they run", () => {
+    for (const [folder, refused] of Object.entries(AGENT_REFUSED)) {
+      const file = path.join(ROOT, folder, "runbook_test.yml")
+      const names = RUNBOOKS.includes(folder)
+        ? [...nodeFs.readFileSync(file, "utf8").matchAll(/^ {2}- name: (.+)$/gmu)].map(
+            ([, name]) => name,
+          )
+        : []
+      expect({
+        folder,
+        cases: Object.keys(refused).filter((name) => !names.includes(name)),
+      }).toEqual({ folder, cases: [] })
+    }
   })
 })
 
@@ -126,13 +160,19 @@ describe("step 3's fixtures, through runbooks test", () => {
 })
 
 describe("step 3's fixtures, driven through runbooks mcp by an agent", () => {
-  for (const runbook of RUNBOOKS)
-    it(`passes every test case of ${runbook}`, async () => {
+  for (const runbook of RUNBOOKS.filter((folder) => !Object.hasOwn(NOT_OVER_MCP, folder)))
+    it(`passes every test case of ${runbook}, but one an agent is refused, which fails as refused`, async () => {
       const { loaded, reports } = await Effect.runPromise(
         runOverMcp(path.join(ROOT, runbook)).pipe(Effect.provide(NodeFileSystemLive)),
       )
+      const refused = AGENT_REFUSED[runbook] ?? {}
       expect(reports.map(outcomeOf)).toEqual(
-        loaded.testFile.tests.map(({ name }) => ({ name, outcome: "passed" })),
+        loaded.testFile.tests.map(({ name }) => {
+          const message = refused[name]
+          return message === undefined
+            ? { name, outcome: "passed" }
+            : { name, outcome: "failed", message }
+        }),
       )
     }, 120_000)
 })

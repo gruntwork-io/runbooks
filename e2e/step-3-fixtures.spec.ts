@@ -1,6 +1,7 @@
 /**
- * Step 3's Done when, in the app: each of `STEP_3_FIXTURES`, the list the
- * test CLI and MCP run (baseline/step3Fixtures.test.ts), opened in the
+ * Step 3's Done when, in the app, kept for every block since: each of
+ * `STEP_3_FIXTURES` (every block's), the list the test CLI and MCP run
+ * (baseline/step3Fixtures.test.ts), but a block's in NOT_DRIVEN, opened in the
  * window and driven through each test case as its `runbook_test.yml` says,
  * as `runbooks test` drives it (packages/cli/src/testRun.ts) but as a
  * person does, through what the window shows:
@@ -14,8 +15,11 @@
  *   takes each step in order: Run or Submit a task or form and
  *   see it Done or Failed; use the login a credential block found; see a
  *   blocked block's blockers, a block's configuration errors, a display
- *   block drawn without any. A `skip` step is not looked at, as the CLI does
- *   not look at it. Then the step's assertions, and the test case's.
+ *   block drawn without any, a hidden block not shown. A `skip` step is not
+ *   looked at, as the CLI does not look at it. Then the step's assertions,
+ *   and the test case's. A test case with no steps takes every block, and
+ *   passes one the window hides, as the CLI passes a hidden block it was
+ *   not told to step.
  *
  * It reads only the part of the format these fixtures use, and fails on
  * any other key, expectation or assertion, so a fixture that grows one is
@@ -33,8 +37,15 @@ import { expect, test, trust } from "./fixtures.ts"
 const ROOT = path.join(import.meta.dirname, "..")
 
 /** What a block's step can expect of it, of what these fixtures expect. */
-type Expected = "success" | "fail" | "blocked" | "skip" | "config_error"
-const EXPECTED: ReadonlyArray<string> = ["success", "fail", "blocked", "skip", "config_error"]
+type Expected = "success" | "fail" | "blocked" | "skip" | "config_error" | "hidden"
+const EXPECTED: ReadonlyArray<string> = [
+  "success",
+  "fail",
+  "blocked",
+  "skip",
+  "config_error",
+  "hidden",
+]
 
 type Assertion =
   | {
@@ -50,6 +61,8 @@ interface Step {
   readonly expect: Expected
   readonly errorContains: string | undefined
   readonly assertions: ReadonlyArray<Assertion>
+  /** Not in the test case's steps: one of every block, taken when it lists none. */
+  readonly implicit: boolean
 }
 
 /** A field's value as a test case gives it: text, a list's items, or a map's entries, each text. */
@@ -64,16 +77,61 @@ interface TestCase {
   readonly assertions: ReadonlyArray<Assertion>
 }
 
-/** What each of the four blocks is, as `runbooks test` takes its steps. */
+/**
+ * Blocks this spec does not drive, by their folders under blocks/, and why.
+ * Their fixtures are left out here; the test CLI runs them, and MCP all but
+ * those baseline/step3.ts keeps from it (NOT_OVER_MCP). A block neither
+ * here nor in KIND fails the spec, so a new block is driven here or named
+ * here.
+ */
+const NOT_DRIVEN: Readonly<Record<string, string>> = {
+  chapter: "e2e/chapter.spec.ts opens each of its test runbooks in the window, chapter by chapter",
+  check: "e2e/check.spec.ts runs each of its test runbooks in the window, with the Check button",
+  "dir-picker":
+    "e2e/dir-picker.spec.ts runs each of its test runbooks in the window, picking through the folder dropdowns",
+  finish:
+    "e2e/finish.spec.ts runs each of its test runbooks in the window, with the Finish button, and the session it finishes",
+  "git-auth":
+    "e2e/git-auth.spec.ts opens its detect, misconfigured and values runbooks in the window, in the app's dev mode, where a person signs the blocks in",
+  "git-clone":
+    "e2e/git-clone.spec.ts runs each of its test runbooks in the window, with a real git, and the trust prompt's words for a clone",
+  "git-pull-request":
+    "e2e/git-pull-request.spec.ts runs its test runbook in the window, with a real git and a stand-in for GitHub's API",
+  iframe:
+    "e2e/iframe.spec.ts opens each of its test runbooks in the window; a frame's page sets its outputs, as no step here can",
+  prerequisites:
+    "e2e/prerequisites.spec.ts runs its test runbook in the window, with the Check the tools button",
+  template:
+    "e2e/template.spec.ts runs its test runbook in the window, its form filled in and Generate clicked",
+  "template-inline":
+    "e2e/template-inline.spec.ts opens its preview runbook in the window, each file rendered once trusted and written only on Generate",
+}
+
+/** The block folder a fixture is in (blocks/<folder>/testdata/...), if any. */
+const blockFolderOf = (fixture: string) => /^blocks\/([^/]+)\//u.exec(fixture)?.[1]
+
+/** The tag of the block in `folder` (aws-auth: AwsAuth), as its frame's label names it. */
+const labelOf = (folder: string) =>
+  `<${folder
+    .split("-")
+    .map((word) => word.charAt(0).toUpperCase() + word.slice(1))
+    .join("")}> block`
+
+/** What each block this spec drives is, as `runbooks test` takes its steps. */
 const KIND = {
   "<Admonition> block": "display",
   "<Command> block": "task",
+  "<Check> block": "task",
   "<Inputs> block": "form",
   "<AwsAuth> block": "credential",
+  "<GoogleAuth> block": "credential",
+  "<AzureAuth> block": "credential",
+  "<ShowWhen> block": "display",
 } as const
 
-/** The button that runs a task or form. */
+/** The button that runs a task or form, or the block's own where it names one. */
 const ACTION = { task: "Run", form: "Submit" } as const
+const OWN_ACTION: Readonly<Record<string, string>> = { "<Check> block": "Check" }
 
 // ---------------------------------------------------------------------------
 // runbook_test.yml, as much of it as these fixtures use
@@ -165,6 +223,7 @@ function stepOf(value: unknown, where: string): Step {
     assertions: listOf(step["assertions"], `${where}.assertions`).map((a, i) =>
       assertionOf(a, `${where}.assertions[${i}]`),
     ),
+    implicit: false,
   }
 }
 
@@ -211,15 +270,25 @@ function testCasesOf(file: string): ReadonlyArray<TestCase> {
 // Each test case, in the window
 // ---------------------------------------------------------------------------
 
-/** The frame of the block with id `id`. */
-const blockOf = (page: Page, id: string) => page.locator(`section[id="runbook-block-${id}"]`)
+/**
+ * The frame of the block with id `id`, as a step writes it: `fix-plan` is
+ * `fix_plan`, as the block contract reads an id (blocks/core/contract.ts's
+ * BlockId), which a spec outside the packages cannot import. A rule
+ * written wrong here finds no frame, and the step fails.
+ */
+const blockOf = (page: Page, id: string) =>
+  page.locator(`section[id="runbook-block-${id.replaceAll("-", "_")}"]`)
 
-/** What the block in `frame` is, by its tag. */
+/** What the block in `frame` is, by its tag, and the button that runs it if it is a task or form. */
 async function kindOf(frame: Locator) {
   const label = (await frame.getAttribute("aria-label")) ?? ""
   if (!Object.hasOwn(KIND, label))
-    throw new Error(`${label} is not one of the blocks step 3 rebuilds.`)
-  return KIND[label as keyof typeof KIND]
+    throw new Error(`${label} is not a block this spec drives (KIND).`)
+  const kind = KIND[label as keyof typeof KIND]
+  return {
+    kind,
+    action: kind === "task" || kind === "form" ? (OWN_ACTION[label] ?? ACTION[kind]) : "",
+  }
 }
 
 /** The blocks whose frames show no configuration error and that wait for trust: a task, form or credential. */
@@ -269,10 +338,15 @@ async function enter(page: Page, block: string, field: string, value: Given) {
 async function take(page: Page, step: Step) {
   const frame = blockOf(page, step.block)
   await expect(frame).toHaveCount(1)
-  const kind = await kindOf(frame)
+  const { kind, action } = await kindOf(frame)
   const errors = frame.getByRole("list", { name: "Configuration errors" })
+  // As the CLI does: a block it was not told to step passes while hidden.
+  if (step.implicit && (await frame.isHidden())) return
   switch (step.expect) {
     case "skip":
+      return
+    case "hidden":
+      await expect(frame).toBeHidden()
       return
     case "config_error":
       await expect(errors).toBeVisible()
@@ -283,7 +357,7 @@ async function take(page: Page, step: Step) {
     case "blocked":
       if (kind !== "task" && kind !== "form") break
       await expect(frame.locator(".block-blockers")).toBeVisible()
-      await expect(frame.getByRole("button", { name: ACTION[kind], exact: true })).toHaveCount(0)
+      await expect(frame.getByRole("button", { name: action, exact: true })).toHaveCount(0)
       return
     case "success":
     case "fail": {
@@ -303,7 +377,7 @@ async function take(page: Page, step: Step) {
         return
       }
       if (kind !== "task" && kind !== "form") break
-      await frame.getByRole("button", { name: ACTION[kind], exact: true }).click()
+      await frame.getByRole("button", { name: action, exact: true }).click()
       await expect(frame.locator(".block-status")).toHaveText(
         step.expect === "success" ? "Done" : /^Failed: /,
       )
@@ -354,10 +428,26 @@ async function everyBlock(page: Page): Promise<ReadonlyArray<Step>> {
     expect: "success",
     errorContains: undefined,
     assertions: [],
+    implicit: true,
   }))
 }
 
-for (const fixture of STEP_3_FIXTURES) {
+test("drives each block's fixtures, or names the block in NOT_DRIVEN with why", () => {
+  const folders = [...new Set(STEP_3_FIXTURES.flatMap((fixture) => blockFolderOf(fixture) ?? []))]
+  expect(
+    folders.filter(
+      (folder) => !Object.hasOwn(NOT_DRIVEN, folder) && !Object.hasOwn(KIND, labelOf(folder)),
+    ),
+  ).toEqual([])
+  expect(Object.keys(NOT_DRIVEN).filter((folder) => !folders.includes(folder))).toEqual([])
+})
+
+const DRIVEN = STEP_3_FIXTURES.filter((fixture) => {
+  const block = blockFolderOf(fixture)
+  return block === undefined || !Object.hasOwn(NOT_DRIVEN, block)
+})
+
+for (const fixture of DRIVEN) {
   const folder = fs.realpathSync(path.join(ROOT, path.dirname(fixture)))
   test.describe(path.dirname(fixture), () => {
     for (const testCase of testCasesOf(fixture))

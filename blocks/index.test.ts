@@ -1,5 +1,5 @@
 import { describe, expect, it } from "bun:test"
-import { readdirSync, readFileSync, statSync } from "node:fs"
+import { existsSync, readdirSync, readFileSync, statSync } from "node:fs"
 import path from "node:path"
 import { Effect, Layer, Redacted, Result, Schema } from "effect"
 import type { BlockId, Instruction } from "@runbooks/blocks-core/contract"
@@ -20,6 +20,50 @@ import * as registry from "./index.ts"
 describe("the registry", () => {
   it("files each entry under its own tag, and each alias under a block", () => {
     expect(registryProblems(registry)).toEqual([])
+  })
+})
+
+/**
+ * Each folder under blocks/ that holds a block.ts. baseline/step3.ts takes
+ * the same folders, and runs each fixture in their testdata through the
+ * test CLI, MCP and the app.
+ */
+const BLOCK_FOLDERS = readdirSync(import.meta.dir, { withFileTypes: true })
+  .filter(
+    (entry) =>
+      entry.isDirectory() && existsSync(path.join(import.meta.dir, entry.name, "block.ts")),
+  )
+  .map((entry) => entry.name)
+  .sort()
+
+// Review of rebuild/main at ea085423, finding 15: a block added to the
+// registry gets these checks with no list to edit.
+describe("every block in the registry", () => {
+  it("is the block.ts of the folder its name names (AwsAuth: aws-auth), and each such folder's is in it", () => {
+    const folders = Object.values(registry)
+      .flatMap((entry) => (isAlias(entry) ? [] : [entry.name]))
+      .map((name) => name.replace(/([a-z0-9])([A-Z])/gu, "$1-$2").toLowerCase())
+    expect(folders.sort()).toEqual(BLOCK_FOLDERS)
+  })
+
+  it("ships docs.mdx, and testdata whose every folder is a runbook with its runbook_test.yml", () => {
+    for (const folder of BLOCK_FOLDERS) {
+      const at = path.join(import.meta.dir, folder)
+      const testdata = existsSync(path.join(at, "testdata"))
+        ? readdirSync(path.join(at, "testdata")).sort()
+        : []
+      expect({
+        folder,
+        docs: existsSync(path.join(at, "docs.mdx")),
+        fixtures: testdata.length > 0,
+      }).toEqual({ folder, docs: true, fixtures: true })
+      for (const name of testdata)
+        expect({
+          fixture: `${folder}/testdata/${name}`,
+          runbook: existsSync(path.join(at, "testdata", name, "runbook.mdx")),
+          test: existsSync(path.join(at, "testdata", name, "runbook_test.yml")),
+        }).toEqual({ fixture: `${folder}/testdata/${name}`, runbook: true, test: true })
+    }
   })
 })
 
