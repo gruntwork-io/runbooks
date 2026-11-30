@@ -196,7 +196,7 @@ The rest of the database is not encrypted, including which block each history en
 
 ## Deleting sessions
 
-Runbooks keeps every session until you delete it. Their cloned repositories add up, and so do their histories and their logs: every script run adds a history entry and a log file.
+Runbooks keeps a session for 90 days after you last used it, and keeps the 100 sessions you used most recently. Each time it starts, it deletes up to 50 sessions past either limit, the least recently used first, as if you had deleted them: each one's history is deleted, and its directory goes to the Trash. A session whose directory can't be moved to the Trash is kept, for the next start to try again. Until then, sessions' cloned repositories add up, and so do their histories and their logs: every script run adds a history entry and a log file.
 
 To delete a session, open **Switch Session…**, click the trash icon next to it, and click the red trash icon to confirm. Its history is deleted. Its directory, with the files its blocks generated, the repositories they cloned and the logs of its script runs, goes to the Trash (the Recycle Bin on Windows), named after the session's id. Restore it from there if you deleted the session by mistake; the files come back, but the session doesn't. If the directory can't be moved to the Trash, Runbooks says why and keeps the session. The open session can't be deleted: switch to another one first.
 

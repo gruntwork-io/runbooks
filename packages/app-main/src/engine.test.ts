@@ -17,10 +17,11 @@ import { Effect, Schema } from "effect"
 import { TestClock } from "effect/testing"
 import { BlockId } from "@runbooks/blocks-core/contract"
 import { makeInProcessClient } from "@runbooks/core/inProcess"
-import type { EngineClient } from "@runbooks/core/protocol"
+import type { EngineClient, SessionId } from "@runbooks/core/protocol"
 import { MAX_SESSION_AGE_MILLIS } from "@runbooks/core/sessionStore"
 import { testSessionCipher } from "@runbooks/core/test-utils/TestSessionCipher"
 import { appEngine, fakeCredentialsOn } from "./engine.ts"
+import { appTrash } from "./sessions/trash.ts"
 
 // The app's engine over a real user data folder, the real Node layers and
 // bash, driven as a client drives it.
@@ -72,6 +73,8 @@ interface ClientOptions {
   readonly cipherKey?: number
   /** When the engine starts, on a test clock, in milliseconds since the epoch. The real clock unless given. */
   readonly startsAt?: number
+  /** The folder that stands in for the trash. None unless given: the engine deletes a folder. */
+  readonly trash?: string
 }
 
 /** The boilerplate CLI each engine here is given: a path in the test's folder, with nothing there. */
@@ -84,7 +87,7 @@ const withClient = <A>(
   use: (client: EngineClient) => Effect.Effect<A, unknown>,
   options: ClientOptions = {},
 ): Promise<A> => {
-  const { env = {}, fakeCredentials = false, cipherKey = 1, startsAt } = options
+  const { env = {}, fakeCredentials = false, cipherKey = 1, startsAt, trash } = options
   const program = Effect.scoped(Effect.flatMap(makeInProcessClient("person"), use)).pipe(
     Effect.provide(
       appEngine({
@@ -100,6 +103,9 @@ const withClient = <A>(
         processEnvironment: { PATH: process.env["PATH"] ?? "/usr/bin:/bin", ...env },
         fakeCredentials,
         sessionCipher: testSessionCipher({ key: cipherKey }),
+        ...(trash !== undefined && {
+          trash: appTrash(() => Promise.reject(new Error("Not the test's trash.")), trash),
+        }),
       }),
     ),
   )
@@ -360,6 +366,41 @@ describe("the app's engine", () => {
     expect(existsSync(working)).toBe(false)
     expect(after).toBeString()
     expect(after).not.toBe(before)
+  })
+
+  it("moves a session's working folder to the trash it is given, when the person deletes it or retention drops it", async () => {
+    const trash = path.join(folder, "trash")
+    mkdirSync(trash)
+    const setup = Schema.decodeSync(BlockId)("setup")
+    const run = (client: EngineClient, session: SessionId) =>
+      Effect.andThen(
+        client.RunBlock({ session, block: setup }),
+        client.WaitForBlock({ session, block: setup, timeoutMillis: 10_000 }),
+      )
+    const found = await withClient(
+      (client) =>
+        Effect.gen(function* () {
+          const first = yield* openTrusted(client, FIXTURE)
+          yield* run(client, first)
+          const reset = yield* client.ResetSession({ session: first })
+          if (reset._tag !== "Opened") throw new Error("The session was not reset.")
+          const { session: second, trust } = reset.session
+          yield* client.TrustSession({ session: second, hash: trust.hash })
+          yield* run(client, second)
+          return { first, second, deleted: yield* client.DeleteSavedSession({ session: first }) }
+        }),
+      { trash },
+    )
+    expect(found.deleted).toEqual({ _tag: "Deleted" })
+    expect(readdirSync(trash)).toEqual([found.first])
+    expect(readdirSync(path.join(trash, found.first))).toContain("generated")
+    await withClient(() => Effect.void, {
+      startsAt: Date.now() + MAX_SESSION_AGE_MILLIS + 60_000,
+      trash,
+    })
+    expect(readdirSync(trash).sort()).toEqual([found.first, found.second].sort())
+    expect(readdirSync(path.join(trash, found.second))).toContain("generated")
+    expect(readdirSync(path.join(userData(), "v0", "sessions", "dirs"))).toEqual([])
   })
 
   it("runs a session's tasks in its working folder, under v0/sessions/dirs in the user data folder", async () => {

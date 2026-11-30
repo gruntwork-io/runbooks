@@ -274,6 +274,29 @@ describe("a session's watcher", () => {
     ])
   })
 
+  it("watches as the session it replaces did, in a session that resets it or resumes another in its place", async () => {
+    const { result, watching } = await withWatch((watched) =>
+      Effect.gen(function* () {
+        const engine = yield* Engine
+        const rb = yield* opened("notice")
+        const reset = yield* engine.resetSession({ session: rb.view.session })
+        if (reset._tag !== "Opened") throw new Error("The session was not reset.")
+        yield* settle
+        const resumed = yield* engine.resumeSession({
+          session: rb.view.session,
+          replacing: reset.session.session,
+        })
+        if (resumed._tag !== "Opened") throw new Error("The session was not resumed.")
+        yield* settle
+        return { open: watched.open }
+      }),
+    )
+    // Two watches for each of the three sessions; only the last one's are still open.
+    expect(watching.calls).toHaveLength(6)
+    expect(watching.calls.slice(4)).toEqual(watching.calls.slice(0, 2))
+    expect(result.open).toBe(2)
+  })
+
   it("in `notice`, shows each named file saved once a burst of saves ends, and never reloads", async () => {
     const { result, watching } = await withWatch(
       Effect.gen(function* () {
