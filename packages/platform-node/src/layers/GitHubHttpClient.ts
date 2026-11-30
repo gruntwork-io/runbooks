@@ -159,23 +159,19 @@ const paginateAll = <A>(
   item: Schema.Codec<A, unknown>,
   what: string,
 ): Effect.Effect<A[], GitHubApiError> =>
-  Effect.gen(function* () {
-    const sep = baseUrl.includes("?") ? "&" : "?"
-    const page = Schema.Array(item)
-    const counted = http.countList(what)
-    const results: A[] = []
-    for (let number = 1; number <= FORGE_HTTP.maxPages; number++) {
-      const url = `${baseUrl}${sep}per_page=${PER_PAGE}&page=${number}`
-      const items = yield* githubSend(url, { token }).pipe(
-        Effect.flatMap(http.ok),
-        Effect.flatMap(counted),
-        Effect.flatMap((answer) => http.decode(page, answer, `a page of ${what}`)),
-      )
-      results.push(...items)
-      if (items.length < PER_PAGE) return results
-    }
-    return yield* http.tooManyPages(what)
-  })
+  http.list(what, item, (readPage) =>
+    Effect.gen(function* () {
+      const sep = baseUrl.includes("?") ? "&" : "?"
+      const results: A[] = []
+      for (let number = 1; number <= FORGE_HTTP.maxPages; number++) {
+        const url = `${baseUrl}${sep}per_page=${PER_PAGE}&page=${number}`
+        const items = yield* githubSend(url, { token }).pipe(Effect.flatMap(readPage))
+        results.push(...items)
+        if (items.length < PER_PAGE) return results
+      }
+      return yield* http.tooManyPages(what)
+    }),
+  )
 
 /** A field GitHub sends as null when it is not set. */
 const Nullable = <A>(schema: Schema.Codec<A, unknown>) => Schema.optional(Schema.NullOr(schema))

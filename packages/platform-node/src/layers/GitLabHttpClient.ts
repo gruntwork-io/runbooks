@@ -197,50 +197,43 @@ const paginate = <A>(
   { maxPages, past }: { readonly maxPages: number; readonly past: "truncate" | "fail" },
   perPage = 100,
 ): Effect.Effect<{ items: A[]; truncated: boolean }, GitLabApiError> =>
-  Effect.gen(function* () {
-    const more = (items: A[]) =>
-      past === "fail" ? http.tooManyPages(what) : Effect.succeed({ items, truncated: true })
-    const sep = url.includes("?") ? "&" : "?"
-    const pageOf = Schema.Array(item)
-    const counted = http.countList(what)
-    const fetchPage = (page: number) =>
-      gitlabSend(`${url}${sep}per_page=${perPage}&page=${page}`, token).pipe(
-        Effect.flatMap(http.ok),
-        Effect.flatMap(counted),
-        Effect.flatMap((answer) =>
-          Effect.map(http.decode(pageOf, answer, `a page of ${what}`), (items) => ({
-            answer,
-            items,
-          })),
-        ),
-      )
+  http.list(what, item, (readPage) =>
+    Effect.gen(function* () {
+      const more = (items: A[]) =>
+        past === "fail" ? http.tooManyPages(what) : Effect.succeed({ items, truncated: true })
+      const sep = url.includes("?") ? "&" : "?"
+      const fetchPage = (page: number) =>
+        gitlabSend(`${url}${sep}per_page=${perPage}&page=${page}`, token).pipe(
+          Effect.flatMap((answer) => Effect.map(readPage(answer), (items) => ({ answer, items }))),
+        )
 
-    const first = yield* fetchPage(1)
-    const results: A[] = [...first.items]
-    const totalPages = Number(first.answer.headers.get("x-total-pages") ?? Number.NaN)
-    if (Number.isInteger(totalPages) && totalPages >= 1) {
-      if (totalPages > maxPages && past === "fail") return yield* more(results)
-      const last = Math.min(totalPages, maxPages)
-      const rest = Array.from({ length: Math.max(0, last - 1) }, (_, i) => i + 2)
-      const pages = yield* Effect.forEach(rest, fetchPage, { concurrency: PAGE_CONCURRENCY })
-      for (const { items } of pages) results.push(...items)
-      return { items: results, truncated: totalPages > maxPages }
-    }
+      const first = yield* fetchPage(1)
+      const results: A[] = [...first.items]
+      const totalPages = Number(first.answer.headers.get("x-total-pages") ?? Number.NaN)
+      if (Number.isInteger(totalPages) && totalPages >= 1) {
+        if (totalPages > maxPages && past === "fail") return yield* more(results)
+        const last = Math.min(totalPages, maxPages)
+        const rest = Array.from({ length: Math.max(0, last - 1) }, (_, i) => i + 2)
+        const pages = yield* Effect.forEach(rest, fetchPage, { concurrency: PAGE_CONCURRENCY })
+        for (const { items } of pages) results.push(...items)
+        return { items: results, truncated: totalPages > maxPages }
+      }
 
-    let page = 1
-    let current = first
-    while (true) {
-      const next = current.answer.headers.get("x-next-page")
-      if (!next || current.items.length < perPage) return { items: results, truncated: false }
-      const nextPage = Number(next)
-      if (!Number.isFinite(nextPage) || nextPage <= page)
-        return { items: results, truncated: false }
-      if (nextPage > maxPages) return yield* more(results)
-      page = nextPage
-      current = yield* fetchPage(page)
-      results.push(...current.items)
-    }
-  })
+      let page = 1
+      let current = first
+      while (true) {
+        const next = current.answer.headers.get("x-next-page")
+        if (!next || current.items.length < perPage) return { items: results, truncated: false }
+        const nextPage = Number(next)
+        if (!Number.isFinite(nextPage) || nextPage <= page)
+          return { items: results, truncated: false }
+        if (nextPage > maxPages) return yield* more(results)
+        page = nextPage
+        current = yield* fetchPage(page)
+        results.push(...current.items)
+      }
+    }),
+  )
 
 /**
  * Every page of a GitLab list endpoint of `what`, up to `FORGE_HTTP.maxPages`:

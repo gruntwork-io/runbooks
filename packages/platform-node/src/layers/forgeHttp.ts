@@ -70,11 +70,19 @@ export interface ForgeHttp<E> {
   /** The failure of a list of `what` with more than `FORGE_HTTP.maxPages` pages. */
   readonly tooManyPages: (what: string) => Effect.Effect<never, E>
   /**
-   * A count of one list of `what`'s pages: each page's answer passes
-   * through it, and the list fails once its pages hold more than
-   * `FORGE_HTTP.maxListBytes`.
+   * The list of `what` that `pages`, a forge's page loop, reads. The loop
+   * reads each page's answer through `readPage`, which fails one that is
+   * not 2xx, fails the list once its pages hold more than
+   * `FORGE_HTTP.maxListBytes`, and gives the page's items as `item` reads
+   * them.
    */
-  readonly countList: (what: string) => (answer: ForgeAnswer) => Effect.Effect<ForgeAnswer, E>
+  readonly list: <A, B>(
+    what: string,
+    item: Schema.Codec<A, unknown>,
+    pages: (
+      readPage: (answer: ForgeAnswer) => Effect.Effect<ReadonlyArray<A>, E>,
+    ) => Effect.Effect<B, E>,
+  ) => Effect.Effect<B, E>
 }
 
 /** Read past `FORGE_HTTP.maxBodyBytes`. */
@@ -111,6 +119,30 @@ export const makeForgeHttp = <E>(
 ): ForgeHttp<E> => {
   const seconds = Math.round(FORGE_HTTP.requestMillis / 1000)
   const mebibytes = (bytes: number) => Math.round(bytes / (1024 * 1024))
+
+  const ok: ForgeHttp<E>["ok"] = (answer) =>
+    answer.ok
+      ? Effect.succeed(answer)
+      : Effect.fail(
+          error({
+            status: answer.status,
+            message:
+              answer.body === ""
+                ? `${answer.status} ${answer.statusText}`.trim()
+                : quoteLines(answer.body.split(/\r?\n/u)).join("\n"),
+          }),
+        )
+
+  const decode: ForgeHttp<E>["decode"] = (schema, answer, what) => {
+    const unreadable = () =>
+      error({ status: 0, message: `${forge} answered with ${what} this app cannot read.` })
+    return Effect.try({ try: (): unknown => JSON.parse(answer.body), catch: unreadable }).pipe(
+      Effect.flatMap((json) =>
+        Schema.decodeUnknownEffect(schema)(json).pipe(Effect.mapError(unreadable)),
+      ),
+    )
+  }
+
   return {
     send: (url, init = {}) =>
       Effect.tryPromise({
@@ -147,28 +179,9 @@ export const makeForgeHttp = <E>(
         }),
       ),
 
-    ok: (answer) =>
-      answer.ok
-        ? Effect.succeed(answer)
-        : Effect.fail(
-            error({
-              status: answer.status,
-              message:
-                answer.body === ""
-                  ? `${answer.status} ${answer.statusText}`.trim()
-                  : quoteLines(answer.body.split(/\r?\n/u)).join("\n"),
-            }),
-          ),
+    ok,
 
-    decode: (schema, answer, what) => {
-      const unreadable = () =>
-        error({ status: 0, message: `${forge} answered with ${what} this app cannot read.` })
-      return Effect.try({ try: (): unknown => JSON.parse(answer.body), catch: unreadable }).pipe(
-        Effect.flatMap((json) =>
-          Schema.decodeUnknownEffect(schema)(json).pipe(Effect.mapError(unreadable)),
-        ),
-      )
-    },
+    decode,
 
     tooManyPages: (what) =>
       Effect.fail(
@@ -178,19 +191,27 @@ export const makeForgeHttp = <E>(
         }),
       ),
 
-    countList: (what) => {
-      let listed = 0
-      return (answer) => {
-        listed += answer.bytes
-        return listed <= FORGE_HTTP.maxListBytes
-          ? Effect.succeed(answer)
-          : Effect.fail(
-              error({
-                status: 0,
-                message: `${forge} listed more than ${mebibytes(FORGE_HTTP.maxListBytes)} MiB of ${what}.`,
-              }),
-            )
-      }
-    },
+    list: (what, item, pages) =>
+      Effect.suspend(() => {
+        const pageOf = Schema.Array(item)
+        let listed = 0
+        const counted = (answer: ForgeAnswer) => {
+          listed += answer.bytes
+          return listed <= FORGE_HTTP.maxListBytes
+            ? Effect.succeed(answer)
+            : Effect.fail(
+                error({
+                  status: 0,
+                  message: `${forge} listed more than ${mebibytes(FORGE_HTTP.maxListBytes)} MiB of ${what}.`,
+                }),
+              )
+        }
+        return pages((answer) =>
+          ok(answer).pipe(
+            Effect.flatMap(counted),
+            Effect.flatMap((page) => decode(pageOf, page, `a page of ${what}`)),
+          ),
+        )
+      }),
   }
 }
