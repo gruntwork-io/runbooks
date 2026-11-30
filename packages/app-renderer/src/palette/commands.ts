@@ -230,10 +230,17 @@ function sectionLabels(sections: ReadonlyArray<Section>): ReadonlyArray<string> 
   })
 }
 
-/** Go to a page, when the runbook has two or more, and Jump to section, when it has any. */
-const navigationCommands: CommandSource = ({ navigation }) => {
+/**
+ * Go to a page, when the runbook has two or more, and Jump to section,
+ * when it has any. Each choice brings the runbook back into view first,
+ * where the narrow layout shows its files in its place
+ * (`GeneratedFilesShown.revealRunbook`), as today's palette does
+ * (`onRevealRunbook`, CommandPalette.tsx).
+ */
+const navigationCommands: CommandSource = ({ navigation, files }) => {
   if (navigation === undefined) return []
   const { pages, jump } = navigation
+  const reveal = () => files?.revealRunbook()
   const sections = navigation.sections()
   const commands: PaletteCommand[] = []
   if (pages !== undefined)
@@ -254,7 +261,10 @@ const navigationCommands: CommandSource = ({ navigation }) => {
         label: `${page + 1}. ${name}`,
         depth: 0,
         current: page === pages.current,
-        run: () => pages.goTo(page),
+        run: () => {
+          reveal()
+          pages.goTo(page)
+        },
       })),
     })
   if (sections.length > 0) {
@@ -276,7 +286,10 @@ const navigationCommands: CommandSource = ({ navigation }) => {
         key: section.id,
         label: labels[place] ?? section.text,
         depth: section.level - top,
-        run: () => jump(section),
+        run: () => {
+          reveal()
+          jump(section)
+        },
       })),
     })
   }
