@@ -27,6 +27,13 @@ const itemOf = (template: MenuItemConstructorOptions[], menu: string, label: str
   )
 
 const noActions = { openRunbook: () => {}, closeRunbook: () => {}, openInBrowser: () => {} }
+const noSend = () => {}
+
+/** Clicks `item`, as Electron does. */
+const click = (item: MenuItemConstructorOptions | undefined) => {
+  if (item?.click === undefined) throw new Error(`${item?.label ?? "The item"} does nothing`)
+  ;(item.click as () => void)()
+}
 
 describe("the application menu", () => {
   it("shows each menu that has entries in the bar's order, the app menu by the app's name", () => {
@@ -35,7 +42,7 @@ describe("the application menu", () => {
       { menu: "File", section: "open", item: { label: "Open Runbook…" } },
       { menu: "app", section: "quit", item: { role: "quit" } },
     ]
-    expect(applicationMenu(entries, "Runbooks").map((menu) => menu.label)).toEqual([
+    expect(applicationMenu(entries, "Runbooks", noSend).map((menu) => menu.label)).toEqual([
       "Runbooks",
       "File",
       "Help",
@@ -50,7 +57,7 @@ describe("the application menu", () => {
       { menu: "Edit", section: "history", item: { role: "redo" } },
       { menu: "Edit", section: "select", item: { role: "selectAll" } },
     ]
-    expect(shown(named(applicationMenu(entries, "Runbooks"), "Edit"))).toEqual([
+    expect(shown(named(applicationMenu(entries, "Runbooks", noSend), "Edit"))).toEqual([
       "role:undo",
       "role:redo",
       "-",
@@ -66,8 +73,16 @@ describe("the application menu", () => {
       menu: "View",
       section: "palette",
       item: { label: "Command Palette…", accelerator: "CmdOrCtrl+K" },
+      command: "commandPalette",
     }
-    const template = applicationMenu([...systemMenu("linux", noActions), palette], "Runbooks")
+    const sent: string[] = []
+    const template = applicationMenu(
+      [...systemMenu("linux", noActions), palette],
+      "Runbooks",
+      (command) => sent.push(command),
+    )
+    click(itemOf(template, "View", "Command Palette…"))
+    expect(sent).toEqual(["commandPalette"])
     expect(shown(named(template, "View"))).toEqual([
       "Command Palette…",
       "-",
@@ -86,7 +101,7 @@ describe("the application menu", () => {
 
 describe("the system package's menu entries", () => {
   it("has macOS's app menu and File's Close Window there, and Quit in File elsewhere", () => {
-    const mac = applicationMenu(systemMenu("darwin", noActions), "Runbooks")
+    const mac = applicationMenu(systemMenu("darwin", noActions), "Runbooks", noSend)
     expect(mac.map((menu) => menu.label)).toEqual([
       "Runbooks",
       "File",
@@ -115,7 +130,7 @@ describe("the system package's menu entries", () => {
     ])
 
     for (const platform of ["linux", "win32"] as const) {
-      const other = applicationMenu(systemMenu(platform, noActions), "Runbooks")
+      const other = applicationMenu(systemMenu(platform, noActions), "Runbooks", noSend)
       expect(other.map((menu) => menu.label)).toEqual(["File", "Edit", "View", "Window", "Help"])
       expect(shown(named(other, "File")).at(-1)).toBe("role:quit")
       expect(shown(named(other, "Window"))).toEqual(["role:minimize", "role:close"])
@@ -132,22 +147,37 @@ describe("the system package's menu entries", () => {
         openInBrowser: (url) => opened.push(url),
       }),
       "Runbooks",
+      noSend,
     )
-    const click = (menu: string, label: string) => {
-      const item = itemOf(template, menu, label)
-      if (item?.click === undefined) throw new Error(`${menu} > ${label} does nothing`)
-      ;(item.click as () => void)()
-    }
-    click("Help", "Learn More")
-    click("Help", "Report Issue")
+    const choose = (menu: string, label: string) => click(itemOf(template, menu, label))
+    choose("Help", "Learn More")
+    choose("Help", "Report Issue")
     expect(opened).toEqual([DOCS_URL, ISSUES_URL])
     expect(DOCS_URL).toBe("https://runbooks.gruntwork.io")
 
-    click("File", "Open Runbook…")
-    click("File", "Close Runbook")
+    choose("File", "Open Runbook…")
+    choose("File", "Close Runbook")
     expect(asked).toEqual(["open", "close"])
     expect(itemOf(template, "File", "Open Runbook…")?.accelerator).toBe("CmdOrCtrl+O")
     expect(itemOf(template, "File", "Close Runbook")?.accelerator).toBe("CmdOrCtrl+Shift+W")
+  })
+})
+
+describe("an entry's window command", () => {
+  it("is sent when its item is clicked, and an item with no command keeps its own click", () => {
+    const sent: string[] = []
+    const clicked: string[] = []
+    const entries: MenuEntry[] = [
+      { menu: "Edit", section: "find", item: { label: "Find…" }, command: "find" },
+      { menu: "Edit", section: "find", item: { label: "Find Next" }, command: "findNext" },
+      { menu: "File", section: "open", item: { label: "Open", click: () => clicked.push("open") } },
+    ]
+    const template = applicationMenu(entries, "Runbooks", (command) => sent.push(command))
+    click(itemOf(template, "Edit", "Find Next"))
+    click(itemOf(template, "Edit", "Find…"))
+    click(itemOf(template, "File", "Open"))
+    expect(sent).toEqual(["findNext", "find"])
+    expect(clicked).toEqual(["open"])
   })
 })
 

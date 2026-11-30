@@ -9,12 +9,14 @@
  *   before, and main reloads the page, which shows it.
  * - Close Runbook closes the session the window shows, as the person,
  *   then reloads the page.
+ * - An item with a window command sends it to the page, as the person
+ *   (`SendWindowCommand`).
  */
 import { app, type BrowserWindow, dialog, Menu } from "electron"
 import { Effect, FiberSet, type Queue, type Scope } from "effect"
 import { errorMessage } from "@runbooks/core/errors/message"
 import { makeInProcessClient } from "@runbooks/core/inProcess"
-import type { EngineServed } from "@runbooks/core/protocol"
+import type { EngineServed, WindowCommand } from "@runbooks/core/protocol"
 import { type Launch, waitToOpen } from "../launch.ts"
 import { applicationMenu, type MenuEntry } from "./menu.ts"
 import { closeShownSession, systemMenu } from "./systemMenu.ts"
@@ -67,9 +69,22 @@ export const serveApplicationMenu = (
         .catch((error: unknown) =>
           log(`Runbooks could not ask for a runbook to open: ${errorMessage(error)}`),
         )
+    const send = (command: WindowCommand) =>
+      void run(
+        client
+          .SendWindowCommand({ command })
+          .pipe(
+            Effect.catch((error) =>
+              Effect.sync(() =>
+                log(`Runbooks could not ask the window to run ${command}: ${error.message}`),
+              ),
+            ),
+          ),
+      )
     const template = applicationMenu(
       [...systemMenu(process.platform, { openRunbook, closeRunbook, openInBrowser }), ...entries],
       app.name,
+      send,
     )
     Menu.setApplicationMenu(Menu.buildFromTemplate(template))
   })
