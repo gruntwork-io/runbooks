@@ -1,0 +1,335 @@
+import { describe, expect, it } from "bun:test"
+import { Option, Redacted, Schema } from "effect"
+import { BlockId } from "@runbooks/blocks-core/contract"
+import { resolveTag } from "@runbooks/blocks-core/registry"
+import { configErrors } from "@runbooks/core/document/document"
+import { parseRunbook } from "@runbooks/core/document/parse"
+import { TOY_REGISTRY } from "@runbooks/core/test-utils/toyRegistry"
+import { GITHUB_NAMES, GITLAB_NAMES, oauthClientIdFor } from "@runbooks/core/domain/gitAuth/request"
+import { gitAuth, gitCredential, gitHubAuth, gitLabAuth, instruction, request } from "./block.ts"
+
+// GitAuth's request, outputs, git credential and instruction from its
+// props, and the props the parser refuses, with the two aliases. The block
+// through the engine against its provider is in provider.test.ts.
+
+const RUNBOOK = "/rb/runbook.mdx"
+const REGISTRY = {
+  ...TOY_REGISTRY,
+  GitAuth: gitAuth,
+  GitHubAuth: gitHubAuth,
+  GitLabAuth: gitLabAuth,
+}
+const blockId = Schema.decodeSync(BlockId)
+const TITLE = { title: "Sign in to GitHub" }
+/** Its props, decoded, with the title every GitAuth must have. */
+const props = (p: object) => Schema.decodeUnknownSync(gitAuth.props)({ ...TITLE, ...p })
+
+describe("GitAuth's request", () => {
+  it("looks in the environment, then the CLI, offers GitHub then GitLab, pins nothing and opens Sign in with GitHub, with no props but its title", () => {
+    expect(request(props({}))).toEqual({
+      detect: [
+        { kind: "env", prefix: Option.none() },
+        { kind: "named", name: "cli" },
+      ],
+      pins: {},
+      requirements: [],
+      settings: { providers: "github,gitlab" },
+      defaultMethod: Option.some("oauth"),
+      methodDefaults: {},
+    })
+  })
+
+  it("starts on GitLab, offering it first, and opens Personal Access Token, since GitLab has no OAuth sign-in", () => {
+    const asked = request(props({ provider: "gitlab" }))
+    expect([asked.settings.providers, asked.pins, asked.defaultMethod]).toEqual([
+      "gitlab,github",
+      {},
+      Option.some("pat"),
+    ])
+  })
+
+  it("pins the provider with hideProviderSelect, github by default, and offers it alone", () => {
+    expect(request(props({ hideProviderSelect: true })).pins).toEqual({ provider: "github" })
+    const gitlab = request(props({ provider: "gitlab", hideProviderSelect: true }))
+    expect([gitlab.pins, gitlab.settings.providers, gitlab.defaultMethod]).toEqual([
+      { provider: "gitlab" },
+      "gitlab",
+      Option.some("pat"),
+    ])
+  })
+
+  it("pins the host it names, normalized, and the provider with it: a host is one provider's", () => {
+    expect(request(props({ host: "https://GitHub.Example.com/acme/infra" })).pins).toEqual({
+      provider: "github",
+      host: "github.example.com",
+    })
+    expect(request(props({ provider: "gitlab", host: "gitlab.example.com" })).pins).toEqual({
+      provider: "gitlab",
+      host: "https://gitlab.example.com",
+    })
+  })
+
+  it("pins GitLab's instanceUrl over host, as the provider and the host", () => {
+    const asked = request(
+      props({ instanceUrl: "https://gitlab.corp.example/", host: "ignored.example" }),
+    )
+    expect([asked.pins, asked.settings.host]).toEqual([
+      { provider: "gitlab", host: "https://gitlab.corp.example" },
+      "https://gitlab.corp.example",
+    ])
+  })
+
+  it("maps sources in order, turns detection off with false, and asks the device flow for the scopes named", () => {
+    expect(
+      request(
+        props({
+          detectCredentials: ["cli", { env: { prefix: "PROD_" } }, { block: "token" }, "env"],
+          oauthScopes: [" repo ", "read:org", " "],
+        }),
+      ),
+    ).toMatchObject({
+      detect: [
+        { kind: "named", name: "cli" },
+        { kind: "env", prefix: Option.some("PROD_") },
+        { kind: "outputs", from: blockId("token") },
+        { kind: "env", prefix: Option.none() },
+      ],
+      settings: { oauthScopes: "repo read:org" },
+    })
+    expect(request(props({ detectCredentials: false })).detect).toEqual([])
+    expect(request(props({ oauthScopes: [] })).settings.oauthScopes).toBeUndefined()
+  })
+
+  it("gives the provider the OAuth app for every host, or each host's, by its normalized host", () => {
+    expect(request(props({ oauthClientId: " Iv1.every " })).settings).toMatchObject({
+      oauthClientId: "Iv1.every",
+    })
+    const each = request(
+      props({
+        oauthClientId: { "https://GHES.example.com": "Iv1.ghes", "acme.ghe.com": "Iv1.ghec" },
+      }),
+    ).settings
+    expect(oauthClientIdFor(each, "ghes.example.com")).toBe("Iv1.ghes")
+    expect(oauthClientIdFor(each, "acme.ghe.com")).toBe("Iv1.ghec")
+    expect(oauthClientIdFor(each, "github.com")).toBeUndefined()
+  })
+
+  it("opens Personal Access Token for an enterprise host with no OAuth app, and when the block asks for it", () => {
+    expect(request(props({ host: "ghes.example.com" })).defaultMethod).toEqual(Option.some("pat"))
+    expect(
+      request(props({ host: "ghes.example.com", oauthClientId: { "ghes.example.com": "Iv1.x" } }))
+        .defaultMethod,
+    ).toEqual(Option.some("oauth"))
+    expect(request(props({ defaultTab: "pat" })).defaultMethod).toEqual(Option.some("pat"))
+    expect(request(props({ defaultTab: "nope" })).defaultMethod).toEqual(Option.some("oauth"))
+  })
+
+  it("declares both providers' names, publishes identity by the provider it pins, never a token", () => {
+    expect(gitAuth.envNames).toEqual([...GITHUB_NAMES, ...GITLAB_NAMES])
+    const keys = (p: object) => Object.keys(gitAuth.outputs(props(p))).sort()
+    expect(keys({})).toEqual([
+      "GITHUB_HOST",
+      "GITHUB_USER",
+      "GITLAB_HOST",
+      "GITLAB_USER",
+      "GIT_PROVIDER",
+    ])
+    expect(keys({ hideProviderSelect: true })).toEqual([
+      "GITHUB_HOST",
+      "GITHUB_USER",
+      "GIT_PROVIDER",
+    ])
+    expect(keys({ instanceUrl: "https://gitlab.corp.example" })).toEqual([
+      "GITLAB_HOST",
+      "GITLAB_USER",
+      "GIT_PROVIDER",
+    ])
+    expect(Object.values(gitAuth.outputs(props({}))).every((output) => !output.sensitive)).toBe(
+      true,
+    )
+  })
+
+  it("names the block a source reads, for the parser, and only that one", () => {
+    const reference = gitAuth.references.detectCredentials
+    if (reference === undefined || typeof reference === "string") throw new Error("not nested")
+    expect(reference.capability).toBe("run")
+    const idsOf = (detectCredentials: unknown) => {
+      const sources = props({ detectCredentials }).detectCredentials
+      return sources === undefined ? undefined : reference.ids(sources)
+    }
+    expect(idsOf(false)).toEqual([])
+    expect(idsOf(["env", "cli", { env: { prefix: "PROD_" } }])).toEqual([])
+    expect(idsOf(["cli", { block: "token" }, "env"])).toEqual([blockId("token")])
+  })
+})
+
+describe("GitAuth's git credential", () => {
+  const values = (entries: Record<string, string>) =>
+    new Map(Object.entries(entries).map(([name, value]) => [name, Redacted.make(value)] as const))
+  const revealed = (entries: Record<string, string>) =>
+    Option.map(gitCredential(values(entries)), (ref) => ({
+      ...ref,
+      token: Redacted.value(ref.token),
+    }))
+
+  it("is the GitHub token for its host, else the GitLab token for its instance", () => {
+    expect(revealed({ GITHUB_TOKEN: "gh-tok", GITHUB_HOST: "ghes.example.com" })).toEqual(
+      Option.some({ provider: "github", host: "ghes.example.com", token: "gh-tok" }),
+    )
+    expect(revealed({ GITLAB_TOKEN: "gl-tok", GITLAB_HOST: "gitlab.corp.example" })).toEqual(
+      Option.some({ provider: "gitlab", host: "https://gitlab.corp.example", token: "gl-tok" }),
+    )
+  })
+
+  it("keeps the http scheme GITLAB_HOST gives an instance reached over http", () => {
+    expect(
+      Option.map(
+        revealed({ GITLAB_TOKEN: "gl-tok", GITLAB_HOST: "http://gitlab.local:8080" }),
+        (ref) => ref.host,
+      ),
+    ).toEqual(Option.some("http://gitlab.local:8080"))
+  })
+
+  it("takes the provider's default host when the values name none, and is none with no token", () => {
+    expect(revealed({ GITHUB_TOKEN: "gh-tok" })).toEqual(
+      Option.some({ provider: "github", host: "github.com", token: "gh-tok" }),
+    )
+    expect(revealed({ GITLAB_TOKEN: "gl-tok" })).toEqual(
+      Option.some({ provider: "gitlab", host: "https://gitlab.com", token: "gl-tok" }),
+    )
+    expect(revealed({ GITHUB_USER: "octocat", GITHUB_HOST: "github.com" })).toEqual(Option.none())
+  })
+
+  it("is GitHub's when values hold both providers' tokens, which one login never gives", () => {
+    expect(
+      Option.map(
+        revealed({ GITLAB_TOKEN: "gl-tok", GITHUB_TOKEN: "gh-tok" }),
+        (ref) => ref.provider,
+      ),
+    ).toEqual(Option.some("github"))
+  })
+})
+
+describe("GitAuth's instruction", () => {
+  it("says to log into GitHub with the repo scope, as today's block words it, and names no command", () => {
+    expect(instruction(props({}))).toEqual([
+      { kind: "text", markdown: "Log into GitHub." },
+      { kind: "text", markdown: "Make sure your login has these scopes: `repo`." },
+    ])
+  })
+
+  it("says to log into GitLab with today's scopes and glab's command, naming a self-hosted instance", () => {
+    expect(instruction(props({ provider: "gitlab" }))).toEqual([
+      { kind: "text", markdown: "Log into GitLab." },
+      {
+        kind: "text",
+        markdown: "Make sure your login has these scopes: `read_repository`, `write_repository`.",
+      },
+      { kind: "code", language: "bash", code: "glab auth login" },
+    ])
+    expect(instruction(props({ instanceUrl: "https://gitlab.corp.example:8443" }))).toEqual([
+      { kind: "text", markdown: "Log into GitLab at `https://gitlab.corp.example:8443`." },
+      {
+        kind: "text",
+        markdown: "Make sure your login has these scopes: `read_repository`, `write_repository`.",
+      },
+      {
+        kind: "code",
+        language: "bash",
+        code: "glab auth login --hostname gitlab.corp.example:8443",
+      },
+    ])
+  })
+
+  it("names an enterprise host and the scopes named, and leaves the scopes out when none are named", () => {
+    expect(
+      instruction(props({ host: "ghes.example.com", oauthScopes: ["repo", "workflow"] })),
+    ).toEqual([
+      { kind: "text", markdown: "Log into GitHub at `ghes.example.com`." },
+      { kind: "text", markdown: "Make sure your login has these scopes: `repo`, `workflow`." },
+    ])
+    expect(instruction(props({ oauthScopes: [] }))).toEqual([
+      { kind: "text", markdown: "Log into GitHub." },
+    ])
+  })
+})
+
+describe("GitAuth's props, as the parser reports them", () => {
+  /** Each configuration error in `runbook`, with its code, line, prop and message. */
+  const errorsIn = (...blocks: ReadonlyArray<string>) =>
+    configErrors(
+      parseRunbook(blocks.join("\n\n"), REGISTRY, { file: RUNBOOK, appVersion: "0.31.0" }),
+    ).map((error) => ({
+      code: error.code,
+      line: error.location.span.start.line,
+      prop: error.location.prop,
+      message: error.message,
+    }))
+
+  it("needs a title with text in it, for GitAuth and each alias", () => {
+    expect(
+      errorsIn(
+        '<GitAuth id="untitled" />',
+        '<GitHubAuth id="gh" />',
+        '<GitLabAuth id="gl" title="  " />',
+        '<GitAuth id="fine" title="Sign in" />',
+      ),
+    ).toEqual([
+      { code: "badProp", line: 1, prop: "title", message: "<GitAuth> needs the `title` prop." },
+      { code: "badProp", line: 3, prop: "title", message: "<GitHubAuth> needs the `title` prop." },
+      {
+        code: "badProp",
+        line: 5,
+        prop: "title",
+        message:
+          'the `title` prop of <GitLabAuth>: it holds no text: name it, such as title="Sign in to GitHub"',
+      },
+    ])
+  })
+
+  it("refuses a host or instance URL that doesn't parse, and an instanceUrl on a GitHub block, each at its prop", () => {
+    const errors = errorsIn(
+      '<GitAuth id="a" title="t" host="not a host" />',
+      '<GitAuth id="b" title="t" provider="gitlab" host="ftp://gitlab.corp" />',
+      '<GitAuth id="c" title="t" instanceUrl="https://gitlab.corp" provider="github" />',
+      '<GitLabAuth id="d" title="t" instanceUrl="gitlab corp" />',
+      '<GitAuth id="e" title="t" oauthClientId={{ "not a host": "Iv1.x" }} />',
+    )
+    expect(errors.map(({ line, prop }) => [line, prop])).toEqual([
+      [1, "host"],
+      [3, "host"],
+      [5, "instanceUrl"],
+      [7, "instanceUrl"],
+      [9, "oauthClientId"],
+    ])
+    expect(errors[0]?.message).toContain("not a GitHub host")
+    expect(errors[1]?.message).toContain("not a GitLab host or instance URL")
+    expect(errors[2]?.message).toContain('set provider="gitlab"')
+  })
+
+  it("refuses two block sources, and a prefix the provider can't read", () => {
+    expect(
+      errorsIn(
+        '<GitAuth id="two" title="t" detectCredentials={[{ block: "a" }, { block: "b" }]} />',
+        '<GitAuth id="lower" title="t" detectCredentials={[{ env: { prefix: "prod_" } }]} />',
+        '<Run id="a" command="a" />',
+        '<Run id="b" command="b" />',
+      ).map(({ line, prop }) => [line, prop]),
+    ).toEqual([
+      [1, "detectCredentials"],
+      [3, "detectCredentials"],
+    ])
+  })
+
+  it("locks each alias's provider: an author who sets it gets a configuration error", () => {
+    expect(resolveTag(REGISTRY, "GitHubAuth", {})).toMatchObject({ block: gitAuth })
+    const errors = errorsIn(
+      '<GitHubAuth id="gh" title="t" provider="gitlab" />',
+      '<GitLabAuth id="gl" title="t" hideProviderSelect={false} />',
+    )
+    expect(errors.map(({ line, prop }) => [line, prop])).toEqual([
+      [1, "provider"],
+      [3, "hideProviderSelect"],
+    ])
+  })
+})

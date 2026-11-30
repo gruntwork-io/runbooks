@@ -1,0 +1,37 @@
+# GitAuth, misconfigured
+
+Each of these is a configuration error, which shows in the block's place.
+
+<GitAuth id="untitled" />
+
+<GitHubAuth id="blank" title="  " />
+
+<GitAuth id="bad_host" title="A host that isn't one" host="not a host" />
+
+<GitAuth id="instance_on_github" title="An instance URL on GitHub" provider="github" instanceUrl="https://gitlab.corp.example" />
+
+<GitLabAuth id="bad_instance" title="An instance URL that isn't one" instanceUrl="ftp://gitlab.corp.example" />
+
+<GitHubAuth id="locked" title="A locked provider set" provider="gitlab" />
+
+<GitAuth id="two_blocks" title="Two block sources" detectCredentials={[{ block: "tokens" }, { block: "other_tokens" }]} />
+
+<GitAuth id="bad_prefix" title="A lower-case prefix" detectCredentials={[{ env: { prefix: "ci_" } }]} />
+
+`misspelled` names `make_token`, and the block is `mint_token`.
+
+<GitAuth id="misspelled" title="A misspelled source" detectCredentials={[{ block: "make_token" }]} />
+
+`off` turns detection off, so it waits for the person to sign in.
+
+<GitAuth id="off" title="Sign in to GitHub" detectCredentials={false} />
+
+`from_sign_in` names another sign-in block, which doesn't run, so it has no outputs that hold a token. Name it in `envFrom` instead.
+
+<GitAuth id="from_sign_in" title="From a sign-in block" detectCredentials={[{ block: "off" }]} />
+
+<Command id="tokens" command="true" />
+
+<Command id="other_tokens" command="true" />
+
+<Command id="mint_token" command="true" />
