@@ -105,7 +105,8 @@ test.describe("launching the rebuilt app", () => {
     await expect(welcome).toContainText("runbook.mdx")
     // The header's Menu shows outside it, as today's does. Main runs Open
     // Runbook and Install (system.spec.ts), and Open from URL opens the
-    // window's dialog (system.spec.ts): it holds no other button.
+    // window's dialog (system/openFromUrl.test.tsx): it holds no other
+    // button.
     await expect(welcome.getByRole("button")).toHaveText([
       /^Open Runbook/,
       /^Open from URL/,
