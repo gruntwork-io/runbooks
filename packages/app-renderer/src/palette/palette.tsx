@@ -141,10 +141,10 @@ function useFocusBack(): void {
 function PaletteBody({ commands }: { readonly commands: WindowCommands }) {
   useFocusBack()
   const settings = useSyncExternalStore(commands.settings.subscribe, commands.settings.get)
-  const navigation = useSyncExternalStore(commands.navigation.subscribe, commands.navigation.get)
+  const published = useSyncExternalStore(commands.published.subscribe, commands.published.get)
   const [listing, setListing] = useState<string | undefined>(undefined)
   const [query, setQuery] = useState("")
-  const all = commands.commands({ ...commands.now(), settings, navigation })
+  const all = commands.commands({ ...commands.now(), settings, ...published })
   const search = query.trim()
 
   /**

@@ -141,15 +141,22 @@ export interface Navigation {
   readonly pages: PageMoves | undefined
 }
 
+/**
+ * What the shown runbook's parts publish to the window's commands, each
+ * while it is drawn and absent otherwise (`usePublished`): the runbook's
+ * places (`navigation`).
+ */
+export interface Published {
+  readonly navigation: Navigation | undefined
+}
+
 /** What the window has now, for its commands. */
-export interface CommandWindow {
+export interface CommandWindow extends Published {
   readonly engine: EngineClient
   /** As the engine streams them (`WatchSettings`). Absent until it has. */
   readonly settings: Settings | undefined
   /** Asks the engine to change the settings `changes` names (`ChangeSettings`). */
   readonly changeSettings: (changes: SettingsChange) => void
-  /** The open runbook's. Absent while none is open. */
-  readonly navigation: Navigation | undefined
   readonly setPalette: (open: boolean) => void
   /** Opens the palette when it is closed, and closes it when it is open. */
   readonly togglePalette: () => void

@@ -1015,8 +1015,8 @@ describe("the palette's places in a runbook", () => {
   it("leaves the runbook's places when it closes", () => {
     const commands = makeWindowCommands(engineOf(welcomeMain()))
     const { unmount } = runbookIn(commands)
-    expect(commands.navigation.get()?.sections()).toHaveLength(4)
+    expect(commands.published.get().navigation?.sections()).toHaveLength(4)
     unmount()
-    expect(commands.navigation.get()).toBeUndefined()
+    expect(commands.published.get().navigation).toBeUndefined()
   })
 })

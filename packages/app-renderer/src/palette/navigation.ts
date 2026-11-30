@@ -1,14 +1,12 @@
 /**
  * The open runbook's places, as the command palette moves to them: its
  * sections on screen, and its pages (`Navigation`). The runbook publishes
- * them to the window's commands while it is drawn (`usePublishedNavigation`).
+ * them to the window's commands while it is drawn (`usePublished`).
  */
-import { useContext, useEffect } from "react"
 import { isDrawn } from "../find/matches.ts"
 import type { PageMoves } from "../pages.tsx"
 import type { Navigation } from "./commands.ts"
 import type { Section } from "./sections.ts"
-import { WindowCommandsContext } from "./windowCommands.ts"
 
 /**
  * Whether the heading `id` names is drawn, by find in page's rule
@@ -43,13 +41,4 @@ export function navigationOf(
         ?.scrollIntoView({ behavior: "smooth", block: "start" }),
     pages: moves,
   }
-}
-
-/** Publishes the runbook's places to the window's commands, if there are any, while mounted. */
-export function usePublishedNavigation(navigation: Navigation): void {
-  const commands = useContext(WindowCommandsContext)
-  useEffect(() => {
-    commands?.setNavigation(navigation)
-  }, [commands, navigation])
-  useEffect(() => () => commands?.setNavigation(undefined), [commands])
 }
