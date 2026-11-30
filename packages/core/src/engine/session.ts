@@ -187,7 +187,12 @@ import {
   fieldErrors,
   fieldViews,
   type Form,
+  type FormSources,
   heldValuesOf,
+  fieldOutputsOf,
+  linkedFieldsOf,
+  isReadable,
+  readsOthers,
   viewValuesOf,
   inputIn,
   makeForm,
@@ -220,6 +225,7 @@ import {
 import { filesOnDiskOf, sameFiles } from "./filesOnDisk.ts"
 import { folderDepth, type FolderRequest } from "./folders.ts"
 import { type Held, hold, redacted, reveal, visible } from "./held.ts"
+import type { Linked } from "./linked.ts"
 import {
   type PreviewRequest,
   previewVariables,
@@ -417,6 +423,16 @@ interface Slot {
   readonly runnable: Option.Option<Runnable>
   /** A form's declared outputs, published while it is done. None for another block. */
   readonly formOutputs: FormOutputDecls
+}
+
+/**
+ * What one read of forms' sources has read (`readSoFar`): each form's
+ * fields as a linked default reads them (`linkedFieldsOf`), and each form
+ * block's outputs, by its index.
+ */
+interface ReadSoFar {
+  readonly values: Map<number, ReadonlyMap<string, Linked<Held<FieldValue>>> | undefined>
+  readonly outputs: Map<number, ReadonlyMap<string, Held<string>> | undefined>
 }
 
 type RunState =
@@ -1811,6 +1827,19 @@ export const makeSession = Effect.fnUntraced(function* (options: {
   let slotAt = new Map(slots.map((slot) => [slot.index, slot]))
   /** The blocks `isDone` is deciding, so a loop of forms that wait for each other ends. */
   const deciding = new Set<number>()
+  /** The forms whose sources (`formSourcesOf`) are being read, so a loop of forms that read each other ends. */
+  const reading = new Set<number>()
+  /**
+   * What the outermost read of a form's sources (`formSourcesOf`) has read
+   * so far: each read form's fields, and each form block's outputs. A
+   * form's linked defaults read the forms its block reads the same way, so
+   * without it a chain of forms, each of whose fields reads the one
+   * before's twice, reads each form a power of the chain's length times.
+   * Each read under it reads forms with its `formAt`, which
+   * `formSourcesOf` passes on. Nothing a read reads changes while it runs,
+   * which is synchronous, and the outermost read forgets it all.
+   */
+  let readSoFar: ReadSoFar | undefined
 
   /**
    * The statuses decided so far in the current synchronous pass. A block's
@@ -1845,7 +1874,7 @@ export const makeSession = Effect.fnUntraced(function* (options: {
   /** The fields of the block's form that are empty or invalid. None for a block without a form. */
   const needsInput = (index: number): ReadonlyArray<string> => {
     const form = forms.get(index)
-    return form === undefined ? [] : fieldErrors(form).map(([name]) => name)
+    return form === undefined ? [] : fieldErrors(form, formSourcesOf(index)).map(([name]) => name)
   }
 
   /**
@@ -1907,7 +1936,10 @@ export const makeSession = Effect.fnUntraced(function* (options: {
       : { _tag: "Blocked", by: [{ _tag: "WaitingFor", block: form.id, capability: "values" }] }
   }
 
-  /** A block that reads values waits for a form without errors, as it reads it (`formAt`); any other reference, for a done block. */
+  /**
+   * A block that reads values waits for a readable form (`isReadable`), as
+   * it reads it (`formAt`); any other reference, for a done block.
+   */
   const isSatisfied = (
     { target, blocker }: Wait,
     formAt: (index: number) => Form | undefined,
@@ -1915,7 +1947,7 @@ export const makeSession = Effect.fnUntraced(function* (options: {
     switch (blocker.capability) {
       case "values": {
         const form = formAt(target)
-        return form !== undefined && fieldErrors(form).length === 0
+        return form !== undefined && isReadable(form, formSourcesOf(target, formAt))
       }
       case "run":
       case "env":
@@ -1949,11 +1981,13 @@ export const makeSession = Effect.fnUntraced(function* (options: {
   ): ReadonlyArray<Blocker> => {
     const lastFirst = [...reads].reverse().flatMap((read) => {
       const form = formAt(read.index)
-      return form === undefined ? [] : [{ block: read.id, form }]
+      return form === undefined
+        ? []
+        : [{ block: read.id, form, sources: formSourcesOf(read.index, formAt) }]
     })
     return inputs.flatMap((input) => {
-      for (const { block, form } of lastFirst) {
-        switch (inputIn(form, input)) {
+      for (const { block, form, sources } of lastFirst) {
+        switch (inputIn(form, input, sources)) {
           case "absent":
             continue
           case "empty":
@@ -1993,10 +2027,28 @@ export const makeSession = Effect.fnUntraced(function* (options: {
       })
   }
 
+  /**
+   * Whether `wait` is a form's on a block of which it reads only outputs
+   * its fields' linked defaults read (`fieldOutputsOf`), as today's
+   * Inputs: the form may be submitted while a linked default waits, and
+   * its readers wait for what the default comes to (`isReadable`); a value
+   * typed over it waits for nothing. An output any other part of the form
+   * reads still holds it.
+   */
+  const waitsOnlyForFields = (slot: Slot, { target, blocker }: Wait): boolean => {
+    const form = forms.get(slot.index)
+    const read = slot.readsOutputs.find(({ index }) => index === target)
+    if (slot.node.class !== "form" || blocker.capability !== "run") return false
+    if (form === undefined || read === undefined) return false
+    const byFields = fieldOutputsOf(form).get(blocker.block)
+    return byFields !== undefined && Array.from(read.keys).every((key) => byFields.has(key))
+  }
+
   const blockersOf = (slot: Slot): ReadonlyArray<Blocker> => [
     ...(trust._tag === "Trusted" ? [] : [{ _tag: "Untrusted" as const }]),
     ...slot.waits
       .filter((wait) => !isSatisfied(wait, formReaderOf(slot.node.class)))
+      .filter((wait) => !waitsOnlyForFields(slot, wait))
       .map((wait) => wait.blocker),
     ...emptyInputsOf(slot),
     ...exclusiveOf(slot),
@@ -2029,9 +2081,15 @@ export const makeSession = Effect.fnUntraced(function* (options: {
     }
     for (const { index, id: form } of [...slot.reads, slot]) {
       const held = forms.get(index)
-      const [first, ...rest] = held === undefined ? [] : unreviewedOf(held)
+      const sources = formSourcesOf(index)
+      const [first, ...rest] = held === undefined ? [] : unreviewedOf(held, sources)
       if (held !== undefined && first !== undefined)
-        return { _tag: "NeedsReview", form, fields: fieldViews(held), unreviewed: [first, ...rest] }
+        return {
+          _tag: "NeedsReview",
+          form,
+          fields: fieldViews(held, sources),
+          unreviewed: [first, ...rest],
+        }
     }
     return undefined
   }
@@ -2062,9 +2120,88 @@ export const makeSession = Effect.fnUntraced(function* (options: {
     new Map(
       valueSourcesOf(slot.node).flatMap((index) => {
         const form = readFormAt(index)
-        return form === undefined ? [] : Array.from(valuesOf(form))
+        return form === undefined ? [] : Array.from(valuesOf(form, formSourcesOf(index)))
       }),
     )
+
+  /**
+   * What the form at `index` reads beyond its own fields (`FormSources`),
+   * as a block that reads forms with `formAt` reads them: the fields of
+   * the forms its block's `inputsId` names, as a linked default reads them
+   * (`linkedFieldsOf`), waiting while they wait and failed while they have
+   * an error, the last with the field winning, as for its values
+   * (`valueSourcesOf`); and each output as its block last published it,
+   * `notRun` while the block is not done. The
+   * parser refuses a loop of forms that read each other, so a form met
+   * again on the way reads nothing.
+   */
+  const formSourcesOf = (
+    index: number,
+    formAt: (index: number) => Form | undefined = readFormAt,
+  ): FormSources => {
+    const node = document.blocks[index]
+    return {
+      field: (name) => {
+        if (node === undefined || reading.has(index)) return undefined
+        return readingFrom(index, formAt, (read) => {
+          for (const { index: at } of [...inputsReadBy(node, blockIndices)].reverse()) {
+            const linked = read.values(at)?.get(name)
+            if (linked !== undefined) return linked
+          }
+          return undefined
+        })
+      },
+      output: (block, key) => {
+        if (reading.has(index)) return "notRun"
+        const slot = slots.find((candidate) => candidate.id === block)
+        return readingFrom(index, formAt, (read) => {
+          const outputs = slot === undefined ? undefined : read.outputs(slot)
+          return outputs === undefined ? "notRun" : outputs.get(key)
+        })
+      },
+    }
+  }
+
+  /**
+   * `work` while the form at `index` reads its sources, with what the
+   * outermost read has read so far (`readSoFar`), as `formAt` gives forms:
+   * each form's fields and each form block's outputs are read once.
+   */
+  const readingFrom = <A>(
+    index: number,
+    formAt: (index: number) => Form | undefined,
+    work: (read: {
+      readonly values: (index: number) => ReadonlyMap<string, Linked<Held<FieldValue>>> | undefined
+      readonly outputs: (slot: Slot) => ReadonlyMap<string, Held<string>> | undefined
+    }) => A,
+  ): A => {
+    const outermost = readSoFar === undefined
+    const soFar: ReadSoFar = readSoFar ?? { values: new Map(), outputs: new Map() }
+    readSoFar = soFar
+    const { values, outputs } = soFar
+    reading.add(index)
+    try {
+      return work({
+        values: (at) => {
+          if (!values.has(at)) {
+            const form = formAt(at)
+            values.set(
+              at,
+              form === undefined ? undefined : linkedFieldsOf(form, formSourcesOf(at, formAt)),
+            )
+          }
+          return values.get(at)
+        },
+        outputs: (slot) => {
+          if (!outputs.has(slot.index)) outputs.set(slot.index, outputsAsRead(slot, formAt))
+          return outputs.get(slot.index)
+        },
+      })
+    } finally {
+      reading.delete(index)
+      if (outermost) readSoFar = undefined
+    }
+  }
 
   /**
    * What a fill of the block's text or props reads (the block contract's
@@ -2079,7 +2216,9 @@ export const makeSession = Effect.fnUntraced(function* (options: {
     const values = new Map<string, Held<FieldValue>>()
     for (const index of valueSourcesOf(node)) {
       const form = formAt(index)
-      if (form !== undefined) for (const [name, held] of heldValuesOf(form)) values.set(name, held)
+      if (form !== undefined)
+        for (const [name, held] of heldValuesOf(form, formSourcesOf(index, formAt)))
+          values.set(name, held)
     }
     return {
       input: ([name, ...keys]) => {
@@ -2108,7 +2247,9 @@ export const makeSession = Effect.fnUntraced(function* (options: {
     const done = doneOutputs(slot)
     if (done === undefined || slot.node.class !== "form") return done
     const form = formAt(slot.index)
-    return form === undefined ? done : outputsOf(form, slot.formOutputs)
+    return form === undefined
+      ? done
+      : outputsOf(form, slot.formOutputs, formSourcesOf(slot.index, formAt))
   }
 
   /**
@@ -2274,13 +2415,42 @@ export const makeSession = Effect.fnUntraced(function* (options: {
     // A Map, then own keys: a field named `__proto__` is a key like any other.
     const values = new Map<string, FieldValue>()
     for (const { index } of read)
-      for (const [name, held] of viewValuesOf(readFormAt(index) ?? []))
+      for (const [name, held] of viewValuesOf(readFormAt(index) ?? [], formSourcesOf(index)))
         values.set(
           name,
           held.sensitive ? maskOutput(Redacted.make(templateText(reveal(held)))) : held.value,
         )
     return Object.fromEntries(values)
   }
+
+  /** Each form's fields as the session last logged them, by its block's id, which a reload keeps. */
+  const fieldsLogged = new Map<BlockId, ReadonlyArray<FieldView>>()
+
+  /** Logs the block's form's fields, as a client is shown them. */
+  const logFields = (
+    slot: Slot,
+    fields: ReadonlyArray<FieldView>,
+    emit: (event: EngineEvent) => void,
+  ) => {
+    fieldsLogged.set(slot.id, fields)
+    emit({ _tag: "FieldsChanged", block: slot.id, fields })
+  }
+
+  /**
+   * A `FieldsChanged` for each form whose fields read other blocks
+   * (`readsOthers`) once what they read moved them: an output published or
+   * withdrawn, or a field of a form it reads.
+   */
+  const linkedFieldChanges = (): ReadonlyArray<EngineEvent> =>
+    slots.flatMap((slot): ReadonlyArray<EngineEvent> => {
+      const form = forms.get(slot.index)
+      if (form === undefined || !readsOthers(form)) return []
+      const fields = fieldViews(form, formSourcesOf(slot.index))
+      const before = fieldsLogged.get(slot.id)
+      if (before !== undefined && sameFields(before, fields)) return []
+      fieldsLogged.set(slot.id, fields)
+      return [{ _tag: "FieldsChanged", block: slot.id, fields }]
+    })
 
   /** What each block that has one shows, as the session last logged it, by its place. */
   const shownLogged = new Map<number, ShownView>()
@@ -2438,7 +2608,9 @@ export const makeSession = Effect.fnUntraced(function* (options: {
     switch (slot.node.class) {
       case "form": {
         const form = forms.get(slot.index)
-        return form === undefined ? undefined : outputsOf(form, slot.formOutputs)
+        return form === undefined
+          ? undefined
+          : outputsOf(form, slot.formOutputs, formSourcesOf(slot.index))
       }
       case "credential":
         return credentialSlotAt.has(slot.index) ? credentials.outputs(slot.index) : undefined
@@ -2734,7 +2906,8 @@ export const makeSession = Effect.fnUntraced(function* (options: {
     const values = new Map<string, Held<FieldValue>>()
     for (const index of valueSourcesOf(node)) {
       const form = readFormAt(index)
-      if (form !== undefined) for (const [key, held] of heldValuesOf(form)) values.set(key, held)
+      if (form !== undefined)
+        for (const [key, held] of heldValuesOf(form, formSourcesOf(index))) values.set(key, held)
     }
     return {
       _tag: "Render",
@@ -2848,6 +3021,7 @@ export const makeSession = Effect.fnUntraced(function* (options: {
             ...approvalChanges(),
             ...derivedOutputChanges(),
             ...shownChanges(),
+            ...linkedFieldChanges(),
             ...statusChanges(),
             ...finishedChanges(),
             ...heldChanges(),
@@ -3421,9 +3595,10 @@ export const makeSession = Effect.fnUntraced(function* (options: {
   const changeForm = (slot: Slot, form: Form, emit: (event: EngineEvent) => void) => {
     const before = forms.get(slot.index)
     forms.set(slot.index, form)
-    const fields = fieldViews(form)
-    if (before === undefined || !sameFields(fieldViews(before), fields))
-      emit({ _tag: "FieldsChanged", block: slot.id, fields })
+    const sources = formSourcesOf(slot.index)
+    const fields = fieldViews(form, sources)
+    if (before === undefined || !sameFields(fieldViews(before, sources), fields))
+      logFields(slot, fields, emit)
   }
 
   /** Starts the task's run, which nothing refuses now, or nothing changes. */
@@ -3492,10 +3667,10 @@ export const makeSession = Effect.fnUntraced(function* (options: {
     })
 
   /** A person's confirm leaves the form as it is: only an agent's review counts. */
-  const confirmedBy = (form: Form, origin: Origin): Form => {
+  const confirmedBy = (slot: Slot, form: Form, origin: Origin): Form => {
     switch (origin) {
       case "agent":
-        return confirm(form)
+        return confirm(form, formSourcesOf(slot.index))
       case "person":
         return form
     }
@@ -3598,8 +3773,9 @@ export const makeSession = Effect.fnUntraced(function* (options: {
 
   /**
    * A runnable task's own words for its run (`labelsOf`), for its decoded
-   * props and the values of its own form now, but a sensitive field's: none
-   * for any other block. Not a value it reads from another block's form:
+   * props and the values of its own form now, but a sensitive field's, one
+   * whose linked default read a sensitive value included (`heldValuesOf`):
+   * none for any other block. Not a value it reads from another block's form:
    * that form's FieldsChanged doesn't re-read this block's view in the
    * window, so the words would go stale. Not a sensitive one: every client
    * is sent the words, before trust too.
@@ -3608,7 +3784,9 @@ export const makeSession = Effect.fnUntraced(function* (options: {
     if (Option.isNone(slot.runnable)) return undefined
     const form = readFormAt(slot.node.index)
     const values: TaskValues = new Map(
-      Array.from(form === undefined ? [] : heldValuesOf(form)).flatMap(([name, held]) =>
+      Array.from(
+        form === undefined ? [] : heldValuesOf(form, formSourcesOf(slot.node.index)),
+      ).flatMap(([name, held]) =>
         held.sensitive ? [] : [[name, Redacted.make(held.value)] as const],
       ),
     )
@@ -3670,7 +3848,7 @@ export const makeSession = Effect.fnUntraced(function* (options: {
       ...(labels === undefined ? {} : { labels }),
       ...(run === undefined ? {} : { log: logPage(run, logOffset, logLimit) }),
       outputs: outputs === undefined ? {} : outputsView(outputs),
-      ...(form === undefined ? {} : { fields: fieldViews(form) }),
+      ...(form === undefined ? {} : { fields: fieldViews(form, formSourcesOf(slot.index)) }),
       ...(sections.length === 0 ? {} : { sections }),
       ...(credential === undefined ? {} : { credential }),
       ...(run === undefined || run.files.size === 0
@@ -3828,7 +4006,7 @@ export const makeSession = Effect.fnUntraced(function* (options: {
           for (const slot of formsChanged) {
             const form = forms.get(slot.index)
             if (form !== undefined)
-              emit({ _tag: "FieldsChanged", block: slot.id, fields: fieldViews(form) })
+              logFields(slot, fieldViews(form, formSourcesOf(slot.index)), emit)
           }
           refreshOnDisk(emit)
           return stopped
@@ -4133,12 +4311,13 @@ export const makeSession = Effect.fnUntraced(function* (options: {
               const rejected = Object.fromEntries(Object.keys(values).map((key) => [key, reason]))
               return { errors: {}, rejected, unreviewed: [] }
             }
-            const entered = enter(form, values, origin)
+            const sources = formSourcesOf(slot.index)
+            const entered = enter(form, values, origin, sources)
             changeForm(slot, entered.form, emit)
             return {
-              errors: Object.fromEntries(fieldErrors(entered.form)),
+              errors: Object.fromEntries(fieldErrors(entered.form, sources)),
               rejected: entered.rejected,
-              unreviewed: unreviewedOf(entered.form),
+              unreviewed: unreviewedOf(entered.form, sources),
             }
           })
           return { ...result, ...logged }
@@ -4153,9 +4332,9 @@ export const makeSession = Effect.fnUntraced(function* (options: {
           return yield* update((emit) => {
             const form = forms.get(slot.index)
             if (form === undefined) return []
-            const confirmed = confirmedBy(form, origin)
+            const confirmed = confirmedBy(slot, form, origin)
             changeForm(slot, confirmed, emit)
-            return fieldViews(confirmed)
+            return fieldViews(confirmed, formSourcesOf(slot.index))
           })
         }),
       ),
@@ -4308,8 +4487,7 @@ export const makeSession = Effect.fnUntraced(function* (options: {
   yield* update((emit) => {
     for (const slot of slots) {
       const form = forms.get(slot.index)
-      if (form !== undefined)
-        emit({ _tag: "FieldsChanged", block: slot.id, fields: fieldViews(form) })
+      if (form !== undefined) logFields(slot, fieldViews(form, formSourcesOf(slot.index)), emit)
       const run = runs.get(slot.index)
       if (run === undefined) continue
       flush(run, emit)

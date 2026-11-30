@@ -6,10 +6,11 @@
  * changes it, as it would in the window.
  *
  * A field that holds its linked default as written gives what it comes to
- * when the form is read (linked.ts), from the form's other fields.
+ * when the form is read (linked.ts), from what the form reads beyond its
+ * own fields (`FormSources`).
  */
 import { Redacted, Result, Schema } from "effect"
-import type { FormOutputDecls, TaskValues } from "@runbooks/blocks-core/contract"
+import type { BlockId, FormOutputDecls, TaskValues } from "@runbooks/blocks-core/contract"
 import {
   type Field,
   FieldValue,
@@ -26,8 +27,28 @@ import { hiddenVariables } from "../domain/boilerplate/showWhen.ts"
 import { validateVariableValue } from "../domain/boilerplate/validators.ts"
 import { type Held, hold, reveal, visible } from "./held.ts"
 import { fieldLabel } from "./label.ts"
-import { isLinked, type Linked, linkedValue, linkProblems } from "./linked.ts"
+import {
+  isLinked,
+  type Linked,
+  type LinkLookup,
+  linkedValue,
+  linkProblems,
+  outputsReadBy,
+  waitMessages,
+} from "./linked.ts"
 import type { FieldView, Origin } from "./protocol.ts"
+
+/** What a form reads beyond its own fields, for its linked defaults. */
+export interface FormSources {
+  /**
+   * A field of the forms its block reads (`inputsId`), as a linked default
+   * of another form reads it (`linkedFieldsOf`), the last form with it
+   * winning; undefined when none has it.
+   */
+  readonly field: LinkLookup["field"]
+  /** An output its block gave; `notRun` while the block is not done; undefined once it is done without it. */
+  readonly output: LinkLookup["output"]
+}
 
 interface Entry {
   readonly field: Field
@@ -256,11 +277,13 @@ interface Checked extends Entry {
   /**
    * What its readers get, when it holds a value they may read: what it
    * holds, or what its linked default comes to; for a field not asked for,
-   * its default. Not `Ready` while it can't be read.
+   * its default. Not `Ready` while that waits for a block, or can't be read.
    */
   readonly gives: Linked<Held<FieldValue> | undefined>
   /** It holds its linked default as written: `gives` is what that comes to. */
   readonly follows: boolean
+  /** Why it is not read yet: each block its default waits for (`FieldView.unresolved`). */
+  readonly waits: ReadonlyArray<string>
   readonly error: string | undefined
 }
 
@@ -275,11 +298,15 @@ const followsLink = ({ field, value }: Entry): boolean =>
   sameValue(reveal(value), field.default)
 
 /**
- * What the field's linked default comes to in `form`: a field it reads by
- * name is the form's own, as it gives itself. `linkProblems` refused a
- * default that reads itself, so a field met again on the way gives nothing.
+ * What the field's linked default comes to in `form`, with `sources`: a
+ * field it reads by name is the form's own, as it gives itself, else one of
+ * the forms its block reads. `linkProblems` refused a default that reads
+ * itself, so a field met again on the way gives nothing.
  */
-function linksOf(form: Form): (field: Field) => Linked<Held<FieldValue>> | undefined {
+function linksOf(
+  form: Form,
+  sources: FormSources,
+): (field: Field) => Linked<Held<FieldValue>> | undefined {
   const done = new Map<string, Linked<Held<FieldValue>>>()
   const linking = new Set<string>()
   const of = (field: Field): Linked<Held<FieldValue>> | undefined => {
@@ -291,10 +318,11 @@ function linksOf(form: Form): (field: Field) => Linked<Held<FieldValue>> | undef
     const linked = linkedValue(field, field.default, {
       field: (name) => {
         const own = form.find((entry) => entry.field.name === name)
-        if (own === undefined) return undefined
+        if (own === undefined) return sources.field(name)
         if (followsLink(own)) return of(own.field)
         return { _tag: "Ready", value: own.value ?? hold(own.field.sensitive, emptyOf(own.field)) }
       },
+      output: sources.output,
     })
     linking.delete(field.name)
     done.set(field.name, linked)
@@ -303,8 +331,8 @@ function linksOf(form: Form): (field: Field) => Linked<Held<FieldValue>> | undef
   return of
 }
 
-function check(form: Form): ReadonlyArray<Checked> {
-  const linked = linksOf(form)
+function check(form: Form, sources: FormSources): ReadonlyArray<Checked> {
+  const linked = linksOf(form, sources)
   const read = form.map((entry) => ({ entry, follows: followsLink(entry) }))
   const fields = form.map((entry) => entry.field)
   const values = Object.fromEntries(
@@ -329,12 +357,15 @@ function check(form: Form): ReadonlyArray<Checked> {
     )
       ? (linked(field) ?? { _tag: "Ready", value: undefined })
       : { _tag: "Ready", value: asked ? entry.value : startHeld(field) }
+    const waits = gives._tag === "Waiting" ? waitMessages(gives.outputs) : []
     const error = !asked
       ? undefined
       : gives._tag === "Failed"
         ? gives.error
-        : fieldError(field, gives.value === undefined ? undefined : reveal(gives.value))
-    return { ...entry, asked, gives, follows, error }
+        : gives._tag === "Waiting"
+          ? undefined
+          : fieldError(field, gives.value === undefined ? undefined : reveal(gives.value))
+    return { ...entry, asked, gives, follows, waits, error }
   })
 }
 
@@ -358,10 +389,11 @@ export function enter(
   form: Form,
   values: Readonly<Record<string, FieldValue>>,
   origin: Origin,
+  sources: FormSources,
 ): { readonly form: Form; readonly rejected: Record<string, string> } {
   const sent = new Map(Object.entries(values))
   const shown = new Set(
-    check(form)
+    check(form, sources)
       .filter(isShown)
       .map(({ field }) => field.name),
   )
@@ -433,8 +465,8 @@ function reviewedAfter(entry: Entry, origin: Origin, changed: boolean): boolean 
 }
 
 /** An agent accepts every field a client is shown, as it stands. */
-export const confirm = (form: Form): Form =>
-  check(form).map((checked) => ({
+export const confirm = (form: Form, sources: FormSources): Form =>
+  check(form, sources).map((checked) => ({
     field: checked.field,
     description: checked.description,
     section: checked.section,
@@ -443,8 +475,34 @@ export const confirm = (form: Form): Form =>
   }))
 
 /** Each field's error, by name, in the form's order. */
-export const fieldErrors = (form: Form): ReadonlyArray<readonly [string, string]> =>
-  check(form).flatMap(({ field, error }) => (error === undefined ? [] : [[field.name, error]]))
+export const fieldErrors = (
+  form: Form,
+  sources: FormSources,
+): ReadonlyArray<readonly [string, string]> =>
+  check(form, sources).flatMap(({ field, error }) =>
+    error === undefined ? [] : [[field.name, error]],
+  )
+
+/**
+ * Whether a block that reads the form may read it now: no field has an
+ * error, and none waits for a block to run (`FieldView.unresolved`), so
+ * each gives what it will.
+ */
+export const isReadable = (form: Form, sources: FormSources): boolean =>
+  check(form, sources).every(({ error, waits }) => error === undefined && waits.length === 0)
+
+/** Each output the form's fields read, by block: their linked defaults' (`outputsReadBy`). */
+export function fieldOutputsOf(form: Form): ReadonlyMap<BlockId, ReadonlySet<string>> {
+  const read = new Map<BlockId, Set<string>>()
+  const add = (block: BlockId, key: string) =>
+    read.set(block, (read.get(block) ?? new Set()).add(key))
+  for (const { field } of form) {
+    if (field.default !== undefined)
+      for (const [block, keys] of outputsReadBy(field.default))
+        for (const key of keys) add(block, key)
+  }
+  return read
+}
 
 /**
  * What a block that reads `{{ .inputs.<input> }}` finds in the form, by the
@@ -453,13 +511,18 @@ export const fieldErrors = (form: Form): ReadonlyArray<readonly [string, string]
  * error, and gives a task nothing at `input`, so the block waits for a
  * value (#489); otherwise `ready`. Nothing is `""`, or no entry at a map's
  * key. A default, `""` included, lets the field itself stay `""`, as
- * today's app has it, but not a key in it. A field with an error holds the
- * block already, as the form's own check, and a field its `showWhen` hides
- * is not asked for: it gives its default.
+ * today's app has it, but not a key in it. A field with an error, or one
+ * that waits, holds the block already, as the form's own check
+ * (`isReadable`), and a field its `showWhen` hides is not asked for: it
+ * gives its default.
  */
-export function inputIn(form: Form, input: string): "absent" | "empty" | "ready" {
+export function inputIn(
+  form: Form,
+  input: string,
+  sources: FormSources,
+): "absent" | "empty" | "ready" {
   const [name, ...keys] = input.split(".")
-  const checked = check(form).find(({ field }) => field.name === name)
+  const checked = check(form, sources).find(({ field }) => field.name === name)
   if (checked === undefined) return "absent"
   const { asked, error, field, gives } = checked
   if (!asked || error !== undefined || gives._tag !== "Ready") return "ready"
@@ -473,16 +536,16 @@ export function inputIn(form: Form, input: string): "absent" | "empty" | "ready"
  * field has nothing to review, and nor has one the block's view sets: the
  * person gave it there, and an agent could not change it.
  */
-export const unreviewedOf = (form: Form): ReadonlyArray<string> =>
-  check(form)
+export const unreviewedOf = (form: Form, sources: FormSources): ReadonlyArray<string> =>
+  check(form, sources)
     .filter((checked) => isShown(checked) && !checked.reviewed && !needsNoReview(checked.field))
     .map(({ field }) => field.name)
 
 /** The fields a client is shown, sensitive values hidden. */
-export const fieldViews = (form: Form): ReadonlyArray<FieldView> =>
-  check(form)
+export const fieldViews = (form: Form, sources: FormSources): ReadonlyArray<FieldView> =>
+  check(form, sources)
     .filter(isShown)
-    .map(({ field, description, value, reviewed, error, follows, gives }) => ({
+    .map(({ field, description, value, reviewed, error, follows, gives, waits }) => ({
       name: field.name,
       type: field.type,
       description,
@@ -509,17 +572,17 @@ export const fieldViews = (form: Form): ReadonlyArray<FieldView> =>
       ...(follows && gives._tag === "Ready" && gives.value !== undefined
         ? { resolvedValue: visible(gives.value) }
         : {}),
-      unresolved: [],
+      unresolved: waits,
     }))
 
 /**
  * What a block that reads the form gets of a field: what it holds, or what
  * its linked default comes to. A field its `showWhen` hides gives its
  * default, not what was entered before it was hidden. A field with an
- * error gives what an empty one does, so the form publishes only valid
- * values: a reader's run waits for a form without errors anyway, so only a
- * reader's instruction ever meets one. It is held sensitive when its field
- * is, or a value its linked default read is.
+ * error, or one that waits, gives what an empty one does, so the form
+ * publishes only valid values: a reader's run waits for a readable form
+ * anyway (`isReadable`), so only a reader's instruction ever meets one. It
+ * is held sensitive when its field is, or a value its linked default read is.
  */
 const givenOf = (checked: Checked): Held<FieldValue> =>
   heldBy(checked) ?? hold(checked.field.sensitive, emptyOf(checked.field))
@@ -529,23 +592,52 @@ const heldBy = ({ asked, error, gives }: Checked): Held<FieldValue> | undefined 
   gives._tag !== "Ready" || (asked && error !== undefined) ? undefined : gives.value
 
 /** The values a block that reads the form gets (`givenOf`), each redacted, a sensitive one or not. */
-export const valuesOf = (form: Form): TaskValues =>
+export const valuesOf = (form: Form, sources: FormSources): TaskValues =>
   new Map(
-    check(form).map((checked) => [checked.field.name, Redacted.make(reveal(givenOf(checked)))]),
+    check(form, sources).map((checked) => [
+      checked.field.name,
+      Redacted.make(reveal(givenOf(checked))),
+    ]),
   )
 
+/**
+ * Each field as a linked default of another form reads it
+ * (`FormSources.field`): what the form's readers get (`givenOf`), or,
+ * while the field has an error, that error, without its value, and while
+ * it waits, that. The form's readers wait for both, and the other form's
+ * readers do not, so a default that reads the field must.
+ */
+export const linkedFieldsOf = (
+  form: Form,
+  sources: FormSources,
+): ReadonlyMap<string, Linked<Held<FieldValue>>> =>
+  new Map(check(form, sources).map((checked) => [checked.field.name, readAcross(checked)]))
+
+const readAcross = (checked: Checked): Linked<Held<FieldValue>> =>
+  checked.error !== undefined
+    ? { _tag: "Failed", error: checked.error }
+    : checked.gives._tag === "Ready"
+      ? { _tag: "Ready", value: givenOf(checked) }
+      : checked.gives
+
 /** The values `valuesOf` gives, each held sensitive as `givenOf` holds it, for the engine's fill. */
-export const heldValuesOf = (form: Form): ReadonlyMap<string, Held<FieldValue>> =>
-  new Map(check(form).map((checked) => [checked.field.name, givenOf(checked)]))
+export const heldValuesOf = (
+  form: Form,
+  sources: FormSources,
+): ReadonlyMap<string, Held<FieldValue>> =>
+  new Map(check(form, sources).map((checked) => [checked.field.name, givenOf(checked)]))
 
 /**
  * What a view is sent of the form (`ShownView.values`): the value a reader
  * gets of each field that holds one, held as `givenOf` holds it. A field a
  * reader gets empty, as `givenOf` fills it, is left out.
  */
-export const viewValuesOf = (form: Form): ReadonlyMap<string, Held<FieldValue>> =>
+export const viewValuesOf = (
+  form: Form,
+  sources: FormSources,
+): ReadonlyMap<string, Held<FieldValue>> =>
   new Map(
-    check(form).flatMap((checked): Array<[string, Held<FieldValue>]> => {
+    check(form, sources).flatMap((checked): Array<[string, Held<FieldValue>]> => {
       const value = heldBy(checked)
       return value === undefined ? [] : [[checked.field.name, value]]
     }),
@@ -560,8 +652,9 @@ export const viewValuesOf = (form: Form): ReadonlyMap<string, Held<FieldValue>> 
 export function outputsOf(
   form: Form,
   declared: FormOutputDecls,
+  sources: FormSources,
 ): ReadonlyMap<string, Held<string>> {
-  const values = heldValuesOf(form)
+  const values = heldValuesOf(form, sources)
   return new Map(
     Object.entries(declared).flatMap(([output, { field: name }]): Array<[string, Held<string>]> => {
       const value = values.get(name)
@@ -570,3 +663,10 @@ export function outputsOf(
     }),
   )
 }
+
+/**
+ * Whether the form's fields read other blocks: a linked default. Their
+ * views can then change with no change to the form.
+ */
+export const readsOthers = (form: Form): boolean =>
+  form.some(({ field }) => field.default !== undefined && isLinked(field.default))

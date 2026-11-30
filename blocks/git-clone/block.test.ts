@@ -518,15 +518,39 @@ describe("GitClone's form", () => {
     expect(set).toMatchObject({ rejected: { source: expect.any(String) } })
   })
 
-  it("can't take a {{ }} in a prefilled prop yet: the engine's form refuses one", async () => {
-    const [status, document] = await withSession(
-      '<GitClone id="c" title="Clone" prefilledUrl="https://github.com/acme/{{ .inputs.repo }}" />',
-      (s) => Effect.all([s.status("c"), s.client.GetDocument({ session: s.session })]),
+  it("fills a {{ }} in a prefilled prop from the forms it reads, and clones what it comes to", async () => {
+    const runbook = [
+      '<Form id="config">',
+      "```yaml",
+      "- name: repo",
+      "  type: string",
+      "  default: infra.git",
+      "```",
+      "</Form>",
+      "",
+      '<GitClone id="c" title="Clone" inputsId="config" prefilledUrl="https://github.com/acme/{{ .inputs.repo }}" />',
+    ].join("\n")
+    const [url, ended, clone] = await withSession(
+      runbook,
+      (s) =>
+        Effect.gen(function* () {
+          const { fields } = yield* s.client.GetBlock({ session: s.session, block: blockId("c") })
+          const end = yield* s.run("c")
+          return [
+            fields?.find((field) => field.name === "gitUrl"),
+            end,
+            s.spawns.find((g) => g.args[0] === "clone")?.args,
+          ] as const
+        }),
+      REMOTE,
     )
-    expect(status).toEqual({ _tag: "Misconfigured" })
-    expect(JSON.stringify(document)).toContain(
-      'The default of the field \\"gitUrl\\" reads other values with {{ }}, which is not built yet',
-    )
+    expect(url?.value).toEqual({
+      _tag: "Shown",
+      value: "https://github.com/acme/{{ .inputs.repo }}",
+    })
+    expect(url?.resolvedValue).toEqual({ _tag: "Shown", value: REPO_URL })
+    expect(ended).toEqual({ _tag: "Done", outcome: "success" })
+    expect(clone?.[3]).toBe(REPO_URL)
   })
 
   it("needs a URL before it can clone", async () => {
