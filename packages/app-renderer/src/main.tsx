@@ -1,6 +1,8 @@
 /**
  * The rebuilt app's window: the React root, over one engine client per
- * page load (`engine.ts`), which lasts as long as the page.
+ * page load (`engine.ts`), which lasts as long as the page, and the
+ * window's commands (`palette/windowCommands.ts`), which the application
+ * menu runs by id.
  */
 import { Effect, Scope } from "effect"
 import type { WindowCommand } from "@runbooks/core/protocol"
@@ -8,6 +10,7 @@ import { StrictMode } from "react"
 import { createRoot } from "react-dom/client"
 import { App } from "./app.tsx"
 import { makeEngineClient } from "./engine.ts"
+import { makeWindowCommands } from "./palette/windowCommands.ts"
 import { DARK_QUERY, followTheme } from "./system/colorScheme.ts"
 
 /**
@@ -30,6 +33,8 @@ const client = Effect.runSync(
  */
 const runWindowCommand: (command: WindowCommand) => void = () => {}
 
+const commands = makeWindowCommands(client)
+
 let rendered = false
 /** Renders the window, once. */
 const render = () => {
@@ -37,7 +42,7 @@ const render = () => {
   rendered = true
   createRoot(root).render(
     <StrictMode>
-      <App engine={client} runWindowCommand={runWindowCommand} />
+      <App engine={client} runWindowCommand={runWindowCommand} commands={commands} />
     </StrictMode>,
   )
 }

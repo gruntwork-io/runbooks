@@ -1,0 +1,521 @@
+import { afterAll, afterEach, describe, expect, it } from "bun:test"
+import { Effect, Schema, Scope } from "effect"
+import { Search as SearchIcon } from "lucide-react"
+import type { View } from "@runbooks/blocks/views"
+import { DocumentView, type EngineClient, SessionSummary } from "@runbooks/core/protocol"
+import { makeEngineClient } from "../engine.ts"
+import { fakeMain, type FakeMain } from "../fakeMain.ts"
+import type { Following } from "../following.ts"
+import { makeLiveStore } from "../live.ts"
+import { makeReloadingStore } from "../reload.ts"
+import { NO_SCRIPT_FILES } from "../scriptFiles.ts"
+import { makeSettingsStore } from "../settings.ts"
+import { installDom } from "../testDom.ts"
+import { makeTrustingStore } from "../trust.ts"
+import { COMMAND_SOURCES, type CommandSource } from "./commands.ts"
+import { makeWindowCommands, type WindowCommands } from "./windowCommands.ts"
+
+// The command palette (palette.tsx) and the window's commands
+// (commands.ts, windowCommands.ts), in a jsdom page (testDom.ts), over a
+// main that answers as each test says (fakeMain.ts). jsdom's platform is
+// not macOS, so the shortcut is Ctrl+K.
+const uninstall = installDom()
+afterAll(uninstall)
+const { act, cleanup, render, screen, waitFor, within } = await import("@testing-library/react")
+const { userEvent } = await import("@testing-library/user-event")
+const { App } = await import("../app.tsx")
+const { FollowingContext } = await import("../following.ts")
+const { ViewsContext } = await import("../frame.tsx")
+const { Runbook } = await import("../runbook.tsx")
+const { CommandPalette } = await import("./palette.tsx")
+const { WindowCommandsContext } = await import("./windowCommands.ts")
+afterEach(cleanup)
+
+const SETTINGS = {
+  theme: "system",
+  instructionMode: false,
+  runbookWidth: null,
+  askAboutGeneratedFiles: true,
+  caBundleFile: null,
+  proxy: null,
+  agentAccess: false,
+  confirmAgentRuns: true,
+  recentGitHubHosts: [],
+  lastSelectedGitHubHost: null,
+  recentGitLabHosts: [],
+  lastSelectedGitLabHost: null,
+  hiddenInRunbooks: [],
+}
+const VIEW = { settings: SETTINGS, file: "/home/settings.json", problems: [] }
+
+/** A main with no runbook open, which takes every settings change. */
+const welcomeMain = () =>
+  fakeMain((tag) => {
+    if (tag === "ListSessions") return []
+    if (tag === "ChangeSettings") return { _tag: "Changed", settings: VIEW }
+    return undefined
+  })
+
+const engineOf = (main: FakeMain): EngineClient =>
+  Effect.runSync(
+    Effect.flatMap(Scope.make(), (scope) => Scope.provide(makeEngineClient(main.bridge), scope)),
+  )
+
+/** What the window asked the engine to change, in order. */
+const changes = (main: FakeMain) =>
+  main.asked.filter(({ tag }) => tag === "ChangeSettings").map(({ payload }) => payload)
+
+/** The window over `main`, with no runbook open, and its commands. */
+async function windowOver(main: FakeMain, sources?: ReadonlyArray<CommandSource>) {
+  const engine = engineOf(main)
+  const commands = makeWindowCommands(engine, sources)
+  render(<App engine={engine} runWindowCommand={() => {}} commands={commands} />)
+  await screen.findByRole("heading", { name: "Open a runbook" })
+  return commands
+}
+
+/** The engine streams its settings, `theme` and `instructionMode` as given. */
+async function streamSettings(main: FakeMain, settings: Partial<typeof SETTINGS> = {}) {
+  await waitFor(() => expect(main.asked.some(({ tag }) => tag === "WatchSettings")).toBe(true))
+  await act(async () => {
+    main.stream("WatchSettings", [{ ...VIEW, settings: { ...SETTINGS, ...settings } }])
+    await new Promise((resolve) => {
+      setTimeout(resolve, 10)
+    })
+  })
+}
+
+const palette = () => screen.queryByRole("dialog", { name: "Command Palette" })
+const keys = () => globalThis.document.querySelector(".palette-keys")?.textContent
+
+/** Waits for the palette's search to take the focus. */
+const focused = () =>
+  waitFor(() => expect(globalThis.document.activeElement).toBe(screen.getByRole("combobox")))
+
+/** Opens the palette by the window's commands, as the menu does, and waits for the focus. */
+async function openBy(commands: WindowCommands) {
+  act(() => commands.setPalette(true))
+  await focused()
+}
+
+/** Runs `id` by the window's commands, as the menu does, and says whether it ran. */
+function runBy(commands: WindowCommands, id: string) {
+  let ran = false
+  act(() => {
+    ran = commands.run(id)
+  })
+  return ran
+}
+const options = () =>
+  within(screen.getByRole("dialog", { name: "Command Palette" }))
+    .queryAllByRole("option")
+    .map((option) => option.textContent)
+const groups = () =>
+  [...globalThis.document.querySelectorAll("[cmdk-group-heading]")].map((each) => each.textContent)
+
+describe("opening the command palette", () => {
+  it("opens and closes on Ctrl+K, with the focus in its search, and closes on Escape", async () => {
+    const user = userEvent.setup()
+    await windowOver(welcomeMain())
+    expect(palette()).toBeNull()
+
+    await user.keyboard("{Control>}k{/Control}")
+    expect(palette()).not.toBeNull()
+    await focused()
+    expect(keys()).toBe("↑↓Navigate↵RunEscClose")
+    await user.keyboard("{Control>}k{/Control}")
+    await waitFor(() => expect(palette()).toBeNull())
+
+    await user.keyboard("{Control>}k{/Control}")
+    await user.keyboard("{Escape}")
+    await waitFor(() => expect(palette()).toBeNull())
+    // Elsewhere than macOS, ⌘K is not the shortcut, nor is Ctrl+Shift+K.
+    await user.keyboard("{Meta>}k{/Meta}")
+    await user.keyboard("{Control>}{Shift>}k{/Shift}{/Control}")
+    expect(palette()).toBeNull()
+  })
+
+  it("is what the menu runs by id: commandPalette toggles it", async () => {
+    const main = welcomeMain()
+    const commands = await windowOver(main)
+    expect(runBy(commands, "commandPalette")).toBe(true)
+    expect(palette()).not.toBeNull()
+    runBy(commands, "commandPalette")
+    await waitFor(() => expect(palette()).toBeNull())
+
+    // An id the window has no action for runs nothing, nor does one disabled:
+    // instruction mode, until the settings are read.
+    expect(runBy(commands, "nothing")).toBe(false)
+    expect(runBy(commands, "instructionMode")).toBe(false)
+    await streamSettings(main)
+    expect(runBy(commands, "instructionMode")).toBe(true)
+    await waitFor(() => expect(changes(main)).toEqual([{ changes: { instructionMode: true } }]))
+  })
+})
+
+describe("the palette's dialog", () => {
+  it("is not modal: opening it adds no <style>, which the CSP would refuse, and a click on its backdrop closes it", async () => {
+    const user = userEvent.setup()
+    await windowOver(welcomeMain())
+    const styles = globalThis.document.querySelectorAll("style").length
+    await user.keyboard("{Control>}k{/Control}")
+    await focused()
+    await new Promise((resolve) => {
+      setTimeout(resolve, 10)
+    })
+    expect(globalThis.document.querySelectorAll("style").length).toBe(styles)
+    const backdrop = globalThis.document.querySelector(".palette-backdrop")
+    if (backdrop === null) throw new Error("the palette has no backdrop")
+    await user.click(backdrop)
+    await waitFor(() => expect(palette()).toBeNull())
+    expect(globalThis.document.querySelector(".palette-backdrop")).toBeNull()
+  })
+
+  it("leaves the focus where a command puts it, as Find in page's bar takes it, once it has closed", async () => {
+    const user = userEvent.setup()
+    // Find in page's bar, as its package's commands would focus it.
+    const bar = globalThis.document.createElement("input")
+    bar.setAttribute("aria-label", "Find in page")
+    globalThis.document.body.append(bar)
+    const find: CommandSource = () => [
+      {
+        _tag: "Action",
+        id: "find",
+        group: "Navigate",
+        label: "Find in page…",
+        icon: SearchIcon,
+        run: () => bar.focus(),
+      },
+      {
+        _tag: "Search",
+        id: "findText",
+        icon: SearchIcon,
+        before: "Find",
+        after: "in page",
+        run: (text) => {
+          bar.value = text
+          bar.focus()
+        },
+      },
+    ]
+    try {
+      await windowOver(welcomeMain(), [...COMMAND_SOURCES, find])
+      await user.keyboard("{Control>}k{/Control}")
+      await focused()
+      await user.keyboard("find in page{Enter}")
+      await waitFor(() => expect(palette()).toBeNull())
+      await waitFor(() => expect(globalThis.document.activeElement).toBe(bar))
+      await new Promise((resolve) => {
+        setTimeout(resolve, 20)
+      })
+      expect(globalThis.document.activeElement).toBe(bar)
+      // Keys typed right away land in the bar.
+      await user.keyboard("Verify")
+      expect(bar.value).toBe("Verify")
+
+      await user.keyboard("{Control>}k{/Control}")
+      await focused()
+      await user.keyboard("Deployment step 7{End}{Enter}")
+      await waitFor(() => expect(palette()).toBeNull())
+      await waitFor(() => expect(globalThis.document.activeElement).toBe(bar))
+      expect(bar.value).toBe("Deployment step 7")
+    } finally {
+      bar.remove()
+    }
+  })
+})
+
+describe("the palette's commands with no runbook open", () => {
+  it("are the theme, instruction mode and help, by group, and none of the menus' own", async () => {
+    const user = userEvent.setup()
+    await windowOver(welcomeMain())
+    await user.keyboard("{Control>}k{/Control}")
+    expect(groups()).toEqual(["Appearance", "Help"])
+    expect(options()).toEqual([
+      "Theme: Light",
+      "Theme: Dark",
+      "Theme: System",
+      "Turn on Instruction mode",
+      "Open documentation",
+      "Report an issue",
+    ])
+    expect(screen.getByRole("combobox").getAttribute("placeholder")).toBe(
+      "Type a command or search…",
+    )
+
+    await user.keyboard("zzzz")
+    expect(options()).toEqual([])
+    expect(screen.getByText("No matching commands.")).toBeDefined()
+  })
+
+  it("change the theme and instruction mode through the engine, and mark the theme in force", async () => {
+    const user = userEvent.setup()
+    const main = welcomeMain()
+    await windowOver(main)
+    await streamSettings(main, { theme: "dark", instructionMode: true })
+    await user.keyboard("{Control>}k{/Control}")
+    expect(options()).toContain("Theme: Darkcurrent")
+    expect(options()).toContain("Turn off Instruction mode")
+
+    await user.keyboard("theme light{Enter}")
+    await waitFor(() => expect(palette()).toBeNull())
+    await waitFor(() => expect(changes(main)).toEqual([{ changes: { theme: "light" } }]))
+
+    await user.keyboard("{Control>}k{/Control}")
+    await user.keyboard("instruction{Enter}")
+    await waitFor(() =>
+      expect(changes(main)).toEqual([
+        { changes: { theme: "light" } },
+        { changes: { instructionMode: false } },
+      ]),
+    )
+  })
+
+  it("open the documentation and the issues in the browser, through main", async () => {
+    const user = userEvent.setup()
+    const opened: unknown[] = []
+    const own = globalThis.window.open
+    Reflect.set(globalThis.window, "open", (url: unknown) => {
+      opened.push(url)
+      return null
+    })
+    try {
+      await windowOver(welcomeMain())
+      await user.keyboard("{Control>}k{/Control}")
+      await user.keyboard("documentation{Enter}")
+      await user.keyboard("{Control>}k{/Control}")
+      await user.keyboard("report{Enter}")
+      await waitFor(() =>
+        expect(opened).toEqual([
+          "https://docs.gruntwork.io/runbooks",
+          "https://github.com/gruntwork-io/runbooks/issues",
+        ]),
+      )
+    } finally {
+      Reflect.set(globalThis.window, "open", own)
+    }
+  })
+
+  it("end with a search's row, the typed text in quotes, which runs on the text once the palette closes", async () => {
+    const user = userEvent.setup()
+    const found: string[] = []
+    const find: CommandSource = () => [
+      {
+        _tag: "Search",
+        id: "findText",
+        icon: SearchIcon,
+        before: "Find",
+        after: "in page",
+        run: (text) => found.push(text),
+      },
+    ]
+    await windowOver(welcomeMain(), [...COMMAND_SOURCES, find])
+    await user.keyboard("{Control>}k{/Control}")
+    expect(options()).not.toContain('Find "" in page')
+
+    await user.keyboard("  theme ")
+    expect(options().at(-1)).toBe('Find "theme" in page')
+    expect(options()[0]).toMatch(/^Theme: /)
+    await user.keyboard("zzzz")
+    expect(options()).toEqual(['Find "theme zzzz" in page'])
+    expect(screen.queryByText("No matching commands.")).toBeNull()
+    await user.keyboard("{Enter}")
+    await waitFor(() => expect(palette()).toBeNull())
+    await waitFor(() => expect(found).toEqual(["theme zzzz"]))
+  })
+})
+
+// A runbook with two parts, each a page: "Intro" outside them, "Deploy"
+// twice on the first, "Verify" on the second, and "End" after them.
+type TreeNode = DocumentView["tree"]
+const SPAN = { start: { line: 1, column: 1 }, end: { line: 1, column: 2 } }
+const text = (value: string): TreeNode => ({ type: "text", value })
+const heading = (depth: number, value: string): TreeNode => ({
+  type: "heading",
+  depth,
+  children: [text(value)],
+})
+const part = (index: number, title: string) => ({
+  _tag: "Configured",
+  index,
+  tag: "Part",
+  block: "Part",
+  class: "display",
+  span: SPAN,
+  step: false,
+  effects: [],
+  props: { title },
+  title,
+  page: { noun: "part" },
+})
+const DOCUMENT = Schema.decodeUnknownSync(DocumentView)({
+  hash: `sha256:${"0".repeat(64)}`,
+  tree: {
+    type: "root",
+    children: [
+      heading(1, "Intro"),
+      { type: "block", index: 0, children: [heading(2, "Deploy"), heading(3, "Deploy")] },
+      { type: "block", index: 1, children: [heading(2, "Verify")] },
+      heading(2, "End"),
+    ],
+  },
+  blocks: [part(0, "One"), part(1, "Two")],
+  warnings: [],
+})
+
+const PartView: View<Schema.Json, Schema.Json> = ({ props, children }) => (
+  <section aria-label={String((props as { title?: unknown }).title)}>{children}</section>
+)
+
+/** The runbook in the window, with the palette over `commands`. */
+function runbookIn(commands: WindowCommands) {
+  const live = makeLiveStore()
+  live.set({ blocks: new Map(), document: DOCUMENT })
+  const following: Following = {
+    live,
+    settings: makeSettingsStore(undefined),
+    trusting: makeTrustingStore(),
+    reloading: makeReloadingStore(),
+    scriptFiles: NO_SCRIPT_FILES,
+    act: () => Effect.succeed(undefined),
+    enter: () => Effect.succeed({ said: undefined, sequence: undefined }),
+    resolve: () => Effect.succeed(undefined),
+    trust: () => Effect.void,
+    reload: () => Effect.void,
+    hide: () => Effect.void,
+  }
+  const session = Schema.decodeUnknownSync(SessionSummary)({
+    session: "s-1",
+    name: "demo",
+    path: "/work/demo/runbook.mdx",
+    blocks: 2,
+    openedBy: "person",
+  })
+  return render(
+    <WindowCommandsContext value={commands}>
+      <FollowingContext value={following}>
+        <ViewsContext value={{ Part: PartView }}>
+          <Runbook session={session} document={DOCUMENT} />
+        </ViewsContext>
+      </FollowingContext>
+      <CommandPalette commands={commands} />
+    </WindowCommandsContext>,
+  )
+}
+
+/** The ids of the elements scrolled into view while `during` runs. */
+async function scrolled(during: () => Promise<void>) {
+  const prototype = globalThis.window.Element.prototype
+  const own = prototype.scrollIntoView
+  const ids: string[] = []
+  prototype.scrollIntoView = function (this: Element) {
+    if (this.id.startsWith("runbook-section-")) ids.push(this.id)
+  }
+  try {
+    await during()
+    await new Promise((resolve) => {
+      setTimeout(resolve, 10)
+    })
+  } finally {
+    prototype.scrollIntoView = own
+  }
+  return ids
+}
+
+const shownPages = () =>
+  [...globalThis.document.querySelectorAll("[data-runbook-page]")].map(
+    (each) => !each.hasAttribute("hidden"),
+  )
+
+describe("the palette's places in a runbook", () => {
+  it("lists the parts and the sections on screen, and jumps to the one chosen", async () => {
+    const user = userEvent.setup()
+    const commands = makeWindowCommands(engineOf(welcomeMain()))
+    runbookIn(commands)
+    await openBy(commands)
+    expect(groups()).toEqual(["Navigate", "Appearance", "Help"])
+    expect(options().slice(0, 2)).toEqual(["Go to part…2 parts", "Jump to section…4 sections"])
+
+    await user.keyboard("jump{Enter}")
+    expect(screen.getByRole("combobox").getAttribute("placeholder")).toBe("Jump to section…")
+    expect(groups()).toEqual(["Sections"])
+    // "Verify" is on the part not shown.
+    expect(options()).toEqual(["Intro", "Deploy", "Deploy (2)", "End"])
+    expect(
+      screen.getAllByRole("option").map((option) => (option as HTMLElement).style.paddingLeft),
+    ).toEqual(["0.5rem", "1.5rem", "2.5rem", "1.5rem"])
+    expect(keys()).toBe("↑↓Navigate↵Jump⌫BackEscClose")
+
+    const ids = await scrolled(async () => {
+      await user.keyboard("deploy (2){Enter}")
+      await waitFor(() => expect(palette()).toBeNull())
+    })
+    expect(ids).toEqual(["runbook-section-2"])
+    expect(globalThis.document.getElementById("runbook-section-2")?.textContent).toBe("Deploy")
+  })
+
+  it("shows a section's choice in the commands once something is typed, and goes back from a list on Backspace", async () => {
+    const user = userEvent.setup()
+    const commands = makeWindowCommands(engineOf(welcomeMain()))
+    runbookIn(commands)
+    await openBy(commands)
+    expect(options()).not.toContain("Jump to section › End")
+
+    await user.keyboard("end")
+    expect(options()[0]).toBe("Jump to section › End")
+    expect(groups()[0]).toBe("Sections")
+    // "section" matches every section, and "part" every part.
+    await user.clear(screen.getByRole("combobox"))
+    await user.keyboard("section")
+    expect(options().filter((each) => each?.startsWith("Jump to section › "))).toHaveLength(4)
+    await user.clear(screen.getByRole("combobox"))
+    await user.keyboard("part")
+    expect(options().filter((each) => each?.startsWith("Go to part › "))).toEqual([
+      "Go to part › 1. One",
+      "Go to part › 2. Two",
+    ])
+
+    await user.clear(screen.getByRole("combobox"))
+    await user.keyboard("jump{Enter}x")
+    expect(screen.getByText("No matching sections.")).toBeDefined()
+    await user.keyboard("{Backspace}{Backspace}")
+    expect(screen.getByRole("combobox").getAttribute("placeholder")).toBe(
+      "Type a command or search…",
+    )
+    const ids = await scrolled(async () => {
+      await user.keyboard("end{Enter}")
+      await waitFor(() => expect(palette()).toBeNull())
+    })
+    expect(ids).toEqual(["runbook-section-4"])
+  })
+
+  it("goes to the part chosen, marking the one shown, and then lists that part's sections", async () => {
+    const user = userEvent.setup()
+    const commands = makeWindowCommands(engineOf(welcomeMain()))
+    runbookIn(commands)
+    expect(shownPages()).toEqual([true, false])
+    await openBy(commands)
+    await user.keyboard("go to part{Enter}")
+    expect(screen.getByRole("combobox").getAttribute("placeholder")).toBe("Go to part…")
+    expect(options()).toEqual(["1. Onecurrent", "2. Two"])
+    await user.keyboard("two{Enter}")
+    await waitFor(() => expect(shownPages()).toEqual([false, true]))
+
+    await openBy(commands)
+    await user.keyboard("jump{Enter}")
+    expect(options()).toEqual(["Intro", "Verify", "End"])
+    const ids = await scrolled(async () => {
+      await user.keyboard("verify{Enter}")
+      await waitFor(() => expect(palette()).toBeNull())
+    })
+    expect(ids).toEqual(["runbook-section-3"])
+  })
+
+  it("leaves the runbook's places when it closes", () => {
+    const commands = makeWindowCommands(engineOf(welcomeMain()))
+    const { unmount } = runbookIn(commands)
+    expect(commands.navigation.get()?.sections).toHaveLength(4)
+    unmount()
+    expect(commands.navigation.get()).toBeUndefined()
+  })
+})
