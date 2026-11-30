@@ -1448,14 +1448,18 @@ describe("a task's default view", () => {
         ),
         placed({ id: "setup" }),
       )
-    const whole = log(0, 2, ["one", "two"])
-    expect(whole).toContain(
-      '<pre class="block-log" aria-label="Log"><span class="log-stdout">one\n</span><span class="log-stdout">two\n</span></pre>',
-    )
-    expect(whole).not.toContain("Lines ")
-    expect(log(300, 500, ["three hundred and one"])).toContain(
-      '<p class="block-log-part">Lines 301 to 301 of 500.</p>',
-    )
+    // The log view (logs/logView.tsx) draws it: its own tests hold the rest.
+    const drawn = (markup: string) => {
+      const host = document.createElement("div")
+      host.innerHTML = markup
+      const body = host.querySelector('pre[aria-label="Log output"]')
+      return { lines: body?.textContent, part: host.querySelector(".block-log-part")?.textContent }
+    }
+    expect(drawn(log(0, 2, ["one", "two"]))).toEqual({ lines: "one\ntwo\n", part: undefined })
+    expect(drawn(log(300, 500, ["three hundred and one"]))).toEqual({
+      lines: "three hundred and one\n",
+      part: "Lines 301 to 301 of 500.",
+    })
   })
 
   it("shows the outputs its latest run gave, each as text, and a hidden one as hidden", () => {
@@ -1528,7 +1532,7 @@ describe("a task's default view", () => {
     expect(shown.split("<p>Its markdown.</p>")).toHaveLength(2)
     // The task's default, below the view: its status, Run, Reset and log.
     expect(shown).toContain('<p class="block-status">Done</p>')
-    const order = ['<div class="toy">', ">Run<", ">Reset<", 'aria-label="Log"']
+    const order = ['<div class="toy">', ">Run<", ">Reset<", 'aria-label="Log output"']
     const at = order.map((part) => shown.indexOf(part))
     expect(at.every((place) => place >= 0)).toBe(true)
     expect([...at].sort((a, b) => a - b)).toEqual(at)
