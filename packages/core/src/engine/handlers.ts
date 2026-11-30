@@ -2,13 +2,14 @@
  * The engine protocol's handlers: each command served by the `Engine`, the
  * settings commands by the `SettingsStore`, and `WatchAgentListener` by the
  * `AgentListener` in context, behind the agent access check
- * (`AgentAccessMiddleware`). Every transport serves this one layer: the
- * in-process transport here, and IPC and MCP (phase 3). A transport adds
- * only `CallerMiddleware`, which says who is calling.
+ * (`AgentAccessMiddleware`), which tells that store of each agent command
+ * it lets through. Every transport serves this one layer: the in-process
+ * transport here, and IPC and MCP (phase 3). A transport adds only
+ * `CallerMiddleware`, which says who is calling.
  */
 import { Effect, Layer, Option } from "effect"
 import type { Registry } from "@runbooks/blocks-core/registry"
-import { AgentListener, NEVER_LISTENING } from "../domain/agentAccess/listener.ts"
+import { actionOf, AgentListener, NEVER_LISTENING } from "../domain/agentAccess/listener.ts"
 import { Engine, type EngineOptions } from "./engine.ts"
 import {
   AgentAccessMiddleware,
@@ -19,21 +20,34 @@ import {
 } from "./protocol.ts"
 import { SettingsStore } from "./settings.ts"
 
-/** An agent's command, while the settings say agents may not drive the app, is `Forbidden`. */
+/**
+ * An agent's command, while the settings say agents may not drive the app,
+ * is `Forbidden`. One it lets through, the store of agent access, where
+ * there is one, hears of as it arrives, and, once the engine has taken one
+ * that changes something, of what it did: its command and the block it
+ * named (`actionOf`), so a block the session has.
+ */
 const agentAccess = Layer.effect(
   AgentAccessMiddleware,
   Effect.gen(function* () {
     const settings = yield* SettingsStore
-    return AgentAccessMiddleware.of((effect, { rpc }) =>
+    const seen = Option.match(yield* Effect.serviceOption(AgentListener), {
+      onNone: () => () => Effect.void,
+      onSome: (store) => store.seen,
+    })
+    return AgentAccessMiddleware.of((effect, { rpc, payload }) =>
       Effect.gen(function* () {
         const { origin } = yield* Caller
         switch (origin) {
           case "person":
             return yield* effect
-          case "agent":
+          case "agent": {
             if (!(yield* settings.get).settings.agentAccess)
               return yield* new Forbidden({ command: rpc._tag, origin, reason: "agentAccessOff" })
-            return yield* effect
+            yield* seen(undefined)
+            const action = actionOf(rpc._tag, payload)
+            return yield* action === undefined ? effect : Effect.tap(effect, () => seen(action))
+          }
         }
       }),
     )

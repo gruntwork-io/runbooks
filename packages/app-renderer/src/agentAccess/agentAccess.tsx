@@ -8,9 +8,11 @@
  *   settings. While access is on, it says where agents reach the app, with
  *   the command and the configuration that connect Claude Code, or why no
  *   agent can.
- * - The indicator shows while access is on, where today's showed for two
- *   minutes after an agent's last request: the engine does not say who
- *   sent a command. It opens the dialog, and its X turns access off.
+ * - The indicator shows while access is on. For two minutes after an
+ *   agent's last command it says so, as today's does, with what the agent
+ *   last did that changes something, as the engine says it
+ *   (`AgentAccessState.agent`): a command and a block. It opens the
+ *   dialog, and its X turns access off.
  * - Neither shows the token. The HTTP configuration names the headers file,
  *   which a client's `headersHelper` reads, where today's dialog gave a
  *   command with the token in it.
@@ -21,7 +23,7 @@
  */
 import { Bot, X } from "lucide-react"
 import { useEffect, useSyncExternalStore } from "react"
-import type { AgentListenerView } from "@runbooks/core/protocol"
+import type { AgentAction, AgentListenerView } from "@runbooks/core/protocol"
 import {
   Dialog,
   DialogContent,
@@ -57,6 +59,44 @@ interface Shown {
   readonly control: AgentAccessControl
 }
 
+/** What an agent last did, in today's words where today's app has them (AgentBridgeContext.tsx). */
+export function actionWords({ command, block }: AgentAction): string {
+  const named = block ?? "a block"
+  switch (command) {
+    case "OpenSession":
+      return "Opened a runbook"
+    case "CloseSession":
+      return "Closed a runbook"
+    case "SetValues":
+      return `Filled in ${named}`
+    case "ConfirmValues":
+      return `Confirmed ${named}`
+    case "RunBlock":
+      return `Asked to run ${named}`
+    case "CancelBlock":
+      return `Stopped ${named}`
+    case "ResetBlock":
+      return `Reset ${named}`
+    case "ActOnCredential":
+      return `Acted on ${named}`
+    default: {
+      const unhandled: never = command
+      throw new Error(`The window has no words for ${String(unhandled)}.`)
+    }
+  }
+}
+
+/** The indicator's line: an agent acting, as today's says it, or that access is on. */
+function indicatorLine({ agent, listener }: AgentAccessView): string {
+  if (agent !== null)
+    return agent.lastAction === null
+      ? "AI agent connected"
+      : `AI agent connected · ${actionWords(agent.lastAction)}`
+  return listener?._tag === "CannotListen"
+    ? "AI agent access is on, but no agent can reach the app"
+    : "AI agent access is on"
+}
+
 function Indicator({ view, control }: Shown) {
   return (
     <div
@@ -66,9 +106,7 @@ function Indicator({ view, control }: Shown) {
     >
       <Bot aria-hidden className="size-4 text-info" />
       <button type="button" className="cursor-pointer hover:underline" onClick={control.open}>
-        {view.listener?._tag === "CannotListen"
-          ? "AI agent access is on, but no agent can reach the app"
-          : "AI agent access is on"}
+        {indicatorLine(view)}
       </button>
       <button
         type="button"

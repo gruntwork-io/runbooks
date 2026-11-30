@@ -10,7 +10,9 @@
  * - The person turns access off and on again with the dialog's switch,
  *   which the indicator opens: the dialog shows the URL agents reach, whole
  *   inside it, and an agent connects there with the headers file it names.
- *   The indicator's X turns access off, and the settings file says so.
+ *   The indicator says an agent is connected once one sends a command,
+ *   with what it last did, and its X turns access off, which the settings
+ *   file then says.
  * - With another program on the port, the indicator and the dialog say no
  *   agent can reach the app.
  * - An agent over HTTP, with the token from agent-mcp.json, is stopped at
@@ -227,6 +229,10 @@ test.describe("Agent access", () => {
       await expect(greet.locator(".block-status")).toHaveText("Done")
       await expect(greet.getByLabel("Log")).toContainText("hello e2e")
       await expect(request).toHaveCount(0)
+      // The indicator says an agent is acting, with what it last did: the reads since don't change it.
+      await expect(page.getByTestId("agent-indicator").locator("button").first()).toHaveText(
+        "AI agent connected · Asked to run greet",
+      )
     } finally {
       await mcp.close()
     }
@@ -346,6 +352,8 @@ test.describe("Agent access", () => {
     )
     try {
       expect(await caller(mcp)("list_sessions")).toHaveLength(1)
+      // An agent acting, which has changed nothing yet.
+      await expect(indicator.locator("button").first()).toHaveText("AI agent connected")
     } finally {
       await mcp.close()
     }

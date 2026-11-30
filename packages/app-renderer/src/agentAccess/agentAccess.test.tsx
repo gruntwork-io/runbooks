@@ -1,5 +1,6 @@
 import { afterAll, afterEach, describe, expect, it } from "bun:test"
-import { Effect, Exit, Scope } from "effect"
+import { Effect, Exit, Schema, Scope } from "effect"
+import { AGENT_ACTIONS, AgentAction } from "@runbooks/core/protocol"
 import { makeEngineClient } from "../engine.ts"
 import { fails, type FakeMain, fakeMain } from "../fakeMain.ts"
 import { installDom } from "../testDom.ts"
@@ -13,7 +14,7 @@ const uninstall = installDom()
 afterAll(uninstall)
 const { act, cleanup, render, screen, waitFor, within } = await import("@testing-library/react")
 const { userEvent } = await import("@testing-library/user-event")
-const { AgentAccess } = await import("./agentAccess.tsx")
+const { actionWords, AgentAccess } = await import("./agentAccess.tsx")
 
 const SETTINGS = {
   theme: "system",
@@ -277,6 +278,41 @@ describe("the agent access indicator", () => {
     await user.click(screen.getByRole("button", { name: "Turn off AI agent access" }))
     expect(changesAsked(main)).toEqual([{ changes: { agentAccess: false } }])
     await waitFor(() => expect(indicator()).toBeNull())
+  })
+
+  it("says an agent is connected while the engine says one is acting, with what it last did, as today's does", async () => {
+    const { main } = await shown()
+    await streamed(main, "WatchSettings", settingsView({ agentAccess: true }))
+    const listening = { _tag: "Listening", url: URL, headersFile: HEADERS_FILE }
+    const line = () => indicator()?.querySelector("button")?.textContent
+    await streamed(main, "WatchAgentListener", quiet(listening))
+    expect(line()).toBe("AI agent access is on")
+    await streamed(main, "WatchAgentListener", { listener: listening, agent: { lastAction: null } })
+    expect(line()).toBe("AI agent connected")
+    await streamed(main, "WatchAgentListener", {
+      listener: listening,
+      agent: { lastAction: { command: "SetValues", block: "config" } },
+    })
+    expect(line()).toBe("AI agent connected · Filled in config")
+    // Two minutes on, the engine says no agent is acting.
+    await streamed(main, "WatchAgentListener", quiet(listening))
+    expect(line()).toBe("AI agent access is on")
+  })
+
+  it("names each command an agent may last have done, by its block", () => {
+    const ofGreet = Schema.decodeSync(AgentAction)
+    expect(
+      AGENT_ACTIONS.map((command) => actionWords(ofGreet({ command, block: "greet" }))),
+    ).toEqual([
+      "Opened a runbook",
+      "Closed a runbook",
+      "Filled in greet",
+      "Confirmed greet",
+      "Asked to run greet",
+      "Stopped greet",
+      "Reset greet",
+      "Acted on greet",
+    ])
   })
 
   it("goes when the settings say access is off, whoever turned it off", async () => {
