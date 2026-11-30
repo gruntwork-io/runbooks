@@ -82,7 +82,7 @@ async function windowOver(main: FakeMain, sources?: ReadonlyArray<CommandSource>
   const engine = engineOf(main)
   const commands = makeWindowCommands(engine, sources)
   render(<App engine={engine} commands={commands} />)
-  await screen.findByRole("heading", { name: "Open a runbook" })
+  await screen.findByRole("heading", { name: "Open a runbook to get started." })
   return commands
 }
 
