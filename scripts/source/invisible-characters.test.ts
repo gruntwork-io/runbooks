@@ -10,25 +10,22 @@ import { describe, expect, it } from "bun:test"
 import { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import path from "node:path"
-import { INVISIBLE_CHARACTER } from "@runbooks/core/document/invisible"
+import { invisibleCharactersIn } from "@runbooks/core/document/invisible"
 
 const REPO = path.resolve(import.meta.dirname, "../..")
 
 /**
- * The core's rule (`INVISIBLE_CHARACTER`), which a next run's scripts are
- * scanned with too: format characters and default-ignorable code points,
- * but U+FE0F, which asks for an emoji's colour form, as after ⚠, and passes.
+ * Each invisible character written literally in `text`, as
+ * `line:column U+XXXX`, by the core's rule (`INVISIBLE_CHARACTER`), which
+ * a next run's scripts are scanned with too: format characters and
+ * default-ignorable code points, but U+FE0F, which asks for an emoji's
+ * colour form, as after ⚠, and passes.
  */
-const INVISIBLE = new RegExp(INVISIBLE_CHARACTER.source, "gu")
-
-/** Each invisible character written literally in `text`, as `line:column U+XXXX`. */
 const invisibleIn = (text: string): string[] =>
-  text.split("\n").flatMap((line, at) =>
-    Array.from(line.matchAll(INVISIBLE), (found) => {
-      const code = (found[0].codePointAt(0) ?? 0).toString(16).toUpperCase().padStart(4, "0")
-      return `${at + 1}:${found.index + 1} U+${code}`
-    }),
-  )
+  Array.from(invisibleCharactersIn(text), ({ line, column, codePoint }) => {
+    const code = codePoint.toString(16).toUpperCase().padStart(4, "0")
+    return `${line}:${column} U+${code}`
+  })
 
 /** Whether `bytes` are a binary file's: a NUL in its first 8000 bytes, as git tells. */
 const isBinary = (bytes: Buffer): boolean => bytes.subarray(0, 8000).includes(0)

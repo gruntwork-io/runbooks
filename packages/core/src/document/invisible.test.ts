@@ -1,5 +1,5 @@
 import { describe, expect, it } from "bun:test"
-import { INVISIBLE_CHARACTER } from "./invisible.ts"
+import { INVISIBLE_CHARACTER, invisibleCharactersIn } from "./invisible.ts"
 
 const invisible = (codePoint: number): boolean =>
   INVISIBLE_CHARACTER.test(String.fromCodePoint(codePoint))
@@ -40,5 +40,27 @@ describe("which characters are invisible", () => {
   it("keeps no state between calls, so a scan makes its own global copy", () => {
     expect(INVISIBLE_CHARACTER.flags).toBe("u")
     expect([invisible(0x200b), invisible(0x200b)]).toEqual([true, true])
+  })
+})
+
+describe("where a text's invisible characters are", () => {
+  it("is each one's line, from 1, split at each newline, and its column in UTF-16 units", () => {
+    const text = "\u200Bab\n\n\u{1F600}\u2060 \u26A0\uFE0F\r\n\n\u{E0100}x\u202E"
+    expect(Array.from(invisibleCharactersIn(text))).toEqual([
+      { line: 1, column: 1, codePoint: 0x200b },
+      { line: 3, column: 3, codePoint: 0x2060 },
+      { line: 5, column: 1, codePoint: 0xe0100 },
+      { line: 5, column: 4, codePoint: 0x202e },
+    ])
+  })
+
+  it("is none in a text without one, and each of a run, in order", () => {
+    expect(Array.from(invisibleCharactersIn("plain\ntext\n"))).toEqual([])
+    expect(
+      Array.from(invisibleCharactersIn("\n\u200B\u200B"), ({ line, column }) => [line, column]),
+    ).toEqual([
+      [2, 1],
+      [2, 2],
+    ])
   })
 })

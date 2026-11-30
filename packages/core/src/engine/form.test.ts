@@ -11,6 +11,7 @@ import {
   type FormSources,
   heldValuesOf,
   inputIn,
+  inputReader,
   isReadable,
   makeForm,
   sectionsOf,
@@ -706,5 +707,68 @@ describe("options from an output", () => {
         `The options come from output "regions" of block "list_regions", which holds more than ${most} characters, more than a form's values may hold.`,
       ],
     ])
+  })
+})
+
+describe("what a run started now reads of a field (`inputReader`)", () => {
+  it("is its value, held sensitive as the field is, or a value its linked default read", () => {
+    const form = formOf(
+      toyFormSpec([
+        field("region", { default: "eu" }),
+        field("token", { sensitive: true, default: "t" }),
+        field("copy", { default: "{{ .inputs.Key }}" }),
+        field("tags", { type: "map", default: { env: "prod" } }),
+        field("pin", { sensitive: true, default: "" }),
+        field("note", { default: "" }),
+      ]),
+    )
+    const read = inputReader(form, sourcesOf({ Key: "k1" }, {}, ["Key"]))
+    expect(read(["region"])).toEqual({ _tag: "Value", value: "eu", sensitive: false })
+    expect(read(["token"])).toEqual({ _tag: "Value", value: "t", sensitive: true })
+    expect(read(["copy"])).toEqual({ _tag: "Value", value: "k1", sensitive: true })
+    expect(read(["tags", "env"])).toEqual({ _tag: "Value", value: "prod", sensitive: false })
+    expect(read(["tags"])).toEqual({ _tag: "Value", value: { env: "prod" }, sensitive: false })
+    // A default lets a field be empty, as `inputIn` has it.
+    expect(read(["pin"])).toEqual({ _tag: "Value", value: "", sensitive: true })
+    expect(read(["note"])).toEqual({ _tag: "Value", value: "", sensitive: false })
+    expect(read(["nothing"])).toBeUndefined()
+  })
+
+  it("waits while the field has an error, its linked default waits, or it gives nothing a block may read", () => {
+    const form = formOf(
+      toyFormSpec([
+        field("region", { default: "EU", validations: [{ kind: "regex", args: ["^[a-z]+$"] }] }),
+        field("alias", { default: "{{ .outputs.mint.k }}" }),
+        field("note"),
+        field("key", { sensitive: true, required: true }),
+        field("tags", { type: "map", default: { env: "prod" } }),
+      ]),
+    )
+    const read = inputReader(form, NONE)
+    // Its error holds the run, though it gives a value.
+    expect(read(["region"])).toEqual({ _tag: "Waiting", sensitive: false })
+    expect(read(["alias"])).toEqual({ _tag: "Waiting", sensitive: false })
+    expect(read(["note"])).toEqual({ _tag: "Waiting", sensitive: false })
+    expect(read(["key"])).toEqual({ _tag: "Waiting", sensitive: true })
+    // A key the map does not hold, while it is asked for, waits as `inputIn` has it.
+    expect(read(["tags", "team"])).toEqual({ _tag: "Waiting", sensitive: false })
+    expect(
+      ["region", "alias", "note", "tags.team"].map((input) => inputIn(form, input, NONE)),
+    ).toEqual(["ready", "ready", "empty", "empty"])
+  })
+
+  it("reads a field its showWhen hides as its default, and misses a key that holds none", () => {
+    const form = formOf(
+      toyFormSpec([
+        field("tier", { default: "small" }),
+        field("tags", { type: "map", default: { env: "dev" }, showWhen: { tier: ["large"] } }),
+        field("size", { default: "{{ .outputs.mint.k }}", showWhen: { tier: ["large"] } }),
+      ]),
+    )
+    const read = inputReader(form, NONE)
+    expect(read(["tags", "env"])).toEqual({ _tag: "Value", value: "dev", sensitive: false })
+    expect(read(["tags", "team"])).toEqual({ _tag: "Missing", sensitive: false })
+    // A hidden field's linked default still waits, and holds its readers (`isReadable`).
+    expect(read(["size"])).toEqual({ _tag: "Waiting", sensitive: false })
   })
 })
