@@ -2,11 +2,13 @@ import { afterEach, beforeEach, describe, expect, it } from "bun:test"
 import {
   cpSync,
   existsSync,
+  mkdirSync,
   mkdtempSync,
   readdirSync,
   readFileSync,
   realpathSync,
   rmSync,
+  writeFileSync,
 } from "node:fs"
 import { createServer } from "node:net"
 import os from "node:os"
@@ -93,6 +95,7 @@ const withClient = <A>(
           worker: path.resolve(import.meta.dirname, "../../platform-node/src/layers/wasmWorker.ts"),
         },
         userData: userData(),
+        legacySettings: userData(),
         appVersion: "0.31.0",
         processEnvironment: { PATH: process.env["PATH"] ?? "/usr/bin:/bin", ...env },
         fakeCredentials,
@@ -296,6 +299,19 @@ describe("the app's engine", () => {
     )
     expect(shown).toBe(file)
     expect(JSON.parse(readFileSync(file, "utf8"))).toMatchObject({ settings: { theme: "dark" } })
+  })
+
+  it("starts, the first time, from the theme and custom CA today's app kept in its own files, and saves them", async () => {
+    const ca = path.join(folder, "corp-ca.pem")
+    mkdirSync(userData(), { recursive: true })
+    writeFileSync(path.join(userData(), "theme.json"), JSON.stringify({ theme: "dark" }))
+    writeFileSync(path.join(userData(), "custom-ca.json"), JSON.stringify({ path: ca }))
+    const settings = await withClient((client) =>
+      Effect.map(client.GetSettings(), (view) => view.settings),
+    )
+    expect(settings).toMatchObject({ theme: "dark", caBundleFile: ca })
+    const file = JSON.parse(readFileSync(path.join(userData(), "settings.json"), "utf8"))
+    expect(file).toMatchObject({ settings: { theme: "dark", caBundleFile: ca } })
   })
 
   it("keeps a session in v0/sessions/db/sessions.db, and resumes it, trusted and with its values, once the engine starts again", async () => {
