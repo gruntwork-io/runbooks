@@ -1,9 +1,11 @@
 /**
- * The fifteen behaviour changes the rulings make (nine on 2026-11-23, open
+ * The seventeen behaviour changes the rulings make (nine on 2026-11-23, open
  * decision 9's, the refused `<style>` of 2026-11-26, watch mode's
  * `--disable-live-file-reload` of 2026-11-27, decision 12's MCP tools
  * and ruling 4's agent run of an unsubmitted form's reader, both of
- * 2026-11-28, and the required title of 2026-11-29), applied to the
+ * 2026-11-28, the required title of 2026-11-29, and Template's Generate
+ * and GitClone's local checkout, which the ruling of 2026-11-29 that
+ * every listed behaviour change stays keeps), applied to the
  * baseline fixtures and e2e specs that rely on the old behaviour. Each
  * patch in `behaviour-changes/` rewrites one fixture or spec. Today's app
  * still runs the originals, so the patches stay out of the tree until the
@@ -33,6 +35,8 @@ export type BehaviourChange =
   | "agentTools"
   | "unsubmittedReader"
   | "requiredTitle"
+  | "templateGenerate"
+  | "localCheckout"
 
 interface Change {
   readonly before: string
@@ -156,6 +160,20 @@ export const CHANGES: Record<BehaviourChange, Change> = {
     before: 'Thirteen blocks default their title, such as <Finish>\'s "Finish this runbook"',
     after: "They require title; one without, or with a blank one, is a configuration error",
   },
+  /**
+   * Template's "What changed" (blocks/template/docs.mdx, "Generate is a
+   * click"), which stays: the human ruled 2026-11-29 that every listed
+   * behaviour change stays.
+   */
+  templateGenerate: {
+    before: "A Template that generated renders again as an input changes",
+    after: "It renders only on a click on Generate",
+  },
+  /** GitClone's "What changed" (blocks/git-clone/docs.mdx), under the same ruling. */
+  localCheckout: {
+    before: "GitClone's local checkout takes any folder, an absolute path included",
+    after: "It is a folder in the session's working folder, named relative to it",
+  },
 }
 
 /** Each patch, by file name in `behaviour-changes/`, and the changes it applies. */
@@ -176,7 +194,7 @@ export const PATCHES: Record<string, ReadonlyArray<BehaviourChange>> = {
   "e2e-kitchen-sink.patch": ["generateButton"],
   "e2e-sessions.patch": ["runbookEnv", "cd", "scriptTemplates", "requiredTitle"],
   "e2e-concurrent-runs.patch": ["scriptTemplates"],
-  "e2e-files-panel.patch": ["generateButton", "repository"],
+  "e2e-files-panel.patch": ["generateButton", "repository", "templateGenerate", "localCheckout"],
   "e2e-watch-mode.patch": ["inlineCommandReloads"],
   "e2e-agent-access.patch": ["agentTools", "unsubmittedReader"],
 }
