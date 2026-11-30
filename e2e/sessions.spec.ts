@@ -50,7 +50,14 @@ import fs from "node:fs"
 import path from "node:path"
 import type { Locator, Page } from "@playwright/test"
 import { runInMain } from "../electron/e2e/main-process.ts"
-import { clickMenuItem, expect, type Launched, type LaunchOptions, test } from "./fixtures.ts"
+import {
+  clickMenuItem,
+  expect,
+  type Launched,
+  type LaunchOptions,
+  test,
+  trust,
+} from "./fixtures.ts"
 
 const RUNBOOK = `# Session runbook
 
@@ -423,15 +430,27 @@ test.describe("Saved sessions", () => {
 
       await resetFromMenu(second)
 
-      // A reset session has no history: the form and the scripts start over.
+      // A reset session has no history: the form and the scripts start over. It is a new
+      // session, so it has no trust either, as today's trust banner starts over with one.
       await expect(greetingField(second.page)).toHaveValue("hello")
-      // greet waits for the form again, as on a first launch, so it is not done (today's
-      // spec checks it shows no success): its frame names what it waits for, where a
-      // block with a status draws a status line.
+      const replyAgain = blockOf(second.page, "reply")
+      await expect(second.page.getByRole("region", { name: "Trust this runbook" })).toBeVisible()
       await expect(greet).toHaveAttribute("data-status", "Blocked")
-      await expect(greet.locator(".block-blockers")).toContainText("Waiting for:")
+      await expect(greet.locator(".block-blockers")).toHaveText(
+        "Waiting for you to trust this runbook.",
+      )
+      await expect(replyAgain).toHaveAttribute("data-status", "Blocked")
+      await expect(replyAgain.locator(".block-blockers")).toContainText(
+        "Waiting for you to trust this runbook.",
+      )
+
+      // Trusted again, greet waits for the form, as on a first launch, so it is not done
+      // (today's spec checks it shows no success).
+      await trust(second.page)
+      await expect(greet).toHaveAttribute("data-status", "Blocked")
       await expect(greet.locator(".block-blockers li")).toHaveText(["config to have its values"])
-      await expect(blockOf(second.page, "reply")).toHaveAttribute("data-status", "Blocked")
+      await expect(greet.locator(".block-blockers")).not.toContainText("trust")
+      await expect(replyAgain).toHaveAttribute("data-status", "Blocked")
       await expect(
         blockOf(second.page, "reply").getByRole("button", { name: "Run", exact: true }),
       ).toHaveCount(0)
