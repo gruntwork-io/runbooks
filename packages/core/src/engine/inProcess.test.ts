@@ -42,7 +42,7 @@ import { makeTestFileSystem } from "../test-utils/TestFileSystem.ts"
 import { testSessionStore } from "../test-utils/TestSessionStore.ts"
 import { testSettingsStore } from "../test-utils/TestSettingsFile.ts"
 import { makeTestBoilerplate } from "../test-utils/TestLayer.ts"
-import { TOY_REGISTRY } from "../test-utils/toyRegistry.ts"
+import { TOY_REGISTRY, toyFormSpec } from "../test-utils/toyRegistry.ts"
 import { Engine } from "./engine.ts"
 import { EngineHandlers } from "./handlers.ts"
 import { makeInProcessClient } from "./inProcess.ts"
@@ -181,16 +181,25 @@ const registryWith = (scripts: Readonly<Record<string, Script>>) => ({
     name: "Probe",
     labels: { run: "Probe", running: "Probing", again: "Probe again" },
   }),
-  /** A task whose words for its run come from a value it reads, as GitClone's source picks them. */
+  /**
+   * A task with a form of its own, a target and a sensitive token, whose
+   * words for its run say each value they are given, as GitClone's source
+   * field picks its words.
+   */
   Deploys: defineTask({
     ...TOY_REGISTRY.Run,
     name: "Deploys",
-    labels: (_p, values) => {
-      const region = values.get("region")
-      return region !== undefined && Redacted.value(region) === "eu-west-1"
-        ? { run: "Deploy to Europe", running: "Deploying to Europe" }
-        : { run: "Deploy", running: "Deploying" }
-    },
+    fields: () =>
+      Effect.succeed(
+        toyFormSpec([
+          { name: "target", type: "string" },
+          { name: "token", type: "string", sensitive: true },
+        ]),
+      ),
+    labels: (_p, values) => ({
+      run: `Deploy (${Array.from(values, ([name, value]) => `${name}=${JSON.stringify(Redacted.value(value))}`).join(", ")})`,
+      running: "Deploying",
+    }),
   }),
   /** An alias of Probe, which has its words. */
   Prober: { name: "Prober", since: "0.1.0", of: "Probe", locked: { shell: "sh" } },
@@ -942,37 +951,58 @@ describe("a task's words for its run", () => {
     )
   })
 
-  it("come from its props, an alias's from the props it locks, and from the values it reads now", async () => {
+  it("come from its props, an alias's from the props it locks", async () => {
     const runbook = [
-      FORM,
       '<Opens id="on-github" />',
       '<Opens id="on-gitlab" provider="gitlab" />',
       '<OpensOnGitLab id="locked" />',
-      '<Deploys id="deploy" inputsId="config" />',
     ].join("\n\n")
+    await withClients({ runbook }, ({ person }) =>
+      Effect.gen(function* () {
+        const { session } = yield* opened(person)
+        const pullRequest = { run: "Create Pull Request", running: "Creating Pull Request..." }
+        const mergeRequest = { run: "Create Merge Request", running: "Creating Merge Request..." }
+        expect(yield* labelsIn(person, session, ["on-github", "on-gitlab", "locked"])).toEqual([
+          pullRequest,
+          mergeRequest,
+          mergeRequest,
+        ])
+      }),
+    )
+  })
+
+  it("follow its own form's values now, but a sensitive field's, and no value it reads from another block", async () => {
+    const runbook = [FORM, '<Deploys id="deploy" inputsId="config" />'].join("\n\n")
     await withClients({ runbook }, ({ person }) =>
       Effect.gen(function* () {
         const view = yield* opened(person)
         const { session } = view
-        const pullRequest = { run: "Create Pull Request", running: "Creating Pull Request..." }
-        const mergeRequest = { run: "Create Merge Request", running: "Creating Merge Request..." }
-        expect(
-          yield* labelsIn(person, session, ["on-github", "on-gitlab", "locked", "deploy"]),
-        ).toEqual([
-          pullRequest,
-          mergeRequest,
-          mergeRequest,
-          { run: "Deploy", running: "Deploying" },
-        ])
+        const [before] = yield* labelsIn(person, session, ["deploy"])
+        // Typed into its own form, before trust too: the target, and a token no client is sent.
+        yield* person.SetValues({
+          session,
+          block: blockId("deploy"),
+          values: { target: "eu-west-1", token: "FAKESECRET1234" },
+        })
+        const [typed] = yield* labelsIn(person, session, ["deploy"])
+        // The event the window reads the block again on names it.
+        const page = yield* person.ReadEvents({ session, after: view.sequence ?? 0, limit: 1000 })
+        expect(page.events.map(({ event }) => event)).toContainEqual(
+          expect.objectContaining({ _tag: "FieldsChanged", block: "deploy" }),
+        )
+        // A form it reads, submitted: its words don't follow it, as the window would not.
         yield* person.TrustSession({ session, hash: view.trust.hash })
         yield* person.SetValues({
           session,
           block: blockId("config"),
-          values: { region: "eu-west-1" },
+          values: { region: "eu-west-1", password: "hunter2" },
         })
         yield* person.RunBlock({ session, block: blockId("config") })
-        expect(yield* labelsIn(person, session, ["deploy"])).toEqual([
-          { run: "Deploy to Europe", running: "Deploying to Europe" },
+        const [submitted] = yield* labelsIn(person, session, ["deploy"])
+        expect([before, typed, submitted]).toEqual([
+          { run: 'Deploy (target="")', running: "Deploying" },
+          { run: 'Deploy (target="eu-west-1")', running: "Deploying" },
+          { run: 'Deploy (target="eu-west-1")', running: "Deploying" },
         ])
       }),
     )

@@ -3593,13 +3593,23 @@ export const makeSession = Effect.fnUntraced(function* (options: {
   }
 
   /**
-   * A runnable task's own words for its run, for its decoded props and the
-   * values it reads now (`labelsOf`): none for any other block.
+   * A runnable task's own words for its run (`labelsOf`), for its decoded
+   * props and the values of its own form now, but a sensitive field's: none
+   * for any other block. Not a value it reads from another block's form:
+   * that form's FieldsChanged doesn't re-read this block's view in the
+   * window, so the words would go stale. Not a sensitive one: every client
+   * is sent the words, before trust too.
    */
-  const labelsFor = (slot: Slot): TaskLabels | undefined =>
-    Option.isSome(slot.runnable)
-      ? labelsOf(slot.runnable.value.block, slot.node.props, valuesFor(slot))
-      : undefined
+  const labelsFor = (slot: Slot): TaskLabels | undefined => {
+    if (Option.isNone(slot.runnable)) return undefined
+    const form = readFormAt(slot.node.index)
+    const values: TaskValues = new Map(
+      Array.from(form === undefined ? [] : heldValuesOf(form)).flatMap(([name, held]) =>
+        held.sensitive ? [] : [[name, Redacted.make(held.value)] as const],
+      ),
+    )
+    return labelsOf(slot.runnable.value.block, slot.node.props, values)
+  }
 
   /** The paths a block names, as the parser named them from its props: none when they don't decode. */
   const pathsOf = (slot: Slot): ReadonlyArray<RunbookPath> =>

@@ -1838,6 +1838,75 @@ describe("a block's frame, following the engine", () => {
     expect(done).toContain('<p class="block-status">Done</p>')
     expect(done).toContain('aria-label="Step: done"')
   })
+
+  it("says the words a task's own field picks for its run once the engine says the field changed, reading the block again", async () => {
+    // A task whose own field picks its words, as GitClone's source does: the engine sends them in its view.
+    let ship: Record<string, unknown> = {
+      block: "ship",
+      tag: "Example",
+      class: "task",
+      status: { _tag: "Idle" },
+      actions: ["run"],
+      outputs: {},
+      labels: { run: "Ship", running: "Shipping" },
+    }
+    const main = fakeMain((tag) =>
+      tag === "GetSession"
+        ? {
+            session: SESSION,
+            name: "deploy",
+            path: RUNBOOK,
+            sequence: 2,
+            trust: { trusted: true, hash: `sha256:${"0".repeat(64)}` },
+            blocks: [ship],
+            shown: [],
+            warnings: [],
+          }
+        : tag === "GetBlock"
+          ? ship
+          : undefined,
+    )
+    const shownAfter = (live: Live) => {
+      const store = makeLiveStore()
+      store.set(live)
+      return page({ ...followingViews(), live: store }, placed({ id: "ship" }))
+    }
+    const seen: string[] = []
+    await Effect.runPromise(
+      Effect.scoped(
+        Effect.gen(function* () {
+          const engine = yield* makeEngineClient(main.bridge)
+          const shown = yield* Queue.unbounded<Live>()
+          yield* Effect.forkScoped(
+            follow(
+              engine,
+              Schema.decodeSync(SessionId)(SESSION),
+              OPENED,
+              makeSettingsStore(undefined),
+              (live) => Queue.offerUnsafe(shown, live),
+            ),
+          )
+          seen.push(shownAfter(yield* Queue.take(shown)))
+          // The person set the field: the engine logs the block's own FieldsChanged, and its view has new words.
+          ship = { ...ship, labels: { run: "Use This One", running: "Using it" } }
+          main.stream("Events", [
+            {
+              session: SESSION,
+              sequence: 3,
+              at: "2026-11-26T12:00:00.000Z",
+              event: { _tag: "FieldsChanged", block: "ship", fields: [] },
+            },
+          ])
+          seen.push(shownAfter(yield* Queue.take(shown)))
+        }),
+      ).pipe(Effect.timeout("2 seconds")),
+    )
+    const [before, after] = seen
+    expect(before).toContain(">Ship</button>")
+    expect(after).toContain(">Use This One</button>")
+    expect(after).not.toContain(">Ship</button>")
+    expect(main.asked.filter(({ tag }) => tag === "GetBlock")).toHaveLength(2)
+  })
 })
 
 /** `following`, with instruction mode `on`. */
