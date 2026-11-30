@@ -697,8 +697,8 @@ test.describe("Saved sessions", () => {
       await expect(
         second.page.getByText(`You finished this runbook in session ${finishedName} (`),
       ).toBeVisible()
-      // The blocks start over, in the new session's own directory.
-      await expect(finishBlock(second.page).locator(".block-status")).not.toHaveText("Done")
+      // The blocks start over, in the new session's own directory: the Finish is ready to run again.
+      await expect(finishBlock(second.page)).toHaveAttribute("data-status", "Idle")
       expect(await showSession(second.page, "unset")).not.toBe(finishedDir)
 
       // Back to the finished session from the notice: its blocks are as they were left.
