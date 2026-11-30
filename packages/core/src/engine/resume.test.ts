@@ -57,7 +57,7 @@ import { testSettingsStore } from "../test-utils/TestSettingsFile.ts"
 import { makeTestBoilerplate } from "../test-utils/TestLayer.ts"
 import { TOY_REGISTRY } from "../test-utils/toyRegistry.ts"
 import { Engine } from "./engine.ts"
-import { Caller, type EventEnvelope } from "./protocol.ts"
+import { Caller, type EventEnvelope, LIMITS } from "./protocol.ts"
 import {
   MAX_SAVED_LOG_CHARS,
   MAX_SAVED_LOG_LINES,
@@ -94,8 +94,11 @@ const run = defineTask({
   run: (p) => SCRIPTS[p.command ?? ""] ?? Stream.empty,
 })
 
-/** What a toy `<Finds>` run finds: a count, which its schema encodes as text. */
-const Found = Schema.Struct({ count: Schema.FiniteFromString })
+/** What a toy `<Finds>` run finds: a count, which its schema encodes as text, and a note. */
+const Found = Schema.Struct({
+  count: Schema.FiniteFromString,
+  note: Schema.optionalKey(Schema.String),
+})
 
 /** What each `<Finds command>` run gives. */
 const FINDERS: Readonly<
@@ -124,6 +127,12 @@ const REGISTRY = {
     findings: Found,
     run: (p) => FINDERS[p.command ?? ""] ?? Stream.empty,
   }),
+}
+
+/** The registry of a later Runbooks, whose `<Finds>` no longer finds anything. */
+const FINDS_NOTHING = {
+  ...REGISTRY,
+  Finds: defineTask({ ...TOY_REGISTRY.Run, name: "Finds" }),
 }
 
 const FORM = [
@@ -169,6 +178,7 @@ const start = <A, E>(
     testClock = false,
     providers = {},
     calls = [],
+    registry = REGISTRY,
   }: {
     cipher?: TestCipherOptions
     testClock?: boolean
@@ -176,13 +186,15 @@ const start = <A, E>(
     providers?: Readonly<Record<string, () => ScriptedProvider>>
     /** Where every provider call is noted. */
     calls?: ProviderCall[]
+    /** The blocks this start of the app has: `REGISTRY` unless a test gives a later one. */
+    registry?: typeof REGISTRY
   } = {},
 ): Promise<A> =>
   Effect.runPromise(
     program.pipe(
       Effect.provide(
         Engine.layer({
-          registry: REGISTRY,
+          registry,
           appVersion: "0.31.0",
           workingFolders: "/work",
           stateFolders: "/state",
@@ -628,6 +640,43 @@ describe("resuming a session", () => {
     const [changed] = await start(on, both)
     expect(changed.status).toEqual({ _tag: "Done", outcome: "success" })
     expect(changed.findings).toBeUndefined()
+  })
+
+  it("brings back what a run found as a run's are kept: encoded again, none over the limit, and none for a block that finds nothing now", async () => {
+    const on = machine(
+      '<Finds id="small" command="finds" />\n\n<Finds id="large" command="finds" />',
+    )
+    await start(
+      on,
+      Effect.gen(function* () {
+        const rb = yield* open
+        yield* rb.trust
+        yield* rb.run("small")
+        yield* rb.run("large")
+      }),
+    )
+    // As a Runbooks with a lower limit, or another encoding of the count, saved them.
+    const rewrite = (block: string, findings: string) => {
+      const saved = on.database.events().find((row) => row.block === block && row.kind === "run")
+      if (saved === undefined) throw new Error(`${block}'s run was not saved.`)
+      const payload = Option.getOrThrow(testPlaintext(saved.payload))
+      on.database.put({
+        ...saved,
+        payload: testCiphertext(payload.replace('"findings":{"count":"2"}', findings)),
+      })
+    }
+    rewrite("small", '"findings":{"count":"02"}')
+    rewrite("large", `"findings":{"count":"2","note":"${"x".repeat(LIMITS.maxFindingsChars)}"}`)
+    const both = Effect.flatMap(open, (rb) => Effect.all([rb.block("small"), rb.block("large")]))
+    const [small, large] = await start(on, both)
+    expect(small.findings).toEqual({ count: "2" })
+    expect(large.status).toEqual({ _tag: "Done", outcome: "success" })
+    expect(large.findings).toBeUndefined()
+
+    // A later Runbooks whose block finds nothing brings back the run, without what it found.
+    const [later] = await start(on, both, { registry: FINDS_NOTHING })
+    expect(later.status).toEqual({ _tag: "Done", outcome: "success" })
+    expect(later.findings).toBeUndefined()
   })
 
   it("shows and hides each block as it did, from the runs and outputs it brings back", async () => {

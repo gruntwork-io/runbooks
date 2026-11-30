@@ -951,13 +951,15 @@ export interface TaskBlock<
    * sends it with the block's view (the protocol's `BlockView.findings`)
    * until the block's next run starts, the block is reset, or a reload
    * starts it over; a saved session keeps it with the run. Encoded, it is
-   * JSON of at most the protocol's `LIMITS.maxFindingsChars` characters:
-   * the engine keeps none over that, or one the schema cannot encode, and
-   * says so in the run's log. Every client is sent it, as the log is, so it
+   * JSON, as this type says, of at most the protocol's
+   * `LIMITS.maxFindingsChars` characters: the engine keeps none over that,
+   * none the schema cannot encode, and none whose encoding is not JSON after
+   * all (a number that isn't finite, or a schema cast to this type), and says
+   * so in the run's log. Every client is sent it, as the log is, so it
    * holds no secret: it says what the run found, never a value it was
    * given. Absent: its runs find nothing.
    */
-  readonly findings?: Schema.Codec<F, unknown>
+  readonly findings?: Schema.Codec<F, Schema.Json>
   /**
    * What instruction mode shows the person in place of a run, built before
    * trust. Its values and outputs are redacted, as a run's are, and it

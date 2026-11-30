@@ -270,8 +270,19 @@ describe("what the compiler rejects", () => {
       TaskBlock<object, never, never>["run"]
     >()
     expectTypeOf<TaskBlock<object, never, never, never, never, Found>["findings"]>().toEqualTypeOf<
-      Schema.Codec<Found, unknown> | undefined
+      Schema.Codec<Found, Schema.Json> | undefined
     >()
+  })
+
+  it("findings whose schema does not encode them as JSON", () => {
+    type Findings<F> = NonNullable<TaskBlock<object, never, never, never, never, F>["findings"]>
+    expectTypeOf(Schema.Struct({ count: Schema.FiniteFromString })).toExtend<
+      Findings<{ readonly count: number }>
+    >()
+    expectTypeOf(Schema.Struct({ count: Schema.BigInt })).not.toExtend<
+      Findings<{ readonly count: bigint }>
+    >()
+    expectTypeOf(Schema.Struct({ at: Schema.Date })).not.toExtend<Findings<{ readonly at: Date }>>()
   })
 
   it("a run that reads a path its task did not name", () => {
