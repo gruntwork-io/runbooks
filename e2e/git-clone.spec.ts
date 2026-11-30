@@ -1,6 +1,6 @@
 /**
- * GitClone in the window, end to end: GitClone's test runbooks
- * (blocks/git-clone/testdata) opened in place and trusted through the trust
+ * GitClone in the window, end to end: its end-to-end and untrusted-folders
+ * test runbooks (blocks/git-clone/testdata) opened in place and trusted through the trust
  * prompt, then run in the window as their runbook_test.yml runs them, with
  * a real git and no network: each repository is made in the session's
  * working folder by the runbook's own Commands. The trust prompt's words

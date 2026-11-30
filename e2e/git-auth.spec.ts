@@ -1,6 +1,6 @@
 /**
- * GitAuth in the window, end to end: GitAuth's test runbooks
- * (blocks/git-auth/testdata) opened in place, signed in as a person signs
+ * GitAuth in the window, end to end: its detect, misconfigured and values
+ * test runbooks (blocks/git-auth/testdata) opened in place, signed in as a person signs
  * in, in the app's dev mode (RUNBOOKS_FAKE_CREDENTIALS=1,
  * packages/app-main/src/engine.ts). There the git provider takes a token at
  * face value: nothing contacts GitHub or GitLab, and neither gh nor glab
