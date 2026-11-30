@@ -1491,13 +1491,13 @@ export const makeSession = Effect.fnUntraced(function* (options: {
   const forms = new Map(opening.forms)
   /** Each form as it starts, from its defaults: what its readers get until its first Submit. */
   const starts = new Map(opening.forms)
-  /** The form blocks submitted since they were last reset. */
-  const submitted = new Set<number>()
   /**
-   * The form blocks submitted at least once: their readers get each change,
-   * live. A reset undoes a submit, not this, so it holds `submitted`.
+   * Each form block submitted at least once: `submitted` until it is reset,
+   * then `reset`. From its first Submit on, its readers get each change
+   * live (`readsLive`): a reset undoes the submit, not that. A form block
+   * not here was never submitted.
    */
-  const released = new Set<number>()
+  const submits = new Map<number, Exclude<SubmitState, "never">>()
   /**
    * Each form block as its latest Submit took it: what a credential block
    * reads of it once it is released (`signInFormAt`). A reset leaves it.
@@ -1532,12 +1532,11 @@ export const makeSession = Effect.fnUntraced(function* (options: {
     if (slot.node.class === "form" && slot.node.errors.length === 0)
       switch (saved._tag) {
         case "Submitted":
-          submitted.add(slot.index)
-          released.add(slot.index)
+          submits.set(slot.index, "submitted")
           lastSubmitted(slot.index)
           break
         case "ResetAfterSubmit":
-          released.add(slot.index)
+          submits.set(slot.index, "reset")
           lastSubmitted(slot.index)
           break
         case "Running":
@@ -1564,8 +1563,7 @@ export const makeSession = Effect.fnUntraced(function* (options: {
     }
   >()
   /** Where a form block is: never submitted, submitted, or reset after a Submit. */
-  const submitStateOf = (index: number): SubmitState =>
-    submitted.has(index) ? "submitted" : released.has(index) ? "reset" : "never"
+  const submitStateOf = (index: number): SubmitState => submits.get(index) ?? "never"
 
   /**
    * Whether a person trusted the document the session holds
@@ -1781,7 +1779,7 @@ export const makeSession = Effect.fnUntraced(function* (options: {
       options.formValues === "live" ||
       node?.class !== "form" ||
       node.nestedIn !== undefined ||
-      released.has(index)
+      submits.has(index)
     )
   }
 
@@ -2291,7 +2289,7 @@ export const makeSession = Effect.fnUntraced(function* (options: {
     }
     if (slot.node.errors.length > 0) return { _tag: "Misconfigured" }
     // A task's own form has no Submit: it counts as submitted, as today's app has it.
-    if (submitted.has(slot.index) || slot.node.nestedIn !== undefined)
+    if (submits.get(slot.index) === "submitted" || slot.node.nestedIn !== undefined)
       return notReady(slot) ?? { _tag: "Done", outcome: "success" }
     const run = runs.get(slot.index)
     if (run !== undefined) {
@@ -3374,8 +3372,7 @@ export const makeSession = Effect.fnUntraced(function* (options: {
       const reason = notReady(slot) ?? unsubmittedFor(slot, origin) ?? reviewFor(slot, origin)
       if (reason !== undefined) return { _tag: "Refused", reason } as const
       yield* update(() => {
-        submitted.add(slot.index)
-        released.add(slot.index)
+        submits.set(slot.index, "submitted")
         lastSubmitted(slot.index)
       })
       return { _tag: "Submitted" } as const
@@ -3654,17 +3651,7 @@ export const makeSession = Effect.fnUntraced(function* (options: {
           starts.clear()
           for (const [index, fresh] of read.forms) starts.set(index, fresh)
           // A form that changed is a new form: it has had no Submit.
-          const keptIn = (marked: ReadonlySet<number>) =>
-            nextSlots.filter((slot) => {
-              const was = before.get(slot.id)
-              return was !== undefined && isKept(slot.id) && marked.has(was.index)
-            })
-          const stillSubmitted = keptIn(submitted)
-          const stillReleased = keptIn(released)
-          submitted.clear()
-          for (const slot of stillSubmitted) submitted.add(slot.index)
-          released.clear()
-          for (const slot of stillReleased) released.add(slot.index)
+          moveTo(submits, before, nextSlots, isKept)
           moveTo(lastSubmits, before, nextSlots, isKept)
           // Moved for every block the document still has, so the derived changes compare against them.
           moveTo(published, before, nextSlots, () => true)
@@ -4053,7 +4040,7 @@ export const makeSession = Effect.fnUntraced(function* (options: {
           yield* withdraw(slot)
           yield* stop(slot)
           yield* update((emit) => {
-            submitted.delete(slot.index)
+            if (submits.has(slot.index)) submits.set(slot.index, "reset")
             const run = runs.get(slot.index)
             if (run === undefined) return
             if (run.state._tag === "Done") emit({ _tag: "OutputsWithdrawn", block: slot.id })
