@@ -8,7 +8,8 @@
  *   opens it and closes the one shown before, and main reloads the page,
  *   which shows it (`askToOpenRunbook`).
  * - Close Runbook closes the session the window shows, as the person,
- *   then reloads the page.
+ *   then reloads the page (`closeRunbook`), as the window's Close Runbook
+ *   does through main.
  * - An item with a window command sends it to the page, as the person
  *   (`SendWindowCommand`).
  */
@@ -20,7 +21,7 @@ import type { Launch } from "../launch.ts"
 import type { CliActions } from "./cliInstallDialogs.ts"
 import { applicationMenu } from "./menu.ts"
 import { menuEntries } from "./menuEntries.ts"
-import { askToOpenRunbook, closeShownSession } from "./systemMenu.ts"
+import { askToOpenRunbook, closeRunbook } from "./systemMenu.ts"
 
 export interface ApplicationMenuOptions {
   /** The app's window: the dialog's parent, and the page Close Runbook reloads. */
@@ -45,15 +46,7 @@ export const serveApplicationMenu = (
     const reload = () => {
       if (!window.isDestroyed()) window.webContents.reload()
     }
-    const closeRunbook = () =>
-      void run(
-        closeShownSession(client).pipe(
-          Effect.flatMap((closed) => (closed ? Effect.sync(reload) : Effect.void)),
-          Effect.catch((error) =>
-            Effect.sync(() => log(`Runbooks could not close the runbook: ${error.message}`)),
-          ),
-        ),
-      )
+    const close = () => void run(closeRunbook(client, { reload, log }))
     const openRunbook = () => void run(askToOpenRunbook(client, { window, dialog, later, log }))
     const send = (command: WindowCommand) =>
       void run(
@@ -68,7 +61,7 @@ export const serveApplicationMenu = (
           ),
       )
     const template = applicationMenu(
-      menuEntries(process.platform, { openRunbook, closeRunbook, openInBrowser, ...cli }),
+      menuEntries(process.platform, { openRunbook, closeRunbook: close, openInBrowser, ...cli }),
       app.name,
       send,
     )

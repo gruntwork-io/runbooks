@@ -2805,9 +2805,19 @@ export const WINDOW_COMMANDS_HELD = 16
  * dialog of the OS's and reach no file. The page sends one
  * (`SendAppCommand`), and main runs each it hears (`WatchAppCommands`).
  * Main shows how it went as it does for its menu item: in a dialog of its
- * own, by reloading the page, or by a setting it changed.
+ * own, by reloading the page, or by a setting it changed. `closeRunbook`
+ * is the window's Close Runbook, from its Header menu and its palette:
+ * main closes the shown session (`shownSession`) as File > Close Runbook
+ * does, so every Close Runbook closes the one session the engine says is
+ * shown, and reloads the page.
  */
-export const APP_COMMANDS = ["openRunbook", "installCli", "uninstallCli", "chooseCustomCa"] as const
+export const APP_COMMANDS = [
+  "openRunbook",
+  "installCli",
+  "uninstallCli",
+  "chooseCustomCa",
+  "closeRunbook",
+] as const
 export const AppCommand = Schema.Literals(APP_COMMANDS)
 export type AppCommand = typeof AppCommand.Type
 

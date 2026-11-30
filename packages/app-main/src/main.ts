@@ -131,7 +131,7 @@ import { serveAppCommands } from "./system/appCommands.ts"
 import { serveApplicationMenu } from "./system/applicationMenu.ts"
 import { cliActions } from "./system/cliInstallDialogs.ts"
 import { chooseCustomCa } from "./system/customCaChoice.ts"
-import { askToOpenRunbook } from "./system/systemMenu.ts"
+import { askToOpenRunbook, closeRunbook } from "./system/systemMenu.ts"
 import { todaysUserDataFolder } from "./system/userData.ts"
 import { makeLivePath, populateShellEnv } from "./system/shellEnvironment.ts"
 import { serveTheme, windowBackground } from "./system/theme.ts"
@@ -414,6 +414,16 @@ if (firstInstance)
                   window: appWindow,
                   dialog,
                   later: laterLaunches,
+                  log: (line) => console.error(line),
+                }),
+              ),
+            // The window's Close Runbook, as File > Close Runbook runs it.
+            closeRunbook: () =>
+              void run(
+                closeRunbook(person, {
+                  reload: () => {
+                    if (!appWindow.isDestroyed()) appWindow.webContents.reload()
+                  },
                   log: (line) => console.error(line),
                 }),
               ),
