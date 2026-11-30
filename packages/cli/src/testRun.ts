@@ -54,6 +54,7 @@ import {
   type SessionId,
 } from "@runbooks/core/protocol"
 import type { BoilerplateRenderer } from "@runbooks/core/services/BoilerplateRenderer"
+import { errorMessage } from "@runbooks/core/errors/message"
 import { FileSystem } from "@runbooks/core/services/FileSystem"
 import { NoSavedSessions } from "@runbooks/core/sessionStore"
 import type { AssertionReport, ExpectedStatus, StepReport, TestCaseReport } from "./contract.ts"
@@ -705,35 +706,46 @@ const check = (s: Session, a: Assertion) =>
   Effect.gen(function* () {
     const fs = yield* FileSystem
     const at = (p: string) => (path.isAbsolute(p) ? p : path.resolve(s.generated, p))
-    const statOf = (p: string) => Effect.option(fs.stat(at(p)))
+    /** Why `p` is there but can't be read: a path assertion fails on it, whichever it is. */
+    const unreadable = (p: string, cause: unknown) => `${p} can't be read: ${errorMessage(cause)}`
+    /** What is at `p`: its stat, nothing (`undefined`), or why it can't be read. */
+    const statOf = (p: string) =>
+      fs.stat(at(p)).pipe(
+        Effect.map((stat) => ({ stat })),
+        Effect.catchTags({
+          FileNotFoundError: () => Effect.succeed({ stat: undefined }),
+          FileReadError: ({ cause }) => Effect.succeed({ error: unreadable(p, cause) }),
+        }),
+      )
     const readText = (p: string) =>
       fs.readFileUpTo(at(p), MAX_ASSERTED_FILE_BYTES).pipe(
         Effect.map(({ text, truncated }) =>
           truncated ? { error: `${p} is larger than ${MAX_ASSERTED_FILE_BYTES} bytes.` } : { text },
         ),
-        Effect.catch(() => Effect.succeed({ error: `${p} does not exist or cannot be read.` })),
+        Effect.catchTags({
+          FileNotFoundError: () => Effect.succeed({ error: `${p} does not exist.` }),
+          FileReadError: ({ cause }) => Effect.succeed({ error: unreadable(p, cause) }),
+        }),
       )
     const output = (block: string, key: string) =>
       Effect.map(s.client.GetOutputs({ session: s.session }), (all) => all[toBlockId(block)]?.[key])
     switch (a.type) {
       case "file_exists": {
-        const stat = yield* statOf(a.path)
-        return assertion(
-          a.type,
-          Option.isSome(stat) && stat.value.isFile ? undefined : `${a.path} is not a file.`,
-        )
+        const found = yield* statOf(a.path)
+        if ("error" in found) return assertion(a.type, found.error)
+        return assertion(a.type, found.stat?.isFile ? undefined : `${a.path} is not a file.`)
       }
       case "dir_exists": {
-        const stat = yield* statOf(a.path)
-        return assertion(
-          a.type,
-          Option.isSome(stat) && stat.value.isDirectory ? undefined : `${a.path} is not a folder.`,
-        )
+        const found = yield* statOf(a.path)
+        if ("error" in found) return assertion(a.type, found.error)
+        return assertion(a.type, found.stat?.isDirectory ? undefined : `${a.path} is not a folder.`)
       }
+      // Only where nothing is: a path that can't be read may hold anything.
       case "file_not_exists":
       case "dir_not_exists": {
-        const stat = yield* statOf(a.path)
-        return assertion(a.type, Option.isNone(stat) ? undefined : `${a.path} exists.`)
+        const found = yield* statOf(a.path)
+        if ("error" in found) return assertion(a.type, found.error)
+        return assertion(a.type, found.stat === undefined ? undefined : `${a.path} exists.`)
       }
       case "file_contains":
       case "file_not_contains": {
