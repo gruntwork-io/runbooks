@@ -22,7 +22,7 @@ import {
 
 const CheckProps = Schema.Struct({
   ...scriptProps,
-  /** Shown by the view. */
+  /** Its messages (`messages`): the window's status line says each in its status. */
   successMessage: Schema.optionalKey(Schema.String),
   warnMessage: Schema.optionalKey(Schema.String),
   failMessage: Schema.optionalKey(Schema.String),
@@ -54,5 +54,15 @@ export const check = defineTask({
   // Today's button and running line. The frame's status line has no ellipsis, as Command's "Running" has none.
   labels: { run: "Check", running: "Checking" },
   plugins: [],
+  shown: {
+    props: ["successMessage", "warnMessage", "failMessage", "runningMessage"],
+    markdown: ["successMessage", "warnMessage", "failMessage", "runningMessage"],
+  },
+  messages: {
+    success: "successMessage",
+    warning: "warnMessage",
+    failure: "failMessage",
+    running: "runningMessage",
+  },
   cosmetic: ["successMessage", "warnMessage", "failMessage", "runningMessage"],
 })

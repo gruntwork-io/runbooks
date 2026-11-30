@@ -635,6 +635,75 @@ describe("a command that cannot run", () => {
   })
 })
 
+describe("its messages", () => {
+  const runbook = [
+    [
+      '<Form id="who">',
+      "```yaml",
+      "- name: name",
+      "  type: string",
+      "- name: token",
+      "  type: string",
+      "  sensitive: true",
+      "```",
+      "</Form>",
+    ].join("\n"),
+    '<Command id="setup" command="setup" outputs={["region"]} />',
+    [
+      '<Command id="greet" inputsId="who" command="greet"',
+      '  successMessage="Greeted **{{ .inputs.name }}** in {{ .outputs.setup.region }} with {{ .inputs.token }}"',
+      '  failMessage="{{ .inputs.name }} was not greeted"',
+      '  runningMessage="Greeting {{ .inputs.name }}" />',
+    ].join("\n"),
+  ].join("\n\n")
+
+  it("are its successMessage, failMessage and runningMessage, which the document names", async () => {
+    const block = await withSession(runbook, (s) =>
+      Effect.map(s.client.GetDocument({ session: s.session }), ({ blocks }) => blocks[2]),
+    )
+    expect(block).toMatchObject({
+      messages: { success: "successMessage", failure: "failMessage", running: "runningMessage" },
+    })
+  })
+
+  it("hold nothing: an input with no value, or an output not given yet, that one reads doesn't wait", async () => {
+    const [before, ran] = await withSession(runbook, (s) =>
+      Effect.gen(function* () {
+        const idle = yield* s.status("greet")
+        return [idle, yield* s.run("greet")] as const
+      }),
+    )
+    expect(before).toEqual({ _tag: "Idle" })
+    expect(ran).toEqual(success)
+  })
+
+  it("are shown filled from what the block reads, a sensitive value redacted", async () => {
+    const shown = await withSession(
+      runbook,
+      (s) =>
+        Effect.gen(function* () {
+          yield* s.client.SetValues({
+            session: s.session,
+            block: blockId("who"),
+            values: { name: "Ada", token: "s3cret-token-value" },
+          })
+          yield* s.start("who")
+          yield* s.run("setup")
+          const session = yield* s.client.GetSession({ session: s.session })
+          return session.shown.find((one) => one.index === 2)
+        }),
+      { does: ({ script }) => (script.endsWith("setup") ? { outputs: ["region=us-east-1"] } : {}) },
+    )
+    expect(shown?.props).toMatchObject({
+      successMessage: "Greeted **Ada** in us-east-1 with <redacted>",
+      failMessage: "Ada was not greeted",
+      runningMessage: "Greeting Ada",
+    })
+    expect(JSON.stringify(shown?.markdown?.successMessage)).toContain('"value":"Ada"')
+    expect(JSON.stringify(shown)).not.toContain("s3cret-token-value")
+  })
+})
+
 describe("across a reload", () => {
   /** A Command with its title, the messages it shows and its script as given. */
   const written = (title: string, message: string, script: string) =>

@@ -19,7 +19,7 @@ import {
 
 const CommandProps = Schema.Struct({
   ...scriptProps,
-  /** Shown by the view. */
+  /** Its messages (`messages`): the window's status line says each in its status. */
   successMessage: Schema.optionalKey(Schema.String),
   failMessage: Schema.optionalKey(Schema.String),
   runningMessage: Schema.optionalKey(Schema.String),
@@ -48,5 +48,10 @@ export const command = defineTask({
   instruction: (p, reads) =>
     scriptInstruction(p, reads, { inline: "Run this command:", file: "Run this script:" }),
   plugins: [],
+  shown: {
+    props: ["successMessage", "failMessage", "runningMessage"],
+    markdown: ["successMessage", "failMessage", "runningMessage"],
+  },
+  messages: { success: "successMessage", failure: "failMessage", running: "runningMessage" },
   cosmetic: ["successMessage", "failMessage", "runningMessage"],
 })
