@@ -36,6 +36,65 @@ const welcomeMain = () =>
     new Set(["Events", "WatchSettings", "WatchWindowCommands"]),
   )
 
+/** A main with one runbook open, its session `s-1`, which leaves a reset unanswered. */
+const runbookMain = () =>
+  fakeMain(
+    (tag) => {
+      if (tag === "ListSessions") return [OPEN]
+      if (tag === "GetDocument") return DOCUMENT
+      if (tag === "GetSettings") return VIEW
+      if (tag === "ListSavedSessions") return { sessions: [], more: false }
+      // No script runs, so a reset doesn't ask first.
+      if (tag === "GetSession") return SESSION
+      return undefined
+    },
+    new Set(["Events", "WatchSettings", "WatchWindowCommands"]),
+  )
+const OPEN = {
+  session: "s-1",
+  name: "brave-badger",
+  path: "/work/deploy/runbook.mdx",
+  blocks: 0,
+  openedBy: "person",
+}
+const SESSION = {
+  session: "s-1",
+  name: "brave-badger",
+  path: "/work/deploy/runbook.mdx",
+  trust: { trusted: true, hash: `sha256:${"3".repeat(64)}` },
+  blocks: [],
+  shown: [],
+  warnings: [],
+}
+const DOCUMENT = {
+  hash: `sha256:${"3".repeat(64)}`,
+  tree: {
+    type: "root",
+    children: [{ type: "heading", depth: 1, children: [{ type: "text", value: "Deploy" }] }],
+  },
+  blocks: [],
+  warnings: [],
+}
+const VIEW = {
+  settings: {
+    theme: "system",
+    instructionMode: false,
+    runbookWidth: null,
+    askAboutGeneratedFiles: true,
+    caBundleFile: null,
+    proxy: null,
+    agentAccess: false,
+    confirmAgentRuns: true,
+    recentGitHubHosts: [],
+    lastSelectedGitHubHost: null,
+    recentGitLabHosts: [],
+    lastSelectedGitLabHost: null,
+    hiddenInRunbooks: [],
+  },
+  file: "/home/settings.json",
+  problems: [],
+}
+
 const engineOf = async (main: FakeMain): Promise<EngineClient> => {
   const scope = await Effect.runPromise(Scope.make())
   scopes.push(scope)
@@ -73,6 +132,27 @@ describe("the window's session requests", () => {
     expect(screen.queryByRole("dialog", { name: "Sessions" })).toBeNull()
     await send(main, "switchSession")
     expect(await screen.findByText("No saved sessions yet.")).toBeDefined()
+  })
+
+  it("open the Sessions dialog on File > Switch Session… with a runbook open", async () => {
+    const main = runbookMain()
+    render(<Window engine={await engineOf(main)} />)
+    await screen.findByRole("heading", { name: "Deploy" })
+    await send(main, "switchSession")
+    expect(await screen.findByRole("dialog", { name: "Sessions" })).toBeDefined()
+    expect(await screen.findByText("No saved sessions yet.")).toBeDefined()
+  })
+
+  it("start the open runbook's session over on File > Reset Session", async () => {
+    const main = runbookMain()
+    render(<Window engine={await engineOf(main)} />)
+    await screen.findByRole("heading", { name: "Deploy" })
+    await send(main, "resetSession")
+    await waitFor(() =>
+      expect(
+        main.asked.filter(({ tag }) => tag === "ResetSession").map(({ payload }) => payload),
+      ).toEqual([{ session: "s-1" }]),
+    )
   })
 
   it("reach only their own window, of two in one page", async () => {
