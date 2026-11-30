@@ -37,7 +37,7 @@ import * as net from "node:net"
 import path from "node:path"
 import type { ElectronApplication, Page, TestInfo } from "@playwright/test"
 import { readFromMain, runInMain } from "../electron/e2e/main-process.ts"
-import { expect, test, trust } from "./fixtures.ts"
+import { clickMenuItem, expect, test, trust } from "./fixtures.ts"
 
 /** Where the docs say the command is installed on macOS and Linux. */
 const UNIX_LAUNCHER_PATH = "/usr/local/bin/runbooks"
@@ -74,30 +74,6 @@ async function expectRunbook(page: Page, heading: string): Promise<void> {
 }
 
 const welcome = (page: Page) => page.getByRole("heading", { name: "Open a runbook" })
-
-/**
- * Clicks the native menu item at `labels`, a top-level menu and then an
- * item in it, as a click in the menu bar does: with the app's window
- * focused.
- */
-function clickMenuItem(app: ElectronApplication, labels: readonly string[]): Promise<void> {
-  return runInMain(
-    app,
-    ({ BrowserWindow, Menu }, itemPath) => {
-      let items = Menu.getApplicationMenu()?.items ?? []
-      let item: Electron.MenuItem | undefined
-      for (const label of itemPath) {
-        item = items.find((candidate) => candidate.label === label)
-        if (!item) throw new Error(`no menu item ${itemPath.join(" > ")}`)
-        items = item.submenu?.items ?? []
-      }
-      const [win] = BrowserWindow.getAllWindows()
-      if (!item || !win) throw new Error(`no window to click ${itemPath.join(" > ")} in`)
-      item.click(undefined, win, win.webContents)
-    },
-    labels,
-  )
-}
 
 /** Has main record each URL it opens outside the app, and returns a reader of them. */
 async function recordOpened(app: ElectronApplication): Promise<() => Promise<string[]>> {
