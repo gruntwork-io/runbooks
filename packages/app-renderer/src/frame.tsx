@@ -114,7 +114,6 @@ import {
   type DocumentBlock,
   fieldLabel,
   type Instruction,
-  type LogPage,
   type OutputView,
   type ShownView,
   describeShowCondition,
@@ -131,6 +130,7 @@ import {
   useShown,
 } from "./following.ts"
 import { FormView } from "./formView.tsx"
+import { LogView } from "./logs/logView.tsx"
 import { InlineMarkdown, linkTarget, Markdown } from "./markdown.tsx"
 import { place } from "./place.ts"
 import { ScriptChange } from "./scriptChange.tsx"
@@ -1066,7 +1066,9 @@ function TaskView({
   return (
     <>
       <Actions buttons={buttonsFor(view?.actions ?? [], { ...LABELS.task, run })} act={act} />
-      {view?.log === undefined ? null : <Log page={view.log} />}
+      {view?.log === undefined ? null : (
+        <LogView page={view.log} running={view.status?._tag === "Running"} />
+      )}
       {view === undefined ? null : <Outputs outputs={view.outputs} />}
     </>
   )
@@ -1099,27 +1101,6 @@ function OutputValue({ output }: { readonly output: OutputView }) {
       throw new Error(`The frame has no words for the output ${JSON.stringify(unhandled)}.`)
     }
   }
-}
-
-/** One page of a run's log, which says which lines it holds when they are not all of them. */
-function Log({ page }: { readonly page: LogPage }) {
-  const whole = page.offset === 0 && page.lines.length === page.total
-  return (
-    <>
-      {whole ? null : (
-        <p className="block-log-part">
-          {`Lines ${page.offset + 1} to ${page.offset + page.lines.length} of ${page.total}.`}
-        </p>
-      )}
-      <pre className="block-log" aria-label="Log">
-        {page.lines.map((line, index) => (
-          <span key={page.offset + index} className={`log-${line.stream}`}>
-            {`${line.text}\n`}
-          </span>
-        ))}
-      </pre>
-    </>
-  )
 }
 
 /**
