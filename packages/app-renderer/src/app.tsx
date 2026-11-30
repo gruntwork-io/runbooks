@@ -32,6 +32,7 @@ import { CommandPalette } from "./palette/palette.tsx"
 import { useShortcut } from "./palette/shortcut.ts"
 import { type WindowCommands, WindowCommandsContext } from "./palette/windowCommands.ts"
 import { Runbook } from "./runbook.tsx"
+import { SessionBar } from "./sessions/sessionBar.tsx"
 import { followWindowCommands } from "./system/windowCommands.ts"
 import { Welcome } from "./welcome.tsx"
 
@@ -167,6 +168,7 @@ function Followed({
       <RunLogContext value={runLogs}>
         <FilesSplit engine={engine} session={session.session}>
           <main className="app-main">
+            <SessionBar engine={engine} session={session} />
             <Runbook session={session} document={document} />
           </main>
         </FilesSplit>

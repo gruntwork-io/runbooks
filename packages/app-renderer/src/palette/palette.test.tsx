@@ -792,7 +792,7 @@ const CHAPTERS = {
 async function chaptersWindow() {
   const session = {
     session: "s-1",
-    name: "chapters",
+    name: "brave-badger",
     path: "/work/chapters/runbook.mdx",
     blocks: 3,
     openedBy: "person",

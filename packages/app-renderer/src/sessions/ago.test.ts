@@ -1,0 +1,24 @@
+import { describe, expect, it } from "bun:test"
+import { ago } from "./ago.ts"
+
+const NOW = Date.UTC(2026, 10, 29, 12, 0, 0)
+const MINUTE = 60_000
+
+describe("ago", () => {
+  it("says a time within a month relative to now, and a later one as just now", () => {
+    expect(ago(NOW - 59_999, NOW)).toBe("just now")
+    expect(ago(NOW + 10 * MINUTE, NOW)).toBe("just now")
+    expect(ago(NOW - MINUTE, NOW)).toBe("1 minute ago")
+    expect(ago(NOW - 59 * MINUTE, NOW)).toBe("59 minutes ago")
+    expect(ago(NOW - 60 * MINUTE, NOW)).toBe("1 hour ago")
+    expect(ago(NOW - 24 * 60 * MINUTE, NOW)).toBe("yesterday")
+    expect(ago(NOW - 3 * 24 * 60 * MINUTE, NOW)).toBe("3 days ago")
+    expect(ago(NOW - 29 * 24 * 60 * MINUTE, NOW)).toBe("29 days ago")
+  })
+
+  // At noon UTC, so the date is the same in every time zone from UTC-11 to UTC+11.
+  it("says a time a month or more ago as its date, where the person is", () => {
+    expect(ago(NOW - 30 * 24 * 60 * MINUTE, NOW)).toBe("Oct 30, 2026")
+    expect(ago(Date.UTC(2025, 0, 15, 12), NOW)).toBe("Jan 15, 2025")
+  })
+})

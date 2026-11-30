@@ -46,6 +46,10 @@
  * - A block the engine no longer has when the window reads it went with a
  *   reload after the event that named it, so the window drops it: the
  *   reload's `DocumentChanged` follows.
+ * - The session's name is its view's, then each `SessionRenamed`'s. How
+ *   it opened, resumed or in place of a finished session, and whether it
+ *   was finished then, is its view's when the window first reads it
+ *   (`opened`), which nothing changes.
  * - When the session closes, its events end, or the engine fails a read or
  *   can't be reached, the window says so (`ended`) and stops following.
  *
@@ -100,9 +104,20 @@ export interface Live {
   readonly reloadHeld?: ReloadHeld
   /** Why the session watches nothing, once it stopped. */
   readonly unwatched?: Unwatched
+  /** What the person calls the session, as the engine had it after the last batch. Absent until the session is read. */
+  readonly name?: string
+  /** How the session opened, as its view said when the window first read it. Absent until then. */
+  readonly opened?: Opened
   /** Why the window no longer follows the session, when it doesn't. */
   readonly ended?: string
 }
+
+/**
+ * How a session opened: the saved session the engine resumed as it, the
+ * finished one it started in place of, and when the session itself had
+ * been finished, each as its view says (`SessionView`).
+ */
+export type Opened = Pick<SessionView, "resumed" | "previousFinished" | "finished">
 
 /** What one batch of events says to read again. */
 interface Stale {
@@ -121,6 +136,8 @@ interface Stale {
   held: { readonly now: ReloadHeld | undefined } | undefined
   /** What the batch's `Unwatched` gives, if one does. */
   unwatched: Unwatched | undefined
+  /** The name the batch's last `SessionRenamed` gives, if one does. */
+  name: string | undefined
   closed: boolean
 }
 
@@ -188,8 +205,8 @@ function mark(
     // has its own `BlockStatusChanged`, in the same step, which reads its block.
     case "SessionFinished":
       return
-    // Nothing draws the session's name yet.
     case "SessionRenamed":
+      stale.name = event.name
       return
     default: {
       const unhandled: never = event
@@ -280,6 +297,8 @@ export const follow = (
   let document = opened
   let held: ReloadHeld | undefined
   let unwatched: Unwatched | undefined
+  let name: string | undefined
+  let openedAs: Opened | undefined
   const show = (ended?: string) =>
     publish({
       blocks: new Map(blocks),
@@ -289,6 +308,8 @@ export const follow = (
       ...(trust === undefined ? {} : { trust }),
       ...(held === undefined ? {} : { reloadHeld: held }),
       ...(unwatched === undefined ? {} : { unwatched }),
+      ...(name === undefined ? {} : { name }),
+      ...(openedAs === undefined ? {} : { opened: openedAs }),
       ...(ended === undefined ? {} : { ended }),
     })
   return Effect.gen(function* () {
@@ -298,6 +319,12 @@ export const follow = (
     trust = view.trust
     held = view.reloadHeld
     unwatched = view.unwatched
+    name = view.name
+    openedAs = {
+      ...(view.resumed === undefined ? {} : { resumed: view.resumed }),
+      ...(view.previousFinished === undefined ? {} : { previousFinished: view.previousFinished }),
+      ...(view.finished === undefined ? {} : { finished: view.finished }),
+    }
     if (view.trust.hash !== document.hash) document = yield* engine.GetDocument({ session })
     yield* read(withLifecycle(view))
     const events = yield* Queue.bounded<Stream.Success<Events>, Stream.Error<Events> | Cause.Done>(
@@ -336,6 +363,7 @@ export const follow = (
           document: false,
           held: undefined,
           unwatched: undefined,
+          name: undefined,
           closed: false,
         }
         for (const change of batch)
@@ -371,6 +399,7 @@ export const follow = (
         trust = stale.trust ?? trust
         if (stale.held !== undefined) held = stale.held.now
         unwatched = stale.unwatched ?? unwatched
+        name = stale.name ?? name
         closed ||= stale.closed
         show(closed ? CLOSED : undefined)
       }),

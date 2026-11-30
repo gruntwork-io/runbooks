@@ -905,6 +905,59 @@ describe("the window following a session", () => {
     )
   })
 
+  it("shows the session's name as its view gives it, then as each SessionRenamed says", async () => {
+    const main = fakeMain(answering({ greet: task("greet") }))
+    await following(main, (next) =>
+      Effect.gen(function* () {
+        expect((yield* next).name).toBe("deploy")
+        main.stream("Events", [
+          event({ _tag: "SessionRenamed", name: "prod-deploy" }),
+          event({ _tag: "SessionRenamed", name: "prod-deploy-2" }),
+        ])
+        expect((yield* next).name).toBe("prod-deploy-2")
+        main.stream("Events", [
+          event({ _tag: "TrustChanged", trust: { trusted: true, hash: HASH } }),
+        ])
+        expect((yield* next).name).toBe("prod-deploy-2")
+      }),
+    )
+  })
+
+  it("keeps how the session opened as its first view says, through a reload's", async () => {
+    const lastUsed = "2026-11-20T09:00:00.000Z"
+    const resumed = {
+      resumed: { lastUsed, problems: [{ _tag: "RunbookChanged", blocks: ["greet"] }] },
+      finished: { at: "2026-11-21T09:00:00.000Z", block: "greet" },
+    }
+    let views = 0
+    const engine = { greet: task("greet") }
+    const main = fakeMain((tag, payload) => {
+      if (tag === "GetSession") return sessionView(engine, views++ === 0 ? resumed : {})
+      if (tag === "GetDocument") return documentOf(RELOADED, "Reloaded", ["greet"])
+      return answering(engine)(tag, payload)
+    })
+    await following(main, (next) =>
+      Effect.gen(function* () {
+        const first = yield* next
+        expect(JSON.parse(JSON.stringify(first.opened))).toEqual(resumed)
+        main.stream("Events", [event({ _tag: "DocumentChanged", hash: RELOADED })])
+        const reloaded = yield* next
+        expect<unknown>(reloaded.document?.hash).toBe(RELOADED)
+        expect(reloaded.opened).toEqual(first.opened)
+      }),
+    )
+    const started = fakeMain(
+      answering(engine, { previousFinished: { at: lastUsed, name: "calm-cedar" } }),
+    )
+    await following(started, (next) =>
+      Effect.gen(function* () {
+        expect(JSON.parse(JSON.stringify((yield* next).opened))).toEqual({
+          previousFinished: { at: lastUsed, name: "calm-cedar" },
+        })
+      }),
+    )
+  })
+
   it("says when the session closes", async () => {
     const main = fakeMain(answering({ greet: task("greet") }))
     await following(main, (next) =>
