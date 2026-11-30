@@ -6,6 +6,7 @@ import * as registry from "@runbooks/blocks"
 import { defineTask } from "@runbooks/blocks-core/contract"
 import { isAlias } from "@runbooks/blocks-core/registry"
 import { docsMessage, docsProblems } from "./coverage.ts"
+import { parsedTable } from "./mdx-table.ts"
 import { folderOf, propRows, propsTable } from "./props-table.ts"
 
 /** A task, as Command is, with one prop. */
@@ -100,6 +101,19 @@ describe("the docs of every block in the registry", () => {
   const blocks = Object.entries(registry).flatMap(([tag, entry]) =>
     isAlias(entry) ? [] : [{ tag, page: `${folderOf(entry.name)}/docs.mdx` }],
   )
+
+  it("are tables MDX reads as text: a row a prop, six cells each, no expression or tag", () => {
+    for (const { tag } of blocks) {
+      const rows = propRows(registry, tag)
+      if (Result.isFailure(rows)) throw new Error(JSON.stringify(rows.failure))
+      const table = parsedTable(propsTable(rows.success))
+      expect({ tag, mdx: table.mdx, cells: table.rows.map((row) => row.length) }).toEqual({
+        tag,
+        mdx: [],
+        cells: Array.from({ length: rows.success.length + 1 }, () => 6),
+      })
+    }
+  })
 
   it("finds each block's page missing", () => {
     for (const { tag, page } of blocks)
