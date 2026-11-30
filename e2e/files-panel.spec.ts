@@ -289,7 +289,10 @@ async function useCheckout(page: Page): Promise<void> {
   await run(page, "checkout", "Checked out")
   const repo = block(page, "repo")
   await repo.getByRole("button", { name: "Use This Repo", exact: true }).click()
-  await expect(repo.locator(".block-status")).toHaveText("Done", { timeout: 20_000 })
+  // The run's state, as `run` waits on it: the status line says a block's
+  // own words when it has a success message.
+  await expect(repo).toHaveAttribute("data-status", "Done", { timeout: 20_000 })
+  await expect(repo).toHaveAttribute("data-outcome", "success")
 }
 
 test("generated files appear in the tree as blocks write them, and match the folder on disk", async ({
