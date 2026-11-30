@@ -69,5 +69,11 @@ describe("a window", () => {
     Bun.gc(true)
     // The two kept, and at most a few that a conservative scan of the stack keeps.
     expect(refs.filter((ref) => ref.deref() !== undefined).length).toBeLessThan(20)
+    // Read after the scan, so the window itself is still reachable when the collector runs.
+    expect([window.start(), window.end(), window.slice(0)]).toEqual([
+      998,
+      1_000,
+      [{ n: 998 }, { n: 999 }],
+    ])
   })
 })
