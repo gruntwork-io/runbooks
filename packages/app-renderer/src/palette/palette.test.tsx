@@ -544,12 +544,14 @@ describe("a package's commands in the Header menu", () => {
       run: () =>
         ran.push(`${id} with the menu ${screen.queryByRole("menu") === null ? "closed" : "open"}`),
     })
-    const sessions: CommandSource = () => [
+    const fake: CommandSource = () => [
       action("switchSession", "Runbook", true),
       action("aboutRunbooks", "Help", true),
       action("openFromUrl", "Runbook", false),
     ]
-    await windowOver(welcomeMain(), [...COMMAND_SOURCES, sessions])
+    // Its source alone: the packages' own Header menu items are their tests'
+    // (sessions/windowRequests.test.tsx).
+    await windowOver(welcomeMain(), [fake])
     await user.click(screen.getByRole("button", { name: "Menu" }))
     const menu = screen.getByRole("menu")
     expect(

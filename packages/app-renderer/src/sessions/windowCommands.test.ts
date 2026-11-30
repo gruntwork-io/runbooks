@@ -32,9 +32,16 @@ function windowCommands() {
   return makeWindowCommands(engine)
 }
 
+/** The window's commands with a runbook open: it publishes its places (`navigation.ts`). */
+function withRunbook() {
+  const commands = windowCommands()
+  commands.setNavigation({ sections: () => [], jump: () => undefined, pages: undefined })
+  return commands
+}
+
 describe("the sessions package's window commands", () => {
   it("opens the Sessions dialog for switchSession, the name's field for renameSession, and starts over for resetSession", () => {
-    const commands = windowCommands()
+    const commands = withRunbook()
     const heard = asked(commands.sessions)
     expect(commands.run("switchSession")).toBe(true)
     expect(heard).toEqual(["switch"])
@@ -52,6 +59,36 @@ describe("the sessions package's window commands", () => {
     expect(other.run("switchSession")).toBe(true)
     expect(heardByOther).toEqual(["switch"])
     expect(heardByOne).toEqual([])
+  })
+
+  it("with no runbook open, open the Sessions dialog, and neither rename nor reset", () => {
+    const commands = windowCommands()
+    const heard = asked(commands.sessions)
+    expect(commands.run("renameSession")).toBe(false)
+    expect(commands.run("resetSession")).toBe(false)
+    expect(commands.run("switchSession")).toBe(true)
+    expect(heard).toEqual(["switch"])
+  })
+
+  it("are the Header menu's, as today's: Switch Session… always, Rename Session and Reset Session while a runbook is open", () => {
+    const listed = (commands: ReturnType<typeof windowCommands>) =>
+      commands
+        .commands(commands.now())
+        .flatMap((command) =>
+          command._tag === "Action" && command.headerMenu === true
+            ? [[command.label, command.group, command.disabled === true]]
+            : [],
+        )
+    expect(listed(windowCommands())).toEqual([
+      ["Switch Session…", "Runbook", false],
+      ["Rename Session", "Runbook", true],
+      ["Reset Session", "Runbook", true],
+    ])
+    expect(listed(withRunbook())).toEqual([
+      ["Switch Session…", "Runbook", false],
+      ["Rename Session", "Runbook", false],
+      ["Reset Session", "Runbook", false],
+    ])
   })
 
   it("are window commands main sends, which the palette doesn't list", () => {
