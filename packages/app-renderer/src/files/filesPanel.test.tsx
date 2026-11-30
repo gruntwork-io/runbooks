@@ -17,7 +17,8 @@ afterAll(uninstall)
 const { FilesSplit } = await import("./filesPanel.tsx")
 const { lineCount } = await import("./fileCard.tsx")
 const { sizeText } = await import("./words.ts")
-const { act, cleanup, fireEvent, render, screen, within } = await import("@testing-library/react")
+const { act, cleanup, fireEvent, render, screen, waitFor, within } =
+  await import("@testing-library/react")
 const { userEvent } = await import("@testing-library/user-event")
 
 // The Files panel beside a runbook's pane, against a main that answers
@@ -77,6 +78,8 @@ interface Main {
   file?: (path: string) => unknown
   /** What `ChangeSettings` answers, given its changes: by default, the settings changed. */
   change?: (changes: Record<string, unknown>) => unknown
+  /** What `ReviewGeneratedFiles` answers, given its files: by default, done. */
+  review?: (files: unknown) => unknown
   settings?: Record<string, unknown>
 }
 
@@ -95,6 +98,7 @@ const shown = async (given: Main = {}) => {
       return given.folder?.(path) ?? { folder: "/work/3fa85f64/infra", entries: [] }
     }
     if (tag === "GetRepositoryFile") return given.file?.((payload as { path: string }).path)
+    if (tag === "ReviewGeneratedFiles") return given.review?.((payload as { files: unknown }).files)
     if (tag === "GetRepositoryInfo") {
       const { block } = payload as { block: string }
       const listed = Array.isArray(given.repositories) ? given.repositories : []
@@ -146,7 +150,11 @@ const shown = async (given: Main = {}) => {
       tag === "ChangeSettings" ? [(payload as { changes: unknown }).changes] : [],
     )
   const reads = () => main.asked.filter(({ tag }) => tag === "GetGeneratedFiles").length
-  return { split, live, settings, changes, reads, main }
+  const reviews = () =>
+    main.asked.flatMap(({ tag, payload }) =>
+      tag === "ReviewGeneratedFiles" ? [(payload as { files: unknown }).files] : [],
+    )
+  return { split, live, settings, changes, reads, reviews, main }
 }
 
 const tree = () => screen.getByRole("tree", { name: "Generated files" })
@@ -723,6 +731,204 @@ describe("the Files panel's repository", () => {
     // Closed, it says nothing of it.
     await userEvent.click(screen.getByRole("treeitem", { name: "modules" }))
     expect(screen.queryByRole("alert")).toBeNull()
+  })
+})
+
+const ADDED = "Added since you last reviewed it"
+const MODIFIED = "Modified since you last reviewed it"
+const HOLDS = "Holds files changed since you last reviewed them"
+const hashOf = (letter: string) => letter.repeat(64)
+
+/** The Template's files after a new input: the README added, app.yaml's port changed. */
+const reviewing = () => ({
+  folder: FOLDER,
+  files: [
+    { ...text("README.md", "# beta\n"), hash: hashOf("a"), review: { _tag: "Added" } },
+    {
+      ...text("config/app.yaml", "name: beta\nport: 9090\nlog: on\n"),
+      hash: hashOf("b"),
+      review: {
+        _tag: "Modified",
+        lines: { additions: 1, deletions: 2, changed: [{ from: 2, to: 2 }], removedBefore: [3, 4] },
+      },
+    },
+    { ...text("config/static.txt", "unchanged\n"), hash: hashOf("c") },
+  ],
+})
+
+/** A tree item's description: what it says of the item's marks. */
+const described = (name: string) =>
+  screen.getByRole("treeitem", { name }).getAttribute("aria-description")
+
+/** Each tree item's mark, by name: none for an item with none. */
+const badges = () =>
+  within(tree())
+    .getAllByRole("treeitem")
+    .map((item) => [item.getAttribute("aria-label"), item.querySelector("i")?.textContent ?? null])
+
+describe("the generated files' review marks", () => {
+  it("marks each file changed since the person reviewed it, its folders, and how many, until Dismiss all reviews them", async () => {
+    const generated = reviewing()
+    let answer: ((value: unknown) => void) | undefined
+    const { reviews } = await shown({
+      generated,
+      review: () =>
+        new Promise((resolve) => {
+          answer = resolve
+        }),
+    })
+    await screen.findByText("2 changed")
+    expect(described("README.md")).toBe(ADDED)
+    expect(described("config")).toBe(HOLDS)
+    await userEvent.click(screen.getByRole("treeitem", { name: "config" }))
+    expect(described("app.yaml")).toBe(MODIFIED)
+    expect(described("static.txt")).toBeNull()
+    // A, M, and a dot after a folder holding one.
+    expect(badges()).toEqual([
+      ["config", ""],
+      ["app.yaml", "M"],
+      ["static.txt", null],
+      ["README.md", "A"],
+    ])
+
+    // The marks go as the person dismisses them, before the engine answers.
+    await userEvent.click(screen.getByRole("button", { name: "Dismiss all" }))
+    expect(reviews()).toEqual([
+      [
+        { path: "README.md", hash: hashOf("a") },
+        { path: "config/app.yaml", hash: hashOf("b") },
+      ],
+    ])
+    expect(screen.queryByText("2 changed")).toBeNull()
+    expect(described("README.md")).toBeNull()
+    expect(described("config")).toBeNull()
+    expect(screen.queryByRole("button", { name: "Dismiss all" })).toBeNull()
+
+    // Then the files are read again: what the engine gives stays.
+    generated.files = generated.files.map((file) => ({ ...file, review: undefined }))
+    await act(async () => answer?.(undefined))
+    expect(described("README.md")).toBeNull()
+  })
+
+  it("reviews the file picked once another is picked, as it is then, and a file by its card's Dismiss", async () => {
+    const generated = reviewing()
+    const { reviews, live, reads } = await shown({ generated })
+    await screen.findByText("2 changed")
+    await userEvent.click(screen.getByRole("treeitem", { name: "config" }))
+    // Picked, it stays marked.
+    await userEvent.click(screen.getByRole("treeitem", { name: "README.md" }))
+    expect(reviews()).toEqual([])
+    expect(described("README.md")).toBe(ADDED)
+    // A block writes it again while it is picked.
+    generated.files = [{ ...generated.files[0]!, hash: hashOf("d") }, ...generated.files.slice(1)]
+    act(() =>
+      live.set({
+        ...live.get(),
+        blocks: new Map([
+          [
+            "app",
+            Schema.decodeUnknownSync(BlockView)({
+              block: "app",
+              tag: "Example",
+              class: "task",
+              status: { _tag: "Running" },
+              actions: ["run"],
+              outputs: {},
+              files: [{ path: `${FOLDER}/README.md`, change: "modified" }],
+            }),
+          ],
+        ]),
+      }),
+    )
+    await waitFor(() => expect(reads()).toBe(2))
+    await act(async () => {})
+    // Reviewed as it is now; static.txt, picked next, has no mark to review.
+    await userEvent.click(screen.getByRole("treeitem", { name: "static.txt" }))
+    await userEvent.click(screen.getByRole("treeitem", { name: "app.yaml" }))
+    expect(reviews()).toEqual([[{ path: "README.md", hash: hashOf("d") }]])
+
+    const card = screen.getByTestId("code-file-config/app.yaml")
+    await userEvent.click(within(card).getByRole("button", { name: "Dismiss" }))
+    expect(reviews().at(-1)).toEqual([{ path: "config/app.yaml", hash: hashOf("b") }])
+  })
+
+  it("shows a changed file's summary and lines in its card, and a file the engine marks again keeps its mark", async () => {
+    const generated = reviewing()
+    await shown({ generated, review: () => fails({ _tag: "UnknownSession", session: SESSION }) })
+    await screen.findByText("2 changed")
+    const card = (path: string) => screen.getByTestId(`code-file-${path}`)
+    expect(card("README.md").dataset.change).toBe("Added")
+    expect(card("README.md").querySelector("header")?.textContent).toBe(
+      "README.mdAddedDismiss1 line",
+    )
+    expect(card("config/app.yaml").dataset.change).toBe("Modified")
+    expect(card("config/app.yaml").querySelector(".files-card-summary")?.textContent).toBe(
+      "Modified +1 -2",
+    )
+    expect(card("config/static.txt").dataset.change).toBeUndefined()
+    // Each line its own, the changed one marked, and where lines were removed: before line 3, and at the end.
+    const lines = Array.from(card("config/app.yaml").querySelectorAll(".files-line"), (line) => [
+      line.textContent,
+      line.hasAttribute("data-changed"),
+      line.hasAttribute("data-removed-before"),
+    ])
+    expect(lines).toEqual([
+      ["name: beta", false, false],
+      ["port: 9090", true, false],
+      ["log: on", false, true],
+      ["", false, true],
+    ])
+    // An added file's text shows whole, as an unchanged one's.
+    expect(card("README.md").querySelector(".files-line")).toBeNull()
+
+    // The engine refused the review: the read after it marks the file again.
+    await userEvent.click(within(card("README.md")).getByRole("button", { name: "Dismiss" }))
+    await screen.findByText("2 changed")
+    expect(card("README.md").dataset.change).toBe("Added")
+  })
+
+  it("says beside Generated files that some changed, with a repository shown first", async () => {
+    const folder = "/work/3fa85f64/infra"
+    await shown({
+      generated: reviewing(),
+      repositories: [{ block: "repo", folder }],
+      changes: { folder, files: [], total: 0 },
+    })
+    const button = await screen.findByRole("button", { name: "Generated files 3" })
+    expect(button.getAttribute("aria-description")).toBe(
+      "Files changed since you last reviewed them",
+    )
+    expect(button.querySelector(".files-dot")).not.toBeNull()
+    await userEvent.click(button)
+    await userEvent.click(screen.getByRole("button", { name: "Dismiss all" }))
+    expect(button.getAttribute("aria-description")).toBeNull()
+    expect(button.querySelector(".files-dot")).toBeNull()
+  })
+
+  it("brings a modified file's first change into view as it is picked, and an added file's card", async () => {
+    const generated = reviewing()
+    await shown({ generated })
+    await screen.findByText("2 changed")
+    // Element's, as testDom.ts stubs it: another prototype's would hide later tests' stubs.
+    const prototype = globalThis.window.Element.prototype
+    const own = prototype.scrollIntoView
+    const scrolled: string[] = []
+    prototype.scrollIntoView = function (this: Element) {
+      scrolled.push(this.id)
+    }
+    try {
+      await userEvent.click(screen.getByRole("treeitem", { name: "config" }))
+      await userEvent.click(screen.getByRole("treeitem", { name: "app.yaml" }))
+      await userEvent.click(screen.getByRole("treeitem", { name: "README.md" }))
+      await userEvent.click(screen.getByRole("treeitem", { name: "static.txt" }))
+    } finally {
+      prototype.scrollIntoView = own
+    }
+    expect(scrolled).toEqual([
+      "generated-file-config/app.yaml:2",
+      "generated-file-README.md",
+      "generated-file-config/static.txt",
+    ])
   })
 })
 
