@@ -260,6 +260,8 @@ interface Repo {
   branches: Set<string>
   /** origin/HEAD's branch; none: not set. */
   defaultBranch?: string
+  /** git can't read the repository: a query fails as git's exit 128 does. */
+  unreadable?: boolean
 }
 
 interface World {
@@ -300,6 +302,17 @@ const run = async (
         : Effect.succeed(repo.remote),
     status: () => Effect.succeed([...repo.changes]),
     getCurrentBranch: () => Effect.succeed(repo.current),
+    getOriginDefaultBranch: () =>
+      repo.unreadable === true
+        ? Effect.fail(
+            new GitError({
+              command: "git symbolic-ref --quiet --short refs/remotes/origin/HEAD",
+              stderr: "fatal: not a git repository (or any of the parent directories): .git",
+              exitCode: 128,
+            }),
+          )
+        : Effect.succeed(repo.defaultBranch),
+    hasLocalBranch: (_path, branch) => Effect.succeed(repo.branches.has(branch)),
     // Staging makes each untracked change an added one, as `git add -A` does.
     stageAll: () =>
       Effect.sync(() => {
@@ -360,18 +373,9 @@ const run = async (
         )
       }),
   })
-  const spawner = makeRecordingSpawner((_command, args) => {
-    if (args.includes("symbolic-ref"))
-      return repo.defaultBranch === undefined
-        ? { lines: [], exitCode: 1 }
-        : { lines: [{ line: `origin/${repo.defaultBranch}`, source: "stdout" }], exitCode: 0 }
-    if (args.includes("rev-parse")) {
-      const ref = args.at(-1) ?? ""
-      return { lines: [], exitCode: repo.branches.has(ref.replace("refs/heads/", "")) ? 0 : 1 }
-    }
-    // git's config reads (gitSpawnEnvIn): none.
-    return { lines: [], exitCode: 0 }
-  })
+  // The run spawns nothing itself: every git is GitClient's. Any process it
+  // started would be recorded here, with the environment it got.
+  const spawner = makeRecordingSpawner(() => ({ lines: [], exitCode: 0 }))
   const fs = testFileSystem(world.files ?? {}, [REPO, `${REPO}/.git`], world.links ?? {})
   const env = { GITHUB_TOKEN: GITHUB, ...options.env }
   const input: TaskInput = {
@@ -677,6 +681,33 @@ describe("GitPullRequest's run", () => {
     expect(replaced.failure).toBeUndefined()
     expect(replaced.steps.slice(0, 3)).toEqual(["delete add-vpc", "stage", "branch add-vpc"])
     expect(replaced.logs).toContain("Deleting the local branch add-vpc…")
+  })
+
+  it("asks git through GitClient alone, so no git it runs gets the run's GITHUB_TOKEN (#972)", async () => {
+    // Both queries: origin's default branch (Base Branch is empty) and whether
+    // the branch to replace is there.
+    const result = await run(
+      {},
+      { repo: { ...github(), branches: new Set(["main", "add-vpc"]) } },
+      { values: { branchName: "add-vpc", replaceExistingBranch: true } },
+    )
+    expect(result.failure).toBeUndefined()
+    expect(result.opened).toEqual([
+      expect.objectContaining({ params: expect.objectContaining({ baseBranch: "main" }) }),
+    ])
+    expect(result.steps[0]).toBe("delete add-vpc")
+    expect(result.spawns.filter((spawn) => spawn.env?.["GITHUB_TOKEN"] !== undefined)).toEqual([])
+    expect(result.spawns).toEqual([])
+  })
+
+  it("says it could not ask git when a query fails", async () => {
+    const result = await run(
+      {},
+      { repo: { ...github(), unreadable: true } },
+      { values: { branchName: "b" } },
+    )
+    expect(result.failure).toBe(`Runbooks could not ask git about the repository at ${REPO}.`)
+    expect([...result.steps, ...result.pushes]).toEqual([])
   })
 
   it("leaves the branch it is on alone when asked to replace it: the run resumes on it", async () => {
