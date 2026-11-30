@@ -53,7 +53,7 @@ import {
   type WaitForBlock,
   type WatchMode,
 } from "./protocol.ts"
-import { baseEnvironment, providerEnvironment } from "./env.ts"
+import { baseEnvironment, leftOutOfBase, providerEnvironment, withLiveEnvironment } from "./env.ts"
 import { listFolders } from "./folders.ts"
 import { resolvePaths, sessionRoots } from "./roots.ts"
 import { copyGenerated, makeRunFiles, readRunFiles } from "./runFiles.ts"
@@ -168,6 +168,17 @@ export interface EngineOptions<R extends Registry> {
    */
   readonly processEnvironment: Readonly<Record<string, string>>
   /**
+   * What the entry point sets, or unsets, over `processEnvironment` after
+   * the engine starts, read as each run's environment is built: a name
+   * with a value replaces the process environment's, one with undefined is
+   * unset. The app's main gives the custom CA's bundle variables
+   * (packages/app-main/src/system/trust.ts). The names the base leaves out
+   * stay out. A credential provider's environment does not read it: a
+   * provider gets the custom CA's file as `caBundleFile` when it opens.
+   * Absent: nothing.
+   */
+  readonly liveEnvironment?: Effect.Effect<Readonly<Record<string, string | undefined>>>
+  /**
    * Whether a task's own time limit (`TaskBlock.timeLimit`) applies.
    * `runbooks test` sets `"ignore"`: its `timeout` setting limits every step
    * instead, as today's test runner does. Absent: `"apply"`.
@@ -258,6 +269,14 @@ export class Engine extends Context.Service<Engine, EngineShape>()("@runbooks/co
           }),
         )
         const base = baseEnvironment(options.processEnvironment, registry)
+        const leftOut = leftOutOfBase(registry)
+        /** The base as a run starting now reads it, with the entry point's live variables over it. */
+        const baseNow =
+          options.liveEnvironment === undefined
+            ? Effect.succeed(base)
+            : Effect.map(options.liveEnvironment, (live) =>
+                withLiveEnvironment(base, live, leftOut),
+              )
         // The layer's context holds the layer's own scope too. A resource held
         // there would outlast its run, so a run gets a scope of its own in its
         // place, and the run files get the FileSystem alone.
@@ -408,7 +427,7 @@ export class Engine extends Context.Service<Engine, EngineShape>()("@runbooks/co
             runbook: loaded,
             appVersion,
             roots: sessionRoots(file, workingFolders, id),
-            baseEnvironment: base,
+            baseEnvironment: baseNow,
             registry,
             stateFolder: path.join(stateFolders, id),
             providerEnvironment: (envNames) =>

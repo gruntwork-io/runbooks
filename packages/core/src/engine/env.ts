@@ -57,25 +57,54 @@ export const variableBytes = (name: string, value: string): number =>
 export type BaseEnvironment = ReadonlyMap<string, Redacted.Redacted<string>>
 
 /**
- * The base environment: the app's process environment, read at the entry
- * point, with the names every credential block in `registry` declares
- * removed (ambient credentials do not load, ruled 2026-11-23), and the
- * reserved names, which a process started from a run would otherwise carry.
+ * Whether the base environment leaves `name` out: a name a credential
+ * block in `registry` declares (ambient credentials do not load, ruled
+ * 2026-11-23), or a reserved one, which a process started from a run would
+ * otherwise carry.
  */
-export function baseEnvironment(
-  processEnvironment: Readonly<Record<string, string>>,
-  registry: Registry,
-): BaseEnvironment {
+export function leftOutOfBase(registry: Registry): (name: string) => boolean {
   const credentialNames = new Set(
     Object.keys(registry)
       .flatMap((tag) => blocksOf(registry, tag))
       .flatMap((block) => (block.class === "credential" ? block.envNames : [])),
   )
+  return (name) => credentialNames.has(name) || isReservedEnvName(name)
+}
+
+/**
+ * The base environment: the app's process environment, read at the entry
+ * point, less the names `leftOutOfBase` leaves out.
+ */
+export function baseEnvironment(
+  processEnvironment: Readonly<Record<string, string>>,
+  registry: Registry,
+): BaseEnvironment {
+  const leftOut = leftOutOfBase(registry)
   return new Map(
     Object.entries(processEnvironment).flatMap(([name, value]) =>
-      credentialNames.has(name) || isReservedEnvName(name) ? [] : [[name, Redacted.make(value)]],
+      leftOut(name) ? [] : [[name, Redacted.make(value)]],
     ),
   )
+}
+
+/**
+ * `base` with `live` over it, as a run reads it when it starts: each name
+ * `live` gives a value replaces the base's, and each it gives undefined is
+ * unset (`EngineOptions.liveEnvironment`). The names `leftOut` names stay
+ * out, as they do of the base.
+ */
+export function withLiveEnvironment(
+  base: BaseEnvironment,
+  live: Readonly<Record<string, string | undefined>>,
+  leftOut: (name: string) => boolean,
+): BaseEnvironment {
+  const env = new Map(base)
+  for (const [name, value] of Object.entries(live)) {
+    if (leftOut(name)) continue
+    if (value === undefined) env.delete(name)
+    else env.set(name, Redacted.make(value))
+  }
+  return env
 }
 
 /**

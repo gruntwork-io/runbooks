@@ -346,6 +346,8 @@ export const withEnvSession = <A>(
     readonly workingFolders: string
     /** The app's process environment, as the entry point reads it. */
     readonly processEnvironment: Readonly<Record<string, string>>
+    /** What the entry point sets over it later (`EngineOptions.liveEnvironment`). */
+    readonly liveEnvironment?: Effect.Effect<Readonly<Record<string, string | undefined>>>
     readonly fileSystem: Layer.Layer<FileSystem>
     readonly spawner: Layer.Layer<ProcessSpawner>
     /** The providers, which may write files where the engine reads them. */
@@ -446,6 +448,9 @@ export const withEnvSession = <A>(
           workingFolders: setup.workingFolders,
           stateFolders: "/state",
           processEnvironment: setup.processEnvironment,
+          ...(setup.liveEnvironment === undefined
+            ? {}
+            : { liveEnvironment: setup.liveEnvironment }),
           ...(setup.formValues === undefined ? {} : { formValues: setup.formValues }),
         }),
       ),

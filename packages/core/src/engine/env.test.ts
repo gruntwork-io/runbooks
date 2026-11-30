@@ -23,8 +23,10 @@ import {
   type CredentialHandle,
   credentialSource,
   type EnvSource,
+  leftOutOfBase,
   providerEnvironment,
   taskSource,
+  withLiveEnvironment,
   withReserved,
 } from "./env.ts"
 import { type FileChange, LIMITS } from "./protocol.ts"
@@ -70,6 +72,60 @@ const AMBIENT = {
   RUNBOOK_OUTPUT: "/outer/run/output",
   GENERATED_FILES: "/outer/run/files",
 }
+
+describe("the live environment over the base", () => {
+  it("sets what it gives a value, unsets what it gives undefined, and keeps out what the base leaves out", () => {
+    const leftOut = leftOutOfBase(TOY_REGISTRY)
+    const base = baseEnvironment(
+      { PATH: "/usr/bin", SSL_CERT_FILE: "/etc/corp.pem", GIT_SSL_CAINFO: "/etc/corp.pem" },
+      TOY_REGISTRY,
+    )
+    const live = withLiveEnvironment(
+      base,
+      {
+        SSL_CERT_FILE: "/data/custom-ca-bundle.pem",
+        GIT_SSL_CAINFO: undefined,
+        GITHUB_TOKEN: "ghp_live",
+        RUNBOOK_OUTPUT: "/elsewhere",
+      },
+      leftOut,
+    )
+    expect(
+      Object.fromEntries([...live].map(([name, value]) => [name, Redacted.value(value)])),
+    ).toEqual({ PATH: "/usr/bin", SSL_CERT_FILE: "/data/custom-ca-bundle.pem" })
+    // The base itself is unchanged.
+    expect(Redacted.value(base.get("GIT_SSL_CAINFO")!)).toBe("/etc/corp.pem")
+  })
+
+  it("is read as each run starts, so a change reaches the next run of an open session", async () => {
+    let bundle: string | undefined = undefined
+    const spawner = makeRecordingSpawner(() => ({ lines: [], exitCode: 0 }))
+    spawns = spawner.calls
+    const envs = await withEnvSession(
+      {
+        file: RUNBOOK,
+        workingFolders: "/work",
+        processEnvironment: { PATH: "/usr/bin:/bin", SSL_CERT_FILE: "/etc/corp.pem" },
+        liveEnvironment: Effect.sync(() => ({ SSL_CERT_FILE: bundle ?? "/etc/corp.pem" })),
+        fileSystem: makeTestFileSystem({
+          [RUNBOOK]: '<Run id="a" command="a" />\n\n<Run id="b" command="b" />',
+        }),
+        spawner: spawner.layer,
+      },
+      (rb) =>
+        Effect.gen(function* () {
+          expect(yield* rb.run("a")).toEqual(done)
+          bundle = "/data/custom-ca-bundle.pem"
+          expect(yield* rb.run("b")).toEqual(done)
+          return [rb.envOf("a"), rb.envOf("b")]
+        }),
+    )
+    expect(envs).toEqual([
+      { PATH: "/usr/bin:/bin", SSL_CERT_FILE: "/etc/corp.pem" },
+      { PATH: "/usr/bin:/bin", SSL_CERT_FILE: "/data/custom-ca-bundle.pem" },
+    ])
+  })
+})
 
 describe("the base environment", () => {
   // Today's electron/main/ipc/session-env.test.ts guard "strips inherited AWS

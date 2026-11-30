@@ -1495,8 +1495,8 @@ export const makeSession = Effect.fnUntraced(function* (options: {
   readonly appVersion: string
   /** The folders the engine set for the session. */
   readonly roots: Roots
-  /** What every run's environment starts from. */
-  readonly baseEnvironment: BaseEnvironment
+  /** What every run's environment starts from, read as the run starts. */
+  readonly baseEnvironment: Effect.Effect<BaseEnvironment>
   readonly registry: Registry
   /** The session's folder of credential provider state, which the engine set. */
   readonly stateFolder: string
@@ -3487,7 +3487,7 @@ export const makeSession = Effect.fnUntraced(function* (options: {
   ) =>
     runnable.block.effects.includes("process")
       ? Effect.flatMap(ownEnv(run.slot.node.shared.env ?? {}, reads), (own) =>
-          buildRunEnv({ base: baseEnvironment, sources, own }),
+          Effect.flatMap(baseEnvironment, (base) => buildRunEnv({ base, sources, own })),
         ).pipe(
           Effect.tap(({ conflicts }) =>
             conflicts.length === 0
