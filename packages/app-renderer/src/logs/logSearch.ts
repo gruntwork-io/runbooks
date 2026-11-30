@@ -130,6 +130,11 @@ export function startMatch(matches: ReadonlyArray<LogMatch>, view: LineSpan | nu
   return above
 }
 
+/** The lines with a match, each once, in order. */
+export function matchingLines(matches: ReadonlyArray<LogMatch>): ReadonlySet<number> {
+  return new Set(matches.map(({ line }) => line))
+}
+
 /**
  * Where the matches fall in a log of `lineCount` lines, the first line 0,
  * as fractions of its height. Matches close together share a mark, so
