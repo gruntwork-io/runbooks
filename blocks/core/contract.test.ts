@@ -28,6 +28,7 @@ import {
   type TaskLabels,
   type TaskReads,
   type TaskValues,
+  writtenTrue,
 } from "./contract.ts"
 import { type FieldValue, FormSpec } from "./form.ts"
 import { BlockStatus } from "./status.ts"
@@ -399,6 +400,15 @@ describe("what the compiler rejects", () => {
     expectTypeOf<{ readonly _tag: "Prop"; readonly prop: "nope" }>().not.toExtend<Source>()
     expectTypeOf<{ readonly _tag: "File"; readonly path: string }>().not.toExtend<Source>()
     expectTypeOf<{ readonly _tag: "File"; readonly path: RunbookPath }>().toExtend<Source>()
+  })
+})
+
+describe("writtenTrue", () => {
+  it("reads a boolean prop as a chooser may: true as a bare prop, {true} or the text", () => {
+    expect([true, "true"].map(writtenTrue)).toEqual([true, true])
+    expect(
+      [false, "false", undefined, "True", "yes", 1, "{{ .inputs.write }}"].map(writtenTrue),
+    ).toEqual([false, false, false, false, false, false, false])
   })
 })
 
