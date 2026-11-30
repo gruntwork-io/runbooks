@@ -74,8 +74,10 @@ export function makeDialogOpener(): DialogOpener {
 }
 
 /**
- * The `customCa` window command, which the menu's Custom CA Certificate…
- * item runs: it opens the dialog. The palette doesn't list it.
+ * The `customCa` window command, which opens the dialog: the application
+ * menu's Custom CA Certificate… item runs it, and the palette lists it in
+ * its Certificates group and the Header menu in its Connections section,
+ * as today's do (CommandPalette.tsx, Header.tsx).
  */
 export const customCaCommands =
   (opener: DialogOpener): CommandSource =>
@@ -86,7 +88,8 @@ export const customCaCommands =
       group: "Certificates",
       label: "Custom CA Certificate…",
       icon: ShieldCheck,
-      unlisted: true,
+      keywords: ["tls", "ssl", "https", "trust", "pem", "root", "authority"],
+      headerMenu: "Connections",
       run: opener.open,
     },
   ]

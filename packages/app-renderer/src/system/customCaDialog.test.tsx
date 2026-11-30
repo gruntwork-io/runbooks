@@ -13,6 +13,8 @@ const { act, cleanup, render, screen } = await import("@testing-library/react")
 const { userEvent } = await import("@testing-library/user-event")
 const { CustomCaDialog, customCaCommands, makeDialogOpener } = await import("./customCaDialog.tsx")
 const { makeWindowCommands } = await import("../palette/windowCommands.ts")
+const { COMMAND_SOURCES } = await import("../palette/commands.ts")
+const { App } = await import("../app.tsx")
 
 const scopes: Scope.Closeable[] = []
 afterEach(async () => {
@@ -241,7 +243,7 @@ describe("the Custom CA Certificate dialog", () => {
     expect(screen.queryByRole("dialog")).toBeNull()
   })
 
-  it("opens when the window runs the menu's customCa command, which the palette doesn't list", () => {
+  it("opens when the window runs the menu's customCa command", () => {
     const main = fakeMain(() => ({ certificates: [] }))
     const scope = Effect.runSync(Scope.make())
     scopes.push(scope)
@@ -256,7 +258,60 @@ describe("the Custom CA Certificate dialog", () => {
     })
     expect(ran).toBe(true)
     expect(screen.getByRole("dialog")).toBeDefined()
-    const listed = commands.commands(commands.now()).filter((command) => command.id === "customCa")
-    expect(listed.map((command) => command._tag === "Action" && command.unlisted)).toEqual([true])
+  })
+})
+
+describe("the window's Custom CA Certificate… items", () => {
+  /** The window over a main with no runbook open, with the page's sources, as main.tsx makes it. */
+  const windowWithDialog = async () => {
+    const main = fakeMain(
+      (tag) => {
+        if (tag === "ListSessions") return []
+        if (tag === "GetCustomCa") return { certificates: [] }
+        return undefined
+      },
+      new Set(["Events", "WatchSettings", "WatchWindowCommands"]),
+    )
+    const scope = Effect.runSync(Scope.make())
+    scopes.push(scope)
+    const engine = Effect.runSync(Scope.provide(makeEngineClient(main.bridge), scope))
+    const opener = makeDialogOpener()
+    const commands = makeWindowCommands(engine, [...COMMAND_SOURCES, customCaCommands(opener)])
+    render(
+      <>
+        <App engine={engine} commands={commands} />
+        <CustomCaDialog engine={engine} opener={opener} />
+      </>,
+    )
+    await screen.findByRole("heading", { name: "Open a runbook to get started." })
+  }
+  const dialog = () => screen.queryByRole("dialog", { name: "Custom CA Certificate" })
+
+  it("open the dialog from the palette's Certificates group, as today's, found by its keywords", async () => {
+    const user = userEvent.setup()
+    await windowWithDialog()
+    await user.keyboard("{Control>}k{/Control}")
+    const palette = screen.getByRole("dialog", { name: "Command Palette" })
+    const certificates = [...palette.querySelectorAll("[cmdk-group]")].find(
+      (group) => group.querySelector("[cmdk-group-heading]")?.textContent === "Certificates",
+    )
+    expect(
+      [...(certificates?.querySelectorAll("[role=option]") ?? [])].map((each) => each.textContent),
+    ).toEqual(["Custom CA Certificate…"])
+    await user.keyboard("tls{Enter}")
+    await until(() => dialog() !== null)
+  })
+
+  it("open the dialog from the Header menu's last section, as today's", async () => {
+    const user = userEvent.setup()
+    await windowWithDialog()
+    await user.click(screen.getByRole("button", { name: "Menu" }))
+    const items = [
+      ...screen.getByRole("menu").querySelectorAll("[role=menuitem], [role=separator]"),
+    ].map((each) => each.textContent || "separator")
+    const at = items.indexOf("Custom CA Certificate…")
+    expect(items.slice(at - 1, at + 1)).toEqual(["separator", "Custom CA Certificate…"])
+    await user.click(screen.getByRole("menuitem", { name: "Custom CA Certificate…" }))
+    await until(() => dialog() !== null)
   })
 })
