@@ -118,7 +118,7 @@ Its run gets the Azure variables the sign-in holds, of these:
 | `AZURE_PRINCIPAL_OBJECT_ID` | The principal's object ID in the tenant |
 | `AZURE_PRINCIPAL_TYPE` | `user`, `guest` or `servicePrincipal` |
 
-Its run button waits until the AzureAuth block is signed in. A block that doesn't name it gets none of these, even from the environment Runbooks started in, so a script can't pick up an Azure sign-in by accident. Nor does any run get a federated token from that environment: `ARM_USE_OIDC`, `ARM_OIDC_TOKEN`, `ARM_OIDC_TOKEN_FILE_PATH`, `AZURE_FEDERATED_TOKEN_FILE`, `ARM_OIDC_REQUEST_URL` and `ARM_OIDC_REQUEST_TOKEN` are taken out, so OpenTofu's azurerm provider can't prefer one to the sign-in.
+Its run button waits until the AzureAuth block is signed in. A block that doesn't name it gets none of these, even from the environment Runbooks started in. Runbooks removes only these variables, and no files, so `az` in a script still finds a sign-in in `~/.azure`. Nor does any run get a federated token from that environment: `ARM_USE_OIDC`, `ARM_OIDC_TOKEN`, `ARM_OIDC_TOKEN_FILE_PATH`, `AZURE_FEDERATED_TOKEN_FILE`, `ARM_OIDC_REQUEST_URL` and `ARM_OIDC_REQUEST_TOKEN` are taken out, so OpenTofu's azurerm provider can't prefer one to the sign-in.
 
 `ARM_TENANT_ID` isn't set when `ARM_USE_CLI` is. The `azurerm` state backend passes `ARM_TENANT_ID` to `az account get-access-token` as `--tenant`, beside its `subscription_id` as `--subscription`, and the Azure CLI refuses both together. The block's `AZURE_CONFIG_DIR` is already signed in to the tenant, with the subscription as its default, so `azurerm`, `azuread` and the backend get the tenant from the Azure CLI. Use `AZURE_TENANT_ID` in your own scripts.
 

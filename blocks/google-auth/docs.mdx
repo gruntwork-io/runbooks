@@ -117,7 +117,7 @@ Its run gets the Google variables the signed-in credentials hold, of these:
 | `CLOUDSDK_COMPUTE_ZONE`, `GOOGLE_ZONE` | The zone, when there is one |
 | `CLOUDSDK_ACTIVE_CONFIG_NAME` | The gcloud configuration, for a **gcloud Config** sign-in |
 
-Google's client libraries and the OpenTofu `google` provider read `GOOGLE_APPLICATION_CREDENTIALS`. Its run button waits until the GoogleAuth block is signed in. A block that doesn't name it gets none of these, nor `GOOGLE_CREDENTIALS` or `GCLOUD_PROJECT`, even from the environment Runbooks started in, so a script can't pick up Google credentials by accident.
+Google's client libraries and the OpenTofu `google` provider read `GOOGLE_APPLICATION_CREDENTIALS`. Its run button waits until the GoogleAuth block is signed in. A block that doesn't name it gets none of these, nor `GOOGLE_CREDENTIALS` or `GCLOUD_PROJECT`, even from the environment Runbooks started in. Runbooks removes only these variables, and no files, so `gcloud` in a script still finds its own login and application default credentials, and a `CLOUDSDK_CONFIG` the environment sets stays.
 
 `googleAuthId="gcp"` still works, with a warning: it is `envFrom={["gcp"]}`.
 

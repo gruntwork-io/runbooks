@@ -81,7 +81,7 @@ A Command block gets an AwsAuth block's credentials only when it names the block
 <Command id="deploy" envFrom={["aws"]} command="tofu apply" />
 ```
 
-Its run gets the AWS variables the signed-in credentials hold, of these: `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_SESSION_TOKEN`, `AWS_REGION` and `AWS_CREDENTIAL_EXPIRATION`. Its run button waits until the AwsAuth block is signed in. A block that doesn't name it gets none of these, even from the environment Runbooks started in, so a script can't pick up AWS credentials by accident.
+Its run gets the AWS variables the signed-in credentials hold, of these: `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_SESSION_TOKEN`, `AWS_REGION` and `AWS_CREDENTIAL_EXPIRATION`. Its run button waits until the AwsAuth block is signed in. A block that doesn't name it gets none of these, even from the environment Runbooks started in. Runbooks removes only these variables, and no files, so an `AWS_PROFILE` the environment sets stays, and `aws` in a script still reads `~/.aws`.
 
 `awsAuthId="aws"` still works, with a warning: it is `envFrom={["aws"]}`.
 

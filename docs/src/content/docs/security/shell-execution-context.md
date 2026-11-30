@@ -28,11 +28,11 @@ Runbooks builds each run's environment when the run starts, from these layers, a
 3. The block's [`env`](/authoring/blocks/command/#setting-variables-with-env) prop.
 4. The [variables Runbooks sets](#built-in-environment-variables) for the run.
 
-So a script gets a credential only from a sign-in block it names in `envFrom`, even when the terminal that started Runbooks had one set. The first three layers have a size limit: see [Execution context](/authoring/blocks/command/#execution-context).
+So a script gets a sign-in block's variables, such as `AWS_ACCESS_KEY_ID` or `GITHUB_TOKEN`, only from a sign-in block it names in `envFrom`, even when the terminal that started Runbooks had one set. Runbooks removes only those variables, and no files: an `AWS_PROFILE` or `GH_CONFIG_DIR` the terminal set stays, and `aws`, `gh`, `gcloud` and `az` still find their own logins and config files. See [Credentials reach only the blocks that name them](/authoring/migrating/#credentials-reach-only-the-blocks-that-name-them). The first three layers have a size limit: see [Execution context](/authoring/blocks/command/#execution-context).
 
 ### Starting environment
 
-The first layer is the environment the Runbooks app was started with. If you start it from a terminal, scripts see that terminal's variables, such as its `PATH`, but for the credential variables above.
+The first layer is the environment the Runbooks app was started with. If you start it from a terminal, scripts see that terminal's variables, such as its `PATH`, but for the sign-in blocks' variables above.
 
 ### Running scripts at the same time
 
