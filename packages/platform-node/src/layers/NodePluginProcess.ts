@@ -27,7 +27,7 @@
  */
 import { type ChildProcessByStdio, spawn } from "node:child_process"
 import { createHash } from "node:crypto"
-import { createReadStream, createWriteStream, mkdtemp, rm } from "node:fs"
+import { createReadStream, createWriteStream, mkdir, mkdtemp, rm } from "node:fs"
 import * as path from "node:path"
 import type { Readable, Writable } from "node:stream"
 import {
@@ -89,8 +89,9 @@ export interface PluginProcessConfig {
   readonly binDir: string
   /**
    * Where a start copies the binary it runs: a folder only this user can
-   * write, on a filesystem that allows running programs. Each start makes
-   * its own folder in it, removed when the session ends.
+   * write, on a filesystem that allows running programs. The first start
+   * makes it, owner-only, if it is not there. Each start makes its own
+   * folder in it, removed when the session ends.
    */
   readonly runDir: string
   readonly platform: Platform
@@ -173,12 +174,18 @@ const verify = (
     return copy
   })
 
-/** A new folder in `runDir`, which only this user can open (0700 on POSIX). */
+/**
+ * A new folder in `runDir`, which only this user can open (0700 on POSIX).
+ * `runDir` and any parent it lacks are made first, the same.
+ */
 const makeRunFolder = (runDir: string): Effect.Effect<string, Error> =>
   Effect.callback((resume) => {
-    mkdtemp(path.join(runDir, "plugin-"), (error, folder) =>
-      resume(error === null ? Effect.succeed(folder) : Effect.fail(error)),
-    )
+    mkdir(runDir, { recursive: true, mode: 0o700 }, (made) => {
+      if (made !== null) return resume(Effect.fail(made))
+      mkdtemp(path.join(runDir, "plugin-"), (error, folder) =>
+        resume(error === null ? Effect.succeed(folder) : Effect.fail(error)),
+      )
+    })
   })
 
 /** Removes a start's folder. One that cannot be removed stays, as it would after a crash. */
