@@ -59,7 +59,29 @@ export function fill(
   sources: FillSources,
   names: ValueNames = "inputs",
 ): Filled<string> {
-  return filledWith(text, sources, (value) => value, names)
+  const { value, missing } = filledWith(
+    text,
+    sources,
+    (part) => part,
+    names,
+    Number.POSITIVE_INFINITY,
+  )
+  return { value, missing }
+}
+
+/**
+ * `text` filled as `fill` fills it, or undefined where that would come to
+ * more than `limit` characters: the fill stops before it does, so it never
+ * holds more.
+ */
+export function fillWithin(
+  text: string,
+  sources: FillSources,
+  names: ValueNames,
+  limit: number,
+): Filled<string> | undefined {
+  const { value, missing, over } = filledWith(text, sources, (part) => part, names, limit)
+  return over ? undefined : { value, missing }
 }
 
 /**
@@ -83,7 +105,7 @@ export function fillMarkdown(text: string, sources: FillSources): Filled<TreeNod
     values.set(at, value)
     return at
   }
-  const { value, missing } = filledWith(text, sources, hole, "inputs")
+  const { value, missing } = filledWith(text, sources, hole, "inputs", Number.POSITIVE_INFINITY)
   const tree = short ? undefined : markdownTree(value)
   if (tree === undefined) return { value: undefined, missing }
   const put = (node: TreeNode): TreeNode =>
@@ -109,13 +131,18 @@ const HOLE_FIRST = 0xe000
 const HOLE_LAST = 0xf8ff
 const HOLES = /[\ue000-\uf8ff]/g
 
-/** `text` filled from `sources`, each reference's text, or its written text where it has no value, as `put` gives it. */
+/**
+ * `text` filled from `sources`, each reference's text, or its written text
+ * where it has no value, as `put` gives it; `over`, and no more of it, once
+ * the next part would take it past `limit` characters.
+ */
 function filledWith(
   text: string,
   sources: FillSources,
   put: (value: string) => string,
   names: ValueNames,
-): Filled<string> {
+  limit: number,
+): Filled<string> & { readonly over: boolean } {
   const items = itemsOf(text, names)
   const conditionals = paired(items)
   trim(items, (holds) => {
@@ -136,6 +163,11 @@ function filledWith(
   })
 
   let out = ""
+  let over = false
+  const add = (part: string) => {
+    if (out.length + part.length > limit) over = true
+    else out += part
+  }
   const missing: string[] = []
   /** Each open `if`: whether its text shows, whether the `if` around it does, and whether a branch was taken. */
   const open: Array<{ shows: boolean; outer: boolean; taken: boolean }> = []
@@ -159,7 +191,7 @@ function filledWith(
   }
   for (const item of items) {
     if (item._tag === "Text") {
-      if (shows()) out += item.text
+      if (shows()) add(item.text)
       continue
     }
     const { holds, written } = item.action
@@ -168,27 +200,27 @@ function filledWith(
       case "Else":
       case "End":
         if (conditionals) branch(holds)
-        else if (shows()) out += written
+        else if (shows()) add(written)
         break
       case "Comment":
         break
       case "Constant":
-        if (shows()) out += holds.text
+        if (shows()) add(holds.text)
         break
       case "Input":
       case "Output": {
         if (!shows()) break
         const value = textOf(holds, sources)
         if (value === undefined) missing.push(written)
-        out += put(value ?? written)
+        add(put(value ?? written))
         break
       }
       case "Other":
-        if (shows()) out += written
+        if (shows()) add(written)
         break
     }
   }
-  return { value: out, missing }
+  return { value: out, missing, over }
 }
 
 /** Every string in `value`, a JSON value, filled from `sources`. */

@@ -1929,10 +1929,14 @@ export const makeSession = Effect.fnUntraced(function* (options: {
    * Each input the block's templates read that has no value yet (`inputIn`),
    * with the form it waits on: of the forms it reads, in order, then its
    * own, the last with the field, as for its values. An input that no form
-   * it reads has holds nothing: its run fails, naming it.
+   * it reads has holds nothing: its run fails, naming it. A form block's
+   * inputs are what its fields' linked defaults read, which read an empty
+   * field as empty (form.ts), so a form waits on none.
    */
   const emptyInputsOf = (slot: Slot): ReadonlyArray<Blocker> =>
-    emptyInputsIn([...slot.reads, slot], slot.node.inputs, formReaderOf(slot.node.class))
+    slot.node.class === "form"
+      ? []
+      : emptyInputsIn([...slot.reads, slot], slot.node.inputs, formReaderOf(slot.node.class))
 
   /**
    * Each of `inputs` that has no value yet, with the form it waits on: of

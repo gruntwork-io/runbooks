@@ -4,6 +4,9 @@
  * sends, as if typed. A value is checked when the form is read, not when it
  * is entered: an invalid one stays in the form, with its error, until someone
  * changes it, as it would in the window.
+ *
+ * A field that holds its linked default as written gives what it comes to
+ * when the form is read (linked.ts), from the form's other fields.
  */
 import { Redacted, Result, Schema } from "effect"
 import type { FormOutputDecls, TaskValues } from "@runbooks/blocks-core/contract"
@@ -20,10 +23,10 @@ import { MAX_NESTING } from "../document/mdx.ts"
 import { nearest } from "../document/nearest.ts"
 import { valueAt } from "../document/valueTemplate.ts"
 import { hiddenVariables } from "../domain/boilerplate/showWhen.ts"
-import { isTemplateString } from "../domain/boilerplate/templateString.ts"
 import { validateVariableValue } from "../domain/boilerplate/validators.ts"
 import { type Held, hold, reveal, visible } from "./held.ts"
 import { fieldLabel } from "./label.ts"
+import { isLinked, type Linked, linkedValue, linkProblems } from "./linked.ts"
 import type { FieldView, Origin } from "./protocol.ts"
 
 interface Entry {
@@ -82,6 +85,12 @@ function fill(field: Field, value: FieldValue | undefined): Held<FieldValue> | u
 const startOf = (field: Field): FieldValue | undefined =>
   field.default ?? (field.type === "bool" ? false : undefined)
 
+/** What a field starts with (`startOf`), held sensitive when the field is. */
+const startHeld = (field: Field): Held<FieldValue> | undefined => {
+  const start = startOf(field)
+  return start === undefined ? undefined : hold(field.sensitive, start)
+}
+
 /**
  * What a task reads for an empty field: `""`, as the app's templates render
  * an optional field left empty, or an empty list or map.
@@ -118,15 +127,6 @@ function sectionsIn(spec: FormSpec): ReadonlyArray<Section> {
   return [...listed.values()]
 }
 
-/** Whether a default reads other values: a `{{ }}` in it, its items, or its keys or values. */
-function readsValues(value: FieldValue): boolean {
-  if (typeof value === "string") return isTemplateString(value)
-  if (typeof value !== "object") return false
-  return Array.isArray(value)
-    ? value.some(readsValues)
-    : Object.entries(value).some(([key, inner]) => isTemplateString(key) || readsValues(inner))
-}
-
 /**
  * Why the form cannot hold `field` as written: a message for each reason.
  * None quotes its default, which may be a secret. A field's form is a
@@ -140,12 +140,7 @@ function problemsOf(field: Field, description: TreeNode | undefined): ReadonlyAr
           `The description of ${named} is nested more than ${MAX_NESTING} levels deep. A description may nest its quotes and lists, and the parts inside them, at most ${MAX_NESTING} levels deep.`,
         ]
       : []),
-    // Linked values and options from outputs land in a row of their own, before Template.
-    ...(field.default !== undefined && readsValues(field.default)
-      ? [
-          `The default of ${named} reads other values with {{ }}, which is not built yet: give it a plain value.`,
-        ]
-      : []),
+    // Options from outputs land in the next commit.
     ...(field.optionsFrom === undefined
       ? []
       : [
@@ -161,14 +156,20 @@ function problemsOf(field: Field, description: TreeNode | undefined): ReadonlyAr
  * A form for `spec`, from its defaults, none of them reviewed, its fields
  * in the order the window draws them, or why it cannot be made: for each
  * field in `spec`'s order, a description nested too deep for the window to
- * draw (`markdownTree`), or what is not built yet.
+ * draw (`markdownTree`), options from an output, which are not built yet,
+ * or a multiline field that is not a string; then
+ * each linked default that can't be filled in, or reads itself
+ * (`linkProblems`).
  */
 export function makeForm(spec: FormSpec): Result.Result<Form, ReadonlyArray<string>> {
   const parsed = spec.fields.map((field) => ({
     field,
     description: markdownTree(field.description),
   }))
-  const problems = parsed.flatMap(({ field, description }) => problemsOf(field, description))
+  const problems = [
+    ...parsed.flatMap(({ field, description }) => problemsOf(field, description)),
+    ...linkProblems(spec.fields),
+  ]
   if (problems.length > 0) return Result.fail(problems)
   const sections = sectionsIn(spec)
   const entries = parsed.flatMap(({ field, description }): ReadonlyArray<Entry> =>
@@ -252,19 +253,88 @@ const fieldError = (field: Field, value: FieldValue | undefined): string | undef
 interface Checked extends Entry {
   /** Its `showWhen` holds, or it has none. A field it hides is not asked for, nor checked. */
   readonly asked: boolean
+  /**
+   * What its readers get, when it holds a value they may read: what it
+   * holds, or what its linked default comes to; for a field not asked for,
+   * its default. Not `Ready` while it can't be read.
+   */
+  readonly gives: Linked<Held<FieldValue> | undefined>
+  /** It holds its linked default as written: `gives` is what that comes to. */
+  readonly follows: boolean
   readonly error: string | undefined
 }
 
 const revealed = (entry: Entry): FieldValue | undefined =>
   entry.value === undefined ? undefined : reveal(entry.value)
 
+/** Whether the entry holds its field's linked default as written. */
+const followsLink = ({ field, value }: Entry): boolean =>
+  field.default !== undefined &&
+  isLinked(field.default) &&
+  value !== undefined &&
+  sameValue(reveal(value), field.default)
+
+/**
+ * What the field's linked default comes to in `form`: a field it reads by
+ * name is the form's own, as it gives itself. `linkProblems` refused a
+ * default that reads itself, so a field met again on the way gives nothing.
+ */
+function linksOf(form: Form): (field: Field) => Linked<Held<FieldValue>> | undefined {
+  const done = new Map<string, Linked<Held<FieldValue>>>()
+  const linking = new Set<string>()
+  const of = (field: Field): Linked<Held<FieldValue>> | undefined => {
+    if (field.default === undefined || !isLinked(field.default)) return undefined
+    const known = done.get(field.name)
+    if (known !== undefined) return known
+    if (linking.has(field.name)) return { _tag: "Failed", error: "The default reads itself." }
+    linking.add(field.name)
+    const linked = linkedValue(field, field.default, {
+      field: (name) => {
+        const own = form.find((entry) => entry.field.name === name)
+        if (own === undefined) return undefined
+        if (followsLink(own)) return of(own.field)
+        return { _tag: "Ready", value: own.value ?? hold(own.field.sensitive, emptyOf(own.field)) }
+      },
+    })
+    linking.delete(field.name)
+    done.set(field.name, linked)
+    return linked
+  }
+  return of
+}
+
 function check(form: Form): ReadonlyArray<Checked> {
+  const linked = linksOf(form)
+  const read = form.map((entry) => ({ entry, follows: followsLink(entry) }))
   const fields = form.map((entry) => entry.field)
-  const values = Object.fromEntries(form.map((entry) => [entry.field.name, revealed(entry)]))
+  const values = Object.fromEntries(
+    read.map(({ entry, follows }) => {
+      const linkedTo = follows ? linked(entry.field) : undefined
+      return [
+        entry.field.name,
+        linkedTo === undefined
+          ? revealed(entry)
+          : linkedTo._tag === "Ready"
+            ? reveal(linkedTo.value)
+            : undefined,
+      ]
+    }),
+  )
   const conditional = hiddenVariables(fields, values, startOf)
-  return form.map((entry) => {
-    const asked = !conditional.has(entry.field.name)
-    return { ...entry, asked, error: asked ? fieldError(entry.field, revealed(entry)) : undefined }
+  return read.map(({ entry, follows }) => {
+    const { field } = entry
+    const asked = !conditional.has(field.name)
+    const gives: Linked<Held<FieldValue> | undefined> = (
+      asked ? follows : field.default !== undefined && isLinked(field.default)
+    )
+      ? (linked(field) ?? { _tag: "Ready", value: undefined })
+      : { _tag: "Ready", value: asked ? entry.value : startHeld(field) }
+    const error = !asked
+      ? undefined
+      : gives._tag === "Failed"
+        ? gives.error
+        : fieldError(field, gives.value === undefined ? undefined : reveal(gives.value))
+    return { ...entry, asked, gives, follows, error }
   })
 }
 
@@ -281,6 +351,8 @@ const isShown = ({ asked, error, field }: Checked): boolean =>
  * one a person changes is not, since the agent has not seen it. A field
  * nobody may change, one only the block's view sets that an agent sends,
  * or one the form lacks, keeps its value, and is rejected with the reason.
+ * A value that is a field's linked default as written puts the link back,
+ * as a Reset does; any other is the value, `{{ }}` and all.
  */
 export function enter(
   form: Form,
@@ -382,16 +454,16 @@ export const fieldErrors = (form: Form): ReadonlyArray<readonly [string, string]
  * value (#489); otherwise `ready`. Nothing is `""`, or no entry at a map's
  * key. A default, `""` included, lets the field itself stay `""`, as
  * today's app has it, but not a key in it. A field with an error holds the
- * block already, as the form's own check (`fieldErrors`), and a field its
- * `showWhen` hides is not asked for: it gives its default.
+ * block already, as the form's own check, and a field its `showWhen` hides
+ * is not asked for: it gives its default.
  */
 export function inputIn(form: Form, input: string): "absent" | "empty" | "ready" {
   const [name, ...keys] = input.split(".")
   const checked = check(form).find(({ field }) => field.name === name)
   if (checked === undefined) return "absent"
-  const { asked, error, field } = checked
-  if (!asked || error !== undefined) return "ready"
-  const value = valueAt(revealed(checked) ?? emptyOf(field), keys)
+  const { asked, error, field, gives } = checked
+  if (!asked || error !== undefined || gives._tag !== "Ready") return "ready"
+  const value = valueAt(gives.value === undefined ? emptyOf(field) : reveal(gives.value), keys)
   const mayBeEmpty = keys.length === 0 && field.default !== undefined
   return value === undefined || (value === "" && !mayBeEmpty) ? "empty" : "ready"
 }
@@ -410,7 +482,7 @@ export const unreviewedOf = (form: Form): ReadonlyArray<string> =>
 export const fieldViews = (form: Form): ReadonlyArray<FieldView> =>
   check(form)
     .filter(isShown)
-    .map(({ field, description, value, reviewed, error }) => ({
+    .map(({ field, description, value, reviewed, error, follows, gives }) => ({
       name: field.name,
       type: field.type,
       description,
@@ -434,69 +506,67 @@ export const fieldViews = (form: Form): ReadonlyArray<FieldView> =>
       ...(error === undefined ? {} : { error }),
       validations: field.validations,
       reviewed: reviewed || needsNoReview(field),
+      ...(follows && gives._tag === "Ready" && gives.value !== undefined
+        ? { resolvedValue: visible(gives.value) }
+        : {}),
       unresolved: [],
     }))
 
 /**
- * What a block that reads the form gets of a field: what it holds. A field
- * its `showWhen` hides gives its default, not what was entered before it was
- * hidden. A field with an error gives what an empty one does, so the form
- * publishes only valid values: a reader's run waits for a form without
- * errors anyway, so only a reader's instruction ever meets one.
+ * What a block that reads the form gets of a field: what it holds, or what
+ * its linked default comes to. A field its `showWhen` hides gives its
+ * default, not what was entered before it was hidden. A field with an
+ * error gives what an empty one does, so the form publishes only valid
+ * values: a reader's run waits for a form without errors anyway, so only a
+ * reader's instruction ever meets one. It is held sensitive when its field
+ * is, or a value its linked default read is.
  */
-const givenOf = (checked: Checked): FieldValue => heldBy(checked) ?? emptyOf(checked.field)
+const givenOf = (checked: Checked): Held<FieldValue> =>
+  heldBy(checked) ?? hold(checked.field.sensitive, emptyOf(checked.field))
 
 /** What `givenOf` gives of a field that holds a value, or undefined for one a reader gets empty. */
-const heldBy = (checked: Checked): FieldValue | undefined =>
-  !checked.asked
-    ? startOf(checked.field)
-    : checked.error === undefined
-      ? revealed(checked)
-      : undefined
+const heldBy = ({ asked, error, gives }: Checked): Held<FieldValue> | undefined =>
+  gives._tag !== "Ready" || (asked && error !== undefined) ? undefined : gives.value
 
 /** The values a block that reads the form gets (`givenOf`), each redacted, a sensitive one or not. */
 export const valuesOf = (form: Form): TaskValues =>
-  new Map(check(form).map((checked) => [checked.field.name, Redacted.make(givenOf(checked))]))
-
-/** The values `valuesOf` gives, each held sensitive when its field is, for the engine's fill. */
-export const heldValuesOf = (form: Form): ReadonlyMap<string, Held<FieldValue>> =>
   new Map(
-    check(form).map((checked) => [
-      checked.field.name,
-      hold(checked.field.sensitive, givenOf(checked)),
-    ]),
+    check(form).map((checked) => [checked.field.name, Redacted.make(reveal(givenOf(checked)))]),
   )
+
+/** The values `valuesOf` gives, each held sensitive as `givenOf` holds it, for the engine's fill. */
+export const heldValuesOf = (form: Form): ReadonlyMap<string, Held<FieldValue>> =>
+  new Map(check(form).map((checked) => [checked.field.name, givenOf(checked)]))
 
 /**
  * What a view is sent of the form (`ShownView.values`): the value a reader
- * gets of each field that holds one, held sensitive when its field is. A
- * field a reader gets empty, as `givenOf` fills it, is left out.
+ * gets of each field that holds one, held as `givenOf` holds it. A field a
+ * reader gets empty, as `givenOf` fills it, is left out.
  */
 export const viewValuesOf = (form: Form): ReadonlyMap<string, Held<FieldValue>> =>
   new Map(
     check(form).flatMap((checked): Array<[string, Held<FieldValue>]> => {
       const value = heldBy(checked)
-      return value === undefined ? [] : [[checked.field.name, hold(checked.field.sensitive, value)]]
+      return value === undefined ? [] : [[checked.field.name, value]]
     }),
   )
 
 /**
  * A submitted form's outputs: each declared output is the value of the field
- * it names, as text, as `valuesOf` gives it to a task, and sensitive when the
- * field is. The session refuses a form whose output names a field it does not
- * have when it opens, so each declared output is here.
+ * it names, as text, as `valuesOf` gives it to a task, and held sensitive as
+ * `givenOf` holds it. The session refuses a form whose output names a field
+ * it does not have when it opens, so each declared output is here.
  */
 export function outputsOf(
   form: Form,
   declared: FormOutputDecls,
 ): ReadonlyMap<string, Held<string>> {
-  const values = valuesOf(form)
+  const values = heldValuesOf(form)
   return new Map(
     Object.entries(declared).flatMap(([output, { field: name }]): Array<[string, Held<string>]> => {
-      const entry = form.find(({ field }) => field.name === name)
       const value = values.get(name)
-      if (entry === undefined || value === undefined) return []
-      return [[output, hold(entry.field.sensitive, templateText(Redacted.value(value)))]]
+      if (value === undefined) return []
+      return [[output, hold(value.sensitive, templateText(reveal(value)))]]
     }),
   )
 }
