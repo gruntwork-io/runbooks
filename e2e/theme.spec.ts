@@ -5,13 +5,21 @@
  * light, or for system, dark while its `prefers-color-scheme` matches dark
  * (packages/app-renderer/src/system/colorScheme.ts).
  *
- * The old app's electron/e2e/theme.spec.ts picks the theme from the
- * Header's Menu, which the command palette package builds, and reads it
- * back from the window's localStorage and main's theme.json. The rebuilt
- * window keeps nothing, and the theme is a setting: its two tests are
- * ported once the Header's Menu has the theme's items, with a
- * behaviour-change patch for where the choice is kept. Until then these
- * tests set the theme as the settings file holds it.
+ * The old app's electron/e2e/theme.spec.ts has two tests, ported here
+ * ("from the Header menu"): Dark picked from the Header menu draws dark,
+ * across a reload, and Light after; and main's native theme is Dark at
+ * the next launch. No ruling changes what they test, so they have no
+ * behaviour-change patch. What differs:
+ *
+ * - The old spec read the choice back from the window's localStorage and
+ *   main's theme.json. The rebuilt window keeps nothing: the theme is a
+ *   setting, in the settings file the engine keeps, so the tests read it
+ *   there, and main's native theme follows it as it changes.
+ * - The window starts in a light color scheme, so Dark draws a change on
+ *   an OS whose colors are dark too.
+ * - The app launches through fixtures.ts.
+ *
+ * The other tests set the theme as the settings file holds it.
  *
  * Runs against the build in app-out/: `just app-build` builds it first.
  */
@@ -19,10 +27,68 @@ import fs from "node:fs"
 import path from "node:path"
 import type { Page } from "@playwright/test"
 import { readFromMain } from "../electron/e2e/main-process.ts"
-import { expect, test } from "./fixtures.ts"
+import { expect, type Launched, test } from "./fixtures.ts"
 
 const isDark = (page: Page) =>
   page.evaluate(() => document.documentElement.classList.contains("dark"))
+
+/** The theme the settings file in `userDataDir` holds: none before the engine writes it. */
+const savedTheme = (userDataDir: string): unknown => {
+  const file = path.join(userDataDir, "settings.json")
+  return fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, "utf8")).settings?.theme : undefined
+}
+
+const nativeThemeOf = (app: Launched["app"]) =>
+  readFromMain(app, ({ nativeTheme }) => nativeTheme.themeSource, undefined)
+
+/** Picks `theme` from the Header menu's Theme items. */
+async function pickTheme(page: Page, theme: "Light" | "Dark") {
+  await page.getByRole("button", { name: "Menu" }).click()
+  await page.getByRole("menuitemradio", { name: theme }).click()
+}
+
+test.describe("The theme from the Header menu", () => {
+  test("Dark draws dark, is kept in the settings file and main's native theme across a reload, and Light draws light", async ({
+    launch,
+    userDataDir,
+  }) => {
+    const { app, page } = await launch()
+    await page.emulateMedia({ colorScheme: "light" })
+    await expect.poll(() => isDark(page)).toBe(false)
+
+    await pickTheme(page, "Dark")
+    await expect.poll(() => isDark(page)).toBe(true)
+    await expect.poll(() => savedTheme(userDataDir)).toBe("dark")
+    await expect.poll(() => nativeThemeOf(app)).toBe("dark")
+
+    // A reload draws dark again, from the setting.
+    await page.reload()
+    await expect(page.getByRole("banner").locator(".app-title")).toHaveText("Runbooks")
+    await expect.poll(() => isDark(page)).toBe(true)
+
+    await pickTheme(page, "Light")
+    await expect.poll(() => isDark(page)).toBe(false)
+    await expect.poll(() => savedTheme(userDataDir)).toBe("light")
+    await expect.poll(() => nativeThemeOf(app)).toBe("light")
+  })
+
+  test("Dark is main's native theme at the next launch, which draws dark", async ({
+    launch,
+    userDataDir,
+  }) => {
+    const first = await launch()
+    await first.page.emulateMedia({ colorScheme: "light" })
+    await pickTheme(first.page, "Dark")
+    await expect.poll(() => isDark(first.page)).toBe(true)
+    await expect.poll(() => savedTheme(userDataDir)).toBe("dark")
+    await first.app.close()
+
+    // The same user data folder: main reads the setting before it makes the window.
+    const second = await launch()
+    expect(await nativeThemeOf(second.app)).toBe("dark")
+    await expect.poll(() => isDark(second.page)).toBe(true)
+  })
+})
 
 test.describe("The theme", () => {
   test("a dark theme in the settings: the window draws dark from launch, and so does main's native theme", async ({
