@@ -330,6 +330,30 @@ describe("registryProblems", () => {
     ])
   })
 
+  it("names a display that keeps a prop as written and draws it as markdown", () => {
+    const snippet = defineDisplay({
+      name: "Snippet",
+      since: "0.31.0",
+      class: "display",
+      props: Schema.Struct({ title: Schema.String, text: Schema.String }),
+      children: none,
+      references: {},
+      runbookFiles: () => [],
+      provides: [],
+      effects: [],
+      markdown: ["title"],
+      asWritten: ["text"],
+      preview: (p) => ({ file: "snippet.txt", template: p.text }),
+    })
+    const broken = {
+      Snippet: snippet,
+      Both: { ...snippet, name: "Both", markdown: ["title", "text"] },
+    } satisfies Registry
+    expect(registryProblems(broken)).toEqual([
+      "Both: keeps text as written (asWritten), but draws it filled (markdown): name it in one",
+    ])
+  })
+
   it("names a page with no markdown children, or a noun that is not lower-case words", () => {
     const part = { ...note, name: "Part", page: { noun: "part" } }
     const broken = {

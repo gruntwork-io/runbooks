@@ -219,6 +219,12 @@ function blockProblems(tag: string, block: AnyBlock): ReadonlyArray<string> {
   }
   if (block.class !== "display" && block.shown !== undefined && !isStruct(block.props))
     problems.push(`${tag}: shows props, but its props schema is no struct to pick them from`)
+  if (block.class === "display")
+    for (const prop of block.asWritten ?? [])
+      if (block.markdown?.includes(prop) === true)
+        problems.push(
+          `${tag}: keeps ${prop} as written (asWritten), but draws it filled (markdown): name it in one`,
+        )
   return problems
 }
 

@@ -654,7 +654,34 @@ export interface Preview {
  * It has no status, so nothing it reads is waited for: a reference with no
  * value yet shows as written until it has one.
  */
-export interface DisplayBlock<P> extends BlockBase<P> {
+export type DisplayBlock<P> = DisplayBase<P> & DisplayPreview<P>
+
+/**
+ * A display block's preview and the props it keeps as written. One that
+ * previews names those props, `[]` if none: a prop that holds the template
+ * it renders, filled first, would be half rendered, so the choice is the
+ * block's to make, not a default's. A prop kept as written is not one of
+ * its `markdown`, which are drawn filled (`registryProblems`).
+ */
+type DisplayPreview<P> =
+  | {
+      readonly preview?: never
+      /** The props the engine sends its view as written, never filled, each a string prop. Absent: none. */
+      readonly asWritten?: ReadonlyArray<StringPropOf<P>>
+    }
+  | {
+      /** The file it shows rendered (`Preview`). Its props' alone, so callable before trust. */
+      readonly preview: (p: P) => Preview
+      /**
+       * The props the engine sends its view as written, never filled, each a
+       * string prop: a template the block renders itself, which a fill would
+       * half render, before trust too.
+       */
+      readonly asWritten: ReadonlyArray<StringPropOf<P>>
+    }
+
+/** All a display block declares but its preview (`DisplayBlock`). */
+interface DisplayBase<P> extends BlockBase<P> {
   readonly class: "display"
   readonly provides: readonly []
   readonly effects: readonly []
@@ -664,12 +691,6 @@ export interface DisplayBlock<P> extends BlockBase<P> {
    * from the string. Every other prop shows as text. Absent: none.
    */
   readonly markdown?: ReadonlyArray<StringPropOf<P>>
-  /**
-   * The props the engine sends its view as written, never filled, each a
-   * string prop: a template the block renders itself (`preview`), which a
-   * fill would half render, before trust too. Absent: none.
-   */
-  readonly asWritten?: ReadonlyArray<StringPropOf<P>>
   /**
    * The block is a page of the runbook, as a chapter is: its markdown
    * children are the page. With two or more pages in a runbook, the window
@@ -699,8 +720,6 @@ export interface DisplayBlock<P> extends BlockBase<P> {
    * before trust. Absent: always.
    */
   readonly showWhen?: (p: P) => ShowCondition
-  /** The file it shows rendered (`Preview`). Its props' alone, so callable before trust. Absent: none. */
-  readonly preview?: (p: P) => Preview
 }
 
 /** A prop of `P` whose value, when it has one, is text. */
