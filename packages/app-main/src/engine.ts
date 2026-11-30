@@ -70,6 +70,12 @@ import {
 export interface AppEngineOptions {
   /** The app's user data folder. */
   readonly userData: string
+  /**
+   * Today's app's data folder. On the first start with no settings file,
+   * the settings store keeps what today's files there hold: the theme,
+   * the custom CA, agent access and the recent hosts (`legacySettings.ts`).
+   */
+  readonly legacySettings: string
   /** Checked against a runbook's `runbooks:` requirement. */
   readonly appVersion: string
   /** The app's process environment, read at the entry point. */
@@ -126,7 +132,11 @@ export const appEngine = (options: AppEngineOptions): Layer.Layer<EngineServed |
     stateFolders: path.join(options.userData, "v0", "sessions", "state"),
     processEnvironment: options.processEnvironment,
   }).pipe(
-    Layer.provide(SettingsStore.layer.pipe(Layer.provide(nodeSettingsFile(options.userData)))),
+    Layer.provide(
+      SettingsStore.importing(options.legacySettings).pipe(
+        Layer.provide(Layer.mergeAll(nodeSettingsFile(options.userData), NodeFileSystemLive)),
+      ),
+    ),
     Layer.provide(credentialProviders(options.fakeCredentials)),
     Layer.provide(
       SessionStore.layer.pipe(

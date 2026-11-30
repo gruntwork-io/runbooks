@@ -15,6 +15,8 @@
  *
  * Runs against the build in app-out/: `just app-build` builds it first.
  */
+import fs from "node:fs"
+import path from "node:path"
 import type { Page } from "@playwright/test"
 import { readFromMain } from "../electron/e2e/main-process.ts"
 import { expect, test } from "./fixtures.ts"
@@ -45,6 +47,21 @@ test.describe("The theme", () => {
       "light",
     )
     await expect.poll(() => isDark(page)).toBe(false)
+  })
+
+  test("today's app's theme.json, with no settings file yet: the first launch draws its theme and keeps it in the settings", async ({
+    launch,
+    userDataDir,
+  }) => {
+    // `--user-data-dir` names today's app's folder as well as the rebuilt one's.
+    fs.writeFileSync(path.join(userDataDir, "theme.json"), JSON.stringify({ theme: "dark" }))
+    const { app, page } = await launch()
+    expect(await readFromMain(app, ({ nativeTheme }) => nativeTheme.themeSource, undefined)).toBe(
+      "dark",
+    )
+    await expect.poll(() => isDark(page)).toBe(true)
+    const saved = JSON.parse(fs.readFileSync(path.join(userDataDir, "settings.json"), "utf8"))
+    expect(saved).toMatchObject({ settings: { theme: "dark" } })
   })
 
   test("the system theme follows the OS's color scheme", async ({ launch }) => {

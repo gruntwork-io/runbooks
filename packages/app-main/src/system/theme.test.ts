@@ -48,6 +48,7 @@ describe("the app's theme", () => {
               worker: "/app/main/wasmWorker.js",
             },
             userData: path.join(folder, "user data"),
+            legacySettings: path.join(folder, "user data"),
             appVersion: "0.31.0",
             processEnvironment: { PATH: process.env["PATH"] ?? "/usr/bin:/bin" },
             fakeCredentials: false,

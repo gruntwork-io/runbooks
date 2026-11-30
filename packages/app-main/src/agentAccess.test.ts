@@ -115,6 +115,7 @@ const withApp = (
             worker: "/app/main/wasmWorker.js",
           },
           userData: userData(),
+          legacySettings: userData(),
           appVersion: "0.31.0",
           processEnvironment: { PATH: process.env["PATH"] ?? "/usr/bin:/bin" },
           fakeCredentials: false,
