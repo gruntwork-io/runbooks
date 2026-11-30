@@ -1,5 +1,5 @@
 import { describe, expect, it } from "bun:test"
-import { Cause, DateTime, Effect, Exit, Logger, Option, Schema } from "effect"
+import { DateTime, Effect, Logger, Option, Schema } from "effect"
 import { TestClock } from "effect/testing"
 import { BlockId, TaskFailed } from "@runbooks/blocks-core/contract"
 import { ContentHash, type RunbookDocument } from "../document/document.ts"
@@ -15,7 +15,7 @@ import {
 } from "../test-utils/TestSessionDatabase.ts"
 import { testSessionStore } from "../test-utils/TestSessionStore.ts"
 import { TOY_REGISTRY } from "../test-utils/toyRegistry.ts"
-import { GeneratedHash, SessionId } from "./protocol.ts"
+import { GeneratedHash, SessionId, SessionsUnreadable } from "./protocol.ts"
 import {
   MAX_EXPIRED_PER_START,
   MAX_KEPT_SESSIONS,
@@ -28,7 +28,6 @@ import {
   MAX_SESSION_AGE_MILLIS,
   fileHashesOf,
   type LatestSession,
-  orDieUnanswered,
   resumeOf,
   SAVED_SESSION_VERSION,
   SEQUENCE_RESERVE,
@@ -41,6 +40,7 @@ import {
   type SavedSession,
   reviewedOf,
   SessionStore,
+  sessionsUnreadable,
 } from "./sessionStore.ts"
 
 const RUNBOOK = "/rb/runbook.mdx"
@@ -507,23 +507,15 @@ describe("the saved sessions", () => {
     ])
   })
 
-  it("says what the database could not do, and why, as the defect a command passes on", async () => {
-    const exit = await Effect.runPromise(
-      Effect.exit(
-        orDieUnanswered(
-          Effect.fail(
-            new SessionDatabaseError({
-              action: "list the sessions",
-              cause: new Error("disk I/O error"),
-            }),
-          ),
-        ),
-      ),
+  it("says what the database could not do, and why, as the error a command passes on", () => {
+    const told = (cause: unknown) =>
+      sessionsUnreadable(new SessionDatabaseError({ action: "list the sessions", cause }))
+    expect(told(new Error("disk I/O error"))).toEqual(
+      new SessionsUnreadable({
+        message: "The session store could not list the sessions: disk I/O error",
+      }),
     )
-    expect(Exit.isFailure(exit) && Cause.hasDies(exit.cause)).toBe(true)
-    expect(Exit.isFailure(exit) && String(Cause.squash(exit.cause))).toBe(
-      "Error: The session store could not list the sessions: disk I/O error",
-    )
+    expect(told("locked").message).toBe("The session store could not list the sessions: locked")
   })
 })
 

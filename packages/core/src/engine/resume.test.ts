@@ -5,12 +5,10 @@
  */
 import { describe, expect, it } from "bun:test"
 import {
-  Cause,
   DateTime,
   Deferred,
   Duration,
   Effect,
-  Exit,
   Fiber,
   Layer,
   Option,
@@ -62,7 +60,7 @@ import { testSettingsStore } from "../test-utils/TestSettingsFile.ts"
 import { makeTestBoilerplate, makeTestGitClient } from "../test-utils/TestLayer.ts"
 import { TOY_REGISTRY } from "../test-utils/toyRegistry.ts"
 import { Engine } from "./engine.ts"
-import { Caller, type EventEnvelope, LIMITS, SessionId } from "./protocol.ts"
+import { Caller, type EventEnvelope, LIMITS, SessionId, SessionsUnreadable } from "./protocol.ts"
 import {
   MAX_SAVED_FILES_CHARS,
   MAX_SAVED_LOG_CHARS,
@@ -1809,15 +1807,13 @@ describe("the saved sessions", () => {
     expect(on.files[`/state/${row.id}/cloud/token`]).toBe("tok-SECRET")
   })
 
-  it("fails, saying why, when the database can't list or find saved sessions, and deletes nothing", async () => {
+  it("fails with SessionsUnreadable, saying why, when the database can't list or find saved sessions, and deletes nothing", async () => {
     const on = machine(FORM)
     const row = await leftAlone(on)
     const id = decodeId(row.id)
-    /** What the command's caller is told: the defect's text, or the exit when it is none. */
+    /** What the command's caller is told: its error, or its answer. */
     const told = <A, E>(command: Effect.Effect<A, E, Engine | Caller>) =>
-      Effect.map(Effect.exit(command), (exit) =>
-        Exit.isFailure(exit) && Cause.hasDies(exit.cause) ? String(Cause.squash(exit.cause)) : exit,
-      )
+      Effect.match(command, { onFailure: (error) => error, onSuccess: (answer) => ({ answer }) })
     const found = await start(
       on,
       Effect.gen(function* () {
@@ -1831,11 +1827,19 @@ describe("the saved sessions", () => {
       }),
       { trash: trashOn(on).layer },
     )
-    expect(found).toEqual({
-      listed: "Error: The session store could not recent: disk error",
-      deleted: "Error: The session store could not session: disk error",
-      resumed: "Error: The session store could not session: disk error",
+    // Each is the protocol's typed error, never none or a defect: the store's
+    // sentence in it is sessionStore.test.ts's.
+    const tagOf = (answer: object) => ("_tag" in answer ? answer._tag : answer)
+    expect({
+      listed: tagOf(found.listed),
+      deleted: tagOf(found.deleted),
+      resumed: tagOf(found.resumed),
+    }).toEqual({
+      listed: "SessionsUnreadable",
+      deleted: "SessionsUnreadable",
+      resumed: "SessionsUnreadable",
     })
+    for (const error of Object.values(found)) expect(error).toBeInstanceOf(SessionsUnreadable)
     expect(on.database.sessions().map((saved) => saved.id)).toEqual([row.id])
     expect(on.files[`/work/${row.id}/repo/main.tf`]).toBe("terraform {}")
   })
