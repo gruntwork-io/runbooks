@@ -6,7 +6,7 @@ import { FORGE_HTTP } from "./forgeHttp.ts"
 import { GitLabHttpClientLive, makeGitLabHttpClient } from "./GitLabHttpClient.ts"
 import { GitLabClient } from "@runbooks/core/services/GitLabClient"
 import { GitLabApiError } from "@runbooks/core/errors"
-import { makeFakeFetch, makeHangingFetch } from "../test-utils/FakeFetch.ts"
+import { makeFakeFetch, makeHangingFetch, makeHeldFetch, paced } from "../test-utils/FakeFetch.ts"
 
 const originalFetch = globalThis.fetch
 
@@ -200,6 +200,84 @@ describe("GitLabHttpClient bounds", () => {
     // The pages already asked for when the bound was passed: at most the five read at once.
     expect(pages).toBeGreaterThanOrEqual(needed)
     expect(pages).toBeLessThan(needed + 5)
+  })
+
+  // The human's ruling: a whole list has 2 minutes, on top of each request's 30 seconds.
+  describe("a list's FORGE_HTTP.listMillis", () => {
+    const pageNumber = (url: string) => Number(new URL(url).searchParams.get("page"))
+
+    it("fails a list it follows x-next-page through, still going after it, saying what it read", async () => {
+      const held = makeHeldFetch()
+      globalThis.fetch = held.fetch
+      // Each page is answered 20 seconds after it is asked for: page 6 is in flight at 2 minutes.
+      const error = await Effect.runPromise(
+        paced(Effect.flip(listLabels), held, {
+          stepMillis: 20_000,
+          steps: 10,
+          respond: (url) =>
+            new Response(JSON.stringify(fullPage(pageNumber(url))), {
+              headers: { "x-next-page": String(pageNumber(url) + 1) },
+            }),
+        }),
+      )
+      expect(error).toMatchObject({ _tag: "GitLabApiError", status: 0 })
+      expect(error.kind).toBeUndefined()
+      expect(error.message).toContain("more than 2 minutes")
+      expect(error.message).toContain("5 pages (500 labels)")
+      expect(error.message).toContain("the list is incomplete")
+      expect(held.signals.map((signal) => signal?.aborted)).toEqual([
+        false,
+        false,
+        false,
+        false,
+        false,
+        true,
+      ])
+    })
+
+    it("fails a list it reads pages of at once, still going after it, saying what it read", async () => {
+      const held = makeHeldFetch()
+      globalThis.fetch = held.fetch
+      // Page 1 at 20 seconds, then five at a time every 20 seconds: 21 read
+      // by 1 minute 40 seconds, and five in flight at 2 minutes.
+      const error = await Effect.runPromise(
+        paced(Effect.flip(listLabels), held, {
+          stepMillis: 20_000,
+          steps: 10,
+          inFlight: (step) => (step === 0 ? 1 : 5),
+          respond: (url) =>
+            new Response(JSON.stringify(fullPage(pageNumber(url))), {
+              headers: { "x-total-pages": String(FORGE_HTTP.maxPages) },
+            }),
+        }),
+      )
+      expect(error).toMatchObject({ _tag: "GitLabApiError", status: 0 })
+      expect(error.message).toContain("more than 2 minutes")
+      expect(error.message).toContain("21 pages (2,100 labels)")
+      expect(error.message).toContain("the list is incomplete")
+      expect(held.signals).toHaveLength(26)
+      expect(held.signals.filter((signal) => signal?.aborted)).toHaveLength(5)
+    })
+
+    it("reads a list that ends within it", async () => {
+      const held = makeHeldFetch()
+      globalThis.fetch = held.fetch
+      // Six pages of 19 seconds each: the last is read at 1 minute 54 seconds.
+      const labels = await Effect.runPromise(
+        paced(listLabels, held, {
+          stepMillis: 19_000,
+          steps: 10,
+          respond: (url) =>
+            pageNumber(url) < 6
+              ? new Response(JSON.stringify(fullPage(pageNumber(url))), {
+                  headers: { "x-next-page": String(pageNumber(url) + 1) },
+                })
+              : json([{ name: "last" }]),
+        }),
+      )
+      expect(labels).toHaveLength(501)
+      expect(labels.at(-1)).toBe("last")
+    })
   })
 })
 
@@ -840,6 +918,39 @@ describe("GitLabHttpClient — repository browser", () => {
     expect(pages).toEqual([1, 2, 3])
     expect(result).toMatchObject({ truncated: false })
     expect(result.projects).toHaveLength(205)
+  })
+
+  // A list cut by time is not the most recently active projects: read at
+  // once, the pages it has need not be the first ones. It fails as any list does.
+  it("fails a namespace's projects still listing after FORGE_HTTP.listMillis, rather than calling them truncated", async () => {
+    const held = makeHeldFetch()
+    globalThis.fetch = held.fetch
+    // Each page is answered 25 seconds after it is asked for: page 5 is in flight at 2 minutes.
+    const error = await Effect.runPromise(
+      paced(
+        Effect.flip(
+          Effect.gen(function* () {
+            return yield* (yield* GitLabClient).listProjects("glpat-abc", { id: 10, kind: "group" })
+          }).pipe(Effect.provide(GitLabHttpClientLive)),
+        ),
+        held,
+        {
+          stepMillis: 25_000,
+          steps: 10,
+          respond: (url) => {
+            const page = Number(new URL(url).searchParams.get("page"))
+            return paged(
+              Array.from({ length: 100 }, (_, i) => rawProject(page * 1000 + i, `a/p${page}-${i}`)),
+              { "x-next-page": String(page + 1) },
+            )
+          },
+        },
+      ),
+    )
+    expect(error).toMatchObject({ _tag: "GitLabApiError", status: 0 })
+    expect(error.message).toContain("more than 2 minutes")
+    expect(error.message).toContain("4 pages (400 projects)")
+    expect(error.message).toContain("the list is incomplete")
   })
 
   it("refuses a namespace id that is not a number, without a request", async () => {

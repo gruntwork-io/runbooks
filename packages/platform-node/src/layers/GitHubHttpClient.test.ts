@@ -4,7 +4,7 @@ import { TestClock } from "effect/testing"
 import { ERROR_TEXT_BOUNDS } from "@runbooks/core/services/ProcessSpawner"
 import { FORGE_HTTP } from "./forgeHttp.ts"
 import { GitHubHttpClientLive, makeGitHubHttpClient } from "./GitHubHttpClient.ts"
-import { makeHangingFetch } from "../test-utils/FakeFetch.ts"
+import { makeHangingFetch, makeHeldFetch, paced } from "../test-utils/FakeFetch.ts"
 import { GitHubClient, type GitHubClientShape } from "@runbooks/core/services/GitHubClient"
 import type { PullRequestParams } from "@runbooks/core/services/ForgeClient"
 import { GitHubApiError } from "@runbooks/core/errors"
@@ -212,6 +212,81 @@ describe("GitHubHttpClient bounds", () => {
       message: `GitHub listed more than 64 MiB of labels.`,
     })
     expect(pages).toBe(needed)
+  })
+
+  // The human's ruling: a whole list has 2 minutes, on top of each request's 30 seconds.
+  describe("a list's FORGE_HTTP.listMillis", () => {
+    const fullPage = (page: number) =>
+      Array.from({ length: 100 }, (_, i) => ({ name: `label-${page}-${i}` }))
+    const pageNumber = (url: string) => Number(new URL(url).searchParams.get("page"))
+
+    it("fails a list still going after it, saying what it read, and cancels its request in flight", async () => {
+      const held = makeHeldFetch()
+      globalThis.fetch = held.fetch
+      // Each page is answered 20 seconds after it is asked for: page 6 is in flight at 2 minutes.
+      const error = await Effect.runPromise(
+        paced(Effect.flip(withClient(listLabels)), held, {
+          stepMillis: 20_000,
+          steps: 10,
+          respond: (url) => json(fullPage(pageNumber(url))),
+        }),
+      )
+      expect(error).toMatchObject({ _tag: "GitHubApiError", status: 0 })
+      expect(error.kind).toBeUndefined()
+      expect(error.message).toContain("more than 2 minutes")
+      expect(error.message).toContain("5 pages (500 labels)")
+      expect(error.message).toContain("the list is incomplete")
+      expect(held.signals.map((signal) => signal?.aborted)).toEqual([
+        false,
+        false,
+        false,
+        false,
+        false,
+        true,
+      ])
+    })
+
+    it("reads a list that ends within it", async () => {
+      const held = makeHeldFetch()
+      globalThis.fetch = held.fetch
+      // Six pages of 19 seconds each: the last is read at 1 minute 54 seconds.
+      const labels = await Effect.runPromise(
+        paced(withClient(listLabels), held, {
+          stepMillis: 19_000,
+          steps: 10,
+          respond: (url) =>
+            json(pageNumber(url) < 6 ? fullPage(pageNumber(url)) : [{ name: "last" }]),
+        }),
+      )
+      expect(labels).toHaveLength(501)
+      expect(labels.at(-1)).toBe("last")
+    })
+
+    it("leaves each of a list's requests FORGE_HTTP.requestMillis", async () => {
+      globalThis.fetch = makeHangingFetch().fetch
+      const error = await Effect.runPromise(
+        Effect.gen(function* () {
+          const call = yield* Effect.forkChild(Effect.flip(withClient(listLabels)), {
+            startImmediately: true,
+          })
+          yield* TestClock.adjust(FORGE_HTTP.requestMillis)
+          return yield* Fiber.join(call)
+        }).pipe(Effect.provide(TestClock.layer())),
+      )
+      expect(error).toMatchObject({
+        status: 0,
+        kind: "network",
+        message: "GitHub did not answer within 30 seconds.",
+      })
+    })
+
+    it("gives up a list's request when the call is interrupted", async () => {
+      const hanging = makeHangingFetch()
+      globalThis.fetch = hanging.fetch
+      const result = await Effect.runPromise(withClient(Effect.timeoutOption(listLabels, 20)))
+      expect(result).toEqual(Option.none())
+      expect(hanging.signals.map((signal) => signal?.aborted)).toEqual([true])
+    })
   })
 })
 

@@ -151,7 +151,8 @@ const PER_PAGE = 100
 
 /**
  * Every page of a list of `what`, up to `FORGE_HTTP.maxPages` and
- * `FORGE_HTTP.maxListBytes`: a list with more fails.
+ * `FORGE_HTTP.maxListBytes`, read within `FORGE_HTTP.listMillis`: a list
+ * with more, or slower, fails.
  */
 const paginateAll = <A>(
   baseUrl: string,
