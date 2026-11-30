@@ -43,6 +43,7 @@ import {
   Array as Arr,
   Cause,
   Clock,
+  Context,
   DateTime,
   Effect,
   Equal,
@@ -1504,6 +1505,22 @@ export interface Session {
   readonly closing: () => boolean
 }
 
+/**
+ * What a session says of the work its synchronous passes do: each block
+ * status it decides (`decided`), and each form's fields or block's outputs
+ * a read of forms' sources reads (`read`). By default nobody hears it. A test
+ * counts it to bound how that work grows with a runbook's length, which a
+ * clock bounds only on a machine with nothing else to do.
+ */
+export interface SessionWork {
+  readonly decided: () => void
+  readonly read: () => void
+}
+
+export const SessionWork = Context.Reference<SessionWork>("runbooks/engine/SessionWork", {
+  defaultValue: () => ({ decided: () => {}, read: () => {} }),
+})
+
 export const makeSession = Effect.fnUntraced(function* (options: {
   readonly id: SessionId
   /** The runbook, as loaded. */
@@ -1552,6 +1569,7 @@ export const makeSession = Effect.fnUntraced(function* (options: {
   const { id, roots, baseEnvironment, saver, registry, appVersion } = options
   const resume = Option.getOrUndefined(options.resume)
   const previousFinished = Option.getOrUndefined(options.previousFinished)
+  const tally = yield* SessionWork
   const opening = yield* readBlocks(options.runbook.document, registry, options.runbook.texts)
   // What the session holds of its runbook: what it opened, until it reloads (`reload`).
   let document = opening.document
@@ -2211,6 +2229,7 @@ export const makeSession = Effect.fnUntraced(function* (options: {
       return work({
         values: (at) => {
           if (!values.has(at)) {
+            tally.read()
             const form = formAt(at)
             values.set(
               at,
@@ -2220,7 +2239,10 @@ export const makeSession = Effect.fnUntraced(function* (options: {
           return values.get(at)
         },
         outputs: (slot) => {
-          if (!outputs.has(slot.index)) outputs.set(slot.index, outputsAsRead(slot, formAt))
+          if (!outputs.has(slot.index)) {
+            tally.read()
+            outputs.set(slot.index, outputsAsRead(slot, formAt))
+          }
           return outputs.get(slot.index)
         },
       })
@@ -2581,6 +2603,7 @@ export const makeSession = Effect.fnUntraced(function* (options: {
     })
 
   const decideStatus = (slot: Slot): BlockStatus | undefined => {
+    tally.decided()
     switch (slot.node.class) {
       case "display":
         return undefined
