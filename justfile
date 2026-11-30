@@ -361,6 +361,12 @@ gate-toy-block-count:
 gate-toy-block *flags: fetch-boilerplate
     mise x bun -- bun baseline/gate/toyBlock.ts run {{flags}}
 
+# Check that each entry that runs blocks picks the real credential providers
+# and loads the fake ones only behind a guard (baseline/gate/fakes.ts).
+# Exits 1, naming each entry and the imports to the file, while one does not.
+gate-fakes:
+    mise x bun -- bun baseline/gate/fakes.ts
+
 # Run docs tests (spellcheck + link check). --frozen-lockfile, like every other
 # CI install: a docs/package.json change that docs/bun.lock doesn't record (a
 # Dependabot bump edits only package.json) fails here instead of CI silently

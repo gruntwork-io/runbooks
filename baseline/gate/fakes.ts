@@ -1,0 +1,281 @@
+/**
+ * The baseline gate's fakes: "no block runs against the fake credential
+ * provider" (the rebuild's finish line), and each block signs in against
+ * the real ones instead:
+ *
+ *   just gate-fakes   (bun baseline/gate/fakes.ts)
+ *
+ * For each entry that runs blocks (`ENTRIES`: the `runbooks` CLI and the
+ * app's main process), it follows what the entry loads at run time
+ * (scripts/import-graph.ts) and fails, naming the entry and the imports
+ * from it, while:
+ *
+ * - a file it loads imports a fake (`fakesIn`) itself, unless it is a fake
+ *   or GUARDED names it, with the guard that keeps the fake out of a
+ *   shipped run and the test case whose assertion proves it;
+ * - no file it loads, but the fakes, picks the real providers (`REAL`);
+ * - a file it loads has an `import()` of a module chosen at run time,
+ *   which the graph can't follow, unless COMPUTED names it with what it
+ *   loads (the lint no-computed-import already refuses a template
+ *   literal in every package, and any computed one in the core and the
+ *   blocks);
+ * - GUARDED or COMPUTED names a file no entry loads as it says, or a
+ *   proof whose test case no longer asserts it.
+ */
+import { readFileSync } from "node:fs"
+import path from "node:path"
+import { importGraph, readsAsCode } from "../../scripts/import-graph.ts"
+
+const ROOT = path.resolve(import.meta.dir, "../..")
+
+/** The entries that run blocks: the `runbooks` CLI's, and the app's main process. */
+export const ENTRIES = ["packages/cli/src/main.ts", "packages/app-main/src/main.ts"] as const
+
+/** The fake credential provider: its core, the blocks' scripts for it, and each block's script. */
+export const fakesIn = (root: string): ReadonlyArray<string> => [
+  "packages/core/src/credential/fake.ts",
+  "blocks/fakes.ts",
+  ...[...new Bun.Glob("blocks/*/fake.ts").scanSync({ cwd: root })].sort(),
+]
+
+/** The real credential providers: the plugin transport's, which runs each provider's binary. */
+export const REAL = {
+  module: "packages/core/src/credential/plugin.ts",
+  name: "pluginCredentialProviders",
+} as const
+
+/** A test case, and an assertion in it, by its text. */
+export interface Proof {
+  readonly file: string
+  readonly test: string
+  readonly asserts: string
+}
+
+/** A file that imports a fake and picks it only behind `guard`, which `proof` shows. */
+export interface Guard {
+  readonly guard: string
+  readonly proof: Proof
+  readonly why: string
+}
+
+export const GUARDED: Readonly<Record<string, Guard>> = {
+  "packages/app-main/src/engine.ts": {
+    guard: "fakeCredentialsOn",
+    proof: {
+      file: "packages/app-main/src/engine.test.ts",
+      test: "signs credential blocks in against the fakes only unpackaged, when RUNBOOKS_FAKE_CREDENTIALS=1 asks",
+      asserts: "expect(fakeCredentialsOn(true, on)).toBe(false)",
+    },
+    why: "the dev mode (#733): only an app that is not packaged, with RUNBOOKS_FAKE_CREDENTIALS=1",
+  },
+}
+
+/** The files whose `import()` names a module chosen at run time, and what each loads. */
+export const COMPUTED: Readonly<Record<string, string>> = {
+  "packages/platform-node/src/layers/wasmLoad.ts":
+    "the vendored boilerplate's wasm_exec.js, found beside its WASM",
+}
+
+/** A file an entry loads that imports a fake itself, and the imports from the entry to it. */
+export interface Importer {
+  readonly entry: string
+  readonly importer: string
+  readonly fakes: ReadonlyArray<string>
+  readonly via: ReadonlyArray<string>
+}
+
+/**
+ * The files `entry` loads at run time, each with its text and the imports
+ * from the entry to it.
+ */
+function loadedBy(root: string, entry: string) {
+  return importGraph(root, entry).files.map(({ name, via }) => ({
+    name,
+    via,
+    text: readFileSync(path.join(root, name), "utf8"),
+  }))
+}
+
+/** Of `modules`, those `file` imports itself, not through another file. */
+const importedBy = (root: string, file: string, modules: ReadonlyArray<string>) =>
+  importGraph(root, file)
+    .files.filter(({ name, via }) => via.length === 1 && modules.includes(name))
+    .map(({ name }) => name)
+
+/**
+ * The files `entry` loads at run time, but the fakes, that import one of
+ * `fakes` themselves. A type-only import loads nothing, so is not one. Only
+ * a file whose text says "fake" is followed: an import of a fake names it.
+ */
+export function importersOf(
+  root: string,
+  entry: string,
+  fakes: ReadonlyArray<string>,
+): ReadonlyArray<Importer> {
+  return loadedBy(root, entry)
+    .filter(({ name, text }) => !fakes.includes(name) && /fake/iu.test(text))
+    .flatMap(({ name, via }) => {
+      const direct = importedBy(root, name, fakes)
+      return direct.length === 0 ? [] : [{ entry, importer: name, fakes: direct, via }]
+    })
+}
+
+/**
+ * The files `entry` loads at run time, but the fakes, that import
+ * `real.module` themselves and name `real.name`: where the entry picks the
+ * real providers.
+ */
+export function realPickersOf(
+  root: string,
+  entry: string,
+  fakes: ReadonlyArray<string>,
+  real: { readonly module: string; readonly name: string } = REAL,
+): ReadonlyArray<string> {
+  const names = new RegExp(`\\b${real.name}\\b`, "u")
+  return loadedBy(root, entry)
+    .filter(
+      ({ name, text }) =>
+        name !== real.module &&
+        !fakes.includes(name) &&
+        names.test(text) &&
+        importedBy(root, name, [real.module]).length > 0,
+    )
+    .map(({ name }) => name)
+}
+
+/** A macro import's attribute: Bun's transpiler would run the macro, so it is read as a plain import. */
+const MACRO = /\s+with\s*\{\s*type:\s*["']macro["']\s*\}/gu
+
+/**
+ * The arguments of `text`'s `import()`s that are not a plain string: a
+ * module chosen at run time. The file is transpiled first, so a comment or
+ * a type is not read as one.
+ */
+export function computedImports(text: string, loader: "ts" | "tsx"): ReadonlyArray<string> {
+  const code = new Bun.Transpiler({ loader }).transformSync(text.replace(MACRO, ""))
+  return [...code.matchAll(/\bimport\(\s*([^)]*)\)/gu)]
+    .map(([, argument = ""]) => argument.trim())
+    .filter((argument) => !/^(["'])[^"'`$]*\1$/u.test(argument))
+}
+
+/** The computed `import()`s of each code file `entry` loads, by file (`readsAsCode`). */
+export function computedIn(
+  root: string,
+  entry: string,
+): Readonly<Record<string, ReadonlyArray<string>>> {
+  return Object.fromEntries(
+    loadedBy(root, entry).flatMap(({ name, text }) => {
+      if (!readsAsCode(name)) return []
+      const found = computedImports(text, name.endsWith(".tsx") ? "tsx" : "ts")
+      return found.length === 0 ? [] : [[name, found]]
+    }),
+  )
+}
+
+/** The text of the test case `name` in `source`: from its line to the next case or the suite's end. */
+export function testCaseIn(source: string, name: string): string | undefined {
+  const start = [`it("${name}"`, `test("${name}"`]
+    .map((opening) => source.indexOf(opening))
+    .find((at) => at >= 0)
+  if (start === undefined) return undefined
+  const rest = source.slice(start + 1)
+  const end = rest.search(/\n\s*(?:it|test|describe)\(|\n\}\)/u)
+  return end < 0 ? rest : rest.slice(0, end)
+}
+
+/** Whether the proof's test case is in its file and asserts what it says. */
+export const proofHolds = (proof: Proof, textOf: (file: string) => string): boolean =>
+  testCaseIn(textOf(proof.file), proof.test)?.includes(proof.asserts) === true
+
+/** What the gate finds, over every entry. */
+export interface Verdict {
+  readonly unguarded: ReadonlyArray<Importer>
+  /** GUARDED files no entry loads a fake through, or whose proof no longer holds. */
+  readonly staleGuards: ReadonlyArray<string>
+  /** Entries that pick no real provider. */
+  readonly noReal: ReadonlyArray<string>
+  /** Computed `import()`s COMPUTED does not name, as "file: argument". */
+  readonly computed: ReadonlyArray<string>
+  /** COMPUTED files no entry loads with a computed `import()`. */
+  readonly staleComputed: ReadonlyArray<string>
+}
+
+export function verdictOf(
+  found: {
+    readonly importers: ReadonlyArray<Importer>
+    readonly real: Readonly<Record<string, ReadonlyArray<string>>>
+    readonly computed: Readonly<Record<string, ReadonlyArray<string>>>
+  },
+  allowed: {
+    readonly guarded: Readonly<Record<string, Guard>>
+    readonly computed: Readonly<Record<string, string>>
+  },
+  textOf: (file: string) => string,
+): Verdict {
+  return {
+    unguarded: found.importers.filter(({ importer }) => !Object.hasOwn(allowed.guarded, importer)),
+    staleGuards: Object.entries(allowed.guarded)
+      .filter(
+        ([file, { proof }]) =>
+          !found.importers.some(({ importer }) => importer === file) || !proofHolds(proof, textOf),
+      )
+      .map(([file]) => file),
+    noReal: Object.entries(found.real)
+      .filter(([, pickers]) => pickers.length === 0)
+      .map(([entry]) => entry),
+    computed: Object.entries(found.computed)
+      .filter(([file]) => !Object.hasOwn(allowed.computed, file))
+      .flatMap(([file, argument]) => argument.map((one) => `${file}: import(${one})`)),
+    staleComputed: Object.keys(allowed.computed).filter(
+      (file) => !Object.hasOwn(found.computed, file),
+    ),
+  }
+}
+
+const chainOf = ({ via, importer }: Importer) => [...via, importer].join(" > ")
+const count = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`
+
+function main(): number {
+  const fakes = fakesIn(ROOT)
+  const textOf = (file: string) => readFileSync(path.join(ROOT, file), "utf8")
+  const found = {
+    importers: ENTRIES.flatMap((entry) => importersOf(ROOT, entry, fakes)),
+    real: Object.fromEntries(ENTRIES.map((entry) => [entry, realPickersOf(ROOT, entry, fakes)])),
+    computed: Object.assign({}, ...ENTRIES.map((entry) => computedIn(ROOT, entry))),
+  }
+  const verdict = verdictOf(found, { guarded: GUARDED, computed: COMPUTED }, textOf)
+  for (const importer of found.importers) {
+    const guard = GUARDED[importer.importer]
+    console.log(
+      guard === undefined
+        ? `UNGUARDED ${importer.entry} loads ${importer.fakes.join(", ")} through ${chainOf(importer)}`
+        : `GUARDED ${importer.entry} loads ${importer.fakes.join(", ")} through ${chainOf(importer)}, behind ${guard.guard}: ${guard.why} (${guard.proof.file}: ${guard.proof.asserts})`,
+    )
+  }
+  for (const [entry, pickers] of Object.entries(found.real))
+    console.log(
+      pickers.length === 0
+        ? `NO REAL PROVIDERS ${entry}: no file it loads, but the fakes, picks ${REAL.name} (${REAL.module})`
+        : `REAL ${entry} picks ${REAL.name} in ${pickers.join(", ")}`,
+    )
+  for (const line of verdict.computed)
+    console.log(`COMPUTED IMPORT ${line}: the import graph can't follow it`)
+  for (const file of verdict.staleGuards)
+    console.log(
+      `STALE GUARD ${file}: no entry loads a fake through it, or its proof no longer holds`,
+    )
+  for (const file of verdict.staleComputed)
+    console.log(`STALE COMPUTED ${file}: no entry loads it with a computed import()`)
+  const failures =
+    verdict.unguarded.length +
+    verdict.staleGuards.length +
+    verdict.noReal.length +
+    verdict.computed.length +
+    verdict.staleComputed.length
+  console.log(
+    `${ENTRIES.length} entries that run blocks: ${count(new Set(verdict.unguarded.map(({ entry }) => entry)).size, "loads", "load")} a fake past no guard, ${count(verdict.noReal.length, "picks", "pick")} no real provider; ${failures} failures in all.`,
+  )
+  return failures === 0 ? 0 : 1
+}
+
+if (import.meta.main) process.exitCode = main()
