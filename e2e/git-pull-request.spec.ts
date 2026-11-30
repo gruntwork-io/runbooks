@@ -10,8 +10,8 @@
  *   (`pushInsteadOf` to an ssh URL, and GIT_SSH_COMMAND a script that runs
  *   the git ssh would run there), as GitCliClient.push refuses a push to a
  *   repository on this machine;
- * - GitHub's API is an HTTPS server in this process, on localhost, with the
- *   committed test CA's certificate, which the app trusts through
+ * - GitHub's API is an HTTPS server in this process, on 127.0.0.1 only,
+ *   with the committed test CA's certificate, which the app trusts through
  *   NODE_EXTRA_CA_CERTS. It records each request, so the test sees what
  *   was sent and with which token.
  *
@@ -49,7 +49,7 @@ interface Received {
  */
 const TLS_FIXTURES = path.join(import.meta.dirname, "..", "test", "fixtures", "tls")
 
-/** GitHub's API, on localhost with the test CA's certificate, until `close`. */
+/** GitHub's API, on 127.0.0.1 with the test CA's certificate, until `close`. */
 async function githubStandIn() {
   const received: Received[] = []
   let opened = 0
@@ -87,11 +87,12 @@ async function githubStandIn() {
       })
     },
   )
-  // No host: both localhost addresses, ::1 and 127.0.0.1.
+  // The loopback address alone, which the leaf certificate names: no other
+  // interface, so nothing off this machine reaches the stand-in.
   await new Promise<void>((resolve) => {
-    server.listen(0, resolve)
+    server.listen(0, "127.0.0.1", resolve)
   })
-  const host = `localhost:${(server.address() as AddressInfo).port}`
+  const host = `127.0.0.1:${(server.address() as AddressInfo).port}`
   const web = `https://${host}`
   return {
     host,
@@ -132,7 +133,7 @@ test.describe("GitPullRequest in the window", () => {
         gitconfig,
         `[url "ssh://runbooks.test${origin}"]\n\tpushInsteadOf = ${github.web}/acme/infra.git\n`,
       )
-      const { page } = await launch({
+      const { page, output } = await launch({
         args: [testdata("end-to-end")],
         env: {
           ORIGIN_REPO: origin,
@@ -199,7 +200,8 @@ test.describe("GitPullRequest in the window", () => {
       await expect(pr.getByLabel("Log")).toContainText(
         `Opened pull request #7: ${github.web}/acme/infra/pull/7`,
       )
-      await expect(pr.getByLabel("Log")).not.toContainText(TOKEN)
+      // The token is nowhere in the block, its log, form and outputs.
+      await expect(pr).not.toContainText(TOKEN)
       await expect(pr.getByLabel("Outputs").locator("dt")).toHaveText(["PR_ID", "PR_URL"])
       await expect(pr.getByLabel("Outputs").locator("dd")).toHaveText([
         "7",
@@ -238,6 +240,9 @@ test.describe("GitPullRequest in the window", () => {
         "A pull request for add-vpc already exists. The commits were pushed to its branch, so they are part of it now.",
       )
       expect(git(origin, "show", "add-vpc:modules/vpc/variables.tf")).toBe('variable "cidr" {}')
+      // Nor in the block after the second run, or in what the app printed.
+      await expect(pr).not.toContainText(TOKEN)
+      expect(output()).not.toContain(TOKEN)
     } finally {
       await github.close()
     }
@@ -248,6 +253,9 @@ test.describe("GitPullRequest in the window", () => {
   }, testInfo) => {
     const runbook = testInfo.outputPath("merge-request")
     fs.mkdirSync(runbook, { recursive: true })
+    // As the first test: the runbook's git reads no config but this empty one.
+    const gitconfig = testInfo.outputPath("gitconfig")
+    fs.writeFileSync(gitconfig, "")
     fs.writeFileSync(
       path.join(runbook, "runbook.mdx"),
       [
@@ -262,7 +270,10 @@ test.describe("GitPullRequest in the window", () => {
         "",
       ].join("\n"),
     )
-    const { page } = await launch({ args: [runbook] })
+    const { page } = await launch({
+      args: [runbook],
+      env: { GIT_CONFIG_GLOBAL: gitconfig, GIT_CONFIG_NOSYSTEM: "1" },
+    })
     const mr = page.locator("#runbook-block-mr")
     const prompt = page.getByRole("region", { name: "Trust this runbook" })
     await expect(
