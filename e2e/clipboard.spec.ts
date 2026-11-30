@@ -1,0 +1,70 @@
+/**
+ * The window's clipboard, end to end: its page writes to the clipboard on
+ * a click, through the one permission main grants it
+ * (packages/app-main/src/clipboardPermission.ts), which takes Electron's
+ * own word for the page's origin. The Files panel's Copy full path is the
+ * copy button here: once a Template has generated a file, a click on it
+ * puts the generated folder's path on the clipboard, as main reads it.
+ *
+ * Runs against the build in app-out/: `just app-test-e2e` builds it first.
+ */
+import fs from "node:fs"
+import os from "node:os"
+import path from "node:path"
+import { readFromMain, resizeMainWindow, runInMain } from "../electron/e2e/main-process.ts"
+import { expect, test, trust } from "./fixtures.ts"
+
+const RUNBOOK = `# Copy
+
+<Template id="hello" path="templates/hello" />
+`
+
+let folder = ""
+
+test.beforeEach(() => {
+  folder = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "runbooks-clipboard-e2e-")))
+  fs.writeFileSync(path.join(folder, "runbook.mdx"), RUNBOOK)
+  const template = path.join(folder, "templates", "hello")
+  fs.mkdirSync(template, { recursive: true })
+  fs.writeFileSync(
+    path.join(template, "boilerplate.yml"),
+    "variables:\n  - name: Name\n    type: string\n    default: alpha\n",
+  )
+  fs.writeFileSync(path.join(template, "hello.txt"), "hello {{ .Name }}\n")
+})
+
+test.afterEach(() => {
+  fs.rmSync(folder, { recursive: true, force: true })
+})
+
+test.describe("the window's clipboard", () => {
+  test("a click on the Files panel's Copy full path puts the generated folder's path on the clipboard", async ({
+    launch,
+  }) => {
+    const { app, page } = await launch({ args: [folder] })
+    // Wide enough for the panel beside the runbook (from 1250px).
+    await resizeMainWindow(app, 1280, 900)
+    // A string, as the e2e specs build without the DOM types.
+    await expect.poll(() => page.evaluate("window.innerWidth")).toBe(1280)
+    await trust(page)
+
+    const hello = page.locator("#runbook-block-hello")
+    await hello.getByRole("button", { name: "Generate", exact: true }).click()
+    await expect(hello.locator(".block-status")).toHaveText("Done", { timeout: 30_000 })
+    const panel = page.getByRole("complementary", { name: "Files" })
+    await expect(panel.getByText("1 file generated", { exact: true })).toBeVisible({
+      timeout: 20_000,
+    })
+
+    // Nothing on the clipboard before the click, so only the click can put the path there.
+    await runInMain(app, ({ clipboard }) => clipboard.clear(), undefined)
+    await panel.getByRole("button", { name: /^Copy full path: / }).click()
+    await expect(panel.getByRole("status")).toHaveText("Copied")
+    const readClipboard = () =>
+      readFromMain(app, ({ clipboard }) => clipboard.readText(), undefined)
+    await expect.poll(readClipboard).not.toBe("")
+    const copied = await readClipboard()
+    expect(path.basename(copied)).toBe("generated")
+    expect(fs.readFileSync(path.join(copied, "hello.txt"), "utf8")).toBe("hello alpha\n")
+  })
+})
