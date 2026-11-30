@@ -1,7 +1,7 @@
 import { describe, expect, it } from "bun:test"
 import { Schema } from "effect"
 import { renderToStaticMarkup } from "react-dom/server"
-import { PreviewView } from "@runbooks/core/protocol"
+import { LIMITS, PreviewView } from "@runbooks/core/protocol"
 import { TemplateInlineView } from "./View.tsx"
 
 // What TemplateInline's view draws of each preview the engine sends. The
@@ -127,6 +127,18 @@ describe("TemplateInline's view", () => {
     )
     expect(drawn({ _tag: "TooLarge", file: "a.txt" })).toContain(
       "Error: The template is too large to render.",
+    )
+  })
+
+  // The engine's bounds (`LIMITS`), as the engine holds them: a time, and
+  // a length in characters, not bytes.
+  it("says the engine's time limit for a render, and its limit for a template in characters", () => {
+    expect(LIMITS.previewTimeLimitMillis % 1000).toBe(0)
+    expect(drawn({ _tag: "TookTooLong", file: "a.txt" })).toContain(
+      `Runbooks stops a template that takes over ${LIMITS.previewTimeLimitMillis / 1000} seconds.`,
+    )
+    expect(drawn({ _tag: "TooLarge", file: "a.txt" })).toContain(
+      `Runbooks renders a template of up to ${LIMITS.maxPreviewChars.toLocaleString("en-US")} characters.`,
     )
   })
 })
