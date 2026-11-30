@@ -5,6 +5,7 @@ import os from "node:os"
 import path from "node:path"
 import { Deferred, Effect, Fiber, Layer, Queue, type Scope, Stream } from "effect"
 import { type Rpc, RpcClient, type RpcMessage, RpcSerialization, type RpcServer } from "effect/rpc"
+import { makeInProcessClient } from "@runbooks/core/inProcess"
 import {
   type EngineClient,
   EngineProtocol,
@@ -837,6 +838,42 @@ describe("a runbook a later launch names", () => {
     )
     expect(sessions).toEqual([one])
     expect(shown).toEqual(["shown"])
+    expect(logged).toEqual([])
+  })
+
+  it("opens one in place of the runbook a person opened, and leaves an agent's opened since open", async () => {
+    const agents = path.join(folder, "agents.mdx")
+    const one = path.join(folder, "one.mdx")
+    writeFileSync(agents, "# The agent's\n")
+    writeFileSync(one, "# One\n")
+    const sessions = await Effect.runPromise(
+      Effect.scoped(
+        Effect.gen(function* () {
+          const protocol = yield* makeIpcServerProtocol({
+            contents,
+            page: PAGE,
+            log: (line) => logged.push(line),
+          })
+          contents.navigate()
+          const waiting = yield* makeLaterLaunches()
+          const shown: string[] = []
+          const launches = launchesOf({ argument: FIXTURE, startedIn: folder }, waiting, shown)
+          return yield* Effect.gen(function* () {
+            yield* Effect.forkScoped(serveLaunch(protocol, launches))
+            const person = yield* makeInProcessClient("person")
+            const listed = Effect.map(person.ListSessions(), (all) => all.map((s) => s.path))
+            while ((yield* listed).length === 0) yield* Effect.sleep(5)
+            yield* person.ChangeSettings({ changes: { agentAccess: true } })
+            yield* (yield* makeInProcessClient("agent")).OpenSession({ path: agents })
+            waitToOpen(waiting, { argument: one, startedIn: folder, inPlace: true }, launches.log)
+            yield* until(() => shown.length === 1)
+            yield* settle
+            return yield* listed
+          }).pipe(Effect.provide(launchEngine()))
+        }),
+      ).pipe(Effect.timeout("5 seconds")),
+    )
+    expect(sessions).toEqual([agents, one])
     expect(logged).toEqual([])
   })
 

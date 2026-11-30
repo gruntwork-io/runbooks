@@ -9,12 +9,13 @@
  */
 import { Effect } from "effect"
 import { useEffect, useState } from "react"
-import type {
-  DocumentView,
-  EngineClient,
-  SessionSummary,
-  Settings,
-  WindowCommand,
+import {
+  type DocumentView,
+  type EngineClient,
+  type SessionSummary,
+  type Settings,
+  shownSession,
+  type WindowCommand,
 } from "@runbooks/core/protocol"
 import { AgentAccess } from "./agentAccess/agentAccess.tsx"
 import { agentAccessOf } from "./agentAccess/control.ts"
@@ -42,14 +43,14 @@ const NOT_SHOWN = failureLines(", so the window can't show the runbook")
 const failed = (message: string) => Effect.succeed<Shown>({ _tag: "Failed", message })
 
 /**
- * What the engine has open, as the window shows it: the session it opened
- * last, which `ListSessions` lists last. When the engine fails instead of
+ * What the engine has open, as the window shows it: the session a person
+ * opened last (`shownSession`), not an agent's. When the engine fails instead of
  * answering, as a runbook nested deep enough to overflow its stack makes
  * it, the window says so rather than asking forever.
  */
 export const ask = (engine: EngineClient): Effect.Effect<Shown> =>
   Effect.gen(function* () {
-    const session = (yield* engine.ListSessions()).at(-1)
+    const session = shownSession(yield* engine.ListSessions())
     if (session === undefined) return { _tag: "Welcome" } as const
     const document = yield* engine.GetDocument({ session: session.session })
     const { settings } = yield* engine.GetSettings()

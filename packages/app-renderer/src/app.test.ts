@@ -160,6 +160,74 @@ describe("what the window shows", () => {
     expect(asked).toEqual([{ session: later.session }])
   })
 
+  it("is the runbook a person opened last, not one an agent opened since, and the welcome screen while only an agent's is open", async () => {
+    const agents = {
+      ...SESSION,
+      session: "9b2c1d3e-4f5a-4b6c-8d7e-0f1a2b3c4d5e",
+      name: "agents",
+      path: "/runbooks/agents/runbook.mdx",
+      openedBy: "agent",
+    }
+    const listing = (sessions: ReadonlyArray<unknown>) => ({
+      ListSessions: (requestId: string) => ({
+        _tag: "Exit" as const,
+        requestId,
+        exit: { _tag: "Success" as const, value: sessions },
+      }),
+    })
+    const asked: unknown[] = []
+    const shown = await shownWith(
+      answering(
+        {
+          ...listing([SESSION, agents]),
+          GetDocument: (requestId) => ({
+            _tag: "Exit",
+            requestId,
+            exit: {
+              _tag: "Success",
+              value: {
+                hash: `sha256:${"0".repeat(64)}`,
+                tree: { type: "root", children: [] },
+                blocks: [],
+                warnings: [],
+              },
+            },
+          }),
+          GetSettings: (requestId) => ({
+            _tag: "Exit",
+            requestId,
+            exit: {
+              _tag: "Success",
+              value: {
+                settings: {
+                  theme: "system",
+                  instructionMode: false,
+                  runbookWidth: null,
+                  askAboutGeneratedFiles: true,
+                  caBundleFile: null,
+                  proxy: null,
+                  agentAccess: true,
+                  confirmAgentRuns: true,
+                  recentGitHubHosts: [],
+                  lastSelectedGitHubHost: null,
+                  recentGitLabHosts: [],
+                  lastSelectedGitLabHost: null,
+                  hiddenInRunbooks: [],
+                },
+                file: "/data/settings.json",
+                problems: [],
+              },
+            },
+          }),
+        },
+        asked,
+      ),
+    )
+    expect(shown).toMatchObject({ _tag: "Runbook", session: { session: SESSION.session } })
+    expect(asked).toEqual([{ session: SESSION.session }])
+    expect(await shownWith(answering(listing([agents])))).toEqual({ _tag: "Welcome" })
+  })
+
   it("is the welcome screen when the engine has no runbook open", async () => {
     const shown = await shownWith(
       answering({
