@@ -482,6 +482,88 @@ describe("a task's log and the Edit menu's Find items", () => {
     }))
 })
 
+describe("a task's maximized log", () => {
+  it("searches the maximized log, where Escape closes the search before the log", () =>
+    withLog(APPLY, async () => {
+      const user = userEvent.setup()
+      await user.click(button("Maximize logs"))
+      const dialog = screen.getByRole("dialog", { name: `Logs: ${BLOCK}` })
+      expect(document.activeElement).toBe(logBody(dialog))
+
+      expect(find("open")).toBe(true)
+      expect(document.activeElement).toBe(logInput(dialog))
+      await user.type(logInput(dialog), "nat_gateway")
+      expect(logStatus(dialog).textContent).toBe("3 of 3")
+      // Painted once, in the dialog's log: the inline one under it paints nothing.
+      expect(marked()).toHaveLength(3)
+      expect(current()).toEqual(["nat_gateway"])
+      expect(
+        within(dialog)
+          .getByText(/NatGatewayLimitExceeded/)
+          .closest('[role="dialog"]'),
+      ).toBe(dialog)
+
+      await user.keyboard("{Escape}")
+      expect(screen.getByRole("dialog")).toBeDefined()
+      expect(within(dialog).queryByRole("search")).toBeNull()
+      expect(document.activeElement).toBe(logBody(dialog))
+
+      await user.keyboard("{Escape}")
+      expect(screen.queryByRole("dialog")).toBeNull()
+    }))
+
+  it("closes on a click outside it, not in it", () =>
+    withLog(APPLY, async () => {
+      const user = userEvent.setup()
+      await user.click(button("Maximize logs"))
+      const dialog = screen.getByRole("dialog", { name: `Logs: ${BLOCK}` })
+      fireEvent.mouseDown(logBody(dialog))
+      expect(screen.getByRole("dialog")).toBeDefined()
+      fireEvent.mouseDown(dialog.parentElement!)
+      expect(screen.queryByRole("dialog")).toBeNull()
+    }))
+
+  it("keeps the search across maximizing and minimizing", () =>
+    withLog(APPLY, async () => {
+      const user = userEvent.setup()
+      await user.click(button("Search logs"))
+      await user.type(logInput(), "creat")
+      await user.keyboard("{Enter}")
+      expect(logStatus().textContent).toBe("1 of 4")
+
+      await user.click(button("Maximize logs"))
+      const dialog = screen.getByRole("dialog")
+      expect(logInput(dialog).value).toBe("creat")
+      expect(document.activeElement).toBe(logInput(dialog))
+      expect(logStatus(dialog).textContent).toBe("1 of 4")
+      await user.keyboard("{Enter}")
+
+      await user.click(within(dialog).getByRole("button", { name: "Minimize logs" }))
+      expect(screen.queryByRole("dialog")).toBeNull()
+      expect(logStatus().textContent).toBe("2 of 4")
+    }))
+
+  it("returns focus to the inline log when the maximized log closes, so Find Next stays on it", () =>
+    withLog(APPLY, async () => {
+      const user = userEvent.setup()
+      await user.click(button("Maximize logs"))
+      expect(find("open")).toBe(true)
+      await user.type(logInput(screen.getByRole("dialog")), "nat_gateway")
+      await user.click(button("Minimize logs"))
+      expect(screen.queryByRole("dialog")).toBeNull()
+      expect(document.activeElement).toBe(logInput())
+      expect(find("next")).toBe(true)
+      expect(logStatus().textContent).toBe("1 of 3")
+
+      // With the search closed, to the button that maximized it.
+      await user.keyboard("{Escape}")
+      await user.click(button("Maximize logs"))
+      await user.keyboard("{Escape}")
+      expect(screen.queryByRole("dialog")).toBeNull()
+      expect(document.activeElement).toBe(button("Maximize logs"))
+    }))
+})
+
 describe("a task's log's jump buttons", () => {
   /** Gives the log body a scrollable size, which jsdom doesn't lay out. */
   function sizeBody(scrollHeight: number, clientHeight: number) {
