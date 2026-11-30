@@ -2,6 +2,7 @@
  * Composed application layer providing all live service implementations.
  */
 import { Layer } from "effect"
+import type { WasmRuntime } from "@runbooks/core/services/WasmRuntime"
 import { NodeFileSystemLive } from "./NodeFileSystem.ts"
 import { ChildProcessSpawnerLive } from "./ChildProcessSpawner.ts"
 import { ProcessEnvironmentLive } from "./ProcessEnvironment.ts"
@@ -10,7 +11,7 @@ import { GoogleSdkClientLive } from "./GoogleSdkClient.ts"
 import { GitHubHttpClientLive } from "./GitHubHttpClient.ts"
 import { GitLabHttpClientLive } from "./GitLabHttpClient.ts"
 import { type BoilerplateCli, wasmBoilerplate } from "./WasmBoilerplate.ts"
-import { NodeWasmRuntimeLive } from "./NodeWasmRuntime.ts"
+import { type BoilerplateWasm, nodeWasmRuntime } from "./NodeWasmRuntime.ts"
 import { nodeBundleProducer } from "./NodeBundleProducer.ts"
 import { NodeWarmRenderDispatcherLive } from "./NodeWarmRenderDispatcher.ts"
 import { GitCliClientLive } from "./GitCliClient.ts"
@@ -52,10 +53,10 @@ const BaseLive = Layer.mergeAll(
  * and WasmRuntime (for the in-process renderFile / renderFileStrict paths used
  * by previews and Command/Check execution).
  */
-const boilerplateLive = (cli: BoilerplateCli) =>
+const boilerplateLive = (cli: BoilerplateCli, wasm: Layer.Layer<WasmRuntime>) =>
   Layer.provide(
     wasmBoilerplate(cli),
-    Layer.mergeAll(NodeFileSystemLive, ChildProcessSpawnerLive, NodeWasmRuntimeLive),
+    Layer.mergeAll(NodeFileSystemLive, ChildProcessSpawnerLive, wasm),
   )
 
 /**
@@ -69,11 +70,8 @@ const bundleProducerLive = (cli: BoilerplateCli) =>
  * Warm dispatcher needs BundleProducer (for bundle JSON) and WasmRuntime (to
  * actually call the WASM exports).
  */
-const warmRenderLive = (cli: BoilerplateCli) =>
-  Layer.provide(
-    NodeWarmRenderDispatcherLive,
-    Layer.mergeAll(bundleProducerLive(cli), NodeWasmRuntimeLive),
-  )
+const warmRenderLive = (cli: BoilerplateCli, wasm: Layer.Layer<WasmRuntime>) =>
+  Layer.provide(NodeWarmRenderDispatcherLive, Layer.mergeAll(bundleProducerLive(cli), wasm))
 
 /**
  * Git layer requires ProcessSpawner — provide it explicitly from BaseLive.
@@ -82,17 +80,20 @@ const GitLive = Layer.provide(GitCliClientLive, ChildProcessSpawnerLive)
 
 /**
  * Full application layer with all services wired together, the boilerplate
- * ones over the vendored CLI `cli`.
+ * ones over the vendored CLI `cli` and WASM `wasm`, of one release. One
+ * runtime serves them all, so the WASM loads once.
  *
  * Usage:
- *   Effect.runPromise(myProgram.pipe(Effect.provide(appLive(cli))))
+ *   Effect.runPromise(myProgram.pipe(Effect.provide(appLive(cli, wasm))))
  */
-export const appLive = (cli: BoilerplateCli) =>
-  Layer.mergeAll(
+export const appLive = (cli: BoilerplateCli, wasm: BoilerplateWasm) => {
+  const runtime = nodeWasmRuntime(wasm)
+  return Layer.mergeAll(
     BaseLive,
     GitLive,
-    boilerplateLive(cli),
+    boilerplateLive(cli, runtime),
     bundleProducerLive(cli),
-    NodeWasmRuntimeLive,
-    warmRenderLive(cli),
+    runtime,
+    warmRenderLive(cli, runtime),
   )
+}

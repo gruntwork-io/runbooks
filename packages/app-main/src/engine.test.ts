@@ -74,6 +74,8 @@ interface ClientOptions {
 
 /** The boilerplate CLI each engine here is given: a path in the test's folder, with nothing there. */
 const missingBoilerplate = () => path.join(folder, "no-boilerplate", "boilerplate")
+/** The boilerplate WASM each engine here is given: a folder in the test's folder, not there. */
+const missingWasm = () => path.join(folder, "no-boilerplate", "wasm")
 
 /** Runs `use` with a client of an app engine on the user data folder, which closes once it is done. */
 const withClient = <A>(
@@ -85,6 +87,7 @@ const withClient = <A>(
     Effect.provide(
       appEngine({
         boilerplate: { path: missingBoilerplate(), whenMissing: "Reinstall the test app." },
+        boilerplateWasm: { folder: missingWasm(), whenMissing: "Reinstall the test app." },
         userData: userData(),
         appVersion: "0.31.0",
         processEnvironment: { PATH: process.env["PATH"] ?? "/usr/bin:/bin", ...env },

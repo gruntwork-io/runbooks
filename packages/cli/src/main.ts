@@ -22,12 +22,12 @@ import { GitHubHttpClientLive } from "@runbooks/platform-node/layers/GitHubHttpC
 import { GitLabHttpClientLive } from "@runbooks/platform-node/layers/GitLabHttpClient"
 import { NodeCliEnvironmentLive } from "@runbooks/platform-node/layers/NodeCliEnvironment"
 import { NodeFileSystemLive } from "@runbooks/platform-node/layers/NodeFileSystem"
-import { NodeWasmRuntimeLive } from "@runbooks/platform-node/layers/NodeWasmRuntime"
+import { nodeWasmRuntime } from "@runbooks/platform-node/layers/NodeWasmRuntime"
 import { ProcessEnvironmentLive } from "@runbooks/platform-node/layers/ProcessEnvironment"
 import { wasmBoilerplate } from "@runbooks/platform-node/layers/WasmBoilerplate"
 import { appVersion } from "./appVersion.ts" with { type: "macro" }
 import { runCli } from "./cli.ts"
-import { vendoredBoilerplate } from "./vendoredBoilerplate.ts"
+import { vendoredBoilerplate, vendoredWasm } from "./vendoredBoilerplate.ts"
 
 const env: Record<string, string> = {}
 for (const [name, value] of Object.entries(process.env)) if (value !== undefined) env[name] = value
@@ -59,6 +59,9 @@ const CREDENTIAL_PROVIDERS = {
     Layer.provide(Layer.mergeAll(HOST_CLIENTS, ChildProcessSpawnerLive, ProcessEnvironmentLive)),
   ),
 }
+
+/** The vendored boilerplate WASM, from the CLI's release: beside it, or this repository's. */
+const BOILERPLATE_WASM = vendoredWasm(process.execPath, path.resolve(import.meta.dir, "../../.."))
 
 /** What the next Ctrl-C or SIGTERM does while `runbooks test` or `mcp` waits for one: stop it. */
 let onStop: (() => void) | undefined
@@ -110,7 +113,11 @@ process.exitCode = await Effect.runPromise(
         HOST_CLIENTS,
         wasmBoilerplate(BOILERPLATE).pipe(
           Layer.provide(
-            Layer.mergeAll(NodeFileSystemLive, ChildProcessSpawnerLive, NodeWasmRuntimeLive),
+            Layer.mergeAll(
+              NodeFileSystemLive,
+              ChildProcessSpawnerLive,
+              nodeWasmRuntime(BOILERPLATE_WASM),
+            ),
           ),
         ),
       ),
