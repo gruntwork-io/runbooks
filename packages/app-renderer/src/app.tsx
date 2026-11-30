@@ -99,7 +99,7 @@ export function App({
     <WindowCommandsContext value={commands}>
       <div className="app">
         <header className="app-header" {...FIND_IGNORE}>
-          <span>Runbooks</span>
+          <span className="app-title">Runbooks</span>
           <HeaderMenu commands={commands} />
         </header>
         <main className="app-main">
