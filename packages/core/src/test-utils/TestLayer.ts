@@ -94,7 +94,7 @@ const makeStubGitLabClient = (overrides: Partial<GitLabClientShape> = {}): GitLa
     Effect.fail(
       new GitLabApiError({ status: 0, message: notConfigured("GitLabClient", "listProjects") }),
     ),
-  listRefs: (_token, _projectPath) =>
+  listRefs: (_token, _owner, _repo, _query) =>
     Effect.fail(
       new GitLabApiError({ status: 0, message: notConfigured("GitLabClient", "listRefs") }),
     ),

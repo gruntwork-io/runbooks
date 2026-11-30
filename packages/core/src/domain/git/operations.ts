@@ -512,10 +512,9 @@ export const createMergeRequest = (
       baseBranch: params.baseBranch,
       headBranch: params.headBranch,
       labels: params.labels,
-      baseUrl,
     }
 
-    return yield* glClient.createMergeRequest(token, mrParams).pipe(
+    return yield* glClient.createMergeRequest(token, mrParams, baseUrl).pipe(
       Effect.mapError((e) =>
         e.status === 409
           ? new GitLabApiError({

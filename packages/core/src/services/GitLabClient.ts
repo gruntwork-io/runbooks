@@ -1,6 +1,6 @@
 import { Context, Effect } from "effect"
 import type { GitLabApiError } from "../errors/index.ts"
-import type { ForgeClientShape, ForgeRef, PullRequestResult } from "./ForgeClient.ts"
+import type { ForgeClientShape, PullRequestResult } from "./ForgeClient.ts"
 
 export type GitLabTokenType = "pat" | "oauth" | "unknown"
 
@@ -20,13 +20,6 @@ export interface CreateMRParams {
   readonly baseBranch: string
   readonly headBranch: string
   readonly labels?: string[] | undefined
-  /**
-   * GitLab instance origin to target (e.g. `https://gitlab.example.com`).
-   * Defaults to gitlab.com when omitted; one that is given but doesn't parse
-   * fails the call rather than falling back to gitlab.com. Lets a self-hosted
-   * instance receive the MR instead of gitlab.com.
-   */
-  readonly baseUrl?: string
 }
 
 /** A group the user belongs to, or the user's personal namespace. */
@@ -56,16 +49,18 @@ export interface GitLabProjectList {
 }
 
 /**
- * A method's `baseUrl` is the instance origin (e.g.
- * `https://gitlab.example.com`); a bare host or a full URL is accepted (the
- * client normalizes it) and it defaults to gitlab.com when omitted. One that
- * is given but doesn't parse fails with status 400 — never a fallback to
- * gitlab.com, which would send another instance's token there.
+ * A method's `host` is the instance: a bare host (`gitlab.example.com`,
+ * reached over https) or its URL, whose scheme and port are kept
+ * (`https://gitlab.example.com:8443`). It defaults to gitlab.com when
+ * omitted. One that is given but doesn't parse fails with
+ * status 400 — never a fallback to gitlab.com, which would send another
+ * instance's token there.
  */
 export interface GitLabClientShape extends ForgeClientShape<GitLabApiError> {
   readonly createMergeRequest: (
     token: string,
     params: CreateMRParams,
+    host?: string,
   ) => Effect.Effect<PullRequestResult, GitLabApiError>
   /**
    * The token user's personal namespace, then every group they belong to
@@ -73,7 +68,7 @@ export interface GitLabClientShape extends ForgeClientShape<GitLabApiError> {
    */
   readonly listNamespaces: (
     token: string,
-    baseUrl?: string,
+    host?: string,
   ) => Effect.Effect<GitLabNamespace[], GitLabApiError>
   /**
    * Projects in a namespace, including those in a group's subgroups.
@@ -83,14 +78,8 @@ export interface GitLabClientShape extends ForgeClientShape<GitLabApiError> {
     token: string,
     namespace: Pick<GitLabNamespace, "id" | "kind">,
     search?: string,
-    baseUrl?: string,
+    host?: string,
   ) => Effect.Effect<GitLabProjectList, GitLabApiError>
-  /** Branches, then tags, of the project at `projectPath` (`group/subgroup/project`). */
-  readonly listRefs: (
-    token: string,
-    projectPath: string,
-    baseUrl?: string,
-  ) => Effect.Effect<ForgeRef[], GitLabApiError>
 }
 
 export class GitLabClient extends Context.Service<GitLabClient, GitLabClientShape>()(
