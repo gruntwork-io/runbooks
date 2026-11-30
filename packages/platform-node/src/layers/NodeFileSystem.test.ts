@@ -232,6 +232,40 @@ describe("walk", () => {
     ])
   })
 
+  // runbooks-reviewer on #1376: a folder replaced by a file mid-walk failed
+  // the walk with ENOTDIR. The reader replaces each at its point.
+  it("skips what was in a folder replaced by a file, before its own read or its entries' lstat; a file as the folder walked still fails", async () => {
+    for (const folder of ["swapped", "swapped-later"]) {
+      nodeFs.mkdirSync(nodePath.join(root, folder))
+      nodeFs.writeFileSync(nodePath.join(root, folder, "f.txt"), "1")
+    }
+    nodeFs.writeFileSync(nodePath.join(root, "kept.txt"), "123")
+    const toFile = (at: string) => {
+      nodeFs.rmSync(at, { recursive: true })
+      nodeFs.writeFileSync(at, "now a file")
+    }
+    const reader: WalkReader = {
+      readdir: async (dir, options) => {
+        const entries = await fsPromises.readdir(dir, options)
+        if (dir.endsWith("swapped-later")) toFile(dir)
+        return entries
+      },
+      lstat: async (at) => {
+        const stat = await fsPromises.lstat(at)
+        if (at.endsWith(`${nodePath.sep}swapped`)) toFile(at)
+        return stat
+      },
+    }
+    const entries = await Effect.runPromise(Stream.runCollect(walkFolder(root, reader)))
+    expect(
+      entries.map((e) => `${e.relativePath} ${e.isDirectory ? "folder" : "file"}`).sort(),
+    ).toEqual(["kept.txt file", "swapped folder", "swapped-later folder"])
+    const walked = await Effect.runPromise(
+      Effect.result(Stream.runCollect(walkFolder(nodePath.join(root, "kept.txt")))),
+    )
+    expect(Result.isFailure(walked) && walked.failure._tag).toBe("FileReadError")
+  })
+
   it("fails on any other error: a file it may not lstat, a folder it may not read", async () => {
     nodeFs.mkdirSync(nodePath.join(root, "sub"))
     nodeFs.writeFileSync(nodePath.join(root, "sub", "f.txt"), "1")

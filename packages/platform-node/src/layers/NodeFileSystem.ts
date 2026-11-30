@@ -77,6 +77,12 @@ export async function readUpTo(filePath: string, maxBytes: number): Promise<File
   }
 }
 
+/**
+ * What a walk reads mid-walk when something has gone from under it: the
+ * entry (ENOENT), or a folder on its path now a file (ENOTDIR).
+ */
+const GONE: ReadonlySet<unknown> = new Set(["ENOENT", "ENOTDIR"])
+
 /** How a walk reads a folder: node:fs's promises, or a test's stand-in. */
 export interface WalkReader {
   readonly readdir: (
@@ -90,7 +96,9 @@ export interface WalkReader {
  * The file system's `walk`, reading through `reader`. An entry removed while
  * the walk goes (a script's temporary file) is skipped: a file or folder
  * gone between its folder's read and its lstat, and a folder gone between
- * its lstat and its own read. `dir` not there, and any other error, fail it.
+ * its lstat and its own read. So is what was in a folder replaced by a file
+ * at either point (ENOTDIR). `dir` not there or not a folder, and any other
+ * error, fail it.
  */
 export const walkFolder = (
   dir: string,
@@ -106,12 +114,12 @@ export const walkFolder = (
           try: evaluate,
           catch: (cause) => new FileReadError({ path: dir, cause }),
         })
-      /** What `evaluate` reads, or none when it has gone. */
+      /** What `evaluate` reads, or none when it, or a folder on its path, has gone. */
       const readIfThere = <A>(evaluate: () => Promise<A>) =>
         read(evaluate).pipe(
           Effect.map(Option.some),
           Effect.catchIf(
-            ({ cause }) => Predicate.hasProperty(cause, "code") && cause.code === "ENOENT",
+            ({ cause }) => Predicate.hasProperty(cause, "code") && GONE.has(cause.code),
             () => Effect.succeedNone,
           ),
         )
