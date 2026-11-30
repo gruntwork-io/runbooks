@@ -256,7 +256,7 @@ When the block finds a sign-in and pins neither tenant nor subscription, it show
 
 ### Workload identity federation
 
-A service principal can sign in with a federated token: an ID token from an identity provider, such as a GitHub Actions job's, that a federated credential on the service principal's app in Microsoft Entra trusts. The block gives it to `az login --federated-token` on its standard input. No run gets the token: a run uses the block's `AZURE_CONFIG_DIR`, through `ARM_USE_CLI`.
+A service principal can sign in with a federated token: an ID token from an identity provider, such as a GitHub Actions job's, that a federated credential on the service principal's app in Microsoft Entra trusts. The block gives it to `az login --federated-token` on its standard input. A run uses the block's `AZURE_CONFIG_DIR`, through `ARM_USE_CLI`. A token typed in the **Federated Token** field, given in `ARM_OIDC_TOKEN`, or requested from a URL reaches no run. A sign-in from a token file gives the runs that name the block in `envFrom` that file's path, in `AZURE_FEDERATED_TOKEN_FILE`, as azure-identity reads it, so a run that has the path can read the token.
 
 The token comes from:
 
@@ -299,7 +299,7 @@ tests:
 - No run gets a federated token (`ARM_OIDC_TOKEN` and the names with it) from the environment Runbooks started in.
 - The client secret or federated token the user types goes to Runbooks and never comes back to the window. The window shows who signed in, the tenant and the subscription, not the credentials.
 - The secret, the certificate and the Azure CLI configuration directory are never block outputs.
-- A run gets them only from a block it names in `envFrom`. No run gets a federated token the block signs in with.
+- A run gets them only from a block it names in `envFrom`. No run gets a federated token that was typed, given in `ARM_OIDC_TOKEN` or requested from a URL. A sign-in from a token file gives a run the file's path, in `AZURE_FEDERATED_TOKEN_FILE`, so the run can read the token in it.
 - A client secret or a federated token goes to `az login` on its standard input, never on its command line.
 - Each sign-in lives in its own directory, readable by the user only.
 
