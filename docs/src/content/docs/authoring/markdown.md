@@ -206,9 +206,11 @@ The `style` prop keeps only the properties that change an element's own look ins
 
 Runbooks drops every other property without a warning, so it has no effect. That includes margins, `position` and its offsets, `display`, `float`, `transform`, `z-index`, `opacity`, `visibility`, `overflow`, outlines, shadows and custom properties such as `--color`.
 
-An element that holds a block, at any depth, keeps none of its `style`, since the block would take on its color or font. A `<details>` that holds a block opens. A block is drawn at the window's font size whatever wraps it, so a `<small>`, `<sub>` or heading around it doesn't shrink or grow it.
+An element that holds a block, at any depth, keeps none of its `style`, since the block would take on its color or font. A `<details>` that holds a block opens. A block's text is drawn as the page's text is, whatever wraps it: the same font, size, line height, weight and color, upright, aligned to the start, and wrapping at the block's edge. So a `<small>`, `<sub>`, `<pre>`, `<code>`, `<b>`, `<th>` or heading around a block changes none of it.
 
-A block inside an element that shows no content of its own, `<br>`, `<hr>`, `<img>`, `<source>`, `<video>` or `<audio>`, is drawn right after that element. A `<video>` or `<audio>` keeps its `<source>` tags, so it still plays. Runbooks doesn't create `<template>`, `<noscript>`, `<select>`, `<option>` or `<textarea>`: what you write inside one, a block too, shows as if the element weren't there.
+A link that holds a block isn't drawn as a link, so a click in the block follows nothing: the link's text shows, then its URL. Nor does Runbooks draw a `<u>`, `<ins>`, `<s>`, `<del>` or `<abbr>` that holds a block, since its line would run under or through all of the block's text, or a `<summary>`, which a click in the block would close. What each of them holds shows without it.
+
+A block inside an element that shows no content of its own, `<br>`, `<hr>`, `<img>`, `<source>`, `<video>` or `<audio>`, is drawn right after that element. A `<video>` or `<audio>` keeps the `<source>` tags that hold no block, so it still plays. Runbooks doesn't create `<template>`, `<noscript>`, `<select>`, `<option>` or `<textarea>`: what you write inside one, a block too, shows as if the element weren't there.
 
 Content wider than the runbook's column isn't cut off: scroll the window sideways to see it. That includes a block pushed aside by a wide table cell beside it, or by quotes or lists nested many levels deep around it.
 
