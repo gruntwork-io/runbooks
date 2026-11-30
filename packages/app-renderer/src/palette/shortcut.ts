@@ -3,6 +3,7 @@
  * (web/src/lib/platform.ts): ⌘ on macOS, Ctrl elsewhere.
  */
 import { useEffect } from "react"
+import { latinLetter } from "../latinLetter.ts"
 
 /** Whether the window runs on macOS, where shortcuts use ⌘. */
 const onMac = (): boolean => /Mac/i.test(globalThis.navigator.userAgent)
@@ -10,10 +11,14 @@ const onMac = (): boolean => /Mac/i.test(globalThis.navigator.userAgent)
 /** `key` with the platform's command key, as the platform shows it: "⌘K" on macOS, "Ctrl+K" elsewhere. */
 export const shortcutOf = (key: string): string => (onMac() ? `⌘${key}` : `Ctrl+${key}`)
 
-/** Whether `event` is `key` with ⌘ on macOS, or with Ctrl elsewhere, and no other modifier. */
+/**
+ * Whether `event` is `key` with ⌘ on macOS, or with Ctrl elsewhere, and no
+ * other modifier: the key's letter, or its place on a layout whose letters
+ * aren't Latin (`latinLetter`).
+ */
 function isShortcut(event: KeyboardEvent, key: string, mac: boolean): boolean {
   const command = mac ? event.metaKey && !event.ctrlKey : event.ctrlKey && !event.metaKey
-  return command && !event.altKey && !event.shiftKey && event.key.toLowerCase() === key
+  return command && !event.altKey && !event.shiftKey && latinLetter(event) === key
 }
 
 /**
