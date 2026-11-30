@@ -1,6 +1,6 @@
 # AzureAuth, signed in by hand
 
-`runbooks test` and the app's dev mode (RUNBOOKS_FAKE_CREDENTIALS=1) sign these blocks in against the fake Azure provider (`blocks/azure-auth/fake.ts`). None looks for credentials, so the person signs in.
+With RUNBOOKS_FAKE_CREDENTIALS=1, `runbooks test` run from source and the app's dev mode sign these blocks in against the fake Azure provider (`blocks/azure-auth/fake.ts`). None looks for credentials, so the person signs in.
 
 `cli` opens on the **Azure CLI** tab. The fake's browser sign-in reaches two tenants, so the person chooses one, then a subscription in it, or none.
 

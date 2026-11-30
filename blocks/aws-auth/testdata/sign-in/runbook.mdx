@@ -1,6 +1,6 @@
 # AwsAuth, signed in by hand
 
-`runbooks test` and the app's dev mode (RUNBOOKS_FAKE_CREDENTIALS=1) sign these blocks in against the fake AWS provider (`blocks/aws-auth/fake.ts`). Neither looks for credentials, so the person signs in.
+With RUNBOOKS_FAKE_CREDENTIALS=1, `runbooks test` run from source and the app's dev mode sign these blocks in against the fake AWS provider (`blocks/aws-auth/fake.ts`). Neither looks for credentials, so the person signs in.
 
 `keys` opens on the **Static Credentials** tab. The fake's secret access key signs it in as an IAM user that comes with its account and role.
 
