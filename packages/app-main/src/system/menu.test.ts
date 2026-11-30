@@ -1,0 +1,207 @@
+import { afterEach, beforeEach, describe, expect, it } from "bun:test"
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs"
+import os from "node:os"
+import path from "node:path"
+import type { MenuItemConstructorOptions } from "electron"
+import { Effect } from "effect"
+import { makeInProcessClient } from "@runbooks/core/inProcess"
+import type { EngineClient } from "@runbooks/core/protocol"
+import { testSessionCipher } from "@runbooks/core/test-utils/TestSessionCipher"
+import { appEngine } from "../engine.ts"
+import { applicationMenu, type MenuEntry } from "./menu.ts"
+import { closeShownSession, DOCS_URL, ISSUES_URL, systemMenu } from "./systemMenu.ts"
+
+/** A menu's items, each as its label, its role, or "-" for a separator. */
+const shown = (menu: MenuItemConstructorOptions | undefined): string[] =>
+  (menu?.submenu as MenuItemConstructorOptions[] | undefined)?.map((item) =>
+    item.type === "separator" ? "-" : (item.label ?? `role:${item.role}`),
+  ) ?? []
+
+const named = (template: MenuItemConstructorOptions[], label: string) =>
+  template.find((menu) => menu.label === label)
+
+/** The item labelled `label` in the menu labelled `menu`. */
+const itemOf = (template: MenuItemConstructorOptions[], menu: string, label: string) =>
+  (named(template, menu)?.submenu as MenuItemConstructorOptions[] | undefined)?.find(
+    (i) => i.label === label,
+  )
+
+const noActions = { openRunbook: () => {}, closeRunbook: () => {}, openInBrowser: () => {} }
+
+describe("the application menu", () => {
+  it("shows each menu that has entries in the bar's order, the app menu by the app's name", () => {
+    const entries: MenuEntry[] = [
+      { menu: "Help", section: "links", item: { label: "Report Issue" } },
+      { menu: "File", section: "open", item: { label: "Open Runbook…" } },
+      { menu: "app", section: "quit", item: { role: "quit" } },
+    ]
+    expect(applicationMenu(entries, "Runbooks").map((menu) => menu.label)).toEqual([
+      "Runbooks",
+      "File",
+      "Help",
+    ])
+  })
+
+  it("puts a separator between two sections with items, and keeps the list's order within one", () => {
+    const entries: MenuEntry[] = [
+      { menu: "Edit", section: "find", item: { label: "Find…" } },
+      { menu: "Edit", section: "history", item: { role: "undo" } },
+      { menu: "Edit", section: "find", item: { label: "Find Next" } },
+      { menu: "Edit", section: "history", item: { role: "redo" } },
+      { menu: "Edit", section: "select", item: { role: "selectAll" } },
+    ]
+    expect(shown(named(applicationMenu(entries, "Runbooks"), "Edit"))).toEqual([
+      "role:undo",
+      "role:redo",
+      "-",
+      "role:selectAll",
+      "-",
+      "Find…",
+      "Find Next",
+    ])
+  })
+
+  it("takes another package's entry into its section beside the system's, with nothing else to change", () => {
+    const palette: MenuEntry = {
+      menu: "View",
+      section: "palette",
+      item: { label: "Command Palette…", accelerator: "CmdOrCtrl+K" },
+    }
+    const template = applicationMenu([...systemMenu("linux", noActions), palette], "Runbooks")
+    expect(shown(named(template, "View"))).toEqual([
+      "Command Palette…",
+      "-",
+      "role:reload",
+      "role:forceReload",
+      "role:toggleDevTools",
+      "-",
+      "role:zoomIn",
+      "role:zoomOut",
+      "role:resetZoom",
+      "-",
+      "role:togglefullscreen",
+    ])
+  })
+})
+
+describe("the system package's menu entries", () => {
+  it("has macOS's app menu and File's Close Window there, and Quit in File elsewhere", () => {
+    const mac = applicationMenu(systemMenu("darwin", noActions), "Runbooks")
+    expect(mac.map((menu) => menu.label)).toEqual([
+      "Runbooks",
+      "File",
+      "Edit",
+      "View",
+      "Window",
+      "Help",
+    ])
+    expect(shown(named(mac, "Runbooks"))).toEqual([
+      "role:about",
+      "-",
+      "role:services",
+      "-",
+      "role:hide",
+      "role:hideOthers",
+      "role:unhide",
+      "-",
+      "role:quit",
+    ])
+    expect(shown(named(mac, "File"))).toEqual([
+      "Open Runbook…",
+      "-",
+      "Close Runbook",
+      "-",
+      "role:close",
+    ])
+
+    for (const platform of ["linux", "win32"] as const) {
+      const other = applicationMenu(systemMenu(platform, noActions), "Runbooks")
+      expect(other.map((menu) => menu.label)).toEqual(["File", "Edit", "View", "Window", "Help"])
+      expect(shown(named(other, "File")).at(-1)).toBe("role:quit")
+      expect(shown(named(other, "Window"))).toEqual(["role:minimize", "role:close"])
+    }
+  })
+
+  it("opens the docs and the issue tracker from Help, and runs File's items' actions", () => {
+    const opened: string[] = []
+    const asked: string[] = []
+    const template = applicationMenu(
+      systemMenu("linux", {
+        openRunbook: () => asked.push("open"),
+        closeRunbook: () => asked.push("close"),
+        openInBrowser: (url) => opened.push(url),
+      }),
+      "Runbooks",
+    )
+    const click = (menu: string, label: string) => {
+      const item = itemOf(template, menu, label)
+      if (item?.click === undefined) throw new Error(`${menu} > ${label} does nothing`)
+      ;(item.click as () => void)()
+    }
+    click("Help", "Learn More")
+    click("Help", "Report Issue")
+    expect(opened).toEqual([DOCS_URL, ISSUES_URL])
+    expect(DOCS_URL).toBe("https://runbooks.gruntwork.io")
+
+    click("File", "Open Runbook…")
+    click("File", "Close Runbook")
+    expect(asked).toEqual(["open", "close"])
+    expect(itemOf(template, "File", "Open Runbook…")?.accelerator).toBe("CmdOrCtrl+O")
+    expect(itemOf(template, "File", "Close Runbook")?.accelerator).toBe("CmdOrCtrl+Shift+W")
+  })
+})
+
+describe("closing the runbook the window shows", () => {
+  let folder: string
+  beforeEach(() => {
+    folder = realpathSync(mkdtempSync(path.join(os.tmpdir(), "runbooks-menu-")))
+    mkdirSync(path.join(folder, "user data"))
+    for (const name of ["first", "second"]) {
+      mkdirSync(path.join(folder, name))
+      writeFileSync(path.join(folder, name, "runbook.mdx"), `# The ${name} runbook\n`)
+    }
+  })
+  afterEach(() => rmSync(folder, { recursive: true, force: true }))
+
+  /** Runs `use` with a person's client of the app's engine. */
+  const withEngine = <A>(use: (client: EngineClient) => Effect.Effect<A, unknown>) =>
+    Effect.runPromise(
+      Effect.flatMap(makeInProcessClient("person"), use).pipe(
+        Effect.scoped,
+        Effect.provide(
+          appEngine({
+            boilerplate: { path: "/app/resources/bin/boilerplate", whenMissing: "Reinstall." },
+            boilerplateWasm: {
+              folder: "/app/resources/wasm",
+              whenMissing: "Reinstall.",
+              worker: "/app/main/wasmWorker.js",
+            },
+            userData: path.join(folder, "user data"),
+            appVersion: "0.31.0",
+            processEnvironment: { PATH: process.env["PATH"] ?? "/usr/bin:/bin" },
+            fakeCredentials: false,
+            sessionCipher: testSessionCipher({ key: 1 }),
+          }),
+        ),
+      ),
+    )
+
+  it("closes the session opened last, and leaves the one before it open", async () => {
+    const left = await withEngine((client) =>
+      Effect.gen(function* () {
+        for (const name of ["first", "second"])
+          yield* client.OpenSession({ path: path.join(folder, name, "runbook.mdx") })
+        const closed = yield* closeShownSession(client)
+        return {
+          closed,
+          open: (yield* client.ListSessions()).map((s) => path.basename(path.dirname(s.path))),
+        }
+      }),
+    )
+    expect(left).toEqual({ closed: true, open: ["first"] })
+  })
+
+  it("closes nothing when no runbook is open", async () => {
+    expect(await withEngine(closeShownSession)).toBe(false)
+  })
+})
