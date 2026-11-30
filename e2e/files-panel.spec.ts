@@ -1,0 +1,397 @@
+/**
+ * The Files panel beside the runbook, end to end: the old app's
+ * electron/e2e/files-panel.spec.ts as
+ * baseline/behaviour-changes/e2e-files-panel.patch rewrites it for the
+ * rulings (a TemplateInline and a Template write on Generate, a block that
+ * edits a repository names it, and GitClone's local checkout is a folder in
+ * the session's working folder, which a Command makes).
+ *
+ * Launches the app on a runbook written at test time: a Template, a
+ * TemplateInline and a Command generate files; a Command checks out a
+ * local bare repository, a GitClone block takes it, and a Command edits it.
+ * The tests pin what the panel shows the person: the generated file tree
+ * and how it matches the folder on disk, and the divider between the
+ * runbook and the panel. A repository's changed files and diffs, switching
+ * between it and the generated files, and the marks on generated files
+ * changed since the person last reviewed them, come with the parts that
+ * draw them.
+ * No network, no credentials: git runs with a sandboxed HOME and
+ * GIT_CONFIG_GLOBAL/SYSTEM=/dev/null.
+ *
+ * Differences from the patched baseline, for the rebuilt app alone:
+ * - each block is `#runbook-block-<id>`, the runbook is trusted through the
+ *   trust prompt (`trust`), and a relaunch keeps the test's user data;
+ * - a Command's run has ended well once it is Done with success (its
+ *   `data-status` and `data-outcome`), its status line saying its
+ *   successMessage in place of Done, as e2e/command.spec.ts checks it; and
+ *   GitClone's local source has no "Git repository found" or "Using local
+ *   checkout": it runs with Use This Repo, and says Done, as
+ *   e2e/git-clone.spec.ts does.
+ *
+ * Runs against the build in app-out/: `just app-test-e2e` builds it first.
+ */
+import { execFileSync } from "node:child_process"
+import * as fs from "node:fs"
+import * as os from "node:os"
+import * as path from "node:path"
+import type { Locator, Page } from "@playwright/test"
+import { readFromMain, resizeMainWindow, runInMain } from "../electron/e2e/main-process.ts"
+import { expect, type Launched, type LaunchOptions, test, trust } from "./fixtures.ts"
+
+// The app's default size, which shows the panel beside the runbook (from
+// 1250px wide).
+const WINDOW_WIDTH = 1280
+const WINDOW_HEIGHT = 900
+
+const TEMPLATE_FILES: Record<string, string> = {
+  "boilerplate.yml": `variables:
+  - name: Name
+    type: string
+    description: Service name
+    default: alpha
+`,
+  "README.md": `# {{ .Name }}
+
+This line stays the same.
+`,
+  "config/app.yaml": `name: {{ .Name }}
+port: 8080
+`,
+  "config/static.txt": `unchanged
+`,
+}
+
+/** The files the Template generates with its default input, by path. */
+const GENERATED_DEFAULT: Record<string, string> = {
+  "README.md": "# alpha\n\nThis line stays the same.\n",
+  "config/app.yaml": "name: alpha\nport: 8080\n",
+  "config/static.txt": "unchanged\n",
+}
+
+const MAIN_TF = `terraform {
+  required_version = ">= 1.6"
+}
+
+provider "aws" {
+  region = "us-east-1"
+}
+`
+
+const CAPTURE_SCRIPT = `#!/bin/bash
+set -euo pipefail
+mkdir -p "$GENERATED_FILES/logs"
+echo captured > "$GENERATED_FILES/logs/run.log"
+`
+
+/** Checks out the bare repository at `bareDir` into the working folder, as `checkout`. */
+const checkoutScript = (bareDir: string) => `#!/bin/bash
+set -euo pipefail
+git clone -q "${bareDir}" checkout
+`
+
+// Modifies one tracked file, adds one and deletes one.
+const EDIT_REPO_SCRIPT = `#!/bin/bash
+set -euo pipefail
+cat > "$REPO_FILES/main.tf" <<'EOF'
+${MAIN_TF.replace("us-east-1", "eu-west-1")}EOF
+echo "new file" > "$REPO_FILES/added.txt"
+rm "$REPO_FILES/old.txt"
+`
+
+function runbookMdx(): string {
+  return `# Files panel
+
+<Template id="app" path="templates/app" />
+
+<Inputs id="note">
+\`\`\`yaml
+variables:
+  - name: Note
+    type: string
+    description: Text for the inline file
+\`\`\`
+</Inputs>
+
+<TemplateInline id="inline" inputsId="note" outputPath="notes/inline.txt" generateFile={true}>
+\`\`\`txt
+{{ .inputs.Note }}
+\`\`\`
+</TemplateInline>
+
+<Command id="capture" title="Capture a file" path="capture.sh" successMessage="Captured" />
+
+<Command id="checkout" title="Check out the repository" path="checkout.sh" successMessage="Checked out" />
+
+<GitClone id="repo" title="Use the checkout" source="local" prefilledRepoDir="checkout" />
+
+<Command id="edit-repo" title="Edit the checkout" repository="repo" path="edit-repo.sh" successMessage="Edited" />
+`
+}
+
+let tmpDir: string
+let runbookDir: string
+let env: Record<string, string>
+
+function git(args: string[], cwd: string): void {
+  execFileSync("git", args, { cwd, env, stdio: "pipe" })
+}
+
+function writeFiles(dir: string, files: Record<string, string>): void {
+  for (const [name, content] of Object.entries(files)) {
+    fs.mkdirSync(path.dirname(path.join(dir, name)), { recursive: true })
+    fs.writeFileSync(path.join(dir, name), content)
+  }
+}
+
+/** Every file under `dir`, as sorted paths relative to it. */
+function filesOnDisk(dir: string): string[] {
+  return fs
+    .readdirSync(dir, { recursive: true, withFileTypes: true })
+    .filter((entry) => entry.isFile())
+    .map((entry) => path.relative(dir, path.join(entry.parentPath, entry.name)))
+    .sort()
+}
+
+test.beforeEach(() => {
+  // realpath: macOS tmpdir is a /var symlink, and git reports /private/var.
+  tmpDir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "runbooks-files-panel-e2e-")))
+  const home = path.join(tmpDir, "home")
+  runbookDir = path.join(tmpDir, "runbook")
+  const bareDir = path.join(tmpDir, "infra.git")
+  for (const dir of [home, runbookDir]) fs.mkdirSync(dir)
+
+  env = {
+    ...(process.env as Record<string, string>),
+    HOME: home,
+    GIT_CONFIG_GLOBAL: "/dev/null",
+    GIT_CONFIG_SYSTEM: "/dev/null",
+    GIT_AUTHOR_NAME: "Runbooks E2E",
+    GIT_AUTHOR_EMAIL: "e2e@example.com",
+    GIT_COMMITTER_NAME: "Runbooks E2E",
+    GIT_COMMITTER_EMAIL: "e2e@example.com",
+    ELECTRON_NO_UPDATER: "1",
+    // Skip populateShellEnv so the sandboxed HOME and git env survive.
+    TERM_PROGRAM: "runbooks-e2e",
+  }
+
+  // A bare repository with one commit, and a checkout of it.
+  const seedDir = path.join(tmpDir, "seed")
+  fs.mkdirSync(seedDir)
+  git(["init", "-q", "-b", "main"], seedDir)
+  writeFiles(seedDir, {
+    "README.md": "# Infra\n",
+    "main.tf": MAIN_TF,
+    "old.txt": "remove me\n",
+    "modules/vpc/vpc.tf": "# vpc\n",
+  })
+  git(["add", "."], seedDir)
+  git(["commit", "-q", "-m", "init"], seedDir)
+  git(["clone", "-q", "--bare", seedDir, bareDir], tmpDir)
+
+  writeFiles(runbookDir, {
+    "runbook.mdx": runbookMdx(),
+    "checkout.sh": checkoutScript(bareDir),
+    "capture.sh": CAPTURE_SCRIPT,
+    "edit-repo.sh": EDIT_REPO_SCRIPT,
+  })
+  writeFiles(path.join(runbookDir, "templates", "app"), TEMPLATE_FILES)
+})
+
+test.afterEach(() => {
+  fs.rmSync(tmpDir, { recursive: true, force: true })
+})
+
+type Launch = (options?: LaunchOptions) => Promise<Launched>
+
+/**
+ * Launch on the runbook, wait for it to render, and trust it. A launch
+ * after the first in a test keeps its user data, so it resumes the session.
+ */
+async function open(launch: Launch): Promise<Launched> {
+  const launched = await launch({ args: [runbookDir], env, cwd: tmpDir })
+  const { app, page } = launched
+  await resizeMainWindow(app, WINDOW_WIDTH, WINDOW_HEIGHT)
+  // A string, as the e2e specs build without the DOM types.
+  await expect.poll(() => page.evaluate("window.innerWidth")).toBe(WINDOW_WIDTH)
+  await expect(page.getByRole("heading", { name: "Files panel" }).first()).toBeVisible({
+    timeout: 60_000,
+  })
+  await trust(page)
+  return launched
+}
+
+/** A block in the runbook, by its id. */
+function block(page: Page, id: string): Locator {
+  return page.locator(`#runbook-block-${id}`)
+}
+
+/**
+ * Text in the Files panel. The narrow layout's copy of the panel stays in the
+ * page, hidden, so text matches are limited to what is on screen.
+ */
+function panelText(page: Page, text: string | RegExp): Locator {
+  return page.getByText(text, { exact: true }).filter({ visible: true })
+}
+
+/** A file or folder in the panel's file tree, by its name. */
+function treeItem(page: Page, name: string): Locator {
+  return page.getByRole("treeitem", { name, exact: true })
+}
+
+/**
+ * A generated file's code in the panel, by its path. A TemplateInline shows
+ * its file in the runbook too.
+ */
+function generatedFile(page: Page, filePath: string): Locator {
+  return page
+    .getByTestId("filetree-generated")
+    .filter({ visible: true })
+    .getByTestId(`code-file-${filePath}`)
+}
+
+/** Wait for the panel to finish sliding in. A string, as the e2e specs build without the DOM types. */
+async function settled(page: Page): Promise<void> {
+  await page.waitForFunction("document.getAnimations().length === 0")
+}
+
+async function generate(page: Page): Promise<void> {
+  await block(page, "app").getByRole("button", { name: "Generate", exact: true }).click()
+}
+
+/** Runs the Command `id`, and waits for it to end well, saying `successMessage`. */
+async function run(page: Page, id: string, successMessage: string): Promise<void> {
+  const ran = block(page, id)
+  await ran.getByRole("button", { name: "Run" }).click()
+  await expect(ran).toHaveAttribute("data-status", "Done", { timeout: 30_000 })
+  await expect(ran).toHaveAttribute("data-outcome", "success")
+  // In place of "Done": the block's own words.
+  await expect(ran.locator(".block-status")).toHaveText(successMessage)
+  await expect(ran.getByText(successMessage, { exact: true })).toBeVisible()
+}
+
+test("generated files appear in the tree as blocks write them, and match the folder on disk", async ({
+  launch,
+}) => {
+  const { app, page } = await open(launch)
+  await expect(page.getByRole("treeitem")).toHaveCount(0)
+
+  // A Template's files. Folders start collapsed.
+  await generate(page)
+  await expect(panelText(page, "3 files generated")).toBeVisible({ timeout: 20_000 })
+  await expect(treeItem(page, "README.md")).toBeVisible()
+  await expect(treeItem(page, "config")).toBeVisible()
+  await expect(treeItem(page, "app.yaml")).toHaveCount(0)
+
+  // A folder expands to its files and collapses again.
+  await treeItem(page, "config").click()
+  await expect(treeItem(page, "app.yaml")).toBeVisible()
+  await expect(treeItem(page, "static.txt")).toBeVisible()
+  await treeItem(page, "config").click()
+  await expect(treeItem(page, "app.yaml")).toHaveCount(0)
+
+  // TemplateInline: writes its file on Generate, once its input has a value.
+  const note = block(page, "note")
+  await note.getByRole("textbox", { name: "Note" }).fill("hello from inline")
+  await note.getByRole("button", { name: "Submit" }).click()
+  await expect(panelText(page, "3 files generated")).toBeVisible()
+  await block(page, "inline").getByRole("button", { name: "Generate", exact: true }).click()
+  await expect(panelText(page, "4 files generated")).toBeVisible({ timeout: 20_000 })
+  await expect(treeItem(page, "notes")).toBeVisible()
+
+  // A Command's $GENERATED_FILES.
+  await run(page, "capture", "Captured")
+  await expect(panelText(page, "5 files generated")).toBeVisible({ timeout: 20_000 })
+  await expect(treeItem(page, "logs")).toBeVisible()
+
+  // The panel's copy button gives the folder on disk, and the panel shows
+  // each file in it with its content.
+  await runInMain(app, ({ clipboard }) => clipboard.clear(), undefined)
+  await page
+    .getByRole("button", { name: /^Copy full path/ })
+    .filter({ visible: true })
+    .click()
+  const readClipboard = () => readFromMain(app, ({ clipboard }) => clipboard.readText(), undefined)
+  await expect.poll(readClipboard).not.toBe("")
+  const outputDir = await readClipboard()
+  const expected: Record<string, string> = {
+    ...GENERATED_DEFAULT,
+    "notes/inline.txt": "hello from inline",
+    "logs/run.log": "captured\n",
+  }
+  expect(filesOnDisk(outputDir)).toEqual(Object.keys(expected).sort())
+  for (const [filePath, content] of Object.entries(expected)) {
+    expect(fs.readFileSync(path.join(outputDir, filePath), "utf8").trim()).toBe(content.trim())
+    const shown = generatedFile(page, filePath)
+    for (const line of content.split("\n").filter(Boolean)) {
+      await expect(shown).toContainText(line)
+    }
+  }
+})
+
+/**
+ * Drags `handle` `dx` pixels to the right, or to the left when negative.
+ *
+ * Moves in steps of a quarter of the handle's width, so each move lands on the
+ * handle even once it has lost the pointer capture. On the Linux CI runner the
+ * X server can send a move with no button held mid-drag, which releases it.
+ */
+async function drag(page: Page, handle: Locator, dx: number): Promise<void> {
+  const box = await handle.boundingBox()
+  if (!box) throw new Error("The resize handle isn't on screen")
+  const x = box.x + box.width / 2
+  const y = box.y + box.height / 2
+  await page.mouse.move(x, y)
+  await page.mouse.down()
+  await page.mouse.move(x + dx, y, { steps: Math.ceil(Math.abs(dx) / (box.width / 4)) })
+  await page.mouse.up()
+}
+
+function divider(page: Page): Locator {
+  return page.getByRole("separator", { name: "Resize the runbook" })
+}
+
+async function dividerBox(page: Page): Promise<{ x: number; width: number }> {
+  const box = await divider(page).boundingBox()
+  if (!box) throw new Error("The divider isn't on screen")
+  return box
+}
+
+/** Where the divider is across the window, in pixels. */
+async function dividerX(page: Page): Promise<number> {
+  return (await dividerBox(page)).x
+}
+
+/** Show the Files panel beside the runbook, once it has finished sliding in. */
+async function showFiles(page: Page): Promise<void> {
+  await page.getByRole("button", { name: "Show generated files" }).click()
+  await settled(page)
+}
+
+test("the divider between the runbook and the panel drags, keeps its place across a relaunch, and resets on double-click", async ({
+  launch,
+}) => {
+  let { app, page } = await open(launch)
+  await showFiles(page)
+  const defaultX = await dividerX(page)
+
+  await drag(page, divider(page), 120)
+  await expect.poll(async () => Math.abs((await dividerX(page)) - (defaultX + 120))).toBeLessThan(1)
+
+  await app.close()
+  ;({ app, page } = await open(launch))
+  await showFiles(page)
+  expect(Math.abs((await dividerX(page)) - (defaultX + 120))).toBeLessThan(1)
+
+  // The panel keeps at least 25rem (400px): the divider stops short of it.
+  await drag(page, divider(page), WINDOW_WIDTH)
+  const box = await dividerBox(page)
+  expect(WINDOW_WIDTH - (box.x + box.width)).toBeGreaterThanOrEqual(400)
+
+  await divider(page).dblclick()
+  await expect.poll(async () => Math.abs((await dividerX(page)) - defaultX)).toBeLessThan(1)
+
+  await app.close()
+  ;({ app, page } = await open(launch))
+  await showFiles(page)
+  expect(Math.abs((await dividerX(page)) - defaultX)).toBeLessThan(1)
+})
