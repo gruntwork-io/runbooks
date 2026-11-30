@@ -844,6 +844,112 @@ describe("resuming a session", () => {
     ])
   })
 
+  it("saves reviews one at a time, so twenty at once are all kept though encrypting is slow", async () => {
+    const on = machine(DEPLOY)
+    const generated = Effect.gen(function* () {
+      const rb = yield* open
+      const engine = yield* Engine
+      return { engine, session: rb.view.session }
+    })
+    const folder = await start(
+      on,
+      Effect.flatMap(generated, ({ engine, session }) =>
+        Effect.map(engine.getGeneratedFiles({ session }), (read) => read.folder),
+      ),
+    )
+    const paths = Array.from({ length: 20 }, (_, n) => `f${String(n).padStart(2, "0")}.tf`)
+    await Effect.runPromise(
+      Effect.gen(function* () {
+        const fs = yield* FileSystem
+        yield* fs.mkdir(folder, { recursive: true })
+        for (const path of paths) yield* fs.writeFile(`${folder}/${path}`, path)
+      }).pipe(Effect.provide(on.fileSystem)),
+    )
+    // The fewer files a saved review names, the longer encrypting it takes:
+    // saves that overlapped would end with an earlier, smaller one.
+    const slow = (plaintext: string) => 4 * (25 - (plaintext.match(/"path"/g)?.length ?? 0))
+    await start(
+      on,
+      Effect.gen(function* () {
+        const { engine, session } = yield* generated
+        yield* engine.getGeneratedFiles({ session })
+        yield* Effect.all(
+          paths.map((path) =>
+            engine.reviewGeneratedFiles({ session, files: [{ path, hash: hashOf(path) }] }),
+          ),
+          { concurrency: "unbounded", discard: true },
+        )
+      }),
+      { cipher: { yields: slow } },
+    )
+    const resumed = await start(
+      on,
+      Effect.flatMap(generated, ({ engine, session }) => engine.getGeneratedFiles({ session })),
+    )
+    expect(
+      resumed.files.filter(({ review }) => review !== undefined).map(({ path }) => path),
+    ).toEqual([])
+    expect(resumed.files).toHaveLength(20)
+  })
+
+  it("saves a read that forgets a gone file after a review saving at once, so the file stays forgotten", async () => {
+    const on = machine(DEPLOY)
+    const generated = Effect.gen(function* () {
+      const rb = yield* open
+      const engine = yield* Engine
+      return { engine, session: rb.view.session }
+    })
+    const folder = await start(
+      on,
+      Effect.flatMap(generated, ({ engine, session }) =>
+        Effect.map(engine.getGeneratedFiles({ session }), (read) => read.folder),
+      ),
+    )
+    const onDisk = (change: (fs: FileSystemShape) => Effect.Effect<void, unknown>) =>
+      Effect.runPromise(Effect.flatMap(FileSystem, change).pipe(Effect.provide(on.fileSystem)))
+    await onDisk((fs) =>
+      Effect.andThen(
+        fs.mkdir(folder, { recursive: true }),
+        Effect.andThen(
+          fs.writeFile(`${folder}/a.tf`, "a"),
+          fs.writeFile(`${folder}/gone.tf`, "gone"),
+        ),
+      ),
+    )
+    // The more files a saved review names, the longer encrypting it takes:
+    // a review saving as the read forgets would end last, naming the file gone.
+    const slow = (plaintext: string) => 20 * (plaintext.match(/"path"/g)?.length ?? 0)
+    await start(
+      on,
+      Effect.gen(function* () {
+        const { engine, session } = yield* generated
+        yield* engine.getGeneratedFiles({ session })
+        yield* engine.reviewGeneratedFiles({
+          session,
+          files: [{ path: "gone.tf", hash: hashOf("gone") }],
+        })
+        yield* Effect.promise(() => onDisk((fs) => fs.rm(`${folder}/gone.tf`)))
+        yield* Effect.all(
+          [
+            engine.reviewGeneratedFiles({ session, files: [{ path: "a.tf", hash: hashOf("a") }] }),
+            engine.getGeneratedFiles({ session }),
+          ],
+          { concurrency: "unbounded", discard: true },
+        )
+      }),
+      { cipher: { yields: slow } },
+    )
+    await onDisk((fs) => fs.writeFile(`${folder}/gone.tf`, "gone"))
+    const resumed = await start(
+      on,
+      Effect.flatMap(generated, ({ engine, session }) => engine.getGeneratedFiles({ session })),
+    )
+    expect(resumed.files.map(({ path, review }) => [path, review])).toEqual([
+      ["a.tf", undefined],
+      ["gone.tf", { _tag: "Added" }],
+    ])
+  })
+
   it("shows and hides each block as it did, from the runs and outputs it brings back", async () => {
     const on = machine(
       [

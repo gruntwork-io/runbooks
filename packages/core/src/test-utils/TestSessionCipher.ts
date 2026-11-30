@@ -34,6 +34,12 @@ export interface TestCipherOptions {
   readonly key?: number
   /** False for a system with no encryption: `encrypt` gives none. */
   readonly available?: boolean
+  /**
+   * How many times `encrypt` yields before it answers, by what it
+   * encrypts, as a slow key store would: none unless given. A test of
+   * saves that overlap gives it.
+   */
+  readonly yields?: (plaintext: string) => number
 }
 
 export const testSessionCipher = (options: TestCipherOptions = {}): Layer.Layer<SessionCipher> => {
@@ -42,11 +48,13 @@ export const testSessionCipher = (options: TestCipherOptions = {}): Layer.Layer<
     SessionCipher,
     SessionCipher.of({
       encrypt: (plaintext) =>
-        Effect.sync(() =>
-          options.available === false
+        Effect.gen(function* () {
+          const turns = options.yields?.(Redacted.value(plaintext)) ?? 0
+          for (let turn = 0; turn < turns; turn++) yield* Effect.yieldNow
+          return options.available === false
             ? Option.none()
-            : Option.some(testCiphertext(Redacted.value(plaintext), key)),
-        ),
+            : Option.some(testCiphertext(Redacted.value(plaintext), key))
+        }),
       decrypt: (ciphertext) =>
         Effect.sync(() => Option.map(testPlaintext(ciphertext, key), Redacted.make)),
     }),
