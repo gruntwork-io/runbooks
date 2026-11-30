@@ -364,6 +364,149 @@ describe("a session's name", () => {
   })
 })
 
+describe("the saved sessions", () => {
+  const keepAs = (n: number, runbook = RUNBOOK) =>
+    Effect.flatMap(SessionStore, (store) =>
+      store.keep({
+        id: idOf(n),
+        name: `session-${n}`,
+        runbook,
+        runbookHash: hashOf("a"),
+        createdAt: n,
+        firstSequence: 0,
+      }),
+    )
+
+  it("lists every runbook's, the most recently used first, up to a limit, saying whether there are more", async () => {
+    const database = memorySessionDatabase()
+    const { result } = await withStore(
+      Effect.gen(function* () {
+        const store = yield* SessionStore
+        yield* TestClock.setTime(1_000)
+        yield* keepAs(1)
+        yield* TestClock.setTime(2_000)
+        yield* (yield* keepAs(2, "/rb/other.mdx")).finish(2_500)
+        yield* TestClock.setTime(3_000)
+        yield* keepAs(3)
+        const page = yield* store.list(2)
+        // A row whose id the engine did not make is no session to list.
+        yield* store.keep({
+          id: sessionId("../elsewhere"),
+          name: "elsewhere",
+          runbook: RUNBOOK,
+          runbookHash: hashOf("a"),
+          createdAt: 0,
+          firstSequence: 0,
+        })
+        return { page, all: yield* store.list(10), two: yield* store.list(2) }
+      }),
+      { database },
+    )
+    expect(result.all).toEqual({
+      rows: [
+        {
+          id: idOf(3),
+          name: "session-3",
+          runbook: RUNBOOK,
+          createdAt: 3,
+          usedAt: 3_000,
+          finishedAt: Option.none(),
+        },
+        {
+          id: idOf(2),
+          name: "session-2",
+          runbook: "/rb/other.mdx",
+          createdAt: 2,
+          usedAt: 2_000,
+          finishedAt: Option.some(2_500),
+        },
+        {
+          id: idOf(1),
+          name: "session-1",
+          runbook: RUNBOOK,
+          createdAt: 1,
+          usedAt: 1_000,
+          finishedAt: Option.none(),
+        },
+      ],
+      more: false,
+    })
+    expect(result.page.rows.map(({ id }) => id)).toEqual([idOf(3), idOf(2)])
+    expect(result.page.more).toBe(true)
+    expect(result.two.rows.map(({ id }) => id)).toEqual([idOf(3), idOf(2)])
+    expect(result.two.more).toBe(true)
+  })
+
+  it("finds one by its id, and reads a finished one to resume, which stays finished as it is kept again", async () => {
+    const database = memorySessionDatabase()
+    const { result } = await withStore(
+      Effect.gen(function* () {
+        const store = yield* SessionStore
+        const saver = yield* keepAs(1)
+        yield* saver.put(blockId("form"), values({ a: "1" }), {})
+        yield* saver.finish(1_500)
+        const found = yield* store.find(idOf(1))
+        const saved = yield* store.saved(idOf(1))
+        // Resumed by the person, it is kept again with its finish.
+        yield* store.keep({
+          id: idOf(1),
+          name: "session-1",
+          runbook: RUNBOOK,
+          runbookHash: hashOf("a"),
+          createdAt: 1,
+          firstSequence: 0,
+          finishedAt: Option.some(1_500),
+        })
+        return {
+          found,
+          saved,
+          missing: { find: yield* store.find(idOf(9)), saved: yield* store.saved(idOf(9)) },
+          latest: yield* store.latest(RUNBOOK),
+        }
+      }),
+      { database },
+    )
+    expect(Option.map(result.found, ({ name, finishedAt }) => ({ name, finishedAt }))).toEqual(
+      Option.some({ name: "session-1", finishedAt: Option.some(1_500) }),
+    )
+    expect(
+      Option.map(result.saved, ({ id, finishedAt, events }) => ({
+        id,
+        finishedAt,
+        events: events.map(({ block }) => block),
+      })),
+    ).toEqual(
+      Option.some({ id: idOf(1), finishedAt: Option.some(1_500), events: [blockId("form")] }),
+    )
+    expect(result.missing).toEqual({ find: Option.none(), saved: Option.none() })
+    expect(result.latest).toEqual({ _tag: "Finished", at: 1_500, name: "session-1" })
+  })
+
+  it("lists and finds none when the database can't say, and warns", async () => {
+    const database = memorySessionDatabase()
+    const { result, warnings } = await withStore(
+      Effect.gen(function* () {
+        const store = yield* SessionStore
+        yield* keepAs(1)
+        database.failing.add("recent")
+        database.failing.add("session")
+        return {
+          list: yield* store.list(10),
+          find: yield* store.find(idOf(1)),
+          saved: yield* store.saved(idOf(1)),
+        }
+      }),
+      { database },
+    )
+    expect(result).toEqual({
+      list: { rows: [], more: false },
+      find: Option.none(),
+      saved: Option.none(),
+    })
+    expect(warnings).toHaveLength(3)
+  })
+})
+
 describe("a finished session", () => {
   const keepAs = (n: number) =>
     Effect.flatMap(SessionStore, (store) =>
@@ -525,6 +668,7 @@ describe("the generated files a person reviewed, saved", () => {
       name: "brave-badger",
       createdAt: 0,
       usedAt: 0,
+      finishedAt: Option.none(),
       trusted: Option.none(),
       nextSequence: 0,
       events,
@@ -790,6 +934,7 @@ const savedSession = (
   usedAt: 86_400_000,
   trusted,
   nextSequence: 0,
+  finishedAt: Option.none(),
   events,
 })
 

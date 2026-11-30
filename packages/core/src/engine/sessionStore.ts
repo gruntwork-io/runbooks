@@ -335,7 +335,19 @@ export interface SavedSession {
   readonly trusted: Option.Option<ContentHash>
   /** The event sequence it resumes from (`SEQUENCE_RESERVE`). */
   readonly nextSequence: number
+  /** When a run finished it, if one did: only `saved` gives one that did. */
+  readonly finishedAt: Option.Option<number>
   readonly events: ReadonlyArray<SavedEvent>
+}
+
+/** A saved session's row, as the Sessions dialog lists it, without what it saved. */
+export interface SavedRow {
+  readonly id: SessionId
+  readonly name: string
+  readonly runbook: string
+  readonly createdAt: number
+  readonly usedAt: number
+  readonly finishedAt: Option.Option<number>
 }
 
 /**
@@ -569,6 +581,8 @@ export interface SessionStoreShape {
     readonly createdAt: number
     /** The session's first event sequence. */
     readonly firstSequence: number
+    /** When a run finished it, for a finished session the person resumed: it stays finished. */
+    readonly finishedAt?: Option.Option<number>
   }) => Effect.Effect<SessionSaver>
   /**
    * The sessions retention drops now: each unused for `MAX_SESSION_AGE_MILLIS`,
@@ -582,6 +596,18 @@ export interface SessionStoreShape {
   readonly forget: (id: SessionId) => Effect.Effect<void>
   /** Those of `names` a saved session has. None when the database can't say. */
   readonly namesTaken: (names: ReadonlyArray<string>) => Effect.Effect<ReadonlyArray<string>>
+  /**
+   * Every runbook's saved sessions, the most recently used first, at most
+   * `limit`, and whether more are saved. A row whose id is no session's is
+   * not listed. None when the database can't say.
+   */
+  readonly list: (
+    limit: number,
+  ) => Effect.Effect<{ readonly rows: ReadonlyArray<SavedRow>; readonly more: boolean }>
+  /** The saved session `id`'s row. None when there is none, or the database can't say. */
+  readonly find: (id: SessionId) => Effect.Effect<Option.Option<SavedRow>>
+  /** The saved session `id`, read to resume, finished or not. None as `find` gives none. */
+  readonly saved: (id: SessionId) => Effect.Effect<Option.Option<SavedSession>>
 }
 
 /** A session id the engine made: a UUID, so it names a folder and nothing outside it. */
@@ -644,6 +670,7 @@ const make = Effect.gen(function* () {
         usedAt: row.usedAt,
         trusted: Option.flatMap(row.trusted, decodeContentHash),
         nextSequence: row.nextSequence,
+        finishedAt: row.finishedAt,
         events,
       }
       return { _tag: "Resumable", session } satisfies LatestSession
@@ -673,6 +700,7 @@ const make = Effect.gen(function* () {
     runbookHash,
     createdAt,
     firstSequence,
+    finishedAt = Option.none(),
   }) =>
     Effect.gen(function* () {
       let row: SessionRow = {
@@ -683,7 +711,7 @@ const make = Effect.gen(function* () {
         usedAt: yield* Clock.currentTimeMillis,
         trusted: Option.none(),
         nextSequence: firstSequence + SEQUENCE_RESERVE,
-        finishedAt: Option.none(),
+        finishedAt,
       }
       const saveRow = (next: SessionRow) =>
         Effect.suspend(() => {
@@ -787,7 +815,45 @@ const make = Effect.gen(function* () {
   const namesTaken = (names: ReadonlyArray<string>) =>
     db.namesTaken(names).pipe(Effect.catch((error) => Effect.as(warn(error), [])))
 
-  return SessionStore.of({ latest, keep, expired, forget, namesTaken })
+  const rowOf = (row: SessionRow): Option.Option<SavedRow> =>
+    Option.map(sessionIdOf(row.id), (id) => ({
+      id,
+      name: row.name,
+      runbook: row.runbook,
+      createdAt: row.createdAt,
+      usedAt: row.usedAt,
+      finishedAt: row.finishedAt,
+    }))
+
+  const list: SessionStoreShape["list"] = (limit) =>
+    db.recent(limit + 1).pipe(
+      Effect.map((rows) => ({
+        // A row the engine did not make takes a place in the page, and may hide one past it.
+        rows: rows.flatMap((row) => Option.toArray(rowOf(row))).slice(0, limit),
+        more: rows.length > limit,
+      })),
+      Effect.catch((error) => Effect.as(warn(error), { rows: [], more: false })),
+    )
+
+  const find: SessionStoreShape["find"] = (id) =>
+    db.session(id).pipe(
+      Effect.map(Option.flatMap(rowOf)),
+      Effect.catch((error) => Effect.as(warn(error), Option.none())),
+    )
+
+  const saved: SessionStoreShape["saved"] = (id) =>
+    db.session(id).pipe(
+      Effect.flatMap((row) =>
+        Option.isNone(row)
+          ? Effect.succeedNone
+          : Effect.map(resume(row.value), (found) =>
+              found._tag === "Resumable" ? Option.some(found.session) : Option.none(),
+            ),
+      ),
+      Effect.catch((error) => Effect.as(warn(error), Option.none())),
+    )
+
+  return SessionStore.of({ latest, keep, expired, forget, namesTaken, list, find, saved })
 })
 
 export class SessionStore extends Context.Service<SessionStore, SessionStoreShape>()(
@@ -818,4 +884,7 @@ export const NoSavedSessions: Layer.Layer<SessionStore> = Layer.succeed(SessionS
   expired: Effect.succeed([]),
   forget: () => Effect.void,
   namesTaken: () => Effect.succeed([]),
+  list: () => Effect.succeed({ rows: [], more: false }),
+  find: () => Effect.succeedNone,
+  saved: () => Effect.succeedNone,
 })
