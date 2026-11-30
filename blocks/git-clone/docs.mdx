@@ -197,6 +197,7 @@ In a [runbook test](/authoring/testing/), a `<GitClone>` runs as in the app, wit
 
 - The block needs a `title`. Before, it defaulted to "Clone Repository".
 - The clone's settings are a form: the user edits **Ref**, **Repo Path** and **Local Path** in **Additional Settings** and clicks **Clone**. **Delete & Clone** is the **Replace Existing** field. On the local source the same button says **Use This Repo**, as before.
+- After a run, the block offers **Clone** (or **Use This Repo**) and **Reset**. **Clone** runs it again at once, so a clone into the folder it made fails unless **Replace Existing** is set. **Reset** starts the block over: the blocks that read its outputs or its repository wait for it again, and the folder stays. Before, the block offered one button, **Clone again**, or **Stop using this repo** on the local source, which started it over as **Reset** does.
 - A local checkout must be in the session's working folder, named relative to it. Before, `prefilledRepoDir` and the folder picker took any folder, an absolute path included.
 - A local checkout must be its top folder. Before, any folder inside a checkout worked.
 - A local checkout needs Git 2.38 or later. Before, Git 2.31 to 2.37 worked too, with a check of their own for folders of repository files.
