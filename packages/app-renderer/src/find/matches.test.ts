@@ -100,6 +100,16 @@ describe("findTextRanges", () => {
     expect(findTextRanges(root, "needle")).toHaveLength(1)
   })
 
+  it("leaves out text directly inside a closed <details>, which draws only its summary", () => {
+    // MDX writes a one-line <details> this way, and Chromium's checkVisibility
+    // is true for the closed <details>, as its summary is drawn.
+    const root = mount("<details><summary>s zzq</summary>zzq</details>")
+    const closed = findTextRanges(root, "zzq")
+    expect(closed.map((r) => r.startContainer.parentElement?.tagName)).toEqual(["SUMMARY"])
+    root.querySelector("details")!.open = true
+    expect(findTextRanges(root, "zzq")).toHaveLength(2)
+  })
+
   it("gives ranges whose text is the match, in document order", () => {
     const root = mount(
       "<ul><li>one <b>needle</b></li><li>two needle<i>s</i></li></ul><pre>needle</pre>",
