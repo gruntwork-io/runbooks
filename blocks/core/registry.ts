@@ -181,7 +181,7 @@ export const shownPropsOf = (block: AnyBlock): ReadonlyArray<string> =>
   block.class === "display" ? [] : (block.shown?.props ?? [])
 
 /** The props `block` declares cosmetic (`cosmetic`). None for a display block, which holds nothing a reload keeps. */
-const cosmeticPropsOf = (block: AnyBlock): ReadonlyArray<string> =>
+export const cosmeticPropsOf = (block: AnyBlock): ReadonlyArray<string> =>
   block.class === "display" ? [] : (block.cosmetic ?? [])
 
 /** The props whose text is markdown: a display block's (`DisplayBlock.markdown`), or those another shows. */

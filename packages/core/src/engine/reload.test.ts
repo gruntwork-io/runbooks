@@ -567,6 +567,84 @@ describe("reloading a session's runbook", () => {
       { scripts: SCRIPTS },
     ))
 
+  /** A Run, a Publisher and a CloudLogin, each with its cosmetic prop as `text` gives it. */
+  const withCosmetic = (text: (prop: string) => string, account = "111") =>
+    runbookOf(
+      `<Run id="ship" command="kept" doneMessage="${text("doneMessage")}" outputs={["out"]} />`,
+      [
+        `<Publisher id="pick" outputs={{ PATH: "path" }} label="${text("label")}">`,
+        "```yaml",
+        "- name: path",
+        "  type: string",
+        "```",
+        "</Publisher>",
+      ].join("\n"),
+      `<CloudLogin id="cloud" account="${account}" note="${text("note")}" />`,
+    )
+
+  it("keeps a block whose own props changed only in those it declares cosmetic: a task's run, a form's Submit, a credential block's login", () => {
+    const providers = providersOf({ cloud: finds })
+    return withEngine(
+      withCosmetic((prop) => `${prop} as written`),
+      Effect.gen(function* () {
+        const rb = yield* opened
+        yield* rb.trust
+        yield* rb.run("ship")
+        yield* rb.set("pick", { path: "envs/dev" })
+        yield* rb.run("pick")
+        expect((yield* rb.wait("cloud")).block.status).toEqual(DONE)
+        const [ship, pick, cloud] = [
+          yield* rb.block("ship"),
+          yield* rb.block("pick"),
+          yield* rb.block("cloud"),
+        ]
+        const calls = providers.calls.length
+        const opens = providers.opens.length
+
+        expect(yield* rb.save(withCosmetic((prop) => `${prop} edited`))).toEqual({
+          _tag: "Reloaded",
+        })
+
+        const kept = (view: typeof ship) => [view.status, view.log, view.outputs, view.fields]
+        expect(kept(yield* rb.block("ship"))).toEqual(kept(ship))
+        expect(kept(yield* rb.block("pick"))).toEqual(kept(pick))
+        expect(kept(yield* rb.block("cloud"))).toEqual(kept(cloud))
+        expect(ship.status).toEqual(DONE)
+        expect(pick.outputs).toEqual({ PATH: { _tag: "Shown", value: "envs/dev" } })
+        expect(providers.calls.slice(calls)).toEqual([])
+        expect(providers.opens.slice(opens)).toEqual([])
+      }),
+      { providers, scripts: SCRIPTS },
+    )
+  })
+
+  it("starts a block over when a prop it does not declare cosmetic changes beside one it does: a pin carries no login over", () => {
+    const providers = providersOf({ cloud: finds })
+    return withEngine(
+      withCosmetic((prop) => `${prop} as written`),
+      Effect.gen(function* () {
+        const rb = yield* opened
+        yield* rb.trust
+        yield* rb.run("ship")
+        expect((yield* rb.wait("cloud")).block.status).toEqual(DONE)
+        const opens = providers.opens.length
+
+        yield* rb.save(
+          withCosmetic((prop) => `${prop} edited`, "222").replace(
+            'command="kept"',
+            'command="changed"',
+          ),
+        )
+
+        const ship = yield* rb.block("ship")
+        expect([ship.status, ship.log, ship.outputs]).toEqual([{ _tag: "Idle" }, undefined, {}])
+        yield* rb.wait("cloud")
+        expect(providers.opens.slice(opens)).toEqual(["close cloud", "open cloud"])
+      }),
+      { providers, scripts: SCRIPTS },
+    )
+  })
+
   it("logs again what each block shows, at its new place, once the runbook changed", () =>
     withEngine(
       runbookOf(

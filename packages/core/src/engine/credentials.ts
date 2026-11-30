@@ -217,8 +217,9 @@ type Choosing =
 interface Credential {
   /**
    * Its block as it was made. A reload keeps it only for a block whose
-   * props are as they were, so its outputs still hold; its index may be
-   * its old one, which nothing here reads.
+   * props are as they were but its cosmetic ones, which change no output,
+   * so its outputs still hold; its index may be its old one, which
+   * nothing here reads.
    */
   readonly slot: CredentialSlot
   /** The request its lifecycle started with: none until it starts. */
