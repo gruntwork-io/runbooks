@@ -2,7 +2,7 @@
  * A log's copy buttons, as today's (useCopyToClipboard): a click writes the
  * text to the clipboard, and the icon is a check mark for two seconds.
  */
-import { Check, Copy } from "lucide-react"
+import { Check, Copy, type LucideIcon } from "lucide-react"
 import { useEffect, useState } from "react"
 import { IconButton } from "./searchBar.tsx"
 
@@ -12,10 +12,12 @@ const COPIED_FOR_MS = 2000
 /** A button that copies `text()`; `onFailed` hears why the clipboard took nothing. */
 export function CopyButton({
   label,
+  Icon = Copy,
   text,
   onFailed,
 }: {
   readonly label: string
+  readonly Icon?: LucideIcon
   readonly text: () => string
   readonly onFailed: (why: string) => void
 }) {
@@ -32,7 +34,7 @@ export function CopyButton({
     <IconButton
       label={label}
       title={copied ? "Copied!" : label}
-      Icon={copied ? Check : Copy}
+      Icon={copied ? Check : Icon}
       onClick={() => {
         // The window's navigator: in tests, jsdom's (testDom.ts), as Bun has one of its own.
         window.navigator.clipboard.writeText(text()).then(

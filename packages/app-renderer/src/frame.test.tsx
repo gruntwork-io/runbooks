@@ -1462,7 +1462,7 @@ describe("a task's default view", () => {
     })
   })
 
-  it("opens a run's log when its first lines come, though the window never saw it running", () => {
+  it("opens a run's log when its first lines come, though the window never saw it running, and its prompt names the runbook", async () => {
     const live = makeLiveStore()
     live.set({ blocks: new Map([["setup", view("setup", { _tag: "Idle" })]]) })
     render(
@@ -1488,6 +1488,10 @@ describe("a task's default view", () => {
       "true",
     )
     expect(screen.getByRole("region", { name: "Log output" }).textContent).toBe("ran\n")
+    await userEvent.setup().click(screen.getByRole("button", { name: "Copy prompt for LLM" }))
+    expect(await window.navigator.clipboard.readText()).toStartWith(
+      `Here are the logs for step \`setup\` of the Gruntwork Runbook ${RUNBOOK}:`,
+    )
   })
 
   it("shows the outputs its latest run gave, each as text, and a hidden one as hidden", () => {

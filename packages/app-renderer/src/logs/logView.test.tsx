@@ -59,6 +59,7 @@ afterEach(() => Reflect.set(Element.prototype, "scrollIntoView", scrollIntoView)
 const revealedLine = () => revealed.at(-1)?.textContent
 
 const SESSION = Schema.decodeSync(SessionId)("3fa85f64-5717-4562-b3fc-2c963f66afa6")
+const RUNBOOK = "/work/runbooks/setup/runbook.mdx"
 // The id decodes normalized (blocks/core/contract.ts BlockId): apply_vpc.
 const BLOCK = Schema.decodeSync(BlockView.fields.block)("apply-vpc")
 
@@ -106,7 +107,8 @@ interface Kept extends Run {
 /**
  * The log view of `texts`, as the frame draws it in a block, with the store
  * of the page it is on, and runs `test`. `failure` fails every `GetBlock`,
- * encoded (`fails`); `start` is the first line the session keeps. The run
+ * encoded (`fails`); `start` is the first line the session keeps; `status`
+ * the block's while it doesn't run. The run
  * starts while the window shows the block, so its log opens, unless `found`:
  * the window finds it already written.
  */
@@ -118,7 +120,14 @@ const withLog = (
     failure,
     start = 0,
     found = false,
-  }: { running?: boolean; failure?: unknown; start?: number; found?: boolean } = {},
+    status = { _tag: "Idle" },
+  }: {
+    running?: boolean
+    failure?: unknown
+    start?: number
+    found?: boolean
+    status?: unknown
+  } = {},
 ) => {
   const run: Kept = { run: "run-1", texts, start }
   const main = fakeMain((tag, payload) => {
@@ -168,7 +177,10 @@ const withLog = (
               <LogView
                 block={BLOCK}
                 page={ran ? publish() : undefined}
-                status={isRunning ? { _tag: "Running" } : { _tag: "Idle" }}
+                status={Schema.decodeUnknownSync(BlockView.fields.status)(
+                  isRunning ? { _tag: "Running" } : status,
+                )}
+                runbook={RUNBOOK}
               />
             </div>
           </RunLogContext>
@@ -817,6 +829,51 @@ describe("a task's log's View Logs bar", () => {
       expect(expanded()).toBe("true")
       expect(document.activeElement).toBe(logInput())
     }))
+})
+
+describe("a task's log's Copy prompt for LLM", () => {
+  const FAILED =
+    "The step has failed. Analyze the failure and suggest steps for remediation to address the errors shown."
+
+  it("copies a prompt holding the log as plain text, naming the block and runbook, and shows it did", () =>
+    withLog(
+      ["Cloning into 'repo'...", "\u001b[31mfatal: repository not found\u001b[0m"],
+      async () => {
+        const user = userEvent.setup()
+        await user.click(button("Copy prompt for LLM"))
+        expect(await window.navigator.clipboard.readText()).toBe(
+          `Here are the logs for step \`apply_vpc\` of the Gruntwork Runbook ${RUNBOOK}:\n\n` +
+            "```\nCloning into 'repo'...\nfatal: repository not found\n```\n\n" +
+            FAILED,
+        )
+        expect(button("Copy prompt for LLM").querySelector(".lucide-check")).not.toBeNull()
+        // The other copy button shows nothing of it.
+        expect(button("Copy logs").querySelector(".lucide-check")).toBeNull()
+      },
+      { status: { _tag: "Failed", error: { _tag: "TaskFailed", message: "exit 128" } } },
+    ))
+
+  it("holds the last lines of the whole log, not the window's page", () => {
+    const texts = Array.from({ length: 300 }, (_, n) => `line ${n + 1}`)
+    return withLog(texts, async () => {
+      await until(() => logBody().textContent?.startsWith("line 1\n") === true)
+      const user = userEvent.setup()
+      await user.click(button("Copy prompt for LLM"))
+      expect(await window.navigator.clipboard.readText()).toContain(
+        "(Only the last 200 of 300 lines are shown.)\n\n```\nline 101\n",
+      )
+    })
+  })
+
+  it("is hidden while a run has written nothing, though Maximize logs is there", () =>
+    withLog(
+      [],
+      async () => {
+        expect(button("Maximize logs")).toBeDefined()
+        expect(screen.queryByRole("button", { name: "Copy prompt for LLM" })).toBeNull()
+      },
+      { running: true },
+    ))
 })
 
 describe("a task's log's wrap and copy", () => {

@@ -27,6 +27,9 @@
  * - Maximize logs: the same log and search in a dialog over the page
  *   (`maximized.tsx`), until Minimize logs, Escape or a click outside it.
  *   Escape closes an open search first.
+ * - Copy prompt for LLM: a prompt naming the block and the runbook file,
+ *   with the log's last lines, asking what the block's status asks
+ *   (`llmPrompt.ts`).
  * - Wrap long lines, or not, as today's default, and Copy logs: the log as
  *   plain text, without its escape sequences (`copyButton.tsx`).
  * - Download Logs: the whole log as raw (`.log`) or structured (`.json`)
@@ -46,6 +49,7 @@ import {
   Download,
   Maximize2,
   Search,
+  Sparkles,
   SquareTerminal,
   WrapText,
 } from "lucide-react"
@@ -70,6 +74,7 @@ import {
 import { stripAnsi } from "./ansi.ts"
 import { CopyButton } from "./copyButton.tsx"
 import { download, type LogFormat, logFile, logFileName } from "./download.ts"
+import { llmPrompt } from "./llmPrompt.ts"
 import { atEnd, FIND_IGNORE, LogBody } from "./logBody.tsx"
 import {
   findLogMatches,
@@ -162,11 +167,14 @@ export function LogView({
   block,
   page,
   status,
+  runbook,
 }: {
   readonly block: BlockView["block"]
   /** The latest run's page the window follows; none before a run. */
   readonly page: LogPage | undefined
   readonly status: BlockView["status"]
+  /** The runbook file, which the prompt for an LLM names. */
+  readonly runbook: string
 }) {
   const running = status?._tag === "Running"
   const [open, setOpen] = useState(running)
@@ -178,7 +186,14 @@ export function LogView({
     if ((page !== undefined && page.run !== seen.run) || (running && !seen.running)) setOpen(true)
   }
   return page === undefined ? null : (
-    <RunLog block={block} page={page} running={running} open={open} onOpen={setOpen} />
+    <RunLog
+      block={block}
+      page={page}
+      running={running}
+      open={open}
+      onOpen={setOpen}
+      prompt={(lines) => llmPrompt({ block, runbook, status, lines })}
+    />
   )
 }
 
@@ -189,12 +204,15 @@ function RunLog({
   running,
   open,
   onOpen,
+  prompt,
 }: {
   readonly block: BlockView["block"]
   readonly page: LogPage
   readonly running: boolean
   readonly open: boolean
   readonly onOpen: (open: boolean) => void
+  /** The prompt for an LLM for the log's lines, as plain text. */
+  readonly prompt: (lines: ReadonlyArray<string>) => string
 }) {
   const runLogs = useContext(RunLogContext)
   const [find, setFind] = useState<LogFind>(NO_SEARCH)
@@ -399,8 +417,16 @@ function RunLog({
     />
   ) : null
 
+  // The log as plain text, as Copy logs and the prompt take it.
+  const plain = () => shown.lines.map((line) => stripAnsi(line.text))
   const tools = (
     <>
+      <CopyButton
+        label="Copy prompt for LLM"
+        Icon={Sparkles}
+        text={() => prompt(plain())}
+        onFailed={setUndone}
+      />
       <IconButton
         label="Search logs"
         Icon={Search}
@@ -413,11 +439,7 @@ function RunLog({
         pressed={wrap}
         onClick={() => setWrap(!wrap)}
       />
-      <CopyButton
-        label="Copy logs"
-        text={() => shown.lines.map((line) => stripAnsi(line.text)).join("\n")}
-        onFailed={setUndone}
-      />
+      <CopyButton label="Copy logs" text={() => plain().join("\n")} onFailed={setUndone} />
       <DownloadMenu onSave={save} />
     </>
   )

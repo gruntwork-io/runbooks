@@ -911,7 +911,7 @@ function Body({
         <div className="block-body">
           {own}
           {fields}
-          <TaskView view={view} act={act} run={runLabel(view)} />
+          <TaskView view={view} act={act} run={runLabel(view)} runbook={runbook} />
         </div>
       )
     // views.ts requires a view for every display block: this is one the document sent no props for.
@@ -1057,17 +1057,20 @@ function TaskView({
   view,
   act,
   run,
+  runbook,
 }: {
   readonly view: BlockView | undefined
   readonly act: (request: ViewRequest) => void
   /** Its run button's label (`runLabel`). */
   readonly run: string
+  /** The runbook file, which its log's prompt for an LLM names. */
+  readonly runbook: string
 }) {
   return (
     <>
       <Actions buttons={buttonsFor(view?.actions ?? [], { ...LABELS.task, run })} act={act} />
       {view === undefined ? null : (
-        <LogView block={view.block} page={view.log} status={view.status} />
+        <LogView block={view.block} page={view.log} status={view.status} runbook={runbook} />
       )}
       {view === undefined ? null : <Outputs outputs={view.outputs} />}
     </>
