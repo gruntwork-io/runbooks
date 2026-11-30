@@ -144,6 +144,50 @@ describe("the spawner, on real processes", () => {
     expect(code).toBe(0)
   }, 30_000)
 
+  // Review of rebuild/main at ea085423, finding 20: the pause, and the
+  // limit it pauses at, failed no test.
+  it("makes a child wait once its reader has 8 MB of lines yet to take, and not before", async () => {
+    const folder = mkdtempSync(path.join(os.tmpdir(), "runbooks-spawn-pause-"))
+    const mark = (name: string) => path.join(folder, name)
+    /** Waits until `file` exists, or `ms` pass, and gives whether it does. */
+    const appears = async (file: string, ms: number) => {
+      const until = Date.now() + ms
+      while (!existsSync(file) && Date.now() < until)
+        await new Promise<void>((resolve) => {
+          setTimeout(resolve, 20)
+        })
+      return existsSync(file)
+    }
+    // Lines of 10 characters (11 bytes): 7.3 million characters before
+    // `below`, 9.5 million before `past`, 20 million before `end`.
+    const lines = (bytes: number) => `yes 0123456789 | head -c ${bytes}`
+    const script = [
+      `${lines(8_000_000)}; touch '${mark("below")}'`,
+      `${lines(2_400_000)}; touch '${mark("past")}'`,
+      `${lines(11_600_000)}; touch '${mark("end")}'`,
+    ].join("; ")
+    try {
+      let held: { below: boolean; past: boolean } | undefined
+      // The reader holds its first line, still reading, while it looks.
+      const code = await run(script, () =>
+        held !== undefined
+          ? Effect.void
+          : Effect.promise(async () => {
+              held = { below: false, past: false }
+              held.below = await appears(mark("below"), 10_000)
+              held.past = await appears(mark("past"), 1_000)
+            }),
+      )
+      expect({ held, code, end: existsSync(mark("end")) }).toEqual({
+        held: { below: true, past: false },
+        code: 0,
+        end: true,
+      })
+    } finally {
+      rmSync(folder, { recursive: true, force: true })
+    }
+  }, 30_000)
+
   it("gives the exit code to a reader that stops after the first line", async () => {
     const [first, code] = await Effect.runPromise(
       Effect.gen(function* () {
