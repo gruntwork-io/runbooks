@@ -282,11 +282,25 @@ export const APPROVED_CREDENTIAL_ACTIONS = [
 ] as const satisfies ReadonlyArray<CredentialAction["_tag"]>
 
 /**
+ * The other credential actions, which never wait: they start nothing on
+ * the machine and use no login. None is in APPROVED_CREDENTIAL_ACTIONS. An
+ * action in neither waits, and session.ts's approvedAction does not compile
+ * until it is in one.
+ */
+export const NEVER_WAITING_CREDENTIAL_ACTIONS = [
+  "Decline",
+  "Cancel",
+  "CheckAgain",
+] as const satisfies ReadonlyArray<
+  Exclude<CredentialAction["_tag"], (typeof APPROVED_CREDENTIAL_ACTIONS)[number]>
+>
+
+/**
  * What an agent asked for that waits for the person to approve it in the
  * window, while `Settings.confirmAgentRuns` is on: a task's run, or one of
- * `APPROVED_CREDENTIAL_ACTIONS`. A form's Submit, and Decline, Cancel and
- * CheckAgain, start nothing on the machine and use no login, so none
- * waits. A block has at most one: the same request again gives the same
+ * `APPROVED_CREDENTIAL_ACTIONS`. A form's Submit, and
+ * `NEVER_WAITING_CREDENTIAL_ACTIONS`, start nothing on the machine and use
+ * no login, so none waits. A block has at most one: the same request again gives the same
  * approval, and another credential action replaces it. While a run waits,
  * its block's actions hold `cancel`.
  *
