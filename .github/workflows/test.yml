@@ -334,6 +334,25 @@ jobs:
           RUNBOOKS_GITHUB_TOKEN: ${{ secrets.RUNBOOKS_GITHUB_TOKEN }}
         run: just test-runbooks
 
+  # The baseline gate's checks that need no app or runbook run: each fails,
+  # naming what is left, until the rebuild meets that part of the finish line.
+  test-gate:
+    name: Baseline Gate
+    needs: stack-tip
+    if: needs.stack-tip.outputs.run == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: jdx/mise-action@b44d12e7d0d8ee7461bb893e1b1993500433185b # v5.2.7
+
+      - name: Install dependencies
+        run: bun install --frozen-lockfile
+
+      - name: Each of today's e2e specs has a counterpart in e2e/
+        run: just gate-e2e-specs
+
   test-runbooks-app-token:
     name: Runbook Tests (GitHub App Token)
     needs: stack-tip
@@ -386,6 +405,7 @@ jobs:
         test-plugins,
         test-e2e,
         test-runbooks,
+        test-gate,
         test-runbooks-app-token,
         test-docs,
       ]
@@ -403,6 +423,7 @@ jobs:
           PLUGINS_RESULT: ${{ needs.test-plugins.result }}
           E2E_RESULT: ${{ needs.test-e2e.result }}
           RUNBOOKS_RESULT: ${{ needs.test-runbooks.result }}
+          GATE_RESULT: ${{ needs.test-gate.result }}
           RUNBOOKS_APP_RESULT: ${{ needs.test-runbooks-app-token.result }}
           DOCS_RESULT: ${{ needs.test-docs.result }}
         run: |
@@ -419,7 +440,7 @@ jobs:
             echo "CI failed: the Stack tip job gave run='$TESTED', neither true nor false with a covered-by line."
             exit 1
           fi
-          for result in "$LINT_RESULT" "$UNIT_RESULT" "$BUILD_RESULT" "$PLUGINS_RESULT" "$E2E_RESULT" "$RUNBOOKS_RESULT" "$RUNBOOKS_APP_RESULT" "$DOCS_RESULT"; do
+          for result in "$LINT_RESULT" "$UNIT_RESULT" "$BUILD_RESULT" "$PLUGINS_RESULT" "$E2E_RESULT" "$RUNBOOKS_RESULT" "$GATE_RESULT" "$RUNBOOKS_APP_RESULT" "$DOCS_RESULT"; do
             # Each test job runs on run=true alone, so a skipped one is a failure too.
             if [ "$result" != "success" ]; then
               echo "CI failed!"

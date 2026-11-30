@@ -338,6 +338,11 @@ test-e2e-run: _no-nested-node-modules fetch-boilerplate
 test-runbooks: fetch-boilerplate
     mise x bun -- bun baseline/gate/fixtures.ts
 
+# Check that each of today's e2e specs the baseline names has a counterpart
+# in e2e/ (baseline/gate/e2eSpecs.ts). Exits 1, naming each, while one has none.
+gate-e2e-specs:
+    mise x bun -- bun baseline/gate/e2eSpecs.ts
+
 # Run docs tests (spellcheck + link check). --frozen-lockfile, like every other
 # CI install: a docs/package.json change that docs/bun.lock doesn't record (a
 # Dependabot bump edits only package.json) fails here instead of CI silently
