@@ -1,0 +1,27 @@
+<!--
+Entries for the next release's notes, written ahead with the change that
+makes them. The release skill (.claude/skills/release/SKILL.md, "Gather the
+changes") starts the notes from this file, and the first PR after the
+release empties it. The format is the release body's.
+-->
+
+## 🛠️ Behavior Changes
+
+This release rebuilds Runbooks. Most runbooks open unchanged, and some need edits. The [migration guide](https://runbooks.gruntwork.io/authoring/migrating/) shows each change with what to write instead, and `runbooks validate` lists the configuration errors and warnings a runbook has.
+
+- **Titles.** The 13 blocks that had a default title, such as `<Finish>` and `<AwsAuth>`, need `title`. [Guide](https://runbooks.gruntwork.io/authoring/migrating/#blocks-that-had-a-default-title-need-one)
+- **Declared outputs.** A Command or Check lists the outputs its script writes in `outputs`, and Runbooks keeps only those. Reading one it doesn't declare is a configuration error. [Guide](https://runbooks.gruntwork.io/authoring/migrating/#scripts-declare-their-outputs)
+- **Repositories.** No repository is active. A pull request block names the block that clones its repository in `repository`, on any page, and so does a Template or TemplateInline with `target="worktree"`. A Command gets `$REPO_FILES` only when it names a repository. [Guide](https://runbooks.gruntwork.io/authoring/migrating/#a-block-that-works-in-a-repository-names-it)
+- **Exporting environment.** An `export` no longer reaches later scripts. A script writes `NAME=value` lines to `$RUNBOOK_ENV`, and a block that names it in `envFrom` gets them. [Guide](https://runbooks.gruntwork.io/authoring/migrating/#variables-pass-through-runbook_env)
+- **TemplateInline with `generateFile`.** It writes its file when the user clicks **Generate**, not when the runbook opens or a value changes. [Guide](https://runbooks.gruntwork.io/authoring/migrating/#templateinline-writes-its-file-on-generate)
+- **`cd`.** A `cd` lasts only for its script. Every script starts in the session's working folder, or in the repository its block names. [Guide](https://runbooks.gruntwork.io/authoring/migrating/#a-cd-lasts-only-for-its-script)
+- **Ambient credentials.** A script gets credential variables only from an auth block it names. Those in the environment Runbooks started with, and a sign-in the script's block doesn't name, no longer reach it. [Guide](https://runbooks.gruntwork.io/authoring/migrating/#credentials-reach-only-the-blocks-that-name-them)
+- **Naming credentials.** `envFrom` names every block a script takes variables from, auth blocks included. `awsAuthId`, `googleAuthId`, `azureAuthId`, `githubAuthId` and `gitAuthId` still work, with a warning that gives the `envFrom` to write. [Guide](https://runbooks.gruntwork.io/authoring/migrating/#envfrom-replaces-the-authid-props)
+- **Script templates.** A script runs as written: Runbooks fills in no `{{ }}` in it. Pass values through `env`. [Guide](https://runbooks.gruntwork.io/authoring/migrating/#a-script-runs-as-written)
+- **Exit code 2.** A Command that exits 2 ends with a warning: its outputs are kept, and the blocks that name it in `dependsOn` or `envFrom` can run. [Guide](https://runbooks.gruntwork.io/authoring/migrating/#exit-code-2-is-a-warning)
+- **`generateFile="false"`.** It writes nothing, where earlier versions wrote the file. [Guide](https://runbooks.gruntwork.io/authoring/migrating/#generatefilefalse-writes-nothing)
+- **A mistyped block ID.** A reference to an ID no block has is a configuration error at its line, where the block waited forever. [Guide](https://runbooks.gruntwork.io/authoring/migrating/#a-mistyped-block-id-is-an-error)
+- **`<style>`, `<link>`, `<meta>` and `<base>`.** A runbook with one doesn't open. [Guide](https://runbooks.gruntwork.io/authoring/migrating/#style-link-meta-and-base-are-refused)
+- **Saved sessions.** Sessions an earlier version saved aren't resumed: a runbook opens in a new session. [Guide](https://runbooks.gruntwork.io/authoring/migrating/#saved-sessions-and-settings)
+- **Watch mode.** With `--watch --disable-live-file-reload`, a reload runs an edited inline command. Only script files keep their text until reloaded from their block. [Guide](https://runbooks.gruntwork.io/authoring/migrating/#watch-mode)
+- **MCP tools.** The ten tools keep their names, and take the engine's arguments and give its results. An agent written against them needs changing. [Guide](https://runbooks.gruntwork.io/authoring/migrating/#ai-agents)

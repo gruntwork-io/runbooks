@@ -83,6 +83,8 @@ gh api repos/gruntwork-io/runbooks/releases/generate-notes \
 
 The second command gives GitHub's PR list, which goes at the bottom of the notes. Read each user-facing PR's description and diff rather than trusting its title. A commit pushed straight to `main` has no PR, so the generated list misses it: add it by hand.
 
+If `.github/release-notes/unreleased.md` holds entries, start the notes from them: they were written ahead, with the changes that make them. Empty it, down to its comment, in the first PR after the release.
+
 ### Format
 
 Match the last few releases (`gh release view vPREV --json body --jq .body`). Keep the notes succinct, and write for someone who uses or authors runbooks, not for a contributor.
