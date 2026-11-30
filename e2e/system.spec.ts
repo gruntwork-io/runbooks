@@ -33,7 +33,7 @@ import { readFromMain, runInMain } from "../electron/e2e/main-process.ts"
 import { expect, test, trust } from "./fixtures.ts"
 
 const ISSUES_URL = "https://github.com/gruntwork-io/runbooks/issues"
-const DOCS_URL = "https://runbooks.gruntwork.io"
+const DOCS_URL = "https://runbooks.gruntwork.io/"
 /** What electron-updater's GitHub provider fetches first. */
 const RELEASE_FEED_URL = "https://github.com/gruntwork-io/runbooks/releases.atom"
 /**
