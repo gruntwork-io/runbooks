@@ -1289,4 +1289,58 @@
       width: var(--runbook-width);
     }
   }
+
+  /*
+   * The open session (sessions/sessionBar.tsx), above its runbook: its name
+   * as today's title bar draws it, a pill that a click turns into a field
+   * (web/src/components/layout/SessionName.tsx), and the notice of how it
+   * opened, as today's SessionResumedNotice.tsx.
+   */
+  .session-bar,
+  .session-notice {
+    @apply mx-auto w-full max-w-[55rem];
+  }
+  .session-bar {
+    @apply mb-2 flex items-center gap-1.5 text-xs text-muted-foreground;
+  }
+  .session-name,
+  .session-name-field {
+    @apply rounded-full border px-2 py-0.5 font-mono text-xs font-normal text-foreground;
+  }
+  .session-name {
+    @apply flex shrink-0 cursor-text items-center gap-1 border-border bg-muted transition-colors hover:border-ring focus-visible:border-ring;
+  }
+  .session-name > svg {
+    @apply size-3 text-muted-foreground;
+  }
+  .session-name-form {
+    @apply relative shrink-0;
+  }
+  .session-name-field {
+    @apply w-56 border-border bg-bg-default outline-none focus:ring-1 focus:ring-ring aria-invalid:border-destructive;
+  }
+  .session-name-problem {
+    @apply absolute top-full left-0 z-10 mt-2 w-72 rounded-md border border-border bg-popover p-2 text-xs text-destructive shadow-md;
+  }
+  .session-notice {
+    @apply mb-3 flex items-start gap-3 rounded-md border border-info/40 bg-info-muted px-4 py-3 text-sm;
+  }
+  .session-notice > svg {
+    @apply mt-0.5 size-4 shrink-0 text-info;
+  }
+  .session-notice-text {
+    @apply min-w-0 flex-1 text-muted-foreground;
+  }
+  .session-notice-title {
+    @apply font-medium text-foreground;
+  }
+  .session-notice-text ul {
+    @apply mt-1 list-disc pl-5;
+  }
+  .session-notice-dismiss {
+    @apply shrink-0 cursor-pointer rounded-md p-1 text-muted-foreground transition-colors hover:bg-accent hover:text-foreground;
+  }
+  .session-notice-dismiss > svg {
+    @apply size-4;
+  }
 }
