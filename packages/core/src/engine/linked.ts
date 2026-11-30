@@ -1,14 +1,16 @@
 /**
  * A form's linked defaults: a default that holds `{{ }}` (`Field.default`).
  * It reads the form's other fields by name, as boilerplate does
- * (`{{ .Name }}`, or `{{ .inputs.Name }}`), with the conditionals the fill
+ * (`{{ .Name }}`, or `{{ .inputs.Name }}`), those of the forms its block
+ * reads, and other blocks' outputs, with the conditionals the fill
  * evaluates (fill.ts). While a field holds its default as written, it gives
- * what the default comes to now: a value, or why it can't. A default that
- * reads an output, or a field of another form, is not built yet.
+ * what the default comes to now: a value, a wait for a block that has not
+ * run, or why it can't.
  */
 import { Result, Schema } from "effect"
+import type { BlockId } from "@runbooks/blocks-core/contract"
 import { type Field, FieldValue, templateText } from "@runbooks/blocks-core/form"
-import { fillWithin, referencesIn, unfilledPart } from "../document/fill.ts"
+import { fillWithin, type Reference, referencesIn, unfilledPart } from "../document/fill.ts"
 import { valueAt } from "../document/valueTemplate.ts"
 import { isTemplateString } from "../domain/boilerplate/templateString.ts"
 import { type Held, hold, reveal } from "./held.ts"
@@ -17,13 +19,17 @@ import { LIMITS } from "./protocol.ts"
 /** What a linked default comes to now. */
 export type Linked<A> =
   | { readonly _tag: "Ready"; readonly value: A }
-  /** It never can as things stand: a value it reads is missing, or can't be filled in. */
+  /** It reads an output of each of these blocks, which have not run, by the key it reads first. */
+  | { readonly _tag: "Waiting"; readonly outputs: ReadonlyMap<BlockId, string> }
+  /** It never can as things stand: a reference names nothing, or an output its block did not give. */
   | { readonly _tag: "Failed"; readonly error: string }
 
 /** What a linked default reads. */
 export interface LinkLookup {
-  /** A field of its form, by name, as a reference to it reads it. */
+  /** A field, by name, as a reference to it reads it; undefined for a name no field has. */
   readonly field: (name: string) => Linked<Held<FieldValue>> | undefined
+  /** An output its block gave; `notRun` while the block is not done; undefined once it is done without it. */
+  readonly output: (block: BlockId, key: string) => Held<string> | "notRun" | undefined
 }
 
 /** Each string in a default: itself, a list's items, a map's keys and values, nested. */
@@ -37,6 +43,16 @@ function stringsIn(value: FieldValue): ReadonlyArray<string> {
 
 /** Whether a default is linked: a `{{ }}` in it, its items, or its keys or values. */
 export const isLinked = (value: FieldValue): boolean => stringsIn(value).some(isTemplateString)
+
+/** Each output a default reads, anywhere in it, by block. */
+export function outputsReadBy(value: FieldValue): ReadonlyMap<BlockId, ReadonlySet<string>> {
+  const read = new Map<BlockId, Set<string>>()
+  for (const text of stringsIn(value))
+    for (const reference of referencesIn(text, "boilerplate"))
+      if (reference._tag === "Output")
+        read.set(reference.block, (read.get(reference.block) ?? new Set()).add(reference.key))
+  return read
+}
 
 /** The fields of its own form a default reads by name, each once, in order. */
 const namesRead = (value: FieldValue): ReadonlyArray<string> =>
@@ -59,11 +75,9 @@ const WHY = {
 
 /**
  * Why the form cannot hold its fields' linked defaults: for each field in
- * order, one whose default the fill can't fill in; then each that reads an
- * output, or a name no field of the form has, which are not built yet;
- * then each that reads itself, by name or through the fields it reads.
- * Nothing is quoted of a default, which may be a secret, but the character
- * it goes wrong at.
+ * order, one whose default the fill can't fill in, then each that reads
+ * itself, by name or through the fields it reads. Nothing is quoted of a
+ * default, which may be a secret, but the character it goes wrong at.
  */
 export function linkProblems(fields: ReadonlyArray<Field>): ReadonlyArray<string> {
   const linked = new Map(
@@ -83,17 +97,6 @@ export function linkProblems(fields: ReadonlyArray<Field>): ReadonlyArray<string
     return []
   })
   if (unfillable.length > 0) return unfillable
-  const names = new Set(fields.map((field) => field.name))
-  const notBuilt = Array.from(linked).flatMap(([name, value]) =>
-    stringsIn(value)
-      .flatMap((text) => referencesIn(text, "boilerplate"))
-      .some((reference) => reference._tag === "Output" || !names.has(reference.path[0]!))
-      ? [
-          `The default of the field "${name}" reads other values with {{ }}, which is not built yet for an output or a field of another form: give it a plain value, or read only this form's fields.`,
-        ]
-      : [],
-  )
-  if (notBuilt.length > 0) return notBuilt
   const reads = new Map(
     Array.from(linked, ([name, value]) => [
       name,
@@ -129,25 +132,28 @@ function loopFrom(
   return walk(name, [])
 }
 
-/** A reference to a field as a message names it: `.Name`, `.Tags.env`. */
-const written = (path: ReadonlyArray<string>): string => `.${path.join(".")}`
+/** A reference as a message names it: `.Name`, `.Tags.env`, or `.outputs.<block>.<key>`. */
+const written = (reference: Reference): string =>
+  reference._tag === "Input"
+    ? `.${reference.path.join(".")}`
+    : `.outputs.${reference.block}.${reference.key}`
 
 /**
  * What `field`'s linked default comes to now, from `lookup`: its strings
  * filled in, then made the field's type, held sensitive if the field is or
- * any value it read is. It fails while a field it reads fails, or doesn't
- * hold the key it reads, and when it would come to more than
- * `LIMITS.maxValuesChars` characters, its strings together. Each value it
- * reads is read once, however often it names it, and the fill stops at
- * that bound, so neither ever holds more. `linkProblems` refused a default
- * that reads an output, or a name no field of the form has.
+ * any value it read is. It waits while an output it reads, anywhere in it,
+ * is of a block that has not run, or a field it reads waits; it fails while
+ * a reference names nothing, or an output its block did not give, and when
+ * it would come to more than `LIMITS.maxValuesChars` characters, its
+ * strings together. Each value it reads is read once, however often it
+ * names it, and the fill stops at that bound, so neither ever holds more.
  */
 export function linkedValue(
   field: Field,
   value: FieldValue,
   lookup: LinkLookup,
 ): Linked<Held<FieldValue>> {
-  /** What each reference reads, by its path: the field, and its value there as text. */
+  /** What each reference to a field reads, by its path: the field, and its value there as text. */
   const reads = new Map<string, { read: Linked<Held<FieldValue>> | undefined; text?: string }>()
   const readAt = (path: ReadonlyArray<string>) => {
     const key = JSON.stringify(path)
@@ -160,29 +166,61 @@ export function linkedValue(
     reads.set(key, found)
     return found
   }
+  /** What each output it reads gave, by its block and key. */
+  const outputs = new Map<string, Held<string> | "notRun" | undefined>()
+  const givenBy = (block: BlockId, key: string) => {
+    const at = JSON.stringify([block, key])
+    if (outputs.has(at)) return outputs.get(at)
+    const given = lookup.output(block, key)
+    outputs.set(at, given)
+    return given
+  }
+  const waiting = new Map<BlockId, string>()
   let sensitive = field.sensitive
   const references = stringsIn(value).flatMap((text) => referencesIn(text, "boilerplate"))
   for (const reference of references) {
-    if (reference._tag !== "Input") continue
+    if (reference._tag === "Output") {
+      const given = givenBy(reference.block, reference.key)
+      if (given === "notRun") {
+        if (!waiting.has(reference.block)) waiting.set(reference.block, reference.key)
+        continue
+      }
+      if (given === undefined)
+        return failed(`reads ${written(reference)}, which ${reference.block} did not give`)
+      sensitive ||= given.sensitive
+      continue
+    }
+    const name = reference.path[0]!
     const { read, text } = readAt(reference.path)
-    if (read === undefined) continue
+    if (read === undefined)
+      return failed(
+        `reads ${written(reference)}, but no field of this form, or of the forms it reads, is named "${name}"`,
+      )
     switch (read._tag) {
       case "Failed":
-        return failed(`reads "${reference.path[0]}", whose default can't be filled in`)
+        return failed(`reads "${name}", which has an error`)
+      case "Waiting":
+        for (const [block, key] of read.outputs) if (!waiting.has(block)) waiting.set(block, key)
+        continue
       case "Ready":
         if (text === undefined)
-          return failed(
-            `reads ${written(reference.path)}, which "${reference.path[0]}" doesn't hold`,
-          )
+          return failed(`reads ${written(reference)}, which "${name}" doesn't hold`)
         sensitive ||= read.value.sensitive
     }
   }
+  if (waiting.size > 0) return { _tag: "Waiting", outputs: waiting }
   let left = LIMITS.maxValuesChars
   let over = false
   const text = (raw: string): string => {
     const filled = fillWithin(
       raw,
-      { input: (path) => readAt(path).text, output: () => undefined },
+      {
+        input: (path) => readAt(path).text,
+        output: (block, key) => {
+          const given = givenBy(block, key)
+          return given === undefined || given === "notRun" ? undefined : reveal(given)
+        },
+      },
       "boilerplate",
       left,
     )
@@ -240,3 +278,10 @@ function asType(field: Field, text: string): FieldValue {
 
 /** A list's or map's JSON as a form value, its depth checked (`FieldValue`). */
 const decodeValue = Schema.decodeUnknownResult(Schema.fromJsonString(FieldValue))
+
+/** Each output a field's default waits for, as one message for each block. */
+export const waitMessages = (outputs: ReadonlyMap<BlockId, string>): ReadonlyArray<string> =>
+  Array.from(
+    outputs,
+    ([block, key]) => `Waits for ${block} to run: the default reads its output ${key}.`,
+  )

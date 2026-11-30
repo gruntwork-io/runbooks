@@ -430,6 +430,34 @@ describe("Template's contract", () => {
     ])
   })
 
+  it("waits for each block an output its form's defaults read comes from, even once a value is entered over one", async () => {
+    const runbook = ['<Publish id="account" />', '<Template id="vpc" path="templates/vpc" />'].join(
+      "\n\n",
+    )
+    const status = await withSession(
+      runbook,
+      (s) =>
+        Effect.andThen(
+          s.set("vpc", { Account: "9999" }),
+          Effect.map(s.view("vpc"), (view) => view.status),
+        ),
+      {
+        files: {
+          "templates/vpc/boilerplate.yml": [
+            "variables:",
+            "  - name: Account",
+            '    default: "{{ .outputs.account.account }}"',
+          ].join("\n"),
+          "templates/vpc/main.tf": 'account = "{{ .Account }}"\n',
+        },
+      },
+    )
+    expect(status).toEqual({
+      _tag: "Blocked",
+      by: [{ _tag: "WaitingFor", block: blockId("account"), capability: "run" }],
+    })
+  })
+
   it("waits for each block an output its files read comes from, and refuses one no block gives", async () => {
     const runbook = [
       '<Publish id="account" />',

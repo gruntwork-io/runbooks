@@ -1,6 +1,6 @@
 import { describe, expect, it } from "bun:test"
 import { Redacted, Result } from "effect"
-import type { FormSpec } from "@runbooks/blocks-core/form"
+import type { FieldValue, FormSpec } from "@runbooks/blocks-core/form"
 import { MAX_NESTING } from "../document/mdx.ts"
 import { ToyField, toyFormSpec } from "../test-utils/toyRegistry.ts"
 import {
@@ -8,7 +8,10 @@ import {
   fieldErrors,
   fieldViews,
   type Form,
+  type FormSources,
   heldValuesOf,
+  inputIn,
+  isReadable,
   makeForm,
   sectionsOf,
   unreviewedOf,
@@ -17,6 +20,9 @@ import {
 import { hold } from "./held.ts"
 import { linkedValue } from "./linked.ts"
 import { LIMITS } from "./protocol.ts"
+
+/** What a form reads beyond its own fields, for one that reads nothing else. */
+const NONE: FormSources = { field: () => undefined, output: () => "notRun" }
 
 /** The form `spec` makes, which a test expects to have no problems. */
 const formOf = (spec: FormSpec) => Result.getOrThrow(makeForm(spec))
@@ -51,7 +57,7 @@ describe("a form's order", () => {
       ],
     }
     const form = formOf(spec)
-    expect(fieldViews(form).map((view) => [view.name, view.section])).toEqual([
+    expect(fieldViews(form, NONE).map((view) => [view.name, view.section])).toEqual([
       ["name", undefined],
       ["owner", undefined],
       ["region", "Where"],
@@ -83,7 +89,7 @@ describe("a multiline field", () => {
     const form = formOf(
       toyFormSpec([field("PRDescription", { multiline: true }), field("PRTitle")]),
     )
-    expect(fieldViews(form).map((view) => [view.name, view.multiline])).toEqual([
+    expect(fieldViews(form, NONE).map((view) => [view.name, view.multiline])).toEqual([
       ["PRDescription", true],
       ["PRTitle", undefined],
     ])
@@ -98,11 +104,11 @@ describe("a required field's message", () => {
         field("aws_account_name", { required: true }),
       ]),
     )
-    expect(fieldErrors(form)).toEqual([
+    expect(fieldErrors(form, NONE)).toEqual([
       ["MRTitle", "MR Title is required"],
       ["aws_account_name", "AWS Account Name is required"],
     ])
-    expect(fieldViews(form).map((view) => view.error)).toEqual([
+    expect(fieldViews(form, NONE).map((view) => view.error)).toEqual([
       "MR Title is required",
       "AWS Account Name is required",
     ])
@@ -118,13 +124,15 @@ describe("a hidden field", () => {
         field("name"),
       ]),
     )
-    expect(fieldErrors(form)).toEqual([["token", "Token is required"]])
-    expect(fieldViews(form).map((view) => [view.name, view.readOnly, view.reviewed])).toEqual([
-      ["token", "locked", true],
-      ["name", undefined, false],
-    ])
-    expect(unreviewedOf(form)).toEqual(["name"])
-    expect(enter(form, { token: "t", account: "9" }, "agent").rejected).toEqual({
+    expect(fieldErrors(form, NONE)).toEqual([["token", "Token is required"]])
+    expect(fieldViews(form, NONE).map((view) => [view.name, view.readOnly, view.reviewed])).toEqual(
+      [
+        ["token", "locked", true],
+        ["name", undefined, false],
+      ],
+    )
+    expect(unreviewedOf(form, NONE)).toEqual(["name"])
+    expect(enter(form, { token: "t", account: "9" }, "agent", NONE).rejected).toEqual({
       token: '"token" is read-only.',
       account: 'The form has no field "account".',
     })
@@ -136,33 +144,33 @@ describe("a field the block's view sets", () => {
     formOf(toyFormSpec([field("region", { required: true, setBy: "view" }), field("note")]))
 
   it("takes a person's value, the window's on its view's behalf, which needs no review", () => {
-    const entered = enter(form(), { region: "eu-west-1", note: "n" }, "person")
+    const entered = enter(form(), { region: "eu-west-1", note: "n" }, "person", NONE)
     expect(entered.rejected).toEqual({})
-    expect(valuesOf(entered.form).get("region")?.pipe(Redacted.value)).toBe("eu-west-1")
+    expect(valuesOf(entered.form, NONE).get("region")?.pipe(Redacted.value)).toBe("eu-west-1")
     expect(
-      fieldViews(entered.form).map((view) => [view.name, view.readOnly, view.reviewed]),
+      fieldViews(entered.form, NONE).map((view) => [view.name, view.readOnly, view.reviewed]),
     ).toEqual([
       ["region", "view", true],
       ["note", undefined, false],
     ])
-    expect(unreviewedOf(entered.form)).toEqual(["note"])
+    expect(unreviewedOf(entered.form, NONE)).toEqual(["note"])
   })
 
   it("rejects an agent's value, naming who sets it, and keeps what the field held", () => {
-    const set = enter(form(), { region: "eu-west-1" }, "person").form
-    const entered = enter(set, { region: "us-east-1", note: "n" }, "agent")
+    const set = enter(form(), { region: "eu-west-1" }, "person", NONE).form
+    const entered = enter(set, { region: "us-east-1", note: "n" }, "agent", NONE)
     expect(entered.rejected).toEqual({
       region: '"region" is set by the block\'s view in the window, not by an agent.',
     })
-    expect(valuesOf(entered.form).get("region")?.pipe(Redacted.value)).toBe("eu-west-1")
-    expect(valuesOf(entered.form).get("note")?.pipe(Redacted.value)).toBe("n")
+    expect(valuesOf(entered.form, NONE).get("region")?.pipe(Redacted.value)).toBe("eu-west-1")
+    expect(valuesOf(entered.form, NONE).get("note")?.pipe(Redacted.value)).toBe("n")
   })
 
   it("is read-only as locked, not as set by the view, when the runbook locks it too", () => {
     const locked = formOf(toyFormSpec([field("region", { setBy: "view", locked: true })]))
-    expect(fieldViews(locked).map((view) => view.readOnly)).toEqual(["locked"])
+    expect(fieldViews(locked, NONE).map((view) => view.readOnly)).toEqual(["locked"])
     for (const origin of ["person", "agent"] as const)
-      expect(enter(locked, { region: "x" }, origin).rejected).toEqual({
+      expect(enter(locked, { region: "x" }, origin, NONE).rejected).toEqual({
         region: '"region" is read-only.',
       })
   })
@@ -182,10 +190,16 @@ describe("the values a reader gets", () => {
       ),
       { count: "three", region: "Ireland", token: "short", port: "eighty" },
       "person",
+      NONE,
     ).form
-    expect(fieldErrors(form).map(([name]) => name)).toEqual(["count", "region", "token", "port"])
+    expect(fieldErrors(form, NONE).map(([name]) => name)).toEqual([
+      "count",
+      "region",
+      "token",
+      "port",
+    ])
     const values = Object.fromEntries(
-      Array.from(valuesOf(form), ([name, value]) => [name, Redacted.value(value)]),
+      Array.from(valuesOf(form, NONE), ([name, value]) => [name, Redacted.value(value)]),
     )
     // Not even a default: the field holds no valid value until someone changes it.
     expect(values).toEqual({ count: "", region: "", token: "", port: "", name: "web" })
@@ -213,19 +227,6 @@ describe("a form's problems", () => {
     ).toEqual([
       'The options of the field "region" come from the output "names" of "regions", which is not built yet: list them in its options.',
     ])
-  })
-
-  it("are a linked default that reads an output, or a name no field of the form has, which are not built yet", () => {
-    const spec = toyFormSpec([
-      field("alias", { default: "acme-{{ .outputs.create_account.account_id }}" }),
-      field("service", { default: "{{ .AppName }}-service" }),
-      field("owner", { default: "{{ .inputs.Team }}" }),
-      field("Team", { default: "platform" }),
-      field("tags", { type: "map", default: { "{{ .Team }}": "{{ .inputs.Env }}" } }),
-    ])
-    const notBuilt = (name: string) =>
-      `The default of the field "${name}" reads other values with {{ }}, which is not built yet for an output or a field of another form: give it a plain value, or read only this form's fields.`
-    expect(problemsOf(spec)).toEqual([notBuilt("alias"), notBuilt("service"), notBuilt("tags")])
   })
 
   it("are a linked default that reads itself, by name or through the fields it reads", () => {
@@ -272,12 +273,38 @@ describe("a form's problems", () => {
   })
 })
 
+/**
+ * What a form reads beyond its own fields: `fields` of the forms its block
+ * reads, and the outputs of each block in `outputs` (any other has not
+ * run). A name in `secret`, a field's or `<block>.<key>`, is sensitive.
+ */
+const sourcesOf = (
+  fields: Readonly<Record<string, FieldValue>>,
+  outputs: Readonly<Record<string, Readonly<Record<string, string>>>> = {},
+  secret: ReadonlyArray<string> = [],
+): FormSources => ({
+  field: (name) =>
+    Object.hasOwn(fields, name)
+      ? { _tag: "Ready", value: hold(secret.includes(name), fields[name]!) }
+      : undefined,
+  output: (block, key) => {
+    if (!Object.hasOwn(outputs, block)) return "notRun"
+    const given = outputs[block]!
+    return Object.hasOwn(given, key)
+      ? hold(secret.includes(`${block}.${key}`), given[key]!)
+      : undefined
+  },
+})
+
 /** What a block that reads `form` gets, unwrapped, by field name. */
-const given = (form: Form) =>
-  Object.fromEntries(Array.from(valuesOf(form), ([name, value]) => [name, Redacted.value(value)]))
+const given = (form: Form, sources: FormSources = NONE) =>
+  Object.fromEntries(
+    Array.from(valuesOf(form, sources), ([name, value]) => [name, Redacted.value(value)]),
+  )
 
 /** The view of the field `name`. */
-const viewOf = (form: Form, name: string) => fieldViews(form).find((view) => view.name === name)
+const viewOf = (form: Form, name: string, sources: FormSources = NONE) =>
+  fieldViews(form, sources).find((view) => view.name === name)
 
 describe("a linked default", () => {
   const project = () =>
@@ -302,14 +329,14 @@ describe("a linked default", () => {
   })
 
   it("fills again when a field it reads changes, until someone types over it, and its default as written links it again", () => {
-    const web = enter(project(), { Project: "web" }, "person").form
+    const web = enter(project(), { Project: "web" }, "person", NONE).form
     expect(given(web)).toMatchObject({ bucket: "web-state", replica: "web-state" })
-    const typed = enter(web, { bucket: "mine" }, "person").form
+    const typed = enter(web, { bucket: "mine" }, "person", NONE).form
     expect(given(typed)).toMatchObject({ bucket: "mine", replica: "mine" })
     expect(viewOf(typed, "bucket")?.resolvedValue).toBeUndefined()
-    const api = enter(typed, { Project: "api" }, "person").form
+    const api = enter(typed, { Project: "api" }, "person", NONE).form
     expect(given(api)).toMatchObject({ bucket: "mine", replica: "mine" })
-    const relinked = enter(api, { bucket: "{{ .Project }}-state" }, "agent").form
+    const relinked = enter(api, { bucket: "{{ .Project }}-state" }, "agent", NONE).form
     expect(given(relinked)).toMatchObject({ bucket: "api-state", replica: "api-state" })
   })
 
@@ -329,7 +356,7 @@ describe("a linked default", () => {
       repos: ["prod-catalog", "shared"],
       tags: { "prod:Team": "prod", fixed: "yes" },
     })
-    const dev = enter(formOf(spec), { Environment: "dev" }, "person").form
+    const dev = enter(formOf(spec), { Environment: "dev" }, "person", NONE).form
     expect(given(dev)).toMatchObject({ size: "small", repos: ["dev-catalog", "shared"] })
   })
 
@@ -345,23 +372,75 @@ describe("a linked default", () => {
       field("count", { type: "int", default: "{{ .word }}" }),
     ])
     expect(given(formOf(spec))).toMatchObject({ port: 8000, enabled: true, items: ["a", "b"] })
-    expect(fieldErrors(formOf(spec))).toEqual([["count", "Expected a whole number."]])
+    expect(fieldErrors(formOf(spec), NONE)).toEqual([["count", "Expected a whole number."]])
   })
 
-  it("is the field's error when it reads a key its field doesn't hold, or a field whose default fails", () => {
+  it("reads the forms its block reads, after its own fields", () => {
+    const spec = toyFormSpec([
+      field("service", { default: "{{ .AppName }}-service" }),
+      field("owner", { default: "{{ .inputs.Team }}" }),
+      field("Team", { default: "platform" }),
+    ])
+    const read = sourcesOf({ AppName: "shop", Team: "elsewhere" })
+    expect(given(formOf(spec), read)).toEqual({
+      service: "shop-service",
+      owner: "platform",
+      Team: "platform",
+    })
+  })
+
+  it("waits for a block that has not run, then fills from its output, and so does a default that reads it", () => {
     const form = formOf(
       toyFormSpec([
-        field("m", { type: "map", default: { k: "v" } }),
-        field("d", { default: "{{ .m.other }}" }),
-        field("c", { default: "{{ .d }}" }),
-        field("k", { default: "{{ .m.k }}" }),
+        field("alias", { default: "acme-{{ .outputs.create_account.account_id }}" }),
+        field("tags", { type: "map", default: { owner: "{{ .outputs.create_account.owner }}" } }),
+        field("label", { default: "[{{ .alias }}]" }),
       ]),
     )
-    expect(fieldErrors(form)).toEqual([
-      ["d", 'The default reads .m.other, which "m" doesn\'t hold.'],
-      ["c", 'The default reads "d", whose default can\'t be filled in.'],
+    const waiting = viewOf(form, "alias")
+    expect(waiting?.unresolved).toEqual([
+      "Waits for create_account to run: the default reads its output account_id.",
     ])
-    expect(given(form)).toEqual({ m: { k: "v" }, d: "", c: "", k: "v" })
+    expect(waiting?.resolvedValue).toBeUndefined()
+    expect(waiting?.error).toBeUndefined()
+    expect(isReadable(form, NONE)).toBe(false)
+    // A field that waits holds its readers already, so it is not an empty input too.
+    expect(inputIn(form, "alias", NONE)).toBe("ready")
+    expect(inputIn(form, "tags.owner", NONE)).toBe("ready")
+    expect(viewOf(form, "label")?.unresolved).toEqual(waiting?.unresolved)
+    expect(given(form)).toEqual({ alias: "", tags: {}, label: "" })
+    const ran = sourcesOf({}, { create_account: { account_id: "1234", owner: "ops" } })
+    expect(viewOf(form, "alias", ran)?.resolvedValue).toEqual({ _tag: "Shown", value: "acme-1234" })
+    expect(viewOf(form, "alias", ran)?.unresolved).toEqual([])
+    expect(isReadable(form, ran)).toBe(true)
+    expect(given(form, ran)).toEqual({
+      alias: "acme-1234",
+      tags: { owner: "ops" },
+      label: "[acme-1234]",
+    })
+  })
+
+  it("is the field's error when it reads a name nothing has, or an output its block did not give", () => {
+    const form = formOf(
+      toyFormSpec([
+        field("a", { default: "{{ .Nope }}" }),
+        field("b", { default: "{{ .outputs.acct.missing }}" }),
+        field("c", { default: "{{ .a }}" }),
+        field("m", { type: "map", default: { k: "v" } }),
+        field("d", { default: "{{ .m.other }}" }),
+      ]),
+    )
+    const ran = sourcesOf({}, { acct: {} })
+    expect(fieldErrors(form, ran)).toEqual([
+      [
+        "a",
+        'The default reads .Nope, but no field of this form, or of the forms it reads, is named "Nope".',
+      ],
+      ["b", "The default reads .outputs.acct.missing, which acct did not give."],
+      ["c", 'The default reads "a", which has an error.'],
+      ["d", 'The default reads .m.other, which "m" doesn\'t hold.'],
+    ])
+    expect(isReadable(form, ran)).toBe(false)
   })
 
   it("is sensitive when a value it reads is, and is shown hidden", () => {
@@ -369,17 +448,18 @@ describe("a linked default", () => {
       toyFormSpec([
         field("token", { sensitive: true, default: "fake-secret" }),
         field("url", { default: "https://ci:{{ .token }}@example.com" }),
-        field("name", { default: "main" }),
-        field("plain", { default: "{{ .name }}" }),
+        field("key", { default: "{{ .outputs.vault.key }}" }),
+        field("plain", { default: "{{ .outputs.vault.name }}" }),
       ]),
     )
-    const held = heldValuesOf(form)
+    const ran = sourcesOf({}, { vault: { key: "fake-key", name: "main" } }, ["vault.key"])
+    const held = heldValuesOf(form, ran)
     expect(held.get("url")?.sensitive).toBe(true)
+    expect(held.get("key")?.sensitive).toBe(true)
     expect(held.get("plain")?.sensitive).toBe(false)
-    expect(viewOf(form, "url")?.resolvedValue).toEqual({ _tag: "Hidden" })
-    expect(viewOf(form, "plain")?.resolvedValue).toEqual({ _tag: "Shown", value: "main" })
-    expect(JSON.stringify(fieldViews(form))).not.toContain("fake-")
-    expect(given(form)).toMatchObject({ url: "https://ci:fake-secret@example.com" })
+    expect(viewOf(form, "url", ran)?.resolvedValue).toEqual({ _tag: "Hidden" })
+    expect(JSON.stringify(fieldViews(form, ran))).not.toContain("fake-")
+    expect(given(form, ran)).toMatchObject({ url: "https://ci:fake-secret@example.com" })
   })
 
   it("is the field's error when it would come to more than a form's values may hold, its items, keys and values together", () => {
@@ -395,11 +475,11 @@ describe("a linked default", () => {
       ]),
     )
     expect(given(doubling)["a10"]).toHaveLength(most)
-    expect(fieldErrors(doubling)).toEqual([
+    expect(fieldErrors(doubling, NONE)).toEqual([
       ["a11", tooLong],
       ...Array.from({ length: 18 }, (_, k): readonly [string, string] => [
         `a${k + 12}`,
-        `The default reads "a${k + 11}", whose default can't be filled in.`,
+        `The default reads "a${k + 11}", which has an error.`,
       ]),
     ])
     const halves = (extra: string) =>
@@ -410,8 +490,8 @@ describe("a linked default", () => {
           field("pairs", { type: "map", default: { "{{ .half }}": `{{ .half }}${extra}` } }),
         ]),
       )
-    expect(fieldErrors(halves(""))).toEqual([])
-    expect(fieldErrors(halves("z"))).toEqual([
+    expect(fieldErrors(halves(""), NONE)).toEqual([])
+    expect(fieldErrors(halves("z"), NONE)).toEqual([
       ["items", tooLong],
       ["pairs", tooLong],
     ])
@@ -426,12 +506,21 @@ describe("a linked default", () => {
         reads++
         return { _tag: "Ready", value: big }
       },
+      output: () => "notRun",
     })
-    expect(linked).toEqual({
-      _tag: "Failed",
-      error: `The default would come to more than ${LIMITS.maxValuesChars} characters, the most a form's values may hold.`,
-    })
+    const tooLong = `The default would come to more than ${LIMITS.maxValuesChars} characters, the most a form's values may hold.`
+    expect(linked).toEqual({ _tag: "Failed", error: tooLong })
     expect(reads).toBe(1)
+    let outputReads = 0
+    const fromOutputs = linkedValue(many!.field, "{{ .outputs.list.big }}".repeat(20_000), {
+      field: () => undefined,
+      output: () => {
+        outputReads++
+        return hold(false, "z".repeat(100_000))
+      },
+    })
+    expect(fromOutputs).toEqual({ _tag: "Failed", error: tooLong })
+    expect(outputReads).toBe(1)
   })
 
   it("is what a showWhen on its field sees, as its readers get it", () => {
@@ -443,7 +532,7 @@ describe("a linked default", () => {
       ]),
     )
     expect(viewOf(form, "replicas")).toBeDefined()
-    const dev = enter(form, { env: "dev" }, "person").form
+    const dev = enter(form, { env: "dev" }, "person", NONE).form
     expect(viewOf(dev, "replicas")).toBeUndefined()
   })
 
@@ -456,9 +545,9 @@ describe("a linked default", () => {
     )
     expect(viewOf(form, "extra")).toBeUndefined()
     expect(given(form)).toEqual({ mode: "a", extra: "a-x" })
-    const typed = enter(form, { mode: "b", extra: "mine" }, "person").form
+    const typed = enter(form, { mode: "b", extra: "mine" }, "person", NONE).form
     expect(given(typed)).toEqual({ mode: "b", extra: "mine" })
-    const hidden = enter(typed, { mode: "a" }, "person").form
+    const hidden = enter(typed, { mode: "a" }, "person", NONE).form
     expect(given(hidden)).toEqual({ mode: "a", extra: "a-x" })
   })
 })

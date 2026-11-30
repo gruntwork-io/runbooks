@@ -201,6 +201,26 @@ const registryWith = (scripts: Readonly<Record<string, Script>>) => ({
       running: "Deploying",
     }),
   }),
+  /**
+   * A task with a form of its own whose defaults link to `greet`'s outputs,
+   * a sensitive one and another, and whose words say each value they are
+   * given, as Deploys' do.
+   */
+  Ships: defineTask({
+    ...TOY_REGISTRY.Run,
+    name: "Ships",
+    fields: () =>
+      Effect.succeed(
+        toyFormSpec([
+          { name: "key", type: "string", default: "{{ .outputs.greet.secret_token }}" },
+          { name: "note", type: "string", default: "{{ .outputs.greet.greeting }}!" },
+        ]),
+      ),
+    labels: (_p, values) => ({
+      run: `Ship (${Array.from(values, ([name, value]) => `${name}=${JSON.stringify(Redacted.value(value))}`).join(", ")})`,
+      running: "Shipping",
+    }),
+  }),
   /** An alias of Probe, which has its words. */
   Prober: { name: "Prober", since: "0.1.0", of: "Probe", locked: { shell: "sh" } },
   /** A task whose words for its run come from its props, as a pull request block's provider picks them. */
@@ -1005,6 +1025,39 @@ describe("a task's words for its run", () => {
           { run: 'Deploy (target="eu-west-1")', running: "Deploying" },
         ])
       }),
+    )
+  })
+
+  it("never say a sensitive output its own form's default links to, nor does any view or agent answer", async () => {
+    const runbook = [
+      '<Run id="greet" command="greet" outputs={["greeting", "secret_token"]} />',
+      '<Ships id="ship" />',
+    ].join("\n\n")
+    await withClients(
+      { runbook, scripts: { greet }, settings: AGENTS_ALLOWED },
+      ({ person, agent }) =>
+        Effect.gen(function* () {
+          const view = yield* opened(person)
+          const { session } = view
+          yield* person.TrustSession({ session, hash: view.trust.hash })
+          yield* person.RunBlock({ session, block: blockId("greet") })
+          yield* person.WaitForBlock({ session, block: blockId("greet"), timeoutMillis: 5000 })
+          // The note links to a plain output, so the words follow it; the key's is sensitive.
+          expect(yield* labelsIn(person, session, ["ship"])).toEqual([
+            { run: 'Ship (note="hi!")', running: "Shipping" },
+          ])
+          const ship = { session, block: blockId("ship") }
+          const [key] = (yield* person.GetBlock(ship)).fields ?? []
+          expect(key?.resolvedValue).toEqual({ _tag: "Hidden" })
+          const seen = JSON.stringify([
+            yield* person.GetBlock(ship),
+            yield* agent.GetBlock(ship),
+            yield* agent.GetDocument({ session }),
+            yield* person.ReadEvents({ session, after: 0, limit: 1000 }),
+          ])
+          expect(seen).toContain("hi!")
+          expect(seen).not.toContain("s3cr3t-value")
+        }),
     )
   })
 })
