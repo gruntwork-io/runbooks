@@ -368,7 +368,7 @@ export const makeGitLabHttpClient = (
     validateToken: (token, host) =>
       Effect.flatMap(reach(host), (origin) => validateUserToken(token, origin)),
 
-    createMergeRequest: (token, params, host) =>
+    createPullRequest: (token, params, host) =>
       Effect.gen(function* () {
         const apiBase = yield* apiBaseFor(host)
         const projectId = projectIdOf(params.owner, params.repo)

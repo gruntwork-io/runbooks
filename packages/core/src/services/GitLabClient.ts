@@ -1,6 +1,6 @@
 import { Context, Effect } from "effect"
 import type { GitLabApiError } from "../errors/index.ts"
-import type { ForgeClientShape, PullRequestParams, PullRequestResult } from "./ForgeClient.ts"
+import type { ForgeClientShape } from "./ForgeClient.ts"
 
 export type GitLabTokenType = "pat" | "oauth" | "unknown"
 
@@ -39,12 +39,6 @@ export interface GitLabProjectList {
  * instance's token there.
  */
 export interface GitLabClientShape extends ForgeClientShape<GitLabApiError> {
-  /** Opens the merge request, its labels set as it opens. */
-  readonly createMergeRequest: (
-    token: string,
-    params: PullRequestParams,
-    host?: string,
-  ) => Effect.Effect<PullRequestResult, GitLabApiError>
   /**
    * The token user's personal namespace, then every group they belong to
    * (nested subgroups included), sorted by path.

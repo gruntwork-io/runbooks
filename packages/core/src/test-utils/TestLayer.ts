@@ -71,11 +71,11 @@ const makeStubGitLabClient = (overrides: Partial<GitLabClientShape> = {}): GitLa
     Effect.fail(
       new GitLabApiError({ status: 0, message: notConfigured("GitLabClient", "validateToken") }),
     ),
-  createMergeRequest: (_token, _params) =>
+  createPullRequest: (_token, _params) =>
     Effect.fail(
       new GitLabApiError({
         status: 0,
-        message: notConfigured("GitLabClient", "createMergeRequest"),
+        message: notConfigured("GitLabClient", "createPullRequest"),
       }),
     ),
   listLabels: (_token, _owner, _repo) =>
