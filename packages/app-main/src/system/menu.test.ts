@@ -2,8 +2,8 @@ import { afterEach, beforeEach, describe, expect, it } from "bun:test"
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs"
 import os from "node:os"
 import path from "node:path"
-import type { MenuItemConstructorOptions } from "electron"
-import { Effect, type Scope } from "effect"
+import type { BrowserWindow, MenuItemConstructorOptions, OpenDialogOptions } from "electron"
+import { Effect, Queue, type Scope } from "effect"
 import { makeInProcessClient } from "@runbooks/core/inProcess"
 import {
   DOCS_URL,
@@ -14,8 +14,9 @@ import {
 } from "@runbooks/core/protocol"
 import { testSessionCipher } from "@runbooks/core/test-utils/TestSessionCipher"
 import { appEngine } from "../engine.ts"
+import { makeLaterLaunches } from "../launch.ts"
 import { applicationMenu, type MenuEntry } from "./menu.ts"
-import { closeShownSession, systemMenu } from "./systemMenu.ts"
+import { askToOpenRunbook, closeShownSession, systemMenu } from "./systemMenu.ts"
 
 /** A menu's items, each as its label, its role, or "-" for a separator. */
 const shown = (menu: MenuItemConstructorOptions | undefined): string[] =>
@@ -298,7 +299,7 @@ describe("an entry's window command", () => {
   })
 })
 
-describe("closing the runbook the window shows", () => {
+describe("the runbook the window shows", () => {
   let folder: string
   beforeEach(() => {
     folder = realpathSync(mkdtempSync(path.join(os.tmpdir(), "runbooks-menu-")))
@@ -385,5 +386,93 @@ describe("closing the runbook the window shows", () => {
 
   it("closes nothing when no runbook is open", async () => {
     expect(await withEngine(closeShownSession)).toBe(false)
+  })
+
+  /** The window Open Runbook…'s dialog is over: only passed to the dialog. */
+  const window = {} as BrowserWindow
+
+  /**
+   * Opens the runbooks in `opened`, each by who opened it, then runs Open
+   * Runbook… with a stand-in for the OS's dialog that answers `chosen`,
+   * cancels when it is undefined, or fails with it when it is an Error.
+   * Gives what the dialog was asked, the launches put in line, and the
+   * lines logged.
+   */
+  const askToOpen = (
+    opened: ReadonlyArray<{ readonly name: string; readonly by: "person" | "agent" }>,
+    chosen: string | Error | undefined,
+  ) =>
+    withEngine((person) =>
+      Effect.gen(function* () {
+        yield* person.ChangeSettings({ changes: { agentAccess: true } })
+        const agent = yield* makeInProcessClient("agent")
+        for (const { name, by } of opened)
+          yield* (by === "person" ? person : agent).OpenSession({
+            path: path.join(folder, name, "runbook.mdx"),
+          })
+        const asked: Array<{
+          readonly parent: BrowserWindow
+          readonly options: OpenDialogOptions
+        }> = []
+        const logged: string[] = []
+        const later = yield* makeLaterLaunches()
+        yield* askToOpenRunbook(person, {
+          window,
+          dialog: {
+            showOpenDialog: (parent, options) => {
+              asked.push({ parent, options })
+              if (chosen instanceof Error) return Promise.reject(chosen)
+              return Promise.resolve(
+                chosen === undefined
+                  ? { canceled: true, filePaths: [] }
+                  : { canceled: false, filePaths: [chosen] },
+              )
+            },
+          },
+          later,
+          log: (line) => logged.push(line),
+        })
+        return { asked, launches: yield* Queue.clear(later), logged }
+      }),
+    )
+
+  it("asks for a runbook in the folder of the one a person opened last, and opens it in its place", async () => {
+    const chosen = path.join(folder, "first", "runbook.mdx")
+    const { asked, launches, logged } = await askToOpen(
+      [
+        { name: "first", by: "person" },
+        { name: "second", by: "person" },
+      ],
+      chosen,
+    )
+    expect(asked).toHaveLength(1)
+    expect(asked[0]?.parent).toBe(window)
+    expect(asked[0]?.options.defaultPath).toBe(path.join(folder, "second"))
+    expect(asked[0]?.options.properties).toEqual(["openFile", "openDirectory"])
+    expect(launches).toEqual([{ argument: chosen, startedIn: undefined, inPlace: true }])
+    expect(logged).toEqual([])
+  })
+
+  it("asks in the OS's own folder when no runbook a person opened is shown, an agent's included", async () => {
+    for (const opened of [[], [{ name: "second", by: "agent" }]] as const) {
+      const { asked } = await askToOpen(opened, undefined)
+      expect(asked.map(({ options }) => "defaultPath" in options)).toEqual([false])
+    }
+  })
+
+  it("opens nothing, and says why, when the dialog fails", async () => {
+    const { launches, logged } = await askToOpen([], new Error("no display"))
+    expect(launches).toEqual([])
+    expect(logged).toEqual(["Runbooks could not ask for a runbook to open: no display"])
+  })
+
+  it("opens nothing when the dialog is cancelled", async () => {
+    const { asked, launches, logged } = await askToOpen(
+      [{ name: "first", by: "person" }],
+      undefined,
+    )
+    expect(asked).toHaveLength(1)
+    expect(launches).toEqual([])
+    expect(logged).toEqual([])
   })
 })
