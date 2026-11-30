@@ -9,12 +9,11 @@
  * New: the dialog lists what main trusts, though the file is removed after
  * it was chosen.
  *
- * Ported from the old app's electron/e2e/custom-ca.spec.ts. Its first
- * launch opens the dialog from the Header's Menu, which the command
- * palette package builds: until it has the item, both launches open it
- * from the native menu's item, as the old test's second launch does. The
- * old dialog shows the path shortened (~/...); the rebuilt one shows it in
- * full, and in full on hover too, which is what both check.
+ * Ported from the old app's electron/e2e/custom-ca.spec.ts. As there, the
+ * first launch opens the dialog from the Header's Menu, and the second
+ * from the native menu's item. The old dialog shows the path shortened
+ * (~/...); the rebuilt one shows it in full, and in full on hover too,
+ * which is what both check.
  *
  * Runs against the build in app-out/: `just app-build` builds it first.
  */
@@ -79,7 +78,8 @@ test("trusts a custom CA chosen from the menu, keeps it across a relaunch, and r
     CA_FILE,
   )
 
-  await openFromMenu(first.app)
+  await first.page.getByRole("button", { name: "Menu" }).click()
+  await first.page.getByRole("menuitem", { name: "Custom CA Certificate…" }).click()
   const chosen = first.page.getByRole("dialog", { name: "Custom CA Certificate" })
   await expect(chosen.getByText("No custom CA certificate is set.")).toBeVisible()
 

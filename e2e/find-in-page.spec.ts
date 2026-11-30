@@ -3,10 +3,11 @@
  * on the rebuilt window (packages/app-renderer/src/find). No ruling changes
  * what it tests, so it has no behaviour-change patch. What differs:
  *
- * - Find…, Find Next and Find Previous are their shortcuts, Cmd+F, Cmd+G
- *   and Shift+Cmd+G on macOS, Ctrl elsewhere (`command`), where the old
- *   spec clicked the Edit menu's items. The rebuilt window has no menu yet:
- *   the system package brings it, and its items call the same `find`.
+ * - Find…, Find Next and Find Previous are the Edit menu's items, clicked
+ *   in main by id (`command`), as the old spec does. Each sends the page
+ *   its window command, which runs the same `find` as its shortcut,
+ *   Cmd+F, Cmd+G and Shift+Cmd+G on macOS, Ctrl elsewhere
+ *   (find/findBar.test.tsx).
  * - The app launches through fixtures.ts.
  * - One test is new: a search covers the chapter on screen and what is
  *   outside the chapters, not the window's own words, as today's Chapter
@@ -25,8 +26,8 @@
  */
 import fs from "node:fs"
 import path from "node:path"
-import type { Page, TestInfo } from "@playwright/test"
-import { resizeMainWindow } from "../electron/e2e/main-process.ts"
+import type { ElectronApplication, Page, TestInfo } from "@playwright/test"
+import { resizeMainWindow, runInMain } from "../electron/e2e/main-process.ts"
 import { expect, type Launched, type LaunchOptions, test, trust } from "./fixtures.ts"
 
 const RUNBOOK = `# Find in page
@@ -84,15 +85,12 @@ const LOG_RUNBOOK = `# Log search
 `
 const LOG_NEEDLES = 20
 
-/** Find…, Find Next and Find Previous, by the keys their Edit menu items bind. */
-const SHORTCUTS = {
-  find: "ControlOrMeta+F",
-  "find-next": "ControlOrMeta+G",
-  "find-previous": "Shift+ControlOrMeta+G",
-} as const
+/** The Edit menu's Find…, Find Next and Find Previous, by their ids (system/systemMenu.ts). */
+type FindItem = "find" | "find-next" | "find-previous"
 
 test.describe("Find in page", () => {
   let page: Page
+  let app: ElectronApplication
 
   /** Launches the app on `markdown`, saved as runbook.mdx in a folder named `folder`. */
   async function launchOn(
@@ -107,18 +105,29 @@ test.describe("Find in page", () => {
     fs.writeFileSync(path.join(runbookDir, "runbook.mdx"), markdown)
     const launched = await launch({ args: [runbookDir] })
     page = launched.page
+    app = launched.app
     await expect(page.getByRole("heading", { name: heading, exact: true })).toBeVisible({
       timeout: 60_000,
     })
     return launched
   }
 
-  /** Find…, Find Next or Find Previous, as the menu item's shortcut asks for it. */
-  const command = (id: keyof typeof SHORTCUTS) => page.keyboard.press(SHORTCUTS[id])
+  /** Clicks the Edit menu's item `id`, as its keyboard shortcut would. */
+  const command = (id: FindItem) =>
+    runInMain(
+      app,
+      ({ Menu }, itemId) => {
+        const item = Menu.getApplicationMenu()?.getMenuItemById(itemId)
+        if (!item) throw new Error(`no menu item ${itemId}`)
+        item.click()
+      },
+      id,
+    )
 
   /**
-   * Find…, then waits for the find bar's input to take focus, so keys typed
-   * next land in it, not on the page.
+   * Edit > Find…, then waits for the find bar's input to take focus. The
+   * menu item only sends the page a window command, so keys typed before
+   * the page has run it would land on the page instead of in the input.
    */
   async function openFind() {
     await command("find")
@@ -265,7 +274,7 @@ test.describe("Find in page", () => {
     test(`brings a match out from under the find bar (${layout} layout)`, async ({
       launch,
     }, testInfo) => {
-      const { app } = await launchOn(launch, testInfo, ROWS_RUNBOOK, "Long rows", "rows")
+      await launchOn(launch, testInfo, ROWS_RUNBOOK, "Long rows", "rows")
       await resizeMainWindow(app, width, 800)
       // The first row of needles at the top of the runbook's box, where the
       // bar floats over the row's right-hand end.
