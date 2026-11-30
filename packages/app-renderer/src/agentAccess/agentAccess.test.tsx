@@ -137,6 +137,25 @@ describe("the AI Agent Access dialog", () => {
     expect(enabled().checked).toBe(true)
   })
 
+  it("says an agent's runs wait for the person's approval only while asking before them is on", async () => {
+    const { main, control } = await shown()
+    const description = () => dialog().querySelector("p")?.textContent ?? ""
+    act(() => control.open())
+    // Neither, before the settings are read.
+    expect(description()).not.toContain("approve")
+    expect(description()).not.toContain("without asking")
+    await streamed(main, "WatchSettings", settingsView({ agentAccess: true }))
+    expect(description()).toContain("What it asks to run waits for you to approve it in its block.")
+    expect(description()).not.toContain("without asking")
+    await streamed(
+      main,
+      "WatchSettings",
+      settingsView({ agentAccess: true, confirmAgentRuns: false }),
+    )
+    expect(description()).toContain("It runs blocks and uses your logins without asking you first.")
+    expect(description()).not.toContain("approve")
+  })
+
   it("keeps both switches off until the engine has said the settings", async () => {
     const { control } = await shown()
     act(() => control.open())

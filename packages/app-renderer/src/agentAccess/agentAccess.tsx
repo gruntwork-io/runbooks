@@ -123,6 +123,21 @@ function Indicator({ view, control }: Shown) {
   )
 }
 
+/**
+ * Whether an agent waits for the person, as "Ask me before an agent runs a
+ * block or uses a login" says: nothing until the settings are read.
+ */
+function approvalSentence(confirmAgentRuns: boolean | undefined): string {
+  switch (confirmAgentRuns) {
+    case undefined:
+      return ""
+    case true:
+      return " What it asks to run waits for you to approve it in its block."
+    case false:
+      return " It runs blocks and uses your logins without asking you first."
+  }
+}
+
 function AgentAccessDialog({ view, control }: Shown) {
   const off = view.changing || view.settings === undefined
   return (
@@ -141,8 +156,8 @@ function AgentAccessDialog({ view, control }: Shown) {
           <DialogTitle>AI Agent Access</DialogTitle>
           <DialogDescription>
             Let an AI agent such as Claude Code read and run the runbooks open in this window over
-            the Model Context Protocol. Everything it does shows in the window, and what it asks to
-            run waits for you to approve it in its block. The agent runs blocks with your
+            the Model Context Protocol. Everything it does shows in the window.
+            {approvalSentence(view.settings?.confirmAgentRuns)} The agent runs blocks with your
             credentials, so turn this on only for agents you trust.
           </DialogDescription>
         </DialogHeader>
