@@ -27,7 +27,8 @@ const LOG_CHANNEL_POLL_MS = 100
 
 /**
  * Past this many characters of lines the reader has yet to take, the child's
- * pipes pause, and its log files go unread, until the reader takes half. A
+ * pipes pause, and its log files go unread, after it ends too, until the
+ * reader takes half. A
  * child that writes faster than it is read then waits on a full pipe, as it
  * would writing to a terminal, so memory stays bounded however much it says.
  * Only while `output` is being read: a caller that waits on `exitCode`
@@ -76,17 +77,26 @@ export const stopsEnded: Effect.Effect<void> = Effect.promise(() => Promise.all(
   Effect.asVoid,
 )
 
+/** The most of a log file one read takes. */
+export const TAIL_CHUNK_BYTES = 64 * 1024
+
 export interface FileTail {
-  /** Emit every complete line appended since the last call. */
+  /** Emit the complete lines appended since the last call, a chunk at a time while `more()` holds. */
   readonly read: () => void
-  /** Read to the end, emit a last line that has no newline, and close the file. */
-  readonly finish: () => void
+  /**
+   * Read on, as `read` does, and once at the end emit a last line that has no
+   * newline and close the file: true. False when `more()` stopped it first:
+   * call it again once `more()` holds.
+   */
+  readonly finish: () => boolean
 }
 
 /**
  * Follow a file that another process appends to, calling `onLine` with each
  * line as `lineSplitter` splits it. Nothing happens until `read` is called:
  * the spawner calls it on a timer and whenever the child writes to a pipe.
+ * Before each chunk of `TAIL_CHUNK_BYTES` it asks `more()`, so a reader that
+ * has fallen behind leaves the rest in the file, on `finish` too.
  *
  * Polling, not fs.watch: the file is on a local disk and read with plain
  * syscalls that behave the same on macOS, Linux and Windows, and fs.watch can
@@ -100,15 +110,19 @@ export interface FileTail {
  * a read error is ignored. A file that shrinks was overwritten (`>` instead
  * of `>>`), so reading starts again from the top.
  */
-export function openFileTail(path: string, onLine: (line: string) => void): FileTail {
+export function openFileTail(
+  path: string,
+  onLine: (line: string) => void,
+  more: () => boolean = () => true,
+): FileTail {
   let fd: number | null = null
   let offset = 0
   let lines = lineSplitter(onLine)
   let finished = false
-  const buffer = Buffer.alloc(64 * 1024)
+  const buffer = Buffer.alloc(TAIL_CHUNK_BYTES)
 
-  const read = () => {
-    if (finished) return
+  /** Reads chunks while `more()` holds: false when it stopped with more in the file. */
+  const readOn = (): boolean => {
     try {
       fd ??= openSync(path, "r")
       const size = fstatSync(fd).size
@@ -117,6 +131,7 @@ export function openFileTail(path: string, onLine: (line: string) => void): File
         lines = lineSplitter(onLine)
       }
       while (offset < size) {
+        if (!more()) return false
         const n = readSync(fd, buffer, 0, buffer.length, offset)
         if (n === 0) break
         offset += n
@@ -125,11 +140,16 @@ export function openFileTail(path: string, onLine: (line: string) => void): File
     } catch {
       // Not created yet, or unreadable: try again on the next read.
     }
+    return true
+  }
+
+  const read = () => {
+    if (!finished) readOn()
   }
 
   const finish = () => {
-    if (finished) return
-    read()
+    if (finished) return true
+    if (!readOn()) return false
     finished = true
     lines.end()
     if (fd !== null) {
@@ -140,6 +160,7 @@ export function openFileTail(path: string, onLine: (line: string) => void): File
       }
       fd = null
     }
+    return true
   }
 
   return { read, finish }
@@ -250,6 +271,7 @@ const start: StartProcess = (command: string, args: string[], options?: SpawnOpt
         if (!paused) return
         paused = false
         for (const pipe of pipes) pipe.resume()
+        drain()
       }
       const record = (line: string, source: OutputLine["source"], continues = false) => {
         collectedLines.push(continues ? { line, source, continues } : { line, source })
@@ -269,14 +291,15 @@ const start: StartProcess = (command: string, args: string[], options?: SpawnOpt
       // read whenever a pipe delivers data, before it is split, so a
       // log line written before an `echo` is recorded before it. Each read
       // goes through the files in the order given, so lines that reach two
-      // files between reads come out grouped by file.
+      // files between reads come out grouped by file. Paused, they go unread.
       const tails = (options?.logChannels ?? []).map((channel) =>
-        openFileTail(channel.path, (line) =>
-          record(channel.formatLine ? channel.formatLine(line) : line, "file"),
+        openFileTail(
+          channel.path,
+          (line) => record(channel.formatLine ? channel.formatLine(line) : line, "file"),
+          () => !paused,
         ),
       )
       const readTails = () => {
-        if (paused) return
         for (const tail of tails) tail.read()
       }
       const tailTimer = tails.length > 0 ? setInterval(readTails, LOG_CHANNEL_POLL_MS) : null
@@ -296,30 +319,42 @@ const start: StartProcess = (command: string, args: string[], options?: SpawnOpt
         proc.stderr.on("end", stderrLines.end)
       }
 
-      // Single exit promise — eagerly registered to never miss the event.
+      // Single exit promise, eagerly registered to never miss the event.
       // The process "close" event fires after all stdio streams have ended, so
       // by the time it runs every line has already been delivered into
-      // collectedLines. The log channel files are then read to
-      // the end before the stream is marked closed, so `output` carries every
-      // line the script wrote to them. A background job that writes to them
-      // after this point isn't followed. The "error" branch only matters for a
-      // post-spawn error (e.g. a failed kill): a PRE-spawn error fails the
-      // whole effect below and nobody ever consumes this promise.
+      // collectedLines. The log channel files are then read to the end, in
+      // turn, before the stream is marked closed, so `output` carries every
+      // line the script wrote to them. They are read as the pipes were: a
+      // chunk at a time while the reader keeps up, going on from `unpause`.
+      // A background job that writes to them after this point isn't
+      // followed. The "error" branch only matters for a post-spawn error
+      // (e.g. a failed kill): a PRE-spawn error fails the whole effect below
+      // and nobody ever consumes this promise.
+      /** The child's exit code, once it has closed. */
+      let closedWith: number | undefined
+      let resolveExit: (code: number) => void = () => {}
       const exitPromise = new Promise<number>((resolve) => {
-        const finish = (code: number) => {
-          if (tailTimer) clearInterval(tailTimer)
-          for (const tail of tails) tail.finish()
-          streamClosed = true
-          logFile?.end()
-          resolve(code)
-        }
-        proc.on("close", (code, signal) => {
-          exited = true
-          if (!killed) unfinished.delete(killGroup)
-          finish(code ?? exitCodeOfSignal(signal))
-        })
-        proc.on("error", () => finish(1))
+        resolveExit = resolve
       })
+      const drain = () => {
+        if (closedWith === undefined || streamClosed) return
+        for (const tail of tails) if (!tail.finish()) return
+        streamClosed = true
+        logFile?.end()
+        resolveExit(closedWith)
+      }
+      const closed = (code: number) => {
+        if (closedWith !== undefined) return
+        closedWith = code
+        if (tailTimer) clearInterval(tailTimer)
+        drain()
+      }
+      proc.on("close", (code, signal) => {
+        exited = true
+        if (!killed) unfinished.delete(killGroup)
+        closed(code ?? exitCodeOfSignal(signal))
+      })
+      proc.on("error", () => closed(1))
 
       // Output: tail collectedLines live. Each pull emits the next buffered
       // line; when none are pending it polls until more arrive, and once the

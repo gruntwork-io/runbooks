@@ -2,7 +2,7 @@ import { describe, it, expect, beforeEach, afterEach } from "bun:test"
 import * as fs from "node:fs"
 import * as os from "node:os"
 import * as path from "node:path"
-import { openFileTail } from "./ChildProcessSpawner.ts"
+import { openFileTail, TAIL_CHUNK_BYTES } from "./ChildProcessSpawner.ts"
 
 describe("openFileTail", () => {
   let dir: string
@@ -67,6 +67,38 @@ describe("openFileTail", () => {
     t.read()
     expect(lines).toEqual(many)
     t.finish()
+  })
+
+  // #594: finish read what was left of a log file in one go.
+  it("reads a chunk at a time while its reader keeps up, on finish too, and goes on from there", () => {
+    fs.writeFileSync(file, "")
+    // The reader falls behind at each line, so each read takes one chunk.
+    let keepingUp = true
+    const t = openFileTail(
+      file,
+      (line) => {
+        lines.push(line)
+        keepingUp = false
+      },
+      () => keepingUp,
+    )
+    const many = Array.from({ length: 20000 }, (_, i) => `line ${i + 1}`)
+    const text = `${many.join("\n")}\nlast`
+    const chunks = Math.ceil(text.length / TAIL_CHUNK_BYTES)
+    expect(chunks).toBeGreaterThan(3)
+    fs.appendFileSync(file, text)
+    t.read()
+    expect(lines).toEqual(many.slice(0, text.slice(0, TAIL_CHUNK_BYTES).split("\n").length - 1))
+    const firstChunk = lines.length
+    expect(t.finish()).toBe(false)
+    expect(lines).toHaveLength(firstChunk)
+    let finishes = 0
+    do {
+      keepingUp = true
+      finishes++
+    } while (!t.finish())
+    expect(finishes).toBe(chunks - 1)
+    expect(lines).toEqual([...many, "last"])
   })
 
   it("opens a file that appears after the tail starts", () => {
