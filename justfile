@@ -377,7 +377,7 @@ check: lint fmt-check knip typecheck
 app-build:
     mise x node -- npx electron-vite build -c electron.vite.app.config.ts
 
-# Start the rebuilt app in dev mode, its page from Vite's dev server (HMR, no CSP)
+# Start the rebuilt app in dev mode, its page from Vite's dev server (HMR), under the window's CSP
 app-dev: _electron-binary
     mise x node -- npx electron-vite dev -c electron.vite.app.config.ts --entry app-out/main/index.js
 
