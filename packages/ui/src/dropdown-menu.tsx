@@ -20,14 +20,38 @@ function DropdownMenuTrigger({
   return <DropdownMenuPrimitive.Trigger data-slot="dropdown-menu-trigger" {...props} />
 }
 
+/**
+ * A menu's content. It leaves a pointerdown on its own trigger, which its
+ * `aria-labelledby` names, to the trigger, which opens and closes the menu
+ * on pointerdown. A closing menu stays on the page while it fades out
+ * (animate-out), and Radix keeps it listening for a click outside it until
+ * then: without this, a click on the trigger in that time opened the menu
+ * and the closing one took the same pointerdown as a click outside it and
+ * closed it again at once, so a second Download Logs, say, opened nothing.
+ */
 function DropdownMenuContent({
   className,
   sideOffset = 4,
+  ref,
+  onPointerDownOutside,
   ...props
 }: React.ComponentProps<typeof DropdownMenuPrimitive.Content>) {
+  const content = React.useRef<HTMLDivElement | null>(null)
   return (
     <DropdownMenuPrimitive.Portal>
       <DropdownMenuPrimitive.Content
+        ref={(node) => {
+          content.current = node
+          if (typeof ref === "function") ref(node)
+          else if (ref) ref.current = node
+        }}
+        onPointerDownOutside={(event) => {
+          onPointerDownOutside?.(event)
+          const label = content.current?.getAttribute("aria-labelledby")
+          const trigger = label == null ? null : document.getElementById(label)
+          if (event.target instanceof Node && trigger?.contains(event.target) === true)
+            event.preventDefault()
+        }}
         data-slot="dropdown-menu-content"
         sideOffset={sideOffset}
         className={cn(
