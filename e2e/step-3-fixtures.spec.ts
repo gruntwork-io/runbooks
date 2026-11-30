@@ -94,10 +94,12 @@ const NOT_OPENED_YET = "No spec opens it in the window yet."
 /**
  * Blocks this spec does not drive, by their folders under blocks/. Their
  * fixtures are left out here; the test CLI runs them, and MCP all but
- * those baseline/step3.ts keeps from it (NOT_OVER_MCP). A block neither
- * here nor in KIND fails the spec, so a new block is driven here or named
- * here; so does a fixture of a block here that is not in its `opens` or
- * `unopened`, and a name in `opens` its spec does not hold as a string.
+ * those baseline/step3.ts keeps from it (NOT_OVER_MCP). A block not here
+ * is driven here by its class, so a new block is driven here or named
+ * here; one of a class this spec does not drive (KINDS) fails its test. A
+ * fixture of a block here that is not in its `opens` or `unopened` fails
+ * the spec, and so does a name in `opens` its spec does not hold as a
+ * string.
  */
 const NOT_DRIVEN: Readonly<Record<string, NotDriven>> = {
   chapter: {
@@ -166,24 +168,14 @@ const NOT_DRIVEN: Readonly<Record<string, NotDriven>> = {
 /** The block folder a fixture is in (blocks/<folder>/testdata/...), if any. */
 const blockFolderOf = (fixture: string) => /^blocks\/([^/]+)\//u.exec(fixture)?.[1]
 
-/** The tag of the block in `folder` (aws-auth: AwsAuth), as its frame's label names it. */
-const labelOf = (folder: string) =>
-  `<${folder
-    .split("-")
-    .map((word) => word.charAt(0).toUpperCase() + word.slice(1))
-    .join("")}> block`
-
-/** What each block this spec drives is, as `runbooks test` takes its steps. */
-const KIND = {
-  "<Admonition> block": "display",
-  "<Command> block": "task",
-  "<Check> block": "task",
-  "<Inputs> block": "form",
-  "<AwsAuth> block": "credential",
-  "<GoogleAuth> block": "credential",
-  "<AzureAuth> block": "credential",
-  "<ShowWhen> block": "display",
-} as const
+/**
+ * The classes of block this spec drives, as `runbooks test` takes their
+ * steps. A frame says its block's class (`data-class`), so a block needs no
+ * line here to be driven.
+ */
+const KINDS = ["display", "task", "form", "credential"] as const
+type Kind = (typeof KINDS)[number]
+const isKind = (value: string): value is Kind => KINDS.some((kind) => kind === value)
 
 /** The button that runs a task or form, or the block's own where it names one. */
 const ACTION = { task: "Run", form: "Submit" } as const
@@ -335,12 +327,12 @@ function testCasesOf(file: string): ReadonlyArray<TestCase> {
 const blockOf = (page: Page, id: string) =>
   page.locator(`section[id="runbook-block-${id.replaceAll("-", "_")}"]`)
 
-/** What the block in `frame` is, by its tag, and the button that runs it if it is a task or form. */
+/** What the block in `frame` is, by its class, and the button that runs it if it is a task or form. */
 async function kindOf(frame: Locator) {
   const label = (await frame.getAttribute("aria-label")) ?? ""
-  if (!Object.hasOwn(KIND, label))
-    throw new Error(`${label} is not a block this spec drives (KIND).`)
-  const kind = KIND[label as keyof typeof KIND]
+  const kind = (await frame.getAttribute("data-class")) ?? ""
+  if (!isKind(kind))
+    throw new Error(`${label} is of class "${kind}", which this spec does not drive (KINDS).`)
   return {
     kind,
     action: kind === "task" || kind === "form" ? (OWN_ACTION[label] ?? ACTION[kind]) : "",
@@ -349,11 +341,11 @@ async function kindOf(frame: Locator) {
 
 /** The blocks whose frames show no configuration error and that wait for trust: a task, form or credential. */
 function waitingForTrust(page: Page) {
-  const tags = Object.entries(KIND)
-    .filter(([, kind]) => kind !== "display")
-    .map(([label]) => `section[aria-label="${label}"]`)
+  const frames = KINDS.filter((kind) => kind !== "display").map(
+    (kind) => `section[data-class="${kind}"]`,
+  )
   return page
-    .locator(tags.join(", "))
+    .locator(frames.join(", "))
     .filter({ hasNot: page.getByRole("list", { name: "Configuration errors" }) })
 }
 
@@ -495,12 +487,8 @@ async function everyBlock(page: Page): Promise<ReadonlyArray<Step>> {
 }
 
 test("drives each block's fixtures, or names each in NOT_DRIVEN, opened by a spec or with why not", () => {
+  // Each block folder not in NOT_DRIVEN is in DRIVEN, so a block is driven or named here.
   const folders = [...new Set(STEP_3_FIXTURES.flatMap((fixture) => blockFolderOf(fixture) ?? []))]
-  expect(
-    folders.filter(
-      (folder) => !Object.hasOwn(NOT_DRIVEN, folder) && !Object.hasOwn(KIND, labelOf(folder)),
-    ),
-  ).toEqual([])
   expect(Object.keys(NOT_DRIVEN).filter((folder) => !folders.includes(folder))).toEqual([])
   const fixturesOf = (folder: string) =>
     STEP_3_FIXTURES.filter((fixture) => blockFolderOf(fixture) === folder)

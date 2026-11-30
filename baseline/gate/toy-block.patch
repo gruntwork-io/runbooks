@@ -1,0 +1,135 @@
+diff --git a/blocks/index.ts b/blocks/index.ts
+index 23ef02835..cb0082cbb 100644
+--- a/blocks/index.ts
++++ b/blocks/index.ts
+@@ -28,3 +28,4 @@ export { prerequisites as Prerequisites } from "./prerequisites/block.ts"
+ export { showWhen as ShowWhen } from "./show-when/block.ts"
+ export { template as Template } from "./template/block.ts"
+ export { templateInline as TemplateInline } from "./template-inline/block.ts"
++export { toy as Toy } from "./toy/block.ts"
+diff --git a/blocks/toy/View.tsx b/blocks/toy/View.tsx
+new file mode 100644
+index 000000000..b6b88ecac
+--- /dev/null
++++ b/blocks/toy/View.tsx
+@@ -0,0 +1,10 @@
++/** Toy's view: the greeting its run will say, above the task's own fields and log. */
++import type { ViewPropsOf } from "@runbooks/blocks-core/registry"
++import type { toy } from "./block.ts"
++
++export function ToyView({ props }: { readonly props: ViewPropsOf<typeof toy> }) {
++  return <p className="toy-greeting">Toy will say {props.greeting}.</p>
++}
++
++/** This block's line in the view map (`blocks/views.ts`), under its tag. */
++export const view = { Toy: ToyView }
+diff --git a/blocks/toy/block.ts b/blocks/toy/block.ts
+new file mode 100644
+index 000000000..f3daaca7b
+--- /dev/null
++++ b/blocks/toy/block.ts
+@@ -0,0 +1,36 @@
++/**
++ * Toy: the baseline gate's block (baseline/gate/toyBlock.ts), added in
++ * this folder and the registry's lines, then taken out again, to show that
++ * a block needs nothing else to run in the app, `runbooks test` and
++ * `runbooks mcp`. A task that runs no process: its run says its greeting in
++ * its log and publishes it as `said`.
++ */
++import { Schema, Stream } from "effect"
++import { defineTask, inlineCode } from "@runbooks/blocks-core/contract"
++
++const ToyProps = Schema.Struct({
++  /** What the run says and publishes. */
++  greeting: Schema.NonEmptyString,
++})
++export type ToyProps = typeof ToyProps.Type
++
++export const toy = defineTask({
++  name: "Toy",
++  since: "0.1.0",
++  class: "task",
++  props: ToyProps,
++  children: { kind: "markdown" },
++  references: {},
++  runbookFiles: () => [],
++  provides: ["run"],
++  effects: [],
++  outputs: () => ({ said: { sensitive: false } }),
++  run: (p) =>
++    Stream.make(
++      { _tag: "Log", stream: "stdout", line: `Toy says ${p.greeting}` } as const,
++      { _tag: "Output", key: "said", value: p.greeting } as const,
++    ),
++  instruction: (p) => [{ kind: "text", markdown: `Say ${inlineCode(p.greeting)}.` }],
++  shown: { props: ["greeting"] },
++  plugins: [],
++})
+diff --git a/blocks/toy/docs.mdx b/blocks/toy/docs.mdx
+new file mode 100644
+index 000000000..cc7d39211
+--- /dev/null
++++ b/blocks/toy/docs.mdx
+@@ -0,0 +1,11 @@
++---
++title: <Toy>
++---
++
++The `<Toy>` block is the baseline gate's own block. It is never shipped: the gate adds it, checks that the app, `runbooks test` and `runbooks mcp` run it, and takes it out again.
++
++```mdx
++<Toy id="hello" greeting="hello from the toy" />
++```
++
++When you click **Run**, it says its `greeting` in its log and publishes it as the output `said`.
+diff --git a/blocks/toy/testdata/says/runbook.mdx b/blocks/toy/testdata/says/runbook.mdx
+new file mode 100644
+index 000000000..93b7d773e
+--- /dev/null
++++ b/blocks/toy/testdata/says/runbook.mdx
+@@ -0,0 +1,5 @@
++# Toy
++
++The baseline gate's block, which says its greeting.
++
++<Toy id="hello" greeting="hello from the toy" />
+diff --git a/blocks/toy/testdata/says/runbook_test.yml b/blocks/toy/testdata/says/runbook_test.yml
+new file mode 100644
+index 000000000..603ef0cb1
+--- /dev/null
++++ b/blocks/toy/testdata/says/runbook_test.yml
+@@ -0,0 +1,16 @@
++version: 1
++
++settings:
++  timeout: 1m
++  use_temp_working_dir: true
++
++tests:
++  - name: says
++    steps:
++      - block: hello
++        expect: success
++        assertions:
++          - type: output_equals
++            block: hello
++            output: said
++            value: hello from the toy
+diff --git a/blocks/views.ts b/blocks/views.ts
+index f951a677a..15fdd5f55 100644
+--- a/blocks/views.ts
++++ b/blocks/views.ts
+@@ -53,6 +53,7 @@ import { view as iframe } from "./iframe/View.tsx"
+ import { view as prerequisites } from "./prerequisites/View.tsx"
+ import { view as showWhen } from "./show-when/View.tsx"
+ import { view as templateInline } from "./template-inline/View.tsx"
++import { view as toy } from "./toy/View.tsx"
+ import * as registry from "./index.ts"
+ 
+ type ViewRpc =
+@@ -268,4 +269,5 @@ export const views = viewsFromJson(registry, {
+   ...prerequisites,
+   ...showWhen,
+   ...templateInline,
++  ...toy,
+ })
