@@ -16,7 +16,7 @@ import {
 } from "node:fs"
 import { tmpdir } from "node:os"
 import path from "node:path"
-import { Effect, Option, Redacted, Stream } from "effect"
+import { Effect, Exit, Option, Redacted, Stream } from "effect"
 import type { CredentialError } from "@runbooks/blocks-core/contract"
 import { FAKE_SCRIPT, type FakeScript } from "@runbooks/core/credential/fake"
 import {
@@ -158,10 +158,11 @@ describe("a plugin-backed provider, as a process", () => {
   })
 
   // What the engine relies on to find a block's login again (runbooks-reviewer's
-  // review of rebuild/main, group 4): after the process is killed, the call
-  // it was to answer fails, a fresh process has no login, and detecting from
-  // the values `env` gave before signs it in again.
-  it("finds its login again in the values env gave, after its process was killed", async () => {
+  // review of rebuild/main, group 4): after the process is killed, a fresh
+  // process has no login, and detecting from the values `env` gave before
+  // signs it in again. The call after the kill runs on that fresh process,
+  // not on the dead one (review of rebuild/main at ea085423, finding 31).
+  it("starts a fresh process for the call after its plugin was killed while idle, and finds its login again", async () => {
     const result = await withFake((provider) =>
       Effect.gen(function* () {
         yield* Stream.runDrain(signIn(provider, "token", { token: TOKEN }))
@@ -169,8 +170,9 @@ describe("a plugin-backed provider, as a process", () => {
         const first = started()[0] ?? 0
         process.kill(first, "SIGKILL")
         while (isRunning(first)) yield* Effect.sleep(10)
-        const onTheDead = yield* failure(provider.env)
-        const onTheFresh = yield* failure(provider.env)
+        const fresh = yield* failure(provider.env)
+        // The stopped session's copy of the binary goes with it.
+        const copies = readdirSync(path.join(root, "run")).length
         const values = Object.fromEntries(
           before.values.map(({ name, value, sensitive }) => [name, { value, secret: sensitive }]),
         )
@@ -179,17 +181,35 @@ describe("a plugin-backed provider, as a process", () => {
         const token = (env: typeof before) =>
           env.values.filter(({ value }) => Redacted.value(value) === TOKEN).length
         return {
-          kinds: [onTheDead.kind, onTheFresh.kind],
+          fresh: fresh.kind,
+          copies,
           found: Option.map(found, ({ source }) => source),
           tokens: [token(before), token(after)],
         }
       }),
     )
     expect(result).toEqual({
-      kinds: ["providerFailed", "notSignedIn"],
+      fresh: "notSignedIn",
+      copies: 1,
       found: Option.some("cloud"),
       tokens: [1, 1],
     })
+    expect(started()).toHaveLength(2)
+  })
+
+  it("starts a fresh process for the call after its plugin stopped on its own while idle", async () => {
+    const result = await withFake((provider) =>
+      Effect.gen(function* () {
+        const first = started()[0] ?? 0
+        process.kill(first, "SIGTERM")
+        while (isRunning(first)) yield* Effect.sleep(10)
+        return yield* Effect.exit(provider.describe.pipe(Effect.andThen(provider.env)))
+      }),
+    )
+    expect(result).toMatchObject({ _tag: "Failure" })
+    expect(Exit.findErrorOption(result).pipe(Option.map((error) => error.kind))).toEqual(
+      Option.some("notSignedIn"),
+    )
     expect(started()).toHaveLength(2)
   })
 

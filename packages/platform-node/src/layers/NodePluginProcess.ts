@@ -680,5 +680,7 @@ const start = <K extends string, P, C>(
       ),
     )
 
-    return { configured, call, stream }
+    const isOpen = Effect.sync(() => !closing && !Deferred.isDoneUnsafe(exited))
+
+    return { configured, isOpen, call, stream }
   })
