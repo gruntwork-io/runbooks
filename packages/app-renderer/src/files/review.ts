@@ -87,3 +87,35 @@ export const firstChange = (review: GeneratedReview | undefined): number | undef
   const lines = [...changed.map(({ from }) => from), ...removedBefore]
   return lines.length === 0 ? undefined : Math.min(...lines)
 }
+
+/**
+ * The last line a modification touches, where scrolling past it reviews
+ * the file: undefined for an added file, or when the engine doesn't know
+ * the lines. Then the file's end is its card's.
+ */
+export const lastChange = (review: GeneratedReview | undefined): number | undefined => {
+  if (review?._tag !== "Modified" || review.lines === undefined) return undefined
+  const { changed, removedBefore } = review.lines
+  const lines = [...changed.map(({ to }) => to), ...removedBefore]
+  return lines.length === 0 ? undefined : Math.max(...lines)
+}
+
+/** A scroll of the panel the person made: where its top was, and is now. */
+export interface Scroll {
+  readonly from: number
+  readonly to: number
+}
+
+/**
+ * The files a scroll down went past, as today's (`scrolledPast`): each
+ * whose end crossed the top of the panel. `ends` is where each changed
+ * file ends, in the panel's scroll coordinates. A scroll up goes past
+ * none.
+ */
+export const scrolledPast = (
+  ends: ReadonlyMap<string, number>,
+  { from, to }: Scroll,
+): ReadonlyArray<string> =>
+  Array.from(ends)
+    .filter(([, end]) => end > from && end <= to)
+    .map(([path]) => path)

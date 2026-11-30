@@ -1122,6 +1122,15 @@
   .files-contexts > button > .files-dot {
     @apply mb-0.5 ml-1.5 align-middle;
   }
+  /*
+   * Below the generated files while some are left to review: the panel's
+   * height less its top padding, as today's, so the last file's end can
+   * reach the panel's top. A flex item of the panel, it doesn't shrink.
+   */
+  .files-review-room {
+    @apply shrink-0;
+    height: calc(100% + 0.75rem);
+  }
   /* Repository and Generated files, and a repository's tabs (files/repository.tsx), as today's. */
   .files-contexts {
     @apply mb-3 flex items-end gap-4 border-b border-border;
