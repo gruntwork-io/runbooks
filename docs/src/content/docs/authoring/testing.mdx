@@ -209,7 +209,7 @@ assertions:
 | `type` | string | The assertion type. Required for all assertions. |
 | `path` | string | File or directory path, relative to the output directory (`<working_dir>/<output_path>`, which is `generated/` in the working directory by default). An absolute path is used as is. |
 | `contains` | string | Substring to search for in file content. |
-| `pattern` | string | Regular expression pattern. |
+| `pattern` | string | A JavaScript regular expression, without flags. One that isn't valid is an error at its line in `runbook_test.yml`, and the runbook's tests fail before any block runs. |
 | `value` | string | Expected exact value. |
 | `block` | string | Block ID for output assertions or `files_generated`. |
 | `output` | string | Output name to check. |

@@ -285,14 +285,28 @@ tests:
         assertions:
           - { type: output_matches, block: build, output: artifact, pattern: '^app\\.tar\\-?$' }
           - { type: file_matches, path: out.txt, pattern: '^hello\\-?$' }
+  - name: no match
+    inputs:
+      config.region: us-west-2
+    steps:
+      - block: build
+        assertions:
+          - { type: output_matches, block: build, output: artifact, pattern: '^app\\.zip$' }
 `,
     )
     const { code, stdout } = await runTest(["rb", "--output", "json"])
     expect(code).toBe(1)
-    const [test] = decodeReport(JSON.parse(stdout)).runbooks[0]!.tests
+    const [test, noMatch] = decodeReport(JSON.parse(stdout)).runbooks[0]!.tests
     expect(test!.steps[0]!.assertions).toEqual([
       { type: "output_matches", passed: true },
       { type: "file_matches", passed: false, message: "out.txt does not match ^hello\\-?$." },
+    ])
+    expect(noMatch!.steps[0]!.assertions).toEqual([
+      {
+        type: "output_matches",
+        passed: false,
+        message: 'build.artifact is "app.tar", which does not match ^app\\.zip$.',
+      },
     ])
   })
 
@@ -574,6 +588,38 @@ tests:
       'rb/runbook_test.yml:6:31: tests[0].inputs["config.region"].fuzz.length: at most 1024',
     )
     expect(report.fuzzSeed).toBeUndefined()
+    expect(seen.runs).toBe(0)
+  })
+
+  // Review of rebuild/main at ea085423, finding 26.
+  it("fails a pattern that is not a regular expression as its runbook's config test, at its line, running nothing", async () => {
+    runbook(
+      BUILD,
+      `version: 1
+tests:
+  - name: bad pattern
+    steps:
+      - block: build
+        assertions:
+          - type: file_matches
+            path: out.txt
+            pattern: "(unclosed"
+          - type: output_matches
+            block: build
+            output: artifact
+            pattern: "[z-a]"
+`,
+    )
+    const { code, stdout } = await runTest(["rb", "--output", "json"])
+    expect(code).toBe(1)
+    const [config, ...rest] = decodeReport(JSON.parse(stdout)).runbooks[0]!.tests
+    expect([config?.name, config?.outcome, rest]).toEqual(["config", "failed", []])
+    expect(config?.message).toContain(
+      "rb/runbook_test.yml:9:13: tests[0].steps[0].assertions[0].pattern: not a regular expression",
+    )
+    expect(config?.message).toContain(
+      "rb/runbook_test.yml:13:13: tests[0].steps[0].assertions[1].pattern: not a regular expression",
+    )
     expect(seen.runs).toBe(0)
   })
 

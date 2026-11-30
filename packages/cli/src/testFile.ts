@@ -14,7 +14,7 @@
  *   allows. A runbook is needed for it, so an editor's schema cannot carry
  *   it.
  */
-import { Effect, Result, Schema, SchemaIssue } from "effect"
+import { Effect, Result, Schema, SchemaGetter, SchemaIssue } from "effect"
 import { nodeAt, parseYaml, yamlData } from "@runbooks/core/document/yamlData"
 import type { LineCounter, Node } from "yaml"
 import { isIdWord, type MachineEffect } from "@runbooks/blocks-core/contract"
@@ -23,6 +23,7 @@ import type { AnyBlock, Registry } from "@runbooks/blocks-core/registry"
 import { resolveNode } from "@runbooks/blocks-core/registry"
 import type { RunbookDocument } from "@runbooks/core/document/document"
 import { nearest } from "@runbooks/core/document/nearest"
+import { errorMessage } from "@runbooks/core/errors/message"
 import { FileSystem } from "@runbooks/core/services/FileSystem"
 import { ExpectedStatus } from "./contract.ts"
 
@@ -103,6 +104,29 @@ const Text = Schema.NonEmptyString
 /** A block's id as the runbook writes it. */
 const BlockName = Schema.String.check(isIdWord)
 const Count = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))
+
+/**
+ * A regular expression, as `new RegExp` reads it with no flags. One it
+ * cannot read is an error at its line in the test file, so nothing runs.
+ */
+const Pattern = Text.pipe(
+  Schema.decodeTo(Schema.instanceOf(RegExp), {
+    decode: SchemaGetter.transformEffect((written: string, options) =>
+      Effect.try({
+        try: () => new RegExp(written),
+        catch: (error) =>
+          new SchemaIssue.InvalidValue(
+            {
+              message: `not a regular expression: ${errorMessage(error)}`,
+            },
+            written,
+            options,
+          ),
+      }),
+    ),
+    encode: SchemaGetter.transform((regex: RegExp) => regex.source),
+  }),
+)
 
 /** A duration as `timeout` takes it: `500ms`, `30s`, `5m`, `1h`. */
 export const Duration = Schema.String.check(Schema.isPattern(/^\d+(ms|s|m|h)$/u))
@@ -237,7 +261,7 @@ export const Assertion = Schema.Union([
   pathAssertion("dir_not_exists"),
   Schema.Struct({ type: Schema.Literal("file_contains"), path: Text, contains: Text }),
   Schema.Struct({ type: Schema.Literal("file_not_contains"), path: Text, contains: Text }),
-  Schema.Struct({ type: Schema.Literal("file_matches"), path: Text, pattern: Text }),
+  Schema.Struct({ type: Schema.Literal("file_matches"), path: Text, pattern: Pattern }),
   Schema.Struct({ type: Schema.Literal("file_equals"), path: Text, value: Schema.String }),
   Schema.Struct({
     type: Schema.Literal("output_equals"),
@@ -249,7 +273,7 @@ export const Assertion = Schema.Union([
     type: Schema.Literal("output_matches"),
     block: BlockName,
     output: Text,
-    pattern: Text,
+    pattern: Pattern,
   }),
   Schema.Struct({ type: Schema.Literal("output_exists"), block: BlockName, output: Text }),
   Schema.Struct({
