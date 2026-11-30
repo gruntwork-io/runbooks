@@ -1259,6 +1259,40 @@ describe("parseRunbook", () => {
       expect(configErrors(nested)[0]?.location.span.start).toEqual({ line: 5, column: 3 })
     })
 
+    // A later source overrides an earlier one, so a repeat leaves which place counts unsaid.
+    it("refuses an envFrom that names a block more than once, naming it as written", () => {
+      const found = errors(
+        '<Run id="a" command="ls" envFrom={["one", "two", "one"]} />\n\n<GitLogin id="one" />\n\n<GitHubLogin id="two" />',
+      )
+      expect(found.map((e) => [e.code, e.location.prop, e.location.span.start, e.message])).toEqual(
+        [
+          [
+            "badProp",
+            "envFrom",
+            { line: 1, column: 26 },
+            "`envFrom` names \"one\" more than once. Name each block once, in the order the run reads them: a later one's variables override an earlier one's.",
+          ],
+        ],
+      )
+      expect(found[0]?.expected).toBe("each block id once")
+      // The block keeps each at its first place, so the later one the warning names is the one a run would get.
+      const result = parse(
+        '<Run id="a" command="ls" envFrom={["one", "two", "one"]} />\n\n<GitLogin id="one" />\n\n<GitHubLogin id="two" />',
+      )
+      const doc = result._tag === "Parsed" ? result.document : undefined
+      expect(doc?.blocks[0]?.shared.envFrom).toEqual([id("one"), id("two")])
+      expect(doc?.warnings.map((w) => w.message)).toEqual([
+        expect.stringContaining('A run gets them from <GitHubLogin id="two">, the later one.'),
+      ])
+      // The one id comparison: `-` and `_` are the same.
+      const spelled = errors(
+        '<Run id="a" command="ls" envFrom={["git-auth", "two", "git_auth", "two"]} />\n\n<GitLogin id="git-auth" />\n\n<GitHubLogin id="two" />',
+      )
+      expect(spelled.map((e) => e.message)).toEqual([
+        expect.stringContaining('`envFrom` names "git-auth" and "two" more than once.'),
+      ])
+    })
+
     it("refuses a reference prop that is neither an id nor a list of them", () => {
       const found = errors('<Run id="a" command="ls" inputsId={3} />')
       expect(found.map((e) => [e.code, e.location.prop])).toEqual([["badProp", "inputsId"]])
