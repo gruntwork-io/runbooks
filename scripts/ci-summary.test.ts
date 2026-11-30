@@ -107,6 +107,12 @@ describe("CI Summary in test.yml", () => {
       }).toEqual({ result, code: 1 })
   })
 
+  it("waits at most 5 minutes on each gate job, so a hung gh fails the gate rather than holding the tests", () => {
+    const jobs = at(workflow, "jobs")
+    for (const name of ["stack-tip", "cancel-below"])
+      expect({ name, timeout: at(at(jobs, name), "timeout-minutes") }).toEqual({ name, timeout: 5 })
+  })
+
   it("passes a tested run whose jobs all succeeded", () => {
     expect(run({ ...decided, TESTED: "true", ...allResults("success") }).code).toBe(0)
   })
