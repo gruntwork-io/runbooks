@@ -82,20 +82,26 @@ Naming nothing makes no wait: `showWhenBlock` only decides whether the block sho
 
 ## Props
 
-### Required props
+Write exactly one of `equals`, `notEquals` and `in`.
 
-- `output` (string): the block and output to read, as `<block_id>.<OUTPUT_NAME>`.
-- Exactly one of:
-  - `equals` (string): show the content while the output is this value.
-  - `notEquals` (string): show the content while the output is anything but this value.
-  - `in` (string[]): show the content while the output is one of these values, such as `in={["github", "gitlab"]}`.
+{/* The props table: generated from the block's schema by `just props-tables`. Edit the schema, not the table. */}
 
-### Optional props
+| Prop | Type | Required | Default | Shown | Description |
+| --- | --- | --- | --- | --- | --- |
+| `output` | `string` | Yes |  | Yes | The block and the output to read, as `<id>.<KEY>`, such as `git_auth.GIT_PROVIDER`, which reads what `{{ .outputs.git_auth.GIT_PROVIDER }}` does. A hyphen in the id may be written as `-` or `_`. An output its block doesn't declare, or declares sensitive, is a configuration error. |
+| `id` | `string` | No |  | No | The block's id: letters, digits, `-` and `_`. Other blocks and the runbook's tests name the block by it. |
+| `equals` | `string` | No |  | Yes | Show the content while the output is this value, compared as text, exactly. |
+| `notEquals` | `string` | No |  | Yes | Show the content while the output is anything but this value. |
+| `in` | `string[]` | No |  | Yes | Show the content while the output is one of these values, one or more, such as `in={["github", "gitlab"]}`. |
+| `whenUnknown` | `"show" \| "hide"` | No | `"show"` | Yes | What the content does until the output exists, as before its block has run or after its latest run failed: `show` it or `hide` it. |
+| `title` | `string` | No |  | Yes | The block's heading, which also names the block to an agent. It can read inputs and outputs, as `{{ .inputs.name }}`. |
+| `inputsId` | `string \| string[]` | No |  | Yes | ID of a form block, or an array of IDs, whose values the block's props read, as `{{ .inputs.name }}`. Later IDs override earlier ones. |
 
-- `whenUnknown` (`"show"` or `"hide"`): what the content does until the output exists. Default `"show"`. See [When the content shows](#when-the-content-shows).
-- `id` (string): an identifier, which a [runbook test](/authoring/testing/) uses to name the block. Nothing else refers to a `<ShowWhen>`, so it needs none otherwise.
+**Shown**: the block only shows the prop. What it reads, such as `{{ .inputs.name }}`, fills in once it has a value, and the block doesn't wait for it.
 
-A `<ShowWhen>` has no title, and needs none.
+{/* End of the props table. */}
+
+A `<ShowWhen>` needs no `title`: it draws none, and one only names the block to an agent. It needs an `id` only for a [runbook test](/authoring/testing/) to name it. More on [when the content shows](#when-the-content-shows) (`whenUnknown`).
 
 ### Configuration errors
 

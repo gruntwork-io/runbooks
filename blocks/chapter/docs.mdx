@@ -73,14 +73,19 @@ Find in page (**Cmd+F** on macOS, or **Ctrl+F** on Windows and Linux) searches t
 
 ## Props
 
-### Required props
+{/* The props table: generated from the block's schema by `just props-tables`. Edit the schema, not the table. */}
 
-- `title` (string): the chapter's name, shown in the chapter bar and the table of contents. A chapter without one, or with one that holds no text, such as `title="  "`, shows a configuration error, with its line, and its content under it. It's still a chapter, named by its number, such as "Chapter 2".
+| Prop | Type | Required | Default | Shown | Description |
+| --- | --- | --- | --- | --- | --- |
+| `title` | `string` | Yes |  | Yes | The chapter's name, in plain text, which the chapter bar and Contents show. One without it, or with a blank one, is a configuration error, and the chapter is named by its number, such as "Chapter 2". It can read inputs and outputs, as `{{ .inputs.name }}`. |
+| `id` | `string` | No |  | No | The block's id: letters, digits, `-` and `_`. Other blocks and the runbook's tests name the block by it. |
+| `inputsId` | `string \| string[]` | No |  | Yes | ID of a form block, or an array of IDs, whose values the block's props read, as `{{ .inputs.name }}`. Later IDs override earlier ones. |
 
-### Optional props
+**Shown**: the block only shows the prop. What it reads, such as `{{ .inputs.name }}`, fills in once it has a value, and the block doesn't wait for it.
 
-- `id` (string): an identifier, which a [runbook test](/authoring/testing/) uses to name the chapter. Nothing else refers to a chapter, so it needs none otherwise.
-- `inputsId` (string or array): the [Inputs](/authoring/blocks/inputs/) blocks whose values its title reads.
+{/* End of the props table. */}
+
+A chapter's configuration error shows with its line, and its content under it. A chapter needs an `id` only for a [runbook test](/authoring/testing/) to name it.
 
 The `title` is plain text. It can show a form's values and other blocks' outputs, as an [`<Admonition>`](/authoring/blocks/admonition/#values-in-the-text)'s text can: `{{ .inputs.name }}` is a field of an Inputs block that `inputsId` names, and `{{ .outputs.<id>.<key> }}` is an output of the block with that id.
 

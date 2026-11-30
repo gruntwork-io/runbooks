@@ -32,16 +32,25 @@ Inputs and [Template](/authoring/blocks/template/) both render forms to collect 
 
 ## Props
 
-### Required props
+The form's variables are in one of two places: a ` ```yaml ` code fence inside the block (see [Inline YAML](#inline-yaml)), or the file `path` names (see [Loading from a path](#loading-from-a-path)). Setting both, or neither, is a configuration error.
 
-- `id` (string): unique identifier for this block. Other blocks reference this ID through `inputsId` to read the collected values. Two blocks with the same ID are a configuration error on the second: other blocks read the first.
-- The form's variables, in one of two places. Setting both, or neither, is a configuration error.
-  - Inline YAML: a ` ```yaml ` code fence inside the block. See [Inline YAML](#inline-yaml).
-  - `path` (string): path to a `boilerplate.yml` file, or to the folder that holds one, relative to the runbook's folder. See [Loading from a path](#loading-from-a-path).
+{/* The props table: generated from the block's schema by `just props-tables`. Edit the schema, not the table. */}
 
-### Optional props
+| Prop | Type | Required | Default | Shown | Description |
+| --- | --- | --- | --- | --- | --- |
+| `id` | `string` | Yes |  | No | The block's id: letters, digits, `-` and `_`. Other blocks and the runbook's tests name the block by it. |
+| `path` | `string` | No |  | No | A boilerplate config, relative to the runbook's folder, such as `templates/vpc/variables.yml`, or the folder that holds one: its `boilerplate.yml`, or else its `boilerplate.yaml`. A path that leaves the folder, such as `../shared`, is a configuration error. Write `path` or the variables in a YAML code fence inside the block, not both. |
+| `prefilledVariables` | `{ [key: string]: string \| number \| boolean \| unknown[] \| { [key: string]: unknown } }` | No |  | No | Starting values of the form's fields, by variable name, over the config's `default`s, such as `prefilledVariables={{ AwsRegion: "us-west-2" }}`: what a field starts with, and what its Reset puts back. A value is a string, a number, a boolean, or a list or map of them. A name the form doesn't have is a configuration error. |
+| `title` | `string` | No |  | Yes | The block's heading, which also names the block to an agent. It can read inputs and outputs, as `{{ .inputs.name }}`. |
+| `description` | `string` | No |  | Yes | Text under the block's heading. It can read inputs and outputs, as `title` can. |
+| `autoCollapse` | `boolean` | No | `false` | No | Whether the block folds down to its heading once it's done. Click it to show the block in full again. |
+| `inputsId` | `string \| string[]` | No |  | No | ID of a form block, or an array of IDs, whose values the block's props read, as `{{ .inputs.name }}`. Later IDs override earlier ones. |
 
-- `prefilledVariables` (object): variable names to values that pre-populate the form's fields. These values override any `default` values defined in the YAML. Each name must be a variable of the form: a name it doesn't have is a configuration error. See [Prefilled variables](#prefilled-variables).
+**Shown**: the block only shows the prop. What it reads, such as `{{ .inputs.name }}`, fills in once it has a value, and the block doesn't wait for it.
+
+{/* End of the props table. */}
+
+Other blocks read the form's values by naming its `id` in `inputsId`. Two blocks with the same ID are a configuration error on the second: other blocks read the first. More on [prefilled variables](#prefilled-variables) (`prefilledVariables`) and [defaults that use other values](#defaults-that-use-other-values) (`inputsId`).
 
 ## Declaring variables
 

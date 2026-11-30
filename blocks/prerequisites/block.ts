@@ -34,10 +34,30 @@ const PrerequisitesProps = Schema.Struct({
   /** The tools, from the ```yaml fence inside it: only there, as the parser reads it. */
   yaml: ToolListYaml,
   /** Shown by the view (`shown`), each in the status it is for. */
-  successMessage: Schema.optionalKey(Schema.String),
-  warnMessage: Schema.optionalKey(Schema.String),
-  failMessage: Schema.optionalKey(Schema.String),
-  runningMessage: Schema.optionalKey(Schema.String),
+  successMessage: Schema.optionalKey(
+    Schema.String.annotate({
+      description:
+        'What the line above the tools says once every tool is found, in place of "The tools this runbook needs are installed.". Inline markdown.',
+    }),
+  ),
+  warnMessage: Schema.optionalKey(
+    Schema.String.annotate({
+      description:
+        'What the line above the tools says once only optional tools are missing or out of date, in place of "The required tools are installed. Some optional ones are missing or out of date.". Inline markdown.',
+    }),
+  ),
+  failMessage: Schema.optionalKey(
+    Schema.String.annotate({
+      description:
+        'What the line above the tools says once the check fails, as it does when a required tool is missing or out of date, or when the check is stopped, in place of "Install or update the tools marked below, then check again.". Inline markdown.',
+    }),
+  ),
+  runningMessage: Schema.optionalKey(
+    Schema.String.annotate({
+      description:
+        'What the line above the tools says while the check runs, in place of "Checking the tools...". Inline markdown.',
+    }),
+  ),
 })
 type PrerequisitesProps = typeof PrerequisitesProps.Type
 

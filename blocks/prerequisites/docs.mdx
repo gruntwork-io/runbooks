@@ -34,23 +34,34 @@ A [Check](/authoring/blocks/check/) can test anything, but you write the script,
 
 ## Props
 
-### Required props
+{/* The props table: generated from the block's schema by `just props-tables`. Edit the schema, not the table. */}
 
-- `id` (string): unique identifier for this block.
-- `title` (string): heading shown in the block. Supports inline markdown. A `<Prerequisites>` without one, or with a blank one, is a configuration error, and the block can't run.
+| Prop | Type | Required | Default | Shown | Description |
+| --- | --- | --- | --- | --- | --- |
+| `id` | `string` | Yes |  | No | The block's id: letters, digits, `-` and `_`. Other blocks and the runbook's tests name the block by it. |
+| `title` | `string` | Yes |  | Yes | The block's heading, which it must have: one without it, or with a blank one, is a configuration error. It can read inputs and outputs, as `{{ .inputs.name }}`. |
+| `successMessage` | `string` | No |  | Yes | What the line above the tools says once every tool is found, in place of "The tools this runbook needs are installed.". Inline markdown. |
+| `warnMessage` | `string` | No |  | Yes | What the line above the tools says once only optional tools are missing or out of date, in place of "The required tools are installed. Some optional ones are missing or out of date.". Inline markdown. |
+| `failMessage` | `string` | No |  | Yes | What the line above the tools says once the check fails, as it does when a required tool is missing or out of date, or when the check is stopped, in place of "Install or update the tools marked below, then check again.". Inline markdown. |
+| `runningMessage` | `string` | No |  | Yes | What the line above the tools says while the check runs, in place of "Checking the tools...". Inline markdown. |
+| `description` | `string` | No |  | Yes | Text under the block's heading. It can read inputs and outputs, as `title` can. |
+| `autoCollapse` | `boolean` | No | `false` | No | Whether the block folds down to its heading once it's done. Click it to show the block in full again. |
+| `inputsId` | `string \| string[]` | No |  | No | ID of a form block, or an array of IDs, whose values the block's props read, as `{{ .inputs.name }}`. Later IDs override earlier ones. |
+| `dependsOn` | `string \| string[]` | No |  | No | ID of a block, or an array of IDs, that must be done before this block can run. A block that ended with a warning counts. |
+| `envFrom` | `string \| string[]` | No |  | No | ID of a block, or an array of IDs, whose variables a run gets: what a script wrote to `$RUNBOOK_ENV`, or a sign-in block's credentials. Later IDs override earlier ones, and each may appear once. The block can't run until each one is done. |
+| `env` | `{ [key: string]: string \| number \| boolean }` | No |  | No | Variables a run gets, by name, such as `env={{ REGION: "{{ .inputs.Region }}", DEBUG: true }}`. A value is a string, a number or a boolean, and can read inputs and outputs. Variables `envFrom` gives are overridden. |
+| `showWhenBlock` | `{ id: string, status: "success" \| "warn" \| "fail" \| ("success" \| "warn" \| "fail")[] }` | No |  | No | Show this block only while the block `id` names last ran to `status`, one result or a list of them, such as `showWhenBlock={{ id: "check-plan", status: "fail" }}`. Nothing waits for it. While hidden, the block isn't a step of the runbook's progress, and no one can run it. |
+| `awsAuthId` | `string` | No |  | No | Deprecated: write its block in `envFrom` instead. Read as one more `envFrom` source, with a warning. |
+| `googleAuthId` | `string` | No |  | No | Deprecated: write its block in `envFrom` instead. Read as one more `envFrom` source, with a warning. |
+| `azureAuthId` | `string` | No |  | No | Deprecated: write its block in `envFrom` instead. Read as one more `envFrom` source, with a warning. |
+| `githubAuthId` | `string` | No |  | No | Deprecated: write its block in `envFrom` instead. Read as one more `envFrom` source, with a warning. |
+| `gitAuthId` | `string` | No |  | No | Deprecated: write its block in `envFrom` instead. Read as one more `envFrom` source, with a warning. |
 
-### Optional props
+**Shown**: the block only shows the prop. What it reads, such as `{{ .inputs.name }}`, fills in once it has a value, and the block doesn't wait for it.
 
-- `description` (string): text shown under the title. Supports inline markdown.
-- `autoCollapse` (boolean): whether the block folds down to its title once it's done. Defaults to `false`. See [Folding done blocks](/authoring/blocks/#folding-done-blocks).
-- `successMessage` (string): message shown when every tool is installed. Default "The tools this runbook needs are installed." Supports inline markdown.
-- `warnMessage` (string): message shown when only optional tools are missing or out of date. Default "The required tools are installed. Some optional ones are missing or out of date." Supports inline markdown.
-- `failMessage` (string): message shown when a required tool is missing or out of date. Default "Install or update the tools marked below, then check again." Supports inline markdown.
-- `runningMessage` (string): message shown while the check runs. Default "Checking the tools...". Supports inline markdown.
-- `envFrom` (string | string[]): ID of a block, or an array of IDs, whose variables the check runs with, such as a Command that installs a tool and writes its folder to `PATH` in `$RUNBOOK_ENV`. Later IDs override earlier ones, so each ID may appear once. The block can't run until each one is done. See [Tools a runbook installs](#tools-a-runbook-installs).
-- `env` (object): environment variables the check runs with, by name, such as `env={{ PATH: "/opt/tools/bin:/usr/bin:/bin" }}`. Each value can read inputs and block outputs.
-- `inputsId` (string | string[]): ID of an [Inputs](/authoring/blocks/inputs/) block whose values `env` and the tool list's text can read.
-- `dependsOn` (string | string[]): ID of a block, or an array of IDs, that must be done before the check can run.
+{/* End of the props table. */}
+
+The tools are the [tool list](#the-tool-list) inside the block, not a prop. `inputsId` names the forms whose values `env` and the tool list's text read, and `envFrom` names a block whose variables the check runs with, such as a Command that installs a tool and writes its folder to `PATH` in `$RUNBOOK_ENV`: see [Tools a runbook installs](#tools-a-runbook-installs). More on [run order](/authoring/blocks/command/#run-order) (`dependsOn`) in the Command docs. [Folding done blocks](/authoring/blocks/#folding-done-blocks) covers `autoCollapse`, [Show a block after another one's result](/authoring/blocks/showwhen/#show-a-block-after-another-ones-result) covers `showWhenBlock`, and the Command docs' [deprecated props](/authoring/blocks/command/#deprecated-props) the deprecated names.
 
 ### The tool list
 
