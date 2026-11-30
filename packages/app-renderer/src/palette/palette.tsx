@@ -33,6 +33,8 @@ import {
   CommandList,
   CommandShortcut,
 } from "@runbooks/ui/command"
+import { FIND_BAR_WAITS } from "../find/findBar.tsx"
+import { FIND_IGNORE } from "../find/matches.ts"
 import { type Choices, COMMAND_GROUPS, type PaletteCommand, type Search } from "./commands.ts"
 import type { WindowCommands } from "./windowCommands.ts"
 
@@ -54,8 +56,9 @@ export function CommandPalette({ commands }: { readonly commands: WindowCommands
         showCloseButton={false}
         shouldFilter={false}
         // A modal dialog to assistive technology, as the backdrop makes it
-        // one to the eye: Radix says so only of a modal one.
-        contentProps={{ "aria-modal": true }}
+        // one to the eye: Radix says so only of a modal one. Find in page
+        // neither searches its rows nor closes its bar for it, as today's.
+        contentProps={{ "aria-modal": true, ...FIND_IGNORE, ...FIND_BAR_WAITS }}
       >
         <PaletteBody commands={commands} />
       </CommandDialog>
