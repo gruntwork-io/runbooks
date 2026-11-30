@@ -58,6 +58,11 @@ export interface FileHead {
   readonly truncated: boolean
 }
 
+/**
+ * Each method reads or writes when the Effect or Stream it gives runs,
+ * never when it is made, so one made once reads what is there at each run
+ * (`fileSystemContract` holds both layers to it).
+ */
 export interface FileSystemShape {
   readonly readFile: (path: string) => Effect.Effect<string, FileNotFoundError | FileReadError>
   /**

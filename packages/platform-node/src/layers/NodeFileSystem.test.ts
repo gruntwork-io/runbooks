@@ -4,6 +4,7 @@ import * as os from "node:os"
 import * as nodePath from "node:path"
 import { Effect, Option, Predicate, Result, Stream } from "effect"
 import { FileSystem, type FileSystemShape } from "@runbooks/core/services/FileSystem"
+import { fileSystemContract } from "@runbooks/core/test-utils/fileSystemContract"
 import { NodeFileSystemLive, WALK_BUFFER, watchErrorOf } from "./NodeFileSystem.ts"
 
 let root = ""
@@ -15,6 +16,11 @@ beforeEach(() => {
 afterEach(() => {
   nodeFs.rmSync(root, { recursive: true, force: true })
 })
+
+fileSystemContract("on disk", () => ({
+  fs: Effect.runSync(Effect.provide(FileSystem, NodeFileSystemLive)),
+  root,
+}))
 
 const readUpTo = (path: string, maxBytes: number) =>
   Effect.runPromise(

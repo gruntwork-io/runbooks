@@ -156,17 +156,15 @@ export const watchSession = (
      * which the session compares with what it holds (`filesChanged`), so
      * one that changed nothing gives nothing.
      */
-    const changedBeforeReady = Effect.suspend(() =>
-      Effect.map(
-        reloads
-          ? Effect.match(fs.readFileUpTo(watched.runbook, MAX_RUNBOOK_BYTES), {
-              // Unread or over the cap: the reload says so, as for a save.
-              onFailure: () => true,
-              onSuccess: (head) => head.truncated || head.text !== watched.source(),
-            })
-          : Effect.succeed(false),
-        (runbook) => ({ runbook, paths: [...watched.files().keys()] }),
-      ),
+    const changedBeforeReady = Effect.map(
+      reloads
+        ? Effect.match(fs.readFileUpTo(watched.runbook, MAX_RUNBOOK_BYTES), {
+            // Unread or over the cap: the reload says so, as for a save.
+            onFailure: () => true,
+            onSuccess: (head) => head.truncated || head.text !== watched.source(),
+          })
+        : Effect.succeed(false),
+      (runbook) => ({ runbook, paths: [...watched.files().keys()] }),
     )
 
     /**
