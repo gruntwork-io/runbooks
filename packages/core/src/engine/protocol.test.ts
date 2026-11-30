@@ -830,6 +830,35 @@ describe("engine protocol", () => {
     )
   })
 
+  it("carries which props are a task's messages through JSON, on a task only", () => {
+    const json = Schema.toCodecJson(DocumentBlock)
+    const span = { start: { line: 3, column: 1 }, end: { line: 3, column: 30 } }
+    const deploy = {
+      _tag: "Configured",
+      index: 0,
+      tag: "Run",
+      block: "Run",
+      class: "task",
+      id: "deploy",
+      span,
+      step: true,
+      effects: ["process"],
+      props: { doneMessage: "Deployed", failedMessage: "Not deployed" },
+      messages: { success: "doneMessage", failure: "failedMessage" },
+    }
+    const wire = JSON.parse(
+      JSON.stringify(Schema.encodeSync(json)(Schema.decodeUnknownSync(json)(deploy))),
+    )
+    expect(wire).toEqual(deploy)
+    for (const kind of ["form", "credential", "display"])
+      expect(() =>
+        Schema.decodeUnknownSync(json)({ ...deploy, class: kind, effects: [], step: false }),
+      ).toThrow(/Expected messages on a task only/)
+    expect(() => Schema.decodeUnknownSync(json)({ ...deploy, messages: { success: 1 } })).toThrow(
+      /at \["messages"\]\["success"\]/,
+    )
+  })
+
   it("carries that a block previews a file through JSON, on a display or task block only", () => {
     const json = Schema.toCodecJson(DocumentBlock)
     const span = { start: { line: 3, column: 1 }, end: { line: 3, column: 30 } }

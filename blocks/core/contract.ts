@@ -74,6 +74,32 @@ export const labelsOf = <P>(
 ): TaskLabels | undefined =>
   Predicate.isFunction(block.labels) ? block.labels(props, values) : block.labels
 
+/**
+ * The props that hold a task's own words for how its run stands, by prop
+ * name (`TaskBlock.messages`): `running` while a run goes, `success` once
+ * it is done with a pass, `warning` once done with a warning, and
+ * `failure` once what it ran failed by its exit code (`TaskFailed` with an
+ * `exitCode`). The window's status line says the one for the block's
+ * status in place of its own words: "Running", "Done", "Done, with
+ * warnings", or "Failed:" and why. Each is a prop the block shows
+ * (`ShownProps`), so it is filled as those are and never holds the block,
+ * and is drawn as markdown where they name it so. A message the author
+ * leaves out or empty leaves the window's words, and so does every other
+ * status: a cancel, a time limit, a run that failed before its script ran.
+ */
+export const TaskMessages = Schema.Struct({
+  running: Schema.optionalKey(Schema.String),
+  success: Schema.optionalKey(Schema.String),
+  warning: Schema.optionalKey(Schema.String),
+  failure: Schema.optionalKey(Schema.String),
+})
+export type TaskMessages = typeof TaskMessages.Type
+
+/** A task's messages (`TaskMessages`), each a text prop of `P` among `S`, the props it shows. */
+export type TaskMessagesOf<P, S extends keyof P & string> = {
+  readonly [K in keyof TaskMessages]?: StringPropOf<P> & S
+}
+
 /** The levels a block may use a driver plugin at. Anything beyond `read` makes a task external. */
 export const PluginLevel = Schema.Literals(["read", "create", "update", "delete"])
 export type PluginLevel = typeof PluginLevel.Type
@@ -1000,6 +1026,8 @@ export interface TaskBlock<
   readonly plugins: ReadonlyArray<PluginUse>
   readonly step?: (p: P) => boolean
   readonly shown?: ShownProps<P, S>
+  /** Which of the props it shows are its messages (`TaskMessages`). Absent: none, so the window says its own words. */
+  readonly messages?: TaskMessagesOf<P, NoInfer<S>>
   readonly cosmetic?: CosmeticProps<P>
   /** As a display block's: the file it shows rendered before a run (`Preview`). Absent: none. */
   readonly preview?: (p: P) => Preview

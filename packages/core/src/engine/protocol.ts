@@ -26,6 +26,7 @@ import {
   RunbookPath,
   ShowCondition,
   TaskLabels,
+  TaskMessages,
 } from "@runbooks/blocks-core/contract"
 import { Field, FieldType, FieldValue, Section, Validation } from "@runbooks/blocks-core/form"
 import { Blocker, BlockStatus } from "@runbooks/blocks-core/status"
@@ -940,6 +941,13 @@ export const DocumentBlock = Schema.Union([
      */
     finishesSession: Schema.optionalKey(Schema.Literal(true)),
     /**
+     * For a task that names its messages, for an alias its block's
+     * (`TaskBlock.messages`): which of its props says how its run stands,
+     * by status. Their text is in `props`, or filled in `ShownView.props`,
+     * and their trees in `markdown`. Absent for every other block.
+     */
+    messages: Schema.optionalKey(TaskMessages),
+    /**
      * For a display or task block that declares `preview`, for an alias its
      * block's: it shows a file rendered (`ShownView.preview`), which the
      * engine renders only in a trusted session. So the block waits for
@@ -988,6 +996,7 @@ export const DocumentBlock = Schema.Union([
         readonly props?: Schema.Json
         readonly markdown?: MarkdownTrees
         readonly finishesSession?: true
+        readonly messages?: TaskMessages
         readonly previews?: true
         readonly page?: Page
       }) =>
@@ -997,9 +1006,13 @@ export const DocumentBlock = Schema.Union([
             ? "Expected markdown trees only with the props they are of."
             : block.finishesSession !== undefined && block.class !== "task"
               ? "Expected finishesSession on a task only."
-              : block.previews !== undefined && block.class !== "display" && block.class !== "task"
-                ? "Expected previews on a display or task block only."
-                : pageOnDisplay(block),
+              : block.messages !== undefined && block.class !== "task"
+                ? "Expected messages on a task only."
+                : block.previews !== undefined &&
+                    block.class !== "display" &&
+                    block.class !== "task"
+                  ? "Expected previews on a display or task block only."
+                  : pageOnDisplay(block),
     ),
   ),
   /**

@@ -250,6 +250,10 @@ const registryWith = (scripts: Readonly<Record<string, Script>>) => ({
     of: "Opens",
     locked: { provider: "gitlab" },
   },
+  /** A task whose `doneMessage` is its message once done with a pass, as Command's `successMessage` is. */
+  Tells: defineTask({ ...TOY_REGISTRY.Run, name: "Tells", messages: { success: "doneMessage" } }),
+  /** An alias of Tells, which has its messages. */
+  Teller: { name: "Teller", since: "0.1.0", of: "Tells", locked: { shell: "sh" } },
   /** A task whose run finishes the session, as Finish's does. */
   Wrap: defineTask({ ...TOY_REGISTRY.Run, name: "Wrap", finishesSession: true }),
   /** An alias of Wrap, whose runs finish it too. */
@@ -1380,6 +1384,34 @@ describe("the session's document", () => {
         ])
         // A misconfigured block never runs, so trusting the session lets it do nothing.
         expect(blocks[5]).not.toHaveProperty("effects")
+      }),
+    )
+  })
+
+  it("says which props are a task's messages, an alias's by its block, and none for a block that names none", async () => {
+    const runbook = [
+      FORM,
+      '<Tells id="deploy" doneMessage="Deployed" />',
+      '<Teller id="also" />',
+      '<Run id="plain" doneMessage="Ran" />',
+      '<Tells id="broken" args="not-a-list" />',
+    ].join("\n\n")
+    await withClients({ runbook }, ({ person }) =>
+      Effect.gen(function* () {
+        const { blocks } = yield* person.GetDocument({ session: (yield* opened(person)).session })
+        expect(
+          blocks.map((block) => [
+            block.tag,
+            block._tag,
+            block._tag === "Configured" ? block.messages : undefined,
+          ]),
+        ).toEqual([
+          ["Form", "Configured", undefined],
+          ["Tells", "Configured", { success: "doneMessage" }],
+          ["Teller", "Configured", { success: "doneMessage" }],
+          ["Run", "Configured", undefined],
+          ["Tells", "Misconfigured", undefined],
+        ])
       }),
     )
   })

@@ -903,6 +903,9 @@ function documentViewOf(
         ...(block.class === "task" && block.finishesSession === true
           ? { finishesSession: true }
           : {}),
+        ...(block.class === "task" && block.messages !== undefined
+          ? { messages: block.messages }
+          : {}),
         ...(previewOfBlock(block) === undefined ? {} : { previews: true }),
         ...(sent === undefined ? {} : { props: sent }),
         ...(markdown === undefined ? {} : { markdown }),
