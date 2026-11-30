@@ -154,15 +154,15 @@ test.describe("a runbook given on the command line", () => {
       const waiting = page
         .locator(`#runbook-block-${id}`)
         .getByText("Waiting for you to trust this runbook.")
-      under[id] = (await waiting.isVisible())
-        ? await waiting.evaluate((element) => {
-            // A point outside the window hits nothing, so the block is brought into it first.
-            element.scrollIntoView({ block: "center" })
-            const { x, y, width, height } = element.getBoundingClientRect()
-            const hit = document.elementFromPoint(x + width / 2, y + height / 2)
-            return element.contains(hit) ? "the block" : (hit?.textContent ?? "nothing")
-          })
-        : "not visible"
+      // Each block says so once its status arrives, which can be after the overlay is drawn.
+      await expect(waiting).toBeVisible()
+      under[id] = await waiting.evaluate((element) => {
+        // A point outside the window hits nothing, so the block is brought into it first.
+        element.scrollIntoView({ block: "center" })
+        const { x, y, width, height } = element.getBoundingClientRect()
+        const hit = document.elementFromPoint(x + width / 2, y + height / 2)
+        return element.contains(hit) ? "the block" : (hit?.textContent ?? "nothing")
+      })
     }
     expect(under).toEqual({ covered: "the block", hidden: "the block", folded: "the block" })
     // The person may still close it.
