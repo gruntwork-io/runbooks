@@ -94,6 +94,7 @@ interface RunOptions<R extends Registry> extends CaseOptions<R> {
 
 /** The commands a test case sends once its session is open and trusted: each one an agent may send too. */
 type CaseCommand =
+  | "GetDocument"
   | "SetValues"
   | "RunBlock"
   | "WaitForBlock"
@@ -259,18 +260,21 @@ function waitingFor(blocker: Blocker): string {
   }
 }
 
-/** What a block's status says it did, as a step's `actual`. */
-function endedAs(view: BlockView, node: BlockNode | undefined): Ended {
+/**
+ * What a block's status says it did, as a step's `actual`. `errors` are its
+ * configuration's (`Session.configErrors`).
+ */
+function endedAs(view: BlockView, errors: ReadonlyArray<string>): Ended {
   const { status } = view
   if (status === undefined)
-    return (node?.errors.length ?? 0) > 0
-      ? { actual: "config_error", message: node!.errors[0]!.message, view }
+    return errors.length > 0
+      ? { actual: "config_error", message: errors[0], view }
       : { actual: "success", view }
   switch (status._tag) {
     case "Done":
       return { actual: status.outcome === "warning" ? "warn" : "success", view }
     case "Misconfigured":
-      return { actual: "config_error", message: node?.errors[0]?.message, view }
+      return { actual: "config_error", message: errors[0], view }
     case "Blocked":
       return {
         actual: "blocked",
@@ -339,6 +343,13 @@ interface Session {
   readonly session: SessionId
   readonly registry: Registry
   readonly document: RunbookDocument
+  /**
+   * Each misconfigured block's errors, by its index, as the engine has
+   * them: the parser's, then those it found opening the session (a form it
+   * could not read, an output naming no field). The document's nodes hold
+   * only the parser's.
+   */
+  readonly configErrors: ReadonlyMap<number, ReadonlyArray<string>>
   readonly generated: string
   readonly timeout: number
   readonly stop: Deferred.Deferred<void>
@@ -402,20 +413,21 @@ const runBlock = (
     const expect = step.expect ?? DEFAULT_EXPECT
     if (expect === "skip") return { actual: "skip" } satisfies Ended
     const block = toBlockId(step.block)
+    const errors = (node === undefined ? undefined : s.configErrors.get(node.index)) ?? []
     if (target?.kind === "display" || node?.class === "display")
-      return endedAs(yield* s.client.GetBlock({ session: s.session, block }), node)
+      return endedAs(yield* s.client.GetBlock({ session: s.session, block }), errors)
     if (node?.class === "credential") {
       const { view } = yield* settle(s, block, CREDENTIAL_WAIT_MILLIS)
       const state = view.credential?._tag
       // As today's runner: a login it finds is used, so the test confirms it, as the person would.
       if (state === "Found") {
         yield* s.client.ActOnCredential({ session: s.session, block, action: { _tag: "Confirm" } })
-        return endedAs((yield* settle(s, block, CREDENTIAL_WAIT_MILLIS)).view, node)
+        return endedAs((yield* settle(s, block, CREDENTIAL_WAIT_MILLIS)).view, errors)
       }
       // As today's runner: with no login to find, the step is skipped.
       if (state === "SignedOut")
         return { actual: "skip", message: "No login was found to sign in with.", view }
-      return endedAs(view, node)
+      return endedAs(view, errors)
     }
     if (step.set_outputs !== undefined) {
       const fieldOf = fieldOfOutput(s.registry, node)
@@ -443,7 +455,7 @@ const runBlock = (
     const result = yield* s.client.RunBlock({ session: s.session, block })
     switch (result._tag) {
       case "Submitted":
-        return endedAs(yield* s.client.GetBlock({ session: s.session, block }), node)
+        return endedAs(yield* s.client.GetBlock({ session: s.session, block }), errors)
       case "AwaitingApproval":
         return { actual: "fail", message: "The run waits for an approval no one can give." }
       case "Refused": {
@@ -451,9 +463,9 @@ const runBlock = (
         const { reason } = result
         switch (reason._tag) {
           case "Misconfigured":
-            return { actual: "config_error", message: node?.errors[0]?.message, view }
+            return { actual: "config_error", message: errors[0], view }
           case "Blocked":
-            return endedAs({ ...view, status: { _tag: "Blocked", by: reason.by } }, node)
+            return endedAs({ ...view, status: { _tag: "Blocked", by: reason.by } }, errors)
           case "NeedsInput":
             return { actual: "fail", message: `Needs input: ${reason.fields.join(", ")}`, view }
           case "NeedsReview":
@@ -471,7 +483,7 @@ const runBlock = (
       }
       case "Started": {
         const { view, why } = yield* settle(s, block, s.timeout)
-        const ended = endedAs(view, node)
+        const ended = endedAs(view, errors)
         if (why === "timedOut")
           return {
             ...ended,
@@ -588,15 +600,15 @@ const logOf = (s: Session, block: BlockId) =>
   })
 
 /**
- * Whether `ended` is what the step expects, and why not. A step the test
- * does not list (`implicit`) passes a hidden block, as the app does not
- * show it either.
+ * Whether `ended` is what the step expects, and why not. `errors` are the
+ * block's configuration's. A step the test does not list (`implicit`)
+ * passes a hidden block, as the app does not show it either.
  */
 function verdict(
   step: Step,
   expect: ExpectedStatus,
   ended: Ended,
-  node: BlockNode | undefined,
+  errors: ReadonlyArray<string>,
   implicit: boolean,
 ) {
   if (implicit && ended.actual === "hidden") return { passed: true, message: ended.message }
@@ -607,7 +619,6 @@ function verdict(
     }
   if (expect === "config_error" && step.error_contains !== undefined) {
     const wanted = step.error_contains.toLowerCase()
-    const errors = node?.errors.map((e) => e.message) ?? []
     if (!errors.some((message) => message.toLowerCase().includes(wanted)))
       return {
         passed: false,
@@ -657,7 +668,8 @@ const runStep = (
       toBlockId(step.block),
       s.invalidInputs,
     )
-    let { passed, message } = verdict(step, expect, ended, node, implicit)
+    const errors = (node === undefined ? undefined : s.configErrors.get(node.index)) ?? []
+    let { passed, message } = verdict(step, expect, ended, errors, implicit)
     if (passed && expect === "blocked" && step.missing_outputs !== undefined) {
       const outputs = yield* s.client.GetOutputs({ session: s.session })
       const present = step.missing_outputs.filter((reference) => {
@@ -889,6 +901,7 @@ const failedCase = (name: string, started: number, message: string) =>
 
 /** The in-process client, as the commands a test case sends. */
 const caseClientOf = (client: EngineClient): CaseClient => ({
+  GetDocument: (payload) => client.GetDocument(payload),
   SetValues: (payload) => client.SetValues(payload),
   RunBlock: (payload) => client.RunBlock(payload),
   WaitForBlock: (payload) => client.WaitForBlock(payload),
@@ -963,6 +976,13 @@ export const runCase = <R extends Registry, E, Q>(
     const opened = yield* open(test.env ?? {})
     if (Result.isFailure(opened)) return yield* failedCase(test.name, started, opened.failure)
     const { client, session, generated } = opened.success
+    const configErrors = new Map(
+      (yield* client.GetDocument({ session })).blocks.flatMap((block) =>
+        block._tag === "Misconfigured"
+          ? [[block.index, block.errors.map((error) => error.message)] as const]
+          : [],
+      ),
+    )
     const invalidInputs = new Map<BlockId, ReadonlyArray<string>>()
     for (const [id, values] of answers.success) {
       const set = yield* client.SetValues({ session, block: toBlockId(id), values })
@@ -988,6 +1008,7 @@ export const runCase = <R extends Registry, E, Q>(
       session,
       registry: options.registry,
       document: loaded.document,
+      configErrors,
       generated,
       timeout: timeoutMillis(loaded.testFile.settings?.timeout),
       stop: options.stop,
