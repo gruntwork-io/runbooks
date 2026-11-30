@@ -396,15 +396,19 @@ describe("the files a run touched, saved", () => {
     expect(savedFilesOf([], true)).toEqual({ filesTruncated: true })
   })
 
-  it(`keep the first whose paths come to at most ${MAX_SAVED_FILES_CHARS} characters, and say there were more`, () => {
-    // Four paths of a quarter of the budget each, then one more character.
-    const quarter = (c: string) => file(`/${c.repeat(MAX_SAVED_FILES_CHARS / 4 - 1)}`)
+  it(`keep the first that come to at most ${MAX_SAVED_FILES_CHARS} characters of JSON, and say there were more`, () => {
+    // Four files of a quarter of the bound each, as saved: their JSON and a comma.
+    const saved = JSON.stringify(file("/")).length + 1
+    const quarter = (c: string) => file(`/${c.repeat(MAX_SAVED_FILES_CHARS / 4 - saved)}`)
     const four = ["a", "b", "c", "d"].map(quarter)
     expect(savedFilesOf(four, false)).toEqual({ files: four })
     expect(savedFilesOf([...four, file("/e")], false)).toEqual({
       files: four,
       filesTruncated: true,
     })
+    // A Windows path's backslashes are two characters each in JSON.
+    const windows = file(`C:${"\\".repeat(MAX_SAVED_FILES_CHARS / 2)}`)
+    expect(savedFilesOf([windows], false)).toEqual({ filesTruncated: true })
   })
 })
 

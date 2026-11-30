@@ -51,6 +51,8 @@ export function FileCard({
             {onDismiss === undefined ? null : (
               <button
                 type="button"
+                // Each card's by its file, so a list of buttons tells them apart.
+                aria-label={`Dismiss ${file.path}`}
                 title="Mark as reviewed: stop highlighting this file's changes"
                 onClick={onDismiss}
               >
@@ -115,7 +117,11 @@ function ChangedText({
   readonly lines: ReviewLines
   readonly cardId: string
 }) {
-  const changed = (line: number) => lines.changed.some(({ from, to }) => from <= line && line <= to)
+  const changed = new Set(
+    lines.changed.flatMap(({ from, to }) =>
+      Array.from({ length: to - from + 1 }, (_, i) => from + i),
+    ),
+  )
   const removedBefore = new Set(lines.removedBefore)
   const shown = linesOf(text)
   return (
@@ -127,7 +133,7 @@ function ChangedText({
             key={i + 1}
             id={lineId(cardId, i + 1)}
             className="files-line"
-            data-changed={changed(i + 1) ? "" : undefined}
+            data-changed={changed.has(i + 1) ? "" : undefined}
             data-removed-before={removedBefore.has(i + 1) ? "" : undefined}
           >
             {line}
