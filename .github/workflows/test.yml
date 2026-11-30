@@ -280,6 +280,13 @@ jobs:
         # (e2e/x-server.ts). The screen is xvfb-run's default.
         run: xvfb-run --auto-servernum --server-args="-screen 0 1280x1024x24 -noreset" just app-test-e2e
 
+      # The baseline gate's toy block (baseline/gate/toyBlock.ts): added in its
+      # folder and the registry, run in the app, runbooks test and runbooks
+      # mcp, then taken out. Its window results go to e2e/test-results/toy-block.
+      - name: A toy block added in its folder runs in the app, runbooks test and runbooks mcp
+        if: ${{ !cancelled() }}
+        run: xvfb-run --auto-servernum just gate-toy-block
+
       - name: Upload Playwright report
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: ${{ !cancelled() }}
@@ -355,6 +362,10 @@ jobs:
 
       - name: Each of today's e2e specs has a counterpart in e2e/
         run: just gate-e2e-specs
+
+      - name: A block adds only the registry's two lines outside its folder
+        if: ${{ !cancelled() }}
+        run: just gate-toy-block-count
 
   test-runbooks-app-token:
     name: Runbook Tests (GitHub App Token)
