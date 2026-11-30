@@ -19,8 +19,7 @@
  * - Installing the `runbooks` command: the CLI install part, the welcome
  *   screen's button, and the command palette.
  * - File > Open from URL…, Switch Session… and Rename Session…: the
- *   sessions package's actions, and a way for a menu item to reach the
- *   window.
+ *   sessions package's actions, which their window commands run.
  * - A desktop launch's scripts get the login shell profile's variables and
  *   PATH: the shell environment part.
  *
