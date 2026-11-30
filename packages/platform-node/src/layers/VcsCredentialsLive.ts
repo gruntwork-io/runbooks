@@ -8,6 +8,7 @@
  */
 import { Context, Effect, Layer } from "effect"
 import { VcsCredentials } from "@runbooks/core/services/VcsCredentials"
+import type { ForgeUser } from "@runbooks/core/services/ForgeClient"
 import type {
   CliValidation,
   DetectionResult,
@@ -17,7 +18,6 @@ import type {
   VcsCliStatusInfo,
   VcsCredentialSource,
   VcsProvider,
-  VcsUserInfo,
 } from "@runbooks/core/services/VcsCredentials"
 import { Environment } from "@runbooks/core/services/Environment"
 import { FileSystem } from "@runbooks/core/services/FileSystem"
@@ -98,7 +98,7 @@ const absent = (extra: Partial<DetectionResult> = {}): DetectionResult => ({
 
 interface DirectValidation {
   readonly ok: boolean
-  readonly user?: VcsUserInfo
+  readonly user?: ForgeUser
   readonly scopes?: string[] | undefined
   readonly expiresAt?: string | undefined
   readonly status?: number

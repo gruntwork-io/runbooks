@@ -19,11 +19,8 @@
  */
 import { Effect, Layer, Schema } from "effect"
 import { GitLabClient } from "@runbooks/core/services/GitLabClient"
-import type {
-  GitLabClientShape,
-  GitLabTokenValidation,
-  GitLabProject,
-} from "@runbooks/core/services/GitLabClient"
+import type { GitLabClientShape, GitLabProject } from "@runbooks/core/services/GitLabClient"
+import type { TokenValidation } from "@runbooks/core/services/ForgeClient"
 import { GitLabApiError } from "@runbooks/core/errors"
 import {
   DEFAULT_GITLAB_BASE_URL,
@@ -321,7 +318,7 @@ const byPath = (a: string, b: string) => a.localeCompare(b, undefined, { sensiti
 const validateUserToken = (
   token: string,
   baseUrl: string,
-): Effect.Effect<GitLabTokenValidation, GitLabApiError> =>
+): Effect.Effect<TokenValidation, GitLabApiError> =>
   Effect.gen(function* () {
     // Bearer-first: Bearer accepts both glpat- PATs and glab's
     // unprefixed OAuth tokens (which PRIVATE-TOKEN rejects with 401), so the
