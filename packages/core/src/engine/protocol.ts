@@ -22,6 +22,7 @@ import { Rpc, type RpcClient, type RpcClientError, RpcGroup, RpcMiddleware } fro
 import {
   BlockClass,
   BlockId,
+  Gone,
   MachineEffect,
   RunbookPath,
   ShowCondition,
@@ -648,6 +649,15 @@ export const BlockView = Schema.Struct({
    * for, once that is done. Absent until the first listing comes.
    */
   folders: Schema.optionalKey(FolderView),
+  /**
+   * Present once a resumed session started the task over because what its
+   * done run left is gone, as its block's check found
+   * (`TaskBlock.checkResumed` in the block contract): a GitClone's
+   * repository, gone from disk. It says what, in the block's words, until
+   * the block runs again or is reset. Not saved: the session's next resume
+   * has the block as it was left, not done.
+   */
+  gone: Schema.optionalKey(Gone),
 }).check(
   Schema.makeFilter((view: { readonly class: BlockClass; readonly labels?: TaskLabels }) =>
     view.labels !== undefined && view.class !== "task"

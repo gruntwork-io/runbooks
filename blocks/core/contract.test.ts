@@ -535,9 +535,9 @@ describe("writtenTrue", () => {
 })
 
 describe("BEFORE_TRUST", () => {
-  it("lets the engine call every function a block declares before trust, but run", () => {
+  it("lets the engine call every function a block declares before trust, but the two that get services: checkResumed and run", () => {
     const afterTrust = Object.entries(BEFORE_TRUST).filter(([, allowed]) => !allowed)
-    expect(afterTrust.map(([name]) => name)).toEqual(["run"])
+    expect(afterTrust.map(([name]) => name)).toEqual(["checkResumed", "run"])
   })
 })
 

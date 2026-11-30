@@ -141,14 +141,64 @@ const FINDERS: Readonly<
   ),
 }
 
+/** A check that broke, which says nothing of what a run left. */
+class CheckBroke extends Error {}
+
+/**
+ * The check of a `<Checked>` whose `url` ends in `slow.git`: it answers
+ * that the folder is gone once `release` is done, then does `answered`.
+ * Each test that uses it makes both anew.
+ */
+const slowCheck = {
+  release: Deferred.makeUnsafe<void>(),
+  answered: Deferred.makeUnsafe<void>(),
+}
+
+/**
+ * A `<Clone>` whose run makes its repository's folder and gives it as
+ * `path`, and which checks a resumed run (`TaskBlock.checkResumed`): the
+ * folder gone from the machine's files is gone. The check of one whose
+ * `url` ends in `broken.git` dies.
+ */
+const checked = defineTask({
+  ...TOY_REGISTRY.Clone,
+  name: "Checked",
+  run: (_p, input) =>
+    Stream.fromEffect(
+      Effect.gen(function* () {
+        const fs = yield* FileSystem
+        yield* Effect.orDie(fs.mkdir(input.paths.target, { recursive: true }))
+        return { _tag: "Output", key: "path", value: input.paths.target } as const
+      }),
+    ),
+  checkResumed: (p, { repository }) =>
+    Effect.gen(function* () {
+      if (p.url.endsWith("broken.git")) return yield* Effect.die(new CheckBroke())
+      if (p.url.endsWith("slow.git"))
+        return yield* Deferred.await(slowCheck.release).pipe(
+          Effect.as(Option.some({ heading: "Gone", message: "It went." })),
+          Effect.ensuring(Deferred.succeed(slowCheck.answered, undefined)),
+        )
+      const fs = yield* FileSystem
+      const at = Option.getOrUndefined(repository)?.path
+      if (at === undefined || (yield* fs.exists(at))) return Option.none()
+      return Option.some({
+        heading: "This block's repository is gone",
+        message: `Nothing is at ${at}.`,
+      })
+    }),
+})
+
 /**
  * The toy registry, `<Run>` running `SCRIPTS`, `<Wrap>`, a `<Run>` whose
- * run finishes the session (`TaskBlock.finishesSession`), and `<Finds>`,
- * a `<Run>` whose runs find a count (`FINDERS`). An output whose key
+ * run finishes the session (`TaskBlock.finishesSession`), `<Finds>`, a
+ * `<Run>` whose runs find a count (`FINDERS`), and `<Checked>`, a
+ * `<Clone>` that checks a resumed run (`checked`). An output whose key
  * starts with `secret` is sensitive.
  */
 const REGISTRY = {
   ...TOY_REGISTRY,
+  Checked: checked,
   Run: run,
   Wrap: defineTask({ ...run, name: "Wrap", finishesSession: true }),
   Finds: defineTask({
@@ -2545,5 +2595,169 @@ describe("retention", () => {
     await start(on, Effect.void)
     expect(on.files[RUNBOOK]).toBe(FORM_AND_DEPLOY)
     expect(on.database.sessions()).toEqual([])
+  })
+})
+
+describe("a resumed run its block checks (TaskBlock.checkResumed)", () => {
+  /** A machine whose files the test changes between starts, as a person may while the app is closed. */
+  const machineWithDisk = (runbook: string) => {
+    const files = { [RUNBOOK]: runbook }
+    const disk = testFileSystem(files, ["/rb"])
+    const on: Machine = {
+      files,
+      database: memorySessionDatabase(),
+      fileSystem: Layer.succeed(FileSystem, disk),
+    }
+    return { on, disk }
+  }
+
+  // The broken check first, then the one that finds its folder, then the
+  // one that doesn't: each check runs in turn, so once the last has
+  // started its block over, the others have answered.
+  const RUNBOOK_CHECKED = [
+    '<Checked id="broken" url="https://example.com/acme/broken.git" />',
+    '<Checked id="kept" url="https://example.com/acme/kept.git" />',
+    '<Checked id="lost" url="https://example.com/acme/lost.git" />',
+    '<Run id="after" command="deploy" dependsOn="lost" />',
+  ].join("\n\n")
+
+  /** Runs each `<Checked>`, and gives the folder each made, by block. */
+  const runAll = Effect.gen(function* () {
+    const rb = yield* open
+    yield* rb.trust
+    const made: Record<string, string> = {}
+    for (const block of ["broken", "kept", "lost"]) {
+      yield* rb.run(block)
+      const path = (yield* rb.block(block)).outputs.path
+      if (path?._tag !== "Shown") throw new Error(`${block} gave no path`)
+      made[block] = path.value
+    }
+    return made
+  })
+
+  /** Waits until the session withdraws `block`'s outputs. */
+  const withdrawn = (session: SessionId, block: string) =>
+    Effect.flatMap(Engine, (engine) =>
+      engine.events({ session }).pipe(
+        Stream.filter(
+          ({ event }) => event._tag === "OutputsWithdrawn" && event.block === blockId(block),
+        ),
+        Stream.runHead,
+        Effect.timeoutOrElse({
+          duration: Duration.seconds(5),
+          orElse: () => Effect.die(new Error(`${block}'s outputs were not withdrawn`)),
+        }),
+      ),
+    )
+
+  it("starts over a done run whose check finds what it left gone, and says what until the block runs again; keeps one still there, and one whose check broke", async () => {
+    const { on, disk } = machineWithDisk(RUNBOOK_CHECKED)
+    const made = await start(on, runAll)
+    await Effect.runPromise(
+      Effect.all([
+        disk.rm(made.broken ?? "", { recursive: true }),
+        disk.rm(made.lost ?? "", { recursive: true }),
+      ]),
+    )
+    const resumed = await start(
+      on,
+      Effect.gen(function* () {
+        const rb = yield* open
+        yield* withdrawn(rb.view.session, "lost")
+        const views = {
+          broken: yield* rb.block("broken"),
+          kept: yield* rb.block("kept"),
+          lost: yield* rb.block("lost"),
+          after: yield* rb.block("after"),
+        }
+        const repositories = yield* (yield* Engine).getRepositories({ session: rb.view.session })
+        yield* rb.run("lost")
+        return { views, repositories, ran: yield* rb.block("lost") }
+      }),
+    )
+    const { views } = resumed
+    expect(views.lost.status).toEqual({ _tag: "Idle" })
+    expect(views.lost.actions).toEqual(["run"])
+    expect(views.lost.outputs).toEqual({})
+    expect(views.lost.gone).toEqual({
+      heading: "This block's repository is gone",
+      message: `Nothing is at ${made.lost}.`,
+    })
+    // The block that waits for it waits again, and its repository is no longer the session's.
+    expect(views.after.status).toMatchObject({ _tag: "Blocked" })
+    expect(resumed.repositories.map(({ block }) => block)).toEqual([
+      blockId("broken"),
+      blockId("kept"),
+    ])
+    for (const view of [views.broken, views.kept]) {
+      expect(view.status).toEqual({ _tag: "Done", outcome: "success" })
+      expect(view.gone).toBeUndefined()
+    }
+    expect(resumed.ran.status).toEqual({ _tag: "Done", outcome: "success" })
+    expect(resumed.ran.gone).toBeUndefined()
+  })
+
+  it("says what is gone until the block is reset, and saves it as started over with nothing said of it: the next resume has it not done, and checks nothing of it", async () => {
+    const { on, disk } = machineWithDisk(RUNBOOK_CHECKED)
+    const made = await start(on, runAll)
+    await Effect.runPromise(disk.rm(made.lost ?? "", { recursive: true }))
+    const [before, after] = await start(
+      on,
+      Effect.gen(function* () {
+        const rb = yield* open
+        yield* withdrawn(rb.view.session, "lost")
+        const said = yield* rb.block("lost")
+        yield* rb.reset("lost")
+        return [said, yield* rb.block("lost")] as const
+      }),
+    )
+    expect(before.gone).toBeDefined()
+    expect(after.gone).toBeUndefined()
+    const lost = await start(
+      on,
+      Effect.gen(function* () {
+        const rb = yield* open
+        return yield* rb.block("lost")
+      }),
+    )
+    expect(lost.status).toEqual({ _tag: "Idle" })
+    expect(lost.gone).toBeUndefined()
+  })
+
+  it("keeps a run that started, or a reset, before the check answered: the answer is about a run the block no longer has", async () => {
+    const { on } = machineWithDisk(
+      [
+        '<Checked id="ran" url="https://example.com/acme/ran-slow.git" />',
+        '<Checked id="reset" url="https://example.com/acme/reset-slow.git" />',
+      ].join("\n\n"),
+    )
+    await start(
+      on,
+      Effect.gen(function* () {
+        const rb = yield* open
+        yield* rb.trust
+        yield* rb.run("ran")
+        yield* rb.run("reset")
+      }),
+    )
+    slowCheck.release = Deferred.makeUnsafe()
+    slowCheck.answered = Deferred.makeUnsafe()
+    const after = await start(
+      on,
+      Effect.gen(function* () {
+        const rb = yield* open
+        yield* rb.run("ran")
+        yield* rb.reset("reset")
+        yield* Deferred.succeed(slowCheck.release, undefined)
+        yield* Deferred.await(slowCheck.answered)
+        // Each answer is applied in the step after it, which a short wait lets in.
+        yield* Effect.sleep("50 millis")
+        return { ran: yield* rb.block("ran"), reset: yield* rb.block("reset") }
+      }),
+    )
+    expect(after.ran.status).toEqual({ _tag: "Done", outcome: "success" })
+    expect(after.ran.gone).toBeUndefined()
+    expect(after.reset.status).toEqual({ _tag: "Idle" })
+    expect(after.reset.gone).toBeUndefined()
   })
 })
