@@ -136,6 +136,7 @@ import { BUNDLE_FILE, makeMainTrust, serveCustomCa } from "./system/trust.ts"
 import { startUpdater } from "./system/updater.ts"
 import { appBoilerplate } from "./vendoredBoilerplate.ts"
 import { appTrash, testTrashFolderOn } from "./sessions/trash.ts"
+import { SESSIONS_MENU } from "./sessions/menu.ts"
 
 /** The repository's version, set by the build (electron.vite.app.config.ts). */
 declare const __RUNBOOKS_VERSION__: string
@@ -440,7 +441,11 @@ if (firstInstance)
                   later: laterLaunches,
                   openInBrowser,
                   log: (line) => console.error(line),
-                  entries: [...customCaMenu(process.platform), ...cliMenu(process.platform, cli)],
+                  entries: [
+                    ...SESSIONS_MENU,
+                    ...customCaMenu(process.platform),
+                    ...cliMenu(process.platform, cli),
+                  ],
                 }),
               ),
               serveAgentAccess({
