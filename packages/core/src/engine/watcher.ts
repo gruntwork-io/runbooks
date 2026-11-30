@@ -155,6 +155,7 @@ export const watchSession = (
         ],
         { concurrency: "unbounded" },
       ).pipe(
+        Stream.filter((event): event is FileChangeEvent => event.type !== "ready"),
         Stream.map((event) => touched(event, watched.runbook, watched.files())),
         // Before the debounce, so an event the mode ignores keeps no other waiting.
         Stream.filter((news) => (reloads && news.runbook) || news.paths.length > 0),

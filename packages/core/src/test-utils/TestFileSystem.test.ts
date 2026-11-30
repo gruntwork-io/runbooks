@@ -1,11 +1,11 @@
 import { describe, expect, it } from "bun:test"
 import { Effect, Fiber, Result, Stream } from "effect"
-import type { FileChangeEvent } from "../services/FileSystem.ts"
+import type { WatchEvent } from "../services/FileSystem.ts"
 import { testFileSystem } from "./TestFileSystem.ts"
 
 /** The first `count` events `watch` reports while `change` runs. */
 const seen = (
-  watch: Stream.Stream<FileChangeEvent, unknown>,
+  watch: Stream.Stream<WatchEvent, unknown>,
   count: number,
   change: Effect.Effect<unknown, unknown>,
 ) =>
@@ -20,11 +20,11 @@ const seen = (
   )
 
 describe("the in-memory file system's watch, as chokidar's", () => {
-  it("reports a file added, changed and removed directly in a folder watched at depth 0, and none deeper", async () => {
+  it("says it is ready, then reports a file added, changed and removed directly in a folder watched at depth 0, and none deeper", async () => {
     const fs = testFileSystem({ "/rb/deploy.sh": "echo hi\n" }, ["/rb"])
     const events = await seen(
       fs.watch(["/rb"], { depth: 0 }),
-      4,
+      5,
       Effect.all([
         fs.writeFile("/rb/lib/deep.sh", "deep"),
         fs.writeFile("/rb/new.sh", "new"),
@@ -34,6 +34,7 @@ describe("the in-memory file system's watch, as chokidar's", () => {
       ]),
     )
     expect(events).toEqual([
+      { type: "ready" },
       { type: "add", path: "/rb/new.sh" },
       { type: "change", path: "/rb/deploy.sh" },
       { type: "change", path: "/rb/deploy.sh" },
@@ -41,11 +42,11 @@ describe("the in-memory file system's watch, as chokidar's", () => {
     ])
   })
 
-  it("reports a file at any depth in a folder watched with no depth, and each file a removed folder held", async () => {
+  it("says it is ready, then reports a file at any depth in a folder watched with no depth, and each file a removed folder held", async () => {
     const fs = testFileSystem({ "/rb/lib/a.sh": "a" }, ["/rb", "/rb/lib"])
     const events = await seen(
       fs.watch(["/rb/lib"]),
-      3,
+      4,
       Effect.all([
         fs.writeFile("/rb/other.sh", "not watched"),
         fs.writeFile("/rb/libs.sh", "not in the folder, though its name starts with it"),
@@ -55,6 +56,7 @@ describe("the in-memory file system's watch, as chokidar's", () => {
       ]),
     )
     expect(events).toEqual([
+      { type: "ready" },
       { type: "add", path: "/rb/lib/deep/b.sh" },
       { type: "add", path: "/rb/lib/c.sh" },
       { type: "unlink", path: "/rb/lib/deep/b.sh" },

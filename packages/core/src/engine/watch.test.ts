@@ -138,7 +138,7 @@ const withWatch = async <A, E>(
           watching.open += 1
           return inner.watch(paths, options).pipe(
             Stream.map((event) =>
-              onDiskCase
+              onDiskCase && event.type !== "ready"
                 ? {
                     ...event,
                     path: path.join(

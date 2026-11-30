@@ -35,6 +35,14 @@ export interface FileChangeEvent {
   readonly path: string
 }
 
+/**
+ * What a watch reports: first, once, that it watches every path it was
+ * given (`ready`), then each change. A change before `ready` may go
+ * unreported, so a watcher that holds what it read before reads again
+ * then to see what changed meanwhile.
+ */
+export type WatchEvent = { readonly type: "ready" } | FileChangeEvent
+
 export interface WatchOptions {
   /**
    * How many levels of subdirectories to watch below each watched directory.
@@ -118,7 +126,7 @@ export interface FileSystemShape {
   readonly watch: (
     paths: string[],
     options?: WatchOptions,
-  ) => Stream.Stream<FileChangeEvent, FileWatchError | FileWatchLimitError>
+  ) => Stream.Stream<WatchEvent, FileWatchError | FileWatchLimitError>
 }
 
 export class FileSystem extends Context.Service<FileSystem, FileSystemShape>()("FileSystem") {}
