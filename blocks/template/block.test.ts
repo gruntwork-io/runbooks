@@ -305,18 +305,18 @@ describe("Template's contract", () => {
   })
 
   it("is a task whose run is Generate, a step that provides values, with no outputs", async () => {
-    const block = await withSession(
+    const [block, view] = await withSession(
       '<Template id="vpc" path="templates/vpc" />',
-      (s) => Effect.succeed(s.blocks.find(({ id }) => id === "vpc")),
+      (s) => Effect.all([Effect.succeed(s.blocks.find(({ id }) => id === "vpc")), s.view("vpc")]),
       { files: VPC },
     )
     expect(block).toMatchObject({
       _tag: "Configured",
       class: "task",
       step: true,
-      labels: { run: "Generate", running: "Generating" },
       effects: ["files"],
     })
+    expect(view.labels).toEqual({ run: "Generate", running: "Generating" })
   })
 
   it("refuses a folder with no config and a file in place of a folder at `path`, and each problem in a malformed config at its place there", async () => {

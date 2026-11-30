@@ -772,34 +772,33 @@ describe("engine protocol", () => {
     )
   })
 
-  it("carries a task's own words for its run through JSON, and no other block's", () => {
-    const json = Schema.toCodecJson(DocumentBlock)
-    const span = { start: { line: 3, column: 1 }, end: { line: 3, column: 30 } }
+  it("carries a task's own words for its run through its view's JSON, and no other block's", () => {
+    const json = Schema.toCodecJson(BlockView)
     const probe = {
-      _tag: "Configured",
-      index: 0,
+      block: "tools",
       tag: "Probe",
-      block: "Probe",
       class: "task",
-      id: "tools",
-      span,
-      step: true,
-      effects: ["process"],
-      labels: { run: "Probe", running: "Probing" },
+      actions: [],
+      outputs: {},
+      labels: { run: "Probe", running: "Probing", again: "Probe again" },
     }
     const wire = JSON.parse(
       JSON.stringify(Schema.encodeSync(json)(Schema.decodeUnknownSync(json)(probe))),
     )
     expect(wire).toEqual(probe)
+    const { again: _, ...twoWords } = probe.labels
+    expect(Schema.decodeUnknownSync(json)({ ...probe, labels: twoWords }).labels).toEqual(twoWords)
     // A form's button is Submit, and a credential block's view has its own words.
     for (const kind of ["form", "credential", "display"])
-      expect(() =>
-        Schema.decodeUnknownSync(json)({ ...probe, class: kind, effects: [], step: false }),
-      ).toThrow(/Expected labels on a task only/)
+      expect(() => Schema.decodeUnknownSync(json)({ ...probe, class: kind })).toThrow(
+        /Expected labels on a task only/,
+      )
     // Both words, or neither.
     expect(() => Schema.decodeUnknownSync(json)({ ...probe, labels: { run: "Probe" } })).toThrow(
       /at \["labels"\]\["running"\]/,
     )
+    // The document says none: a block's words follow the values it reads, which its view does.
+    expect("labels" in DocumentBlock.members[0].fields).toBe(false)
   })
 
   it("carries that a task's run finishes the session through JSON, on a task only", () => {

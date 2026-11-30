@@ -266,7 +266,9 @@ describe("TemplateInline's contract", () => {
       inline('id="true" generateFile={true}', "a"),
       inline('id="true_text" generateFile="true"', "a"),
     ].join("\n\n")
-    const blocks = await withSession(runbook, (s) => Effect.succeed(s.blocks))
+    const [blocks, bare] = await withSession(runbook, (s) =>
+      Effect.all([Effect.succeed(s.blocks), s.view("bare")]),
+    )
     expect(blocks.map((block) => [String(block.id), block.class])).toEqual([
       ["none", "display"],
       ["false", "display"],
@@ -276,12 +278,8 @@ describe("TemplateInline's contract", () => {
       ["true_text", "task"],
     ])
     expect(blocks[0]).toMatchObject({ _tag: "Configured", step: false, effects: [] })
-    expect(blocks[3]).toMatchObject({
-      _tag: "Configured",
-      step: true,
-      labels: { run: "Generate", running: "Generating" },
-      effects: ["files"],
-    })
+    expect(blocks[3]).toMatchObject({ _tag: "Configured", step: true, effects: ["files"] })
+    expect(bare.labels).toEqual({ run: "Generate", running: "Generating" })
   })
 
   it("refuses a generateFile that is neither true nor false, a template among them, at its line", async () => {

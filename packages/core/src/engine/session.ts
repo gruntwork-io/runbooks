@@ -828,12 +828,6 @@ function nestedMarkdownOf(
   })
 }
 
-/** A task's own words for its run, for its decoded props (`labelsOf`): none for any other block. */
-function withLabels(block: AnyBlock, props: unknown): { readonly labels?: TaskLabels } {
-  const labels = block.class === "task" ? labelsOf(block, props) : undefined
-  return labels === undefined ? {} : { labels }
-}
-
 /**
  * `block`'s `preview` (`preview` in the block contract): a display or task
  * block's, when it declares one.
@@ -888,7 +882,6 @@ function documentViewOf(
         step: isStep(node, block),
         ...(node.nestedIn === undefined ? {} : { nestedIn: node.nestedIn }),
         effects: block.effects,
-        ...withLabels(block, node.props),
         ...(block.class === "task" && block.finishesSession === true
           ? { finishesSession: true }
           : {}),
@@ -3591,6 +3584,15 @@ export const makeSession = Effect.fnUntraced(function* (options: {
     })
   }
 
+  /**
+   * A runnable task's own words for its run, for its decoded props and the
+   * values it reads now (`labelsOf`): none for any other block.
+   */
+  const labelsFor = (slot: Slot): TaskLabels | undefined =>
+    Option.isSome(slot.runnable)
+      ? labelsOf(slot.runnable.value.block, slot.node.props, valuesFor(slot))
+      : undefined
+
   /** The paths a block names, as the parser named them from its props: none when they don't decode. */
   const pathsOf = (slot: Slot): ReadonlyArray<RunbookPath> =>
     slot.node.props === undefined
@@ -3635,6 +3637,7 @@ export const makeSession = Effect.fnUntraced(function* (options: {
         ? credentials.stateOf(slot.index)
         : undefined
     const instruction = instructionOf(slot)
+    const labels = labelsFor(slot)
     const shown = onDisk.get(slot.id)
     const folders = folderViews.get(slot.index)
     const sections = form === undefined ? [] : sectionsOf(form)
@@ -3642,6 +3645,7 @@ export const makeSession = Effect.fnUntraced(function* (options: {
       ...summaryOf(slot),
       ...lastLogged(),
       ...(instruction === undefined ? {} : { instruction }),
+      ...(labels === undefined ? {} : { labels }),
       ...(run === undefined ? {} : { log: logPage(run, logOffset, logLimit) }),
       outputs: outputs === undefined ? {} : outputsView(outputs),
       ...(form === undefined ? {} : { fields: fieldViews(form) }),

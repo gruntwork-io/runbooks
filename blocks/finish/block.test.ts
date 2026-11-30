@@ -183,16 +183,16 @@ describe("a finish", () => {
       '<Finish title="Finish" id="f" command="f" />',
       (s) =>
         Effect.gen(function* () {
-          const { blocks } = yield* s.client.GetDocument({ session: s.session })
+          const view = yield* s.client.GetBlock({ session: s.session, block: blockId("f") })
           yield* s.start("f")
           yield* spawned(s, 1)
           const whileRunning = yield* s.status("f")
           yield* s.stop("f")
-          return [blocks[0], whileRunning] as const
+          return [view, whileRunning] as const
         }),
       () => ({ exit: "never" }),
     )
-    expect(block).toMatchObject({ labels: { run: "Finish", running: "Running the final check" } })
+    expect(block.labels).toEqual({ run: "Finish", running: "Running the final check" })
     expect(running).toEqual({ _tag: "Running" })
   })
 })

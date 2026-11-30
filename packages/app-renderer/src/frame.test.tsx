@@ -1127,9 +1127,10 @@ describe("a task's default view", () => {
   })
 
   it("says a run in its block's own words, on its button and while it runs", () => {
-    const probes = placed({ id: "tools", labels: { run: "Probe", running: "Probing" } })
-    const shown = (status: Record<string, unknown>, actions: string[]) =>
-      page(followingViews(view("tools", status, { actions })), probes)
+    const probing = { run: "Probe", running: "Probing" }
+    const probes = placed({ id: "tools" })
+    const shown = (status: Record<string, unknown>, actions: string[], labels = probing) =>
+      page(followingViews(view("tools", status, { actions, labels })), probes)
     const ready = shown({ _tag: "Idle" }, ["run"])
     expect(ready).toContain(button("Probe", OUTLINE))
     expect(ready).not.toContain(">Run<")
@@ -1143,6 +1144,35 @@ describe("a task's default view", () => {
     expect(
       page(followingViews(view("setup", { _tag: "Running" })), placed({ id: "setup" })),
     ).toContain('<p class="block-status">Running</p>')
+  })
+
+  it("says a run once one has ended in its block's word for another, done or failed, and its run word before", () => {
+    const words = { run: "Probe", running: "Probing", again: "Probe again" }
+    const shown = (status: Record<string, unknown>, labels: Record<string, string> = words) =>
+      page(
+        followingViews(view("tools", status, { actions: ["run", "reset"], labels })),
+        placed({ id: "tools" }),
+      )
+    const failed = { _tag: "Failed", error: { _tag: "TaskFailed", message: "exit 1" } }
+    for (const ended of [
+      { _tag: "Done", outcome: "success" },
+      { _tag: "Done", outcome: "warning" },
+      failed,
+    ])
+      expect(shown(ended)).toContain(button("Probe again", OUTLINE))
+    for (const before of [{ _tag: "Idle" }, { _tag: "NeedsInput", fields: ["region"] }])
+      expect(shown(before)).toContain(button("Probe", OUTLINE))
+    // Without a word for another, its run word; without words of its own, Run.
+    const { again: _, ...twoWords } = words
+    expect(shown({ _tag: "Done", outcome: "success" }, twoWords)).toContain(
+      button("Probe", OUTLINE),
+    )
+    expect(
+      page(
+        followingViews(view("setup", { _tag: "Done", outcome: "success" }, { actions: ["run"] })),
+        placed({ id: "setup" }),
+      ),
+    ).toContain(button("Run", OUTLINE))
   })
 
   it("draws a form's fields under its markdown, then Submit and Reset as the engine offers them", () => {
@@ -1840,13 +1870,13 @@ describe("instruction mode", () => {
   })
 
   it("offers no run in a task's own words either, nor says it runs", () => {
-    const probes = placed({ id: "tools", labels: { run: "Probe", running: "Probing" } })
+    const labels = { run: "Probe", running: "Probing" }
     const shown = (status: Record<string, unknown>) =>
       page(
         inInstructionMode(
-          followingViews(view("tools", status, { actions: ["run"], instruction: DEPLOY })),
+          followingViews(view("tools", status, { actions: ["run"], instruction: DEPLOY, labels })),
         ),
-        probes,
+        placed({ id: "tools" }),
       )
     expect(shown({ _tag: "Idle" })).not.toContain(">Probe</button>")
     expect(shown({ _tag: "Running" })).not.toContain("Probing")

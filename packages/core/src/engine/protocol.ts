@@ -507,6 +507,15 @@ export const BlockView = Schema.Struct({
    * or display block, and for one whose configuration has errors.
    */
   instruction: Schema.optionalKey(Instruction),
+  /**
+   * For a task whose block has its own words for its run, for an alias its
+   * block's (`TaskBlock.labels` in the block contract), for its props and
+   * the values it reads now: what its run button says, before a run and
+   * once one has ended (`again`), and what its status line says while one
+   * goes. Absent for every other block: the window says "Run" and
+   * "Running".
+   */
+  labels: Schema.optionalKey(TaskLabels),
   log: Schema.optionalKey(LogPage),
   outputs: Schema.Record(Schema.String, OutputView),
   /**
@@ -566,7 +575,13 @@ export const BlockView = Schema.Struct({
    * for, once that is done. Absent until the first listing comes.
    */
   folders: Schema.optionalKey(FolderView),
-})
+}).check(
+  Schema.makeFilter((view: { readonly class: BlockClass; readonly labels?: TaskLabels }) =>
+    view.labels !== undefined && view.class !== "task"
+      ? "Expected labels on a task only."
+      : undefined,
+  ),
+)
 export type BlockView = typeof BlockView.Type
 
 /**
@@ -902,12 +917,6 @@ export const DocumentBlock = Schema.Union([
      */
     effects: Schema.Array(MachineEffect),
     /**
-     * For a task whose block has its own words for its run, for an alias its
-     * block's (`TaskBlock.labels`): what its run button and its status line
-     * say. Absent for every other block: the window says "Run" and "Running".
-     */
-    labels: Schema.optionalKey(TaskLabels),
-    /**
      * For a task whose run finishes the session, for an alias its block's
      * (`TaskBlock.finishesSession`): only a clean success makes it a done
      * step, as only one finishes the session. Absent for every other block.
@@ -961,7 +970,6 @@ export const DocumentBlock = Schema.Union([
         readonly nestedIn?: number
         readonly props?: Schema.Json
         readonly markdown?: MarkdownTrees
-        readonly labels?: TaskLabels
         readonly finishesSession?: true
         readonly previews?: true
         readonly page?: Page
@@ -970,15 +978,11 @@ export const DocumentBlock = Schema.Union([
           ? "Expected a form nested in a task to be a form that is no step."
           : block.markdown !== undefined && block.props === undefined
             ? "Expected markdown trees only with the props they are of."
-            : block.labels !== undefined && block.class !== "task"
-              ? "Expected labels on a task only."
-              : block.finishesSession !== undefined && block.class !== "task"
-                ? "Expected finishesSession on a task only."
-                : block.previews !== undefined &&
-                    block.class !== "display" &&
-                    block.class !== "task"
-                  ? "Expected previews on a display or task block only."
-                  : pageOnDisplay(block),
+            : block.finishesSession !== undefined && block.class !== "task"
+              ? "Expected finishesSession on a task only."
+              : block.previews !== undefined && block.class !== "display" && block.class !== "task"
+                ? "Expected previews on a display or task block only."
+                : pageOnDisplay(block),
     ),
   ),
   /**

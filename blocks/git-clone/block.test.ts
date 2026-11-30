@@ -507,16 +507,16 @@ describe("GitClone's form", () => {
       `<GitClone id="c" title="Clone" prefilledUrl="${REPO_URL}" />`,
       (s) =>
         Effect.gen(function* () {
-          const { blocks } = yield* s.client.GetDocument({ session: s.session })
+          const view = yield* s.client.GetBlock({ session: s.session, block: blockId("c") })
           yield* s.start("c")
           while (!s.spawns.some((g) => g.args[0] === "clone")) yield* Effect.sleep(5)
           const whileRunning = yield* s.status("c")
           yield* s.stop("c")
-          return [blocks[0], whileRunning] as const
+          return [view, whileRunning] as const
         }),
       { ...REMOTE, hangs: true },
     )
-    expect(block).toMatchObject({ labels: { run: "Clone", running: "Cloning" } })
+    expect(block.labels).toEqual({ run: "Clone", running: "Cloning" })
     expect(running).toEqual({ _tag: "Running" })
   })
 })
