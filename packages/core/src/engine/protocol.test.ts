@@ -58,10 +58,15 @@ import {
   ReloadFiles,
   Refusal,
   ReloadFilesResult,
+  DeleteResult,
+  DeleteSavedSession,
   RenameResult,
   RenameSession,
   RepositoryChanges,
   RepositoryUnreadable,
+  ResetSession,
+  ResumeSession,
+  SavedSessions,
   RunBlock,
   RunId,
   RunResult,
@@ -104,6 +109,10 @@ const Handlers = EngineProtocol.toLayer({
       return { _tag: "Trusted" as const }
     }),
   RenameSession: unused,
+  ListSavedSessions: unused,
+  ResumeSession: unused,
+  ResetSession: unused,
+  DeleteSavedSession: unused,
   ReadEvents: unused,
   Events: () =>
     Stream.make(
@@ -1950,6 +1959,63 @@ describe("engine protocol", () => {
     expect(wire.event).toEqual({ _tag: "SessionRenamed", name: "prod-deploy" })
     expect(Schema.decodeUnknownSync(json)(wire)).toEqual(envelope)
     expect(PERSON_ONLY).toContain("RenameSession")
+  })
+
+  it("lists saved sessions within a limit, and resumes, resets and deletes one as a person, through JSON", () => {
+    const list = Schema.toCodecJson(SavedSessions)
+    const saved = {
+      session: "s1",
+      name: "brave-badger",
+      path: "/rb/runbook.mdx",
+      createdAt: "2026-11-20T09:00:00.000Z",
+      usedAt: "2026-11-24T12:00:00.000Z",
+      finishedAt: "2026-11-24T11:00:00.000Z",
+      open: false,
+      runbookFound: true,
+    }
+    const decoded = Schema.decodeUnknownSync(list)({ sessions: [saved], more: true })
+    expect(JSON.parse(JSON.stringify(Schema.encodeSync(list)(decoded)))).toEqual({
+      sessions: [saved],
+      more: true,
+    })
+    const { finishedAt: _, ...unfinished } = saved
+    expect(
+      Schema.decodeUnknownSync(list)({ sessions: [unfinished], more: false }).sessions[0],
+    ).not.toHaveProperty("finishedAt")
+    expect(() =>
+      Schema.decodeUnknownSync(list)({ sessions: [{ ...saved, runbookFound: undefined }] }),
+    ).toThrow(/runbookFound/)
+    expect(LIMITS.maxSavedSessions).toBe(200)
+
+    const resume = Schema.toCodecJson(ResumeSession.payloadSchema)
+    expect(Schema.decodeUnknownSync(resume)({ session: "s1" })).toEqual({ session })
+    expect(Schema.decodeUnknownSync(resume)({ session: "s1", replacing: "s2" })).toEqual({
+      session,
+      replacing: Schema.decodeSync(SessionId)("s2"),
+    })
+    expect(
+      Schema.decodeUnknownSync(Schema.toCodecJson(ResetSession.payloadSchema))({ session: "s1" }),
+    ).toEqual({ session })
+    expect(
+      Schema.decodeUnknownSync(Schema.toCodecJson(DeleteSavedSession.payloadSchema))({
+        session: "s1",
+      }),
+    ).toEqual({ session })
+    const deleted = Schema.toCodecJson(DeleteResult)
+    for (const answer of [
+      { _tag: "Deleted" },
+      { _tag: "SessionOpen" },
+      { _tag: "NotTrashed", message: "The trash is full." },
+    ] as const)
+      expect(Schema.decodeUnknownSync(deleted)(JSON.parse(JSON.stringify(answer)))).toEqual(answer)
+    expect(PERSON_ONLY).toEqual(
+      expect.arrayContaining([
+        "ListSavedSessions",
+        "ResumeSession",
+        "ResetSession",
+        "DeleteSavedSession",
+      ]),
+    )
   })
 
   it("names the finished session a new one starts in place of, through JSON", () => {
