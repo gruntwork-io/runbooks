@@ -998,8 +998,13 @@
   .files-show {
     @apply absolute top-3 right-5 z-20 hidden border border-border bg-bg-default shadow-sm;
   }
+  /*
+   * Centred in a row of its own above the pane it shows, as today's
+   * (App.tsx's mobile toggle): over the runbook's pane it would cover the
+   * chapter bar's buttons where the bar sticks to the pane's top.
+   */
   .files-narrow-toggle {
-    @apply absolute top-3 right-5 z-20 flex rounded-full border border-border bg-bg-default p-0.5 text-xs shadow-sm;
+    @apply absolute top-3 left-1/2 z-20 flex -translate-x-1/2 rounded-full border border-border bg-bg-default p-0.5 text-xs shadow-sm;
   }
   .files-narrow-toggle > button {
     @apply rounded-full px-3 py-1 text-muted-foreground;
@@ -1177,11 +1182,15 @@
     @apply flex w-full cursor-pointer items-center gap-2 bg-info-muted px-3 py-1.5 text-xs font-medium text-muted-foreground hover:text-foreground [&>svg]:size-4;
   }
   @media (width < 1250px) {
+    /* The toggle's row. */
+    .files-split {
+      @apply pt-14;
+    }
     .files-split[data-narrow="files"] > .app-main {
       @apply hidden;
     }
     .files-split[data-narrow="files"] > .files-panel {
-      @apply flex border-l-0 pt-14;
+      @apply flex border-l-0;
     }
   }
   @media (width >= 1250px) {

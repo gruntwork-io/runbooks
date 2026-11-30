@@ -130,6 +130,25 @@ test.describe("Chapter in the window", () => {
     const barBox = await bar.boundingBox()
     if (paneBox === null || barBox === null) throw new Error("the pane or the bar has no box")
     expect(Math.abs(barBox.y - paneBox.y)).toBeLessThanOrEqual(1)
+    // Nothing covers the stuck bar: the narrow window's Markdown and Code
+    // toggle has a row of its own above the pane.
+    const toggle = await page
+      .getByRole("group", { name: "Show the runbook or its files" })
+      .boundingBox()
+    if (toggle === null) throw new Error("the toggle has no box")
+    expect(toggle.y + toggle.height).toBeLessThanOrEqual(paneBox.y)
+    for (const name of ["Previous chapter", "Next chapter: Deploy hello-world"])
+      expect(
+        await bar.getByRole("button", { name }).evaluate((button) => {
+          const box = button.getBoundingClientRect()
+          const hit = button.ownerDocument.elementFromPoint(
+            box.x + box.width / 2,
+            box.y + box.height / 2,
+          )
+          return hit !== null && button.contains(hit)
+        }),
+        name,
+      ).toBe(true)
 
     // A move from below the page's start brings the next page's start to the pane's top.
     await bar.getByRole("button", { name: "Next chapter: Deploy hello-world" }).click()
