@@ -45,21 +45,29 @@ Once the user picks a method, the block asks which provider, unless it is locked
 
 ## Props
 
-`title` is required. Every other prop is optional.
+{/* The props table: generated from the block's schema by `just props-tables`. Edit the schema, not the table. */}
 
-- `title` (string): the block's heading. A GitAuth block without one, or with a blank one, is a configuration error, and the block can't sign in.
-- `id` (string): the block's id, which `envFrom` and `gitAuthId` name.
-- `inputsId` (string or array): the [Inputs](/authoring/blocks/inputs/) blocks whose values its props read. See [Values in the props](#values-in-the-props).
-- `description` (string): the block's text, under its heading.
-- `provider` (`"github"` or `"gitlab"`): the provider the block starts on, `"github"` by default. It looks for that provider's login first.
-- `hideProviderSelect` (boolean): locks the block to `provider`. The user isn't asked which provider, and the block looks only for that provider's login.
-- `host` (string): pins the host, and so the provider: a GitHub host (`github.com`, a GitHub Enterprise Server host such as `github.example.com`, or a GHE.com tenant such as `acme.ghe.com`), or with `provider="gitlab"` a GitLab host. See [Hosts](#hosts).
-- `instanceUrl` (string): pins a GitLab instance, such as `https://gitlab.example.com`, and with it the provider GitLab. It wins over `host`.
-- `oauthClientId` (string or map): the GitHub OAuth app **Sign in with GitHub** uses. See [Your own OAuth app](#your-own-oauth-app).
-- `oauthScopes` (array of strings): the scopes **Sign in with GitHub** asks for, `["repo"]` by default. A token that lacks one is still used, with a warning on its card.
-- `detectCredentials` (`false` or an array): where to look for a login before the user signs in. See [Credential detection](#credential-detection).
-- `defaultTab` (`"oauth"` or `"pat"`): the method the block opens on.
-- `autoCollapse` (boolean): folds the block down to its title once it's signed in.
+| Prop | Type | Required | Default | Shown | Description |
+| --- | --- | --- | --- | --- | --- |
+| `id` | `string` | Yes |  | No | The block's id: letters, digits, `-` and `_`. Other blocks and the runbook's tests name the block by it. |
+| `title` | `string` | Yes |  | Yes | The block's heading, which it must have: one without it, or with a blank one, is a configuration error. It can read inputs and outputs, as `{{ .inputs.name }}`. |
+| `provider` | `"github" \| "gitlab"` | No | `"github"` | No | The provider the block starts on: it looks for that provider's login first. An `instanceUrl` starts it on GitLab. |
+| `hideProviderSelect` | `boolean` | No | `false` | No | Whether the block is locked to `provider`: the user isn't asked which provider, and the block looks only for that provider's login. |
+| `host` | `string` | No |  | No | The host the block signs in to, which locks it to `provider`: a GitHub host, such as `github.com`, `github.example.com` (GitHub Enterprise Server) or `acme.ghe.com` (a GHE.com tenant), or with `provider="gitlab"` a GitLab host, such as `gitlab.example.com`. |
+| `instanceUrl` | `string` | No |  | No | The GitLab instance the block signs in to, such as `https://gitlab.example.com`, and so its provider, GitLab. It wins over `host`. |
+| `oauthClientId` | `string \| { [key: string]: string }` | No |  | No | The client ID of the GitHub OAuth app Sign in with GitHub uses: a string for every host, or a map from each GitHub host to its app's ID. Without one, it uses Gruntwork's app on `github.com`, and has none on an enterprise host. |
+| `oauthScopes` | `string[]` | No | `["repo"]` | No | The scopes Sign in with GitHub asks for. A token that lacks one is still used, with a warning on its card. The default is GitHub's only. |
+| `detectCredentials` | `false \| ("env" \| "cli" \| { env: { prefix?: string } } \| { block: string })[]` | No | `["env","cli"]` | No | Where the block looks for credentials before the user signs in, in order: `"env"`, the GitHub and GitLab token variables, each for its host; `{ env: { prefix: "PROD_" } }`, the same under a prefix; `"cli"`, the tokens gh and glab hold; `{ block: "id" }`, the outputs of a block that runs, one at most. `false` looks nowhere. |
+| `defaultTab` | `string` | No | `"oauth"` | No | The tab the block opens on: "oauth" (Sign in with GitHub) or "pat" (Personal Access Token). |
+| `description` | `string` | No |  | Yes | Text under the block's heading. It can read inputs and outputs, as `title` can. |
+| `autoCollapse` | `boolean` | No | `false` | No | Whether the block folds down to its heading once it's done. Click it to show the block in full again. |
+| `inputsId` | `string \| string[]` | No |  | No | ID of a form block, or an array of IDs, whose values the block's props read, as `{{ .inputs.name }}`. Later IDs override earlier ones. |
+
+**Shown**: the block only shows the prop. What it reads, such as `{{ .inputs.name }}`, fills in once it has a value, and the block doesn't wait for it.
+
+{/* End of the props table. */}
+
+More on [sign-in methods](#sign-in-methods) (`defaultTab`), [hosts](#hosts) (`host`, `instanceUrl`), [your own OAuth app](#your-own-oauth-app) (`oauthClientId`), [credential detection](#credential-detection) (`detectCredentials`) and [values in the props](#values-in-the-props) (`inputsId`).
 
 A blank text prop sets nothing, as if it weren't there.
 

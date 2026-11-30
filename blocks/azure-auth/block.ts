@@ -149,12 +149,31 @@ const given = (text: string | undefined): string | undefined => {
 
 const AzureAuthProps = Schema.Struct({
   title: requiredTitle('name it, such as title="Sign in to Azure"'),
-  tenantId: Schema.optionalKey(Schema.String),
-  subscriptionId: Schema.optionalKey(Schema.String),
-  requiredRoles: Schema.optionalKey(Schema.Array(RequiredRole)),
-  defaultTab: Schema.optionalKey(MethodTab),
+  tenantId: Schema.optionalKey(
+    Schema.String.annotate({
+      description:
+        "The tenant the block signs in to, by ID or domain, such as `contoso.onmicrosoft.com`: it refuses a sign-in in another tenant, and after an Azure CLI or Device Code sign-in it selects it without asking. It also fills in each tab's Tenant ID.",
+    }),
+  ),
+  subscriptionId: Schema.optionalKey(
+    Schema.String.annotate({
+      description:
+        "The subscription the block selects, by ID or name: it refuses a sign-in that can't use it, and selects it without asking.",
+    }),
+  ),
+  requiredRoles: Schema.optionalKey(
+    Schema.Array(RequiredRole).annotate({
+      description:
+        'Roles the signed-in principal must hold, each at a scope: an ARM scope such as `/`, or `"subscription"`, the chosen subscription, which is the scope of a role that names none. The block refuses a sign-in that lacks one.',
+    }),
+  ),
+  defaultTab: Schema.optionalKey(MethodTab.annotate({ default: "cli" })),
   detectCredentials: Schema.optionalKey(
-    Schema.Union([Schema.Literal(false), Schema.Array(Source)]),
+    Schema.Union([Schema.Literal(false), Schema.Array(Source)]).annotate({
+      description:
+        'Where the block looks for credentials before the user signs in, in order: `"env"`, a service principal in the Azure environment variables; `{ env: { prefix: "PROD_" } }`, the same under a prefix; `"cli"`, the user\'s own `az login`; `{ block: "id" }`, the outputs of a block that runs, one at most. `false` looks nowhere.',
+      default: DEFAULT_SOURCES,
+    }),
   ),
 }).check(
   Schema.makeFilter((p) =>

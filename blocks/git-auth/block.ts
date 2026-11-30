@@ -130,18 +130,53 @@ const pinnedHost = (p: Written): string | undefined => {
 
 const GitAuthProps = Schema.Struct({
   title: requiredTitle('name it, such as title="Sign in to GitHub"'),
-  provider: Schema.optionalKey(Schema.Literals(GIT_PROVIDERS)),
-  hideProviderSelect: Schema.optionalKey(Schema.Boolean),
-  host: Schema.optionalKey(Schema.String),
-  instanceUrl: Schema.optionalKey(Schema.String),
+  provider: Schema.optionalKey(
+    Schema.Literals(GIT_PROVIDERS).annotate({
+      description:
+        "The provider the block starts on: it looks for that provider's login first. An `instanceUrl` starts it on GitLab.",
+      default: "github",
+    }),
+  ),
+  hideProviderSelect: Schema.optionalKey(
+    Schema.Boolean.annotate({
+      description:
+        "Whether the block is locked to `provider`: the user isn't asked which provider, and the block looks only for that provider's login.",
+      default: false,
+    }),
+  ),
+  host: Schema.optionalKey(
+    Schema.String.annotate({
+      description:
+        'The host the block signs in to, which locks it to `provider`: a GitHub host, such as `github.com`, `github.example.com` (GitHub Enterprise Server) or `acme.ghe.com` (a GHE.com tenant), or with `provider="gitlab"` a GitLab host, such as `gitlab.example.com`.',
+    }),
+  ),
+  instanceUrl: Schema.optionalKey(
+    Schema.String.annotate({
+      description:
+        "The GitLab instance the block signs in to, such as `https://gitlab.example.com`, and so its provider, GitLab. It wins over `host`.",
+    }),
+  ),
   oauthClientId: Schema.optionalKey(
-    Schema.Union([Schema.String, Schema.Record(Schema.String, Schema.String)]),
+    Schema.Union([Schema.String, Schema.Record(Schema.String, Schema.String)]).annotate({
+      description:
+        "The client ID of the GitHub OAuth app Sign in with GitHub uses: a string for every host, or a map from each GitHub host to its app's ID. Without one, it uses Gruntwork's app on `github.com`, and has none on an enterprise host.",
+    }),
   ),
-  oauthScopes: Schema.optionalKey(Schema.Array(Schema.String)),
+  oauthScopes: Schema.optionalKey(
+    Schema.Array(Schema.String).annotate({
+      description:
+        "The scopes Sign in with GitHub asks for. A token that lacks one is still used, with a warning on its card. The default is GitHub's only.",
+      default: DEFAULT_OAUTH_SCOPES,
+    }),
+  ),
   detectCredentials: Schema.optionalKey(
-    Schema.Union([Schema.Literal(false), Schema.Array(Source)]),
+    Schema.Union([Schema.Literal(false), Schema.Array(Source)]).annotate({
+      description:
+        'Where the block looks for credentials before the user signs in, in order: `"env"`, the GitHub and GitLab token variables, each for its host; `{ env: { prefix: "PROD_" } }`, the same under a prefix; `"cli"`, the tokens gh and glab hold; `{ block: "id" }`, the outputs of a block that runs, one at most. `false` looks nowhere.',
+      default: DEFAULT_SOURCES,
+    }),
   ),
-  defaultTab: Schema.optionalKey(MethodTab),
+  defaultTab: Schema.optionalKey(MethodTab.annotate({ default: METHODS.oauth })),
 }).check(
   Schema.makeFilter((p) => {
     const start = startOf(p)
