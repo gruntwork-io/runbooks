@@ -11,7 +11,9 @@ import { Readable, Writable } from "node:stream"
 import { Console, Effect, FileSystem, Layer, Path, Stdio, Terminal } from "effect"
 import { ChildProcessSpawner } from "effect/process"
 import type { Registry } from "@runbooks/blocks-core/registry"
+import { withInProcess } from "@runbooks/core/credential/inProcess"
 import type { CredentialProviders } from "@runbooks/core/credential/provider"
+import { faceValueGitCredentialProvider } from "@runbooks/core/domain/gitAuth/live"
 import { FileSystem as RunbooksFileSystem } from "@runbooks/core/services/FileSystem"
 import { NodeFileSystemLive } from "@runbooks/platform-node/layers/NodeFileSystem"
 import { type ExitCode, runCli } from "../cli.ts"
@@ -55,7 +57,11 @@ export interface RunOptions {
   readonly fileSystem?: Layer.Layer<RunbooksFileSystem>
   /** Completes when the test presses Ctrl-C. Never, by default. */
   readonly interrupted?: Effect.Effect<void>
-  /** What credential blocks sign in with. None can be opened, by default. */
+  /**
+   * What credential blocks sign in with: under `runbooks test`, GitAuth's
+   * provider at face value, as the entry point serves it, beside these;
+   * under `runbooks mcp`, only these. None can be opened, by default.
+   */
   readonly credentialProviders?: Layer.Layer<CredentialProviders, never, RunbooksFileSystem>
 }
 
@@ -81,7 +87,13 @@ export async function runCliForTest(
       cwd: options.cwd,
       env: options.env ?? {},
       interrupted: options.interrupted ?? Effect.never,
-      credentialProviders: options.credentialProviders ?? NoCredentialProviders,
+      credentialProviders: {
+        test: withInProcess(
+          { git: faceValueGitCredentialProvider },
+          options.credentialProviders ?? NoCredentialProviders,
+        ),
+        mcp: options.credentialProviders ?? NoCredentialProviders,
+      },
       // stdin at its end, and stdout's protocol dropped: `runbooks mcp` stops at once.
       stdio: {
         input: Readable.from([]),

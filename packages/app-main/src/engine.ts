@@ -18,9 +18,13 @@
  *   (`SessionStore.expired`): unused for `MAX_SESSION_AGE_MILLIS`, or past
  *   the `MAX_KEPT_SESSIONS` used last.
  *
- * Until the plugin transport, no real credential provider opens. In dev mode
- * (`fakeCredentialsOn`), credential blocks sign in against the fakes
- * (`@runbooks/blocks/fakes`), which run in memory and start no binary.
+ * GitAuth's `git` provider runs in process: it checks each token with its
+ * host, reads gh's and glab's logins, and offers Sign in with GitHub. Until
+ * the plugin transport, no other real credential provider opens. In dev
+ * mode (`fakeCredentialsOn`), credential blocks sign in against the fakes
+ * (`@runbooks/blocks/fakes`), which run in memory and start no binary, and
+ * `git` takes a token at face value, as `runbooks test` does, asking no
+ * host and running neither CLI.
  */
 import path from "node:path"
 import { Effect, Layer } from "effect"
@@ -28,9 +32,18 @@ import { CredentialError } from "@runbooks/blocks-core/contract"
 import * as registry from "@runbooks/blocks"
 import { fakeScripts } from "@runbooks/blocks/fakes"
 import { fakeCredentialProviders } from "@runbooks/core/credential/fake"
+import { withInProcess } from "@runbooks/core/credential/inProcess"
 import { CredentialProviders } from "@runbooks/core/credential/provider"
+import {
+  faceValueGitCredentialProvider,
+  gitCredentialProvider,
+} from "@runbooks/core/domain/gitAuth/live"
 import { serveEngine } from "@runbooks/core/handlers"
 import type { EngineServed } from "@runbooks/core/protocol"
+import type { FileSystem } from "@runbooks/core/services/FileSystem"
+import type { GitHubClient } from "@runbooks/core/services/GitHubClient"
+import type { GitLabClient } from "@runbooks/core/services/GitLabClient"
+import type { ProcessSpawner } from "@runbooks/core/services/ProcessSpawner"
 import type { SessionCipher } from "@runbooks/core/services/SessionCipher"
 import { SessionStore } from "@runbooks/core/sessionStore"
 import { SettingsStore } from "@runbooks/core/settings"
@@ -42,6 +55,7 @@ import { NodeFileSystemLive } from "@runbooks/platform-node/layers/NodeFileSyste
 import { nodeSessionDatabase } from "@runbooks/platform-node/layers/NodeSessionDatabase"
 import { nodeSettingsFile } from "@runbooks/platform-node/layers/NodeSettingsFile"
 import { NodeWasmRuntimeLive } from "@runbooks/platform-node/layers/NodeWasmRuntime"
+import { ProcessEnvironmentLive } from "@runbooks/platform-node/layers/ProcessEnvironment"
 import {
   type BoilerplateCli,
   wasmBoilerplate,
@@ -86,6 +100,25 @@ const NoCredentialProviders = Layer.succeed(CredentialProviders, {
     ),
 })
 
+/**
+ * What credential blocks sign in with, in dev mode or not. Outside dev mode,
+ * `git` checks a token with the GitHub and GitLab clients the engine's tasks
+ * use: `appEngine` provides them once, below this layer, so the provider and
+ * a pull request block share one of each.
+ */
+const credentialProviders = (
+  fake: boolean,
+): Layer.Layer<
+  CredentialProviders,
+  never,
+  GitHubClient | GitLabClient | ProcessSpawner | FileSystem
+> =>
+  fake
+    ? withInProcess({ git: faceValueGitCredentialProvider }, fakeCredentialProviders(fakeScripts))
+    : withInProcess({ git: gitCredentialProvider }, NoCredentialProviders).pipe(
+        Layer.provide(ProcessEnvironmentLive),
+      )
+
 /** The engine's protocol handlers, over an engine of their own. */
 export const appEngine = (options: AppEngineOptions): Layer.Layer<EngineServed> =>
   serveEngine({
@@ -96,9 +129,7 @@ export const appEngine = (options: AppEngineOptions): Layer.Layer<EngineServed> 
     processEnvironment: options.processEnvironment,
   }).pipe(
     Layer.provide(SettingsStore.layer.pipe(Layer.provide(nodeSettingsFile(options.userData)))),
-    Layer.provide(
-      options.fakeCredentials ? fakeCredentialProviders(fakeScripts) : NoCredentialProviders,
-    ),
+    Layer.provide(credentialProviders(options.fakeCredentials)),
     Layer.provide(
       SessionStore.layer.pipe(
         Layer.provide(

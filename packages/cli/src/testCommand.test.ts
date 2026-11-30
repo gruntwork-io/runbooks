@@ -20,6 +20,7 @@ import {
   fakeCredentialProviders,
 } from "@runbooks/core/credential/fake"
 import { TOY_REGISTRY } from "@runbooks/core/test-utils/toyRegistry"
+import * as blocks from "@runbooks/blocks"
 import { TestReport } from "./contract.ts"
 import { runCliForTest, tempFolder } from "./test-utils/runCliForTest.ts"
 
@@ -142,6 +143,9 @@ const script = defineTask({
 })
 
 const REGISTRY: Registry = { ...TOY_REGISTRY, Script: script }
+
+/** GitAuth's testdata: `github` looks only in the APP_ variables. */
+const GIT_FIXTURE = path.resolve(import.meta.dirname, "../../../blocks/git-auth/testdata/prefixed")
 
 // ---------------------------------------------------------------------------
 // A runbook in a temporary folder, and the command run over it
@@ -809,6 +813,16 @@ tests:
       actual: "skip",
       message: "Expected success, got skip: No login was found to sign in with.",
     })
+  })
+
+  it("signs GitAuth in with its provider at face value, as the entry point does, beside the ones it is given", async () => {
+    const { stdout } = await runCliForTest(["test", GIT_FIXTURE, "--output", "json"], {
+      registry: blocks,
+      cwd: folder.path,
+    })
+    const [found, unprefixed] = decodeReport(JSON.parse(stdout)).runbooks[0]!.tests
+    expect(found!.steps[0]).toMatchObject({ block: "github", actual: "success", passed: true })
+    expect(unprefixed!.steps[0]).toMatchObject({ block: "github", actual: "skip", passed: true })
   })
 
   it("fails every test case of a runbook that does not open, and lists its errors", async () => {

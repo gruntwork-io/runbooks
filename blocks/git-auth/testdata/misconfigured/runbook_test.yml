@@ -31,7 +31,7 @@ tests:
         error_contains: "a prefix is upper-case letters"
       - block: misspelled
         expect: config_error
-        error_contains: "mint_token"
+        error_contains: 'names "make_token", and no block has that id'
       - block: from_sign_in
         expect: config_error
         error_contains: "off"

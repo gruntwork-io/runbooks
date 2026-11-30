@@ -1,0 +1,22 @@
+version: 1
+settings:
+  use_temp_working_dir: true
+  timeout: 1m
+tests:
+  - name: found
+    env:
+      APP_GITHUB_TOKEN: fake-github-token-0001
+    steps:
+      - block: github
+        expect: success
+      - block: deploy
+        expect: success
+  # The unprefixed token is not read.
+  - name: unprefixed
+    env:
+      GITHUB_TOKEN: fake-github-token-0001
+    steps:
+      - block: github
+        expect: skip
+      - block: deploy
+        expect: blocked
