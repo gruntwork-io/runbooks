@@ -198,6 +198,35 @@ describe("Show generated files", () => {
     expect(groupRows("Navigate").at(-1)).toBe("Hide generated files")
   })
 
+  it("when narrow and showing the files, Jump to section brings the runbook back before it scrolls to the heading, as today's", async () => {
+    layout(false)
+    const { user, container } = await windowOver(runbookMain(), "Deploy")
+    const split = () => container.querySelector<HTMLElement>(".files-split")!
+    await user.click(screen.getByRole("button", { name: "Code" }))
+    expect(split().dataset.narrow).toBe("files")
+    // What the window shows as each heading scrolls into view: the
+    // palette's rows scroll too.
+    const prototype = globalThis.window.Element.prototype
+    const own = prototype.scrollIntoView
+    const scrolled: string[] = []
+    prototype.scrollIntoView = function (this: Element) {
+      if (this.id.startsWith("runbook-section-"))
+        scrolled.push(`${this.textContent} with the ${split().dataset.narrow} shown`)
+    }
+    try {
+      await user.keyboard("{Control>}k{/Control}")
+      await user.keyboard("jump{Enter}")
+      await user.keyboard("Deploy{Enter}")
+      await closed()
+      await waitFor(() => expect(scrolled).toEqual(["Deploy with the runbook shown"]))
+    } finally {
+      prototype.scrollIntoView = own
+    }
+    expect(screen.getByRole("button", { name: "Markdown" }).getAttribute("aria-pressed")).toBe(
+      "true",
+    )
+  })
+
   it("says what the layout shows now, as the window crosses 1250px", async () => {
     const window = layout(true)
     const { user } = await windowOver(runbookMain(), "Deploy")

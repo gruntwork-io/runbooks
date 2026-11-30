@@ -7,7 +7,9 @@
  *   the person hides it ("Hide files workspace"); "Show generated files"
  *   brings it back. Narrower, a toggle shows the runbook ("Markdown") or
  *   the panel ("Code") (app.css). The palette's Show or Hide generated
- *   files does whichever the layout calls for (`GeneratedFilesShown`).
+ *   files does whichever the layout calls for (`GeneratedFilesShown`), and
+ *   its moves to a place in the runbook show the runbook first
+ *   (`revealRunbook`).
  * - The divider drags the runbook's width, an arrow key moves it 16px, a
  *   click leaves it, and a double-click gives the layout's width back. The
  *   width is the engine's `Settings.runbookWidth`: the window keeps none.
@@ -26,6 +28,7 @@
  */
 import { CheckIcon, PanelRightClose, PanelRightOpen } from "lucide-react"
 import { Effect } from "effect"
+import { flushSync } from "react-dom"
 import {
   type CSSProperties,
   type KeyboardEvent,
@@ -125,6 +128,8 @@ export function FilesSplit({
       if (wide) setChosen(!shown)
       else setNarrow(narrow === "files" ? "runbook" : "files")
     },
+    // At once, so a move that follows scrolls a runbook on screen.
+    revealRunbook: () => flushSync(() => setNarrow("runbook")),
   })
 
   const save = (next: number | null) => {

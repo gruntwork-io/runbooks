@@ -10,6 +10,7 @@ import {
 } from "@runbooks/core/protocol"
 import { makeEngineClient } from "../engine.ts"
 import { dies, fakeMain, type FakeMain } from "../fakeMain.ts"
+import type { GeneratedFilesShown } from "../files/commands.ts"
 import type { Following } from "../following.ts"
 import { makeLiveStore } from "../live.ts"
 import { makeReloadingStore } from "../reload.ts"
@@ -17,7 +18,13 @@ import { NO_SCRIPT_FILES } from "../scriptFiles.ts"
 import { makeSettingsStore } from "../settings.ts"
 import { installDom } from "../testDom.ts"
 import { makeTrustingStore } from "../trust.ts"
-import type { CommandGroup, CommandSource, HeaderMenuSection, Navigation } from "./commands.ts"
+import type {
+  CommandGroup,
+  CommandSource,
+  CommandWindow,
+  HeaderMenuSection,
+  Navigation,
+} from "./commands.ts"
 import type { WindowCommands } from "./windowCommands.ts"
 
 // The command palette (palette.tsx), the Header menu (headerMenu.tsx) and
@@ -434,6 +441,45 @@ describe("the window's commands", () => {
     expect(ids).toContain("goToPage")
     expect(ids).toContain("jumpToSection")
     expect(new Set(ids).size).toBe(ids.length)
+  })
+
+  it("go to a page and jump to a section once they bring the runbook into view, as today's onRevealRunbook", () => {
+    const commands = makeWindowCommands(engineOf(welcomeMain()))
+    const calls: string[] = []
+    const navigation: Navigation = {
+      sections: () => [{ id: "runbook-section-0", level: 1, text: "Intro" }],
+      jump: (section) => calls.push(`jump to ${section.text}`),
+      pages: {
+        noun: "chapter",
+        names: ["One", "Two"],
+        current: 0,
+        shown: 0,
+        goTo: (page) => calls.push(`go to ${page}`),
+      },
+    }
+    // The Files split's, as filesPanel.tsx publishes it.
+    const files: GeneratedFilesShown = {
+      shown: true,
+      toggle: () => calls.push("toggle"),
+      revealRunbook: () => calls.push("reveal"),
+    }
+    /** Runs the first choice of the list `id`, and the second page's. */
+    const runChoices = (published: Partial<Pick<CommandWindow, "files">>) => {
+      const listed = commands.commands({ ...commands.now(), navigation, ...published })
+      const choices = (id: string) => {
+        const found = listed.find((command) => command.id === id)
+        if (found?._tag !== "Choices") throw new Error(`${id} isn't listed`)
+        return found.choices
+      }
+      choices("goToPage")[1]?.run()
+      choices("jumpToSection")[0]?.run()
+    }
+    runChoices({ files })
+    expect(calls).toEqual(["reveal", "go to 1", "reveal", "jump to Intro"])
+    // With no Files split drawn, they move all the same.
+    calls.length = 0
+    runChoices({})
+    expect(calls).toEqual(["go to 1", "jump to Intro"])
   })
 })
 
