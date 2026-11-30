@@ -40,6 +40,7 @@ import {
 } from "@runbooks/core/protocol"
 import { find, findInPage } from "../find/commands.ts"
 import type { PageMoves } from "../pages.tsx"
+import { sessionCommands } from "../sessions/windowCommands.ts"
 import type { Section } from "./sections.ts"
 import { shortcutOf } from "./shortcut.ts"
 
@@ -350,6 +351,7 @@ export const COMMAND_SOURCES: ReadonlyArray<CommandSource> = [
   findCommands,
   appearanceCommands,
   helpCommands,
+  sessionCommands,
 ]
 
 /** Every command the window has now, from `sources`. */

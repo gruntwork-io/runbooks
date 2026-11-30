@@ -438,9 +438,11 @@ describe("the window commands main sends", () => {
       await send(main, "commandPalette")
       await focused()
 
-      // The ids no part of the window runs yet; then the palette's, which
-      // closes it, so each ran, in order, and none threw.
-      await send(main, "customCa", "switchSession", "renameSession", "openFromUrl")
+      // The ids these sources don't run (the page adds customCa's, and
+      // openFromUrl has none yet); then the palette's, which closes it, so
+      // each ran, in order, and none threw. The sessions package's own test
+      // runs switchSession and renameSession.
+      await send(main, "customCa", "openFromUrl")
       expect(palette()).not.toBeNull()
       await send(main, "commandPalette")
       await waitFor(() => expect(palette()).toBeNull())
