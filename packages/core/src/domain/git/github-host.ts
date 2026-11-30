@@ -67,14 +67,6 @@ export function tryNormalizeGitHubHost(input?: string | null): string | undefine
   }
 }
 
-/**
- * Like tryNormalizeGitHubHost, but falls back to github.com. For display and
- * picker keys only — never for choosing where a token goes.
- */
-export function normalizeGitHubHost(input?: string | null): string {
-  return tryNormalizeGitHubHost(input) ?? DEFAULT_GITHUB_HOST
-}
-
 export const isGitHubDotCom = (host: string): boolean => host.toLowerCase() === DEFAULT_GITHUB_HOST
 
 /** Whether `host` is a GitHub Enterprise Cloud data-residency tenant (`<sub>.ghe.com`). */

@@ -61,11 +61,7 @@ import {
 } from "@runbooks/core/domain/vcs/cli-status"
 import { redactSecrets } from "@runbooks/core/domain/vcs/redact"
 import { buildCliEnv } from "@runbooks/core/domain/git/cli-token"
-import {
-  isGitLabHost,
-  normalizeGitLabBaseUrl,
-  normalizeGitLabHost,
-} from "@runbooks/core/domain/git/gitlab-host"
+import { isGitLabHost, tryNormalizeGitLabBaseUrl } from "@runbooks/core/domain/git/gitlab-host"
 import {
   DEFAULT_GITHUB_HOST,
   githubHostKind,
@@ -272,8 +268,10 @@ export const VcsCredentialsLive = Layer.effect(
     const validateGitHubDirect = (token: string, host: string) =>
       validateWith(githubClient, token, host)
 
+    // As given: the client reads a bare host as https, keeps an http origin,
+    // and refuses (status 400) one that doesn't parse, sending nothing.
     const validateGitLabDirect = (token: string, host: string) =>
-      validateWith(gitlabClient, token, normalizeGitLabBaseUrl(host))
+      validateWith(gitlabClient, token, host)
 
     // --- Detection legs -----------------------------------------
 
@@ -332,7 +330,10 @@ export const VcsCredentialsLive = Layer.effect(
 
     const detectGitLabEnv = (instance: string, prefix?: string): Effect.Effect<DetectionResult> =>
       Effect.gen(function* () {
-        const host = normalizeGitLabHost(instance)
+        // An instance that doesn't parse names no host to send a token to.
+        const origin = tryNormalizeGitLabBaseUrl(instance)
+        if (origin === undefined) return absent()
+        const host = new URL(origin).host
         const cred = yield* run(detectGitLabEnvCredentials(prefix))
         if (!cred) return absent()
         // binding rule: the env token is bound to exactly ONE host and
@@ -340,18 +341,20 @@ export const VcsCredentialsLive = Layer.effect(
         // prefixed host vars), nor over plain http — so check the instance
         // origin it would be sent to, not just its host.
         const allEnv = yield* environment.getAll()
-        if (!mayAutoSendEnvToken(instance, allEnv, prefix)) return absent()
-        const validation = yield* validateGitLabDirect(cred.token, instance)
+        if (!mayAutoSendEnvToken(origin, allEnv, prefix)) return absent()
+        const validation = yield* validateGitLabDirect(cred.token, origin)
         const base = { token: cred.token, source: "env" as const, envVar: cred.envVar }
         return toDetection(validation, base, [`${cred.envVar} is not valid for ${host}`])
       })
 
     const detectGitLabCli = (instance: string): Effect.Effect<DetectionResult> =>
       Effect.gen(function* () {
-        const host = normalizeGitLabHost(instance)
+        const origin = tryNormalizeGitLabBaseUrl(instance)
+        if (origin === undefined) return absent()
+        const host = new URL(origin).host
         // glab's token for `host` is sent only to that host, and over plain
         // http only when glab itself uses http for it (its api_protocol).
-        if (!(yield* run(mayAutoSendGlabToken(instance, host)))) return absent()
+        if (!(yield* run(mayAutoSendGlabToken(origin, host)))) return absent()
         const read = yield* glabReadCached(host)
         let token: string | undefined
         let source: "cli" | "config" = "cli"
@@ -383,7 +386,7 @@ export const VcsCredentialsLive = Layer.effect(
           case "absent":
             return absent()
         }
-        const validation = yield* validateGitLabDirect(token, instance)
+        const validation = yield* validateGitLabDirect(token, origin)
         if (!validation.ok) yield* flushOnAuthFailure(`glab:${host}`)
         if (validation.ok || validation.kind) {
           return toDetection(validation, { token, source }, [])

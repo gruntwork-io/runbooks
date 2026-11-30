@@ -2,6 +2,7 @@ import { describe, it, expect, setSystemTime, afterEach, spyOn } from "bun:test"
 import { Effect, Layer, ManagedRuntime } from "effect"
 import { VcsCredentials, type VcsCredentialsShape } from "@runbooks/core/services/VcsCredentials"
 import { VcsCredentialsLive } from "./VcsCredentialsLive.ts"
+import { makeGitLabHttpClient } from "./GitLabHttpClient.ts"
 import { GitHubApiError, GitLabApiError, VcsCliError } from "@runbooks/core/errors"
 import { makeTestEnvironment } from "@runbooks/core/test-utils/TestEnvironment"
 import { makeTestFileSystem } from "@runbooks/core/test-utils/TestFileSystem"
@@ -175,6 +176,27 @@ describe("VcsCredentialsLive — env binding in the GitLab leg", () => {
     ])
   })
 
+  // Read as gitlab.com, an instance that doesn't parse was the bound host.
+  it("never sends an env token for an instance that doesn't parse", async () => {
+    const validated: Array<string | undefined> = []
+    const harness = makeHarness({
+      env: { GITLAB_TOKEN: "glpat-plain", CI_GITLAB_TOKEN: "glpat-ci" },
+      gitlab: {
+        validateToken: (_token, baseUrl) => {
+          validated.push(baseUrl)
+          return Effect.succeed({ user: TANUKI })
+        },
+      },
+    })
+    for (const instance of ["ftp://gitlab.com", "https://ho%st", ""]) {
+      expect((await harness.use((vcs) => vcs.detectGitLabEnv(instance))).outcome).toBe("absent")
+      expect((await harness.use((vcs) => vcs.detectGitLabEnv(instance, "CI_"))).outcome).toBe(
+        "absent",
+      )
+    }
+    expect(validated).toEqual([])
+  })
+
   it("{env:{prefix}}: validates <PREFIX>GITLAB_TOKEN, never the unprefixed token", async () => {
     const validated: string[] = []
     const harness = makeHarness({
@@ -302,6 +324,15 @@ describe("VcsCredentialsLive — glab token binding in the GitLab CLI leg", () =
         "https://gitlab.com glpat-dotcom",
         "https://gitlab.com glpat-dotcom",
       ])
+    })
+
+    // Read as gitlab.com, an instance that doesn't parse got glab's gitlab.com token.
+    it(`never sends glab's token for an instance that doesn't parse (glab ${glabInstalled ? "installed" : "absent"})`, async () => {
+      const validated: string[] = []
+      const harness = harnessFor(DOTCOM, validated, glabInstalled)
+      for (const instance of ["ftp://gitlab.com", "https://ho%st", ""])
+        expect((await harness.use((vcs) => vcs.detectGitLabCli(instance))).outcome).toBe("absent")
+      expect(validated).toEqual([])
     })
   }
 
@@ -897,6 +928,32 @@ describe("VcsCredentialsLive — GitHub enterprise hosts", () => {
       const harness = makeHarness({ github })
       await harness.use((vcs) => vcs.validateDirect("github", GHES, "ghp_pat"))
       expect(validated).toEqual([{ token: "ghp_pat", host: GHES }])
+    })
+
+    // ForgeClient.ts: a host that doesn't parse fails with status 400, so a
+    // token goes only to the host its caller named. Read as gitlab.com, it
+    // went to gitlab.com.
+    it("gitlab: an instance that doesn't parse is refused with status 400, the token sent nowhere", async () => {
+      const asked: string[] = []
+      const fetchSpy = spyOn(globalThis, "fetch").mockImplementation((async (
+        input: string | URL | Request,
+      ) => {
+        asked.push(input instanceof Request ? input.url : input.toString())
+        return Response.json({ username: "tanuki" })
+      }) as typeof fetch)
+      try {
+        const harness = makeHarness({ gitlab: makeGitLabHttpClient() })
+        for (const instance of ["ftp://gitlab.corp", "https://ho%st", ""]) {
+          const result = await harness.use((vcs) =>
+            vcs.validateDirect("gitlab", instance, "glpat-pasted"),
+          )
+          expect(result).toMatchObject({ outcome: "invalid", status: 400 })
+          expect(result.error).toContain("invalid GitLab instance URL")
+        }
+        expect(asked).toEqual([])
+      } finally {
+        fetchSpy.mockRestore()
+      }
     })
   })
 

@@ -20,21 +20,13 @@ export const DEFAULT_GITLAB_BASE_URL = "https://gitlab.com"
  * Normalize a user-supplied GitLab instance URL (or bare host) into a clean
  * origin like `https://gitlab.example.com`. Tolerates a missing scheme
  * (`gitlab.example.com` → `https://gitlab.example.com`), trailing slashes, and
- * stray paths/queries. Falls back to gitlab.com for empty or unparseable input.
+ * stray paths/queries. Undefined for empty or unparseable input, never
+ * gitlab.com: reading a typo as gitlab.com would send a corporate host's token
+ * there. (No lenient variant is left; a caller that wants gitlab.com when
+ * nothing names an instance says so with DEFAULT_GITLAB_BASE_URL.)
  *
  * GitLab installed under a URL sub-path (relative URL root) is out of scope —
  * only the origin is kept.
- */
-export function normalizeGitLabBaseUrl(input?: string | null): string {
-  return tryNormalizeGitLabBaseUrl(input) ?? DEFAULT_GITLAB_BASE_URL
-}
-
-/**
- * Like normalizeGitLabBaseUrl, but returns undefined for empty or unparseable
- * input instead of the gitlab.com fallback. Security-sensitive callers (the
- * env-token host binding) must use THIS one: silently rebinding a
- * corporate host's token to gitlab.com on a typo would transmit the token
- * cross-origin.
  */
 export function tryNormalizeGitLabBaseUrl(input?: string | null): string | undefined {
   const raw = (input ?? "").trim()
@@ -61,17 +53,6 @@ export function tryNormalizeGitLabBaseUrl(input?: string | null): string | undef
 export function tryNormalizeGitLabHost(input?: string | null): string | undefined {
   const base = tryNormalizeGitLabBaseUrl(input)
   return base ? new URL(base).host : undefined
-}
-
-/**
- * Normalize a host/URL-ish instance string to a bare host (including any
- * port), falling back to the gitlab.com host. An instance parameter may be a
- * bare host OR a scheme-qualified origin — callers that must preserve a
- * manually-entered `http://` scheme keep working from normalizeGitLabBaseUrl;
- * glab-config reads, dedup keys, and user-facing copy key on the bare host.
- */
-export function normalizeGitLabHost(input?: string | null): string {
-  return new URL(normalizeGitLabBaseUrl(input)).host
 }
 
 /** Build the `/api/v4` REST base from a GitLab origin. */
