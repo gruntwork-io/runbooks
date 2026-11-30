@@ -1,6 +1,7 @@
 import { describe, it, expect, afterEach } from "bun:test"
 import { Effect, Fiber, Option } from "effect"
 import { TestClock } from "effect/testing"
+import { ERROR_TEXT_BOUNDS } from "@runbooks/core/services/ProcessSpawner"
 import { FORGE_HTTP } from "./forgeHttp.ts"
 import { GitLabHttpClientLive, makeGitLabHttpClient } from "./GitLabHttpClient.ts"
 import { GitLabClient } from "@runbooks/core/services/GitLabClient"
@@ -136,6 +137,58 @@ describe("GitLabHttpClient bounds", () => {
       message: `GitLab listed more than ${FORGE_HTTP.maxPages} pages of labels.`,
     })
     expect(pages).toBe(FORGE_HTTP.maxPages)
+  })
+
+  // Review of rebuild/main at ea085423, finding 34 (follow-up): a refused
+  // answer's body went whole, up to 8 MiB, into the error's message.
+  it("quotes a refused answer's body as ERROR_TEXT_BOUNDS keeps a failure's text", async () => {
+    const lines = Array.from({ length: 200 }, (_, i) => `${i}:${"x".repeat(5_000)}`)
+    mockFetch(() => new Response(lines.join("\n"), { status: 500 }))
+    const error = await Effect.runPromise(Effect.flip(listLabels))
+    expect(error).toMatchObject({ _tag: "GitLabApiError", status: 500 })
+    const quoted = error.message.split("\n")
+    const { headLines, tailLines, lineChars } = ERROR_TEXT_BOUNDS
+    expect(quoted).toHaveLength(headLines + 1 + tailLines)
+    expect(quoted[0]).toBe(`0:${"x".repeat(lineChars - 2)} [4002 more characters]`)
+    expect(quoted[headLines]).toBe(`[${200 - headLines - tailLines} lines left out]`)
+    expect(quoted.at(-1)).toBe(`199:${"x".repeat(lineChars - 4)} [4004 more characters]`)
+  })
+
+  // Review of rebuild/main at ea085423, finding 34 (follow-up): 100 pages of 8 MiB each.
+  it("fails a list whose pages hold more than FORGE_HTTP.maxListBytes, having read no more", async () => {
+    const page = JSON.stringify(
+      Array.from({ length: 100 }, (_, i) => ({ name: `${i}`.padEnd(75_000, "x") })),
+    )
+    const needed = Math.floor(FORGE_HTTP.maxListBytes / page.length) + 1
+    let pages = 0
+    mockFetch(() => {
+      pages++
+      return new Response(page, { headers: { "x-next-page": String(pages + 1) } })
+    })
+    const error = await Effect.runPromise(Effect.flip(listLabels))
+    expect(error).toMatchObject({
+      _tag: "GitLabApiError",
+      status: 0,
+      message: `GitLab listed more than 64 MiB of labels.`,
+    })
+    expect(pages).toBe(needed)
+  })
+
+  it("fails a list it reads pages of at once past FORGE_HTTP.maxListBytes, having read no more than it had asked for", async () => {
+    const page = JSON.stringify(
+      Array.from({ length: 100 }, (_, i) => ({ name: `${i}`.padEnd(75_000, "x") })),
+    )
+    const needed = Math.floor(FORGE_HTTP.maxListBytes / page.length) + 1
+    let pages = 0
+    mockFetch(() => {
+      pages++
+      return new Response(page, { headers: { "x-total-pages": String(FORGE_HTTP.maxPages) } })
+    })
+    const error = await Effect.runPromise(Effect.flip(listLabels))
+    expect(error).toMatchObject({ status: 0, message: "GitLab listed more than 64 MiB of labels." })
+    // The pages already asked for when the bound was passed: at most the five read at once.
+    expect(pages).toBeGreaterThanOrEqual(needed)
+    expect(pages).toBeLessThan(needed + 5)
   })
 })
 

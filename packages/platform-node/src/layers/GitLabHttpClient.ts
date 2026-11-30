@@ -185,8 +185,9 @@ const gitlabJson = <A>(
 const PAGE_CONCURRENCY = 5
 
 /**
- * Up to `maxPages` pages of a GitLab list endpoint of `what`, fetched
- * concurrently when GitLab sends `x-total-pages`. It omits that for sets
+ * Up to `maxPages` pages of a GitLab list endpoint of `what`, holding up to
+ * `FORGE_HTTP.maxListBytes` (a list with more fails, in either mode),
+ * fetched concurrently when GitLab sends `x-total-pages`. It omits that for sets
  * over 10,000 records (GitLab pagination docs), so then the loop follows
  * `x-next-page`. A list with more pages is `truncated`, or with `past:
  * "fail"` fails as soon as that is known, reading no more.
@@ -204,9 +205,11 @@ const paginate = <A>(
       past === "fail" ? http.tooManyPages(what) : Effect.succeed({ items, truncated: true })
     const sep = url.includes("?") ? "&" : "?"
     const pageOf = Schema.Array(item)
+    const counted = http.countList(what)
     const fetchPage = (page: number) =>
       gitlabSend(`${url}${sep}per_page=${perPage}&page=${page}`, token).pipe(
         Effect.flatMap(http.ok),
+        Effect.flatMap(counted),
         Effect.flatMap((answer) =>
           Effect.map(http.decode(pageOf, answer, `a page of ${what}`), (items) => ({
             answer,

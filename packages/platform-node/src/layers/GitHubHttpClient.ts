@@ -122,7 +122,10 @@ const githubJson = <A>(
 
 const PER_PAGE = 100
 
-/** Every page of a list of `what`, up to `FORGE_HTTP.maxPages`: a list with more fails. */
+/**
+ * Every page of a list of `what`, up to `FORGE_HTTP.maxPages` and
+ * `FORGE_HTTP.maxListBytes`: a list with more fails.
+ */
 const paginateAll = <A>(
   baseUrl: string,
   token: string,
@@ -132,10 +135,15 @@ const paginateAll = <A>(
   Effect.gen(function* () {
     const sep = baseUrl.includes("?") ? "&" : "?"
     const page = Schema.Array(item)
+    const counted = http.countList(what)
     const results: A[] = []
     for (let number = 1; number <= FORGE_HTTP.maxPages; number++) {
       const url = `${baseUrl}${sep}per_page=${PER_PAGE}&page=${number}`
-      const items = yield* githubJson(url, page, `a page of ${what}`, { token })
+      const items = yield* githubSend(url, { token }).pipe(
+        Effect.flatMap(http.ok),
+        Effect.flatMap(counted),
+        Effect.flatMap((answer) => http.decode(page, answer, `a page of ${what}`)),
+      )
       results.push(...items)
       if (items.length < PER_PAGE) return results
     }
