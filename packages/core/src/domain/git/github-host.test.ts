@@ -1,8 +1,6 @@
 import { describe, it, expect } from "bun:test"
 import {
-  DEFAULT_GITHUB_HOST,
   tryNormalizeGitHubHost,
-  normalizeGitHubHost,
   githubHostKind,
   isGitHubDotCom,
   isGheCloudHost,
@@ -108,20 +106,6 @@ describe("tryNormalizeGitHubHost (STRICT — never falls back to github.com)", (
     expect(tryNormalizeGitHubHost("a.com,b.com")).toBeUndefined()
     expect(tryNormalizeGitHubHost("a.com'self'")).toBeUndefined()
     expect(tryNormalizeGitHubHost("*.example.com")).toBeUndefined()
-  })
-})
-
-describe("normalizeGitHubHost (lenient, display only)", () => {
-  it("normalizes like the strict parse when it succeeds", () => {
-    expect(normalizeGitHubHost("https://GHES.example.com/o/r")).toBe("ghes.example.com")
-    expect(normalizeGitHubHost("api.acme.ghe.com")).toBe("acme.ghe.com")
-  })
-
-  it("falls back to github.com for empty or unparseable input", () => {
-    expect(normalizeGitHubHost(undefined)).toBe(DEFAULT_GITHUB_HOST)
-    expect(normalizeGitHubHost("")).toBe(DEFAULT_GITHUB_HOST)
-    expect(normalizeGitHubHost("ftp://ghes.example.com")).toBe(DEFAULT_GITHUB_HOST)
-    expect(normalizeGitHubHost("https://u:p@ghes.example.com")).toBe(DEFAULT_GITHUB_HOST)
   })
 })
 

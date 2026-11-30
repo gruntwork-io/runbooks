@@ -259,6 +259,15 @@ describe("envTokenHost — the binding rule", () => {
     expect(mayAutoSendEnvToken("https://git.corp.example", env)).toBe(true)
     expect(mayAutoSendEnvToken("git.corp.example", env, "CI_")).toBe(true)
   })
+
+  // Read as gitlab.com, a target that doesn't parse was the bound host.
+  it.each(["ftp://gitlab.com", "https://ho%st", "https://[fe80::1%eth0]", ""])(
+    "never to a target that doesn't parse (%j), not even with a token bound to gitlab.com",
+    (target) => {
+      expect(mayAutoSendEnvToken(target, {})).toBe(false)
+      expect(mayAutoSendEnvToken(target, {}, "CI_")).toBe(false)
+    },
+  )
 })
 
 describe("gitlabSessionTokenHost", () => {
@@ -857,6 +866,11 @@ describe("mayAutoSendGlabToken", () => {
     expect(await may("https://gitlab.com:8443", "gitlab.com")).toBe(false)
     // The http allowance is the stored host's, not the target's.
     expect(await may("http://git.corp.example", "gitlab.com")).toBe(false)
+  })
+
+  it("never to a target that doesn't parse, not even glab's gitlab.com token", async () => {
+    for (const target of ["ftp://gitlab.com", "https://ho%st", ""])
+      expect(await may(target, "gitlab.com")).toBe(false)
   })
 })
 
