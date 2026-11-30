@@ -349,6 +349,18 @@ gate-e2e-specs:
 gate-fixtures *folders: fetch-boilerplate
     mise x bun -- bun baseline/gate/fixtures.ts {{folders}}
 
+# Count the lines the baseline gate's toy block adds outside its folder
+# (baseline/gate/toyBlock.ts). Exits 1 if they are more than the registry's two.
+gate-toy-block-count:
+    mise x bun -- bun baseline/gate/toyBlock.ts count
+
+# Add the baseline gate's toy block to the tree, check it runs in the
+# typecheck, lint, `runbooks test`, `runbooks mcp` and the window, then take
+# it out again (baseline/gate/toyBlock.ts). It launches the app: run it
+# under xvfb, or with --no-window where e2e would take the screen.
+gate-toy-block *flags: fetch-boilerplate
+    mise x bun -- bun baseline/gate/toyBlock.ts run {{flags}}
+
 # Run docs tests (spellcheck + link check). --frozen-lockfile, like every other
 # CI install: a docs/package.json change that docs/bun.lock doesn't record (a
 # Dependabot bump edits only package.json) fails here instead of CI silently
