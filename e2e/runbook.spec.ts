@@ -78,7 +78,7 @@ test.describe("a runbook given on the command line", () => {
     )
     await expect(page.getByRole("list", { name: "Warnings" }).getByRole("listitem")).toHaveText([
       /^Line 7: .*`colour` prop/,
-      'Line 11: `awsAuthId` still works, and `envFrom` replaces it: envFrom={["fine"]} passes the same variables.',
+      'Line 11: `awsAuthId` still works, and `envFrom` replaces it: envFrom={["aws"]} passes the same variables.',
     ])
   })
 

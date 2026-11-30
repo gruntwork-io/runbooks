@@ -108,16 +108,21 @@ export function startParse(
 }
 
 /**
- * The props named `<cloud>AuthId` that `envFrom` replaces (open decision 5).
- * On a block that takes `envFrom` and has no prop of that name, each is read
- * as one more `envFrom` source, after `envFrom`'s own, with a warning.
+ * The props named `<cloud>AuthId` that `envFrom` replaces (open decision 5),
+ * each with the scope of the credential block it names
+ * (`CredentialBlock.scope`). On a block that takes `envFrom` and has no prop
+ * of that name, each is read as one more `envFrom` source, after
+ * `envFrom`'s own, with a warning. Today's app gave a run only each one's
+ * own variables, from whatever block it named, so one that names a block of
+ * another kind is a configuration error: as a source, it would give the run
+ * all of that block's.
  */
-const ENV_FROM_ALIASES: ReadonlySet<string> = new Set([
-  "awsAuthId",
-  "googleAuthId",
-  "azureAuthId",
-  "githubAuthId",
-  "gitAuthId",
+const ENV_FROM_ALIASES: ReadonlyMap<string, string> = new Map([
+  ["awsAuthId", "aws"],
+  ["googleAuthId", "google"],
+  ["azureAuthId", "azure"],
+  ["githubAuthId", "git"],
+  ["gitAuthId", "git"],
 ])
 
 /**
@@ -319,15 +324,26 @@ class Parse {
       }
     }
     const blocks = this.blocks.filter((block) => block !== undefined)
+    /** Where each *AuthId the graph refused is written: its warning would say it still works. */
+    const refused = new Set<string>()
     const edges = referenceGraph(
       blocks,
       this.references,
       this.registry,
       this.options.file,
       (code, message, span, more) => {
+        if (more.prop !== undefined && ENV_FROM_ALIASES.has(more.prop))
+          refused.add(placeOf(more.prop, span))
         this.error(code, message, span, more)
       },
     )
+    const kept = this.warnings.filter(
+      (warning) =>
+        warning.code !== "deprecatedProp" ||
+        warning.location.prop === undefined ||
+        !refused.has(placeOf(warning.location.prop, warning.location.span)),
+    )
+    this.warnings.splice(0, this.warnings.length, ...kept)
     const refusing = this.errors.find((error) => refusesRunbook(error.code))
     if (refusing !== undefined) return this.invalid(refusing)
     this.envNameConflicts(blocks, edges)
@@ -1038,6 +1054,7 @@ class Parse {
     at: Written | undefined,
     value: ReferenceValue,
     fallback: Span,
+    more: Pick<WrittenReference, "scope" | "shown"> = {},
   ): void {
     const targets = typeof value === "string" ? [value] : value
     const asWritten = idsAsWritten(at)
@@ -1049,6 +1066,7 @@ class Parse {
         targetAsWritten: asWritten.get(target) ?? target,
         source: { _tag: "Prop", prop, capability },
         span: at?.span ?? fallback,
+        ...more,
       })
     }
   }
@@ -1180,11 +1198,14 @@ class Parse {
       }
       read.push([key, prop])
       if (!asWritten.has(id.value)) asWritten.set(id.value, named)
-      // A block already named keeps its place: a second entry would make it conflict with itself.
-      if (!envFrom.includes(id.value)) {
-        envFrom.push(id.value)
-        this.refer(index, key, "env", prop, id.value, span)
-      }
+      // A block already named keeps its place, and is only checked: a second edge would make it conflict with itself.
+      const already = envFrom.includes(id.value)
+      if (!already) envFrom.push(id.value)
+      const scope = ENV_FROM_ALIASES.get(key)
+      this.refer(index, key, "env", prop, id.value, span, {
+        ...(scope === undefined ? {} : { scope }),
+        ...(already ? { shown: true } : {}),
+      })
     }
     // Each warning names the one envFrom that replaces every *AuthId of the block and its own envFrom.
     const suggestion = `envFrom={[${envFrom.map((id) => `"${asWritten.get(id) ?? id}"`).join(", ")}]}`
@@ -1349,6 +1370,10 @@ function namedBy(
   if (typeof entry !== "string") return { capability: entry.capability, ids: entry.ids(value) }
   return isReferenceValue(value) ? { capability: entry, ids: value } : undefined
 }
+
+/** A prop and where it is written, as one key. */
+const placeOf = (prop: string, span: Span): string =>
+  `${prop} ${span.start.line}:${span.start.column}`
 
 /** "a", "a and b", "a, b and c". */
 const andList = (items: ReadonlyArray<string>): string =>

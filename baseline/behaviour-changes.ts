@@ -45,9 +45,10 @@ interface Change {
 export const CHANGES: Record<BehaviourChange, Change> = {
   envFrom: {
     before: "Five *AuthId props name credentials",
-    after: "One ordered envFrom. The old props work, with a warning.",
+    after:
+      "One ordered envFrom. The old props work, with a warning, each naming only its own kind of auth block.",
     unpinned:
-      "The *AuthId props keep working, so no fixture relies on their being the only way. Fixtures that use them exercise the aliases (open decision 5). The patches use envFrom with task sources; a credential source in envFrom first gets a fixture with its block in phase 4.",
+      "The *AuthId props keep working, so no fixture relies on their being the only way. Fixtures that use them exercise the aliases (open decision 5). The patches use envFrom with task sources; a credential source in envFrom first gets a fixture with its block in phase 4. Today each *AuthId gave a run only its own variables (src/domain/exec/authEnv.ts), read from whatever block it named, so one naming another kind of block gave none. Read as an envFrom source it would give all that block's, so it is a configuration error that says to name the block in envFrom. githubAuthId names a git block, as gitAuthId does, so a GitLab sign-in's GITLAB_TOKEN reaches the run too, where today's gave only GITHUB_TOKEN and GITHUB_USER. Every *AuthId in testdata/ and docs/ names its own kind, and each githubAuthId a GitHubAuth; parse.test.ts tests the error.",
   },
   runbookEnv: {
     before: "export in bash persists",

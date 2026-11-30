@@ -2475,6 +2475,23 @@ describe("a run that names the block in envFrom", () => {
     )
   })
 
+  it("never runs a block whose *AuthId names a credential block of another kind", async () => {
+    await withCloud(
+      runbookOf(pinned, '<Run id="deploy" command="deploy" googleAuthId="cloud" />'),
+      { cloud: ready },
+      (rb) =>
+        Effect.gen(function* () {
+          yield* rb.until("cloud", "Ready")
+          expect(yield* rb.status("deploy")).toEqual({ _tag: "Misconfigured" })
+          expect(yield* rb.submit("deploy")).toEqual({
+            _tag: "Refused",
+            reason: { _tag: "Misconfigured" },
+          })
+          expect(rb.inputOf("deploy")).toBeUndefined()
+        }),
+    )
+  })
+
   it("gives the same variables to a run that names the block in an *AuthId, as today's runbooks do", async () => {
     await withCloud(
       runbookOf(pinned, '<Run id="deploy" command="deploy" awsAuthId="cloud" />'),

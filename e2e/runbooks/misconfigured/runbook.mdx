@@ -6,6 +6,8 @@ The block below sets neither `command` nor `path`.
 
 <Command id="fine" command="echo fine" colour="red" />
 
-The block below still names its source with `awsAuthId`, which `envFrom` replaces.
+The block below still names the AwsAuth block under it with `awsAuthId`, which `envFrom` replaces.
 
-<Command id="aliased" title="Aliased step" command="echo aliased" awsAuthId="fine" />
+<Command id="aliased" title="Aliased step" command="echo aliased" awsAuthId="aws" />
+
+<AwsAuth id="aws" title="Sign in to AWS" />
