@@ -6,7 +6,15 @@
  * ending.
  */
 import { afterEach, beforeEach, describe, expect, it } from "bun:test"
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import {
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs"
 import os from "node:os"
 import path from "node:path"
 import { Clock, Deferred, Effect, Redacted, Schema, Stream } from "effect"
@@ -250,6 +258,37 @@ tests:
 // ---------------------------------------------------------------------------
 
 describe("runbooks test", () => {
+  // API audit B7: a not_exists assertion passed wherever stat failed, so a
+  // path it can't read passed as gone. A link to itself can't be followed
+  // (ELOOP), for root too.
+  it("fails each path assertion on a path it can't read, not_exists too, saying why", async () => {
+    symlinkSync("loop", path.join(folder.path, "loop"))
+    const at = path.join(folder.path, "loop", "inside")
+    const types = [
+      "file_not_exists",
+      "dir_not_exists",
+      "file_exists",
+      "dir_exists",
+      "file_contains",
+    ]
+    runbook(
+      '<Note id="intro" title="About" />',
+      `version: 1\ntests:\n${types
+        .map(
+          (type) =>
+            `  - name: ${type}\n    assertions:\n      - { type: ${type}, path: "${at}"${type === "file_contains" ? ", contains: x" : ""} }\n`,
+        )
+        .join("")}`,
+    )
+    const { stdout } = await runTest(["rb", "--output", "json"])
+    const report = decodeReport(JSON.parse(stdout))
+    expect(
+      report.runbooks[0]!.tests.map((test) => [test.name, test.assertions.map((a) => a.passed)]),
+    ).toEqual(types.map((type) => [type, [false]]))
+    for (const test of report.runbooks[0]!.tests)
+      expect(test.assertions[0]!.message).toStartWith(`${at} can't be read: ELOOP`)
+  })
+
   it("runs a passing runbook's steps in order and checks their assertions", async () => {
     const dir = runbook(BUILD, BUILD_TEST)
     const { code, stdout, stderr } = await runTest(["rb", "--output", "json"])
