@@ -586,7 +586,7 @@ See the [Files workspace](/intro/files_workspace/) page for more.
 
 ### Writing to generated files
 
-Each run gets `$GENERATED_FILES`, an empty folder of its own. When the script exits 0 or 2, Runbooks copies what it left there into the session's `generated` folder, and the block lists each file it copied. On any other exit code, those files are discarded.
+Each run gets `$GENERATED_FILES`, an empty folder of its own. When the script exits 0 or 2, Runbooks copies what it left there into the session's `generated` folder, and records each file it copied. On any other exit code, those files are discarded.
 
 ```bash
 #!/bin/bash
@@ -596,7 +596,7 @@ tofu output -json > "$GENERATED_FILES/opentofu/outputs.json"
 
 - **Files and folders are copied, symbolic links aren't.** The block's logs name each link it skipped.
 - **A file can replace one already in `generated`.** If two blocks write a file with the same path, the last one to finish wins. Use unique filenames or subdirectories to avoid conflicts.
-- **A copy that fails fails the run.** So does a file whose place in `generated` leads outside it through a link there. The files copied before that stay, and the block lists them.
+- **A copy that fails fails the run.** So does a file whose place in `generated` leads outside it through a link there. The files copied before that stay, and are recorded.
 
 [Runbook tests](/authoring/testing/) count a block's copied files for `files_generated`.
 
@@ -649,6 +649,6 @@ echo "account_id=$ACCOUNT_ID" >> "$RUNBOOK_OUTPUT"
 
 Write one output per line. A name starts with a letter or underscore and contains only letters, digits and underscores. For a value with line breaks, write `name<<EOF`, then the value's lines, then `EOF` on a line of its own. Runbooks fails the run when it can't read a line, and the error names the line. It reads at most 1 MiB and 10,000 lines of the file, and 128 KiB of one value, counted in UTF-8 bytes. See [Producing outputs](/authoring/inputs-and-outputs/#producing-outputs) for the full format.
 
-After a block runs, click **View Outputs** below the log viewer to inspect its outputs. To keep a credential off screen there, write `sensitive:` before its name, as in `echo "sensitive:API_TOKEN=$TOKEN" >> "$RUNBOOK_OUTPUT"`. See [Sensitive outputs](/authoring/inputs-and-outputs/#sensitive-outputs).
+After a block runs, its outputs are listed under its log, each name with its value. To keep a credential off screen there, write `sensitive:` before its name, as in `echo "sensitive:API_TOKEN=$TOKEN" >> "$RUNBOOK_OUTPUT"`: the list then says "Hidden: it is sensitive." in place of the value. See [Sensitive outputs](/authoring/inputs-and-outputs/#sensitive-outputs).
 
 For producing outputs, consuming them in templates, dependency behavior, and complex data types, see [Block outputs](/authoring/inputs-and-outputs/#block-outputs) in Inputs and outputs.
