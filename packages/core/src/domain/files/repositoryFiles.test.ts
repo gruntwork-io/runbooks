@@ -21,6 +21,8 @@ interface Repository {
   readonly files?: Record<string, string | Uint8Array>
   /** Folders with nothing in them, by their path in the repository. */
   readonly folders?: ReadonlyArray<string>
+  /** Symbolic links, by their path in the repository, each to its target's path in it. */
+  readonly links?: Readonly<Record<string, string>>
   readonly git?: Partial<GitClientShape>
   readonly change?: (fs: FileSystemShape) => Partial<FileSystemShape>
 }
@@ -28,11 +30,14 @@ interface Repository {
 /** `effect`, against a repository at FOLDER holding `files`. */
 const against = <A, E>(
   effect: Effect.Effect<A, E, FileSystem | GitClient>,
-  { files = {}, folders = [], git = {}, change = () => ({}) }: Repository = {},
+  { files = {}, folders = [], links = {}, git = {}, change = () => ({}) }: Repository = {},
 ) => {
+  const inRepository = <V>(byPath: Readonly<Record<string, V>>, value: (v: V) => V = (v) => v) =>
+    Object.fromEntries(Object.entries(byPath).map(([at, v]) => [`${FOLDER}/${at}`, value(v)]))
   const base = testFileSystem(
-    Object.fromEntries(Object.entries(files).map(([at, content]) => [`${FOLDER}/${at}`, content])),
+    inRepository(files),
     [FOLDER, ...folders.map((at) => `${FOLDER}/${at}`)],
+    inRepository(links, (to) => `${FOLDER}/${to}`),
   )
   return Effect.runPromise(
     effect.pipe(
@@ -227,6 +232,57 @@ describe("a repository's folder", () => {
     })
     expect(outside).toBeInstanceOf(RepositoryUnreadable)
     expect(outside.message).toBe("modules leads outside the repository.")
+  })
+})
+
+describe("git's own folder, by another name", () => {
+  const FILES = {
+    "main.tf": "# main\n",
+    ".git/config": '[remote "origin"]\n\turl = https://x:tok-SECRET@example.com/r.git\n',
+    ".GIT/config": "[core]\n",
+  }
+  const FOLDERS = [".git", ".GIT", "modules"]
+  const LINKS = { gitlink: ".git", "modules/configlink": ".git/config" }
+  const given = {
+    files: FILES,
+    folders: FOLDERS,
+    links: LINKS,
+    git: { checkIgnored: () => Effect.succeed(new Set<string>()) },
+  }
+
+  // A link in the middle of a path (`gitlink/config`) is the real-git test's:
+  // this file system follows a link only where a path ends.
+  it("is no file to read: any case of .git, a link to it, a link into it", async () => {
+    for (const at of [".GIT/config", "modules/.Git/x", "gitlink", "modules/configlink"]) {
+      const file = await against(readRepositoryFile(FOLDER, at), given)
+      expect(file.content, at).toEqual({
+        _tag: "Unreadable",
+        reason: "It is git's own, which the panel doesn't show.",
+      })
+    }
+    expect((await against(readRepositoryFile(FOLDER, "main.tf"), given)).content).toEqual({
+      _tag: "Text",
+      text: "# main\n",
+    })
+  })
+
+  it("is no folder to list, and is left out of the folder that holds it in any case", async () => {
+    for (const at of [".GIT", "gitlink", "modules/.Git"]) {
+      const error = await failed(readRepositoryFolder(FOLDER, at), given)
+      expect(error.message, at).toBe(`${at} is git's own, which the panel doesn't list.`)
+    }
+    const top = await against(readRepositoryFolder(FOLDER), given)
+    expect(top.entries.map(({ name }) => name)).toEqual(["gitlink", "main.tf", "modules"])
+  })
+
+  it("is not what a name holding a NUL byte names: it names nothing", async () => {
+    const file = await against(readRepositoryFile(FOLDER, "main\0.tf"), given)
+    expect(file.content).toEqual({
+      _tag: "Unreadable",
+      reason: "It names no file: a name can't hold a NUL byte.",
+    })
+    const error = await failed(readRepositoryFolder(FOLDER, "mod\0ules"), given)
+    expect(error.message).toBe("mod\0ules names no folder: a name can't hold a NUL byte.")
   })
 })
 
