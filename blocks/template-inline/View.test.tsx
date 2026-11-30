@@ -34,6 +34,36 @@ describe("TemplateInline's view", () => {
     expect(drawn(undefined)).toContain("Trust this runbook to see this file rendered.")
   })
 
+  // Instruction mode asks for no trust: no prompt on the page offers it.
+  it("in instruction mode, before any preview, says the file renders only in a session trusted before, and draws its template as written", () => {
+    const html = renderToStaticMarkup(
+      <TemplateInlineView
+        props={{ template: "name: {{ .inputs.Name }}\nport: 80" }}
+        instructionMode
+      />,
+    )
+    expect(html).toContain(
+      "Instruction mode renders this file only in a session you trusted before. Its template, as written:",
+    )
+    expect(html).not.toContain("Trust this runbook")
+    expect(linesOf(html)).toEqual([
+      [1, "name: {{ .inputs.Name }}"],
+      [2, "port: 80"],
+    ])
+  })
+
+  it("in instruction mode, draws the file the engine rendered for a session trusted before", () => {
+    const html = renderToStaticMarkup(
+      <TemplateInlineView
+        props={{ template: "name: {{ .inputs.Name }}" }}
+        preview={decode({ _tag: "Rendered", file: "app.yaml", text: "name: edge" })}
+        instructionMode
+      />,
+    )
+    expect(linesOf(html)).toEqual([[1, "name: edge"]])
+    expect(html).not.toContain("Instruction mode renders")
+  })
+
   it("draws the file under a bar that names it, each line numbered, its text as text", () => {
     const html = drawn({
       _tag: "Rendered",

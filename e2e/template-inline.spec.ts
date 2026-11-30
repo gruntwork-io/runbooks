@@ -144,7 +144,7 @@ test.describe("TemplateInline in the window", () => {
   })
 
   // In a session never trusted, no file is drawn: the instruction gives the template.
-  test("in instruction mode, a session never trusted gives the template and its path as written", async ({
+  test("in instruction mode, a session never trusted gives each block's template as written, and asks for no trust", async ({
     launch,
   }) => {
     const { page } = await launch({ args: [PREVIEW], settings: { instructionMode: true } })
@@ -156,5 +156,15 @@ test.describe("TemplateInline in the window", () => {
     await expect(instruction.locator("pre")).toContainText("name: {{ .inputs.ServiceName }}")
     await expect(generated.locator(".template-inline")).toHaveCount(0)
     await expect(generated.getByRole("button", { name: "Generate" })).toHaveCount(0)
+    // The display says where its file renders, as no prompt on the page offers trust.
+    const shown = page.locator("#runbook-block-env")
+    await expect(shown).toContainText(
+      "Instruction mode renders this file only in a session you trusted before.",
+    )
+    await expect(shown.getByLabel("File text")).toContainText(
+      "SERVICE_NAME={{ .inputs.ServiceName }}",
+    )
+    await expect(shown).not.toContainText("Trust this runbook")
+    await expect(page.getByRole("region", { name: "Trust this runbook" })).toHaveCount(0)
   })
 })

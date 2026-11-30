@@ -107,7 +107,10 @@ The file stays inside its folder:
 
 ## Instruction mode
 
-The block shows its file as it does outside instruction mode, and says where to save it. It writes nothing. Instruction mode doesn't ask you to trust the runbook, so the file shows rendered only in a session you trusted before, outside instruction mode. In any other session, the block gives its template as written instead, with the path as written, for you to fill in and save.
+The block shows its file as it does outside instruction mode. With `generateFile`, it also says where to save the file, and writes nothing. Instruction mode doesn't ask you to trust the runbook, so the file shows rendered only in a session you trusted before, outside instruction mode. In any other session:
+
+- A block with `generateFile` gives its template as written, and the path as written, for you to fill in and save.
+- A block without it says the file renders only in a session you trusted before, and shows its template as written.
 
 ## Testing
 
@@ -116,7 +119,7 @@ A runbook's tests run Generate as a step, `- block: <id>`, and check the file wi
 ## What's different from earlier versions
 
 - **Renders after trust.** Earlier versions rendered the template as soon as the runbook opened.
-- **Instruction mode renders only a session you trusted before.** Instruction mode doesn't ask for trust, so in a new session the block gives its template unfilled. Earlier versions rendered it there with no trust.
+- **Instruction mode renders only a session you trusted before.** Instruction mode doesn't ask for trust, so in a new session the block shows its template as written. Earlier versions rendered it there with no trust.
 - **A sensitive value is `<redacted>` in the file shown.** Earlier versions showed a sensitive input in clear, and redacted a sensitive output only.
 - **A template error shows as an error.** Earlier versions showed the file with `[template error: …]` in it where a part failed.
 - **Generate is a click.** Earlier versions with `generateFile` wrote the file as the runbook opened, and again each time a value changed.
