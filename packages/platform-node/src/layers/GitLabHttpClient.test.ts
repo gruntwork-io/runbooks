@@ -666,42 +666,46 @@ describe("GitLabHttpClient — self-hosted base URL", () => {
 
   // Mirrors GitHubHttpClient's resolveHost: a base URL that was given but
   // doesn't parse is a caller error, never a reason to use gitlab.com.
-  it.each(["https://ho%st", "ftp://gitlab.corp", "https://[fe80::1%eth0]"])(
-    "refuses the unparseable base URL %s without sending the token anywhere",
-    async (baseUrl) => {
-      const urls: string[] = []
-      mockFetch((url) => {
-        urls.push(url)
-        return json({ username: "tanuki", iid: 1, web_url: "", source_branch: "b" })
-      })
+  it.each([
+    "https://ho%st",
+    "ftp://gitlab.corp",
+    "https://[fe80::1%eth0]",
+    "https://a$(id).example",
+    "https://a`id`.example",
+    "https://gitlab.corp.example@evil.example",
+  ])("refuses the unparseable base URL %s without sending the token anywhere", async (baseUrl) => {
+    const urls: string[] = []
+    mockFetch((url) => {
+      urls.push(url)
+      return json({ username: "tanuki", iid: 1, web_url: "", source_branch: "b" })
+    })
 
-      const results = await Effect.runPromise(
-        Effect.gen(function* () {
-          const client = yield* GitLabClient
-          return [
-            yield* Effect.result(client.validateToken("glpat-abc", baseUrl)),
-            yield* Effect.result(client.listLabels("glpat-abc", "g", "p", baseUrl)),
-            yield* Effect.result(
-              client.createPullRequest(
-                "glpat-abc",
-                { owner: "g", repo: "p", title: "t", baseBranch: "main", headBranch: "b" },
-                baseUrl,
-              ),
+    const results = await Effect.runPromise(
+      Effect.gen(function* () {
+        const client = yield* GitLabClient
+        return [
+          yield* Effect.result(client.validateToken("glpat-abc", baseUrl)),
+          yield* Effect.result(client.listLabels("glpat-abc", "g", "p", baseUrl)),
+          yield* Effect.result(
+            client.createPullRequest(
+              "glpat-abc",
+              { owner: "g", repo: "p", title: "t", baseBranch: "main", headBranch: "b" },
+              baseUrl,
             ),
-          ]
-        }).pipe(Effect.provide(GitLabHttpClientLive)),
-      )
+          ),
+        ]
+      }).pipe(Effect.provide(GitLabHttpClientLive)),
+    )
 
-      for (const result of results) {
-        expect(result._tag).toBe("Failure")
-        if (result._tag === "Failure") {
-          expect(result.failure).toBeInstanceOf(GitLabApiError)
-          expect(result.failure.message).toContain("invalid GitLab instance URL")
-        }
+    for (const result of results) {
+      expect(result._tag).toBe("Failure")
+      if (result._tag === "Failure") {
+        expect(result.failure).toBeInstanceOf(GitLabApiError)
+        expect(result.failure.message).toContain("invalid GitLab instance URL")
       }
-      expect(urls).toEqual([])
-    },
-  )
+    }
+    expect(urls).toEqual([])
+  })
 })
 
 describe("GitLabHttpClient — repository browser", () => {
