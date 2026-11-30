@@ -15,6 +15,7 @@ import { withInProcess } from "@runbooks/core/credential/inProcess"
 import { CredentialError } from "@runbooks/blocks-core/contract"
 import { CredentialProviders, type ProviderConfig } from "@runbooks/core/credential/provider"
 import { gitCredentialProvider } from "@runbooks/core/domain/gitAuth/live"
+import { MinPollSeconds } from "@runbooks/core/domain/gitAuth/provider"
 import { Environment } from "@runbooks/core/services/Environment"
 import { FileSystem } from "@runbooks/core/services/FileSystem"
 import { GitHubClient } from "@runbooks/core/services/GitHubClient"
@@ -159,9 +160,12 @@ const open = async (reach: Reach) => {
     settings: {},
   }
   return {
-    layer: Layer.merge(served(origin), Layer.succeed(FileSystem, files)).pipe(
-      Layer.provide(Layer.succeed(FileSystem, files)),
-    ),
+    // The stand-in answers at once, so the sign-in polls without waiting GitHub's 5 seconds.
+    layer: Layer.mergeAll(
+      served(origin),
+      Layer.succeed(FileSystem, files),
+      Layer.succeed(MinPollSeconds, 0),
+    ).pipe(Layer.provide(Layer.succeed(FileSystem, files))),
     provider: "git",
     config,
     release: async () => {},

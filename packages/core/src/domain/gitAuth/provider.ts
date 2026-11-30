@@ -18,7 +18,7 @@
  *
  * It writes no file: the token lives in memory, and signOut drops it.
  */
-import { Clock, DateTime, Duration, Effect, Option, Redacted, Ref, Stream } from "effect"
+import { Clock, Context, DateTime, Duration, Effect, Option, Redacted, Ref, Stream } from "effect"
 import { CredentialError, type Requirement } from "@runbooks/blocks-core/contract"
 import type {
   Constraints,
@@ -153,6 +153,24 @@ interface Candidate {
    */
   readonly unnamed: string
 }
+
+/**
+ * The least time between two polls of the device flow, in seconds, whatever
+ * the host asks: GitHub's own (RFC 8628's default), 5, as today's app floors
+ * it. A host that answered 0 was polled hundreds of thousands of times a
+ * second. Only a test over a stand-in that answers at once lowers it, so
+ * that it runs on the wall clock without waiting.
+ */
+export const MinPollSeconds = Context.Reference<number>("runbooks/gitAuth/MinPollSeconds", {
+  defaultValue: () => 5,
+})
+
+/**
+ * The longest a sign-in waits for its code to be entered, whatever expiry
+ * the host gives: GitHub's own, 15 minutes. The host sets it, so it is
+ * capped as the pace is floored.
+ */
+const MAX_CODE_SECONDS = 900
 
 /** The variable RUNBOOKS_GITHUB_TOKEN `runbooks test` reads first, for github.com. */
 const RUNBOOKS_GITHUB_TOKEN = "RUNBOOKS_GITHUB_TOKEN"
@@ -526,7 +544,8 @@ export const makeGitProvider =
               case "Pending":
                 return yield* poll(seconds, deadline)
               case "SlowDown":
-                return yield* poll(answer.interval ?? seconds + 5, deadline)
+                // RFC 8628 §3.5: 5 seconds slower, or the host's new interval if that is longer.
+                return yield* poll(Math.max(seconds + 5, answer.interval ?? 0), deadline)
               case "Granted":
                 return answer.token
               case "Denied":
@@ -538,9 +557,14 @@ export const makeGitProvider =
                 )
             }
           })
-        return Effect.flatMap(Clock.currentTimeMillis, (now) =>
-          poll(started.interval, now + started.expiresIn * 1000),
-        )
+        return Effect.gen(function* () {
+          const floor = yield* MinPollSeconds
+          const now = yield* Clock.currentTimeMillis
+          return yield* poll(
+            Math.max(started.interval, floor),
+            now + Math.min(started.expiresIn, MAX_CODE_SECONDS) * 1000,
+          )
+        })
       }
 
       const signIn = (
