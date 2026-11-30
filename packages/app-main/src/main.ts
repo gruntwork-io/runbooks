@@ -117,6 +117,7 @@ import {
 } from "./runbookAssets.ts"
 import { PAGE_SCHEME } from "./schemes.ts"
 import { INSECURE_SESSION_KEY, insecureSessionKeyOn, safeStorageCipher } from "./sessionCipher.ts"
+import { serveApplicationMenu } from "./system/applicationMenu.ts"
 import { appBoilerplate } from "./vendoredBoilerplate.ts"
 
 /** The repository's version, set by the build (electron.vite.app.config.ts). */
@@ -340,7 +341,17 @@ if (firstInstance)
           // and serveLaunch answers it only once the engine serves assets.
           return yield* Effect.andThen(
             Effect.andThen(
-              serveRunbookAssets,
+              Effect.andThen(
+                serveRunbookAssets,
+                // The menu entries of every package with menu items go in `entries`.
+                serveApplicationMenu({
+                  window: appWindow,
+                  later: laterLaunches,
+                  openInBrowser,
+                  log: (line) => console.error(line),
+                  entries: [],
+                }),
+              ),
               serveAgentAccess({
                 userData: app.getPath("userData"),
                 version: __RUNBOOKS_VERSION__,
