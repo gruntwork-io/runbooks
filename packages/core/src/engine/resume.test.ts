@@ -154,11 +154,14 @@ const slowCheck = {
   answered: Deferred.makeUnsafe<void>(),
 }
 
+/** The `url` of each `<Checked>` whose check started, in order. Each test that counts them empties it. */
+const checksAsked: string[] = []
+
 /**
  * A `<Clone>` whose run makes its repository's folder and gives it as
  * `path`, and which checks a resumed run (`TaskBlock.checkResumed`): the
  * folder gone from the machine's files is gone. The check of one whose
- * `url` ends in `broken.git` dies.
+ * `url` ends in `broken.git` dies. Each check says it started (`checksAsked`).
  */
 const checked = defineTask({
   ...TOY_REGISTRY.Clone,
@@ -173,6 +176,7 @@ const checked = defineTask({
     ),
   checkResumed: (p, { repository }) =>
     Effect.gen(function* () {
+      checksAsked.push(p.url)
       if (p.url.endsWith("broken.git")) return yield* Effect.die(new CheckBroke())
       if (p.url.endsWith("slow.git"))
         return yield* Deferred.await(slowCheck.release).pipe(
@@ -2600,8 +2604,8 @@ describe("retention", () => {
 
 describe("a resumed run its block checks (TaskBlock.checkResumed)", () => {
   /** A machine whose files the test changes between starts, as a person may while the app is closed. */
-  const machineWithDisk = (runbook: string) => {
-    const files = { [RUNBOOK]: runbook }
+  const machineWithDisk = (runbook: string, more: Readonly<Record<string, string>> = {}) => {
+    const files = { [RUNBOOK]: runbook, ...more }
     const disk = testFileSystem(files, ["/rb"])
     const on: Machine = {
       files,
@@ -2722,6 +2726,101 @@ describe("a resumed run its block checks (TaskBlock.checkResumed)", () => {
     )
     expect(lost.status).toEqual({ _tag: "Idle" })
     expect(lost.gone).toBeUndefined()
+  })
+
+  /** The `<Checked>` urls in `checksAsked` after a short wait, which lets in any check the step before forked, in order. */
+  const askedSoFar = Effect.andThen(
+    Effect.sleep("50 millis"),
+    Effect.sync(() => [...checksAsked]),
+  )
+
+  it("checks nothing of a session that comes back untrusted until the person trusts it, then each run once", async () => {
+    const { on, disk } = machineWithDisk(
+      [
+        '<Checked id="kept" url="https://example.com/acme/kept.git" />',
+        '<Checked id="lost" url="https://example.com/acme/lost.git" />',
+        '<Run id="deploy" command="deploy" path="deploy.sh" />',
+      ].join("\n\n"),
+      { "/rb/deploy.sh": "echo 1" },
+    )
+    const made = await start(
+      on,
+      Effect.gen(function* () {
+        const rb = yield* open
+        yield* rb.trust
+        yield* rb.run("kept")
+        yield* rb.run("lost")
+        const path = (yield* rb.block("lost")).outputs.path
+        return path?._tag === "Shown" ? path.value : ""
+      }),
+    )
+    await Effect.runPromise(disk.rm(made, { recursive: true }))
+    // A script one block names changed: the session comes back untrusted, and the checked blocks keep their runs.
+    on.files["/rb/deploy.sh"] = "echo 2"
+    checksAsked.length = 0
+    const resumed = await start(
+      on,
+      Effect.gen(function* () {
+        const rb = yield* open
+        const untrusted = {
+          trusted: rb.view.trust.trusted,
+          asked: yield* askedSoFar,
+          lost: yield* rb.block("lost"),
+        }
+        yield* rb.trust
+        yield* withdrawn(rb.view.session, "lost")
+        return { untrusted, asked: yield* askedSoFar, lost: yield* rb.block("lost") }
+      }),
+    )
+    expect(resumed.untrusted.trusted).toBe(false)
+    expect(resumed.untrusted.asked).toEqual([])
+    expect(resumed.untrusted.lost.status).toEqual({ _tag: "Done", outcome: "success" })
+    expect(resumed.untrusted.lost.gone).toBeUndefined()
+    expect([...resumed.asked].sort()).toEqual([
+      "https://example.com/acme/kept.git",
+      "https://example.com/acme/lost.git",
+    ])
+    expect(resumed.lost.status).toEqual({ _tag: "Idle" })
+    expect(resumed.lost.gone).toBeDefined()
+  })
+
+  it("checks each run once: trusting the session again checks nothing more", async () => {
+    const { on, disk } = machineWithDisk(
+      [
+        '<Checked id="kept" url="https://example.com/acme/kept.git" />',
+        '<Checked id="lost" url="https://example.com/acme/lost.git" />',
+      ].join("\n\n"),
+    )
+    const made = await start(
+      on,
+      Effect.gen(function* () {
+        const rb = yield* open
+        yield* rb.trust
+        yield* rb.run("kept")
+        yield* rb.run("lost")
+        const path = (yield* rb.block("lost")).outputs.path
+        return path?._tag === "Shown" ? path.value : ""
+      }),
+    )
+    await Effect.runPromise(disk.rm(made, { recursive: true }))
+    checksAsked.length = 0
+    const resumed = await start(
+      on,
+      Effect.gen(function* () {
+        const rb = yield* open
+        yield* withdrawn(rb.view.session, "lost")
+        const first = yield* askedSoFar
+        yield* rb.trust
+        yield* rb.trust
+        return { trusted: rb.view.trust.trusted, first, again: yield* askedSoFar }
+      }),
+    )
+    expect(resumed.trusted).toBe(true)
+    expect([...resumed.first].sort()).toEqual([
+      "https://example.com/acme/kept.git",
+      "https://example.com/acme/lost.git",
+    ])
+    expect(resumed.again).toEqual(resumed.first)
   })
 
   it("keeps a run that started, or a reset, before the check answered: the answer is about a run the block no longer has", async () => {
