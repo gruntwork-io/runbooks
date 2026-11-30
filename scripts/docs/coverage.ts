@@ -4,6 +4,10 @@
  * (`just props-tables`), and the page names each of the block's aliases.
  * The test in coverage.test.ts runs it over the registry, so a block added
  * without a page, or a prop changed without its table, fails CI.
+ *
+ * `siteProblems` holds the docs site to the same loop: it serves each
+ * block's page at the URL the site gave the block's page before, and
+ * redirects each alias's URL to its block's. site-pages.test.ts runs it.
  */
 import { Result } from "effect"
 import { isAlias, type Registry } from "@runbooks/blocks-core/registry"
@@ -15,6 +19,7 @@ import {
   propsTable,
   tableRegion,
 } from "./props-table.ts"
+import type { BlockSite } from "./site-pages.ts"
 
 /** What a tag's docs page lacks. `page` is its path under blocks/. */
 export type DocsProblem =
@@ -24,6 +29,18 @@ export type DocsProblem =
   | { readonly kind: "staleTable"; readonly tag: string; readonly page: string }
   | { readonly kind: "props"; readonly problem: PropsProblem }
   | { readonly kind: "aliasNotNamed"; readonly tag: string; readonly page: string }
+  | {
+      readonly kind: "notServed"
+      readonly tag: string
+      readonly page: string
+      readonly slug: string
+    }
+  | {
+      readonly kind: "notRedirected"
+      readonly tag: string
+      readonly slug: string
+      readonly to: string
+    }
 
 /** What a problem says to the author, and what to change. */
 export function docsMessage(problem: DocsProblem): string {
@@ -40,6 +57,10 @@ export function docsMessage(problem: DocsProblem): string {
       return problemMessage(problem.problem)
     case "aliasNotNamed":
       return `${problem.tag}: blocks/${problem.page}, its block's page, doesn't name it.`
+    case "notServed":
+      return `${problem.tag}: the docs site doesn't serve blocks/${problem.page} at /${problem.slug}/. It reads the blocks from blocks/index.ts's lines (scripts/docs/site-pages.ts).`
+    case "notRedirected":
+      return `${problem.tag}: the docs site doesn't redirect /${problem.slug}/ to its block's page, /${problem.to}/. It reads the aliases from blocks/index.ts's lines (scripts/docs/site-pages.ts).`
   }
 }
 
@@ -77,6 +98,30 @@ export function docsProblems(
       problems.push(...rows.failure.map((problem) => ({ kind: "props" as const, problem })))
     else if (region.table !== propsTable(rows.success))
       problems.push({ kind: "staleTable", tag, page })
+  }
+  return problems
+}
+
+/** Where the docs site serves a tag's page: AwsAuth's at authoring/blocks/awsauth. */
+const urlOf = (tag: string) => `authoring/blocks/${tag.toLowerCase()}`
+
+/**
+ * Each block of `registry` whose page, blocks/<folder>/docs.mdx, `site`
+ * doesn't serve at the URL the site gave it before, and each alias whose
+ * URL `site` doesn't redirect to its block's.
+ */
+export function siteProblems(registry: Registry, site: BlockSite): ReadonlyArray<DocsProblem> {
+  const problems: DocsProblem[] = []
+  for (const [tag, entry] of Object.entries(registry)) {
+    if (isAlias(entry)) {
+      const [slug, to] = [urlOf(tag), urlOf(entry.of)]
+      if (!site.redirects.some((redirect) => redirect.from === slug && redirect.to === to))
+        problems.push({ kind: "notRedirected", tag, slug, to })
+      continue
+    }
+    const [page, slug] = [`${folderOf(entry.name)}/docs.mdx`, urlOf(tag)]
+    if (!site.pages.some((served) => served.page === page && served.slug === slug))
+      problems.push({ kind: "notServed", tag, page, slug })
   }
   return problems
 }
