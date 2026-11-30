@@ -163,7 +163,7 @@ The block succeeds when every tool is found, counting an `anyOf` list as found w
 
 The check looks on the PATH it runs with: the environment Runbooks started with, the variables of the blocks it names in `envFrom`, and its own `env`. It doesn't read PATH again from your login shell when a tool is missing.
 
-A tool you install yourself, in a terminal, is found once you come back to Runbooks: each time its window comes to the front, Runbooks reads PATH again from your login shell, on macOS and Linux, and adds the folders it has and Runbooks' doesn't to the end of the PATH every script starts with. The log names the folders it added. But a block that installs a tool runs while the window stays in front. So when a block installs a tool, have it put the tool's folder on PATH in `$RUNBOOK_ENV`, and name that block in the Prerequisites block's `envFrom`:
+A tool you install yourself, in a terminal, is found once you come back to Runbooks: each time its window comes to the front, Runbooks reads PATH again from your login shell, on macOS and Linux, and adds the folders it has and Runbooks' doesn't to the end of the PATH every script starts with. The log names the folders it added. A login shell that hasn't finished within 10 seconds, or that prints more than 1 MiB, is stopped, with what its profile started, and PATH stays as it was; the log says which. But a block that installs a tool runs while the window stays in front. So when a block installs a tool, have it put the tool's folder on PATH in `$RUNBOOK_ENV`, and name that block in the Prerequisites block's `envFrom`:
 
 ````mdx
 <Command
