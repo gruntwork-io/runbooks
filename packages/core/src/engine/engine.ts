@@ -67,6 +67,7 @@ import {
   type ReadEvents,
   type ReloadFiles,
   type RenameSession,
+  type LaunchRunbook,
   type ListSavedSessions,
   type ResumeSession,
   type ResetSession,
@@ -146,6 +147,8 @@ export interface EngineShape {
   readonly renameSession: Command<typeof RenameSession, Caller>
   /** Person only. */
   readonly listSavedSessions: Command<typeof ListSavedSessions, Caller>
+  /** Person only. */
+  readonly launchRunbook: Command<typeof LaunchRunbook, Caller>
   /** Person only. */
   readonly resumeSession: Command<typeof ResumeSession, Caller>
   /** Person only. */
@@ -795,6 +798,12 @@ export class Engine extends Context.Service<Engine, EngineShape>()("@runbooks/co
                 return { _tag: "Renamed", name } as const
               }),
             )
+          }),
+
+          // Where a launch came from comes in the next commit: it opens and resumes nothing.
+          launchRunbook: Effect.fn("Engine.launchRunbook")(function* () {
+            yield* personOnly("LaunchRunbook")
+            return { _tag: "NothingToResume" } as const
           }),
 
           listSavedSessions: Effect.fn("Engine.listSavedSessions")(function* () {

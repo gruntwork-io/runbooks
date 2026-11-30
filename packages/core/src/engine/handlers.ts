@@ -98,6 +98,7 @@ const handlers = EngineProtocol.toLayer(
       TrustSession: engine.trustSession,
       RenameSession: engine.renameSession,
       ListSavedSessions: engine.listSavedSessions,
+      LaunchRunbook: engine.launchRunbook,
       ResumeSession: engine.resumeSession,
       ResetSession: engine.resetSession,
       DeleteSavedSession: engine.deleteSavedSession,

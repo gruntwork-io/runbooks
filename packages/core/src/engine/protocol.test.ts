@@ -48,6 +48,8 @@ import {
   Forbidden,
   type ForbiddenReason,
   HIDDEN_LIMITS,
+  LaunchResult,
+  LaunchRunbook,
   LIMITS,
   ListSavedSessions,
   NEVER_WAITING_CREDENTIAL_ACTIONS,
@@ -115,6 +117,7 @@ const Handlers = EngineProtocol.toLayer({
     }),
   RenameSession: unused,
   ListSavedSessions: unused,
+  LaunchRunbook: unused,
   ResumeSession: unused,
   ResetSession: unused,
   DeleteSavedSession: unused,
@@ -2095,6 +2098,38 @@ describe("engine protocol", () => {
     expect(() =>
       Schema.decodeUnknownSync(Schema.toCodecJson(ResetSession.errorSchema))(unreadable),
     ).toThrow()
+  })
+
+  it("asks what a launch opens, with a runbook or none and the folder it came from, and answers it, through JSON", () => {
+    const payload = Schema.toCodecJson(LaunchRunbook.payloadSchema)
+    for (const asked of [
+      { path: "/rb/runbook.mdx", launchedFrom: "/work/infra", watch: "notice" },
+      { launchedFrom: "/work/infra" },
+      {},
+    ] as const)
+      expect(Schema.decodeUnknownSync(payload)(JSON.parse(JSON.stringify(asked)))).toEqual(asked)
+    // A folder is an absolute path, as a runbook's is.
+    expect(() => Schema.decodeUnknownSync(payload)({ launchedFrom: "infra" })).toThrow()
+    const answered = Schema.toCodecJson(LaunchResult)
+    const invalid: LaunchResult = {
+      _tag: "Invalid",
+      errors: [
+        new ConfigError({
+          code: "syntax",
+          message: "Expected a closing tag for `<Run>`.",
+          location: {
+            file: "/rb/runbook.mdx",
+            span: { start: { line: 3, column: 1 }, end: { line: 3, column: 6 } },
+          },
+        }),
+      ],
+      warnings: [],
+    }
+    for (const answer of [{ _tag: "NothingToResume" }, invalid] as const) {
+      const wire = JSON.parse(JSON.stringify(Schema.encodeSync(answered)(answer)))
+      expect(Schema.decodeUnknownSync(answered)(wire)).toEqual(answer)
+    }
+    expect(PERSON_ONLY).toContain("LaunchRunbook")
   })
 
   it("names the finished session a new one starts in place of, through JSON", () => {

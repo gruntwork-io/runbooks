@@ -1325,6 +1325,21 @@ export const DeleteResult = Schema.Union([
 ])
 export type DeleteResult = typeof DeleteResult.Type
 
+export const LaunchResult = Schema.Union([
+  ...OpenResult.members,
+  /**
+   * A launch that names no runbook found no session to resume: none was
+   * launched from its folder, or none is saved, or the one that was has no
+   * runbook file now, or is being deleted. The window shows its welcome
+   * screen, as today's does. So it does when the sessions database can't
+   * say, which the engine's log says, rather than `SessionsUnreadable`: a
+   * launch has nothing to resume either way, and the person opens a runbook
+   * from the welcome screen as from any other.
+   */
+  Schema.TaggedStruct("NothingToResume", {}),
+])
+export type LaunchResult = typeof LaunchResult.Type
+
 export const RenameResult = Schema.Union([
   /** The session is called `name` now, as `SessionRenamed` says. */
   Schema.TaggedStruct("Renamed", { name: Schema.String }),
@@ -1882,7 +1897,9 @@ export class ResumeSession extends Rpc.make("ResumeSession", {
  * Person only. Starts a new session of the open session's runbook in its
  * place: its blocks as new, an empty folder, no trust. The session closes
  * once the new one has opened, in its watch mode, and stays saved, so the
- * person can switch back to it (`ResumeSession`).
+ * person can switch back to it (`ResumeSession`). The new one takes the
+ * folder its launch came from (`LaunchRunbook`'s `launchedFrom`), so a
+ * launch there with no runbook resumes it.
  */
 export class ResetSession extends Rpc.make("ResetSession", {
   payload: session,
@@ -1901,6 +1918,32 @@ export class DeleteSavedSession extends Rpc.make("DeleteSavedSession", {
   payload: session,
   success: DeleteResult,
   error: Schema.Union([UnknownSession, Forbidden, SessionsUnreadable]),
+}) {}
+
+/**
+ * Person only. What a launch of the app opens, for the person who launched
+ * it, in `watch` (absent, `off`).
+ *
+ * - With `path`, that runbook, as `OpenSession` opens it. The session it
+ *   opens or resumes records `launchedFrom`, the folder the person launched
+ *   the app from, or keeps the one it had when there is none (the dock, a
+ *   shortcut, the home folder, File > Open Runbook...).
+ * - Without `path`, the session most recently used of those launched from
+ *   `launchedFrom`, or of all saved sessions when there is none: resumed as
+ *   it was, or, when a run finished it, its runbook opened as `OpenSession`
+ *   opens it. One the person has open already answers its view; one an
+ *   agent has open is not the window's to take over (as `ResumeSession`'s
+ *   `SessionOpen`), so its runbook opens as `OpenSession` opens it, in
+ *   another session. `NothingToResume` when there is none to resume.
+ */
+export class LaunchRunbook extends Rpc.make("LaunchRunbook", {
+  payload: {
+    path: Schema.optionalKey(AbsolutePath),
+    launchedFrom: Schema.optionalKey(AbsolutePath),
+    watch: Schema.optionalKey(WatchMode),
+  },
+  success: LaunchResult,
+  error: Schema.Union([RunbookUnreadable, Forbidden]),
 }) {}
 
 /**
@@ -2762,6 +2805,7 @@ export const EngineProtocol = RpcGroup.make(
   ResumeSession,
   ResetSession,
   DeleteSavedSession,
+  LaunchRunbook,
   Events,
   ReadEvents,
   GetBlock,
@@ -2808,12 +2852,13 @@ export type EngineClient = RpcClient.RpcClient<EngineCommand, RpcClientError.Rpc
  * The commands only a person sends. An agent's is `Forbidden`, whatever
  * the settings say, and MCP has no tool for it: trusting a session,
  * renaming one, listing, switching to, starting over and deleting saved
- * ones, taking files a block names (which keeps its trust), answering an
- * approval, changing a setting, asking the window or main to act or
- * hearing either asked, reading the custom CA file's certificates, and the
- * Files panel's: the generated files and a repository's files, folders and
- * changes, which no read redacts, the repositories it lists, what each has
- * checked out, and which generated files the person reviewed.
+ * ones, opening what a launch of the app names, taking files a block names
+ * (which keeps its trust), answering an approval, changing a setting,
+ * asking the window or main to act or hearing either asked, reading the
+ * custom CA file's certificates, and the Files panel's: the generated
+ * files and a repository's files, folders and changes, which no read
+ * redacts, the repositories it lists, what each has checked out, and which
+ * generated files the person reviewed.
  */
 export const PERSON_ONLY = [
   "TrustSession",
@@ -2822,6 +2867,7 @@ export const PERSON_ONLY = [
   "ResumeSession",
   "ResetSession",
   "DeleteSavedSession",
+  "LaunchRunbook",
   "ReloadFiles",
   "GetGeneratedFiles",
   "ReviewGeneratedFiles",
