@@ -1,0 +1,18 @@
+# A value is text
+
+A value holding `{{ }}` is written as it is: the template gets each value
+as text, never as a template of its own.
+
+<Inputs id="form">
+```yaml
+variables:
+  - name: Name
+    type: string
+```
+</Inputs>
+
+<TemplateInline id="t" inputsId="form" outputPath="out.txt" generateFile>
+```text
+{{ .Name }}|{{ .inputs.Name }}
+```
+</TemplateInline>

@@ -1,0 +1,102 @@
+import { describe, expect, it } from "bun:test"
+import { Schema } from "effect"
+import { renderToStaticMarkup } from "react-dom/server"
+import { PreviewView } from "@runbooks/core/protocol"
+import { TemplateInlineView } from "./View.tsx"
+
+// What TemplateInline's view draws of each preview the engine sends. The
+// frame's part, the blockers' links and drawing the view in instruction
+// mode, is frame.test.tsx's; the engine's, what it renders when, is
+// block.test.ts's.
+
+const decode = Schema.decodeUnknownSync(PreviewView)
+
+/** The view of `preview`, as the engine sends it, with the frame's blockers when `blockers` is. */
+const drawn = (preview: unknown, blockers?: (by: ReadonlyArray<unknown>) => string) =>
+  renderToStaticMarkup(
+    <TemplateInlineView
+      {...(preview === undefined ? {} : { preview: decode(preview) })}
+      {...(blockers === undefined ? {} : { blockers })}
+    />,
+  )
+
+/** The text of each line the view numbers, as its number and its text. */
+const linesOf = (html: string) =>
+  Array.from(
+    html.matchAll(
+      /<span class="flex"><span aria-hidden="true"[^>]*>(\d+)<\/span><span>([^<]*)<\/span><\/span>/g,
+    ),
+    ([, number, text]) => [Number(number), text],
+  )
+
+describe("TemplateInline's view", () => {
+  it("says the file renders once the runbook is trusted, before the engine sends any preview", () => {
+    expect(drawn(undefined)).toContain("Trust this runbook to see this file rendered.")
+  })
+
+  it("draws the file under a bar that names it, each line numbered, its text as text", () => {
+    const html = drawn({
+      _tag: "Rendered",
+      file: "config/edge.yaml",
+      text: 'name: edge\nnote: <script>alert("x")</script>\n',
+    })
+    expect(html).toContain('<div class="min-w-0 truncate">config/edge.yaml</div>')
+    // As today's: the empty line after the file's last line break is numbered too.
+    expect(linesOf(html)).toEqual([
+      [1, "name: edge"],
+      [2, "note: &lt;script&gt;alert(&quot;x&quot;)&lt;/script&gt;"],
+      [3, ""],
+    ])
+    expect(html).not.toContain("<script>")
+    expect(html).not.toContain("left out")
+  })
+
+  it("numbers an empty file's one line, and widens the numbers' column with their digits", () => {
+    expect(linesOf(drawn({ _tag: "Rendered", file: "a.txt", text: "" }))).toEqual([[1, ""]])
+    const short = drawn({ _tag: "Rendered", file: "a.txt", text: "a\nb" })
+    expect(short).toContain("min-w-[1.25em]")
+    const long = drawn({ _tag: "Rendered", file: "a.txt", text: "x\n".repeat(120) })
+    expect(long).toContain("min-w-[3.25em]")
+    expect(linesOf(long)).toHaveLength(121)
+  })
+
+  it("says how much of a file too long to show it left out", () => {
+    const html = drawn({ _tag: "Rendered", file: "a.txt", text: "a", cut: 12345 })
+    expect(html).toContain(
+      "The file is too long to show whole: 12,345 characters at its end are left out.",
+    )
+  })
+
+  it("says what it waits for with the frame's blockers, and without them names each block", () => {
+    const by = [
+      { _tag: "EmptyInput", block: "app", input: "Name" },
+      { _tag: "WaitingFor", block: "account", capability: "run" },
+    ]
+    const linked = drawn(
+      { _tag: "Waiting", file: "a.txt", by },
+      (got) => `[${got.length} blockers]`,
+    )
+    expect(linked).toContain("[2 blockers]")
+    expect(linked).toContain("Waiting for template to render...")
+    const plain = drawn({ _tag: "Waiting", file: "a.txt", by })
+    expect(plain).toContain("Waiting for: app, account")
+  })
+
+  it("says a render is under way, failed with the template's error, took too long, or had too large a template", () => {
+    expect(drawn({ _tag: "Rendering", file: "a.txt" })).toContain("Rendering template...")
+    const failed = drawn({
+      _tag: "Failed",
+      file: "a.txt",
+      message: 'template: :1:3: function "nope" not defined',
+    })
+    expect(failed).toContain('role="alert"')
+    expect(failed).toContain("Error: The template could not be rendered.")
+    expect(failed).toContain("template: :1:3: function &quot;nope&quot; not defined")
+    expect(drawn({ _tag: "TookTooLong", file: "a.txt" })).toContain(
+      "Error: The template took too long to render.",
+    )
+    expect(drawn({ _tag: "TooLarge", file: "a.txt" })).toContain(
+      "Error: The template is too large to render.",
+    )
+  })
+})
