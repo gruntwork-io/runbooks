@@ -1,26 +1,8 @@
 import { Context, Effect } from "effect"
 import type { GitLabApiError } from "../errors/index.ts"
-import type { ForgeClientShape, PullRequestResult } from "./ForgeClient.ts"
+import type { ForgeClientShape, PullRequestParams, PullRequestResult } from "./ForgeClient.ts"
 
 export type GitLabTokenType = "pat" | "oauth" | "unknown"
-
-/**
- * Parameters for creating a merge request. Field names mirror GitHub's
- * CreatePRParams so the domain layer can build either from one shape:
- *   - `owner` is the project's namespace path (group, or group/subgroup).
- *   - `repo` is the project name. `owner/repo` is URL-encoded into the
- *     `:id` path segment (slashes become %2F).
- *   - `headBranch` -> GitLab `source_branch`, `baseBranch` -> `target_branch`.
- */
-export interface CreateMRParams {
-  readonly owner: string
-  readonly repo: string
-  readonly title: string
-  readonly body?: string | undefined
-  readonly baseBranch: string
-  readonly headBranch: string
-  readonly labels?: string[] | undefined
-}
 
 /** A group the user belongs to, or the user's personal namespace. */
 export interface GitLabNamespace {
@@ -57,9 +39,10 @@ export interface GitLabProjectList {
  * instance's token there.
  */
 export interface GitLabClientShape extends ForgeClientShape<GitLabApiError> {
+  /** Opens the merge request, its labels set as it opens. */
   readonly createMergeRequest: (
     token: string,
-    params: CreateMRParams,
+    params: PullRequestParams,
     host?: string,
   ) => Effect.Effect<PullRequestResult, GitLabApiError>
   /**

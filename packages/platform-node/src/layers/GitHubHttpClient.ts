@@ -480,17 +480,24 @@ export const makeGitHubHttpClient = (
             head: params.headBranch,
           }),
         })
-        return { url: data.html_url, number: data.number, branch: data.head.ref }
-      }),
-
-    addLabels: (token, owner, repo, prNumber, labels, host) =>
-      Effect.gen(function* () {
-        const API_BASE = yield* apiBaseFor(host)
-        const path = yield* repoPath(owner, repo)
-        yield* githubSend(`${API_BASE}/${path}/issues/${prNumber}/labels`, {
+        const opened = { url: data.html_url, number: data.number, branch: data.head.ref }
+        const labels = params.labels ?? []
+        if (labels.length === 0) return opened
+        // GitHub's pulls endpoint takes no labels: a pull request is labelled
+        // as its issue. It is open by now, so a refusal is part of the answer.
+        return yield* githubSend(`${API_BASE}/${path}/issues/${data.number}/labels`, {
           token,
           ...postJson({ labels }),
-        }).pipe(Effect.flatMap(http.ok))
+        }).pipe(
+          Effect.flatMap(http.ok),
+          Effect.as(opened),
+          Effect.catch((refused) =>
+            Effect.succeed({
+              ...opened,
+              labelsRefused: refused.message || `status ${refused.status}`,
+            }),
+          ),
+        )
       }),
   }
 }

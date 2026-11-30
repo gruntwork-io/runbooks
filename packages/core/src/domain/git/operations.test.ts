@@ -292,7 +292,7 @@ describe("createMergeRequest", () => {
 
   it("runs the git steps then opens the MR with labels inline (no separate add-labels call)", async () => {
     const steps: string[] = []
-    let mrLabels: string[] | undefined
+    let mrLabels: ReadonlyArray<string> | undefined
 
     const layer = makeTestLayer({
       git: {
