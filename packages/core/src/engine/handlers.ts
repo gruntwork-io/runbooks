@@ -1,6 +1,7 @@
 /**
- * The engine protocol's handlers: each command served by the `Engine`, and
- * the settings commands by the `SettingsStore`, behind the agent access
+ * The engine protocol's handlers: each command served by the `Engine`, the
+ * settings commands by the `SettingsStore`, and the window commands by a
+ * relay of the handlers' own (`windowCommands.ts`), behind the agent access
  * check (`AgentAccessMiddleware`). Every transport serves this one layer:
  * the in-process transport here, and IPC and MCP (phase 3). A transport
  * adds only `CallerMiddleware`, which says who is calling.
@@ -16,6 +17,7 @@ import {
   Forbidden,
 } from "./protocol.ts"
 import { SettingsStore } from "./settings.ts"
+import { makeWindowCommandRelay } from "../domain/system/windowCommands.ts"
 
 /** An agent's command, while the settings say agents may not drive the app, is `Forbidden`. */
 const agentAccess = Layer.effect(
@@ -42,6 +44,7 @@ const handlers = EngineProtocol.toLayer(
   Effect.gen(function* () {
     const engine = yield* Engine
     const settings = yield* SettingsStore
+    const windowCommands = yield* makeWindowCommandRelay
     return EngineProtocol.of({
       OpenSession: engine.openSession,
       CloseSession: engine.closeSession,
@@ -66,6 +69,8 @@ const handlers = EngineProtocol.toLayer(
       GetSettings: () => settings.get,
       ChangeSettings: ({ changes }) => settings.change(changes),
       WatchSettings: () => settings.watch,
+      SendWindowCommand: ({ command }) => windowCommands.send(command),
+      WatchWindowCommands: () => windowCommands.watch,
     })
   }),
 )

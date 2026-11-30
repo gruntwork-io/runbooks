@@ -482,6 +482,21 @@ const subscribed = <A, E>(
     return Effect.map(Stream.runCollect(Stream.fromQueue(queue)), (rest) => [first, ...rest])
   })
 
+/**
+ * A person's watch of window commands, as a queue, once it is open: until
+ * it hears one, it may not be yet, so this sends `find` until it does.
+ */
+const windowWatch = (person: EngineClient) =>
+  Effect.gen(function* () {
+    const watched = yield* person.WatchWindowCommands(undefined, { asQueue: true })
+    let heard = Option.none<unknown>()
+    while (Option.isNone(heard)) {
+      yield* person.SendWindowCommand({ command: "find" })
+      heard = yield* Queue.take(watched).pipe(Effect.timeoutOption(Duration.seconds(1)))
+    }
+    return watched
+  })
+
 /** Where `schema` holds a `Schema.Redacted`, as paths into its representation. */
 const redactedIn = (schema: Schema.Top): ReadonlyArray<string> => {
   const found: Array<string> = []
@@ -846,6 +861,24 @@ describe("the in-process transport", () => {
     expect(answers).toEqual([])
     const commands = rpcs.filter((rpc) => redactedIn(rpc.payloadSchema).length > 0)
     expect(commands.map((rpc) => rpc._tag)).toEqual(["ActOnCredential"])
+  })
+
+  it("relays each window command a person sends to a person's watch, in order, and refuses an agent both", async () => {
+    await withClients({ runbook: RUNBOOK_TEXT, settings: AGENTS_ALLOWED }, ({ person, agent }) =>
+      Effect.gen(function* () {
+        const watched = yield* windowWatch(person)
+        yield* person.SendWindowCommand({ command: "commandPalette" })
+        yield* person.SendWindowCommand({ command: "customCa" })
+        expect(yield* Queue.take(watched)).toEqual({ command: "commandPalette" })
+        expect(yield* Queue.take(watched)).toEqual({ command: "customCa" })
+        expect(yield* Effect.flip(agent.SendWindowCommand({ command: "find" }))).toEqual(
+          new Forbidden({ command: "SendWindowCommand", origin: "agent", reason: "personOnly" }),
+        )
+        expect(yield* Effect.flip(Stream.runCollect(agent.WatchWindowCommands()))).toEqual(
+          new Forbidden({ command: "WatchWindowCommands", origin: "agent", reason: "personOnly" }),
+        )
+      }),
+    )
   })
 
   it("lets a person answer an approval and refuses an agent", async () => {
@@ -1708,6 +1741,8 @@ describe("agent access", () => {
       GetSettings: agent.GetSettings(),
       ChangeSettings: agent.ChangeSettings({ changes: { theme: "dark" } }),
       WatchSettings: Stream.runCollect(agent.WatchSettings()),
+      SendWindowCommand: agent.SendWindowCommand({ command: "find" }),
+      WatchWindowCommands: Stream.runCollect(agent.WatchWindowCommands()),
     }
     return commands
   }
@@ -1761,9 +1796,13 @@ describe("agent access", () => {
         Effect.gen(function* () {
           const view = yield* opened(person)
           const refusedAsPersonOnly: Array<string> = []
+          const personOnly: ReadonlyArray<string> = PERSON_ONLY
           for (const [command, sent] of Object.entries(everyCommand(agent, view))) {
             const rpc = EngineProtocol.requests.get(command)
-            if (rpc === undefined || RpcSchema.isStreamSchema(rpc.successSchema)) continue
+            if (rpc === undefined) continue
+            // A stream an agent may read runs on: only a person's ends, refused.
+            if (RpcSchema.isStreamSchema(rpc.successSchema) && !personOnly.includes(command))
+              continue
             const result = yield* Effect.result(sent)
             const error: unknown = Result.isFailure(result) ? result.failure : undefined
             if (error instanceof Forbidden && error.reason === "personOnly")
@@ -1776,7 +1815,7 @@ describe("agent access", () => {
 })
 
 describe("the in-process transport's lifetime", () => {
-  it("ends every session's events, and every settings watch, when the engine closes", async () => {
+  it("ends every session's events, every settings watch and every window command watch, when the engine closes", async () => {
     await Effect.runPromise(
       Effect.gen(function* () {
         const engineScope = yield* Scope.make()
@@ -1787,11 +1826,16 @@ describe("the in-process transport's lifetime", () => {
           client.Events({ session: view.session }, { asQueue: true }),
         )
         const watching = yield* subscribed(client.WatchSettings(undefined, { asQueue: true }))
+        const commands = yield* windowWatch(client)
         yield* Scope.close(engineScope, Exit.void)
         const events = yield* recording.pipe(Effect.timeout(Duration.seconds(2)))
         expect(events.at(-1)?.event._tag).toBe("SessionClosed")
         const views = yield* watching.pipe(Effect.timeout(Duration.seconds(2)))
         expect(views.map(({ settings }) => settings.theme)).toEqual(["system"])
+        const heard = yield* Stream.runCollect(Stream.fromQueue(commands)).pipe(
+          Effect.timeout(Duration.seconds(2)),
+        )
+        expect(heard).toEqual([])
       }).pipe(Effect.scoped),
     )
   })
@@ -1828,6 +1872,8 @@ const UNUSED = {
   GetSettings: unused,
   ChangeSettings: unused,
   WatchSettings: () => Stream.die("not used in this test"),
+  SendWindowCommand: unused,
+  WatchWindowCommands: () => Stream.die("not used in this test"),
 }
 
 /** Stand-in `handlers`, served as `EngineHandlers` is, with the agent access check letting every caller through. */
