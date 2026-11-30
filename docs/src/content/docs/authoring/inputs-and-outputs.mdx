@@ -12,7 +12,7 @@ A script can also pass [environment variables](#environment-variables) to the sc
 
 ## Variables
 
-Reference a variable in templates, scripts, and block props as `{{ .inputs.VarName }}`. A block gets the values from the input providers it names with [`inputsId`](#wiring-blocks-with-inputsid). For example:
+Reference a variable in templates, in block props and in the `env` of a script block as `{{ .inputs.VarName }}`. A block gets the values from the input providers it names with [`inputsId`](#wiring-blocks-with-inputsid). For example:
 
 `````mdx
 <Inputs id="account">
@@ -33,7 +33,7 @@ variables:
 />
 `````
 
-When this block runs, Runbooks fills in `{{ .inputs.Email }}` and `{{ .inputs.AccountName }}` with the values entered in the `account` form, such as `alice@example.com` and `my-account`, and the command gets them as the environment variables `EMAIL` and `ACCOUNT_NAME`. See [Passing values as environment variables](/authoring/blocks/command/#setting-variables-with-env). A script can also reference `{{ .inputs.Email }}` itself, which inserts the value into the script's source; see [Templates in the script](/authoring/blocks/command/#values-in-the-script).
+When this block runs, Runbooks fills in `{{ .inputs.Email }}` and `{{ .inputs.AccountName }}` with the values entered in the `account` form, such as `alice@example.com` and `my-account`, and the command gets them as the environment variables `EMAIL` and `ACCOUNT_NAME`. See [Setting variables with env](/authoring/blocks/command/#setting-variables-with-env). A script runs as written: a `{{ .inputs.Email }}` in its own text stays that text. See [Values in the script](/authoring/blocks/command/#values-in-the-script).
 
 ### Boilerplate variables
 
@@ -49,7 +49,7 @@ The [Boilerplate templates](/authoring/boilerplate/) page covers the syntax, var
 
 #### Template syntax
 
-Reference inputs as `{{ .inputs.VarName }}` and outputs as `{{ .outputs.blockId.outputName }}`. In the files a `<Template>` renders, and in variable defaults that are themselves templates, every input is also available at the root of the context, so templates written for the Boilerplate CLI can keep using `{{ .VarName }}`. Everywhere else, such as Command and Check scripts, `<TemplateInline>` content and block props, `{{ .VarName }}` fails. Write `{{ .inputs.VarName }}` there.
+Reference inputs as `{{ .inputs.VarName }}` and outputs as `{{ .outputs.blockId.outputName }}`. In the files a `<Template>` renders, in `<TemplateInline>` content, and in variable defaults that are themselves templates, every input is also available at the root of the context, so templates written for the Boilerplate CLI can keep using `{{ .VarName }}`. In `env` values and block props, write `{{ .inputs.VarName }}`.
 
 <Aside type="caution">
 `inputs` and `outputs` are reserved and cannot be variable names in `boilerplate.yml`.
@@ -100,7 +100,7 @@ variables:
 <Command id="create-dir" inputsId="config" env={{ PROJECT: "{{ .inputs.ProjectName }}" }} command='mkdir "$PROJECT"' />
 `````
 
-Values reach a block only through `inputsId` or a nested `<Inputs>`. A Command or Check that references `{{ .inputs.* }}` without either shows a **Configuration Required** message in place of its button.
+Values reach a block only through `inputsId` or a nested `<Inputs>`. A Command or Check whose `env` reads a field that no form it reads has fails its run before the script starts, and the error names the variable.
 
 A block waits until every input it references has a value, and an empty field counts as no value. To let a field stay empty, give its variable a `default`, such as `default: ""`, and leave it out of `required`. The block then runs with an empty string.
 
@@ -258,7 +258,7 @@ For example, a Command whose `id` is `create-account` that outputs `account_id` 
 {{ .outputs.create_account.account_id }}
 ```
 
-This syntax works in the `env` prop and the scripts of `<Command>`, `<Check>` and `<Finish>` blocks, `<Template>` files, and `<TemplateInline>` content. In a form, a variable's `default` can use an output (see [Defaults that use other variables](/authoring/boilerplate/#defaults-that-use-other-variables)), and so can a dropdown's `options` or a multi-select's `x-options`, which list what a script output (see [Options from a block's output](/authoring/boilerplate/#options-from-a-blocks-output)).
+This syntax works in the `env` prop of `<Command>`, `<Check>` and `<Finish>` blocks, `<Template>` files, and `<TemplateInline>` content. A block can read only an output its block declares: a Command or Check lists its outputs in its `outputs` prop. In a form, a variable's `default` can use an output (see [Defaults that use other variables](/authoring/boilerplate/#defaults-that-use-other-variables)), and so can a dropdown's `options` or a multi-select's `x-options`, which list what a script output (see [Options from a block's output](/authoring/boilerplate/#options-from-a-blocks-output)).
 
 To show part of a runbook only while an output has a given value, such as the GitHub or GitLab steps after a `<GitAuth>` block, wrap it in a [`<ShowWhen>`](/authoring/blocks/showwhen/) block.
 
@@ -276,7 +276,7 @@ A prop that sets text and accepts `{{ .outputs.* }}`, such as a block's `title`,
 
 An output that doesn't exist yet counts as empty, so this title says "Pull Request" until the `git_auth` block runs. A sensitive field or output counts as `<redacted>`. Other functions, such as `hasKey`, aren't evaluated in these props, so an `{{ if }}` that uses one is shown as written.
 
-An output often holds text from outside the runbook, such as a PR title or an API response. To use one in a script, pass it with [`env`](/authoring/blocks/command/#setting-variables-with-env): the script gets the value as data, so nothing in it runs, whatever it holds.
+An output often holds text from outside the runbook, such as a PR title or an API response. To use one in a script, pass it with [`env`](/authoring/blocks/command/#setting-variables-with-env): the script gets the value as data, so the shell runs nothing in it, whatever it holds.
 
 ```mdx
 <Command
@@ -302,11 +302,9 @@ Use `fromJson` to parse JSON output values, then `range` to iterate:
 
 ### Output dependencies
 
-When a block references outputs from a block that hasn't run yet, a warning names the blocks that need to run first (click a name to scroll to that block), the Run or Generate button is disabled, and the template shows the raw `{{ }}` syntax.
+When a block references outputs from a block that isn't done, it says "Waiting for:" and names that block, with a link to it, and its Run or Generate button is disabled. Text it shows keeps the `{{ }}` of an output that isn't there yet as written.
 
-A Command or Check block's button is also disabled while the upstream block is running again. See [Run order](/authoring/blocks/command/#run-order).
-
-A Command, Check or Finish block that reads an output through its `env` prop lets you enter the value yourself instead, and then doesn't wait for the upstream block. See [Entering an output by hand](/authoring/blocks/command/#entering-an-output-by-hand). So does a form field whose default uses an output: see [Defaults that use other variables](/authoring/boilerplate/#defaults-that-use-other-variables). A field whose options come from an output waits for its block too, and shows which one.
+A Command or Check block's button is also disabled while the upstream block is running again. See [Run order](/authoring/blocks/command/#run-order). A field whose options come from an output waits for its block too.
 
 After a block runs, its outputs are listed under its log, each name with its value. A [sensitive output](#sensitive-outputs) says "Hidden: it is sensitive." in place of its value.
 
@@ -316,29 +314,27 @@ Block outputs are saved in the runbook's [session](/commands/sessions/). When th
 
 ### Outputs a block emits only sometimes
 
-Some outputs exist only some of the time. `<GitClone>` publishes `org_id` and `repo_id` only when it can look the repository up on GitHub, and a script can write an output only when it has something to report. Templates treat a missing key as an error, so a block that reads such an output waits until the output exists, which may be never.
+A script can write an output only when it has something to report. A block that reads an output waits for its block to be done, not for the output. Once that block is done without it:
 
-To read an output that may be missing, check for it with `hasKey` and read it only inside that branch:
+- A Command, Check or Finish whose `env` reads it fails its run before the script starts, and the error names the variable.
+- A `<Template>` or `<TemplateInline>` that reads it outside a `hasKey` guard fails.
+
+In a template, check for the output with `hasKey` and read it only inside that branch:
 
 ```
-{{ if hasKey .outputs.clone_repo "org_id" }}
-org_id = "{{ .outputs.clone_repo.org_id }}"
+{{ if hasKey .outputs.lookup_org "org_id" }}
+org_id = "{{ .outputs.lookup_org.org_id }}"
 {{ end }}
 ```
 
-When every reference to an output sits inside such a branch, the block waits for the upstream block to run, but not for that output. The branch is skipped when the output is missing. If the upstream block later withdraws its outputs, for example when a `<GitClone>` is reset or a `<Command>` fails, the block waits again.
-
-A guard covers only the branch it opens. A reference anywhere else makes the block wait for the output again, whether it comes after `{{ end }}`, in an `{{ else }}` branch, or in another file of the same template. These forms count as a guard:
+The branch is skipped when the output is missing. A guard covers only the branch it opens: a reference after `{{ end }}`, in an `{{ else }}` branch, or in another file of the same template reads the output unguarded. These forms count as a guard:
 
 - `{{ if hasKey .outputs.<block_id> "<output>" }}`, or `$.outputs` in place of `.outputs` inside `range` or `with`
 - `{{ if and (hasKey .outputs.<block_id> "<output>") ... }}`, which also guards the arguments of `and` that follow it
 - The `{{ else }}` branch of `{{ if not (hasKey .outputs.<block_id> "<output>") }}`
 
-Other forms aren't recognized, such as a guard on a variable (`{{ if hasKey $repo "org_id" }}`), so the block waits for the output.
-
 <Aside type="caution">
-- **The upstream block has to publish at least one output.** A `<Command>` that succeeded without writing any outputs looks the same as one that failed, so a block that reads its outputs only behind guards keeps waiting.
-- **Guards work only where the template engine renders.** That covers `<Command>` and `<Check>` scripts and their `env` values, `<Template>` files and `<TemplateInline>` content. Each `env` value is its own template, so a guard in one doesn't cover a reference in another or in the script. Props the app fills in itself can't evaluate `if`, so every output they reference is required: the `prefilled*` props of `<GitClone>` and `<GitPullRequest>`, and the `outputPath` of `<TemplateInline>`.
+Guards work only where Boilerplate renders: `<Template>` files and `<TemplateInline>` content. An `env` value can't hold `{{ if }}`, and a script's own text isn't filled, so a script block can't read an output its block may not write. Have the upstream script write the output every time, empty when it has nothing to report. Text a block shows doesn't evaluate `hasKey`: an `{{ if }}` that uses it is shown as written.
 </Aside>
 
 ### Combining inputs and outputs
