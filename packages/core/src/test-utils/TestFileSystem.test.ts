@@ -64,6 +64,49 @@ describe("the in-memory file system's watch, as chokidar's", () => {
   })
 })
 
+describe("the in-memory file system's reads, as the Node layer's", () => {
+  it("read what is there as each runs, not as it is made", async () => {
+    const fs = testFileSystem({ "/rb/old.sh": "old" }, ["/rb"])
+    const made = {
+      readFile: fs.readFile("/rb/new.sh"),
+      readFileUpTo: fs.readFileUpTo("/rb/new.sh", 10),
+      readFileBuffer: Effect.map(fs.readFileBuffer("/rb/new.sh"), String),
+      readFileRange: Effect.map(Stream.runCollect(fs.readFileRange("/rb/new.sh", 0, 1)), (chunks) =>
+        Buffer.concat(chunks).toString(),
+      ),
+      exists: fs.exists("/rb/new.sh"),
+      readdir: fs.readdir("/rb"),
+      readdirWithTypes: fs.readdirWithTypes("/rb"),
+      size: Effect.map(fs.stat("/rb/new.sh"), (stat) => stat.size),
+      isSymbolicLink: fs.isSymbolicLink("/rb/new.sh"),
+      realpath: fs.realpath("/rb/new.sh"),
+      walk: Effect.map(Stream.runCollect(fs.walk("/rb")), (entries) => entries.map((e) => e.path)),
+      copyFile: fs.copyFile("/rb/new.sh", "/rb/copy.sh"),
+    }
+    const ran = await Effect.runPromise(
+      Effect.andThen(
+        Effect.andThen(fs.writeFile("/rb/new.sh", "new"), fs.rm("/rb/old.sh")),
+        Effect.all(made),
+      ),
+    )
+    expect(ran).toEqual({
+      readFile: "new",
+      readFileUpTo: { text: "new", truncated: false },
+      readFileBuffer: "new",
+      readFileRange: "ne",
+      exists: true,
+      readdir: ["new.sh"],
+      readdirWithTypes: [{ name: "new.sh", isFile: true, isDirectory: false }],
+      size: 3,
+      isSymbolicLink: false,
+      realpath: "/rb/new.sh",
+      walk: ["/rb/new.sh"],
+      copyFile: undefined,
+    })
+    expect(await Effect.runPromise(fs.readFile("/rb/copy.sh"))).toBe("new")
+  })
+})
+
 describe("the in-memory file system's canonicalPath, as the kernel walks links", () => {
   const canonical = (links: Record<string, string>, path: string) =>
     Effect.runPromise(

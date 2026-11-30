@@ -82,6 +82,12 @@ interface Watching {
   readonly reads: Array<string>
   /** Once set, each read of `path` waits for `until`, as a slow disk's would. */
   slowRead?: { readonly path: string; readonly until: Deferred.Deferred<void> }
+  /**
+   * Once set, runs as each watch starts, before it watches, given its paths:
+   * a save it makes goes unreported, as one made while a watch scans may,
+   * and the watch says it is ready only once it ends.
+   */
+  startingWatch?: (paths: ReadonlyArray<string>) => Effect.Effect<void, unknown>
 }
 
 interface Options {
@@ -134,23 +140,26 @@ const withWatch = async <A, E>(
       })
       if (watchFailsWith !== undefined) return Stream.fail(watchFailsWith)
       return Stream.unwrap(
-        Effect.sync(() => {
-          watching.open += 1
-          return inner.watch(paths, options).pipe(
-            Stream.map((event) =>
-              onDiskCase && event.type !== "ready"
-                ? {
-                    ...event,
-                    path: path.join(
-                      path.dirname(event.path),
-                      path.basename(event.path).toUpperCase(),
-                    ),
-                  }
-                : event,
-            ),
-            Stream.ensuring(Effect.sync(() => (watching.open -= 1))),
-          )
-        }),
+        Effect.andThen(
+          Effect.orDie(Effect.suspend(() => watching.startingWatch?.(paths) ?? Effect.void)),
+          Effect.sync(() => {
+            watching.open += 1
+            return inner.watch(paths, options).pipe(
+              Stream.map((event) =>
+                onDiskCase && event.type !== "ready"
+                  ? {
+                      ...event,
+                      path: path.join(
+                        path.dirname(event.path),
+                        path.basename(event.path).toUpperCase(),
+                      ),
+                    }
+                  : event,
+              ),
+              Stream.ensuring(Effect.sync(() => (watching.open -= 1))),
+            )
+          }),
+        ),
       )
     },
   }
@@ -392,11 +401,12 @@ describe("a session's watcher", () => {
 
   /**
    * Opens the runbook in `watch` mode and at once, before the watcher's
-   * fiber has run, saves `text` at `file`, as an editor or an agent may
-   * right after opening; then gives the document, the deploy block's
-   * notice and the events, once a debounce has passed.
+   * fiber has run, saves `text` at `file` (or, with no `text`, removes it),
+   * as an editor or an agent may right after opening; then gives the
+   * document, the deploy block's notice, the reload held and the events,
+   * once a debounce has passed.
    */
-  const savedAsOpened = (watch: WatchMode, file: string, text: string) =>
+  const savedAsOpened = (watch: WatchMode, file: string, text?: string) =>
     withWatch(
       Effect.gen(function* () {
         const engine = yield* Engine
@@ -404,17 +414,19 @@ describe("a session's watcher", () => {
         const open = yield* engine.openSession({ path: RUNBOOK, watch })
         if (open._tag !== "Opened") throw new Error("The runbook did not open.")
         const { session } = open.session
-        yield* files.writeFile(file, text)
+        yield* text === undefined ? files.rm(file) : files.writeFile(file, text)
         const recording = yield* Effect.forkChild(Stream.runCollect(engine.events({ session })))
         yield* tick(DEBOUNCE)
         const document = yield* engine.getDocument({ session })
         const deploy = (yield* engine.getBlock({ session, block: blockId("deploy") })).filesOnDisk
+        const { reloadHeld } = yield* engine.getSession({ session })
         yield* engine.closeSession({ session })
         const events = yield* Fiber.join(recording)
         return {
           reloaded: document.hash !== open.session.trust.hash,
           document: JSON.stringify(document),
           deploy,
+          reloadHeld,
           logged: events.map(({ event }) => event._tag),
         }
       }),
@@ -438,6 +450,36 @@ describe("a session's watcher", () => {
     expect(result.deploy?.files).toMatchObject([{ path: "deploy.sh", change: "modified" }])
     expect(result.logged).toContain("FilesOnDiskChanged")
     expect(result.logged).not.toContain("DocumentChanged")
+  })
+
+  it("in `runbook`, says the runbook can't be read when it is removed as the session opens, before its watch is ready", async () => {
+    const { result } = await savedAsOpened("runbook", RUNBOOK)
+    expect(result.reloaded).toBe(false)
+    expect(result.reloadHeld).toEqual({
+      _tag: "Unreadable",
+      message: `There is no file at ${RUNBOOK}.`,
+    })
+    expect(result.logged).not.toContain("DocumentChanged")
+  })
+
+  it("takes a save made in a folder watched whole before that folder's watch is ready, once every watch is", async () => {
+    const scanning = Deferred.makeUnsafe<void>()
+    const { result } = await withWatch((watched) =>
+      Effect.gen(function* () {
+        // The depth-0 watch is ready; the folder's, as chokidar's may, is still scanning it.
+        watched.startingWatch = (paths) =>
+          paths.includes("/rb/templates") ? Deferred.await(scanning) : Effect.void
+        const rb = yield* opened("notice")
+        yield* rb.write("/rb/templates/b.txt", "b\n")
+        yield* tick(DEBOUNCE)
+        const scanned = (yield* rb.block("folder")).filesOnDisk
+        yield* Deferred.succeed(scanning, undefined)
+        yield* tick(DEBOUNCE)
+        return { scanned, ready: (yield* rb.block("folder")).filesOnDisk }
+      }),
+    )
+    expect(result.scanned).toBeUndefined()
+    expect(result.ready?.files).toMatchObject([{ path: "templates/b.txt", change: "created" }])
   })
 
   it("in `runbookAndFiles`, reloads on a save of the runbook reading each named file again", async () => {
@@ -503,6 +545,29 @@ describe("a session's watcher", () => {
     expect(result.added?.files).toMatchObject([{ path: "lib/added.sh", change: "modified" }])
     expect(watching.calls.slice(2)).toEqual([{ paths: ["/rb", "/rb/lib"], depth: 0 }])
     expect(result.open).toBe(1)
+  })
+
+  it("takes a save of a file a reload names made as that file is watched anew, before its watch is ready", async () => {
+    const { result } = await withWatch((watched) =>
+      Effect.gen(function* () {
+        const rb = yield* opened("runbookAndFiles")
+        // Saved after the reload read it, as its folder's watch starts: no watch reports it.
+        watched.startingWatch = (paths) =>
+          paths.includes("/rb/lib") ? rb.write("/rb/lib/added.sh", "echo added v2\n") : Effect.void
+        yield* rb.write("/rb/lib/added.sh", "echo added\n")
+        yield* rb.write(
+          RUNBOOK,
+          runbookOf(
+            '<Run id="deploy" command="deploy" path="deploy.sh" outputs={["out"]} />',
+            '<Run id="added" path="lib/added.sh" outputs={["out"]} />',
+          ),
+        )
+        yield* tick(DEBOUNCE)
+        yield* tick(DEBOUNCE)
+        return (yield* rb.block("added")).filesOnDisk
+      }),
+    )
+    expect(result?.files).toMatchObject([{ path: "lib/added.sh", change: "modified" }])
   })
 
   it("in `runbook`, watches what a reload names, and shows how each held file differs on disk", async () => {
