@@ -15,6 +15,10 @@
  *   app command), so it says why in the same error box, not in the window
  *   as today's does. The command palette's command is the palette
  *   package's, and is checked once it has it.
+ * - File > Open from URL…, Switch Session… and Rename Session…, as
+ *   today's: each opens what it names. New: Open from URL's dialog says
+ *   under its field why main can't open a link it can't parse, which
+ *   needs no network.
  * - Help > Report Issue, as today's.
  * - The updater: an unpackaged build never asks the release feed, as
  *   today's: it never reads electron-updater's autoUpdater, which main
@@ -24,11 +28,6 @@
  *   PATH, as today's (system/shellEnvironment.ts).
  * - New: a folder the profile puts on PATH after launch reaches the
  *   scripts that start after the window comes to the front again.
- *
- * Not ported yet, each for the part it waits on:
- *
- * - File > Open from URL…, Switch Session… and Rename Session…: the
- *   sessions package's actions, which their window commands run.
  *
  * Runs against the build in app-out/: `just app-build` builds it first.
  */
@@ -224,6 +223,38 @@ test.describe("the application menu", () => {
     )
     await page.getByRole("button", { name: /^Open Runbook/ }).click()
     await expectRunbook(page, "Chosen runbook")
+  })
+
+  test("File > Open from URL…, Switch Session… and Rename Session… open what they name", async ({
+    launch,
+  }, testInfo) => {
+    const dir = writeRunbook(testInfo, "menu", "# Menu runbook\n\nFor the File menu.\n")
+    const { app, page } = await launch({ args: [dir] })
+    await expectRunbook(page, "Menu runbook")
+
+    await clickMenuItem(app, ["File", "Open from URL…"])
+    const openUrl = page.getByRole("dialog", { name: "Open from URL" })
+    await expect(openUrl.getByRole("textbox")).toBeVisible()
+    // Main parses the link as a launch's source, before any clone: one it
+    // can't parse is answered with no network, under the field.
+    await openUrl.getByRole("textbox").fill("not a url")
+    await page.keyboard.press("Enter")
+    await expect(openUrl.getByRole("alert")).toContainText("unsupported URL format")
+    await page.keyboard.press("Escape")
+    await expect(openUrl).toBeHidden()
+    await expectRunbook(page, "Menu runbook")
+
+    await clickMenuItem(app, ["File", "Switch Session…"])
+    const sessions = page.getByRole("dialog", { name: "Sessions" })
+    // The open runbook's session, grouped under the runbook's path.
+    await expect(
+      sessions.getByRole("region", { name: path.join(dir, "runbook.mdx") }),
+    ).toBeVisible()
+    await page.keyboard.press("Escape")
+    await expect(sessions).toBeHidden()
+
+    await clickMenuItem(app, ["File", "Rename Session…"])
+    await expect(page.getByRole("textbox", { name: "Session name" })).toBeFocused()
   })
 
   test("Help > Report Issue opens the issue tracker in the browser", async ({ launch }) => {
