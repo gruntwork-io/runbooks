@@ -231,28 +231,28 @@ export function runbookFilesContract(name: string, subject: RunbookFilesSubject)
         expect(file.hash).not.toBe(folder.hash)
       })
 
-      it("gives a run each file's text under its path, and leaves out version control folders", async () => {
+      // Review of rebuild/main at ea085423, finding 22: leaving out every
+      // dotfile, or only `.git`, failed no test.
+      it("gives a run each file's text under its path, dotfiles too, and leaves out each version control folder", async () => {
+        const kept = {
+          "templates/.config/lint.yml": "rules: []\n",
+          "templates/.terraform-version": "1.9.0\n",
+          "templates/main.tf": 'provider "aws" {}\n',
+          "templates/modules/vars.tf": "variable x {}\n",
+        }
         const loaded = found(
           await load({
-            "templates/main.tf": 'provider "aws" {}\n',
-            "templates/modules/vars.tf": "variable x {}\n",
+            ...kept,
             "templates/.git/HEAD": "ref: refs/heads/main\n",
+            "templates/.svn/entries": "12\n",
+            "templates/modules/.hg/requires": "store\n",
           }),
         )
-        const withoutGit = found(
-          await load({
-            "templates/main.tf": 'provider "aws" {}\n',
-            "templates/modules/vars.tf": "variable x {}\n",
-          }),
-        )
+        const edited = found(await load({ ...kept, "templates/.terraform-version": "1.10.0\n" }))
 
-        expect(loaded.texts).toEqual(
-          new Map([
-            ["templates/main.tf", 'provider "aws" {}\n'],
-            ["templates/modules/vars.tf", "variable x {}\n"],
-          ]),
-        )
-        expect(loaded.hash).toBe(withoutGit.hash)
+        expect(loaded.texts).toEqual(new Map(Object.entries(kept)))
+        expect(loaded.hash).toBe(found(await load(kept)).hash)
+        expect(edited.hash).not.toBe(loaded.hash)
       })
     })
 
