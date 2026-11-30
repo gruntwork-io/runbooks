@@ -9,9 +9,14 @@
  * backdrop of its own, in Radix's portal with it, which dims and covers
  * the window. Radix closes it on Escape anywhere in the window, on a click
  * outside it, the backdrop's included, and when focus leaves it
- * (`onClose`), unless `keepOpen` holds it while a dialog over it asks
- * something. Its focus scope takes Tab from its last control to its first
- * and Shift+Tab from its first to its last.
+ * (`onClose`). A dialog that asks something over it is drawn inside it, in
+ * the React tree, so Radix counts a press in that dialog as inside this
+ * one (sessions/sessionsDialog.tsx). No caller decides on an outside
+ * click (`onInteractOutside`): Radix judges a press when `document` hears
+ * its click, after Chromium has committed the click's own React update,
+ * so a handler that reads state reads the state after the click. Its
+ * focus scope takes Tab from its last control to its first and Shift+Tab
+ * from its first to its last.
  *
  * Closed, it gives focus back to what had it as it opened, or as
  * `onFocusBack` says, unless focus went into another dialog: Radix's
@@ -29,7 +34,6 @@ const inDialog = (element: Element | null): boolean =>
 function AppModal({
   open = true,
   onClose,
-  keepOpen = false,
   backdrop,
   onFocusBack,
   children,
@@ -42,8 +46,6 @@ function AppModal({
   readonly open?: boolean
   /** Escape, a click outside it or focus leaving it closes it. */
   readonly onClose: () => void
-  /** Holds it open while a dialog over it asks something. */
-  readonly keepOpen?: boolean
   /** Its backdrop's test id. */
   readonly backdrop?: string
   /** Gives focus back, in place of focusing what had it as it opened. */
@@ -69,9 +71,6 @@ function AppModal({
       <DialogContent
         aria-modal="true"
         {...props}
-        onInteractOutside={(event) => {
-          if (keepOpen) event.preventDefault()
-        }}
         onCloseAutoFocus={(event) => {
           event.preventDefault()
           if (inDialog(document.activeElement)) return
