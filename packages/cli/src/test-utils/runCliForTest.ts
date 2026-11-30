@@ -8,7 +8,7 @@ import { mkdtempSync, rmSync } from "node:fs"
 import os from "node:os"
 import path from "node:path"
 import { Readable, Writable } from "node:stream"
-import { Console, Effect, FileSystem, Layer, Path, Stdio, Terminal } from "effect"
+import { Clock, Console, Effect, FileSystem, Layer, Path, Stdio, Terminal } from "effect"
 import { ChildProcessSpawner } from "effect/process"
 import type { Registry } from "@runbooks/blocks-core/registry"
 import { withInProcess } from "@runbooks/core/credential/inProcess"
@@ -64,6 +64,8 @@ export interface RunOptions {
    * under `runbooks mcp`, only these. None can be opened, by default.
    */
   readonly credentialProviders?: Layer.Layer<CredentialProviders, never, RunbooksFileSystem>
+  /** The clock the command and its engine read. Effect's own, by default. */
+  readonly clock?: Clock.Clock
 }
 
 export async function runCliForTest(
@@ -81,36 +83,37 @@ export async function runCliForTest(
       stderr.push(args.join(" "))
     },
   }
-  const code = await Effect.runPromise(
-    runCli(argv, {
-      registry: options.registry,
-      appVersion: "0.31.0",
-      cwd: options.cwd,
-      env: options.env ?? {},
-      interrupted: options.interrupted ?? Effect.never,
-      credentialProviders: {
-        test: withInProcess(
-          { git: faceValueGitCredentialProvider },
-          options.credentialProviders ?? NoCredentialProviders,
-        ),
-        mcp: options.credentialProviders ?? NoCredentialProviders,
-      },
-      // stdin at its end, and stdout's protocol dropped: `runbooks mcp` stops at once.
-      stdio: {
-        input: Readable.from([]),
-        output: new Writable({ write: (_chunk, _encoding, done) => done() }),
-      },
-    }).pipe(
-      Effect.provide(
-        Layer.mergeAll(
-          parserLayer,
-          options.fileSystem ?? NodeFileSystemLive,
-          // A preview gives each template as written: these runs show none.
-          makeTestBoilerplate(),
-        ),
+  const run = runCli(argv, {
+    registry: options.registry,
+    appVersion: "0.31.0",
+    cwd: options.cwd,
+    env: options.env ?? {},
+    interrupted: options.interrupted ?? Effect.never,
+    credentialProviders: {
+      test: withInProcess(
+        { git: faceValueGitCredentialProvider },
+        options.credentialProviders ?? NoCredentialProviders,
       ),
-      Effect.provideService(Console.Console, console),
+      mcp: options.credentialProviders ?? NoCredentialProviders,
+    },
+    // stdin at its end, and stdout's protocol dropped: `runbooks mcp` stops at once.
+    stdio: {
+      input: Readable.from([]),
+      output: new Writable({ write: (_chunk, _encoding, done) => done() }),
+    },
+  }).pipe(
+    Effect.provide(
+      Layer.mergeAll(
+        parserLayer,
+        options.fileSystem ?? NodeFileSystemLive,
+        // A preview gives each template as written: these runs show none.
+        makeTestBoilerplate(),
+      ),
     ),
+    Effect.provideService(Console.Console, console),
+  )
+  const code = await Effect.runPromise(
+    options.clock === undefined ? run : Effect.provideService(run, Clock.Clock, options.clock),
   )
   return { code, stdout: stdout.join("\n"), stderr: stderr.join("\n") }
 }
