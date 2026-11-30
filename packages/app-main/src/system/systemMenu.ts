@@ -14,12 +14,13 @@
  * app.tsx, find/commands.ts), so those items show the key without
  * registering it (`registerAccelerator`, which only Linux and Windows
  * read). On macOS the item keeps its key. That the key still runs once
- * there, not twice, is read from Electron v45.2.3's source, not seen on a
- * Mac: Chromium gives a Cmd key to the page first and to the main menu
- * only when the page leaves it (no preventDefault), and the window's
- * handlers call preventDefault (content/browser/renderer_host/
- * render_widget_host_impl.cc, shell/browser/api/
- * electron_api_web_contents_mac.mm `PlatformHandleKeyboardEvent`).
+ * there, not twice, is read from source, not seen on a Mac. Electron
+ * v45.2.3's `PlatformHandleKeyboardEvent` (shell/browser/api/
+ * electron_api_web_contents_mac.mm) gives the main menu only a Cmd key
+ * the page left unhandled, and the window's handlers call preventDefault.
+ * That such a key counts as handled is Chromium's, as Electron v45.2.3
+ * builds it (content/browser/renderer_host/render_widget_host_impl.cc),
+ * and is inferred: that file is not in Electron's repository.
  *
  * Only `import type` from electron, so bun tests it.
  */
