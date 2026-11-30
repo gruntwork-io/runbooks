@@ -60,7 +60,8 @@ index ebf1dad9..634bed88 100644
      }
 @@ -431,7 +433,7 @@ test.describe("Saved sessions", () => {
  
- <GitClone id="repo" source="local" hideSourceSelect prefilledRepoDir="${repo}" />
+-<GitClone id="repo" source="local" hideSourceSelect prefilledRepoDir="${repo}" />
++<GitClone id="repo" title="Clone Repository" source="local" hideSourceSelect prefilledRepoDir="${repo}" />
  
 -<Command id="where" command="echo repo={{ .outputs.repo.clone_path }}" />
 +<Command id="where" env={{ CLONE_PATH: "{{ .outputs.repo.clone_path }}" }} command='echo "repo=$CLONE_PATH"' />
