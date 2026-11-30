@@ -778,6 +778,8 @@ describe("the generated files' review marks", () => {
         }),
     })
     await screen.findByText("2 changed")
+    // The count keeps its own words beside the marks', as when none show.
+    expect(screen.getByText("3 files generated").tagName).toBe("SPAN")
     expect(described("README.md")).toBe(ADDED)
     expect(described("config")).toBe(HOLDS)
     await userEvent.click(screen.getByRole("treeitem", { name: "config" }))

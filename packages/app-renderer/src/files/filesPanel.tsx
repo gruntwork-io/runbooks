@@ -469,7 +469,8 @@ function Generated({
     <>
       <section className="files-generated" data-testid="filetree-generated">
         <p className="files-count">
-          {countText(generated.files.length)}
+          {/* Its own element: the count's words stay whole beside the marks'. */}
+          <span className="files-count-text">{countText(generated.files.length)}</span>
           {marks.size > 0 ? (
             <>
               <span aria-hidden> · </span>
