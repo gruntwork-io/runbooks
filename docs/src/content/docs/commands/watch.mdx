@@ -46,6 +46,7 @@ For a remote runbook, Runbooks watches the local copy it downloaded. It does not
 - It does not watch subdirectories, such as cloned repositories or generated output.
 - It reacts only to write and create events for the runbook file. Changes to other files in the directory are ignored.
 - It waits 300ms after the last event, so an editor that saves a file several times triggers one reload.
+- Once its watch is ready, it reads the runbook and the files its blocks name again, and takes any that changed while the watch was starting as a save, so a save made just as the runbook opens isn't lost.
 - Script files that blocks run are watched separately, with or without `--watch`. A change to one never reloads the runbook: its block shows the "Script changed" notice.
 
 ### Reloading

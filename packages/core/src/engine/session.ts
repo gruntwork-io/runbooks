@@ -1495,12 +1495,14 @@ export const makeSession = Effect.fnUntraced(function* (options: {
   readonly agents: Effect.Effect<{ readonly access: boolean; readonly confirm: boolean }>
   /**
    * What watches the runbook and the files it names on disk, given the
-   * session and what it holds at each named path now. It runs in the
-   * session's scope: closing the session ends it.
+   * session, what it holds at each named path now, and the runbook's text
+   * it holds now. It runs in the session's scope: closing the session ends
+   * it.
    */
   readonly watch?: (
     session: Session,
     files: () => ReadonlyMap<RunbookPath, FileFact>,
+    source: () => string,
   ) => Effect.Effect<void>
 }) {
   const { id, roots, baseEnvironment, saver, registry, appVersion } = options
@@ -4301,7 +4303,11 @@ export const makeSession = Effect.fnUntraced(function* (options: {
   yield* Effect.forkIn(Effect.forever(Effect.andThen(PubSub.take(wake), letThrough)), scope)
   if (options.watch !== undefined)
     yield* Effect.forkIn(
-      options.watch(session, () => heldFiles),
+      options.watch(
+        session,
+        () => heldFiles,
+        () => source,
+      ),
       scope,
     )
   return session

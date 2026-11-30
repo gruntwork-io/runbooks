@@ -385,9 +385,59 @@ describe("a session's watcher", () => {
     expect(result.deploy?.files).toMatchObject([{ path: "deploy.sh", change: "modified" }])
     expect(result.nested?.files).toMatchObject([{ path: "scripts/nested.sh" }])
     expect(result.logged.filter((tag) => tag === "DocumentChanged")).toHaveLength(1)
-    // Opened, and reloaded once; and watched once, as the reload names what it did.
-    expect(watching.runbookReads).toBe(2)
+    // Opened, read once its watch was ready, and reloaded once; and watched once, as the reload names what it did.
+    expect(watching.runbookReads).toBe(3)
     expect(watching.calls).toHaveLength(2)
+  })
+
+  /**
+   * Opens the runbook in `watch` mode and at once, before the watcher's
+   * fiber has run, saves `text` at `file`, as an editor or an agent may
+   * right after opening; then gives the document, the deploy block's
+   * notice and the events, once a debounce has passed.
+   */
+  const savedAsOpened = (watch: WatchMode, file: string, text: string) =>
+    withWatch(
+      Effect.gen(function* () {
+        const engine = yield* Engine
+        const files = yield* FileSystem
+        const open = yield* engine.openSession({ path: RUNBOOK, watch })
+        if (open._tag !== "Opened") throw new Error("The runbook did not open.")
+        const { session } = open.session
+        yield* files.writeFile(file, text)
+        const recording = yield* Effect.forkChild(Stream.runCollect(engine.events({ session })))
+        yield* tick(DEBOUNCE)
+        const document = yield* engine.getDocument({ session })
+        const deploy = (yield* engine.getBlock({ session, block: blockId("deploy") })).filesOnDisk
+        yield* engine.closeSession({ session })
+        const events = yield* Fiber.join(recording)
+        return {
+          reloaded: document.hash !== open.session.trust.hash,
+          document: JSON.stringify(document),
+          deploy,
+          logged: events.map(({ event }) => event._tag),
+        }
+      }),
+    )
+
+  it("in `runbook`, reloads a save of the runbook made as the session opens, before its watch is ready", async () => {
+    const { result, watching } = await savedAsOpened(
+      "runbook",
+      RUNBOOK,
+      `${RUNBOOK_TEXT}\n\nSaved at once.`,
+    )
+    expect(result.reloaded).toBe(true)
+    expect(result.document).toContain("Saved at once.")
+    expect(result.logged.filter((tag) => tag === "DocumentChanged")).toHaveLength(1)
+    // Opened, read once its watch was ready, which found the save, and reloaded.
+    expect(watching.runbookReads).toBe(3)
+  })
+
+  it("in `notice`, shows a named file saved as the session opens, before its watch is ready", async () => {
+    const { result } = await savedAsOpened("notice", "/rb/deploy.sh", "echo deploy v2\n")
+    expect(result.deploy?.files).toMatchObject([{ path: "deploy.sh", change: "modified" }])
+    expect(result.logged).toContain("FilesOnDiskChanged")
+    expect(result.logged).not.toContain("DocumentChanged")
   })
 
   it("in `runbookAndFiles`, reloads on a save of the runbook reading each named file again", async () => {
@@ -411,7 +461,8 @@ describe("a session's watcher", () => {
     expect(result.deploy).toBeUndefined()
     expect(result.nested?.files).toMatchObject([{ path: "scripts/nested.sh" }])
     expect(result.logged.filter((tag) => tag === "DocumentChanged")).toHaveLength(1)
-    expect(watching.runbookReads).toBe(2)
+    // Opened, read once its watch was ready, and reloaded once.
+    expect(watching.runbookReads).toBe(3)
   })
 
   it("shows a named file saved with a runbook the session refuses, and holds the runbook back", async () => {
@@ -641,10 +692,11 @@ describe("a session's watcher", () => {
     expect(result).toBe(true)
   })
 
-  it("reads again only the files saved since it last read", async () => {
+  it("reads every named file again once its watch is ready, then only the files saved since it last read", async () => {
     const { watching } = await withWatch(
       Effect.gen(function* () {
         const rb = yield* opened("notice")
+        yield* tick(DEBOUNCE)
         yield* rb.write("/rb/deploy.sh", "echo deploy v2\n")
         yield* tick(DEBOUNCE)
         yield* rb.write("/rb/scripts/nested.sh", "echo nested v2\n")
@@ -653,6 +705,10 @@ describe("a session's watcher", () => {
     )
     expect(watching.reads).toEqual([
       // To open the runbook.
+      "/rb/deploy.sh",
+      "/rb/scripts/nested.sh",
+      "/rb/templates/a.txt",
+      // Once its watch was ready, for a save made before.
       "/rb/deploy.sh",
       "/rb/scripts/nested.sh",
       "/rb/templates/a.txt",
