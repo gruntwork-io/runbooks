@@ -5,7 +5,7 @@
  * real symbolic link run against the real filesystem in platform-node.
  */
 import { describe, expect, it } from "bun:test"
-import { Effect, Layer, Option, Schema } from "effect"
+import { Deferred, Effect, Layer, Option, Schema } from "effect"
 import { BlockId, PathOutsideRoot, type Root } from "@runbooks/blocks-core/contract"
 import type { BlockStatus } from "@runbooks/blocks-core/status"
 import { type UseRootsSession, withRootsSession } from "../test-utils/rootSessions.ts"
@@ -314,6 +314,44 @@ describe("a clone's target", () => {
           yield* engine.resetBlock(clone)
           expect(yield* engine.getRepositories({ session })).toEqual([])
           expect(yield* Effect.flip(engine.getRepositoryChanges(clone))).toMatchObject(noRepository)
+        }),
+    )
+  })
+
+  it("is no repository of the session's while its run is running, though its folder is resolved", async () => {
+    const started = Deferred.makeUnsafe<void>()
+    const release = Deferred.makeUnsafe<void>()
+    await withRootsSession(
+      {
+        file: RUNBOOK,
+        workingFolders: "/work",
+        fileSystem: makeTestFileSystem({
+          [RUNBOOK]: '<Clone id="clone" label="clone" localPath="infra" />',
+        }),
+        git: { status: () => Effect.die("no repository to read while it runs") },
+        cloning: Effect.andThen(Deferred.succeed(started, undefined), Deferred.await(release)),
+      },
+      (rb) =>
+        Effect.gen(function* () {
+          const engine = yield* Engine
+          const [opened] = yield* engine.listSessions
+          if (opened === undefined) return yield* Effect.die("The session is not open.")
+          const { session } = opened
+          const clone = { session, block: blockId("clone") }
+          yield* engine.runBlock(clone)
+          // The run has resolved its repository's folder, and holds.
+          yield* Deferred.await(started)
+          expect((yield* engine.getBlock(clone)).status?._tag).toBe("Running")
+          expect(yield* engine.getRepositories({ session })).toEqual([])
+          expect(yield* Effect.flip(engine.getRepositoryChanges(clone))).toMatchObject({
+            _tag: "NoRepository",
+            block: "clone",
+          })
+          yield* Deferred.succeed(release, undefined)
+          yield* engine.waitForBlock({ ...clone, timeoutMillis: 5000 })
+          expect(yield* engine.getRepositories({ session })).toEqual([
+            { block: blockId("clone"), folder: `${rb.working}/infra` },
+          ])
         }),
     )
   })

@@ -24,7 +24,7 @@ const blockId = Schema.decodeSync(BlockId)
 /** The input of each block's latest run, by its label. */
 type Seen = Map<string, TaskInput<string>>
 
-const rootsRegistry = (seen: Seen) => {
+const rootsRegistry = (seen: Seen, cloning: Effect.Effect<void>) => {
   const note = (label: string) => (input: TaskInput<string>) =>
     Stream.fromEffectDrain(Effect.sync(() => seen.set(label, input)))
   return {
@@ -71,7 +71,7 @@ const rootsRegistry = (seen: Seen) => {
         return { target: { root: "working", path: typeof localPath === "string" ? localPath : "" } }
       },
       repository: "target",
-      run: (p, input) => note(p.label)(input),
+      run: (p, input) => Stream.concat(Stream.fromEffectDrain(cloning), note(p.label)(input)),
       instruction: () => [],
       plugins: [],
     }),
@@ -112,6 +112,8 @@ export const withRootsSession = <A, E>(
     readonly fileSystem: Layer.Layer<FileSystem>
     /** What git says of a repository, where a test asks it. */
     readonly git?: Partial<GitClientShape>
+    /** What each `Clone` run does before it ends, to hold it running: nothing unless given. */
+    readonly cloning?: Effect.Effect<void>
   },
   use: UseRootsSession<A, E>,
 ): Promise<A> => {
@@ -131,7 +133,7 @@ export const withRootsSession = <A, E>(
     }).pipe(
       Effect.provide(
         Engine.layer({
-          registry: rootsRegistry(seen),
+          registry: rootsRegistry(seen, setup.cloning ?? Effect.void),
           appVersion: "0.31.0",
           workingFolders: setup.workingFolders,
           stateFolders: "/state",
