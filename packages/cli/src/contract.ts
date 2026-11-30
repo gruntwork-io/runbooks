@@ -322,7 +322,10 @@ export type TestCaseReport = typeof TestCaseReport.Type
 export const RunbookTestReport = Schema.Struct({
   path: Schema.String,
   durationMillis: Millis,
-  /** A runbook with configuration errors fails every test before any block runs. */
+  /**
+   * A runbook that does not open, for an error that refuses it, fails every
+   * test before any block runs. An error in one block stops only that block.
+   */
   errors: Schema.Array(ConfigError),
   warnings: Schema.Array(ConfigWarning),
   /**
