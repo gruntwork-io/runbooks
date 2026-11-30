@@ -749,8 +749,30 @@ export const SessionSummary = Schema.Struct({
   path: Schema.String,
   title: Schema.optionalKey(Schema.String),
   blocks: Schema.Int,
+  /** Who sent the `OpenSession` that opened it, as its transport says (`Caller`). */
+  openedBy: Origin,
 })
 export type SessionSummary = typeof SessionSummary.Type
+
+/**
+ * The session the window shows, of `sessions` as `ListSessions` lists
+ * them (in the order they were opened): the last one a person opened, or
+ * undefined when a person opened none. An agent's sessions are the
+ * agent's: the window doesn't show them, and closing or replacing the
+ * shown runbook leaves them open. Today's app had no agent tool that opens
+ * a runbook, so its window always showed the person's runbook; this keeps
+ * that. Main's Close Runbook and in-place open, and the window's page,
+ * each ask it, so they agree on one session.
+ */
+export const shownSession = (
+  sessions: ReadonlyArray<SessionSummary>,
+): SessionSummary | undefined => {
+  for (let index = sessions.length - 1; index >= 0; index--) {
+    const session = sessions[index]!
+    if (session.openedBy === "person") return session
+  }
+  return undefined
+}
 
 /**
  * Why part of a saved session was not restored. Each block a problem names
@@ -836,7 +858,8 @@ export const Unwatched = Schema.Struct({ message: Schema.String })
 export type Unwatched = typeof Unwatched.Type
 
 export const SessionView = Schema.Struct({
-  ...SessionSummary.fields,
+  // Who opened it is the list's to say, not the view's.
+  ...Struct.omit(SessionSummary.fields, ["openedBy"]),
   /**
    * The last event this view reflects, for a client to pass `Events` as
    * `after`: it then gets every change after the view and none it holds.

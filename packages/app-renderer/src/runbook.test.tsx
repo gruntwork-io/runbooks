@@ -25,6 +25,7 @@ const session = Schema.decodeUnknownSync(SessionSummary)({
   name: "demo",
   path: RUNBOOK,
   blocks: 0,
+  openedBy: "person",
 })
 
 const document = (fields: Record<string, unknown>) =>
