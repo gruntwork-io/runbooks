@@ -24,26 +24,47 @@ import {
   detectConfigHosts,
   mayAutoSendGlabToken,
 } from "../gitlab/auth.ts"
+import { redactSecrets } from "../vcs/redact.ts"
 import { type GitAuthServices, makeGitProvider, type TokenCheck } from "./provider.ts"
 import { type GitProvider, PROVIDER_LABELS } from "./request.ts"
 
-/** What a host's refusal means for the block: a kind it branches on, and words for the person. */
+/** The most of an error's own words a message quotes: a host's answer can be a whole page. */
+const MAX_QUOTED = 200
+
+/**
+ * An error's own words, fit to show the person. A client's error carries
+ * the host's answer as it came, and a host can echo the token it was sent
+ * (fetch, too, quotes a header it refuses), so words that hold `secret`
+ * are not shown at all. Other tokens' shapes are redacted, and the rest
+ * is put on one line and cut to MAX_QUOTED, after the whole was scanned.
+ */
+const quoted = (message: string, secret: string | undefined): string => {
+  if (secret !== undefined && secret !== "" && message.includes(secret))
+    return "(what it said held a secret the app sent it, so the app does not show it)"
+  const line = redactSecrets(message).replace(/\s+/g, " ").trim()
+  return line.length > MAX_QUOTED ? `${line.slice(0, MAX_QUOTED)}…` : line
+}
+
+/**
+ * What a host's refusal means for the block: a kind it branches on, and
+ * words for the person, quoting the error only as `quoted` lets it.
+ * `secret` is what the call sent the host: the token checked, or the
+ * device code polled with.
+ */
 const refusalOf =
-  (provider: GitProvider, host: string) =>
+  (provider: GitProvider, host: string, secret?: string) =>
   (error: GitHubApiError | GitLabApiError): CredentialError => {
     const at = `${PROVIDER_LABELS[provider]} at ${host}`
+    const said = quoted(error.message, secret)
     if (error.kind === "tls" || error.kind === "server-cert")
-      return new CredentialError({ kind: "tlsError", message: `${at}: ${error.message}` })
+      return new CredentialError({ kind: "tlsError", message: `${at}: ${said}` })
     if (error.kind === "network" || error.status === 0 || error.status >= 500)
-      return new CredentialError({
-        kind: "network",
-        message: `${at} did not answer: ${error.message}`,
-      })
+      return new CredentialError({ kind: "network", message: `${at} did not answer: ${said}` })
     if (error.status === 401 || error.status === 403)
       return new CredentialError({ kind: "accessDenied", message: `${at} refused the token.` })
     if (error.status === 400)
-      return new CredentialError({ kind: "invalidParams", message: error.message })
-    return new CredentialError({ kind: "internal", message: `${at}: ${error.message}` })
+      return new CredentialError({ kind: "invalidParams", message: `${at}: ${said}` })
+    return new CredentialError({ kind: "internal", message: `${at}: ${said}` })
   }
 
 /** An ISO time a client gave, as the identity's expiry. */
@@ -92,10 +113,16 @@ export const gitCredentialProvider: Effect.Effect<
       provider === "github"
         ? github
             .validateToken(Redacted.value(token), host)
-            .pipe(Effect.map(checked), Effect.mapError(refusalOf(provider, host)))
+            .pipe(
+              Effect.map(checked),
+              Effect.mapError(refusalOf(provider, host, Redacted.value(token))),
+            )
         : gitlab
             .validateToken(Redacted.value(token), host)
-            .pipe(Effect.map(checked), Effect.mapError(refusalOf(provider, host))),
+            .pipe(
+              Effect.map(checked),
+              Effect.mapError(refusalOf(provider, host, Redacted.value(token))),
+            ),
     deviceFlow: Option.some({
       start: (clientId, scopes, host) =>
         github
@@ -104,7 +131,7 @@ export const gitCredentialProvider: Effect.Effect<
       poll: (clientId, deviceCode, host) =>
         github
           .pollOAuthToken(clientId, deviceCode, host)
-          .pipe(Effect.mapError(refusalOf("github", host))),
+          .pipe(Effect.mapError(refusalOf("github", host, deviceCode))),
     }),
     cliToken: (provider, host, environment) =>
       (provider === "github"

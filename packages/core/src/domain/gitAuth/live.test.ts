@@ -9,6 +9,7 @@ import { GitLabClient, type GitLabClientShape } from "../../services/GitLabClien
 import { testFileSystem } from "../../test-utils/TestFileSystem.ts"
 import { makeRecordingSpawner } from "../../test-utils/TestSpawner.ts"
 import { gitCredentialProvider } from "./live.ts"
+import { MinPollSeconds } from "./provider.ts"
 
 // The app's git provider over clients of the test's own: what each host's
 // answer means for the block, and that gh runs with the provider's
@@ -65,7 +66,17 @@ const opened = (
   )
 
 /** The kind a token sign-in at `provider`'s default host ends with. */
-const signInKind = async (
+const signInKind = async (provider: Awaited<ReturnType<typeof opened>>, at: "github" | "gitlab") =>
+  Option.match(await signInError(provider, at), {
+    onNone: () => "succeeded",
+    onSome: (error) => error.kind,
+  })
+
+/** The token every sign-in here gives. */
+const TOKEN = "fake-token-0001"
+
+/** The error a token sign-in at `provider`'s default host ends with, if any. */
+const signInError = async (
   provider: Awaited<ReturnType<typeof opened>>,
   at: "github" | "gitlab",
 ) => {
@@ -74,13 +85,13 @@ const signInKind = async (
       Stream.runDrain(
         provider.signIn(
           "pat",
-          { token: Redacted.make("fake-token-0001") },
+          { token: Redacted.make(TOKEN) },
           { pins: { provider: at }, requirements: [] },
         ),
       ),
     ),
   )
-  return result._tag === "Failure" ? result.failure.kind : "succeeded"
+  return result._tag === "Failure" ? Option.some(result.failure) : Option.none()
 }
 
 describe("the app's git provider", () => {
@@ -106,6 +117,78 @@ describe("the app's git provider", () => {
       gitlab: gitlab(Effect.fail(new GitLabApiError({ status: 401, message: "401 Unauthorized" }))),
     })
     expect(await signInKind(gitlabRefused, "gitlab")).toBe("accessDenied")
+  })
+
+  it("shows no host's answer that echoes the token, redacts other tokens in one, and cuts a long one", async () => {
+    // The clients put the host's answer, as it came, in the error's message.
+    const answering = (status: number, kind?: "tls") => (body: (token: string) => string) => ({
+      github: {
+        validateToken: (token: string) =>
+          Effect.fail(new GitHubApiError({ status, message: body(token), ...(kind && { kind }) })),
+      } as unknown as GitHubClientShape,
+      gitlab: {
+        validateToken: (token: string) =>
+          Effect.fail(new GitLabApiError({ status, message: body(token) })),
+      } as unknown as GitLabClientShape,
+    })
+    const echo = (token: string) => `{"message":"no such token: ${token}"}`
+    const messages: Array<string> = []
+    for (const answer of [answering(400), answering(404), answering(502), answering(0, "tls")])
+      for (const at of ["github", "gitlab"] as const) {
+        const error = await signInError(await opened(answer(echo)), at)
+        messages.push(Option.getOrThrow(error).message)
+      }
+    expect(messages).toHaveLength(8)
+    for (const message of messages) {
+      expect(message).not.toContain(TOKEN)
+      expect(message).toContain("held a secret the app sent it, so the app does not show it")
+    }
+    const other = "glpat-abcdefghijklmnopqrstu"
+    const [redacted, long, plain] = await Promise.all(
+      [
+        () => `the token ${other} is someone else's`,
+        () => `<html>\n${"x".repeat(5000)}</html>`,
+        () => "404 Project Not Found",
+      ].map(async (body) =>
+        Option.getOrThrow(await signInError(await opened(answering(404)(body)), "gitlab")),
+      ),
+    )
+    expect(redacted?.message).toBe(
+      "GitLab at https://gitlab.com: the token [REDACTED] is someone else's",
+    )
+    expect(long?.message.length).toBeLessThan(300)
+    expect(long?.message).not.toContain("\n")
+    expect(plain?.message).toBe("GitLab at https://gitlab.com: 404 Project Not Found")
+  })
+
+  it("shows no device flow answer that echoes the device code it was polled with", async () => {
+    const deviceCode = "fake-device-code-0001"
+    const client = {
+      startOAuthDeviceFlow: () =>
+        Effect.succeed({
+          deviceCode,
+          userCode: "ABCD-1234",
+          verificationUri: "https://github.com/login/device",
+          interval: 0,
+          expiresIn: 900,
+        }),
+      pollOAuthToken: (_clientId: string, code: string) =>
+        Effect.fail(new GitHubApiError({ status: 400, message: `no such device code: ${code}` })),
+    } as unknown as GitHubClientShape
+    const provider = await opened({ github: client })
+    const result = await Effect.runPromise(
+      Effect.result(
+        Stream.runDrain(
+          provider.signIn("oauth", {}, { pins: { provider: "github" }, requirements: [] }),
+        ),
+      ).pipe(Effect.provide(Layer.succeed(MinPollSeconds, 0))),
+    )
+    if (result._tag === "Success") throw new Error("the sign-in succeeded")
+    expect(result.failure.kind).toBe("invalidParams")
+    expect(result.failure.message).not.toContain(deviceCode)
+    expect(result.failure.message).toContain(
+      "held a secret the app sent it, so the app does not show it",
+    )
   })
 
   it("takes the expiry a host gives as the login's, and refuses one that has passed", async () => {
