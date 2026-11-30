@@ -171,7 +171,7 @@ A default that uses an output waits for that output's block, and so does one tha
 
 While a default uses a variable no field has, a variable of another form that has an error, a key its map doesn't hold, or an output its block finished without, or would come to more than 1,048,576 characters, a list's items or a map's keys and values together, the field shows an error, and the blocks that read the form wait. A default that uses a sensitive value is sensitive too: the blocks that read it get the value, and nothing shows it.
 
-The form shows a field's default as written, `{{ }}` and all. An agent gets it as written too, with whether it uses other values (`linkedDefault`), what it comes to (`resolvedValue`) and what it waits for (`unresolved`).
+While a field holds its default as written, the form shows what the default comes to, after a link icon, or the block it waits for, and the default as written when you point at it. Click **Clear linked value**, the X beside it, to empty the field and type a value of your own. An agent gets the default as written, with whether it uses other values (`linkedDefault`), what it comes to (`resolvedValue`) and what it waits for (`unresolved`).
 
 ### Options from a block's output
 
@@ -410,6 +410,6 @@ Verify the repository was created:
 
 - **Every reader gets what a default comes to.** Earlier versions filled a default that uses other values only for a Template's files and a Command's or Check's script. Other props, such as GitClone's `prefilledUrl`, got the `{{ }}` as written.
 - **A default uses only the parts above.** Earlier versions filled a default with Go's templates, functions and all.
-- **The form shows a default as written.** Earlier versions drew a linked default as chips, each showing the value it links to, which you could click to enter a value for that part alone.
+- **The form shows what a linked default comes to, as one value.** Earlier versions drew it as chips, each showing the value it links to, which you could click to enter a value for that part alone.
 - **A default comes to at most 1,048,576 characters**, as much as one entry of values may hold. Earlier versions set no bound.
 - **A value outside options from an output** names the options, as `Expected one of: eastus, westus2.`, never the value, which may be a secret. Earlier versions said `"mars" isn't one of the options.`

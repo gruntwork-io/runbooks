@@ -19,7 +19,8 @@
  * heading that opens and closes it, today's small muted toggle with its
  * chevron (CollapsibleToggle.tsx, as GitClone's Additional Settings); one
  * that doesn't is a heading over a rule. A field the person can change back to
- * its default has a Reset that sends the default.
+ * its default has a Reset that sends the default. One that holds its linked
+ * default draws what that comes to (`linkedValue.tsx`).
  *
  * It looks as today's form does (BoilerplateInputsForm.tsx, FormControls.tsx),
  * with today's Buttons (`@runbooks/ui/button`).
@@ -38,6 +39,7 @@ import {
   type SetValuesResult,
 } from "@runbooks/core/protocol"
 import { Button } from "@runbooks/ui/button"
+import { holdsLinkedDefault, LinkedValue } from "./linkedValue.tsx"
 import { Markdown } from "./markdown.tsx"
 
 /** A form value: what a field holds, and what `SetValues` takes. */
@@ -399,6 +401,14 @@ function Control(props: ControlProps) {
   const { id, field, value, onChange } = props
   if (field.sensitive) return <SecretControl {...props} />
   const disabled = isReadOnly(field)
+  if (holdsLinkedDefault(field, value))
+    return (
+      <LinkedValue
+        labelId={props.labelId}
+        field={field}
+        onClear={disabled ? undefined : () => onChange(blankOf(field.type))}
+      />
+    )
   switch (field.type) {
     case "string":
       // A box of several lines keeps the line breaks typed in it; one line's drops them.
