@@ -1156,3 +1156,61 @@ describe("the token a clone sends", () => {
     ).toBeUndefined()
   })
 })
+
+describe("a forge's token among the run's variables", () => {
+  // The names gh and glab read a token from (`gh help environment`, `glab
+  // auth login --help`), each with a fake value, one of them written as a
+  // Windows environment may hold it. They're in the block's `env`, the
+  // last of the run's layers.
+  const FORGE_TOKENS = {
+    GH_TOKEN: "fake-gh-token-1a",
+    GITHUB_TOKEN: TOKEN,
+    GH_ENTERPRISE_TOKEN: "fake-gh-enterprise-token-2b",
+    GITHUB_ENTERPRISE_TOKEN: "fake-github-enterprise-token-3c",
+    GITLAB_TOKEN: "fake-gitlab-token-4d",
+    GITLAB_ACCESS_TOKEN: "fake-gitlab-access-token-5e",
+    OAUTH_TOKEN: "fake-oauth-token-6f",
+    CI_JOB_TOKEN: "fake-ci-job-token-7a",
+    Gh_Token: "fake-mixed-case-token-8b",
+  }
+  const envProp = `env={${JSON.stringify({ ...FORGE_TOKENS, INFRA_STAGE: "kept" })}}`
+
+  /** Each git's variables that name a forge's token, and whether the run's other variables reached it. */
+  const tokensIn = (spawns: ReadonlyArray<GitSpawn>) =>
+    spawns.map(({ args, env }) => ({
+      git: args.join(" "),
+      tokens: Object.keys(env).filter((name) =>
+        Object.keys(FORGE_TOKENS).some((token) => token.toUpperCase() === name.toUpperCase()),
+      ),
+      kept: env.INFRA_STAGE,
+    }))
+
+  it("reaches no git a clone runs, and the clone sends GITHUB_TOKEN to its host itself", async () => {
+    const spawns = await withSession(
+      `<GitClone id="c" title="Clone" prefilledUrl="${REPO_URL}" prefilledRepoPath="modules" ${envProp} />`,
+      (s) => Effect.as(s.run("c"), s.spawns),
+      REMOTE,
+    )
+    expect(spawns.length).toBeGreaterThanOrEqual(6)
+    for (const seen of tokensIn(spawns)) expect(seen).toEqual({ ...seen, tokens: [], kept: "kept" })
+    const clone = spawns.find((g) => g.args[0] === "clone")
+    const header = clone && lastValue(clone.env, "http.https://github.com/.extraHeader")
+    expect(atob(header?.replace(/^Authorization: Basic /, "") ?? "")).toBe(
+      `x-access-token:${TOKEN}`,
+    )
+  })
+
+  it("reaches no git a local checkout runs", async () => {
+    const spawns = await withSession(
+      `<GitClone id="c" title="Use it" prefilledRepoDir="infra-live" ${envProp} />`,
+      (s) =>
+        Effect.andThen(
+          s.fs.mkdir(`${s.working}/infra-live`, { recursive: true }),
+          Effect.as(s.run("c"), s.spawns),
+        ),
+      { checkouts: { "infra-live": { remotes: { origin: REPO_URL } } } },
+    )
+    expect(spawns.length).toBeGreaterThanOrEqual(5)
+    for (const seen of tokensIn(spawns)) expect(seen).toEqual({ ...seen, tokens: [], kept: "kept" })
+  })
+})

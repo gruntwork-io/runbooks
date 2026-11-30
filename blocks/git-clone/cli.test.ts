@@ -1,13 +1,16 @@
-import { afterAll, describe, expect, it } from "bun:test"
-import { spawnSync } from "node:child_process"
+import { afterAll, describe, expect, it, setDefaultTimeout } from "bun:test"
+import { spawn } from "node:child_process"
 import * as nodeFs from "node:fs"
+import * as https from "node:https"
+import type { AddressInfo } from "node:net"
 import * as os from "node:os"
 import * as nodePath from "node:path"
 
 // GitClone with a real git, the real file system and the real engine,
 // through the `runbooks test` entry point, as an author runs it: no window
-// and no network. Each run has only PATH from this process's environment,
-// and a home and a temporary folder of its own, so no git reads the
+// and no network. Each run has only PATH from this process's environment
+// (and FORGE, a host a test serves on 127.0.0.1), and a home and a
+// temporary folder of its own, so no git reads the
 // person's own config, and the test sees whether anything wrote to the
 // home. The repositories are made in the run's working folder by the
 // runbook's own Commands.
@@ -18,25 +21,37 @@ const folder = nodeFs.realpathSync(
   nodeFs.mkdtempSync(nodeFs.realpathSync(os.tmpdir()) + "/runbooks-git-clone-cli-"),
 )
 afterAll(() => nodeFs.rmSync(folder, { recursive: true, force: true }))
+// As long as a run of `runbooks test` may take.
+setDefaultTimeout(60_000)
 
-/** `runbooks test` on the runbook folder `runbook`. */
-const runbooksTest = (runbook: string) => {
-  const home = nodeFs.mkdtempSync(nodePath.join(folder, "home-"))
+/**
+ * `runbooks test` on the runbook folder `runbook`, in `home` (a new one when
+ * not given), with FORGE set to `forge`. It doesn't block this process, so
+ * a host the test serves answers it.
+ */
+const runbooksTest = (runbook: string, options: { home?: string; forge?: string } = {}) => {
+  const home = options.home ?? nodeFs.mkdtempSync(nodePath.join(folder, "home-"))
   const tmp = nodeFs.mkdtempSync(nodePath.join(folder, "tmp-"))
-  const ran = spawnSync(
+  const child = spawn(
     "/bin/bash",
     [
       "-c",
-      'exec env -i PATH="$PATH" HOME="$1" TMPDIR="$4" GIT_CONFIG_NOSYSTEM=1 BUN_RUNTIME_TRANSPILER_CACHE_PATH=0 bun "$2" test "$3"',
+      'exec env -i PATH="$PATH" HOME="$1" TMPDIR="$4" FORGE="$5" GIT_CONFIG_NOSYSTEM=1 BUN_RUNTIME_TRANSPILER_CACHE_PATH=0 bun "$2" test "$3"',
       "-",
       home,
       MAIN,
       runbook,
       tmp,
+      options.forge ?? "",
     ],
-    { encoding: "utf8", timeout: 60_000 },
+    { timeout: 60_000 },
   )
-  return { code: ran.status, out: ran.stdout + ran.stderr, home }
+  let out = ""
+  child.stdout.on("data", (chunk: Buffer) => (out += chunk.toString()))
+  child.stderr.on("data", (chunk: Buffer) => (out += chunk.toString()))
+  return new Promise<{ code: number | null; out: string; home: string }>((resolve) => {
+    child.on("close", (code) => resolve({ code, out, home }))
+  })
 }
 
 /** A runbook folder holding `files`, under the test's folder. */
@@ -50,23 +65,23 @@ const runbookOf = (name: string, files: Record<string, string>) => {
 }
 
 describe("runbooks test, on a runbook of clones", () => {
-  it("runs end-to-end as its runbook_test.yml says: a clone, a block in it, a sparse clone, a local checkout and a failed clone", () => {
-    const { code, out, home } = runbooksTest(testdata("end-to-end"))
+  it("runs end-to-end as its runbook_test.yml says: a clone, a block in it, a sparse clone, a local checkout and a failed clone", async () => {
+    const { code, out, home } = await runbooksTest(testdata("end-to-end"))
     expect(out).toContain("✓ end-to-end")
     expect(out).toContain("Results: 1 passed, 0 failed")
     expect(code).toBe(0)
     expect(nodeFs.readdirSync(home)).toEqual([])
   })
 
-  it("runs untrusted-folders: a checkout's own fsmonitor command doesn't run, and a folder of repository files isn't taken for one", () => {
-    const { code, out } = runbooksTest(testdata("untrusted-folders"))
+  it("runs untrusted-folders: a checkout's own fsmonitor command doesn't run, and a folder of repository files isn't taken for one", async () => {
+    const { code, out } = await runbooksTest(testdata("untrusted-folders"))
     expect(out).toContain("✓ untrusted-folders")
     expect(out).toContain("Results: 1 passed, 0 failed")
     expect(code).toBe(0)
   })
 
-  it("refuses a GitClone that names a checkout outside the working folder, as a configuration error", () => {
-    const { code, out } = runbooksTest(
+  it("refuses a GitClone that names a checkout outside the working folder, as a configuration error", async () => {
+    const { code, out } = await runbooksTest(
       runbookOf("outside", {
         "runbook.mdx":
           '<GitClone id="repo" title="Use my checkout" prefilledRepoDir="/Users/you/dev/infra-live" />\n',
@@ -84,5 +99,75 @@ describe("runbooks test, on a runbook of clones", () => {
     )
     expect(out).toContain("✓ one")
     expect(code).toBe(0)
+  })
+})
+
+describe("runbooks test, on a clone the run's token isn't for", () => {
+  // The reviewer's probe: the run holds a GITHUB_TOKEN for another host, and
+  // the home's git config names a credential helper that answers any host
+  // with the GITHUB_TOKEN in its environment, as `gh auth git-credential`
+  // does for github.com. The clone's host answers 401, so git asks the
+  // helper. The token must not reach that host.
+  const TOKEN = "fake-token-for-ghe-only-71f3"
+  const TLS = nodePath.resolve(import.meta.dirname, "../../test/fixtures/tls")
+
+  /** A git host on 127.0.0.1 over TLS that answers every request 401, and keeps each Authorization header. */
+  const refusingHost = async () => {
+    const authorizations: string[] = []
+    const server = https.createServer(
+      {
+        key: nodeFs.readFileSync(nodePath.join(TLS, "localhost-key.pem")),
+        cert: nodeFs.readFileSync(nodePath.join(TLS, "localhost-cert.pem")),
+      },
+      (request, response) => {
+        authorizations.push(request.headers.authorization ?? "")
+        response.writeHead(401, { "www-authenticate": 'Basic realm="stand-in"' })
+        response.end()
+      },
+    )
+    await new Promise<void>((resolve) => {
+      server.listen(0, "127.0.0.1", resolve)
+    })
+    return {
+      forge: `127.0.0.1:${(server.address() as AddressInfo).port}`,
+      authorizations,
+      close: () =>
+        new Promise<void>((resolve) => {
+          server.close(() => resolve())
+        }),
+    }
+  }
+
+  it("gives git no token variable, so the person's credential helper can't send it to the clone's host", async () => {
+    const host = await refusingHost()
+    try {
+      const home = nodeFs.mkdtempSync(nodePath.join(folder, "home-"))
+      const helper = nodePath.join(home, "helper.sh")
+      nodeFs.writeFileSync(
+        helper,
+        '#!/bin/sh\ntest "$1" = get || exit 0\necho username=x-access-token\necho "password=${GITHUB_TOKEN:-no-token-here}"\n',
+        { mode: 0o755 },
+      )
+      nodeFs.writeFileSync(
+        nodePath.join(home, ".gitconfig"),
+        `[credential]\n\thelper = ${helper}\n[http]\n\tsslCAInfo = ${nodePath.join(TLS, "ca.pem")}\n`,
+      )
+
+      const { code, out } = await runbooksTest(testdata("credential-helper"), {
+        home,
+        forge: host.forge,
+      })
+      expect(out).toContain("✓ credential-helper")
+      expect(code).toBe(0)
+      const sent = host.authorizations
+        .filter((header) => header.startsWith("Basic "))
+        .map((header) => atob(header.slice("Basic ".length)))
+      // The helper ran, and had no token to answer with.
+      expect(sent).toContain("x-access-token:no-token-here")
+      expect(sent.filter((credential) => credential.includes(TOKEN))).toEqual([])
+      expect(out).not.toContain(TOKEN)
+    } finally {
+      await host.close()
+    }
   })
 })
