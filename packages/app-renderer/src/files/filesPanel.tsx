@@ -47,6 +47,7 @@ import type {
   ReviewedFile,
   SessionId,
 } from "@runbooks/core/protocol"
+import { FIND_IGNORE } from "../find/matches.ts"
 import { FollowingContext } from "../following.ts"
 import { usePublished } from "../palette/windowCommands.ts"
 import { type GeneratedRead, makeGeneratedStore } from "./generatedFiles.ts"
@@ -178,7 +179,13 @@ export function FilesSplit({
       >
         <PanelRightOpen aria-hidden />
       </button>
-      <div className="files-narrow-toggle" role="group" aria-label="Show the runbook or its files">
+      {/* App chrome, as the header is: find in page doesn't match its labels. */}
+      <div
+        className="files-narrow-toggle"
+        role="group"
+        aria-label="Show the runbook or its files"
+        {...FIND_IGNORE}
+      >
         <button
           type="button"
           aria-pressed={narrow === "runbook"}

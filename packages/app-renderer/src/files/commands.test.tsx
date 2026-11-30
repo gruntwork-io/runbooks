@@ -227,6 +227,21 @@ describe("Show generated files", () => {
     )
   })
 
+  it("when narrow, keeps the Markdown and Code toggle out of find in page, as app chrome, as today's", async () => {
+    layout(false)
+    const { user } = await windowOver(runbookMain(), "Deploy")
+    expect(screen.getByRole("button", { name: "Markdown" })).toBeDefined()
+    await user.keyboard("{Control>}f{/Control}")
+    const box = await screen.findByRole("textbox", { name: "Find in page" })
+    await waitFor(() => expect(globalThis.document.activeElement).toBe(box))
+    const status = () => within(screen.getByRole("search")).getByRole("status").textContent
+    await user.keyboard("markdown")
+    await waitFor(() => expect(status()).toBe("No results"))
+    await user.clear(box)
+    await user.keyboard("deploy")
+    await waitFor(() => expect(status()).toBe("1 of 1"))
+  })
+
   it("says what the layout shows now, as the window crosses 1250px", async () => {
     const window = layout(true)
     const { user } = await windowOver(runbookMain(), "Deploy")
