@@ -265,6 +265,18 @@ describe("an agent's commands, as the engine tells the store", () => {
     for (const sent of [SECRET, "not-a-block-7f3", RUNBOOK]) expect(said).not.toContain(sent)
   })
 
+  it("refuses an agent that follows agent access, as personOnly, even with access on", async () => {
+    const refused = await run(
+      Effect.gen(function* () {
+        const agent = yield* makeInProcessClient("agent")
+        return yield* Effect.flip(Stream.runHead(agent.WatchAgentListener()))
+      }).pipe(Effect.provide(servedWith({ agentAccess: true }))),
+    )
+    expect(refused).toEqual(
+      new Forbidden({ command: "WatchAgentListener", origin: "agent", reason: "personOnly" }),
+    )
+  })
+
   it("hears nothing of an agent's command while access is off", async () => {
     const state = await run(
       Effect.gen(function* () {
