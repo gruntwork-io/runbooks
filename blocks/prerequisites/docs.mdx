@@ -117,7 +117,7 @@ When the user clicks **Check the tools**, Runbooks:
 3. Reads the first version number in what each tool that ran printed, on stdout or stderr. A version number is two or more numbers joined by dots, such as `1.8.2`.
 4. Compares each version with the tool's constraint.
 
-The check runs only when the user clicks **Check the tools**, or **Check again** after a check. Opening the runbook runs nothing, and neither does resuming its [session](/commands/sessions/). While the check runs, **Cancel** stops it.
+The check runs only when the user clicks **Check the tools**, or **Check again** after a check. Opening the runbook runs nothing, and neither does resuming its [session](/commands/sessions/): a resumed session shows the last check's marks, a failed check's too, as it ended. While the check runs, **Cancel** stops it.
 
 ### What it runs
 
@@ -147,7 +147,7 @@ Separate conditions with commas to require all of them, as in `">= 1.6, < 2.0"`.
 
 ### Status
 
-The block marks each tool with what the check found, and its line says the version and where the tool is, or what is wrong. A broken tool's line shows what its version command printed. A tool's install hint shows only while it has a problem. An `anyOf` list's mark is its own: found when the check found one of its tools, whose others are marked not needed, with no problem and no install hint.
+The block marks each tool with what the check found, and its line says the version and where the tool is, or what is wrong. Before the first check, each tool's mark is a grey dot. A broken tool's line shows what its version command printed. A tool's install hint shows only while it has a problem. An `anyOf` list's mark is its own: found when the check found one of its tools, whose others are marked not needed, with no problem and no install hint.
 
 A tool is one of:
 
@@ -220,7 +220,7 @@ The check runs commands, so it can't start while an `exclusive` block runs, and 
 
 ## Instruction mode
 
-In [instruction mode](/intro/instruction-mode/), the block lists the tools with their version constraints and every install hint, and shows commands that check them: the version command of each tool the block reads a version of, and `command -v <name>` for the others. An `anyOf` list's commands are on one line, joined with `||`, so the line succeeds when any of its tools is installed.
+In [instruction mode](/intro/instruction-mode/), the block lists the tools with their version constraints and every install hint, each tool marked with a grey dot as no check has run, and shows commands that check them: the version command of each tool the block reads a version of, and `command -v <name>` for the others. An `anyOf` list's commands are on one line, joined with `||`, so the line succeeds when any of its tools is installed.
 
 ## Testing
 

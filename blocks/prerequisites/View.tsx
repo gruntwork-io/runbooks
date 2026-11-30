@@ -86,9 +86,13 @@ type Mark = "unchecked" | "found" | "notNeeded" | "warn" | "fail"
 /** What the view draws from: the list's markdown, and what the latest check found of each tool. */
 interface Drawing {
   readonly markdown: Markdown
-  /** Each tool's finding by name; none for a tool the latest check didn't check, or before one ends. */
+  /**
+   * Each tool's finding by name; none for a tool the latest check didn't
+   * check, before one ends, or in instruction mode. A Map, so a tool named
+   * like an object's key (`constructor`) finds nothing it wasn't given.
+   */
   readonly found: ReadonlyMap<string, ToolFinding>
-  /** Whether a check reads the list: false in instruction mode, which shows every install hint. */
+  /** Whether a check reads the list: false in instruction mode, which shows every install hint and no result line. */
   readonly checked: boolean
 }
 
@@ -201,7 +205,7 @@ function ToolItem({
       data-status={found?.status ?? "unchecked"}
       className="flex items-start gap-2"
     >
-      {drawing.checked ? <MarkIcon mark={mark} /> : null}
+      <MarkIcon mark={mark} />
       <div className="min-w-0 flex-1">
         <div className="flex flex-wrap items-baseline gap-x-2">
           <code className="font-mono text-sm font-semibold text-foreground">{tool.name}</code>
@@ -275,7 +279,7 @@ function AnyOfItem({
       data-status={checkedAny ? (met ? "met" : "unmet") : "unchecked"}
       className="flex items-start gap-2"
     >
-      {drawing.checked ? <MarkIcon mark={mark} /> : null}
+      <MarkIcon mark={mark} />
       <div className="min-w-0 flex-1 space-y-2">
         <div>
           <div className="flex flex-wrap items-baseline gap-x-2">
@@ -322,7 +326,8 @@ export function PrerequisitesView({
   const message = messageFor(status)
   const drawing: Drawing = {
     markdown,
-    found: new Map(Object.entries(findings?.tools ?? {})),
+    // Instruction mode checks nothing, so it marks each tool unchecked, as today's.
+    found: new Map(instructionMode ? [] : Object.entries(findings?.tools ?? {})),
     checked: !instructionMode,
   }
   return (

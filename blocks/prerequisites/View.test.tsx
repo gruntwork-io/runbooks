@@ -77,9 +77,10 @@ const item = (html: string, id: string) => {
   return html.slice(start, end)
 }
 
-/** An item's mark: lucide's icon name, and its colour. */
+/** An item's own mark, drawn before what it says, not an anyOf tool's: lucide's icon name, and its colour. */
 const markOf = (html: string, id: string) => {
-  const found = /class="lucide lucide-([a-z]+) [^"]* (text-[a-z-]+)"/.exec(item(html, id))
+  const own = item(html, id).split('class="min-w-0')[0] ?? ""
+  const found = /class="lucide lucide-([a-z]+) [^"]* (text-[a-z-]+)"/.exec(own)
   return found === null ? undefined : `${found[1]} ${found[2]}`
 }
 
@@ -235,7 +236,7 @@ describe("Prerequisites' view", () => {
     }
   })
 
-  it("shows an install hint only for a tool with a problem, keeping room for the others; every hint in instruction mode, with no marks", () => {
+  it("shows an install hint only for a tool with a problem, keeping room for the others; every hint in instruction mode, each tool unchecked", () => {
     const install = (html: string, tool: string) =>
       /data-testid="install-[a-z]+"/.test(item(html, `tool-${tool}`))
         ? /<div class="([^"]*)"[^>]*data-testid="install-/.exec(item(html, `tool-${tool}`))?.[1]
@@ -244,7 +245,7 @@ describe("Prerequisites' view", () => {
     const kept = "text-sm text-foreground invisible"
     const failed = drawn(FAILED, {}, {}, { findings: FOUND })
     expect(install(failed, "tofu")).toBe(hint)
-    expect(item(failed, "tool-tofu")).not.toContain('aria-hidden="true" data-testid="tool-install')
+    expect(item(failed, "tool-tofu")).not.toContain('aria-hidden="true" data-testid="install-tofu"')
     // Before a check and once it found the tool: room kept, hidden.
     expect(install(drawn({ _tag: "Idle" }), "tofu")).toBe(kept)
     const found = Schema.decodeUnknownSync(Findings)({
@@ -253,11 +254,49 @@ describe("Prerequisites' view", () => {
     const passed = drawn({ _tag: "Done", outcome: "warning" }, {}, {}, { findings: found })
     expect(install(passed, "tofu")).toBe(kept)
     expect(item(passed, "tool-tofu")).toContain('aria-hidden="true" data-testid="install-tofu"')
-    // Instruction mode checks nothing: every hint, no mark and no result line.
-    const instructed = drawn({ _tag: "Idle" }, {}, {}, { instructionMode: true })
-    expect(install(instructed, "tofu")).toBe(hint)
-    expect(instructed).not.toContain("lucide")
-    expect(instructed).not.toContain("h-lh truncate")
+    // Instruction mode checks nothing: every hint, each tool's mark unchecked, as today's, and no result line,
+    // though a check has found something.
+    for (const findings of [undefined, FOUND]) {
+      const instructed = drawn(
+        FAILED,
+        {},
+        {},
+        { instructionMode: true, ...(findings === undefined ? {} : { findings }) },
+      )
+      expect(install(instructed, "tofu")).toBe(hint)
+      for (const id of [
+        "tool-git",
+        "tool-tofu",
+        "tool-bash",
+        "any-of-gh-glab",
+        "tool-gh",
+        "tool-glab",
+      ]) {
+        expect(markOf(instructed, id)).toBe("dot text-muted-foreground")
+        expect(item(instructed, id)).toContain('data-status="unchecked"')
+      }
+      expect(instructed).not.toContain("h-lh truncate")
+      expect(instructed).not.toContain("tool-error-")
+    }
+  })
+
+  it("finds what the check found of a tool by its name alone: a tool named like an object's key, which it didn't find, is unchecked", () => {
+    const named = Schema.decodeUnknownSync(ToolListYaml)({ tools: ["constructor", "git"] })
+    const found = Schema.decodeUnknownSync(Findings)({
+      tools: { git: { status: "found", path: "/usr/bin/git" } },
+    })
+    const html = renderToStaticMarkup(
+      <PrerequisitesView
+        props={{ yaml: named }}
+        markdown={{}}
+        status={{ _tag: "Done", outcome: "success" }}
+        findings={found}
+        instructionMode={false}
+      />,
+    )
+    expect(item(html, "tool-constructor")).toContain('data-status="unchecked"')
+    expect(markOf(html, "tool-constructor")).toBe("dot text-muted-foreground")
+    expect(markOf(html, "tool-git")).toBe("check text-success")
   })
 
   it("draws the list's descriptions and install hints as markdown where the window has a tree, by their place in the list", () => {
