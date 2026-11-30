@@ -962,6 +962,29 @@ describe("FormView's linked defaults", () => {
     expect(group("Endpoint").textContent).not.toContain("example.com")
   })
 
+  it("holds a list's or a map's linked default when its value is an equal copy, as a decoded view gives it", () => {
+    const hosts = ["{{ .ProjectName }}.example.com"]
+    const tags = { "{{ .ProjectName }}:Team": "DevOps" }
+    lateEngine([
+      field("Hosts", "list", {
+        default: hosts,
+        linkedDefault: true,
+        value: shown([...hosts]),
+        resolvedValue: shown(["acme.example.com"]),
+      }),
+      field("Tags", "map", {
+        default: tags,
+        linkedDefault: true,
+        value: shown({ ...tags }),
+        resolvedValue: shown({ "acme:Team": "DevOps" }),
+      }),
+    ]).page()
+    expect(group("Hosts").textContent).toBe("acme.example.com")
+    expect(group("Tags").textContent).toBe("acme:Team: DevOps")
+    expect(screen.queryByRole("textbox", { name: "Hosts" })).toBeNull()
+    expect(screen.queryByRole("textbox", { name: "Tags" })).toBeNull()
+  })
+
   it("clears for a value of the person's own, and Reset links it again at once", async () => {
     const user = userEvent.setup()
     const written = "{{ .ProjectName }}-state"
