@@ -2,7 +2,12 @@ import { afterAll, afterEach, describe, expect, it, spyOn } from "bun:test"
 import { Effect, Schema, Scope } from "effect"
 import { Search as SearchIcon } from "lucide-react"
 import type { View } from "@runbooks/blocks/views"
-import { DocumentView, type EngineClient, SessionSummary } from "@runbooks/core/protocol"
+import {
+  DocumentView,
+  type EngineClient,
+  SessionSummary,
+  type WindowCommand,
+} from "@runbooks/core/protocol"
 import { makeEngineClient } from "../engine.ts"
 import { dies, fakeMain, type FakeMain } from "../fakeMain.ts"
 import type { Following } from "../following.ts"
@@ -52,13 +57,16 @@ const SETTINGS = {
 }
 const VIEW = { settings: SETTINGS, file: "/home/settings.json", problems: [] }
 
+/** What main streams: the events, the settings, and the window commands its menu sends. */
+const STREAMS = new Set(["Events", "WatchSettings", "WatchWindowCommands"])
+
 /** A main with no runbook open, which takes every settings change. */
 const welcomeMain = () =>
   fakeMain((tag) => {
     if (tag === "ListSessions") return []
     if (tag === "ChangeSettings") return { _tag: "Changed", settings: VIEW }
     return undefined
-  })
+  }, STREAMS)
 
 const engineOf = (main: FakeMain): EngineClient =>
   Effect.runSync(
@@ -73,9 +81,25 @@ const changes = (main: FakeMain) =>
 async function windowOver(main: FakeMain, sources?: ReadonlyArray<CommandSource>) {
   const engine = engineOf(main)
   const commands = makeWindowCommands(engine, sources)
-  render(<App engine={engine} runWindowCommand={() => {}} commands={commands} />)
+  render(<App engine={engine} commands={commands} />)
   await screen.findByRole("heading", { name: "Open a runbook" })
   return commands
+}
+
+/** Main sends `sent`, in order, as clicks on its menu items do (`SendWindowCommand`). */
+async function send(main: FakeMain, ...sent: ReadonlyArray<WindowCommand>) {
+  await waitFor(() =>
+    expect(main.asked.some(({ tag }) => tag === "WatchWindowCommands")).toBe(true),
+  )
+  await act(async () => {
+    main.stream(
+      "WatchWindowCommands",
+      sent.map((command) => ({ command })),
+    )
+    await new Promise((resolve) => {
+      setTimeout(resolve, 10)
+    })
+  })
 }
 
 /** The engine streams its settings, `theme` and `instructionMode` as given. */
@@ -399,6 +423,50 @@ describe("the window's commands", () => {
     expect(ids).toContain("goToPage")
     expect(ids).toContain("jumpToSection")
     expect(new Set(ids).size).toBe(ids.length)
+  })
+})
+
+describe("the window commands main sends", () => {
+  it("run the window's command of each id, and an id it has none for does nothing", async () => {
+    const main = welcomeMain()
+    const errors: string[] = []
+    const erring = spyOn(console, "error").mockImplementation((...args: unknown[]) => {
+      errors.push(args.map(String).join(" "))
+    })
+    try {
+      await windowOver(main)
+      await send(main, "commandPalette")
+      await focused()
+
+      // The ids no part of the window runs yet; then the palette's, which
+      // closes it, so each ran, in order, and none threw.
+      await send(main, "customCa", "switchSession", "renameSession", "openFromUrl")
+      expect(palette()).not.toBeNull()
+      await send(main, "commandPalette")
+      await waitFor(() => expect(palette()).toBeNull())
+
+      await send(main, "preferences")
+      expect(screen.getByRole("menu")).toBeDefined()
+      expect(errors).toEqual([])
+    } finally {
+      erring.mockRestore()
+    }
+  })
+
+  it("open find in page's bar on Edit > Find…, and move through the matches on Find Next and Find Previous, with no runbook open, as the shortcuts do", async () => {
+    const user = userEvent.setup()
+    const main = welcomeMain()
+    await windowOver(main)
+    await send(main, "find")
+    await waitFor(() => expect(globalThis.document.activeElement).toBe(findBox()))
+    // The welcome screen's heading, its line and the command it shows.
+    await user.keyboard("runbook")
+    await waitFor(() => expect(findStatus()).toBe("1 of 6"))
+    await send(main, "findNext")
+    await waitFor(() => expect(findStatus()).toBe("2 of 6"))
+    await send(main, "findPrevious")
+    await send(main, "findPrevious")
+    await waitFor(() => expect(findStatus()).toBe("6 of 6"))
   })
 })
 
@@ -737,7 +805,7 @@ async function chaptersWindow() {
   const engine = engineOf(main)
   render(
     <ViewsContext value={{ Part: PartView }}>
-      <App engine={engine} runWindowCommand={() => {}} commands={makeWindowCommands(engine)} />
+      <App engine={engine} commands={makeWindowCommands(engine)} />
     </ViewsContext>,
   )
   await screen.findByRole("heading", { name: "Name the app" })
