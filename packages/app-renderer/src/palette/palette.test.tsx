@@ -4,7 +4,7 @@ import { Search as SearchIcon } from "lucide-react"
 import type { View } from "@runbooks/blocks/views"
 import { DocumentView, type EngineClient, SessionSummary } from "@runbooks/core/protocol"
 import { makeEngineClient } from "../engine.ts"
-import { fakeMain, type FakeMain } from "../fakeMain.ts"
+import { dies, fakeMain, type FakeMain } from "../fakeMain.ts"
 import type { Following } from "../following.ts"
 import { makeLiveStore } from "../live.ts"
 import { makeReloadingStore } from "../reload.ts"
@@ -12,7 +12,7 @@ import { NO_SCRIPT_FILES } from "../scriptFiles.ts"
 import { makeSettingsStore } from "../settings.ts"
 import { installDom } from "../testDom.ts"
 import { makeTrustingStore } from "../trust.ts"
-import { COMMAND_SOURCES, type CommandSource } from "./commands.ts"
+import { COMMAND_SOURCES, type CommandSource, type Navigation } from "./commands.ts"
 import { makeWindowCommands, type WindowCommands } from "./windowCommands.ts"
 
 // The command palette (palette.tsx), the Header menu (headerMenu.tsx) and
@@ -129,9 +129,11 @@ describe("opening the command palette", () => {
     await user.keyboard("{Control>}k{/Control}")
     await user.keyboard("{Escape}")
     await waitFor(() => expect(palette()).toBeNull())
-    // Elsewhere than macOS, ⌘K is not the shortcut, nor is Ctrl+Shift+K.
+    // Elsewhere than macOS, ⌘K is not the shortcut, nor is Ctrl+Shift+K, nor
+    // Ctrl+Alt+K, which AltGr+K is on Windows.
     await user.keyboard("{Meta>}k{/Meta}")
     await user.keyboard("{Control>}{Shift>}k{/Shift}{/Control}")
+    await user.keyboard("{Control>}{Alt>}k{/Alt}{/Control}")
     expect(palette()).toBeNull()
   })
 
@@ -204,6 +206,8 @@ describe("the palette's dialog", () => {
     const styles = globalThis.document.querySelectorAll("style").length
     await user.keyboard("{Control>}k{/Control}")
     await focused()
+    // Still a modal dialog to assistive technology, as its backdrop makes it.
+    expect(palette()?.getAttribute("aria-modal")).toBe("true")
     await new Promise((resolve) => {
       setTimeout(resolve, 10)
     })
@@ -352,6 +356,32 @@ describe("the palette's commands with no runbook open", () => {
     )
   })
 
+  it("log why a settings change failed", async () => {
+    const user = userEvent.setup()
+    const main = fakeMain((tag) => {
+      if (tag === "ListSessions") return []
+      if (tag === "ChangeSettings") return dies({ name: "Error", message: "the disk is full" })
+      return undefined
+    })
+    const logged: string[] = []
+    const logging = spyOn(console, "log").mockImplementation((...args: unknown[]) => {
+      logged.push(args.map(String).join(" "))
+    })
+    try {
+      await windowOver(main)
+      await user.keyboard("{Control>}k{/Control}")
+      await user.keyboard("theme dark{Enter}")
+      await waitFor(() => expect(changes(main)).toEqual([{ changes: { theme: "dark" } }]))
+      await waitFor(() =>
+        expect(
+          logged.some((line) => line.includes("The settings change failed: the disk is full")),
+        ).toBe(true),
+      )
+    } finally {
+      logging.mockRestore()
+    }
+  })
+
   it("open the documentation and the issues in the browser, through main", async () => {
     const user = userEvent.setup()
     const opened: unknown[] = []
@@ -404,6 +434,22 @@ describe("the palette's commands with no runbook open", () => {
     await user.keyboard("{Enter}")
     await waitFor(() => expect(palette()).toBeNull())
     await waitFor(() => expect(found).toEqual(["theme zzzz"]))
+  })
+})
+
+describe("the window's commands", () => {
+  it("each have an id of their own, as the menu runs them by it", () => {
+    const commands = makeWindowCommands(engineOf(welcomeMain()))
+    const navigation: Navigation = {
+      sections: () => [{ id: "runbook-section-0", level: 1, text: "Intro" }],
+      jump: () => {},
+      pages: { noun: "part", names: ["One", "Two"], current: 0, shown: 0, goTo: () => {} },
+    }
+    const ids = commands.commands({ ...commands.now(), navigation }).map((command) => command.id)
+    expect(ids).toContain("commandPalette")
+    expect(ids).toContain("goToPage")
+    expect(ids).toContain("jumpToSection")
+    expect(new Set(ids).size).toBe(ids.length)
   })
 })
 
