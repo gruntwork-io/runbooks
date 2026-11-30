@@ -126,11 +126,7 @@ import { PAGE_SCHEME } from "./schemes.ts"
 import { INSECURE_SESSION_KEY, insecureSessionKeyOn, safeStorageCipher } from "./sessionCipher.ts"
 import { serveAppCommands } from "./system/appCommands.ts"
 import { askToOpenRunbook, serveApplicationMenu } from "./system/applicationMenu.ts"
-import {
-  cliMenu,
-  installCliWithDialog,
-  uninstallCliWithDialog,
-} from "./system/cliInstallDialogs.ts"
+import { cliActions, cliMenu } from "./system/cliInstallDialogs.ts"
 import { chooseCustomCa, customCaMenu } from "./system/customCaChoice.ts"
 import { todaysUserDataFolder } from "./system/userData.ts"
 import { makeLivePath, populateShellEnv } from "./system/shellEnvironment.ts"
@@ -391,10 +387,7 @@ if (firstInstance)
         dialog,
         log: (line: string) => console.error(line),
       }
-      const cli = {
-        installCli: () => void installCliWithDialog(cliDialogs),
-        uninstallCli: () => void uninstallCliWithDialog(cliDialogs),
-      }
+      const cli = cliActions(cliDialogs)
       /**
        * The custom CA the settings name, trusted; and the app commands the
        * window sends, run with the menu's actions.

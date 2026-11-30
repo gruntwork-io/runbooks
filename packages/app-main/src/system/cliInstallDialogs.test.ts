@@ -2,6 +2,7 @@ import { describe, expect, it } from "bun:test"
 import type { MessageBoxOptions } from "electron"
 import type { CliHost } from "./cliInstall.ts"
 import {
+  cliActions,
   type CliInstallDialogs,
   cliMenu,
   INSTALL_CLI,
@@ -121,6 +122,47 @@ describe("uninstalling the runbooks command", () => {
     expect(shown).toEqual([
       "error: CLI Uninstall Failed\nCould not uninstall the 'runbooks' command:\n\nleft in place",
     ])
+  })
+})
+
+describe("the CLI actions", () => {
+  it("run one at a time: a request while one runs is logged and dropped, so one admin prompt shows", async () => {
+    let installs = 0
+    let uninstalls = 0
+    let finish: () => void = () => {}
+    const { shown, logged, dialogs } = showing({
+      checkCliInstall: notInstalled,
+      installCli: () => {
+        installs++
+        return new Promise((resolve) => {
+          finish = () => resolve({ ok: true, symlinkPath: "/usr/local/bin/runbooks" })
+        })
+      },
+      uninstallCli: () => {
+        uninstalls++
+        return Promise.resolve({ ok: true, removed: true })
+      },
+    })
+    const actions = cliActions(dialogs)
+    // The welcome screen's button, a second click, then the menu's items.
+    actions.installCli()
+    await Bun.sleep(0)
+    actions.installCli()
+    actions.uninstallCli()
+    expect([installs, uninstalls]).toEqual([1, 0])
+    expect(logged).toEqual([
+      "Main is already running installCli, so installCli was not run.",
+      "Main is already running installCli, so uninstallCli was not run.",
+    ])
+    finish()
+    await Bun.sleep(0)
+    expect(shown).toEqual([
+      "info: CLI Installed\nThe 'runbooks' command was installed successfully.\nYou can now run 'runbooks' from any terminal.\nInstalled at: /usr/local/bin/runbooks",
+    ])
+    // Once it has finished, the next request runs.
+    actions.uninstallCli()
+    await Bun.sleep(0)
+    expect([installs, uninstalls]).toEqual([1, 1])
   })
 })
 

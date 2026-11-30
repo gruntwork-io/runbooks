@@ -109,16 +109,45 @@ export async function uninstallCliWithDialog(dialogs: CliInstallDialogs): Promis
   }
 }
 
+/** What the menu and the window run: installing and uninstalling, one at a time. */
+export interface CliActions {
+  readonly installCli: () => void
+  readonly uninstallCli: () => void
+}
+
+/**
+ * The CLI actions the menu's items and the window's app commands run. One
+ * runs at a time: a request while one runs (a second click, or the welcome
+ * screen's button and then the menu) is logged and dropped, so the person
+ * sees one administrator prompt, as today's button was disabled while it
+ * installed.
+ */
+export function cliActions(dialogs: CliInstallDialogs): CliActions {
+  let running: string | undefined
+  const oneAtATime =
+    (name: string, run: (dialogs: CliInstallDialogs) => Promise<void>) => (): void => {
+      if (running !== undefined) {
+        dialogs.log(`Main is already running ${running}, so ${name} was not run.`)
+        return
+      }
+      running = name
+      void run(dialogs).finally(() => {
+        running = undefined
+      })
+    }
+  return {
+    installCli: oneAtATime("installCli", installCliWithDialog),
+    uninstallCli: oneAtATime("uninstallCli", uninstallCliWithDialog),
+  }
+}
+
 /** The menu's label for installing the command, as today's. */
 export const INSTALL_CLI = "Install 'runbooks' command in PATH"
 /** The menu's label for uninstalling it, as today's. */
 export const UNINSTALL_CLI = "Uninstall 'runbooks' command from PATH"
 
 /** The CLI items on `platform`: the app menu's cli section on macOS, Help's elsewhere, as today's. */
-export function cliMenu(
-  platform: NodeJS.Platform,
-  actions: { readonly installCli: () => void; readonly uninstallCli: () => void },
-): MenuEntry[] {
+export function cliMenu(platform: NodeJS.Platform, actions: CliActions): MenuEntry[] {
   const items = [
     { label: INSTALL_CLI, click: actions.installCli },
     { label: UNINSTALL_CLI, click: actions.uninstallCli },
