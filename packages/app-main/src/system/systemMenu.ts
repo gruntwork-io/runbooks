@@ -10,21 +10,14 @@
 import { Effect } from "effect"
 import type { RpcClientError } from "effect/rpc"
 import {
+  DOCS_URL,
   type EngineClient,
   type Forbidden,
+  ISSUES_URL,
   shownSession,
   type UnknownSession,
 } from "@runbooks/core/protocol"
 import type { MenuEntry } from "./menu.ts"
-
-/**
- * The docs, which Help > Learn More opens, as openInBrowser passes it to
- * the OS (`URL.parse(...).href`, which adds the root's slash).
- */
-export const DOCS_URL = "https://runbooks.gruntwork.io/"
-
-/** The issue tracker, which Help > Report Issue opens. */
-export const ISSUES_URL = "https://github.com/gruntwork-io/runbooks/issues"
 
 /** What the system package's items do in main. */
 export interface SystemActions {
