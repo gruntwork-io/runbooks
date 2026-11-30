@@ -35,7 +35,7 @@ test.describe("The theme", () => {
     )
     // A reload draws dark again, with nothing kept in the window.
     await page.reload()
-    await expect(page.getByRole("banner")).toHaveText("Runbooks")
+    await expect(page.getByRole("banner").locator(".app-title")).toHaveText("Runbooks")
     await expect.poll(() => isDark(page)).toBe(true)
   })
 
@@ -86,7 +86,7 @@ test.describe("The theme", () => {
     const { page } = await launch({ settings: { theme: "dark" } })
     await expect.poll(() => isDark(page)).toBe(true)
     await page.emulateMedia({ colorScheme: "light" })
-    await expect(page.getByRole("banner")).toHaveText("Runbooks")
+    await expect(page.getByRole("banner").locator(".app-title")).toHaveText("Runbooks")
     expect(await isDark(page)).toBe(true)
   })
 })
