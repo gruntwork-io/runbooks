@@ -342,9 +342,9 @@ describe("createMergeRequest", () => {
         push: () => Effect.void,
       },
       gitlab: {
-        createMergeRequest: (_token, p) =>
+        createMergeRequest: (_token, p, host) =>
           Effect.sync(() => {
-            mrBaseUrl = p.baseUrl
+            mrBaseUrl = host
             return {
               url: "https://gitlab.acme.com/g/p/-/merge_requests/7",
               number: 7,
@@ -378,9 +378,9 @@ describe("createMergeRequest", () => {
         push: () => Effect.void,
       },
       gitlab: {
-        createMergeRequest: (_token, p) =>
+        createMergeRequest: (_token, p, host) =>
           Effect.sync(() => {
-            mrBaseUrl = p.baseUrl
+            mrBaseUrl = host
             return { url: `${expected}/g/p/-/merge_requests/7`, number: 7, branch: p.headBranch }
           }),
       },
@@ -417,9 +417,9 @@ describe("createMergeRequest", () => {
             used.push(`validateToken ${baseUrl}`)
             return { user: { login: "tanuki" } }
           }),
-        createMergeRequest: (_token, p) =>
+        createMergeRequest: (_token, p, host) =>
           Effect.sync(() => {
-            used.push(`createMergeRequest ${p.baseUrl}`)
+            used.push(`createMergeRequest ${host}`)
             return {
               url: "https://gitlab.com/g/p/-/merge_requests/1",
               number: 1,

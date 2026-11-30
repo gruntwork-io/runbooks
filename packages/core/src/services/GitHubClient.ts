@@ -1,6 +1,6 @@
 import { Context, type Effect, type Redacted } from "effect"
 import type { GitHubApiError } from "../errors/index.ts"
-import type { ForgeClientShape, ForgeRef, PullRequestResult } from "./ForgeClient.ts"
+import type { ForgeClientShape, PullRequestResult } from "./ForgeClient.ts"
 
 export interface DeviceFlowStart {
   readonly deviceCode: string
@@ -92,13 +92,6 @@ export interface GitHubClientShape extends ForgeClientShape<GitHubApiError> {
     repo: string,
     host?: string,
   ) => Effect.Effect<GitHubRepo, GitHubApiError>
-  readonly listRefs: (
-    token: string,
-    owner: string,
-    repo: string,
-    query?: string,
-    host?: string,
-  ) => Effect.Effect<ForgeRef[], GitHubApiError>
   readonly createPullRequest: (
     token: string,
     params: CreatePRParams,
