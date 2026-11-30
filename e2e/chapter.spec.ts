@@ -33,7 +33,8 @@ const frameOf = (page: Page, id: string) => page.locator(`#runbook-block-${id}`)
 const run = async (page: Page, id: string, button = "Run") => {
   const block = frameOf(page, id)
   await block.getByRole("button", { name: button, exact: true }).click()
-  await expect(block.locator(".block-status")).toHaveText("Done")
+  await expect(block).toHaveAttribute("data-status", "Done")
+  await expect(block).toHaveAttribute("data-outcome", "success")
 }
 
 /** The chapter bar. */

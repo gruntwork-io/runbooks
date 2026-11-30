@@ -226,7 +226,8 @@ test.describe("Agent access", () => {
 
       // The window shows the run, and the request is gone.
       const greet = page.locator("#runbook-block-greet")
-      await expect(greet.locator(".block-status")).toHaveText("Done")
+      await expect(greet).toHaveAttribute("data-status", "Done")
+      await expect(greet).toHaveAttribute("data-outcome", "success")
       await expect(greet.getByLabel("Log")).toContainText("hello e2e")
       await expect(request).toHaveCount(0)
       // The indicator says an agent is acting, with what it last did: the reads since don't change it.

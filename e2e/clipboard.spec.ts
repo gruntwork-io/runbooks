@@ -49,7 +49,8 @@ test.describe("the window's clipboard", () => {
 
     const hello = page.locator("#runbook-block-hello")
     await hello.getByRole("button", { name: "Generate", exact: true }).click()
-    await expect(hello.locator(".block-status")).toHaveText("Done", { timeout: 30_000 })
+    await expect(hello).toHaveAttribute("data-status", "Done", { timeout: 30_000 })
+    await expect(hello).toHaveAttribute("data-outcome", "success")
     const panel = page.getByRole("complementary", { name: "Files" })
     await expect(panel.getByText("1 file generated", { exact: true })).toBeVisible({
       timeout: 20_000,

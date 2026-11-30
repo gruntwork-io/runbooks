@@ -31,7 +31,8 @@ test.describe("Check in the window", () => {
     await expect(page.getByRole("button", { name: "Run", exact: true })).toHaveCount(0)
 
     await tools.getByRole("button", { name: "Check", exact: true }).click()
-    await expect(tools.locator(".block-status")).toHaveText("Done")
+    await expect(tools).toHaveAttribute("data-status", "Done")
+    await expect(tools).toHaveAttribute("data-outcome", "success")
     await expect(tools.getByLabel("Log")).toHaveText(/^\[[\dTZ:-]+\] \[INFO\] +looking for bash\n$/)
     await expect(tools.getByLabel("Outputs").locator("dt")).toHaveText(["shell"])
     await expect(tools.getByLabel("Outputs").locator("dd")).toHaveText(["bash"])
@@ -47,7 +48,8 @@ test.describe("Check in the window", () => {
     await expect(disk.getByLabel("Outputs").locator("dd")).toHaveText(["4GB"])
 
     await report.getByRole("button", { name: "Check", exact: true }).click()
-    await expect(report.locator(".block-status")).toHaveText("Done")
+    await expect(report).toHaveAttribute("data-status", "Done")
+    await expect(report).toHaveAttribute("data-outcome", "success")
 
     await missing.getByRole("button", { name: "Check", exact: true }).click()
     await expect(missing.locator(".block-status")).toHaveText(
@@ -73,6 +75,7 @@ test.describe("Check in the window", () => {
     await expect(waits.getByRole("button", { name: "Cancel" })).toBeVisible()
 
     fs.writeFileSync(go, "")
-    await expect(waits.locator(".block-status")).toHaveText("Done")
+    await expect(waits).toHaveAttribute("data-status", "Done")
+    await expect(waits).toHaveAttribute("data-outcome", "success")
   })
 })

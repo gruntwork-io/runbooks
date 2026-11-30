@@ -147,7 +147,8 @@ test.describe("AzureAuth in the window", () => {
 
     // The run gets the sign-in through envFrom: its script exits 7 without a tenant.
     await deploy.getByRole("button", { name: "Run" }).click()
-    await expect(deploy.locator(".block-status")).toHaveText("Done")
+    await expect(deploy).toHaveAttribute("data-status", "Done")
+    await expect(deploy).toHaveAttribute("data-outcome", "success")
 
     // Signed out, a federated token signs in as the CI app, which lacks the Owner role sp requires.
     await sp.getByRole("button", { name: "Sign out" }).click()
@@ -296,7 +297,8 @@ test.describe("AzureAuth in the window", () => {
 
     const deploy = blockOf(page, "deploy")
     await deploy.getByRole("button", { name: "Run" }).click()
-    await expect(deploy.locator(".block-status")).toHaveText("Done")
+    await expect(deploy).toHaveAttribute("data-status", "Done")
+    await expect(deploy).toHaveAttribute("data-outcome", "success")
   })
 
   test("values: the form's tenant fills the title, each tab's Tenant ID and the tenant it pins, each as of the form's latest Submit", async ({

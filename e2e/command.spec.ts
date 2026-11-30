@@ -40,7 +40,8 @@ test.describe("Command in the window", () => {
     await expect(consume.getByRole("button", { name: "Run" })).toHaveCount(0)
 
     await setup.getByRole("button", { name: "Run" }).click()
-    await expect(setup.locator(".block-status")).toHaveText("Done")
+    await expect(setup).toHaveAttribute("data-status", "Done")
+    await expect(setup).toHaveAttribute("data-outcome", "success")
     // A log_info line: its timestamp, its level, and what it says.
     await expect(setup.getByLabel("Log")).toHaveText(/^\[[\dTZ:-]+\] \[INFO\] +setting up\n$/)
     await expect(setup.getByLabel("Outputs").locator("dt")).toHaveText(["region"])
@@ -53,7 +54,8 @@ test.describe("Command in the window", () => {
 
     await expect(consume.locator(".block-status")).toHaveText("Ready")
     await consume.getByRole("button", { name: "Run" }).click()
-    await expect(consume.locator(".block-status")).toHaveText("Done")
+    await expect(consume).toHaveAttribute("data-status", "Done")
+    await expect(consume).toHaveAttribute("data-outcome", "success")
     await expect(consume.getByLabel("Outputs").locator("dt")).toHaveText(["seen"])
     await expect(consume.getByLabel("Outputs").locator("dd")).toHaveText(["eu-west-2/us-east-1"])
 

@@ -141,7 +141,8 @@ test.describe("AwsAuth in the window", () => {
 
     // The run gets the key through envFrom: its script exits 7 without one.
     await deploy.getByRole("button", { name: "Run" }).click()
-    await expect(deploy.locator(".block-status")).toHaveText("Done")
+    await expect(deploy).toHaveAttribute("data-status", "Done")
+    await expect(deploy).toHaveAttribute("data-outcome", "success")
 
     // Done when: no message the window's page got holds a secret; they hold the sign-in and its error.
     const secrets = [WRONG_SECRET, SECRET]
@@ -236,7 +237,8 @@ test.describe("AwsAuth in the window", () => {
     await aws.getByRole("button", { name: "Use this login" }).click()
     await expect(aws.getByText("Signed in.")).toBeVisible()
     await blockOf(page, "deploy").getByRole("button", { name: "Run" }).click()
-    await expect(blockOf(page, "deploy").locator(".block-status")).toHaveText("Done")
+    await expect(blockOf(page, "deploy")).toHaveAttribute("data-status", "Done")
+    await expect(blockOf(page, "deploy")).toHaveAttribute("data-outcome", "success")
   })
 
   test("values: the form's region fills the Default Region, and its account the one an SSO sign-in selects, each as of the form's latest Submit", async ({

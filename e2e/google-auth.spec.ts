@@ -133,7 +133,8 @@ test.describe("GoogleAuth in the window", () => {
 
     // The run gets the key through envFrom: its script exits 7 without one.
     await deploy.getByRole("button", { name: "Run" }).click()
-    await expect(deploy.locator(".block-status")).toHaveText("Done")
+    await expect(deploy).toHaveAttribute("data-status", "Done")
+    await expect(deploy).toHaveAttribute("data-outcome", "success")
 
     // No message the window's page got holds a key; they hold the sign-in and its error.
     const secrets = [WRONG_KEY, KEY]
@@ -243,7 +244,8 @@ test.describe("GoogleAuth in the window", () => {
 
     const deploy = blockOf(page, "deploy")
     await deploy.getByRole("button", { name: "Run" }).click()
-    await expect(deploy.locator(".block-status")).toHaveText("Done")
+    await expect(deploy).toHaveAttribute("data-status", "Done")
+    await expect(deploy).toHaveAttribute("data-outcome", "success")
   })
 
   test("values: the form's project fills the title, the Project ID and the project it pins, each as of the form's latest Submit", async ({

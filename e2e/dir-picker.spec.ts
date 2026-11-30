@@ -74,10 +74,12 @@ test.describe("DirPicker in the window", () => {
     // Until the first Submit, the reader still waits.
     await expectWaitingFor(show, ["target to run successfully"])
     await target.getByRole("button", { name: "Submit" }).click()
-    await expect(target.locator(".block-status")).toHaveText("Done")
+    await expect(target).toHaveAttribute("data-status", "Done")
+    await expect(target).toHaveAttribute("data-outcome", "success")
 
     await show.getByRole("button", { name: "Run" }).click()
-    await expect(show.locator(".block-status")).toHaveText("Done")
+    await expect(show).toHaveAttribute("data-status", "Done")
+    await expect(show).toHaveAttribute("data-outcome", "success")
     await expect(show.getByLabel("Outputs").locator("dt")).toHaveText(["seen"])
     await expect(show.getByLabel("Outputs").locator("dd")).toHaveText([
       "production/us-east-1/terragrunt.hcl",
@@ -114,6 +116,7 @@ test.describe("DirPicker in the window", () => {
     )
     const setup = page.locator("#runbook-block-setup")
     await setup.getByRole("button", { name: "Run" }).click()
-    await expect(setup.locator(".block-status")).toHaveText("Done")
+    await expect(setup).toHaveAttribute("data-status", "Done")
+    await expect(setup).toHaveAttribute("data-outcome", "success")
   })
 })

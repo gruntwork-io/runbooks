@@ -60,10 +60,12 @@ test.describe("Saved sessions", () => {
     const config = page.locator("#runbook-block-config")
     await config.getByRole("textbox", { name: "Name" }).fill("web")
     await config.getByRole("button", { name: "Submit" }).click()
-    await expect(config.locator(".block-status")).toHaveText("Done")
+    await expect(config).toHaveAttribute("data-status", "Done")
+    await expect(config).toHaveAttribute("data-outcome", "success")
     const deploy = page.locator("#runbook-block-deploy")
     await deploy.getByRole("button", { name: "Run" }).click()
-    await expect(deploy.locator(".block-status")).toHaveText("Done")
+    await expect(deploy).toHaveAttribute("data-status", "Done")
+    await expect(deploy).toHaveAttribute("data-outcome", "success")
     expect(output()).toContain(
       `The sessions database ${file} cannot be used, so sessions are not kept after this run`,
     )

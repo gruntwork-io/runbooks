@@ -225,7 +225,8 @@ test.describe("Iframe in the window", () => {
     await expect(field("Zone")).toHaveValue("b")
     const show = blockOf(page, "show_region")
     await show.getByRole("button", { name: "Run" }).click()
-    await expect(show.locator(".block-status")).toHaveText("Done")
+    await expect(show).toHaveAttribute("data-status", "Done")
+    await expect(show).toHaveAttribute("data-outcome", "success")
     await expect(show).toContainText("Deploying to eu-west-1, zone b")
 
     // The page gets the values again once they change.
