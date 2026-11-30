@@ -63,6 +63,7 @@ import { pathToFileURL } from "node:url"
 import {
   app,
   BrowserWindow,
+  nativeTheme,
   net,
   protocol,
   safeStorage,
@@ -118,6 +119,7 @@ import {
 import { PAGE_SCHEME } from "./schemes.ts"
 import { INSECURE_SESSION_KEY, insecureSessionKeyOn, safeStorageCipher } from "./sessionCipher.ts"
 import { serveApplicationMenu } from "./system/applicationMenu.ts"
+import { serveTheme } from "./system/theme.ts"
 import { appBoilerplate } from "./vendoredBoilerplate.ts"
 
 /** The repository's version, set by the build (electron.vite.app.config.ts). */
@@ -342,7 +344,7 @@ if (firstInstance)
           return yield* Effect.andThen(
             Effect.andThen(
               Effect.andThen(
-                serveRunbookAssets,
+                Effect.andThen(serveRunbookAssets, serveTheme(nativeTheme)),
                 // The menu entries of every package with menu items go in `entries`.
                 serveApplicationMenu({
                   window: appWindow,

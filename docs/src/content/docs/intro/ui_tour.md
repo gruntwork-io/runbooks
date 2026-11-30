@@ -26,6 +26,10 @@ So far the runbook is rendering markdown text.
 Choose **File > Open Runbook…** (**Cmd/Ctrl+O**) to open another runbook, a `runbook.mdx` file or the folder that holds it, in place of the one on screen. **File > Close Runbook** (**Cmd/Ctrl+Shift+W**) closes it, and you see the welcome screen. **Help > Learn More** opens these docs, and **Help > Report Issue** the issue tracker.
 :::
 
+:::tip[Light and dark]
+Runbooks draws in light or dark colors as your OS does. The window has no switch for its theme yet. To choose one, quit the app, add `"theme": "dark"` (or `"light"`, or `"system"` to follow the OS) under `settings` in its [settings file](/commands/mcp/), and start the app again.
+:::
+
 :::tip[Find in page]
 Runbooks can get long. Press **Cmd+F** on macOS, or **Ctrl+F** on Windows and Linux, to search the runbook and any logs or outputs you have expanded. Press **Enter** / **Shift+Enter** (or **Cmd/Ctrl+G** / **Shift+Cmd/Ctrl+G**) to move between matches, and **Esc** to close the find bar. Collapsed sections, such as logs you haven't opened, aren't searched, and neither is the text in form fields. In a runbook split into [chapters](/authoring/blocks/chapter/), only the chapter on screen is searched. When a block's logs have focus, or are maximized, the same keys search just those logs. See [Viewing logs](/authoring/blocks/command/#viewing-logs).
 :::
