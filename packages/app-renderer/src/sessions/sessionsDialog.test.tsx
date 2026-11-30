@@ -525,6 +525,52 @@ describe("the Sessions dialog", () => {
   })
 })
 
+/**
+ * Closes the window, and the engine under it, with a call it made still
+ * unanswered, as a window does when it closes mid-call. A promise that
+ * rejects with nothing to catch it fails the test it rejects in.
+ */
+const closeMidCall = async () => {
+  cleanup()
+  for (const scope of scopes.splice(0)) await Effect.runPromise(Scope.close(scope, Exit.void))
+  await nothingFollows()
+}
+
+describe("a window that closes while the engine has not answered", () => {
+  it("leaves nothing unhandled from the list it asked for", async () => {
+    const { main, requests } = await sessionsOf({ ListSavedSessions: () => undefined })
+    act(() => requests.switchSession())
+    await waitFor(() => expect(asked(main, "ListSavedSessions")).toHaveLength(1))
+    await closeMidCall()
+  })
+
+  it("leaves nothing unhandled from a switch", async () => {
+    const user = userEvent.setup()
+    const { main, open } = await sessionsOf({ ResumeSession: () => undefined })
+    await open()
+    await user.click(row("quiet-otter"))
+    await waitFor(() => expect(asked(main, "ResumeSession")).toHaveLength(1))
+    await closeMidCall()
+  })
+
+  it("leaves nothing unhandled from a delete", async () => {
+    const user = userEvent.setup()
+    const { main, open } = await sessionsOf({ DeleteSavedSession: () => undefined })
+    await open()
+    await user.click(within(dialog()).getByRole("button", { name: "Delete quiet-otter" }))
+    await user.click(within(dialog()).getByRole("button", { name: "Delete" }))
+    await waitFor(() => expect(asked(main, "DeleteSavedSession")).toHaveLength(1))
+    await closeMidCall()
+  })
+
+  it("leaves nothing unhandled from a reset", async () => {
+    const { main, requests } = await sessionsOf({ ResetSession: () => undefined })
+    act(() => requests.resetSession())
+    await waitFor(() => expect(asked(main, "ResetSession")).toHaveLength(1))
+    await closeMidCall()
+  })
+})
+
 describe("Reset Session", () => {
   it("starts the shown session's runbook over in a new session, and has the window show it", async () => {
     const { main, opened, requests } = await sessionsOf()
