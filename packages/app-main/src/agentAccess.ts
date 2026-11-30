@@ -16,12 +16,21 @@
  *   when it starts, before access is read.
  * - A listener that cannot start, as when another app holds the port, is
  *   logged, and the app goes on without it.
+ * - It says where agents reach the app (`AgentListener`), which the engine
+ *   serves the window (`WatchAgentListener`): listening at its URL, unable
+ *   to and why, or, once access is off and it has stopped, not listening.
  */
 import { randomBytes } from "node:crypto"
+import path from "node:path"
 import { Effect, FiberHandle, type Scope, Stream } from "effect"
+import { AgentListener, NOT_LISTENING } from "@runbooks/core/domain/agentAccess/listener"
 import { makeInProcessClient } from "@runbooks/core/inProcess"
 import type { EngineServed } from "@runbooks/core/protocol"
-import { DEFAULT_PORT, TEST_PORT_VARIABLE } from "@runbooks/platform-node/mcp/contract"
+import {
+  DEFAULT_PORT,
+  HEADERS_FILE,
+  TEST_PORT_VARIABLE,
+} from "@runbooks/platform-node/mcp/contract"
 import { listen, removeEndpointFiles } from "@runbooks/platform-node/mcp/listener"
 
 /** The port the listener asks for: `DEFAULT_PORT`, unless an app that is not packaged names one. */
@@ -50,21 +59,29 @@ export interface AgentAccessOptions {
  */
 export const serveAgentAccess = (
   options: AgentAccessOptions,
-): Effect.Effect<void, never, Scope.Scope | EngineServed> =>
+): Effect.Effect<void, never, Scope.Scope | EngineServed | AgentListener> =>
   Effect.gen(function* () {
     yield* removeEndpointFiles(options.userData)
+    const state = yield* AgentListener
+    const headersFile = path.join(options.userData, HEADERS_FILE)
     const token = randomBytes(32).toString("base64url")
     const person = yield* makeInProcessClient("person")
     const agent = yield* makeInProcessClient("agent")
     const listener = yield* FiberHandle.make<void, never>()
     const listening = listen({ ...options, token, client: agent }).pipe(
       Effect.tap(({ url }) =>
-        Effect.sync(() => options.log(`Agent access is on: agents reach the app at ${url}.`)),
+        Effect.andThen(
+          state.set({ _tag: "Listening", url, headersFile }),
+          Effect.sync(() => options.log(`Agent access is on: agents reach the app at ${url}.`)),
+        ),
       ),
       Effect.andThen(Effect.never),
       Effect.catchTag("ListenFailed", ({ message }) =>
-        Effect.sync(() =>
-          options.log(`Agent access is on, but no agent can reach the app: ${message}`),
+        Effect.andThen(
+          state.set({ _tag: "CannotListen", reason: message }),
+          Effect.sync(() =>
+            options.log(`Agent access is on, but no agent can reach the app: ${message}`),
+          ),
         ),
       ),
       Effect.scoped,
@@ -73,7 +90,9 @@ export const serveAgentAccess = (
       Stream.map((view) => view.settings.agentAccess),
       Stream.changes,
       Stream.runForEach((on) =>
-        on ? FiberHandle.run(listener, listening) : FiberHandle.clear(listener),
+        on
+          ? FiberHandle.run(listener, listening)
+          : Effect.andThen(FiberHandle.clear(listener), state.set(NOT_LISTENING)),
       ),
       Effect.forkScoped,
     )

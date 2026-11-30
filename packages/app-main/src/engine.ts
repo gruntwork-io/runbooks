@@ -18,6 +18,9 @@
  *   (`SessionStore.expired`): unused for `MAX_SESSION_AGE_MILLIS`, or past
  *   the `MAX_KEPT_SESSIONS` used last.
  *
+ * It also gives the store of where agents reach the app (`AgentListener`),
+ * which the engine serves and the app's listener sets (`agentAccess.ts`).
+ *
  * GitAuth's `git` provider runs in process: it checks each token with its
  * host, reads gh's and glab's logins, and offers Sign in with GitHub. Until
  * the plugin transport, no other real credential provider opens. In dev
@@ -33,6 +36,7 @@ import { fakeScripts } from "@runbooks/blocks/fakes"
 import { fakeCredentialProviders } from "@runbooks/core/credential/fake"
 import { withInProcess } from "@runbooks/core/credential/inProcess"
 import { type CredentialProviders, noCredentialProviders } from "@runbooks/core/credential/provider"
+import { AgentListener } from "@runbooks/core/domain/agentAccess/listener"
 import {
   faceValueGitCredentialProvider,
   gitCredentialProvider,
@@ -113,8 +117,8 @@ const credentialProviders = (
         Layer.provide(ProcessEnvironmentLive),
       )
 
-/** The engine's protocol handlers, over an engine of their own. */
-export const appEngine = (options: AppEngineOptions): Layer.Layer<EngineServed> =>
+/** The engine's protocol handlers, over an engine of their own, and the listener's store. */
+export const appEngine = (options: AppEngineOptions): Layer.Layer<EngineServed | AgentListener> =>
   serveEngine({
     registry,
     appVersion: options.appVersion,
@@ -147,4 +151,5 @@ export const appEngine = (options: AppEngineOptions): Layer.Layer<EngineServed> 
       ),
     ),
     Layer.provide(Layer.mergeAll(NodeFileSystemLive, ChildProcessSpawnerLive)),
+    Layer.provideMerge(AgentListener.layer),
   )
