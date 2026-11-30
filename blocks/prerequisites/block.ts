@@ -12,7 +12,10 @@
  * view shows each version command as it runs it. It runs processes
  * (`effects: ["process"]`), so it waits for an exclusive task and holds
  * one back (#679 decision 1), and takes `envFrom` and `env`, which set
- * the PATH it looks on. It must have a `title`.
+ * the PATH it looks on. Before each check the app reads PATH again from
+ * the login shell (`freshPath`), so it finds a tool installed since; a
+ * read that fails or is stopped leaves PATH as it was, and the view and
+ * the log say so (`pathNotReadText`). It must have a `title`.
  */
 import { Schema } from "effect"
 import { defineTask, type Instruction, requiredTitle } from "@runbooks/blocks-core/contract"
@@ -99,6 +102,7 @@ export const prerequisites = defineTask({
   runbookFiles: () => [],
   provides: ["run"],
   effects: ["process"],
+  freshPath: true,
   outputs: (p: PrerequisitesProps) => toolOutputs(p.yaml),
   run: (p, input) => runCheck(p.yaml, input),
   // What the check found of each tool, which the view marks, a failed check's too.

@@ -394,7 +394,7 @@ See [DirPicker](/authoring/blocks/dirpicker/).
 ### Prerequisites
 
 - It needs `title`.
-- The check doesn't read `PATH` again from your login shell when a tool is missing. A block that installs a tool writes the tool's folder to `PATH` in `$RUNBOOK_ENV`, and the check names that block in `envFrom`.
+- The check reads `PATH` again from your login shell before every check, not only when a tool is missing, and says below the tools when it couldn't. A block that installs a tool into a folder of its own writes that folder to `PATH` in `$RUNBOOK_ENV`, and the check names that block in `envFrom`.
 - An argument in `versionArgs` that reads a value is a configuration error.
 
 See [Prerequisites](/authoring/blocks/prerequisites/).

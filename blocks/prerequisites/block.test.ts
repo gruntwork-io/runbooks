@@ -1,12 +1,23 @@
 import { describe, expect, it } from "bun:test"
-import { Effect, Exit, Fiber, Layer, Redacted, Result, Schema, Stream } from "effect"
+import {
+  Deferred,
+  Effect,
+  Exit,
+  Fiber,
+  Layer,
+  Option,
+  Redacted,
+  Result,
+  Schema,
+  Stream,
+} from "effect"
 import { TestClock } from "effect/testing"
 import { BlockId, defineTask, TaskFailed } from "@runbooks/blocks-core/contract"
 import type { BlockStatus } from "@runbooks/blocks-core/status"
 import { configErrors } from "@runbooks/core/document/document"
 import { parseRunbook } from "@runbooks/core/document/parse"
 import { SpawnError } from "@runbooks/core/errors"
-import { serveEngine } from "@runbooks/core/handlers"
+import { type LiveEnvironment, serveEngine } from "@runbooks/core/handlers"
 import { makeInProcessClient } from "@runbooks/core/inProcess"
 import type { BlockView, EngineClient, SessionId } from "@runbooks/core/protocol"
 import { FileSystem } from "@runbooks/core/services/FileSystem"
@@ -210,16 +221,23 @@ interface Session {
   readonly computer: Computer
   readonly run: (block: string) => Effect.Effect<BlockStatus | undefined, unknown>
   readonly start: (block: string) => Effect.Effect<unknown, unknown>
+  /** Waits for the block's run to end, and gives its status. */
+  readonly wait: (block: string) => Effect.Effect<BlockStatus | undefined, unknown>
   readonly stop: (block: string) => Effect.Effect<unknown, unknown>
   readonly block: (block: string) => Effect.Effect<BlockView, unknown>
   readonly outputs: Effect.Effect<unknown, unknown>
 }
 
-/** A trusted session of `runbook`, on `on`, a stand-in computer. */
+/**
+ * A trusted session of `runbook`, on `on`, a stand-in computer, its engine
+ * given `live` as the entry point's live environment: none, as the CLI's,
+ * unless given.
+ */
 const withSession = <A>(
   runbook: string,
   use: (s: Session) => Effect.Effect<A, unknown>,
   on: Computer = computer(USUAL),
+  live?: LiveEnvironment,
 ): Promise<A> => {
   const fs = testFileSystem({ [RUNBOOK]: runbook }, ["/rb"])
   return Effect.runPromise(
@@ -246,6 +264,7 @@ const withSession = <A>(
           computer: on,
           run: (block) => Effect.andThen(start(block), wait(block)),
           start,
+          wait,
           stop: (block) => Effect.andThen(client.CancelBlock(target(block)), wait(block)),
           block: (block) => client.GetBlock(target(block)),
           outputs: client.GetOutputs({ session }),
@@ -258,6 +277,7 @@ const withSession = <A>(
             workingFolders: "/work",
             stateFolders: "/state",
             processEnvironment: { PATH: "/usr/bin:/bin", HOME: "/home/someone" },
+            ...(live === undefined ? {} : { liveEnvironment: live }),
           }),
         ),
         Effect.provide(testCredentialProviders({}, [])),
@@ -551,6 +571,108 @@ describe("where it looks", () => {
   })
 })
 
+describe("PATH read again before each check", () => {
+  const WORDS =
+    "Runbooks couldn't read PATH again from your login shell: /bin/zsh didn't finish within 10 seconds."
+  /** USUAL, and gh, which an installer put in a folder only a new login shell's PATH has. */
+  const LATER = computer({
+    ...USUAL,
+    gh: { path: "/opt/homebrew/bin/gh", prints: "gh version 2.40.0" },
+  })
+
+  it("waits for a read that started, then looks on the PATH it read, so it finds a tool installed since; and reads again for Check again", async () => {
+    let path = "/usr/bin:/bin"
+    let asks = 0
+    const asked = Deferred.makeUnsafe<void>()
+    const released = Deferred.makeUnsafe<void>()
+    const live: LiveEnvironment = {
+      now: Effect.sync(() => ({ PATH: path })),
+      freshPath: Effect.gen(function* () {
+        asks++
+        yield* Deferred.succeed(asked, undefined)
+        yield* Deferred.await(released)
+        path = "/usr/bin:/bin:/opt/homebrew/bin"
+        return Option.none()
+      }),
+    }
+    const seen = await withSession(
+      block('id="tools" title="Tools"', TOOLS),
+      (s) =>
+        Effect.gen(function* () {
+          yield* s.start("tools")
+          yield* Deferred.await(asked)
+          // Asked, and waiting: bash hasn't looked for a tool yet.
+          const lookedWhileReading = s.computer.spawns.length
+          yield* Deferred.succeed(released, undefined)
+          const first = yield* s.wait("tools")
+          const view = yield* s.block("tools")
+          const again = yield* s.run("tools")
+          return { lookedWhileReading, first, view, again }
+        }),
+      LATER,
+      live,
+    )
+    expect(seen.lookedWhileReading).toBe(0)
+    expect(seen.first).toEqual({ _tag: "Done", outcome: "success" })
+    expect(seen.view.findings).toEqual({
+      tools: {
+        git: { status: "found", path: "/usr/bin/git" },
+        tofu: { status: "found", path: "/usr/bin/tofu", version: "1.8.2" },
+        gh: { status: "found", path: "/opt/homebrew/bin/gh" },
+      },
+    })
+    expect(seen.again).toEqual({ _tag: "Done", outcome: "success" })
+    expect(asks).toBe(2)
+  })
+
+  it("looks on the PATH from before when PATH couldn't be read again, and says so in its log and its view; the tools decide how it ends", async () => {
+    const live: LiveEnvironment = {
+      now: Effect.succeed({}),
+      freshPath: Effect.succeed(Option.some({ message: WORDS })),
+    }
+    const said = `${WORDS} The check used the PATH from before.`
+    const [passed, passedView] = await withSession(
+      block('id="tools" title="Tools"', "tools:\n  - git"),
+      (s) => Effect.all([s.run("tools"), s.block("tools")]),
+      LATER,
+      live,
+    )
+    expect(passed).toEqual({ _tag: "Done", outcome: "success" })
+    expect(logOf(passedView)).toEqual([
+      ["stderr", `[WARN]  ${said}`],
+      ["stdout", "[INFO]  git: found at /usr/bin/git"],
+      ["stdout", "[INFO]  git is installed."],
+    ])
+    expect(passedView.findings).toEqual({
+      tools: { git: { status: "found", path: "/usr/bin/git" } },
+      pathNotRead: said,
+    })
+    // gh is in a folder the PATH from before doesn't have.
+    const [warned, warnedView] = await withSession(
+      block('id="tools" title="Tools"', TOOLS),
+      (s) => Effect.all([s.run("tools"), s.block("tools")]),
+      LATER,
+      live,
+    )
+    expect(warned).toEqual({ _tag: "Done", outcome: "warning" })
+    expect(warnedView.findings).toMatchObject({
+      tools: { gh: { status: "missing" } },
+      pathNotRead: said,
+    })
+  })
+
+  it("looks on the PATH it has, with nothing to say, where the entry point reads none, as the CLI's", async () => {
+    const [status, view] = await withSession(
+      block('id="tools" title="Tools"', "tools:\n  - git"),
+      (s) => Effect.all([s.run("tools"), s.block("tools")]),
+      LATER,
+    )
+    expect(status).toEqual({ _tag: "Done", outcome: "success" })
+    expect(view.findings).toEqual({ tools: { git: { status: "found", path: "/usr/bin/git" } } })
+    expect(logOf(view)[0]).toEqual(["stdout", "[INFO]  git: found at /usr/bin/git"])
+  })
+})
+
 describe("beside an exclusive task", () => {
   it("waits while one runs, and holds one back while it runs (#679 decision 1)", async () => {
     // The stand-in's processes take 300ms to end, so the check is still running when `seed` is asked.
@@ -750,7 +872,11 @@ describe("in instruction mode", () => {
 })
 
 describe("its time limits", () => {
-  const input = { cwd: "/work/s", env: { PATH: Redacted.make("/usr/bin") } }
+  const input = {
+    cwd: "/work/s",
+    env: { PATH: Redacted.make("/usr/bin") },
+    pathNotRead: Option.none(),
+  }
   const timed = <A, E>(run: Effect.Effect<A, E, ProcessSpawner>, on: Computer, after: number) =>
     Effect.runPromise(
       Effect.gen(function* () {
