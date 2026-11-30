@@ -164,14 +164,16 @@ describe("the find bar", () => {
     const p = document.createElement("p")
     p.textContent = "alpha three"
     document.body.prepend(p)
-
-    await waitFor(() => expect(status()).toBe("3 of 3"))
-    // Still "alpha two", now the third.
-    expect([...registry.get(FIND_ACTIVE_HIGHLIGHT)!]).toEqual([
-      [...registry.get(FIND_MATCH_HIGHLIGHT)!][2]!,
-    ])
-    expect(scrolled.length).toBe(scrolls)
-    p.remove()
+    try {
+      await waitFor(() => expect(status()).toBe("3 of 3"))
+      // Still "alpha two", now the third.
+      expect([...registry.get(FIND_ACTIVE_HIGHLIGHT)!]).toEqual([
+        [...registry.get(FIND_MATCH_HIGHLIGHT)!][2]!,
+      ])
+      expect(scrolled.length).toBe(scrolls)
+    } finally {
+      p.remove()
+    }
   })
 
   it("closes on Escape, taking the highlights away and giving focus back", async () => {
