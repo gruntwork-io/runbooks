@@ -17,7 +17,7 @@ import {
 import type { RefObject } from "react"
 import { Button } from "@runbooks/ui/button"
 import { cn } from "@runbooks/ui/cn"
-import { FIND_IGNORE } from "./logBody.tsx"
+import { FIND_IGNORE } from "../find/matches.ts"
 import type { Found } from "./logSearch.ts"
 
 /** The search's toggles. */

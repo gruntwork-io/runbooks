@@ -24,11 +24,9 @@ import type { LogPage } from "@runbooks/core/protocol"
 import { cn } from "@runbooks/ui/cn"
 import { clearLogMatches, paintLogMatches, textRange } from "./highlights.ts"
 import { shownText } from "./ansi.ts"
+import { FIND_IGNORE } from "../find/matches.ts"
 import { type LogMatch, matchingLines, matchMarks } from "./logSearch.ts"
 import { TerminalText } from "./terminalText.tsx"
-
-/** Leaves the view's own words out of find in page, as today's FIND_IGNORE does. */
-export const FIND_IGNORE = { "data-find-ignore": "" }
 
 /** A view within this many pixels of its end counts as at its end, and follows new lines. */
 const END_SLACK = 32
