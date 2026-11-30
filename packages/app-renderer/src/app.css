@@ -457,6 +457,19 @@
   .block .block-log:empty {
     @apply hidden;
   }
+  /*
+   * A log search's matches (logs/highlights.ts), in find in page's colours,
+   * as today's ViewLogs.css: fixed, with black text, to read on the log's
+   * dark box.
+   */
+  ::highlight(runbooks-log-match) {
+    background-color: #fde047; /* yellow-300 */
+    color: #000;
+  }
+  ::highlight(runbooks-log-active) {
+    background-color: #fb923c; /* orange-400 */
+    color: #000;
+  }
 
   /* A run's outputs, as today's ViewOutputs.tsx's table: names, then values, on muted. */
   .block .block-outputs {

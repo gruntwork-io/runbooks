@@ -129,3 +129,19 @@ export function startMatch(matches: ReadonlyArray<LogMatch>, view: LineSpan | nu
   }
   return above
 }
+
+/**
+ * Where the matches fall in a log of `lineCount` lines, the first line 0,
+ * as fractions of its height. Matches close together share a mark, so
+ * there are at most `marks` + 1 of them however many matches there are.
+ */
+export function matchMarks(
+  matches: ReadonlyArray<LogMatch>,
+  lineCount: number,
+  marks = 200,
+): ReadonlyArray<number> {
+  if (lineCount === 0) return []
+  const buckets = new Set<number>()
+  for (const { line } of matches) buckets.add(Math.round(((line + 0.5) / lineCount) * marks))
+  return [...buckets].map((bucket) => bucket / marks)
+}

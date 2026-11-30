@@ -5,6 +5,7 @@ import { makeEngineClient } from "../engine.ts"
 import { fails, fakeMain } from "../fakeMain.ts"
 import { makeLiveStore } from "../live.ts"
 import { installDom } from "../testDom.ts"
+import { LOG_ACTIVE_HIGHLIGHT, LOG_MATCH_HIGHLIGHT } from "./highlights.ts"
 import { makeRunLogStore } from "./runLog.ts"
 
 // A task's log view (logView.tsx), as the person reads, searches, scrolls
@@ -21,6 +22,27 @@ const { userEvent } = await import("@testing-library/user-event")
 const { LogView } = await import("./logView.tsx")
 const { RunLogContext } = await import("./runLog.ts")
 afterEach(cleanup)
+
+/** Stand-ins for the CSS Custom Highlight API, which jsdom lacks. */
+class FakeHighlight extends Set<Range> {
+  priority = 0
+}
+let registry = new Map<string, FakeHighlight>()
+const hadCss = "CSS" in globalThis
+beforeEach(() => {
+  registry = new Map()
+  if (!hadCss) Reflect.set(globalThis, "CSS", {})
+  Reflect.set(Reflect.get(globalThis, "CSS"), "highlights", registry)
+  Reflect.set(globalThis, "Highlight", FakeHighlight)
+})
+afterEach(() => {
+  Reflect.deleteProperty(Reflect.get(globalThis, "CSS"), "highlights")
+  if (!hadCss) Reflect.deleteProperty(globalThis, "CSS")
+  Reflect.deleteProperty(globalThis, "Highlight")
+})
+
+/** The text of each range painted with the highlight `name`. */
+const painted = (name: string) => [...(registry.get(name) ?? [])].map((range) => range.toString())
 
 /** Each element scrolled into view, as a match is revealed; jsdom doesn't scroll. */
 let revealed: Element[] = []
@@ -70,6 +92,8 @@ const livePage = (run: Run) =>
 interface Shown {
   /** Shows `texts` as the run's log now, as the window would draw it next. */
   readonly write: (texts: string[], running?: boolean) => void
+  /** Takes the view off the page, as when its block goes. */
+  readonly unmount: () => void
 }
 
 /** A run's log as the engine holds it: every line it wrote, and the first it keeps. */
@@ -140,13 +164,14 @@ const withLog = (
             </div>
           </RunLogContext>
         )
-        const { rerender } = render(view(running))
+        const { rerender, unmount } = render(view(running))
         yield* Effect.promise(() =>
           test({
             write: (next, isRunning = running) => {
               run.texts = next
               rerender(view(isRunning))
             },
+            unmount,
           }),
         )
       }),
@@ -173,6 +198,12 @@ const logStatus = (within_: HTMLElement = document.body) =>
 const logBody = (within_: HTMLElement = document.body) =>
   within(within_).getByRole("region", { name: "Log output" })
 const button = (name: string | RegExp) => screen.getByRole("button", { name })
+/** The text of each match painted in the page's logs, and of the current one. */
+const marked = () => painted(LOG_MATCH_HIGHLIGHT)
+const current = () => painted(LOG_ACTIVE_HIGHLIGHT)
+/** The marks along the log's right edge: one a place with matches, and the current match's. */
+const edgeMarks = () =>
+  logBody().parentElement?.querySelectorAll(':scope > [aria-hidden="true"] > span').length ?? 0
 
 describe("a task's log", () => {
   const LINES = Array.from({ length: 500 }, (_, n) => `line ${n}`)
@@ -234,13 +265,20 @@ describe("a task's log search", () => {
       // Without layout, the search starts at the end of the log.
       expect(logStatus().textContent).toBe("3 of 3")
       expect(revealedLine()).toBe(`${APPLY[3]}\n`)
-      // Searching doesn't change the log's text, which find in page reads.
+      expect(marked()).toEqual(["nat_gateway", "nat_gateway", "nat_gateway"])
+      expect(current()).toEqual(["nat_gateway"])
+      expect(registry.get(LOG_ACTIVE_HIGHLIGHT)?.priority).toBe(1)
+      // Lines 0, 1 and 3 of 4, and the current match.
+      expect(edgeMarks()).toBe(4)
+      // Painting doesn't change the log's text, which find in page reads.
       expect(logBody().textContent).toBe(APPLY.map((line) => `${line}\n`).join(""))
 
       // The view's own words aren't log text.
       await user.clear(logInput())
       await user.type(logInput(), "Download")
       expect(logStatus().textContent).toBe("No results")
+      expect(marked()).toEqual([])
+      expect(edgeMarks()).toBe(0)
     }))
 
   it("steps with Enter, Shift+Enter and the buttons, wrapping around", () =>
@@ -267,6 +305,7 @@ describe("a task's log search", () => {
       await user.type(logInput(), "ion")
       expect(logStatus().textContent).toBe("1 of 1")
       expect(revealedLine()).toBe(`${APPLY[1]}\n`)
+      expect(current()).toEqual(["Creation"])
     }))
 
   it("counts matching lines as they stream in, keeping the current match", () =>
@@ -282,6 +321,7 @@ describe("a task's log search", () => {
 
         write([...APPLY, "Retrying aws_nat_gateway.main[0]"])
         await until(() => logStatus().textContent === "1 of 3")
+        expect(marked()).toHaveLength(3)
       },
       { running: true },
     ))
@@ -295,6 +335,8 @@ describe("a task's log search", () => {
       await user.keyboard("{Escape}")
       expect(screen.queryByRole("search", { name: "Search logs" })).toBeNull()
       expect(document.activeElement).toBe(logBody())
+      expect(marked()).toEqual([])
+      expect(current()).toEqual([])
 
       await user.click(button("Search logs"))
       expect(logInput().value).toBe("creat")
@@ -331,6 +373,17 @@ describe("a task's log search", () => {
       },
       { failure: fails({ _tag: "UnknownSession", session: SESSION }) },
     ))
+
+  it("paints nothing once the log goes", () =>
+    withLog(APPLY, async ({ unmount }) => {
+      const user = userEvent.setup()
+      await user.click(button("Search logs"))
+      await user.type(logInput(), "creat")
+      expect(marked()).toHaveLength(4)
+      unmount()
+      expect(marked()).toEqual([])
+      expect(current()).toEqual([])
+    }))
 
   it("counts up to 10,000 matches, and says there are more", () =>
     withLog(["a".repeat(10_001)], async () => {

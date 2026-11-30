@@ -11,9 +11,11 @@
  * - Search logs: today's strip (`searchBar.tsx`), "3 of 38", Enter and
  *   Shift+Enter or the buttons to step, wrapping around, Escape to close,
  *   which hands focus back to the log. A closed search keeps its query,
- *   and opens again on it, selected. A new search starts on the first
- *   match on screen, else the closest above, and the current match's line
- *   scrolls into view.
+ *   and opens again on it, selected. The matches are painted over the
+ *   log's text (`highlights.ts`), the current one as such, and marked
+ *   along the log's right edge; a new search starts on the first match on
+ *   screen, else the closest above, and the current match's line scrolls
+ *   into view.
  *
  * The log's lines stay text in the page, a text node each, so find in page
  * searches them as it searches the runbook; the view's own words (its
@@ -210,7 +212,14 @@ export function LogView({
           {whole.line}
         </p>
       ) : null}
-      <LogBody bodyRef={body} followingRef={following} page={shown} running={running} />
+      <LogBody
+        bodyRef={body}
+        followingRef={following}
+        page={shown}
+        running={running}
+        matches={matches}
+        current={current}
+      />
     </div>
   )
 }
