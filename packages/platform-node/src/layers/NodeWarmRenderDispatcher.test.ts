@@ -125,6 +125,7 @@ function fakeWasmLayer(spy: WasmSpy) {
         spy.releasedHandles.push(handle)
       }),
     renderTemplate: () => Effect.die("renderTemplate not implemented"),
+    renderPreview: () => Effect.die("renderPreview not implemented"),
   }
   return Layer.succeed(WasmRuntime, impl)
 }

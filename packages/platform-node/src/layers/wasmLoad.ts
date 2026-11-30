@@ -139,6 +139,8 @@ export async function loadWasm({
 export const RenderRequest = Schema.Struct({
   template: Schema.String,
   varsJSON: Schema.String,
+  /** The most of the text the worker posts back. Absent, it posts the whole text. */
+  maxChars: Schema.optionalKey(Schema.Number),
 })
 export type RenderRequest = typeof RenderRequest.Type
 
@@ -153,7 +155,10 @@ export type WorkerStarted = typeof WorkerStarted.Type
 /** What the worker answers each request with. */
 export const RenderReply = Schema.Union([
   Schema.TaggedStruct("Rendered", {
+    /** At most the request's `maxChars` of the text. */
     text: Schema.String,
+    /** The whole text's length, as `String.length` counts. */
+    length: Schema.Number,
     /** The WASM's memory once it rendered (`memoryBytes`). */
     memoryBytes: Schema.Number,
   }),

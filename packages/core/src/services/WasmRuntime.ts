@@ -15,6 +15,24 @@
 import { Context, Effect } from "effect"
 import type { WasmError, WasmPerFileErrorKind } from "../errors/index.ts"
 
+/** How far a preview's render may go: its time, and the text it gives back. */
+export interface RenderBounds {
+  /**
+   * Past this, the render is stopped and fails as one that took too long.
+   * The clock starts once the render has the runtime to itself: its wait
+   * for another's render, or for the runtime to start, is not counted.
+   */
+  readonly timeLimitMillis: number
+  /** The most of the text the render gives back, in UTF-16 code units, as `String.length` counts. */
+  readonly maxChars: number
+}
+
+/** A bounded render's text: at most `RenderBounds.maxChars` of it, and the whole text's `length`. */
+export interface RenderedText {
+  readonly text: string
+  readonly length: number
+}
+
 /** Per-file result inside a renderFiles response. */
 export interface WasmRenderResult {
   readonly path: string
@@ -145,16 +163,22 @@ export interface WasmRuntimeShape {
    * `{{ .typo }}` surfaces as a `WasmError` with `kind="internal"`. Callers
    * that need a permissive UX should map that to a placeholder string.
    *
-   * With `timeLimitMillis`, a render that takes longer is stopped and fails
-   * with `kind="tookTooLong"`. The clock starts once the render has the
-   * runtime to itself: the time it waits for another's render, or for the
-   * runtime to start, is not counted.
    */
   readonly renderTemplate: (
     templateStr: string,
     varsJSON: string,
-    timeLimitMillis?: number,
   ) => Effect.Effect<string, WasmError>
+
+  /**
+   * `renderTemplate` within `bounds`, for a preview: a render past
+   * `bounds.timeLimitMillis` is stopped and fails with `kind="tookTooLong"`,
+   * and only `bounds.maxChars` of the text comes back, with its whole length.
+   */
+  readonly renderPreview: (
+    templateStr: string,
+    varsJSON: string,
+    bounds: RenderBounds,
+  ) => Effect.Effect<RenderedText, WasmError>
 
   /**
    * True when the runtime is loaded and ready. Lets callers decide between

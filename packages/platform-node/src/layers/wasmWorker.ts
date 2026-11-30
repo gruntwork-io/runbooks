@@ -24,10 +24,12 @@ const say = (message: WorkerStarted | RenderReply) => port.postMessage(message)
 loadWasm(Schema.decodeUnknownSync(Folder)(workerData)).then(
   (wasm) => {
     port.on("message", (message: unknown) => {
-      const { template, varsJSON } = Schema.decodeUnknownSync(RenderRequest)(message)
+      const { template, varsJSON, maxChars } = Schema.decodeUnknownSync(RenderRequest)(message)
       const out = wasm.boilerplateRenderTemplate(template, varsJSON)
       if (typeof out === "string") {
-        say({ _tag: "Rendered", text: out, memoryBytes: wasm.memoryBytes() })
+        // Only what the main thread keeps crosses to it: a preview keeps `maxChars`.
+        const text = maxChars === undefined ? out : out.slice(0, maxChars)
+        say({ _tag: "Rendered", text, length: out.length, memoryBytes: wasm.memoryBytes() })
       } else if (out instanceof Error) {
         say({ _tag: "Failed", message: out.message })
       } else {

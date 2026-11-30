@@ -184,6 +184,7 @@ describe("wasmBoilerplate's single-string renders", () => {
       Effect.die(`fake WasmRuntime: ${name} not implemented in WasmBoilerplate.test`)
     const wasm: WasmRuntimeShape = {
       renderTemplate,
+      renderPreview: () => notImplemented("renderPreview") as never,
       renderFiles: () => notImplemented("renderFiles") as never,
       prepareBundle: () => notImplemented("prepareBundle") as never,
       renderFilesWithHandle: () => notImplemented("renderFilesWithHandle") as never,

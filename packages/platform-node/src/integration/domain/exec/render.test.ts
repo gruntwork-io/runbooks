@@ -84,6 +84,7 @@ function makeFakeWasm(): WasmRuntimeShape {
         },
         catch: (err) => new WasmError({ message: (err as Error).message, kind: "internal" }),
       }),
+    renderPreview: () => notImplemented("renderPreview") as never,
     renderFiles: () => notImplemented("renderFiles") as never,
     prepareBundle: () => notImplemented("prepareBundle") as never,
     renderFilesWithHandle: () => notImplemented("renderFilesWithHandle") as never,

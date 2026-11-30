@@ -297,8 +297,8 @@ export class Engine extends Context.Service<Engine, EngineShape>()("@runbooks/co
               providers.open(provider, config),
             ),
           listFolders: (request) => Effect.provideContext(listFolders(request), fileSystem),
-          renderPreview: (template, variables, timeLimitMillis) =>
-            renderer.renderFileStrict(template, variables, timeLimitMillis),
+          renderPreview: (template, variables, bounds) =>
+            renderer.renderPreview(template, variables, bounds),
         }
         const sessions = new Map<SessionId, Session>()
         /** Who opened each open session: an agent closes only one an agent opened. */

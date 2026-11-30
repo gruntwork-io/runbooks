@@ -74,6 +74,9 @@ const busy = async (millis: number): Promise<number> => {
   return (used.user + used.system) / 1000 / millis
 }
 
+/** A million characters: past a preview's bound, and quick to render. */
+const MILLION = '{{ repeat 1000000 "x" }}'
+
 /** Ten billion characters, asked for ten million at a time: past what Go's heap can hold in the WASM's memory. */
 const OUT_OF_MEMORY = '{{ range until 1000000 }}{{ repeat 10000000 "x" }}{{ end }}'
 
@@ -93,7 +96,7 @@ describe("a template's render, in a worker thread of its own", () => {
     const view = await shared.runPromise(
       Effect.gen(function* () {
         const renderer = yield* BoilerplateRenderer
-        return yield* renderPreview(renderer.renderFileStrict, {
+        return yield* renderPreview(renderer.renderPreview, {
           file: "endless.txt",
           template: ENDLESS,
           variables: {},
@@ -123,7 +126,7 @@ describe("a template's render, in a worker thread of its own", () => {
       Effect.gen(function* () {
         const renderer = yield* BoilerplateRenderer
         const preview = (file: string, template: string) =>
-          renderPreview(renderer.renderFileStrict, { file, template, variables: {} })
+          renderPreview(renderer.renderPreview, { file, template, variables: {} })
         return yield* Effect.all(
           [preview("endless.txt", ENDLESS), preview("after.txt", 'still {{ "renders" }}')],
           { concurrency: "unbounded" },
@@ -155,7 +158,7 @@ describe("a template's render, in a worker thread of its own", () => {
       const view = await runtime.runPromise(
         Effect.gen(function* () {
           const renderer = yield* BoilerplateRenderer
-          return yield* renderPreview(renderer.renderFileStrict, {
+          return yield* renderPreview(renderer.renderPreview, {
             file: "a.txt",
             template: 'still {{ "renders" }}',
             variables: {},
@@ -169,6 +172,61 @@ describe("a template's render, in a worker thread of its own", () => {
     }
   }, 20_000)
 
+  // The whole text stays in the worker: only what a preview keeps crosses to this thread.
+  it("posts back at most the characters asked for, with the whole text's length", async () => {
+    const worker = new threads.Worker(WORKER, {
+      workerData: { folder: VENDORED, whenMissing: FETCH },
+    })
+    try {
+      const next = () =>
+        new Promise<unknown>((resolve, reject) => {
+          worker.once("message", resolve)
+          worker.once("error", reject)
+        })
+      expect(await next()).toEqual({ _tag: "Loaded" })
+      const reply = next()
+      worker.postMessage({ template: MILLION, varsJSON: "{}", maxChars: 10 })
+      expect(await reply).toEqual({
+        _tag: "Rendered",
+        text: "x".repeat(10),
+        length: 1_000_000,
+        memoryBytes: expect.any(Number),
+      })
+    } finally {
+      await worker.terminate()
+    }
+  }, 20_000)
+
+  it("gives a preview its text cut at the engine's bound, and how much of the whole text it left out", async () => {
+    const [bounded, view] = await shared.runPromise(
+      Effect.gen(function* () {
+        const renderer = yield* BoilerplateRenderer
+        return [
+          yield* renderer.renderPreview(
+            MILLION,
+            {},
+            {
+              timeLimitMillis: LIMITS.previewTimeLimitMillis,
+              maxChars: 10,
+            },
+          ),
+          yield* renderPreview(renderer.renderPreview, {
+            file: "million.txt",
+            template: MILLION,
+            variables: {},
+          }),
+        ] as const
+      }),
+    )
+    expect(bounded).toEqual({ text: "x".repeat(10), length: 1_000_000 })
+    expect(view).toEqual({
+      _tag: "Rendered",
+      file: "million.txt",
+      text: "x".repeat(LIMITS.maxPreviewChars),
+      cut: 1_000_000 - LIMITS.maxPreviewChars,
+    })
+  }, 20_000)
+
   // Go stops on running out of memory, which takes the render under a second
   // here, well inside the engine's limit, and its call then returns no text.
   it("fails a render that runs the WASM out of memory, and renders the next in a fresh worker", async () => {
@@ -177,7 +235,7 @@ describe("a template's render, in a worker thread of its own", () => {
     const view = await shared.runPromise(
       Effect.gen(function* () {
         const renderer = yield* BoilerplateRenderer
-        return yield* renderPreview(renderer.renderFileStrict, {
+        return yield* renderPreview(renderer.renderPreview, {
           file: "huge.txt",
           template: OUT_OF_MEMORY,
           variables: {},

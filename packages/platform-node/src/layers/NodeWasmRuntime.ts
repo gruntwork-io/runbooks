@@ -17,7 +17,12 @@
 import { Worker } from "node:worker_threads"
 import { Effect, Layer, Option, Schema, Semaphore } from "effect"
 import { WasmRuntime } from "@runbooks/core/services/WasmRuntime"
-import type { WasmRuntimeShape, WasmRenderFilesResult } from "@runbooks/core/services/WasmRuntime"
+import type {
+  RenderBounds,
+  RenderedText,
+  WasmRuntimeShape,
+  WasmRenderFilesResult,
+} from "@runbooks/core/services/WasmRuntime"
 import { WasmError } from "@runbooks/core/errors"
 import { errorMessage } from "@runbooks/core/errors/message"
 import {
@@ -116,8 +121,8 @@ const workerRenderer = (wasm: BoilerplateWasm, lock: Semaphore.Semaphore) => {
     })
     return running
   }
-  const renderIn = (running: Running, template: string, varsJSON: string) =>
-    Effect.callback<string, WasmError>((resume) => {
+  const renderIn = (running: Running, request: RenderRequest) =>
+    Effect.callback<RenderedText, WasmError>((resume) => {
       const { worker } = running
       const done = () => {
         worker.off("message", onMessage)
@@ -134,7 +139,7 @@ const workerRenderer = (wasm: BoilerplateWasm, lock: Semaphore.Semaphore) => {
           case "Rendered":
             done()
             if (reply.memoryBytes > WORKER_RETIRE_BYTES) retire(running)
-            return resume(Effect.succeed(reply.text))
+            return resume(Effect.succeed({ text: reply.text, length: reply.length }))
           case "Failed":
             done()
             return resume(Effect.fail(new WasmError({ message: reply.message, kind: "internal" })))
@@ -156,7 +161,6 @@ const workerRenderer = (wasm: BoilerplateWasm, lock: Semaphore.Semaphore) => {
       worker.on("message", onMessage)
       worker.on("error", onError)
       worker.on("exit", onExit)
-      const request: RenderRequest = { template, varsJSON }
       worker.postMessage(request)
       // Interrupted while Go renders: only ending the thread stops it.
       return Effect.sync(() => {
@@ -166,9 +170,9 @@ const workerRenderer = (wasm: BoilerplateWasm, lock: Semaphore.Semaphore) => {
     })
   /** `rendering` stopped once it has taken `millis`, as one that took too long. */
   const within = (
-    rendering: Effect.Effect<string, WasmError>,
+    rendering: Effect.Effect<RenderedText, WasmError>,
     millis: number | undefined,
-  ): Effect.Effect<string, WasmError> =>
+  ): Effect.Effect<RenderedText, WasmError> =>
     millis === undefined
       ? rendering
       : rendering.pipe(
@@ -186,11 +190,12 @@ const workerRenderer = (wasm: BoilerplateWasm, lock: Semaphore.Semaphore) => {
             }),
           ),
         )
+  /** `template`'s render, within `bounds` when given: a preview's. */
   const render = (
     template: string,
     varsJSON: string,
-    timeLimitMillis?: number,
-  ): Effect.Effect<string, WasmError> =>
+    bounds?: RenderBounds,
+  ): Effect.Effect<RenderedText, WasmError> =>
     Effect.try({
       try: () => (current ??= start()),
       catch: (error) => new WasmError({ message: failedWorker(error), kind: "load", cause: error }),
@@ -199,7 +204,15 @@ const workerRenderer = (wasm: BoilerplateWasm, lock: Semaphore.Semaphore) => {
         Effect.promise(() => running.started).pipe(
           Effect.flatMap((started) => {
             if (started._tag === "Loaded")
-              return within(renderIn(running, template, varsJSON), timeLimitMillis)
+              return within(
+                renderIn(
+                  running,
+                  bounds === undefined
+                    ? { template, varsJSON }
+                    : { template, varsJSON, maxChars: bounds.maxChars },
+                ),
+                bounds?.timeLimitMillis,
+              )
             // The next render starts a worker that loads again: the folder may have been fetched since.
             retire(running)
             return Effect.fail(
@@ -368,7 +381,9 @@ export const nodeWasmRuntime = (wasm: BoilerplateWasm) =>
             catch: () => undefined,
           }).pipe(Effect.ignore),
 
-        renderTemplate: inWorker.render,
+        renderTemplate: (templateStr, varsJSON) =>
+          Effect.map(inWorker.render(templateStr, varsJSON), ({ text }) => text),
+        renderPreview: inWorker.render,
 
         // The bundle renders' runtime, on this thread: the worker's is its own.
         isReady: Effect.sync(() => loaded),
