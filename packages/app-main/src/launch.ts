@@ -44,7 +44,7 @@ import { FileSystem } from "@runbooks/core/services/FileSystem"
 import type { GitClient } from "@runbooks/core/services/GitClient"
 import type { ProcessSpawner } from "@runbooks/core/services/ProcessSpawner"
 import type { VcsCredentials } from "@runbooks/core/services/VcsCredentials"
-import { servePage } from "./ipcServer.ts"
+import { serveEngineToPage } from "./ipcServer.ts"
 import { resolveRemoteRunbook } from "./remoteRunbook.ts"
 
 /** The file a folder given on the command line names. */
@@ -282,5 +282,5 @@ export const serveLaunch = (
       Effect.forever,
       Effect.forkScoped,
     )
-    return yield* servePage(protocol)
+    return yield* serveEngineToPage(protocol)
   }).pipe(Effect.scoped)
