@@ -2853,6 +2853,64 @@ describe("a task that names the block for its git credential", () => {
     )
   })
 
+  it("gives each task the credential of the block it names, of two, and none to a task that names neither", async () => {
+    /** One variable, given to a run's environment. */
+    const only = (name: string, token: string): CredentialEnv => ({
+      values: [{ name, value: Redacted.make(token), sensitive: true, to: ["env"], file: false }],
+      expiresAt: Option.none(),
+    })
+    // One provider, opened once for each block: gh's gives a GitHub token, gl's a GitLab one.
+    const perBlock = (config: ProviderConfig) =>
+      git(
+        Effect.succeed(
+          blockOfStateDir(config.stateDir) === "gh"
+            ? only("GITHUB_TOKEN", "ghp-GH")
+            : only("GITLAB_TOKEN", "glpat-GL"),
+        ),
+      )(config)
+    const [A, B, N] = [
+      "https://github.com/acme/a.git",
+      "https://gitlab.com/acme/b.git",
+      "https://example.com/n.git",
+    ]
+    await withCloud(
+      runbookOf(
+        '<GitLogin id="gh" />',
+        '<GitLogin id="gl" />',
+        `<Clone id="ca" url="${A}" gitAuthId="gh" />`,
+        `<Clone id="cb" url="${B}" gitAuthId="gl" />`,
+        `<Clone id="cn" url="${N}" />`,
+      ),
+      { git: perBlock },
+      (rb) =>
+        Effect.gen(function* () {
+          for (const id of ["gh", "gl"]) {
+            yield* rb.until(id, "SignedOut")
+            yield* rb.act(id, SSO)
+            yield* rb.until(id, "Ready")
+          }
+          for (const id of ["ca", "cb", "cn"]) expect(yield* rb.run(id)).toEqual(done)
+          expect(revealedCredential(A, rb)).toEqual(
+            Option.some({
+              block: blockId("gh"),
+              provider: "github",
+              host: "github.com",
+              token: "ghp-GH",
+            }),
+          )
+          expect(revealedCredential(B, rb)).toEqual(
+            Option.some({
+              block: blockId("gl"),
+              provider: "gitlab",
+              host: "gitlab.com",
+              token: "glpat-GL",
+            }),
+          )
+          expect(revealedCredential(N, rb)).toEqual(Option.none())
+        }),
+    )
+  })
+
   it("fails the run, naming the block, when its provider can't give the credential", async () => {
     let envCalls = 0
     const failing = Effect.suspend(() =>
