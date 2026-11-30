@@ -2,10 +2,11 @@
  * The system package's menu entries: the platform's standard items (the
  * app menu on macOS, editing, reload and zoom, the window's), File's Open
  * Runbook… and Close Runbook, Help's links, and the items the window runs,
- * macOS's Preferences…, Edit > Find…, Find Next and Find Previous and
- * View > Command Palette…, each with today's id and accelerator
- * (electron/main/menu.ts). What an item does in main comes in as
- * `SystemActions`; what it does in the engine is `closeShownSession`.
+ * macOS's Preferences…, File > Open from URL…, Edit > Find…, Find Next
+ * and Find Previous and View > Command Palette…, each with today's id
+ * and accelerator (electron/main/menu.ts). What an item does in main
+ * comes in as `SystemActions`; what it does in the engine is
+ * `closeShownSession`.
  *
  * The window binds Cmd/Ctrl+K, F and G itself (packages/app-renderer/src:
  * app.tsx, find/commands.ts), so those items show the key without
@@ -73,6 +74,12 @@ export function systemMenu(platform: NodeJS.Platform, actions: SystemActions): M
       menu: "File",
       section: "open",
       item: { label: "Open Runbook…", accelerator: "CmdOrCtrl+O", click: actions.openRunbook },
+    },
+    {
+      menu: "File",
+      section: "open",
+      command: "openFromUrl",
+      item: { label: "Open from URL…", accelerator: "CmdOrCtrl+Shift+O" },
     },
     {
       menu: "File",
