@@ -490,11 +490,14 @@ if (firstInstance)
                   legacySettings: todaysUserData,
                   appVersion: __RUNBOOKS_VERSION__,
                   processEnvironment,
-                  // Main's custom CA variables, and PATH as the login shell has it now.
-                  liveEnvironment: Effect.map(
-                    Effect.all([trust.runEnvironment, livePath.runEnvironment]),
-                    ([caBundle, loginPath]) => ({ ...caBundle, ...loginPath }),
-                  ),
+                  liveEnvironment: {
+                    // Main's custom CA variables, and PATH as the login shell has it now.
+                    now: Effect.map(
+                      Effect.all([trust.runEnvironment, livePath.runEnvironment]),
+                      ([caBundle, loginPath]) => ({ ...caBundle, ...loginPath }),
+                    ),
+                    freshPath: Effect.succeedNone,
+                  },
                   // What the Custom CA Certificate dialog shows: what main trusts.
                   customCa: trust.changes,
                   fakeCredentials,

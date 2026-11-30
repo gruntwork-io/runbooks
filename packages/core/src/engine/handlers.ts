@@ -168,6 +168,9 @@ const handlers = EngineProtocol.toLayer(
 export const EngineHandlers: Layer.Layer<EngineServed, never, Engine | SettingsStore | FileSystem> =
   Layer.merge(handlers, agentAccess)
 
+/** What an entry point gives `serveEngine` as `liveEnvironment`. */
+export type { LiveEnvironment } from "./engine.ts"
+
 /**
  * `EngineHandlers` over an engine of their own, made from `options`: what an
  * entry point serves. The `Engine` stays inside the layer, so a client

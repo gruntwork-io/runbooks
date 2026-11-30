@@ -23,6 +23,7 @@ import type { Rpc } from "effect/rpc"
 import {
   type BlockId,
   type Gone,
+  type PathNotRead,
   type RunbookPath,
   type TaskError,
   type TaskEvent,
@@ -227,6 +228,30 @@ export interface EngineShape {
   ) => Effect.Effect<void, UnknownSession>
 }
 
+/**
+ * What the entry point sets, or unsets, over the process environment after
+ * the engine starts (`EngineOptions.liveEnvironment`), and how it reads PATH
+ * again for a run that asks for that.
+ */
+export interface LiveEnvironment {
+  /**
+   * The variables now, read as each run's environment is built: a name
+   * with a value replaces the process environment's, one with undefined is
+   * unset. The app's main gives the custom CA's bundle variables
+   * (packages/app-main/src/system/trust.ts), and PATH with the folders its
+   * reads of the login shell added (system/shellEnvironment.ts).
+   */
+  readonly now: Effect.Effect<Readonly<Record<string, string | undefined>>>
+  /**
+   * Reads PATH again for a run whose block asks (`TaskBlock.freshPath`,
+   * which says what the run is promised), and ends once a read that
+   * started after the ask has ended: `now` then holds what it found. Gives
+   * why PATH is the one from before, when that read failed or didn't
+   * finish in time. It never fails.
+   */
+  readonly freshPath: Effect.Effect<Option.Option<PathNotRead>>
+}
+
 export interface EngineOptions<R extends Registry> {
   readonly registry: R
   /** Checked against a runbook's `runbooks:` requirement. */
@@ -255,15 +280,13 @@ export interface EngineOptions<R extends Registry> {
   readonly processEnvironment: Readonly<Record<string, string>>
   /**
    * What the entry point sets, or unsets, over `processEnvironment` after
-   * the engine starts, read as each run's environment is built: a name
-   * with a value replaces the process environment's, one with undefined is
-   * unset. The app's main gives the custom CA's bundle variables
-   * (packages/app-main/src/system/trust.ts). The names the base leaves out
-   * stay out. A credential provider's environment does not read it: a
-   * provider gets the custom CA's file as `caBundleFile` when it opens.
-   * Absent: nothing.
+   * the engine starts, and its reads of PATH for the runs that ask for one
+   * (`LiveEnvironment`). The names the base leaves out stay out. A
+   * credential provider's environment does not read it: a provider gets
+   * the custom CA's file as `caBundleFile` when it opens. Absent: nothing,
+   * and a run that asks for PATH to be read again gets the PATH it has.
    */
-  readonly liveEnvironment?: Effect.Effect<Readonly<Record<string, string | undefined>>>
+  readonly liveEnvironment?: LiveEnvironment
   /**
    * Whether a task's own time limit (`TaskBlock.timeLimit`) applies.
    * `runbooks test` sets `"ignore"`: its `timeout` setting limits every step
@@ -373,7 +396,7 @@ export class Engine extends Context.Service<Engine, EngineShape>()("@runbooks/co
         const baseNow =
           options.liveEnvironment === undefined
             ? Effect.succeed(base)
-            : Effect.map(options.liveEnvironment, (live) =>
+            : Effect.map(options.liveEnvironment.now, (live) =>
                 withLiveEnvironment(base, live, leftOut),
               )
         // The layer's context holds the layer's own scope too. A resource held
@@ -666,6 +689,7 @@ export class Engine extends Context.Service<Engine, EngineShape>()("@runbooks/co
             appVersion,
             roots: sessionRoots(file, workingFolders, id),
             baseEnvironment: baseNow,
+            freshPath: options.liveEnvironment?.freshPath ?? Effect.succeedNone,
             registry,
             stateFolder: path.join(stateFolders, id),
             providerEnvironment: (envNames) =>

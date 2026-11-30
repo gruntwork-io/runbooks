@@ -65,6 +65,7 @@ import type {
   GitCredentialRef,
   Gone,
   OutputDecls,
+  PathNotRead,
   PathOutsideRoot,
   RepositoryRef,
   RootedPath,
@@ -527,7 +528,7 @@ const repoFiles = (at: RunRoots): { readonly REPO_FILES?: string } =>
 const taskInput = (
   at: RunRoots,
   reads: TaskReads,
-  env: RunEnv,
+  { env, pathNotRead }: RunEnvBuilt,
   paths: Readonly<Record<string, string>>,
   gitCredential: Option.Option<GitCredentialRef>,
 ): TaskInput<string> => ({
@@ -538,7 +539,11 @@ const taskInput = (
   paths,
   repository: at.repository,
   gitCredential,
+  pathNotRead,
 })
+
+/** A run's environment, and why its PATH is the one from before, if it is. */
+type RunEnvBuilt = Pick<TaskInput, "env" | "pathNotRead">
 
 /** What the session reads of one block when it opens. */
 interface BlockRead {
@@ -1556,6 +1561,13 @@ export const makeSession = Effect.fnUntraced(function* (options: {
   readonly roots: Roots
   /** What every run's environment starts from, read as the run starts. */
   readonly baseEnvironment: Effect.Effect<BaseEnvironment>
+  /**
+   * What a run of a block that asks for PATH to be read again
+   * (`TaskBlock.freshPath`) waits for before it reads `baseEnvironment`:
+   * the entry point's read (`LiveEnvironment.freshPath`), or none at once
+   * where it reads no PATH again.
+   */
+  readonly freshPath: Effect.Effect<Option.Option<PathNotRead>>
   readonly registry: Registry
   /** The session's folder of credential provider state, which the engine set. */
   readonly stateFolder: string
@@ -1591,7 +1603,7 @@ export const makeSession = Effect.fnUntraced(function* (options: {
     source: () => string,
   ) => Effect.Effect<void>
 }) {
-  const { id, roots, baseEnvironment, saver, registry, appVersion } = options
+  const { id, roots, baseEnvironment, freshPath, saver, registry, appVersion } = options
   const resume = Option.getOrUndefined(options.resume)
   const previousFinished = Option.getOrUndefined(options.previousFinished)
   const tally = yield* SessionWork
@@ -3615,7 +3627,9 @@ export const makeSession = Effect.fnUntraced(function* (options: {
 
   /**
    * A process task's environment, with a warning for each variable two of
-   * its sources set. Any other task starts no process, so it gets none.
+   * its sources set. For a block that asks (`TaskBlock.freshPath`), PATH is
+   * read again first, so the base holds what the read found. Any other task
+   * starts no process, so it gets none.
    */
   const runEnv = (
     run: Run,
@@ -3624,20 +3638,24 @@ export const makeSession = Effect.fnUntraced(function* (options: {
     reads: TaskReads,
   ) =>
     runnable.block.effects.includes("process")
-      ? Effect.flatMap(ownEnv(run.slot.node.shared.env ?? {}, reads), (own) =>
-          Effect.flatMap(baseEnvironment, (base) => buildRunEnv({ base, sources, own })),
-        ).pipe(
-          Effect.tap(({ conflicts }) =>
-            conflicts.length === 0
-              ? Effect.void
-              : update((emit) => {
-                  for (const conflict of conflicts)
-                    emit({ _tag: "Warning", warning: conflictWarning(run.slot, conflict) })
-                }),
-          ),
-          Effect.map(({ env }) => env),
+      ? Effect.flatMap(
+          runnable.block.freshPath === true ? freshPath : Effect.succeedNone,
+          (pathNotRead) =>
+            Effect.flatMap(ownEnv(run.slot.node.shared.env ?? {}, reads), (own) =>
+              Effect.flatMap(baseEnvironment, (base) => buildRunEnv({ base, sources, own })),
+            ).pipe(
+              Effect.tap(({ conflicts }) =>
+                conflicts.length === 0
+                  ? Effect.void
+                  : update((emit) => {
+                      for (const conflict of conflicts)
+                        emit({ _tag: "Warning", warning: conflictWarning(run.slot, conflict) })
+                    }),
+              ),
+              Effect.map(({ env }) => ({ env, pathNotRead })),
+            ),
         )
-      : Effect.succeed<RunEnv>({})
+      : Effect.succeed<RunEnvBuilt>({ env: {}, pathNotRead: Option.none() })
 
   /**
    * The run itself: its environment built and its paths resolved inside
@@ -3669,7 +3687,7 @@ export const makeSession = Effect.fnUntraced(function* (options: {
     return Effect.scopedWith((held) =>
       Effect.gen(function* () {
         yield* Effect.forkChild(flushEvery)
-        const env = yield* runEnv(run, runnable, sources, reads)
+        const built = yield* runEnv(run, runnable, sources, reads)
         const gitCredential = yield* gitCredentialFor(run.slot)
         const named = block.paths?.(props, reads.values) ?? {}
         const paths = yield* runner.resolve(at, named, block.repository)
@@ -3681,7 +3699,9 @@ export const makeSession = Effect.fnUntraced(function* (options: {
         const input = taskInput(
           at,
           reads,
-          files === undefined ? env : withReserved(env, { ...files, ...repoFiles(at) }),
+          files === undefined
+            ? built
+            : { ...built, env: withReserved(built.env, { ...files, ...repoFiles(at) }) },
           paths,
           gitCredential,
         )

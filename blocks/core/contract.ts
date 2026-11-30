@@ -534,6 +534,18 @@ export interface InstructionView {
   readonly previewed: boolean
 }
 
+/**
+ * Why a run's PATH is the one from before: its block asked for PATH to be
+ * read again (`TaskBlock.freshPath`), and the entry point's read failed or
+ * didn't finish within its time limit. `message` says what wasn't read and
+ * why, in the entry point's words, as a sentence, such as "Runbooks couldn't
+ * read PATH again from your login shell: /bin/zsh didn't finish within 10
+ * seconds.". The block says what that meant for its run.
+ */
+export interface PathNotRead {
+  readonly message: string
+}
+
 /** What the engine resolves before a task runs. `N` names the task's `paths`. */
 export interface TaskInput<N extends string = never> extends TaskReads {
   readonly env: RunEnv
@@ -544,6 +556,13 @@ export interface TaskInput<N extends string = never> extends TaskReads {
   readonly paths: { readonly [Name in N]: string }
   readonly repository: Option.Option<RepositoryRef>
   readonly gitCredential: Option.Option<GitCredentialRef>
+  /**
+   * Why `env`'s PATH is the one from before, when the block asks for PATH
+   * to be read again (`TaskBlock.freshPath`) and the read failed or didn't
+   * finish in time. None when the read ended well, when the entry point
+   * reads no PATH again, and for a block that doesn't ask.
+   */
+  readonly pathNotRead: Option.Option<PathNotRead>
 }
 
 /**
@@ -994,6 +1013,29 @@ export interface TaskBlock<
    * runs beside them.
    */
   readonly exclusive?: (p: P) => boolean
+  /**
+   * Whether PATH is read again before each of its runs, so a run finds a
+   * tool installed since PATH was last read: Prerequisites'. Only a task
+   * with the `process` effect has an environment to read it for.
+   *
+   * - Before such a run's environment is built, the engine asks the entry
+   *   point to read PATH again (`LiveEnvironment.freshPath` in the engine's
+   *   options), and the run waits for a read that starts after it asks. In
+   *   the app that is a read of the login shell's PATH, which a switch to
+   *   the window may have asked for too: the run waits for the read the
+   *   switch queued, or the one it started, never one already running.
+   * - The run's environment is then built from what that read found, so
+   *   the folders it added to PATH are on the run's.
+   * - A read that fails, or doesn't finish within the entry point's time
+   *   limit, leaves PATH as it was. The run goes on with that PATH, and its
+   *   input says why (`TaskInput.pathNotRead`), so the block can tell the
+   *   person what wasn't read and that the run used the PATH from before.
+   * - An entry point that reads no PATH again (the CLI and its MCP server,
+   *   whose PATH is the terminal's) gives the run the PATH it has, at once.
+   *
+   * Absent: its runs start from PATH as it is.
+   */
+  readonly freshPath?: true
   /**
    * The run itself, which gets its block's services, as `checkResumed`
    * does and no other function does. The engine calls each only in a

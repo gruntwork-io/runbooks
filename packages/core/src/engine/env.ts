@@ -90,8 +90,8 @@ export function baseEnvironment(
 /**
  * `base` with `live` over it, as a run reads it when it starts: each name
  * `live` gives a value replaces the base's, and each it gives undefined is
- * unset (`EngineOptions.liveEnvironment`). The names `leftOut` names stay
- * out, as they do of the base.
+ * unset (`LiveEnvironment.now`). The names `leftOut` names stay out, as
+ * they do of the base.
  */
 export function withLiveEnvironment(
   base: BaseEnvironment,

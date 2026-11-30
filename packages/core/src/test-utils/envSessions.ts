@@ -6,6 +6,8 @@
  * - `Run` (the toy registry's, labelled by `command`) writes each line in
  *   `args` to `$RUNBOOK_ENV`, a `#` in it replaced by how many times it has
  *   run. It names no paths, and notes the values its `paths` was given.
+ * - `Fresh` is `Run` with PATH read again before each run
+ *   (`TaskBlock.freshPath`), as Prerequisites does.
  * - `Script` writes `writesOutput` to `$RUNBOOK_OUTPUT` and `writesEnv` to
  *   `$RUNBOOK_ENV`, then ends as `ends` says for that run (the first entry
  *   for its first run, and so on, the last for every run after): with an
@@ -42,7 +44,7 @@ import type {
   CredentialStateTag,
 } from "../credential/lifecycle.ts"
 import type { CredentialProviders } from "../credential/provider.ts"
-import { Engine } from "../engine/engine.ts"
+import { Engine, type LiveEnvironment } from "../engine/engine.ts"
 import type { FormValues } from "../engine/session.ts"
 import type { SettingsStore } from "../engine/settings.ts"
 import {
@@ -142,26 +144,28 @@ interface Noted {
 
 const envRegistry = ({ inputs, pathsValues, printed, wrote }: Noted) => {
   const runs = new Map<string, number>()
+  const run = defineTask({
+    ...TOY_REGISTRY.Run,
+    paths: (p, values) => {
+      pathsValues.set(p.command ?? "", values)
+      return {}
+    },
+    run: (p, input) =>
+      Stream.fromEffectDrain(
+        Effect.suspend(() => {
+          const label = p.command ?? ""
+          const count = (runs.get(label) ?? 0) + 1
+          runs.set(label, count)
+          inputs.set(label, input)
+          const lines = (p.args ?? []).map((line) => line.replace("#", String(count)))
+          return write(input, "RUNBOOK_ENV", lines)
+        }),
+      ),
+  })
   return {
     ...TOY_REGISTRY,
-    Run: defineTask({
-      ...TOY_REGISTRY.Run,
-      paths: (p, values) => {
-        pathsValues.set(p.command ?? "", values)
-        return {}
-      },
-      run: (p, input) =>
-        Stream.fromEffectDrain(
-          Effect.suspend(() => {
-            const label = p.command ?? ""
-            const count = (runs.get(label) ?? 0) + 1
-            runs.set(label, count)
-            inputs.set(label, input)
-            const lines = (p.args ?? []).map((line) => line.replace("#", String(count)))
-            return write(input, "RUNBOOK_ENV", lines)
-          }),
-        ),
-    }),
+    Run: run,
+    Fresh: defineTask({ ...run, name: "Fresh", freshPath: true }),
     Script: defineTask({
       name: "Script",
       since: "0.1.0",
@@ -346,8 +350,8 @@ export const withEnvSession = <A>(
     readonly workingFolders: string
     /** The app's process environment, as the entry point reads it. */
     readonly processEnvironment: Readonly<Record<string, string>>
-    /** What the entry point sets over it later (`EngineOptions.liveEnvironment`). */
-    readonly liveEnvironment?: Effect.Effect<Readonly<Record<string, string | undefined>>>
+    /** What the entry point sets over it later, and its reads of PATH (`EngineOptions.liveEnvironment`). */
+    readonly liveEnvironment?: LiveEnvironment
     readonly fileSystem: Layer.Layer<FileSystem>
     readonly spawner: Layer.Layer<ProcessSpawner>
     /** The providers, which may write files where the engine reads them. */
