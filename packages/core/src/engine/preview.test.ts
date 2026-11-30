@@ -61,6 +61,8 @@ const withPreviews = <A, E>(
   const calls: Call[] = []
   const noted: RenderPreview = (template, variables) =>
     Effect.suspend(() => {
+      // The renderer's start, an empty render before each preview's, is no preview's render.
+      if (template === "") return render(template, variables)
       const call: Call = { template, variables, interrupted: false }
       calls.push(call)
       return render(template, variables).pipe(
@@ -294,7 +296,7 @@ describe("a block's preview", () => {
         }),
       (template, variables) =>
         Effect.sync(() => {
-          started.push(Date.now())
+          if (template !== "") started.push(Date.now())
           return fakeRender(template, variables)
         }),
     )
@@ -338,7 +340,7 @@ describe("a block's preview", () => {
           expect(Date.now() - started).toBeGreaterThanOrEqual(LIMITS.previewTimeLimitMillis - 50)
           expect(calls.map((call) => call.interrupted)).toEqual([true])
         }),
-      () => Effect.never,
+      (template) => (template === "" ? Effect.succeed("") : Effect.never),
     )
   })
 
@@ -385,7 +387,10 @@ describe("a block's preview", () => {
           )
           expect(shown).toEqual(["Rendering", "Failed"])
         }),
-      () => Effect.fail(new RenderError({ message: 'function "bad" not defined' })),
+      (template) =>
+        template === ""
+          ? Effect.succeed("")
+          : Effect.fail(new RenderError({ message: 'function "bad" not defined' })),
     )
   })
 })
@@ -410,7 +415,12 @@ describe("renderPreview", () => {
   it("stops a render at `previewTimeLimitMillis`, not before", async () => {
     const result = await Effect.runPromise(
       Effect.gen(function* () {
-        const fiber = yield* Effect.forkChild(renderPreview(() => Effect.never, request))
+        const fiber = yield* Effect.forkChild(
+          renderPreview(
+            (template) => (template === "" ? Effect.succeed("") : Effect.never),
+            request,
+          ),
+        )
         yield* TestClock.adjust(LIMITS.previewTimeLimitMillis - 1)
         expect(fiber.pollUnsafe()).toBeUndefined()
         yield* TestClock.adjust(1)
@@ -420,11 +430,47 @@ describe("renderPreview", () => {
     expect(result).toEqual({ _tag: "TookTooLong", file: "f.txt" })
   })
 
+  it("starts its clock once the renderer has started, which a render of nothing waits for", async () => {
+    const result = await Effect.runPromise(
+      Effect.gen(function* () {
+        const fiber = yield* Effect.forkChild(
+          renderPreview(
+            (template) =>
+              template === ""
+                ? Effect.as(Effect.sleep(LIMITS.previewTimeLimitMillis * 3), "")
+                : Effect.as(Effect.sleep(LIMITS.previewTimeLimitMillis - 1), "rendered"),
+            request,
+          ),
+        )
+        yield* TestClock.adjust(LIMITS.previewTimeLimitMillis * 3)
+        expect(fiber.pollUnsafe()).toBeUndefined()
+        yield* TestClock.adjust(LIMITS.previewTimeLimitMillis - 1)
+        return yield* Fiber.join(fiber)
+      }).pipe(Effect.provide(TestClock.layer())),
+    )
+    expect(result).toEqual({ _tag: "Rendered", file: "f.txt", text: "rendered" })
+  })
+
+  it("fails as the renderer's start does, and renders nothing after", async () => {
+    const templates: string[] = []
+    const cannotStart = (template: string) =>
+      Effect.suspend(() => {
+        templates.push(template)
+        return Effect.fail(new RenderError({ message: "could not load the WASM: reinstall" }))
+      })
+    expect(await Effect.runPromise(renderPreview(cannotStart, request))).toEqual({
+      _tag: "Failed",
+      file: "f.txt",
+      message: "could not load the WASM: reinstall",
+    })
+    expect(templates).toEqual([""])
+  })
+
   it("renders a template of `maxPreviewChars`, and none longer", async () => {
     let renders = 0
     const counting = (template: string) =>
       Effect.sync(() => {
-        renders++
+        if (template !== "") renders++
         return template.slice(0, 3)
       })
     const at = { ...request, template: "z".repeat(LIMITS.maxPreviewChars) }
