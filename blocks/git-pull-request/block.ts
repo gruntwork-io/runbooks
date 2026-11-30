@@ -1,0 +1,180 @@
+/**
+ * GitPullRequest: a task that commits a repository's changes to a new
+ * branch, pushes it, and opens a pull request (GitHub) or merge request
+ * (GitLab) from it. GitHubPullRequest and GitLabMergeRequest are this block
+ * with `provider` locked (`aliases.ts`).
+ *
+ * - The repository is the one `repository` names, a block that provides
+ *   one, such as a GitClone. Every GitPullRequest names it.
+ * - Its form holds the request's title, description and labels, and, in
+ *   "Customize commit", the branch, the commit message, the base branch
+ *   and whether to replace a local branch of the same name. The
+ *   `prefilled*` props set their starting values.
+ * - The token is the provider's, from the run's variables (`envFrom`), and
+ *   goes only to the host it is for, which must be the host of the
+ *   repository's origin (`run.ts`).
+ * - It pushes (`push`), so it is external: a runbook test only skips it.
+ * - Its outputs are `PR_ID` and `PR_URL`, as today's.
+ */
+import { Effect, Schema } from "effect"
+import {
+  BlockId,
+  defineTask,
+  inlineCode,
+  type Instruction,
+  requiredTitle,
+} from "@runbooks/blocks-core/contract"
+import type { Field, FormSpec } from "@runbooks/blocks-core/form"
+import { shellQuote } from "@runbooks/core/domain/exec/blockEnv"
+import { branchProblem } from "./branch.ts"
+import { fieldsFor, formNoun, PROVIDERS, unescapeNewlines } from "./fields.ts"
+import { DEFAULT_COMMIT_MESSAGE, OUTPUTS, runPullRequest } from "./run.ts"
+
+/** The folded section the commit's settings are in, as today's form folds them. */
+export const COMMIT_SECTION = "Customize commit"
+
+/** A branch prop: empty means unset, as today; otherwise a name git takes for a new branch. */
+const BranchName = Schema.String.check(
+  Schema.makeFilter((written: string) =>
+    written.trim() === "" ? undefined : branchProblem(written.trim()),
+  ),
+)
+
+export const GitPullRequestProps = Schema.Struct({
+  /** Today's default title, "Create Pull Request" or "Create Merge Request", is gone. */
+  title: requiredTitle('name it, such as title="Open a pull request"'),
+  /** The provider the request is opened on. The aliases lock it. Absent: the provider whose token the run has. */
+  provider: Schema.optionalKey(Schema.Literals(PROVIDERS)),
+  /** The block that clones or makes the repository the request is opened from (capability `repository`). */
+  repository: Schema.optionalKey(BlockId),
+  /** The git credential block whose token the push and the API call use (capability `git-credential`). */
+  gitAuthId: Schema.optionalKey(BlockId),
+  /** The form's starting title. A `\n` in it is a line break. */
+  prefilledPullRequestTitle: Schema.optionalKey(Schema.String),
+  /** The form's starting description, in markdown. A `\n` in it is a line break. */
+  prefilledPullRequestDescription: Schema.optionalKey(Schema.String),
+  /** The form's starting labels. They must already exist in the repository. */
+  prefilledPullRequestLabels: Schema.optionalKey(Schema.Array(Schema.String)),
+  /** The form's starting branch. Empty: `runbook/<the time, in seconds>` when the run starts. */
+  prefilledBranchName: Schema.optionalKey(BranchName),
+  /** The form's starting commit message. Empty: "Changes from runbook". */
+  prefilledCommitMessage: Schema.optionalKey(Schema.String),
+}).check(
+  Schema.makeFilter((p) =>
+    p.repository === undefined
+      ? {
+          path: ["repository"],
+          issue:
+            'name the block that clones the repository in `repository`, such as repository="infra": the request is opened from that repository',
+        }
+      : undefined,
+  ),
+)
+export type GitPullRequestProps = typeof GitPullRequestProps.Type
+
+const field = (name: string, description: string, more: Partial<Field>): Field => ({
+  name,
+  type: "string",
+  description,
+  required: false,
+  validations: [],
+  sensitive: false,
+  locked: false,
+  hidden: false,
+  ...more,
+})
+
+/** `start` as a field's default, when it holds text. */
+const startingWith = (start: string | undefined) =>
+  start !== undefined && start.trim() !== "" ? { default: unescapeNewlines(start) } : {}
+
+export const formOf = (p: GitPullRequestProps): FormSpec => {
+  const noun = formNoun(p.provider)
+  const names = fieldsFor(noun.abbrev)
+  const labels = (p.prefilledPullRequestLabels ?? []).filter((label) => label.trim() !== "")
+  return {
+    fields: [
+      field(names.title, `The ${noun.lower}'s title.`, {
+        required: true,
+        ...startingWith(p.prefilledPullRequestTitle),
+      }),
+      field(
+        names.description,
+        `The ${noun.lower}'s description, in markdown.`,
+        startingWith(p.prefilledPullRequestDescription),
+      ),
+      field(
+        names.labels,
+        `Labels to apply to the ${noun.lower}. They must already exist in the repository.`,
+        { type: "list", ...(labels.length > 0 ? { default: labels } : {}) },
+      ),
+      field(
+        names.branchName,
+        `The new branch the changes are committed to and pushed, before the ${noun.lower} is opened from it. Empty: \`runbook/<the time, in seconds>\`.`,
+        { section: COMMIT_SECTION, ...startingWith(p.prefilledBranchName) },
+      ),
+      field(names.commitMessage, `The message of the commit. Empty: "${DEFAULT_COMMIT_MESSAGE}".`, {
+        section: COMMIT_SECTION,
+        ...startingWith(p.prefilledCommitMessage),
+      }),
+      field(
+        names.baseBranch,
+        `The branch the ${noun.lower} asks to merge into. Empty: the repository's default branch.`,
+        { section: COMMIT_SECTION },
+      ),
+      field(
+        names.replaceExistingBranch,
+        "Delete a local branch of the same name, if there is one and it is merged, before making the branch.",
+        { type: "bool", section: COMMIT_SECTION },
+      ),
+    ],
+    sections: [{ name: COMMIT_SECTION, collapsed: true }],
+  }
+}
+
+/** What instruction mode shows: `gh pr create` or `glab mr create`, from the props as written. */
+export const instructionOf = (p: GitPullRequestProps): Instruction => {
+  const noun = formNoun(p.provider)
+  const title = p.prefilledPullRequestTitle?.trim()
+  const body = unescapeNewlines(p.prefilledPullRequestDescription ?? "")
+  const command = [
+    p.provider === "gitlab" ? "glab mr create" : "gh pr create",
+    `--title ${shellQuote(title ? unescapeNewlines(title) : `<${noun.lower} title>`)}`,
+    `${p.provider === "gitlab" ? "--description" : "--body"} ${shellQuote(body)}`,
+    ...(p.prefilledPullRequestLabels ?? [])
+      .filter((label) => label.trim() !== "")
+      .map((label) => `--label ${shellQuote(label)}`),
+  ].join(" \\\n  ")
+  const branch = p.prefilledBranchName?.trim()
+  return [
+    { kind: "text", markdown: `Open a ${noun.lower}:` },
+    { kind: "code", language: "bash", code: command },
+    {
+      kind: "text",
+      markdown: `Commit and push your branch first${branch ? ` (${inlineCode(branch)})` : ""}, then run the command above from the repository's folder.${p.provider === undefined ? " On GitLab, use `glab mr create --description` in place of `gh pr create --body`." : ""}`,
+    },
+  ]
+}
+
+export const gitPullRequest = defineTask({
+  name: "GitPullRequest",
+  // It first shipped in v0.17.0 (3c834a0e), with GitLabMergeRequest.
+  since: "0.17.0",
+  class: "task",
+  props: GitPullRequestProps,
+  children: { kind: "none" },
+  references: { repository: "repository", gitAuthId: "git-credential" },
+  runbookFiles: () => [],
+  provides: ["run"],
+  effects: ["process", "network", "repository", "push"],
+  outputs: () => OUTPUTS,
+  fields: (p) => Effect.succeed(formOf(p)),
+  run: runPullRequest,
+  instruction: instructionOf,
+  // Today's button: `Create ${noun.singular}`, and `Creating ${noun.singular}...` while it runs.
+  labels: (p) => {
+    const { title } = formNoun(p.provider)
+    return { run: `Create ${title}`, running: `Creating ${title}...` }
+  },
+  plugins: [],
+})

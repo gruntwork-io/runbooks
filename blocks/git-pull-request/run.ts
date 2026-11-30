@@ -1,0 +1,417 @@
+/**
+ * GitPullRequest's run: from the repository `repository` names, it commits
+ * the changes to a new branch, pushes it, and opens a pull or merge request
+ * from it, through the domain's createPullRequest and createMergeRequest
+ * (packages/core/src/domain/git/operations.ts), which push only through
+ * GitCliClient.push.
+ *
+ * Before any of that, it checks without changing anything:
+ * - the provider: the block's own, else the one whose token the run holds;
+ * - the token: the provider's, sent only when the host it is for is the
+ *   host of the repository's origin, and never over plain http;
+ * - the branch names, and the base branch: the form's, else origin's
+ *   default branch;
+ * - that no change it would commit is a symbolic link into a `.git`
+ *   folder.
+ *
+ * A request already open from the branch is not a failure: the run pushed
+ * the new commits to its branch, so the request has them, and the run ends
+ * as a warning that says so. That is how a person adds changes to a request
+ * the block opened: run it again with the same branch.
+ */
+import { Clock, Effect, Option, Queue, Redacted, Stream } from "effect"
+import {
+  type RunEnv,
+  type TaskError,
+  type TaskEvent,
+  TaskFailed,
+  type TaskInput,
+} from "@runbooks/blocks-core/contract"
+import { gitSpawnEnvIn } from "@runbooks/core/domain/git/env"
+import { gitFolderPart, gitFolderPartReal } from "@runbooks/core/domain/git/git-folder"
+import { DEFAULT_GITHUB_HOST, tryNormalizeGitHubHost } from "@runbooks/core/domain/git/github-host"
+import { gitHostFromRemoteUrl, tryNormalizeGitLabHost } from "@runbooks/core/domain/git/gitlab-host"
+import {
+  createMergeRequest,
+  createPullRequest,
+  deleteBranch,
+  type CreatePullRequestParams,
+} from "@runbooks/core/domain/git/operations"
+import { gitRemoteOwnerRepo } from "@runbooks/core/domain/git/remote-url"
+import { isPlainHttpRemoteUrl } from "@runbooks/core/domain/git/url"
+import { GitError, GitHubApiError, GitLabApiError, SpawnError } from "@runbooks/core/errors"
+import { FileSystem } from "@runbooks/core/services/FileSystem"
+import { GitClient, type StatusEntry } from "@runbooks/core/services/GitClient"
+import type { GitHubClient, PullRequestResult } from "@runbooks/core/services/GitHubClient"
+import type { GitLabClient } from "@runbooks/core/services/GitLabClient"
+import { collectOutput, ProcessSpawner } from "@runbooks/core/services/ProcessSpawner"
+import type { GitPullRequestProps } from "./block.ts"
+import { branchProblem } from "./branch.ts"
+import {
+  bodyOf,
+  fieldsFor,
+  formNoun,
+  isSet,
+  listOf,
+  NOUN,
+  type Provider,
+  textOf,
+} from "./fields.ts"
+
+/** Its outputs, as today's: the request's number and its web URL. */
+export const OUTPUTS = {
+  PR_ID: { sensitive: false },
+  PR_URL: { sensitive: false },
+} as const
+
+type OutputKey = keyof typeof OUTPUTS
+type Event = TaskEvent<OutputKey>
+/** What a run uses: git, the two providers' APIs, the file system and git's processes. */
+type RunServices = GitClient | GitHubClient | GitLabClient | FileSystem | ProcessSpawner
+
+/** The commit message a run uses when the form leaves it empty. */
+export const DEFAULT_COMMIT_MESSAGE = "Changes from runbook"
+
+/** The GitLab host a `GITLAB_TOKEN` is for when `GITLAB_HOST` doesn't say, as GitClone reads it. */
+const DEFAULT_GITLAB_HOST = "gitlab.com"
+
+/** How long a short git query (a remote's default branch, whether a branch is there) may take. */
+const QUERY_TIMEOUT_MS = 30_000
+
+/** What each provider's token is called among the run's variables, and the host it is for. */
+const TOKEN_VARIABLES = {
+  github: { token: "GITHUB_TOKEN", host: "GITHUB_HOST", name: "GitHub" },
+  gitlab: { token: "GITLAB_TOKEN", host: "GITLAB_HOST", name: "GitLab" },
+} as const
+
+const failed = (message: string) => new TaskFailed({ message })
+
+const log = (line: string): Event => ({ _tag: "Log", stream: "stdout", line })
+
+/** A variable's value, trimmed; empty when the run has none. */
+const variable = (env: RunEnv, name: string): string => {
+  const held = env[name]
+  return held === undefined ? "" : Redacted.value(held).trim()
+}
+
+const revealed = (env: RunEnv): Record<string, string> =>
+  Object.fromEntries(Object.entries(env).map(([name, value]) => [name, Redacted.value(value)]))
+
+/** A host as `provider` names one, for comparing a token's host with a remote's. */
+const hostFor = (provider: Provider, written: string): string | undefined =>
+  provider === "github" ? tryNormalizeGitHubHost(written) : tryNormalizeGitLabHost(written)
+
+/** A token, the host it is for, and where it came from, for the messages. */
+interface Credential {
+  readonly token: string
+  readonly host: string | undefined
+  readonly from: string
+}
+
+/**
+ * The provider the request goes to: the block's own (an alias locks it);
+ * else the provider of the git credential it names; else the one provider
+ * whose token the run's variables hold.
+ */
+const providerOf = (p: GitPullRequestProps, input: TaskInput) => {
+  if (p.provider !== undefined) return Effect.succeed<Provider>(p.provider)
+  const named = Option.getOrUndefined(input.gitCredential)?.provider
+  if (named === "github" || named === "gitlab") return Effect.succeed<Provider>(named)
+  const github = variable(input.env, TOKEN_VARIABLES.github.token) !== ""
+  const gitlab = variable(input.env, TOKEN_VARIABLES.gitlab.token) !== ""
+  if (github && !gitlab) return Effect.succeed<Provider>("github")
+  if (gitlab && !github) return Effect.succeed<Provider>("gitlab")
+  return Effect.fail(
+    failed(
+      github
+        ? 'This block has both a GITHUB_TOKEN and a GITLAB_TOKEN, so it can\'t tell where to open the request. Set provider="github" or provider="gitlab".'
+        : 'This block has no GITHUB_TOKEN or GITLAB_TOKEN. Name the block that signs in to GitHub or GitLab in `envFrom`, such as envFrom={["github"]}, or set provider="github" or provider="gitlab".',
+    ),
+  )
+}
+
+/** The token for `provider`: the named git credential's when it is that provider's, else the run's variable. */
+const credentialOf = (provider: Provider, input: TaskInput): Credential | undefined => {
+  const named = Option.getOrUndefined(input.gitCredential)
+  if (named !== undefined && named.provider === provider)
+    return {
+      token: Redacted.value(named.token),
+      host: hostFor(provider, named.host),
+      from: `the credential of ${named.block}`,
+    }
+  const { token, host } = TOKEN_VARIABLES[provider]
+  const value = variable(input.env, token)
+  if (value === "") return undefined
+  const bound = variable(input.env, host)
+  return {
+    token: value,
+    host:
+      bound === ""
+        ? provider === "github"
+          ? DEFAULT_GITHUB_HOST
+          : DEFAULT_GITLAB_HOST
+        : hostFor(provider, bound),
+    from: bound === "" ? token : `${token} (for ${host}=${bound})`,
+  }
+}
+
+/**
+ * The token the run sends, bound to the repository's origin: refused when
+ * origin is plain http, names no host, or is on another host than the one
+ * the token is for. The provider decides which token, never origin's name.
+ */
+const boundCredential = (provider: Provider, input: TaskInput, remoteUrl: string) =>
+  Effect.gen(function* () {
+    const { name, token, host } = TOKEN_VARIABLES[provider]
+    const noun = NOUN[provider].lower
+    const credential = credentialOf(provider, input)
+    if (credential === undefined)
+      return yield* failed(
+        `This block has no ${token}, which opening a ${noun} on ${name} needs. Name the block that signs in to ${name} in \`envFrom\`, such as envFrom={["${provider}"]}.`,
+      )
+    const remoteHost = gitHostFromRemoteUrl(remoteUrl)
+    if (isPlainHttpRemoteUrl(remoteUrl))
+      return yield* failed(
+        `This repository's origin on ${remoteHost ?? "an unknown host"} uses plain http, and the ${name} token is only sent over https. Point origin at an https or SSH URL, then run this block again.`,
+      )
+    const origin = remoteHost === undefined ? undefined : hostFor(provider, remoteHost)
+    if (origin === undefined)
+      return yield* failed(
+        `Runbooks couldn't tell which host this repository's origin is on, so the ${name} token was not sent anywhere. Point origin at the repository on your ${name} host, then run this block again.`,
+      )
+    if (credential.host !== origin)
+      return yield* failed(
+        `The ${name} token (${credential.from}) is for ${credential.host ?? "a host Runbooks can't read"}, but this repository's origin is on ${origin}. Give this block a token for ${origin}, with ${host}=${origin}, then run it again.`,
+      )
+    return { token: credential.token, host: origin }
+  })
+
+/** What a short git command in `repo` printed on standard output, by line, and how it exited. */
+const gitQuery = (repo: string, args: ReadonlyArray<string>, env: Record<string, string>) =>
+  Effect.gen(function* () {
+    const spawner = yield* ProcessSpawner
+    const gitEnv = yield* gitSpawnEnvIn(repo, env)
+    const proc = yield* spawner.spawn("git", ["-C", repo, ...args], { env: gitEnv })
+    const { exitCode, lines } = yield* collectOutput(proc, QUERY_TIMEOUT_MS)
+    return {
+      exitCode,
+      stdout: lines.filter((l) => l.source === "stdout").map((l) => l.line.trim()),
+    }
+  }).pipe(
+    Effect.scoped,
+    Effect.mapError(() => failed(`Runbooks could not ask git about the repository at ${repo}.`)),
+  )
+
+/** origin's default branch, as the clone recorded it (`origin/HEAD`), or undefined. */
+const defaultBranchOf = (repo: string, env: Record<string, string>) =>
+  Effect.map(
+    gitQuery(repo, ["symbolic-ref", "--quiet", "--short", "refs/remotes/origin/HEAD"], env),
+    ({ exitCode, stdout }) => {
+      const ref = exitCode === 0 ? stdout.find((line) => line !== "") : undefined
+      return ref?.startsWith("origin/") ? ref.slice("origin/".length) : undefined
+    },
+  )
+
+/** Whether the repository has a local branch named `branch`. */
+const hasBranch = (repo: string, branch: string, env: Record<string, string>) =>
+  Effect.map(
+    gitQuery(repo, ["rev-parse", "--verify", "--quiet", `refs/heads/${branch}`], env),
+    ({ exitCode }) => exitCode === 0,
+  )
+
+/**
+ * Refuses a change the commit would carry that leads into a `.git` folder
+ * (row 4u): one git reports under a part it reads as `.git` (`gitFolderPart`),
+ * or a symbolic link that does once its links are followed
+ * (`gitFolderPartReal`). The branch would carry the link to everyone who
+ * checks it out, and a later write through it, by a block or a person,
+ * changes git's config or hooks. A link whose target isn't there yet is
+ * followed to it, so `x -> .git/hooks/pre-commit` is refused before the
+ * hook exists; one that leads elsewhere is committed. A path whose links
+ * can't be followed (a cycle) is refused: where a write through it goes
+ * can't be told.
+ */
+const refuseLinksIntoGit = (repo: string, changes: ReadonlyArray<StatusEntry>) =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem
+    for (const change of changes) {
+      const named = gitFolderPart(change.path)
+      if (named !== undefined)
+        return yield* failed(
+          `${change.path} is in ${named}, which git reads as a repository's own folder, so Runbooks did not commit it. Remove it, then run this block again.`,
+        )
+      const at = `${repo}/${change.path}`
+      const led = yield* gitFolderPartReal(fs, at, repo).pipe(
+        Effect.mapError(() =>
+          failed(
+            `Runbooks could not follow the symbolic links in ${change.path}, so it did not commit it: where a write through them goes can't be told. Remove them, or point them at a file in the repository, then run this block again.`,
+          ),
+        ),
+      )
+      if (led !== undefined)
+        return yield* failed(
+          `${change.path} is a symbolic link into ${led}, a repository's own folder, so Runbooks did not commit it: a write through it would change git's config or hooks. Remove it, then run this block again.`,
+        )
+    }
+  })
+
+/** What opening a request can fail with, in the domain. */
+type OpenError = GitError | GitHubApiError | GitLabApiError | SpawnError
+
+/** A domain failure as the run reports it: a git or provider error's own text. */
+const reasonOf = (error: OpenError): string => {
+  switch (error._tag) {
+    case "GitError":
+      return error.stderr.trim() || `${error.command} failed (exit ${error.exitCode}).`
+    case "GitHubApiError":
+    case "GitLabApiError":
+      return error.message.trim() || `The API answered with status ${error.status}.`
+    case "SpawnError":
+      return `Runbooks could not start ${error.command}. Install Git and try again.`
+  }
+}
+
+/**
+ * Whether the provider refused a second request from the same branch: the
+ * domain's alreadyOpenMessage, after GitHub's 422 or GitLab's 409. The
+ * domain pushed the branch first, so the open request has the commits.
+ */
+const isAlreadyOpen = (error: OpenError, provider: Provider): boolean =>
+  (error._tag === "GitHubApiError" || error._tag === "GitLabApiError") &&
+  (error.status === 422 || error.status === 409) &&
+  error.message.startsWith(`A ${NOUN[provider].lower} for `) &&
+  error.message.includes(" already exists.")
+
+/** git's refusal to make a branch that is there. */
+const BRANCH_EXISTS = /a branch named .* already exists/i
+
+/** The run, given a sink for its progress lines: the events it ends with. */
+const pullRequest = (p: GitPullRequestProps, input: TaskInput, say: (line: string) => void) =>
+  Effect.gen(function* () {
+    const repository = Option.getOrUndefined(input.repository)
+    if (repository === undefined)
+      return yield* failed(
+        "This block names no repository: name the block that clones it in `repository`.",
+      )
+    const repo = repository.path
+    const env = revealed(input.env)
+    const provider = yield* providerOf(p, input)
+    const noun = NOUN[provider]
+    const names = fieldsFor(formNoun(p.provider).abbrev)
+    const { values } = input
+
+    const title = textOf(values, names.title)
+    if (title === "") return yield* failed(`The ${noun.lower} needs a title.`)
+    const branch =
+      textOf(values, names.branchName) ||
+      `runbook/${Math.floor((yield* Clock.currentTimeMillis) / 1000)}`
+    const branchWrong = branchProblem(branch)
+    if (branchWrong !== undefined)
+      return yield* failed(`The branch name ${branch} is no name for a new branch: ${branchWrong}.`)
+
+    const gitClient = yield* GitClient
+    const remoteUrl = yield* gitClient
+      .getRemoteUrl(repo)
+      .pipe(
+        Effect.mapError(() =>
+          failed(
+            `The repository at ${repo} has no origin remote, so there is no ${noun.lower} to open. Add an origin that points at the repository on your ${TOKEN_VARIABLES[provider].name} host.`,
+          ),
+        ),
+      )
+    const credential = yield* boundCredential(provider, input, remoteUrl)
+    const ownerRepo = gitRemoteOwnerRepo(remoteUrl)
+    if (ownerRepo === undefined)
+      return yield* failed(
+        `Runbooks couldn't read an owner and a repository from this repository's origin, ${remoteUrl}.`,
+      )
+
+    const base = textOf(values, names.baseBranch) || (yield* defaultBranchOf(repo, env))
+    if (base === undefined)
+      return yield* failed(
+        `Runbooks couldn't tell origin's default branch (origin/HEAD is not set in ${repo}). Set Base Branch to the branch the ${noun.lower} merges into.`,
+      )
+    const baseWrong = branchProblem(base)
+    if (baseWrong !== undefined)
+      return yield* failed(`The base branch ${base} is no branch name: ${baseWrong}.`)
+
+    const changes = yield* gitClient
+      .status(repo)
+      .pipe(Effect.mapError((error) => failed(reasonOf(error))))
+    yield* refuseLinksIntoGit(repo, changes)
+
+    if (isSet(values, names.replaceExistingBranch) && (yield* hasBranch(repo, branch, env))) {
+      const current = yield* gitClient.getCurrentBranch(repo).pipe(Effect.orElseSucceed(() => ""))
+      if (current !== branch) {
+        say(`Deleting the local branch ${branch}…`)
+        yield* deleteBranch(repo, branch).pipe(
+          Effect.mapError((error) =>
+            failed(`Runbooks could not delete the local branch ${branch}: ${reasonOf(error)}`),
+          ),
+        )
+      }
+    }
+
+    const params: CreatePullRequestParams = {
+      owner: ownerRepo.owner,
+      repo: ownerRepo.repo,
+      title,
+      body: bodyOf(values, names.description),
+      baseBranch: base,
+      headBranch: branch,
+      commitMessage: textOf(values, names.commitMessage) || DEFAULT_COMMIT_MESSAGE,
+      labels: [...listOf(values, names.labels)],
+      repoPath: repo,
+      host: credential.host,
+    }
+    say(
+      `Opening a ${noun.lower} on ${credential.host} for ${ownerRepo.owner}/${ownerRepo.repo}, from ${branch} into ${base}`,
+    )
+    const opened: Effect.Effect<
+      PullRequestResult,
+      OpenError,
+      GitClient | GitHubClient | GitLabClient | FileSystem
+    > =
+      provider === "github"
+        ? createPullRequest(credential.token, params, say)
+        : createMergeRequest(credential.token, params, say)
+    return yield* opened.pipe(
+      Effect.map((request): ReadonlyArray<Event> => [
+        log(
+          `Opened ${noun.lower} ${provider === "gitlab" ? "!" : "#"}${request.number}: ${request.url}`,
+        ),
+        { _tag: "Output", key: "PR_ID", value: String(request.number) },
+        { _tag: "Output", key: "PR_URL", value: request.url },
+      ]),
+      Effect.catch((error) => {
+        if (isAlreadyOpen(error, provider))
+          return Effect.succeed<ReadonlyArray<Event>>([
+            { _tag: "Warning", message: reasonOf(error) },
+          ])
+        const reason = reasonOf(error)
+        return Effect.fail(
+          failed(
+            BRANCH_EXISTS.test(reason)
+              ? `${reason} Set Replace Existing Branch to delete it first, or choose another Branch Name.`
+              : reason,
+          ),
+        )
+      }),
+    )
+  })
+
+/** The run: its progress lines as they come, then its outputs or its warning. */
+export const runPullRequest = (
+  p: GitPullRequestProps,
+  input: TaskInput,
+): Stream.Stream<Event, TaskError, RunServices> =>
+  Stream.callback<Event, TaskError, RunServices>((queue) =>
+    pullRequest(p, input, (line) => {
+      Queue.offerUnsafe(queue, log(line))
+    }).pipe(
+      Effect.matchCauseEffect({
+        onFailure: (cause) => Queue.failCause(queue, cause),
+        onSuccess: (events) => Effect.andThen(Queue.offerAll(queue, events), Queue.end(queue)),
+      }),
+    ),
+  )
