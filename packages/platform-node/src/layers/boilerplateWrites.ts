@@ -289,17 +289,21 @@ const checkEmpty = (
 /**
  * Fails, before anything is written, if `outputDir` holds anything, or if
  * the boilerplate CLI, rendering the template at `templateDir` with
- * `variables` into `outputDir`, would write outside `outputDir`, or fetch a
- * template.
+ * `variables` into `outputDir`, would write outside `outputDir`, fetch a
+ * template, or render a dependency outside `readRoot` (the template's own
+ * folder, unless given) or not there.
  */
 export const checkWrites = (
   fs: FileSystemShape,
   templateDir: string,
   outputDir: string,
   variables: Readonly<Record<string, unknown>>,
+  readRoot?: string,
 ): Effect.Effect<void, RenderError | OutputFolderNotEmptyError> => {
   const root = path.resolve(outputDir)
-  const top = path.resolve(templateDir)
+  const template = path.resolve(templateDir)
+  /** The folder Runbooks read: no dependency renders from outside it. */
+  const top = path.resolve(readRoot ?? templateDir)
   let templates = 0
   let entries = 0
 
@@ -441,16 +445,19 @@ export const checkWrites = (
             return yield* refused(
               `${of} renders "${redactedUrl(url)}", which the boilerplate CLI may fetch from elsewhere. Runbooks renders only local templates, whose dependencies it can check before rendering: write the template-url from {{ templateFolder }}, as "{{ templateFolder }}/shared", or as a relative path whose folder names hold no "." or ":", as "./shared".`,
             )
-          // Inside the template's folder, with `..` read as the CLI joins it and
+          // Inside the folder Runbooks read, with `..` read as the CLI joins it and
           // as the kernel does, and through every link on the way.
-          if (
-            !(yield* fs.isContainedInReal(
-              path.isAbsolute(from) ? from : `${scope.templateFolder}/${from}`,
-              top,
-            ))
-          )
+          const at = path.isAbsolute(from) ? from : `${scope.templateFolder}/${from}`
+          if (!(yield* fs.isContainedInReal(at, top)))
             return yield* refused(
-              `${of} renders "${redactedUrl(url)}", a folder outside the template's folder, which Runbooks didn't read, so the template can't render it. Keep the dependency inside the template's folder, as "{{ templateFolder }}/shared" or "./shared".`,
+              readRoot === undefined
+                ? `${of} renders "${redactedUrl(url)}", a folder outside the template's folder, which Runbooks didn't read, so the template can't render it. Keep the dependency inside the template's folder, as "{{ templateFolder }}/shared" or "./shared".`
+                : `${of} renders "${redactedUrl(url)}", a folder outside the runbook's folder, which Runbooks didn't read, so the template can't render it. Keep the dependency in the runbook's folder, as "../shared" or "{{ templateFolder }}/../shared".`,
+            )
+          // The <Template> block's copy holds only the folders it named.
+          if (readRoot !== undefined && !(yield* fs.exists(at)))
+            return yield* refused(
+              `${of} renders "${redactedUrl(url)}", a folder Runbooks didn't read, so the template can't render it. Runbooks reads a dependency's folder when its template-url is a relative path, or one from {{ templateFolder }}, with no other value in it, as "../shared" or "{{ templateFolder }}/../shared".`,
             )
           yield* check(
             {
@@ -475,7 +482,7 @@ export const checkWrites = (
     checkEmpty(fs, outputDir),
     check(
       {
-        templateFolder: top,
+        templateFolder: template,
         outputFolder: root,
         given: variables,
         declared: [],

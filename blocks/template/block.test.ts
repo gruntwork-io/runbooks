@@ -90,6 +90,10 @@ interface Rendered {
   readonly variables: Record<string, unknown>
   /** The template's files, by their path in its folder, as the renderer found them. */
   readonly files: Record<string, string>
+  /** The folder the render may read, which holds the template's. */
+  readonly readRoot: string | undefined
+  /** The files in `readRoot`, by their path in it. */
+  readonly read: Record<string, string>
 }
 
 /** What the value at `.a.b` of `variables` is, as a template inserts it, or undefined. */
@@ -120,13 +124,20 @@ const renderer = (
     renderFile: (text) => Effect.succeed(text),
     renderFileStrict: (text) => Effect.succeed(text),
     renderPreview: () => Effect.die("Template previews no file"),
-    renderTemplate: (templateDir, outputDir, variables) =>
+    renderTemplate: (templateDir, outputDir, variables, readRoot) =>
       Effect.gen(function* () {
-        const entries = yield* Stream.runCollect(fs.walk(templateDir)).pipe(Effect.orDie)
-        const files: Record<string, string> = {}
-        for (const entry of entries)
-          if (entry.isFile) files[entry.relativePath] = yield* Effect.orDie(fs.readFile(entry.path))
-        calls.push({ templateDir, outputDir, variables, files })
+        const filesIn = (folder: string) =>
+          Effect.gen(function* () {
+            const entries = yield* Stream.runCollect(fs.walk(folder)).pipe(Effect.orDie)
+            const found: Record<string, string> = {}
+            for (const entry of entries)
+              if (entry.isFile)
+                found[entry.relativePath] = yield* Effect.orDie(fs.readFile(entry.path))
+            return found
+          })
+        const files = yield* filesIn(templateDir)
+        const read = readRoot === undefined ? files : yield* filesIn(readRoot)
+        calls.push({ templateDir, outputDir, variables, files, readRoot, read })
         if (fails !== undefined) return yield* new RenderError({ message: fails })
         const fill = (text: string) =>
           text.replaceAll(
@@ -280,6 +291,31 @@ const VPC = {
   "templates/vpc/main.tf": 'name = "{{ .VpcName }}"\ncidr = "{{ .CidrBlock }}"\n',
 }
 
+/** A config whose dependencies render from each of `urls`, each into its own folder. */
+const dependingOn = (...urls: ReadonlyArray<string>) =>
+  [
+    "variables: []",
+    "dependencies:",
+    ...urls.flatMap((url, n) => [
+      `  - name: d${n}`,
+      `    template-url: ${JSON.stringify(url)}`,
+      `    output-folder: "./d${n}"`,
+    ]),
+  ].join("\n")
+
+/**
+ * A template beside the folder its dependency renders from, as
+ * testdata/sample-runbooks/lambda's is, whose dependency has one of its own.
+ */
+const UNIT = {
+  "templates/unit/boilerplate.yml": dependingOn("../src/python"),
+  "templates/unit/main.tf": "unit\n",
+  "templates/src/python/boilerplate.yml": dependingOn("{{ templateFolder }}/../../shared"),
+  "templates/src/python/handler.py": "def handler(): pass\n",
+  "templates/shared/boilerplate.yml": "variables: []\n",
+  "other/notes.txt": "not a dependency\n",
+}
+
 describe("Template's contract", () => {
   it("shows its template's variables as its own form, in the config's order", async () => {
     const fields = await withSession(
@@ -396,6 +432,59 @@ describe("Template's contract", () => {
         ],
       ],
     ])
+  })
+
+  it("refuses a dependency's folder as it does its own: outside the runbook's folder, in .git through a link, or not there", async () => {
+    const runbook = '<Template id="unit" path="templates/unit" />'
+    const refusal = async (url: string) =>
+      errorsOf(
+        await withSession(runbook, (s) => Effect.succeed(s.blocks), {
+          fs: fileSystemOf(
+            runbook,
+            {
+              "templates/unit/boilerplate.yml": dependingOn(url),
+              ".git/hooks/pre-commit": "x",
+            },
+            { "/rb/templates/hooks": "/rb/.git/hooks" },
+          ),
+        }),
+      )
+    const says = (message: string) => [["unit", [["badFile", `<Template id="unit"> ${message}`]]]]
+    expect(await refusal("../../../outside")).toEqual(
+      says(
+        "names ../outside, which is outside the runbook's folder. A block can only name files in its runbook's folder.",
+      ),
+    )
+    expect(await refusal("../hooks")).toEqual(
+      says(
+        "names templates/hooks, which is in a folder git reads as a repository's own (.git). A block can't name a file or folder there.",
+      ),
+    )
+    expect(await refusal("../gone")).toEqual(
+      says(
+        "names templates/gone: template directory not found. The path is relative to the runbook's folder.",
+      ),
+    )
+  })
+
+  it("is trusted with its dependencies' files: a change to one, opened again, is a new hash to trust", async () => {
+    const fs = fileSystemOf('<Template id="unit" path="templates/unit" />', UNIT)
+    const hashes = await withSession(
+      '<Template id="unit" path="templates/unit" />',
+      (s) =>
+        Effect.gen(function* () {
+          const before = (yield* s.client.GetDocument({ session: s.session })).hash
+          yield* Effect.orDie(
+            s.fs.writeFile("/rb/templates/shared/boilerplate.yml", "variables: [x]\n"),
+          )
+          const opened = yield* s.client.OpenSession({ path: RUNBOOK })
+          if (opened._tag !== "Opened") throw new Error("not opened")
+          const after = (yield* s.client.GetDocument({ session: opened.session.session })).hash
+          return [before, after] as const
+        }),
+      { fs },
+    )
+    expect(hashes[0]).not.toBe(hashes[1])
   })
 
   it('needs `repository` with `target="worktree"`, and `target="worktree"` with `repository`', async () => {
@@ -577,7 +666,11 @@ describe("Template's Generate", () => {
             only,
             only === undefined
               ? []
-              : yield* Effect.all([s.fs.exists(only.templateDir), s.fs.exists(only.outputDir)]),
+              : // The copy of the files read, which holds the template's folder, and the output folder.
+                yield* Effect.all([
+                  s.fs.exists(only.readRoot ?? only.templateDir),
+                  s.fs.exists(only.outputDir),
+                ]),
           ] as const
         }),
       { files: VPC },
@@ -631,6 +724,23 @@ describe("Template's Generate", () => {
     expect(files).toEqual({
       "boilerplate.yml": VPC_CONFIG,
       "main.tf": VPC["templates/vpc/main.tf"],
+    })
+  })
+
+  it("gives the renderer the folders its dependencies render from, beside its own too, each at its path in the runbook's folder", async () => {
+    const render = await withSession(
+      '<Template id="unit" path="templates/unit" />',
+      (s) => Effect.map(s.run("unit"), () => s.renders[0]),
+      { files: UNIT },
+    )
+    expect(render?.templateDir).toBe(`${render?.readRoot}/templates/unit`)
+    // A folder no dependency names, as `other` is, isn't given.
+    expect(render?.read).toEqual({
+      "templates/unit/boilerplate.yml": UNIT["templates/unit/boilerplate.yml"],
+      "templates/unit/main.tf": UNIT["templates/unit/main.tf"],
+      "templates/src/python/boilerplate.yml": UNIT["templates/src/python/boilerplate.yml"],
+      "templates/src/python/handler.py": UNIT["templates/src/python/handler.py"],
+      "templates/shared/boilerplate.yml": UNIT["templates/shared/boilerplate.yml"],
     })
   })
 
