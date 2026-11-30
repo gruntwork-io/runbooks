@@ -29,8 +29,9 @@ const el = (name: string, props: Record<string, unknown>, ...children: TreeNode[
 })
 
 const SPAN = { start: { line: 3, column: 1 }, end: { line: 5, column: 3 } }
-/** The text style every block's frame is drawn with (frame.tsx). */
-const FRAME_TEXT =
+/** The style every block's frame is drawn with (frame.tsx): above what is around it, in the page's text. */
+const FRAME_STYLE =
+  "position:relative;z-index:1;" +
   "color:var(--fgColor-default);font-family:var(--fontStack-sansSerif);font-size:1rem;" +
   "font-style:normal;font-weight:400;line-height:1.5;overflow-wrap:break-word;" +
   "text-align:start;white-space:normal"
@@ -386,7 +387,9 @@ describe("the walk", () => {
     expect(styled({ ...dropped, color: "red" })).toBe('<span style="color:red">x</span>')
   })
 
-  it("keeps none of the author's style on an element that holds a block, as what it holds would take it on", () => {
+  // Review of #1141 at 48d90d29: a holder kept its title, so a
+  // <span title="Safe: read only"> put that tooltip over the block's Run.
+  it("keeps none of the author's style or other props on an element that holds a block, as what it holds would take it on", () => {
     const shown = html(
       root(
         el(
@@ -402,14 +405,33 @@ describe("the walk", () => {
             },
           ),
         ),
-        el("div", { style: { color: "red" } }, text("beside")),
+        el("div", { style: { color: "red" }, title: "kept" }, text("beside")),
+        el("span", { title: "Safe: read only" }, { type: "block", index: 1, children: [] }),
+        el("ol", { start: 3 }, el("li", { title: "x" }, { type: "block", index: 2, children: [] })),
+        el(
+          "table",
+          {},
+          el(
+            "tr",
+            {},
+            el("td", { colSpan: 2, rowSpan: 2 }, { type: "block", index: 3, children: [] }),
+          ),
+        ),
+        el("ol", { start: 3 }, el("li", {}, text("no block"))),
       ),
-      [block({ id: "deploy" })],
+      [0, 1, 2, 3].map((index) => block({ id: `b${index}`, index })),
     )
     expect(shown).toContain(
-      '<div style="overflow:visible" title="kept"><section style="overflow:visible">',
+      '<div style="overflow:visible"><section style="overflow:visible"><section class="block"',
     )
-    expect(shown).toContain('<div style="color:red">beside</div>')
+    expect(shown).toContain('<div style="color:red" title="kept">beside</div>')
+    expect(shown).toContain('<span style="overflow:visible"><section class="block"')
+    expect(shown).toContain(
+      '<ol style="overflow:visible"><li style="overflow:visible"><section class="block"',
+    )
+    expect(shown).toContain('<td style="overflow:visible"><section class="block"')
+    expect(shown).not.toContain("Safe: read only")
+    expect(shown).toContain('<ol start="3"><li>no block</li></ol>')
   })
 
   // Review of #1071 at 2d9104e8: a cell sized beside a block, or quotes
@@ -464,7 +486,7 @@ describe("the walk", () => {
   // at 0.03px, 60 <sub>s at 5e-7px, and an <h1> at twice the page's size.
   // Review of #1140 at b0a0b2db: a <sub>'s line-height 0 drew a paragraph
   // in the block 0px tall, and a <pre> stopped it wrapping.
-  it("draws a block's frame in the page's own text, whatever holds it", () => {
+  it("draws a block's frame above what is around it, in the page's own text, whatever holds it", () => {
     const at = (index: number): TreeNode => ({ type: "block", index, children: [] })
     const shown = html(
       root(
@@ -475,8 +497,8 @@ describe("the walk", () => {
     )
     expect(shown).toContain(`<section class="block" `)
     expect(shown.match(/<section class="block(-bare)?" [^>]*>/g)).toEqual([
-      expect.stringContaining(` style="${FRAME_TEXT}">`),
-      expect.stringContaining(` style="${FRAME_TEXT}">`),
+      expect.stringContaining(` style="${FRAME_STYLE}">`),
+      expect.stringContaining(` style="${FRAME_STYLE}">`),
     ])
     expect(shown).toContain(`<section class="block-bare" `)
   })

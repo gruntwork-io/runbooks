@@ -10,7 +10,8 @@
  *   `style` object through the CSSOM, which the CSP's `style-src` leaves
  *   alone. A style keeps only the properties `STYLE_PROPERTIES` names, so
  *   it can't move an element over a block or hide one, and an element that
- *   holds a block keeps none of it and clips nothing (`HOLDER_STYLE`). A
+ *   holds a block keeps none of it, nor any other prop, and clips nothing
+ *   (`HOLDER_STYLE`). A
  *   `<details>` that holds a block draws open, so it shows the block until
  *   the person closes it. One whose line or click reaches all it holds,
  *   which a block can't undo, is its children when it holds a block
@@ -62,11 +63,11 @@ const ELEMENTS: ReadonlySet<string> = new Set(
 
 /**
  * Elements drawn as their children when they hold a block, at any depth.
- * The line under or through an `<u>`'s, `<ins>`'s, `<s>`'s, `<del>`'s or
- * titled `<abbr>`'s text runs through every word of a block in it, and no
- * style on the block can take it off; a click on a block in a `<summary>`
- * closes its `<details>`, hiding what else it holds. A link is unlinked
- * (`link`).
+ * The line under or through an `<u>`'s, `<ins>`'s, `<s>`'s or `<del>`'s
+ * text runs through every word of a block in it, as a titled `<abbr>`'s
+ * does, and no style on the block can take it off: any `<abbr>` that holds
+ * a block is its children. A click on a block in a `<summary>` closes its
+ * `<details>`, hiding what else it holds. A link is unlinked (`link`).
  */
 const AROUND_NO_BLOCK: ReadonlySet<string> = new Set(["u", "ins", "s", "del", "abbr", "summary"])
 
@@ -207,8 +208,10 @@ const STYLE_PROPERTIES: ReadonlySet<string> = new Set([
 /**
  * The style of an element that holds a block (`holdsBlock`), in place of
  * the author's, which the block would inherit (its color, its font size).
- * The element clips nothing, so a block that a table cell beside it or
- * deep nesting pushes past the body's right edge stays where the pane
+ * It keeps no other prop either: a `title` would show over the block's
+ * untitled parts, its Run button among them. The element clips nothing,
+ * so a block that a table cell beside it or deep nesting pushes past the
+ * body's right edge stays where the pane
  * scrolls to it (runbook.tsx). github-markdown.css makes a table and a
  * `<pre>` scroll in their own box, which nesting can squeeze to no width.
  */
@@ -785,12 +788,12 @@ function element(
   const holding = !empty && holdsBlock(tree)
   const kept: Record<string, unknown> = holding ? { style: HOLDER_STYLE } : {}
   const own = ELEMENT_PROPS.get(name)
-  for (const [written, value] of Object.entries(props)) {
+  for (const [written, value] of holding ? [] : Object.entries(props)) {
     const lower = written.toLowerCase()
     const prop = PROPS.get(lower) ?? own?.get(lower)
     if (prop === undefined) continue
     if (prop === "style") {
-      const style = holding ? undefined : authorStyle(value)
+      const style = authorStyle(value)
       if (style !== undefined) kept[prop] = style
     } else if (typeof value === "string" || typeof value === "number" || typeof value === "boolean")
       kept[prop] = value
