@@ -130,6 +130,7 @@ A runbook's tests run Generate as a step, `- block: <id>`, and check the file wi
 - **A path a value fills is checked when Generate runs**, and one that leaves its folder or goes into `.git` fails the block. `outputPath` as written is checked when the runbook opens.
 - **Earlier files stay.** Earlier versions removed, or put back, the file they wrote at an old `outputPath` once a value moved it. Now it stays in the folder.
 - **Values are text.** A value or an output holding `{{ }}` was rendered as a template.
+- **The template reads only the outputs it names**, and waits for them, rather than every output on the page.
 - **A block without `generateFile` needs no `id`.**
 - **No copy buttons yet.** Earlier versions had buttons above the file to copy its text and its path. Select the text to copy it.
 - **An empty field with a default doesn't hold the file up.** Earlier versions waited while any field the template read was empty, so an optional one needed a default that wasn't empty.
