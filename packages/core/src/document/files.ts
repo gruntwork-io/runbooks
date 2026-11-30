@@ -18,7 +18,18 @@ import { ContentHash } from "./document.ts"
 export interface FileText {
   readonly path: string
   readonly text: string
+  /**
+   * Why the file's bytes are not text, when they are not: `"nul"` for a NUL
+   * byte in them, `"notUtf8"` for a sequence that is not UTF-8, which
+   * `text` holds replaced. The parser refuses a script file either way
+   * (`badFile`), since a run would run a text that is not the file's; a
+   * template folder may hold any bytes.
+   */
+  readonly notText?: NotText
 }
+
+/** Why a file's bytes are not text (`FileText.notText`). */
+export type NotText = "nul" | "notUtf8"
 
 /**
  * What is at one path a block names. Each `path` in it is relative to the
@@ -89,6 +100,7 @@ const notRead = (error: FileNotFoundError | FileReadError, shown: string): FileF
   error._tag === "FileNotFoundError" ? MISSING : { _tag: "Unreadable", path: shown }
 const encoder = new TextEncoder()
 const decoder = new TextDecoder()
+const strictDecoder = new TextDecoder("utf-8", { fatal: true })
 
 /** What is at `file`, a path relative to `folder`, the runbook's folder. */
 export const readRunbookFile = (
@@ -118,7 +130,7 @@ export const readRunbookFile = (
     return {
       _tag: "Found",
       hash: fileHash(read.bytes),
-      texts: [{ path: file, text: textOf(read.bytes) }],
+      texts: [fileText(file, read.bytes)],
     }
   })
 
@@ -218,7 +230,7 @@ const readFolder = (real: string, named: RunbookPath): Effect.Effect<FileFact, n
     return {
       _tag: "Found",
       hash: folderHash(files),
-      texts: files.map((file) => ({ path: shown(file.path), text: textOf(file.bytes) })),
+      texts: files.map((file) => fileText(shown(file.path), file.bytes)),
     }
   })
 
@@ -258,9 +270,20 @@ function isExecutable(stat: FileStat): boolean {
   return Option.exists(stat.mode, (mode) => (mode & 0o100) !== 0)
 }
 
-/** The bytes as UTF-8, a sequence that isn't UTF-8 replaced. */
-function textOf(bytes: Uint8Array): string {
-  return decoder.decode(bytes)
+/**
+ * The file at `at` as text: its bytes as UTF-8, a sequence that isn't
+ * UTF-8 replaced, and why they are not text, if they are not
+ * (`FileText.notText`), a NUL told first.
+ */
+function fileText(at: string, bytes: Uint8Array): FileText {
+  const strict = Result.try(() => strictDecoder.decode(bytes))
+  const text = Result.isSuccess(strict) ? strict.success : decoder.decode(bytes)
+  const notText: NotText | undefined = bytes.includes(0)
+    ? "nul"
+    : Result.isSuccess(strict)
+      ? undefined
+      : "notUtf8"
+  return notText === undefined ? { path: at, text } : { path: at, text, notText }
 }
 
 const byName = (a: { readonly name: string }, b: { readonly name: string }) =>

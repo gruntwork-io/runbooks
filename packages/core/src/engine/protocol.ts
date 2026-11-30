@@ -920,7 +920,8 @@ export const ReferenceState = Schema.Union([
   /**
    * A sensitive value. A run gets it, and the view tells nothing of it:
    * not whether it is empty, waits, is missing or was skipped, nor its
-   * length.
+   * length. A run refused for its environment's size tells no size that
+   * counts it either (engine/env.ts).
    */
   Schema.TaggedStruct("Hidden", {}),
   /**
@@ -975,7 +976,7 @@ export const EnvVariable = Schema.Struct({
    * `RUN_ENV_LIMITS.variableBytes`, the most a process takes for one
    * variable. A run fails before it starts, naming it. Never present on a
    * variable that reads a `Hidden` value, whose size it would tell: a run
-   * of one too large fails all the same.
+   * of one too large fails all the same, naming it, not its size.
    */
   tooLarge: Schema.optionalKey(
     Schema.Int.check(Schema.isGreaterThan(RUN_ENV_LIMITS.variableBytes)),

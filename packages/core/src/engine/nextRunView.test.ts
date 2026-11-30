@@ -2,8 +2,9 @@
  * A task's next run (`ShownView.nextRun`) through the engine: what it shows
  * of the scripts and the `env` a run started now would get, when its
  * version renews and when it stays, that a sensitive value is `Hidden`
- * whatever it reads and leaves the session in no view, event or log, and
- * the configuration errors for a next run past what it holds.
+ * whatever it reads and leaves the session in no view, event or log, the
+ * configuration errors for a next run past what it holds, and the version
+ * a Run sends and an agent's approval names.
  */
 import { describe, expect, it } from "bun:test"
 import { Effect, Fiber, Layer, Logger, Redacted, Schema, Stream } from "effect"
@@ -24,7 +25,17 @@ import { testSettingsStore } from "../test-utils/TestSettingsFile.ts"
 import { makeTestBoilerplate, makeTestGitClient } from "../test-utils/TestLayer.ts"
 import { TOY_REGISTRY, ToyField, toyFormSpec } from "../test-utils/toyRegistry.ts"
 import { Engine } from "./engine.ts"
-import { Caller, LIMITS, type NextRun, type SessionId } from "./protocol.ts"
+import {
+  type Approval,
+  type ApprovalId,
+  Caller,
+  type EngineEvent,
+  LIMITS,
+  type NextRun,
+  NextRunVersion,
+  type SessionId,
+  type SettingsChange,
+} from "./protocol.ts"
 
 const RUNBOOK = "/rb/runbook.mdx"
 const blockId = Schema.decodeSync(BlockId)
@@ -135,11 +146,15 @@ const REGISTRY = { ...TOY_REGISTRY, Shell: shell, Mint: mint, FileForm: fileForm
 const form = (open: string, fields: ReadonlyArray<string>, close = "</Form>") =>
   [open, "```yaml", ...fields, "```", close].join("\n")
 
-/** `program` against an engine for a folder holding `runbook` and `files`, and every message the engine logged. */
+/**
+ * `program` against an engine for a folder holding `runbook` and `files`,
+ * with `settings` as a person set them, and every message the engine logged.
+ */
 const withEngine = async <A, E>(
   runbook: string,
   program: Effect.Effect<A, E, Engine | Caller | FileSystem>,
   files: Readonly<Record<string, string>> = {},
+  settings: SettingsChange = {},
 ): Promise<{ readonly result: A; readonly logged: ReadonlyArray<string> }> => {
   const logged: string[] = []
   const logger = Logger.make(({ message }) => {
@@ -157,7 +172,7 @@ const withEngine = async <A, E>(
         }),
       ),
       Effect.provide(testCredentialProviders({}, [])),
-      Effect.provide(testSettingsStore()),
+      Effect.provide(testSettingsStore(settings)),
       Effect.provide(makeTestBoilerplate()),
       Effect.provide(makeTestGitClient()),
       Effect.provide(testSessionStore()),
@@ -205,6 +220,31 @@ const commandsFor = (session: SessionId) =>
           engine.runBlock(target(block)),
           engine.waitForBlock({ ...target(block), timeoutMillis: 5_000 }),
         ),
+      /** Runs a task, or submits a form, sending `nextRunVersion` if given, and gives what RunBlock answered. */
+      start: (block: string, nextRunVersion?: NextRunVersion) =>
+        engine.runBlock({
+          ...target(block),
+          ...(nextRunVersion === undefined ? {} : { nextRunVersion }),
+        }),
+      wait: (block: string) => engine.waitForBlock({ ...target(block), timeoutMillis: 5_000 }),
+      confirm: (block: string) => engine.confirmValues(target(block)),
+      approve: (approval: ApprovalId) =>
+        engine.resolveApproval({ session, approval, approve: true }),
+      /** Every event the session logged, in order. */
+      events: Effect.gen(function* () {
+        const events: EngineEvent[] = []
+        for (let after: number | undefined, more = true; more;) {
+          const page = yield* engine.readEvents({
+            session,
+            timeoutMillis: 0,
+            ...(after === undefined ? {} : { after }),
+          })
+          events.push(...page.events.map(({ event }) => event))
+          more = page.events.length > 0
+          after = page.next
+        }
+        return events
+      }),
       reset: (block: string) => engine.resetBlock(target(block)),
       status: (block: string) => Effect.map(engine.getBlock(target(block)), (view) => view.status),
       document: engine.getDocument({ session }),
@@ -446,6 +486,40 @@ describe("a task's next run", () => {
         ["KEY", undefined],
         ["NOTE", undefined],
       ])
+    })
+
+    it("too long for a run, which fails naming it, but no size that counts it", async () => {
+      // PIN is 3 + 1 + 131,074 + 1 bytes as NAME=value with its NUL; TAG 3 + 1 + 131,072 + 1.
+      const pin = "p".repeat(RUN_ENV_LIMITS.variableBytes + 2)
+      const tag = "t".repeat(RUN_ENV_LIMITS.variableBytes)
+      const { result, logged } = await withEngine(
+        runbook,
+        Effect.gen(function* () {
+          const rb = yield* opened
+          yield* rb.set("cfg", { pin, tag, key: "k", note: "n" })
+          yield* rb.run("cfg")
+          yield* rb.run("deploy")
+          return { status: yield* rb.status("deploy"), events: yield* rb.events }
+        }),
+      )
+      const message =
+        result.status?._tag === "Failed" && result.status.error._tag === "TaskFailed"
+          ? result.status.error.message
+          : ""
+      expect(message).toContain(
+        `PIN in env is over the ${RUN_ENV_LIMITS.variableBytes} bytes a process can take for one variable, as NAME=value with its NUL. It reads a sensitive value, so its size is not told.`,
+      )
+      expect(message).toContain(`TAG in env is ${RUN_ENV_LIMITS.variableBytes + 5} bytes`)
+      const told = [
+        message,
+        ...result.events.flatMap((event) =>
+          event._tag === "BlockStatusChanged" ? [JSON.stringify(event)] : [],
+        ),
+        ...logged,
+      ].join("\n")
+      expect(told).toContain(message)
+      for (const size of [RUN_ENV_LIMITS.variableBytes + 7, RUN_ENV_LIMITS.variableBytes + 2])
+        expect(told).not.toContain(String(size))
     })
   })
 
@@ -778,6 +852,180 @@ describe("a task's next run", () => {
         "Misconfigured",
       ])
       expect(result.nextRuns).toBe(2)
+    })
+  })
+
+  describe("checks the version a Run sends (`RunBlock.nextRunVersion`)", () => {
+    /** A version no next run was given. */
+    const NEVER = Schema.decodeSync(NextRunVersion)("0".repeat(32))
+    const config = form('<Form id="cfg">', ["- name: region", "  type: string", "  default: eu"])
+
+    it("starts a run that sends the version shown; refuses NextRunChanged one that sends another, and starts nothing", async () => {
+      const { result } = await withEngine(
+        [
+          config,
+          '<Shell id="deploy" command="echo" inputsId={["cfg"]} env={{ REGION: "{{ .inputs.region }}" }} />',
+        ].join("\n\n"),
+        Effect.gen(function* () {
+          const rb = yield* opened
+          const was = (yield* rb.nextRun).version
+          yield* rb.set("cfg", { region: "us" })
+          const now = (yield* rb.nextRun).version
+          const stale = yield* rb.start("deploy", was)
+          const never = yield* rb.start("deploy", NEVER)
+          const idle = yield* rb.status("deploy")
+          const fresh = yield* rb.start("deploy", now)
+          return { renewed: was !== now, stale, never, idle, fresh }
+        }),
+      )
+      expect(result.renewed).toBe(true)
+      expect(result.stale).toEqual({ _tag: "Refused", reason: { _tag: "NextRunChanged" } })
+      expect(result.never).toEqual({ _tag: "Refused", reason: { _tag: "NextRunChanged" } })
+      expect(result.idle).toEqual({ _tag: "Idle" })
+      expect(result.fresh._tag).toBe("Started")
+    })
+
+    it("after every other refusal; and refuses any version for a form or a task that has no next run", async () => {
+      const { result } = await withEngine(
+        [
+          config,
+          '<Mint id="mint" label="mint" keys={["region"]} inputsId={["cfg"]} />',
+          '<Shell id="deploy" command="echo" note="{{ .outputs.mint.region }}" />',
+          '<Shell id="bad" paths={["missing.sh"]} />',
+        ].join("\n\n"),
+        Effect.gen(function* () {
+          const rb = yield* opened
+          const shown = (yield* rb.nextRun).version
+          return {
+            blocked: yield* rb.start("deploy", NEVER),
+            misconfigured: yield* rb.start("bad", NEVER),
+            form: yield* rb.start("cfg", NEVER),
+            task: yield* rb.start("mint", shown),
+            submitted: yield* rb.start("cfg"),
+            minted: yield* rb.start("mint"),
+          }
+        }),
+      )
+      expect(result.blocked).toMatchObject({ _tag: "Refused", reason: { _tag: "Blocked" } })
+      expect(result.misconfigured).toEqual({ _tag: "Refused", reason: { _tag: "Misconfigured" } })
+      expect(result.form).toEqual({ _tag: "Refused", reason: { _tag: "NextRunChanged" } })
+      expect(result.task).toEqual({ _tag: "Refused", reason: { _tag: "NextRunChanged" } })
+      expect(result.submitted).toEqual({ _tag: "Submitted" })
+      expect(result.minted._tag).toBe("Started")
+    })
+
+    describe("and an agent's run asks approval for the version it was asked against", () => {
+      const AGENTS: SettingsChange = { agentAccess: true }
+      const asAgent = <A, E, R>(command: Effect.Effect<A, E, R>) =>
+        Effect.provideService(command, Caller, { origin: "agent" })
+      const runbook = [
+        form('<Form id="far">', ["- name: base", "  type: string", "  default: b0"]),
+        form('<Form id="near" inputsId={["far"]}>', [
+          "- name: derived",
+          "  type: string",
+          '  default: "{{ .inputs.base }}-d"',
+        ]),
+        '<Shell id="deploy" command="echo" inputsId={["near"]} env={{ DERIVED: "{{ .inputs.derived }}" }} />',
+      ].join("\n\n")
+
+      type ApprovalSeen =
+        | { readonly requested: Approval }
+        | { readonly resolved: ApprovalId; readonly approved: boolean }
+
+      /** The approvals requested and resolved in `events`, in order. */
+      const approvalsIn = (events: ReadonlyArray<EngineEvent>): ReadonlyArray<ApprovalSeen> =>
+        events.flatMap((event): ReadonlyArray<ApprovalSeen> => {
+          if (event._tag === "ApprovalRequested") return [{ requested: event.approval }]
+          if (event._tag === "ApprovalResolved")
+            return [{ resolved: event.approval, approved: event.approved }]
+          return []
+        })
+
+      it("refusing a stale version before asking, and withdrawing the approval once the version renews", async () => {
+        const { result } = await withEngine(
+          runbook,
+          Effect.gen(function* () {
+            const rb = yield* opened
+            yield* rb.run("far")
+            yield* rb.run("near")
+            yield* asAgent(rb.confirm("near"))
+            const shown = (yield* rb.nextRun).version
+            const stale = yield* asAgent(rb.start("deploy", NEVER))
+            const asked = yield* asAgent(rb.start("deploy", shown))
+            const before = yield* rb.events
+            // The same value: the version renews all the same, and so the approval goes.
+            yield* rb.set("far", { base: "b0" })
+            const renewed = (yield* rb.nextRun).version
+            const after = yield* rb.events
+            const again = yield* asAgent(rb.start("deploy"))
+            const started =
+              again._tag === "AwaitingApproval" ? yield* rb.approve(again.approval) : undefined
+            yield* rb.wait("deploy")
+            return {
+              shown,
+              renewed,
+              stale,
+              asked,
+              before: approvalsIn(before),
+              after: approvalsIn(after.slice(before.length)),
+              last: approvalsIn((yield* rb.events).slice(after.length)),
+              again,
+              started,
+              status: yield* rb.status("deploy"),
+            }
+          }),
+          {},
+          AGENTS,
+        )
+        expect(result.stale).toEqual({ _tag: "Refused", reason: { _tag: "NextRunChanged" } })
+        if (result.asked._tag !== "AwaitingApproval") throw new Error(JSON.stringify(result.asked))
+        const approval = result.asked.approval
+        expect(result.before).toEqual([
+          {
+            requested: {
+              approval,
+              block: blockId("deploy"),
+              action: "run",
+              nextRunVersion: result.shown,
+            },
+          },
+        ])
+        expect(result.renewed).not.toBe(result.shown)
+        expect(result.after).toEqual([{ resolved: approval, approved: false }])
+        if (result.again._tag !== "AwaitingApproval") throw new Error(JSON.stringify(result.again))
+        expect(result.last).toEqual([
+          {
+            requested: {
+              approval: result.again.approval,
+              block: blockId("deploy"),
+              action: "run",
+              nextRunVersion: result.renewed,
+            },
+          },
+          { resolved: result.again.approval, approved: true },
+        ])
+        expect(result.status).toEqual({ _tag: "Done", outcome: "success" })
+      })
+
+      it("and none for a task that has no next run", async () => {
+        const { result } = await withEngine(
+          [config, '<Mint id="mint" label="mint" keys={["region"]} inputsId={["cfg"]} />'].join(
+            "\n\n",
+          ),
+          Effect.gen(function* () {
+            const rb = yield* opened
+            yield* rb.run("cfg")
+            yield* asAgent(rb.confirm("cfg"))
+            yield* asAgent(rb.start("mint"))
+            return approvalsIn(yield* rb.events)
+          }),
+          {},
+          AGENTS,
+        )
+        expect(result).toEqual([
+          { requested: { approval: expect.any(String), block: blockId("mint"), action: "run" } },
+        ])
+      })
     })
   })
 })

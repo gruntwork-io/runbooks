@@ -201,6 +201,12 @@ export interface RunEnvLayers {
   readonly sources: ReadonlyArray<EnvSource>
   /** The block's own `env` prop, filled in (`ownEnv`). It holds no reserved name. */
   readonly own: RunEnv
+  /**
+   * The names in `own` whose value reads a sensitive value, a field's or an
+   * output's, as a next run shows each `Hidden`: a run refused for its size
+   * tells no number that counts one (`sizeProblem`).
+   */
+  readonly sensitive: ReadonlySet<string>
 }
 
 /**
@@ -238,7 +244,12 @@ export const withReserved = (env: RunEnv, reserved: Readonly<Record<string, stri
 })
 
 /** Builds a run's environment from its layers, and says which variables two sources both set. */
-export const buildRunEnv = Effect.fnUntraced(function* ({ base, sources, own }: RunEnvLayers) {
+export const buildRunEnv = Effect.fnUntraced(function* ({
+  base,
+  sources,
+  own,
+  sensitive,
+}: RunEnvLayers) {
   const env = new Map(base)
   /** The source that set each variable a source set. */
   const setBy = new Map<string, BlockId>()
@@ -261,8 +272,10 @@ export const buildRunEnv = Effect.fnUntraced(function* ({ base, sources, own }: 
   // The parser refused a reserved name in `env`; a source's names come from a run or a provider.
   for (const [name, value] of Object.entries(own)) env.set(name, value)
   const built: RunEnv = Object.fromEntries(env)
-  const tooLarge = sizeProblem(built, (name) =>
-    Object.hasOwn(own, name) ? OWN : (setBy.get(name) ?? BASE),
+  const tooLarge = sizeProblem(
+    built,
+    (name) => (Object.hasOwn(own, name) ? OWN : (setBy.get(name) ?? BASE)),
+    (name) => sensitive.has(name),
   )
   if (tooLarge !== undefined) return yield* Effect.fail(tooLarge)
   return { env: built, conflicts }
@@ -279,21 +292,34 @@ type Origin = BlockId | typeof BASE | typeof OWN
  * block gave past `RUN_ENV_LIMITS.variableBytes`, or the whole past
  * `totalBytes`. The
  * message names each variable and where it came from, and for the whole,
- * the layers that gave the most; never a value.
+ * the layers that gave the most; never a value. Nor a number that counts a
+ * variable that reads a sensitive value (`readsSensitive`): not its size,
+ * nor its layer's, nor the whole's, any of which, less what an agent knows
+ * of the rest, would be the secret's length.
  */
-function sizeProblem(env: RunEnv, originOf: (name: string) => Origin): TaskFailed | undefined {
+function sizeProblem(
+  env: RunEnv,
+  originOf: (name: string) => Origin,
+  readsSensitive: (name: string) => boolean,
+): TaskFailed | undefined {
   const bytesBy = new Map<Origin, number>()
+  /** The layers whose size counts a variable that reads a sensitive value. */
+  const untold = new Set<Origin>()
   const reasons: string[] = []
   let total = 0
   for (const [name, value] of Object.entries(env)) {
     const origin = originOf(name)
     const bytes = variableBytes(name, Redacted.value(value))
+    const secret = readsSensitive(name)
+    if (secret) untold.add(origin)
     // The base environment is the one this process was started with, so this
     // system takes its variables, however large; Linux would have refused one
     // past the bound before Runbooks started. It still counts in the whole.
     if (origin !== BASE && bytes > RUN_ENV_LIMITS.variableBytes)
       reasons.push(
-        `${name} ${where(origin)} is ${bytes} bytes as NAME=value with its NUL, over the ${RUN_ENV_LIMITS.variableBytes} bytes a process can take for one variable.`,
+        secret
+          ? `${name} ${where(origin)} is over the ${RUN_ENV_LIMITS.variableBytes} bytes a process can take for one variable, as NAME=value with its NUL. It reads a sensitive value, so its size is not told.`
+          : `${name} ${where(origin)} is ${bytes} bytes as NAME=value with its NUL, over the ${RUN_ENV_LIMITS.variableBytes} bytes a process can take for one variable.`,
       )
     total += bytes + POINTER_BYTES
     bytesBy.set(origin, (bytesBy.get(origin) ?? 0) + bytes + POINTER_BYTES)
@@ -302,9 +328,12 @@ function sizeProblem(env: RunEnv, originOf: (name: string) => Origin): TaskFaile
     const most = [...bytesBy]
       .sort(([, a], [, b]) => b - a)
       .slice(0, 3)
-      .map(([origin, bytes]) => `${label(origin)} (${bytes} bytes)`)
+      .map(([origin, bytes]) =>
+        untold.has(origin) ? label(origin) : `${label(origin)} (${bytes} bytes)`,
+      )
+    const size = untold.size === 0 ? `${total} bytes, over` : "over"
     reasons.push(
-      `The run's environment is ${total} bytes, over the ${RUN_ENV_LIMITS.totalBytes} bytes a process can be started with. Most of it came from ${most.length > 1 ? `${most.slice(0, -1).join(", ")} and ${most.at(-1)}` : most[0]}.`,
+      `The run's environment is ${size} the ${RUN_ENV_LIMITS.totalBytes} bytes a process can be started with. Most of it came from ${most.length > 1 ? `${most.slice(0, -1).join(", ")} and ${most.at(-1)}` : most[0]}.${untold.size === 0 ? "" : " A variable in it reads a sensitive value, so no size that counts it is told."}`,
     )
   }
   return reasons.length === 0

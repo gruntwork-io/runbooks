@@ -2,7 +2,8 @@
  * The contract of the hash a runbook is trusted by, for the files and
  * folders its blocks name: it covers every byte and executable bit a run
  * gets, read once, and a path the loader can't take whole is `badFile` at
- * the prop that names it. The suite runs against the in-memory file system
+ * the prop that names it, as is a script file whose bytes are not text.
+ * The suite runs against the in-memory file system
  * (`../document/files.test.ts`) and the real one
  * (`packages/platform-node/src/integration/document/files.test.ts`), so the
  * fake can't drift from the OS.
@@ -10,6 +11,7 @@
 import { describe, expect, it } from "bun:test"
 import path from "node:path"
 import { Effect, Layer } from "effect"
+import { defineTask } from "@runbooks/blocks-core/contract"
 import { configErrors } from "../document/document.ts"
 import { RUNBOOK_FILE_LIMITS } from "../document/files.ts"
 import { loadRunbook } from "../document/load.ts"
@@ -75,24 +77,35 @@ const nested = (folder: string, depth: number): string =>
 
 const bytes = (...values: ReadonlyArray<number>) => Uint8Array.from(values)
 
+/** The toy blocks, and `Sh`: the toy Run, whose `path` names its script, as Command's does. */
+const REGISTRY = {
+  ...TOY_REGISTRY,
+  Sh: defineTask({
+    ...TOY_REGISTRY.Run,
+    name: "Sh",
+    scripts: (p) => (p.path === undefined ? [] : [{ _tag: "File", path: p.path }]),
+  }),
+}
+
 export function runbookFilesContract(name: string, subject: RunbookFilesSubject): void {
   /**
-   * Loads a runbook whose one block names `named`, from `tree`. `change`
-   * may wrap the file system the loader gets.
+   * Loads a runbook whose one block, a `tag`, names `named`, from `tree`.
+   * `change` may wrap the file system the loader gets.
    */
   const load = async (
     tree: Tree,
     named = "templates",
     change: (fs: FileSystemShape, folder: string) => FileSystemShape = (fs) => fs,
+    tag: "Run" | "Sh" = "Run",
   ): Promise<Loaded> => {
     const { folder, fileSystem } = await subject.lay({
       ...tree,
-      "runbook.mdx": `<Run id="a" path="${named}" />\n`,
+      "runbook.mdx": `<${tag} id="a" path="${named}" />\n`,
     })
     const calls: ServiceCall[] = []
     const recorded = recordFileSystem(change(fileSystem, folder), calls)
     const result = await Effect.runPromise(
-      loadRunbook(path.join(folder, "runbook.mdx"), TOY_REGISTRY, { appVersion: "0.31.0" }).pipe(
+      loadRunbook(path.join(folder, "runbook.mdx"), REGISTRY, { appVersion: "0.31.0" }).pipe(
         Effect.provide(Layer.succeed(FileSystem, recorded)),
       ),
     )
@@ -478,6 +491,50 @@ export function runbookFilesContract(name: string, subject: RunbookFilesSubject)
           }),
           "templates/sub in it can't be read",
         )
+      })
+    })
+
+    describe("refuses a script file that is not text, at the prop", () => {
+      /** Loads a runbook whose one block runs `scripts/a.sh`, holding `content`, as its script. */
+      const script = (content: string | Uint8Array) =>
+        load({ "scripts/a.sh": { kind: "file", content } }, "scripts/a.sh", undefined, "Sh")
+
+      it("a script file that is not UTF-8 is refused, naming UTF-8, and never given to a run", async () => {
+        refused(
+          await script(bytes(0x65, 0x63, 0x68, 0x6f, 0x20, 0xff, 0x0a)),
+          "names scripts/a.sh, which is not UTF-8 text",
+          "must be UTF-8 text",
+        )
+        // A sequence cut short at the end is no UTF-8 either.
+        refused(await script(bytes(0x65, 0x63, 0x68, 0x6f, 0x20, 0xc3)), "is not UTF-8 text")
+      })
+
+      it("a script file holding a NUL is refused, naming the NUL, told before its UTF-8", async () => {
+        refused(
+          await script(bytes(0x65, 0x63, 0x68, 0x6f, 0x00, 0x0a)),
+          "names scripts/a.sh, which holds a NUL byte",
+          "with no NUL",
+        )
+        refused(await script(bytes(0xff, 0x00)), "which holds a NUL byte")
+      })
+
+      it("a script file of UTF-8 text is hashed and given whole: a literal replacement character, other scripts, emoji", async () => {
+        const text = "echo caf\u00e9 \ufffd \u{1F600}\n"
+        const loaded = found(await script(new TextEncoder().encode(text)))
+        expect(loaded.texts).toEqual(new Map([["scripts/a.sh", text]]))
+      })
+
+      it("a template folder, or a file a block does not run as its script, may hold any bytes", async () => {
+        found(
+          await load({ "templates/logo.png": { kind: "file", content: bytes(0x89, 0x00, 0xff) } }),
+        )
+        const plain = found(
+          await load(
+            { "scripts/a.sh": { kind: "file", content: bytes(0x00, 0xff) } },
+            "scripts/a.sh",
+          ),
+        )
+        expect(plain.texts.get("scripts/a.sh")).toBe("\u0000\ufffd")
       })
     })
   })

@@ -135,6 +135,23 @@ function drafted(
   return { env: variables, toShow, hidden }
 }
 
+/**
+ * The names in `env` whose value reads a sensitive value, read with `read`:
+ * those a next run shows with a `Hidden` part. A run refused for its size
+ * tells no number that counts one (engine/env.ts `RunEnvLayers.sensitive`).
+ * None for a template the parser refuses: the run fails before it counts.
+ */
+export function sensitiveNames(
+  env: Readonly<Record<string, string>>,
+  read: (source: ReferenceSource) => ReferenceRead,
+): ReadonlySet<string> {
+  const names = new Set<string>()
+  for (const { name, parts } of drafted(env, read)?.env ?? [])
+    if (parts.some((part) => part._tag === "Reference" && part.state._tag === "Hidden"))
+      names.add(name)
+  return names
+}
+
 /** A version's characters, for measuring a next run before it has one. */
 const MEASURING_VERSION = "0".repeat(32)
 

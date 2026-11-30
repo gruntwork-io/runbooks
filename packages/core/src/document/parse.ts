@@ -47,6 +47,7 @@ import {
 import {
   type FileFact,
   type FileText,
+  type NotText,
   RUNBOOK_FILE_LIMITS,
   type RunbookFileLimit,
 } from "./files.ts"
@@ -321,7 +322,10 @@ class Parse {
   private readonly named: NamedFile[] = []
   /** Each block that may name further files, by its index. */
   private readonly further = new Map<number, Further>()
-  /** The files each task names that are its scripts, by its index: they make no edges. */
+  /**
+   * The files each task names that are its scripts, by its index: they make
+   * no edges, and one that is not text stops the block (`badFile`).
+   */
   private readonly scriptFiles = new Map<number, ReadonlySet<string>>()
   /** Each block's YAML children, parsed, by its index, and where the YAML starts in the file. */
   private readonly yamlRead = new Map<
@@ -438,16 +442,22 @@ class Parse {
     const texts = new Map<number, Map<string, string>>()
     for (const named of this.named) {
       const fact = files.get(named.path)
-      if (fact?._tag === "Found") {
-        hashes.set(named.path, fact.hash)
-        const own = texts.get(named.index) ?? new Map<string, string>()
-        for (const file of fact.texts) own.set(file.path, file.text)
-        texts.set(named.index, own)
-        // A script runs as written, so a `{{ }}` in it is no reference.
-        if (!this.scriptFiles.get(named.index)?.has(named.path)) this.fileReads(named, fact.texts)
-      } else {
+      if (fact?._tag !== "Found") {
         this.badFile(named, fact)
+        continue
       }
+      const script = this.scriptFiles.get(named.index)?.has(named.path) === true
+      const notText = script ? notTextIn(fact.texts) : undefined
+      if (notText !== undefined) {
+        this.badFile(named, notText)
+        continue
+      }
+      hashes.set(named.path, fact.hash)
+      const own = texts.get(named.index) ?? new Map<string, string>()
+      for (const file of fact.texts) own.set(file.path, file.text)
+      texts.set(named.index, own)
+      // A script runs as written, so a `{{ }}` in it is no reference.
+      if (!script) this.fileReads(named, fact.texts)
     }
     const blocks = this.blocks.filter((block) => block !== undefined)
     /** Where each *AuthId the graph refused is written: its warning would say it still works. */
@@ -1641,8 +1651,21 @@ function kindOf(value: PropValue): string {
   return Array.isArray(value) ? "a list" : "an object"
 }
 
-/** What a path a block names is, when the loader didn't find it whole inside the runbook's folder. */
-type BadFileFact = Exclude<FileFact, { readonly _tag: "Found" }>
+/**
+ * What a path a block names is, when the loader didn't find it whole inside
+ * the runbook's folder, or found a script file whose bytes are not text
+ * (`FileText.notText`) at `path`.
+ */
+type BadFileFact =
+  | Exclude<FileFact, { readonly _tag: "Found" }>
+  | { readonly _tag: "NotText"; readonly notText: NotText; readonly path: string }
+
+/** The first of `texts` whose bytes are not text, as a `badFile` fact. */
+function notTextIn(texts: ReadonlyArray<FileText>): BadFileFact | undefined {
+  for (const { path, notText } of texts)
+    if (notText !== undefined) return { _tag: "NotText", notText, path }
+  return undefined
+}
 
 const MIB = 1024 * 1024
 
@@ -1675,6 +1698,18 @@ export function fileProblem(
       return `${at(fact.path)} can't be read. Check its permissions.`
     case "OverLimit":
       return `${at(fact.path)} ${overLimit(fact.limit)}`
+    case "NotText":
+      return `${at(fact.path)} ${notTextProblem(fact.notText)}`
+  }
+}
+
+/** Why a script file is no text, and what one must be. */
+function notTextProblem(notText: NotText): string {
+  switch (notText) {
+    case "nul":
+      return "holds a NUL byte. A script file must be text, with no NUL, so a run runs what Runbooks shows."
+    case "notUtf8":
+      return "is not UTF-8 text. A script file must be UTF-8 text, so a run runs what Runbooks shows."
   }
 }
 

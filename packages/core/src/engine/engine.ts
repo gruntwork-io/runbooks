@@ -1175,9 +1175,9 @@ export class Engine extends Context.Service<Engine, EngineShape>()("@runbooks/co
             return yield* (yield* lookup(session)).confirmValues(block, origin)
           }),
 
-          runBlock: Effect.fn("Engine.runBlock")(function* ({ session, block }) {
+          runBlock: Effect.fn("Engine.runBlock")(function* ({ session, block, nextRunVersion }) {
             const { origin } = yield* Caller
-            return yield* (yield* lookup(session)).runBlock(block, origin)
+            return yield* (yield* lookup(session)).runBlock(block, origin, nextRunVersion)
           }),
 
           cancelBlock: Effect.fn("Engine.cancelBlock")(function* ({ session, block }) {
