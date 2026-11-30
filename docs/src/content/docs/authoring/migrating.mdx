@@ -3,7 +3,7 @@ title: Migrating from earlier versions
 description: What changes for a runbook written for an earlier version of Runbooks, and what to write instead.
 ---
 
-This version of Runbooks is a rebuild of the app. Every block and prop from earlier versions is still there, and most runbooks open unchanged. Some behavior changes, and some runbooks need edits. This page lists each change, the most common first, with what to write instead.
+This version of Runbooks is a rebuild of the app. Every block and prop from earlier versions is still there, and most runbooks open unchanged. Some behavior changes, and some runbooks need edits. This page lists each change, with what to write instead.
 
 ## Finding what to change
 
@@ -15,27 +15,76 @@ runbooks validate ./...
 
 A configuration error stops one block: the runbook opens, and the block shows the error in its place and can't run. A few errors refuse the whole runbook, such as a `<style>` element. A warning names a prop that still works, and what replaces it. The app shows both in the runbook, and in a [runbook test](/authoring/testing/) the step of a block with an error ends in `config_error`.
 
-Some changes leave a runbook valid and change what it does: a script that relied on an earlier block's `export` or `cd`, or on credentials it didn't name. No error points at those. Read their sections below, and run the runbook's tests.
+`runbooks validate` reports most changes, but these change what a runbook does with no error and no warning:
 
-| Change | An unchanged runbook | Of the 44 runbooks in the Runbooks repository's `testdata/` |
-|--------|----------------------|------|
-| [Blocks that had a default title need one](#blocks-that-had-a-default-title-need-one) | Configuration error | 13 |
-| [Scripts declare their outputs](#scripts-declare-their-outputs) | Configuration error where an output is read | 10 |
-| [A block that works in a repository names it](#a-block-that-works-in-a-repository-names-it) | Configuration error, or `$REPO_FILES` unset | 7 |
-| [Variables pass through `$RUNBOOK_ENV`](#variables-pass-through-runbook_env) | A later script doesn't get the variable | 6 |
-| [TemplateInline writes its file on Generate](#templateinline-writes-its-file-on-generate) | The file isn't there until Generate | 4 |
-| [A `cd` lasts only for its script](#a-cd-lasts-only-for-its-script) | A later script starts in the working folder | 3 |
-| [Credentials reach only the blocks that name them](#credentials-reach-only-the-blocks-that-name-them) | A script runs without the credentials | 1 |
-| [`envFrom` replaces the `*AuthId` props](#envfrom-replaces-the-authid-props) | Warning | 12, none broken |
-| [A script runs as written](#a-script-runs-as-written) | A `{{ }}` in a script reaches the shell as written | 0 |
-| [Exit code 2 is a warning](#exit-code-2-is-a-warning) | Later blocks run | 0 |
-| [`generateFile="false"` writes nothing](#generatefilefalse-writes-nothing) | No file | 0 |
-| [A mistyped block ID is an error](#a-mistyped-block-id-is-an-error) | Configuration error, where the block waited | 0 |
-| [`<style>`, `<link>`, `<meta>` and `<base>` are refused](#style-link-meta-and-base-are-refused) | The runbook doesn't open | 0 |
+- [A script runs as written](#a-script-runs-as-written): a `{{ }}` in a script reaches the shell as written.
+- [Variables pass through `$RUNBOOK_ENV`](#variables-pass-through-runbook_env): an `export` or `unset` no longer reaches a later script.
+- [A `cd` lasts only for its script](#a-cd-lasts-only-for-its-script): a later script starts in the working folder.
+- [Credentials reach only the blocks that name them](#credentials-reach-only-the-blocks-that-name-them): a script runs without the credentials of an auth block it doesn't name.
+- [A block that works in a repository names it](#a-block-that-works-in-a-repository-names-it): `$REPO_FILES` is unset in a block that names no repository.
+- [TemplateInline writes its file on Generate](#templateinline-writes-its-file-on-generate): the file isn't there until the user clicks **Generate**.
+- [`generateFile="false"` writes nothing](#generatefilefalse-writes-nothing).
+- [Exit code 2 is a warning](#exit-code-2-is-a-warning): the blocks after a script that exits 2 can run.
 
-Runbooks' own runbooks moved their script values into `env` when earlier versions added it, so none of them hits [A script runs as written](#a-script-runs-as-written). A runbook that puts `{{ }}` in a script does.
+To find `{{ }}` in your scripts, run this in the folder that holds your runbooks. It prints each line of a `command` prop that holds `{{`, and each line that holds `{{` in a file a block names with `path`:
+
+```bash
+find . -name '*.mdx' | while read -r runbook; do
+  awk 'function scan(text) {
+         end = index(text, delim)
+         if ((end ? substr(text, 1, end - 1) : text) ~ /\{\{/) print FILENAME ":" FNR ": " $0
+         inside = !end
+       }
+       inside { scan($0); next }
+       /command=/ {
+         value = substr($0, index($0, "command=") + 8)
+         if (substr(value, 1, 1) == "{") value = substr(value, 2)
+         delim = substr(value, 1, 1)
+         scan(substr(value, 2))
+       }' "$runbook"
+  grep -oE '(^|[[:space:]])path="[^"]+"' "$runbook" | cut -d'"' -f2 | while read -r script; do
+    file="$(dirname "$runbook")/$script"
+    if [ -f "$file" ]; then grep -nH '{{' "$file"; fi
+  done
+done
+```
+
+A hit in an Inputs block's `boilerplate.yml` is expected: a form still fills in its `{{ }}`.
+
+| Change | What `runbooks validate` says |
+|--------|-------------------------------|
+| [`<style>`, `<link>`, `<meta>` and `<base>` are refused](#style-link-meta-and-base-are-refused) | An error, and the runbook doesn't open |
+| [Blocks that had a default title need one](#blocks-that-had-a-default-title-need-one) | An error on the block |
+| [Scripts declare their outputs](#scripts-declare-their-outputs) | An error on the block that reads an undeclared output |
+| [A block that works in a repository names it](#a-block-that-works-in-a-repository-names-it) | An error on a pull request block or a `target="worktree"` template. Nothing for `$REPO_FILES` |
+| [A mistyped block ID is an error](#a-mistyped-block-id-is-an-error) | An error on the block |
+| [`envFrom` replaces the `*AuthId` props](#envfrom-replaces-the-authid-props) | A warning |
+| [A script runs as written](#a-script-runs-as-written) | Nothing |
+| [Variables pass through `$RUNBOOK_ENV`](#variables-pass-through-runbook_env) | Nothing |
+| [A `cd` lasts only for its script](#a-cd-lasts-only-for-its-script) | Nothing |
+| [Credentials reach only the blocks that name them](#credentials-reach-only-the-blocks-that-name-them) | Nothing |
+| [TemplateInline writes its file on Generate](#templateinline-writes-its-file-on-generate) | Nothing |
+| [`generateFile="false"` writes nothing](#generatefilefalse-writes-nothing) | Nothing |
+| [Exit code 2 is a warning](#exit-code-2-is-a-warning) | Nothing |
+
+The sections below take the table's order: the changes that refuse a runbook or stop a block, then the one that warns, then the ones no check reports.
 
 Then come [saved sessions and settings](#saved-sessions-and-settings), [watch mode](#watch-mode), [AI agents](#ai-agents), the [changes by block](#changes-by-block) and [limits](#limits).
+
+## `<style>`, `<link>`, `<meta>` and `<base>` are refused
+
+Earlier versions passed a `<style>`, `<link>`, `<meta>` or `<base>` element in a runbook to the window, where it could restyle or redirect the whole app. Now each is a configuration error that refuses the runbook: it doesn't open.
+
+To update, remove the element. To style one element, give it a `style` prop:
+
+```mdx
+{/* Earlier */}
+<style>{`.warning { color: #b00; }`}</style>
+<p className="warning">This deletes the cluster.</p>
+
+{/* Now */}
+<p style={{ color: "#b00" }}>This deletes the cluster.</p>
+```
 
 ## Blocks that had a default title need one
 
@@ -75,9 +124,11 @@ To update, add `outputs` to each Command or Check whose outputs another block re
 ```mdx
 {/* Earlier */}
 <Command id="build" command='echo "tag=v1.2.0" >> "$RUNBOOK_OUTPUT"' />
+<Command id="deploy" env={{ TAG: "{{ .outputs.build.tag }}" }} command='echo "Deploying $TAG"' />
 
 {/* Now */}
 <Command id="build" outputs={["tag"]} command='echo "tag=v1.2.0" >> "$RUNBOOK_OUTPUT"' />
+<Command id="deploy" env={{ TAG: "{{ .outputs.build.tag }}" }} command='echo "Deploying $TAG"' />
 ```
 
 A line in `$RUNBOOK_OUTPUT` or `$RUNBOOK_ENV` that Runbooks can't read now fails the run, naming the line. Earlier versions skipped it. See [Block outputs](/authoring/blocks/command/) on the Command page for the format.
@@ -97,88 +148,22 @@ To update, add `repository` with the ID of the `<GitClone>`:
 
 {/* Earlier */}
 <Command id="edit" command='echo "region = \"us-east-1\"" >> "$REPO_FILES/terraform.tfvars"' />
-<GitHubPullRequest />
+<GitHubPullRequest id="pr" />
 
 {/* Now */}
 <Command id="edit" repository="infra" command='echo "region = \"us-east-1\"" >> "$REPO_FILES/terraform.tfvars"' />
-<GitHubPullRequest title="Create Pull Request" repository="infra" />
+<GitHubPullRequest id="pr" title="Create Pull Request" repository="infra" />
 ```
 
-## Variables pass through `$RUNBOOK_ENV`
+## A mistyped block ID is an error
 
-Earlier versions ran every script in one environment for the session, so a variable one script set with `export`, or removed with `unset`, reached every later script. Now each run starts fresh. A script passes variables on by writing `NAME=value` lines to the file `$RUNBOOK_ENV` names, and only a block that names it in `envFrom` gets them:
+Earlier versions waited for a block that a reference named and no block had, showing "Waiting for…" forever. Now a reference to an ID that no block has, in a prop such as `dependsOn` or `envFrom`, or in a template such as `{{ .outputs.setup.url }}`, is a configuration error at its line, naming the nearest ID:
 
-- Runbooks reads `$RUNBOOK_ENV` once the script exits 0 or 2. It takes the format of `$RUNBOOK_OUTPUT`, including `NAME<<EOF` for a value with line breaks.
-- A block gets only what its `envFrom` sources wrote themselves, not what they got from their own sources.
-- Runbooks treats every value in `$RUNBOOK_ENV` as sensitive.
-- When two sources set the same variable, the later one in `envFrom` wins, with a warning.
-- A block waits for each block its `envFrom` names, as for `dependsOn`.
-
-To update, replace each `export` a later block relies on with a line in `$RUNBOOK_ENV`, and name the writer in the reader's `envFrom`:
-
-```mdx
-{/* Earlier */}
-<Command id="pick-env" command='export DEPLOY_ENV=staging' />
-<Command id="deploy" command='echo "Deploying to $DEPLOY_ENV"' />
-
-{/* Now */}
-<Command id="pick-env" command='echo "DEPLOY_ENV=staging" >> "$RUNBOOK_ENV"' />
-<Command id="deploy" envFrom="pick-env" command='echo "Deploying to $DEPLOY_ENV"' />
+```text
+`dependsOn` on <Command id="deploy"> names "setup", and no block has that id.
 ```
 
-A tool that installs itself and changes `PATH` works the same way: write the new `PATH` to `$RUNBOOK_ENV`, and name the block in the `envFrom` of the blocks that run the tool. See the [Command](/authoring/blocks/command/) page.
-
-## TemplateInline writes its file on Generate
-
-Earlier versions wrote a `<TemplateInline>` with `generateFile` to disk as the runbook opened, and again each time a value it read changed. Now the block has a **Generate** button, and writes its file only when the user clicks it. Opening the runbook, resuming its session or changing a value writes nothing.
-
-To update, name the `<TemplateInline>` in the `dependsOn` of a block that needs its file, so that block waits for **Generate**. In a [runbook test](/authoring/testing/), run Generate as a step, and check the file in that step:
-
-```yaml
-tests:
-  - name: writes the VPC config
-    steps:
-      - block: vpc-config
-        expect: success
-        assertions:
-          - type: file_exists
-            path: vpc.tf
-```
-
-## A `cd` lasts only for its script
-
-Earlier versions carried a script's `cd` into every later script, which started where it left off. Now every script starts in the session's working folder, or in the repository its block names with `repository`. A `<GitClone>` clones into the working folder, whatever an earlier script's `cd` did.
-
-To update, `cd` in the script that needs it, or name the repository:
-
-```mdx
-{/* Earlier */}
-<Command id="enter" command="cd infra/live" />
-<Command id="plan" command="tofu plan" />
-
-{/* Now */}
-<Command id="plan" command="cd infra/live && tofu plan" />
-```
-
-## Credentials reach only the blocks that name them
-
-Earlier versions loaded credentials into every script: those in the environment Runbooks started with, and those of the auth block that signed in last, which every later block got without naming it. Now a script gets credential variables only from an auth block it names in `envFrom`, or in one of the `*AuthId` props.
-
-- Runbooks removes every variable an auth block sets from the environment it starts scripts with, such as `AWS_ACCESS_KEY_ID`, `GOOGLE_APPLICATION_CREDENTIALS`, `ARM_CLIENT_SECRET`, `GITHUB_TOKEN`, `GH_TOKEN` and `GITLAB_TOKEN`.
-- A sign-in reaches only the runs of the blocks that name its block. A block that names none gets no credential variables, whichever block signed in.
-- Runbooks removes variables, not files. A tool that reads its own login from a file, such as `gh` or `az`, still finds it.
-
-To update, name the auth block in each block that needs its credentials:
-
-```mdx
-<AwsAuth id="aws" title="Sign in to AWS" />
-
-{/* Earlier */}
-<Command id="list" command="aws s3 ls" />
-
-{/* Now */}
-<Command id="list" envFrom="aws" command="aws s3 ls" />
-```
+To update, fix the ID the error names. A hyphen and an underscore are the same in an ID, so `set-up` and `set_up` name one block.
 
 ## `envFrom` replaces the `*AuthId` props
 
@@ -220,6 +205,88 @@ To update, move each value into `env`, and read the variable in the script:
 
 A `{{ }}` meant for another tool now reaches it as written. Earlier versions needed it escaped as ``{{`{{.Names}}`}}``: write `docker ps --format '{{.Names}}'` instead.
 
+## Variables pass through `$RUNBOOK_ENV`
+
+Earlier versions ran every script in one environment for the session, so a variable one script set with `export`, or removed with `unset`, reached every later script. Now each run starts fresh. A script passes variables on by writing `NAME=value` lines to the file `$RUNBOOK_ENV` names, and only a block that names it in `envFrom` gets them:
+
+- Runbooks reads `$RUNBOOK_ENV` once the script exits 0 or 2. It takes the format of `$RUNBOOK_OUTPUT`, including `NAME<<EOF` for a value with line breaks.
+- A block gets only what its `envFrom` sources wrote themselves, not what they got from their own sources.
+- Runbooks treats every value in `$RUNBOOK_ENV` as sensitive.
+- When two sources set the same variable, the later one in `envFrom` wins, with a warning.
+- A block waits for each block its `envFrom` names, as for `dependsOn`.
+
+To update, replace each `export` a later block relies on with a line in `$RUNBOOK_ENV`, and name the writer in the reader's `envFrom`:
+
+```mdx
+{/* Earlier */}
+<Command id="pick-env" command='export DEPLOY_ENV=staging' />
+<Command id="deploy" command='echo "Deploying to $DEPLOY_ENV"' />
+
+{/* Now */}
+<Command id="pick-env" command='echo "DEPLOY_ENV=staging" >> "$RUNBOOK_ENV"' />
+<Command id="deploy" envFrom="pick-env" command='echo "Deploying to $DEPLOY_ENV"' />
+```
+
+A tool that installs itself and changes `PATH` works the same way: write the new `PATH` to `$RUNBOOK_ENV`, and name the block in the `envFrom` of the blocks that run the tool. See the [Command](/authoring/blocks/command/) page.
+
+## A `cd` lasts only for its script
+
+Earlier versions carried a script's `cd` into every later script, which started where it left off. Now every script starts in the session's working folder, or in the repository its block names with `repository`. A `<GitClone>` clones into the working folder, whatever an earlier script's `cd` did.
+
+To update, `cd` in the script that needs it, or name the repository:
+
+```mdx
+{/* Earlier */}
+<Command id="enter" command="cd infra/live" />
+<Command id="plan" command="tofu plan" />
+
+{/* Now */}
+<Command id="plan" command="cd infra/live && tofu plan" />
+```
+
+## Credentials reach only the blocks that name them
+
+Earlier versions loaded credentials into every script: those in the environment Runbooks started with, and those of the auth block that signed in last, which every later block got without naming it. Now a script gets credential variables only from an auth block it names in `envFrom`, or in one of the `*AuthId` props.
+
+- Runbooks removes every variable an auth block sets from the environment it starts scripts with, such as `AWS_ACCESS_KEY_ID`, `GOOGLE_APPLICATION_CREDENTIALS`, `ARM_CLIENT_SECRET`, `GITHUB_TOKEN`, `GH_TOKEN` and `GITLAB_TOKEN`.
+- A sign-in reaches only the runs of the blocks that name its block. A block that names none gets none of an auth block's variables, whichever block signed in.
+- Runbooks removes only those variables, and no files. For AWS they are `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_SESSION_TOKEN`, `AWS_REGION` and `AWS_CREDENTIAL_EXPIRATION`, so an `AWS_PROFILE` in the environment Runbooks started with stays, and `aws` still reads `~/.aws`. `gh` and `az` still find their own logins too.
+
+To update, name the auth block in each block that needs its credentials:
+
+```mdx
+<AwsAuth id="aws" title="Sign in to AWS" />
+
+{/* Earlier */}
+<Command id="list" command="aws s3 ls" />
+
+{/* Now */}
+<Command id="list" envFrom="aws" command="aws s3 ls" />
+```
+
+## TemplateInline writes its file on Generate
+
+Earlier versions wrote a `<TemplateInline>` with `generateFile` to disk as the runbook opened, and again each time a value it read changed. Now the block has a **Generate** button, and writes its file only when the user clicks it. Opening the runbook, resuming its session or changing a value writes nothing.
+
+To update, name the `<TemplateInline>` in the `dependsOn` of a block that needs its file, so that block waits for **Generate**. In a [runbook test](/authoring/testing/), run Generate as a step, and check the file in that step:
+
+```yaml
+tests:
+  - name: writes the VPC config
+    steps:
+      - block: vpc-config
+        expect: success
+        assertions:
+          - type: file_exists
+            path: vpc.tf
+```
+
+## `generateFile="false"` writes nothing
+
+Earlier versions read the text `"false"` in `<TemplateInline generateFile="false">` as true, and wrote the file. Now `generateFile="false"`, like `generateFile={false}` or no `generateFile`, shows the file and writes nothing. `generateFile` must be written as `true` or `false`: a `{{ }}` in it is a configuration error.
+
+To update, write `generateFile` or `generateFile={true}` on a block that should write its file.
+
 ## Exit code 2 is a warning
 
 Earlier versions showed a Command that exited 2 as failed, and the blocks that named it in `dependsOn` kept waiting. Now exit code 2 is a warning for every block that runs a script: Runbooks keeps its outputs, its `$RUNBOOK_ENV` and its generated files, and the blocks that name it in `dependsOn` or `envFrom` can run. Its status line says: "The script exited with code 2, a warning: its outputs are kept, and the blocks after it can run."
@@ -231,37 +298,6 @@ To update, if a script exits 2 to stop the blocks after it, make it exit 1, or a
 exit 2
 # Now
 exit 1
-```
-
-## `generateFile="false"` writes nothing
-
-Earlier versions read the text `"false"` in `<TemplateInline generateFile="false">` as true, and wrote the file. Now `generateFile="false"`, like `generateFile={false}` or no `generateFile`, shows the file and writes nothing. `generateFile` must be written as `true` or `false`: a `{{ }}` in it is a configuration error.
-
-To update, write `generateFile` or `generateFile={true}` on a block that should write its file.
-
-## A mistyped block ID is an error
-
-Earlier versions waited for a block that a reference named and no block had, showing "Waiting for…" forever. Now a reference to an ID that no block has, in a prop such as `dependsOn` or `envFrom`, or in a template such as `{{ .outputs.setup.url }}`, is a configuration error at its line, naming the nearest ID:
-
-```text
-`dependsOn` on <Command id="deploy"> names "setup", and no block has that id.
-```
-
-To update, fix the ID the error names. A hyphen and an underscore are the same in an ID, so `set-up` and `set_up` name one block.
-
-## `<style>`, `<link>`, `<meta>` and `<base>` are refused
-
-Earlier versions passed a `<style>`, `<link>`, `<meta>` or `<base>` element in a runbook to the window, where it could restyle or redirect the whole app. Now each is a configuration error that refuses the runbook: it doesn't open.
-
-To update, remove the element. To style one element, give it a `style` prop:
-
-```mdx
-{/* Earlier */}
-<style>{`.warning { color: #b00; }`}</style>
-<p className="warning">This deletes the cluster.</p>
-
-{/* Now */}
-<p style={{ color: "#b00" }}>This deletes the cluster.</p>
 ```
 
 ## Saved sessions and settings
@@ -308,7 +344,6 @@ See [GitAuth](/authoring/blocks/gitauth/).
 
 - It needs `title`. A block that has both `githubAuthId` and `gitAuthId` is a configuration error.
 - A local checkout must be the top folder of a repository inside the session's working folder, named relative to it. A `prefilledRepoDir` outside it is a configuration error.
-- A `{{ }}` in a `prefilled*` prop is a configuration error for now: give it a plain value.
 - A repository with no commits fails the run.
 
 See [GitClone](/authoring/blocks/gitclone/).
@@ -316,7 +351,6 @@ See [GitClone](/authoring/blocks/gitclone/).
 ### GitPullRequest, GitHubPullRequest and GitLabMergeRequest
 
 - They need `title` and `repository`. A block that has both `githubAuthId` and `gitAuthId` is a configuration error.
-- A `{{ }}` in a `prefilled*` prop is a configuration error for now: give it a plain value.
 - With an empty **Base Branch**, the request merges into the repository's default branch. Earlier versions used the branch the clone checked out.
 - **Git Push** is gone: run the block again with the same **Branch Name** to add changes to the request.
 
@@ -360,7 +394,7 @@ See [DirPicker](/authoring/blocks/dirpicker/).
 ### Prerequisites
 
 - It needs `title`.
-- The check doesn't read `PATH` again from your login shell. A block that installs a tool writes the tool's folder to `PATH` in `$RUNBOOK_ENV`, and the check names that block in `envFrom`.
+- The check doesn't read `PATH` again from your login shell when a tool is missing. A block that installs a tool writes the tool's folder to `PATH` in `$RUNBOOK_ENV`, and the check names that block in `envFrom`.
 - An argument in `versionArgs` that reads a value is a configuration error.
 
 See [Prerequisites](/authoring/blocks/prerequisites/).
