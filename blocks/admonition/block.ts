@@ -23,24 +23,57 @@
  */
 import { Schema } from "effect"
 import { defineDisplay } from "@runbooks/blocks-core/contract"
-import { HiddenKey } from "@runbooks/core/protocol"
+import { HIDDEN_LIMITS, HiddenKey } from "@runbooks/core/protocol"
 
 /** The kinds of callout, each drawn in its own colors. */
 export const AdmonitionType = Schema.Literals(["note", "info", "warning", "danger"])
 export type AdmonitionType = typeof AdmonitionType.Type
 
 const AdmonitionProps = Schema.Struct({
-  type: AdmonitionType,
+  type: AdmonitionType.annotate({
+    description: "The kind of callout, each drawn in its own colors, with its own icon.",
+  }),
   /** The callout's heading. Absent or empty: the type's name, as "Warning". */
-  title: Schema.optionalKey(Schema.String),
+  title: Schema.optionalKey(
+    Schema.String.annotate({
+      description:
+        'The callout\'s heading, in inline markdown. Without one, or with an empty one, it is the type\'s name: "Note", "Info", "Warning" or "Danger". It can read inputs and outputs, as `{{ .inputs.name }}`.',
+    }),
+  ),
   /** Its message, shown in place of the markdown written inside it. */
-  description: Schema.optionalKey(Schema.String),
-  closable: Schema.optionalKey(Schema.Boolean),
+  description: Schema.optionalKey(
+    Schema.String.annotate({
+      description:
+        "The message, in inline markdown, shown in place of the markdown written inside the block. It can read inputs and outputs, as `title` can.",
+    }),
+  ),
+  closable: Schema.optionalKey(
+    Schema.Boolean.annotate({
+      description:
+        "Whether the callout has a close button, which fades it out over a second. It stays hidden until the runbook is shown again.",
+      default: false,
+    }),
+  ),
   /** The label of a button that dismisses it. */
-  confirmationText: Schema.optionalKey(Schema.NonEmptyString),
-  allowPermanentHide: Schema.optionalKey(Schema.Boolean),
+  confirmationText: Schema.optionalKey(
+    Schema.NonEmptyString.annotate({
+      description:
+        "The label of a button that hides the callout once pressed, as plain text: markdown in it isn't formatted. It stays hidden until the runbook is shown again.",
+    }),
+  ),
+  allowPermanentHide: Schema.optionalKey(
+    Schema.Boolean.annotate({
+      description:
+        'Whether a "Don\'t show me this again" box shows under the `confirmationText` button. Ticked when the button is pressed, it hides the callout for good in this runbook, under `storageKey`. It needs both.',
+      default: false,
+    }),
+  ),
   /** The name its hide is kept under, within its runbook. */
-  storageKey: Schema.optionalKey(HiddenKey),
+  storageKey: Schema.optionalKey(
+    HiddenKey.annotate({
+      description: `The name the hide is kept under, up to ${HIDDEN_LIMITS.keyLength} characters: within a runbook, callouts with the same key hide together. It needs \`allowPermanentHide\`.`,
+    }),
+  ),
 }).check(
   Schema.makeFilter((p) => {
     const issues: Array<{ readonly path: ReadonlyArray<string>; readonly issue: string }> = []

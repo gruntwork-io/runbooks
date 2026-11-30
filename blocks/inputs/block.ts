@@ -32,9 +32,19 @@ import {
 
 const InputsProps = Schema.Struct({
   /** A boilerplate config in the runbook's folder, or the folder that holds one. */
-  path: Schema.optionalKey(RunbookPath),
+  path: Schema.optionalKey(
+    RunbookPath.annotate({
+      description:
+        "A boilerplate config, relative to the runbook's folder, such as `templates/vpc/variables.yml`, or the folder that holds one: its `boilerplate.yml`, or else its `boilerplate.yaml`. A path that leaves the folder, such as `../shared`, is a configuration error. Write `path` or the variables in a YAML code fence inside the block, not both.",
+    }),
+  ),
   /** Starting values, by field name, over the config's defaults. */
-  prefilledVariables: Schema.optionalKey(Schema.Record(Schema.String, FieldValue)),
+  prefilledVariables: Schema.optionalKey(
+    Schema.Record(Schema.String, FieldValue).annotate({
+      description:
+        "Starting values of the form's fields, by variable name, over the config's `default`s, such as `prefilledVariables={{ AwsRegion: \"us-west-2\" }}`: what a field starts with, and what its Reset puts back. A value is a string, a number, a boolean, or a list or map of them. A name the form doesn't have is a configuration error.",
+    }),
+  ),
   /**
    * The config written inside the block, from its ```yaml fence: only
    * there, as the parser reads it. Each problem the reader finds in it is

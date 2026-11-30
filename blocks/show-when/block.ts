@@ -50,16 +50,29 @@ const Value = Schema.String.annotate({
 
 const ShowWhenProps = Schema.Struct({
   /** The block and output to read, as `<id>.<KEY>`. */
-  output: OutputName,
+  output: OutputName.annotate({
+    description:
+      "The block and the output to read, as `<id>.<KEY>`, such as `git_auth.GIT_PROVIDER`, which reads what `{{ .outputs.git_auth.GIT_PROVIDER }}` does. A hyphen in the id may be written as `-` or `_`. An output its block doesn't declare, or declares sensitive, is a configuration error.",
+  }),
   /** Show while the output is this. */
-  equals: Schema.optionalKey(Value),
+  equals: Schema.optionalKey(
+    Value.annotate({
+      description: "Show the content while the output is this value, compared as text, exactly.",
+    }),
+  ),
   /** Show while the output is anything but this. */
-  notEquals: Schema.optionalKey(Value),
+  notEquals: Schema.optionalKey(
+    Value.annotate({
+      description: "Show the content while the output is anything but this value.",
+    }),
+  ),
   /** Show while the output is one of these. */
   in: Schema.optionalKey(
     Schema.Array(Value).pipe(
       Schema.refine(Arr.isReadonlyArrayNonEmpty, {
         message: 'it lists one value or more, such as in={["github", "gitlab"]}',
+        description:
+          'Show the content while the output is one of these values, one or more, such as `in={["github", "gitlab"]}`.',
       }),
     ),
   ),
@@ -67,6 +80,9 @@ const ShowWhenProps = Schema.Struct({
   whenUnknown: Schema.optionalKey(
     Schema.Literals(["show", "hide"]).annotate({
       message: 'it is "show" or "hide": whether the content shows until the output exists',
+      description:
+        "What the content does until the output exists, as before its block has run or after its latest run failed: `show` it or `hide` it.",
+      default: "show",
     }),
   ),
 }).check(

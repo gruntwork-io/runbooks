@@ -18,20 +18,27 @@ The `<Admonition>` block renders a callout box for a note, info, warning, or dan
 
 ## Props
 
-### Required props
+`allowPermanentHide` and `storageKey` go together, with `confirmationText`: either one without the other, or `allowPermanentHide` without `confirmationText`, is a configuration error. A configuration error, such as a missing `type`, shows in the admonition's place.
 
-- `type` (string): `"note"`, `"info"`, `"warning"`, or `"danger"`. A missing type, or any other, is a configuration error, which shows in the admonition's place.
+{/* The props table: generated from the block's schema by `just props-tables`. Edit the schema, not the table. */}
 
-### Optional props
+| Prop | Type | Required | Default | Shown | Description |
+| --- | --- | --- | --- | --- | --- |
+| `type` | `"note" \| "info" \| "warning" \| "danger"` | Yes |  | Yes | The kind of callout, each drawn in its own colors, with its own icon. |
+| `id` | `string` | No |  | No | The block's id: letters, digits, `-` and `_`. Other blocks and the runbook's tests name the block by it. |
+| `title` | `string` | No |  | Yes | The callout's heading, in inline markdown. Without one, or with an empty one, it is the type's name: "Note", "Info", "Warning" or "Danger". It can read inputs and outputs, as `{{ .inputs.name }}`. |
+| `description` | `string` | No |  | Yes | The message, in inline markdown, shown in place of the markdown written inside the block. It can read inputs and outputs, as `title` can. |
+| `closable` | `boolean` | No | `false` | Yes | Whether the callout has a close button, which fades it out over a second. It stays hidden until the runbook is shown again. |
+| `confirmationText` | `string` | No |  | Yes | The label of a button that hides the callout once pressed, as plain text: markdown in it isn't formatted. It stays hidden until the runbook is shown again. |
+| `allowPermanentHide` | `boolean` | No | `false` | Yes | Whether a "Don't show me this again" box shows under the `confirmationText` button. Ticked when the button is pressed, it hides the callout for good in this runbook, under `storageKey`. It needs both. |
+| `storageKey` | `string` | No |  | Yes | The name the hide is kept under, up to 64 characters: within a runbook, callouts with the same key hide together. It needs `allowPermanentHide`. |
+| `inputsId` | `string \| string[]` | No |  | Yes | ID of a form block, or an array of IDs, whose values the block's props read, as `{{ .inputs.name }}`. Later IDs override earlier ones. |
 
-- `id` (string): an identifier, which a [runbook test](/authoring/testing/) uses to name the admonition. Nothing else refers to an admonition, so it needs none otherwise.
-- `inputsId` (string or array): the [Inputs](/authoring/blocks/inputs/) blocks whose values its text reads. See [Values in the text](#values-in-the-text).
-- `title` (string): the heading of the callout box, in markdown. Without one, or with an empty one, the heading is the type's name: "Note", "Info", "Warning" or "Danger".
-- `description` (string): the message, in markdown. It takes the place of any markdown written inside the block: an admonition with a `description` doesn't show its [markdown content](#markdown-content).
-- `closable` (boolean): adds a close button (×) that fades the admonition out over a second. Default `false`.
-- `confirmationText` (string): adds a button with this label that hides the admonition. See [Confirmation button](#confirmation-button). The label is plain text: markdown in it isn't formatted. An empty label is a configuration error.
-- `allowPermanentHide` (boolean): with `confirmationText` and `storageKey`, adds a "Don't show me this again" checkbox under the button. See [Don't show again](#dont-show-again).
-- `storageKey` (string): the name the hide is kept under, up to 64 characters. It goes with `allowPermanentHide`: either one without the other, or `allowPermanentHide` without `confirmationText`, is a configuration error.
+**Shown**: the block only shows the prop. What it reads, such as `{{ .inputs.name }}`, fills in once it has a value, and the block doesn't wait for it.
+
+{/* End of the props table. */}
+
+An admonition needs an `id` only for a [runbook test](/authoring/testing/) to name it. More on [values in the text](#values-in-the-text) (`inputsId`), [markdown content](#markdown-content) (`description`), the [confirmation button](#confirmation-button) (`confirmationText`) and [don't show again](#dont-show-again) (`allowPermanentHide`, `storageKey`).
 
 The `title` and `description` are inline markdown, such as `**bold**`, `` `code` `` or a `[link](https://example.com)`:
 

@@ -169,11 +169,26 @@ const LocalSrc = IframeSrc.check(
   ),
 )
 
+/** The tag's props table takes its props' descriptions from here, and only `outputs`'s from `iframeForm`. */
 const IframePageProps = Schema.Struct({
-  src: IframeSrc,
+  src: IframeSrc.annotate({
+    description:
+      "The page to load, as written: an `https://` URL, an `http://` URL on `localhost` or `127.0.0.1`, such as a local dev server, or a path that starts with `./assets/`, for a file in the runbook's `assets/` folder. A `{{ }}` in it is a configuration error: a value can't choose the page.",
+  }),
   /** Names the frame in its title bar, and for a screen reader. */
-  title: Schema.optionalKey(Schema.String),
-  height: Schema.optionalKey(Height),
+  title: Schema.optionalKey(
+    Schema.String.annotate({
+      description:
+        "The label in the frame's title bar, which also names the frame to a screen reader. The title bar shows the page's host, or its `./assets/` path, next to it. It can read inputs and outputs, as `{{ .inputs.name }}`.",
+    }),
+  ),
+  height: Schema.optionalKey(
+    Height.annotate({
+      description:
+        'The frame\'s height, greater than 0: a number of pixels, as `height={600}` or `height="600"`, or a number and a CSS unit, such as `height="70vh"`: `px`, `em`, `rem`, `ex`, `ch`, `lh`, `vh`, `vw`, `vmin`, `vmax`, `svh`, `lvh`, `dvh`, `cm`, `mm`, `in`, `pt`, `pc` or `%`.',
+      default: DEFAULT_HEIGHT,
+    }),
+  ),
   /** `[]` only, as no outputs: an Iframe with outputs is `iframeForm`. */
   outputs: Schema.optionalKey(NoOutputs),
 })
@@ -184,7 +199,10 @@ const IframeFormProps = Schema.Struct({
   title: Schema.optionalKey(Schema.String),
   height: Schema.optionalKey(Height),
   /** The outputs the page sets, by name: each is the value of the field of its name. */
-  outputs: Outputs,
+  outputs: Outputs.annotate({
+    description:
+      "The names of the values a page from `assets/` sets, such as `outputs={[\"region\"]}`, which later blocks read as `{{ .outputs.<id>.<name> }}`. A name is letters, digits and `_`, doesn't start with a digit, and is written once. A site's page sets none, so with outputs `src` is a `./assets/` path. `outputs={[]}` is the same as none.",
+  }),
 })
 export type IframeFormProps = typeof IframeFormProps.Type
 

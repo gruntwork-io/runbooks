@@ -104,14 +104,7 @@ const BLOCKS = path.join(import.meta.dir, "..", "..", "blocks")
  * generated table. Only shrinks: a tag whose page gets its table must leave
  * it (`exemptButGenerated`), and a new block's page needs its table.
  */
-const NOT_YET_GENERATED: ReadonlySet<string> = new Set([
-  "Admonition",
-  "Chapter",
-  "Iframe",
-  "Inputs",
-  "Prerequisites",
-  "ShowWhen",
-])
+const NOT_YET_GENERATED: ReadonlySet<string> = new Set([])
 
 /** A page's text under blocks/, or undefined when there is none. */
 const read = (at: string) => {
