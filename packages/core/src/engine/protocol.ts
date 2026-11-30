@@ -858,6 +858,12 @@ export const Resumed = Schema.Struct({
   /** When the session was last opened or closed before. */
   lastUsed: Schema.DateTimeUtc,
   problems: Schema.Array(ResumeProblem),
+  /**
+   * When a run finished the session, if one did before it was saved: a
+   * finished session resumes only when the person picks it
+   * (`ResumeSession`), and stays finished.
+   */
+  finishedAt: Schema.optionalKey(Schema.DateTimeUtc),
 })
 export type Resumed = typeof Resumed.Type
 

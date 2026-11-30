@@ -1961,6 +1961,31 @@ describe("engine protocol", () => {
     expect(PERSON_ONLY).toContain("RenameSession")
   })
 
+  it("says when a resumed session was finished, if it was, through JSON", () => {
+    const view = Schema.toCodecJson(SessionView)
+    const resumed: SessionView = {
+      session,
+      name: "brave-badger",
+      path: "/rb/runbook.mdx",
+      blocks: [],
+      shown: [],
+      trust: { trusted: false, hash },
+      warnings: [],
+      resumed: { lastUsed: at, problems: [], finishedAt: at },
+    }
+    const wire = JSON.parse(JSON.stringify(Schema.encodeSync(view)(resumed)))
+    expect(wire.resumed).toEqual({
+      lastUsed: wire.resumed.lastUsed,
+      problems: [],
+      finishedAt: wire.resumed.lastUsed,
+    })
+    expect(Schema.decodeUnknownSync(view)(wire)).toEqual(resumed)
+    const { finishedAt: _, ...unfinished } = wire.resumed
+    expect(
+      Schema.decodeUnknownSync(view)({ ...wire, resumed: unfinished }).resumed,
+    ).not.toHaveProperty("finishedAt")
+  })
+
   it("lists saved sessions within a limit, and resumes, resets and deletes one as a person, through JSON", () => {
     const list = Schema.toCodecJson(SavedSessions)
     const saved = {
