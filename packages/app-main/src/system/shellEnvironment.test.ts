@@ -1,0 +1,275 @@
+import { afterEach, beforeEach, describe, expect, it } from "bun:test"
+import * as fs from "node:fs"
+import * as os from "node:os"
+import * as nodePath from "node:path"
+import { Effect } from "effect"
+import {
+  appendPathEntries,
+  isTerminalLaunch,
+  makeLivePath,
+  parseEnvDump,
+  populateShellEnv,
+  readLoginShellPath,
+} from "./shellEnvironment.ts"
+
+// Ported from the old app's electron/main/shell-env.test.ts. Each test gives
+// its own environment object for process.env, so none changes this one.
+
+const MARKER = "__RUNBOOKS_SHELL_ENV_MARKER__"
+
+describe("isTerminalLaunch", () => {
+  it("treats TERM alone as a terminal launch (GNOME Terminal, Konsole, xterm, ssh)", () => {
+    expect(isTerminalLaunch({ TERM: "xterm-256color" })).toBe(true)
+  })
+
+  it("still honors TERM_PROGRAM, which the e2e suite sets to skip the capture", () => {
+    expect(isTerminalLaunch({ TERM_PROGRAM: "runbooks-e2e" })).toBe(true)
+  })
+
+  it("still honors ITERM_SESSION_ID", () => {
+    expect(isTerminalLaunch({ ITERM_SESSION_ID: "w0t0p0:1234" })).toBe(true)
+  })
+
+  it("treats a launchd / desktop-entry env as a GUI launch", () => {
+    expect(isTerminalLaunch({ PATH: "/usr/bin:/bin", HOME: "/Users/me", SHELL: "/bin/zsh" })).toBe(
+      false,
+    )
+  })
+
+  it("treats TERM=linux as a GUI launch from a desktop session started on a TTY", () => {
+    expect(isTerminalLaunch({ TERM: "linux", SHELL: "/bin/zsh" })).toBe(false)
+    expect(isTerminalLaunch({ TERM: "linux", TERM_PROGRAM: "runbooks-e2e" })).toBe(true)
+  })
+})
+
+describe("parseEnvDump", () => {
+  it("skips rc-file noise printed before the marker", () => {
+    const stdout = `Last login: Mon\n\u001b[1mwelcome\u001b[0m\n${MARKER}\0A=1\0B=two\0`
+    expect(parseEnvDump(stdout)).toEqual([
+      ["A", "1"],
+      ["B", "two"],
+    ])
+  })
+
+  it("keeps '=' and newlines inside values, and empty values", () => {
+    const pem = "-----BEGIN KEY-----\nabc=\n-----END KEY-----"
+    const stdout = `${MARKER}\0OPTS=--flag=value\0KEY=${pem}\0EMPTY=\0`
+    expect(parseEnvDump(stdout)).toEqual([
+      ["OPTS", "--flag=value"],
+      ["KEY", pem],
+      ["EMPTY", ""],
+    ])
+  })
+
+  it("skips entries without '='", () => {
+    expect(parseEnvDump(`${MARKER}\0garbage\0A=1\0`)).toEqual([["A", "1"]])
+  })
+
+  it("returns [] when the marker is missing", () => {
+    expect(parseEnvDump("A=1\0B=2\0")).toEqual([])
+  })
+})
+
+/** What `promise` rejects with. It fails the test when it does not reject. */
+async function rejection(promise: Promise<unknown>): Promise<Error> {
+  try {
+    await promise
+  } catch (error) {
+    if (error instanceof Error) return error
+    throw error
+  }
+  throw new Error("It did not reject.")
+}
+
+let tmpDir = ""
+beforeEach(() => {
+  tmpDir = fs.realpathSync(fs.mkdtempSync(nodePath.join(os.tmpdir(), "runbooks-shell-env-")))
+})
+afterEach(() => {
+  fs.rmSync(tmpDir, { recursive: true, force: true })
+})
+
+/** A stand-in for the user's $SHELL: runs `rcLines`, as an rc file would, then the capture script ("$2", after -ilc). */
+function fakeShell(rcLines: string[]): string {
+  const shell = nodePath.join(tmpDir, "fake-shell")
+  fs.writeFileSync(shell, ["#!/bin/sh", ...rcLines, 'exec /bin/sh -c "$2"', ""].join("\n"), {
+    mode: 0o755,
+  })
+  return shell
+}
+
+describe.skipIf(process.platform === "win32")("populateShellEnv", () => {
+  const rc = ["echo 'rc-file noise'", "export GITLAB_HOST=gitlab.from-rc", "export SHLVL=99"]
+
+  it("keeps the env inherited from a terminal that sets only TERM", () => {
+    const env = {
+      PATH: "/usr/bin:/bin",
+      SHELL: fakeShell(rc),
+      TERM: "xterm-256color",
+      GITLAB_HOST: "gitlab.corp",
+    }
+    populateShellEnv({ platform: "linux", env, log: () => {} })
+    expect(env.GITLAB_HOST).toBe("gitlab.corp")
+  })
+
+  it("on a GUI launch, lets login-shell values win except for protected keys", () => {
+    const logged: string[] = []
+    const shell = fakeShell(rc)
+    const env: NodeJS.ProcessEnv = {
+      PATH: "/usr/bin:/bin",
+      SHELL: shell,
+      SHLVL: "7",
+      GITLAB_HOST: "gitlab.session",
+    }
+    populateShellEnv({ platform: "linux", env, log: (line) => logged.push(line) })
+    expect(env.GITLAB_HOST).toBe("gitlab.from-rc")
+    expect(env.SHLVL).toBe("7")
+    expect(logged).toEqual([
+      expect.stringMatching(
+        new RegExp(`^shell-env: Populated process.env from ${shell} \\(\\d+ vars\\)$`),
+      ),
+    ])
+  })
+
+  it("does nothing on Windows, and says why when there is no shell to run", () => {
+    const windows = { SHELL: fakeShell(rc), GITLAB_HOST: "gitlab.session" }
+    populateShellEnv({ platform: "win32", env: windows, log: () => {} })
+    expect(windows.GITLAB_HOST).toBe("gitlab.session")
+    const logged: string[] = []
+    const none: NodeJS.ProcessEnv = { PATH: "/usr/bin:/bin" }
+    populateShellEnv({ platform: "darwin", env: none, log: (line) => logged.push(line) })
+    expect(none).toEqual({ PATH: "/usr/bin:/bin" })
+    expect(logged).toEqual(["shell-env: SHELL is not set; cannot capture user shell environment"])
+  })
+})
+
+describe.skipIf(process.platform === "win32")("readLoginShellPath", () => {
+  it("reads the PATH the login shell's rc files set, even on a terminal launch", async () => {
+    const shell = fakeShell(["echo 'rc-file noise'", 'export PATH="/from/rc:$PATH"'])
+    const env = { PATH: "/usr/bin:/bin", SHELL: shell, TERM: "xterm-256color" }
+    const { shell: used, path } = await readLoginShellPath({ platform: "linux", env })
+    expect(used).toBe(shell)
+    expect(path.split(":")[0]).toBe("/from/rc")
+  })
+
+  it("leaves the environment alone", async () => {
+    const shell = fakeShell(['export PATH="/from/rc:$PATH"', "export GITLAB_HOST=gitlab.from-rc"])
+    const env = { PATH: "/usr/bin:/bin", SHELL: shell }
+    const before = { ...env }
+    await readLoginShellPath({ platform: "linux", env })
+    expect(env).toEqual(before)
+  })
+
+  it("returns soon after the shell exits, though a background job holds its stdout open", async () => {
+    const shell = fakeShell(["(sleep 5) &", 'export PATH="/from/rc:$PATH"'])
+    const start = Date.now()
+    const { path } = await readLoginShellPath({
+      platform: "linux",
+      env: { PATH: "/usr/bin:/bin", SHELL: shell },
+    })
+    expect(path.startsWith("/from/rc:")).toBe(true)
+    expect(Date.now() - start).toBeLessThan(4000)
+  })
+
+  it("rejects, saying why, when SHELL isn't set or the shell prints no env, and on Windows", async () => {
+    expect((await rejection(readLoginShellPath({ platform: "linux", env: {} }))).message).toBe(
+      "SHELL isn't set, so there's no login shell to read PATH from.",
+    )
+    const missing = nodePath.join(tmpDir, "no-such-shell")
+    expect(
+      (await rejection(readLoginShellPath({ platform: "linux", env: { SHELL: missing } }))).message,
+    ).toMatch(/^Couldn't run .*no-such-shell/)
+    const quiet = nodePath.join(tmpDir, "quiet-shell")
+    fs.writeFileSync(quiet, "#!/bin/sh\nexit 0\n", { mode: 0o755 })
+    expect(
+      (await rejection(readLoginShellPath({ platform: "linux", env: { SHELL: quiet } }))).message,
+    ).toBe(`${quiet} printed no PATH.`)
+    expect(
+      (await rejection(readLoginShellPath({ platform: "win32", env: { SHELL: quiet } }))).message,
+    ).toBe(
+      "Runbooks can't read PATH again on Windows yet. Restart Runbooks to pick up a changed PATH.",
+    )
+  })
+})
+
+describe("appendPathEntries", () => {
+  it("adds the entries it doesn't have to the end, in order, once each, and keeps the rest in place", () => {
+    expect(appendPathEntries("/a:/b", ["/c", "/a", "", "/d", "/c"], ":")).toEqual({
+      path: "/a:/b:/c:/d",
+      added: ["/c", "/d"],
+    })
+    expect(appendPathEntries("", ["/a"], ":")).toEqual({ path: "/a", added: ["/a"] })
+    expect(appendPathEntries("/a", ["/a"], ":")).toEqual({ path: "/a", added: [] })
+  })
+})
+
+describe("the live PATH", () => {
+  /** Waits until `holds`, or fails after two seconds. */
+  const until = async (holds: () => boolean) => {
+    for (let i = 0; i < 200 && !holds(); i++) await Bun.sleep(10)
+    if (!holds()) throw new Error("It did not happen within two seconds.")
+  }
+
+  it("gives runs no PATH until a read adds to it, then the PATH with the new folders on the end", async () => {
+    const logged: string[] = []
+    const env: NodeJS.ProcessEnv = { PATH: "/usr/bin:/bin", SHELL: "/bin/zsh" }
+    let login = "/usr/bin:/bin"
+    const live = makeLivePath({
+      platform: "darwin",
+      env,
+      log: (line) => logged.push(line),
+      read: () => Promise.resolve({ shell: "/bin/zsh", path: login }),
+    })
+    live.refresh()
+    await Bun.sleep(5)
+    expect(await Effect.runPromise(live.runEnvironment)).toEqual({})
+    login = "/opt/homebrew/bin:/usr/bin:/bin"
+    live.refresh()
+    await until(() => env.PATH !== "/usr/bin:/bin")
+    expect(env.PATH).toBe("/usr/bin:/bin:/opt/homebrew/bin")
+    expect(await Effect.runPromise(live.runEnvironment)).toEqual({
+      PATH: "/usr/bin:/bin:/opt/homebrew/bin",
+    })
+    expect(logged).toEqual(["shell-env: Added to PATH from /bin/zsh: /opt/homebrew/bin"])
+  })
+
+  it("reads once at a time, once more after a read when asked during it, says why a read failed, and reads nothing on Windows", async () => {
+    const logged: string[] = []
+    let reads = 0
+    let finish: (value: { shell: string; path: string }) => void = () => {}
+    const live = makeLivePath({
+      platform: "linux",
+      env: { PATH: "/usr/bin" },
+      log: (line) => logged.push(line),
+      read: () => {
+        reads++
+        return reads === 1
+          ? new Promise((resolve) => {
+              finish = resolve
+            })
+          : Promise.reject(new Error("/bin/zsh printed no PATH."))
+      },
+    })
+    live.refresh()
+    live.refresh()
+    live.refresh()
+    expect(reads).toBe(1)
+    finish({ shell: "/bin/zsh", path: "/usr/bin" })
+    await until(() => logged.length > 0)
+    expect(reads).toBe(2)
+    expect(logged).toEqual(["shell-env: PATH was not read again: /bin/zsh printed no PATH."])
+
+    let windowsReads = 0
+    const windows = makeLivePath({
+      platform: "win32",
+      env: {},
+      log: () => {},
+      read: () => {
+        windowsReads++
+        return Promise.resolve({ shell: "cmd", path: "C:\\x" })
+      },
+    })
+    windows.refresh()
+    expect(windowsReads).toBe(0)
+  })
+})

@@ -133,6 +133,7 @@ import {
 } from "./system/cliInstallDialogs.ts"
 import { chooseCustomCa, customCaMenu } from "./system/customCaChoice.ts"
 import { todaysUserDataFolder } from "./system/userData.ts"
+import { makeLivePath, populateShellEnv } from "./system/shellEnvironment.ts"
 import { serveTheme, windowBackground } from "./system/theme.ts"
 import { BUNDLE_FILE, makeMainTrust, serveCustomCa } from "./system/trust.ts"
 import { startUpdater } from "./system/updater.ts"
@@ -257,6 +258,20 @@ app.on("second-instance", (_event, argv, workingDirectory) => {
   if (later !== undefined) waitToOpen(laterLaunches, later, (line) => console.error(line))
 })
 
+// A desktop launch's scripts get the login shell profile's variables and
+// PATH: merged into process.env before anything below reads it.
+populateShellEnv({
+  platform: process.platform,
+  env: process.env,
+  log: (line) => console.warn(line),
+})
+/** The login shell's PATH, read again each time the window comes to the front. */
+const livePath = makeLivePath({
+  platform: process.platform,
+  env: process.env,
+  log: (line) => console.warn(line),
+})
+
 const processEnvironment: Record<string, string> = {}
 for (const [name, value] of Object.entries(process.env))
   if (value !== undefined) processEnvironment[name] = value
@@ -356,6 +371,7 @@ if (firstInstance)
       })
       openEmbedSessions()
       const appWindow = openWindow(devServer)
+      appWindow.on("focus", livePath.refresh)
       startUpdater({
         packaged: app.isPackaged,
         updater: () => electronUpdater.autoUpdater,
@@ -457,7 +473,11 @@ if (firstInstance)
                   legacySettings: todaysUserData,
                   appVersion: __RUNBOOKS_VERSION__,
                   processEnvironment,
-                  liveEnvironment: trust.runEnvironment,
+                  // Main's custom CA variables, and PATH as the login shell has it now.
+                  liveEnvironment: Effect.map(
+                    Effect.all([trust.runEnvironment, livePath.runEnvironment]),
+                    ([caBundle, loginPath]) => ({ ...caBundle, ...loginPath }),
+                  ),
                   fakeCredentials,
                   boilerplate: BOILERPLATE.cli,
                   boilerplateWasm: BOILERPLATE.wasm,
