@@ -18,7 +18,7 @@ A `runbook.mdx` file is compiled and rendered inside the Runbooks app, so Runboo
 - Spread props, such as `<Command {...props} />`
 - `<script>` elements, and elements that embed another document: `<iframe>`, `<frame>`, `<frameset>`, `<object>`, `<embed>` and `<webview>`
 - Elements that make the app load another document: `<meta>` (a refresh navigates the window), `<base>` (it moves where every relative link and image loads from) and `<link>` (it loads a stylesheet or prefetches a page)
-- `<style>` elements, because their CSS applies to the whole app window and could hide the trust warning. The `style` prop on an element is still allowed.
+- `<style>` elements, because their CSS applies to the whole app window and could hide the trust warning. The `style` prop on an element is still allowed, with limits described [below](#styles-cant-hide-a-block).
 - Props that inject raw HTML: `dangerouslySetInnerHTML` and `srcDoc`
 - Custom elements (element names with a `-`, such as `<my-widget>`), dotted element names (such as `<Admonition.Title>`) and namespaced element names (such as `<svg:script>`)
 - `__proto__` as a prop name or object key
@@ -27,6 +27,14 @@ A `runbook.mdx` file is compiled and rendered inside the Runbooks app, so Runboo
 You can still use `{...}` for literal values: strings, numbers (including a leading `-` or `+`), booleans, `null`, regex literals, template strings without `${...}` substitutions, and arrays or objects made only of those. For example, `detectCredentials={['env']}` and `detectCredentials={[{ env: { prefix: 'PROD_' } }, 'env']}` are allowed, and so are `{/* comments */}`.
 
 So opening a runbook, from your machine or from a remote URL, runs no code of its own. The scripts in `<Command>` and `<Check>` blocks run when you click Run, and a `<Finish>` block's final check when you click Finish. A `<Prerequisites>` block runs when you click Check: it runs the tools it lists that it reads a version of, and your login shell if one of the tools is missing.
+
+## Styles can't hide a block
+
+A runbook's markdown is drawn in a box below the trust warning. Nothing in it paints or takes a click above or below that box, and an element with `position: fixed` stays inside it.
+
+The `style` prop keeps only the properties that change an element's own look inside its own box, such as its color, font, padding, border and size. Margins, positions and every other property are dropped without a warning. [Styles](/authoring/markdown/#styles) lists the properties kept.
+
+An element that holds a block keeps no style, so the block can't take on a white color or a font size of 0, and a `<details>` that holds a block opens. Content pushed past the box's right edge isn't cut off: the window can scroll sideways to it, so a wide table cell or deep nesting can't put a block out of reach.
 
 ## Executable registry
 

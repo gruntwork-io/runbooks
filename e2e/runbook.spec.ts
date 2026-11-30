@@ -1,8 +1,9 @@
 /**
  * A runbook given on the command line, as the window shows it: its markdown
  * walked, each block in its frame, a misconfigured block's errors, the
- * author's markup as data, its body in a box its styles can't escape, and
- * one nested as deep as a runbook may be, or deeper.
+ * author's markup as data, its body in a box its styles can't escape, a
+ * block its markup pushes aside still within reach, and one nested as deep
+ * as a runbook may be, or deeper.
  *
  * Runs against the build in app-out/: `just app-test-e2e` builds it first.
  * Each test launches it through the shared fixture (fixtures.ts), with a
@@ -10,7 +11,7 @@
  */
 import fs from "node:fs"
 import path from "node:path"
-import { expect, test } from "./fixtures.ts"
+import { expect, test, trust } from "./fixtures.ts"
 
 const runbook = (name: string) => path.join(import.meta.dirname, "runbooks", name)
 
@@ -166,6 +167,37 @@ test.describe("a runbook given on the command line", () => {
     // The person may still close it.
     await page.getByText("More", { exact: true }).click()
     await expect(page.locator("#runbook-block-folded")).toBeHidden()
+  })
+
+  // Review of #1071 at 2d9104e8: a table cell beside a block, sized by the
+  // author, put it 100,000 pixels right. 60 quotes around a block, or around
+  // a table that holds one, put it past the body's right edge, where the
+  // body's clip hid it and nothing scrolled to it.
+  test("lets the person scroll to a block the author's markup pushes aside, its Run button under the pointer", async ({
+    launch,
+  }) => {
+    const { page } = await launch({ args: [runbook("push-block")] })
+    await trust(page)
+    const reached: Record<string, string> = {}
+    for (const id of ["wide", "border", "quoted", "squeezed"]) {
+      const run = page
+        .locator(`#runbook-block-${id}`)
+        .getByRole("button", { name: "Run", exact: true })
+      await expect(run).toHaveCount(1)
+      reached[id] = await run.evaluate((element) => {
+        // A point outside the window hits nothing, so the button is brought into it first.
+        element.scrollIntoView({ block: "center", inline: "center" })
+        const { x, y, width, height } = element.getBoundingClientRect()
+        const hit = document.elementFromPoint(x + width / 2, y + height / 2)
+        return element.contains(hit) ? "the button" : (hit?.tagName.toLowerCase() ?? "nothing")
+      })
+    }
+    expect(reached).toEqual({
+      wide: "the button",
+      border: "the button",
+      quoted: "the button",
+      squeezed: "the button",
+    })
   })
 
   test("shows a runbook nested as deep as a runbook may be, each part to its bottom", async ({

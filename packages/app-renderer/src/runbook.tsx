@@ -4,16 +4,26 @@
  * redraws when the session reloads it (`live.ts`).
  *
  * An author's style keeps nothing that moves or layers an element
- * (`markdown.tsx`), and the markdown sits in the body's box, which has
- * `contain: paint`: nothing the author styles inside it paints or takes a
- * click outside it, not even an element with `position: fixed` and a high
- * z-index, since the box is the containing block of its fixed elements and
- * a stacking context of its own.
+ * (`markdown.tsx`), and the markdown sits in the body's box:
+ *
+ * - The box clips what is drawn above or below it (`overflow-y: clip`), a
+ *   glyph's ink too, so nothing the author styles paints or takes a click
+ *   there. It is its own formatting context (`flow-root`), so its
+ *   children's margins stay inside it.
+ * - The box inside it has a transform, so it is the containing block of
+ *   its fixed elements and a stacking context of its own: an element with
+ *   `position: fixed` and a high z-index fills it and no more. With the
+ *   transform on the clipping box, Chromium clipped its sides too.
+ * - Neither clips its sides or scrolls: what the markdown lays out past the
+ *   right edge, a block that a table cell or deep nesting pushes there,
+ *   widens the pane, which scrolls sideways to it. A box that scrolled
+ *   would hold the page bar, which sticks to the pane (`pages.tsx`).
+ *
  * The app's header, the title, the warnings, the instruction mode banner,
  * what the page says of the runbook on disk (`watchNotes.tsx`) and the
  * trust prompt (`trustPrompt.tsx`) stay outside it, so the author can't
- * cover or imitate them. The containment is a style prop, set
- * through the CSSOM, so it holds whether or not the stylesheet loads.
+ * cover or imitate them. The box's styles are style props, set through
+ * the CSSOM, so they hold whether or not the stylesheet loads.
  *
  * A runbook with two or more pages shows one at a time (`pages.tsx`), and
  * a link anywhere on the page, its notes' too, shows the page it goes to.
@@ -71,13 +81,19 @@ export function Runbook({
             {`This window can't show ${hidden === 1 ? "1 part" : `${hidden} parts`} of the runbook yet, so it shows their text: ${unknown.map(([label, count]) => `${label} (${count})`).join(", ")}.`}
           </p>
         )}
-        <div className="runbook-body" style={{ contain: "paint" }} onClick={pages.onClick}>
-          <Markdown
-            document={document}
-            runbook={session.path}
-            session={session.session}
-            page={pages.draw}
-          />
+        <div
+          className="runbook-body"
+          style={{ display: "flow-root", overflowY: "clip" }}
+          onClick={pages.onClick}
+        >
+          <div style={{ transform: "translate(0)" }}>
+            <Markdown
+              document={document}
+              runbook={session.path}
+              session={session.session}
+              page={pages.draw}
+            />
+          </div>
         </div>
       </article>
     </PagesContext>

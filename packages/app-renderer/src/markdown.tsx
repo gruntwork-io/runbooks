@@ -10,9 +10,9 @@
  *   `style` object through the CSSOM, which the CSP's `style-src` leaves
  *   alone. A style keeps only the properties `STYLE_PROPERTIES` names, so
  *   it can't move an element over a block or hide one, and an element that
- *   holds a block keeps none. A `<details>` that holds a block draws open,
- *   so it shows the block until the person closes it. Any other element is
- *   its children.
+ *   holds a block keeps none of it and clips nothing (`HOLDER_STYLE`). A
+ *   `<details>` that holds a block draws open, so it shows the block until
+ *   the person closes it. Any other element is its children.
  * - A link is clickable only to an http, https or mailto URL, or to a `#`
  *   fragment in the document (`linkTarget`). Any other shows its text and
  *   its URL.
@@ -135,13 +135,16 @@ const decodeStyle = Schema.decodeUnknownOption(Style)
 
 /**
  * The style properties an author's element keeps, by name lowercased with
- * no hyphens (`textAlign` and `text-align` are one). Each changes the
- * element's own look in its own box. None moves it (position and its
- * offsets, margins, transforms, floats, vertical-align, line-height),
- * layers it (z-index), hides it or what it holds (display, visibility,
- * opacity, overflow, filters, clipping, a custom property the app's styles
- * read), or paints past its box (outlines, shadows, text-indent), so none
- * can cover a block or the page bar, or hide them.
+ * no hyphens (`textAlign` and `text-align` are one). A name that starts
+ * with a hyphen, a custom property or a vendor's, is not looked up. Each
+ * changes the element's own look in its own box. None moves it (position
+ * and its offsets, margins, transforms, floats, vertical-align,
+ * line-height), layers it (z-index), hides it or what it holds (display,
+ * visibility, opacity, overflow, filters, clipping, a custom property the
+ * app's styles read), or paints past its box (outlines, shadows,
+ * text-indent), so none can cover a block or the page bar, or hide them.
+ * A size, padding or border can push what follows it aside, a block in the
+ * next table cell too; the pane scrolls to it (runbook.tsx).
  */
 const STYLE_PROPERTIES: ReadonlySet<string> = new Set([
   "color",
@@ -187,19 +190,22 @@ const STYLE_PROPERTIES: ReadonlySet<string> = new Set([
 ])
 
 /**
- * `value` as a style an author's element keeps (`STYLE_PROPERTIES`), or
- * none: none for an element that holds a block (`holdsBlock`), since a
- * block inherits what the element sets (its color, its font size).
+ * The style of an element that holds a block (`holdsBlock`), in place of
+ * the author's, which the block would inherit (its color, its font size).
+ * The element clips nothing, so a block that a table cell beside it or
+ * deep nesting pushes past the body's right edge stays where the pane
+ * scrolls to it (runbook.tsx). github-markdown.css makes a table and a
+ * `<pre>` scroll in their own box, which nesting can squeeze to no width.
  */
-function authorStyle(
-  value: unknown,
-  holding: boolean,
-): Record<string, string | number> | undefined {
-  if (holding) return undefined
+const HOLDER_STYLE = { overflow: "visible" } as const
+
+/** `value` as a style an author's element keeps (`STYLE_PROPERTIES`), or none. */
+function authorStyle(value: unknown): Record<string, string | number> | undefined {
   const style = decodeStyle(value)
   if (Option.isNone(style)) return undefined
-  const kept = Object.entries(style.value).filter(([name]) =>
-    STYLE_PROPERTIES.has(name.toLowerCase().replaceAll("-", "")),
+  const kept = Object.entries(style.value).filter(
+    ([name]) =>
+      !name.startsWith("-") && STYLE_PROPERTIES.has(name.toLowerCase().replaceAll("-", "")),
   )
   return kept.length === 0 ? undefined : Object.fromEntries(kept)
 }
@@ -594,7 +600,7 @@ function table(
     </tr>
   )
   return (
-    <table key={key}>
+    <table key={key} style={holdsBlock(tree) ? HOLDER_STYLE : undefined}>
       {head === undefined ? null : <thead>{row(head, 0, "th")}</thead>}
       {body.length === 0 ? null : (
         <tbody>{body.map((rowNode, index) => row(rowNode, index, "td"))}</tbody>
@@ -728,19 +734,20 @@ function element(
     )
   const kind = MEDIA.get(name)
   if (kind !== undefined) return mediaElement(tree, name, kind, props, key, walk)
-  const kept: Record<string, unknown> = { key }
+  const holding = holdsBlock(tree)
+  const kept: Record<string, unknown> = holding ? { key, style: HOLDER_STYLE } : { key }
   const own = ELEMENT_PROPS.get(name)
   for (const [written, value] of Object.entries(props)) {
     const lower = written.toLowerCase()
     const prop = PROPS.get(lower) ?? own?.get(lower)
     if (prop === undefined) continue
     if (prop === "style") {
-      const style = authorStyle(value, holdsBlock(tree))
+      const style = holding ? undefined : authorStyle(value)
       if (style !== undefined) kept[prop] = style
     } else if (typeof value === "string" || typeof value === "number" || typeof value === "boolean")
       kept[prop] = value
   }
   // Closed, it would hide the block, its Run button and its approval request.
-  if (name === "details" && holdsBlock(tree)) kept["open"] = true
+  if (name === "details" && holding) kept["open"] = true
   return createElement(name, kept, VOID.has(name) ? undefined : children(tree, walk))
 }
