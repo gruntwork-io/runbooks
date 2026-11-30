@@ -170,6 +170,8 @@ export interface CommandWindow extends Published {
   readonly togglePalette: () => void
   /** Opens the Header menu. */
   readonly openMenu: () => void
+  /** Opens or closes the Open from URL dialog. */
+  readonly setOpenFromUrl: (open: boolean) => void
   /** Opens `url`, an http or https URL, in the browser. */
   readonly openInBrowser: (url: string) => void
   /** What the window's menus ask of its sessions (sessions/requests.ts). */

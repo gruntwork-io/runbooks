@@ -96,17 +96,19 @@ function leftInClones(userDataDir: string): string[] {
 }
 
 test.describe("launching the rebuilt app", () => {
-  test("with no runbook, shows a welcome screen that says how to open one, with today's Open Runbook and Install buttons", async ({
+  test("with no runbook, shows a welcome screen that says how to open one, with today's Open Runbook, Open from URL and Install buttons", async ({
     launch,
   }) => {
     const { page } = await launch()
     const welcome = page.getByRole("region", { name: "Open a runbook" })
     await expect(welcome).toContainText("on the command line")
     await expect(welcome).toContainText("runbook.mdx")
-    // The header's Menu shows outside it, as today's does. Main runs both
-    // of the welcome's (system.spec.ts): it holds no other button.
+    // The header's Menu shows outside it, as today's does. Main runs Open
+    // Runbook and Install (system.spec.ts), and Open from URL opens the
+    // window's dialog (system.spec.ts): it holds no other button.
     await expect(welcome.getByRole("button")).toHaveText([
       /^Open Runbook/,
+      /^Open from URL/,
       /^Install command line tool/,
     ])
     expect(await openRunbooks(page)).toEqual([])

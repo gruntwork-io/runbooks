@@ -7,7 +7,8 @@ See the [open command reference](/commands/open/) for the full list of flags and
 ## Ways to open a runbook
 
 1. In the app, choose **File > Open Runbook…** (`Cmd+O` or `Ctrl+O`) and pick a `runbook.mdx` file or the folder that holds one. It opens in place of the runbook the window shows.
-2. Start the app with the runbook's source, a local path or a remote URL, on its command line. `runbooks open <source>` will do that once it is built: today it prints "not built yet" and exits 1, so start the app itself, as [Until `runbooks open` is built](/commands/open/#until-runbooks-open-is-built) says. The source can be:
+2. In the app, choose **File > Open from URL…** (`Cmd+Shift+O` or `Ctrl+Shift+O`), **Open from URL** on the welcome screen, or **Open from URL…** in the command palette, and paste a remote source in one of the forms below. Runbooks clones it and opens the runbook in place of the runbook the window shows. If it can't clone it, the dialog says why under its field.
+3. Start the app with the runbook's source, a local path or a remote URL, on its command line. `runbooks open <source>` will do that once it is built: today it prints "not built yet" and exits 1, so start the app itself, as [Until `runbooks open` is built](/commands/open/#until-runbooks-open-is-built) says. The source can be:
 
 ```bash
 # Local
@@ -20,7 +21,7 @@ https://github.com/org/repo/tree/main/runbooks/deploy-rds
 github.com/org/repo//runbooks/deploy-rds?ref=v1.0
 ```
 
-Earlier versions also opened a `.mdx` file you double-click, and had **Open from URL** on the welcome screen. This version has neither yet: a remote runbook opens only from the command line.
+Earlier versions also opened a `.mdx` file you double-click. This version doesn't yet.
 
 For remote sources, Runbooks clones the repository that holds the runbook and opens the runbook in the desktop app. The whole repository is cloned, so a runbook can use files outside its own directory.
 
