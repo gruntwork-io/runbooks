@@ -34,7 +34,7 @@ import {
   type ResolvedSource,
   type SignInEvent,
 } from "../credential/provider.ts"
-import { type UseEnvSession, withEnvSession } from "../test-utils/envSessions.ts"
+import { type EnvSession, type UseEnvSession, withEnvSession } from "../test-utils/envSessions.ts"
 import { stateDirOf } from "../credential/stateDir.ts"
 import {
   blockOfStateDir,
@@ -2643,6 +2643,145 @@ describe("a run that names the block in envFrom", () => {
           }),
       )
     })
+  })
+})
+
+describe("a task that names the block for its git credential", () => {
+  const URL = "https://github.com/acme/infra.git"
+  const CLONE = `<Clone id="clone" url="${URL}" gitAuthId="git" />`
+  const RUNBOOK_TEXT = runbookOf('<GitLogin id="git" />', CLONE)
+  const SSO = { _tag: "SignIn", method: "sso", fields: {} } as const
+
+  /** What a git provider gives a run: a GitHub token and a variable that is no credential. */
+  const gitEnv = (token: string): CredentialEnv => ({
+    values: [
+      {
+        name: "GITHUB_TOKEN",
+        value: Redacted.make(token),
+        sensitive: true,
+        to: ["env"],
+        file: false,
+      },
+      // Given to outputs only: never a run's git credential.
+      {
+        name: "GITLAB_TOKEN",
+        value: Redacted.make("glpat-OUTPUT"),
+        sensitive: true,
+        to: ["output"],
+        file: false,
+      },
+    ],
+    expiresAt: Option.none(),
+  })
+
+  /** Signs in at account 111 as Admin, lists ROLES, and gives `env`. GitLogin detects nothing. */
+  const git = (env: Effect.Effect<CredentialEnv, CredentialError>) =>
+    cloud({
+      info: { ...CLOUD_INFO, names: ["GITHUB_TOKEN", "GITLAB_TOKEN", "user"] },
+      signIn: () => Stream.make(signedIn(who("111"))),
+      targets: () => Effect.succeed(ROLES),
+      select: (targets) => Effect.succeed(who(targets.account ?? "", targets.role)),
+      env,
+    })
+
+  const revealedCredential = (label: string, rb: { inputOf: EnvSession["inputOf"] }) =>
+    Option.map(rb.inputOf(label)?.gitCredential ?? Option.none(), (ref) => ({
+      ...ref,
+      token: Redacted.value(ref.token),
+    }))
+
+  it("waits for the block until it is Ready, then gives the run the credential it maps from its provider's values", async () => {
+    await withCloud(RUNBOOK_TEXT, { git: git(Effect.succeed(gitEnv("ghp-SECRET"))) }, (rb) =>
+      Effect.gen(function* () {
+        yield* rb.until("git", "SignedOut")
+        expect(yield* rb.status("clone")).toEqual({
+          _tag: "Blocked",
+          by: [{ _tag: "WaitingFor", block: blockId("git"), capability: "git-credential" }],
+        })
+        yield* rb.act("git", SSO)
+        yield* rb.until("git", "Ready")
+        expect(yield* rb.run("clone")).toEqual(done)
+        expect(revealedCredential(URL, rb)).toEqual(
+          Option.some({
+            block: blockId("git"),
+            provider: "github",
+            host: "github.com",
+            token: "ghp-SECRET",
+          }),
+        )
+      }),
+    )
+    // Once to become Ready, once more as the run starts.
+    expect(callsOf("git").filter((method) => method === "env")).toHaveLength(2)
+  })
+
+  it("gives none when the block's values for a run hold no git credential, or the task names no block", async () => {
+    const outputsOnly: CredentialEnv = {
+      ...gitEnv("ghp-SECRET"),
+      values: gitEnv("x").values.slice(1),
+    }
+    await withCloud(
+      runbookOf(
+        '<GitLogin id="git" />',
+        CLONE,
+        '<Clone id="anon" url="https://example.com/anon.git" />',
+      ),
+      { git: git(Effect.succeed(outputsOnly)) },
+      (rb) =>
+        Effect.gen(function* () {
+          yield* rb.until("git", "SignedOut")
+          yield* rb.act("git", SSO)
+          yield* rb.until("git", "Ready")
+          expect(yield* rb.run("clone")).toEqual(done)
+          expect(yield* rb.run("anon")).toEqual(done)
+          expect(revealedCredential(URL, rb)).toEqual(Option.none())
+          expect(revealedCredential("https://example.com/anon.git", rb)).toEqual(Option.none())
+        }),
+    )
+  })
+
+  it("fails the run, naming the block, when its provider can't give the credential", async () => {
+    let envCalls = 0
+    const failing = Effect.suspend(() =>
+      ++envCalls === 1
+        ? Effect.succeed(gitEnv("ghp-SECRET"))
+        : Effect.fail(credentialError("network", "the provider is unreachable")),
+    )
+    await withCloud(RUNBOOK_TEXT, { git: git(failing) }, (rb) =>
+      Effect.gen(function* () {
+        yield* rb.until("git", "SignedOut")
+        yield* rb.act("git", SSO)
+        yield* rb.until("git", "Ready")
+        const status = yield* rb.run("clone")
+        expect(status?._tag === "Failed" ? status.error.message : status?._tag).toBe(
+          "git could not give the run its git credential: the provider is unreachable",
+        )
+        expect(rb.inputOf(URL)).toBeUndefined()
+      }),
+    )
+  })
+
+  it("withdraws an agent's run approval when the block moves, though it stays Ready", async () => {
+    const asAgent = <A, E, R>(command: Effect.Effect<A, E, R>) =>
+      Effect.provideService(command, Caller, { origin: "agent" })
+    await withCloud(
+      RUNBOOK_TEXT,
+      { git: git(Effect.succeed(gitEnv("ghp-SECRET"))) },
+      (rb) =>
+        Effect.gen(function* () {
+          yield* rb.until("git", "SignedOut")
+          yield* rb.act("git", SSO)
+          yield* rb.until("git", "Ready")
+          const asked = yield* asAgent(rb.submit("clone"))
+          expect(asked._tag).toBe("AwaitingApproval")
+          expect((yield* rb.view("clone")).approval).toBeDefined()
+          // The person picks another role: the run would get another login's token.
+          yield* rb.act("git", { _tag: "ChooseTarget", level: "role", id: "ReadOnly" })
+          yield* rb.until("git", "Ready")
+          expect((yield* rb.view("clone")).approval).toBeUndefined()
+        }),
+      { settings: testSettingsStore({ agentAccess: true }) },
+    )
   })
 })
 

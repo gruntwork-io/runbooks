@@ -13,6 +13,7 @@
  *   exits 0. It declares the outputs in `declares`; one whose name starts
  *   with `secret` is sensitive.
  * - `Still` is a task that starts no process.
+ * - `Clone` (the toy registry's) notes its input by its `url`.
  * - `Shell` runs its `script` with `/bin/bash -c`, handing the spawner the
  *   run's environment, and ends with the exit-code table. It notes what the
  *   script printed, and declares the outputs in `declares`.
@@ -224,6 +225,10 @@ const envRegistry = ({ inputs, pathsValues, printed, wrote }: Noted) => {
         ),
       instruction: () => [],
       plugins: [],
+    }),
+    Clone: defineTask({
+      ...TOY_REGISTRY.Clone,
+      run: (p, input) => Stream.fromEffectDrain(Effect.sync(() => inputs.set(p.url, input))),
     }),
     Still: defineTask({
       ...TOY_REGISTRY.Run,

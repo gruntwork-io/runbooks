@@ -393,10 +393,16 @@ export interface RepositoryRef {
   readonly remoteUrl: Option.Option<string>
 }
 
-/** A git credential a task names with `gitAuthId`, resolved by the engine. */
+/**
+ * A git credential a task names with `gitAuthId`, resolved by the engine
+ * from the block's `gitCredential`. A task matches the token to a remote by
+ * `provider` (github, gitlab), never by the remote's host: a self-hosted
+ * instance has any host.
+ */
 export interface GitCredentialRef {
   readonly block: BlockId
   readonly provider: string
+  /** Where the provider's API is: a host (github.com, a GHES host) or a self-hosted instance's URL. */
   readonly host: string
   readonly token: Redacted.Redacted<string>
 }
@@ -924,6 +930,15 @@ export interface CredentialBlock<P, S extends keyof P & string = never> extends 
   /** Its props filled, as `request` gets them. */
   readonly instruction: (p: P) => Instruction
   readonly shown?: ShownProps<P, S>
+  /**
+   * The git credential a task that names this block in a `git-credential`
+   * prop gets (`TaskInput.gitCredential`), from the values its provider
+   * gives a run's environment, by name. None when they hold none. The engine calls it as each such run starts, while the
+   * block is Ready. A block that provides `git-credential` declares it.
+   */
+  readonly gitCredential?: (
+    values: ReadonlyMap<string, Redacted.Redacted<string>>,
+  ) => Option.Option<Omit<GitCredentialRef, "block">>
 }
 
 // ---------------------------------------------------------------------------
@@ -1001,6 +1016,7 @@ export const BEFORE_TRUST = {
   showWhen: true,
   instruction: true,
   request: true,
+  gitCredential: true,
   run: false,
   // A chooser's (`Chooser`), not a block's: it returns a variant, no effect.
   choose: true,
