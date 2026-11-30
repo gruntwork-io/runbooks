@@ -172,6 +172,15 @@ export const MinPollSeconds = Context.Reference<number>("runbooks/gitAuth/MinPol
  */
 const MAX_CODE_SECONDS = 900
 
+/**
+ * A host's number of seconds when it is a finite one, else `otherwise`.
+ * GitHub's client parses them, but the provider bounds its loop whatever
+ * a DeviceFlow gives: NaN would make every wait 0, and every deadline
+ * never.
+ */
+const finiteOr = (seconds: number | undefined, otherwise: number): number =>
+  seconds !== undefined && Number.isFinite(seconds) ? seconds : otherwise
+
 /** The variable RUNBOOKS_GITHUB_TOKEN `runbooks test` reads first, for github.com. */
 const RUNBOOKS_GITHUB_TOKEN = "RUNBOOKS_GITHUB_TOKEN"
 
@@ -533,7 +542,9 @@ export const makeGitProvider =
           deadline: number,
         ): Effect.Effect<Redacted.Redacted<string>, CredentialError> =>
           Effect.gen(function* () {
-            yield* Effect.sleep(Duration.seconds(seconds))
+            // Never past the deadline, however long the host asks to wait.
+            const left = deadline - (yield* Clock.currentTimeMillis)
+            yield* Effect.sleep(Duration.millis(Math.max(0, Math.min(seconds * 1000, left))))
             if ((yield* Clock.currentTimeMillis) >= deadline)
               return yield* refuse(
                 "timedOut",
@@ -545,7 +556,7 @@ export const makeGitProvider =
                 return yield* poll(seconds, deadline)
               case "SlowDown":
                 // RFC 8628 §3.5: 5 seconds slower, or the host's new interval if that is longer.
-                return yield* poll(Math.max(seconds + 5, answer.interval ?? 0), deadline)
+                return yield* poll(Math.max(seconds + 5, finiteOr(answer.interval, 0)), deadline)
               case "Granted":
                 return answer.token
               case "Denied":
@@ -561,8 +572,8 @@ export const makeGitProvider =
           const floor = yield* MinPollSeconds
           const now = yield* Clock.currentTimeMillis
           return yield* poll(
-            Math.max(started.interval, floor),
-            now + Math.min(started.expiresIn, MAX_CODE_SECONDS) * 1000,
+            Math.max(finiteOr(started.interval, floor), floor),
+            now + Math.min(finiteOr(started.expiresIn, MAX_CODE_SECONDS), MAX_CODE_SECONDS) * 1000,
           )
         })
       }

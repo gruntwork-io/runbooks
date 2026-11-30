@@ -1,8 +1,9 @@
 import { describe, it, expect, afterEach } from "bun:test"
-import { Effect, Exit, Redacted } from "effect"
+import { Cause, Effect, Exit, Redacted } from "effect"
 import { GitHubHttpClientLive, makeGitHubHttpClient } from "./GitHubHttpClient.ts"
 import { GitHubClient, type GitHubClientShape } from "@runbooks/core/services/GitHubClient"
 import type { CreatePRParams } from "@runbooks/core/services/GitHubClient"
+import { GitHubApiError } from "@runbooks/core/errors"
 
 const originalFetch = globalThis.fetch
 
@@ -345,6 +346,67 @@ describe("GitHubHttpClient OAuth device flow", () => {
     mockFetch(() => json(deviceCode))
 
     expect((await startFlow()).expiresIn).toBe(900)
+  })
+
+  const startExit = () =>
+    Effect.runPromiseExit(
+      withClient(
+        Effect.gen(function* () {
+          const client = yield* GitHubClient
+          return yield* client.startOAuthDeviceFlow("client-id", ["repo"])
+        }),
+      ),
+    )
+
+  /** The error a call failed with, which must be a GitHubApiError. */
+  const failureOf = <A>(exit: Exit.Exit<A, unknown>) => {
+    if (Exit.isSuccess(exit)) throw new Error("it succeeded")
+    const error = Cause.squash(exit.cause)
+    if (!(error instanceof GitHubApiError))
+      throw new Error(`not a GitHubApiError: ${String(error)}`)
+    return error
+  }
+
+  it("polls every 5 seconds when the answer gives no interval (RFC 8628 §3.2)", async () => {
+    const { interval: _interval, ...noInterval } = deviceCode
+    mockFetch(() => json(noInterval))
+
+    expect((await startFlow()).interval).toBe(5)
+  })
+
+  it("passes a long interval through as given: the provider bounds it", async () => {
+    mockFetch(() => json({ ...deviceCode, interval: 1e9 }))
+
+    expect((await startFlow()).interval).toBe(1e9)
+  })
+
+  it("refuses an interval or an expires_in that is no number of seconds, naming the field and quoting no value", async () => {
+    const refusals = []
+    for (const answer of [
+      { ...deviceCode, interval: "five-seconds-0001" },
+      { ...deviceCode, interval: -1 },
+      { ...deviceCode, expires_in: "fifteen-minutes-0001" },
+      { ...deviceCode, expires_in: 0 },
+    ]) {
+      mockFetch(() => json(answer))
+      refusals.push(failureOf(await startExit()))
+    }
+    expect(refusals.map(({ status, message }) => [status, message])).toEqual([
+      [200, "GitHub's device flow answered with a malformed interval"],
+      [200, "GitHub's device flow answered with a malformed interval"],
+      [200, "GitHub's device flow answered with a malformed expires_in"],
+      [200, "GitHub's device flow answered with a malformed expires_in"],
+    ])
+  })
+
+  it("refuses a slow_down whose interval is no number of seconds", async () => {
+    mockFetch(() => json({ error: "slow_down", interval: "later-0001" }))
+
+    const error = failureOf(await pollExit())
+    expect([error.status, error.message]).toEqual([
+      200,
+      "GitHub's device flow answered with a malformed interval",
+    ])
   })
 
   it("reports slow_down with GitHub's new interval instead of plain pending", async () => {

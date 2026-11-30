@@ -1,7 +1,7 @@
 /**
  * Live implementation of the GitHubClient service using fetch.
  */
-import { Effect, Layer, Redacted } from "effect"
+import { Effect, Layer, Redacted, Result, Schema, SchemaIssue } from "effect"
 import { GitHubClient } from "@runbooks/core/services/GitHubClient"
 import type {
   GitHubClientShape,
@@ -40,6 +40,51 @@ function resolveHost(host?: string): string {
     })
   }
   return normalized
+}
+
+/** RFC 8628 §3.2: a client polls every 5 seconds when the host gives no interval. */
+const DEFAULT_POLL_SECONDS = 5
+
+/** GitHub's device code lasts 15 minutes; used when its answer gives no expires_in. */
+const DEFAULT_CODE_SECONDS = 900
+
+/** Seconds between polls, as a host gives them: a finite number, at least 0. */
+const PollSeconds = Schema.Finite.check(Schema.isGreaterThanOrEqualTo(0))
+
+/** The device authorization answer (RFC 8628 §3.2), as GitHub sends it. */
+const DeviceCodeAnswer = Schema.Struct({
+  device_code: Schema.String,
+  user_code: Schema.String,
+  verification_uri: Schema.String,
+  interval: Schema.optionalKey(PollSeconds),
+  expires_in: Schema.optionalKey(Schema.Finite.check(Schema.isGreaterThan(0))),
+})
+
+/** A poll's answer (RFC 8628 §3.5): a token, or an error code. */
+const PollAnswer = Schema.Struct({
+  access_token: Schema.optionalKey(Schema.String),
+  error: Schema.optionalKey(Schema.String),
+  interval: Schema.optionalKey(PollSeconds),
+})
+
+const formatIssue = SchemaIssue.makeFormatterStandardSchemaV1()
+
+/**
+ * A device flow answer as `schema` reads it, or a GitHubApiError at the
+ * answer's HTTP status naming each field it refused. It quotes none of
+ * their values: the answer is the host's.
+ */
+const deviceFlowAnswer = <A>(schema: Schema.Decoder<A>, data: unknown, status: number): A => {
+  const decoded = Schema.decodeUnknownResult(schema)(data, { errors: "all" })
+  if (Result.isSuccess(decoded)) return decoded.success
+  const fields = formatIssue(decoded.failure.issue).issues.map(({ path = [] }) => {
+    const [first] = path
+    return first === undefined ? "answer" : String(typeof first === "object" ? first.key : first)
+  })
+  throw new GitHubApiError({
+    status,
+    message: `GitHub's device flow answered with a malformed ${[...new Set(fields)].join(", ")}`,
+  })
 }
 
 // status 0 = no HTTP response; `kind` carries the transport classification.
@@ -204,19 +249,13 @@ export const makeGitHubHttpClient = (
             }),
           })
           await assertOk(resp)
-          const data = (await resp.json()) as {
-            device_code: string
-            user_code: string
-            verification_uri: string
-            interval: number
-            expires_in?: number
-          }
+          const data = deviceFlowAnswer(DeviceCodeAnswer, await resp.json(), resp.status)
           return {
             deviceCode: data.device_code,
             userCode: data.user_code,
             verificationUri: data.verification_uri,
-            interval: data.interval,
-            expiresIn: data.expires_in ?? 900,
+            interval: data.interval ?? DEFAULT_POLL_SECONDS,
+            expiresIn: data.expires_in ?? DEFAULT_CODE_SECONDS,
           }
         },
         catch: toGitHubApiError,
@@ -238,11 +277,7 @@ export const makeGitHubHttpClient = (
             }),
           })
           await assertOk(resp)
-          const data = (await resp.json()) as {
-            access_token?: string
-            error?: string
-            interval?: number
-          }
+          const data = deviceFlowAnswer(PollAnswer, await resp.json(), resp.status)
           switch (data.error) {
             case "authorization_pending":
               return { _tag: "Pending" }
