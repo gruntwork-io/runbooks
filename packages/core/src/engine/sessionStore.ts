@@ -7,7 +7,9 @@
  *   latest state of each kind: a form's values (`values`), a run or a
  *   submit (`run`), a Ready credential's login (`credential`). Saving one
  *   replaces the block's last of its kind: the engine resumes only the
- *   latest, so nothing older is kept.
+ *   latest, so nothing older is kept. What the session holds of its own,
+ *   the generated files the person reviewed (`review`), is saved the same
+ *   way under no block (`SESSION_STATES`).
  * - Each payload is JSON in `SAVED_SESSION_VERSION`'s schema, encrypted by
  *   `SessionCipher`. Where the system cannot encrypt, no payload is saved:
  *   only the session's row, which holds its path and trusted hash and no
@@ -30,8 +32,10 @@ import { ContentHash, type RunbookDocument } from "../document/document.ts"
 import type { SessionDatabaseError } from "../errors/index.ts"
 import { SessionCipher } from "../services/SessionCipher.ts"
 import { type EventRow, SessionDatabase, type SessionRow } from "../services/SessionDatabase.ts"
+import type { Seen } from "../domain/files/review.ts"
 import {
   FileChange,
+  GeneratedHash,
   LIMITS,
   LogLine,
   type ResumeProblem,
@@ -56,6 +60,16 @@ export const MAX_SAVED_LOG_CHARS = 65_536
  * in a saved state (`MAX_SAVED_PAYLOAD_CHARS`).
  */
 export const MAX_SAVED_FILES_CHARS = 131_072
+/**
+ * The generated files the person reviewed are saved as the first whose
+ * paths and hashes come to at most this many characters of JSON...
+ */
+export const MAX_SAVED_REVIEWED_CHARS = 262_144
+/**
+ * ...each with its text while their texts come to at most this many, as
+ * today's app saves them. Together they fit in a saved state.
+ */
+export const MAX_SAVED_REVIEWED_TEXT_CHARS = 524_288
 /**
  * The event sequences a session reserves when it opens. A later session of
  * its id starts where it ended, once its close is saved, and past the
@@ -132,6 +146,55 @@ export function savedFilesOf(files: ReadonlyArray<FileChange>, truncated: boolea
   }
 }
 
+/**
+ * The generated files the person reviewed (`ReviewGeneratedFiles`), as the
+ * session saves them: what they reviewed of each, its hash, and its text,
+ * which shows a later change's lines, when it was given whole.
+ */
+export const SavedReview = Schema.Struct({
+  files: Schema.Array(
+    Schema.Struct({
+      path: Schema.String,
+      hash: Schema.optionalKey(GeneratedHash),
+      text: Schema.optionalKey(Schema.String),
+    }),
+  ),
+})
+export type SavedReview = typeof SavedReview.Type
+
+/**
+ * What the session saves of what the person reviewed (`ReviewState`'s
+ * `reviewed`): the first files whose paths and hashes come to at most
+ * `MAX_SAVED_REVIEWED_CHARS` characters of JSON, and the texts of those
+ * while theirs come to at most `MAX_SAVED_REVIEWED_TEXT_CHARS`. A file past
+ * the first is new again to a resumed session; one past the second shows
+ * no lines when it changes.
+ */
+export function savedReviewOf(reviewed: ReadonlyMap<string, Seen>): SavedReview {
+  const kept: Array<{ path: string; hash?: GeneratedHash }> = []
+  let chars = 0
+  for (const [path, { hash }] of reviewed) {
+    const file = hash === undefined ? { path } : { path, hash }
+    chars += JSON.stringify(file).length + 1
+    if (chars > MAX_SAVED_REVIEWED_CHARS) break
+    kept.push(file)
+  }
+  let texts = 0
+  const files = kept.map((file) => {
+    const text = reviewed.get(file.path)?.text
+    if (text === undefined) return file
+    const added = texts + JSON.stringify(text).length + ',"text":'.length
+    if (added > MAX_SAVED_REVIEWED_TEXT_CHARS) return file
+    texts = added
+    return { ...file, text }
+  })
+  return { files }
+}
+
+/** What the person reviewed, by path, as a resumed session takes it back from `saved`. */
+export const reviewedOf = (saved: SavedReview): ReadonlyMap<string, Seen> =>
+  new Map(saved.files.map(({ path, ...seen }) => [path, seen]))
+
 export const SavedRun = Schema.Union([
   /** A form block, submitted. */
   Schema.TaggedStruct("Submitted", {}),
@@ -182,6 +245,7 @@ export type Saved =
   | { readonly kind: "values"; readonly payload: SavedValues }
   | { readonly kind: "run"; readonly payload: SavedRun }
   | { readonly kind: "credential"; readonly payload: SavedCredential }
+  | { readonly kind: "review"; readonly payload: SavedReview }
 export type SavedKind = Saved["kind"]
 
 /** A JSON text holding `schema`'s value. */
@@ -191,6 +255,7 @@ const jsonOf = <S extends Schema.Top>(schema: S) =>
 const valuesJson = jsonOf(SavedValues)
 const runJson = jsonOf(SavedRun)
 const credentialJson = jsonOf(SavedCredential)
+const reviewJson = jsonOf(SavedReview)
 
 function encodePayload(saved: Saved): string {
   switch (saved.kind) {
@@ -200,6 +265,8 @@ function encodePayload(saved: Saved): string {
       return Schema.encodeSync(runJson)(saved.payload)
     case "credential":
       return Schema.encodeSync(credentialJson)(saved.payload)
+    case "review":
+      return Schema.encodeSync(reviewJson)(saved.payload)
   }
 }
 
@@ -217,6 +284,11 @@ function decodePayload(kind: string, json: string): Option.Option<Saved> {
       }))
     case "credential":
       return Option.map(Schema.decodeUnknownOption(credentialJson)(json), (payload): Saved => ({
+        kind,
+        payload,
+      }))
+    case "review":
+      return Option.map(Schema.decodeUnknownOption(reviewJson)(json), (payload): Saved => ({
         kind,
         payload,
       }))
@@ -269,6 +341,21 @@ export type LatestSession =
   | { readonly _tag: "Finished"; readonly at: number }
   /** The runbook has none, or it cannot be read. */
   | { readonly _tag: "None" }
+
+/** The block a session's own saved states are under: none, as no block's id is empty. */
+const SESSION_STATES = ""
+
+/**
+ * What the person reviewed of the session's generated files, as `saved`
+ * holds it: none when it saved none, or a newer Runbooks did, or it can't
+ * be read. It is the files on disk's, so a changed runbook keeps it.
+ */
+export function savedReviewIn(saved: SavedSession): Option.Option<SavedReview> {
+  for (const { block, content } of saved.events)
+    if (block === SESSION_STATES && content._tag === "Read" && content.saved.kind === "review")
+      return Option.some(content.saved.payload)
+  return Option.none()
+}
 
 /** What a resumed session takes back, by block, and what it does not. */
 export interface Resume {
@@ -376,6 +463,9 @@ export function resumeOf(
           changed.add(block)
         else runs.set(block, state.payload)
         break
+      case "review":
+        // The session's own (`savedReviewIn`), never a block's.
+        break
     }
   }
 
@@ -424,6 +514,8 @@ export interface SessionSaver {
   ) => Effect.Effect<void>
   /** Deletes the block's saved state of `kind`. */
   readonly drop: (block: BlockId, kind: SavedKind) => Effect.Effect<void>
+  /** Saves which generated files the person reviewed, the session's own, in place of the last. */
+  readonly review: (saved: SavedReview) => Effect.Effect<void>
   /** Saves that the person trusted the session for `hash`. */
   readonly trust: (hash: ContentHash) => Effect.Effect<void>
   /**
@@ -577,15 +669,17 @@ const make = Effect.gen(function* () {
       yield* saveRow(row)
       let currentHash = runbookHash
 
-      const drop = (block: BlockId, kind: SavedKind) =>
+      // A block's, or the session's own under `SESSION_STATES`.
+      const drop = (block: string, kind: SavedKind) =>
         db.deleteEvent(id, block, kind).pipe(Effect.catch(warn))
 
-      const put: SessionSaver["put"] = (block, saved, files) =>
+      const put = (block: string, saved: Saved, files: Readonly<Record<string, string>>) =>
         Effect.gen(function* () {
           const json = encodePayload(saved)
           if (json.length > MAX_SAVED_PAYLOAD_CHARS) {
+            const whose = block === SESSION_STATES ? "The session" : `${block}'s`
             yield* Effect.logWarning(
-              `${block}'s ${saved.kind} was not saved: its ${json.length} characters are over the ${MAX_SAVED_PAYLOAD_CHARS} a saved state may hold.`,
+              `${whose} ${saved.kind} was not saved: its ${json.length} characters are over the ${MAX_SAVED_PAYLOAD_CHARS} a saved state may hold.`,
             )
             // What it replaces is no longer what the block holds.
             return yield* drop(block, saved.kind)
@@ -617,6 +711,7 @@ const make = Effect.gen(function* () {
       return {
         put,
         drop,
+        review: (saved) => put(SESSION_STATES, { kind: "review", payload: saved }, {}),
         trust: (hash) => saveRow({ ...row, trusted: Option.some(hash) }),
         runbookChanged: (hash) =>
           Effect.sync(() => {
@@ -673,6 +768,7 @@ export const NoSavedSessions: Layer.Layer<SessionStore> = Layer.succeed(SessionS
     Effect.succeed({
       put: () => Effect.void,
       drop: () => Effect.void,
+      review: () => Effect.void,
       trust: () => Effect.void,
       runbookChanged: () => Effect.void,
       finish: () => Effect.void,

@@ -5,7 +5,19 @@
  * imports the blocks.
  */
 import path from "node:path"
-import { Clock, Context, DateTime, Effect, Layer, Option, Ref, Schema, Scope, Stream } from "effect"
+import {
+  Clock,
+  Context,
+  DateTime,
+  Effect,
+  Layer,
+  Option,
+  Ref,
+  Schema,
+  Scope,
+  Semaphore,
+  Stream,
+} from "effect"
 import type { Rpc } from "effect/rpc"
 import {
   type BlockId,
@@ -90,7 +102,14 @@ import {
   type RunbookReload,
   type Session,
 } from "./session.ts"
-import { resumeOf, type SavedSession, SessionStore } from "./sessionStore.ts"
+import {
+  resumeOf,
+  reviewedOf,
+  type SavedSession,
+  savedReviewIn,
+  savedReviewOf,
+  SessionStore,
+} from "./sessionStore.ts"
 import { SettingsStore } from "./settings.ts"
 import { watchSession } from "./watcher.ts"
 
@@ -371,16 +390,23 @@ export class Engine extends Context.Service<Engine, EngineShape>()("@runbooks/co
         const resuming = new Set<SessionId>()
         /**
          * What the person reviewed of each open session's generated files,
-         * and what the engine last gave of them (review.ts): from its first
-         * read, until it closes.
+         * and what the engine last gave of them (review.ts), from its open
+         * until it closes: what a resumed session saved, at first. What
+         * they reviewed is saved as it changes, one change at a time.
          */
-        const reviews = new Map<SessionId, Ref.Ref<ReviewState>>()
+        const reviews = new Map<
+          SessionId,
+          {
+            readonly state: Ref.Ref<ReviewState>
+            readonly save: (state: ReviewState) => Effect.Effect<void>
+            readonly one: Semaphore.Semaphore
+          }
+        >()
         const reviewOf = (session: SessionId) => {
           const found = reviews.get(session)
-          if (found !== undefined) return found
-          const made = Ref.makeUnsafe(emptyReview)
-          reviews.set(session, made)
-          return made
+          return found === undefined
+            ? Effect.fail(new UnknownSession({ session }))
+            : Effect.succeed(found)
         }
 
         const lookup = (session: SessionId): Effect.Effect<Session, UnknownSession> => {
@@ -522,6 +548,17 @@ export class Engine extends Context.Service<Engine, EngineShape>()("@runbooks/co
           })
           sessions.set(session.id, session)
           openers.set(session.id, opener)
+          reviews.set(session.id, {
+            state: Ref.makeUnsafe({
+              ...emptyReview,
+              ...Option.match(Option.flatMap(saved, savedReviewIn), {
+                onNone: () => ({}),
+                onSome: (review) => ({ reviewed: reviewedOf(review) }),
+              }),
+            }),
+            save: ({ reviewed }) => saver.review(savedReviewOf(reviewed)),
+            one: Semaphore.makeUnsafe(1),
+          })
           // Trust comes back only for the content it was given for: `trust` refuses another hash.
           const trusted = Option.flatMap(saved, (found) => found.trusted)
           if (Option.isSome(trusted)) yield* session.trust(trusted.value, runner)
@@ -663,16 +700,31 @@ export class Engine extends Context.Service<Engine, EngineShape>()("@runbooks/co
             const found = yield* lookup(session)
             const { generated } = sessionRoots(found.summary().path, workingFolders, found.id)
             const read = yield* Effect.provideContext(readGeneratedFiles(generated), fileSystem)
-            return yield* Ref.modify(reviewOf(found.id), (state) => {
-              const marked = markGenerated(state, read)
-              return [marked.generated, marked.state] as const
-            })
+            const review = yield* reviewOf(found.id)
+            return yield* review.one.withPermits(1)(
+              Effect.gen(function* () {
+                const [shown, forgot] = yield* Ref.modify(review.state, (state) => {
+                  const marked = markGenerated(state, read)
+                  const forgets = marked.state.reviewed.size < state.reviewed.size
+                  return [[marked.generated, forgets] as const, marked.state] as const
+                })
+                // A file gone is forgotten, so it is new again if it comes back.
+                if (forgot) yield* review.save(yield* Ref.get(review.state))
+                return shown
+              }),
+            )
           }),
 
           reviewGeneratedFiles: Effect.fn("Engine.reviewGeneratedFiles")(function* (request) {
             yield* personOnly("ReviewGeneratedFiles")
             const found = yield* lookup(request.session)
-            yield* Ref.update(reviewOf(found.id), (state) => reviewFiles(state, request.files))
+            const review = yield* reviewOf(found.id)
+            yield* review.one.withPermits(1)(
+              Effect.flatMap(
+                Ref.updateAndGet(review.state, (state) => reviewFiles(state, request.files)),
+                review.save,
+              ),
+            )
           }),
 
           getRepositories: Effect.fn("Engine.getRepositories")(function* ({ session }) {
