@@ -123,6 +123,28 @@ describe("runbooks mcp, headless", () => {
     expect(ran.status).toBe(EXIT.success)
   })
 
+  // #1378's review: every test above that ends with 0 sent nothing first.
+  it("answers initialize, then ends with 0 when the agent closes stdin, headless and with --app", () => {
+    const initialize = {
+      jsonrpc: "2.0",
+      id: 1,
+      method: "initialize",
+      params: {
+        protocolVersion: "2025-11-25",
+        capabilities: {},
+        clientInfo: { name: "test", version: "0" },
+      },
+    }
+    for (const argv of [["headless"], ["--app"]]) {
+      const ran = mcpWith(argv, `${JSON.stringify(initialize)}\n`)
+      expect({ argv, answered: ran.stdout }).toEqual({
+        argv,
+        answered: expect.stringContaining('"serverInfo":{"name":"runbooks"'),
+      })
+      expect({ argv, status: ran.status }).toEqual({ argv, status: EXIT.success })
+    }
+  })
+
   it("holds no secret in any tool's result: a sensitive field's default and value, and a key typed into AwsAuth", async () => {
     const transport = new StdioClientTransport({
       command: process.execPath,
