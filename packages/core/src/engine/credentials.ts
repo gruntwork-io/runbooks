@@ -1038,7 +1038,9 @@ export function makeCredentials(
   /**
    * Signs in: first chooses each level chosen before sign-in that is not
    * pinned, holding the method and fields; then runs the provider's sign-in,
-   * showing each prompt, and takes the identity it ends with.
+   * showing each prompt, and takes the identity it ends with. A level that
+   * is not optional and offers one target is chosen without asking: there
+   * is nothing to choose.
    */
   const signIn = (
     credential: Credential,
@@ -1051,18 +1053,23 @@ export function makeCredentials(
       Effect.gen(function* () {
         const { pins, requirements } = requestOf(credential)
         const { levels } = opened.info
-        const level = nextLevel(levels, "beforeSignIn", chosen, pins)
-        if (level !== undefined) {
+        let picked = chosen
+        let level = nextLevel(levels, "beforeSignIn", picked, pins)
+        while (level !== undefined) {
           const options = yield* bounded(
-            opened.provider.targets(level.name, parentOf(levels, level, chosen, pins)),
+            opened.provider.targets(level.name, parentOf(levels, level, picked, pins)),
           )
-          return {
-            _tag: "ChoosingTarget",
-            level,
-            options,
-            chosen,
-            toward: { _tag: "SignIn", method, fields },
-          } satisfies Move
+          const [only, ...more] = options
+          if (only === undefined || more.length > 0 || level.optional === true)
+            return {
+              _tag: "ChoosingTarget",
+              level,
+              options,
+              chosen: picked,
+              toward: { _tag: "SignIn", method, fields },
+            } satisfies Move
+          picked = { ...picked, [level.name]: only }
+          level = nextLevel(levels, "beforeSignIn", picked, pins)
         }
         let identity: Identity | undefined
         let shown = signingIn(method)
@@ -1074,7 +1081,7 @@ export function makeCredentials(
         yield* bounded(
           Stream.runForEach(
             opened.provider.signIn(method, fields, {
-              pins: { ...pins, ...pinsOf(chosen) },
+              pins: { ...pins, ...pinsOf(picked) },
               requirements,
             }),
             (event) => {

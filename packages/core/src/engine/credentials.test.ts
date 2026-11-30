@@ -1750,6 +1750,119 @@ describe("signing in", () => {
     ])
   })
 
+  /** A git login at the host its sign-in was pinned to. */
+  const gitSignIn = (
+    _method: string,
+    _fields: unknown,
+    { pins }: { readonly pins: { readonly [level: string]: string } },
+  ) =>
+    Stream.make(
+      signedIn({
+        principal: "octocat",
+        kind: "user",
+        method: "token",
+        targets: Object.fromEntries(
+          Object.entries(pins).map(([level, id]) => [level, { id, name: id }] as const),
+        ),
+      }),
+    )
+  const TOKEN_SIGN_IN = {
+    _tag: "SignIn",
+    method: "token",
+    fields: { token: Redacted.make("glpat-SECRET") },
+  } as const
+
+  it("chooses a level's lone target itself before sign-in, with no ChooseTarget act", async () => {
+    await withCloud(
+      '<GitLogin id="git" />',
+      {
+        git: () => ({
+          info: GIT_INFO,
+          targets: () => Effect.succeed(HOSTS.slice(0, 1)),
+          signIn: gitSignIn,
+          env: Effect.succeed({ values: [], expiresAt: Option.none() }),
+        }),
+      },
+      (rb) =>
+        Effect.gen(function* () {
+          yield* rb.until("git", "SignedOut")
+          yield* rb.act("git", TOKEN_SIGN_IN)
+          expect(yield* rb.until("git", "Ready")).toMatchObject({
+            identity: { targets: { host: { id: "github.com" } } },
+          })
+        }),
+    )
+    const [, , constraints] = argsOf("git", "signIn")[0] ?? []
+    expect(constraints).toEqual({ pins: { host: "github.com" }, requirements: [] })
+    expect(movesOf("git")).toEqual(["Detecting", "SignedOut", "SigningIn", "Ready"])
+  })
+
+  it("chooses a lone target and stops at the next level that offers two, listing them under the one it chose", async () => {
+    const levels = [
+      { name: "provider", label: "Provider", chosen: "beforeSignIn" },
+      GIT_INFO.levels[0]!,
+    ] as const
+    await withCloud(
+      '<GitLogin id="git" />',
+      {
+        git: () => ({
+          info: { ...GIT_INFO, levels },
+          targets: (level) =>
+            Effect.succeed(level === "provider" ? [{ id: "gitlab", name: "GitLab" }] : HOSTS),
+          signIn: gitSignIn,
+          env: Effect.succeed({ values: [], expiresAt: Option.none() }),
+        }),
+      },
+      (rb) =>
+        Effect.gen(function* () {
+          yield* rb.until("git", "SignedOut")
+          yield* rb.act("git", TOKEN_SIGN_IN)
+          expect(yield* rb.until("git", "ChoosingTarget")).toEqual({
+            _tag: "ChoosingTarget",
+            level: levels[1],
+            options: HOSTS,
+            chosen: { provider: { id: "gitlab", name: "GitLab" } },
+          })
+          yield* rb.act("git", { _tag: "ChooseTarget", level: "host", id: "gitlab.com" })
+          yield* rb.until("git", "Ready")
+        }),
+    )
+    expect(argsOf("git", "targets")).toEqual([
+      ["provider", Option.none()],
+      ["host", Option.some("gitlab")],
+    ])
+    const [, , constraints] = argsOf("git", "signIn")[0] ?? []
+    expect(constraints).toEqual({
+      pins: { provider: "gitlab", host: "gitlab.com" },
+      requirements: [],
+    })
+  })
+
+  it("still asks at an optional level that offers one target, since none is a choice too", async () => {
+    const optional = { ...GIT_INFO.levels[0]!, optional: true }
+    await withCloud(
+      '<GitLogin id="git" />',
+      {
+        git: () => ({
+          info: { ...GIT_INFO, levels: [optional] },
+          targets: () => Effect.succeed(HOSTS.slice(0, 1)),
+          signIn: gitSignIn,
+          env: Effect.succeed({ values: [], expiresAt: Option.none() }),
+        }),
+      },
+      (rb) =>
+        Effect.gen(function* () {
+          yield* rb.until("git", "SignedOut")
+          yield* rb.act("git", TOKEN_SIGN_IN)
+          expect(yield* rb.until("git", "ChoosingTarget")).toMatchObject({
+            level: optional,
+            options: HOSTS.slice(0, 1),
+          })
+        }),
+    )
+    expect(argsOf("git", "signIn")).toEqual([])
+  })
+
   // useAwsAuth.sso.test.ts
   it("stops a sign-in that is still polling", async () => {
     let stopped = false
