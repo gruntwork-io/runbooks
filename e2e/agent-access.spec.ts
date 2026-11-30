@@ -3,9 +3,10 @@
  * as baseline/behaviour-changes/e2e-agent-access.patch rewrites it for
  * decision 12's ruling: the tools take the engine's arguments and give its
  * results, and the person answers an agent's request in the block, with
- * Approve or Deny. The menu has no "AI Agent Access…" item yet, so each
- * test launches with the setting (packages/app-main/src/agentAccess.ts),
- * and the app listens on a free port (RUNBOOKS_TEST_AGENT_PORT=0).
+ * Approve or Deny. As there, the first test turns access on from the
+ * Header's Menu (AI Agent Access…); the others launch with the setting
+ * (packages/app-main/src/agentAccess.ts). The app listens on a free port
+ * (RUNBOOKS_TEST_AGENT_PORT=0).
  *
  * - The person turns access off and on again with the dialog's switch,
  *   which the indicator opens: the dialog shows the URL agents reach, whole
@@ -156,8 +157,18 @@ test.describe("Agent access", () => {
     userDataDir,
   }, testInfo) => {
     const folder = runbookFolder(testInfo)
-    const { page } = await launch(launchOn(folder, true))
+    const { page } = await launch(launchOn(folder, false))
     await trust(page)
+    // Off by default: turned on from the Header's Menu, as today's.
+    await page.getByRole("button", { name: "Menu" }).click()
+    await page.getByRole("menuitem", { name: "AI Agent Access…" }).click()
+    const { dialog, enabled } = agentAccessIn(page)
+    await expect(enabled).not.toBeChecked()
+    // Checked once main listens.
+    await enabled.click()
+    await expect(enabled).toBeChecked()
+    await page.keyboard.press("Escape")
+    await expect(dialog).toBeHidden()
     const endpoint = await endpointOf(userDataDir)
     expect(endpoint.url).toMatch(/^http:\/\/127\.0\.0\.1:\d+\/mcp$/)
     expect((await fetch(endpoint.url, { method: "POST" })).status).toBe(401)

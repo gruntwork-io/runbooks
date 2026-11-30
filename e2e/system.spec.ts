@@ -13,8 +13,8 @@
  *   the menu's item: a development build can't, and nothing is written.
  *   The welcome screen's button runs the menu's action (the `installCli`
  *   app command), so it says why in the same error box, not in the window
- *   as today's does. The command palette's command is the palette
- *   package's, and is checked once it has it.
+ *   as today's does. The command palette's command, from View > Command
+ *   Palette…, says it there too, as today's.
  * - File > Open from URL…, Switch Session… and Rename Session…, as
  *   today's: each opens what it names. New: Open from URL's dialog says
  *   under its field why main can't open a link it can't parse, which
@@ -161,10 +161,19 @@ test.describe("the runbooks command", () => {
       .toEqual([{ kind: "error", text: expect.stringContaining("development build") }])
     await expect(install).toBeEnabled()
 
-    // The menu's item says it in the same error box.
+    // The menu's item and the command palette's command say it in the same error box.
     await clickMenuItem(app, [await cliMenu(app), INSTALL_CLI])
     await expect.poll(async () => (await shownDialogs(app)).length).toBe(2)
     expect((await shownDialogs(app))[1]).toEqual({
+      kind: "error",
+      text: expect.stringContaining("development build"),
+    })
+
+    await clickMenuItem(app, ["View", "Command Palette…"])
+    const palette = page.getByRole("dialog", { name: "Command Palette" })
+    await palette.getByRole("option", { name: INSTALL_CLI }).click()
+    await expect.poll(async () => (await shownDialogs(app)).length).toBe(3)
+    expect((await shownDialogs(app))[2]).toEqual({
       kind: "error",
       text: expect.stringContaining("development build"),
     })
