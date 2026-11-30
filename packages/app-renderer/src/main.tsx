@@ -42,8 +42,9 @@ const render = () => {
   )
 }
 
-// The window renders once the theme the settings name is drawn, so its
-// first paint, which main waits for to show the window (ready-to-show),
-// is in that theme's colors.
+// The window draws the system theme at once (`followTheme`'s first step),
+// and renders once the theme the settings name is drawn, so its first
+// paint, which main waits for to show the window (ready-to-show), is in
+// the OS's colors, and its first render in the setting's.
 Effect.runFork(followTheme(client, document.documentElement, window.matchMedia(DARK_QUERY), render))
 setTimeout(render, FIRST_THEME_WAIT_MILLIS)

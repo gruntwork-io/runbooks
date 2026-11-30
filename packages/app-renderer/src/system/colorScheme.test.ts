@@ -83,7 +83,31 @@ const until = (done: () => boolean) =>
   })
 
 describe("following the theme setting", () => {
-  it("draws nothing until the settings arrive, then each theme they name, and says when the first is drawn", async () => {
+  it("draws the system theme as it starts, before the settings answer, so the first paint is in the OS's colors", async () => {
+    const root = document.createElement("html")
+    const os = query(true)
+    const main = fakeMain(() => undefined)
+    await Effect.runPromise(
+      Effect.scoped(
+        Effect.gen(function* () {
+          const client = yield* makeEngineClient(main.bridge)
+          const drawn: string[] = []
+          // As main.tsx starts it: run at once, with nothing awaited first.
+          const fiber = Effect.runFork(followTheme(client, root, os, () => drawn.push("drawn")))
+          expect(isDark(root)).toBe(true)
+          // It follows the OS until the settings name a theme, and has said nothing yet.
+          os.set(false)
+          expect(isDark(root)).toBe(false)
+          os.set(true)
+          expect(isDark(root)).toBe(true)
+          expect(drawn).toEqual([])
+          yield* Fiber.interrupt(fiber)
+        }),
+      ).pipe(Effect.timeout("2 seconds")),
+    )
+  })
+
+  it("draws the system theme until the settings arrive, then each theme they name, and says when the first is drawn", async () => {
     const root = document.createElement("html")
     const os = query(true)
     const seen = await Effect.runPromise(
@@ -96,7 +120,7 @@ describe("following the theme setting", () => {
             followTheme(client, root, os, () => drawn.push(`drawn ${isDark(root)}`)),
           )
           yield* until(() => main.asked.some(({ tag }) => tag === "WatchSettings"))
-          // The OS is dark, but no theme is drawn before the settings name one.
+          // The OS is dark, and the system theme is drawn before the settings name one.
           drawn.push(isDark(root))
           main.stream("WatchSettings", [view("light")])
           yield* until(() => drawn.length === 2)
@@ -119,7 +143,7 @@ describe("following the theme setting", () => {
         }),
       ).pipe(Effect.timeout("2 seconds")),
     )
-    expect(seen).toEqual([false, "drawn false", false, true, true])
+    expect(seen).toEqual([true, "drawn false", false, true, true])
   })
 
   it("keeps the theme drawn last when the watch fails", async () => {
