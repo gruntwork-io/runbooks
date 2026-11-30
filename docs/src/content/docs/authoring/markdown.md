@@ -206,7 +206,9 @@ The `style` prop keeps only the properties that change an element's own look ins
 
 Runbooks drops every other property without a warning, so it has no effect. That includes margins, `position` and its offsets, `display`, `float`, `transform`, `z-index`, `opacity`, `visibility`, `overflow`, outlines, shadows and custom properties such as `--color`.
 
-An element that holds a block, at any depth, keeps none of its `style`, since the block would take on its color or font size.
+An element that holds a block, at any depth, keeps none of its `style`, since the block would take on its color or font. A `<details>` that holds a block opens. A block is drawn at the window's font size whatever wraps it, so a `<small>`, `<sub>` or heading around it doesn't shrink or grow it.
+
+A block inside an element that shows no content of its own, `<br>`, `<hr>`, `<img>`, `<source>`, `<video>` or `<audio>`, is drawn right after that element. A `<video>` or `<audio>` keeps its `<source>` tags, so it still plays. Runbooks doesn't create `<template>`, `<noscript>`, `<select>`, `<option>` or `<textarea>`: what you write inside one, a block too, shows as if the element weren't there.
 
 Content wider than the runbook's column isn't cut off: scroll the window sideways to see it. That includes a block pushed aside by a wide table cell beside it, or by quotes or lists nested many levels deep around it.
 

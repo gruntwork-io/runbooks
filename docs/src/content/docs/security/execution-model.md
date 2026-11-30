@@ -34,7 +34,7 @@ A runbook's markdown is drawn in a box below the trust warning. Nothing in it pa
 
 The `style` prop keeps only the properties that change an element's own look inside its own box, such as its color, font, padding, border and size. Margins, positions and every other property are dropped without a warning. [Styles](/authoring/markdown/#styles) lists the properties kept.
 
-An element that holds a block keeps no style, so the block can't take on a white color or a font size of 0, and a `<details>` that holds a block opens. Content pushed past the box's right edge isn't cut off: the window can scroll sideways to it, so a wide table cell or deep nesting can't put a block out of reach.
+An element that holds a block keeps no style, so the block can't take on a white color, and a `<details>` that holds a block opens. A block is drawn at the window's font size, so nested `<small>` or `<sub>` tags can't shrink it out of sight. A block written inside an element that shows no content, such as a `<br>` or a `<video>`, is drawn after it. Content pushed past the box's right edge isn't cut off: the window can scroll sideways to it, so a wide table cell or deep nesting can't put a block out of reach.
 
 ## Executable registry
 
