@@ -15,10 +15,9 @@ import {
 import { testSessionCipher } from "@runbooks/core/test-utils/TestSessionCipher"
 import { appEngine } from "../engine.ts"
 import { makeLaterLaunches } from "../launch.ts"
-import { SESSIONS_MENU } from "../sessions/menu.ts"
-import { cliMenu, INSTALL_CLI, UNINSTALL_CLI } from "./cliInstallDialogs.ts"
-import { customCaMenu } from "./customCaChoice.ts"
+import { INSTALL_CLI, UNINSTALL_CLI } from "./cliInstallDialogs.ts"
 import { applicationMenu, type MenuEntry } from "./menu.ts"
+import { menuEntries } from "./menuEntries.ts"
 import { askToOpenRunbook, closeShownSession, systemMenu } from "./systemMenu.ts"
 
 /** A menu's items, each as its label, its role, or "-" for a separator. */
@@ -284,17 +283,12 @@ describe("the system package's menu entries", () => {
   })
 })
 
-describe("the menu bar, as main.ts collects its entries", () => {
+describe("the menu bar, from every package's entries", () => {
   /** Each menu's items as `shown` gives them, with the accelerator after a label that has one. */
   const bar = (platform: NodeJS.Platform) =>
     Object.fromEntries(
       applicationMenu(
-        [
-          ...systemMenu(platform, noActions),
-          ...SESSIONS_MENU,
-          ...customCaMenu(platform),
-          ...cliMenu(platform, { installCli: () => {}, uninstallCli: () => {} }),
-        ],
+        menuEntries(platform, { ...noActions, installCli: () => {}, uninstallCli: () => {} }),
         "Runbooks",
         noSend,
       ).map((menu) => [

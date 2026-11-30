@@ -127,8 +127,8 @@ import { PAGE_SCHEME } from "./schemes.ts"
 import { INSECURE_SESSION_KEY, insecureSessionKeyOn, safeStorageCipher } from "./sessionCipher.ts"
 import { serveAppCommands } from "./system/appCommands.ts"
 import { serveApplicationMenu } from "./system/applicationMenu.ts"
-import { cliActions, cliMenu } from "./system/cliInstallDialogs.ts"
-import { chooseCustomCa, customCaMenu } from "./system/customCaChoice.ts"
+import { cliActions } from "./system/cliInstallDialogs.ts"
+import { chooseCustomCa } from "./system/customCaChoice.ts"
 import { askToOpenRunbook } from "./system/systemMenu.ts"
 import { todaysUserDataFolder } from "./system/userData.ts"
 import { makeLivePath, populateShellEnv } from "./system/shellEnvironment.ts"
@@ -137,7 +137,6 @@ import { BUNDLE_FILE, makeMainTrust, serveCustomCa } from "./system/trust.ts"
 import { startUpdater } from "./system/updater.ts"
 import { appBoilerplate } from "./vendoredBoilerplate.ts"
 import { appTrash, testTrashFolderOn } from "./sessions/trash.ts"
-import { SESSIONS_MENU } from "./sessions/menu.ts"
 import { desktopFolders } from "./sessions/launchFolder.ts"
 
 /** The repository's version, set by the build (electron.vite.app.config.ts). */
@@ -444,17 +443,12 @@ if (firstInstance)
                   Effect.andThen(serveRunbookAssets, serveTheme(nativeTheme)),
                   serveTrust,
                 ),
-                // The menu entries of every package with menu items go in `entries`.
                 serveApplicationMenu({
                   window: appWindow,
                   later: laterLaunches,
                   openInBrowser,
                   log: (line) => console.error(line),
-                  entries: [
-                    ...SESSIONS_MENU,
-                    ...customCaMenu(process.platform),
-                    ...cliMenu(process.platform, cli),
-                  ],
+                  cli,
                 }),
               ),
               serveAgentAccess({
