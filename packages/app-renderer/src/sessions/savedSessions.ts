@@ -122,7 +122,7 @@ export const resuming = (
     .pipe(
       Effect.map((result: ResumeResult) =>
         result._tag === "SessionOpen"
-          ? said(`An agent has ${target.name} open${so}.`)
+          ? said(`An agent has ${target.name} open, so it can't be opened here.`)
           : opened(result, so),
       ),
       Effect.catchTags({
@@ -130,7 +130,7 @@ export const resuming = (
         UnknownSession: (error) =>
           Effect.succeed(
             error.session === target.session
-              ? said(`${target.name} is no longer saved${so}.`)
+              ? said(`${target.name} is no longer saved, so it can't be opened.`)
               : said(NOT_SWITCHED.closed),
           ),
         RunbookUnreadable: (error) => Effect.succeed(unreadable(error, so)),

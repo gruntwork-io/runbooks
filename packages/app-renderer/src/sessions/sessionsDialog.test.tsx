@@ -140,8 +140,12 @@ const sessionsOf = async (answers: Answers = {}, shown: SessionSummary | null = 
 const asked = (main: FakeMain, tag: string) =>
   main.asked.filter((sent) => sent.tag === tag).map(({ payload }) => payload)
 
-/** Lets main answer what the window asked, and the window draw the answers. */
-const settle = () =>
+/**
+ * Gives the window a moment to do what it must not: a test of something
+ * that happens waits for it instead (`waitFor`, `find*`), however long the
+ * page takes to draw.
+ */
+const nothingFollows = () =>
   act(async () => {
     await new Promise((resolve) => {
       setTimeout(resolve, 10)
@@ -205,10 +209,9 @@ describe("the Sessions dialog", () => {
     const { main, opened, open } = await sessionsOf()
     await open()
     await user.click(row("quiet-otter"))
-    await settle()
+    await waitFor(() => expect(opened).toEqual([OLDER]))
     expect(asked(main, "GetSession")).toEqual([{ session: SHOWN }])
     expect(asked(main, "ResumeSession")).toEqual([{ session: OLDER, replacing: SHOWN }])
-    expect(opened).toEqual([OLDER])
     expect(screen.queryByRole("dialog")).toBeNull()
   })
 
@@ -217,10 +220,9 @@ describe("the Sessions dialog", () => {
     const { main, opened, open } = await sessionsOf({}, null)
     await open()
     await user.click(row("calm-cedar"))
-    await settle()
+    await waitFor(() => expect(opened).toEqual([OTHER]))
     expect(asked(main, "GetSession")).toEqual([])
     expect(asked(main, "ResumeSession")).toEqual([{ session: OTHER }])
-    expect(opened).toEqual([OTHER])
   })
 
   it("asks before a switch stops a script running in the shown session, and switches only once told to", async () => {
@@ -233,8 +235,10 @@ describe("the Sessions dialog", () => {
     expect(confirm.textContent).toContain(
       "A script is still running. Switching to calm-cedar stops it.",
     )
-    expect(document.activeElement).toBe(
-      within(confirm).getByRole("button", { name: "Keep running" }),
+    await waitFor(() =>
+      expect(document.activeElement).toBe(
+        within(confirm).getByRole("button", { name: "Keep running" }),
+      ),
     )
     await user.click(within(confirm).getByRole("button", { name: "Keep running" }))
     expect(screen.queryByRole("alertdialog")).toBeNull()
@@ -262,9 +266,30 @@ describe("the Sessions dialog", () => {
         name: "Stop and switch",
       }),
     )
-    await settle()
+    await waitFor(() => expect(opened).toEqual([OTHER]))
     expect(asked(main, "ResumeSession")).toEqual([{ session: OTHER, replacing: SHOWN }])
-    expect(opened).toEqual([OTHER])
+  })
+
+  it("gives the focus back to the session the person picked, after the ask, however long the engine took to say a script is running", async () => {
+    const user = userEvent.setup()
+    // Past a frame, at which the page moves the focus off the row, disabled while it asks.
+    const later = <A,>(answer: A) =>
+      new Promise<A>((resolve) => {
+        setTimeout(() => resolve(answer), 50)
+      })
+    const { main, open } = await sessionsOf({ GetSession: () => later(viewWith(true)) })
+    await open()
+    for (const keeping of [
+      () => user.click(screen.getByRole("button", { name: "Keep running" })),
+      () => user.keyboard("{Escape}"),
+      () => user.click(screen.getByTestId("sessions-confirm-backdrop")),
+    ]) {
+      await user.click(row("calm-cedar"))
+      await screen.findByRole("alertdialog")
+      await keeping()
+      await waitFor(() => expect(document.activeElement).toBe(row("calm-cedar")))
+    }
+    expect(asked(main, "ResumeSession")).toEqual([])
   })
 
   it("says in the dialog why a session did not open, and keeps the shown one", async () => {
@@ -307,21 +332,15 @@ describe("the Sessions dialog", () => {
     expect((await within(dialog()).findByRole("alert")).textContent).toBe(
       "The runbook has errors, so calm-cedar can't be opened: Unexpected end of file.",
     )
+    // Each answer replaces the one before it.
+    const says = (sentence: string) =>
+      waitFor(() => expect(within(dialog()).getByRole("alert").textContent).toBe(sentence))
     await user.click(row("quiet-otter"))
-    await settle()
-    expect(within(dialog()).getByRole("alert").textContent).toBe(
-      "quiet-otter is no longer saved, so quiet-otter can't be opened.",
-    )
+    await says("quiet-otter is no longer saved, so it can't be opened.")
     await user.click(row("steady-heron"))
-    await settle()
-    expect(within(dialog()).getByRole("alert").textContent).toBe(
-      "This runbook's session closed, so the window shows the session it had.",
-    )
+    await says("This runbook's session closed, so the window shows the session it had.")
     await user.click(row("bold-falcon"))
-    await settle()
-    expect(within(dialog()).getByRole("alert").textContent).toBe(
-      "An agent has bold-falcon open, so bold-falcon can't be opened.",
-    )
+    await says("An agent has bold-falcon open, so it can't be opened here.")
     expect(opened).toEqual([])
   })
 
@@ -350,8 +369,7 @@ describe("the Sessions dialog", () => {
 
     await user.click(within(dialog()).getByRole("button", { name: "Delete quiet-otter" }))
     await user.click(within(dialog()).getByRole("button", { name: "Delete" }))
-    await settle()
-    expect(within(dialog()).queryByText("quiet-otter")).toBeNull()
+    await waitFor(() => expect(within(dialog()).queryByText("quiet-otter")).toBeNull())
 
     await user.click(within(dialog()).getByRole("button", { name: "Delete calm-cedar" }))
     await user.click(within(dialog()).getByRole("button", { name: "Delete" }))
@@ -362,8 +380,7 @@ describe("the Sessions dialog", () => {
 
     await user.click(within(dialog()).getByRole("button", { name: "Delete swift-heron" }))
     await user.click(within(dialog()).getByRole("button", { name: "Delete" }))
-    await settle()
-    expect(within(dialog()).queryByText("swift-heron")).toBeNull()
+    await waitFor(() => expect(within(dialog()).queryByText("swift-heron")).toBeNull())
     expect(within(dialog()).queryByRole("alert")).toBeNull()
     expect(asked(main, "DeleteSavedSession")).toEqual([
       { session: OLDER },
@@ -486,7 +503,8 @@ describe("the Sessions dialog", () => {
       await open()
       await user.click(elsewhere)
       await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull())
-      await settle()
+      // Nor does the dialog, once closed, take it back for its opener.
+      await nothingFollows()
       expect(document.activeElement).toBe(elsewhere)
     } finally {
       opener.remove()
@@ -501,7 +519,7 @@ describe("the Sessions dialog", () => {
       other.switchSession()
       other.resetSession()
     })
-    await settle()
+    await nothingFollows()
     expect(screen.queryByRole("dialog")).toBeNull()
     expect(main.asked).toEqual([])
   })
@@ -511,9 +529,8 @@ describe("Reset Session", () => {
   it("starts the shown session's runbook over in a new session, and has the window show it", async () => {
     const { main, opened, requests } = await sessionsOf()
     act(() => requests.resetSession())
-    await settle()
+    await waitFor(() => expect(opened).toEqual([FRESH]))
     expect(asked(main, "ResetSession")).toEqual([{ session: SHOWN }])
-    expect(opened).toEqual([FRESH])
   })
 
   it("asks first while a script is running in it", async () => {
@@ -525,9 +542,8 @@ describe("Reset Session", () => {
       "A script is still running. Starting the runbook over stops it.",
     )
     await user.click(within(confirm).getByRole("button", { name: "Stop and start over" }))
-    await settle()
+    await waitFor(() => expect(opened).toEqual([FRESH]))
     expect(asked(main, "ResetSession")).toEqual([{ session: SHOWN }])
-    expect(opened).toEqual([FRESH])
   })
 
   it("says why the session was not reset, above the runbook, until dismissed", async () => {
@@ -548,7 +564,7 @@ describe("Reset Session", () => {
   it("asks nothing with no session shown", async () => {
     const { main, requests } = await sessionsOf({}, null)
     act(() => requests.resetSession())
-    await settle()
+    await nothingFollows()
     expect(main.asked).toEqual([])
     // Nor does it say anything: there was nothing to reset.
     expect(screen.queryByRole("alert")).toBeNull()

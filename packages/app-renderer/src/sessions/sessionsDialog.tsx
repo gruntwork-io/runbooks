@@ -58,7 +58,16 @@ import {
 
 /** What waits for the person to agree to stop the running script. */
 type Stopping =
-  | { readonly _tag: "Switch"; readonly target: SavedSessionSummary }
+  | {
+      readonly _tag: "Switch"
+      readonly target: SavedSessionSummary
+      /**
+       * What had the focus as the switch was asked, its row: the ask gives
+       * it back there. The row is disabled while the engine answers, and a
+       * browser moves the focus off a disabled element at its next frame.
+       */
+      readonly from: Element | null
+    }
   | { readonly _tag: "Reset" }
 
 export function Sessions({
@@ -102,6 +111,7 @@ export function Sessions({
 
   const switchTo = (target: SavedSessionSummary, stop: boolean) => {
     const at = asked.current
+    const from = document.activeElement
     setSaid(undefined)
     setSwitching(target.session)
     const replacing = current?.session
@@ -114,7 +124,7 @@ export function Sessions({
       if (at !== asked.current) return
       if (result !== "running") return switched(result)
       setSwitching(undefined)
-      setStopping({ _tag: "Switch", target })
+      setStopping({ _tag: "Switch", target, from })
     })
   }
 
@@ -422,6 +432,7 @@ function StopConfirm({
       className="sessions-confirm"
       backdrop="sessions-confirm-backdrop"
       role="alertdialog"
+      {...(stopping._tag === "Switch" ? { returnFocusTo: stopping.from } : {})}
       title="Stop the running script?"
       description={
         stopping._tag === "Switch"
@@ -451,7 +462,8 @@ function StopConfirm({
  * `data-autofocus`), and Escape, its Close, a click beside it or focus
  * leaving it closes it (`onClose`), unless `keepOpen` holds it while a
  * dialog over it asks something. Closed, it gives the focus back to what
- * had it as it opened, unless the person moved it elsewhere.
+ * had it as it opened (or `returnFocusTo`), unless the person moved it
+ * elsewhere.
  */
 function Modal({
   className,
@@ -461,6 +473,7 @@ function Modal({
   description,
   closeButton = false,
   keepOpen = false,
+  returnFocusTo,
   onClose,
   children,
 }: {
@@ -474,11 +487,13 @@ function Modal({
   /** Draws the kit's Close, the X at its top right. */
   readonly closeButton?: boolean
   readonly keepOpen?: boolean
+  /** What to give the focus back to, closed: by default, what had it as it opened. */
+  readonly returnFocusTo?: Element | null
   readonly onClose: () => void
   readonly children: ReactNode
 }) {
   // Read as it mounts: what had the focus as it opened.
-  const [opener] = useState(() => document.activeElement)
+  const [opener] = useState(() => returnFocusTo ?? document.activeElement)
   const content = useRef<HTMLDivElement>(null)
   return (
     <Dialog modal={false} open onOpenChange={(next) => (next ? undefined : onClose())}>
