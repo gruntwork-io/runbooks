@@ -78,7 +78,8 @@
     "runbooks/plugin-binary-outside-owner": "error",
     "runbooks/no-computed-import": "error",
     "runbooks/blocks-core-imports-only-effect": "error",
-    "runbooks/no-throw-in-blocks": "error"
+    "runbooks/no-throw-in-blocks": "error",
+    "runbooks/no-import-meta-in-core-or-blocks": "error"
   },
   "overrides": [
     {
@@ -599,6 +600,10 @@
             "message": "A block reaches the OS only through the services its run gets, so its other functions, which the engine calls before trust, do no I/O (BEFORE_TRUST in blocks/core/contract.ts)."
           },
           {
+            "name": "module",
+            "message": "A block reaches the OS only through the services its run gets, so its other functions, which the engine calls before trust, do no I/O (BEFORE_TRUST in blocks/core/contract.ts)."
+          },
+          {
             "name": "globalThis",
             "message": "A block reaches the OS only through the services its run gets, so its other functions, which the engine calls before trust, do no I/O (BEFORE_TRUST in blocks/core/contract.ts)."
           },
@@ -677,6 +682,10 @@
           },
           {
             "name": "require",
+            "message": "A block reaches the OS only through the services its run gets, so its other functions, which the engine calls before trust, do no I/O (BEFORE_TRUST in blocks/core/contract.ts)."
+          },
+          {
+            "name": "module",
             "message": "A block reaches the OS only through the services its run gets, so its other functions, which the engine calls before trust, do no I/O (BEFORE_TRUST in blocks/core/contract.ts)."
           },
           {
@@ -782,6 +791,10 @@
           },
           {
             "name": "require",
+            "message": "The core does no I/O itself: reach the OS through an Effect service, and the environment through Environment. Only packages/platform-node uses process, fetch or Bun (scripts/packages.ts)."
+          },
+          {
+            "name": "module",
             "message": "The core does no I/O itself: reach the OS through an Effect service, and the environment through Environment. Only packages/platform-node uses process, fetch or Bun (scripts/packages.ts)."
           },
           {

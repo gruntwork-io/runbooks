@@ -6,7 +6,8 @@
  * re-exports, `import()` of a string and `require`, and not type-only
  * imports, which load nothing. An `import()` of anything but a string is
  * not followed: no-computed-import keeps those out of the core and the
- * blocks. With `types`, type-only imports are followed too, read from the
+ * blocks. Nor is `import.meta.require`, which the scan does not read:
+ * no-import-meta-in-core-or-blocks keeps `import.meta` out of them. With `types`, type-only imports are followed too, read from the
  * text, as what the compiler needs to check a file. A relative `.js` path
  * names the `.ts` or `.tsx` file beside it when there is no `.js` file, as
  * the compiler resolves it.

@@ -51,6 +51,12 @@
  * blocks-core-imports-only-effect: blocks/core, the block contract, imports
  * `effect` and its own files and nothing else, types included, so every
  * block and every client can load it. Its tests also import `bun:test`.
+ *
+ * no-import-meta-in-core-or-blocks: the core's and the blocks' code reads
+ * nothing from `import.meta`. Under Bun, `import.meta.require` loads a module
+ * no import names, which neither the import rules nor
+ * scripts/import-graph.test.ts read, and `import.meta.env` is `process.env`.
+ * Their tests may.
  */
 import { existsSync, readFileSync } from "node:fs"
 import { builtinModules } from "node:module"
@@ -94,6 +100,7 @@ interface Node {
   readonly callee?: Node
   readonly imported?: Node
   readonly properties?: ReadonlyArray<Node>
+  readonly meta?: Node
 }
 
 interface Context {
@@ -461,6 +468,28 @@ const noComputedImport = {
   },
 }
 
+const noImportMetaInCoreOrBlocks = {
+  meta: {
+    type: "problem",
+    docs: { description: "The core's and the blocks' code reads nothing from import.meta" },
+    messages: {
+      meta: "{{dir}} does no I/O, so it reads nothing from import.meta: under Bun, import.meta.require loads a module no import names, and import.meta.env is process.env. Import the module by name, and reach the OS and the environment through a service.",
+    },
+    schema: ROOT_OPTION,
+  },
+  create(context: Context) {
+    const { file } = fileOf(context)
+    const pkg = packageOf(file)
+    if (pkg === undefined || !NO_IO.has(pkg) || /\.test\.tsx?$/.test(file)) return {}
+    return {
+      MetaProperty: (node: Node) => {
+        if (node.meta?.name !== "import") return
+        context.report({ node, messageId: "meta", data: { dir: PACKAGES[pkg].dir } })
+      },
+    }
+  },
+}
+
 const EFFECT = /^effect(\/|$)/
 
 const blocksCoreImportsOnlyEffect = {
@@ -594,5 +623,6 @@ export default {
     "no-computed-import": noComputedImport,
     "blocks-core-imports-only-effect": blocksCoreImportsOnlyEffect,
     "no-throw-in-blocks": noThrowInBlocks,
+    "no-import-meta-in-core-or-blocks": noImportMetaInCoreOrBlocks,
   },
 }

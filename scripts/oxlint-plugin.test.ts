@@ -23,6 +23,7 @@ const RULES = [
   "no-computed-import",
   "blocks-core-imports-only-effect",
   "no-throw-in-blocks",
+  "no-import-meta-in-core-or-blocks",
 ]
 
 interface Finding {
@@ -42,6 +43,24 @@ interface Diagnostic {
 interface Config {
   readonly options?: Record<string, unknown>
   readonly jsPlugins?: ReadonlyArray<{ readonly name: string; readonly specifier: string }>
+  readonly rules?: Record<string, unknown>
+  readonly overrides?: ReadonlyArray<{ readonly rules?: Record<string, unknown> }>
+}
+
+/** Every name a no-restricted-globals list in `config` denies, its overrides' included. */
+function deniedGlobals(config: Config): string[] {
+  return [config.rules, ...(config.overrides ?? []).map(({ rules }) => rules)].flatMap((rules) => {
+    const rule: unknown = rules?.["no-restricted-globals"]
+    if (!Array.isArray(rule)) return []
+    // After the severity, each entry is a name, or an object with its name and message.
+    return rule.slice(1).flatMap((entry: unknown) => {
+      if (typeof entry === "string") return [entry]
+      if (typeof entry === "object" && entry !== null && "name" in entry) {
+        return typeof entry.name === "string" ? [entry.name] : []
+      }
+      return []
+    })
+  })
 }
 
 /**
@@ -549,66 +568,136 @@ describe("blocks-core-imports-only-effect", () => {
   })
 })
 
+describe("no-import-meta-in-core-or-blocks", () => {
+  // Review of #1089 at 20225939: `import.meta.require("node:fs")` in the
+  // core passed the lint, bun check and scripts/import-graph.test.ts, and
+  // loads node:fs under Bun.
+  it("reports import.meta, in any form, in the core's and the blocks' code, and not in their tests, other packages, or new.target", () => {
+    const code = [
+      'export const a = import.meta.require("node:fs")',
+      'export const b = import.meta["require"]("node:os")',
+      "export const { require: c } = import.meta",
+      "export const d = import.meta.env.HOME",
+      "export const e = import.meta.url",
+      "export function F() { return new.target }",
+    ].join("\n")
+    const found = lint({
+      "packages/core/src/a.ts": code,
+      "blocks/core/a.ts": code,
+      "blocks/command/block.ts": code,
+      "blocks/command/helper.ts": code,
+      "blocks/command/View.tsx": code,
+      "packages/core/src/a.test.ts": code,
+      "blocks/command/block.test.ts": code,
+      "packages/platform-node/src/a.ts": code,
+      "packages/cli/src/a.ts": code,
+    }).filter((f) => f.rule === "no-import-meta-in-core-or-blocks")
+    expect(brief(found)).toEqual(
+      [
+        "blocks/command/View.tsx",
+        "blocks/command/block.ts",
+        "blocks/command/helper.ts",
+        "blocks/core/a.ts",
+        "packages/core/src/a.ts",
+      ].flatMap((file) =>
+        [1, 2, 3, 4, 5].map((line) => `no-import-meta-in-core-or-blocks ${file}:${line}`),
+      ),
+    )
+    expect(found.at(-1)?.message).toBe(
+      "packages/core does no I/O, so it reads nothing from import.meta: under Bun, import.meta.require loads a module no import names, and import.meta.env is process.env. Import the module by name, and reach the OS and the environment through a service.",
+    )
+  })
+})
+
 describe(".oxlintrc.json", () => {
   /** What the repo's config reports on `files` under `rule`, a built-in rule's code. */
   const reported = (rule: string, files: Record<string, string>) =>
     diagnose(files, repoConfig()).filter((f) => f.rule === rule)
 
-  it("keeps the core and the blocks off process, fetch, Bun, globalThis and self, and not their tests or the layers", () => {
-    const io = [
-      "export const a = process.env.HOME",
-      'export const b = () => fetch("https://example.com")',
-      'export const c = Bun.file("x")',
-      "export const d = globalThis.fetch",
-      // Under Bun, `self` is `globalThis`.
-      "export const e = self.process.env.HOME",
-    ].join("\n")
-    const found = reported("eslint(no-restricted-globals)", {
-      "packages/core/src/io.ts": io,
-      "blocks/core/io.ts": io,
-      "blocks/command/block.ts": io,
-      "packages/core/src/io.test.ts": io,
-      "packages/platform-node/src/io.ts": io,
-    })
-    expect(brief(found)).toEqual(
-      ["blocks/command/block.ts", "blocks/core/io.ts", "packages/core/src/io.ts"].flatMap((file) =>
-        [1, 2, 3, 4, 5].map((line) => `eslint(no-restricted-globals) ${file}:${line}`),
+  /**
+   * The globals the core and the blocks may not use: those that reach the
+   * OS (under Bun, `self` is `globalThis`), the page, or a timer. Review of
+   * rebuild/main at ea085423, finding 11: `window.fetch`,
+   * `navigator.sendBeacon` and a timer passed the lint in block code.
+   */
+  const REACHES_THE_OS = [
+    "fetch",
+    "XMLHttpRequest",
+    "WebSocket",
+    "EventSource",
+    "Bun",
+    "process",
+    "require",
+    "module",
+    "globalThis",
+    "global",
+    "self",
+    "navigator",
+    "localStorage",
+    "sessionStorage",
+    "indexedDB",
+    "caches",
+    "BroadcastChannel",
+    "Worker",
+    "SharedWorker",
+  ]
+  const REACHES_THE_PAGE = ["window", "document", "location"]
+  const KEEPS_TIME = ["setTimeout", "setInterval", "setImmediate"]
+
+  // Review of #1089 at 20225939: dropping setInterval and setImmediate from
+  // the core's list left this green. Each file is probed with every name
+  // here and every name a list in .oxlintrc.json denies, so a name dropped
+  // from a list fails, and so does one added to a list and not here.
+  it("keeps the core, the contract and each block.ts off every global that reaches the OS, the page or a timer, and every other block file off those that reach the OS", () => {
+    const config = repoConfig()
+    const all = [...REACHES_THE_OS, ...REACHES_THE_PAGE, ...KEEPS_TIME]
+    const names = [...new Set([...all, ...deniedGlobals(config)])]
+    const probe = names.map((name, i) => `export const g${i} = ${name}`).join("\n")
+    const denies: Record<string, ReadonlyArray<string>> = {
+      "packages/core/src/io.ts": all,
+      "blocks/core/io.ts": all,
+      "blocks/command/block.ts": all,
+      "blocks/command/helper.ts": REACHES_THE_OS,
+      "blocks/command/View.tsx": REACHES_THE_OS,
+      "blocks/command/block.test.ts": REACHES_THE_OS,
+      "packages/core/src/io.test.ts": [],
+      "packages/platform-node/src/io.ts": [],
+    }
+    /** Why the lint says `name` is denied in `file`: its message's first words after the name. */
+    const why = (file: string, name: string) => {
+      const block = file.startsWith("blocks/")
+      if (KEEPS_TIME.includes(name))
+        return `${block ? "A block" : "The core"} keeps time through Effect`
+      return block
+        ? "A block reaches the OS only through the services its run gets"
+        : "The core does no I/O itself"
+    }
+    const found = diagnose(
+      Object.fromEntries(Object.keys(denies).map((file) => [file, probe])),
+      config,
+    ).filter((f) => f.rule === "eslint(no-restricted-globals)")
+    expect(
+      Object.fromEntries(
+        Object.keys(denies).map((file) => [
+          file,
+          found
+            .filter((f) => f.file === file)
+            .map((f) => {
+              const name = names[f.line - 1] ?? ""
+              return f.message.startsWith(`Unexpected use of '${name}'. ${why(file, name)}`)
+                ? name
+                : `${name}: ${f.message}`
+            }),
+        ]),
+      ),
+    ).toEqual(
+      Object.fromEntries(
+        Object.entries(denies).map(([file, denied]) => [
+          file,
+          names.filter((name) => denied.includes(name)),
+        ]),
       ),
     )
-    expect(found.at(-1)?.message).toContain("Only packages/platform-node")
-  })
-
-  // Review of rebuild/main at ea085423, finding 11: `window.fetch`,
-  // `navigator.sendBeacon` and a timer passed the lint in block code.
-  it("keeps the core, the contract and each block.ts off the page, storage and timers, and each block file off navigator and storage", () => {
-    const io = [
-      'export const a = () => window.fetch("https://example.com")',
-      'export const b = () => navigator.sendBeacon("https://example.com", "x")',
-      "export const c = () => document.cookie",
-      'export const d = () => localStorage.getItem("x")',
-      "export const e = (f: () => void) => setTimeout(f, 1)",
-    ].join("\n")
-    const found = reported("eslint(no-restricted-globals)", {
-      "packages/core/src/io.ts": io,
-      "blocks/core/io.ts": io,
-      "blocks/command/block.ts": io,
-      "blocks/command/helper.ts": io,
-      "blocks/command/View.tsx": io,
-      "packages/core/src/io.test.ts": io,
-      "packages/platform-node/src/io.ts": io,
-    })
-    expect(brief(found)).toEqual([
-      ...["blocks/command/View.tsx", "blocks/command/block.ts", "blocks/command/helper.ts"].flatMap(
-        (file) =>
-          (file.endsWith("block.ts") ? [1, 2, 3, 4, 5] : [2, 4]).map(
-            (line) => `eslint(no-restricted-globals) ${file}:${line}`,
-          ),
-      ),
-      ...["blocks/core/io.ts", "packages/core/src/io.ts"].flatMap((file) =>
-        [1, 2, 3, 4, 5].map((line) => `eslint(no-restricted-globals) ${file}:${line}`),
-      ),
-    ])
-    expect(found.at(-1)?.message).toContain("The core keeps time through Effect")
   })
 
   // Review of rebuild/main at ea085423, finding 13: no lint stopped a
