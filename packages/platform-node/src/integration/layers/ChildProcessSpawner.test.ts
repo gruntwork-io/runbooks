@@ -188,6 +188,66 @@ describe("the spawner, on real processes", () => {
     }
   }, 30_000)
 
+  // #594: once the child ended, what was left of a log file was read in one go.
+  it("reads a log file the child filled before it ended no further ahead of its reader than the pause allows", async () => {
+    const folder = mkdtempSync(path.join(os.tmpdir(), "runbooks-spawn-log-"))
+    const log = path.join(folder, "log")
+    const done = path.join(folder, "done")
+    // 20,000 numbered lines of 1,000 characters, 20 MB, written to the log
+    // after one line on stdout, then the child ends.
+    const script = [
+      "echo start",
+      `awk 'BEGIN { for (i = 1; i <= 20000; i++) printf "%01000d\\n", i }' >> "${log}"`,
+      `touch "${done}"`,
+    ].join("; ")
+    let read = 0
+    let taken = 0
+    let ahead = 0
+    const numbers: number[] = []
+    try {
+      const code = await Effect.runPromise(
+        Effect.gen(function* () {
+          const spawner = yield* ProcessSpawner
+          const proc = yield* spawner.spawn("/bin/sh", ["-c", script], {
+            env: { PATH: process.env.PATH ?? "" },
+            logChannels: [
+              {
+                path: log,
+                formatLine: (line) => {
+                  read++
+                  ahead = Math.max(ahead, read - taken)
+                  return line
+                },
+              },
+            ],
+          })
+          yield* Stream.runForEach(proc.output, (line) =>
+            Effect.gen(function* () {
+              taken++
+              if (line.source === "file") numbers.push(Number(line.line))
+              // It holds `start` until the log is written and the spawner
+              // has had time to read it, then reads with a pause every 500.
+              if (line.line === "start")
+                yield* Effect.promise(async () => {
+                  while (!existsSync(done)) await Bun.sleep(20)
+                  await Bun.sleep(300)
+                })
+              if (taken % 500 === 0) yield* Effect.sleep("5 millis")
+            }),
+          )
+          return yield* proc.exitCode
+        }).pipe(Effect.scoped, Effect.provide(ChildProcessSpawnerLive)),
+      )
+      expect(code).toBe(0)
+      expect(numbers).toEqual(Array.from({ length: 20_000 }, (_, i) => i + 1))
+      // 8M characters, where the pipes pause, are 8,389 of these lines; a
+      // read stops at most one 64 KiB chunk, 66 lines, past them.
+      expect(ahead).toBeLessThan(9_000)
+    } finally {
+      rmSync(folder, { recursive: true, force: true })
+    }
+  }, 30_000)
+
   it("gives the exit code to a reader that stops after the first line", async () => {
     const [first, code] = await Effect.runPromise(
       Effect.gen(function* () {
