@@ -103,6 +103,7 @@ The file stays inside its folder:
 
 - An `outputPath` a value fills to an absolute path, to one with `..` in it, or to one into a folder named `.git`, fails the block before it renders anything. So does one a value leaves empty, or ending in `/`.
 - A file that would leave the folder through a symbolic link fails the block, and so does one a link leads into a repository's `.git` folder, where git would read it as its config or run it as a hook.
+- A message about the file names its path with each value `outputPath` was filled with `<redacted>`, a sensitive one or not.
 </Aside>
 
 ## Instruction mode
