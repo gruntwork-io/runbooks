@@ -116,6 +116,37 @@ describe("reading a repository with real git", () => {
     expect(outside.message).toBe("elsewhere leads outside the repository.")
   })
 
+  it("reads nothing of git's own however it is named: another case, a committed link to .git, or a link into it", async () => {
+    git("remote", "add", "origin", "https://x-access-token:ghp_secret@github.com/acme/infra.git")
+    nodeFs.symlinkSync(".git", at("repo", "gitlink"))
+    nodeFs.symlinkSync(".git/config", at("repo", "configlink"))
+    git("add", "gitlink", "configlink")
+    git("commit", "-q", "-m", "links")
+    const file = (path: string) =>
+      run(readRepositoryFile(at("repo"), path).pipe(Effect.provide(real)))
+    const folder = (path: string) =>
+      run(Effect.flip(readRepositoryFolder(at("repo"), path)).pipe(Effect.provide(real)))
+    // `.GIT` is git's own folder where names ignore case (macOS, Windows),
+    // and a name git itself refuses where they don't.
+    for (const path of [".GIT/config", ".Git/config", "gitlink/config", "configlink", "gitlink"]) {
+      const read = await file(path)
+      expect(read.content, path).toEqual({
+        _tag: "Unreadable",
+        reason: "It is git's own, which the panel doesn't show.",
+      })
+      expect(JSON.stringify(read), path).not.toContain("ghp_secret")
+    }
+    for (const path of [".GIT", "gitlink"])
+      expect((await folder(path)).message, path).toBe(
+        `${path} is git's own, which the panel doesn't list.`,
+      )
+    // The repository's own files still read.
+    expect((await file("README.md")).content).toEqual({ _tag: "Text", text: "# Infra\n" })
+    expect(
+      (await run(readRepositoryFolder(at("repo"), "modules").pipe(Effect.provide(real)))).entries,
+    ).toEqual([{ name: "vpc", kind: "folder" }])
+  })
+
   it("reads a file's text, and none through a link out of the repository or in .git", async () => {
     nodeFs.symlinkSync(at("outside", "secret.txt"), at("repo", "leak.txt"))
     const file = (path: string) =>
