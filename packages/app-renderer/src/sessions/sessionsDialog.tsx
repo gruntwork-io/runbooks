@@ -153,6 +153,19 @@ export function Sessions({
 
   useEffect(() => requests.onResetSession(() => reset(false)))
 
+  const confirm =
+    stopping === undefined ? null : (
+      <StopConfirm
+        stopping={stopping}
+        onKeep={() => setStopping(undefined)}
+        onStop={() => {
+          setStopping(undefined)
+          if (stopping._tag === "Reset") reset(true)
+          else switchTo(stopping.target, true)
+        }}
+      />
+    )
+
   return (
     <>
       {resetSaid === undefined ? null : (
@@ -176,20 +189,12 @@ export function Sessions({
           said={said}
           onSay={setSaid}
           onSwitch={(target) => switchTo(target, false)}
-          held={stopping !== undefined}
           onClose={close}
-        />
-      ) : null}
-      {stopping === undefined ? null : (
-        <StopConfirm
-          stopping={stopping}
-          onKeep={() => setStopping(undefined)}
-          onStop={() => {
-            setStopping(undefined)
-            if (stopping._tag === "Reset") reset(true)
-            else switchTo(stopping.target, true)
-          }}
-        />
+        >
+          {confirm}
+        </SessionsList>
+      ) : (
+        confirm
       )}
     </>
   )
@@ -203,8 +208,8 @@ function SessionsList({
   said,
   onSay,
   onSwitch,
-  held,
   onClose,
+  children,
 }: {
   readonly engine: EngineClient
   readonly current: SessionSummary | undefined
@@ -214,9 +219,13 @@ function SessionsList({
   readonly said: string | undefined
   readonly onSay: (message: string | undefined) => void
   readonly onSwitch: (target: SavedSessionSummary) => void
-  /** Whether a dialog over this one asks something, which holds this one open. */
-  readonly held: boolean
   readonly onClose: () => void
+  /**
+   * A dialog over this one, which asks before a switch or a reset stops a
+   * script. Drawn inside this one, Radix counts a press or the focus in it
+   * as in this one, so this one stays open under it and after it.
+   */
+  readonly children: ReactNode
 }) {
   const [listed, setListed] = useState<SavedSessions | undefined>(undefined)
   // Read once: each row says how long ago as of when the list was read.
@@ -275,7 +284,6 @@ function SessionsList({
       title="Sessions"
       description="Open a saved session to pick up where it left off, or delete one you no longer need."
       closeButton
-      keepOpen={held}
       onClose={onClose}
     >
       <input
@@ -335,6 +343,7 @@ function SessionsList({
           </p>
         ) : null}
       </div>
+      {children}
     </Modal>
   )
 }
@@ -479,10 +488,11 @@ function StopConfirm({
  * CSP refuses, so it says it is modal (`aria-modal`) and dims the page with
  * a backdrop of its own. It takes the focus (the element marked
  * `data-autofocus`), and Escape, its Close, a click beside it or focus
- * leaving it closes it (`onClose`), unless `keepOpen` holds it while a
- * dialog over it asks something. Closed, it gives the focus back to what
- * had it as it opened (or `returnFocusTo`), unless the person moved it
- * elsewhere.
+ * leaving it closes it (`onClose`). A dialog drawn in its children is in
+ * it to Radix, which goes by the React tree: a press or the focus there
+ * keeps it open, and Escape closes that one alone. Closed, it gives the
+ * focus back to what had it as it opened (or `returnFocusTo`), unless the
+ * person moved it elsewhere.
  */
 function Modal({
   className,
@@ -491,7 +501,6 @@ function Modal({
   title,
   description,
   closeButton = false,
-  keepOpen = false,
   returnFocusTo,
   onClose,
   children,
@@ -505,7 +514,6 @@ function Modal({
   readonly description: string
   /** Draws the kit's Close, the X at its top right. */
   readonly closeButton?: boolean
-  readonly keepOpen?: boolean
   /** What to give the focus back to, closed: by default, what had it as it opened. */
   readonly returnFocusTo?: Element | null
   readonly onClose: () => void
@@ -530,9 +538,6 @@ function Modal({
         onOpenAutoFocus={(event) => {
           event.preventDefault()
           content.current?.querySelector<HTMLElement>("[data-autofocus]")?.focus()
-        }}
-        onInteractOutside={(event) => {
-          if (keepOpen) event.preventDefault()
         }}
         onCloseAutoFocus={(event) => {
           // Radix gives it to a trigger, which a menu's command has none of.

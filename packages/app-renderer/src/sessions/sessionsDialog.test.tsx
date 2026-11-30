@@ -1,4 +1,4 @@
-import { afterAll, afterEach, describe, expect, it } from "bun:test"
+import { afterAll, afterEach, beforeEach, describe, expect, it } from "bun:test"
 import { Effect, Exit, Schema, Scope } from "effect"
 import { type EngineClient, SessionId, SessionSummary } from "@runbooks/core/protocol"
 import { makeEngineClient } from "../engine.ts"
@@ -12,6 +12,7 @@ const { Sessions } = await import("./sessionsDialog.tsx")
 const { makeSessionRequests } = await import("./requests.ts")
 const { act, cleanup, render, screen, waitFor, within } = await import("@testing-library/react")
 const { userEvent } = await import("@testing-library/user-event")
+const { flushSync } = await import("react-dom")
 
 // The Sessions dialog and Reset Session, over a main that answers the
 // engine's commands as JSON.
@@ -102,8 +103,19 @@ const DEFAULTS: Answers = {
   DeleteSavedSession: () => ({ _tag: "Deleted" }),
 }
 
+// As Chromium does for a click the person makes, the page commits what a
+// click's handler changed before `document` hears the click: it runs the
+// microtasks, where React commits, after each listener, and React's
+// listener is on `body`, under `html`. jsdom runs every listener of a click
+// a test dispatches first, which hides a dialog that reads, as `document`
+// hears the click, state the click changed (Radix decides there whether a
+// press began outside it).
+const commitClick = () => flushSync(() => {})
+beforeEach(() => document.documentElement.addEventListener("click", commitClick))
+
 const scopes: Scope.Closeable[] = []
 afterEach(async () => {
+  document.documentElement.removeEventListener("click", commitClick)
   cleanup()
   for (const scope of scopes.splice(0)) await Effect.runPromise(Scope.close(scope, Exit.void))
 })
@@ -268,6 +280,31 @@ describe("the Sessions dialog", () => {
     )
     await waitFor(() => expect(opened).toEqual([OTHER]))
     expect(asked(main, "ResumeSession")).toEqual([{ session: OTHER, replacing: SHOWN }])
+  })
+
+  it("stays open over Stop and switch while the engine opens the session, then has the window show it", async () => {
+    const user = userEvent.setup()
+    let answer: (() => void) | undefined
+    const { opened, open } = await sessionsOf({
+      GetSession: () => viewWith(true),
+      ResumeSession: (payload) =>
+        new Promise((resolve) => {
+          answer = () => resolve(openedAs((payload as { session: string }).session))
+        }),
+    })
+    await open()
+    await user.click(row("calm-cedar"))
+    await user.click(
+      within(await screen.findByRole("alertdialog")).getByRole("button", {
+        name: "Stop and switch",
+      }),
+    )
+    expect(screen.queryByRole("alertdialog")).toBeNull()
+    expect(within(dialog()).getByText("Opening…")).toBeDefined()
+    await waitFor(() => expect(answer).toBeDefined())
+    act(() => answer?.())
+    await waitFor(() => expect(opened).toEqual([OTHER]))
+    expect(screen.queryByRole("dialog")).toBeNull()
   })
 
   it("gives the focus back to the session the person picked, after the ask, however long the engine took to say a script is running", async () => {
