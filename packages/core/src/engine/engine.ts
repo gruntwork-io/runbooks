@@ -55,6 +55,7 @@ import {
   type WatchMode,
 } from "./protocol.ts"
 import { baseEnvironment, leftOutOfBase, providerEnvironment, withLiveEnvironment } from "./env.ts"
+import { readGeneratedFiles } from "../domain/files/generated.ts"
 import { listFolders } from "./folders.ts"
 import { resolvePaths, sessionRoots } from "./roots.ts"
 import { copyGenerated, makeRunFiles, readRunFiles } from "./runFiles.ts"
@@ -595,7 +596,7 @@ export class Engine extends Context.Service<Engine, EngineShape>()("@runbooks/co
               })
             const found = yield* lookup(session)
             const { generated } = sessionRoots(found.summary().path, workingFolders, found.id)
-            return { folder: generated, files: [] }
+            return yield* Effect.provideContext(readGeneratedFiles(generated), fileSystem)
           }),
 
           setValues: Effect.fn("Engine.setValues")(function* ({ session, block, values }) {
