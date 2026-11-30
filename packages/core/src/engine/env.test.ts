@@ -12,6 +12,7 @@ import type { BlockStatus } from "@runbooks/blocks-core/status"
 import type { CredentialEnv, CredentialValue } from "../credential/provider.ts"
 import { revealed, type UseEnvSession, withEnvSession } from "../test-utils/envSessions.ts"
 import { FileWriteError } from "../errors/index.ts"
+import { hashOf } from "../domain/files/generated.ts"
 import { Engine } from "./engine.ts"
 import { FileSystem } from "../services/FileSystem.ts"
 import { makeTestFileSystem, testFileSystem } from "../test-utils/TestFileSystem.ts"
@@ -648,7 +649,7 @@ describe("a run's generated files", () => {
     expect(told).toEqual([first ?? [], again ?? []])
   })
 
-  it("are what a person reads of the session's generated folder, with their text", async () => {
+  it("are what a person reads of the session's generated folder, with their text, each added until they review it", async () => {
     const { result } = await withFiles(
       '<Script id="s" label="s" writesGenerated={["main.tf=resource", "vpc/vpc.tf=module"]} />',
       (rb) =>
@@ -659,22 +660,47 @@ describe("a run's generated files", () => {
           const { session } = opened
           const before = yield* engine.getGeneratedFiles({ session })
           expect(yield* rb.run("s")).toEqual(done)
+          const after = yield* engine.getGeneratedFiles({ session })
+          yield* engine.reviewGeneratedFiles({
+            session,
+            files: [{ path: "main.tf", hash: hashOf("resource") }],
+          })
+          const reviewed = yield* engine.getGeneratedFiles({ session })
+          // A rerun that writes the same text changes no mark.
+          expect(yield* rb.run("s")).toEqual(done)
+          const rerun = yield* engine.getGeneratedFiles({ session })
           return {
             generated: rb.inputOf("s")?.roots.generated ?? "",
             before,
-            after: yield* engine.getGeneratedFiles({ session }),
+            after,
+            reviewed,
+            rerun,
           }
         }),
     )
-    const { generated, before, after } = result
+    const { generated, before, after, reviewed, rerun } = result
     expect(before).toEqual({ folder: generated, files: [] })
+    const main = {
+      path: "main.tf",
+      size: 8,
+      content: { _tag: "Text" as const, text: "resource" },
+      hash: hashOf("resource"),
+    }
+    const vpc = {
+      path: "vpc/vpc.tf",
+      size: 6,
+      content: { _tag: "Text" as const, text: "module" },
+      hash: hashOf("module"),
+    }
     expect(after).toEqual({
       folder: generated,
       files: [
-        { path: "main.tf", size: 8, content: { _tag: "Text", text: "resource" } },
-        { path: "vpc/vpc.tf", size: 6, content: { _tag: "Text", text: "module" } },
+        { ...main, review: { _tag: "Added" as const } },
+        { ...vpc, review: { _tag: "Added" as const } },
       ],
     })
+    expect(reviewed.files).toEqual([main, { ...vpc, review: { _tag: "Added" as const } }])
+    expect(rerun).toEqual(reviewed)
   })
 
   it("are not copied from a run that failed, and the block lists none", async () => {

@@ -1,10 +1,12 @@
 /**
  * Reads a session's generated folder for the Files panel
  * (`GetGeneratedFiles`): each regular file in it, with its size and text,
- * within the protocol's bounds. A read writes nothing, follows no symbolic
- * link, and lists nothing in a folder git reads as `.git`, as today's panel
- * lists no `.git` (`src/domain/workspace/file-tree.ts`).
+ * within the protocol's bounds, and the hash of what was read of it, which
+ * the person's review names (review.ts). A read writes nothing, follows no
+ * symbolic link, and lists nothing in a folder git reads as `.git`, as
+ * today's panel lists no `.git` (`src/domain/workspace/file-tree.ts`).
  */
+import { createHash } from "node:crypto"
 import path from "node:path"
 import { Effect, Stream } from "effect"
 import {
@@ -12,6 +14,7 @@ import {
   type GeneratedFile,
   type GeneratedFiles,
   GeneratedFolderUnreadable,
+  type GeneratedHash,
   LIMITS,
 } from "../../engine/protocol.ts"
 import { FileSystem, type WalkEntry } from "../../services/FileSystem.ts"
@@ -59,25 +62,39 @@ const walk = (folder: string) =>
     return { found, truncated }
   })
 
-/** A file's content, its text if it is no larger than `LIMITS.maxGeneratedFileBytes` and fits `room`. */
+/** The hash of a text the engine read (`GeneratedHash`). */
+export const hashOf = (text: string): GeneratedHash =>
+  createHash("sha256").update(text, "utf8").digest("hex")
+
+/**
+ * A file's content, its text if it is no larger than
+ * `LIMITS.maxGeneratedFileBytes` and fits `room`, and the hash of what was
+ * read of it, when it was.
+ */
 const contentOf = (folder: string, { entry }: Found, room: number) =>
   Effect.gen(function* () {
     const fs = yield* FileSystem
-    if (entry.size > LIMITS.maxGeneratedFileBytes) return { _tag: "TooLarge" } as const
+    const without = (content: GeneratedContent) => ({ content })
+    if (entry.size > LIMITS.maxGeneratedFileBytes) return without({ _tag: "TooLarge" })
     // A file the walk found may since be a link: none leads out of the folder.
     if (!(yield* fs.isContainedInReal(entry.path, folder)))
-      return { _tag: "Unreadable", reason: "It leads outside the generated folder." } as const
+      return without({ _tag: "Unreadable", reason: "It leads outside the generated folder." })
     const head = yield* fs.readFileUpTo(entry.path, LIMITS.maxGeneratedFileBytes)
-    if (head.truncated) return { _tag: "TooLarge" } as const
-    if (head.text.includes("\0")) return { _tag: "Binary" } as const
-    if (head.text.length > room) return { _tag: "Skipped" } as const
-    return { _tag: "Text", text: head.text } as const
+    if (head.truncated) return without({ _tag: "TooLarge" })
+    const read = (content: GeneratedContent) => ({ content, hash: hashOf(head.text) })
+    if (head.text.includes("\0")) return read({ _tag: "Binary" })
+    if (head.text.length > room) return read({ _tag: "Skipped" })
+    return read({ _tag: "Text", text: head.text })
   }).pipe(
     Effect.catchTags({
       FileNotFoundError: () =>
-        Effect.succeed<GeneratedContent>({ _tag: "Unreadable", reason: "It is no longer there." }),
+        Effect.succeed({
+          content: { _tag: "Unreadable", reason: "It is no longer there." } as GeneratedContent,
+        }),
       FileReadError: () =>
-        Effect.succeed<GeneratedContent>({ _tag: "Unreadable", reason: "It could not be read." }),
+        Effect.succeed({
+          content: { _tag: "Unreadable", reason: "It could not be read." } as GeneratedContent,
+        }),
     }),
   )
 
@@ -108,9 +125,9 @@ export const readGeneratedFiles = (
     const files: GeneratedFile[] = []
     let chars = 0
     for (const file of found.sort(byPath)) {
-      const content = yield* contentOf(folder, file, LIMITS.maxGeneratedChars - chars)
-      if (content._tag === "Text") chars += content.text.length
-      files.push({ path: file.path, size: file.entry.size, content })
+      const read = yield* contentOf(folder, file, LIMITS.maxGeneratedChars - chars)
+      if (read.content._tag === "Text") chars += read.content.text.length
+      files.push({ path: file.path, size: file.entry.size, ...read })
     }
     return truncated ? { folder, files, truncated: true } : { folder, files }
   })
