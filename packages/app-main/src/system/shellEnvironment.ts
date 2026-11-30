@@ -10,13 +10,17 @@
  *   it (`populateShellEnv`).
  * - Launched from a terminal, it keeps the terminal's environment: a
  *   variable set for the launch (GITLAB_HOST=... runbooks) wins.
- * - Each time the window comes to the front, main reads PATH again from the
- *   login shell, however the app was launched, and adds the folders that
- *   PATH has and the app's doesn't to its end (`makeLivePath`): for main's
- *   own processes and, through the engine's liveEnvironment, for every
- *   run's. No folder is removed or reordered, and no other variable
- *   changes. Today's app read it again when a Prerequisites block found a
- *   tool missing; the rebuilt block doesn't, so the base environment does.
+ * - Main reads PATH again from the login shell, however the app was
+ *   launched, each time the window comes to the front, and before the run
+ *   of a block that asks (`TaskBlock.freshPath`), which waits for it
+ *   (`makeLivePath`). It adds the folders that PATH has and the app's
+ *   doesn't to its end: for main's own processes and, through the engine's
+ *   liveEnvironment, for every run's. No folder is removed or reordered,
+ *   and no other variable changes.
+ * - One read runs at a time, and one more waits for it, whoever asked. A
+ *   read the shell doesn't finish within READ_PATH_TIMEOUT_MS is stopped.
+ *   A read stopped or failed leaves PATH as it was: main's log says why,
+ *   and so does the block whose run waited for it.
  *
  * Nothing on Windows, whose PATH is in the registry.
  */
@@ -27,7 +31,8 @@ import {
   type SpawnSyncOptionsWithStringEncoding,
 } from "node:child_process"
 import nodePath from "node:path"
-import { Effect } from "effect"
+import { Deferred, Effect, Option } from "effect"
+import type { PathNotRead } from "@runbooks/blocks-core/contract"
 import { errorMessage } from "@runbooks/core/errors/message"
 
 /** Names never overwritten: the Electron and Node runtime keep them. */
@@ -44,7 +49,11 @@ const ENV_DUMP_SCRIPT = `printf '%s\\0' '${MARKER}'; env -0`
 /** How long the capture at start gives the login shell: it holds up the window. */
 const CAPTURE_TIMEOUT_MS = 5_000
 
-/** How long a read of PATH gives the login shell: longer than at start, which waits on it. */
+/**
+ * How long a read of PATH gives the login shell: longer than at start, which
+ * holds up the window. A run that asks for a read may wait for two: the one
+ * running when it asks, then its own.
+ */
 const READ_PATH_TIMEOUT_MS = 10_000
 
 /** How long a read of PATH waits for the shell's output after the shell exits. */
@@ -357,20 +366,37 @@ export function appendPathEntries(
 }
 
 export interface LivePath {
-  /**
-   * Reads PATH again from the login shell, and adds its new folders to the
-   * end of `env`'s PATH. Asked for while a read runs, it reads once more
-   * after that one, so a read always starts after the ask. A failure is
-   * logged, and changes nothing.
-   */
+  /** Asks for a read, as `freshPath` does, without waiting for it: each time the window comes to the front. */
   readonly refresh: () => void
+  /**
+   * Reads PATH again from the login shell, and ends once a read that
+   * started after the ask has ended: the engine's
+   * `LiveEnvironment.freshPath` (`TaskBlock.freshPath` says what a run is
+   * promised).
+   *
+   * - One read runs at a time. An ask while one runs waits for the read
+   *   queued after it, queueing it if no ask has yet: one waits, however
+   *   many ask.
+   * - The read is `readLoginShellPath`'s, which stops a shell that doesn't
+   *   finish within its time limit.
+   * - A read that ends well adds its new folders to the end of `env`'s
+   *   PATH, and gives none. One that fails or is stopped leaves PATH as it
+   *   was, is logged, and gives every asker why (`PathNotRead`).
+   * - Every ask is read for: there is no rate limit.
+   *
+   * On Windows it reads nothing, and gives none at once.
+   */
+  readonly freshPath: Effect.Effect<Option.Option<PathNotRead>>
   /** PATH as a run's environment gets it now: given once a read has added to it. */
   readonly runEnvironment: Effect.Effect<Readonly<Record<string, string | undefined>>>
 }
 
+/** What the askers of one read wait for: why PATH is the one from before, if it is. */
+type Answer = Deferred.Deferred<Option.Option<PathNotRead>>
+
 /**
- * Keeps `env`'s PATH current with the login shell's, as each `refresh`
- * reads it (`readLoginShellPath`, unless a test gives `read`).
+ * Keeps `env`'s PATH current with the login shell's, as each ask reads it
+ * (`readLoginShellPath`, unless a test gives `read`).
  */
 export function makeLivePath({
   platform,
@@ -379,38 +405,65 @@ export function makeLivePath({
   read = readLoginShellPath,
 }: ShellHost & { readonly read?: typeof readLoginShellPath }): LivePath {
   const log = (line: string) => write(`shell-env: ${line}`)
-  let reading = false
-  let again = false
   let added = false
-  const refresh = (): void => {
-    if (platform === "win32") return
-    if (reading) {
-      again = true
-      return
-    }
-    reading = true
-    void read({ platform, env })
-      .then((login) => {
+  /** The read running, by what its askers wait for, if one is. */
+  let running: Answer | undefined
+  /** The read asked for while one runs, which starts when it ends, if one was. */
+  let queued: Answer | undefined
+
+  /** One read: adds the folders it found to the end of `env`'s PATH, or keeps PATH and says why. */
+  const readOnce = (): Promise<Option.Option<PathNotRead>> =>
+    read({ platform, env }).then(
+      (login) => {
         const appended = appendPathEntries(
           env.PATH ?? "",
           login.path.split(nodePath.delimiter),
           nodePath.delimiter,
         )
-        if (appended.added.length === 0) return
-        env.PATH = appended.path
-        added = true
-        log(`Added to PATH from ${login.shell}: ${appended.added.join(", ")}`)
-      })
-      .catch((error: unknown) => log(`PATH was not read again: ${errorMessage(error)}`))
-      .finally(() => {
-        reading = false
-        if (!again) return
-        again = false
-        refresh()
-      })
+        if (appended.added.length > 0) {
+          env.PATH = appended.path
+          added = true
+          log(`Added to PATH from ${login.shell}: ${appended.added.join(", ")}`)
+        }
+        return Option.none()
+      },
+      (error: unknown) => {
+        log(`PATH was not read again: ${errorMessage(error)}`)
+        return Option.some({
+          message: `Runbooks couldn't read PATH again from your login shell: ${errorMessage(error)}`,
+        })
+      },
+    )
+
+  /** Runs the read `answer`'s askers wait for, then the one queued during it, if one was. */
+  const start = (answer: Answer): void => {
+    running = answer
+    // readOnce never rejects: a failed read is an answer.
+    void readOnce().then((notRead) => {
+      Deferred.doneUnsafe(answer, Effect.succeed(notRead))
+      running = queued
+      queued = undefined
+      if (running !== undefined) start(running)
+    })
   }
+
+  /** What an ask waits for: the read queued after the one running, or else one it starts. */
+  const ask = (): Answer => {
+    if (running === undefined) {
+      const answer: Answer = Deferred.makeUnsafe()
+      start(answer)
+      return answer
+    }
+    queued ??= Deferred.makeUnsafe()
+    return queued
+  }
+
   return {
-    refresh,
+    refresh: () => {
+      if (platform !== "win32") ask()
+    },
+    freshPath:
+      platform === "win32" ? Effect.succeedNone : Effect.suspend(() => Deferred.await(ask())),
     runEnvironment: Effect.sync(() => (added ? { PATH: env.PATH } : {})),
   }
 }
