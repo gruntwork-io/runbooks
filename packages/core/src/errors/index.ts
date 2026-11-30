@@ -45,46 +45,6 @@ export class PathValidationError extends Data.TaggedError("PathValidationError")
   readonly message: string
 }> {}
 
-// AWS
-export class AwsAuthError extends Data.TaggedError("AwsAuthError")<{
-  readonly message: string
-  readonly cause?: unknown
-  /** AWS gave no answer about the credentials (no network, DNS, a 5xx). */
-  readonly unreachable?: boolean
-}> {}
-
-export class AwsConfigError extends Data.TaggedError("AwsConfigError")<{
-  readonly message: string
-}> {}
-
-export class AwsSsoError extends Data.TaggedError("AwsSsoError")<{
-  readonly message: string
-  readonly cause?: unknown
-}> {}
-
-// Google Cloud
-export class GoogleAuthError extends Data.TaggedError("GoogleAuthError")<{
-  readonly message: string
-  readonly cause?: unknown
-}> {}
-
-export class GoogleConfigError extends Data.TaggedError("GoogleConfigError")<{
-  readonly message: string
-}> {}
-
-export class GoogleOAuthError extends Data.TaggedError("GoogleOAuthError")<{
-  readonly message: string
-  readonly cause?: unknown
-}> {}
-
-// Azure
-export class AzureAuthError extends Data.TaggedError("AzureAuthError")<{
-  readonly message: string
-  readonly cliMissing?: boolean | undefined
-  readonly command?: string | undefined
-  readonly cause?: unknown
-}> {}
-
 /**
  * Transport-failure classification for VCS API errors, set by
  * classifyTlsError (src/domain/tls/system-ca.ts). Present only
@@ -182,26 +142,6 @@ export class WasmError extends Data.TaggedError("WasmError")<{
 }> {}
 
 // Session
-export class SessionError extends Data.TaggedError("SessionError")<{
-  readonly message: string
-}> {}
-
-export class SessionNotFoundError extends Data.TaggedError("SessionNotFoundError")<{}> {}
-
-/** A session can't be deleted. `message` says why, in words fit to show the user. */
-export class SessionDeleteError extends Data.TaggedError("SessionDeleteError")<{
-  readonly message: string
-}> {}
-
-/** A session can't take the name it was asked to. `message` says why, in words fit to show the user. */
-export class SessionNameError extends Data.TaggedError("SessionNameError")<{
-  readonly message: string
-}> {}
-
-/** A block reported an event that can't go in the session's history. `message` says why. */
-export class SessionEventError extends Data.TaggedError("SessionEventError")<{
-  readonly message: string
-}> {}
 
 /** The sessions database could not be opened, or refused a read or write. `action` says which. */
 export class SessionDatabaseError extends Data.TaggedError("SessionDatabaseError")<{
@@ -209,45 +149,11 @@ export class SessionDatabaseError extends Data.TaggedError("SessionDatabaseError
   readonly cause: unknown
 }> {}
 
-/** The session has no credential it may send to the requested host. */
-export class MissingSessionCredentialError extends Data.TaggedError(
-  "MissingSessionCredentialError",
-)<{
-  readonly message: string
-}> {}
-
 // TLS
 /** The child process that reads the OS trust store exited non-zero or printed something other than a JSON array of PEMs. */
 export class SystemCaReadError extends Data.TaggedError("SystemCaReadError")<{
   readonly message: string
   readonly cause?: unknown
-}> {}
-
-// Execution
-export class ExecTimeoutError extends Data.TaggedError("ExecTimeoutError")<{
-  readonly timeoutMs: number
-}> {}
-
-/** A run's env overrides named vars no auth block passes (see domain/exec/authEnv.ts). */
-export class ExecEnvOverrideError extends Data.TaggedError("ExecEnvOverrideError")<{
-  readonly names: readonly string[]
-  readonly message: string
-}> {}
-
-/** PATH couldn't be read again from where the app first got it. `message` says why, in words fit to show the user. */
-export class PathRefreshError extends Data.TaggedError("PathRefreshError")<{
-  readonly message: string
-}> {}
-
-// Registry
-export class ExecutableNotFoundError extends Data.TaggedError("ExecutableNotFoundError")<{
-  readonly id: string
-}> {}
-
-/** The script file's content is not the content the user reviewed before reloading it. */
-export class ScriptReloadConflictError extends Data.TaggedError("ScriptReloadConflictError")<{
-  readonly path: string
-  readonly message: string
 }> {}
 
 // Remote source

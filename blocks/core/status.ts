@@ -49,5 +49,3 @@ export const BlockStatus = Schema.Union([
   Schema.TaggedStruct("Misconfigured", {}),
 ])
 export type BlockStatus = typeof BlockStatus.Type
-
-export type BlockStatusTag = BlockStatus["_tag"]

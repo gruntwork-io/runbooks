@@ -4,7 +4,6 @@ import { spawnSync } from "node:child_process"
 import * as nodeFs from "node:fs"
 import * as nodePath from "node:path"
 import * as os from "node:os"
-import { inspect } from "node:util"
 import {
   detectInterpreter,
   isBashInterpreter,
@@ -14,15 +13,7 @@ import {
   wrapBashScript,
   parseEnvCapture,
   parseEnvCaptureContent,
-  parseBlockOutputs,
-  parseBlockOutputsContent,
-  captureFilesFromDir,
 } from "@runbooks/core/domain/exec/script"
-import {
-  encodeOutputs,
-  isSensitiveOutput,
-  revealOutput,
-} from "@runbooks/core/domain/exec/outputValues"
 import { LOG_CHANNELS, logChannelFiles } from "@runbooks/core/domain/exec/logChannels"
 import { makeTestFileSystem } from "@runbooks/core/test-utils/TestFileSystem"
 import type { FileSystem } from "@runbooks/core/services/FileSystem"
@@ -268,184 +259,6 @@ describe("parseEnvCaptureContent", () => {
 
   it("returns undefined for an empty capture", () => {
     expect(parseEnvCaptureContent("")).toBeUndefined()
-  })
-})
-
-// ---------------------------------------------------------------------------
-// parseBlockOutputs
-// ---------------------------------------------------------------------------
-
-describe("parseBlockOutputs", () => {
-  it("parses key=value pairs", async () => {
-    const result = await runFs(parseBlockOutputs("/output.txt"), {
-      "/output.txt": "CLUSTER_NAME=my-cluster\nREGION=us-east-1\n",
-    })
-    expect(result).toEqual({
-      CLUSTER_NAME: "my-cluster",
-      REGION: "us-east-1",
-    })
-  })
-
-  it("preserves leading whitespace in values (trailing stripped by line trim)", async () => {
-    const result = await runFs(parseBlockOutputs("/output.txt"), {
-      "/output.txt": "MSG= hello world \n",
-    })
-    // The line is trimmed before parsing, so trailing space is removed
-    expect(result.MSG).toBe(" hello world")
-  })
-
-  it("skips invalid keys", async () => {
-    const result = await runFs(parseBlockOutputs("/output.txt"), {
-      "/output.txt": "VALID=yes\n123INVALID=no\n-bad=no\n",
-    })
-    expect(result).toEqual({ VALID: "yes" })
-  })
-
-  it("skips lines without equals sign", async () => {
-    const result = await runFs(parseBlockOutputs("/output.txt"), {
-      "/output.txt": "GOOD=val\nno-equals-here\n",
-    })
-    expect(result).toEqual({ GOOD: "val" })
-  })
-
-  it("returns empty object for missing file", async () => {
-    const result = await runFs(parseBlockOutputs("/nonexistent"), {})
-    expect(result).toEqual({})
-  })
-
-  it("returns empty object for empty file", async () => {
-    const result = await runFs(parseBlockOutputs("/output.txt"), { "/output.txt": "" })
-    expect(result).toEqual({})
-  })
-
-  it("handles values containing equals signs", async () => {
-    const result = await runFs(parseBlockOutputs("/output.txt"), {
-      "/output.txt": "CONFIG=key=value=extra\n",
-    })
-    expect(result.CONFIG).toBe("key=value=extra")
-  })
-
-  it("accepts underscore-prefixed keys", async () => {
-    const result = await runFs(parseBlockOutputs("/output.txt"), {
-      "/output.txt": "_PRIVATE=yes\n__DOUBLE=also\n",
-    })
-    expect(result).toEqual({ _PRIVATE: "yes", __DOUBLE: "also" })
-  })
-
-  it("wraps a value the sensitive: prefix marks", async () => {
-    const result = await runFs(parseBlockOutputs("/output.txt"), {
-      "/output.txt": "AWS_REGION=us-west-2\nsensitive:AWS_SECRET_ACCESS_KEY=abc/123\n",
-    })
-    expect(encodeOutputs(result)).toEqual({
-      AWS_REGION: { value: "us-west-2", sensitive: false },
-      AWS_SECRET_ACCESS_KEY: { value: "abc/123", sensitive: true },
-    })
-  })
-})
-
-describe("parseBlockOutputsContent", () => {
-  it("keeps value whitespace and skips invalid or empty keys", () => {
-    expect(parseBlockOutputsContent("MSG= hi\n=no-key\nbad-key=x\nOK=1\n")).toEqual({
-      MSG: " hi",
-      OK: "1",
-    })
-  })
-
-  describe("sensitive: prefix", () => {
-    // toEqual can't see inside a Redacted, so compare each output's real
-    // value and whether it's sensitive
-    const parse = (content: string) => encodeOutputs(parseBlockOutputsContent(content))
-
-    it("stores the value under the plain key, wrapped as sensitive", () => {
-      const outputs = parseBlockOutputsContent("sensitive:TOKEN=s3cr3t\nUSER=alice\n")
-      expect(Object.keys(outputs)).toEqual(["TOKEN", "USER"])
-      expect(isSensitiveOutput(outputs.TOKEN!)).toBe(true)
-      expect(revealOutput(outputs.TOKEN)).toBe("s3cr3t")
-      expect(outputs.USER).toBe("alice")
-    })
-
-    it("never shows the value when the parsed outputs are printed", () => {
-      const outputs = parseBlockOutputsContent("sensitive:TOKEN=s3cr3t\nUSER=alice\n")
-      const seen: unknown = outputs.TOKEN
-      expect(String(seen)).toBe("<redacted>")
-      expect(JSON.stringify(outputs)).toBe('{"TOKEN":"<redacted>","USER":"alice"}')
-      expect(inspect(outputs)).not.toContain("s3cr3t")
-    })
-
-    it("trims whitespace between the prefix and the key", () => {
-      expect(parse("sensitive: TOKEN =s3cr3t\n")).toEqual({
-        TOKEN: { value: "s3cr3t", sensitive: true },
-      })
-    })
-
-    it("keeps the value's leading whitespace, as for a plain key", () => {
-      expect(parse("sensitive:TOKEN= s3cr3t\n")).toEqual({
-        TOKEN: { value: " s3cr3t", sensitive: true },
-      })
-    })
-
-    it("skips an invalid or empty key after the prefix", () => {
-      expect(
-        parseBlockOutputsContent("sensitive:bad-key=x\nsensitive:=y\nsensitive:1ABC=z\n"),
-      ).toEqual({})
-    })
-
-    it("recognises only the exact lowercase prefix", () => {
-      expect(parseBlockOutputsContent("SENSITIVE:K=v\nSensitive:J=w\n")).toEqual({})
-    })
-
-    it("doesn't treat sensitive: inside a value as a marker", () => {
-      expect(parse("NOTE=sensitive:TOKEN=x\n")).toEqual({
-        NOTE: { value: "sensitive:TOKEN=x", sensitive: false },
-      })
-    })
-
-    it("keeps a key sensitive when a later plain line rewrites it", () => {
-      expect(parse("sensitive:T=a\nT=b\n")).toEqual({ T: { value: "b", sensitive: true } })
-    })
-
-    it("marks a key sensitive when a later line adds the prefix", () => {
-      expect(parse("T=a\nsensitive:T=b\n")).toEqual({ T: { value: "b", sensitive: true } })
-    })
-  })
-})
-
-// ---------------------------------------------------------------------------
-// captureFilesFromDir
-// ---------------------------------------------------------------------------
-
-describe("captureFilesFromDir", () => {
-  it("copies files and returns metadata", async () => {
-    const files: Record<string, string> = {
-      "/src/file1.txt": "hello",
-      "/src/file2.json": '{"a":1}',
-    }
-    const result = await runFs(captureFilesFromDir("/src", "/dest"), files)
-    expect(result).toHaveLength(2)
-    expect(result.map((f) => f.path).sort()).toEqual(["file1.txt", "file2.json"])
-    // Files should be copied to dest
-    expect(files["/dest/file1.txt"]).toBe("hello")
-    expect(files["/dest/file2.json"]).toBe('{"a":1}')
-  })
-
-  it("returns empty array for empty source directory", async () => {
-    // No files under /src/
-    const result = await runFs(captureFilesFromDir("/src", "/dest"), {})
-    expect(result).toEqual([])
-  })
-
-  it("handles nested directories", async () => {
-    const files: Record<string, string> = {
-      "/src/sub/deep/file.txt": "nested",
-    }
-    const result = await runFs(captureFilesFromDir("/src", "/dest"), files)
-    expect(result).toHaveLength(1)
-    expect(result[0]!.path).toBe("sub/deep/file.txt")
-  })
-
-  it("reports file sizes", async () => {
-    const result = await runFs(captureFilesFromDir("/src", "/dest"), { "/src/file.txt": "12345" })
-    expect(result[0]!.size).toBe(5)
   })
 })
 
