@@ -183,8 +183,11 @@ describe("the app's git provider", () => {
     expect(error.message).toBe(
       "GitLab at https://gitlab.com: refused by]52;c;ZmFrZS1jbGlwLTAwMDE= [31mred[0m2J done",
     )
-    // A token split by a control, a space, a line break or a zero-width space is still the token.
-    for (const separator of ["\u0007", " ", "\n", "\u200b"]) {
+    // A token split by a control, a space, a line break, a zero-width space, a
+    // default-ignorable character a font draws as nothing (the combining
+    // grapheme joiner, the Hangul filler) or the blank Braille pattern is
+    // still the token.
+    for (const separator of ["\u0007", " ", "\n", "\u200b", "\u034f", "\u3164", "\u2800"]) {
       const split = Option.getOrThrow(
         await signInError(
           await opened({
