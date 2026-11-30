@@ -117,7 +117,7 @@ Its run gets these variables, for the provider the block signed in to:
 | GitLab | `GITLAB_USER` | The account the token belongs to |
 | GitLab | `GITLAB_HOST` | The instance's host, such as `gitlab.example.com`, as glab reads it. For an instance reached over `http://`, its URL |
 
-A block that doesn't name it gets none of these, nor `GH_TOKEN` or the other token variables, even from the environment Runbooks started in, so a script can't pick up a token by accident. Its run button waits until the GitAuth block is signed in.
+A block that doesn't name it gets none of these, nor `GH_TOKEN` or the other token variables, even from the environment Runbooks started in. Runbooks removes only these variables, and no files, so `gh` and `glab` in a script still find their own logins, and a `GH_CONFIG_DIR` the environment sets stays. Its run button waits until the GitAuth block is signed in.
 
 A [GitClone](/authoring/blocks/gitclone/) or [GitPullRequest](/authoring/blocks/gitpullrequest/) block that names it in `gitAuthId` gets its token, with its provider and host: GitClone for the git commands it runs, GitPullRequest for its push and its request. Each sends the token only to the host it signed in to.
 

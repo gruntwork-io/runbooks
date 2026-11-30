@@ -387,7 +387,7 @@ Name a sign-in block in `envFrom` to give a script its credentials:
 <Command id="list-buckets" envFrom="aws" command="aws s3 ls" />
 ```
 
-Runbooks reads the credentials when the run starts. A script whose block names no sign-in block gets none: Runbooks removes the variables the sign-in blocks give, such as `AWS_ACCESS_KEY_ID` and `GITHUB_TOKEN`, from the environment it started with, even when you set them in the terminal that started it. A sign-in block can still find a login there and pass it on.
+Runbooks reads the credentials when the run starts. A script whose block names no sign-in block gets none of their variables: Runbooks removes the variables the sign-in blocks give, such as `AWS_ACCESS_KEY_ID` and `GITHUB_TOKEN`, from the environment it started with, even when you set them in the terminal that started it. A sign-in block can still find a login there and pass it on. Runbooks removes only those variables, and no files, so an `AWS_PROFILE` the terminal set stays, and `aws`, `gh`, `gcloud` and `az` still find their own logins. See [Credentials reach only the blocks that name them](/authoring/migrating/#credentials-reach-only-the-blocks-that-name-them).
 
 `awsAuthId`, `googleAuthId`, `azureAuthId`, `gitAuthId` and `githubAuthId` still work: each is read as one more `envFrom` source, with a warning that names the `envFrom` to write. See [Deprecated props](/authoring/blocks/command/#deprecated-props) and [Migrating](/authoring/migrating/).
 
