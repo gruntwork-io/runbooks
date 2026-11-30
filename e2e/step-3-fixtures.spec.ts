@@ -434,9 +434,15 @@ async function take(page: Page, step: Step) {
       }
       if (kind !== "task" && kind !== "form") break
       await frame.getByRole("button", { name: action, exact: true }).click()
-      await expect(frame.locator(".block-status")).toHaveText(
-        step.expect === "success" ? "Done" : /^Failed: /,
-      )
+      // By its status, not its words: a task may say its own (`DocumentBlock.messages`).
+      if (step.expect === "success") {
+        await expect(frame).toHaveAttribute("data-status", "Done")
+        await expect(frame).toHaveAttribute("data-outcome", "success")
+      } else {
+        await expect(frame).toHaveAttribute("data-status", "Failed")
+        // Its script failed: it was not stopped, which the window says in its own words.
+        await expect(frame.locator(".block-status")).not.toHaveText(/^(Cancelled|Timed out after )/)
+      }
       return
     }
   }

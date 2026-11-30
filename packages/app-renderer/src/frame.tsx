@@ -23,7 +23,10 @@
  * - its status, as the engine has it (`following.ts`), and what it waits
  *   for: each block it waits for is a link that scrolls to that block's
  *   frame, when the page draws one. A task that runs is "Running", or what
- *   its block calls a run going (`BlockView.labels`);
+ *   its block calls a run going (`BlockView.labels`). A task that names
+ *   its messages (`DocumentBlock.messages`) says the one for its status in
+ *   their place, filled when it reads a value (`SessionView.shown`), as
+ *   today's Command and Check say theirs (`messageOf`);
  * - folding: a task or credential block that asks to (`autoCollapse`)
  *   folds to its header each time it is done, and opens when the person
  *   opens it. A form never folds, nor a display block, which is never done;
@@ -140,6 +143,7 @@ type Blocker = Extract<BlockStatus, { readonly _tag: "Blocked" }>["by"][number]
 type Capability = Extract<Blocker, { readonly _tag: "WaitingFor" }>["capability"]
 type Failure = Extract<BlockStatus, { readonly _tag: "Failed" }>["error"]
 type TaskLabels = NonNullable<BlockView["labels"]>
+type TaskMessages = NonNullable<Configured["messages"]>
 
 /**
  * The view map, by registry block. A view draws from the props the
@@ -443,7 +447,12 @@ export function BlockFrame({
           ) : (
             <>
               {status === undefined || instructed || nested || drawsState ? null : (
-                <Status status={status} onPage={onPage} running={runWords(view).running} />
+                <Status
+                  status={status}
+                  onPage={onPage}
+                  running={runWords(view).running}
+                  message={messageOf(block, status, runbook, session)}
+                />
               )}
               {said === undefined ? null : <p className="block-said">{said}</p>}
               {instructed ? (
@@ -568,16 +577,72 @@ function StepMark({ done }: { readonly done: boolean }) {
   )
 }
 
-/** A block's status, in words. */
+/**
+ * The prop that holds a task's own words for `status`, of its `messages`
+ * (`TaskMessages` in the block contract): while it runs, once done with a
+ * pass or a warning, and once what it ran failed by its exit code. None
+ * for any other status: a cancel, a time limit or a failure before the
+ * script ran says what happened in the frame's words.
+ */
+function messagePropFor(messages: TaskMessages, status: BlockStatus): string | undefined {
+  switch (status._tag) {
+    case "Running":
+      return messages.running
+    case "Done":
+      return status.outcome === "success" ? messages.success : messages.warning
+    case "Failed":
+      return status.error._tag === "TaskFailed" && status.error.exitCode !== undefined
+        ? messages.failure
+        : undefined
+    case "Idle":
+    case "Blocked":
+    case "NeedsInput":
+    case "Misconfigured":
+      return undefined
+    default: {
+      const unhandled: never = status
+      throw new Error(`The frame has no message for the status ${JSON.stringify(unhandled)}.`)
+    }
+  }
+}
+
+/**
+ * The block's own words for `status` (`messagePropFor`), drawn from its
+ * markdown tree as the engine filled it, or as text where it sent none.
+ * Undefined for a block that names none for it, or whose text is empty.
+ */
+function messageOf(
+  block: Configured,
+  status: BlockStatus,
+  runbook: string,
+  session: string,
+): ReactNode | undefined {
+  const prop = block.messages === undefined ? undefined : messagePropFor(block.messages, status)
+  const { props } = block
+  if (prop === undefined || typeof props !== "object" || props === null) return undefined
+  const text = new Map(Object.entries(props)).get(prop)
+  if (typeof text !== "string" || text.trim() === "") return undefined
+  const tree = block.markdown?.[prop]
+  return tree === undefined ? (
+    text
+  ) : (
+    <InlineMarkdown tree={tree} runbook={runbook} session={session} />
+  )
+}
+
+/** A block's status, in words: the frame's, or the block's own message for it (`messageOf`). */
 function Status({
   status,
   onPage,
   running,
+  message,
 }: {
   readonly status: BlockStatus
   readonly onPage: ReadonlySet<string>
   /** What it says while the block runs (`runWords`). */
   readonly running: string
+  /** The block's own words for its status, drawn: none says the frame's. */
+  readonly message: ReactNode | undefined
 }) {
   switch (status._tag) {
     case "Idle":
@@ -590,15 +655,15 @@ function Status({
         <p className="block-status">{`Needs input: ${status.fields.map(fieldLabel).join(", ")}`}</p>
       )
     case "Running":
-      return <p className="block-status">{running}</p>
+      return <p className="block-status">{message ?? running}</p>
     case "Done":
       return (
         <p className="block-status">
-          {status.outcome === "success" ? "Done" : "Done, with warnings"}
+          {message ?? (status.outcome === "success" ? "Done" : "Done, with warnings")}
         </p>
       )
     case "Failed":
-      return <p className="block-status">{failure(status.error)}</p>
+      return <p className="block-status">{message ?? failure(status.error)}</p>
     case "Misconfigured":
       return <p className="block-status">Its configuration has errors, so it doesn't run.</p>
     default: {

@@ -3,7 +3,8 @@
  * (blocks/command/testdata) opened in place and trusted through the trust
  * prompt, then run in the window as its runbook_test.yml runs it, block by
  * block: each block's status, log and outputs as the window shows them, and
- * what its script left on disk. The stop runbook's test is
+ * what its script left on disk, and the messages runbook's words in the
+ * status line in place of the window's. The stop runbook's test is
  * packages/cli/src/main.test.ts's: it stops the run, here with Cancel.
  *
  * Runs against the build in app-out/: `just app-test-e2e` builds it first.
@@ -63,6 +64,36 @@ test.describe("Command in the window", () => {
     await expect(fails.getByLabel("Outputs")).toHaveCount(0)
     // A failed block can run again.
     await expect(fails.getByRole("button", { name: "Run" })).toBeVisible()
+  })
+
+  test("says messages' own words in the status line: successMessage and failMessage, filled from the form, which they don't wait for", async ({
+    launch,
+  }) => {
+    const { page } = await launch({ args: [testdata("messages")] })
+    const who = page.locator("#runbook-block-who")
+    const greet = page.locator("#runbook-block-greet")
+    const fails = page.locator("#runbook-block-fails")
+    await trust(page)
+
+    // The messages read Name and Token, which have no value yet: neither block waits.
+    await expect(greet.locator(".block-status")).toHaveText("Ready")
+    await expect(fails.locator(".block-status")).toHaveText("Ready")
+
+    await who.getByRole("textbox", { name: "Name" }).fill("Ada")
+    await who.getByRole("textbox", { name: "Token" }).fill("tok-FAKE-e2e-77")
+    await who.getByRole("button", { name: "Submit", exact: true }).click()
+
+    await greet.getByRole("button", { name: "Run" }).click()
+    await expect(greet).toHaveAttribute("data-status", "Done")
+    // In place of "Done": its markdown drawn, and the sensitive token redacted.
+    await expect(greet.locator(".block-status")).toHaveText("Greeted Ada with <redacted>")
+    await expect(greet.locator(".block-status strong")).toHaveText("Ada")
+    await expect(page.getByText("tok-FAKE-e2e-77")).toHaveCount(0)
+
+    await fails.getByRole("button", { name: "Run" }).click()
+    await expect(fails).toHaveAttribute("data-status", "Failed")
+    // In place of "Failed: The script exited with code 1."
+    await expect(fails.locator(".block-status")).toHaveText("Could not greet Ada: read the log")
   })
 
   test("stops a running Command with Cancel: it says it was cancelled, and none of its processes outlives it", async ({

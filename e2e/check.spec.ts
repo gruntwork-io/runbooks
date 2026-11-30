@@ -15,7 +15,7 @@ const testdata = (name: string) =>
   path.join(import.meta.dirname, "..", "blocks", "check", "testdata", name)
 
 test.describe("Check in the window", () => {
-  test("runs end-to-end's checks with Check: a pass, a warning that gives its output, and a fail", async ({
+  test("runs end-to-end's checks with Check: a pass, a warning that gives its output and says its warnMessage, and a fail", async ({
     launch,
   }) => {
     const { page } = await launch({ args: [testdata("end-to-end")] })
@@ -37,7 +37,9 @@ test.describe("Check in the window", () => {
     await expect(tools.getByLabel("Outputs").locator("dd")).toHaveText(["bash"])
 
     await disk.getByRole("button", { name: "Check", exact: true }).click()
-    await expect(disk.locator(".block-status")).toHaveText("Done, with warnings")
+    await expect(disk).toHaveAttribute("data-outcome", "warning")
+    // Its warnMessage, in place of "Done, with warnings".
+    await expect(disk.locator(".block-status")).toHaveText("Low on disk space")
     // The log_warn line, then why a warning still gives its outputs.
     await expect(disk.getByLabel("Log")).toHaveText(
       /^\[[\dTZ:-]+\] \[WARN\] +less than 5GB free\nThe script exited with code 2, a warning: its outputs are kept, and the blocks after it can run\.\n$/,
