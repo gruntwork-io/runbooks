@@ -21,9 +21,14 @@
  * - Either way, a repository with no commits fails the run, and a folder
  *   the run made is removed unless the run ends well: a failed, cancelled
  *   or timed-out clone leaves nothing to replace.
+ * - A resumed session checks that the repository a done run made or took
+ *   is still a checkout there (`checkResumed`), with the git a local
+ *   checkout's run starts.
  */
 import { Effect, Option, Redacted, Ref, Stream } from "effect"
 import {
+  type Gone,
+  type ResumedRun,
   type RunEnv,
   type TaskEvent,
   TaskFailed,
@@ -512,6 +517,52 @@ const checkout = (
       ])
     }),
   )
+
+/** Today's heading for a repository gone from disk (web/src/components/mdx/GitClone/GitClone.tsx). */
+const GONE_HEADING = "This block's repository is gone"
+
+/**
+ * Whether the repository a done run made or took is still there, as a
+ * resumed session asks (`TaskBlock.checkResumed`), as today's block checks
+ * a restored one (useGitClone.ts). It is gone when there is no folder
+ * there, a file is, git finds no repository in it, or git finds it inside
+ * another checkout: it is no longer the checkout the run registered. Each
+ * says why, in today's words. The check can't tell, and so keeps the run,
+ * when git can't be run, is older than a local checkout needs, or can't
+ * read the folder's config, or the folder can't be read. Its git runs as a
+ * local checkout's run does (`checkout`).
+ */
+export const checkResumed = (
+  resumed: ResumedRun,
+): Effect.Effect<Option.Option<Gone>, never, FileSystem | ProcessSpawner> =>
+  Effect.gen(function* () {
+    if (Option.isNone(resumed.repository)) return Option.none()
+    const folder = resumed.repository.value.path
+    const gone = (why: string) =>
+      Option.some({
+        heading: GONE_HEADING,
+        message: `The repository at ${folder} is gone: ${why}. Clone it again, or select another checkout.`,
+      })
+    const fs = yield* FileSystem
+    const found = yield* fs.stat(folder).pipe(
+      Effect.map((stat) => (stat.isDirectory ? "folder" : "file")),
+      Effect.catchTag("FileNotFoundError", () => Effect.succeed("nothing" as const)),
+    )
+    if (found === "nothing") return gone("there is no folder there")
+    if (found === "file") return gone("it is a file, not a folder")
+    const inherited = gitVariables(resumed.env)
+    // Before any git looks at the folder, as for a local checkout's run.
+    yield* requireSafeGit(gitSpawnEnv(inherited))
+    const env = yield* gitSpawnEnvIn(folder, inherited)
+    const { exitCode, stdout } = yield* gitQuery(
+      ["-C", folder, "rev-parse", "--show-toplevel"],
+      env,
+    )
+    const top = exitCode === 0 ? stdout.find((l) => l !== "") : undefined
+    if (top === undefined) return gone("git finds no repository there")
+    const [real, realTop] = yield* Effect.all([fs.realpath(folder), fs.realpath(top)])
+    return realTop === real ? Option.none() : gone(`git finds it inside the checkout at ${top}`)
+  }).pipe(Effect.orElseSucceed(() => Option.none()))
 
 /** A clone, or a local checkout, as the form's source says. */
 export const runGitClone = (

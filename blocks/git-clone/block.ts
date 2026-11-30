@@ -26,6 +26,9 @@
  *   from, and `org_id` and `repo_id`, which no run can look up yet.
  * - A repository with no commits fails the run: no output, no repository,
  *   and nothing left in the working folder.
+ * - A resumed session checks that a done block's repository is still a
+ *   checkout there (`checkResumed`): one that is gone starts the block
+ *   over, and the block says so, as today's does.
  */
 import { Effect, Schema } from "effect"
 import {
@@ -43,7 +46,7 @@ import { gitFolderPart } from "@runbooks/core/domain/git/git-folder"
 import { gitRemoteOwnerRepo } from "@runbooks/core/domain/git/remote-url"
 import { shellQuote } from "@runbooks/core/domain/exec/blockEnv"
 import { FIELD, SOURCES, type Source, sourceOf, textOf } from "./fields.ts"
-import { OUTPUTS, runGitClone } from "./run.ts"
+import { checkResumed, OUTPUTS, runGitClone } from "./run.ts"
 
 /** The folded section a clone's optional settings are in, as today's form folds them. */
 const SETTINGS = "Additional Settings"
@@ -322,6 +325,8 @@ export const gitClone = defineTask({
   paths: (_p, values) => ({ clone: folderOf(values) }),
   repository: "clone",
   run: (_p, input) => runGitClone(input),
+  // A resumed session's: is its repository still there, as today's checks a restored one.
+  checkResumed: (_p, resumed) => checkResumed(resumed),
   instruction: instructionOf,
   // Today's words on each source: Clone and Cloning, or Use This Repo and Selecting. The frame's
   // status line has no ellipsis, as Check's "Checking" has none.
