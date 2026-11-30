@@ -204,9 +204,11 @@ function PaletteBody({ commands }: { readonly commands: WindowCommands }) {
           trailing:
             command.current === true ? (
               <Current />
-            ) : command.shortcut === undefined ? undefined : (
+            ) : command.shortcut !== undefined ? (
               <CommandShortcut>{command.shortcut}</CommandShortcut>
-            ),
+            ) : command.hint !== undefined ? (
+              <span className="ml-auto text-xs text-muted-foreground">{command.hint}</span>
+            ) : undefined,
           disabled: command.disabled === true,
           select: () => closeThen(command.run),
         }

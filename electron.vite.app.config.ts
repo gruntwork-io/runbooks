@@ -15,7 +15,10 @@ import { reactWithCompiler } from "./scripts/vite-react.ts"
 const ROOT = import.meta.dirname
 const OUT = path.join(ROOT, "app-out")
 
-/** The repository's version, which main is built with: unpackaged, Electron reports its own. */
+/**
+ * The repository's version, which main and the page are built with:
+ * unpackaged, Electron reports its own.
+ */
 function appVersion(): string {
   const manifest: unknown = JSON.parse(readFileSync(path.join(ROOT, "package.json"), "utf8"))
   const version =
@@ -84,6 +87,8 @@ export default defineConfig({
     // resolves those in a build by itself; Vite's dev server only with this.
     resolve: { tsconfigPaths: true },
     plugins: [reactWithCompiler(), tailwindcss(), devServerNonce],
+    // The palette's version row (packages/app-renderer/src/main.tsx).
+    define: { __RUNBOOKS_VERSION__: JSON.stringify(appVersion()) },
     build: {
       outDir: path.join(OUT, "renderer"),
       rolldownOptions: {

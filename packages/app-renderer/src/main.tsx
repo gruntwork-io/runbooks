@@ -4,7 +4,8 @@
  * window's commands (`palette/windowCommands.ts`), which the application
  * menu runs by id. The page's two dialogs of the app's settings, Custom
  * CA Certificate and AI Agent Access, show over the window, and their
- * commands come last, in the order the Header menu lists them.
+ * commands come last, in the order the Header menu lists them, with the
+ * palette's version row.
  */
 import { Effect, Scope } from "effect"
 import { StrictMode } from "react"
@@ -16,7 +17,11 @@ import { makeEngineClient } from "./engine.ts"
 import { COMMAND_SOURCES } from "./palette/commands.ts"
 import { makeWindowCommands } from "./palette/windowCommands.ts"
 import { DARK_QUERY, followTheme } from "./system/colorScheme.ts"
+import { versionCommands } from "./system/commands.ts"
 import { CustomCaDialog, customCaCommands, makeDialogOpener } from "./system/customCaDialog.tsx"
+
+/** The app's version, which the page is built with (electron.vite.app.config.ts), as main is. */
+declare const __RUNBOOKS_VERSION__: string
 
 /**
  * How long the window waits for its first theme before it renders anyway,
@@ -42,6 +47,7 @@ const commands = makeWindowCommands(client, [
   ...COMMAND_SOURCES,
   customCaCommands(customCa),
   agentAccessCommands(agentAccess),
+  versionCommands(__RUNBOOKS_VERSION__),
 ])
 
 let rendered = false

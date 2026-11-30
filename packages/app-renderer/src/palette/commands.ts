@@ -84,6 +84,8 @@ export interface Action extends Listed {
   readonly shortcut?: string
   /** The choice in force, of a set of them, as the theme is: the palette marks it. */
   readonly current?: boolean
+  /** What Enter does with it, as "Copy", which the palette's row ends with when it has no shortcut. */
+  readonly hint?: string
   readonly disabled?: boolean
   /** The menus run it, and the palette doesn't list it. */
   readonly unlisted?: boolean
