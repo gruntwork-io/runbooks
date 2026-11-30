@@ -23,6 +23,8 @@
  * - Maximize logs: the same log and search in a dialog over the page
  *   (`maximized.tsx`), until Minimize logs, Escape or a click outside it.
  *   Escape closes an open search first.
+ * - Wrap long lines, or not, as today's default, and Copy logs: the log as
+ *   plain text, without its escape sequences (`copyButton.tsx`).
  * - Download Logs: the whole log as raw (`.log`) or structured (`.json`)
  *   lines, which Electron asks the person where to save (`download.ts`).
  *
@@ -34,7 +36,7 @@
  * log is the only element in a block labelled with the word.
  */
 import { Effect } from "effect"
-import { ChevronDown, Download, Maximize2, Search } from "lucide-react"
+import { ChevronDown, Download, Maximize2, Search, WrapText } from "lucide-react"
 import {
   type ReactNode,
   useContext,
@@ -53,6 +55,8 @@ import {
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from "@runbooks/ui/dropdown-menu"
+import { stripAnsi } from "./ansi.ts"
+import { CopyButton } from "./copyButton.tsx"
 import { download, type LogFormat, logFile, logFileName } from "./download.ts"
 import { atEnd, FIND_IGNORE, LogBody } from "./logBody.tsx"
 import {
@@ -154,8 +158,10 @@ export function LogView({
   const runLogs = useContext(RunLogContext)
   const [find, setFind] = useState<LogFind>(NO_SEARCH)
   const [maximized, setMaximized] = useState(false)
-  /** Why the last download saved nothing. */
-  const [unsaved, setUnsaved] = useState<string | undefined>(undefined)
+  // Default to no wrap, as today's: a long line scrolls rather than wraps.
+  const [wrap, setWrap] = useState(false)
+  /** Why the last download or copy did nothing. */
+  const [undone, setUndone] = useState<string | undefined>(undefined)
   // Bumping these focuses the search input, and scrolls the current match
   // into view, once the views have drawn the change that asked for it.
   const [focusRequest, setFocusRequest] = useState(0)
@@ -272,7 +278,7 @@ export function LogView({
         Effect.sync(() => {
           switch (got._tag) {
             case "Read":
-              setUnsaved(undefined)
+              setUndone(undefined)
               download(
                 logFile(got.page.lines, block, format),
                 logFileName(block, format, new Date()),
@@ -280,10 +286,10 @@ export function LogView({
               )
               return
             case "NoRun":
-              setUnsaved("The block has no run now, so there is no log to download.")
+              setUndone("The block has no run now, so there is no log to download.")
               return
             case "Failed":
-              setUnsaved(got.line)
+              setUndone(got.line)
               return
             default: {
               const unhandled: never = got
@@ -358,13 +364,24 @@ export function LogView({
         pressed={find.open}
         onClick={() => (find.open ? closeSearch(false) : openSearch())}
       />
+      <IconButton
+        label={wrap ? "Disable line wrap" : "Enable line wrap"}
+        Icon={WrapText}
+        pressed={wrap}
+        onClick={() => setWrap(!wrap)}
+      />
+      <CopyButton
+        label="Copy logs"
+        text={() => shown.lines.map((line) => stripAnsi(line.text)).join("\n")}
+        onFailed={setUndone}
+      />
       <DownloadMenu onSave={save} />
     </>
   )
 
   // A download that failed as the read did says nothing new.
   const notes: ReactNode = [
-    ...new Set([whole?._tag === "Failed" ? whole.line : undefined, unsaved]),
+    ...new Set([whole?._tag === "Failed" ? whole.line : undefined, undone]),
   ].map((line) =>
     line === undefined ? null : (
       <p key={line} className="block-log-part" {...FIND_IGNORE}>
@@ -380,6 +397,7 @@ export function LogView({
       followingRef={variant === "inline" ? inlineFollowing : maximizedFollowing}
       page={shown}
       running={running}
+      wrap={wrap}
       matches={matches}
       current={current}
       filtering={filtering}

@@ -453,6 +453,10 @@
   .block .block-log {
     @apply m-0 max-h-64 overflow-auto rounded-sm border border-border bg-gray-900 p-3 font-mono text-xs whitespace-pre-wrap text-gray-100;
   }
+  /* Long lines scroll unless the log wraps them (logs/logView.tsx), as today's. */
+  .block .block-log.block-log-nowrap {
+    @apply whitespace-pre;
+  }
   /* A run that wrote nothing has no box: today's says so in its closed "View Logs" row. */
   .block .block-log:empty {
     @apply hidden;

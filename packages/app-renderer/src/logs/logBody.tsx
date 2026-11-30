@@ -43,6 +43,7 @@ export function LogBody({
   followingRef,
   page,
   running,
+  wrap,
   matches,
   current,
   filtering,
@@ -55,6 +56,8 @@ export function LogBody({
   readonly page: LogPage
   /** Whether the run goes on, which counts new lines and keeps jumps instant. */
   readonly running: boolean
+  /** Whether long lines wrap; else they scroll, as today's default. */
+  readonly wrap: boolean
   /** The search's matches, in order, and the index of the current one. */
   readonly matches: ReadonlyArray<LogMatch>
   readonly current: number
@@ -76,7 +79,7 @@ export function LogBody({
   useLayoutEffect(() => {
     const el = bodyRef.current
     if (el !== null && followingRef.current) el.scrollTop = el.scrollHeight
-  }, [bodyRef, followingRef, page, filtering])
+  }, [bodyRef, followingRef, page, filtering, wrap])
 
   // Who painted this body's matches (`highlights.ts`).
   const [owner] = useState(() => ({}))
@@ -202,8 +205,11 @@ export function LogBody({
           ref={bodyRef}
           className={
             variant === "inline"
-              ? "block-log"
-              : "m-0 min-h-0 flex-1 overflow-auto bg-gray-900 p-3 font-mono text-xs whitespace-pre-wrap text-gray-100"
+              ? cn("block-log", !wrap && "block-log-nowrap")
+              : cn(
+                  "m-0 min-h-0 flex-1 overflow-auto bg-gray-900 p-3 font-mono text-xs text-gray-100",
+                  wrap ? "whitespace-pre-wrap" : "whitespace-pre",
+                )
           }
           role="region"
           aria-label="Log output"
