@@ -11,6 +11,7 @@ const Config = Schema.Struct({
   }),
 })
 const REPOSITORY = path.resolve(import.meta.dirname, "../../..")
+const WORKER = "/app/main/wasmWorker.js"
 const { build } = Schema.decodeUnknownSync(Config)(
   JSON.parse(readFileSync(path.join(REPOSITORY, "package.json"), "utf8")),
 )
@@ -26,7 +27,12 @@ const packagedAt = (file: string) => {
 
 describe("the boilerplate the app renders with", () => {
   it("is the repository's resources/bin and resources/wasm, unpackaged, and if they are missing the developer fetches them", () => {
-    const { cli, wasm } = appBoilerplate(path.join(REPOSITORY, "resources"), "darwin", false)
+    const { cli, wasm } = appBoilerplate(
+      path.join(REPOSITORY, "resources"),
+      "darwin",
+      false,
+      WORKER,
+    )
     expect(path.relative(REPOSITORY, cli.path)).toBe("resources/bin/boilerplate")
     expect(path.relative(REPOSITORY, wasm.folder)).toBe("resources/wasm")
     for (const { whenMissing } of [cli, wasm])
@@ -37,8 +43,13 @@ describe("the boilerplate the app renders with", () => {
   // repository's: the installed 0.31.0 has Contents/Resources/wasm beside
   // Contents/Resources/bin/boilerplate.
   it("is where electron-builder ships them in a packaged app, and if they are missing the person reinstalls Runbooks", () => {
-    const unpackaged = appBoilerplate(path.join(REPOSITORY, "resources"), "darwin", false)
-    const packaged = appBoilerplate("/Applications/Runbooks.app/Contents/Resources", "darwin", true)
+    const unpackaged = appBoilerplate(path.join(REPOSITORY, "resources"), "darwin", false, WORKER)
+    const packaged = appBoilerplate(
+      "/Applications/Runbooks.app/Contents/Resources",
+      "darwin",
+      true,
+      WORKER,
+    )
     expect(
       path.join(
         "/Applications/Runbooks.app/Contents/Resources",
@@ -58,8 +69,8 @@ describe("the boilerplate the app renders with", () => {
   })
 
   it("is boilerplate.exe on Windows", () => {
-    expect(path.basename(appBoilerplate("C:/Runbooks/resources", "win32", true).cli.path)).toBe(
-      "boilerplate.exe",
-    )
+    expect(
+      path.basename(appBoilerplate("C:/Runbooks/resources", "win32", true, WORKER).cli.path),
+    ).toBe("boilerplate.exe")
   })
 })

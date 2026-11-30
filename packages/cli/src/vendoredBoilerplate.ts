@@ -30,17 +30,23 @@ export function vendoredBoilerplate(
  * The vendored boilerplate WASM for a `runbooks` run as `execPath`, from the
  * CLI's release: the wasm folder beside the bin folder a compiled `runbooks`
  * is in, as resources/ holds both, or `repository`'s resources/wasm when Bun
- * runs main.ts.
+ * runs main.ts. Its worker's script (`worker`) is main.ts's to name.
  */
-export function vendoredWasm(execPath: string, repository: string): BoilerplateWasm {
+export function vendoredWasm(
+  execPath: string,
+  repository: string,
+  worker: string,
+): BoilerplateWasm {
   return path.basename(execPath, ".exe") === "bun"
     ? {
         folder: path.join(repository, "resources", "wasm"),
         whenMissing: "Run `just fetch-boilerplate` in the repository, which puts it there.",
+        worker,
       }
     : {
         folder: path.join(path.dirname(execPath), "..", "wasm"),
         whenMissing:
           "Runbooks is installed with it in the wasm folder beside runbooks' own: reinstall Runbooks.",
+        worker,
       }
 }

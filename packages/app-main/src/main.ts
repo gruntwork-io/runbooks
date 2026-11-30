@@ -132,11 +132,15 @@ const PRELOAD = path.join(import.meta.dirname, "../preload/index.cjs")
 /** The preload of a guest that shows a page in a runbook's assets/: the relay (`embedPreload.ts`). */
 const EMBED_PRELOAD = path.join(import.meta.dirname, "../preload/embed.cjs")
 
-/** The vendored boilerplate: beside app.asar in a packaged app, else the repository's resources/. */
+/**
+ * The vendored boilerplate: beside app.asar in a packaged app, else the
+ * repository's resources/. The WASM's worker is built beside main.
+ */
 const BOILERPLATE = appBoilerplate(
   app.isPackaged ? process.resourcesPath : path.join(import.meta.dirname, "../../resources"),
   process.platform,
   app.isPackaged,
+  path.join(import.meta.dirname, "wasmWorker.js"),
 )
 
 // The app's user data folder, in the OS's app data folder: APP_USER_DATA.

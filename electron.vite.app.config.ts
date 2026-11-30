@@ -43,7 +43,12 @@ export default defineConfig({
     build: {
       outDir: path.join(OUT, "main"),
       rolldownOptions: {
-        input: { index: path.join(ROOT, "packages/app-main/src/main.ts") },
+        input: {
+          index: path.join(ROOT, "packages/app-main/src/main.ts"),
+          // The boilerplate WASM's worker thread, which main starts by this
+          // file's name beside its own (BoilerplateWasm.worker).
+          wasmWorker: path.join(ROOT, "packages/platform-node/src/layers/wasmWorker.ts"),
+        },
       },
     },
   },

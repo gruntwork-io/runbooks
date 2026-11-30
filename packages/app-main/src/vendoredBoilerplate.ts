@@ -19,6 +19,8 @@ export function appBoilerplate(
   resources: string,
   platform: NodeJS.Platform,
   packaged: boolean,
+  /** The WASM's worker script, which the main build writes beside main (`BoilerplateWasm.worker`). */
+  worker: string,
 ): VendoredBoilerplate {
   const whenMissing = packaged
     ? "Runbooks is installed with it there: reinstall Runbooks."
@@ -28,6 +30,6 @@ export function appBoilerplate(
       path: path.join(resources, "bin", platform === "win32" ? "boilerplate.exe" : "boilerplate"),
       whenMissing,
     },
-    wasm: { folder: path.join(resources, "wasm"), whenMissing },
+    wasm: { folder: path.join(resources, "wasm"), whenMissing, worker },
   }
 }

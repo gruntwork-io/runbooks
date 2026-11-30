@@ -1,0 +1,218 @@
+/**
+ * A single template's render in the boilerplate WASM's worker thread
+ * (`nodeWasmRuntime`), against the vendored WASM itself: only the real
+ * build holds its thread while it renders, so only it shows that ending the
+ * thread stops a render. Each worker the runtime starts is the real one,
+ * counted as it starts and ends.
+ */
+import { afterAll, describe, expect, it, mock } from "bun:test"
+import * as threads from "node:worker_threads"
+import path from "node:path"
+import { Cause, Effect, Exit, Fiber, FiberMap, Layer, ManagedRuntime, Option, Result } from "effect"
+import { renderPreview } from "@runbooks/core/preview"
+import { LIMITS } from "@runbooks/core/protocol"
+import { BoilerplateRenderer } from "@runbooks/core/services/BoilerplateRenderer"
+import { WasmRuntime } from "@runbooks/core/services/WasmRuntime"
+import { nodeWasmRuntime } from "../../layers/NodeWasmRuntime.ts"
+import { NodeFileSystemLive } from "../../layers/NodeFileSystem.ts"
+import { ChildProcessSpawnerLive } from "../../layers/ChildProcessSpawner.ts"
+import { wasmBoilerplate } from "../../layers/WasmBoilerplate.ts"
+
+const REPOSITORY = path.resolve(import.meta.dir, "../../../../..")
+const VENDORED = path.join(REPOSITORY, "resources/wasm")
+const FETCH = "Run `just fetch-boilerplate` before these tests."
+const WORKER = path.resolve(import.meta.dir, "../../layers/wasmWorker.ts")
+
+/** Each worker started, in order, and whether it has ended. */
+const workers: Array<{ ended: boolean }> = []
+class CountedWorker extends threads.Worker {
+  constructor(...args: ConstructorParameters<typeof threads.Worker>) {
+    super(...args)
+    const worker = { ended: false }
+    workers.push(worker)
+    this.once("exit", () => {
+      worker.ended = true
+    })
+  }
+}
+void mock.module("node:worker_threads", () => ({ ...threads, Worker: CountedWorker }))
+
+/** The renderer over the vendored WASM, in a runtime of its own; the CLI is never run here. */
+const runtimeOver = (worker = WORKER) =>
+  ManagedRuntime.make(
+    wasmBoilerplate({ path: path.join(VENDORED, "no-cli"), whenMissing: FETCH }).pipe(
+      Layer.provideMerge(
+        Layer.mergeAll(
+          NodeFileSystemLive,
+          ChildProcessSpawnerLive,
+          nodeWasmRuntime({ folder: VENDORED, whenMissing: FETCH, worker }),
+        ),
+      ),
+    ),
+  )
+
+/** The strict render of `template` with `variables`, as a preview's is. */
+const renderWith = (template: string, variables: Record<string, unknown> = {}) =>
+  Effect.gen(function* () {
+    const renderer = yield* BoilerplateRenderer
+    return yield* renderer.renderFileStrict(template, variables)
+  })
+
+/** The share of one core this process used over `millis`: every thread, the worker's too. */
+const busy = async (millis: number): Promise<number> => {
+  const before = process.cpuUsage()
+  await Bun.sleep(millis)
+  const used = process.cpuUsage(before)
+  return (used.user + used.system) / 1000 / millis
+}
+
+/** Four hundred million iterations: far past the engine's limit on any machine. */
+const ENDLESS = "{{ range until 20000 }}{{ range until 20000 }}x{{ end }}{{ end }}"
+
+const shared = runtimeOver()
+afterAll(() => shared.dispose())
+
+describe("a template's render, in a worker thread of its own", () => {
+  it("is cut at the engine's limit while this thread runs on, and the next render renders in a fresh worker", async () => {
+    expect(await shared.runPromise(renderWith("{{ .a }}", { a: "loaded" }))).toBe("loaded")
+    const before = workers.length
+    let ticks = 0
+    const timer = setInterval(() => ticks++, 10)
+    const started = performance.now()
+    const view = await shared.runPromise(
+      Effect.gen(function* () {
+        const renderer = yield* BoilerplateRenderer
+        return yield* renderPreview(renderer.renderFileStrict, {
+          file: "endless.txt",
+          template: ENDLESS,
+          variables: {},
+        })
+      }),
+    )
+    const took = performance.now() - started
+    clearInterval(timer)
+    expect(view).toEqual({ _tag: "TookTooLong", file: "endless.txt" })
+    expect(took).toBeGreaterThanOrEqual(LIMITS.previewTimeLimitMillis)
+    expect(took).toBeLessThan(LIMITS.previewTimeLimitMillis + 1_000)
+    // A 10 ms timer, had the render held this thread, would not have ticked at all.
+    expect(ticks).toBeGreaterThan(LIMITS.previewTimeLimitMillis / 10 / 2)
+    // The cut render no longer runs anywhere.
+    expect(await busy(500)).toBeLessThan(0.5)
+    expect(workers.at(-1)?.ended).toBe(true)
+    expect(await shared.runPromise(renderWith("{{ .a }}", { a: "next" }))).toBe("next")
+    expect(workers.length).toBe(before + 1)
+  }, 20_000)
+
+  it("stops a render when a newer one starts in its place, as the engine's previews do", async () => {
+    const [during, olderExit, newer] = await shared.runPromise(
+      Effect.scoped(
+        Effect.gen(function* () {
+          const renders = yield* FiberMap.make<number>()
+          const older = yield* FiberMap.run(renders, 0, renderWith(ENDLESS))
+          const cpu = yield* Effect.promise(() => busy(500))
+          const latest = yield* FiberMap.run(renders, 0, renderWith("{{ .a }}", { a: "newer" }))
+          return [cpu, yield* Fiber.await(older), yield* Fiber.join(latest)] as const
+        }),
+      ),
+    )
+    expect(during).toBeGreaterThan(0.5)
+    expect(Exit.isFailure(olderExit) && Cause.hasInterruptsOnly(olderExit.cause)).toBe(true)
+    expect(newer).toBe("newer")
+    expect(await busy(500)).toBeLessThan(0.5)
+  }, 20_000)
+
+  it("does not use again a worker whose memory grew past its bound, and uses one that did not", async () => {
+    await shared.runPromise(renderWith("warm"))
+    const before = workers.length
+    const used = workers.at(-1)
+    const million = await shared.runPromise(renderWith("{{ range until 1000000 }}x{{ end }}"))
+    expect(million.length).toBe(1_000_000)
+    expect(await shared.runPromise(renderWith("same"))).toBe("same")
+    expect(workers.length).toBe(before)
+    // Ten million characters grow Go's heap past 256 MB.
+    const tenMillion = await shared.runPromise(renderWith("{{ range until 10000000 }}x{{ end }}"))
+    expect(tenMillion.length).toBe(10_000_000)
+    expect(await shared.runPromise(renderWith("fresh"))).toBe("fresh")
+    expect(workers.length).toBe(before + 1)
+    expect(used?.ended).toBe(true)
+  }, 20_000)
+
+  it("leaves a worker loading when the render waiting on it is interrupted", async () => {
+    const runtime = runtimeOver()
+    try {
+      const before = workers.length
+      expect(
+        await runtime.runPromise(
+          Effect.timeoutOption(renderWith("{{ .a }}", { a: "b" }), "20 millis"),
+        ),
+      ).toEqual(Option.none())
+      expect(await runtime.runPromise(renderWith("{{ .a }}", { a: "b" }))).toBe("b")
+      expect(workers.length).toBe(before + 1)
+    } finally {
+      await runtime.dispose()
+    }
+  }, 20_000)
+
+  it("ends its worker when the runtime ends", async () => {
+    const runtime = runtimeOver()
+    await runtime.runPromise(renderWith("idle"))
+    const worker = workers.at(-1)
+    expect(worker?.ended).toBe(false)
+    await runtime.dispose()
+    await Bun.sleep(200)
+    expect(worker?.ended).toBe(true)
+  }, 20_000)
+
+  it.each([
+    ["a script that is not there", path.join(REPOSITORY, "no-such-worker.js")],
+    ["a name that is no path, which Worker refuses at once", "no-such-worker.js"],
+  ])(
+    "fails a render, naming the script, when its worker cannot start: %s",
+    async (_, worker) => {
+      const runtime = runtimeOver(worker)
+      try {
+        const result = await runtime.runPromise(
+          Effect.result(
+            Effect.gen(function* () {
+              const wasm = yield* WasmRuntime
+              return yield* wasm.renderTemplate("x", "{}")
+            }),
+          ),
+        )
+        expect(Result.isFailure(result)).toBe(true)
+        if (Result.isFailure(result)) {
+          expect(result.failure.message).toContain("The boilerplate WASM's worker failed")
+          expect(result.failure.message).toContain("no-such-worker.js")
+        }
+      } finally {
+        await runtime.dispose()
+      }
+    },
+    20_000,
+  )
+
+  it("holds its process open while a render waits on the worker, and not while the worker idles", async () => {
+    // A process that renders once and never ends the runtime: it prints the
+    // render, then ends on its own.
+    const script = `
+      import { Effect, ManagedRuntime } from "effect"
+      import { WasmRuntime } from ${JSON.stringify(path.join(REPOSITORY, "packages/core/src/services/WasmRuntime.ts"))}
+      import { nodeWasmRuntime } from ${JSON.stringify(path.join(REPOSITORY, "packages/platform-node/src/layers/NodeWasmRuntime.ts"))}
+      const runtime = ManagedRuntime.make(nodeWasmRuntime(${JSON.stringify({ folder: VENDORED, whenMissing: FETCH, worker: WORKER })}))
+      const text = await runtime.runPromise(Effect.gen(function* () {
+        const wasm = yield* WasmRuntime
+        return yield* wasm.renderTemplate("{{ .a }}", '{"a":"rendered"}')
+      }))
+      console.log(text)
+    `
+    const child = Bun.spawn([process.execPath, "-e", script], {
+      cwd: REPOSITORY,
+      stdout: "pipe",
+      stderr: "pipe",
+    })
+    const ended = await Promise.race([child.exited, Bun.sleep(30_000).then(() => "still running")])
+    if (ended === "still running") child.kill()
+    expect(ended).toBe(0)
+    expect((await new Response(child.stdout).text()).trim()).toBe("rendered")
+  }, 40_000)
+})
