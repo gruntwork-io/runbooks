@@ -9,10 +9,10 @@
  *   Authentication", is gone.
  * - Its sign-in methods are the provider's: Azure CLI, Device Code and
  *   Service Principal, each through `az`. The view draws each field the
- *   provider describes, so a Service Principal's federated token shows
- *   once the plugin offers it. `defaultTab` names the tab it opens on, and none opens
- *   Azure CLI. An id it has no method for is a configuration
- *   error (`methodTab`), where today's block opened Azure CLI.
+ *   provider describes, a Service Principal's Federated Token among them.
+ *   `defaultTab` names the tab it opens on, and none opens Azure CLI. An
+ *   id it has no method for is a configuration error (`methodTab`), where
+ *   today's block opened Azure CLI.
  * - `detectCredentials` lists where to look for a login first: a service
  *   principal in the environment (`"env"`), the environment under a
  *   prefix, the person's own `az` login (`"cli"`), and a block's outputs
@@ -55,10 +55,11 @@ import { methodTab } from "@runbooks/core/credential/methodTab"
  * Every name the provider may set for a run: every one is stripped from
  * every run's base environment, and the provider starts with the
  * machine's own values of them. The plugin's `names` at the version
- * resources/plugins.lock pins (0.2.1), and the six 0.3.0 reads a federated
- * token from (`ARM_USE_OIDC` to `ARM_OIDC_REQUEST_TOKEN`), listed before
- * the lock's bump so a machine's federated token reaches no run: azurerm
- * would prefer it to the sign-in. 0.2.1 sets none of them.
+ * resources/plugins.lock pins (0.3.0). The six from `ARM_USE_OIDC` to
+ * `ARM_OIDC_REQUEST_TOKEN` are where it finds a federated token, so a
+ * machine's own token reaches no run: azurerm would prefer it to the
+ * sign-in. Of those six, a run gets only `AZURE_FEDERATED_TOKEN_FILE`,
+ * from a sign-in whose token is in that file.
  */
 const AZURE_NAMES = [
   "AZURE_CONFIG_DIR",
