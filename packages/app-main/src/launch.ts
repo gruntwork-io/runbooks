@@ -35,7 +35,8 @@ import path from "node:path"
 import { Cause, Effect, Queue } from "effect"
 import type { RpcClientError, RpcServer } from "effect/rpc"
 import { redactSecrets } from "@runbooks/core/domain/vcs/redact"
-import type { RemoteSourceError } from "@runbooks/core/errors"
+import type { FileNotFoundError, FileReadError, RemoteSourceError } from "@runbooks/core/errors"
+import { errorMessage } from "@runbooks/core/errors/message"
 import { makeInProcessClient } from "@runbooks/core/inProcess"
 import type { EngineServed, Forbidden, RunbookUnreadable, WatchMode } from "@runbooks/core/protocol"
 import { isRemoteSource, redactSourceCredentials } from "@runbooks/core/remote-source"
@@ -96,6 +97,16 @@ export type LaunchProblem =
   | { readonly _tag: "Missing"; readonly path: string }
   | { readonly _tag: "NoRunbookInFolder"; readonly folder: string }
   | { readonly _tag: "UnknownFolder"; readonly argument: string }
+  /** Something is at `path`, but it can't be read: a cycle of links, a folder on the way the app may not search. */
+  | { readonly _tag: "Unreadable"; readonly path: string; readonly message: string }
+
+/** A failed stat of `at` as a launch problem: `absent` where nothing is, `Unreadable` where something is. */
+const problemAt =
+  (at: string, absent: LaunchProblem) =>
+  (error: FileNotFoundError | FileReadError): LaunchProblem =>
+    error._tag === "FileNotFoundError"
+      ? absent
+      : { _tag: "Unreadable", path: at, message: errorMessage(error.cause) }
 
 /**
  * The runbook file `argument` names: itself, or the `runbook.mdx` in the
@@ -114,11 +125,12 @@ export const findLaunchRunbook = (
     const fs = yield* FileSystem
     const stat = yield* fs
       .stat(target)
-      .pipe(Effect.mapError((): LaunchProblem => ({ _tag: "Missing", path: target })))
+      .pipe(Effect.mapError(problemAt(target, { _tag: "Missing", path: target })))
     if (!stat.isDirectory) return target
     const runbook = path.join(target, RUNBOOK_FILE)
-    if (!(yield* fs.exists(runbook)))
-      return yield* Effect.fail<LaunchProblem>({ _tag: "NoRunbookInFolder", folder: target })
+    yield* fs
+      .stat(runbook)
+      .pipe(Effect.mapError(problemAt(runbook, { _tag: "NoRunbookInFolder", folder: target })))
     return runbook
   })
 
@@ -171,6 +183,8 @@ const failureLine = (failure: LaunchFailure): string => {
       return `Runbooks could not open ${failure.path}: there is no file or folder there.`
     case "NoRunbookInFolder":
       return `Runbooks could not open ${failure.folder}: the folder has no ${RUNBOOK_FILE}.`
+    case "Unreadable":
+      return `Runbooks could not open ${failure.path}: it can't be read: ${failure.message}`
     case "UnknownFolder":
       return `Runbooks could not open ${failure.argument}: the folder Runbooks was started in can't be read, so a relative path names nothing. Give the runbook's full path.`
     case "RemoteSourceError":
