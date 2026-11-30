@@ -101,6 +101,11 @@ export interface FileSystemShape {
   readonly isSymbolicLink: (
     path: string,
   ) => Effect.Effect<boolean, FileNotFoundError | FileReadError>
+  /**
+   * Whether something is at `path`. It is false too for a path that can't
+   * be read, so a caller for which that differs from a missing path uses
+   * `stat`, which fails with a FileReadError there.
+   */
   readonly exists: (path: string) => Effect.Effect<boolean>
   readonly writeFile: (
     path: string,

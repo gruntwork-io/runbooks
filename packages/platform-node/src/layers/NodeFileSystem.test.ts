@@ -160,6 +160,23 @@ describe("stat, realpath and isSymbolicLink", () => {
       Array(3).fill("FileReadError ELOOP"),
     )
   })
+
+  // Review of #1162: a folder the user can't search is the commonest case,
+  // and CI runs as a user other than root, whom no mode stops.
+  it("fail with a read error, its cause kept, in a folder the user can't search", async () => {
+    if (process.getuid?.() === 0) return // root searches any folder
+    const locked = nodePath.join(root, "locked")
+    nodeFs.mkdirSync(locked)
+    nodeFs.writeFileSync(nodePath.join(locked, "file"), "x")
+    nodeFs.chmodSync(locked, 0o000)
+    try {
+      expect(await failures(nodePath.join(locked, "file"))).toEqual(
+        Array(3).fill("FileReadError EACCES"),
+      )
+    } finally {
+      nodeFs.chmodSync(locked, 0o700)
+    }
+  })
 })
 
 describe("walk", () => {
