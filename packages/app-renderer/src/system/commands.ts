@@ -5,11 +5,21 @@
  * sends its app command (`openRunbook`, `installCli`, `uninstallCli`), and
  * main runs its menu item's own action, which shows how it went in the
  * OS's dialogs. A command the engine didn't take goes to the console, as
- * today's does. And the app's version, "Runbooks v0.31.0", which copies
- * it: on Windows and Linux, with no About panel, the one place it shows.
+ * today's does. Open from URL…, after Open Runbook…, opens the window's
+ * dialog for a link (openFromUrl.tsx), as File > Open from URL… does: the
+ * `openFromUrl` window command. And the app's version, "Runbooks v0.31.0",
+ * which copies it: on Windows and Linux, with no About panel, the one place
+ * it shows.
  */
 import { Effect } from "effect"
-import { FolderOpen, Info, type LucideIcon, SquareTerminal, Trash2 } from "lucide-react"
+import {
+  FolderOpen,
+  Info,
+  Link as LinkIcon,
+  type LucideIcon,
+  SquareTerminal,
+  Trash2,
+} from "lucide-react"
 import type { AppCommand, EngineClient } from "@runbooks/core/protocol"
 import { catchUnlessInterrupted, defectText, failureLines } from "../defect.ts"
 import type { Action, CommandGroup, CommandSource } from "../palette/commands.ts"
@@ -92,8 +102,8 @@ export const versionCommands =
     },
   ]
 
-export const systemCommands: CommandSource = ({ engine }) =>
-  SENT.map(({ command, group, label, icon, keywords, key }): Action => ({
+export const systemCommands: CommandSource = ({ engine, setOpenFromUrl }) => [
+  ...SENT.map(({ command, group, label, icon, keywords, key }): Action => ({
     _tag: "Action",
     id: command,
     group,
@@ -102,4 +112,15 @@ export const systemCommands: CommandSource = ({ engine }) =>
     keywords,
     ...(key === undefined ? {} : { shortcut: shortcutOf(key) }),
     run: () => send(engine, command),
-  }))
+  })),
+  {
+    _tag: "Action",
+    id: "openFromUrl",
+    group: "Runbook",
+    label: "Open from URL…",
+    icon: LinkIcon,
+    keywords: ["remote", "github", "gitlab"],
+    shortcut: shortcutOf("O", { shift: true }),
+    run: () => setOpenFromUrl(true),
+  },
+]

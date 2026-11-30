@@ -157,10 +157,10 @@ const sent = (main: FakeMain) =>
 const palette = () => screen.queryByRole("dialog", { name: "Command Palette" })
 
 describe("the palette's commands that main runs", () => {
-  it("list Open Runbook… under Runbook with its shortcut, which asks main for a runbook as File > Open Runbook… does", async () => {
+  it("list Open Runbook… under Runbook with its shortcut, before Open from URL…, which asks main for a runbook as File > Open Runbook… does", async () => {
     const main = welcomeMain()
     const user = await paletteOver(main)
-    expect(groupRows("Runbook")).toEqual(["Open Runbook…Ctrl+O"])
+    expect(groupRows("Runbook")).toEqual(["Open Runbook…Ctrl+O", "Open from URL…Ctrl+Shift+O"])
     await user.keyboard("folder{Enter}")
     await waitFor(() => expect(palette()).toBeNull())
     await waitFor(() => expect(sent(main)).toEqual(["openRunbook"]))
@@ -234,7 +234,7 @@ describe("Close Runbook", () => {
     ])
     await user.keyboard("{Escape}")
     await user.keyboard("{Control>}k{/Control}")
-    expect(groupRows("Runbook")).toEqual(["Open Runbook…Ctrl+O"])
+    expect(groupRows("Runbook")).toEqual(["Open Runbook…Ctrl+O", "Open from URL…Ctrl+Shift+O"])
   })
 
   it("from the Header menu, closes the shown session as the person, and the window shows what is open then", async () => {
@@ -250,7 +250,11 @@ describe("Close Runbook", () => {
     const main = runbookMain()
     const user = await windowOver(main, "Deploy")
     await user.keyboard("{Control>}k{/Control}")
-    expect(groupRows("Runbook")).toEqual(["Open Runbook…Ctrl+O", "Close RunbookCtrl+Shift+W"])
+    expect(groupRows("Runbook")).toEqual([
+      "Open Runbook…Ctrl+O",
+      "Open from URL…Ctrl+Shift+O",
+      "Close RunbookCtrl+Shift+W",
+    ])
     await user.keyboard("close{Enter}")
     await screen.findByRole("heading", { name: WELCOME })
     expect(closes(main)).toEqual([{ session: "s-1" }])

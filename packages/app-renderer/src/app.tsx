@@ -8,7 +8,9 @@
  * then reloads it. Each window command main sends (`system/windowCommands.ts`) runs the window's
  * command of its id (`WindowCommands.run`), and one it has none for does
  * nothing. Close Runbook (`SessionRequests.closeRunbook`) closes the
- * session the window shows, and the window then shows what is open.
+ * session the window shows, and the window then shows what is open. The
+ * Open from URL dialog (`system/openFromUrl.tsx`) shows over it while
+ * `WindowCommands.openFromUrl` says so.
  */
 import { Effect } from "effect"
 import { type ReactNode, useEffect, useState } from "react"
@@ -39,6 +41,7 @@ import { Runbook } from "./runbook.tsx"
 import { SessionBar } from "./sessions/sessionBar.tsx"
 import type { SessionRequests } from "./sessions/requests.ts"
 import { Sessions } from "./sessions/sessionsDialog.tsx"
+import { OpenFromUrlDialog } from "./system/openFromUrl.tsx"
 import { followWindowCommands } from "./system/windowCommands.ts"
 import { Welcome } from "./welcome.tsx"
 
@@ -151,6 +154,7 @@ export function App({
   }, [engine, commands])
   useEffect(() => commands.follow(), [commands])
   useShortcut("K", () => commands.run("commandPalette"))
+  const openFromUrl = () => commands.setOpenFromUrl(true)
   const sessions = (
     <Sessions
       engine={engine}
@@ -168,15 +172,28 @@ export function App({
         </header>
         {shown._tag === "Runbook" ? (
           // The runbook's pane, with the Files panel beside it (`Followed`).
-          <Content engine={engine} shown={shown} sessions={sessions} requests={requests} />
+          <Content
+            engine={engine}
+            shown={shown}
+            sessions={sessions}
+            requests={requests}
+            openFromUrl={openFromUrl}
+          />
         ) : (
           <main className="app-main">
             {sessions}
-            <Content engine={engine} shown={shown} sessions={sessions} requests={requests} />
+            <Content
+              engine={engine}
+              shown={shown}
+              sessions={sessions}
+              requests={requests}
+              openFromUrl={openFromUrl}
+            />
           </main>
         )}
         <FindBar />
         <CommandPalette commands={commands} />
+        <OpenFromUrlDialog engine={engine} commands={commands} />
       </div>
     </WindowCommandsContext>
   )
@@ -187,18 +204,21 @@ function Content({
   shown,
   sessions,
   requests,
+  openFromUrl,
 }: {
   readonly engine: EngineClient
   readonly shown: Shown
   /** The Sessions dialog and its alert, which the runbook's pane draws at its top. */
   readonly sessions: ReactNode
   readonly requests: SessionRequests
+  /** Opens the Open from URL dialog, which the welcome screen offers. */
+  readonly openFromUrl: () => void
 }) {
   switch (shown._tag) {
     case "Asking":
       return <p className="asking">Asking the engine.</p>
     case "Welcome":
-      return <Welcome engine={engine} />
+      return <Welcome engine={engine} openFromUrl={openFromUrl} />
     case "Runbook":
       return (
         <Followed

@@ -36,6 +36,12 @@ import { ConfigError, ConfigWarning, Span } from "../document/configError.ts"
 import { RemoteSourceError } from "../errors/index.ts"
 import { ContentHash, TreeNode } from "../document/document.ts"
 
+/**
+ * Why main opened no runbook from a URL (`OpenFromUrl`): the window, which
+ * reaches the core through this module only, says its message.
+ */
+export { RemoteSourceError } from "../errors/index.ts"
+
 /** The window's walk reads its allowlist from the core (`MarkdownPart`). */
 export { MarkdownPart } from "../document/document.ts"
 

@@ -1,8 +1,9 @@
 /**
- * The window's commands for the page: whether the command palette and the
- * Header menu are open, the settings as the engine streams them, what the
- * shown runbook publishes (`Published`), and `run`, which runs a command by its id, as the
- * application menu does (View > Command Palette… runs "commandPalette").
+ * The window's commands for the page: whether the command palette, the
+ * Header menu and the Open from URL dialog are open, the settings as the
+ * engine streams them, what the shown runbook publishes (`Published`),
+ * and `run`, which runs a command by its id, as the application menu does
+ * (View > Command Palette… runs "commandPalette").
  * The page makes one (`main.tsx`) and the window draws from it (`app.tsx`).
  */
 import { Effect } from "effect"
@@ -28,6 +29,9 @@ export interface WindowCommands {
   /** Whether the Header menu is open. */
   readonly menu: Store<boolean>
   readonly setMenu: (open: boolean) => void
+  /** Whether the Open from URL dialog is open (system/openFromUrl.tsx). */
+  readonly openFromUrl: Store<boolean>
+  readonly setOpenFromUrl: (open: boolean) => void
   readonly settings: SettingsStore
   /** What the shown runbook's parts publish now: nothing while none is open. */
   readonly published: Store<Published>
@@ -58,6 +62,7 @@ export function makeWindowCommands(
 ): WindowCommands {
   const palette = makeStore(false)
   const menu = makeStore(false)
+  const openFromUrl = makeStore(false)
   const settings = makeSettingsStore(undefined)
   const published = makeStore<Published>({
     navigation: undefined,
@@ -86,6 +91,7 @@ export function makeWindowCommands(
     setPalette: palette.set,
     togglePalette: () => palette.set(!palette.get()),
     openMenu: () => menu.set(true),
+    setOpenFromUrl: openFromUrl.set,
     // Main opens it in the browser, and the window stays (main.ts's window open handler).
     openInBrowser: (url) => void globalThis.window.open(url),
     sessions,
@@ -96,6 +102,8 @@ export function makeWindowCommands(
     setPalette: palette.set,
     menu,
     setMenu: menu.set,
+    openFromUrl,
+    setOpenFromUrl: openFromUrl.set,
     settings,
     published,
     publish: (key, value) => published.set({ ...published.get(), [key]: value }),

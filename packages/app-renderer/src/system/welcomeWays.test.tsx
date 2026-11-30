@@ -21,13 +21,17 @@ afterEach(async () => {
   for (const scope of scopes.splice(0)) Effect.runSync(Scope.close(scope, Exit.void))
 })
 
+/** How many times the welcome opened the Open from URL dialog. */
+let openedFromUrl = 0
+
 /** The welcome over a main that gives `answer` to SendAppCommand. */
 const welcome = (answer: unknown = null) => {
+  openedFromUrl = 0
   const main = fakeMain((tag) => (tag === "SendAppCommand" ? answer : undefined))
   const scope = Effect.runSync(Scope.make())
   scopes.push(scope)
   const engine = Effect.runSync(Scope.provide(makeEngineClient(main.bridge), scope))
-  render(<Welcome engine={engine} />)
+  render(<Welcome engine={engine} openFromUrl={() => openedFromUrl++} />)
   return main
 }
 
@@ -49,6 +53,20 @@ describe("the welcome screen's buttons", () => {
     await until(() => sent(main).length === 2)
     expect(sent(main)).toEqual([{ command: "openRunbook" }, { command: "installCli" }])
     expect(screen.queryByRole("alert")).toBeNull()
+  })
+
+  it("Open from URL, after Open Runbook, opens the window's dialog for a link, and asks main nothing", async () => {
+    const user = userEvent.setup()
+    const main = welcome()
+    const ways = screen.getAllByRole("button").map((button) => button.textContent)
+    expect(ways.slice(0, 2)).toEqual([
+      "Open RunbookBrowse for a runbook file or directory, or press ⌘O",
+      "Open from URLPaste a GitHub or GitLab URL to a runbook",
+    ])
+    await user.click(screen.getByRole("button", { name: /^Open from URL/ }))
+    expect(openedFromUrl).toBe(1)
+    await act(() => Bun.sleep(10))
+    expect(main.asked.filter(({ tag }) => tag === "SendAppCommand")).toEqual([])
   })
 
   it("says under a button when the engine did not take its command, and still offers it", async () => {

@@ -291,13 +291,14 @@ describe("the palette's dialog", () => {
 })
 
 describe("the palette's commands with no runbook open", () => {
-  it("are Open Runbook…, the theme, instruction mode, the runbooks command and help, by group, and none of the menus' own", async () => {
+  it("are Open Runbook…, Open from URL…, the theme, instruction mode, the runbooks command and help, by group, and none of the menus' own", async () => {
     const user = userEvent.setup()
     await windowOver(welcomeMain())
     await user.keyboard("{Control>}k{/Control}")
     expect(groups()).toEqual(["Runbook", "Appearance", "Command line", "Help"])
     expect(options()).toEqual([
       "Open Runbook…Ctrl+O",
+      "Open from URL…Ctrl+Shift+O",
       "Theme: Light",
       "Theme: Dark",
       "Theme: System",
@@ -448,11 +449,12 @@ describe("the window commands main sends", () => {
       await send(main, "commandPalette")
       await focused()
 
-      // The ids these sources don't run (the page adds customCa's, and
-      // openFromUrl has none yet); then the palette's, which closes it, so
-      // each ran, in order, and none threw. The sessions package's own test
-      // runs switchSession and renameSession.
-      await send(main, "customCa", "openFromUrl")
+      // The id these sources don't run (the page adds customCa's); then the
+      // palette's, which closes it, so each ran, in order, and none threw.
+      // The sessions package's own test runs switchSession and
+      // renameSession, and the system package's openFromUrl
+      // (system/openFromUrl.test.tsx).
+      await send(main, "customCa")
       expect(palette()).not.toBeNull()
       await send(main, "commandPalette")
       await waitFor(() => expect(palette()).toBeNull())
@@ -472,14 +474,14 @@ describe("the window commands main sends", () => {
     await send(main, "find")
     await waitFor(() => expect(globalThis.document.activeElement).toBe(findBox()))
     // The welcome screen's heading, its line, the command it shows, and
-    // its Open Runbook and Install command line tool buttons.
+    // its Open Runbook, Open from URL and Install command line tool buttons.
     await user.keyboard("runbook")
-    await waitFor(() => expect(findStatus()).toBe("1 of 10"))
+    await waitFor(() => expect(findStatus()).toBe("1 of 11"))
     await send(main, "findNext")
-    await waitFor(() => expect(findStatus()).toBe("2 of 10"))
+    await waitFor(() => expect(findStatus()).toBe("2 of 11"))
     await send(main, "findPrevious")
     await send(main, "findPrevious")
-    await waitFor(() => expect(findStatus()).toBe("10 of 10"))
+    await waitFor(() => expect(findStatus()).toBe("11 of 11"))
   })
 })
 

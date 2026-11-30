@@ -44,6 +44,8 @@ export interface FakeMain {
   readonly bridge: EngineBridge
   /** Every command the client sent, in order. */
   readonly asked: ReadonlyArray<Asked>
+  /** The command of each request the client interrupted, in order. */
+  readonly interrupted: ReadonlyArray<string>
   /** How many chunks the client has acked on the open streams of `tag`: one for each it has taken in. */
   readonly acked: (tag: string) => number
   /** Sends `values`, encoded, as one chunk down each open stream of `tag`. */
@@ -64,6 +66,8 @@ export function fakeMain(
 ): FakeMain {
   const listeners = new Set<(message: string) => void>()
   const asked: Asked[] = []
+  const interrupted: string[] = []
+  const requests = new Map<string, string>()
   const opened: Opened[] = []
   const acks = new Map<string, number>()
   const reply = (message: unknown) => {
@@ -85,6 +89,7 @@ export function fakeMain(
   }
   return {
     asked,
+    interrupted,
     acked: (tag) =>
       opened
         .filter((open) => open.tag === tag)
@@ -100,8 +105,13 @@ export function fakeMain(
         } = JSON.parse(text)
         if (sent._tag === "Ack" && sent.requestId !== undefined)
           acks.set(sent.requestId, (acks.get(sent.requestId) ?? 0) + 1)
+        if (sent._tag === "Interrupt" && sent.requestId !== undefined) {
+          const tag = requests.get(sent.requestId)
+          if (tag !== undefined) interrupted.push(tag)
+        }
         if (sent._tag !== "Request" || sent.id === undefined || sent.tag === undefined) return
         asked.push({ tag: sent.tag, payload: sent.payload })
+        requests.set(sent.id, sent.tag)
         if (streams.has(sent.tag)) {
           opened.push({ tag: sent.tag, requestId: sent.id })
           return

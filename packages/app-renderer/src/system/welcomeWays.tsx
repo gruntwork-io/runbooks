@@ -5,10 +5,12 @@
  * the `runbooks` command as the menu's item does and says how it went in
  * the OS's dialogs. Each sends its app command (`openRunbook`,
  * `installCli`), and main runs the menu's own action. Only a command the
- * engine did not take is said here.
+ * engine did not take is said here. And Open from URL, which opens the
+ * window's dialog for a link (openFromUrl.tsx), as File > Open from URL…
+ * does.
  */
 import { Effect } from "effect"
-import { Download, FileText, Terminal } from "lucide-react"
+import { Download, FileText, Globe, Terminal } from "lucide-react"
 import { type ReactNode, useState } from "react"
 import type { AppCommand, EngineClient } from "@runbooks/core/protocol"
 import { catchUnlessInterrupted, failureLines } from "../defect.ts"
@@ -64,6 +66,21 @@ export function OpenRunbookWay({ engine }: { readonly engine: EngineClient }) {
         Browse for a runbook file or directory, or press <kbd>&#8984;O</kbd>
       </p>
     </AppCommandWay>
+  )
+}
+
+/** Open from URL: the window's dialog, which `open` opens, as File > Open from URL… does. */
+export function OpenFromUrlWay({ open }: { readonly open: () => void }) {
+  return (
+    <div>
+      <button type="button" className="welcome-way" onClick={open}>
+        <Globe />
+        <div>
+          <p className="welcome-way-title">Open from URL</p>
+          <p>Paste a GitHub or GitLab URL to a runbook</p>
+        </div>
+      </button>
+    </div>
   )
 }
 
