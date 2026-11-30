@@ -1,12 +1,13 @@
 /**
  * The Files panel's All files tab, as the window keeps it for one
  * repository: each of its folders the engine listed (`GetRepositoryFolder`)
- * as the person opened it, the top first, and the file the person picked
- * (`GetRepositoryFile`). It reads each folder and file again when the
- * repository changes, as the Changed files the window polls say, keeping
- * what it shows until the new answer. It never reads the disk itself.
+ * as the person opened it, the top first, which are open, and the file the
+ * person picked (`GetRepositoryFile`). When the repository changes, as the
+ * Changed files the window polls say, it reads again the file and each
+ * folder shown, keeping what it shows until the new answer, and a folder
+ * not shown as it opens again. It never reads the disk itself.
  */
-import { Effect } from "effect"
+import { Effect, Semaphore } from "effect"
 import type {
   EngineClient,
   Repository,
@@ -34,6 +35,8 @@ export type FileRead =
 export interface AllFiles {
   /** Each folder asked for, by its path in the repository: `""` for the top. */
   readonly folders: ReadonlyMap<string, FolderRead>
+  /** The folders open, by path: none at first. */
+  readonly open: ReadonlySet<string>
   /** The file picked, absent until the person picks one. */
   readonly picked?: FileRead
 }
@@ -105,14 +108,40 @@ export const readFile = (
 export const changedKey = (changes: RepositoryChanges): string =>
   JSON.stringify([changes.total, changes.files])
 
+/**
+ * The folders the tree shows the entries of, in path order, so a folder
+ * comes before those in it: the top, and each folder open in a folder
+ * shown. One open in a closed folder is not.
+ */
+export const shownFolders = (open: ReadonlySet<string>): ReadonlySet<string> =>
+  new Set([
+    "",
+    ...Array.from(open)
+      .filter((path) =>
+        path
+          .split("/")
+          .slice(0, -1)
+          .every((_, i, parts) => open.has(parts.slice(0, i + 1).join("/"))),
+      )
+      .sort((a, b) => (a < b ? -1 : a > b ? 1 : 0)),
+  ])
+
+/** How many folders the tab asks the engine to list at once. */
+const FOLDER_READS = 4
+
 export type AllFilesStore = Store<AllFiles> & {
   /** Lists the top folder, until the function it returns is called. */
   readonly start: () => () => void
-  /** Lists the folder at `path`, unless the tab has it already. */
+  /**
+   * Opens the folder at `path`, listing each folder that opening it shows
+   * that the tab has not listed since the repository last changed.
+   */
   readonly open: (path: string) => void
+  /** Closes the folder at `path`: what it shows is listed again only as it opens again. */
+  readonly close: (path: string) => void
   /** Reads the file at `path` now, keeping what it shows of it until the answer. */
   readonly pick: (path: string) => void
-  /** Reads each folder and the file picked again, when `key` (`changedKey`) isn't the last one seen. */
+  /** Reads each folder shown and the file picked again, when `key` (`changedKey`) isn't the last one seen. */
   readonly follow: (key: string) => void
 }
 
@@ -123,9 +152,13 @@ export function makeAllFilesStore(
   block: Repository["block"],
   key: string,
 ): AllFilesStore {
-  const store = makeStore<AllFiles>({ folders: new Map() })
+  const store = makeStore<AllFiles>({ folders: new Map(), open: new Set() })
   let seen = key
   let stopped = true
+  // Folders listed before the repository last changed, not listed since:
+  // each is listed again as it is shown again.
+  const stale = new Set<string>()
+  const pool = Semaphore.makeUnsafe(FOLDER_READS)
   // The read out for each folder ("folder:" and its path) and for the file
   // ("file"): a new read of one interrupts the one before.
   const reading = new Map<string, { readonly interrupt: () => void }>()
@@ -152,8 +185,22 @@ export function makeAllFilesStore(
     folders.set(path, read)
     store.set({ ...store.get(), folders })
   }
-  const listFolder = (path: string) =>
-    run(`folder:${path}`, readFolder(engine, session, block, path), (read) => setFolder(path, read))
+  const listFolder = (path: string) => {
+    stale.delete(path)
+    run(`folder:${path}`, pool.withPermits(1)(readFolder(engine, session, block, path)), (read) =>
+      setFolder(path, read),
+    )
+  }
+  /** Lists each folder shown now that wasn't before, unless it is listed and fresh. */
+  const showing = (before: ReadonlySet<string>) => {
+    for (const path of shownFolders(store.get().open)) {
+      if (before.has(path)) continue
+      if (!store.get().folders.has(path)) setFolder(path, { _tag: "Reading" })
+      else if (!stale.has(path)) continue
+      listFolder(path)
+    }
+  }
+  const setOpen = (open: ReadonlySet<string>) => store.set({ ...store.get(), open })
   const readPicked = (path: string) =>
     run(`file`, readFile(engine, session, block, path), (picked) =>
       store.set({ ...store.get(), picked }),
@@ -173,9 +220,15 @@ export function makeAllFilesStore(
       }
     },
     open: (path) => {
-      if (stopped || store.get().folders.has(path)) return
-      setFolder(path, { _tag: "Reading" })
-      listFolder(path)
+      const { open } = store.get()
+      if (stopped || open.has(path)) return
+      const before = shownFolders(open)
+      setOpen(new Set([...open, path]))
+      showing(before)
+    },
+    close: (path) => {
+      const open = new Set(store.get().open)
+      if (open.delete(path)) setOpen(open)
     },
     pick: (path) => {
       if (stopped) return
@@ -189,7 +242,10 @@ export function makeAllFilesStore(
       if (next === seen) return
       seen = next
       if (stopped) return
-      for (const path of store.get().folders.keys()) listFolder(path)
+      const shown = shownFolders(store.get().open)
+      for (const path of store.get().folders.keys())
+        if (shown.has(path)) listFolder(path)
+        else stale.add(path)
       const { picked } = store.get()
       if (picked !== undefined) readPicked(pickedPath(picked))
     },

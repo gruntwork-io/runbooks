@@ -13,6 +13,7 @@ import {
   ignoredIn,
   makeAllFilesStore,
   pickedPath,
+  shownFolders,
   treeOfFolders,
 } from "./allFiles.ts"
 import { FileCard } from "./fileCard.tsx"
@@ -41,7 +42,6 @@ export function AllFilesTab({
   useEffect(() => store.start(), [store])
   useEffect(() => store.follow(changed), [store, changed])
   const files = useSyncExternalStore(store.subscribe, store.get, store.get)
-  const [open, setOpen] = useState<ReadonlySet<string>>(new Set())
   const top = files.folders.get("")
   if (top === undefined || top._tag === "Reading")
     return <p className="files-note">Reading the repository's files.</p>
@@ -60,12 +60,8 @@ export function AllFilesTab({
       document.getElementById(PICKED_ID)?.scrollIntoView({ block: "start" })
       return
     }
-    const next = new Set(open)
-    if (!next.delete(node.path)) {
-      next.add(node.path)
-      store.open(node.path)
-    }
-    setOpen(next)
+    if (files.open.has(node.path)) store.close(node.path)
+    else store.open(node.path)
   }
   const ignored = ignoredIn(files.folders)
   return (
@@ -73,27 +69,22 @@ export function AllFilesTab({
       <FileTree
         label="All files"
         nodes={treeOfFolders(files.folders)}
-        open={open}
+        open={files.open}
         selected={files.picked === undefined ? undefined : pickedPath(files.picked)}
         onPick={pick}
         dimmed={ignored}
         descriptions={new Map(Array.from(ignored, (path) => [path, IGNORED]))}
       />
-      <FolderNotes files={files} open={open} />
+      <FolderNotes files={files} />
       <Picked picked={files.picked} />
     </>
   )
 }
 
 /** What the tab says of the folders open that it couldn't list, or lists only the first entries of. */
-function FolderNotes({
-  files,
-  open,
-}: {
-  readonly files: AllFiles
-  readonly open: ReadonlySet<string>
-}) {
-  const shown = Array.from(files.folders).filter(([path]) => path === "" || open.has(path))
+function FolderNotes({ files }: { readonly files: AllFiles }) {
+  const open = shownFolders(files.open)
+  const shown = Array.from(files.folders).filter(([path]) => open.has(path))
   return (
     <>
       {shown.map(([path, read]) =>
