@@ -140,7 +140,7 @@ export const test = base.extend<{
         undefined,
       )
       const page = await app.firstWindow()
-      await expect(page.getByRole("banner").getByText("Runbooks", { exact: true })).toBeVisible()
+      await expect(page.getByRole("banner").locator(".app-title")).toHaveText("Runbooks")
       return { app, page, output: () => output }
     })
     for (const app of open) await app.close()
@@ -350,9 +350,7 @@ export async function recordReceivedByPage(
     filePath,
   )
   await launched.page.reload()
-  await expect(
-    launched.page.getByRole("banner").getByText("Runbooks", { exact: true }),
-  ).toBeVisible()
+  await expect(launched.page.getByRole("banner").locator(".app-title")).toHaveText("Runbooks")
   return () =>
     launched.page.evaluate(() =>
       (Reflect.get(window, "receivedByPage") as { read: () => ReceivedByPage }).read(),

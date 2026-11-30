@@ -103,7 +103,8 @@ test.describe("launching the rebuilt app", () => {
     const welcome = page.getByRole("region", { name: "Open a runbook" })
     await expect(welcome).toContainText("on the command line")
     await expect(welcome).toContainText("runbook.mdx")
-    await expect(page.getByRole("button")).toHaveCount(0)
+    // The header's Menu shows here too, as today's does.
+    await expect(welcome.getByRole("button")).toHaveCount(0)
     expect(await openRunbooks(page)).toEqual([])
   })
 
