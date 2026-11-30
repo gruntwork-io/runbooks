@@ -68,6 +68,22 @@ describe("linesCut", () => {
       { line: "half", source: "stdout", cut: 0 },
     ])
   })
+
+  it("never keeps half a character: one past U+FFFF across the cut goes whole, and all after it", async () => {
+    const pieces: OutputLine[] = [
+      { line: "abcd", source: "stdout", continues: true },
+      { line: "\u{1f600}ef", source: "stdout", continues: true },
+      { line: "gh", source: "stdout" },
+      { line: "abcd\u{1f600}", source: "stderr" },
+    ]
+    const lines = await Effect.runPromise(
+      Stream.runCollect(linesCut(Stream.fromIterable(pieces), 5)),
+    )
+    expect([...lines]).toEqual([
+      { line: "abcd", source: "stdout", cut: 6 },
+      { line: "abcd", source: "stderr", cut: 2 },
+    ])
+  })
 })
 
 describe("drainOutput", () => {
@@ -147,6 +163,21 @@ describe("drainOutput", () => {
 
 describe("quoteLines", () => {
   const { headLines, tailLines, lineChars } = ERROR_TEXT_BOUNDS
+
+  it("never cuts a line inside a character past U+FFFF, read whole or in pieces", async () => {
+    const line = `${"x".repeat(lineChars - 1)}\u{1f600}y`
+    const quoted = `${"x".repeat(lineChars - 1)} [3 more characters]`
+    expect(quoteLines([line])).toEqual([quoted])
+    const drained = await Effect.runPromise(
+      drainOutput(
+        Stream.fromIterable<OutputLine>([
+          { line: line.slice(0, lineChars - 1), source: "stderr", continues: true },
+          { line: line.slice(lineChars - 1), source: "stderr" },
+        ]),
+      ),
+    )
+    expect(drained.stderr).toEqual([quoted])
+  })
 
   it("keeps lines already read as drainOutput keeps stderr", () => {
     const lines = Array.from({ length: headLines + tailLines + 2 }, (_, i) => `l${i}`)

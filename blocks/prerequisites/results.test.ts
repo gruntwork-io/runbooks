@@ -102,6 +102,10 @@ describe("what the check found of a tool", () => {
     expect(checkTool(GH, "/gh", ran("x".repeat(300))).note).toBe(
       `"gh --version" printed: ${"x".repeat(200)}…`,
     )
+    // Never half of a character past U+FFFF.
+    expect(checkTool(GH, "/gh", ran(`${"x".repeat(199)}\u{1f600}y`)).note).toBe(
+      `"gh --version" printed: ${"x".repeat(199)}…`,
+    )
   })
 })
 

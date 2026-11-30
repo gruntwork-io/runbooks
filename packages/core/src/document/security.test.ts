@@ -224,6 +224,12 @@ describe("remarkLiteralOnly", () => {
       '`import` and `export` statements are not allowed in runbooks. Remove "export const x = 1".',
     )
 
+    // An excerpt is cut short, never inside a character past U+FFFF.
+    const long = firstRefusal(`<Run id="a" command={"${"x".repeat(55)}\u{1f600}" + more} />`)
+    expect(long.message).toStartWith(
+      `the \`command\` prop of <Run> must be a literal value, not {"${"x".repeat(55)}...}.`,
+    )
+
     const html = firstRefusal('# Title\n\n<div srcDoc="x" />')
     expect(html.location).toMatchObject({ prop: "srcDoc" })
     expect(html.location.span.start.line).toBe(3)

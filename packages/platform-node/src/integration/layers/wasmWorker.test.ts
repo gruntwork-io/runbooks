@@ -192,6 +192,15 @@ describe("a template's render, in a worker thread of its own", () => {
         length: 1_000_000,
         memoryBytes: expect.any(Number),
       })
+      // Never half of a character past U+FFFF: one across the cut is left out whole.
+      const astral = next()
+      worker.postMessage({ template: `${"x".repeat(9)}\u{1f600}`, varsJSON: "{}", maxChars: 10 })
+      expect(await astral).toEqual({
+        _tag: "Rendered",
+        text: "x".repeat(9),
+        length: 11,
+        memoryBytes: expect.any(Number),
+      })
     } finally {
       await worker.terminate()
     }

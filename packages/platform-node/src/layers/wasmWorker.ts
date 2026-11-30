@@ -8,6 +8,7 @@
  */
 import { parentPort, workerData } from "node:worker_threads"
 import { Schema } from "effect"
+import { cutText } from "@runbooks/core/cut-text"
 import { errorMessage } from "@runbooks/core/errors/message"
 import { loadWasm, RenderRequest, type RenderReply, type WorkerStarted } from "./wasmLoad.ts"
 
@@ -28,7 +29,7 @@ loadWasm(Schema.decodeUnknownSync(Folder)(workerData)).then(
       const out = wasm.boilerplateRenderTemplate(template, varsJSON)
       if (typeof out === "string") {
         // Only what the main thread keeps crosses to it: a preview keeps `maxChars`.
-        const text = maxChars === undefined ? out : out.slice(0, maxChars)
+        const text = maxChars === undefined ? out : cutText(out, maxChars)
         say({ _tag: "Rendered", text, length: out.length, memoryBytes: wasm.memoryBytes() })
       } else if (out instanceof Error) {
         say({ _tag: "Failed", message: out.message })

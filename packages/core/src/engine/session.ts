@@ -116,6 +116,7 @@ import {
   holdsReference,
   jsonHoldsReference,
 } from "../document/fill.ts"
+import { cutText } from "../cut-text.ts"
 import { markdownTree } from "../document/markdown.ts"
 import { nearest } from "../document/nearest.ts"
 import {
@@ -264,10 +265,7 @@ const CUT_LINE_KEEPS = LIMITS.maxLogLineLength - cutNote(Number.MAX_SAFE_INTEGER
  */
 function logLine(stream: LogLine["stream"], text: string, cut = 0): LogLine {
   if (cut === 0 && text.length <= LIMITS.maxLogLineLength) return { stream, text }
-  let start = text.slice(0, CUT_LINE_KEEPS)
-  const last = start.charCodeAt(start.length - 1)
-  // A high surrogate: the other half of its character was cut.
-  if (last >= 0xd800 && last <= 0xdbff) start = start.slice(0, -1)
+  const start = cutText(text, CUT_LINE_KEEPS)
   return { stream, text: start + cutNote(cut + text.length - start.length) }
 }
 /** How often a run's new log lines go out, as one `LogLines` event. */

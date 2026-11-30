@@ -7,6 +7,7 @@
  * ones.
  */
 import { StringDecoder } from "node:string_decoder"
+import { cutText } from "@runbooks/core/cut-text"
 
 /** The longest line, in characters, that comes out whole. */
 export const MAX_LINE_LENGTH = 64 * 1024
@@ -28,10 +29,9 @@ export function lineSplitter(
   const pieces = (text: string): string => {
     while (text.length > maxLength) {
       // A piece never ends between the two halves of a surrogate pair.
-      const high = text.charCodeAt(maxLength - 1)
-      const cut = high >= 0xd800 && high <= 0xdbff ? maxLength - 1 : maxLength
-      onLine(text.slice(0, cut), true)
-      text = text.slice(cut)
+      const piece = cutText(text, maxLength)
+      onLine(piece, true)
+      text = text.slice(piece.length)
     }
     return text
   }

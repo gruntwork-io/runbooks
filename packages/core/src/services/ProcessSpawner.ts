@@ -1,5 +1,6 @@
 import { Context, Effect, Stream } from "effect"
 import type { Cause, Scope } from "effect"
+import { cutText } from "../cut-text.ts"
 import type { SpawnError } from "../errors/index.ts"
 
 export interface SpawnOptions {
@@ -147,7 +148,8 @@ export const linesCut = <E, R>(
       (): ReadonlyMap<OutputLine["source"], CutLine> => new Map(),
       (started, piece) => {
         const before = started.get(piece.source) ?? { line: "", source: piece.source, cut: 0 }
-        const kept = piece.line.slice(0, Math.max(0, maxLength - before.line.length))
+        // Once a line is cut, nothing after the cut is kept: not a unit that fits.
+        const kept = before.cut > 0 ? "" : cutText(piece.line, maxLength - before.line.length)
         const line: CutLine = {
           line: before.line + kept,
           source: piece.source,
@@ -230,7 +232,7 @@ const keepHeadAndTail = (bounds: TextBounds) => {
   let left = 0
   return {
     add: (line: string, cutBefore = 0): void => {
-      const kept = line.slice(0, bounds.lineChars)
+      const kept = cutText(line, bounds.lineChars)
       const cut = cutBefore + line.length - kept.length
       const shown =
         cut === 0 ? kept : `${kept} [${cut} more ${cut === 1 ? "character" : "characters"}]`
@@ -295,6 +297,7 @@ export const drainOutput = <E, R>(
           out = undefined
         } else if (piece.source === "stderr") {
           const before = err ?? { line: "", cut: 0 }
+          // Half a character at the cut goes when stderr.add cuts the line.
           const kept = piece.line.slice(0, Math.max(0, bounds.lineChars - before.line.length))
           err = { line: before.line + kept, cut: before.cut + piece.line.length - kept.length }
           if (piece.continues) return

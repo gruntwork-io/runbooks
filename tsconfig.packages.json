@@ -26,6 +26,7 @@
 
       // core: packages/core
       "@runbooks/core/credential/*": ["./packages/core/src/credential/*.ts"],
+      "@runbooks/core/cut-text": ["./packages/core/src/cut-text.ts"],
       "@runbooks/core/document/*": ["./packages/core/src/document/*.ts"],
       "@runbooks/core/domain/*": ["./packages/core/src/domain/*.ts"],
       "@runbooks/core/errors": ["./packages/core/src/errors/index.ts"],
