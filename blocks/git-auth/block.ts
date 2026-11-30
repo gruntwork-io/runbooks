@@ -179,7 +179,12 @@ const GitAuthProps = Schema.Struct({
       default: DEFAULT_SOURCES,
     }),
   ),
-  defaultTab: Schema.optionalKey(MethodTab.annotate({ default: METHODS.oauth })),
+  defaultTab: Schema.optionalKey(
+    MethodTab.annotate({
+      description:
+        'The tab the block opens on: "oauth" (Sign in with GitHub) or "pat" (Personal Access Token). Without it, Sign in with GitHub when the block starts on GitHub and has an app for its host (`github.com`, or an enterprise `host` with an `oauthClientId`), and Personal Access Token otherwise, as for GitLab or an `instanceUrl`.',
+    }),
+  ),
 }).check(
   Schema.makeFilter((p) => {
     const start = startOf(p)
