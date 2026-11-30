@@ -404,7 +404,7 @@ The runner opens the runbook on the app's engine and runs each block through it,
 - **Working folder.** Each test case gets an engine of its own over a temporary folder, which holds the session's working folder and is removed when the test case ends. No session is saved or resumed.
 - **Inputs.** A test's inputs reach the blocks that read them without a Submit.
 - **Timeouts.** A block's `timeoutMs` doesn't apply. Every step gets the [`timeout` setting](#settings-object), 5 minutes by default.
-- **Sign-in blocks.** `<AwsAuth>`, `<GoogleAuth>` and `<AzureAuth>` sign in through a stand-in in this version, not with real credentials, and `<GitAuth>` takes a token at face value. See [Testing sign-in blocks](#testing-sign-in-blocks).
+- **Sign-in blocks.** `<AwsAuth>`, `<GoogleAuth>` and `<AzureAuth>` sign in through their credential plugins, as the app does, with the credentials they find. `<GitAuth>` takes a token at face value. See [Testing sign-in blocks](#testing-sign-in-blocks).
 - **Pull request blocks** never run. See [Testing pull request blocks](#testing-pull-request-blocks).
 
 ## Testing sign-in blocks
@@ -412,7 +412,7 @@ The runner opens the runbook on the app's engine and runs each block through it,
 A sign-in block's step waits up to 30 seconds for the block to settle. If it finds a login, the step confirms it, as a person would, and succeeds. If it finds none, the step's status is `skip`, with "No login was found to sign in with.", and a block that names it in `envFrom` is `blocked`.
 
 - **`<GitAuth>`** looks for a token where the app looks, by its `detectCredentials` sources and its provider and host props: see [GitAuth](/authoring/blocks/gitauth/). Under test it takes the token at face value. It sends it nowhere, runs neither `gh` nor `glab`, and opens no browser, so a fake token is enough, and a test shows that the block is wired up, not that the token works. A block that names it in `envFrom` gets its variables, such as `GITHUB_TOKEN`.
-- **`<AwsAuth>`, `<GoogleAuth>` and `<AzureAuth>`** sign in through a stand-in for their providers in this version. It recognizes none of your real credentials, so their steps are `skip`, and a test can't reach AWS, Google Cloud or Azure through them. Write `expect: skip` for their steps, and `expect: blocked` for the blocks that name them in `envFrom`.
+- **`<AwsAuth>`, `<GoogleAuth>` and `<AzureAuth>`** sign in through their credential plugins, as the app does. Each looks for credentials as its page's Credential detection says, in the environment `runbooks test` starts in, with a test's `env` on top, so a step that finds working credentials reaches AWS, Google Cloud or Azure. Where none are set, as in most CI jobs, write `expect: skip` for their steps, and `expect: blocked` for the blocks that name them in `envFrom`. A compiled `runbooks` runs the plugins from its own folder, and from source it runs the ones `just fetch-plugins` puts in the repository's `resources/bin`. Run from source with `RUNBOOKS_FAKE_CREDENTIALS=1`, it signs them in against fakes that never contact a cloud, as each block's page says.
 
 ```yaml
 # runbook_test.yml

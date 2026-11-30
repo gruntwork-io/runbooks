@@ -272,17 +272,20 @@ The command reads the Desktop OAuth client from `GOOGLE_OAUTH_CLIENT_CREDENTIALS
 
 ## Testing
 
-`runbooks test` signs GoogleAuth blocks in against a fake Google provider, which never contacts Google. Its service account key is `fake-google-key-0001`, which comes with the project `fake-project-prod`: set it in a test's `env` as `GOOGLE_CREDENTIALS`, or under the prefix the block reads, and the block finds it. The fake always finds a user's credentials in the Application Default Credentials, with gcloud's default scopes and no project, and in the active gcloud configuration, with the project `fake-project-dev`. A test step for the block confirms what it finds. With nothing to find, the step is skipped, and the blocks that name the block in `envFrom` are blocked.
+`runbooks test` signs GoogleAuth blocks in through the Google credential plugin, as the app does, so a test that signs in needs Google credentials that work. The block looks for them as [Credential detection](#credential-detection) says, in the environment `runbooks test` starts in, with a test's `env` on top. In CI, the job exports them before it runs `runbooks test`. A test step for the block confirms what it finds. With nothing to find, the step is skipped, and the blocks that name the block in `envFrom` are blocked.
 
 ```yaml
 tests:
+  # The job exports GOOGLE_CREDENTIALS.
   - name: signs in
-    env:
-      GOOGLE_CREDENTIALS: fake-google-key-0001
     steps:
       - block: gcp
         expect: success
 ```
+
+A compiled `runbooks` runs the plugin from the folder it is in. Run from source, it runs the one in the repository's `resources/bin`, where `just fetch-plugins` puts it. If the plugin isn't there, or isn't the one `resources/plugins.lock` pins, the step fails with an error that names the file and says what to do.
+
+Run from source with `RUNBOOKS_FAKE_CREDENTIALS=1`, as the repository's own tests are, `runbooks` signs GoogleAuth blocks in against a fake Google provider instead, which never contacts Google. Its service account key is `fake-google-key-0001`, which comes with the project `fake-project-prod`: set it in a test's `env` as `GOOGLE_CREDENTIALS`, or under the prefix the block reads, and the block finds it. The fake always finds a user's credentials in the Application Default Credentials, with gcloud's default scopes and no project, and in the active gcloud configuration, with the project `fake-project-dev`. A compiled `runbooks` ignores `RUNBOOKS_FAKE_CREDENTIALS`.
 
 ## Security
 

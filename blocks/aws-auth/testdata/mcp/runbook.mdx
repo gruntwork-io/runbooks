@@ -1,6 +1,6 @@
 # AwsAuth, signed in by an agent
 
-`runbooks mcp`'s end-to-end runbook (`packages/cli/src/mcp.test.ts`). An agent fills in `config`, whose `password` is sensitive, and signs `keys` in with the fake AWS provider's secret access key. No tool's result may hold either secret, or the field's default.
+`runbooks mcp`'s end-to-end runbook (`packages/cli/src/mcp.test.ts`). An agent fills in `config`, whose `password` is sensitive, and signs `keys` in with the fake AWS provider's secret access key, which the test turns on with RUNBOOKS_FAKE_CREDENTIALS=1. No tool's result may hold either secret, or the field's default.
 
 <Inputs id="config">
 ```yaml

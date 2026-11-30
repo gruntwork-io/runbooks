@@ -1,6 +1,6 @@
 # GoogleAuth, detected
 
-`runbooks test` signs these blocks in against the fake Google provider (`blocks/google-auth/fake.ts`), which knows the service account key `fake-google-key-0001`, and always finds a login in the Application Default Credentials and in gcloud's configuration.
+With RUNBOOKS_FAKE_CREDENTIALS=1, `runbooks test` run from source signs these blocks in against the fake Google provider (`blocks/google-auth/fake.ts`), which knows the service account key `fake-google-key-0001`, and always finds a login in the Application Default Credentials and in gcloud's configuration.
 
 `google` looks in the environment, then the Application Default Credentials, as a block with no `detectCredentials` does. It pins nothing, so the person confirms the login it finds.
 

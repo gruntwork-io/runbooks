@@ -1,6 +1,6 @@
 # AzureAuth, filled in from a form
 
-`runbooks test` signs this block in against the fake Azure provider (`blocks/azure-auth/fake.ts`), which knows the client secret `fake-azure-secret-0001`, a service principal's in the tenant Fake Contoso, with the Owner and Reader roles.
+With RUNBOOKS_FAKE_CREDENTIALS=1, `runbooks test` run from source signs this block in against the fake Azure provider (`blocks/azure-auth/fake.ts`), which knows the client secret `fake-azure-secret-0001`, a service principal's in the tenant Fake Contoso, with the Owner and Reader roles.
 
 <Inputs id="where">
 ```yaml
