@@ -14,10 +14,9 @@
 /** The 22 MDX tags and their props, as their docs pages list them: `props.json`. */
 export const PROPS_FILE = "baseline/props.json"
 
-/** The `runbook_test.yml` format, as documented and as today's test CLI parses it. */
+/** The `runbook_test.yml` format, as documented and as the old test CLI parsed it (cli/test/config.ts). */
 export const RUNBOOK_TEST_YML = {
   docs: "docs/src/content/docs/authoring/testing.mdx",
-  parser: "cli/test/config.ts",
   expect: ["success", "fail", "warn", "blocked", "skip", "hidden", "config_error"],
   assertions: [
     "file_exists",
@@ -35,12 +34,6 @@ export const RUNBOOK_TEST_YML = {
     "dir_not_exists",
   ],
 } as const
-
-/**
- * The MCP tools: the in-app server's ten (open decision 12). The engine
- * protocol maps each to a command in `BASELINE_MCP_TOOLS`.
- */
-export const MCP_TOOLS_SOURCE = "electron/main/agent/tools.ts"
 
 /** Every runbook fixture, by its `runbook_test.yml`. */
 export const FIXTURES = [
