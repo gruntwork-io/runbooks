@@ -244,7 +244,7 @@ When the block finds credentials and pins no project, it shows who they belong t
 
 ### Workload identity federation
 
-An `external_account` credentials file, which a workload identity pool's configuration is, is taken only from the machine's own environment: the `'env'`, `'adc'` and `'gcloud'` sources, or a `{ block }` source's outputs. The **Service Account Key** tab takes a service account key, not an `external_account` file, and no tab signs in with one. The file's identity token is read from the file its `credential_source` names. No URL is taken from the document: the provider calls Google's own token and impersonation endpoints, and the file must name the service account it impersonates. A run gets its own copy of the file. `GOOGLE_AUTH_TYPE` is then `external_account`.
+An `external_account` credentials file, which a workload identity pool's configuration is, is taken only from the machine's own environment: the `'env'`, `'adc'` and `'gcloud'` sources, or a `{ block }` source's outputs. The **Service Account Key** tab takes a service account key, not an `external_account` file, and no tab signs in with one. Its subject token is read from the file its `credential_source` names, or from its `url`, with the `headers` it gives, as google-github-actions/auth writes it for a GitHub Actions job. The URL must be `https`, and a `credential_source` with both a file and a URL is refused. Each new access token reads the file, or the URL, again. No other URL is taken from the document: the provider calls Google's own token and impersonation endpoints, and the file must name the service account it impersonates. A run gets its own copy of the file. `GOOGLE_AUTH_TYPE` is then `external_account`.
 
 ## Expiring credentials
 

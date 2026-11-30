@@ -30,7 +30,7 @@ The block shows one tab per sign-in method the AWS provider offers:
 |-----|---------------------|
 | **Static Credentials** | An access key ID and secret access key, and a session token for temporary keys |
 | **AWS SSO** | The SSO start URL and region. The block shows a link to the AWS sign-in page and waits; then the user chooses an account and a role |
-| **Local Profile** | A local AWS profile, chosen from a list |
+| **Local Profile** | A local AWS profile, chosen from a list. A web identity profile, with `role_arn` and `web_identity_token_file`, assumes its role with the token in that file, read again at each sign-in |
 
 Each tab also has a **Default Region**, which `defaultRegion` fills in.
 
@@ -111,7 +111,7 @@ By default, the block looks for credentials in the standard AWS environment vari
 
 | Source | Where it looks |
 |--------|----------------|
-| `'env'` | The standard AWS environment variables |
+| `'env'` | The standard AWS environment variables: keys, or `AWS_ROLE_ARN` with `AWS_WEB_IDENTITY_TOKEN_FILE`, as EKS sets them, whose role the block assumes with the token in that file. `AWS_ROLE_SESSION_NAME` names the session. Keys come first |
 | `{ env: { prefix: 'PROD_' } }` | The same variables under a prefix: `PROD_AWS_ACCESS_KEY_ID`, and so on |
 | `{ block: 'block-id' }` | The outputs of a block that runs, such as a Command that assumes a role. Not an Inputs form or a sign-in block: see [A source must run](#a-source-must-run). One per AwsAuth block |
 
@@ -153,7 +153,7 @@ When the block finds credentials and pins no account and role, it shows who they
 
 ## Expiring credentials
 
-The card shows when the credentials expire. Five minutes before then, the block treats them as expired: the blocks that name it no longer get them, and it asks the user to sign out and sign in again.
+The card shows when the credentials expire. Five minutes before then, the block gets fresh ones where it can, and the card shows the new expiry: an AWS SSO role's, while the SSO sign-in lasts; a profile's, by signing in with it again; and a web identity's, by assuming its role again with the token its file holds then. Keys typed in **Static Credentials**, or found as keys in a source, aren't renewed. If the block gets no fresh credentials, it treats them as expired: the blocks that name it no longer get them, and it asks the user to sign out and sign in again.
 
 ## Instruction mode
 
