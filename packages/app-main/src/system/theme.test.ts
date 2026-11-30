@@ -6,7 +6,7 @@ import { Effect } from "effect"
 import { makeInProcessClient } from "@runbooks/core/inProcess"
 import { testSessionCipher } from "@runbooks/core/test-utils/TestSessionCipher"
 import { appEngine } from "../engine.ts"
-import { serveTheme } from "./theme.ts"
+import { serveTheme, WINDOW_BACKGROUND, windowBackground } from "./theme.ts"
 
 let folder: string
 beforeEach(() => {
@@ -20,6 +20,14 @@ const until = (holds: () => boolean) =>
   Effect.promise(async () => {
     for (let i = 0; i < 200 && !holds(); i++) await Bun.sleep(10)
   })
+
+describe("the window's background before its page paints", () => {
+  it("is today's dark or light, as the OS's colors are", () => {
+    expect(windowBackground({ shouldUseDarkColors: true })).toBe(WINDOW_BACKGROUND.dark)
+    expect(windowBackground({ shouldUseDarkColors: false })).toBe(WINDOW_BACKGROUND.light)
+    expect(WINDOW_BACKGROUND).toEqual({ light: "#FAF9F5", dark: "#1F1F1F" })
+  })
+})
 
 describe("the app's theme", () => {
   it("makes the theme setting Electron's themeSource, and follows each change", async () => {
