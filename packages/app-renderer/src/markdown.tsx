@@ -297,6 +297,8 @@ interface Walk {
   readonly frameKeys: ReadonlyMap<number, string>
   /** Whether paragraphs are drawn unwrapped, as in a prop's markdown (`InlineMarkdown`). */
   readonly inline: boolean
+  /** The element id of each heading that is one of the runbook's sections, by its node. */
+  readonly sections: ReadonlyMap<TreeNode, string>
 }
 
 function definitionsIn(tree: TreeNode): Walk["definitions"] {
@@ -360,13 +362,15 @@ function frameKeysOf(blocks: DocumentView["blocks"]): Walk["frameKeys"] {
  * A runbook's markdown: `document.tree`, each block in its frame. With
  * `page`, each block at the top of the tree is drawn as `page` draws it,
  * given its place, its frame and its frame's key: the window's pages
- * (`pages.tsx`).
+ * (`pages.tsx`). With `sections`, each heading it names has that element
+ * id: the runbook's sections (`palette/sections.ts`).
  */
 export function Markdown({
   document,
   runbook,
   session,
   page,
+  sections = new Map(),
 }: {
   readonly document: Pick<DocumentView, "tree" | "blocks">
   /** The runbook file. */
@@ -374,6 +378,7 @@ export function Markdown({
   /** The id of the session that has it open. */
   readonly session: string
   readonly page?: ((index: number, frame: ReactNode, key: Key) => ReactNode) | undefined
+  readonly sections?: ReadonlyMap<TreeNode, string>
 }) {
   const walk: Walk = {
     blocks: document.blocks,
@@ -383,6 +388,7 @@ export function Markdown({
     framed: framedIn(document.tree, document.blocks),
     frameKeys: frameKeysOf(document.blocks),
     inline: false,
+    sections,
   }
   if (page === undefined) return render(document.tree, 0, walk)
   return (
@@ -422,6 +428,7 @@ export function InlineMarkdown({
     framed: new Set(),
     frameKeys: new Map(),
     inline: true,
+    sections: new Map(),
   }
   return render(tree, 0, walk)
 }
@@ -444,7 +451,11 @@ function render(tree: TreeNode, key: number, walk: Walk): ReactNode {
         <p key={key}>{children(tree, walk)}</p>
       )
     case "heading":
-      return createElement(`h${part.depth}`, { key }, children(tree, walk))
+      return createElement(
+        `h${part.depth}`,
+        { key, id: walk.sections.get(tree) },
+        children(tree, walk),
+      )
     case "blockquote":
       return <blockquote key={key}>{children(tree, walk)}</blockquote>
     case "emphasis":
@@ -806,6 +817,8 @@ function element(
   }
   // Closed, it would hide the block, its Run button and its approval request.
   if (name === "details" && holding) kept["open"] = true
+  const section = walk.sections.get(tree)
+  if (section !== undefined) kept["id"] = section
   if (!empty) return createElement(name, { key, ...kept }, children(tree, walk))
   return (
     <Fragment key={key}>

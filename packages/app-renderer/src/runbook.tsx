@@ -35,6 +35,7 @@ import { FIND_IGNORE } from "./find/matches.ts"
 import { useDocument, useEnded, useInstructionMode } from "./following.ts"
 import { Markdown, unknownParts } from "./markdown.tsx"
 import { usePages } from "./pages.tsx"
+import { sectionsOf } from "./palette/sections.ts"
 import { place } from "./place.ts"
 import { TrustPrompt } from "./trustPrompt.tsx"
 import { WatchNotes } from "./watchNotes.tsx"
@@ -53,6 +54,7 @@ export function Runbook({
   const ended = useEnded()
   const instructionMode = useInstructionMode()
   const pages = usePages(document)
+  const sections = sectionsOf(document)
   return (
     <PagesContext value={pages.pages}>
       <article className="runbook markdown-body">
@@ -93,6 +95,7 @@ export function Runbook({
               runbook={session.path}
               session={session.session}
               page={pages.draw}
+              sections={sections.ids}
             />
           </div>
         </div>
