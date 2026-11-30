@@ -164,19 +164,26 @@ function Divider({
   readonly onSave: (width: number | null) => void
 }) {
   const [drag, setDrag] = useState<
-    | { readonly x: number; readonly pane: number; readonly split: number; readonly moved: boolean }
+    | {
+        readonly x: number
+        readonly pane: number
+        readonly split: number
+        /** The width dragged to: absent until the pointer moves. */
+        readonly width?: number
+      }
     | undefined
   >(undefined)
   const down = (event: PointerEvent<HTMLDivElement>) => {
     if (event.button !== 0) return
     event.currentTarget.setPointerCapture(event.pointerId)
-    setDrag({ x: event.clientX, ...measured(event.currentTarget), moved: false })
+    setDrag({ x: event.clientX, ...measured(event.currentTarget) })
   }
   const move = (event: PointerEvent<HTMLDivElement>) => {
     if (drag === undefined) return
-    if (event.clientX === drag.x && !drag.moved) return
-    setDrag({ ...drag, moved: true })
-    onLive(clampWidth(drag.pane + event.clientX - drag.x, drag.split))
+    if (event.clientX === drag.x && drag.width === undefined) return
+    const dragged = clampWidth(drag.pane + event.clientX - drag.x, drag.split)
+    setDrag({ ...drag, width: dragged })
+    onLive(dragged)
   }
   const up = (event: PointerEvent<HTMLDivElement>) => {
     if (drag === undefined) return
@@ -184,7 +191,14 @@ function Divider({
     if (event.currentTarget.hasPointerCapture(event.pointerId))
       event.currentTarget.releasePointerCapture(event.pointerId)
     // A click without a move leaves the width as it was.
-    if (drag.moved) onSave(clampWidth(drag.pane + event.clientX - drag.x, drag.split))
+    if (drag.width !== undefined) onSave(clampWidth(drag.pane + event.clientX - drag.x, drag.split))
+  }
+  // The browser took the pointer back: the width last dragged to is kept,
+  // as today's (useResizableSplit's endDrag).
+  const cancel = () => {
+    if (drag === undefined) return
+    setDrag(undefined)
+    if (drag.width !== undefined) onSave(drag.width)
   }
   const key = (event: KeyboardEvent<HTMLDivElement>) => {
     const { pane, split } = measured(event.currentTarget)
@@ -206,7 +220,7 @@ function Divider({
       onPointerDown={down}
       onPointerMove={move}
       onPointerUp={up}
-      onPointerCancel={() => setDrag(undefined)}
+      onPointerCancel={cancel}
       onKeyDown={key}
       onDoubleClick={() => onSave(null)}
     />

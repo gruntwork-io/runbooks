@@ -775,6 +775,27 @@ describe("the divider beside the Files panel", () => {
     expect(await sent(changes, 1)).toEqual([{ runbookWidth: 757 }])
   })
 
+  it("keeps the width dragged to when the drag is cancelled, as when it ends", async () => {
+    const { divider, changes, shownWidth } = await laidOut()
+    fireEvent.pointerDown(divider, { button: 0, pointerId: 1, clientX: 637 })
+    fireEvent.pointerMove(divider, { pointerId: 1, clientX: 757 })
+    // The browser took the pointer back: a cancel says nothing of where it is.
+    fireEvent.pointerCancel(divider, { pointerId: 1, clientX: 0 })
+    expect(shownWidth()).toBe("757px")
+    expect(await sent(changes, 1)).toEqual([{ runbookWidth: 757 }])
+    // One that never moved leaves the width as it was, and asks to keep nothing.
+    fireEvent.pointerDown(divider, { button: 0, pointerId: 1, clientX: 757 })
+    fireEvent.pointerCancel(divider, { pointerId: 1, clientX: 0 })
+    expect(shownWidth()).toBe("757px")
+    await act(
+      () =>
+        new Promise((resolve) => {
+          setTimeout(resolve, 30)
+        }),
+    )
+    expect(changes()).toEqual([{ runbookWidth: 757 }])
+  })
+
   it("keeps the runbook at least 400px and leaves the panel its room", async () => {
     const { drag, changes } = await laidOut()
     drag(637, -400)
