@@ -13,6 +13,7 @@ import { Effect, Layer } from "effect"
 import { configErrors } from "../document/document.ts"
 import { RUNBOOK_FILE_LIMITS } from "../document/files.ts"
 import { loadRunbook } from "../document/load.ts"
+import { FileReadError } from "../errors/index.ts"
 import { FileSystem, type FileSystemShape } from "../services/FileSystem.ts"
 import { recordFileSystem, type ServiceCall } from "./ServiceCalls.ts"
 import { TOY_REGISTRY } from "./toyRegistry.ts"
@@ -419,6 +420,31 @@ export function runbookFilesContract(name: string, subject: RunbookFilesSubject)
             { "scripts/a.sh": { kind: "file", content: "echo hi\n", mode: 0o000 } },
             "scripts/a.sh",
           ),
+          "names scripts/a.sh, which can't be read",
+        )
+      })
+
+      // A link to itself can't be followed (ELOOP): something is there, so it
+      // is not missing (API audit B7).
+      it("a path that can't be followed is refused as unreadable, never as missing", async () => {
+        refused(
+          await load(
+            { "scripts/loop.sh": { kind: "link", to: "scripts/loop.sh" } },
+            "scripts/loop.sh",
+          ),
+          "names scripts/loop.sh, which can't be read",
+        )
+      })
+
+      it("a path in a runbook folder that can't be resolved is refused as unreadable, never as missing", async () => {
+        refused(
+          await load({ "scripts/a.sh": "echo hi\n" }, "scripts/a.sh", (fs, folder) => ({
+            ...fs,
+            realpath: (at) =>
+              at === folder
+                ? Effect.fail(new FileReadError({ path: at, cause: "permission denied" }))
+                : fs.realpath(at),
+          })),
           "names scripts/a.sh, which can't be read",
         )
       })

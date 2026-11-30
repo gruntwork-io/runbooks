@@ -145,9 +145,12 @@ const config = (more: Partial<ProviderConfig> = {}): ProviderConfig => ({
   ...more,
 })
 
+/** A link in the state folder to itself, which can't be followed. */
+const LOOP = `${STATE}/loop.json`
+
 /** An in-memory filesystem with the block's state folder made owner-only, as the engine makes it. */
 const stateFolder = () => {
-  const fs = testFileSystem({}, [])
+  const fs = testFileSystem({}, [], { [LOOP]: LOOP })
   Effect.runSync(fs.mkdir(STATE, { recursive: true, mode: 0o700 }))
   return fs
 }
@@ -934,6 +937,7 @@ describe("a file credential", () => {
     ["readable by others", naming(`${STATE}/key.json`, 0o644), "mode 644"],
     ["by a relative path", naming("cloud/key.json"), "relative path"],
     ["that is not there", naming(`${STATE}/gone.json`), "not there"],
+    ["that can't be read", naming(LOOP), "that can't be read: too many symbolic links"],
   ])("is refused %s", async (_case, answer, says) => {
     const exit = await envWith(answer)
     const error = Exit.findErrorOption(exit)

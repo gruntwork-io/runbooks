@@ -15,6 +15,7 @@ import { createHash } from "node:crypto"
 import path from "node:path"
 import { Effect, Option } from "effect"
 import { type BlockId, CredentialError } from "@runbooks/blocks-core/contract"
+import { errorMessage } from "../errors/message.ts"
 import { FileSystem } from "../services/FileSystem.ts"
 
 /**
@@ -58,7 +59,15 @@ export const prepareStateDir = (dir: string): Effect.Effect<void, CredentialErro
       .pipe(Effect.mapError(() => failed(`The credential state folder ${dir} could not be made.`)))
     const stat = yield* files
       .stat(dir)
-      .pipe(Effect.mapError(() => failed(`The credential state folder ${dir} is not there.`)))
+      .pipe(
+        Effect.mapError((error) =>
+          failed(
+            error._tag === "FileNotFoundError"
+              ? `The credential state folder ${dir} is not there.`
+              : `The credential state folder ${dir} can't be read: ${errorMessage(error.cause)}`,
+          ),
+        ),
+      )
     if (!stat.isDirectory)
       return yield* failed(`The credential state folder ${dir} is a file, not a folder.`)
     if (!isOwnerOnly(stat.mode))

@@ -4,6 +4,7 @@ import { inspectLocalRepo, resolveLocalRepoPath } from "./local-repo.ts"
 import { makeTestLayer } from "../../test-utils/TestLayer.ts"
 import type { TestLayerOptions } from "../../test-utils/TestLayer.ts"
 import { makeRecordingSpawner } from "../../test-utils/TestSpawner.ts"
+import { testFileSystem } from "../../test-utils/TestFileSystem.ts"
 import { FileSystem } from "../../services/FileSystem.ts"
 import { GitError } from "../../errors/index.ts"
 
@@ -463,6 +464,20 @@ describe("inspectLocalRepo", () => {
 
   it("fails when the directory does not exist", async () => {
     expect(await inspectFailure("/home/me/missing")).toBe("Directory not found: /home/me/missing")
+  })
+
+  it("fails, saying it can't be read, when the path can't be followed", async () => {
+    const result = await Effect.runPromise(
+      Effect.result(inspectLocalRepo("/home/me/loop", WORKING_DIR)).pipe(
+        Effect.provide(
+          Layer.succeed(FileSystem, testFileSystem({}, [], { "/home/me/loop": "/home/me/loop" })),
+        ),
+        Effect.provide(layerFor({})),
+      ),
+    )
+    expect(result._tag === "Failure" && result.failure.stderr).toBe(
+      "Can't read /home/me/loop: too many symbolic links",
+    )
   })
 
   it("fails when the path is a file", async () => {
