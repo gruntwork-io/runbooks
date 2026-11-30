@@ -1297,6 +1297,26 @@ describe("parseRunbook", () => {
       }
     })
 
+    it("adds no second source for an *AuthId that names a block envFrom or another *AuthId names", () => {
+      const doc = parsed(
+        '<Run id="a" command="ls" envFrom={["one", "two"]} awsAuthId="one" gitAuthId="two" githubAuthId="two" />\n\n<GitLogin id="one" />\n\n<GitHubLogin id="two" />',
+      )
+      expect(doc.blocks[0]?.shared.envFrom).toEqual([id("one"), id("two")])
+      expect(brief(doc.warnings.filter((w) => w.code === "envConflict"))).toEqual([
+        [
+          "envConflict",
+          1,
+          '`envFrom` on <Run id="a"> names <GitLogin id="one"> and <GitHubLogin id="two">, which both declare GITHUB_TOKEN, GITLAB_TOKEN. A run gets them from <GitHubLogin id="two">, the later one.',
+        ],
+      ])
+      // The one id comparison: `-` and `_` are the same.
+      const same = parsed(
+        '<Run id="a" command="ls" envFrom="git_auth" githubAuthId="git-auth" />\n\n<GitLogin id="git-auth" />',
+      )
+      expect(same.blocks[0]?.shared.envFrom).toEqual([id("git_auth")])
+      expect(same.warnings.map((w) => w.code)).toEqual(["deprecatedProp"])
+    })
+
     it("warns when two credential blocks in one envFrom declare a name in common", () => {
       const doc = parsed(
         '<Run id="a" command="ls" envFrom={["one", "setup", "two"]} />\n\n<Run id="setup" command="make" />\n\n<GitLogin id="one" />\n\n<GitHubLogin id="two" />',

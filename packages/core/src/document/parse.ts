@@ -1165,8 +1165,11 @@ class Parse {
         })
         continue
       }
-      envFrom.push(id.value)
-      this.refer(index, key, "env", prop, id.value, span)
+      // A block already named keeps its place: a second entry would make it conflict with itself.
+      if (!envFrom.includes(id.value)) {
+        envFrom.push(id.value)
+        this.refer(index, key, "env", prop, id.value, span)
+      }
       this.warn(
         "deprecatedProp",
         `\`${key}\` still works, and \`envFrom\` replaces it: envFrom={["${named}"]} passes the same variables.`,
