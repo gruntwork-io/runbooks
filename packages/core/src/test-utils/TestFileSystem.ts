@@ -36,6 +36,10 @@ const MAX_LINKS_FOLLOWED = 40
  * or a file in a watched folder no more than `depth` folders below it (0:
  * directly in it; unset: at any depth). Folders themselves are not
  * reported, as chokidar's `addDir` and `unlinkDir` are not.
+ *
+ * Each method reads its files, folders and modes when its Effect or Stream
+ * runs, not when it is made, as the Node layer's do: one made once and run
+ * again sees each write between. (Its links are fixed as it is made.)
  */
 export const testFileSystem = (
   files: Record<string, Content> = {},
@@ -59,13 +63,15 @@ export const testFileSystem = (
     return at
   }
 
-  const read = (path: string): Effect.Effect<Content, FileNotFoundError | FileReadError> => {
-    const at = target(path)
-    const content = files[at]
-    if (content === undefined) return Effect.fail(new FileNotFoundError({ path }))
-    if (unreadable(at)) return Effect.fail(new FileReadError({ path, cause: "permission denied" }))
-    return Effect.succeed(content)
-  }
+  const read = (path: string): Effect.Effect<Content, FileNotFoundError | FileReadError> =>
+    Effect.suspend((): Effect.Effect<Content, FileNotFoundError | FileReadError> => {
+      const at = target(path)
+      const content = files[at]
+      if (content === undefined) return Effect.fail(new FileNotFoundError({ path }))
+      if (unreadable(at))
+        return Effect.fail(new FileReadError({ path, cause: "permission denied" }))
+      return Effect.succeed(content)
+    })
 
   /** Each watch running, with what it watches and how to tell it of a change. */
   const watches = new Set<{
@@ -86,9 +92,11 @@ export const testFileSystem = (
   }
 
   const listing = (path: string): Effect.Effect<string[], FileReadError> =>
-    unreadable(path)
-      ? Effect.fail(new FileReadError({ path, cause: "permission denied" }))
-      : Effect.succeed(childNames([...Object.keys(files), ...Object.keys(links)], path))
+    Effect.suspend(() =>
+      unreadable(path)
+        ? Effect.fail(new FileReadError({ path, cause: "permission denied" }))
+        : Effect.succeed(childNames([...Object.keys(files), ...Object.keys(links)], path)),
+    )
 
   return {
     readFile: (path) => read(path).pipe(Effect.map(textOf)),
@@ -111,7 +119,7 @@ export const testFileSystem = (
         Stream.map((content) => bytesOf(content).subarray(start, end + 1)),
       ),
 
-    exists: (path) => Effect.succeed(target(path) in files || dirs.has(target(path))),
+    exists: (path) => Effect.sync(() => target(path) in files || dirs.has(target(path))),
 
     writeFile: (path, content, options) =>
       Effect.sync(() => {
@@ -142,34 +150,37 @@ export const testFileSystem = (
         ),
       ),
 
-    stat: (path) => {
-      const at = target(path)
-      const content = files[at]
-      return content !== undefined
-        ? Effect.succeed({
-            size: bytesOf(content).length,
-            isFile: true,
-            isDirectory: false,
-            mtime: new Date(),
-            mode: modeOf(at, 0o644),
-          })
-        : dirs.has(at)
+    stat: (path) =>
+      Effect.suspend((): ReturnType<FileSystemShape["stat"]> => {
+        const at = target(path)
+        const content = files[at]
+        return content !== undefined
           ? Effect.succeed({
-              size: 0,
-              isFile: false,
-              isDirectory: true,
+              size: bytesOf(content).length,
+              isFile: true,
+              isDirectory: false,
               mtime: new Date(),
-              mode: modeOf(at, 0o755),
+              mode: modeOf(at, 0o644),
             })
-          : Effect.fail(new FileNotFoundError({ path }))
-    },
+          : dirs.has(at)
+            ? Effect.succeed({
+                size: 0,
+                isFile: false,
+                isDirectory: true,
+                mtime: new Date(),
+                mode: modeOf(at, 0o755),
+              })
+            : Effect.fail(new FileNotFoundError({ path }))
+      }),
 
     isSymbolicLink: (path) =>
-      path in links
-        ? Effect.succeed(true)
-        : path in files || dirs.has(path)
-          ? Effect.succeed(false)
-          : Effect.fail(new FileNotFoundError({ path })),
+      Effect.suspend(() =>
+        path in links
+          ? Effect.succeed(true)
+          : path in files || dirs.has(path)
+            ? Effect.succeed(false)
+            : Effect.fail(new FileNotFoundError({ path })),
+      ),
 
     mkdir: (path, options) =>
       Effect.sync(() => {
@@ -190,16 +201,17 @@ export const testFileSystem = (
       }),
 
     // As Node's copyFile does, it copies the file a link at `src` leads to.
-    copyFile: (src, dest) => {
-      const content = files[target(src)]
-      return content !== undefined
-        ? Effect.sync(() => {
-            const type = dest in files ? "change" : "add"
-            files[dest] = content
-            report(type, dest)
-          })
-        : Effect.fail(new FileWriteError({ path: dest, cause: `source ${src} not found` }))
-    },
+    copyFile: (src, dest) =>
+      Effect.suspend(() => {
+        const content = files[target(src)]
+        return content !== undefined
+          ? Effect.sync(() => {
+              const type = dest in files ? "change" : "add"
+              files[dest] = content
+              report(type, dest)
+            })
+          : Effect.fail(new FileWriteError({ path: dest, cause: `source ${src} not found` }))
+      }),
 
     mkdtemp: (prefix) =>
       Effect.sync(() => {
@@ -208,12 +220,13 @@ export const testFileSystem = (
         return tmpPath
       }),
 
-    realpath: (path) => {
-      const at = target(path)
-      return at in files || dirs.has(at)
-        ? Effect.succeed(at)
-        : Effect.fail(new FileNotFoundError({ path }))
-    },
+    realpath: (path) =>
+      Effect.suspend(() => {
+        const at = target(path)
+        return at in files || dirs.has(at)
+          ? Effect.succeed(at)
+          : Effect.fail(new FileNotFoundError({ path }))
+      }),
 
     // Here a link is followed at every part, as the kernel follows one, its
     // target there or not, and the target's own parts are walked the same
@@ -246,31 +259,32 @@ export const testFileSystem = (
     // Its links are followed only at the end of a path, so the paths as written are the real ones.
     isContainedInReal: (filePath, container) => Effect.succeed(isContainedIn(filePath, container)),
 
-    walk: (dir) => {
-      const under = (f: string) => f.startsWith(dir + "/") || f === dir
-      const relative = (f: string) => (f.startsWith(dir + "/") ? f.slice(dir.length + 1) : f)
-      const entries: WalkEntry[] = [
-        ...Object.entries(files)
-          .filter(([f]) => under(f))
-          .map(([f, content]) => ({
-            path: f,
-            relativePath: relative(f),
-            isFile: true,
-            isDirectory: false,
-            size: bytesOf(content).length,
-          })),
-        ...Object.keys(links)
-          .filter(under)
-          .map((f) => ({
-            path: f,
-            relativePath: relative(f),
-            isFile: false,
-            isDirectory: false,
-            size: 0,
-          })),
-      ]
-      return Stream.fromIterable(entries)
-    },
+    walk: (dir) =>
+      Stream.suspend(() => {
+        const under = (f: string) => f.startsWith(dir + "/") || f === dir
+        const relative = (f: string) => (f.startsWith(dir + "/") ? f.slice(dir.length + 1) : f)
+        const entries: WalkEntry[] = [
+          ...Object.entries(files)
+            .filter(([f]) => under(f))
+            .map(([f, content]) => ({
+              path: f,
+              relativePath: relative(f),
+              isFile: true,
+              isDirectory: false,
+              size: bytesOf(content).length,
+            })),
+          ...Object.keys(links)
+            .filter(under)
+            .map((f) => ({
+              path: f,
+              relativePath: relative(f),
+              isFile: false,
+              isDirectory: false,
+              size: 0,
+            })),
+        ]
+        return Stream.fromIterable(entries)
+      }),
 
     watch: (paths, options) =>
       Stream.callback<WatchEvent, FileWatchError>((queue) =>
