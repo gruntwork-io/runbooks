@@ -52,6 +52,7 @@ import {
   DropdownMenuTrigger,
 } from "@runbooks/ui/dropdown-menu"
 import { frameId, type Pages } from "./blockLink.tsx"
+import { FIND_IGNORE } from "./find/matches.ts"
 import { useBlockViews, useInstructionMode, useShownViews } from "./following.ts"
 import { framedBlocksIn } from "./markdown.tsx"
 import { stepDone } from "./step.ts"
@@ -266,7 +267,7 @@ function PageBar({
   const next = entries[current + 1]
   const noun = capitalized(shown.noun)
   return (
-    <nav className="page-bar" aria-label={`${noun} bar`}>
+    <nav className="page-bar" aria-label={`${noun} bar`} {...FIND_IGNORE}>
       <Contents entries={entries} current={current} goTo={goTo} />
       <p className="page-position">
         <span>{`${noun} ${current + 1} of ${entries.length}`}</span>
@@ -368,7 +369,7 @@ function PageLinks({
   const previous = entries[current - 1]
   const next = entries[current + 1]
   return (
-    <nav className="page-links" aria-label={`${capitalized(shown.noun)} pages`}>
+    <nav className="page-links" aria-label={`${capitalized(shown.noun)} pages`} {...FIND_IGNORE}>
       {previous === undefined ? (
         <span />
       ) : (

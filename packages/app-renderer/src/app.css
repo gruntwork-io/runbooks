@@ -8,6 +8,7 @@
 @import "tailwindcss" source("./");
 @import "../../ui/src/theme.css";
 @import "./github-markdown.css";
+@import "./find/find.css";
 /* The blocks' views (blocks/<name>/View.tsx) draw with Tailwind classes too. */
 @source "../../../blocks";
 
