@@ -7,7 +7,7 @@ import {
   RepositoryInfo,
   RepositoryUnreadable,
 } from "../../engine/protocol.ts"
-import { FileReadError, GitError } from "../../errors/index.ts"
+import { FileNotFoundError, FileReadError, GitError } from "../../errors/index.ts"
 import { FileSystem, type FileSystemShape } from "../../services/FileSystem.ts"
 import type { GitClient, GitClientShape } from "../../services/GitClient.ts"
 import { testFileSystem } from "../../test-utils/TestFileSystem.ts"
@@ -273,6 +273,59 @@ describe("git's own folder, by another name", () => {
     }
     const top = await against(readRepositoryFolder(FOLDER), given)
     expect(top.entries.map(({ name }) => name)).toEqual(["gitlink", "main.tf", "modules"])
+  })
+
+  // Bun's realpath on macOS takes a `\` in a name for a separator: it
+  // fails on such a name, or gives another file that has that path.
+  it("is read at the real path it was judged at, and not at all when it has none", async () => {
+    const linked = {
+      ...given,
+      files: { ...FILES, "a/b": "the a/b file\n", "e/f/inside.txt": "" },
+      folders: [...FOLDERS, "a", "e", "e/f"],
+      links: { ...LINKS, "a\\b": ".git/config", "e\\f": ".git" },
+    }
+    const noRealPath = {
+      ...linked,
+      change: (fs: FileSystemShape) => ({
+        realpath: (at: string) =>
+          at.includes("\\") ? Effect.fail(new FileNotFoundError({ path: at })) : fs.realpath(at),
+      }),
+    }
+    expect((await against(readRepositoryFile(FOLDER, "a\\b"), noRealPath)).content).toEqual({
+      _tag: "Unreadable",
+      reason: "It is no longer there.",
+    })
+    expect((await failed(readRepositoryFolder(FOLDER, "e\\f"), noRealPath)).message).toBe(
+      "e\\f is no longer there.",
+    )
+    // Another file's real path: that file is what is read, not the link.
+    const another = {
+      ...linked,
+      change: (fs: FileSystemShape) => ({
+        realpath: (at: string) => fs.realpath(at.replaceAll("\\", "/")),
+      }),
+    }
+    const read = await against(readRepositoryFile(FOLDER, "a\\b"), another)
+    expect(read.content).toEqual({ _tag: "Text", text: "the a/b file\n" })
+    expect(JSON.stringify(read)).not.toContain("SECRET")
+    const listed = await against(readRepositoryFolder(FOLDER, "e\\f"), another)
+    expect(listed.entries).toEqual([{ name: "inside.txt", kind: "file" }])
+    // A real path outside the repository, whatever the containment check said.
+    const away = {
+      ...linked,
+      change: (fs: FileSystemShape) => ({
+        realpath: (at: string) =>
+          at.includes("\\") ? Effect.succeed("/elsewhere/secret") : fs.realpath(at),
+        readFileUpTo: (at: string) => Effect.die(`read ${at}`),
+      }),
+    }
+    expect((await against(readRepositoryFile(FOLDER, "a\\b"), away)).content).toEqual({
+      _tag: "Unreadable",
+      reason: "It leads outside the repository.",
+    })
+    expect((await failed(readRepositoryFolder(FOLDER, "e\\f"), away)).message).toBe(
+      "e\\f leads outside the repository.",
+    )
   })
 
   it("is not what a name holding a NUL byte names: it names nothing", async () => {

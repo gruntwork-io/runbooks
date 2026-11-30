@@ -147,6 +147,34 @@ describe("reading a repository with real git", () => {
     ).toEqual([{ name: "vpc", kind: "folder" }])
   })
 
+  it("reads nothing of git's own through a link whose name holds a backslash, whatever the runtime's realpath makes of it", async () => {
+    git("remote", "add", "origin", "https://x-access-token:ghp_secret@github.com/acme/infra.git")
+    // Bun's realpath on macOS reads `\` as a separator: it fails on these,
+    // or finds another file. The read must refuse them, not reopen the link.
+    nodeFs.symlinkSync(".git/config", at("repo", "a\\b"))
+    nodeFs.symlinkSync(".git", at("repo", "e\\f"))
+    nodeFs.mkdirSync(at("repo", "k\\l"))
+    nodeFs.symlinkSync("../.git/config", at("repo", "k\\l", "m"))
+    git("add", "-A")
+    git("commit", "-q", "-m", "backslash links")
+    const refusals = ["It is git's own, which the panel doesn't show.", "It is no longer there."]
+    for (const path of ["a\\b", "e\\f/config", "k\\l/m"]) {
+      const read = await run(readRepositoryFile(at("repo"), path).pipe(Effect.provide(real)))
+      expect(read.content._tag, path).toBe("Unreadable")
+      expect(refusals, path).toContain(
+        read.content._tag === "Unreadable" ? read.content.reason : "",
+      )
+      expect(JSON.stringify(read), path).not.toContain("ghp_secret")
+    }
+    const listed = await run(
+      Effect.flip(readRepositoryFolder(at("repo"), "e\\f")).pipe(Effect.provide(real)),
+    )
+    expect([
+      "e\\f is git's own, which the panel doesn't list.",
+      "e\\f is no longer there.",
+    ]).toContain(listed.message)
+  })
+
   it("reads a file's text, and none through a link out of the repository or in .git", async () => {
     nodeFs.symlinkSync(at("outside", "secret.txt"), at("repo", "leak.txt"))
     const file = (path: string) =>
