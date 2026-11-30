@@ -99,7 +99,7 @@ A session you finished the runbook in is never what opens: its runbook opens in 
 
 Runbooks records the directory you ran `runbooks open SOURCE` from, which is how `runbooks` alone finds the session later. Your home directory counts as no directory: `runbooks` run there opens the most recent session.
 
-A [remote runbook](/commands/open/#remote-sources) is cloned again every time it opens, and resumes the session of the source you opened it with.
+A [remote runbook](/commands/open/#remote-sources) is cloned again, into a new temporary directory, every time it opens, so each open of it starts a new session. Runbooks deletes its clones when it quits, so after that `runbooks` with no arguments shows the welcome screen where it would have resumed a remote runbook's session.
 
 If a resumed session's working directory or one of its cloned repositories has been deleted, the session starts in its own directory and drops the missing repository.
 

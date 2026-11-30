@@ -489,7 +489,10 @@ export class Engine extends Context.Service<Engine, EngineShape>()("@runbooks/co
           Effect.ensuring(
             found.close,
             Effect.sync(() => {
-              if (found.closing()) {
+              // Only while the id is still `found`'s: a reset or a switch closes the
+              // session it replaces once its own opened, and by then that one may
+              // have closed and opened again, as another Session under its id.
+              if (found.closing() && sessions.get(session) === found) {
                 sessions.delete(session)
                 openers.delete(session)
                 reviews.delete(session)
@@ -756,8 +759,9 @@ export class Engine extends Context.Service<Engine, EngineShape>()("@runbooks/co
 
         /**
          * Opens the saved session `session` for a person in `watch`, as
-         * `ResumeSession` does: UnknownSession when it is not saved, or is
-         * being resumed or deleted now.
+         * `ResumeSession` does: UnknownSession when it is not saved, is
+         * being resumed or deleted now, or is open, as a launch finds one an
+         * agent opened while it looked for the runbook.
          */
         const resumeSaved = Effect.fnUntraced(function* (
           session: SessionId,
@@ -765,7 +769,7 @@ export class Engine extends Context.Service<Engine, EngineShape>()("@runbooks/co
           launchedFrom: Option.Option<string>,
         ) {
           // Taken in the step that checks it, as `openRunbook` takes a resume.
-          if (resuming.has(session) || deleting.has(session))
+          if (sessions.has(session) || resuming.has(session) || deleting.has(session))
             return yield* new UnknownSession({ session })
           resuming.add(session)
           return yield* Effect.gen(function* () {

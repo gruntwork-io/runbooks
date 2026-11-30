@@ -52,6 +52,7 @@ import {
   testPlaintext,
 } from "../test-utils/TestSessionCipher.ts"
 import {
+  type Hold,
   makeHold,
   type MemorySessionDatabase,
   memorySessionDatabase,
@@ -1733,6 +1734,44 @@ describe("the saved sessions", () => {
     expect(next).toBe(found.fresh.session)
   })
 
+  it("leaves a session that closed and opened again while a reset of it started over to the one that opened", async () => {
+    const on = machine(FORM)
+    const found = await start(
+      on,
+      Effect.gen(function* () {
+        const old = (yield* open).view.session
+        // The reset waits in its new session's first save.
+        const held = makeHold()
+        on.database.holding.set("putSession", held)
+        const resetting = yield* Effect.forkChild(
+          engineDo((engine) => engine.resetSession({ session: old })),
+        )
+        yield* Deferred.await(held.reached)
+        on.database.holding.delete("putSession")
+        // Meanwhile the old one closes, and the window opens it again.
+        yield* engineDo((engine) => engine.closeSession({ session: old }))
+        const again = yield* engineDo((engine) => engine.resumeSession({ session: old }))
+        yield* Deferred.succeed(held.release, undefined)
+        const reset = yield* Fiber.join(resetting)
+        return {
+          old,
+          again: again._tag,
+          reset: reset._tag === "Opened" ? reset.session.session : reset._tag,
+          open: (yield* opens).map(({ session }): string => session),
+          // The reset closed the old Session, and left its id to the one open now.
+          still: yield* engineDo((engine) => engine.getSession({ session: old })).pipe(
+            Effect.map(({ session }) => session),
+            Effect.catchTag("UnknownSession", () => Effect.succeed("gone")),
+          ),
+        }
+      }),
+    )
+    expect(found.again).toBe("Opened")
+    expect(found.reset).not.toBe(found.old)
+    expect([...found.open].sort()).toEqual([found.old, found.reset].sort())
+    expect(found.still).toBe(found.old)
+  })
+
   it("deletes a saved session: its folder to the trash, its state for good, and what it saved", async () => {
     const on = machine(FORM)
     const row = await leftAlone(on)
@@ -1899,6 +1938,32 @@ describe("a launch", () => {
     Object.fromEntries(
       on.database.sessions().map(({ id, launchedFrom }) => [id, Option.getOrNull(launchedFrom)]),
     )
+  /**
+   * `on`, whose next look for the runbook (`exists`) waits for `hold`'s
+   * release, once it says it reached it.
+   */
+  const holdingExists = (on: Machine, hold: Hold): Machine => ({
+    ...on,
+    fileSystem: Layer.effect(
+      FileSystem,
+      Effect.gen(function* () {
+        const files = yield* FileSystem
+        let waiting = true
+        return {
+          ...files,
+          exists: (file: string) =>
+            Effect.suspend(() => {
+              if (!waiting || file !== RUNBOOK) return files.exists(file)
+              waiting = false
+              return Deferred.succeed(hold.reached, undefined).pipe(
+                Effect.andThen(Deferred.await(hold.release)),
+                Effect.andThen(files.exists(file)),
+              )
+            }),
+        }
+      }),
+    ).pipe(Layer.provide(on.fileSystem)),
+  })
   /** `program`, and every warning it logged. */
   const warned = <A, E, R>(program: Effect.Effect<A, E, R>) =>
     Effect.suspend(() => {
@@ -2039,6 +2104,34 @@ describe("a launch", () => {
       [found.started, "agent"],
       [found.beside, "person"],
     ])
+  })
+
+  it("leaves a session an agent opens while the launch looks for its runbook to the agent, and opens none", async () => {
+    const on = machine(FORM)
+    const saved = await start(
+      on,
+      Effect.map(launched({ path: RUNBOOK, launchedFrom: "/work/infra" }), (view) => view.session),
+    )
+    const hold = makeHold()
+    const found = await start(
+      holdingExists(on, hold),
+      Effect.gen(function* () {
+        const engine = yield* Engine
+        const launching = yield* Effect.forkChild(launch({ launchedFrom: "/work/infra" }))
+        yield* Deferred.await(hold.reached)
+        const agents = yield* engine
+          .openSession({ path: RUNBOOK })
+          .pipe(Effect.provideService(Caller, { origin: "agent" }))
+        yield* Deferred.succeed(hold.release, undefined)
+        const answer = yield* Fiber.join(launching)
+        return {
+          agents: agents._tag === "Opened" ? agents.session.session : agents._tag,
+          launch: sessionOf(answer),
+          open: (yield* engine.listSessions).map(({ session, openedBy }) => [session, openedBy]),
+        }
+      }),
+    )
+    expect(found).toEqual({ agents: saved, launch: "NothingToResume", open: [[saved, "agent"]] })
   })
 
   it("shows the welcome screen when the session's runbook is gone, or the database can't say, warning why", async () => {
