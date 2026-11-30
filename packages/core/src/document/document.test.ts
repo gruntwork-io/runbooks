@@ -28,6 +28,7 @@ const encoded = {
       shared: { dependsOn: ["setup"], envFrom: ["aws"] },
       inputs: [],
       span,
+      files: ["scripts/hello.sh"],
       errors: [],
     },
   ],
@@ -50,6 +51,14 @@ describe("RunbookDocument", () => {
     expect(doc.blocks[0]?.shared.envFrom?.map(String)).toEqual(["aws"])
     expect(doc.edges[0]?.source).toEqual({ _tag: "Prop", prop: "envFrom", capability: "env" })
     expect(doc.tree.children?.[1]).toEqual({ type: "block", index: 0, children: [] })
+    expect(doc.blocks[0]?.files.map(String)).toEqual(["scripts/hello.sh"])
+  })
+
+  it("rejects a block that doesn't say which files it names", () => {
+    const { files: _, ...unsaid } = encoded.blocks[0]!
+    expect(() =>
+      Schema.decodeUnknownSync(RunbookDocument)({ ...encoded, blocks: [unsaid] }),
+    ).toThrow()
   })
 
   it("rejects a hash that is not sha256 hex", () => {

@@ -44,11 +44,15 @@ export interface BoilerplateRendererShape {
    * `outputDir`. `outputDir` must be empty or not there yet: one that holds
    * anything fails with OutputFolderNotEmptyError before anything is
    * written, since a link already in it could lead a file out of it.
+   * `readRoot` is the folder its local dependencies may be in, which holds
+   * them: one outside it, or not there, fails with RenderError before
+   * anything is written. Absent: `templateDir`.
    */
   readonly renderTemplate: (
     templateDir: string,
     outputDir: string,
     variables: Record<string, unknown>,
+    readRoot?: string,
   ) => Effect.Effect<void, RenderError | OutputFolderNotEmptyError>
 }
 
