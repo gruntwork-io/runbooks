@@ -12,6 +12,7 @@ import type { BlockStatus } from "@runbooks/blocks-core/status"
 import type { CredentialEnv, CredentialValue } from "../credential/provider.ts"
 import { revealed, type UseEnvSession, withEnvSession } from "../test-utils/envSessions.ts"
 import { FileWriteError } from "../errors/index.ts"
+import { Engine } from "./engine.ts"
 import { FileSystem } from "../services/FileSystem.ts"
 import { makeTestFileSystem, testFileSystem } from "../test-utils/TestFileSystem.ts"
 import { makeRecordingSpawner, type RecordedSpawn } from "../test-utils/TestSpawner.ts"
@@ -645,6 +646,35 @@ describe("a run's generated files", () => {
     expect(files[`${generated}/vpc/vpc.tf`]).toBe("module")
     const told = events.flatMap(({ event }) => (event._tag === "FilesChanged" ? [event.files] : []))
     expect(told).toEqual([first ?? [], again ?? []])
+  })
+
+  it("are what a person reads of the session's generated folder, with their text", async () => {
+    const { result } = await withFiles(
+      '<Script id="s" label="s" writesGenerated={["main.tf=resource", "vpc/vpc.tf=module"]} />',
+      (rb) =>
+        Effect.gen(function* () {
+          const engine = yield* Engine
+          const [opened] = yield* engine.listSessions
+          if (opened === undefined) return yield* Effect.die("The session is not open.")
+          const { session } = opened
+          const before = yield* engine.getGeneratedFiles({ session })
+          expect(yield* rb.run("s")).toEqual(done)
+          return {
+            generated: rb.inputOf("s")?.roots.generated ?? "",
+            before,
+            after: yield* engine.getGeneratedFiles({ session }),
+          }
+        }),
+    )
+    const { generated, before, after } = result
+    expect(before).toEqual({ folder: generated, files: [] })
+    expect(after).toEqual({
+      folder: generated,
+      files: [
+        { path: "main.tf", size: 8, content: { _tag: "Text", text: "resource" } },
+        { path: "vpc/vpc.tf", size: 6, content: { _tag: "Text", text: "module" } },
+      ],
+    })
   })
 
   it("are not copied from a run that failed, and the block lists none", async () => {
