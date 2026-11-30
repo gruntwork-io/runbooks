@@ -77,9 +77,9 @@ const opened = (
   scopes.push(scope)
   const engine = Effect.runSync(Scope.provide(makeEngineClient(main.bridge), scope))
   const opener = makeDialogOpener()
-  render(<CustomCaDialog engine={engine} opener={opener} />)
+  const { container } = render(<CustomCaDialog engine={engine} opener={opener} />)
   act(() => opener.open())
-  return { main, opener }
+  return { main, opener, container }
 }
 
 /** Waits a turn at a time until `holds`, as main's answers arrive on later turns. */
@@ -172,6 +172,62 @@ describe("the Custom CA Certificate dialog", () => {
     expect(screen.getByRole("alert").textContent).toBe(
       "The setting can't be saved: a newer Runbooks wrote the settings file.",
     )
+  })
+
+  it("takes focus as it opens, gives it back to what had it as it closes, and adds no <style>, which the CSP would refuse", async () => {
+    const run = document.body.appendChild(document.createElement("button"))
+    run.textContent = "Run"
+    try {
+      run.focus()
+      const styles = document.querySelectorAll("style").length
+      const user = userEvent.setup()
+      const { opener, container } = opened([{ certificates: [] }])
+      const dialog = () => screen.getByRole("dialog", { name: "Custom CA Certificate" })
+      await until(() => dialog().contains(document.activeElement))
+      // The backdrop is in the portal with the dialog, out of whatever
+      // holds the component, so no block frame's clip-path clips it.
+      const backdrop = screen.getByTestId("custom-ca-backdrop")
+      expect(container.contains(backdrop)).toBe(false)
+      expect(container.contains(dialog())).toBe(false)
+      expect(document.body.contains(backdrop)).toBe(true)
+      // Modal to the person and to assistive technology, though not to Radix.
+      expect(dialog().getAttribute("aria-modal")).toBe("true")
+      expect(document.querySelectorAll("style").length).toBe(styles)
+      // Enter reaches the dialog, not Run behind it.
+      expect(document.activeElement).not.toBe(run)
+      await user.keyboard("{Escape}")
+      await until(() => screen.queryByRole("dialog") === null)
+      await until(() => document.activeElement === run)
+
+      act(() => opener.open())
+      await until(() => dialog().contains(document.activeElement))
+      await user.click(screen.getByTestId("custom-ca-backdrop"))
+      await until(() => screen.queryByRole("dialog") === null)
+      await until(() => document.activeElement === run)
+    } finally {
+      run.remove()
+    }
+  })
+
+  it("closes when focus leaves it, and leaves focus where it went, not on what had it before", async () => {
+    const run = document.body.appendChild(document.createElement("button"))
+    const elsewhere = document.body.appendChild(document.createElement("button"))
+    try {
+      run.focus()
+      opened([{ certificates: [] }])
+      const dialog = () => screen.getByRole("dialog", { name: "Custom CA Certificate" })
+      await until(() => dialog().contains(document.activeElement))
+      await act(async () => {
+        elsewhere.focus()
+        await Bun.sleep(10)
+      })
+      await until(() => screen.queryByRole("dialog") === null)
+      await act(() => Bun.sleep(10))
+      expect(document.activeElement).toBe(elsewhere)
+    } finally {
+      run.remove()
+      elsewhere.remove()
+    }
   })
 
   it("closes on Done and on Escape", async () => {

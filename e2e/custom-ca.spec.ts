@@ -6,6 +6,8 @@
  * variables, and saves the setting. A relaunch trusts it from start, and
  * Remove stops trusting it (packages/app-main/src/system/trust.ts,
  * customCaChoice.ts; packages/app-renderer/src/system/customCaDialog.tsx).
+ * New: the dialog lists what main trusts, though the file is removed after
+ * it was chosen.
  *
  * Ported from the old app's electron/e2e/custom-ca.spec.ts. Its first
  * launch opens the dialog from the Header's Menu, which the command
@@ -104,4 +106,35 @@ test("trusts a custom CA chosen from the menu, keeps it across a relaunch, and r
   await expect.poll(() => mainTrust(second.app)).toEqual({ trusted: false, gitCaInfo: null })
   // Kept for scripts that are still running, without the custom CA.
   expect(fs.readFileSync(bundle, "utf8")).not.toContain(CA_PEM)
+})
+
+test("lists the certificates main trusts, though the file is removed after it was chosen", async ({
+  launch,
+  userDataDir,
+}) => {
+  const copy = path.join(userDataDir, "corp-ca.pem")
+  fs.copyFileSync(CA_FILE, copy)
+  const { app, page } = await launch({ env: ENV })
+  await runInMain(
+    app,
+    ({ dialog }, file) => {
+      dialog.showOpenDialog = (async () => ({ canceled: false, filePaths: [file] })) as never
+    },
+    copy,
+  )
+  await openFromMenu(app)
+  const shown = page.getByRole("dialog", { name: "Custom CA Certificate" })
+  await shown.getByRole("button", { name: "Choose File…" }).click()
+  await expect(shown.getByText(CA_NAME)).toBeVisible()
+  await shown.getByRole("button", { name: "Done" }).click()
+  await expect(shown).toBeHidden()
+
+  fs.rmSync(copy)
+  await openFromMenu(app)
+  await expect(shown.getByText(CA_NAME)).toBeVisible()
+  await expect(shown.getByText(/^Not trusted/)).toHaveCount(0)
+  expect(await mainTrust(app)).toEqual({
+    trusted: true,
+    gitCaInfo: path.join(userDataDir, "custom-ca-bundle.pem"),
+  })
 })

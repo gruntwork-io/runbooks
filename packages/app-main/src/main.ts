@@ -472,6 +472,8 @@ if (firstInstance)
                     Effect.all([trust.runEnvironment, livePath.runEnvironment]),
                     ([caBundle, loginPath]) => ({ ...caBundle, ...loginPath }),
                   ),
+                  // What the Custom CA Certificate dialog shows: what main trusts.
+                  customCa: trust.changes,
                   fakeCredentials,
                   boilerplate: BOILERPLATE.cli,
                   boilerplateWasm: BOILERPLATE.wasm,

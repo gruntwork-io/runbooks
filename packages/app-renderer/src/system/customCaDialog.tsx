@@ -11,10 +11,21 @@
  *   main saved.
  * - Remove clears the setting; main stops trusting the file as the
  *   settings change.
+ * - It shows what main trusts: the file as main read it when the setting
+ *   changed, which a file changed or removed since doesn't change.
+ * - It is the shared dialog (@runbooks/ui/dialog), not modal to Radix, as
+ *   the AI Agent Access dialog is (agentAccess.tsx says why: the CSP). Radix
+ *   moves focus into it as it opens, and Escape, its X, a click on the
+ *   backdrop (in the portal with it, out of any block frame's clip) or
+ *   focus leaving it close it. So it says it is modal
+ *   (`aria-modal`). As it closes, focus goes back to what had it as it
+ *   opened, unless the person moved focus out of it: Radix gives a dialog
+ *   that isn't modal's focus back only to a Radix trigger, and the menu,
+ *   which opens this one, isn't one.
  */
 import { Effect, Stream } from "effect"
 import { Loader2, ShieldAlert, ShieldCheck } from "lucide-react"
-import { useEffect, useState, useSyncExternalStore } from "react"
+import { useEffect, useRef, useState, useSyncExternalStore } from "react"
 import type {
   CaCertificateSummary,
   CustomCaView,
@@ -22,8 +33,17 @@ import type {
   Forbidden,
 } from "@runbooks/core/protocol"
 import { Button } from "@runbooks/ui/button"
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogHeader,
+  DialogPortal,
+  DialogTitle,
+} from "@runbooks/ui/dialog"
 import type { RpcClientError } from "effect/rpc"
 import { catchUnlessInterrupted, failureLines } from "../defect.ts"
+import { FIND_IGNORE } from "../find/matches.ts"
 import type { CommandSource } from "../palette/commands.ts"
 
 /** Whether the dialog is open, for main.tsx to open it from the window command. */
@@ -130,7 +150,29 @@ export function CustomCaDialog({
   readonly opener: DialogOpener
 }) {
   const open = useSyncExternalStore(opener.subscribe, opener.isOpen)
-  return open ? <OpenDialog engine={engine} close={opener.close} /> : null
+  return (
+    <Dialog
+      modal={false}
+      open={open}
+      onOpenChange={(next) => (next ? opener.open() : opener.close())}
+    >
+      {open ? (
+        <>
+          {/* In the portal, as the dialog is: inline, a block frame's
+              clip-path would clip it, leaving the page undimmed and the
+              header under it clickable. */}
+          <DialogPortal>
+            <div
+              aria-hidden
+              data-testid="custom-ca-backdrop"
+              className="fixed inset-0 z-50 bg-black/50"
+            />
+          </DialogPortal>
+          <OpenDialog engine={engine} close={opener.close} />
+        </>
+      ) : null}
+    </Dialog>
+  )
 }
 
 function OpenDialog({
@@ -144,6 +186,10 @@ function OpenDialog({
   // When `view` arrived, which the certificates' expiry is shown against.
   const [now, setNow] = useState(0)
   const [problem, setProblem] = useState<string | undefined>(undefined)
+  // What had focus as the dialog opened (Radix moves it in after this
+  // render), and whether the person has since moved focus out of it.
+  const [returnTo] = useState(() => document.activeElement)
+  const focusLeft = useRef(false)
   useEffect(() => {
     const fiber = Effect.runFork(
       followCustomCa(
@@ -157,13 +203,6 @@ function OpenDialog({
     )
     return () => fiber.interruptUnsafe()
   }, [engine])
-  useEffect(() => {
-    const onKey = (event: KeyboardEvent) => {
-      if (event.key === "Escape") close()
-    }
-    window.addEventListener("keydown", onKey)
-    return () => window.removeEventListener("keydown", onKey)
-  }, [close])
 
   const ask = <A,>(
     effect: Effect.Effect<
@@ -193,80 +232,82 @@ function OpenDialog({
   const set = view?.path !== undefined
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50">
-      <div
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby="custom-ca-title"
-        aria-describedby="custom-ca-description"
-        className="w-full max-w-xl space-y-4 rounded-lg border border-border bg-background p-6 text-foreground shadow-lg"
-      >
-        <div className="space-y-2">
-          <h2 id="custom-ca-title" className="text-lg font-semibold">
-            Custom CA Certificate
-          </h2>
-          <p id="custom-ca-description" className="text-sm text-muted-foreground">
-            Trust a certificate authority that isn't publicly trusted, such as your organization's
-            private root CA. Runbooks trusts it in addition to the certificates it already trusts,
-            for its own connections and for the scripts and tools it runs.
+    <DialogContent
+      aria-modal="true"
+      {...FIND_IGNORE}
+      onFocusOutside={() => {
+        focusLeft.current = true
+      }}
+      onCloseAutoFocus={(event) => {
+        event.preventDefault()
+        if (!focusLeft.current && returnTo instanceof HTMLElement && returnTo.isConnected)
+          returnTo.focus()
+      }}
+      className="grid-cols-[minmax(0,1fr)] space-y-0 text-foreground sm:max-w-xl"
+    >
+      <DialogHeader className="min-w-0 pr-6">
+        <DialogTitle>Custom CA Certificate</DialogTitle>
+        <DialogDescription>
+          Trust a certificate authority that isn't publicly trusted, such as your organization's
+          private root CA. Runbooks trusts it in addition to the certificates it already trusts, for
+          its own connections and for the scripts and tools it runs.
+        </DialogDescription>
+      </DialogHeader>
+
+      <div className="space-y-3 text-sm">
+        {view === undefined && problem === undefined && (
+          <p className="flex items-center gap-2 text-muted-foreground">
+            <Loader2 className="size-4 animate-spin" /> Loading…
           </p>
-        </div>
-
-        <div className="space-y-3 text-sm">
-          {view === undefined && problem === undefined && (
-            <p className="flex items-center gap-2 text-muted-foreground">
-              <Loader2 className="size-4 animate-spin" /> Loading…
+        )}
+        {view !== undefined && view.path === undefined && (
+          <p className="text-muted-foreground">No custom CA certificate is set.</p>
+        )}
+        {view?.path !== undefined && (
+          <>
+            <p className="truncate font-mono text-xs text-muted-foreground" title={view.path}>
+              {view.path}
             </p>
-          )}
-          {view !== undefined && view.path === undefined && (
-            <p className="text-muted-foreground">No custom CA certificate is set.</p>
-          )}
-          {view?.path !== undefined && (
-            <>
-              <p className="truncate font-mono text-xs text-muted-foreground" title={view.path}>
-                {view.path}
+            {view.error !== undefined && (
+              <p className="flex items-start gap-2 text-destructive">
+                <ShieldAlert className="mt-0.5 size-4 shrink-0" />
+                <span>Not trusted: {view.error}</span>
               </p>
-              {view.error !== undefined && (
-                <p className="flex items-start gap-2 text-destructive">
-                  <ShieldAlert className="mt-0.5 size-4 shrink-0" />
-                  <span>Not trusted: {view.error}</span>
-                </p>
-              )}
-              {view.certificates.length > 0 && (
-                <ul className="max-h-[50vh] space-y-2 overflow-y-auto">
-                  {view.certificates.map((cert) => (
-                    <CertificateRow key={cert.fingerprint256} cert={cert} now={now} />
-                  ))}
-                </ul>
-              )}
-            </>
-          )}
-          {problem !== undefined && (
-            <p role="alert" className="text-destructive">
-              {problem}
-            </p>
+            )}
+            {view.certificates.length > 0 && (
+              <ul className="max-h-[50vh] space-y-2 overflow-y-auto">
+                {view.certificates.map((cert) => (
+                  <CertificateRow key={cert.fingerprint256} cert={cert} now={now} />
+                ))}
+              </ul>
+            )}
+          </>
+        )}
+        {problem !== undefined && (
+          <p role="alert" className="text-destructive">
+            {problem}
+          </p>
+        )}
+      </div>
+
+      <div className="flex justify-between gap-2">
+        <div>
+          {set && (
+            <Button type="button" variant="outline" className="text-destructive" onClick={remove}>
+              Remove
+            </Button>
           )}
         </div>
-
-        <div className="flex justify-between gap-2">
-          <div>
-            {set && (
-              <Button type="button" variant="outline" className="text-destructive" onClick={remove}>
-                Remove
-              </Button>
-            )}
-          </div>
-          <div className="flex gap-2">
-            <Button type="button" variant="outline" onClick={close}>
-              Done
-            </Button>
-            <Button type="button" disabled={view === undefined} onClick={choose}>
-              {set ? "Choose Another File…" : "Choose File…"}
-            </Button>
-          </div>
+        <div className="flex gap-2">
+          <Button type="button" variant="outline" onClick={close}>
+            Done
+          </Button>
+          <Button type="button" disabled={view === undefined} onClick={choose}>
+            {set ? "Choose Another File…" : "Choose File…"}
+          </Button>
         </div>
       </div>
-    </div>
+    </DialogContent>
   )
 }
 

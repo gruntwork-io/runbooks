@@ -1,21 +1,34 @@
 import { afterEach, beforeEach, describe, expect, it } from "bun:test"
 import { X509Certificate } from "node:crypto"
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync } from "node:fs"
+import {
+  chmodSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs"
 import os from "node:os"
 import path from "node:path"
 import type { BrowserWindow, MessageBoxOptions, OpenDialogOptions } from "electron"
 import { Effect } from "effect"
+import { parseCustomCa } from "@runbooks/core/domain/system/customCa"
 import { makeInProcessClient } from "@runbooks/core/inProcess"
 import { testSessionCipher } from "@runbooks/core/test-utils/TestSessionCipher"
 import { NodeFileSystemLive } from "@runbooks/platform-node/layers/NodeFileSystem"
 import { appEngine } from "../engine.ts"
 import { chooseCustomCa, chooseDialogOptions, customCaMenu, NOT_TRUSTED } from "./customCaChoice.ts"
-import { BUNDLE_FILE, makeMainTrust } from "./trust.ts"
+import { BUNDLE_FILE, makeMainTrust, NOTHING_TRUSTED, trustedFrom } from "./trust.ts"
 
 const FIXTURES = path.resolve(import.meta.dir, "../../../../test/fixtures/tls")
 const CA_FILE = path.join(FIXTURES, "ca.pem")
 const KEY_FILE = path.join(FIXTURES, "ca-key.pem")
+const LEAF_FILE = path.join(FIXTURES, "localhost-cert.pem")
 const CA = new X509Certificate(readFileSync(CA_FILE)).toString()
+const LEAF = new X509Certificate(readFileSync(LEAF_FILE)).toString()
+/** What main trusts of `file`, read as main reads it. */
+const trustedOf = (file: string) => trustedFrom(file, parseCustomCa(readFileSync(file)))
 
 let folder: string
 beforeEach(() => {
@@ -51,41 +64,79 @@ describe("Choose File…", () => {
     expect(chooseDialogOptions("/certs/corp/ca.pem").defaultPath).toBe("/certs/corp")
   })
 
-  /** Chooses `picked` (undefined: cancels) over the app's engine; gives what it asked, said, trusted and saved. */
-  const choosing = (picked: string | undefined, before: string | null = null) => {
+  /**
+   * Chooses `picked` (undefined: cancels) over the app's engine; gives what
+   * it asked, said, trusted and saved, and what main's TLS was given last.
+   * Given `before`, the setting names it first; given `trusting`, main
+   * trusts that file first. `settingsText` is the settings file at start;
+   * `lockSettings` makes the settings file's folder read-only, and
+   * `bundleGone` takes the bundle's folder away, as the choice starts.
+   */
+  const choosing = (
+    picked: string | undefined,
+    options: {
+      readonly before?: string
+      readonly trusting?: string
+      readonly settingsText?: string
+      readonly lockSettings?: boolean
+      readonly bundleGone?: boolean
+    } = {},
+  ) => {
     const asked: OpenDialogOptions[] = []
     const said: MessageBoxOptions[] = []
     const tls = {
+      installed: [] as string[],
       getCACertificates: () => [],
-      setDefaultCACertificates: () => {},
+      setDefaultCACertificates: (certs: string[]) => {
+        tls.installed = certs
+      },
     }
+    const userData = path.join(folder, "user data")
+    const bundleFolder = path.join(folder, "bundle")
+    mkdirSync(bundleFolder)
     const trust = makeMainTrust({
-      bundle: path.join(folder, "user data", BUNDLE_FILE),
+      bundle: path.join(bundleFolder, BUNDLE_FILE),
       tls,
       env: {},
       log: () => {},
     })
+    if (options.trusting !== undefined) trust.trustCustom(trustedOf(options.trusting))
+    const before = trust.custom()
+    if (options.settingsText !== undefined)
+      writeFileSync(path.join(userData, "settings.json"), options.settingsText)
     const dialog = {
-      showOpenDialog: (_window: BrowserWindow, options: OpenDialogOptions) => {
-        asked.push(options)
+      showOpenDialog: (_window: BrowserWindow, shown: OpenDialogOptions) => {
+        asked.push(shown)
         return Promise.resolve(
           picked === undefined
             ? { canceled: true, filePaths: [] }
             : { canceled: false, filePaths: [picked] },
         )
       },
-      showMessageBox: (_window: BrowserWindow, options: MessageBoxOptions) => {
-        said.push(options)
+      showMessageBox: (_window: BrowserWindow, box: MessageBoxOptions) => {
+        said.push(box)
         return Promise.resolve({ response: 0, checkboxChecked: false })
       },
     }
     return Effect.runPromise(
       Effect.gen(function* () {
         const person = yield* makeInProcessClient("person")
-        if (before !== null) yield* person.ChangeSettings({ changes: { caBundleFile: before } })
-        yield* chooseCustomCa({ window: {} as BrowserWindow, dialog: dialog as never, trust })
+        if (options.before !== undefined)
+          yield* person.ChangeSettings({ changes: { caBundleFile: options.before } })
+        if (options.lockSettings === true) chmodSync(userData, 0o555)
+        if (options.bundleGone === true) rmSync(bundleFolder, { recursive: true })
+        yield* chooseCustomCa({ window: {} as BrowserWindow, dialog: dialog as never, trust }).pipe(
+          Effect.ensuring(Effect.sync(() => chmodSync(userData, 0o755))),
+        )
         const { settings } = yield* person.GetSettings()
-        return { asked, said, trusted: trust.custom(), saved: settings.caBundleFile }
+        return {
+          asked,
+          said,
+          before,
+          trusted: trust.custom(),
+          installed: tls.installed,
+          saved: settings.caBundleFile,
+        }
       }).pipe(
         Effect.scoped,
         Effect.provide(NodeFileSystemLive),
@@ -113,12 +164,13 @@ describe("Choose File…", () => {
     const { asked, said, trusted, saved } = await choosing(CA_FILE)
     expect(asked).toHaveLength(1)
     expect(said).toEqual([])
-    expect(trusted).toEqual([CA])
+    expect(trusted).toEqual(trustedOf(CA_FILE))
+    expect(trusted.pems).toEqual([CA])
     expect(saved).toBe(CA_FILE)
   })
 
   it("starts in the folder of the file set now", async () => {
-    const { asked } = await choosing(undefined, CA_FILE)
+    const { asked } = await choosing(undefined, { before: CA_FILE })
     expect(asked[0]?.defaultPath).toBe(FIXTURES)
   })
 
@@ -131,12 +183,64 @@ describe("Choose File…", () => {
         detail: "The file has no certificates. Choose the CA's certificate, not a key.",
       },
     ])
-    expect(trusted).toEqual([])
+    expect(trusted).toEqual(NOTHING_TRUSTED)
     expect(saved).toBeNull()
   })
 
   it("does nothing when the person cancels", async () => {
     const { said, trusted, saved } = await choosing(undefined)
-    expect([said, trusted, saved]).toEqual([[], [], null])
+    expect([said, trusted, saved]).toEqual([[], NOTHING_TRUSTED, null])
+  })
+
+  /** What main's message box said, as `choosing` gives it. */
+  const detail = (said: ReadonlyArray<MessageBoxOptions>) =>
+    said.map((box) => [box.type, box.message, box.detail])
+
+  it("puts back the custom CA trusted before, and says why, when the setting can't be saved", async () => {
+    const { said, before, trusted, installed, saved } = await choosing(CA_FILE, {
+      trusting: LEAF_FILE,
+      lockSettings: true,
+    })
+    expect(detail(said)).toEqual([
+      ["error", NOT_TRUSTED, expect.stringMatching(/^The setting can't be saved: /)],
+    ])
+    expect(before.pems).toEqual([LEAF])
+    expect(trusted).toEqual(before)
+    expect(installed).toEqual([LEAF])
+    expect(saved).toBeNull()
+  })
+
+  it("puts back the custom CA trusted before, and says why, when a newer Runbooks wrote the settings file", async () => {
+    const { said, before, trusted, installed, saved } = await choosing(CA_FILE, {
+      trusting: LEAF_FILE,
+      settingsText: `${JSON.stringify({ version: 99, settings: {} })}\n`,
+    })
+    expect(detail(said)).toEqual([
+      [
+        "error",
+        NOT_TRUSTED,
+        "The setting can't be saved: a newer Runbooks wrote the settings file.",
+      ],
+    ])
+    expect(trusted).toEqual(before)
+    expect(installed).toEqual([LEAF])
+    expect(saved).toBeNull()
+  })
+
+  it("puts back the custom CA trusted before, and says why, when the bundle for scripts can't be written", async () => {
+    const { said, before, trusted, installed, saved } = await choosing(CA_FILE, {
+      trusting: LEAF_FILE,
+      bundleGone: true,
+    })
+    expect(detail(said)).toEqual([
+      [
+        "error",
+        NOT_TRUSTED,
+        expect.stringMatching(/^The certificate bundle for scripts can't be written: /),
+      ],
+    ])
+    expect(trusted).toEqual(before)
+    expect(installed).toEqual([LEAF])
+    expect(saved).toBeNull()
   })
 })

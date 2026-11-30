@@ -30,19 +30,20 @@
  * host and running neither CLI.
  */
 import path from "node:path"
-import { type Effect, Layer } from "effect"
+import { type Effect, Layer, type Stream } from "effect"
 import * as registry from "@runbooks/blocks"
 import { fakeScripts } from "@runbooks/blocks/fakes"
 import { fakeCredentialProviders } from "@runbooks/core/credential/fake"
 import { withInProcess } from "@runbooks/core/credential/inProcess"
 import { type CredentialProviders, noCredentialProviders } from "@runbooks/core/credential/provider"
 import { AgentListener } from "@runbooks/core/domain/agentAccess/listener"
+import { TrustedCustomCa } from "@runbooks/core/domain/system/customCa"
 import {
   faceValueGitCredentialProvider,
   gitCredentialProvider,
 } from "@runbooks/core/domain/gitAuth/live"
 import { serveEngine } from "@runbooks/core/handlers"
-import type { EngineServed } from "@runbooks/core/protocol"
+import type { CustomCaView, EngineServed } from "@runbooks/core/protocol"
 import type { FileSystem } from "@runbooks/core/services/FileSystem"
 import type { GitHubClient } from "@runbooks/core/services/GitHubClient"
 import type { GitLabClient } from "@runbooks/core/services/GitLabClient"
@@ -82,6 +83,12 @@ export interface AppEngineOptions {
   readonly processEnvironment: Readonly<Record<string, string>>
   /** What main sets over it later, read as each run starts (`EngineOptions.liveEnvironment`). */
   readonly liveEnvironment?: Effect.Effect<Readonly<Record<string, string | undefined>>>
+  /**
+   * The custom CA main trusts, then each change of it, which `GetCustomCa`
+   * waits on and answers (`TrustedCustomCa`): main's trust's `changes`.
+   * Absent: GetCustomCa reads the file the settings name.
+   */
+  readonly customCa?: Stream.Stream<CustomCaView>
   /** Whether credential blocks sign in against the fake providers: `fakeCredentialsOn`. */
   readonly fakeCredentials: boolean
   /** What encrypts each saved session's payloads: in the app, `safeStorageCipher`. */
@@ -125,16 +132,30 @@ const credentialProviders = (
         Layer.provide(ProcessEnvironmentLive),
       )
 
+/** `handlers`, with the custom CA main trusts for GetCustomCa, when main gives it. */
+const withTrustedCustomCa = <A, E, R>(
+  handlers: Layer.Layer<A, E, R>,
+  changes: Stream.Stream<CustomCaView> | undefined,
+): Layer.Layer<A, E, R> =>
+  changes === undefined
+    ? handlers
+    : handlers.pipe(Layer.provide(Layer.succeed(TrustedCustomCa, TrustedCustomCa.of({ changes }))))
+
 /** The engine's protocol handlers, over an engine of their own, and the listener's store. */
 export const appEngine = (options: AppEngineOptions): Layer.Layer<EngineServed | AgentListener> =>
-  serveEngine({
-    registry,
-    appVersion: options.appVersion,
-    workingFolders: path.join(options.userData, "v0", "sessions", "dirs"),
-    stateFolders: path.join(options.userData, "v0", "sessions", "state"),
-    processEnvironment: options.processEnvironment,
-    ...(options.liveEnvironment === undefined ? {} : { liveEnvironment: options.liveEnvironment }),
-  }).pipe(
+  withTrustedCustomCa(
+    serveEngine({
+      registry,
+      appVersion: options.appVersion,
+      workingFolders: path.join(options.userData, "v0", "sessions", "dirs"),
+      stateFolders: path.join(options.userData, "v0", "sessions", "state"),
+      processEnvironment: options.processEnvironment,
+      ...(options.liveEnvironment === undefined
+        ? {}
+        : { liveEnvironment: options.liveEnvironment }),
+    }),
+    options.customCa,
+  ).pipe(
     Layer.provide(
       SettingsStore.importing(options.legacySettings).pipe(
         Layer.provide(Layer.mergeAll(nodeSettingsFile(options.userData), NodeFileSystemLive)),

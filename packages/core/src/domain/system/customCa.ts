@@ -12,7 +12,7 @@
  * FileSystem service.
  */
 import { X509Certificate } from "node:crypto"
-import { Context, Effect, Layer, Stream } from "effect"
+import { Context, Duration, Effect, Layer, Option, Ref, Stream } from "effect"
 import { errorMessage } from "../../errors/message.ts"
 import type { CaCertificateSummary, CustomCaView } from "../../engine/protocol.ts"
 import { SettingsStore } from "../../engine/settings.ts"
@@ -28,8 +28,13 @@ export type ParsedCustomCa =
     }
   | { readonly ok: false; readonly error: string }
 
-/** Bigger than any certificate bundle: a file this size was picked by mistake. */
-export const MAX_CUSTOM_CA_BYTES = 10 * 1024 * 1024
+/**
+ * Bigger than any certificate bundle: a file this size was picked by
+ * mistake. The credential plugins, which read the file `caBundleFile`
+ * names themselves, cap it at the same 1 MiB, so a file Runbooks trusts
+ * never fails at a plugin.
+ */
+export const MAX_CUSTOM_CA_BYTES = 1024 * 1024
 
 const PEM_CERTIFICATE = /-----BEGIN CERTIFICATE-----[\s\S]*?-----END CERTIFICATE-----/g
 
@@ -105,6 +110,10 @@ export const readCustomCa = (file: string): Effect.Effect<ParsedCustomCa, never,
     const stat = yield* fileSystem.stat(file)
     if (stat.isDirectory)
       return { ok: false, error: "That's a folder. Choose a certificate file." } as const
+    // A FIFO would hold the read until something writes to it, and a
+    // device such as /dev/zero would read without end.
+    if (!stat.isFile)
+      return { ok: false, error: "That isn't a regular file. Choose a certificate file." } as const
     if (stat.size > MAX_CUSTOM_CA_BYTES)
       return { ok: false, error: "The file is too big to be a certificate file." } as const
     return parseCustomCa(yield* fileSystem.readFileBuffer(file))
@@ -120,17 +129,22 @@ export const readCustomCa = (file: string): Effect.Effect<ParsedCustomCa, never,
     }),
   )
 
-/** The custom CA as the dialog shows it: the file `caBundleFile` names, and its certificates or why none are trusted. */
+/** The custom CA as the dialog shows it with no file set: nothing trusted. */
+export const NO_CUSTOM_CA: CustomCaView = { certificates: [] }
+
+/** The custom CA as the dialog shows it, read from `file`: its certificates, or why none are trusted. */
+export const customCaViewOf = (file: string, parsed: ParsedCustomCa): CustomCaView =>
+  parsed.ok
+    ? { path: file, certificates: parsed.certificates }
+    : { path: file, certificates: [], error: parsed.error }
+
+/** The custom CA as the dialog shows it: the file `caBundleFile` names, read now. */
 export const customCaView = (
   caBundleFile: string | null,
 ): Effect.Effect<CustomCaView, never, FileSystem> =>
   caBundleFile === null
-    ? Effect.succeed({ certificates: [] })
-    : Effect.map(readCustomCa(caBundleFile), (parsed) =>
-        parsed.ok
-          ? { path: caBundleFile, certificates: parsed.certificates }
-          : { path: caBundleFile, certificates: [], error: parsed.error },
-      )
+    ? Effect.succeed(NO_CUSTOM_CA)
+    : Effect.map(readCustomCa(caBundleFile), (parsed) => customCaViewOf(caBundleFile, parsed))
 
 /**
  * The custom CA the entry point trusts, as `GetCustomCa` answers: what it
@@ -174,6 +188,36 @@ export class TrustedCustomCa extends Context.Service<
       }),
     )
 }
+
+/** How long GetCustomCa waits for the entry point to read the file the setting names now. */
+const CATCH_UP_BOUND = Duration.seconds(5)
+
+/**
+ * What `changes` gives, once it is of the file `setting` names now: the
+ * dialog asks as the setting changes, and main may not have read the new
+ * file yet. It waits on `changes`, which gives what is trusted now and
+ * then each read main makes, and reads the setting again at each, so a
+ * change after the ask doesn't leave it waiting on a file main skipped.
+ * After CATCH_UP_BOUND, or once `changes` ends, the last it gave, of
+ * whatever file: still what main trusts.
+ */
+export const trustedCustomCaView = (
+  changes: Stream.Stream<CustomCaView>,
+  setting: Effect.Effect<string | null>,
+): Effect.Effect<CustomCaView> =>
+  Effect.gen(function* () {
+    const last = yield* Ref.make(NO_CUSTOM_CA)
+    const named = yield* changes.pipe(
+      Stream.tap((view) => Ref.set(last, view)),
+      Stream.filterEffect((view) => Effect.map(setting, (file) => (view.path ?? null) === file)),
+      Stream.runHead,
+      Effect.timeoutOption(CATCH_UP_BOUND),
+    )
+    return yield* Option.match(Option.flatten(named), {
+      onSome: Effect.succeed,
+      onNone: () => Ref.get(last),
+    })
+  })
 
 // ---------------------------------------------------------------------------
 // Spawned processes
