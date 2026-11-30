@@ -163,11 +163,18 @@ test.describe("Saved sessions", () => {
       })
   }
 
-  /** Waits for the runbook to render, and trusts it if the app asks. */
+  /**
+   * Waits for the runbook to render, and trusts it if the app asks. The
+   * window draws the runbook before it has read its session, and the trust
+   * prompt in the same render as the blocks' statuses once it has
+   * (trustPrompt.tsx, live.ts): whether it asks is known once a block has
+   * a status.
+   */
   async function expectRunbook(page: Page, heading = "Session runbook"): Promise<void> {
     await expect(page.getByRole("heading", { name: heading })).toBeVisible({ timeout: 60_000 })
+    await expect(page.locator("[data-status]").first()).toBeAttached()
     const prompt = page.getByRole("region", { name: "Trust this runbook" })
-    if (await prompt.isVisible({ timeout: 3_000 }).catch(() => false)) {
+    if (await prompt.isVisible()) {
       await prompt.getByRole("button", { name: "I trust this runbook" }).click()
       await expect(prompt).toHaveCount(0)
     }
