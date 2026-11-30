@@ -753,6 +753,97 @@ describe("a new branch with nothing new", () => {
 })
 
 // ---------------------------------------------------------------------------
+// The commit's fallback author
+// ---------------------------------------------------------------------------
+
+describe("the commit's fallback author", () => {
+  // Looked up with the token, so the token goes only where the request goes:
+  // a GitHub Enterprise token never to github.com, a GitLab one only to the
+  // instance origin is on.
+  const checkedAt: string[] = []
+  const git = {
+    getRemoteUrl: () => Effect.succeed("git@gitlab.acme.com:group/project.git"),
+    status: () => Effect.succeed([{ path: "new.tf", status: "A" }]),
+    hasCommits: () => Effect.succeed(false),
+    createBranch: () => Effect.void,
+    stageAll: () => Effect.void,
+    commit: () => Effect.void,
+    push: () => Effect.void,
+  }
+  const layer = makeTestLayer({
+    git,
+    github: {
+      validateToken: (_token, host) =>
+        Effect.sync(() => {
+          checkedAt.push(`github ${host}`)
+          return { user: { login: "octocat" } }
+        }),
+      createPullRequest: (_token, p) =>
+        Effect.succeed({
+          url: "https://ghes.acme.com/o/r/pull/1",
+          number: 1,
+          branch: p.headBranch,
+        }),
+    },
+    gitlab: {
+      validateToken: (_token, host) =>
+        Effect.sync(() => {
+          checkedAt.push(`gitlab ${host}`)
+          return { user: { login: "tanuki" } }
+        }),
+      createPullRequest: (_token, p) =>
+        Effect.succeed({
+          url: "https://gitlab.acme.com/g/p/-/merge_requests/1",
+          number: 1,
+          branch: p.headBranch,
+        }),
+    },
+  })
+  const request = {
+    owner: "group",
+    repo: "project",
+    title: "T",
+    baseBranch: "main",
+    headBranch: "runbook/1",
+    commitMessage: "Change",
+    repoPath: "/repo",
+    host: "ghes.acme.com",
+  }
+
+  const flows: ReadonlyArray<readonly [string, () => Promise<unknown>, string]> = [
+    [
+      "a pull request",
+      () => Effect.runPromise(createPullRequest("tok", request).pipe(Effect.provide(layer))),
+      "github ghes.acme.com",
+    ],
+    [
+      "a merge request",
+      () => Effect.runPromise(createMergeRequest("tok", request).pipe(Effect.provide(layer))),
+      "gitlab https://gitlab.acme.com",
+    ],
+    [
+      "a GitHub default branch",
+      () =>
+        Effect.runPromise(
+          seedDefaultBranch("tok", {
+            repoPath: "/repo",
+            branch: "main",
+            provider: "github",
+            host: "ghes.acme.com",
+          }).pipe(Effect.provide(layer)),
+        ),
+      "github ghes.acme.com",
+    ],
+  ]
+
+  it.each(flows)("for %s is checked at its host", async (_, flow, expected) => {
+    checkedAt.length = 0
+    await flow()
+    expect(checkedAt).toEqual([expected])
+  })
+})
+
+// ---------------------------------------------------------------------------
 // Push credential username
 // ---------------------------------------------------------------------------
 

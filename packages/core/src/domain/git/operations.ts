@@ -5,7 +5,11 @@ import { Effect, Stream } from "effect"
 import { GitClient } from "../../services/GitClient.ts"
 import type { GitIdentity } from "../../services/GitClient.ts"
 import { FileSystem } from "../../services/FileSystem.ts"
-import type { PullRequestParams } from "../../services/ForgeClient.ts"
+import type {
+  ForgeApiError,
+  ForgeClientShape,
+  PullRequestParams,
+} from "../../services/ForgeClient.ts"
 import { GitHubClient } from "../../services/GitHubClient.ts"
 import { GitLabClient } from "../../services/GitLabClient.ts"
 import { Environment } from "../../services/Environment.ts"
@@ -165,17 +169,18 @@ const toCommitIdentity = (user: {
 })
 
 /**
- * Best-effort lookup of the authenticated GitHub user's identity. Used only as a
- * fallback for the commit step when the machine has no git identity configured;
- * never blocks PR creation. Any failure (network, invalid token) resolves to
- * undefined, and the commit proceeds with whatever identity git already has.
+ * Best-effort lookup of the identity of the user a token signs in as, at
+ * `host` on `forge`. Used only as a fallback for the commit step when the
+ * machine has no git identity configured; never blocks PR creation. Any
+ * failure (network, invalid token) resolves to undefined, and the commit
+ * proceeds with whatever identity git already has. A GitLab token is checked
+ * only at the instance origin names (gitlabInstanceForRepo).
  */
-const resolveGitHubAuthor = (token: string, host?: string) =>
-  Effect.gen(function* () {
-    const gh = yield* GitHubClient
-    const validation = yield* gh.validateToken(token, host)
-    return toCommitIdentity(validation.user)
-  }).pipe(Effect.orElseSucceed(() => undefined))
+const resolveAuthor = (forge: ForgeClientShape<ForgeApiError>, token: string, host?: string) =>
+  forge.validateToken(token, host).pipe(
+    Effect.map((validation) => toCommitIdentity(validation.user)),
+    Effect.orElseSucceed(() => undefined),
+  )
 
 /**
  * The GitLab instance (API origin) of a repo whose `origin` remote is
@@ -210,14 +215,6 @@ const gitlabInstanceForRepo = (repoPath: string, purpose: string) =>
     const remoteUrl = yield* gitClient.getRemoteUrl(repoPath).pipe(Effect.orElseSucceed(() => ""))
     return yield* gitlabInstanceForRemoteUrl(remoteUrl, purpose)
   })
-
-/** GitLab equivalent of {@link resolveGitHubAuthor}; validates against the instance. */
-const resolveGitLabAuthor = (token: string, baseUrl: string) =>
-  Effect.gen(function* () {
-    const gl = yield* GitLabClient
-    const validation = yield* gl.validateToken(token, baseUrl)
-    return toCommitIdentity(validation.user)
-  }).pipe(Effect.orElseSucceed(() => undefined))
 
 /**
  * Whether HEAD has commits that the base branch doesn't, i.e. anything a PR/MR
@@ -430,10 +427,10 @@ export const createPullRequest = (
   Effect.gen(function* () {
     // Resolve the authenticated user's identity up front so the commit can be
     // attributed to them when the machine has no git identity configured.
-    const author = yield* resolveGitHubAuthor(token, params.host)
+    const ghClient = yield* GitHubClient
+    const author = yield* resolveAuthor(ghClient, token, params.host)
     yield* runGitSteps(token, "github", params, author, onProgress)
 
-    const ghClient = yield* GitHubClient
     const report = makeReport(onProgress)
 
     yield* report("Opening pull request…")
@@ -489,7 +486,7 @@ export const createMergeRequest = (
 
     // Resolve the authenticated user's identity so the commit can be attributed
     // to them when the machine has no git identity configured.
-    const author = yield* resolveGitLabAuthor(token, baseUrl)
+    const author = yield* resolveAuthor(glClient, token, baseUrl)
     yield* runGitSteps(token, "gitlab", params, author, onProgress)
 
     // Create the MR via GitLab API (labels applied inline)
@@ -542,6 +539,8 @@ export const seedDefaultBranch = (
 ) =>
   Effect.gen(function* () {
     const gitClient = yield* GitClient
+    const github = yield* GitHubClient
+    const gitlab = yield* GitLabClient
     const report = makeReport(onProgress)
 
     // This exists purely to rescue the empty case. A repo with history already
@@ -557,12 +556,13 @@ export const seedDefaultBranch = (
     // Same fallback-author treatment as the PR/MR flows: only used when the
     // machine has no git identity of its own configured. A GitLab token is
     // validated only at the instance origin names; with none, nothing runs.
-    const author = yield* params.provider === "gitlab"
-      ? Effect.flatMap(
-          gitlabInstanceForRepo(params.repoPath, "creating the default branch"),
-          (baseUrl) => resolveGitLabAuthor(token, baseUrl),
-        )
-      : resolveGitHubAuthor(token, params.host)
+    const author =
+      params.provider === "gitlab"
+        ? yield* Effect.flatMap(
+            gitlabInstanceForRepo(params.repoPath, "creating the default branch"),
+            (baseUrl) => resolveAuthor(gitlab, token, baseUrl),
+          )
+        : yield* resolveAuthor(github, token, params.host)
 
     yield* report(`Creating branch ${params.branch}…`)
     yield* gitClient.createBranch(params.repoPath, params.branch)

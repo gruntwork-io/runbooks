@@ -1,12 +1,17 @@
 /**
  * What GitHub's and GitLab's clients have in common (API audit B6): the
  * calls both make, in one shape, and the types they answer with. A caller
- * that serves either forge picks the client by its provider and makes the
- * same call: opening a merge request is GitLab's `createPullRequest`. A
+ * that serves either forge holds the client its provider names as a
+ * `ForgeClientShape<ForgeApiError>` and makes the same call: opening a merge
+ * request is GitLab's `createPullRequest`. A
  * call only one forge has (GitHub's device flow, GitLab's namespaces) is on
  * that client's own shape.
  */
 import type { Effect } from "effect"
+import type { GitHubApiError, GitLabApiError } from "../errors/index.ts"
+
+/** Either client's failure. Both carry a status, a message and a kind. */
+export type ForgeApiError = GitHubApiError | GitLabApiError
 
 /** Who a token signs in as. */
 export interface ForgeUser {

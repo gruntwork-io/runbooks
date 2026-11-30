@@ -13,9 +13,9 @@ import { DateTime, Effect, Layer, Option, Redacted } from "effect"
 import { CredentialError } from "@runbooks/blocks-core/contract"
 import type { InProcessProvider } from "../../credential/inProcess.ts"
 import { cutText } from "../../cut-text.ts"
-import type { GitHubApiError, GitLabApiError } from "../../errors/index.ts"
 import { Environment } from "../../services/Environment.ts"
 import { FileSystem } from "../../services/FileSystem.ts"
+import type { ForgeApiError, ForgeClientShape } from "../../services/ForgeClient.ts"
 import { GitHubClient } from "../../services/GitHubClient.ts"
 import { GitLabClient } from "../../services/GitLabClient.ts"
 import { ProcessSpawner } from "../../services/ProcessSpawner.ts"
@@ -97,7 +97,7 @@ const quoted = (message: string, secret: string | undefined): string => {
  */
 const refusalOf =
   (provider: GitProvider, host: string, secret?: string) =>
-  (error: GitHubApiError | GitLabApiError): CredentialError => {
+  (error: ForgeApiError): CredentialError => {
     const at = `${PROVIDER_LABELS[provider]} at ${host}`
     const said = quoted(error.message, secret)
     if (error.kind === "tls" || error.kind === "server-cert")
@@ -153,20 +153,15 @@ export const gitCredentialProvider: Effect.Effect<
       }),
     )
   const services: GitAuthServices = {
-    check: (provider, host, token) =>
-      provider === "github"
-        ? github
-            .validateToken(Redacted.value(token), host)
-            .pipe(
-              Effect.map(checked),
-              Effect.mapError(refusalOf(provider, host, Redacted.value(token))),
-            )
-        : gitlab
-            .validateToken(Redacted.value(token), host)
-            .pipe(
-              Effect.map(checked),
-              Effect.mapError(refusalOf(provider, host, Redacted.value(token))),
-            ),
+    check: (provider, host, token) => {
+      const forge: ForgeClientShape<ForgeApiError> = provider === "github" ? github : gitlab
+      return forge
+        .validateToken(Redacted.value(token), host)
+        .pipe(
+          Effect.map(checked),
+          Effect.mapError(refusalOf(provider, host, Redacted.value(token))),
+        )
+    },
     deviceFlow: Option.some({
       start: (clientId, scopes, host) =>
         github
