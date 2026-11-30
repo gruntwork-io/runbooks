@@ -1,7 +1,7 @@
 import { describe, expect, it } from "bun:test"
 import { Effect, Exit, Fiber } from "effect"
 import { makeEngineClient } from "../engine.ts"
-import { type FakeMain, fails, fakeMain } from "../fakeMain.ts"
+import { dies, type FakeMain, fails, fakeMain } from "../fakeMain.ts"
 import { followWindowCommands } from "./windowCommands.ts"
 
 const WATCH = "WatchWindowCommands"
@@ -12,9 +12,13 @@ const until = (done: () => boolean) =>
     while (!done()) yield* Effect.sleep(1)
   })
 
+/** What the last `following` logged. */
+let logged: string[] = []
+
 /**
  * Follows the window commands `main` sends, with a `run` that records
- * each, until `act` is done, which `following` is given; gives what it ran.
+ * each (and then does `also`), until `act` is done, which `following` is
+ * given; gives what it ran. What it logs goes to `logged`.
  */
 const following = (
   act: (
@@ -22,6 +26,7 @@ const following = (
     ran: ReadonlyArray<string>,
     following: Fiber.Fiber<void>,
   ) => Effect.Effect<void>,
+  also: (command: string) => void = () => {},
 ) =>
   Effect.runPromise(
     Effect.scoped(
@@ -29,8 +34,16 @@ const following = (
         const main = fakeMain(() => undefined, new Set([WATCH]))
         const client = yield* makeEngineClient(main.bridge)
         const ran: string[] = []
+        logged = []
         const fiber = yield* Effect.forkScoped(
-          followWindowCommands(client, (command) => ran.push(command)),
+          followWindowCommands(
+            client,
+            (command) => {
+              ran.push(command)
+              also(command)
+            },
+            (line) => logged.push(line),
+          ),
         )
         yield* until(() => main.asked.some(({ tag }) => tag === WATCH))
         yield* act(main, ran, fiber)
@@ -64,6 +77,36 @@ describe("following the window commands main sends", () => {
     )
     expect(ended).toEqual(Exit.void)
     expect(ran).toEqual([])
+    expect(logged).toEqual([
+      "The engine doesn't take WatchWindowCommands from this window, so the window runs no more of main's menu commands.",
+    ])
+  })
+
+  it("ends, saying why, when the engine fails the watch", async () => {
+    await following((main, _ran, fiber) =>
+      Effect.gen(function* () {
+        main.end(WATCH, dies({ name: "Error", message: "the relay broke" }))
+        yield* Fiber.await(fiber)
+      }),
+    )
+    expect(logged).toEqual([
+      "The engine failed, so the window runs no more of main's menu commands: the relay broke",
+    ])
+  })
+
+  it("says which command's run threw, and runs the next", async () => {
+    const ran = await following(
+      (main, running) =>
+        Effect.gen(function* () {
+          main.stream(WATCH, [{ command: "find" }, { command: "customCa" }])
+          yield* until(() => running.length === 2)
+        }),
+      (command) => {
+        if (command === "find") throw new Error("no find box yet")
+      },
+    )
+    expect(ran).toEqual(["find", "customCa"])
+    expect(logged).toEqual(["The window could not run find: no find box yet"])
   })
 
   it("ends when main ends the watch, as the engine stopping does", async () => {
@@ -75,6 +118,7 @@ describe("following the window commands main sends", () => {
       }),
     )
     expect(ended).toEqual(Exit.void)
+    expect(logged).toEqual([])
   })
 
   it("runs nothing main sends once unmounting interrupts it", async () => {
