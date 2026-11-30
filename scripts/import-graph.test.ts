@@ -12,6 +12,12 @@
  * decides, as it loads, whether there is one: bun runs every test file in
  * one global, so what loaded without a page in one file has none in the
  * files after it.
+ *
+ * The core and the blocks reach the OS only through the services the
+ * platform gives them, so each of their files loads only modules from
+ * outside the tree named here as doing no I/O. A module not named fails,
+ * however it is loaded; the lint's no-restricted-imports names only what
+ * it denies.
  */
 import { describe, expect, it } from "bun:test"
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs"
@@ -132,6 +138,126 @@ describe("importGraph", () => {
     )
     expect(graph.files.map(({ name }) => name)).toEqual(["page.test.ts", "view.tsx"])
     expect(graph.modules.map(chain)).toEqual(["page.test.ts -> view.tsx -> react"])
+  })
+
+  it("follows a relative `.js` path to the `.ts` or `.tsx` file beside it, as the compiler does", () => {
+    const graph = graphOf(
+      {
+        "a.ts": 'import "./b.js"\nimport "./c.js"\nimport "./d.js"\n',
+        "b.ts": 'import "yaml"\n',
+        "c.tsx": 'import "react"\n',
+        "d.js": 'import "ini"\n',
+        "d.ts": 'import "unified"\n',
+      },
+      {},
+      "a.ts",
+    )
+    expect(graph.files.map(({ name }) => name)).toEqual(["a.ts", "b.ts", "c.tsx", "d.js"])
+    expect(graph.modules.map(chain)).toEqual([
+      "a.ts -> b.ts -> yaml",
+      "a.ts -> c.tsx -> react",
+      "a.ts -> d.js -> ini",
+    ])
+  })
+})
+
+/**
+ * Each module from outside the tree that a file of the core or the blocks
+ * may load, and why it does no I/O. Their tests and the core's test-utils,
+ * which only tests load, are not checked.
+ */
+const CORE_MAY_LOAD: Readonly<Record<string, string>> = {
+  effect:
+    "data types, schemas and the runtime: its I/O is in modules of its own, effect/http and effect/socket",
+  "effect/rpc":
+    "the protocol's schemas and the engine's handlers: a transport takes its client from a platform layer",
+  path: "path arithmetic on strings",
+  "node:path": "path arithmetic on strings",
+  crypto: "hashing",
+  "node:crypto": "hashing, and random bytes for ids",
+  yaml: "parses and prints YAML text in memory",
+  unified: "runs the Markdown parser's plugins over text in memory",
+  "remark-parse": "parses Markdown text in memory",
+  "remark-mdx": "parses MDX text in memory",
+  "remark-gfm": "parses GitHub's Markdown tables and lists in memory",
+  ini: "parses gcloud's config text in memory (core domain/google; finding 12 deletes it)",
+  "node:util":
+    "formats values to text (core domain/exec/executor.ts and logger.ts; finding 12 deletes them)",
+}
+
+/**
+ * What a block's view may load as well: the page's own drawing. A view is
+ * a `.tsx` file of a block's, what one loads, or a file that loads one. No
+ * block.ts loads a view ("each block's block.ts", below).
+ */
+const VIEWS_MAY_LOAD: Readonly<Record<string, string>> = {
+  react: "draws the view in the page",
+  "react/jsx-dev-runtime": "the JSX runtime the transpiler names in a .tsx file",
+  "lucide-react": "icons, drawn in the page",
+  clsx: "joins class names",
+  "tailwind-merge": "joins Tailwind class names",
+  "canvas-confetti": "Finish's confetti, drawn on a canvas in the page",
+}
+
+/** Each import path to a module from outside the tree that the graph's file may not load: one not named, or a view's in a file that is not one. */
+function unnamed({ modules }: ImportGraph, view: boolean): string[] {
+  const named = view ? { ...CORE_MAY_LOAD, ...VIEWS_MAY_LOAD } : CORE_MAY_LOAD
+  return modules.filter(({ name }) => !Object.hasOwn(named, name)).map(chain)
+}
+
+describe("unnamed", () => {
+  it("names each module not named here, and a view's module only in a file that is not a view", () => {
+    const graph = graphOf(
+      { "a.ts": 'import "effect"\nimport "react"\nimport "node:v8"\nimport "effect/http"\n' },
+      {},
+      "a.ts",
+    )
+    expect(unnamed(graph, false)).toEqual([
+      "a.ts -> react",
+      "a.ts -> node:v8",
+      "a.ts -> effect/http",
+    ])
+    expect(unnamed(graph, true)).toEqual(["a.ts -> node:v8", "a.ts -> effect/http"])
+  })
+})
+
+describe("each file of the core and the blocks", () => {
+  const files = ["packages/core/src/**/*.{ts,tsx}", "blocks/**/*.{ts,tsx}"]
+    .flatMap((pattern) => [...new Bun.Glob(pattern).scanSync({ cwd: REPO })])
+    .filter(
+      (file) => !/\.test\.tsx?$/.test(file) && !file.startsWith("packages/core/src/test-utils/"),
+    )
+    .sort()
+  const graphs = new Map(files.map((file) => [file, importGraph(REPO, file)]))
+  const graphOfFile = (file: string) => graphs.get(file) ?? importGraph(REPO, file)
+  const loadedByAView = new Set(
+    files
+      .filter((file) => file.startsWith("blocks/") && file.endsWith(".tsx"))
+      .flatMap((view) => graphOfFile(view).files.map(({ name }) => name)),
+  )
+  const isView = (file: string) =>
+    file.startsWith("blocks/") &&
+    (loadedByAView.has(file) || graphOfFile(file).files.some(({ name }) => name.endsWith(".tsx")))
+
+  it("is found", () => {
+    expect(files).toContain("packages/core/src/engine/session.ts")
+    expect(files).toContain("blocks/command/block.ts")
+    expect(files).toContain("blocks/finish/celebrate.ts")
+    expect(files.filter(isView)).toContain("blocks/finish/celebrate.ts")
+    expect(files.filter(isView)).not.toContain("blocks/finish/block.ts")
+  })
+
+  it.each(files)("%s loads only modules named as doing no I/O", (file) => {
+    expect(unnamed(graphOfFile(file), isView(file))).toEqual([])
+  })
+
+  it("names only modules one of them loads", () => {
+    const loaded = new Set(
+      files.flatMap((file) => graphOfFile(file).modules.map(({ name }) => name)),
+    )
+    expect(
+      Object.keys({ ...CORE_MAY_LOAD, ...VIEWS_MAY_LOAD }).filter((name) => !loaded.has(name)),
+    ).toEqual([])
   })
 })
 

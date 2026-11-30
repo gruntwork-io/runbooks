@@ -536,6 +536,39 @@ describe(".oxlintrc.json", () => {
     expect(found.at(-1)?.message).toContain("Only packages/platform-node")
   })
 
+  // Review of rebuild/main at ea085423, finding 11: `window.fetch`,
+  // `navigator.sendBeacon` and a timer passed the lint in block code.
+  it("keeps the core, the contract and each block.ts off the page, storage and timers, and each block file off navigator and storage", () => {
+    const io = [
+      'export const a = () => window.fetch("https://example.com")',
+      'export const b = () => navigator.sendBeacon("https://example.com", "x")',
+      "export const c = () => document.cookie",
+      'export const d = () => localStorage.getItem("x")',
+      "export const e = (f: () => void) => setTimeout(f, 1)",
+    ].join("\n")
+    const found = reported("eslint(no-restricted-globals)", {
+      "packages/core/src/io.ts": io,
+      "blocks/core/io.ts": io,
+      "blocks/command/block.ts": io,
+      "blocks/command/helper.ts": io,
+      "blocks/command/View.tsx": io,
+      "packages/core/src/io.test.ts": io,
+      "packages/platform-node/src/io.ts": io,
+    })
+    expect(brief(found)).toEqual([
+      ...["blocks/command/View.tsx", "blocks/command/block.ts", "blocks/command/helper.ts"].flatMap(
+        (file) =>
+          (file.endsWith("block.ts") ? [1, 2, 3, 4, 5] : [2, 4]).map(
+            (line) => `eslint(no-restricted-globals) ${file}:${line}`,
+          ),
+      ),
+      ...["blocks/core/io.ts", "packages/core/src/io.ts"].flatMap((file) =>
+        [1, 2, 3, 4, 5].map((line) => `eslint(no-restricted-globals) ${file}:${line}`),
+      ),
+    ])
+    expect(found.at(-1)?.message).toContain("The core keeps time through Effect")
+  })
+
   it("keeps the core and the blocks from importing process, module or bun, and not their tests", () => {
     const imports = [
       'import { env } from "node:process"',

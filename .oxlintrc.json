@@ -583,6 +583,143 @@
           {
             "name": "self",
             "message": "A block reaches the OS only through the services its run gets, so its other functions, which the engine calls before trust, do no I/O (BEFORE_TRUST in blocks/core/contract.ts)."
+          },
+          {
+            "name": "navigator",
+            "message": "A block reaches the OS only through the services its run gets, so its other functions, which the engine calls before trust, do no I/O (BEFORE_TRUST in blocks/core/contract.ts)."
+          },
+          {
+            "name": "localStorage",
+            "message": "A block reaches the OS only through the services its run gets, so its other functions, which the engine calls before trust, do no I/O (BEFORE_TRUST in blocks/core/contract.ts)."
+          },
+          {
+            "name": "sessionStorage",
+            "message": "A block reaches the OS only through the services its run gets, so its other functions, which the engine calls before trust, do no I/O (BEFORE_TRUST in blocks/core/contract.ts)."
+          },
+          {
+            "name": "indexedDB",
+            "message": "A block reaches the OS only through the services its run gets, so its other functions, which the engine calls before trust, do no I/O (BEFORE_TRUST in blocks/core/contract.ts)."
+          },
+          {
+            "name": "caches",
+            "message": "A block reaches the OS only through the services its run gets, so its other functions, which the engine calls before trust, do no I/O (BEFORE_TRUST in blocks/core/contract.ts)."
+          },
+          {
+            "name": "BroadcastChannel",
+            "message": "A block reaches the OS only through the services its run gets, so its other functions, which the engine calls before trust, do no I/O (BEFORE_TRUST in blocks/core/contract.ts)."
+          },
+          {
+            "name": "Worker",
+            "message": "A block reaches the OS only through the services its run gets, so its other functions, which the engine calls before trust, do no I/O (BEFORE_TRUST in blocks/core/contract.ts)."
+          },
+          {
+            "name": "SharedWorker",
+            "message": "A block reaches the OS only through the services its run gets, so its other functions, which the engine calls before trust, do no I/O (BEFORE_TRUST in blocks/core/contract.ts)."
+          }
+        ]
+      }
+    },
+    {
+      "files": ["blocks/*/block.ts", "blocks/core/**"],
+      "excludeFiles": ["blocks/**/*.test.ts"],
+      "rules": {
+        "no-restricted-globals": [
+          "error",
+          {
+            "name": "fetch",
+            "message": "A block reaches the OS only through the services its run gets, so its other functions, which the engine calls before trust, do no I/O (BEFORE_TRUST in blocks/core/contract.ts)."
+          },
+          {
+            "name": "XMLHttpRequest",
+            "message": "A block reaches the OS only through the services its run gets, so its other functions, which the engine calls before trust, do no I/O (BEFORE_TRUST in blocks/core/contract.ts)."
+          },
+          {
+            "name": "WebSocket",
+            "message": "A block reaches the OS only through the services its run gets, so its other functions, which the engine calls before trust, do no I/O (BEFORE_TRUST in blocks/core/contract.ts)."
+          },
+          {
+            "name": "EventSource",
+            "message": "A block reaches the OS only through the services its run gets, so its other functions, which the engine calls before trust, do no I/O (BEFORE_TRUST in blocks/core/contract.ts)."
+          },
+          {
+            "name": "Bun",
+            "message": "A block reaches the OS only through the services its run gets, so its other functions, which the engine calls before trust, do no I/O (BEFORE_TRUST in blocks/core/contract.ts)."
+          },
+          {
+            "name": "process",
+            "message": "A block reaches the OS only through the services its run gets, so its other functions, which the engine calls before trust, do no I/O (BEFORE_TRUST in blocks/core/contract.ts)."
+          },
+          {
+            "name": "require",
+            "message": "A block reaches the OS only through the services its run gets, so its other functions, which the engine calls before trust, do no I/O (BEFORE_TRUST in blocks/core/contract.ts)."
+          },
+          {
+            "name": "globalThis",
+            "message": "A block reaches the OS only through the services its run gets, so its other functions, which the engine calls before trust, do no I/O (BEFORE_TRUST in blocks/core/contract.ts)."
+          },
+          {
+            "name": "global",
+            "message": "A block reaches the OS only through the services its run gets, so its other functions, which the engine calls before trust, do no I/O (BEFORE_TRUST in blocks/core/contract.ts)."
+          },
+          {
+            "name": "self",
+            "message": "A block reaches the OS only through the services its run gets, so its other functions, which the engine calls before trust, do no I/O (BEFORE_TRUST in blocks/core/contract.ts)."
+          },
+          {
+            "name": "navigator",
+            "message": "A block reaches the OS only through the services its run gets, so its other functions, which the engine calls before trust, do no I/O (BEFORE_TRUST in blocks/core/contract.ts)."
+          },
+          {
+            "name": "localStorage",
+            "message": "A block reaches the OS only through the services its run gets, so its other functions, which the engine calls before trust, do no I/O (BEFORE_TRUST in blocks/core/contract.ts)."
+          },
+          {
+            "name": "sessionStorage",
+            "message": "A block reaches the OS only through the services its run gets, so its other functions, which the engine calls before trust, do no I/O (BEFORE_TRUST in blocks/core/contract.ts)."
+          },
+          {
+            "name": "indexedDB",
+            "message": "A block reaches the OS only through the services its run gets, so its other functions, which the engine calls before trust, do no I/O (BEFORE_TRUST in blocks/core/contract.ts)."
+          },
+          {
+            "name": "caches",
+            "message": "A block reaches the OS only through the services its run gets, so its other functions, which the engine calls before trust, do no I/O (BEFORE_TRUST in blocks/core/contract.ts)."
+          },
+          {
+            "name": "BroadcastChannel",
+            "message": "A block reaches the OS only through the services its run gets, so its other functions, which the engine calls before trust, do no I/O (BEFORE_TRUST in blocks/core/contract.ts)."
+          },
+          {
+            "name": "Worker",
+            "message": "A block reaches the OS only through the services its run gets, so its other functions, which the engine calls before trust, do no I/O (BEFORE_TRUST in blocks/core/contract.ts)."
+          },
+          {
+            "name": "SharedWorker",
+            "message": "A block reaches the OS only through the services its run gets, so its other functions, which the engine calls before trust, do no I/O (BEFORE_TRUST in blocks/core/contract.ts)."
+          },
+          {
+            "name": "window",
+            "message": "A block reaches the OS only through the services its run gets, so its other functions, which the engine calls before trust, do no I/O (BEFORE_TRUST in blocks/core/contract.ts)."
+          },
+          {
+            "name": "document",
+            "message": "A block reaches the OS only through the services its run gets, so its other functions, which the engine calls before trust, do no I/O (BEFORE_TRUST in blocks/core/contract.ts)."
+          },
+          {
+            "name": "location",
+            "message": "A block reaches the OS only through the services its run gets, so its other functions, which the engine calls before trust, do no I/O (BEFORE_TRUST in blocks/core/contract.ts)."
+          },
+          {
+            "name": "setTimeout",
+            "message": "A block keeps time through Effect (Effect.sleep, Schedule, the Clock) in its run; its other functions, which the engine calls before trust, take none."
+          },
+          {
+            "name": "setInterval",
+            "message": "A block keeps time through Effect (Effect.sleep, Schedule, the Clock) in its run; its other functions, which the engine calls before trust, take none."
+          },
+          {
+            "name": "setImmediate",
+            "message": "A block keeps time through Effect (Effect.sleep, Schedule, the Clock) in its run; its other functions, which the engine calls before trust, take none."
           }
         ]
       }
@@ -632,6 +769,62 @@
           {
             "name": "self",
             "message": "The core does no I/O itself: reach the OS through an Effect service, and the environment through Environment. Only packages/platform-node uses process, fetch or Bun (scripts/packages.ts)."
+          },
+          {
+            "name": "navigator",
+            "message": "The core does no I/O itself: reach the OS through an Effect service, and the environment through Environment. Only packages/platform-node uses process, fetch or Bun (scripts/packages.ts)."
+          },
+          {
+            "name": "localStorage",
+            "message": "The core does no I/O itself: reach the OS through an Effect service, and the environment through Environment. Only packages/platform-node uses process, fetch or Bun (scripts/packages.ts)."
+          },
+          {
+            "name": "sessionStorage",
+            "message": "The core does no I/O itself: reach the OS through an Effect service, and the environment through Environment. Only packages/platform-node uses process, fetch or Bun (scripts/packages.ts)."
+          },
+          {
+            "name": "indexedDB",
+            "message": "The core does no I/O itself: reach the OS through an Effect service, and the environment through Environment. Only packages/platform-node uses process, fetch or Bun (scripts/packages.ts)."
+          },
+          {
+            "name": "caches",
+            "message": "The core does no I/O itself: reach the OS through an Effect service, and the environment through Environment. Only packages/platform-node uses process, fetch or Bun (scripts/packages.ts)."
+          },
+          {
+            "name": "BroadcastChannel",
+            "message": "The core does no I/O itself: reach the OS through an Effect service, and the environment through Environment. Only packages/platform-node uses process, fetch or Bun (scripts/packages.ts)."
+          },
+          {
+            "name": "Worker",
+            "message": "The core does no I/O itself: reach the OS through an Effect service, and the environment through Environment. Only packages/platform-node uses process, fetch or Bun (scripts/packages.ts)."
+          },
+          {
+            "name": "SharedWorker",
+            "message": "The core does no I/O itself: reach the OS through an Effect service, and the environment through Environment. Only packages/platform-node uses process, fetch or Bun (scripts/packages.ts)."
+          },
+          {
+            "name": "window",
+            "message": "The core does no I/O itself: reach the OS through an Effect service, and the environment through Environment. Only packages/platform-node uses process, fetch or Bun (scripts/packages.ts)."
+          },
+          {
+            "name": "document",
+            "message": "The core does no I/O itself: reach the OS through an Effect service, and the environment through Environment. Only packages/platform-node uses process, fetch or Bun (scripts/packages.ts)."
+          },
+          {
+            "name": "location",
+            "message": "The core does no I/O itself: reach the OS through an Effect service, and the environment through Environment. Only packages/platform-node uses process, fetch or Bun (scripts/packages.ts)."
+          },
+          {
+            "name": "setTimeout",
+            "message": "The core keeps time through Effect (Effect.sleep, Schedule, the Clock), which a test's TestClock drives; a timer of its own escapes both."
+          },
+          {
+            "name": "setInterval",
+            "message": "The core keeps time through Effect (Effect.sleep, Schedule, the Clock), which a test's TestClock drives; a timer of its own escapes both."
+          },
+          {
+            "name": "setImmediate",
+            "message": "The core keeps time through Effect (Effect.sleep, Schedule, the Clock), which a test's TestClock drives; a timer of its own escapes both."
           }
         ]
       }
