@@ -25,7 +25,8 @@ export const FIND_IGNORE = { "data-find-ignore": "" }
 /** A view within this many pixels of its end counts as at its end, and follows new lines. */
 const END_SLACK = 32
 
-const atEnd = (el: HTMLElement) => el.scrollHeight - el.scrollTop - el.clientHeight < END_SLACK
+export const atEnd = (el: HTMLElement) =>
+  el.scrollHeight - el.scrollTop - el.clientHeight < END_SLACK
 
 /** A run's log in a body: inline under the block. */
 export function LogBody({

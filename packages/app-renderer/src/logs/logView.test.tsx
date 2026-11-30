@@ -1,4 +1,4 @@
-import { afterAll, afterEach, describe, expect, it } from "bun:test"
+import { afterAll, afterEach, beforeEach, describe, expect, it } from "bun:test"
 import { Effect, Schema } from "effect"
 import { BlockView, LIMITS, LogPage, SessionId } from "@runbooks/core/protocol"
 import { makeEngineClient } from "../engine.ts"
@@ -7,8 +7,8 @@ import { makeLiveStore } from "../live.ts"
 import { installDom } from "../testDom.ts"
 import { makeRunLogStore } from "./runLog.ts"
 
-// A task's log view (logView.tsx), as the person reads, scrolls and jumps
-// through its log, in a jsdom page (testDom.ts). Its whole log comes from
+// A task's log view (logView.tsx), as the person reads, searches, scrolls
+// and jumps through its log, in a jsdom page (testDom.ts). Its whole log comes from
 // the real store (runLog.ts), over a main that answers `GetBlock` from the
 // log a test holds. Today's log view's tests
 // (web/src/components/mdx/_shared/components/__tests__/ViewLogsSearch.test.tsx)
@@ -16,11 +16,25 @@ import { makeRunLogStore } from "./runLog.ts"
 
 const uninstall = installDom()
 afterAll(uninstall)
-const { act, cleanup, fireEvent, render, screen } = await import("@testing-library/react")
+const { act, cleanup, fireEvent, render, screen, within } = await import("@testing-library/react")
 const { userEvent } = await import("@testing-library/user-event")
 const { LogView } = await import("./logView.tsx")
 const { RunLogContext } = await import("./runLog.ts")
 afterEach(cleanup)
+
+/** Each element scrolled into view, as a match is revealed; jsdom doesn't scroll. */
+let revealed: Element[] = []
+const scrollIntoView: unknown = Reflect.get(Element.prototype, "scrollIntoView")
+beforeEach(() => {
+  revealed = []
+  Reflect.set(Element.prototype, "scrollIntoView", function (this: Element) {
+    revealed.push(this)
+  })
+})
+afterEach(() => Reflect.set(Element.prototype, "scrollIntoView", scrollIntoView))
+
+/** The text of the line last scrolled into view. */
+const revealedLine = () => revealed.at(-1)?.textContent
 
 const SESSION = Schema.decodeSync(SessionId)("3fa85f64-5717-4562-b3fc-2c963f66afa6")
 // The id decodes normalized (blocks/core/contract.ts BlockId): apply_vpc.
@@ -152,7 +166,12 @@ const until = async (holds: () => boolean) => {
   expect(holds()).toBe(true)
 }
 
-const logBody = () => screen.getByRole("region", { name: "Log output" })
+const logInput = (within_: HTMLElement = document.body) =>
+  within(within_).getByRole<HTMLInputElement>("textbox", { name: "Find in logs" })
+const logStatus = (within_: HTMLElement = document.body) =>
+  within(within(within_).getByRole("search", { name: "Search logs" })).getByRole("status")
+const logBody = (within_: HTMLElement = document.body) =>
+  within(within_).getByRole("region", { name: "Log output" })
 const button = (name: string | RegExp) => screen.getByRole("button", { name })
 
 describe("a task's log", () => {
@@ -201,6 +220,131 @@ describe("a task's log", () => {
       },
       { failure: fails({ _tag: "UnknownSession", session: SESSION }) },
     ))
+})
+
+describe("a task's log search", () => {
+  it("opens from the search button and counts matches in the log's text only", () =>
+    withLog(APPLY, async () => {
+      const user = userEvent.setup()
+      await user.click(button("Search logs"))
+      expect(document.activeElement).toBe(logInput())
+      expect(button("Search logs").getAttribute("aria-pressed")).toBe("true")
+
+      await user.type(logInput(), "nat_gateway")
+      // Without layout, the search starts at the end of the log.
+      expect(logStatus().textContent).toBe("3 of 3")
+      expect(revealedLine()).toBe(`${APPLY[3]}\n`)
+      // Searching doesn't change the log's text, which find in page reads.
+      expect(logBody().textContent).toBe(APPLY.map((line) => `${line}\n`).join(""))
+
+      // The view's own words aren't log text.
+      await user.clear(logInput())
+      await user.type(logInput(), "Download")
+      expect(logStatus().textContent).toBe("No results")
+    }))
+
+  it("steps with Enter, Shift+Enter and the buttons, wrapping around", () =>
+    withLog(APPLY, async () => {
+      const user = userEvent.setup()
+      await user.click(button("Search logs"))
+      await user.type(logInput(), "creat")
+      expect(logStatus().textContent).toBe("4 of 4")
+
+      await user.keyboard("{Enter}")
+      expect(logStatus().textContent).toBe("1 of 4")
+      await user.keyboard("{Shift>}{Enter}{/Shift}")
+      expect(logStatus().textContent).toBe("4 of 4")
+      await user.click(button("Previous match"))
+      expect(logStatus().textContent).toBe("3 of 4")
+      await user.click(button("Next match"))
+      expect(logStatus().textContent).toBe("4 of 4")
+      // The buttons leave focus in the input, so typing carries on.
+      expect(document.activeElement).toBe(logInput())
+
+      // A longer query carries on from the current match.
+      await user.keyboard("{Enter}{Enter}")
+      expect(logStatus().textContent).toBe("2 of 4")
+      await user.type(logInput(), "ion")
+      expect(logStatus().textContent).toBe("1 of 1")
+      expect(revealedLine()).toBe(`${APPLY[1]}\n`)
+    }))
+
+  it("counts matching lines as they stream in, keeping the current match", () =>
+    withLog(
+      APPLY.slice(0, 2),
+      async ({ write }) => {
+        const user = userEvent.setup()
+        await user.click(button("Search logs"))
+        await user.click(logInput())
+        await user.paste("main[0]")
+        await user.keyboard("{Enter}")
+        expect(logStatus().textContent).toBe("1 of 2")
+
+        write([...APPLY, "Retrying aws_nat_gateway.main[0]"])
+        await until(() => logStatus().textContent === "1 of 3")
+      },
+      { running: true },
+    ))
+
+  it("closes on Escape, returning focus to the log, and reopens with the query selected", () =>
+    withLog(APPLY, async () => {
+      const user = userEvent.setup()
+      await user.click(button("Search logs"))
+      await user.type(logInput(), "creat")
+
+      await user.keyboard("{Escape}")
+      expect(screen.queryByRole("search", { name: "Search logs" })).toBeNull()
+      expect(document.activeElement).toBe(logBody())
+
+      await user.click(button("Search logs"))
+      expect(logInput().value).toBe("creat")
+      expect(document.activeElement).toBe(logInput())
+      expect(logStatus().textContent).toBe("4 of 4")
+      await user.keyboard("route")
+      expect(logInput().value).toBe("route")
+    }))
+
+  it("searches every line the session keeps of the run, not only the page the window follows", () =>
+    withLog(
+      Array.from({ length: 500 }, (_, n) => `line ${n}`),
+      async () => {
+        const user = userEvent.setup()
+        await user.click(button("Search logs"))
+        await user.type(logInput(), "line 7")
+        // line 7, 70 to 79, and 700 to ... none: 11 lines of the 500.
+        await until(() => logStatus().textContent === "11 of 11")
+      },
+    ))
+
+  it("says when it can't read the whole log, and searches the lines it has", () =>
+    withLog(
+      APPLY,
+      async () => {
+        const user = userEvent.setup()
+        await user.click(button("Search logs"))
+        await until(() => screen.queryByText(/can't be read/) !== null)
+        expect(
+          screen.getByText("This runbook's session closed, so the whole log can't be read."),
+        ).toBeDefined()
+        await user.type(logInput(), "creat")
+        expect(logStatus().textContent).toBe("4 of 4")
+      },
+      { failure: fails({ _tag: "UnknownSession", session: SESSION }) },
+    ))
+
+  it("counts up to 10,000 matches, and says there are more", () =>
+    withLog(["a".repeat(10_001)], async () => {
+      const user = userEvent.setup()
+      await user.click(button("Search logs"))
+      await user.type(logInput(), "a")
+      expect(logStatus().textContent).toBe("10000 of 10000+")
+    }))
+
+  it("has no tools while the run has written nothing", () =>
+    withLog([], async () => {
+      expect(screen.queryByRole("button", { name: "Search logs" })).toBeNull()
+      expect(logBody().textContent).toBe("")
+    }))
 })
 
 describe("a task's log's jump buttons", () => {
