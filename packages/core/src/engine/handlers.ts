@@ -99,6 +99,7 @@ const handlers = EngineProtocol.toLayer(
       RenameSession: engine.renameSession,
       ListSavedSessions: engine.listSavedSessions,
       LaunchRunbook: engine.launchRunbook,
+      GetSessionFolder: engine.getSessionFolder,
       ResumeSession: engine.resumeSession,
       ResetSession: engine.resetSession,
       DeleteSavedSession: engine.deleteSavedSession,

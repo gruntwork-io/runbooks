@@ -69,6 +69,7 @@ import {
   LIMITS,
   SessionId,
   SessionsUnreadable,
+  UnknownSession,
 } from "./protocol.ts"
 import {
   MAX_SAVED_FILES_CHARS,
@@ -1916,6 +1917,39 @@ describe("the saved sessions", () => {
       "LaunchRunbook",
     ])
     expect(on.database.sessions().map((saved) => saved.id)).toEqual([row.id])
+  })
+})
+
+describe("an open session's folder", () => {
+  const folderOf = (session: SessionId) =>
+    Effect.flatMap(Engine, (engine) => engine.getSessionFolder({ session }))
+
+  it("is its own, named after its id, the same when it is resumed, and none once it closes", async () => {
+    const on = machine(FORM)
+    const first = await start(
+      on,
+      Effect.gen(function* () {
+        const { view } = yield* open
+        return { session: view.session, folder: yield* folderOf(view.session) }
+      }),
+    )
+    expect(first.folder).toEqual({ folder: `/work/${first.session}` })
+    const again = await start(
+      on,
+      Effect.gen(function* () {
+        const rb = yield* open
+        const folder = yield* folderOf(rb.view.session)
+        yield* rb.close
+        return {
+          session: rb.view.session,
+          folder,
+          closed: yield* Effect.flip(folderOf(rb.view.session)),
+        }
+      }),
+    )
+    expect(again.session).toBe(first.session)
+    expect(again.folder).toEqual(first.folder)
+    expect(again.closed).toEqual(new UnknownSession({ session: first.session }))
   })
 })
 

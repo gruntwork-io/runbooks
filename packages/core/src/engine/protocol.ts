@@ -1955,6 +1955,28 @@ export class LaunchRunbook extends Rpc.make("LaunchRunbook", {
   error: Schema.Union([RunbookUnreadable, Forbidden]),
 }) {}
 
+export const SessionFolder = Schema.Struct({
+  /**
+   * The open session's own folder, named after its id: where its scripts
+   * start, where its files are written and its repositories cloned. A
+   * remote runbook's session has one too, apart from the clone its runbook
+   * is read from.
+   */
+  folder: AbsolutePath,
+})
+export type SessionFolder = typeof SessionFolder.Type
+
+/**
+ * Person only. The open session's folder, which the window's Copy session
+ * directory copies. No client but the window asks for it, so MCP has no
+ * tool for it, and an agent's tools stay the baseline's.
+ */
+export class GetSessionFolder extends Rpc.make("GetSessionFolder", {
+  payload: session,
+  success: SessionFolder,
+  error: Schema.Union([UnknownSession, Forbidden]),
+}) {}
+
 /**
  * Person only. Gives the session `name`, as the session's own: a resumed
  * session keeps it, and no other session may take it while this one is
@@ -2815,6 +2837,7 @@ export const EngineProtocol = RpcGroup.make(
   ResetSession,
   DeleteSavedSession,
   LaunchRunbook,
+  GetSessionFolder,
   Events,
   ReadEvents,
   GetBlock,
@@ -2861,13 +2884,13 @@ export type EngineClient = RpcClient.RpcClient<EngineCommand, RpcClientError.Rpc
  * The commands only a person sends. An agent's is `Forbidden`, whatever
  * the settings say, and MCP has no tool for it: trusting a session,
  * renaming one, listing, switching to, starting over and deleting saved
- * ones, opening what a launch of the app names, taking files a block names
- * (which keeps its trust), answering an approval, changing a setting,
- * asking the window or main to act or hearing either asked, reading the
- * custom CA file's certificates, and the Files panel's: the generated
- * files and a repository's files, folders and changes, which no read
- * redacts, the repositories it lists, what each has checked out, and which
- * generated files the person reviewed.
+ * ones, opening what a launch of the app names, reading an open one's
+ * folder, taking files a block names (which keeps its trust), answering an
+ * approval, changing a setting, asking the window or main to act or
+ * hearing either asked, reading the custom CA file's certificates, and the
+ * Files panel's: the generated files and a repository's files, folders and
+ * changes, which no read redacts, the repositories it lists, what each has
+ * checked out, and which generated files the person reviewed.
  */
 export const PERSON_ONLY = [
   "TrustSession",
@@ -2877,6 +2900,7 @@ export const PERSON_ONLY = [
   "ResetSession",
   "DeleteSavedSession",
   "LaunchRunbook",
+  "GetSessionFolder",
   "ReloadFiles",
   "GetGeneratedFiles",
   "ReviewGeneratedFiles",
