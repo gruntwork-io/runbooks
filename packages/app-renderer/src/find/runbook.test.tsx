@@ -48,6 +48,7 @@ const session = Schema.decodeUnknownSync(SessionSummary)({
   name: "needle",
   path: RUNBOOK,
   blocks: 0,
+  openedBy: "person",
 })
 
 const p = (value: string): TreeNode => ({

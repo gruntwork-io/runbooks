@@ -579,7 +579,7 @@ describe("the in-process transport", () => {
           ["config", "greet", "hang", "cloud"].map((id) => blockId(id)),
         )
         expect(yield* person.ListSessions()).toEqual([
-          { session: view.session, name: view.name, path: RUNBOOK, blocks: 4 },
+          { session: view.session, name: view.name, path: RUNBOOK, blocks: 4, openedBy: "person" },
         ])
         expect(yield* person.GetSession({ session: view.session })).toEqual(view)
 
@@ -684,6 +684,33 @@ describe("the in-process transport", () => {
         expect((yield* person.OpenSession({ path: RUNBOOK, watch: "runbookAndFiles" }))._tag).toBe(
           "Opened",
         )
+      }),
+    )
+  })
+
+  it("lists who opened each session, as its OpenSession's caller was", async () => {
+    await withClients({ runbook: RUNBOOK_TEXT, settings: AGENTS_ALLOWED }, ({ person, agent }) =>
+      Effect.gen(function* () {
+        const persons = yield* opened(person)
+        const agents = yield* opened(agent)
+        const openers = Effect.map(person.ListSessions(), (all) =>
+          all.map(({ session, openedBy }) => [session, openedBy]),
+        )
+        expect(yield* openers).toEqual([
+          [persons.session, "person"],
+          [agents.session, "agent"],
+        ])
+        // An agent's list says the same.
+        expect((yield* agent.ListSessions()).map(({ openedBy }) => openedBy)).toEqual([
+          "person",
+          "agent",
+        ])
+        yield* person.CloseSession({ session: persons.session })
+        const again = yield* opened(person)
+        expect(yield* openers).toEqual([
+          [agents.session, "agent"],
+          [again.session, "person"],
+        ])
       }),
     )
   })
@@ -2015,7 +2042,9 @@ describe("the in-process transport's encoding", () => {
       EngineProtocol.toLayer({
         ...UNUSED,
         ListSessions: () =>
-          Effect.succeed([{ session: SESSION, name: "rb", path: RUNBOOK, blocks: 1.5 }]),
+          Effect.succeed([
+            { session: SESSION, name: "rb", path: RUNBOOK, blocks: 1.5, openedBy: "person" },
+          ]),
       }),
     )
     const [inProcess, http] = await Effect.runPromise(

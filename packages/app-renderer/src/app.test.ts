@@ -25,6 +25,7 @@ const SESSION = {
   name: "deep",
   path: "/runbooks/deep/runbook.mdx",
   blocks: 0,
+  openedBy: "person",
 }
 
 /**

@@ -36,6 +36,7 @@ const session = Schema.decodeUnknownSync(SessionSummary)({
   name: "demo",
   path: RUNBOOK,
   blocks: 0,
+  openedBy: "person",
 })
 
 const p = (...children: TreeNode[]): TreeNode => ({ type: "paragraph", children })

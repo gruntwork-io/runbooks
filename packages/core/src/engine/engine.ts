@@ -511,7 +511,13 @@ export class Engine extends Context.Service<Engine, EngineShape>()("@runbooks/co
             )
           }),
 
-          listSessions: Effect.sync(() => Array.from(sessions.values(), (s) => s.summary())),
+          listSessions: Effect.sync(() =>
+            Array.from(sessions, ([id, s]) => ({
+              ...s.summary(),
+              // Every open session has its opener: both are set as it opens.
+              openedBy: openers.get(id) ?? "person",
+            })),
+          ),
 
           getSession: Effect.fn("Engine.getSession")(function* ({ session }) {
             return (yield* lookup(session)).view()

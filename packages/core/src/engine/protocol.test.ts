@@ -52,11 +52,13 @@ import {
   RunResult,
   ScriptFiles,
   SessionId,
+  SessionSummary,
   SessionView,
   SetValues,
   ShownView,
   Settings,
   SettingsView,
+  shownSession,
   UnknownSequence,
   UnknownSession,
   WaitForBlock,
@@ -154,6 +156,28 @@ const withClient = <A, E>(
       Effect.provide(Layer.mergeAll(Handlers, callerIs(origin), everyoneThrough)),
     ),
   )
+
+describe("the session the window shows", () => {
+  const opened = (id: string, openedBy: "person" | "agent") =>
+    Schema.decodeUnknownSync(SessionSummary)({
+      session: `00000000-0000-4000-8000-00000000000${id}`,
+      name: id,
+      path: `/rb/${id}/runbook.mdx`,
+      blocks: 0,
+      openedBy,
+    })
+
+  it("is the last one a person opened, past any an agent opened since", () => {
+    const sessions = [opened("1", "person"), opened("2", "person"), opened("3", "agent")]
+    expect(shownSession(sessions)?.name).toBe("2")
+    expect(shownSession([...sessions, opened("4", "person")])?.name).toBe("4")
+  })
+
+  it("is none while a person opened none", () => {
+    expect(shownSession([])).toBeUndefined()
+    expect(shownSession([opened("1", "agent")])).toBeUndefined()
+  })
+})
 
 describe("engine protocol", () => {
   // Review of rebuild/main at ea085423, finding 36.
