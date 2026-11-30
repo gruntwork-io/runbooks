@@ -37,7 +37,7 @@ The prompt, "Make sure you trust this runbook", lists each block that declares w
 | connect over the network | The sign-in blocks, `<GitClone>`, `<GitPullRequest>` |
 | push changes to remote repositories | `<GitPullRequest>` |
 | open your web browser | The sign-in blocks |
-| render the file its template shows | `<TemplateInline>` without `generateFile` |
+| render the file its template shows | `<TemplateInline>`, with or without `generateFile` |
 
 Each line names the block's tag, its `id` and its `title`, such as "`<Command>` deploy (Deploy the app) may run commands and scripts on this computer." Give each block a `title` that says what it does: the prompt is where the reader decides.
 
