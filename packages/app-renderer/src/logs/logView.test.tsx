@@ -886,9 +886,20 @@ describe("a task's log's View Logs bar", () => {
         expect(expanded()).toBe("false")
         expect(screen.queryByRole("region", { name: "Log output" })).toBeNull()
         expect(button("Copy logs")).toBeDefined()
+        expect(bar().hasAttribute("aria-controls")).toBe(false)
         await user.click(bar())
         expect(expanded()).toBe("true")
         await until(() => logBody().textContent === APPLY.map((line) => `${line}\n`).join(""))
+        // The button names the log it opens.
+        const controls = bar().getAttribute("aria-controls")
+        const inline = logBody()
+        expect(controls).not.toBeNull()
+        expect(document.getElementById(controls!)).toBe(inline)
+        // Maximized, the log over the page has no id of its own: the button names the one under it.
+        await user.click(button("Maximize logs"))
+        expect([...document.querySelectorAll("[id]")].filter(({ id }) => id === controls)).toEqual([
+          inline,
+        ])
       },
       { found: true },
     ))
@@ -982,6 +993,38 @@ describe("a task's log's Copy prompt for LLM", () => {
       )
     })
   })
+
+  it("counts every line the run wrote, when the session dropped the oldest", () => {
+    const texts = Array.from({ length: 300 }, (_, n) => `line ${n + 1}`)
+    return withLog(
+      texts,
+      async () => {
+        await until(() => logBody().textContent?.startsWith("line 151\n") === true)
+        const user = userEvent.setup()
+        await user.click(button("Copy prompt for LLM"))
+        expect(await window.navigator.clipboard.readText()).toContain(
+          "(Only the last 150 of 300 lines are shown.)\n\n```\nline 151\n",
+        )
+      },
+      { start: 150 },
+    )
+  })
+
+  it("says why it copied nothing when the clipboard takes nothing", () =>
+    withLog(APPLY, async () => {
+      const user = userEvent.setup()
+      const { clipboard } = window.navigator
+      const writeText: unknown = Reflect.get(clipboard, "writeText")
+      Reflect.set(clipboard, "writeText", () => Promise.reject(new Error("Clipboard is busy.")))
+      try {
+        await user.click(button("Copy prompt for LLM"))
+        await until(() => screen.queryByText(/^The clipboard took nothing/) !== null)
+      } finally {
+        Reflect.set(clipboard, "writeText", writeText)
+      }
+      expect(screen.getByText("The clipboard took nothing: Clipboard is busy.")).toBeDefined()
+      expect(button("Copy prompt for LLM").querySelector(".lucide-check")).toBeNull()
+    }))
 
   it("is hidden while a run has written nothing, though Maximize logs is there", () =>
     withLog(

@@ -48,25 +48,27 @@ function fenceFor(text: string): string {
 
 /**
  * The prompt for the log of `block`, in `runbook`, whose lines are `lines`
- * as plain text.
+ * as plain text: the last the run wrote, of `total`.
  */
 export function llmPrompt({
   block,
   runbook,
   status,
   lines,
+  total,
 }: {
   readonly block: string
   /** The runbook file. */
   readonly runbook: string
   readonly status: BlockView["status"]
   readonly lines: ReadonlyArray<string>
+  /** How many lines the run wrote, which the session may not all keep (`LogPage.total`). */
+  readonly total: number
 }): string {
-  const kept = lines.slice(-INLINE_LINES).join("\n")
+  const last = lines.slice(-INLINE_LINES)
+  const kept = last.join("\n")
   const note =
-    lines.length > INLINE_LINES
-      ? `(Only the last ${INLINE_LINES} of ${lines.length} lines are shown.)\n\n`
-      : ""
+    total > last.length ? `(Only the last ${last.length} of ${total} lines are shown.)\n\n` : ""
   const fence = fenceFor(kept)
   return `Here are the logs for step \`${block}\` of the Gruntwork Runbook ${runbook}:\n\n${note}${fence}\n${kept}\n${fence}\n\n${instructionFor(status)}`
 }
