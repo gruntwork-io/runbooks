@@ -5,6 +5,7 @@
  * works out the rest here. Ported from today's
  * src/domain/prerequisites/results.ts, without the PATH it read again.
  */
+import { Schema } from "effect"
 import { cutText } from "@runbooks/core/cut-text"
 import {
   extractVersion,
@@ -54,6 +55,60 @@ export type ToolResult =
       /** How its version command failed, and the first lines it printed. */
       readonly error: string
     }
+
+/**
+ * What the check found of one tool, for the view (`TaskBlock.findings`): a
+ * `ToolResult` without its tool, which the view has from the list.
+ */
+export const ToolFinding = Schema.Union([
+  Schema.Struct({
+    status: Schema.Literal("found"),
+    path: Schema.String,
+    version: Schema.optionalKey(Schema.String),
+  }),
+  Schema.Struct({ status: Schema.Literal("missing") }),
+  Schema.Struct({
+    status: Schema.Literal("wrongVersion"),
+    path: Schema.String,
+    version: Schema.String,
+  }),
+  Schema.Struct({ status: Schema.Literal("unknownVersion"), path: Schema.String }),
+  Schema.Struct({ status: Schema.Literal("broken"), path: Schema.String, error: Schema.String }),
+])
+export type ToolFinding = typeof ToolFinding.Type
+
+/**
+ * What a check found, for its view: each tool it checked, by name, which
+ * is unique in the list. The view marks each tool from it, a failed
+ * check's too, whose outputs the engine withdraws.
+ */
+export const CheckFindings = Schema.Struct({ tools: Schema.Record(Schema.String, ToolFinding) })
+export type CheckFindings = typeof CheckFindings.Type
+
+/** A tool's result as its view gets it (`ToolFinding`). */
+function findingOf(result: ToolResult): ToolFinding {
+  switch (result.status) {
+    case "found":
+      return {
+        status: "found",
+        path: result.path,
+        ...(result.version === undefined ? {} : { version: result.version }),
+      }
+    case "missing":
+      return { status: "missing" }
+    case "wrongVersion":
+      return { status: "wrongVersion", path: result.path, version: result.version }
+    case "unknownVersion":
+      return { status: "unknownVersion", path: result.path }
+    case "broken":
+      return { status: "broken", path: result.path, error: result.error }
+  }
+}
+
+/** What the check found of each tool, for its view (`CheckFindings`). */
+export const checkFindings = (results: ReadonlyArray<ToolResult>): CheckFindings => ({
+  tools: Object.fromEntries(results.map((result) => [result.tool.name, findingOf(result)])),
+})
 
 /** What running a tool's version command gave: its output, standard error in it, or why it gave none. */
 export type ProbeOutcome =

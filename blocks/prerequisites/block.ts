@@ -17,8 +17,10 @@
 import { Schema } from "effect"
 import { defineTask, type Instruction, requiredTitle } from "@runbooks/blocks-core/contract"
 import { runCheck } from "./check.ts"
+import { CheckFindings } from "./results.ts"
 import {
   checkCommands,
+  listTexts,
   type Requirement,
   type Tool,
   type ToolList,
@@ -79,14 +81,19 @@ export const prerequisites = defineTask({
   effects: ["process"],
   outputs: (p: PrerequisitesProps) => toolOutputs(p.yaml),
   run: (p, input) => runCheck(p.yaml, input),
+  // What the check found of each tool, which the view marks, a failed check's too.
+  findings: CheckFindings,
   instruction: (p) => instruction(p.yaml),
   // Today's button says "Check", which names another block here (the lint's block-name rule), so
-  // it says what it checks. The frame's status line has no ellipsis, as Check's "Checking" has none.
-  labels: { run: "Check the tools", running: "Checking the tools" },
-  // The tool list too: the view shows each tool, and the command that reads its version.
+  // it says what it checks, then today's "Check again". The frame's status line has no ellipsis,
+  // as Check's "Checking" has none.
+  labels: { run: "Check the tools", running: "Checking the tools", again: "Check again" },
+  // The tool list too: the view shows each tool, its texts as markdown, and the command that reads
+  // its version.
   shown: {
     props: ["yaml", "successMessage", "warnMessage", "failMessage", "runningMessage"],
     markdown: ["successMessage", "warnMessage", "failMessage", "runningMessage"],
+    nestedMarkdown: { yaml: listTexts },
   },
   plugins: [],
 })

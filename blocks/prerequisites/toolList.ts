@@ -95,6 +95,44 @@ export const isOptional = (requirement: Requirement): boolean =>
 /** Every tool the check looks for, each requirement's in order. */
 export const allTools = (list: ToolList): ReadonlyArray<Tool> => list.requirements.flatMap(toolsOf)
 
+/** A markdown text of the list: a requirement's or a tool's description, or a tool's install hint. */
+export type ListText = "description" | "install"
+
+/**
+ * Where a text of the list is (`ShownProps.nestedMarkdown`): its
+ * requirement's place in the list, then for a tool of an `anyOf` list its
+ * place in that, then which text, as `1.0.install`. It says where the text
+ * is, never what it says, so the view finds it in the list filled.
+ */
+export const textKey = (place: ReadonlyArray<number>, text: ListText): string =>
+  [...place, text].join(".")
+
+/** A tool's markdown texts, at `place`, by `textKey`. */
+const toolTexts = (tool: Tool, place: ReadonlyArray<number>): ReadonlyArray<[string, string]> => [
+  ...(tool.description === undefined
+    ? []
+    : [[textKey(place, "description"), tool.description] as [string, string]]),
+  ...(tool.install === undefined
+    ? []
+    : [[textKey(place, "install"), tool.install] as [string, string]]),
+]
+
+/** The list's markdown texts by `textKey`: each requirement's description, and each tool's and its install hint. */
+export function listTexts(list: ToolList): { readonly [key: string]: string } {
+  return Object.fromEntries(
+    list.requirements.flatMap((requirement, at) =>
+      requirement._tag === "Tool"
+        ? toolTexts(requirement.tool, [at])
+        : [
+            ...(requirement.description === undefined
+              ? []
+              : [[textKey([at], "description"), requirement.description] as [string, string]]),
+            ...requirement.tools.flatMap((tool, inList) => toolTexts(tool, [at, inList])),
+          ],
+    ),
+  )
+}
+
 /**
  * The start of the output names a tool's results get, from its name. A
  * character that can't be in an output name becomes "_", and a leading

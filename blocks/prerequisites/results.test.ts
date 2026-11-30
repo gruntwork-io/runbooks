@@ -1,7 +1,9 @@
 import { describe, expect, it } from "bun:test"
 import { Schema } from "effect"
 import {
+  CheckFindings,
   type CheckedTool,
+  checkFindings,
   checkLog,
   checkOutcome,
   checkOutputs,
@@ -273,6 +275,43 @@ describe("an anyOf list", () => {
         text: "The required tools are installed. Optional tools to install or update: tofu or terraform.",
       },
     ])
+  })
+})
+
+describe("what a check gives its view", () => {
+  it("is what it found of each tool, by name, with the path, version and error, and none of the tool's list entry", () => {
+    const results = [
+      checkTool(GIT, "/usr/bin/git", undefined).result,
+      checkTool(TOFU, "/usr/bin/tofu", ran("OpenTofu v1.5.0")).result,
+      checkTool(GH, undefined, undefined).result,
+    ]
+    const found = checkFindings(results)
+    expect(found).toEqual({
+      tools: {
+        git: { status: "found", path: "/usr/bin/git" },
+        tofu: { status: "wrongVersion", path: "/usr/bin/tofu", version: "1.5.0" },
+        gh: { status: "missing" },
+      },
+    })
+    const kubectl: Tool = { name: "kubectl", versionArgs: ["version"], optional: false }
+    expect(
+      checkFindings([
+        checkTool(TOFU, "/usr/bin/tofu", ran("OpenTofu v1.8.2")).result,
+        checkTool(TOFU, "/usr/bin/tofu", ran("no version here")).result,
+        checkTool(kubectl, "/usr/bin/kubectl", ran("boom", 1)).result,
+      ]).tools,
+    ).toEqual({
+      // The last result of a name is its: a list names each tool once.
+      tofu: { status: "unknownVersion", path: "/usr/bin/tofu" },
+      kubectl: {
+        status: "broken",
+        path: "/usr/bin/kubectl",
+        error: '"kubectl version" exited with code 1. It printed:\nboom',
+      },
+    })
+    // As the engine sends it, which the view decodes.
+    const json = Schema.toCodecJson(CheckFindings)
+    expect(Schema.decodeUnknownSync(json)(Schema.encodeSync(json)(found))).toEqual(found)
   })
 })
 

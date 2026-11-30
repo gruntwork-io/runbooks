@@ -301,6 +301,14 @@ describe("a check", () => {
       ["stderr", "[WARN]  gh: not found on PATH. This tool is optional."],
       ["stderr", "The required tools are installed. Optional tools to install or update: gh."],
     ])
+    // What it found of each tool, which its view marks.
+    expect(view.findings).toEqual({
+      tools: {
+        git: { status: "found", path: "/usr/bin/git" },
+        tofu: { status: "found", path: "/usr/bin/tofu", version: "1.8.2" },
+        gh: { status: "missing" },
+      },
+    })
   })
 
   it("looks the tools up with bash, then runs each version command with the tool's path and arguments, in the run's folder and environment", async () => {
@@ -348,6 +356,14 @@ tools:
       error: { _tag: "TaskFailed", message: "Tools to install or update: tofu, terraform." },
     })
     expect(outputs).toEqual({})
+    // Its outputs are withdrawn, and what it found of each tool is still its view's.
+    expect(view.findings).toEqual({
+      tools: {
+        git: { status: "found", path: "/usr/bin/git" },
+        tofu: { status: "wrongVersion", path: "/usr/bin/tofu", version: "1.8.2" },
+        terraform: { status: "missing" },
+      },
+    })
     expect(logOf(view).slice(1)).toEqual([
       [
         "stderr",
@@ -452,7 +468,11 @@ describe("its words", () => {
         }),
       computer(USUAL, { delayMs: 300 }),
     )
-    expect(view.labels).toEqual({ run: "Check the tools", running: "Checking the tools" })
+    expect(view.labels).toEqual({
+      run: "Check the tools",
+      running: "Checking the tools",
+      again: "Check again",
+    })
     expect(running).toEqual({ _tag: "Running" })
   })
 })
@@ -593,15 +613,31 @@ tools:
     ].join("\n")
     const parsed = parseRunbook(runbook, REGISTRY, { file: RUNBOOK, appVersion: "0.31.0" })
     expect(configErrors(parsed)).toEqual([])
-    const [status, toolsShow] = await withSession(
+    const [status, toolsShow, written] = await withSession(
       runbook,
       (s) =>
         Effect.gen(function* () {
           const { shown } = yield* s.client.GetSession({ session: s.session })
-          return [(yield* s.block("tools")).status, shown.find(({ index }) => index === 1)] as const
+          const { blocks } = yield* s.client.GetDocument({ session: s.session })
+          return [
+            (yield* s.block("tools")).status,
+            shown.find(({ index }) => index === 1),
+            blocks[1],
+          ] as const
         }),
       computer({ docker: { path: "/usr/bin/docker", prints: "27.1.1" } }),
     )
+    // Its install hint as markdown, by its place in the list: as written, then filled.
+    const hint = (value: string) => ({
+      type: "root",
+      children: [{ type: "paragraph", children: [{ type: "text", value }] }],
+    })
+    expect(written?._tag === "Configured" && written.markdown).toEqual({
+      "yaml.0.install": hint("Download it from {{ .inputs.Mirror }}."),
+    })
+    expect(toolsShow?.markdown).toEqual({
+      "yaml.0.install": hint("Download it from mirror.example.com."),
+    })
     expect(status).toEqual({ _tag: "Idle" })
     expect(toolsShow?.props).toMatchObject({
       yaml: {
@@ -751,6 +787,18 @@ describe("its time limits", () => {
         _tag: "Log",
         stream: "stderr",
         line: expect.stringContaining("[ERROR] Tools to install or update: tofu."),
+      },
+      {
+        _tag: "Findings",
+        findings: {
+          tools: {
+            tofu: {
+              status: "broken",
+              path: "/usr/bin/tofu",
+              error: '"tofu --version" didn\'t finish within 15 seconds.',
+            },
+          },
+        },
       },
       new TaskFailed({ message: "Tools to install or update: tofu." }),
     ])

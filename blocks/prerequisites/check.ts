@@ -24,6 +24,8 @@ import { tagLogLine } from "@runbooks/core/domain/exec/logChannels"
 import { LIMITS } from "@runbooks/core/protocol"
 import { type CutLine, linesCut, ProcessSpawner } from "@runbooks/core/services/ProcessSpawner"
 import {
+  type CheckFindings,
+  checkFindings,
   checkLog,
   checkOutcome,
   checkOutputs,
@@ -178,12 +180,13 @@ function lookupFailed(run: Exclude<BashRun, { readonly _tag: "Ran" }>): TaskFail
  * `PROBE_CONCURRENCY` at once, then logs each result and the summary.
  * Every requirement met passes; only optional ones unmet is a warning;
  * a required one unmet fails, with the summary as its message. A check
- * that passes or warns gives each output it declares.
+ * that passes or warns gives each output it declares. Whatever its end, it
+ * gives what it found of each tool, for its view (`checkFindings`).
  */
 export const runCheck = (
   list: ToolList,
   input: Pick<TaskInput, "cwd" | "env">,
-): Stream.Stream<TaskEvent<string>, TaskFailed, ProcessSpawner> =>
+): Stream.Stream<TaskEvent<string, CheckFindings>, TaskFailed, ProcessSpawner> =>
   Stream.unwrap(
     Effect.gen(function* () {
       const tools = allTools(list)
@@ -218,19 +221,23 @@ export const runCheck = (
       // A warning's summary is the Warning's message, which the engine writes to the log itself.
       const entries = checkLog(list, checked)
       const log = (outcome === "warn" ? entries.slice(0, -1) : entries).map(
-        ({ level, text }): TaskEvent<string> => ({
+        ({ level, text }): TaskEvent<string, CheckFindings> => ({
           _tag: "Log",
           stream: level === "INFO" ? "stdout" : "stderr",
           line: tagLogLine(text, level, at),
         }),
       )
-      const outputs = checkOutputs(results).map(([key, value]): TaskEvent<string> => ({
-        _tag: "Output",
-        key,
-        value,
-      }))
+      const outputs = checkOutputs(results).map(
+        ([key, value]): TaskEvent<string, CheckFindings> => ({
+          _tag: "Output",
+          key,
+          value,
+        }),
+      )
+      // What it found of each tool, for its view, which the engine sends however the check ends.
+      const found = { _tag: "Findings", findings: checkFindings(results) } as const
       return Stream.concat(
-        Stream.fromIterable(log),
+        Stream.fromIterable([...log, found]),
         outcome === "fail"
           ? Stream.fail(new TaskFailed({ message: summed }))
           : Stream.fromIterable(
