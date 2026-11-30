@@ -190,10 +190,13 @@ export const E2E_COUNTERPARTS: { readonly [Spec in OldSpec]: Counterpart } = {
   },
   "electron/e2e/runbook-assets.spec.ts": { specs: ["runbook-assets.spec.ts"] },
   "electron/e2e/runbook-scrollbar.spec.ts": {
-    specs: [],
+    specs: ["runbook-scrollbar.spec.ts"],
     uncovered: [
       {
-        left: "the scrollbar at the pane's edge, and the narrow layout ending at the window's foot (:205, :271, :294): only the chapter bar sticking to the pane's top is covered (chapter.spec.ts:122-132)",
+        left: "the scrollbar against the divider with the files shown, and the box dragged to its narrowest beside them (:211-254): runbook-scrollbar.spec.ts's runbook generates no files, so the Files panel stays hidden",
+      },
+      {
+        left: "the theme picked from the header's menu (:196-202): runbook-scrollbar.spec.ts switches the system's with prefers-color-scheme emulation",
       },
     ],
   },
