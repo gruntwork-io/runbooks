@@ -220,9 +220,20 @@ import {
   type SavedRun,
   type SessionSaver,
 } from "./sessionStore.ts"
+import { makeWindow, type Window, type WindowBounds } from "./window.ts"
 
 /** Lines of a run's log the session keeps. Older lines are dropped; a log page says where it starts. */
-const MAX_RUN_LOG_LINES = 10_000
+export const MAX_RUN_LOG_LINES = 10_000
+
+/**
+ * The characters of a run's log the session keeps, its lines' text, as a
+ * saved log counts them (MAX_SAVED_LOG_CHARS): past it, as past
+ * MAX_RUN_LOG_LINES, older lines are dropped. MAX_RUN_LOG_LINES lines of
+ * about 200 characters, a wide terminal's, fit; a run that writes longer
+ * lines keeps fewer, down to 128 at LIMITS.maxLogLineLength, so a session
+ * holds about 2 million characters per run, not 160 million.
+ */
+export const MAX_RUN_LOG_CHARS = 2_097_152
 
 /** What a cut line ends with: how many characters of it were cut. */
 const cutNote = (cut: number): string =>
@@ -292,38 +303,8 @@ export interface Runner {
 type Trust = { readonly _tag: "Untrusted" } | { readonly _tag: "Trusted"; readonly runner: Runner }
 
 // ---------------------------------------------------------------------------
-// A bounded list
+// Logs
 // ---------------------------------------------------------------------------
-
-/** The last `capacity` items of a list that only grows, each addressed by its place in the whole list. */
-interface Window<A> {
-  /** The place of the first item kept. */
-  readonly start: () => number
-  /** How many items the list has had. */
-  readonly end: () => number
-  readonly push: (items: ReadonlyArray<A>) => void
-  /** Kept items from `from` (clamped to `start`) up to `to`. */
-  readonly slice: (from: number, to?: number) => ReadonlyArray<A>
-}
-
-/** A window whose list has had `start` items already, none of them kept. */
-function makeWindow<A>(capacity: number, start = 0): Window<A> {
-  const items: A[] = []
-  return {
-    start: () => start,
-    end: () => start + items.length,
-    push: (more) => {
-      for (const item of more) items.push(item)
-      const over = items.length - capacity
-      if (over > 0) {
-        items.splice(0, over)
-        start += over
-      }
-    },
-    slice: (from, to) =>
-      items.slice(Math.max(from, start) - start, to === undefined ? undefined : to - start),
-  }
-}
 
 /**
  * Splits `items`, in order, into runs whose `size` adds up to at most
@@ -357,6 +338,20 @@ const lineChars = (line: LogLine) => JSON.stringify(line).length
 const encodeEnvelope = Schema.encodeSync(Schema.toCodecJson(EventEnvelope))
 /** An event's characters as JSON, as a client receives it. */
 const envelopeChars = (envelope: EventEnvelope) => JSON.stringify(encodeEnvelope(envelope)).length
+
+/** What a run's log keeps (`MAX_RUN_LOG_LINES`, `MAX_RUN_LOG_CHARS`), each line its text. */
+const RUN_LOG: WindowBounds<LogLine> = {
+  items: MAX_RUN_LOG_LINES,
+  chars: MAX_RUN_LOG_CHARS,
+  charsOf: (line) => line.text.length,
+}
+
+/** What a session's event log keeps (`LIMITS.keptEvents`, `LIMITS.keptEventChars`), each event as JSON. */
+const EVENT_LOG: WindowBounds<EventEnvelope> = {
+  items: LIMITS.keptEvents,
+  chars: LIMITS.keptEventChars,
+  charsOf: envelopeChars,
+}
 
 // ---------------------------------------------------------------------------
 // Blocks and runs
@@ -1053,7 +1048,7 @@ function restoredRun(slot: Slot, saved: SavedRun): Run | undefined {
     state: RunState,
     kept: { readonly omitted: number; readonly lines: ReadonlyArray<LogLine> },
   ): Run => {
-    const log = makeWindow<LogLine>(MAX_RUN_LOG_LINES, kept.omitted)
+    const log = makeWindow(RUN_LOG, kept.omitted)
     log.push(kept.lines)
     return {
       id: decodeRunId(crypto.randomUUID()),
@@ -1490,7 +1485,7 @@ export const makeSession = Effect.fnUntraced(function* (options: {
   /** Each done form's and credential block's outputs, as last published. */
   const published = new Map<number, ReadonlyMap<string, Held<string>>>()
   const statuses = new Map<number, BlockStatus>()
-  const log = makeWindow<EventEnvelope>(LIMITS.keptEvents, options.firstSequence)
+  const log = makeWindow(EVENT_LOG, options.firstSequence)
   /** The last event the session has logged, as a view's `sequence`: none while it has logged none. */
   const lastLogged = (): { readonly sequence?: number } =>
     log.end() === 0 ? {} : { sequence: log.end() - 1 }
@@ -3318,7 +3313,7 @@ export const makeSession = Effect.fnUntraced(function* (options: {
           const run: Run = {
             id: decodeRunId(crypto.randomUUID()),
             slot,
-            log: makeWindow(MAX_RUN_LOG_LINES),
+            log: makeWindow(RUN_LOG),
             flushed: 0,
             files: new Map(),
             filesTruncated: false,
