@@ -213,6 +213,42 @@ export function sessionDatabaseContract(name: string, open: () => Promise<Opened
       expect(found.latest).toEqual(Option.some(session("s2", { name: "brave-badger", usedAt: 4 })))
     })
 
+    it("lists every runbook's sessions, the most recently used first, the later of two used at once, up to a limit", async () => {
+      const found = await withDatabase(
+        Effect.gen(function* () {
+          const db = yield* SessionDatabase
+          yield* db.putSession(session("s1", { usedAt: 10 }))
+          yield* db.putSession(session("s2", { usedAt: 30, runbook: "/rb/b.mdx" }))
+          yield* db.putSession(session("s3", { usedAt: 20, finishedAt: Option.some(15) }))
+          yield* db.putSession(session("s4", { usedAt: 30 }))
+          return {
+            all: yield* db.recent(10),
+            two: yield* db.recent(2),
+            none: yield* db.recent(0),
+          }
+        }),
+      )
+      expect(found.all.map(({ id }) => id)).toEqual(["s4", "s2", "s3", "s1"])
+      expect(found.all[2]).toEqual(session("s3", { usedAt: 20, finishedAt: Option.some(15) }))
+      expect(found.two.map(({ id }) => id)).toEqual(["s4", "s2"])
+      expect(found.none).toEqual([])
+    })
+
+    it("finds a session by its id, and none for an id it does not have", async () => {
+      const found = await withDatabase(
+        Effect.gen(function* () {
+          const db = yield* SessionDatabase
+          yield* db.putSession(session("s1"))
+          yield* db.putSession(session("s2", { runbook: "/rb/b.mdx", trusted: Option.some(HASH) }))
+          return { s2: yield* db.session("s2"), gone: yield* db.session("s9") }
+        }),
+      )
+      expect(found.s2).toEqual(
+        Option.some(session("s2", { runbook: "/rb/b.mdx", trusted: Option.some(HASH) })),
+      )
+      expect(found.gone).toEqual(Option.none())
+    })
+
     it("says which of the names it is asked about sessions have", async () => {
       const found = await withDatabase(
         Effect.gen(function* () {

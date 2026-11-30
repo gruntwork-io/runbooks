@@ -99,6 +99,13 @@ export function memorySessionDatabase(): MemorySessionDatabase {
           )?.row,
         )
       }),
+    recent: (limit) =>
+      call("recent", () =>
+        byUse()
+          .slice(0, limit)
+          .map(({ row }) => row),
+      ),
+    session: (id) => call("session", () => Option.fromUndefinedOr(sessions.get(id))),
     namesTaken: (names) =>
       call("namesTaken", () =>
         Array.from(sessions.values(), (row) => row.name).filter((name) => names.includes(name)),

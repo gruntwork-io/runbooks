@@ -321,6 +321,21 @@ export const nodeSessionDatabase = (dataFolder: string): Layer.Layer<SessionData
             ),
           ),
 
+        recent: (limit) =>
+          attempt("list the sessions", () =>
+            all("SELECT * FROM sessions ORDER BY used_at DESC, rowid DESC LIMIT ?", limit).map(
+              toSessionRow,
+            ),
+          ),
+
+        session: (id) =>
+          attempt("find a session", () =>
+            Option.map(
+              Option.fromUndefinedOr(db.prepare("SELECT * FROM sessions WHERE id = ?").get(id)),
+              toSessionRow,
+            ),
+          ),
+
         namesTaken: (names) =>
           attempt("find which names sessions have", () =>
             all(
