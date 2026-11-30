@@ -74,7 +74,14 @@ describe("the checked-in lock", () => {
         }),
       ).pipe(
         Effect.provide(
-          nodePluginProcess({ binDir: dir, runDir, platform, plugins, caller: "runbooks/test" }),
+          nodePluginProcess({
+            binDir: dir,
+            runDir,
+            platform,
+            plugins,
+            caller: "runbooks/test",
+            whenMissing: "Fetch it again.",
+          }),
         ),
         Effect.flip,
       )

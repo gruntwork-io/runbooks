@@ -204,9 +204,9 @@ const transportMessage = (plugin: string, error: PluginTransportError): string =
   const name = `The ${plugin} credential plugin`
   switch (error._tag) {
     case "PluginNotInstalled":
-      return `${name} is not installed for ${error.platform}.`
+      return `${name} is not installed for ${error.platform} at "${error.binary}". ${error.whenMissing}`
     case "PluginHashMismatch":
-      return `${name}'s binary is not the one this app pins, so it did not start.`
+      return `${name}'s binary "${error.binary}" is not the one this app pins, so it did not start. ${error.whenMissing}`
     case "PluginSpawnFailed":
       return `${name} could not start: ${error.message}`
     case "PluginUnsupportedProtocolVersion":

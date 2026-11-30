@@ -6,6 +6,8 @@
  */
 import { afterEach, beforeEach, describe, expect, it } from "bun:test"
 import {
+  appendFileSync,
+  existsSync,
   mkdirSync,
   mkdtempSync,
   readdirSync,
@@ -25,7 +27,8 @@ import {
   CredentialProviders,
 } from "@runbooks/core/credential/provider"
 import { prepareStateDir } from "@runbooks/core/credential/stateDir"
-import { installFake, pluginProviders } from "./pluginBin.ts"
+import { binaryName } from "../../layers/NodePluginProcess.ts"
+import { installFake, PLATFORM, pluginProviders, WHEN_MISSING } from "./pluginBin.ts"
 
 const NONE: Constraints = { pins: {}, requirements: [] }
 const TOKEN = "fake-token-0001-secret"
@@ -229,5 +232,44 @@ describe("a plugin-backed provider, as a process", () => {
     expect(errors.map((error) => error.kind)).toEqual(["providerFailed", "providerFailed"])
     expect(errors[0]?.message).toContain("mode 644")
     expect(errors[1]?.message).toContain("outside its state folder")
+  })
+})
+
+describe("a plugin-backed provider whose binary is missing or not the pinned one", () => {
+  /** The fake's provider's first call's error, its binary as `change` leaves it. */
+  const describeFailure = (change: (binary: string) => void) => {
+    const entry = installFake(path.join(root, "bin"))
+    change(path.join(root, "bin", binaryName("credential", "fake", PLATFORM)))
+    return Effect.runPromise(
+      Effect.scoped(
+        Effect.gen(function* () {
+          yield* prepareStateDir(state)
+          const providers = yield* CredentialProviders
+          const provider = yield* providers.open("fake", {
+            stateDir: state,
+            environment: new Map(),
+            caBundleFile: Option.none(),
+            proxy: Option.none(),
+            settings: {},
+          })
+          return yield* failure(provider.describe)
+        }),
+      ).pipe(
+        Effect.provide(pluginProviders(path.join(root, "bin"), path.join(root, "run"), [entry])),
+      ),
+    )
+  }
+
+  it("fails the block's call, naming the binary and what to do, and starts nothing", async () => {
+    const binary = path.join(root, "bin", binaryName("credential", "fake", PLATFORM))
+    const missing = await describeFailure((file) => rmSync(file))
+    expect(missing.kind).toBe("providerFailed")
+    expect(missing.message).toContain(`is not installed for ${PLATFORM} at "${binary}".`)
+    expect(missing.message).toContain(WHEN_MISSING)
+    const changed = await describeFailure((file) => appendFileSync(file, "# changed\n"))
+    expect(changed.kind).toBe("providerFailed")
+    expect(changed.message).toContain(`"${binary}" is not the one this app pins`)
+    expect(changed.message).toContain(WHEN_MISSING)
+    expect(existsSync(starts)).toBe(false)
   })
 })

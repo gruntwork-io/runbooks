@@ -75,16 +75,34 @@ export const LIMITS = {
 // Transport errors: a closed set
 // ---------------------------------------------------------------------------
 
-/** The plugin has no binary for this platform in `resources/bin`. */
+/**
+ * The plugin has no binary for this platform: the lock file pins none, or
+ * `binary`, the file the owner runs it from, is not there. `whenMissing`
+ * says what the person can do about it, as the entry point words it.
+ */
 export class PluginNotInstalled extends Schema.TaggedError<PluginNotInstalled>()(
   "PluginNotInstalled",
-  { plugin: Schema.String, platform: Schema.String },
+  {
+    plugin: Schema.String,
+    platform: Schema.String,
+    binary: Schema.String,
+    whenMissing: Schema.String,
+  },
 ) {}
 
-/** The binary's SHA-256 is not the one the lock file pins. It does not start. */
+/**
+ * `binary`'s SHA-256 is not the one the lock file pins. It does not start.
+ * `whenMissing` says what the person can do about it.
+ */
 export class PluginHashMismatch extends Schema.TaggedError<PluginHashMismatch>()(
   "PluginHashMismatch",
-  { plugin: Schema.String, expected: Schema.String, actual: Schema.String },
+  {
+    plugin: Schema.String,
+    expected: Schema.String,
+    actual: Schema.String,
+    binary: Schema.String,
+    whenMissing: Schema.String,
+  },
 ) {}
 
 export class PluginSpawnFailed extends Schema.TaggedError<PluginSpawnFailed>()(

@@ -21,6 +21,9 @@ export const PLATFORM = Schema.decodeUnknownSync(Platform)(
 
 const FAKE = path.join(import.meta.dirname, "..", "..", "fixtures", "credentialFake.ts")
 
+/** What the owner tells the person to do about a binary that is missing or not the pinned one. */
+export const WHEN_MISSING = "Install the test's plugin again."
+
 const sha256Of = (file: string) =>
   Schema.decodeUnknownSync(Sha256)(createHash("sha256").update(readFileSync(file)).digest("hex"))
 
@@ -67,7 +70,14 @@ export const pluginProviders = (
 ): Layer.Layer<CredentialProviders | FileSystem> =>
   pluginCredentialProviders.pipe(
     Layer.provideMerge(
-      nodePluginProcess({ binDir, runDir, platform: PLATFORM, plugins, caller: "runbooks/test" }),
+      nodePluginProcess({
+        binDir,
+        runDir,
+        platform: PLATFORM,
+        plugins,
+        caller: "runbooks/test",
+        whenMissing: WHEN_MISSING,
+      }),
     ),
     Layer.provideMerge(NodeFileSystemLive),
   )
