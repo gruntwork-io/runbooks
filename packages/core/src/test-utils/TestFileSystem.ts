@@ -27,7 +27,9 @@ const MAX_LINKS_FOLLOWED = 40
  * An in-memory filesystem holding `files`, `folders` as folders, and `links`,
  * each a symbolic link to the path it maps to. A link is followed only as the
  * last part of a path, not as a folder in one, and is neither a file nor a
- * folder in a listing. A file or folder created with a mode that lacks the
+ * folder in a listing. Past MAX_LINKS_FOLLOWED links (a cycle) a path can't
+ * be read, as the OS's ELOOP: `stat`, `realpath` and a read fail with a
+ * FileReadError, and `exists` says false. A file or folder created with a mode that lacks the
  * owner's read bit can't be read, as for any user but root.
  *
  * A watch reports that it is `ready` as it starts, then each file written,
@@ -52,20 +54,23 @@ export const testFileSystem = (
   const modeOf = (path: string, fallback: number) => Option.some(modes.get(path) ?? fallback)
   const unreadable = (path: string) => ((modes.get(path) ?? 0o400) & 0o400) === 0
 
-  /** The path a link at `path` leads to, or `path`. */
-  const target = (path: string): string => {
+  /** The path a link at `path` leads to, or `path`; undefined past MAX_LINKS_FOLLOWED links. */
+  const target = (path: string): string | undefined => {
     let at = path
-    for (let followed = 0; followed < MAX_LINKS_FOLLOWED; followed++) {
+    for (let followed = 0; ; followed++) {
       const next = links[at]
-      if (next === undefined) break
+      if (next === undefined) return at
+      if (followed === MAX_LINKS_FOLLOWED) return undefined
       at = next
     }
-    return at
   }
+  const tooManyLinks = (path: string) =>
+    Effect.fail(new FileReadError({ path, cause: "too many symbolic links" }))
 
   const read = (path: string): Effect.Effect<Content, FileNotFoundError | FileReadError> =>
     Effect.suspend((): Effect.Effect<Content, FileNotFoundError | FileReadError> => {
       const at = target(path)
+      if (at === undefined) return tooManyLinks(path)
       const content = files[at]
       if (content === undefined) return Effect.fail(new FileNotFoundError({ path }))
       if (unreadable(at))
@@ -119,7 +124,11 @@ export const testFileSystem = (
         Stream.map((content) => bytesOf(content).subarray(start, end + 1)),
       ),
 
-    exists: (path) => Effect.sync(() => target(path) in files || dirs.has(target(path))),
+    exists: (path) =>
+      Effect.sync(() => {
+        const at = target(path)
+        return at !== undefined && (at in files || dirs.has(at))
+      }),
 
     writeFile: (path, content, options) =>
       Effect.sync(() => {
@@ -153,6 +162,7 @@ export const testFileSystem = (
     stat: (path) =>
       Effect.suspend((): ReturnType<FileSystemShape["stat"]> => {
         const at = target(path)
+        if (at === undefined) return tooManyLinks(path)
         const content = files[at]
         return content !== undefined
           ? Effect.succeed({
@@ -203,7 +213,8 @@ export const testFileSystem = (
     // As Node's copyFile does, it copies the file a link at `src` leads to.
     copyFile: (src, dest) =>
       Effect.suspend(() => {
-        const content = files[target(src)]
+        const at = target(src)
+        const content = at === undefined ? undefined : files[at]
         return content !== undefined
           ? Effect.sync(() => {
               const type = dest in files ? "change" : "add"
@@ -221,8 +232,9 @@ export const testFileSystem = (
       }),
 
     realpath: (path) =>
-      Effect.suspend(() => {
+      Effect.suspend((): ReturnType<FileSystemShape["realpath"]> => {
         const at = target(path)
+        if (at === undefined) return tooManyLinks(path)
         return at in files || dirs.has(at)
           ? Effect.succeed(at)
           : Effect.fail(new FileNotFoundError({ path }))

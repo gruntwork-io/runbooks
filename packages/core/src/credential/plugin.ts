@@ -44,6 +44,7 @@ import {
   type PluginTransportError,
   type StreamMethod,
 } from "../plugin/transport.ts"
+import { errorMessage } from "../errors/message.ts"
 import { FileSystem } from "../services/FileSystem.ts"
 import { quoteLines } from "../services/ProcessSpawner.ts"
 import {
@@ -458,7 +459,15 @@ export const openPluginProvider = (
           return yield* failed(`${where} outside its state folder ${config.stateDir}.`)
         const stat = yield* files
           .stat(value.value)
-          .pipe(Effect.mapError(() => failed(`${where} that is not there.`)))
+          .pipe(
+            Effect.mapError((error) =>
+              failed(
+                error._tag === "FileNotFoundError"
+                  ? `${where} that is not there.`
+                  : `${where} that can't be read: ${errorMessage(error.cause)}.`,
+              ),
+            ),
+          )
         if (!isOwnerOnly(stat.mode))
           return yield* failed(`${where} that others can read (mode ${modeText(stat.mode)}).`)
       })

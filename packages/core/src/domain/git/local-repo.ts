@@ -16,6 +16,7 @@ import { FileSystem } from "../../services/FileSystem.ts"
 import { Environment } from "../../services/Environment.ts"
 import { ProcessSpawner, collectOutput, wholeLines } from "../../services/ProcessSpawner.ts"
 import { GitError } from "../../errors/index.ts"
+import { errorMessage } from "../../errors/message.ts"
 import { compareVersions, extractVersion, parseVersion } from "../prerequisites/version.ts"
 import {
   MIN_UNTRUSTED_REPO_GIT_VERSION,
@@ -83,10 +84,13 @@ export const inspectLocalRepo = (
 
     const stat = yield* fs.stat(selected).pipe(
       Effect.mapError(
-        () =>
+        (error) =>
           new GitError({
             command: "stat",
-            stderr: `Directory not found: ${selected}`,
+            stderr:
+              error._tag === "FileNotFoundError"
+                ? `Directory not found: ${selected}`
+                : `Can't read ${selected}: ${errorMessage(error.cause)}`,
             exitCode: 1,
           }),
       ),
@@ -217,6 +221,9 @@ const requireGitVersion = Effect.gen(function* () {
 const refuseImplicitBareRepository = (selected: string, gitVersion: string) =>
   Effect.gen(function* () {
     const fs = yield* FileSystem
+    // A path that can't be read counts as not there. That is safe here: git
+    // runs as the same user, so a HEAD, objects or refs this can't stat is
+    // one git can't open as a repository either (API audit B7).
     const isDir = (p: string) =>
       fs.stat(p).pipe(
         Effect.map((s) => s.isDirectory),
