@@ -224,13 +224,14 @@ const formatIssue = SchemaIssue.makeFormatterStandardSchemaV1()
 
 /**
  * A block's props, decoded with its schema `props`, filled: encoded, each
- * string filled, and decoded again. Fails naming the first prop the schema
- * refuses filled.
+ * string filled but those of the props `asWritten` names, and decoded
+ * again. Fails naming the first prop the schema refuses filled.
  */
 export function fillProps<P>(
   props: Schema.Codec<P, unknown>,
   value: P,
   sources: FillSources,
+  asWritten: ReadonlyArray<string> = [],
 ): Result.Result<FilledProps<P>, RefusedProp> {
   const encoded = Result.flatMap(Schema.encodeUnknownResult(props)(value), (written) =>
     Schema.decodeUnknownResult(Schema.Json)(written),
@@ -239,6 +240,7 @@ export function fillProps<P>(
   if (Result.isFailure(encoded)) return Result.fail({ prop: "", message: encoded.failure.message })
   const missing: MissingIn[] = []
   const filled = (at: Schema.Json, prop: string) => {
+    if (asWritten.includes(prop)) return at
     const done = fillJson(at, sources)
     missing.push(...done.missing.map((written) => ({ prop, written })))
     return done.value

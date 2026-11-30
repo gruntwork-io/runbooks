@@ -187,6 +187,35 @@ const snippet = (attributes: string, template: string) =>
   [`<Snippet ${attributes}>`, "```hcl", template, "```", "</Snippet>"].join("\n")
 
 describe("a block's preview", () => {
+  // A template the block renders itself, filled, would be neither the
+  // template nor its render: the fill reads references and leaves pipes.
+  it("sends its view the props it keeps as written unfilled, and its others filled, before trust and after", async () => {
+    const props = await withPreviews(
+      [
+        CONFIG,
+        snippet(
+          'inputsId="config" file="{{ .inputs.region }}.tf"',
+          "region = {{ .inputs.region }}",
+        ),
+      ].join("\n\n"),
+      () =>
+        Effect.gen(function* () {
+          const rb = yield* open
+          const engine = yield* Engine
+          const shownProps = Effect.map(
+            engine.getSession({ session: rb.session }),
+            (got) => got.shown.find((shown) => shown.index === 1)?.props,
+          )
+          const untrusted = yield* shownProps
+          yield* rb.trust
+          yield* rb.previewOnce(1, (got) => got?._tag === "Rendered")
+          return [untrusted, yield* shownProps]
+        }),
+    )
+    const sent = { file: "us-east-1.tf", text: "region = {{ .inputs.region }}" }
+    expect(props).toEqual([sent, sent])
+  })
+
   it("renders only once the session is trusted, with the values its block reads as data and a sensitive one `<redacted>`, under its name filled", async () => {
     await withPreviews(
       [

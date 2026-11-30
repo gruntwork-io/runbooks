@@ -1993,7 +1993,8 @@ export const makeSession = Effect.fnUntraced(function* (options: {
   /**
    * The props `node`'s view gets, as its block (`block`) sends them
    * (`written`, `DocumentBlock.props`), and those it shows (`showing`): a
-   * display block's every one; another block's shown props (`ShownProps`),
+   * display block's every one but those it keeps as written
+   * (`DisplayBlock.asWritten`); another block's shown props (`ShownProps`),
    * only once one reads a value, as until then `written` is what it shows.
    * Undefined for a block that shows none, or that is misconfigured.
    */
@@ -2006,17 +2007,23 @@ export const makeSession = Effect.fnUntraced(function* (options: {
     if (sent?._tag !== "Configured" || sent.props === undefined) return undefined
     const block = blockOf(node, registry)
     const names = shownPropsOf(block)
-    if (block.class === "display")
-      return { block, written: sent.props, showing: propsIn(sent.props) }
+    if (block.class === "display") {
+      const asWritten: ReadonlyArray<string> = block.asWritten ?? []
+      const showing = Object.fromEntries(
+        Object.entries(propsIn(sent.props)).filter(([name]) => !asWritten.includes(name)),
+      )
+      return { block, written: sent.props, showing }
+    }
     const showing = pickedProps(sent.props, names)
     return jsonHoldsReference(showing) ? { block, written: sent.props, showing } : undefined
   }
 
   /**
    * The props `node` sends filled (`showingOf`), or why they cannot be. A
-   * display block's are checked with its own schema. Another block's shown
-   * props are checked with their fields alone (`viewPropsSchema`), since
-   * its view gets only those, and its other props stay as written.
+   * display block's are checked with its own schema, those it keeps as
+   * written among them, unfilled. Another block's shown props are checked
+   * with their fields alone (`viewPropsSchema`), since its view gets only
+   * those, and its other props stay as written.
    */
   const filledProps = (
     node: BlockNode,
@@ -2024,8 +2031,9 @@ export const makeSession = Effect.fnUntraced(function* (options: {
     sources: FillSources,
   ): Result.Result<Schema.Json, unknown> => {
     if (block.class === "display")
-      return Result.flatMap(fillProps(block.props, node.props, sources), ({ value }) =>
-        sentProps(block, value),
+      return Result.flatMap(
+        fillProps(block.props, node.props, sources, block.asWritten),
+        ({ value }) => sentProps(block, value),
       )
     const schema = viewPropsSchema(block)
     // registryProblems names a block that shows props from a schema that is no struct.

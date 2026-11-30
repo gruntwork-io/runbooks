@@ -13,8 +13,9 @@
  * The engine sends a block's props as JSON (`DocumentBlock.props`), so the map
  * the frame draws from gives each view its props decoded with its block's
  * own schema (`viewsFromJson`). A view gets a display block's every prop, and
- * of another block's only those it shows (`ShownProps`), filled: its type
- * is its block's (`ViewPropsOf`), and its decode keeps only those.
+ * of another block's only those it shows (`ShownProps`), filled, but a
+ * display block's `asWritten` props as written: its type is its block's
+ * (`ViewPropsOf`), and its decode keeps only those.
  */
 import { type ComponentType, createElement, type ReactNode } from "react"
 import { Option, Schema } from "effect"
