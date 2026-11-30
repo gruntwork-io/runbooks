@@ -8,7 +8,8 @@
  * A command is one of three:
  *
  * - an action (`Action`), which the palette closes to run; one the menus
- *   run and the palette doesn't list is `unlisted`;
+ *   run and the palette doesn't list is `unlisted`, and one the Header
+ *   menu lists too is `headerMenu`;
  * - a list (`Choices`), which the palette opens in its place, as Jump to
  *   section… lists the sections; with something typed, each choice that
  *   matches shows in the palette's own list too, as "Jump to section ›
@@ -25,6 +26,7 @@ import {
   type LucideIcon,
   Monitor,
   Moon,
+  Settings2,
   SquareTerminal,
   Sun,
 } from "lucide-react"
@@ -64,6 +66,8 @@ export interface Action extends Listed {
   readonly disabled?: boolean
   /** The menus run it, and the palette doesn't list it. */
   readonly unlisted?: boolean
+  /** The Header menu lists it too, under its group, and runs it once the menu has closed. */
+  readonly headerMenu?: boolean
   readonly run: () => void
 }
 
@@ -126,6 +130,8 @@ export interface CommandWindow {
   readonly setPalette: (open: boolean) => void
   /** Opens the palette when it is closed, and closes it when it is open. */
   readonly togglePalette: () => void
+  /** Opens the Header menu. */
+  readonly openMenu: () => void
   /** Opens `url`, an http or https URL, in the browser. */
   readonly openInBrowser: (url: string) => void
 }
@@ -137,8 +143,8 @@ export type CommandSource = (window: CommandWindow) => ReadonlyArray<PaletteComm
 const DOCS_URL = "https://docs.gruntwork.io/runbooks"
 const ISSUES_URL = "https://github.com/gruntwork-io/runbooks/issues"
 
-/** The themes, as the palette offers them. Keywords are each theme's: a shared "dark mode" would make "dark" match all three. */
-const THEMES: ReadonlyArray<{
+/** The themes, as the palette and the Header menu offer them. Keywords are each theme's: a shared "dark mode" would make "dark" match all three. */
+export const THEMES: ReadonlyArray<{
   readonly value: Settings["theme"]
   readonly name: string
   readonly icon: LucideIcon
@@ -149,11 +155,11 @@ const THEMES: ReadonlyArray<{
   { value: "system", name: "System", icon: Monitor, keywords: ["appearance", "auto"] },
 ]
 
-const INSTRUCTION_MODE_NAME = "Instruction mode"
+export const INSTRUCTION_MODE_NAME = "Instruction mode"
 
 const capitalized = (word: string): string => word.charAt(0).toUpperCase() + word.slice(1)
 
-/** The palette's own: opening it, as View > Command Palette… does. */
+/** The palette's own: opening it, and the Header menu, which the Preferences… menu item opens. */
 const windowCommands: CommandSource = (window) => [
   {
     _tag: "Action",
@@ -164,6 +170,15 @@ const windowCommands: CommandSource = (window) => [
     shortcut: shortcutOf("K"),
     unlisted: true,
     run: window.togglePalette,
+  },
+  {
+    _tag: "Action",
+    id: "preferences",
+    group: "Appearance",
+    label: "Preferences…",
+    icon: Settings2,
+    unlisted: true,
+    run: window.openMenu,
   },
 ]
 

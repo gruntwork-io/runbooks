@@ -178,7 +178,7 @@ test.describe("the engine over IPC", () => {
       { url: PAGE, preload: PRELOAD },
     )
     const other = await opened
-    await expect(other.getByRole("banner")).toHaveText("Runbooks")
+    await expect(other.getByRole("banner").getByText("Runbooks", { exact: true })).toBeVisible()
     const heard = await exchange(other, [request("other", "GetSettings")], { waitMillis: 1500 })
     expect(heard).toEqual([])
     await expect(other.getByText("Asking the engine.")).toBeVisible()

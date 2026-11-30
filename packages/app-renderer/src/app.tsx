@@ -1,8 +1,8 @@
 /**
- * The window: the app's header, the runbook of the session the engine
- * opened last, or a welcome screen when none is open, and the command
- * palette (`palette/`), which Cmd+K on macOS and Ctrl+K elsewhere opens
- * and closes. Main opens a runbook the command line names before it
+ * The window: the app's header, with the Header menu, the runbook of the
+ * session the engine opened last, or a welcome screen when none is open,
+ * and the command palette (`palette/`), which Cmd+K on macOS and Ctrl+K
+ * elsewhere opens and closes. Main opens a runbook the command line names before it
  * answers the page (packages/app-main/src/launch.ts), so `ListSessions`
  * finds it. A later launch's runbook opens while the page is up, and main
  * then reloads it. Agent access shows over either (agentAccess/). Each
@@ -25,6 +25,7 @@ import { FollowingContext, followingOf } from "./following.ts"
 import { catchUnlessInterrupted, failureLines } from "./defect.ts"
 import { FindBar } from "./find/findBar.tsx"
 import { FIND_IGNORE } from "./find/matches.ts"
+import { HeaderMenu } from "./palette/headerMenu.tsx"
 import { CommandPalette } from "./palette/palette.tsx"
 import { useShortcut } from "./palette/shortcut.ts"
 import { type WindowCommands, WindowCommandsContext } from "./palette/windowCommands.ts"
@@ -98,7 +99,8 @@ export function App({
     <WindowCommandsContext value={commands}>
       <div className="app">
         <header className="app-header" {...FIND_IGNORE}>
-          Runbooks
+          <span>Runbooks</span>
+          <HeaderMenu commands={commands} />
         </header>
         <main className="app-main">
           <Content engine={engine} shown={shown} />

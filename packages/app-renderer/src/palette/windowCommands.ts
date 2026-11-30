@@ -1,8 +1,8 @@
 /**
- * The window's commands for the page: whether the command palette is
- * open, the settings as the engine streams them, the open runbook's
- * places, and `run`, which runs a command by its id, as the application
- * menu does (View > Command Palette… runs "commandPalette").
+ * The window's commands for the page: whether the command palette and the
+ * Header menu are open, the settings as the engine streams them, the open
+ * runbook's places, and `run`, which runs a command by its id, as the
+ * application menu does (View > Command Palette… runs "commandPalette").
  * The page makes one (`main.tsx`) and the window draws from it (`app.tsx`).
  */
 import { Effect } from "effect"
@@ -24,6 +24,9 @@ export interface WindowCommands {
   /** Whether the command palette is open. */
   readonly palette: Store<boolean>
   readonly setPalette: (open: boolean) => void
+  /** Whether the Header menu is open. */
+  readonly menu: Store<boolean>
+  readonly setMenu: (open: boolean) => void
   readonly settings: SettingsStore
   /** The open runbook's places. Absent while none is open. */
   readonly navigation: Store<Navigation | undefined>
@@ -42,14 +45,15 @@ export interface WindowCommands {
 }
 
 /**
- * The commands of a window whose engine is `engine`, with the palette
- * closed, from `sources`.
+ * The commands of a window whose engine is `engine`, with the palette and
+ * the Header menu closed, from `sources`.
  */
 export function makeWindowCommands(
   engine: EngineClient,
   sources: ReadonlyArray<CommandSource> = COMMAND_SOURCES,
 ): WindowCommands {
   const palette = makeStore(false)
+  const menu = makeStore(false)
   const settings = makeSettingsStore(undefined)
   const navigation = makeStore<Navigation | undefined>(undefined)
   const now = (): CommandWindow => ({
@@ -66,6 +70,7 @@ export function makeWindowCommands(
     navigation: navigation.get(),
     setPalette: palette.set,
     togglePalette: () => palette.set(!palette.get()),
+    openMenu: () => menu.set(true),
     // Main opens it in the browser, and the window stays (main.ts's window open handler).
     openInBrowser: (url) => void globalThis.window.open(url),
   })
@@ -73,6 +78,8 @@ export function makeWindowCommands(
   return {
     palette,
     setPalette: palette.set,
+    menu,
+    setMenu: menu.set,
     settings,
     navigation,
     setNavigation: navigation.set,

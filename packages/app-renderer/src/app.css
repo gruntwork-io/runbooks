@@ -33,6 +33,10 @@
   .app-header {
     @apply flex min-h-16 flex-none items-center border-b border-border bg-bg-default p-4 pl-20 text-xl font-bold text-foreground select-none;
   }
+  /* The Header menu's button, at the header's right (palette/headerMenu.tsx). */
+  .header-menu {
+    @apply ml-auto flex cursor-pointer items-center gap-1 text-base font-normal transition-colors hover:text-foreground;
+  }
   /* What dims the page under the command palette, as today's overlay does (palette/palette.tsx). */
   .palette-backdrop {
     @apply fixed inset-0 z-50 bg-black/50;
