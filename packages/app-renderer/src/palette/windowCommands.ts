@@ -8,7 +8,7 @@
 import { Effect } from "effect"
 import { createContext } from "react"
 import type { EngineClient, Settings } from "@runbooks/core/protocol"
-import { catchUnlessInterrupted } from "../defect.ts"
+import { catchUnlessInterrupted, defectText } from "../defect.ts"
 import { followSettings, makeSettingsStore, type SettingsStore } from "../settings.ts"
 import { makeStore, type Store } from "../store.ts"
 import {
@@ -62,9 +62,15 @@ export function makeWindowCommands(
     changeSettings: (changes) => {
       // Refused (Forbidden, SettingsNotSaved, a settings file it can't
       // replace), unanswered or failed, the settings stay as they are, as
-      // a hidden note's do (hidden.ts).
+      // a hidden note's do (hidden.ts), and the console says why.
       Effect.runFork(
-        engine.ChangeSettings({ changes }).pipe(catchUnlessInterrupted(() => Effect.void)),
+        engine
+          .ChangeSettings({ changes })
+          .pipe(
+            catchUnlessInterrupted((cause) =>
+              Effect.logWarning(`The settings change failed: ${defectText(cause)}`),
+            ),
+          ),
       )
     },
     navigation: navigation.get(),

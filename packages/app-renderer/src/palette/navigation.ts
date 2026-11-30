@@ -4,7 +4,6 @@
  * them to the window's commands while it is drawn (`usePublishedNavigation`).
  */
 import { useContext, useEffect } from "react"
-import type { Pages } from "../blockLink.tsx"
 import type { PageMoves } from "../pages.tsx"
 import type { Navigation } from "./commands.ts"
 import type { Section } from "./sections.ts"
@@ -25,26 +24,25 @@ function laidOut(id: string): boolean {
 }
 
 /**
- * The places of a runbook with `sections`, and pages as `pages` has them:
- * the sections outside every page and on the page shown, as only those
- * show, that are laid out as the palette asks; a jump scrolls to the
- * heading, showing its page first if it is hidden (`Pages.show`).
+ * The places of a runbook with `sections`, and the page moves `moves`,
+ * when it has pages: the sections outside every page and on the page
+ * shown, as only those show, that are laid out as the palette asks; a jump
+ * scrolls to the heading, which is on the page shown.
  */
 export function navigationOf(
   sections: ReadonlyArray<Section>,
-  pages: { readonly pages: Pages; readonly moves: PageMoves | undefined },
+  moves: PageMoves | undefined,
 ): Navigation {
-  const { moves } = pages
   return {
     sections: () =>
       sections.filter(
         ({ id, page }) =>
           (moves === undefined || page === undefined || page === moves.shown) && laidOut(id),
       ),
-    jump: ({ id }) => {
-      if (pages.pages.show(id, "start")) return
-      globalThis.document.getElementById(id)?.scrollIntoView({ behavior: "smooth", block: "start" })
-    },
+    jump: ({ id }) =>
+      globalThis.document
+        .getElementById(id)
+        ?.scrollIntoView({ behavior: "smooth", block: "start" }),
     pages: moves,
   }
 }

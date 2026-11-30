@@ -53,6 +53,9 @@ export function CommandPalette({ commands }: { readonly commands: WindowCommands
         onOpenChange={commands.setPalette}
         showCloseButton={false}
         shouldFilter={false}
+        // A modal dialog to assistive technology, as the backdrop makes it
+        // one to the eye: Radix says so only of a modal one.
+        contentProps={{ "aria-modal": true }}
       >
         <PaletteBody commands={commands} />
       </CommandDialog>

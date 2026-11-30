@@ -34,8 +34,8 @@ function CommandDialog({
   showCloseButton?: boolean
   /** false: the caller filters and orders the items itself. */
   shouldFilter?: boolean
-  /** Attributes for the dialog's content element, such as `data-*` markers. */
-  contentProps?: Record<`data-${string}`, string>
+  /** Attributes for the dialog's content element, such as `data-*` markers and `aria-modal`. */
+  contentProps?: Record<`data-${string}`, string> & Pick<React.ComponentProps<"div">, "aria-modal">
 }) {
   return (
     <Dialog {...props}>
