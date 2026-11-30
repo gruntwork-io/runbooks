@@ -91,6 +91,15 @@ export function diffHunks(
 }
 
 /**
+ * Every line of `before` and of `after`, in order, as the line diff finds
+ * them: context in both, deletions only in `before`, additions only in
+ * `after`. What a repository's changed file shows (`RepositoryDiff`).
+ */
+export function lineDiff(before: string, after: string): ReadonlyArray<DiffLine> {
+  return diffLines(linesOf(before), linesOf(after), MAX_EDIT_LENGTH)
+}
+
+/**
  * A minimal line diff (Myers). Within each changed region, deletions come
  * before additions. A region that needs more than `maxEditLength` edits is
  * all deletions, then all additions.
