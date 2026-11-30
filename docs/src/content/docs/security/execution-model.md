@@ -50,6 +50,8 @@ The renderer runs with `sandbox: true`, `contextIsolation: true` and `nodeIntegr
 
 `webviewTag` is enabled so the [Iframe block](/authoring/blocks/iframe/) can embed pages in `<webview>` guests. Before a guest attaches, the main process removes its preload script and denies dialogs, downloads, `window.open` and permission requests from the embedded page.
 
+The window itself downloads only the files its own page makes, which are the [logs a block downloads](/authoring/blocks/command/#viewing-logs), and Electron asks you where to save each one. The main process cancels any other download the window starts.
+
 ## Git commands
 
 Runbooks runs `git` itself to clone repositories and to look at a local checkout, including one a `<GitClone>` block names before you have chosen it. A repository's own config can name commands for git to run, and that config arrives with the directory, so Runbooks overrides two settings for every `git` it runs:

@@ -23,6 +23,8 @@
  * - Maximize logs: the same log and search in a dialog over the page
  *   (`maximized.tsx`), until Minimize logs, Escape or a click outside it.
  *   Escape closes an open search first.
+ * - Download Logs: the whole log as raw (`.log`) or structured (`.json`)
+ *   lines, which Electron asks the person where to save (`download.ts`).
  *
  * The log's lines stay text in the page, a text node each, so find in page
  * searches them as it searches the runbook; the view's own words (its
@@ -31,10 +33,27 @@
  * "log" in their names are named by their text, not `aria-label`, so the
  * log is the only element in a block labelled with the word.
  */
-import { Maximize2, Search } from "lucide-react"
-import { type ReactNode, useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from "react"
+import { Effect } from "effect"
+import { ChevronDown, Download, Maximize2, Search } from "lucide-react"
+import {
+  type ReactNode,
+  useContext,
+  useEffect,
+  useEffectEvent,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react"
 import { createPortal } from "react-dom"
 import type { BlockView, LogPage } from "@runbooks/core/protocol"
+import { Button } from "@runbooks/ui/button"
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from "@runbooks/ui/dropdown-menu"
+import { download, type LogFormat, logFile, logFileName } from "./download.ts"
 import { atEnd, FIND_IGNORE, LogBody } from "./logBody.tsx"
 import {
   findLogMatches,
@@ -47,7 +66,7 @@ import {
   startMatch,
 } from "./logSearch.ts"
 import { Maximized } from "./maximized.tsx"
-import { useRunLog, wholeLog } from "./runLog.ts"
+import { RunLogContext, useRunLog, wholeLog } from "./runLog.ts"
 import { IconButton, SearchBar, type SearchOption } from "./searchBar.tsx"
 
 /** What Edit > Find…, Find Next and Find Previous ask of a log's search. */
@@ -132,8 +151,11 @@ export function LogView({
   readonly page: LogPage
   readonly running: boolean
 }) {
+  const runLogs = useContext(RunLogContext)
   const [find, setFind] = useState<LogFind>(NO_SEARCH)
   const [maximized, setMaximized] = useState(false)
+  /** Why the last download saved nothing. */
+  const [unsaved, setUnsaved] = useState<string | undefined>(undefined)
   // Bumping these focuses the search input, and scrolls the current match
   // into view, once the views have drawn the change that asked for it.
   const [focusRequest, setFocusRequest] = useState(0)
@@ -244,6 +266,35 @@ export function LogView({
     }
   }
 
+  const save = (format: LogFormat) => {
+    Effect.runFork(
+      Effect.flatMap(runLogs.whole(block), (got) =>
+        Effect.sync(() => {
+          switch (got._tag) {
+            case "Read":
+              setUnsaved(undefined)
+              download(
+                logFile(got.page.lines, block, format),
+                logFileName(block, format, new Date()),
+                format,
+              )
+              return
+            case "NoRun":
+              setUnsaved("The block has no run now, so there is no log to download.")
+              return
+            case "Failed":
+              setUnsaved(got.line)
+              return
+            default: {
+              const unhandled: never = got
+              throw new Error(`The log view has no words for ${JSON.stringify(unhandled)}.`)
+            }
+          }
+        }),
+      ),
+    )
+  }
+
   // Edit > Find…, Find Next and Find Previous come here, by way of find in
   // page, while focus is in this log: inline, or maximized.
   const take = useEffectEvent((action: LogFindAction) => {
@@ -299,21 +350,28 @@ export function LogView({
     />
   ) : null
 
-  const searchButton = (
-    <IconButton
-      label="Search logs"
-      Icon={Search}
-      pressed={find.open}
-      onClick={() => (find.open ? closeSearch(false) : openSearch())}
-    />
+  const tools = (
+    <>
+      <IconButton
+        label="Search logs"
+        Icon={Search}
+        pressed={find.open}
+        onClick={() => (find.open ? closeSearch(false) : openSearch())}
+      />
+      <DownloadMenu onSave={save} />
+    </>
   )
 
-  const notes: ReactNode =
-    whole?._tag === "Failed" ? (
-      <p className="block-log-part" {...FIND_IGNORE}>
-        {whole.line}
+  // A download that failed as the read did says nothing new.
+  const notes: ReactNode = [
+    ...new Set([whole?._tag === "Failed" ? whole.line : undefined, unsaved]),
+  ].map((line) =>
+    line === undefined ? null : (
+      <p key={line} className="block-log-part" {...FIND_IGNORE}>
+        {line}
       </p>
-    ) : null
+    ),
+  )
 
   const lines = (variant: "inline" | "maximized") => (
     <LogBody
@@ -341,7 +399,7 @@ export function LogView({
     >
       {page.total === 0 ? null : (
         <div className="flex items-center justify-end gap-1" {...FIND_IGNORE}>
-          {searchButton}
+          {tools}
           <IconButton
             ref={maximizeButton}
             label="Maximize logs"
@@ -373,7 +431,7 @@ export function LogView({
                 closeSearch(true)
                 return true
               }}
-              tools={searchButton}
+              tools={tools}
               search={search}
               notes={notes}
             >
@@ -383,5 +441,29 @@ export function LogView({
           )
         : null}
     </div>
+  )
+}
+
+/** Download Logs, in the inline view's bar and the maximized one's. */
+function DownloadMenu({ onSave }: { readonly onSave: (format: LogFormat) => void }) {
+  return (
+    <DropdownMenu modal={false}>
+      <DropdownMenuTrigger asChild>
+        <Button
+          type="button"
+          variant="ghost"
+          size="sm"
+          className="h-6 gap-1 px-2 text-xs text-muted-foreground hover:text-foreground"
+        >
+          <Download className="size-3.5" aria-hidden="true" />
+          Download Logs
+          <ChevronDown className="size-3" aria-hidden="true" />
+        </Button>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="end">
+        <DropdownMenuItem onSelect={() => onSave("raw")}>Raw Logs (.log)</DropdownMenuItem>
+        <DropdownMenuItem onSelect={() => onSave("json")}>Structured Logs (.json)</DropdownMenuItem>
+      </DropdownMenuContent>
+    </DropdownMenu>
   )
 }

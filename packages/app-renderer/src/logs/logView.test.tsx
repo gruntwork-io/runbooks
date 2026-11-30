@@ -705,3 +705,116 @@ describe("a task's log's jump buttons", () => {
       { running: true },
     ))
 })
+
+describe("a task's log download", () => {
+  /** What the page handed the browser to download: each file's name and text. */
+  const downloads = () => {
+    const saved: { name: string; type: string; text: Promise<string> }[] = []
+    const blobs = new Map<string, Blob>()
+    const { createObjectURL, revokeObjectURL } = URL
+    URL.createObjectURL = (blob: Blob) => {
+      const url = `blob:http://localhost/${blobs.size}`
+      blobs.set(url, blob)
+      return url
+    }
+    URL.revokeObjectURL = (url: string) => {
+      blobs.delete(url)
+    }
+    const onClick = (event: MouseEvent) => {
+      const link = event.target
+      if (!(link instanceof HTMLAnchorElement) || !link.download) return
+      // The browser's download: Electron's main asks where to save it.
+      event.preventDefault()
+      const blob = blobs.get(link.href)
+      if (blob === undefined) throw new Error(`No blob at ${link.href}`)
+      saved.push({ name: link.download, type: blob.type, text: blob.text() })
+    }
+    document.addEventListener("click", onClick)
+    return {
+      saved,
+      restore: () => {
+        URL.createObjectURL = createObjectURL
+        URL.revokeObjectURL = revokeObjectURL
+        document.removeEventListener("click", onClick)
+      },
+    }
+  }
+
+  const NAME = /^runbook-apply_vpc-\d{4}-\d{2}-\d{2}T\d{2}-\d{2}-\d{2}-\d{3}Z\.(log|json)$/
+
+  it("saves the whole run log as raw lines, or as structured entries", () =>
+    withLog(
+      [
+        ...Array.from({ length: 300 }, (_, n) => `[2026-01-04T12:30:00Z] [INFO]  step ${n}`),
+        "\u001b[31m[ERROR] it broke\u001b[0m",
+        "  at the end",
+      ],
+      async () => {
+        const user = userEvent.setup()
+        const { saved, restore } = downloads()
+        try {
+          await user.click(button("Download Logs"))
+          await user.click(screen.getByRole("menuitem", { name: "Raw Logs (.log)" }))
+          await until(() => saved.length === 1)
+          await user.click(button("Download Logs"))
+          await user.click(screen.getByRole("menuitem", { name: "Structured Logs (.json)" }))
+          await until(() => saved.length === 2)
+        } finally {
+          restore()
+        }
+        const [raw, json] = saved
+        expect(raw?.name).toMatch(NAME)
+        expect(raw?.name.endsWith(".log")).toBe(true)
+        expect(raw?.type).toBe("text/plain;charset=utf-8")
+        // Every line, the first the window's page doesn't hold, without colour codes.
+        const lines = (await raw!.text).split("\n")
+        expect(lines).toHaveLength(302)
+        expect(lines[0]).toBe("[2026-01-04T12:30:00Z] [INFO]  step 0")
+        expect(lines.slice(-2)).toEqual(["[ERROR] it broke", "  at the end"])
+
+        expect(json?.name.endsWith(".json")).toBe(true)
+        expect(json?.type).toBe("application/json;charset=utf-8")
+        const entries: unknown[] = JSON.parse(await json!.text)
+        expect(entries).toHaveLength(301)
+        expect(entries[0]).toEqual({
+          timestamp: "2026-01-04T12:30:00Z",
+          level: "INFO",
+          message: "step 0",
+          block_id: BLOCK,
+        })
+        expect(entries[300]).toEqual({
+          level: "ERROR",
+          message: "it broke\n  at the end",
+          block_id: BLOCK,
+        })
+      },
+    ))
+
+  it("saves nothing when it can't read the log, which the log already says", () =>
+    withLog(
+      APPLY,
+      async () => {
+        const user = userEvent.setup()
+        const { saved, restore } = downloads()
+        try {
+          await until(() => screen.queryByText(/can't be read/) !== null)
+          await user.click(button("Download Logs"))
+          await user.click(screen.getByRole("menuitem", { name: "Raw Logs (.log)" }))
+          // The save's answer comes on a later turn.
+          await act(
+            () =>
+              new Promise<void>((resolve) => {
+                setTimeout(resolve, 20)
+              }),
+          )
+        } finally {
+          restore()
+        }
+        expect(saved).toEqual([])
+        expect(
+          screen.getAllByText("This runbook's session closed, so the whole log can't be read."),
+        ).toHaveLength(1)
+      },
+      { failure: fails({ _tag: "UnknownSession", session: SESSION }) },
+    ))
+})

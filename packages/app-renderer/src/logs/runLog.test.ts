@@ -357,6 +357,24 @@ describe("the window reading a block's whole run log", () => {
       }),
     )
   })
+
+  it("gives a download the whole log, once it holds what the live page shows", async () => {
+    const engine: Engine = { run: { run: "run-1", texts: lines(0, 6_000), start: 0 } }
+    const main = mainFor(engine)
+    await reading(main, engine, ({ store }) =>
+      Effect.gen(function* () {
+        const got = yield* store.whole(SETUP)
+        expect(held(got)).toMatchObject({
+          offset: 0,
+          total: 6_000,
+          last: "line 5999",
+          count: 6_000,
+        })
+        // Closed again once it gave it.
+        expect(store.get(SETUP)).toBeUndefined()
+      }),
+    )
+  })
 })
 
 describe("what a log view shows of a run's whole log", () => {
