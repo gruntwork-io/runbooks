@@ -12,7 +12,7 @@ import type { FileReadError } from "../../errors/index.ts"
 import type { FileSystemShape } from "../../services/FileSystem.ts"
 
 /** Code points HFS+ leaves out of a name, as git's `is_hfs_dotgit` skips them. */
-const HFS_IGNORED = /[‌-‏‪-‮⁪-⁯﻿]/g
+const HFS_IGNORED = /[\u200c-\u200f\u202a-\u202e\u206a-\u206f\ufeff]/g
 
 /**
  * Whether git reads `part`, one part of a path, as `.git` on some file
