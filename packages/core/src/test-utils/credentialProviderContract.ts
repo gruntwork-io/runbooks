@@ -12,8 +12,9 @@
  * up. The cases that need a real account are in a group of their own,
  * tagged `[account]` in its name; a subject without account scenarios
  * does not register it, so a job without credentials runs the rest. The
- * refresh case there also needs the `refreshable` scenario, and the
- * requirement case the `requirementNotMet` one. Each entry of
+ * refresh case there also needs the `refreshable` scenario, the
+ * requirement case the `requirementNotMet` one, and the pin case the
+ * `pinMismatch` one. Each entry of
  * `detections` registers `[account] detects <name>`, and each of
  * `signIns` the sign-in cases `signIn` has.
  *
@@ -196,7 +197,7 @@ interface GivenScenarios {
   readonly waitingSignIn: Given
   readonly account?: {
     readonly signIn: Given
-    readonly pinMismatch: Given
+    readonly pinMismatch?: Given
     readonly requirementNotMet?: Given
     readonly expired: Given
     readonly refreshable?: Given
@@ -312,8 +313,12 @@ export const ContractScenarios = Schema.Struct({
     Schema.Struct({
       /** A sign-in that succeeds. */
       signIn: ContractSignIn,
-      /** One whose pins the login cannot reach. */
-      pinMismatch: ContractSignIn,
+      /**
+       * One whose pins the login cannot reach. A provider whose logins are
+       * made at their pins gives none, and that case is not registered:
+       * GitAuth signs in at the provider and host it is pinned to.
+       */
+      pinMismatch: Schema.optionalKey(ContractSignIn),
       /**
        * One whose requirements the login does not meet. A provider whose
        * logins no requirement can fail gives none, and that case is not
@@ -909,12 +914,14 @@ export function credentialProviderContract(name: string, given: CredentialSubjec
         expect(await each.problems()).toEqual([])
       })
 
-    it("answers pinMismatch for a pin the login cannot reach", async () => {
-      const kind = await withProvider("account", (provider) =>
-        kindOf(Stream.runDrain(signInWith(provider, account.pinMismatch))),
-      )
-      expect(kind).toBe("pinMismatch")
-    })
+    const pinMismatch = account.pinMismatch
+    if (pinMismatch !== undefined)
+      it("answers pinMismatch for a pin the login cannot reach", async () => {
+        const kind = await withProvider("account", (provider) =>
+          kindOf(Stream.runDrain(signInWith(provider, pinMismatch))),
+        )
+        expect(kind).toBe("pinMismatch")
+      })
 
     const requirementNotMet = account.requirementNotMet
     if (requirementNotMet !== undefined)

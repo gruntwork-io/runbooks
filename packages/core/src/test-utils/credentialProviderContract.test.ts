@@ -601,6 +601,13 @@ describe("the contract suite's scenarios", () => {
     ).toBeUndefined()
   })
 
+  it("takes an account with no pinMismatch or requirementNotMet, which a provider may have no login for", () => {
+    const { pinMismatch: _pins, ...account } = scenariosWith({}).account ?? {}
+    expect(
+      decode({ invalidSignIns: [], waitingSignIn: { method: "token", fields: {} }, account }),
+    ).toBeUndefined()
+  })
+
   it("refuses a missing or malformed entry at its path, quoting no value", () => {
     const message = decode(
       withAccount({
