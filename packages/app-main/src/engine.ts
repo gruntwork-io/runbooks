@@ -39,6 +39,7 @@ import { fakeCredentialProviders } from "@runbooks/core/credential/fake"
 import { withInProcess } from "@runbooks/core/credential/inProcess"
 import { type CredentialProviders, noCredentialProviders } from "@runbooks/core/credential/provider"
 import { AgentListener } from "@runbooks/core/domain/agentAccess/listener"
+import type { RemoteRunbooks } from "@runbooks/core/domain/system/remoteRunbooks"
 import { TrustedCustomCa } from "@runbooks/core/domain/system/customCa"
 import {
   faceValueGitCredentialProvider,
@@ -102,6 +103,11 @@ export interface AppEngineOptions {
   readonly boilerplateWasm: BoilerplateWasm
   /** Where a session's working folder goes when it is deleted: in the app, `appTrash`. None deletes it. */
   readonly trash?: Layer.Layer<Trash>
+  /**
+   * What opens a runbook from a URL (`OpenFromUrl`): in the app,
+   * `remoteRunbooksLayer`. Absent, the engine opens none.
+   */
+  readonly remoteRunbooks?: Layer.Layer<RemoteRunbooks>
 }
 
 /** The variable that asks an app that is not packaged for the fake credential providers. */
@@ -192,4 +198,6 @@ export const appEngine = (options: AppEngineOptions): Layer.Layer<EngineServed |
     Layer.provide(Layer.mergeAll(NodeFileSystemLive, ChildProcessSpawnerLive)),
     Layer.provideMerge(AgentListener.layer),
     (engine) => (options.trash === undefined ? engine : Layer.provide(engine, options.trash)),
+    (engine) =>
+      options.remoteRunbooks === undefined ? engine : Layer.provide(engine, options.remoteRunbooks),
   )

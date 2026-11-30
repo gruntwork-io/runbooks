@@ -45,7 +45,8 @@
  * `--disable-live-file-reload` (`watchModeOf`). One a
  * URL names is cloned into the clones folder in the user data folder
  * (`remoteRunbook.ts`), which main empties when the app starts and when it
- * quits.
+ * quits. File > Open from URL… clones the one the window sends there too,
+ * and opens it as File > Open Runbook… does (`remoteRunbooksLayer`).
  *
  * A second launch on the same user data folder quits at once. The first
  * focuses its window, and opens the runbook the second names, if any, from
@@ -108,6 +109,7 @@ import {
   launchOf,
   laterLaunch,
   makeLaterLaunches,
+  remoteRunbooksLayer,
   serveLaunch,
   waitToOpen,
   watchModeOf,
@@ -496,6 +498,12 @@ if (firstInstance)
                     (item) => shell.trashItem(item),
                     testTrashFolderOn(app.isPackaged, processEnvironment),
                   ),
+                  // File > Open from URL…'s clone, opened in place of the shown runbook.
+                  remoteRunbooks: remoteRunbooksLayer({
+                    later: laterLaunches,
+                    clones,
+                    log: (line) => console.error(line),
+                  }).pipe(Layer.provide(Layer.mergeAll(NodeFileSystemLive, RemoteLive))),
                 }),
                 NodeFileSystemLive,
                 RemoteLive,
