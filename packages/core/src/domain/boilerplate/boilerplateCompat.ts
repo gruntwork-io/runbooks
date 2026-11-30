@@ -1,19 +1,13 @@
 /**
  * A boilerplate.yml the Boilerplate CLI accepts, for one that uses options
- * only Runbooks reads.
- *
- * Boilerplate parses `options` itself: it must be a list of strings, and an
- * enum's value must be one of them. Runbooks also takes an enum's `options`
- * as `{ value, label }` entries, or as a block output that holds the list
- * (see options.ts). The form has already checked the value against those
- * options, so Boilerplate is given a config it can parse: labelled options
- * become their values, and an enum whose options come from an output becomes
- * a `string`. A list's `x-options` needs nothing, since Boilerplate ignores
- * x-extensions.
+ * only Runbooks reads: labelled options, or options from a block's output
+ * (boilerplateOptions.ts says what it rewrites).
  *
  * Boilerplate reads the config from the template directory, so a template
  * that needs this is rendered from a copy of it with the config rewritten
- * (goFacingTemplateDir).
+ * (goFacingTemplateDir). `<Template>` renders from a copy of the whole
+ * folder of its own, so it needs only the options rewritten
+ * (boilerplateOptions.ts).
  */
 
 import * as path from "node:path"
@@ -22,7 +16,7 @@ import YAML from "yaml"
 
 import { errorMessage } from "../../errors/message.ts"
 import { FileSystem } from "../../services/FileSystem.ts"
-import { parseOptionsReference } from "./options.ts"
+import { withBoilerplateOptions } from "./boilerplateOptions.ts"
 import { hashTemplateDir } from "./templateHash.ts"
 
 const CONFIG_NAMES = ["boilerplate.yml", "boilerplate.yaml"] as const
@@ -34,46 +28,16 @@ function isRelativeLocalPath(url: string): boolean {
 
 /**
  * `yamlContent` rewritten so Boilerplate accepts its `options`, or undefined
- * when it already does. The copy lives elsewhere, so a relative local path the
- * config names (a dependency's `template-url`, a `partials` glob) is made
- * absolute against `templateDir`. Anything Boilerplate would reject anyway is
- * left for it to report.
+ * when it already does (`boilerplateOptionsConfig`). The copy lives
+ * elsewhere, so a relative local path the config names (a dependency's
+ * `template-url`, a `partials` glob) is made absolute against `templateDir`.
  */
 export function boilerplateCompatibleConfig(
   yamlContent: string,
   templateDir: string,
 ): string | undefined {
-  let doc: YAML.Document
-  try {
-    doc = YAML.parseDocument(yamlContent)
-  } catch {
-    return undefined
-  }
-  if (doc.errors.length > 0) return undefined
-
-  const variables = doc.get("variables")
-  if (!YAML.isSeq(variables)) return undefined
-
-  let changed = false
-  for (const variable of variables.items) {
-    if (!YAML.isMap(variable)) continue
-    const type = variable.get("type")
-    if (typeof type !== "string" || type.toLowerCase() !== "enum") continue
-    const options = variable.get("options")
-    if (typeof options === "string" && parseOptionsReference(options)) {
-      variable.set("type", "string")
-      variable.delete("options")
-      changed = true
-    } else if (YAML.isSeq(options) && options.items.some(YAML.isMap)) {
-      options.items = options.items.map((item) =>
-        YAML.isMap(item) && typeof item.get("value") === "string"
-          ? doc.createNode(item.get("value"))
-          : item,
-      )
-      changed = true
-    }
-  }
-  if (!changed) return undefined
+  const doc = withBoilerplateOptions(yamlContent)
+  if (doc === undefined) return undefined
 
   const absolute = (value: unknown) =>
     typeof value === "string" && isRelativeLocalPath(value)

@@ -1,0 +1,61 @@
+version: 1
+settings:
+  use_temp_working_dir: true
+  timeout: 1m
+tests:
+  - name: defaults
+    steps:
+      - block: list_regions
+        expect: success
+      - block: whoami
+        expect: success
+      - block: region
+        expect: success
+        assertions:
+          - type: file_equals
+            path: settings.txt
+            value: "account=123456789012\nbucket=acme-state\nsize=small\nlocation=eastus\nallowed=westus2 \ntier=standard\ntag acme:env=dev\n\n"
+  - name: prod
+    inputs:
+      region.ProjectName: shop
+      region.AccountId: "210987654321"
+      region.Environment: prod
+      region.Location: westus2
+      region.Tier: basic
+    steps:
+      - block: list_regions
+        expect: success
+      - block: whoami
+        expect: success
+      - block: region
+        expect: success
+        assertions:
+          - type: file_equals
+            path: settings.txt
+            value: "account=210987654321\nbucket=shop-state\nsize=large\nlocation=westus2\nallowed=westus2 \ntier=basic\ntag shop:env=prod\n\n"
+  - name: not-an-option
+    inputs:
+      region.Location: mars
+    steps:
+      - block: list_regions
+        expect: success
+      - block: whoami
+        expect: success
+      - block: region
+        expect: fail
+  - name: waits-for-the-list
+    steps:
+      - block: region
+        expect: blocked
+        missing_outputs:
+          - outputs.list_regions.regions
+  - name: waits-for-the-account-though-named
+    inputs:
+      region.AccountId: "210987654321"
+    steps:
+      - block: list_regions
+        expect: success
+      - block: region
+        expect: blocked
+        missing_outputs:
+          - outputs.whoami.account_id

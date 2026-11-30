@@ -12,6 +12,7 @@ import * as nodePath from "node:path"
 
 const MAIN = nodePath.resolve(import.meta.dirname, "../../packages/cli/src/main.ts")
 const GENERATE = nodePath.resolve(import.meta.dirname, "testdata/generate")
+const LINKED_DEFAULTS = nodePath.resolve(import.meta.dirname, "testdata/linked-defaults")
 const folder = nodeFs.realpathSync(
   nodeFs.mkdtempSync(nodeFs.realpathSync(os.tmpdir()) + "/runbooks-template-cli-"),
 )
@@ -159,6 +160,12 @@ describe("runbooks test, on a runbook with a template", () => {
     expect(out).toContain("Results: 1 passed, 0 failed")
     expect(code).toBe(0)
     expect(nodeFs.readdirSync(home)).toEqual([])
+  })
+
+  it("renders the testdata's config whose defaults use other values and whose options come from an output, or have labels", () => {
+    const { code, out } = runbooksTest(LINKED_DEFAULTS)
+    expect(out).toContain("Results: 5 passed, 0 failed")
+    expect(code).toBe(0)
   })
 
   // Probed: the CLI's error quotes a value in 9 of 15 shapes, as given or as

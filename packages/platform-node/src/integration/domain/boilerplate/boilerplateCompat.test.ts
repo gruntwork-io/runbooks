@@ -8,6 +8,7 @@ import {
   boilerplateCompatibleConfig,
   goFacingTemplateDir,
 } from "@runbooks/core/domain/boilerplate/boilerplateCompat"
+import { boilerplateOptionsConfig } from "@runbooks/core/domain/boilerplate/boilerplateOptions"
 import { NodeFileSystemLive } from "../../../layers/NodeFileSystem.ts"
 
 describe("boilerplateCompatibleConfig", () => {
@@ -91,6 +92,28 @@ partials:
       "https://github.com/acme/templates//x",
     ])
     expect(parsed.partials).toEqual(["/templates/partials/*.html"])
+  })
+})
+
+describe("boilerplateOptionsConfig", () => {
+  it("rewrites the options as boilerplateCompatibleConfig does, for a copy of the whole folder: each path stays as written", () => {
+    const config = `
+variables:
+  - name: Location
+    type: enum
+    options: "{{ .outputs.list_regions.regions }}"
+dependencies:
+  - name: shared
+    template-url: "{{ templateFolder }}/parts/shared"
+    output-folder: .
+partials:
+  - ./partials/*.html
+`
+    const parsed = YAML.parse(boilerplateOptionsConfig(config)!)
+    expect(parsed.variables).toEqual([{ name: "Location", type: "string" }])
+    expect(parsed.dependencies[0]["template-url"]).toBe("{{ templateFolder }}/parts/shared")
+    expect(parsed.partials).toEqual(["./partials/*.html"])
+    expect(boilerplateOptionsConfig("variables:\n  - name: env\n")).toBeUndefined()
   })
 })
 

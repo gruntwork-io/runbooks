@@ -150,6 +150,10 @@ const NOT_DRIVEN: Readonly<Record<string, NotDriven>> = {
     spec: "template.spec.ts",
     opens: ["generate"],
     how: "its form filled in and Generate clicked",
+    unopened: {
+      "linked-defaults":
+        "The window draws no field's `resolvedValue` or `unresolved` yet (Follow-ups owed, rows 3o and 3p), and a dropdown whose options wait as a text box: blocks/template/cli.test.ts runs it through `runbooks test`, and baseline/step3Fixtures.test.ts over MCP.",
+    },
   },
   "template-inline": {
     spec: "template-inline.spec.ts",

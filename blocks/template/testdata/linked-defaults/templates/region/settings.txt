@@ -1,0 +1,8 @@
+account={{ .AccountId }}
+bucket={{ .BucketName }}
+size={{ .InstanceSize }}
+location={{ .Location }}
+allowed={{ range .AllowedLocations }}{{ . }} {{ end }}
+tier={{ .Tier }}
+{{ range $key, $value := .Tags }}tag {{ $key }}={{ $value }}
+{{ end }}
