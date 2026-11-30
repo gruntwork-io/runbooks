@@ -158,30 +158,40 @@ For a local checkout, the block first reads the config git finds in the folder, 
 
 ## Props
 
-### Required props
+{/* The props table: generated from the block's schema by `just props-tables`. Edit the schema, not the table. */}
 
-- `id` (string): unique identifier for this block. Later blocks name it in `repository`, and read its outputs as `{{ .outputs.<id>.<output> }}`.
-- `title` (string): heading shown in the block. Supports inline markdown. A `<GitClone>` without one, or with a blank one, is a configuration error, and the block can't run.
+| Prop | Type | Required | Default | Shown | Description |
+| --- | --- | --- | --- | --- | --- |
+| `id` | `string` | Yes |  | No | The block's id: letters, digits, `-` and `_`. Other blocks and the runbook's tests name the block by it. |
+| `title` | `string` | Yes |  | Yes | The block's heading, which it must have: one without it, or with a blank one, is a configuration error. It can read inputs and outputs, as `{{ .inputs.name }}`. |
+| `gitAuthId` | `string` | No |  | No | ID of a git credential block, such as a GitAuth, whose token the clone sends when it signed in to the URL's host: only to that host, and only over HTTPS. The block can't run until that block is done. |
+| `prefilledUrl` | `string` | No |  | No | The form's starting Git URL: the repository to clone, such as `https://github.com/acme/infra` or `git@github.com:acme/infra.git`. |
+| `prefilledRef` | `string` | No |  | No | The form's starting Ref: the branch or tag to clone. Empty: the repository's default branch. |
+| `prefilledRepoPath` | `string` | No |  | No | The form's starting Repo Path: the one folder of the repository to check out, such as `modules/vpc`, in a sparse clone. Empty or `.`: all of it. An absolute path, or one with a `..` part, is a configuration error. |
+| `prefilledLocalPath` | `string` | No |  | No | The form's starting Local Path: where the clone goes, relative to the session's working folder, such as `infra-live`. Empty: a folder named for the repository. An absolute path, one that leads out of the working folder or is the working folder itself, or one that names a `.git` folder is a configuration error. |
+| `prefilledRepoDir` | `string` | No |  | No | The form's starting Local Checkout: the top folder of a checkout already in the session's working folder, relative to it, refused as `prefilledLocalPath` is. One that holds a folder starts the block on the local source. |
+| `source` | `"clone" \| "local"` | No |  | No | The source the block starts on: `"clone"`, to clone from the remote, or `"local"`, to use a checkout already in the working folder. Without it, `"local"` when `prefilledRepoDir` holds a folder, else `"clone"`. |
+| `hideSourceSelect` | `boolean` | No | `false` | No | Whether the form hides its Source field, so the block stays on the source it starts on. |
+| `showFileTree` | `boolean` | No |  | No | Accepted, and has no effect yet: the window has no file workspace. |
+| `description` | `string` | No |  | Yes | Text under the block's heading. It can read inputs and outputs, as `title` can. |
+| `autoCollapse` | `boolean` | No | `false` | No | Whether the block folds down to its heading once it's done. Click it to show the block in full again. |
+| `inputsId` | `string \| string[]` | No |  | No | ID of a form block, or an array of IDs, whose values the block's props read, as `{{ .inputs.name }}`. Later IDs override earlier ones. |
+| `dependsOn` | `string \| string[]` | No |  | No | ID of a block, or an array of IDs, that must be done before this block can run. A block that ended with a warning counts. |
+| `envFrom` | `string \| string[]` | No |  | No | ID of a block, or an array of IDs, whose variables a run gets: what a script wrote to `$RUNBOOK_ENV`, or a sign-in block's credentials. Later IDs override earlier ones, and each may appear once. The block can't run until each one is done. |
+| `env` | `{ [key: string]: string \| number \| boolean }` | No |  | No | Variables a run gets, by name, such as `env={{ REGION: "{{ .inputs.Region }}", DEBUG: true }}`. A value is a string, a number or a boolean, and can read inputs and outputs. Variables `envFrom` gives are overridden. |
+| `showWhenBlock` | `{ id: string, status: "success" \| "warn" \| "fail" \| ("success" \| "warn" \| "fail")[] }` | No |  | No | Show this block only while the block `id` names last ran to `status`, one result or a list of them, such as `showWhenBlock={{ id: "check-plan", status: "fail" }}`. Nothing waits for it. While hidden, the block isn't a step of the runbook's progress, and no one can run it. |
+| `awsAuthId` | `string` | No |  | No | Deprecated: write its block in `envFrom` instead. Read as one more `envFrom` source, with a warning. |
+| `googleAuthId` | `string` | No |  | No | Deprecated: write its block in `envFrom` instead. Read as one more `envFrom` source, with a warning. |
+| `azureAuthId` | `string` | No |  | No | Deprecated: write its block in `envFrom` instead. Read as one more `envFrom` source, with a warning. |
+| `githubAuthId` | `string` | No |  | No | Deprecated: the old name of `gitAuthId`, read as it, with a warning. |
 
-### Optional props
+**Shown**: the block only shows the prop. What it reads, such as `{{ .inputs.name }}`, fills in once it has a value, and the block doesn't wait for it.
 
-- `description` (string): text shown under the title. Supports inline markdown.
-- `prefilledUrl` (string): the starting **Git URL**.
-- `prefilledRef` (string): the starting **Ref**.
-- `prefilledRepoPath` (string): the starting **Repo Path**. An absolute path, or one with a `..` part, is a configuration error.
-- `prefilledLocalPath` (string): the starting **Local Path**, relative to the session's working folder. An absolute path, one that leads out of the working folder, or the working folder itself is a configuration error.
-- `prefilledRepoDir` (string): the starting **Local Checkout**, relative to the session's working folder, refused as `prefilledLocalPath` is. Setting it starts the block on the local source.
-- `source` (`"clone"` | `"local"`): the source the block starts on. Defaults to `local` when `prefilledRepoDir` is set, otherwise `clone`.
-- `hideSourceSelect` (boolean): hides the source, so the block stays on its starting source. Defaults to `false`.
-- `gitAuthId` (string): ID of a git credential block, such as a [GitAuth](/authoring/blocks/gitauth/) block, whose token the clone sends to that block's host. The block can't run until that block is done.
-- `envFrom` (string | string[]): ID of a block, or an array of IDs, whose variables git runs with, such as an auth block's: its `GITHUB_TOKEN` or `GITLAB_TOKEN` is the token the clone sends, and not one of git's variables. See [Private repositories](#private-repositories) and [Variables from other blocks](/authoring/blocks/command/#variables-from-other-blocks).
-- `env` (object): environment variables git runs with, by name, but for a token variable (see [Private repositories](#private-repositories)). See [Setting variables with env](/authoring/blocks/command/#setting-variables-with-env).
-- `inputsId` (string | string[]): ID of an [Inputs](/authoring/blocks/inputs/) block, or an array of IDs. The block waits until each one's form has no errors. Its values don't fill this block's form yet: see [What changed](#what-changed).
-- `dependsOn` (string | string[]): ID of a block, or an array of IDs, that must be done before the block can run.
-- `autoCollapse` (boolean): whether the block folds down to its title once it's done. Defaults to `false`. See [Folding done blocks](/authoring/blocks/#folding-done-blocks).
-- `showFileTree` (boolean): accepted, and has no effect yet.
+{/* End of the props table. */}
 
-#### Deprecated props
+More on [private repositories](#private-repositories) (`gitAuthId`, and a `GITHUB_TOKEN` or `GITLAB_TOKEN` that `envFrom` or `env` gives, which the clone sends as its token and git doesn't get), [cloning one folder](#cloning-one-folder) (`prefilledRepoPath`), [where the clone goes](#where-the-clone-goes) (`prefilledLocalPath`) and [using a local checkout](#using-a-local-checkout) (`prefilledRepoDir`, `source`, `hideSourceSelect`). [Variables from other blocks](/authoring/blocks/command/#variables-from-other-blocks) covers `envFrom`, [Setting variables with env](/authoring/blocks/command/#setting-variables-with-env) covers `env`, [Folding done blocks](/authoring/blocks/#folding-done-blocks) covers `autoCollapse`, and [Show a block after another one's result](/authoring/blocks/showwhen/#show-a-block-after-another-ones-result) covers `showWhenBlock`.
+
+### Deprecated props
 
 `githubAuthId` (string), the old name of `gitAuthId`, is read as it, and Runbooks shows a warning that names the `gitAuthId` to write instead. A block that has both is a configuration error.
 

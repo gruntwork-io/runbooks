@@ -51,21 +51,60 @@ export const GitPullRequestProps = Schema.Struct({
   /** Today's default title, "Create Pull Request" or "Create Merge Request", is gone. */
   title: requiredTitle('name it, such as title="Open a pull request"'),
   /** The provider the request is opened on. The aliases lock it. Absent: the provider whose token the run has. */
-  provider: Schema.optionalKey(Schema.Literals(PROVIDERS)),
+  provider: Schema.optionalKey(
+    Schema.Literals(PROVIDERS).annotate({
+      description:
+        'Where the request is opened: `"github"`, a pull request, or `"gitlab"`, a merge request. Without it, the provider of the login `gitAuthId` names, else the one whose token the block has: with both tokens, or neither, the run fails. GitHubPullRequest and GitLabMergeRequest lock it: setting it on one is a configuration error.',
+    }),
+  ),
   /** The block that clones or makes the repository the request is opened from (capability `repository`). */
-  repository: Schema.optionalKey(BlockId),
+  repository: Schema.optionalKey(
+    BlockId.annotate({
+      description:
+        "ID of the block whose repository the request is opened from, such as a GitClone. A block without it is a configuration error. The block can't run until that block is done.",
+    }),
+  ),
   /** The git credential block whose token the push and the API call use (capability `git-credential`). */
-  gitAuthId: Schema.optionalKey(BlockId),
+  gitAuthId: Schema.optionalKey(
+    BlockId.annotate({
+      description:
+        "ID of a git credential block, such as a GitAuth, whose login's token the push and the API call use, in place of a token from the block's variables. A login of another provider than the request's, or for another host than `origin`'s, fails the run. The block can't run until that block is done.",
+    }),
+  ),
   /** The form's starting title. A `\n` in it is a line break. */
-  prefilledPullRequestTitle: Schema.optionalKey(Schema.String),
+  prefilledPullRequestTitle: Schema.optionalKey(
+    Schema.String.annotate({
+      description:
+        "The form's starting PR Title (MR Title on GitLab). A `\\n` in it starts a new line.",
+    }),
+  ),
   /** The form's starting description, in markdown. A `\n` in it is a line break. */
-  prefilledPullRequestDescription: Schema.optionalKey(Schema.String),
+  prefilledPullRequestDescription: Schema.optionalKey(
+    Schema.String.annotate({
+      description:
+        "The form's starting PR Description (MR Description on GitLab), in markdown. A `\\n` in it starts a new line.",
+    }),
+  ),
   /** The form's starting labels. They must already exist in the repository. */
-  prefilledPullRequestLabels: Schema.optionalKey(Schema.Array(Schema.String)),
+  prefilledPullRequestLabels: Schema.optionalKey(
+    Schema.Array(Schema.String).annotate({
+      description:
+        'The form\'s starting Labels, the labels to apply to the request, such as `prefilledPullRequestLabels={["infra"]}`. They must already exist in the repository.',
+    }),
+  ),
   /** The form's starting branch. Empty: `runbook/<the time, in seconds>` when the run starts. */
-  prefilledBranchName: Schema.optionalKey(BranchName),
+  prefilledBranchName: Schema.optionalKey(
+    BranchName.annotate({
+      description:
+        "The form's starting Branch Name: the new branch the changes are committed to and pushed. Empty: `runbook/<the time, in seconds>`, a new one each run. A name git wouldn't take for a new branch is a configuration error.",
+    }),
+  ),
   /** The form's starting commit message. Empty: "Changes from runbook". */
-  prefilledCommitMessage: Schema.optionalKey(Schema.String),
+  prefilledCommitMessage: Schema.optionalKey(
+    Schema.String.annotate({
+      description: `The form's starting Commit Message. Empty: "${DEFAULT_COMMIT_MESSAGE}". A \`\\n\` in it starts a new line.`,
+    }),
+  ),
 }).check(
   Schema.makeFilter((p) =>
     p.repository === undefined

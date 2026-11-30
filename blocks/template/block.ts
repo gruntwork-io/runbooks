@@ -52,11 +52,25 @@ import { FileSystem, type FileSystemShape } from "@runbooks/core/services/FileSy
 
 const TemplateProps = Schema.Struct({
   /** The template's folder, in the runbook's folder. */
-  path: RunbookPath,
+  path: RunbookPath.annotate({
+    description:
+      "The template's folder, relative to the runbook's folder, such as `templates/vpc`. It must hold a `boilerplate.yml`, or a `boilerplate.yaml`, which the form's fields come from. A folder with neither, a config with an error in it, or a `path` that names a file is a configuration error.",
+  }),
   /** Where its files go: the session's generated folder (the default), or a repository. */
-  target: Schema.optionalKey(Schema.Literals(["generated", "worktree"])),
+  target: Schema.optionalKey(
+    Schema.Literals(["generated", "worktree"]).annotate({
+      description:
+        'Where the files go: `"generated"`, the session\'s generated folder, which the Files panel shows, or `"worktree"`, the repository `repository` names.',
+      default: "generated",
+    }),
+  ),
   /** The block that makes the repository `target="worktree"` writes into. */
-  repository: Schema.optionalKey(BlockId),
+  repository: Schema.optionalKey(
+    BlockId.annotate({
+      description:
+        'ID of a block that gives a repository, such as a GitClone, for `target="worktree"` to write into. Write it with `target="worktree"`, and only then: either without the other is a configuration error. The block can\'t run until that block is done.',
+    }),
+  ),
 }).check(
   Schema.makeFilter((p) => {
     if (p.target === "worktree" && p.repository === undefined)

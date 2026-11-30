@@ -50,22 +50,47 @@ const DirPickerProps = Schema.Struct({
           ? undefined
           : "a folder in the runbook's folder, relative to it, such as `.` or `envs`: not an absolute path, and not above the runbook's folder",
       ),
-    ),
+    ).annotate({
+      description:
+        "The root: a folder relative to the runbook's folder, such as `.` for the runbook's folder itself, or `envs`. An absolute path, or one that leaves the runbook's folder, such as `../shared`, is a configuration error. Write `rootDir` or `gitCloneId`, not both.",
+    }),
   ),
   /** The root: the repository this block makes (capability `repository`). */
-  gitCloneId: Schema.optionalKey(BlockId),
+  gitCloneId: Schema.optionalKey(
+    BlockId.annotate({
+      description:
+        "The root: ID of the block whose repository the block lists, such as a GitClone. The block waits until that block has made its repository. Write `rootDir` or `gitCloneId`, not both.",
+    }),
+  ),
   /**
    * Each folder level's label, in order, the root's first: "Environment",
    * "Region". It bounds the levels too, unless `dirLabelsExtra`. A level
    * with no label is "Level N".
    */
-  dirLabels: Schema.optionalKey(Schema.Array(Schema.String)),
+  dirLabels: Schema.optionalKey(
+    Schema.Array(Schema.String).annotate({
+      description:
+        'A label for each dropdown, in order, the root\'s first, such as `dirLabels={["Environment", "Region"]}`. A dropdown with no label is "Level 1", "Level 2" and so on. There is one dropdown per label, unless `dirLabelsExtra`.',
+    }),
+  ),
   /** Levels below the labelled ones, each "Level N", as deep as the folders go. */
-  dirLabelsExtra: Schema.optionalKey(Schema.Boolean),
+  dirLabelsExtra: Schema.optionalKey(
+    Schema.Boolean.annotate({
+      description:
+        'Whether more dropdowns follow the labelled ones, each "Level N", as deep as the folders go. Without labels, the dropdowns always go as deep as the folders go.',
+      default: false,
+    }),
+  ),
   /** The caption over the path's box, as today's label of it: "Target Path". */
-  pathLabel: Schema.optionalKey(Schema.String),
+  pathLabel: Schema.optionalKey(
+    Schema.String.annotate({
+      description: "A caption over the Path box, such as `Target Path`.",
+    }),
+  ),
   /** Markdown under the caption. */
-  pathLabelDescription: Schema.optionalKey(Schema.String),
+  pathLabelDescription: Schema.optionalKey(
+    Schema.String.annotate({ description: "Text under the caption, in markdown." }),
+  ),
 }).check(
   Schema.makeFilter((p) =>
     p.rootDir !== undefined && p.gitCloneId !== undefined
