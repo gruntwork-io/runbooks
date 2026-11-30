@@ -55,9 +55,9 @@ export const MAX_SAVED_LOG_LINES = 500
 /** ...and at most this many characters, as today's app saves it. */
 export const MAX_SAVED_LOG_CHARS = 65_536
 /**
- * The files a run touched are saved as the first of them whose paths come
- * to at most this many characters, so a run that touched many still fits
- * in a saved state (`MAX_SAVED_PAYLOAD_CHARS`).
+ * The files a run touched are saved as the first of them that come to at
+ * most this many characters of JSON (`savedChars`), so a run that touched
+ * many still fits in a saved state (`MAX_SAVED_PAYLOAD_CHARS`).
  */
 export const MAX_SAVED_FILES_CHARS = 131_072
 /**
@@ -120,8 +120,15 @@ export function savedLogOf(last: ReadonlyArray<LogLine>, total: number): SavedLo
 }
 
 /**
+ * An entry of a saved list, in the characters it takes saved: its JSON
+ * and a comma. A bound counts these, so a name that JSON escapes, as a
+ * Windows path's backslashes, counts as it is saved.
+ */
+const savedChars = (entry: unknown): number => JSON.stringify(entry).length + 1
+
+/**
  * The files a run touched (`BlockView.files`) as they are saved: the first
- * whose paths come to at most `MAX_SAVED_FILES_CHARS` characters, and
+ * that come to at most `MAX_SAVED_FILES_CHARS` characters (`savedChars`), and
  * `filesTruncated` when the run touched more than that keeps, or than it
  * listed. Both absent for a run that touched none.
  */
@@ -136,7 +143,7 @@ export function savedFilesOf(files: ReadonlyArray<FileChange>, truncated: boolea
   const kept: FileChange[] = []
   let chars = 0
   for (const file of files) {
-    chars += file.path.length
+    chars += savedChars(file)
     if (chars > MAX_SAVED_FILES_CHARS) break
     kept.push(file)
   }
@@ -175,7 +182,7 @@ export function savedReviewOf(reviewed: ReadonlyMap<string, Seen>): SavedReview 
   let chars = 0
   for (const [path, { hash }] of reviewed) {
     const file = hash === undefined ? { path } : { path, hash }
-    chars += JSON.stringify(file).length + 1
+    chars += savedChars(file)
     if (chars > MAX_SAVED_REVIEWED_CHARS) break
     kept.push(file)
   }

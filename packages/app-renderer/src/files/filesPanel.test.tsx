@@ -850,7 +850,7 @@ describe("the generated files' review marks", () => {
     expect(reviews()).toEqual([[{ path: "README.md", hash: hashOf("d") }]])
 
     const card = screen.getByTestId("code-file-config/app.yaml")
-    await userEvent.click(within(card).getByRole("button", { name: "Dismiss" }))
+    await userEvent.click(within(card).getByRole("button", { name: "Dismiss config/app.yaml" }))
     expect(reviews().at(-1)).toEqual([{ path: "config/app.yaml", hash: hashOf("b") }])
   })
 
@@ -884,9 +884,48 @@ describe("the generated files' review marks", () => {
     expect(card("README.md").querySelector(".files-line")).toBeNull()
 
     // The engine refused the review: the read after it marks the file again.
-    await userEvent.click(within(card("README.md")).getByRole("button", { name: "Dismiss" }))
+    await userEvent.click(
+      within(card("README.md")).getByRole("button", { name: "Dismiss README.md" }),
+    )
     await screen.findByText("2 changed")
     expect(card("README.md").dataset.change).toBe("Added")
+  })
+
+  it("marks each line of a run of changed lines, and no other", async () => {
+    await shown({
+      generated: {
+        folder: FOLDER,
+        files: [
+          {
+            ...text("runs.txt", "a\nb\nc\nd\ne\n"),
+            hash: hashOf("e"),
+            review: {
+              _tag: "Modified",
+              lines: {
+                additions: 3,
+                deletions: 0,
+                changed: [
+                  { from: 2, to: 3 },
+                  { from: 5, to: 5 },
+                ],
+                removedBefore: [],
+              },
+            },
+          },
+        ],
+      },
+    })
+    await screen.findByText("1 changed")
+    const lines = screen.getByTestId("code-file-runs.txt").querySelectorAll(".files-line")
+    expect(Array.from(lines, (line) => line.hasAttribute("data-changed"))).toEqual([
+      false,
+      true,
+      true,
+      false,
+      true,
+    ])
+    // Its Dismiss is named for its file.
+    expect(screen.getByRole("button", { name: "Dismiss runs.txt" }).textContent).toBe("Dismiss")
   })
 
   it("says beside Generated files that some changed, with a repository shown first", async () => {

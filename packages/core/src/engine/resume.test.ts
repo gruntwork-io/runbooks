@@ -739,9 +739,11 @@ describe("resuming a session", () => {
     const listed = before[2]?.files ?? []
     expect(listed).toHaveLength(LIMITS.maxRunFiles)
     const kept = many?.files ?? []
-    const chars = kept.reduce((total, { path }) => total + path.length, 0)
+    // Each as saved: its JSON and a comma.
+    const saved = (file: unknown) => JSON.stringify(file).length + 1
+    const chars = kept.reduce((total, file) => total + saved(file), 0)
     expect(chars).toBeLessThanOrEqual(MAX_SAVED_FILES_CHARS)
-    expect(chars + (listed[kept.length]?.path.length ?? 0)).toBeGreaterThan(MAX_SAVED_FILES_CHARS)
+    expect(chars + saved(listed[kept.length])).toBeGreaterThan(MAX_SAVED_FILES_CHARS)
     expect(kept).toEqual(listed.slice(0, kept.length))
     expect(many?.filesTruncated).toBe(true)
   })

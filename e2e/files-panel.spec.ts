@@ -493,7 +493,7 @@ test("generated files changed since the user reviewed them are marked until revi
 
   // Dismiss on the file reviews it.
   await generatedFile(page, "config/app.yaml")
-    .getByRole("button", { name: "Dismiss", exact: true })
+    .getByRole("button", { name: "Dismiss config/app.yaml", exact: true })
     .click()
   await expect(treeItem(page, "app.yaml")).toHaveAccessibleDescription("")
   await expect(treeItem(page, "config")).toHaveAccessibleDescription("")
