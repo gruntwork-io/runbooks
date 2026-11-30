@@ -368,7 +368,8 @@ describe("the palette's commands with no runbook open", () => {
       await user.keyboard("report{Enter}")
       await waitFor(() =>
         expect(opened).toEqual([
-          "https://docs.gruntwork.io/runbooks",
+          // The documentation site (docs/astro.config.mjs), as URL.parse writes it.
+          "https://runbooks.gruntwork.io/",
           "https://github.com/gruntwork-io/runbooks/issues",
         ]),
       )

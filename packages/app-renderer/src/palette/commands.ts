@@ -143,8 +143,10 @@ export interface CommandWindow {
 /** A package's commands, as the window has them now. */
 export type CommandSource = (window: CommandWindow) => ReadonlyArray<PaletteCommand>
 
-// The same pages as the Help menu (electron/main/menu.ts).
-const DOCS_URL = "https://docs.gruntwork.io/runbooks"
+// The documentation site (docs/astro.config.mjs), as `URL.parse(...).href`
+// writes it, and the issues. Today's palette and Help menu
+// (electron/main/menu.ts) open the old docs.gruntwork.io/runbooks.
+const DOCS_URL = "https://runbooks.gruntwork.io/"
 const ISSUES_URL = "https://github.com/gruntwork-io/runbooks/issues"
 
 /** The themes, as the palette and the Header menu offer them. Keywords are each theme's: a shared "dark mode" would make "dark" match all three. */
