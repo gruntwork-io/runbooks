@@ -4,11 +4,18 @@
  * the command line names before it answers the page
  * (packages/app-main/src/launch.ts), so `ListSessions` finds it. A later
  * launch's runbook opens while the page is up, and main then reloads it.
- * Agent access shows over either (agentAccess/).
+ * Agent access shows over either (agentAccess/). Each window command main
+ * sends, the window runs with `runWindowCommand` (`system/windowCommands.ts`).
  */
 import { Effect } from "effect"
 import { useEffect, useState } from "react"
-import type { DocumentView, EngineClient, SessionSummary, Settings } from "@runbooks/core/protocol"
+import type {
+  DocumentView,
+  EngineClient,
+  SessionSummary,
+  Settings,
+  WindowCommand,
+} from "@runbooks/core/protocol"
 import { AgentAccess } from "./agentAccess/agentAccess.tsx"
 import { agentAccessOf } from "./agentAccess/control.ts"
 import { FollowingContext, followingOf } from "./following.ts"
@@ -16,6 +23,7 @@ import { catchUnlessInterrupted, failureLines } from "./defect.ts"
 import { FindBar } from "./find/findBar.tsx"
 import { FIND_IGNORE } from "./find/matches.ts"
 import { Runbook } from "./runbook.tsx"
+import { followWindowCommands } from "./system/windowCommands.ts"
 import { Welcome } from "./welcome.tsx"
 
 type Shown =
@@ -55,7 +63,14 @@ export const ask = (engine: EngineClient): Effect.Effect<Shown> =>
     catchUnlessInterrupted((cause) => failed(NOT_SHOWN.failed(cause))),
   )
 
-export function App({ engine }: { readonly engine: EngineClient }) {
+export function App({
+  engine,
+  runWindowCommand,
+}: {
+  readonly engine: EngineClient
+  /** Runs a window command main sends: the command palette's lookup of its action. */
+  readonly runWindowCommand: (command: WindowCommand) => void
+}) {
   const [shown, setShown] = useState<Shown>({ _tag: "Asking" })
   const [agentAccess] = useState(() => agentAccessOf(engine))
   useEffect(() => {
@@ -64,6 +79,10 @@ export function App({ engine }: { readonly engine: EngineClient }) {
     )
     return () => fiber.interruptUnsafe()
   }, [engine])
+  useEffect(() => {
+    const fiber = Effect.runFork(followWindowCommands(engine, runWindowCommand))
+    return () => fiber.interruptUnsafe()
+  }, [engine, runWindowCommand])
   return (
     <div className="app">
       <header className="app-header" {...FIND_IGNORE}>
