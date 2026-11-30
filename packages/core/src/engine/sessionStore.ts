@@ -30,7 +30,14 @@ import { ContentHash, type RunbookDocument } from "../document/document.ts"
 import type { SessionDatabaseError } from "../errors/index.ts"
 import { SessionCipher } from "../services/SessionCipher.ts"
 import { type EventRow, SessionDatabase, type SessionRow } from "../services/SessionDatabase.ts"
-import { LogLine, type ResumeProblem, type Resumed, SessionId } from "./protocol.ts"
+import {
+  FileChange,
+  LIMITS,
+  LogLine,
+  type ResumeProblem,
+  type Resumed,
+  SessionId,
+} from "./protocol.ts"
 
 /**
  * The schema version of what this Runbooks saves. A later version adds to
@@ -43,6 +50,12 @@ export const MAX_SAVED_PAYLOAD_CHARS = 1_048_576
 export const MAX_SAVED_LOG_LINES = 500
 /** ...and at most this many characters, as today's app saves it. */
 export const MAX_SAVED_LOG_CHARS = 65_536
+/**
+ * The files a run touched are saved as the first of them whose paths come
+ * to at most this many characters, so a run that touched many still fits
+ * in a saved state (`MAX_SAVED_PAYLOAD_CHARS`).
+ */
+export const MAX_SAVED_FILES_CHARS = 131_072
 /**
  * The event sequences a session reserves when it opens. A later session of
  * its id starts where it ended, once its close is saved, and past the
@@ -92,6 +105,33 @@ export function savedLogOf(last: ReadonlyArray<LogLine>, total: number): SavedLo
   return { omitted: total - lines.length, lines: lines.reverse() }
 }
 
+/**
+ * The files a run touched (`BlockView.files`) as they are saved: the first
+ * whose paths come to at most `MAX_SAVED_FILES_CHARS` characters, and
+ * `filesTruncated` when the run touched more than that keeps, or than it
+ * listed. Both absent for a run that touched none.
+ */
+export const SavedFiles = Schema.Struct({
+  files: Schema.optionalKey(Schema.Array(FileChange).check(Schema.isMaxLength(LIMITS.maxRunFiles))),
+  filesTruncated: Schema.optionalKey(Schema.Literal(true)),
+})
+export type SavedFiles = typeof SavedFiles.Type
+
+/** What a run that listed `files`, and touched more when `truncated`, saves of them. */
+export function savedFilesOf(files: ReadonlyArray<FileChange>, truncated: boolean): SavedFiles {
+  const kept: FileChange[] = []
+  let chars = 0
+  for (const file of files) {
+    chars += file.path.length
+    if (chars > MAX_SAVED_FILES_CHARS) break
+    kept.push(file)
+  }
+  return {
+    ...(kept.length === 0 ? {} : { files: kept }),
+    ...(truncated || kept.length < files.length ? { filesTruncated: true as const } : {}),
+  }
+}
+
 export const SavedRun = Schema.Union([
   /** A form block, submitted. */
   Schema.TaggedStruct("Submitted", {}),
@@ -112,11 +152,13 @@ export const SavedRun = Schema.Union([
     log: SavedLog,
     /** What the run found (`BlockView.findings`), which a resumed session's view shows again. */
     findings: Schema.optionalKey(Schema.Json),
+    ...SavedFiles.fields,
   }),
   Schema.TaggedStruct("Failed", {
     error: TaskError,
     log: SavedLog,
     findings: Schema.optionalKey(Schema.Json),
+    ...SavedFiles.fields,
   }),
 ])
 export type SavedRun = typeof SavedRun.Type
