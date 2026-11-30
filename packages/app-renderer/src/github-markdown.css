@@ -18,9 +18,8 @@
       "Apple Color Emoji", "Segoe UI Emoji";
     --fgColor-accent: Highlight;
   }
-  /* Keyed off the app's `.dark` class (set on <html> by ThemeContext /
-     theme-init.js) instead of the OS `prefers-color-scheme`, so markdown
-     content tracks the in-app theme like the rest of the UI. */
+  /* Keyed off the app's `.dark` class on <html> (system/colorScheme.ts),
+     so markdown content tracks the app's theme like the rest of the UI. */
   html.dark .markdown-body,
   .markdown-body[data-theme="dark"] {
     /* dark */

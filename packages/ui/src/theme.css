@@ -5,8 +5,8 @@
  * classes too (`@source` below).
  *
  * Light by default. The `dark` class on <html> selects the dark tokens and the
- * `dark:` variant, as today's ThemeContext sets it. The rebuilt window does not
- * set it yet: it does not follow the `theme` setting.
+ * `dark:` variant, as today's ThemeContext sets it. The rebuilt window sets it
+ * while its color scheme is dark (packages/app-renderer/src/system/colorScheme.ts).
  */
 @import "tw-animate-css";
 @source "./";
