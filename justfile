@@ -343,6 +343,11 @@ test-runbooks: fetch-boilerplate
 gate-e2e-specs:
     mise x bun -- bun baseline/gate/e2eSpecs.ts
 
+# Check that no entry that runs blocks loads the fake credential provider
+# past a guard (baseline/gate/fakes.ts). Exits 1, naming each, while one does.
+gate-fakes:
+    mise x bun -- bun baseline/gate/fakes.ts
+
 # Count the lines the baseline gate's toy block adds outside its folder
 # (baseline/gate/toyBlock.ts). Exits 1 unless they are the registry's two.
 gate-toy-block-count:

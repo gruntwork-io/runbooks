@@ -364,6 +364,10 @@ jobs:
         if: ${{ !cancelled() }}
         run: just gate-toy-block-count
 
+      - name: No block runs against the fake credential provider
+        if: ${{ !cancelled() }}
+        run: just gate-fakes
+
   test-runbooks-app-token:
     name: Runbook Tests (GitHub App Token)
     needs: stack-tip
