@@ -32,7 +32,7 @@ import {
 } from "../test-utils/TestCredentialProviders.ts"
 import { testFileSystem } from "../test-utils/TestFileSystem.ts"
 import { testSettingsStore } from "../test-utils/TestSettingsFile.ts"
-import { makeTestBoilerplate } from "../test-utils/TestLayer.ts"
+import { makeTestBoilerplate, makeTestGitClient } from "../test-utils/TestLayer.ts"
 import { testSessionStore } from "../test-utils/TestSessionStore.ts"
 import { TOY_REGISTRY, ToyField, toyFormSpec } from "../test-utils/toyRegistry.ts"
 import { Engine } from "./engine.ts"
@@ -190,6 +190,7 @@ const withEngine = <A, E>(
       ),
       Effect.provide(testSettingsStore()),
       Effect.provide(makeTestBoilerplate()),
+      Effect.provide(makeTestGitClient()),
       Effect.provide(testSessionStore()),
       Effect.provide(
         Layer.mergeAll(

@@ -20,7 +20,7 @@ import { testCredentialProviders } from "@runbooks/core/test-utils/TestCredentia
 import { testFileSystem } from "@runbooks/core/test-utils/TestFileSystem"
 import { testSessionStore } from "@runbooks/core/test-utils/TestSessionStore"
 import { testSettingsStore } from "@runbooks/core/test-utils/TestSettingsFile"
-import { makeTestBoilerplate } from "@runbooks/core/test-utils/TestLayer"
+import { makeTestBoilerplate, makeTestGitClient } from "@runbooks/core/test-utils/TestLayer"
 import { TOY_REGISTRY } from "@runbooks/core/test-utils/toyRegistry"
 import { gitClone } from "./block.ts"
 import { FIELD } from "./fields.ts"
@@ -284,6 +284,7 @@ const withSession = <A>(
         Effect.provide(testCredentialProviders({}, [])),
         Effect.provide(testSettingsStore()),
         Effect.provide(makeTestBoilerplate()),
+        Effect.provide(makeTestGitClient()),
         Effect.provide(testSessionStore()),
         Effect.provide(Layer.merge(Layer.succeed(FileSystem, served), git.spawner)),
       ),

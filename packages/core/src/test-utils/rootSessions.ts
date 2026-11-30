@@ -12,9 +12,10 @@ import type { FieldValue } from "@runbooks/blocks-core/form"
 import { Engine } from "../engine/engine.ts"
 import { Caller, type SessionId } from "../engine/protocol.ts"
 import type { FileSystem } from "../services/FileSystem.ts"
+import type { GitClientShape } from "../services/GitClient.ts"
 import { testCredentialProviders } from "./TestCredentialProviders.ts"
 import { testSettingsStore } from "./TestSettingsFile.ts"
-import { makeTestBoilerplate } from "./TestLayer.ts"
+import { makeTestBoilerplate, makeTestGitClient } from "./TestLayer.ts"
 import { testSessionStore } from "./TestSessionStore.ts"
 import { TOY_REGISTRY, toyFormSpec } from "./toyRegistry.ts"
 
@@ -109,6 +110,8 @@ export const withRootsSession = <A, E>(
     readonly file: string
     readonly workingFolders: string
     readonly fileSystem: Layer.Layer<FileSystem>
+    /** What git says of a repository, where a test asks it. */
+    readonly git?: Partial<GitClientShape>
   },
   use: UseRootsSession<A, E>,
 ): Promise<A> => {
@@ -138,6 +141,7 @@ export const withRootsSession = <A, E>(
       Effect.provide(testCredentialProviders({}, [])),
       Effect.provide(testSettingsStore()),
       Effect.provide(makeTestBoilerplate()),
+      Effect.provide(makeTestGitClient(setup.git)),
       Effect.provide(testSessionStore()),
       Effect.provide(setup.fileSystem),
       Effect.provideService(Caller, { origin: "person" }),

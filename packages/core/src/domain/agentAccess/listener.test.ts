@@ -27,7 +27,7 @@ import {
 } from "../../engine/protocol.ts"
 import { testCredentialProviders } from "../../test-utils/TestCredentialProviders.ts"
 import { makeTestFileSystem } from "../../test-utils/TestFileSystem.ts"
-import { makeTestBoilerplate } from "../../test-utils/TestLayer.ts"
+import { makeTestBoilerplate, makeTestGitClient } from "../../test-utils/TestLayer.ts"
 import { testSessionStore } from "../../test-utils/TestSessionStore.ts"
 import { testSettingsStore } from "../../test-utils/TestSettingsFile.ts"
 import { TOY_REGISTRY } from "../../test-utils/toyRegistry.ts"
@@ -82,6 +82,7 @@ const servedWith = (settings: SettingsChange) =>
     ),
     Layer.provideMerge(testSettingsStore(settings)),
     Layer.provideMerge(makeTestBoilerplate()),
+    Layer.provideMerge(makeTestGitClient()),
     Layer.provide(testCredentialProviders({}, [])),
     Layer.provide(testSessionStore()),
     Layer.provide(makeTestFileSystem({ [RUNBOOK]: RUNBOOK_TEXT })),

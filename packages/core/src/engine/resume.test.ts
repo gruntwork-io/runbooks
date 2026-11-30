@@ -54,7 +54,7 @@ import {
 } from "../test-utils/TestSessionDatabase.ts"
 import { testSessionStore } from "../test-utils/TestSessionStore.ts"
 import { testSettingsStore } from "../test-utils/TestSettingsFile.ts"
-import { makeTestBoilerplate } from "../test-utils/TestLayer.ts"
+import { makeTestBoilerplate, makeTestGitClient } from "../test-utils/TestLayer.ts"
 import { TOY_REGISTRY } from "../test-utils/toyRegistry.ts"
 import { Engine } from "./engine.ts"
 import { Caller, type EventEnvelope, LIMITS } from "./protocol.ts"
@@ -204,6 +204,7 @@ const start = <A, E>(
       Effect.provide(testCredentialProviders(providers, calls)),
       Effect.provide(testSettingsStore()),
       Effect.provide(makeTestBoilerplate()),
+      Effect.provide(makeTestGitClient()),
       Effect.provide(testSessionStore({ database: on.database, cipher })),
       Effect.provide(on.fileSystem),
       Effect.provideService(Caller, { origin: "person" }),
@@ -701,6 +702,28 @@ describe("resuming a session", () => {
       Effect.map(open, (rb) => rb.view.shown),
     )
     expect(shown).toEqual([{ index: 1 }, { index: 2, hidden: true }, { index: 3 }, { index: 4 }])
+  })
+
+  it("brings back the repository a done run registered, which the Files panel lists again", async () => {
+    const on = machine('<Clone id="repo" url="https://example.com/acme/infra.git" />')
+    const before = await start(
+      on,
+      Effect.gen(function* () {
+        const rb = yield* open
+        yield* rb.trust
+        yield* rb.run("repo")
+        return yield* (yield* Engine).getRepositories({ session: rb.view.session })
+      }),
+    )
+    const resumed = await start(
+      on,
+      Effect.gen(function* () {
+        const rb = yield* open
+        return yield* (yield* Engine).getRepositories({ session: rb.view.session })
+      }),
+    )
+    expect(before).toEqual([{ block: blockId("repo"), folder: expect.stringMatching(/\/infra$/) }])
+    expect(resumed).toEqual(before)
   })
 
   it("saves a reset: the block comes back as it was before it ran", async () => {
