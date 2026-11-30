@@ -159,6 +159,17 @@ describe("GitHubHttpClient bounds", () => {
     expect(quoted.at(-1)).toBe(`199:${"x".repeat(lineChars - 4)} [4004 more characters]`)
   })
 
+  // A refused answer with no body has only its status line to say.
+  it("says a refused answer's status when it has no body, with or without its reason", async () => {
+    mockFetch(() => new Response(null, { status: 502, statusText: "Bad Gateway" }))
+    const named = await Effect.runPromise(Effect.flip(withClient(getRepo)))
+    expect(named).toMatchObject({ _tag: "GitHubApiError", status: 502, message: "502 Bad Gateway" })
+    // HTTP/2 has no reason phrase.
+    mockFetch(() => new Response(null, { status: 502 }))
+    const bare = await Effect.runPromise(Effect.flip(withClient(getRepo)))
+    expect(bare).toMatchObject({ _tag: "GitHubApiError", status: 502, message: "502" })
+  })
+
   it("reads a list whose pages hold FORGE_HTTP.maxListBytes, and no more", async () => {
     /** A page of `count` labels, `bytes` long. */
     const pageOf = (count: number, bytes: number) => {
