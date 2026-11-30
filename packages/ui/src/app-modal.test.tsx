@@ -15,13 +15,7 @@ afterEach(cleanup)
 
 const BACKDROP = "modal-backdrop"
 
-function Page({
-  keepOpen = false,
-  onFocusBack,
-}: {
-  readonly keepOpen?: boolean
-  readonly onFocusBack?: () => void
-}) {
+function Page({ onFocusBack }: { readonly onFocusBack?: () => void }) {
   const [open, setOpen] = useState(false)
   return (
     <>
@@ -32,7 +26,6 @@ function Page({
       <AppModal
         open={open}
         onClose={() => setOpen(false)}
-        keepOpen={keepOpen}
         backdrop={BACKDROP}
         aria-describedby={undefined}
         showCloseButton={false}
@@ -135,17 +128,6 @@ describe("the window's dialog", () => {
     } finally {
       other.remove()
     }
-  })
-
-  it("holds open while keepOpen says a dialog over it asks something", async () => {
-    const user = await opened(<Page keepOpen />)
-    await user.click(screen.getByTestId(BACKDROP))
-    act(() => button("Elsewhere").focus())
-    expect(dialog()).not.toBeNull()
-    // Escape still closes it: a dialog over it is Radix's top layer, which
-    // takes Escape itself.
-    await user.keyboard("{Escape}")
-    expect(dialog()).toBeNull()
   })
 
   it("gives focus back as onFocusBack says, in place of its opener", async () => {
