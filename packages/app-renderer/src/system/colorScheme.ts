@@ -46,10 +46,13 @@ export function applyTheme(
 
 /**
  * Draws `root` in the theme the settings name, and again after each
- * change, for as long as it runs. `drawn` is called once: after the first
- * theme the settings name is drawn, or, when the watch fails or ends
- * first, once `root` is drawn in the system theme, the setting's default.
- * When the watch fails or ends, the theme drawn last stays.
+ * change, for as long as it runs. Until they name one, a round trip to
+ * main, it draws the system theme, the setting's default, from its first
+ * step, which `Effect.runFork` runs at once: so the page's first paint,
+ * which can come before the settings do, is in the OS's colors. `drawn` is
+ * called once: after the first theme the settings name is drawn, or when
+ * the watch fails or ends first. When the watch fails or ends, the theme
+ * drawn last stays.
  */
 export const followTheme = (
   engine: EngineClient,
@@ -58,17 +61,22 @@ export const followTheme = (
   drawn: () => void = () => {},
 ): Effect.Effect<void> =>
   Effect.suspend(() => {
-    let stop: (() => void) | undefined
+    let stop = applyTheme(root, "system", dark)
+    let named = false
+    const said = () => {
+      if (named) return
+      named = true
+      drawn()
+    }
     const draw = (theme: Settings["theme"]) =>
       Effect.sync(() => {
-        const first = stop === undefined
-        stop?.()
+        stop()
         stop = applyTheme(root, theme, dark)
-        if (first) drawn()
+        said()
       })
     return Stream.runForEach(engine.WatchSettings(), ({ settings }) => draw(settings.theme)).pipe(
       catchUnlessInterrupted(() => Effect.void),
-      Effect.andThen(Effect.suspend(() => (stop === undefined ? draw("system") : Effect.void))),
-      Effect.onInterrupt(() => Effect.sync(() => stop?.())),
+      Effect.andThen(Effect.sync(said)),
+      Effect.onInterrupt(() => Effect.sync(() => stop())),
     )
   })
