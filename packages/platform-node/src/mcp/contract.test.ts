@@ -1,6 +1,11 @@
 import { describe, expect, expectTypeOf, it } from "bun:test"
 import { RpcSchema } from "effect/rpc"
-import { BASELINE_MCP_TOOLS, EngineProtocol, PERSON_ONLY } from "@runbooks/core/protocol"
+import {
+  AGENT_ACTIONS,
+  BASELINE_MCP_TOOLS,
+  EngineProtocol,
+  PERSON_ONLY,
+} from "@runbooks/core/protocol"
 import { type AgentCommand, TOOLS } from "./contract.ts"
 
 const snakeCase = (tag: string) => tag.replace(/(?<!^)([A-Z])/g, "_$1").toLowerCase()
@@ -27,5 +32,14 @@ describe("the MCP tools' contract", () => {
       expect(`${tag}: ${name}`).toBe(`${tag}: ${baseline.get(tag) ?? snakeCase(tag)}`)
     const names = Object.values(TOOLS).map(({ name }) => name)
     expect(new Set(names).size).toBe(names.length)
+  })
+
+  it("says a tool is not read only exactly when the window names its command as what an agent last did", () => {
+    // Each is a command an agent's tool sends.
+    const actions: ReadonlyArray<string> = AGENT_ACTIONS satisfies ReadonlyArray<AgentCommand>
+    const changing = Object.entries(TOOLS)
+      .filter(([, { hints }]) => !hints.readOnlyHint)
+      .map(([tag]) => tag)
+    expect([...actions].sort()).toEqual(changing.sort())
   })
 })

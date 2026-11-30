@@ -86,8 +86,8 @@ const withApp = (
       const { views } = options
       if (views !== undefined)
         yield* Effect.forkScoped(
-          Stream.runForEach(person.WatchAgentListener(), (view) =>
-            Effect.sync(() => views.push(view)),
+          Stream.runForEach(person.WatchAgentListener(), ({ listener }) =>
+            Effect.sync(() => views.push(listener)),
           ),
         )
       yield* serveAgentAccess({

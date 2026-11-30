@@ -3,7 +3,7 @@ import { Context, Effect, Exit, Fiber, Layer, Option, Queue, Scope, Stream } fro
 import { Engine } from "../../engine/engine.ts"
 import { EngineHandlers } from "../../engine/handlers.ts"
 import { makeInProcessClient } from "../../engine/inProcess.ts"
-import type { AgentListenerView } from "../../engine/protocol.ts"
+import type { AgentAccessState, AgentListenerView } from "../../engine/protocol.ts"
 import { testCredentialProviders } from "../../test-utils/TestCredentialProviders.ts"
 import { makeTestFileSystem } from "../../test-utils/TestFileSystem.ts"
 import { makeTestBoilerplate } from "../../test-utils/TestLayer.ts"
@@ -25,6 +25,9 @@ const CANNOT_LISTEN: AgentListenerView = {
   _tag: "CannotListen",
   reason: "listen EADDRINUSE: address already in use 127.0.0.1:47821",
 }
+
+/** Agent access with the listener at `listener`, and no agent acting. */
+const quiet = (listener: AgentListenerView): AgentAccessState => ({ listener, agent: null })
 
 /** The engine, served by `EngineHandlers` as an entry point serves it, with no listener of its own. */
 const served = EngineHandlers.pipe(
@@ -53,7 +56,7 @@ describe("the agent listener's store", () => {
       Effect.gen(function* () {
         const listener = yield* AgentListener
         const pull = yield* Stream.toPull(listener.watch)
-        const views: AgentListenerView[] = [...(yield* pull)]
+        const views: AgentAccessState[] = [...(yield* pull)]
         yield* listener.set(LISTENING)
         views.push(...(yield* pull))
         // Two changes before the watcher reads again: it gets the latest once.
@@ -65,7 +68,7 @@ describe("the agent listener's store", () => {
         return views
       }),
     )
-    expect(seen).toEqual([NOT_LISTENING, LISTENING, CANNOT_LISTEN])
+    expect(seen).toEqual([NOT_LISTENING, LISTENING, CANNOT_LISTEN].map(quiet))
   })
 
   it("ends each watch when the store closes, so a watcher does not wait forever", async () => {
@@ -81,7 +84,7 @@ describe("the agent listener's store", () => {
         return yield* Fiber.join(watcher).pipe(Effect.timeout("1 second"))
       }),
     )
-    expect(seen).toEqual([NOT_LISTENING])
+    expect(seen).toEqual([quiet(NOT_LISTENING)])
   })
 })
 
@@ -100,7 +103,7 @@ describe("following where agents reach the app through the engine", () => {
         return views
       }).pipe(Effect.provide(served)),
     )
-    expect(seen).toEqual([NOT_LISTENING, LISTENING, CANNOT_LISTEN])
+    expect(seen).toEqual([NOT_LISTENING, LISTENING, CANNOT_LISTEN].map(quiet))
   })
 
   it("is never listening on an engine with no listener, as the CLI's, and the watch stays open", async () => {
@@ -115,7 +118,7 @@ describe("following where agents reach the app through the engine", () => {
         }),
       ).pipe(Effect.provide(served)),
     )
-    expect(seen.first).toEqual(NOT_LISTENING)
+    expect(seen.first).toEqual(quiet(NOT_LISTENING))
     // Neither a second view nor the stream's end.
     expect(Option.isNone(seen.next)).toBe(true)
   })

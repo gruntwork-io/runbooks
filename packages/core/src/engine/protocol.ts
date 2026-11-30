@@ -1367,6 +1367,46 @@ export const AgentListenerView = Schema.Union([
 ])
 export type AgentListenerView = typeof AgentListenerView.Type
 
+/**
+ * The commands that change something, which the window names as what an
+ * agent last did (`AgentAction`): MCP's tools for them are the ones not
+ * read only (platform-node's contract test checks both). Named here, before
+ * the protocol they are in, so the protocol's type does not depend on itself.
+ */
+export const AGENT_ACTIONS = [
+  "OpenSession",
+  "CloseSession",
+  "SetValues",
+  "ConfirmValues",
+  "RunBlock",
+  "CancelBlock",
+  "ResetBlock",
+  "ActOnCredential",
+] as const
+
+/**
+ * What an agent last did that changes something, and the engine took: the
+ * command, and the block it named (null for one that names none). Nothing
+ * else the agent sent: not a path, a value or an action.
+ */
+export const AgentAction = Schema.Struct({
+  command: Schema.Literals(AGENT_ACTIONS),
+  block: Schema.NullOr(BlockId),
+})
+export type AgentAction = typeof AgentAction.Type
+
+/**
+ * Agent access as the app serves it: where agents reach it (`listener`),
+ * and `agent`, while an agent sent a command in the last two minutes, with
+ * what it last did (`lastAction`), null before it did anything. `agent` is
+ * null when none has sent one for two minutes.
+ */
+export const AgentAccessState = Schema.Struct({
+  listener: AgentListenerView,
+  agent: Schema.NullOr(Schema.Struct({ lastAction: Schema.NullOr(AgentAction) })),
+})
+export type AgentAccessState = typeof AgentAccessState.Type
+
 // ---------------------------------------------------------------------------
 // Faults
 // ---------------------------------------------------------------------------
@@ -1892,12 +1932,13 @@ export class WatchSettings extends Rpc.make("WatchSettings", {
 }) {}
 
 /**
- * Where agents reach the app now, then again after each change. A reader
- * that falls behind gets the latest, not each one. Ends when the engine
- * stops.
+ * Agent access now (`AgentAccessState`): where agents reach the app, and
+ * whether an agent is acting. Then again after each change, an agent's
+ * command among them, and when two minutes pass without one. A reader that
+ * falls behind gets the latest, not each one. Ends when the engine stops.
  */
 export class WatchAgentListener extends Rpc.make("WatchAgentListener", {
-  success: AgentListenerView,
+  success: AgentAccessState,
   stream: true,
 }) {}
 
