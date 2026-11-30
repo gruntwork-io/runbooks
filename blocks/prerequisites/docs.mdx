@@ -47,7 +47,7 @@ A [Check](/authoring/blocks/check/) can test anything, but you write the script,
 - `warnMessage` (string): message shown when only optional tools are missing or out of date. Default "The required tools are installed. Some optional ones are missing or out of date." Supports inline markdown.
 - `failMessage` (string): message shown when a required tool is missing or out of date. Default "Install or update the tools marked below, then check again." Supports inline markdown.
 - `runningMessage` (string): message shown while the check runs. Default "Checking the tools...". Supports inline markdown.
-- `envFrom` (string | string[]): ID of a block, or an array of IDs, whose variables the check runs with, such as a Command that installs a tool and writes its folder to `PATH` in `$RUNBOOK_ENV`. Later IDs override earlier ones. The block can't run until each one is done. See [Tools a runbook installs](#tools-a-runbook-installs).
+- `envFrom` (string | string[]): ID of a block, or an array of IDs, whose variables the check runs with, such as a Command that installs a tool and writes its folder to `PATH` in `$RUNBOOK_ENV`. Later IDs override earlier ones, so each ID may appear once. The block can't run until each one is done. See [Tools a runbook installs](#tools-a-runbook-installs).
 - `env` (object): environment variables the check runs with, by name, such as `env={{ PATH: "/opt/tools/bin:/usr/bin:/bin" }}`. Each value can read inputs and block outputs.
 - `inputsId` (string | string[]): ID of an [Inputs](/authoring/blocks/inputs/) block whose values `env` and the tool list's text can read.
 - `dependsOn` (string | string[]): ID of a block, or an array of IDs, that must be done before the check can run.

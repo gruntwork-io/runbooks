@@ -2452,6 +2452,29 @@ describe("a run that names the block in envFrom", () => {
     expect(callsOf("cloud").filter((method) => method === "env")).toHaveLength(2)
   })
 
+  it("never runs a block whose envFrom names the block twice, so no order is guessed", async () => {
+    await withCloud(
+      runbookOf(
+        pinned,
+        '<Run id="other" command="other" />',
+        '<Run id="deploy" command="deploy" envFrom={["cloud", "other", "cloud"]} />',
+      ),
+      { cloud: ready },
+      (rb) =>
+        Effect.gen(function* () {
+          yield* rb.until("cloud", "Ready")
+          yield* rb.run("other")
+          expect(yield* rb.status("deploy")).toEqual({ _tag: "Misconfigured" })
+          expect(yield* rb.submit("deploy")).toEqual({
+            _tag: "Refused",
+            reason: { _tag: "Misconfigured" },
+          })
+          expect(rb.inputOf("other")).toBeDefined()
+          expect(rb.inputOf("deploy")).toBeUndefined()
+        }),
+    )
+  })
+
   it("gives the same variables to a run that names the block in an *AuthId, as today's runbooks do", async () => {
     await withCloud(
       runbookOf(pinned, '<Run id="deploy" command="deploy" awsAuthId="cloud" />'),

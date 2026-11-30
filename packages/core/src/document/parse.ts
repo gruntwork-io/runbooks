@@ -1151,8 +1151,19 @@ class Parse {
       const value = decoded.success[key]
       if (value !== undefined) this.refer(index, key, capability, written.get(key), value, span)
     }
-    const envFrom = [...(decoded.success.envFrom ?? [])]
+    const listed = decoded.success.envFrom ?? []
+    const envFrom = [...new Set(listed)]
     const asWritten = new Map(idsAsWritten(written.get("envFrom")))
+    // A later source overrides an earlier one, so a repeat leaves which of its places counts unsaid.
+    const repeated = envFrom.filter((id) => listed.indexOf(id) !== listed.lastIndexOf(id))
+    if (repeated.length > 0) {
+      this.error(
+        "badProp",
+        `\`envFrom\` names ${andList(repeated.map((id) => `"${asWritten.get(id) ?? id}"`))} more than once. Name each block once, in the order the run reads them: a later one's variables override an earlier one's.`,
+        written.get("envFrom")?.span ?? span,
+        { block: where, prop: "envFrom", index, expected: "each block id once" },
+      )
+    }
     const read: Array<[string, Written]> = []
     for (const [key, prop] of aliases) {
       const named = prop.value
@@ -1181,10 +1192,7 @@ class Parse {
       ...(decoded.success.envFrom === undefined ? [] : ["envFrom"]),
       ...read.map(([key]) => key),
     ].map((key) => `\`${key}\``)
-    const inPlaceOf =
-      replaced.length > 1
-        ? `, in place of ${replaced.slice(0, -1).join(", ")} and ${replaced.at(-1)},`
-        : ""
+    const inPlaceOf = replaced.length > 1 ? `, in place of ${andList(replaced)},` : ""
     for (const [key, prop] of read) {
       this.warn(
         "deprecatedProp",
@@ -1341,6 +1349,10 @@ function namedBy(
   if (typeof entry !== "string") return { capability: entry.capability, ids: entry.ids(value) }
   return isReferenceValue(value) ? { capability: entry, ids: value } : undefined
 }
+
+/** "a", "a and b", "a, b and c". */
+const andList = (items: ReadonlyArray<string>): string =>
+  items.length > 1 ? `${items.slice(0, -1).join(", ")} and ${items.at(-1)}` : (items[0] ?? "")
 
 /** Each id a prop's strings are, by the id, as first written. */
 function idsAsWritten(at: Written | undefined): ReadonlyMap<BlockId, string> {
