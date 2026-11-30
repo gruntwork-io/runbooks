@@ -115,7 +115,7 @@ describe("marking the generated files", () => {
     ])
   })
 
-  it("marks no file whose change has no lines, nor one with no hash now or when reviewed", () => {
+  it("marks no file whose change has no lines, nor one with no hash now; one reviewed with none is modified once it has one", () => {
     const tooLarge = (path: string): GeneratedFile => ({
       path,
       size: 1_000_000,
@@ -127,8 +127,11 @@ describe("marking the generated files", () => {
     ).toEqual([
       ["a.txt", undefined],
       ["b.txt", undefined],
-      ["c.log", undefined],
+      // Too large when reviewed: what it was is not known, so it shows no lines.
+      ["c.log", { _tag: "Modified" }],
     ])
+    // Still too large: nothing to tell it by.
+    expect(marks(state, [tooLarge("c.log")])).toEqual([["c.log", undefined]])
   })
 
   it("forgets a file that is gone from a listing that holds them all, so it is added when it comes back", () => {
