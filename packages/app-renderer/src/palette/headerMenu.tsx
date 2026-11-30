@@ -31,12 +31,12 @@ import type { WindowCommands } from "./windowCommands.ts"
 export function HeaderMenu({ commands }: { readonly commands: WindowCommands }) {
   const open = useSyncExternalStore(commands.menu.subscribe, commands.menu.get)
   const settings = useSyncExternalStore(commands.settings.subscribe, commands.settings.get)
-  const navigation = useSyncExternalStore(commands.navigation.subscribe, commands.navigation.get)
+  const published = useSyncExternalStore(commands.published.subscribe, commands.published.get)
   // What an item runs, once the menu has closed: run sooner, what it opens
   // would lose the focus to the menu giving it back to its button.
   const afterClose = useRef<(() => void) | undefined>(undefined)
   const button = useRef<HTMLButtonElement>(null)
-  const now = { ...commands.now(), settings, navigation }
+  const now = { ...commands.now(), settings, ...published }
   const actions = commands
     .commands(now)
     .filter(

@@ -1,12 +1,12 @@
 /**
  * The window's commands for the page: whether the command palette and the
- * Header menu are open, the settings as the engine streams them, the open
- * runbook's places, and `run`, which runs a command by its id, as the
+ * Header menu are open, the settings as the engine streams them, what the
+ * shown runbook publishes (`Published`), and `run`, which runs a command by its id, as the
  * application menu does (View > Command Palette… runs "commandPalette").
  * The page makes one (`main.tsx`) and the window draws from it (`app.tsx`).
  */
 import { Effect } from "effect"
-import { createContext } from "react"
+import { createContext, useContext, useEffect } from "react"
 import type { EngineClient, Settings } from "@runbooks/core/protocol"
 import { catchUnlessInterrupted, defectText } from "../defect.ts"
 import { makeSessionRequests, type SessionRequests } from "../sessions/requests.ts"
@@ -17,8 +17,8 @@ import {
   type CommandSource,
   type CommandWindow,
   commandsOf,
-  type Navigation,
   type PaletteCommand,
+  type Published,
 } from "./commands.ts"
 
 export interface WindowCommands {
@@ -29,9 +29,10 @@ export interface WindowCommands {
   readonly menu: Store<boolean>
   readonly setMenu: (open: boolean) => void
   readonly settings: SettingsStore
-  /** The open runbook's places. Absent while none is open. */
-  readonly navigation: Store<Navigation | undefined>
-  readonly setNavigation: (navigation: Navigation | undefined) => void
+  /** What the shown runbook's parts publish now: nothing while none is open. */
+  readonly published: Store<Published>
+  /** Publishes `value` as the shown runbook's `key`, absent as none. */
+  readonly publish: <K extends keyof Published>(key: K, value: Published[K]) => void
   /** What the window's menus ask of its sessions, which reach no other window's. */
   readonly sessions: SessionRequests
   /** What the window has now, for its commands. */
@@ -58,7 +59,7 @@ export function makeWindowCommands(
   const palette = makeStore(false)
   const menu = makeStore(false)
   const settings = makeSettingsStore(undefined)
-  const navigation = makeStore<Navigation | undefined>(undefined)
+  const published = makeStore<Published>({ navigation: undefined })
   const sessions = makeSessionRequests()
   const now = (): CommandWindow => ({
     engine,
@@ -77,7 +78,7 @@ export function makeWindowCommands(
           ),
       )
     },
-    navigation: navigation.get(),
+    ...published.get(),
     setPalette: palette.set,
     togglePalette: () => palette.set(!palette.get()),
     openMenu: () => menu.set(true),
@@ -92,8 +93,8 @@ export function makeWindowCommands(
     menu,
     setMenu: menu.set,
     settings,
-    navigation,
-    setNavigation: navigation.set,
+    published,
+    publish: (key, value) => published.set({ ...published.get(), [key]: value }),
     sessions,
     now,
     commands,
@@ -110,5 +111,17 @@ export function makeWindowCommands(
   }
 }
 
-/** The window's commands. Without them, as in a test of the runbook alone, the runbook publishes no places. */
+/** The window's commands. Without them, as in a test of the runbook alone, the runbook publishes nothing. */
 export const WindowCommandsContext = createContext<WindowCommands | undefined>(undefined)
+
+/**
+ * Publishes `value` as the shown runbook's `key` to the window's commands,
+ * if there are any, while mounted, and takes it back as it unmounts.
+ */
+export function usePublished<K extends keyof Published>(key: K, value: Published[K]): void {
+  const commands = useContext(WindowCommandsContext)
+  useEffect(() => {
+    commands?.publish(key, value)
+  }, [commands, key, value])
+  useEffect(() => () => commands?.publish(key, undefined), [commands, key])
+}
