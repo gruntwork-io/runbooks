@@ -494,7 +494,8 @@ test("the divider between the runbook and the panel drags, keeps its place acros
   await app.close()
   ;({ app, page } = await open(launch))
   await showFiles(page)
-  expect(Math.abs((await dividerX(page)) - (defaultX + 120))).toBeLessThan(1)
+  // The saved width comes from the engine's settings after the page draws.
+  await expect.poll(async () => Math.abs((await dividerX(page)) - (defaultX + 120))).toBeLessThan(1)
 
   // The panel keeps at least 25rem (400px): the divider stops short of it.
   await drag(page, divider(page), WINDOW_WIDTH)
@@ -507,5 +508,5 @@ test("the divider between the runbook and the panel drags, keeps its place acros
   await app.close()
   ;({ app, page } = await open(launch))
   await showFiles(page)
-  expect(Math.abs((await dividerX(page)) - defaultX)).toBeLessThan(1)
+  await expect.poll(async () => Math.abs((await dividerX(page)) - defaultX)).toBeLessThan(1)
 })
