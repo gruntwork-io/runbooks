@@ -1676,15 +1676,28 @@ describe("Engine values", () => {
     )
   })
 
-  it("holds a form on an output another part of it reads, and not on one only its defaults read", async () => {
+  it("holds a form on an output its options read, a default's too, or another part of it reads, and not on one only its defaults, or a hidden field's options, read", async () => {
     const form = (id: string, fields: ReadonlyArray<string>) =>
       withFields(`<Form id="${id}">`, ["- name: x", "  type: string", ...fields])
     const runbook = [
       '<Run id="regions" command="lists" outputs={["names", "first", "note"]} />',
       form("defaults", ['  default: "{{ .outputs.regions.first }}-{{ .outputs.regions.names }}"']),
+      form("options", [
+        '  default: "{{ .outputs.regions.names }}"',
+        "- name: region",
+        "  type: enum",
+        "  optionsFrom: { block: regions, output: names }",
+      ]),
       form("described", [
         '  default: "{{ .outputs.regions.first }}"',
         '  description: "{{ .outputs.regions.note }}"',
+      ]),
+      form("hidden", [
+        "  default: aws",
+        "- name: region",
+        "  type: enum",
+        "  showWhen: { x: [azure] }",
+        "  optionsFrom: { block: regions, output: names }",
       ]),
       form("named", ["  required: true"]),
       withFields('<Form id="alias" inputsId="named">', [
@@ -1699,11 +1712,10 @@ describe("Engine values", () => {
       Effect.gen(function* () {
         const rb = yield* commandsFor(yield* open)
         yield* rb.trust
-        expect(yield* rb.status("defaults")).toEqual({ _tag: "Idle" })
-        expect(yield* rb.status("described")).toEqual({
-          _tag: "Blocked",
-          by: [waitingFor("regions")],
-        })
+        for (const id of ["defaults", "hidden"])
+          expect(yield* rb.status(id)).toEqual({ _tag: "Idle" })
+        for (const id of ["options", "described"])
+          expect(yield* rb.status(id)).toEqual({ _tag: "Blocked", by: [waitingFor("regions")] })
         // Reading a form's values is no output read: it waits for the form it reads, as before.
         expect(yield* rb.status("alias")).toEqual({
           _tag: "Blocked",
@@ -1842,6 +1854,59 @@ describe("Engine values", () => {
         yield* rb.run("deploy")
         yield* rb.wait("deploy")
         expect(seen).toEqual([{ Team: "", owner: "team-" }])
+      }),
+    )
+  })
+
+  it("takes a field's options from an output once its block runs, and its readers wait until then", async () => {
+    const lists: Script = () =>
+      Stream.make({ _tag: "Output", key: "names", value: '["us-east-1", "eu-west-1"]' })
+    const runbook = [
+      '<Run id="regions" command="lists" outputs={["names"]} />',
+      withFields('<Form id="config">', [
+        "- name: region",
+        "  type: enum",
+        "  optionsFrom: { block: regions, output: names }",
+        "  default: eu-west-1",
+      ]),
+      '<Run id="deploy" command="ok" inputsId="config" />',
+    ].join("\n\n")
+    await withEngine(
+      runbook,
+      { lists, ok },
+      Effect.gen(function* () {
+        const rb = yield* commandsFor(yield* open)
+        const recording = yield* rb.record
+        yield* rb.trust
+        const [waiting] = (yield* rb.fields("config")) ?? []
+        expect(waiting).not.toHaveProperty("options")
+        expect(waiting?.unresolved).toEqual([
+          "Waits for regions to run: the options are its output names.",
+        ])
+        expect(yield* rb.status("deploy")).toEqual({
+          _tag: "Blocked",
+          by: [waitingForValues("config")],
+        })
+        yield* rb.run("regions")
+        yield* rb.wait("regions")
+        const [listed] = (yield* rb.fields("config")) ?? []
+        expect(listed?.options).toEqual(["us-east-1", "eu-west-1"])
+        expect(listed?.unresolved).toEqual([])
+        expect(yield* rb.status("deploy")).toEqual({ _tag: "Idle" })
+        const set = yield* rb.set("config", { region: "mars" })
+        expect(set.errors).toEqual({ region: "Expected one of: us-east-1, eu-west-1." })
+        yield* rb.close
+        // The output moved the field's options with no change to the form: the log says so.
+        expect(
+          fieldsChangedOf(yield* Fiber.join(recording), "config").map(([field]) => [
+            field?.options,
+            field?.error,
+          ]),
+        ).toEqual([
+          [undefined, undefined],
+          [["us-east-1", "eu-west-1"], undefined],
+          [["us-east-1", "eu-west-1"], "Expected one of: us-east-1, eu-west-1."],
+        ])
       }),
     )
   })

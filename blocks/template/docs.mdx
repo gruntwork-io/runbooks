@@ -61,7 +61,7 @@ Each file reads the form's values by name, such as `{{ .VpcName }}`, and again u
 
 Other blocks read the template's form: a `<Command inputsId="vpc">` gets its values as it would an Inputs block's.
 
-The form's defaults can use other values, as an Inputs block's can: see [Defaults that use other values](/authoring/blocks/inputs/#defaults-that-use-other-values). The template gets what a default comes to, and the block waits for each block whose outputs the form's defaults use, even once a value is entered in place of such a default, as in earlier versions.
+The form's defaults can use other values, and its options can come from a block's output, as an Inputs block's can: see [Defaults that use other values](/authoring/blocks/inputs/#defaults-that-use-other-values). The template gets what a default comes to, and the block waits for each block whose outputs the form's defaults or options use, even once a value is entered in place of such a default, as in earlier versions.
 
 Every value is text. A value, or an output, that holds `{{ }}` is rendered as written, never as a template. A field holding its default as written gives what the default comes to, not the `{{ }}`.
 
