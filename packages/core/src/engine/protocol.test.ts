@@ -2108,8 +2108,13 @@ describe("engine protocol", () => {
       {},
     ] as const)
       expect(Schema.decodeUnknownSync(payload)(JSON.parse(JSON.stringify(asked)))).toEqual(asked)
-    // A folder is an absolute path, as a runbook's is.
+    // A folder is an absolute path, as a runbook's is, and is bounded, as the session saves it.
     expect(() => Schema.decodeUnknownSync(payload)({ launchedFrom: "infra" })).toThrow()
+    const longest = `/${"a".repeat(LIMITS.maxLaunchFolderLength - 1)}`
+    expect(Schema.decodeUnknownSync(payload)({ launchedFrom: longest })).toEqual({
+      launchedFrom: longest,
+    })
+    expect(() => Schema.decodeUnknownSync(payload)({ launchedFrom: `${longest}a` })).toThrow()
     const answered = Schema.toCodecJson(LaunchResult)
     const invalid: LaunchResult = {
       _tag: "Invalid",

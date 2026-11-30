@@ -212,6 +212,12 @@ export const LIMITS = {
   maxRepositoryEntries: 1000,
   /** The saved sessions `ListSavedSessions` gives at most: those used last. */
   maxSavedSessions: 200,
+  /**
+   * The characters of the folder a launch came from (`LaunchRunbook`'s
+   * `launchedFrom`), which the session saves: Linux's longest path, as a
+   * settings file's path is bounded. Main sends none for a longer one.
+   */
+  maxLaunchFolderLength: 4096,
 } as const
 
 const LogLimit = Schema.Int.check(
@@ -1935,11 +1941,14 @@ export class DeleteSavedSession extends Rpc.make("DeleteSavedSession", {
  *   agent has open is not the window's to take over (as `ResumeSession`'s
  *   `SessionOpen`), so its runbook opens as `OpenSession` opens it, in
  *   another session. `NothingToResume` when there is none to resume.
+ * - `launchedFrom` is at most `LIMITS.maxLaunchFolderLength` characters.
  */
 export class LaunchRunbook extends Rpc.make("LaunchRunbook", {
   payload: {
     path: Schema.optionalKey(AbsolutePath),
-    launchedFrom: Schema.optionalKey(AbsolutePath),
+    launchedFrom: Schema.optionalKey(
+      AbsolutePath.check(Schema.isMaxLength(LIMITS.maxLaunchFolderLength)),
+    ),
     watch: Schema.optionalKey(WatchMode),
   },
   success: LaunchResult,
