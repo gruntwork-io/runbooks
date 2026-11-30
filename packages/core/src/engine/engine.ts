@@ -5,7 +5,7 @@
  * imports the blocks.
  */
 import path from "node:path"
-import { Clock, Context, DateTime, Effect, Layer, Option, Schema, Scope, Stream } from "effect"
+import { Clock, Context, DateTime, Effect, Layer, Option, Ref, Schema, Scope, Stream } from "effect"
 import type { Rpc } from "effect/rpc"
 import {
   type BlockId,
@@ -72,6 +72,12 @@ import {
   readRepositoryInfo,
 } from "../domain/files/repositoryFiles.ts"
 import { readGeneratedFiles } from "../domain/files/generated.ts"
+import {
+  emptyReview,
+  markGenerated,
+  type ReviewState,
+  reviewFiles,
+} from "../domain/files/review.ts"
 import { listFolders } from "./folders.ts"
 import { resolvePaths, sessionRoots } from "./roots.ts"
 import { copyGenerated, makeRunFiles, readRunFiles } from "./runFiles.ts"
@@ -363,6 +369,19 @@ export class Engine extends Context.Service<Engine, EngineShape>()("@runbooks/co
         const openers = new Map<SessionId, Origin>()
         /** Saved sessions an open is resuming now, so a second open at once starts a new one. */
         const resuming = new Set<SessionId>()
+        /**
+         * What the person reviewed of each open session's generated files,
+         * and what the engine last gave of them (review.ts): from its first
+         * read, until it closes.
+         */
+        const reviews = new Map<SessionId, Ref.Ref<ReviewState>>()
+        const reviewOf = (session: SessionId) => {
+          const found = reviews.get(session)
+          if (found !== undefined) return found
+          const made = Ref.makeUnsafe(emptyReview)
+          reviews.set(session, made)
+          return made
+        }
 
         const lookup = (session: SessionId): Effect.Effect<Session, UnknownSession> => {
           const found = sessions.get(session)
@@ -581,6 +600,7 @@ export class Engine extends Context.Service<Engine, EngineShape>()("@runbooks/co
                 if (found.closing()) {
                   sessions.delete(session)
                   openers.delete(session)
+                  reviews.delete(session)
                 }
               }),
             )
@@ -642,12 +662,17 @@ export class Engine extends Context.Service<Engine, EngineShape>()("@runbooks/co
             yield* personOnly("GetGeneratedFiles")
             const found = yield* lookup(session)
             const { generated } = sessionRoots(found.summary().path, workingFolders, found.id)
-            return yield* Effect.provideContext(readGeneratedFiles(generated), fileSystem)
+            const read = yield* Effect.provideContext(readGeneratedFiles(generated), fileSystem)
+            return yield* Ref.modify(reviewOf(found.id), (state) => {
+              const marked = markGenerated(state, read)
+              return [marked.generated, marked.state] as const
+            })
           }),
 
-          reviewGeneratedFiles: Effect.fn("Engine.reviewGeneratedFiles")(function* ({ session }) {
+          reviewGeneratedFiles: Effect.fn("Engine.reviewGeneratedFiles")(function* (request) {
             yield* personOnly("ReviewGeneratedFiles")
-            yield* lookup(session)
+            const found = yield* lookup(request.session)
+            yield* Ref.update(reviewOf(found.id), (state) => reviewFiles(state, request.files))
           }),
 
           getRepositories: Effect.fn("Engine.getRepositories")(function* ({ session }) {

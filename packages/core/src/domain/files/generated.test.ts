@@ -1,10 +1,10 @@
 import { describe, expect, it } from "bun:test"
 import { Effect, Layer, Schema, Stream } from "effect"
 import { FileReadError } from "../../errors/index.ts"
-import { GeneratedFiles, LIMITS } from "../../engine/protocol.ts"
+import { type GeneratedFile, GeneratedFiles, LIMITS } from "../../engine/protocol.ts"
 import { FileSystem, type FileSystemShape } from "../../services/FileSystem.ts"
 import { testFileSystem } from "../../test-utils/TestFileSystem.ts"
-import { GENERATED_WALK_LIMIT, readGeneratedFiles } from "./generated.ts"
+import { GENERATED_WALK_LIMIT, hashOf, readGeneratedFiles } from "./generated.ts"
 
 const FOLDER = "/work/s1/generated"
 
@@ -38,19 +38,23 @@ describe("reading the generated folder", () => {
       "vpc/variables.tf": "",
       "Zeta.txt": "z",
     })
+    const text = (path: string, size: number, of: string): GeneratedFile => ({
+      path,
+      size,
+      content: { _tag: "Text", text: of },
+      hash: hashOf(of),
+    })
     expect(generated).toEqual({
       folder: FOLDER,
       files: [
-        { path: "README.md", size: 6, content: { _tag: "Text", text: "# VPC\n" } },
-        { path: "Zeta.txt", size: 1, content: { _tag: "Text", text: "z" } },
-        {
-          path: "vpc/main.tf",
-          size: 29,
-          content: { _tag: "Text", text: 'resource "aws_vpc" "main" {}\n' },
-        },
-        { path: "vpc/variables.tf", size: 0, content: { _tag: "Text", text: "" } },
+        text("README.md", 6, "# VPC\n"),
+        text("Zeta.txt", 1, "z"),
+        text("vpc/main.tf", 29, 'resource "aws_vpc" "main" {}\n'),
+        text("vpc/variables.tf", 0, ""),
       ],
     })
+    // The SHA-256 of the text, in lowercase hex.
+    expect(hashOf("z")).toBe("594e519ae499312b29433b7dd8a97ff068defcba9755b6d5d00e84c524d67b06")
     // What the engine gives, the protocol takes.
     expect(Schema.decodeUnknownSync(GeneratedFiles)(generated)).toEqual(generated)
   })
@@ -71,10 +75,23 @@ describe("reading the generated folder", () => {
       "big.log": large,
       "max.log": largest,
     })
+    // A file read has its hash, binary or not; one too large to read has none.
     expect(generated.files).toEqual([
       { path: "big.log", size: large.length, content: { _tag: "TooLarge" } },
-      { path: "logo.png", size: 6, content: { _tag: "Binary" } },
-      { path: "max.log", size: largest.length, content: { _tag: "Text", text: largest } },
+      {
+        path: "logo.png",
+        size: 6,
+        content: { _tag: "Binary" },
+        hash: hashOf(
+          new TextDecoder().decode(new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x00, 0x1a])),
+        ),
+      },
+      {
+        path: "max.log",
+        size: largest.length,
+        content: { _tag: "Text", text: largest },
+        hash: hashOf(largest),
+      },
     ])
   })
 
@@ -154,6 +171,8 @@ describe("reading the generated folder", () => {
       ["c-over.txt", "Skipped"],
       ["d-fits.txt", "Text"],
     ])
+    // Left out of the answer, but read: it has its hash.
+    expect(generated.files[filling]?.hash).toBe(hashOf("zz"))
     expect(Schema.decodeUnknownSync(GeneratedFiles)(generated).files).toHaveLength(filling + 2)
   })
 
@@ -164,10 +183,11 @@ describe("reading the generated folder", () => {
           ? Effect.fail(new FileReadError({ path, cause: "permission denied" }))
           : fs.readFileUpTo(path.endsWith("/gone.txt") ? `${path}.removed` : path, maxBytes),
     }))
-    expect(generated.files.map(({ path, content }) => [path, content])).toEqual([
-      ["a.txt", { _tag: "Text", text: "a" }],
-      ["gone.txt", { _tag: "Unreadable", reason: "It is no longer there." }],
-      ["locked.txt", { _tag: "Unreadable", reason: "It could not be read." }],
+    // One not read has no hash.
+    expect(generated.files.map(({ path, content, hash }) => [path, content, hash])).toEqual([
+      ["a.txt", { _tag: "Text", text: "a" }, hashOf("a")],
+      ["gone.txt", { _tag: "Unreadable", reason: "It is no longer there." }, undefined],
+      ["locked.txt", { _tag: "Unreadable", reason: "It could not be read." }, undefined],
     ])
   })
 
@@ -182,9 +202,9 @@ describe("reading the generated folder", () => {
           ? Effect.die("read a file outside")
           : fs.readFileUpTo(path, maxBytes),
     }))
-    expect(generated.files.map(({ content }) => content)).toEqual([
-      { _tag: "Text", text: "a" },
-      { _tag: "Unreadable", reason: "It leads outside the generated folder." },
+    expect(generated.files.map(({ content, hash }) => [content, hash])).toEqual([
+      [{ _tag: "Text", text: "a" }, hashOf("a")],
+      [{ _tag: "Unreadable", reason: "It leads outside the generated folder." }, undefined],
     ])
   })
 

@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from "bun:test"
+import { createHash } from "node:crypto"
 import * as nodeFs from "node:fs"
 import * as os from "node:os"
 import * as nodePath from "node:path"
@@ -34,6 +35,9 @@ afterEach(() => {
   nodeFs.rmSync(root, { recursive: true, force: true })
 })
 
+/** SHA-256 in hex of `text`, as UTF-8: the hash a file read as `text` has. */
+const sha256 = (text: string) => createHash("sha256").update(text, "utf8").digest("hex")
+
 const read = (folder: string) =>
   Effect.runPromise(readGeneratedFiles(folder).pipe(Effect.provide(NodeFileSystemLive)))
 
@@ -43,8 +47,14 @@ describe("reading the generated folder on disk", () => {
     expect(generated).toEqual({
       folder: at("generated"),
       files: [
-        { path: "main.tf", size: 12, content: { _tag: "Text", text: "resource {}\n" } },
-        { path: "vpc/vpc.tf", size: 3, content: { _tag: "Binary" } },
+        {
+          path: "main.tf",
+          size: 12,
+          content: { _tag: "Text", text: "resource {}\n" },
+          hash: sha256("resource {}\n"),
+        },
+        // A binary file's hash is of what was read of it, as text.
+        { path: "vpc/vpc.tf", size: 3, content: { _tag: "Binary" }, hash: sha256("v\0p") },
       ],
     })
     expect(JSON.stringify(generated)).not.toContain("secret")
