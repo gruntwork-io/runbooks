@@ -67,7 +67,7 @@ interface Main {
   generated?: unknown
   /** What `GetRepositories` answers: by default, none. */
   repositories?: unknown
-  /** What `GetRepositoryChanges` answers. */
+  /** What `GetRepositoryChanges` answers, or gives for the block it names. */
   changes?: unknown
   /** What `GetRepositoryInfo` answers, given its block: by default, `main` with no origin. */
   info?: (block: string) => unknown
@@ -86,7 +86,10 @@ const shown = async (given: Main = {}) => {
   const main = fakeMain((tag, payload) => {
     if (tag === "GetGeneratedFiles") return given.generated ?? { folder: FOLDER, files: [] }
     if (tag === "GetRepositories") return given.repositories ?? []
-    if (tag === "GetRepositoryChanges") return given.changes
+    if (tag === "GetRepositoryChanges")
+      return typeof given.changes === "function"
+        ? (given.changes as (block: string) => unknown)((payload as { block: string }).block)
+        : given.changes
     if (tag === "GetRepositoryFolder") {
       const { path } = payload as { path?: string }
       return given.folder?.(path) ?? { folder: "/work/3fa85f64/infra", entries: [] }
@@ -576,6 +579,95 @@ describe("the Files panel's repository", () => {
     ran(live)
     await screen.findByText("1 changed file")
     expect(pressed("Repository")).toBe("true")
+    expect(pressed("Changed files 1")).toBe("true")
+  })
+
+  it("shows what the repository has checked out above its folder: its name, linked to its page, its branch and commit", async () => {
+    await shown({
+      repositories: [INFRA],
+      changes: changed([]),
+      info: () => ({
+        folder: INFRA.folder,
+        ref: "main",
+        refType: "branch",
+        commit: "4b825dc642cb6eb9a060e54bf8d69288fbee4904",
+        remoteUrl: "https://github.com/acme/infra.git",
+      }),
+    })
+    const link = await screen.findByRole("link", { name: "acme/infra" })
+    expect(link.getAttribute("href")).toBe("https://github.com/acme/infra")
+    expect(link.getAttribute("target")).toBe("_blank")
+    const line = link.closest("p")
+    expect(line?.textContent).toBe("acme/inframain4b825dc")
+    expect(within(line as HTMLElement).getByRole("img", { name: "Branch" })).toBeDefined()
+    expect(screen.queryByRole("combobox")).toBeNull()
+  })
+
+  it("says a tag, or the commit when detached, and why it can't say", async () => {
+    const checkout: { value: unknown } = {
+      value: { folder: INFRA.folder, ref: "v1.0.0", refType: "tag", commit: "4b825dc642cb" },
+    }
+    const given: Main = { repositories: [INFRA], changes: changed([]), info: () => checkout.value }
+    const { live } = await shown(given)
+    const tag = await screen.findByRole("img", { name: "Tag" })
+    expect(tag.closest("p")?.textContent).toBe("infrav1.0.04b825dc")
+
+    checkout.value = {
+      folder: INFRA.folder,
+      ref: "HEAD",
+      refType: "detached",
+      commit: "4b825dc642cb",
+    }
+    ran(live)
+    const detached = await screen.findByRole("img", { name: "Detached at" })
+    // No commit twice.
+    expect(detached.closest("p")?.textContent).toBe("infra4b825dc")
+
+    checkout.value = fails({
+      _tag: "RepositoryUnreadable",
+      folder: INFRA.folder,
+      message: `git could not say what ${INFRA.folder} has checked out.`,
+    })
+    ran(live, { _tag: "Running" })
+    await screen.findByText(`git could not say what ${INFRA.folder} has checked out.`)
+    expect(screen.getByTitle(INFRA.folder).textContent).toBe("./infra")
+  })
+
+  it("shows another of two or more repositories as the person picks it in a dropdown", async () => {
+    const MODULES = { block: "modules", folder: "/work/3fa85f64/modules" }
+    const { main } = await shown({
+      repositories: [INFRA, MODULES],
+      changes: (block: string) => (block === "repo" ? changed([]) : changed(["vpc.tf"])),
+      info: (block) => ({
+        folder: block === "repo" ? INFRA.folder : MODULES.folder,
+        ref: "main",
+        refType: "branch",
+        remoteUrl: `git@github.com:acme/${block === "repo" ? "infra" : "modules"}.git`,
+      }),
+    })
+    const choice = await screen.findByRole("combobox", { name: "Repository shown" })
+    await screen.findByRole("option", { name: "acme/modules (main) in ./modules" })
+    expect(
+      within(choice)
+        .getAllByRole("option")
+        .map((option) => option.textContent),
+    ).toEqual(["acme/infra (main) in ./infra", "acme/modules (main) in ./modules"])
+    expect((choice as HTMLSelectElement).value).toBe("repo")
+    // The dropdown says what each has checked out: no line of its own.
+    expect(screen.queryByRole("img", { name: "Branch" })).toBeNull()
+    expect(screen.getByTitle(INFRA.folder).textContent).toBe("./infra")
+
+    await userEvent.selectOptions(choice, "modules")
+    await screen.findByText("1 changed file")
+    expect(screen.getByTitle(MODULES.folder).textContent).toBe("./modules")
+    expect((choice as HTMLSelectElement).value).toBe("modules")
+    const asked = (command: string) =>
+      main.asked
+        .filter(({ tag }) => tag === command)
+        .map(({ payload }) => (payload as { block: string }).block)
+    expect(asked("GetRepositoryChanges")).toContain("modules")
+    // Its own files listed, and its changes shown as they appear, as for the first repository.
+    expect(asked("GetRepositoryFolder")).toEqual(["repo", "modules"])
     expect(pressed("Changed files 1")).toBe("true")
   })
 
