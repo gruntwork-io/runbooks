@@ -16,22 +16,15 @@
  * - Neither shows the token. The HTTP configuration names the headers file,
  *   which a client's `headersHelper` reads, where today's dialog gave a
  *   command with the token in it.
- * - The dialog is not modal to Radix: a modal one locks the page's scroll
- *   with a `<style>` element, which the CSP refuses, as the form's popover
- *   says (formView.tsx). A backdrop dims the page as today's does, and a
- *   click on it, Escape, the dialog's X or focus leaving it closes it. So
- *   it says it is modal (`aria-modal`), which Radix sets on neither kind.
+ * - The dialog is the window's kind (`@runbooks/ui/app-modal`): a backdrop
+ *   dims the page as today's does, and a click on it, Escape, the dialog's
+ *   X or focus leaving it closes it.
  */
 import { Bot, X } from "lucide-react"
 import { useEffect, useSyncExternalStore } from "react"
 import type { AgentAction, AgentListenerView } from "@runbooks/core/protocol"
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogHeader,
-  DialogTitle,
-} from "@runbooks/ui/dialog"
+import { AppModal } from "@runbooks/ui/app-modal"
+import { DialogDescription, DialogHeader, DialogTitle } from "@runbooks/ui/dialog"
 import { FIND_IGNORE } from "../find/matches.ts"
 import type { AgentAccessControl, AgentAccessView } from "./control.ts"
 
@@ -44,13 +37,6 @@ export function AgentAccess({ control }: { readonly control: AgentAccessControl 
   return (
     <>
       {view.settings?.agentAccess === true ? <Indicator view={view} control={control} /> : null}
-      {view.open ? (
-        <div
-          aria-hidden
-          data-testid="agent-access-backdrop"
-          className="fixed inset-0 z-50 bg-black/50"
-        />
-      ) : null}
       <AgentAccessDialog view={view} control={control} />
     </>
   )
@@ -144,66 +130,62 @@ function approvalSentence(confirmAgentRuns: boolean | undefined): string {
 function AgentAccessDialog({ view, control }: Shown) {
   const off = view.changing || view.settings === undefined
   return (
-    <Dialog
-      modal={false}
+    <AppModal
       open={view.open}
-      onOpenChange={(open) => (open ? control.open() : control.close())}
+      onClose={() => control.close()}
+      backdrop="agent-access-backdrop"
+      {...FIND_IGNORE}
+      // One column that can shrink below its content, so long commands wrap
+      // inside their boxes instead of widening the dialog past its edge.
+      className="grid-cols-[minmax(0,1fr)] sm:max-w-2xl"
+      data-testid="agent-access-dialog"
     >
-      {/* One column that can shrink below its content, so long commands wrap
-          inside their boxes instead of widening the dialog past its edge */}
-      <DialogContent
-        aria-modal="true"
-        {...FIND_IGNORE}
-        className="grid-cols-[minmax(0,1fr)] sm:max-w-2xl"
-        data-testid="agent-access-dialog"
-      >
-        <DialogHeader className="min-w-0 pr-6">
-          <DialogTitle>AI Agent Access</DialogTitle>
-          <DialogDescription>
-            Let an AI agent such as Claude Code read and run the runbooks open in this window over
-            the Model Context Protocol. Everything it does shows in the window.
-            {approvalSentence(view.settings?.confirmAgentRuns)} The agent runs blocks with your
-            credentials, so turn this on only for agents you trust.
-          </DialogDescription>
-        </DialogHeader>
+      <DialogHeader className="min-w-0 pr-6">
+        <DialogTitle>AI Agent Access</DialogTitle>
+        <DialogDescription>
+          Let an AI agent such as Claude Code read and run the runbooks open in this window over the
+          Model Context Protocol. Everything it does shows in the window.
+          {approvalSentence(view.settings?.confirmAgentRuns)} The agent runs blocks with your
+          credentials, so turn this on only for agents you trust.
+        </DialogDescription>
+      </DialogHeader>
 
-        <div className="min-w-0 space-y-4 text-sm" data-testid="agent-access">
-          <label className="flex items-start gap-2">
-            <input
-              type="checkbox"
-              data-testid="agent-access-enabled"
-              className="mt-1"
-              checked={view.settings?.agentAccess ?? false}
-              disabled={off}
-              onChange={(event) => control.change({ agentAccess: event.target.checked })}
-            />
-            <span>
-              <strong>Allow AI agents to connect</strong>
-              <br />
-              <span className="text-muted-foreground">
-                Serves MCP on 127.0.0.1 only, with a token that changes every time Runbooks starts.
-              </span>
+      <div className="min-w-0 space-y-4 text-sm" data-testid="agent-access">
+        <label className="flex items-start gap-2">
+          <input
+            type="checkbox"
+            data-testid="agent-access-enabled"
+            className="mt-1"
+            checked={view.settings?.agentAccess ?? false}
+            disabled={off}
+            onChange={(event) => control.change({ agentAccess: event.target.checked })}
+          />
+          <span>
+            <strong>Allow AI agents to connect</strong>
+            <br />
+            <span className="text-muted-foreground">
+              Serves MCP on 127.0.0.1 only, with a token that changes every time Runbooks starts.
             </span>
-          </label>
-          <label className="flex items-start gap-2">
-            <input
-              type="checkbox"
-              data-testid="agent-access-confirm"
-              className="mt-1"
-              checked={view.settings?.confirmAgentRuns ?? true}
-              disabled={off}
-              onChange={(event) => control.change({ confirmAgentRuns: event.target.checked })}
-            />
-            <span>
-              <strong>Ask me before an agent runs a block or uses a login</strong>
-            </span>
-          </label>
+          </span>
+        </label>
+        <label className="flex items-start gap-2">
+          <input
+            type="checkbox"
+            data-testid="agent-access-confirm"
+            className="mt-1"
+            checked={view.settings?.confirmAgentRuns ?? true}
+            disabled={off}
+            onChange={(event) => control.change({ confirmAgentRuns: event.target.checked })}
+          />
+          <span>
+            <strong>Ask me before an agent runs a block or uses a login</strong>
+          </span>
+        </label>
 
-          {view.said === undefined ? null : <p className="text-destructive">{view.said}</p>}
-          {view.settings?.agentAccess === true ? <Reached listener={view.listener} /> : null}
-        </div>
-      </DialogContent>
-    </Dialog>
+        {view.said === undefined ? null : <p className="text-destructive">{view.said}</p>}
+        {view.settings?.agentAccess === true ? <Reached listener={view.listener} /> : null}
+      </div>
+    </AppModal>
   )
 }
 

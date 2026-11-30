@@ -9,6 +9,7 @@
     { "path": "./blocks/core" },
     { "path": "./blocks" },
     { "path": "./packages/ui" },
+    { "path": "./packages/ui/tsconfig.test.json" },
     { "path": "./packages/core" },
     { "path": "./packages/platform-node" },
     { "path": "./packages/cli" },
