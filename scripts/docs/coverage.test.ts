@@ -40,71 +40,49 @@ const TABLE = (() => {
 const pageHolding = (table: string) =>
   `# Deploy\n\nWrite \`<Ship>\` to deploy with ship.sh.\n\n## Props\n\n${table}\n\n## Testing\n`
 
-const NONE: ReadonlySet<string> = new Set()
-
 describe("docsProblems", () => {
   it("finds none when each block has a page holding its table, and each alias is named on its block's page", () => {
-    expect(docsProblems({ Deploy: deploy, Ship: ship }, () => pageHolding(TABLE), NONE)).toEqual([])
+    expect(docsProblems({ Deploy: deploy, Ship: ship }, () => pageHolding(TABLE))).toEqual([])
   })
 
   it("names a block with no page", () => {
-    expect(docsProblems({ Deploy: deploy }, () => undefined, NONE)).toEqual([
+    expect(docsProblems({ Deploy: deploy }, () => undefined)).toEqual([
       { kind: "noPage", tag: "Deploy", page: "deploy/docs.mdx" },
     ])
   })
 
   it("names a page whose table is not the one the schema gives, as when a description changed", () => {
     const stale = TABLE.replace("The script it runs.", "The script.")
-    expect(docsProblems({ Deploy: deploy }, () => pageHolding(stale), NONE)).toEqual([
+    expect(docsProblems({ Deploy: deploy }, () => pageHolding(stale))).toEqual([
       { kind: "staleTable", tag: "Deploy", page: "deploy/docs.mdx" },
     ])
   })
 
   it("names a page with no table, or its markers out of order", () => {
     const [start, end] = [TABLE.split("\n")[0]!, TABLE.split("\n").at(-1)!]
-    expect(docsProblems({ Deploy: deploy }, () => pageHolding(""), NONE)).toEqual([
+    expect(docsProblems({ Deploy: deploy }, () => pageHolding(""))).toEqual([
       { kind: "noTable", tag: "Deploy", page: "deploy/docs.mdx" },
     ])
-    expect(docsProblems({ Deploy: deploy }, () => pageHolding(`${end}\n${start}`), NONE)).toEqual([
+    expect(docsProblems({ Deploy: deploy }, () => pageHolding(`${end}\n${start}`))).toEqual([
       { kind: "malformedTable", tag: "Deploy", page: "deploy/docs.mdx" },
     ])
   })
 
   it("names an alias its block's page doesn't name", () => {
-    expect(
-      docsProblems({ Deploy: deploy, Ship: ship }, () => `# Deploy\n\n${TABLE}\n`, NONE),
-    ).toEqual([{ kind: "aliasNotNamed", tag: "Ship", page: "deploy/docs.mdx" }])
-  })
-
-  it("passes over the table of a block not yet generated, until its page has one, and names an exemption no tag has", () => {
-    const exempt = new Set(["Deploy", "Gone"])
-    expect(docsProblems({ Deploy: deploy }, () => pageHolding(""), exempt)).toEqual([
-      { kind: "unknownExemption", tag: "Gone" },
-    ])
-    expect(docsProblems({ Deploy: deploy }, () => pageHolding(TABLE), new Set(["Deploy"]))).toEqual(
-      [{ kind: "exemptButGenerated", tag: "Deploy", page: "deploy/docs.mdx" }],
-    )
-    expect(docsProblems({ Deploy: deploy }, () => undefined, new Set(["Deploy"]))).toEqual([
-      { kind: "noPage", tag: "Deploy", page: "deploy/docs.mdx" },
+    expect(docsProblems({ Deploy: deploy, Ship: ship }, () => `# Deploy\n\n${TABLE}\n`)).toEqual([
+      { kind: "aliasNotNamed", tag: "Ship", page: "deploy/docs.mdx" },
     ])
   })
 
   it("names the props the generator refuses, for a block whose page has a table", () => {
     const bare = defineTask({ ...deploy, props: Schema.Struct({ script: Schema.String }) })
-    expect(docsProblems({ Deploy: bare }, () => pageHolding(TABLE), NONE)).toEqual([
+    expect(docsProblems({ Deploy: bare }, () => pageHolding(TABLE))).toEqual([
       { kind: "props", problem: { kind: "noDescription", tag: "Deploy", prop: "script" } },
     ])
   })
 })
 
 const BLOCKS = path.join(import.meta.dir, "..", "..", "blocks")
-
-/**
- * The tags whose pages still have the hand-written props list, not the
- * generated table. Only shrinks: a tag whose page gets its table must leave
- * it (`exemptButGenerated`), and a new block's page needs its table.
- */
-const NOT_YET_GENERATED: ReadonlySet<string> = new Set([])
 
 /** A page's text under blocks/, or undefined when there is none. */
 const read = (at: string) => {
@@ -114,7 +92,7 @@ const read = (at: string) => {
 
 describe("the docs of every block in the registry", () => {
   it("are a page per block, holding the props table its schema gives, which names the block's aliases", () => {
-    expect(docsProblems(registry, read, NOT_YET_GENERATED).map(docsMessage)).toEqual([])
+    expect(docsProblems(registry, read).map(docsMessage)).toEqual([])
   })
 
   // The loop reaches every block: without its page, or with its table
@@ -125,23 +103,18 @@ describe("the docs of every block in the registry", () => {
 
   it("finds each block's page missing", () => {
     for (const { tag, page } of blocks)
-      expect(
-        docsProblems(registry, (at) => (at === page ? undefined : read(at)), NOT_YET_GENERATED),
-      ).toContainEqual({ kind: "noPage", tag, page })
+      expect(docsProblems(registry, (at) => (at === page ? undefined : read(at)))).toContainEqual({
+        kind: "noPage",
+        tag,
+        page,
+      })
   })
 
   it("finds each generated table stale", () => {
-    const generated = blocks.filter(({ tag }) => !NOT_YET_GENERATED.has(tag))
-    expect(generated.length).toBeGreaterThan(0)
-    for (const { tag, page } of generated)
+    for (const { tag, page } of blocks)
       expect(
-        docsProblems(
-          registry,
-          (at) =>
-            at === page
-              ? read(at)!.replace("**Shown**: the block", "**Shown**: a block")
-              : read(at),
-          NOT_YET_GENERATED,
+        docsProblems(registry, (at) =>
+          at === page ? read(at)!.replace("**Shown**: the block", "**Shown**: a block") : read(at),
         ),
       ).toEqual([{ kind: "staleTable", tag, page }])
   })

@@ -24,8 +24,6 @@ export type DocsProblem =
   | { readonly kind: "staleTable"; readonly tag: string; readonly page: string }
   | { readonly kind: "props"; readonly problem: PropsProblem }
   | { readonly kind: "aliasNotNamed"; readonly tag: string; readonly page: string }
-  | { readonly kind: "exemptButGenerated"; readonly tag: string; readonly page: string }
-  | { readonly kind: "unknownExemption"; readonly tag: string }
 
 /** What a problem says to the author, and what to change. */
 export function docsMessage(problem: DocsProblem): string {
@@ -42,23 +40,16 @@ export function docsMessage(problem: DocsProblem): string {
       return problemMessage(problem.problem)
     case "aliasNotNamed":
       return `${problem.tag}: blocks/${problem.page}, its block's page, doesn't name it.`
-    case "exemptButGenerated":
-      return `${problem.tag}: blocks/${problem.page} has its generated table. Take it off the list of tags not yet generated.`
-    case "unknownExemption":
-      return `${problem.tag}: no block or chooser in the registry has this tag. Take it off the list of tags not yet generated.`
   }
 }
 
 /**
  * Each problem with the docs pages of `registry`'s tags, `readPage` giving
  * a page's text by its path under blocks/, or undefined when there is none.
- * A tag in `notYetGenerated` needs a page but no table, until its page has
- * one.
  */
 export function docsProblems(
   registry: Registry,
   readPage: (page: string) => string | undefined,
-  notYetGenerated: ReadonlySet<string>,
 ): ReadonlyArray<DocsProblem> {
   const problems: DocsProblem[] = []
   for (const [tag, entry] of Object.entries(registry)) {
@@ -78,10 +69,6 @@ export function docsProblems(
       continue
     }
     const region = tableRegion(text)
-    if (notYetGenerated.has(tag)) {
-      if (region.kind !== "none") problems.push({ kind: "exemptButGenerated", tag, page })
-      continue
-    }
     if (region.kind === "none") problems.push({ kind: "noTable", tag, page })
     if (region.kind === "malformed") problems.push({ kind: "malformedTable", tag, page })
     if (region.kind !== "found") continue
@@ -91,8 +78,5 @@ export function docsProblems(
     else if (region.table !== propsTable(rows.success))
       problems.push({ kind: "staleTable", tag, page })
   }
-  for (const tag of notYetGenerated)
-    if (!(tag in registry) || isAlias(registry[tag]!))
-      problems.push({ kind: "unknownExemption", tag })
   return problems
 }
