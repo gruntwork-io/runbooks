@@ -161,7 +161,9 @@ The block succeeds when every tool is found, counting an `anyOf` list as found w
 
 ## Tools a runbook installs
 
-The check looks on the PATH it runs with: the environment Runbooks started with, the variables of the blocks it names in `envFrom`, and its own `env`. It doesn't read PATH again from your login shell. So when a block installs a tool, have it put the tool's folder on PATH in `$RUNBOOK_ENV`, and name that block in the Prerequisites block's `envFrom`:
+The check looks on the PATH it runs with: the environment Runbooks started with, the variables of the blocks it names in `envFrom`, and its own `env`. It doesn't read PATH again from your login shell when a tool is missing.
+
+A tool you install yourself, in a terminal, is found once you come back to Runbooks: each time its window comes to the front, Runbooks reads PATH again from your login shell, on macOS and Linux, and adds the folders it has and Runbooks' doesn't to the end of the PATH every script starts with. The log names the folders it added. But a block that installs a tool runs while the window stays in front. So when a block installs a tool, have it put the tool's folder on PATH in `$RUNBOOK_ENV`, and name that block in the Prerequisites block's `envFrom`:
 
 ````mdx
 <Command
@@ -242,7 +244,7 @@ tests:
 ## What changed
 
 - The block needs a `title`. Before, it defaulted to "Tools this runbook needs".
-- The check doesn't read PATH again from your login shell when a tool is missing. A block that installs a tool puts its folder on PATH through `$RUNBOOK_ENV`, and the check names it in `envFrom`. Before, the check read PATH again and added the new folders to the session's PATH.
+- The check doesn't read PATH again from your login shell when a tool is missing. A block that installs a tool puts its folder on PATH through `$RUNBOOK_ENV`, and the check names it in `envFrom`. Before, the check read PATH again and added the new folders to the session's PATH. Runbooks now reads it again each time its window comes to the front, for every script.
 - The check runs with the environment Runbooks started with, the variables of the blocks it names in `envFrom`, and its own `env`. Before, it ran with the session's environment, which held every variable earlier blocks exported.
 - The block shows each tool's version command, before the runbook is trusted. Before, the commands showed only in instruction mode.
 - An argument in `versionArgs` that reads a value is a configuration error. Before, it reached the tool as text.

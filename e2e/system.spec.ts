@@ -18,15 +18,16 @@
  * - Help > Report Issue, as today's.
  * - The updater: an unpackaged build never asks the release feed, as
  *   today's: it never loads electron-updater (system/updater.ts).
- * - A terminal launch's value reaches a script over the profile's, as
- *   today's. The rebuilt app does not read the login shell yet.
+ * - A terminal launch's value reaches a script over the profile's, and a
+ *   desktop launch's scripts get the login shell profile's variables and
+ *   PATH, as today's (system/shellEnvironment.ts).
+ * - New: a folder the profile puts on PATH after launch reaches the
+ *   scripts that start after the window comes to the front again.
  *
  * Not ported yet, each for the part it waits on:
  *
  * - File > Open from URL…, Switch Session… and Rename Session…: the
  *   sessions package's actions, which their window commands run.
- * - A desktop launch's scripts get the login shell profile's variables and
- *   PATH: the shell environment part.
  *
  * Runs against the build in app-out/: `just app-build` builds it first.
  */
@@ -325,6 +326,123 @@ set -euo pipefail
   fi
 } > '${observed}'
 `
+
+  /** A home whose bash login profile exports the greeting and puts a tool on PATH. */
+  function profileHome(testInfo: TestInfo): string {
+    const home = testInfo.outputPath("home")
+    const bin = path.join(home, "profile-bin")
+    fs.mkdirSync(bin, { recursive: true })
+    fs.writeFileSync(path.join(bin, "runbooks-e2e-profile-tool"), "#!/bin/sh\necho tool=ran\n", {
+      mode: 0o755,
+    })
+    fs.writeFileSync(
+      path.join(home, ".bash_profile"),
+      `export ${PROFILE_GREETING}=from-profile\nexport PATH="$HOME/profile-bin:$PATH"\n`,
+    )
+    return home
+  }
+
+  test("a desktop launch gives scripts the variables and PATH of the user's login shell profile", async ({
+    launch,
+  }, testInfo) => {
+    const observed = testInfo.outputPath("observed.txt")
+    const runbookDir = writeRunbook(
+      testInfo,
+      "shell-env",
+      `# Shell environment
+
+<Command id="observe" title="Observe the environment" path="observe.sh" successMessage="Observed" />
+`,
+      { "observe.sh": OBSERVE_SCRIPT(observed) },
+    )
+    // No terminal's variables, as Finder, the Dock or a desktop entry starts it
+    // (empty counts as unset), and none of the profile's own.
+    const { page } = await launch({
+      args: [runbookDir],
+      env: {
+        HOME: profileHome(testInfo),
+        SHELL: "/bin/bash",
+        TERM: "",
+        TERM_PROGRAM: "",
+        ITERM_SESSION_ID: "",
+        [PROFILE_GREETING]: "",
+      },
+    })
+    await expectRunbook(page, "Shell environment")
+    await trust(page)
+    const block = page.locator("#runbook-block-observe")
+    await block.getByRole("button", { name: "Run", exact: true }).click()
+    // By its status: its successMessage says "Observed" in the status line.
+    await expect(block).toHaveAttribute("data-status", "Done", { timeout: 30_000 })
+    await expect(block).toHaveAttribute("data-outcome", "success")
+    expect(fs.readFileSync(observed, "utf8").trimEnd().split("\n")).toEqual([
+      "greeting=from-profile",
+      "tool=ran",
+    ])
+  })
+
+  test("a folder the profile puts on PATH after launch reaches the scripts started once the window comes to the front", async ({
+    launch,
+  }, testInfo) => {
+    const before = testInfo.outputPath("before.txt")
+    const after = testInfo.outputPath("after.txt")
+    const home = testInfo.outputPath("home")
+    fs.mkdirSync(home, { recursive: true })
+    fs.writeFileSync(path.join(home, ".bash_profile"), "")
+    const runbookDir = writeRunbook(
+      testInfo,
+      "later-tool",
+      `# Later tool
+
+<Command id="before" title="Before" path="before.sh" successMessage="Looked" />
+
+<Command id="after" title="After" path="after.sh" successMessage="Looked" />
+`,
+      { "before.sh": OBSERVE_SCRIPT(before), "after.sh": OBSERVE_SCRIPT(after) },
+    )
+    // A terminal launch: its PATH is read again all the same.
+    const { app, page, output } = await launch({
+      args: [runbookDir],
+      env: { HOME: home, SHELL: "/bin/bash", TERM: "xterm-256color", TERM_PROGRAM: "runbooks-e2e" },
+    })
+    await expectRunbook(page, "Later tool")
+    await trust(page)
+    const run = async (id: string) => {
+      const block = page.locator(`#runbook-block-${id}`)
+      await block.getByRole("button", { name: "Run", exact: true }).click()
+      // By its status: its successMessage says "Looked" in the status line.
+      await expect(block).toHaveAttribute("data-status", "Done", { timeout: 30_000 })
+      await expect(block).toHaveAttribute("data-outcome", "success")
+    }
+    await run("before")
+    expect(fs.readFileSync(before, "utf8")).toContain("tool=not found")
+
+    // A tool installed since, whose installer put its folder on PATH in the profile.
+    const bin = path.join(home, "profile-bin")
+    fs.mkdirSync(bin)
+    fs.writeFileSync(path.join(bin, "runbooks-e2e-profile-tool"), "#!/bin/sh\necho tool=ran\n", {
+      mode: 0o755,
+    })
+    fs.writeFileSync(path.join(home, ".bash_profile"), 'export PATH="$HOME/profile-bin:$PATH"\n')
+    await runInMain(
+      app,
+      ({ BrowserWindow }) => {
+        const [win] = BrowserWindow.getAllWindows()
+        if (!win) throw new Error("no window to bring to the front")
+        win.emit("focus")
+      },
+      undefined,
+    )
+    // The folders a read adds, after the shell's name: the system profile's may come first.
+    const added = () =>
+      output()
+        .split("\n")
+        .filter((line) => line.startsWith("shell-env: Added to PATH from /bin/bash: "))
+        .flatMap((line) => line.slice(line.lastIndexOf(": ") + 2).split(", "))
+    await expect.poll(added).toContain(bin)
+    await run("after")
+    expect(fs.readFileSync(after, "utf8")).toContain("tool=ran")
+  })
 
   test("a terminal launch gives scripts the value it was started with, over the profile's", async ({
     launch,
