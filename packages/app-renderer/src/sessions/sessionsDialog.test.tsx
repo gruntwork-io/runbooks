@@ -307,6 +307,66 @@ describe("the Sessions dialog", () => {
     expect(screen.queryByRole("dialog")).toBeNull()
   })
 
+  it("has the window show the session the engine switched to, though the list closed while it opened it", async () => {
+    const user = userEvent.setup()
+    let answer: (() => void) | undefined
+    const { opened, open } = await sessionsOf({
+      ResumeSession: (payload) =>
+        new Promise((resolve) => {
+          answer = () => resolve(openedAs((payload as { session: string }).session))
+        }),
+    })
+    await open()
+    await user.click(row("calm-cedar"))
+    expect(within(dialog()).getByText("Opening…")).toBeDefined()
+    await waitFor(() => expect(answer).toBeDefined())
+    await user.keyboard("{Escape}")
+    expect(screen.queryByRole("dialog")).toBeNull()
+    act(() => answer?.())
+    await waitFor(() => expect(opened).toEqual([OTHER]))
+    expect(screen.queryByRole("dialog")).toBeNull()
+  })
+
+  it("shows nothing of an answer that switched nothing once the list it was asked from closed: why a session did not open, or the ask to stop a script", async () => {
+    const user = userEvent.setup()
+    let answerResume: (() => void) | undefined
+    let answerRunning: (() => void) | undefined
+    let checks = 0
+    const { main, opened, open } = await sessionsOf({
+      // No script running at the first switch; the second waits to say one is.
+      GetSession: () =>
+        ++checks === 1
+          ? viewWith(false)
+          : new Promise((resolve) => {
+              answerRunning = () => resolve(viewWith(true))
+            }),
+      ResumeSession: () =>
+        new Promise((resolve) => {
+          answerResume = () => resolve(fails({ _tag: "UnknownSession", session: OLDER }))
+        }),
+    })
+    // Why it did not open, said once the list closed and opened again: the new list shows none.
+    await open()
+    await user.click(row("quiet-otter"))
+    await waitFor(() => expect(answerResume).toBeDefined())
+    await user.keyboard("{Escape}")
+    expect(screen.queryByRole("dialog")).toBeNull()
+    await open()
+    act(() => answerResume?.())
+    await nothingFollows()
+    expect(within(dialog()).queryByRole("alert")).toBeNull()
+    // A script running, said once the list closed: the person left the switch, so nothing asks.
+    await user.click(row("calm-cedar"))
+    await waitFor(() => expect(answerRunning).toBeDefined())
+    await user.keyboard("{Escape}")
+    expect(screen.queryByRole("dialog")).toBeNull()
+    act(() => answerRunning?.())
+    await nothingFollows()
+    expect(screen.queryByRole("alertdialog")).toBeNull()
+    expect(asked(main, "ResumeSession")).toEqual([{ session: OLDER, replacing: SHOWN }])
+    expect(opened).toEqual([])
+  })
+
   it("gives the focus back to the session the person picked, after the ask, however long the engine took to say a script is running", async () => {
     const user = userEvent.setup()
     // Past a frame, at which the page moves the focus off the row, disabled while it asks.

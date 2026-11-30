@@ -52,9 +52,7 @@ import {
   listing,
   resetting,
   resuming,
-  type Said,
   scriptRunning,
-  type Switched,
 } from "./savedSessions.ts"
 
 /** What waits for the person to agree to stop the running script. */
@@ -91,7 +89,8 @@ export function Sessions({
   const [switching, setSwitching] = useState<SessionId | undefined>(undefined)
   const [said, setSaid] = useState<string | undefined>(undefined)
   const [resetSaid, setResetSaid] = useState<string | undefined>(undefined)
-  // What answers once the dialog it was asked from closed is not shown.
+  // Counts the list's closes: a switch's answer that switched nothing is
+  // not shown once the list it was asked from closed.
   const asked = useRef(0)
 
   useEffect(() => requests.onSwitchSession(() => setOpen(true)), [requests])
@@ -101,13 +100,6 @@ export function Sessions({
     setOpen(false)
     setSwitching(undefined)
     setSaid(undefined)
-  }
-
-  const switched = (result: Switched | Said) => {
-    setSwitching(undefined)
-    if (result._tag === "Said") return setSaid(result.message)
-    close()
-    onOpened(result.session)
   }
 
   const switchTo = (target: SavedSessionSummary, stop: boolean) => {
@@ -124,10 +116,15 @@ export function Sessions({
     Effect.runFork(
       Effect.flatMap(ask, (result) =>
         Effect.sync(() => {
+          // The engine has switched, so the window shows what it opened, the list open or not.
+          if (result !== "running" && result._tag === "Switched") {
+            close()
+            return onOpened(result.session)
+          }
           if (at !== asked.current) return
-          if (result !== "running") return switched(result)
           setSwitching(undefined)
-          setStopping({ _tag: "Switch", target, from })
+          if (result === "running") return setStopping({ _tag: "Switch", target, from })
+          setSaid(result.message)
         }),
       ),
     )
