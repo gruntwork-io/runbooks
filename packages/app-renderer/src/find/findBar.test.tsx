@@ -492,6 +492,29 @@ describe("the find shortcuts", () => {
     }
   })
 
+  it("on a layout whose letters aren't Latin, takes F and G by the key's place", () => {
+    renderPage()
+    // A Cyrillic layout: KeyF types "а", KeyG types "п".
+    expect(press("а", { ctrlKey: true, code: "KeyF" }).defaultPrevented).toBe(true)
+    expect(document.activeElement).toBe(input())
+    type("alpha")
+    expect(press("п", { ctrlKey: true, code: "KeyG" }).defaultPrevented).toBe(true)
+    expect(status()).toBe("2 of 2")
+    expect(press("П", { ctrlKey: true, shiftKey: true, code: "KeyG" }).defaultPrevented).toBe(true)
+    expect(status()).toBe("1 of 2")
+    // Another Cyrillic letter is no shortcut.
+    expect(press("в", { ctrlKey: true, code: "KeyD" }).defaultPrevented).toBe(false)
+  })
+
+  it("on a Latin layout, goes by the letter typed, not the key's place", () => {
+    renderPage()
+    // Dvorak: KeyF types "u", and "f" is on KeyY.
+    expect(press("u", { ctrlKey: true, code: "KeyF" }).defaultPrevented).toBe(false)
+    expect(barDrawn()).toBe(false)
+    expect(press("f", { ctrlKey: true, code: "KeyY" }).defaultPrevented).toBe(true)
+    expect(barDrawn()).toBe(true)
+  })
+
   it("on macOS, binds Cmd's, and leaves Ctrl+F to the text field", () => {
     const asked: unknown[] = []
     const stopListening = onFindCommand((command) => asked.push(command))

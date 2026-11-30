@@ -80,14 +80,25 @@ export function onFindCommand(handle: (command: FindCommand) => void): () => voi
 }
 
 /**
+ * The letter a key press types, lower case: its `key` when that is a Latin
+ * letter, else the letter of the key's place (`code`, KeyF for F), so the
+ * shortcuts work on a layout such as Cyrillic, whose F key types "а".
+ */
+function latinLetter(event: KeyboardEvent): string | undefined {
+  if (/^[a-z]$/i.test(event.key)) return event.key.toLowerCase()
+  return /^Key[A-Z]$/.test(event.code) ? event.code.slice(3).toLowerCase() : undefined
+}
+
+/**
  * The action a key press asks for: Cmd+F, Cmd+G and Shift+Cmd+G on macOS,
  * Ctrl+F, Ctrl+G and Shift+Ctrl+G elsewhere, as today's Edit menu binds them
  * (CmdOrCtrl). On macOS, Ctrl+F stays the text field's move forward.
  */
 function shortcutAction(event: KeyboardEvent, mac: boolean): FindAction | undefined {
   const modifier = mac ? event.metaKey && !event.ctrlKey : event.ctrlKey && !event.metaKey
-  if (!modifier || event.altKey) return undefined
-  switch (event.key.toLowerCase()) {
+  const letter = latinLetter(event)
+  if (!modifier || event.altKey || letter === undefined) return undefined
+  switch (letter) {
     case "f":
       return event.shiftKey ? undefined : "open"
     case "g":
