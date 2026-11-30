@@ -30,6 +30,7 @@ import {
   type Events,
   Forbidden,
   type GetBlock,
+  type GetGeneratedFiles,
   type GetScriptFiles,
   type GetDocument,
   type GetOutputs,
@@ -96,6 +97,8 @@ export interface EngineShape {
   readonly getBlock: Command<typeof GetBlock>
   /** A person's and an agent's alike, as `getBlock`. */
   readonly getScriptFiles: Command<typeof GetScriptFiles>
+  /** Person only: a generated file may hold a value no read redacts. */
+  readonly getGeneratedFiles: Command<typeof GetGeneratedFiles, Caller>
   /** Enters values as if typed. An agent's are reviewed; a value a person changes is not. */
   readonly setValues: Command<typeof SetValues, Caller>
   /** An agent's counts every field the form shows as reviewed, defaults included; a person's changes nothing. */
@@ -580,6 +583,19 @@ export class Engine extends Context.Service<Engine, EngineShape>()("@runbooks/co
 
           getScriptFiles: Effect.fn("Engine.getScriptFiles")(function* ({ session, block }) {
             return yield* (yield* lookup(session)).getScriptFiles(block)
+          }),
+
+          getGeneratedFiles: Effect.fn("Engine.getGeneratedFiles")(function* ({ session }) {
+            const { origin } = yield* Caller
+            if (origin !== "person")
+              return yield* new Forbidden({
+                command: "GetGeneratedFiles",
+                origin,
+                reason: "personOnly",
+              })
+            const found = yield* lookup(session)
+            const { generated } = sessionRoots(found.summary().path, workingFolders, found.id)
+            return { folder: generated, files: [] }
           }),
 
           setValues: Effect.fn("Engine.setValues")(function* ({ session, block, values }) {

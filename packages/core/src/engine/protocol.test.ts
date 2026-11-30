@@ -33,6 +33,9 @@ import {
   EventPage,
   Events,
   FieldView,
+  GeneratedFiles,
+  GeneratedFolderUnreadable,
+  GetGeneratedFiles,
   GetScriptFiles,
   type Instruction,
   type FileChange,
@@ -43,6 +46,7 @@ import {
   NEVER_WAITING_CREDENTIAL_ACTIONS,
   OpenSession,
   type Origin,
+  PERSON_ONLY,
   ReadEvents,
   ReloadFiles,
   Refusal,
@@ -109,6 +113,7 @@ const Handlers = EngineProtocol.toLayer({
     ),
   GetBlock: unused,
   GetScriptFiles: unused,
+  GetGeneratedFiles: unused,
   SetValues: unused,
   ConfirmValues: unused,
   RunBlock: ({ session: id }) =>
@@ -791,6 +796,77 @@ describe("engine protocol", () => {
       reason: "personOnly",
     }
     expect(Exit.isFailure(Schema.decodeUnknownExit(errors)(refused))).toBe(true)
+  })
+
+  it("reads the generated folder's files by their path in it, each with its size and content, through JSON, for a person only", () => {
+    const payload = Schema.decodeUnknownSync(Schema.toCodecJson(GetGeneratedFiles.payloadSchema))
+    expect(payload({ session: "s1" })).toEqual({ session })
+
+    const json = Schema.toCodecJson(GeneratedFiles)
+    const decode = Schema.decodeUnknownSync(json)
+    const read = {
+      folder: "/work/s1/generated",
+      files: [
+        { path: "README.md", size: 8, content: { _tag: "Text", text: "# alpha\n" } },
+        { path: "assets/logo.png", size: 2048, content: { _tag: "Binary" } },
+        { path: "big.log", size: 900_000, content: { _tag: "TooLarge" } },
+        { path: "config/app.yaml", size: 30, content: { _tag: "Skipped" } },
+        { path: "gone.txt", size: 3, content: { _tag: "Unreadable", reason: "It was removed." } },
+      ],
+      truncated: true,
+    }
+    expect(JSON.parse(JSON.stringify(Schema.encodeSync(json)(decode(read))))).toEqual(read)
+    expect(decode({ folder: "C:\\work\\s1\\generated", files: [] }).files).toEqual([])
+    expect(() => decode({ ...read, folder: "generated" })).toThrow(/Expected an absolute path/)
+    expect(() => decode({ ...read, truncated: false })).toThrow(/at \["truncated"\]/)
+
+    // A path stays inside the folder: relative, its parts joined with `/`, none `.` or `..`.
+    const named = (path: string) => ({
+      folder: "/work/s1/generated",
+      files: [{ path, size: 0, content: { _tag: "Text", text: "" } }],
+    })
+    expect(decode(named("config/..app/.env")).files[0]?.path).toBe("config/..app/.env")
+    for (const outside of ["", "/etc/passwd", "../up", "a/../b", "./a", "a/.", "a//b", "a/"])
+      expect(() => decode(named(outside)), outside).toThrow(/at \["files"\]\[0\]\["path"\]/)
+
+    // Bounded: files, one file's text, and every text together.
+    const text = (chars: number) => ({ _tag: "Text", text: "x".repeat(chars) })
+    const file = (i: number, content: unknown) => ({ path: `f${i}`, size: 1, content })
+    const many = Array.from({ length: LIMITS.maxGeneratedFiles + 1 }, (_, i) =>
+      file(i, { _tag: "Skipped" }),
+    )
+    expect(() => decode({ folder: "/g", files: many })).toThrow(/at \["files"\]/)
+    expect(decode({ folder: "/g", files: many.slice(1) }).files).toHaveLength(
+      LIMITS.maxGeneratedFiles,
+    )
+    const largest = text(LIMITS.maxGeneratedFileBytes)
+    expect(() =>
+      decode({ folder: "/g", files: [file(0, text(LIMITS.maxGeneratedFileBytes + 1))] }),
+    ).toThrow(/at \["files"\]\[0\]\["content"\]\["text"\]/)
+    const filling = LIMITS.maxGeneratedChars / LIMITS.maxGeneratedFileBytes
+    const full = Array.from({ length: filling }, (_, i) => file(i, largest))
+    expect(decode({ folder: "/g", files: full }).files).toHaveLength(filling)
+    expect(() => decode({ folder: "/g", files: [...full, file(filling, text(1))] })).toThrow(
+      /Expected at most 4194304 characters of text/,
+    )
+
+    // Person only: an agent's is Forbidden, as the engine refuses it.
+    const errors = Schema.decodeUnknownSync(Schema.toCodecJson(GetGeneratedFiles.errorSchema))
+    const refused = {
+      _tag: "Forbidden",
+      command: "GetGeneratedFiles",
+      origin: "agent",
+      reason: "personOnly",
+    }
+    expect(errors(refused)).toBeInstanceOf(Forbidden)
+    expect(errors({ _tag: "UnknownSession", session: "gone" })).toBeInstanceOf(UnknownSession)
+    const unlisted = {
+      _tag: "GeneratedFolderUnreadable",
+      folder: "/g",
+      message: "/g/a could not be read.",
+    }
+    expect(errors(unlisted)).toBeInstanceOf(GeneratedFolderUnreadable)
+    expect(PERSON_ONLY).toContain("GetGeneratedFiles")
   })
 
   it("holds a script file's text to its bytes in characters, refusing one longer, never cutting it", () => {
