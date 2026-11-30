@@ -68,6 +68,8 @@ interface Main {
   repositories?: unknown
   /** What `GetRepositoryChanges` answers. */
   changes?: unknown
+  /** What `GetRepositoryInfo` answers, given its block: by default, `main` with no origin. */
+  info?: (block: string) => unknown
   /** What `ChangeSettings` answers, given its changes: by default, the settings changed. */
   change?: (changes: Record<string, unknown>) => unknown
   settings?: Record<string, unknown>
@@ -80,6 +82,14 @@ const shown = async (given: Main = {}) => {
     if (tag === "GetGeneratedFiles") return given.generated ?? { folder: FOLDER, files: [] }
     if (tag === "GetRepositories") return given.repositories ?? []
     if (tag === "GetRepositoryChanges") return given.changes
+    if (tag === "GetRepositoryInfo") {
+      const { block } = payload as { block: string }
+      const listed = Array.isArray(given.repositories) ? given.repositories : []
+      const folder = (listed as ReadonlyArray<{ block: string; folder: string }>).find(
+        (one) => one.block === block,
+      )?.folder
+      return given.info?.(block) ?? { folder: folder ?? "/gone", ref: "main", refType: "branch" }
+    }
     if (tag === "ChangeSettings") {
       const { changes } = payload as { changes: Record<string, unknown> }
       return (

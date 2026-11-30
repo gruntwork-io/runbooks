@@ -38,7 +38,9 @@ export function RepositoryView({ shown }: { readonly shown: Shown }) {
           <Counted label="Changed files" count={changedCount(changes)} />
         </button>
       </div>
-      {changes._tag === "Failed" ? (
+      {changes._tag === "Reading" ? (
+        <p className="files-note">Reading what changed in the repository.</p>
+      ) : changes._tag === "Failed" ? (
         <p className="files-note" role="alert">
           {changes.message}
         </p>

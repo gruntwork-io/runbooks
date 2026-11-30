@@ -26,6 +26,11 @@ export const writesKey = (blocks: ReadonlyMap<string, BlockView>): string =>
 export type RereadStore<A> = Store<A> & {
   /** Reads now and after each change `live` shows, until the function it returns is called. */
   readonly start: () => () => void
+  /**
+   * Reads now, while started: a read already out is left unanswered, as
+   * what it would give is no longer what the store shows.
+   */
+  readonly refresh: () => void
 }
 
 /** A timer's reads: every `everyMillis`, while `when` holds of the last read. */
@@ -38,31 +43,46 @@ export interface Poll<A> {
  * What `read` gives, `initial` until its first answer, read again as
  * `live` changes and as `poll` says. One read at a time: a change while
  * one is out reads once more after it, so any number of changes during a
- * read cost one more. `read` fails never: each store says its failures.
+ * read cost one more. `refresh` interrupts the read out and reads at
+ * once. `read` fails never: each store says its failures. `set` shows a
+ * value until the next read gives one.
  */
 export function makeRereadStore<A>(
   initial: A,
   read: Effect.Effect<A>,
   live: LiveStore,
   poll?: Poll<A>,
-): RereadStore<A> {
+): RereadStore<A> & { readonly set: (next: A) => void } {
   const store = makeStore<A>(initial)
+  let readNow: (() => void) | undefined
   return {
     get: store.get,
     subscribe: store.subscribe,
+    set: store.set,
+    refresh: () => readNow?.(),
     start: () => {
       let stopped = false
       let reading: { readonly interrupt: () => void } | undefined
       let again = false
+      // Each read's number: an answer to any but the latest is dropped.
+      let latest = 0
       let seen = writesKey(live.get().blocks)
-      const once = () => {
-        if (reading !== undefined) {
+      const once = (supersede = false) => {
+        if (reading !== undefined && !supersede) {
           again = true
           return
         }
+        // A change waiting on the read superseded is read by this one.
+        again = false
+        const superseded = reading
+        const mine = ++latest
         const fiber = Effect.runFork(read)
         reading = { interrupt: () => fiber.interruptUnsafe() }
+        // Interrupted after this read is out: its observer, which may run
+        // at once, finds a later read and leaves this one's state alone.
+        superseded?.interrupt()
         fiber.addObserver((exit) => {
+          if (mine !== latest) return
           reading = undefined
           if (stopped) return
           if (exit._tag === "Success") store.set(exit.value)
@@ -72,6 +92,7 @@ export function makeRereadStore<A>(
           }
         })
       }
+      readNow = () => once(true)
       const unsubscribe = live.subscribe(() => {
         const key = writesKey(live.get().blocks)
         if (key === seen) return
@@ -87,6 +108,7 @@ export function makeRereadStore<A>(
       once()
       return () => {
         stopped = true
+        readNow = undefined
         unsubscribe()
         clearInterval(timer)
         reading?.interrupt()
