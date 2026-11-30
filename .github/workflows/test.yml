@@ -23,6 +23,9 @@ jobs:
   stack-tip:
     name: Stack tip
     runs-on: ubuntu-latest
+    # A hung gh fails the job, and CI Summary fails with it, rather than every
+    # test job waiting out GitHub's six hours.
+    timeout-minutes: 5
     permissions:
       contents: read
       pull-requests: read
@@ -76,6 +79,7 @@ jobs:
     needs: stack-tip
     if: needs.stack-tip.outputs.run == 'true' && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     permissions:
       actions: write
       contents: read
