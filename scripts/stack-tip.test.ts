@@ -170,6 +170,15 @@ describe("parsing gh's answers", () => {
     expect(() => parsePullRequests("{}")).toThrow("gh pr list gave no list")
   })
 
+  it("refuses a pull request whose isCrossRepository is missing or not a boolean", () => {
+    // Read as absent, it would count a fork's pull request as this repository's.
+    const { isCrossRepository: _, ...noFork } = A
+    for (const item of [noFork, { ...A, isCrossRepository: "false" }])
+      expect(() => parsePullRequests(JSON.stringify([item]))).toThrow(
+        "gh pr list's item 0 is not a pull request",
+      )
+  })
+
   it("reads gh run list's runs, and names the item that isn't one", () => {
     const run = { databaseId: 11, headBranch: "b", headSha: "sha-b" }
     expect(parseRuns(JSON.stringify([{ ...run, url: "ignored" }]))).toEqual([run])
@@ -376,6 +385,32 @@ describe("runCancelBelow", () => {
     }
   })
 
+  it("asks whether the tip holds the run's own head, not its pull request's head now", () => {
+    // b's run 17 tests sha-b0, from before b was pushed again as sha-b.
+    const older: FakeRun = {
+      databaseId: 17,
+      headBranch: "b",
+      headSha: "sha-b0",
+      status: "in_progress",
+      jobs: TESTING,
+    }
+    const held = fakeGh({
+      prs: STACK,
+      runs: [older],
+      compare: { "sha-b0...sha-c": "ahead", "sha-b...sha-c": "diverged" },
+    })
+    runCancelBelow(held.gh, "o/r", "CI", "b", "sha-c", false)
+    expect(held.cancelled()).toEqual(["17"])
+    const notHeld = fakeGh({
+      prs: STACK,
+      runs: [older],
+      compare: { "sha-b0...sha-c": "diverged", "sha-b...sha-c": "ahead" },
+    })
+    const { lines } = runCancelBelow(notHeld.gh, "o/r", "CI", "b", "sha-c", false)
+    expect(notHeld.cancelled()).toEqual([])
+    expect(lines).toContain("left run 17 of #2: this tip's head does not hold sha-b0")
+  })
+
   it("leaves a fork's run on a branch of the same name as one below", () => {
     const forks: FakeRun = {
       databaseId: 16,
@@ -497,6 +532,11 @@ describe("the command line", () => {
       [],
       ["decide", "o/r", "head"],
       ["decide", "o/r", "head", "not-a-sha"],
+      // A full sha only: one character more, or a sha with text before it, is not one.
+      ["decide", "o/r", "head", `${sha}0`],
+      ["decide", "o/r", "head", `x${sha}`],
+      ["cancel-below", "o/r", "CI", "b", `${sha}0`],
+      ["cancel-below", "o/r", "CI", "b", `x${sha}`],
       ["cancel-below", "o/r", "CI", "b"],
       // The form before the tip's head sha: --dry-run must not be taken for the sha.
       ["cancel-below", "o/r", "CI", "b", "--dry-run"],
