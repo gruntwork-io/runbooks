@@ -1915,13 +1915,16 @@ export class WatchSettings extends Rpc.make("WatchSettings", {
 }) {}
 
 /**
- * Agent access now (`AgentAccessState`): where agents reach the app, and
- * whether an agent is acting. Then again after each change, an agent's
- * command among them, and when two minutes pass without one. A reader that
- * falls behind gets the latest, not each one. Ends when the engine stops.
+ * Person only. Agent access now (`AgentAccessState`): where agents reach
+ * the app, and whether an agent is acting. Then again after each change,
+ * an agent's command among them, and when two minutes pass without one. A
+ * reader that falls behind gets the latest, not each one. Ends when the
+ * engine stops. An agent's is `Forbidden`, `personOnly`, whatever the
+ * settings say; MCP has no tool for it, as for every stream.
  */
 export class WatchAgentListener extends Rpc.make("WatchAgentListener", {
   success: AgentAccessState,
+  error: Forbidden,
   stream: true,
 }) {}
 
