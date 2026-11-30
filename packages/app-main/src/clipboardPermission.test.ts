@@ -23,6 +23,12 @@ describe("the window's permissions", () => {
     ])
       expect(grants(CLIPBOARD_WRITE, from, APP_PAGE), String(from)).toBe(false)
     expect(grants(CLIPBOARD_WRITE, "http://localhost:5173/", APP_PAGE)).toBe(false)
+    // The host whole, not a prefix of it, and with its port.
+    for (const from of ["runbooks-app://window.evil/index.html", "runbooks-app://windo/index.html"])
+      expect(grants(CLIPBOARD_WRITE, from, APP_PAGE), from).toBe(false)
+    const dev = new URL("http://localhost:5173/")
+    for (const from of ["http://localhost:5174/index.html", "http://localhost/index.html"])
+      expect(grants(CLIPBOARD_WRITE, from, dev), from).toBe(false)
     for (const permission of [
       "clipboard-read",
       "media",
