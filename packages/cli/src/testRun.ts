@@ -129,11 +129,13 @@ export interface CaseSession {
 
 /**
  * Opens the runbook for one test case and trusts it, in an engine of its
- * own whose environment has `env` on top, for as long as the scope lasts:
- * the session, or why it did not open.
+ * own whose environment has `env` on top, and whose credential blocks look
+ * under `envPrefixes` first, for as long as the scope lasts: the session,
+ * or why it did not open.
  */
 type OpenCase<E, R> = (
   env: Readonly<Record<string, string>>,
+  envPrefixes: ReadonlyMap<BlockId, string>,
 ) => Effect.Effect<Result.Result<CaseSession, string>, E, R | Scope.Scope>
 
 /** A runbook ready to test: its document, and its blocks as the test file binds them. */
@@ -206,6 +208,7 @@ function notBuiltForCase(test: TestCase): string | undefined {
 
 const toBlockId = Schema.decodeSync(BlockId)
 const isBlockId = Schema.is(Schema.NonEmptyString)
+const decodeBlockId = Schema.decodeUnknownOption(BlockId)
 /**
  * The values the test's inputs give each block, by its id, a fuzz input
  * drawn: or the first input whose fuzz settings draw nothing, and why. An
@@ -866,6 +869,23 @@ const checkAll = (s: Session, assertions: ReadonlyArray<Assertion>) =>
 // One test case
 // ---------------------------------------------------------------------------
 
+/**
+ * The prefix each step's `env_prefix` gives its block, which the test file
+ * holds to one a block (`bindingIssues`). The block looks for a login once,
+ * as the session is trusted, so a prefix is the test case's, not its step's.
+ */
+function envPrefixesOf(test: TestCase): ReadonlyMap<BlockId, string> {
+  return new Map(
+    (test.steps ?? []).flatMap((step) => {
+      // A step that names no block is left to the run, which fails it.
+      const block = Option.getOrUndefined(decodeBlockId(step.block))
+      return step.env_prefix === undefined || block === undefined
+        ? []
+        : [[block, step.env_prefix] as const]
+    }),
+  )
+}
+
 /** Each block once, in document order: an external one skipped, the rest expected to succeed. */
 function everyBlock(loaded: Loaded): ReadonlyArray<Step> {
   return loaded.document.blocks.flatMap((node) => {
@@ -882,6 +902,7 @@ const engineFor = <R extends Registry>(
   options: RunOptions<R>,
   folder: string,
   env: Readonly<Record<string, string>>,
+  envPrefixes: ReadonlyMap<BlockId, string>,
 ) =>
   serveEngine({
     registry: options.registry,
@@ -893,6 +914,8 @@ const engineFor = <R extends Registry>(
     blockTimeLimits: "ignore",
     // As today's runner: a test's inputs reach each block that reads them, with no Submit.
     formValues: "live",
+    // As today's runner: a step's env_prefix names where its block looks first.
+    envPrefixes,
   }).pipe(
     Layer.provideMerge(DefaultSettings),
     Layer.provide(options.credentialProviders),
@@ -953,13 +976,13 @@ const caseClientOf = (client: EngineClient): CaseClient => ({
  */
 const openInProcess =
   <R extends Registry>(options: RunOptions<R>, loaded: Loaded) =>
-  (env: Readonly<Record<string, string>>) =>
+  (env: Readonly<Record<string, string>>, envPrefixes: ReadonlyMap<BlockId, string>) =>
     Effect.gen(function* () {
       const fs = yield* FileSystem
       const folder = yield* Effect.acquireRelease(fs.mkdtemp("runbooks-test-"), (dir) =>
         Effect.ignore(fs.rm(dir, { recursive: true, force: true })),
       )
-      const engine = yield* Layer.build(engineFor(options, folder, env))
+      const engine = yield* Layer.build(engineFor(options, folder, env, envPrefixes))
       const client = yield* makeInProcessClient("person").pipe(Effect.provide(engine))
       const opened = yield* client.OpenSession({ path: loaded.file })
       if (opened._tag === "Invalid")
@@ -1008,7 +1031,7 @@ export const runCase = <R extends Registry, E, Q>(
     const answers = yield* Effect.result(answersOf(options.fuzzSeed, loaded, test))
     if (Result.isFailure(answers)) return yield* failedCase(test.name, started, answers.failure)
 
-    const opened = yield* open(test.env ?? {})
+    const opened = yield* open(test.env ?? {}, envPrefixesOf(test))
     if (Result.isFailure(opened)) return yield* failedCase(test.name, started, opened.failure)
     const { client, session, generated } = opened.success
     const configErrors = new Map(

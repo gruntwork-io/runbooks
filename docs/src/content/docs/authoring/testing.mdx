@@ -137,7 +137,7 @@ steps:
 |-------|------|----------|-------------|
 | `block` | string | Yes | ID of the block to execute. |
 | `expect` | string | No | Expected execution status. Default: `success`. See [Expected status values](#expected-status-values). |
-| `env_prefix` | string | No | Accepted on a sign-in block's step, and has no effect. A prefix comes from the block's own `{ env: { prefix } }` detection source. |
+| `env_prefix` | string | No | For a sign-in block: a prefix for the environment variables it reads its login from. The block looks under the prefix first, then where its props say, the unprefixed variables by default. It looks once, as the test case starts, so the steps for one block in a test case give it the same prefix: a different one is an error at its line. See [Testing sign-in blocks](#testing-sign-in-blocks). |
 | `missing_outputs` | array | No | Expected missing outputs (used with `blocked` status to verify why a block is blocked). Write each one as templates reference it, with hyphens in the block ID turned into underscores: `outputs.create_account.account_id` for block `create-account`. The step fails if any of them is set. |
 | `error_contains` | string | No | Expected error message substring (used with `config_error` status). |
 | `assertions` | array | No | Assertions to run immediately after this step completes. |
@@ -432,6 +432,8 @@ tests:
 ```
 
 `GITHUB_TOKEN` in the test's `env` reaches `list-repos` only through `git-auth`: a script doesn't get a sign-in block's variables from the test's environment directly.
+
+A step's `env_prefix` has its block look in the environment under that prefix first, then where its `detectCredentials` says. So a `<GitAuth>` step with `env_prefix: CI_` takes `CI_GITHUB_TOKEN` when the test's `env` sets it, and `GITHUB_TOKEN` when it doesn't.
 
 ## Testing GitClone blocks
 

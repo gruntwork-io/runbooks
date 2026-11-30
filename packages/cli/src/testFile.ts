@@ -470,9 +470,20 @@ function stepIssues(step: Step, at: ReadonlyArray<PropertyKey>, target: Target):
 function bindingIssues(file: TestFile, targets: ReadonlyMap<string, Target>): Issue[] {
   const issues: Issue[] = []
   file.tests.forEach((test, t) => {
+    // Each block's env_prefix in this test case, from the first step that gives one.
+    const prefixes = new Map<string, string>()
     test.steps?.forEach((step, s) => {
       const target = targets.get(step.block)
-      if (target !== undefined) issues.push(...stepIssues(step, ["tests", t, "steps", s], target))
+      if (target === undefined) return
+      issues.push(...stepIssues(step, ["tests", t, "steps", s], target))
+      if (step.env_prefix === undefined) return
+      const first = prefixes.get(step.block)
+      if (first === undefined) prefixes.set(step.block, step.env_prefix)
+      else if (first !== step.env_prefix)
+        issues.push({
+          path: ["tests", t, "steps", s, "env_prefix"],
+          issue: `<${target.tag}> "${step.block}" has env_prefix ${first} in an earlier step of this test case. A block looks for a login once, as its test case starts, so its steps give it one prefix`,
+        })
     })
     for (const key of Object.keys(test.inputs ?? {})) {
       const id = key.slice(0, key.indexOf("."))
