@@ -2,9 +2,10 @@
  * A log body, as today's log view's LogScroll draws one
  * (web/src/components/mdx/_shared/components/ViewLogs.tsx): a run's lines
  * on a dark box, each a text node of its own, which find in page reads.
- * Its search's matches are painted over the text (`highlights.ts`), the
- * current one as such, and marked along its right edge; with only matching
- * lines shown, those, and how many of the lines show. It scrolls itself and keeps to its end as lines arrive while it is
+ * While it `paints`, its search's matches are painted over the text
+ * (`highlights.ts`), the current one as such, and marked along its right
+ * edge; with only matching lines shown, those, and how many of the lines
+ * show. It scrolls itself and keeps to its end as lines arrive while it is
  * there. Jump to top and Jump to bottom show when they would move it, as
  * Home and End do; while a run goes, the second counts the lines that
  * arrived since the person scrolled up.
@@ -32,8 +33,9 @@ const END_SLACK = 32
 export const atEnd = (el: HTMLElement) =>
   el.scrollHeight - el.scrollTop - el.clientHeight < END_SLACK
 
-/** A run's log in a body: inline under the block. */
+/** A run's log in a body: inline under the block, or filling the maximized log. */
 export function LogBody({
+  variant,
   bodyRef,
   followingRef,
   page,
@@ -41,7 +43,9 @@ export function LogBody({
   matches,
   current,
   filtering,
+  paints,
 }: {
+  readonly variant: "inline" | "maximized"
   readonly bodyRef: RefObject<HTMLPreElement | null>
   /** Whether new lines scroll the body to its end: until the person scrolls up. */
   readonly followingRef: RefObject<boolean>
@@ -53,6 +57,8 @@ export function LogBody({
   readonly current: number
   /** Whether it shows only the lines with a match. */
   readonly filtering: boolean
+  /** Whether this body paints and marks the matches: the one on screen. */
+  readonly paints: boolean
 }) {
   const [showTop, setShowTop] = useState(false)
   const [showBottom, setShowBottom] = useState(false)
@@ -73,7 +79,7 @@ export function LogBody({
   const [owner] = useState(() => ({}))
   useLayoutEffect(() => {
     const el = bodyRef.current
-    if (el === null || matches.length === 0) {
+    if (el === null || !paints || matches.length === 0) {
       clearLogMatches(owner)
       return
     }
@@ -95,7 +101,7 @@ export function LogBody({
       ranges.filter((range) => range !== null),
       ranges[current] ?? null,
     )
-  }, [bodyRef, owner, page, matches, current, filtering])
+  }, [bodyRef, owner, page, matches, current, filtering, paints])
   useEffect(() => () => clearLogMatches(owner), [owner])
 
   /** Shows the jump buttons that would move the view, and counts new lines from when it left the end. */
@@ -152,7 +158,7 @@ export function LogBody({
   const whole = page.offset === 0 && page.lines.length === page.total
   const newLines = running && pausedAt !== null ? page.total - pausedAt.total : 0
   const edge =
-    kept === undefined && matches.length > 0
+    paints && kept === undefined && matches.length > 0
       ? matchMarks(
           matches.map((match) => ({ ...match, line: match.line - page.offset })),
           page.lines.length,
@@ -181,10 +187,14 @@ export function LogBody({
           No matching lines.
         </p>
       )}
-      <div className="relative">
+      <div className={cn("relative", variant === "maximized" && "flex min-h-0 flex-1 flex-col")}>
         <pre
           ref={bodyRef}
-          className="block-log"
+          className={
+            variant === "inline"
+              ? "block-log"
+              : "m-0 min-h-0 flex-1 overflow-auto bg-gray-900 p-3 font-mono text-xs whitespace-pre-wrap text-gray-100"
+          }
           role="region"
           aria-label="Log output"
           // Focusable, so Home, End and the arrow keys scroll it, and Find…
