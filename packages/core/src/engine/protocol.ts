@@ -1898,11 +1898,65 @@ export const GeneratedContent = Schema.Union([
 ])
 export type GeneratedContent = typeof GeneratedContent.Type
 
+/**
+ * What the engine read of a generated file, hashed: the SHA-256 of its
+ * text, read as UTF-8, in lowercase hex. Two files that differ only in
+ * bytes that are not UTF-8 may hash the same.
+ */
+export const GeneratedHash = Schema.String.check(
+  Schema.isPattern(/^[0-9a-f]{64}$/, { expected: "a SHA-256 hash in lowercase hex" }),
+)
+export type GeneratedHash = typeof GeneratedHash.Type
+
+const lineNumber = Schema.Int.check(Schema.isGreaterThanOrEqualTo(1))
+const lineCount = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))
+
+/**
+ * Which lines of a generated file changed since the person last reviewed
+ * it, numbered as the file is now, from 1.
+ */
+export const ReviewLines = Schema.Struct({
+  /** Lines added or changed. */
+  additions: lineCount,
+  /** Lines removed or changed, as they were. */
+  deletions: lineCount,
+  /** Each run of lines added or changed, in order: `from` to `to`, both in it. */
+  changed: Schema.Array(Schema.Struct({ from: lineNumber, to: lineNumber })),
+  /**
+   * Each line that removed lines stood just before, in order: one past the
+   * last line when they ended the file. Not one whose line is changed:
+   * that line shows the change.
+   */
+  removedBefore: Schema.Array(lineNumber),
+})
+export type ReviewLines = typeof ReviewLines.Type
+
+/** How a generated file changed since the person last reviewed it (`ReviewGeneratedFiles`). */
+export const GeneratedReview = Schema.Union([
+  /** They have not reviewed it since it appeared. */
+  Schema.TaggedStruct("Added", {}),
+  /**
+   * It changed since they reviewed it. `lines` is absent when the engine
+   * can't say which: it doesn't know what the file was, or the file isn't
+   * text now or wasn't then.
+   */
+  Schema.TaggedStruct("Modified", { lines: Schema.optionalKey(ReviewLines) }),
+])
+export type GeneratedReview = typeof GeneratedReview.Type
+
 export const GeneratedFile = Schema.Struct({
   path: GeneratedPath,
   /** Its size on disk, in bytes, as the engine listed it. */
   size: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
   content: GeneratedContent,
+  /**
+   * The hash of what the engine read of it (`GeneratedHash`): absent when
+   * it is too large to read, or could not be read. `ReviewGeneratedFiles`
+   * names the file as it was by this.
+   */
+  hash: Schema.optionalKey(GeneratedHash),
+  /** How it changed since the person last reviewed it: absent when it didn't. */
+  review: Schema.optionalKey(GeneratedReview),
 })
 export type GeneratedFile = typeof GeneratedFile.Type
 
@@ -1959,6 +2013,33 @@ export class GetGeneratedFiles extends Rpc.make("GetGeneratedFiles", {
   payload: session,
   success: GeneratedFiles,
   error: Schema.Union([UnknownSession, Forbidden, GeneratedFolderUnreadable]),
+}) {}
+
+/**
+ * A generated file the person reviewed, as `GetGeneratedFiles` gave it:
+ * its hash then, absent when it gave none.
+ */
+export const ReviewedFile = Schema.Struct({
+  path: GeneratedPath,
+  hash: Schema.optionalKey(GeneratedHash),
+})
+export type ReviewedFile = typeof ReviewedFile.Type
+
+/**
+ * Person only, as `GetGeneratedFiles`. The person reviewed each of `files`
+ * as the window showed it: `GetGeneratedFiles` gives it no `review` until
+ * it changes again. A file whose hash is not the one the engine last gave
+ * for it changed since, and keeps its `review`; so does one the engine
+ * has not given. A file the engine gave no hash is reviewed by its path,
+ * and its later changes go unmarked.
+ */
+export class ReviewGeneratedFiles extends Rpc.make("ReviewGeneratedFiles", {
+  payload: {
+    session: SessionId,
+    files: Schema.Array(ReviewedFile).check(Schema.isMaxLength(LIMITS.maxGeneratedFiles)),
+  },
+  success: Schema.Void,
+  error: Schema.Union([UnknownSession, Forbidden]),
 }) {}
 
 /**
@@ -2524,6 +2605,7 @@ export const EngineProtocol = RpcGroup.make(
   GetBlock,
   GetScriptFiles,
   GetGeneratedFiles,
+  ReviewGeneratedFiles,
   GetRepositories,
   GetRepositoryChanges,
   GetRepositoryInfo,
@@ -2565,15 +2647,16 @@ export type EngineClient = RpcClient.RpcClient<EngineCommand, RpcClientError.Rpc
  * the settings say, and MCP has no tool for it: trusting a session, taking
  * files a block names (which keeps its trust), answering an approval,
  * changing a setting, asking the window or main to act or hearing either
- * asked, reading the custom CA file's certificates, and the Files panel's
- * reads: the generated files and a repository's files, folders and
- * changes, which no read redacts, the repositories it lists, and what
- * each has checked out.
+ * asked, reading the custom CA file's certificates, and the Files
+ * panel's: the generated files and a repository's files, folders and
+ * changes, which no read redacts, the repositories it lists, what each
+ * has checked out, and which generated files the person reviewed.
  */
 export const PERSON_ONLY = [
   "TrustSession",
   "ReloadFiles",
   "GetGeneratedFiles",
+  "ReviewGeneratedFiles",
   "GetRepositories",
   "GetRepositoryChanges",
   "GetRepositoryInfo",

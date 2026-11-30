@@ -43,6 +43,7 @@ import {
   GetRepositoryInfo,
   GetScriptFiles,
   type Instruction,
+  ReviewGeneratedFiles,
   type FileChange,
   Forbidden,
   type ForbiddenReason,
@@ -123,6 +124,7 @@ const Handlers = EngineProtocol.toLayer({
   GetBlock: unused,
   GetScriptFiles: unused,
   GetGeneratedFiles: unused,
+  ReviewGeneratedFiles: unused,
   GetRepositories: unused,
   GetRepositoryChanges: unused,
   GetRepositoryInfo: unused,
@@ -881,6 +883,98 @@ describe("engine protocol", () => {
     }
     expect(errors(unlisted)).toBeInstanceOf(GeneratedFolderUnreadable)
     expect(PERSON_ONLY).toContain("GetGeneratedFiles")
+  })
+
+  it("marks how each generated file changed since the person reviewed it, and takes the files they reviewed, through JSON, for a person only", () => {
+    const decode = Schema.decodeUnknownSync(Schema.toCodecJson(GeneratedFiles))
+    const fileHash = "0".repeat(63) + "a"
+    const read = {
+      folder: "/work/s1/generated",
+      files: [
+        { path: "a.md", size: 2, content: { _tag: "Text", text: "a\n" }, hash: fileHash },
+        {
+          path: "b.md",
+          size: 2,
+          content: { _tag: "Text", text: "b\n" },
+          hash: fileHash,
+          review: { _tag: "Added" },
+        },
+        {
+          path: "c.md",
+          size: 6,
+          content: { _tag: "Text", text: "c\nd\ne\n" },
+          hash: fileHash,
+          review: {
+            _tag: "Modified",
+            lines: {
+              additions: 2,
+              deletions: 1,
+              changed: [{ from: 1, to: 2 }],
+              removedBefore: [4],
+            },
+          },
+        },
+        {
+          path: "d.png",
+          size: 9,
+          content: { _tag: "Binary" },
+          hash: fileHash,
+          review: { _tag: "Modified" },
+        },
+        { path: "e.log", size: 9_000_000, content: { _tag: "TooLarge" } },
+      ],
+    }
+    const json = Schema.toCodecJson(GeneratedFiles)
+    expect(JSON.parse(JSON.stringify(Schema.encodeSync(json)(decode(read))))).toEqual(read)
+    const withFile = (file: Record<string, unknown>) => ({
+      folder: "/g",
+      files: [{ path: "a.md", size: 0, content: { _tag: "Text", text: "" }, ...file }],
+    })
+    for (const bad of ["A".repeat(64), "0".repeat(63), "0".repeat(65), ""])
+      expect(() => decode(withFile({ hash: bad })), bad).toThrow(/at \["files"\]\[0\]\["hash"\]/)
+    const lines = (change: Record<string, unknown>) =>
+      withFile({
+        review: {
+          _tag: "Modified",
+          lines: { additions: 0, deletions: 0, changed: [], removedBefore: [], ...change },
+        },
+      })
+    for (const bad of [
+      { additions: -1 },
+      { deletions: 1.5 },
+      { changed: [{ from: 0, to: 1 }] },
+      { removedBefore: [0] },
+    ])
+      expect(() => decode(lines(bad)), JSON.stringify(bad)).toThrow(/\["review"\]/)
+    expect(() => decode(withFile({ review: { _tag: "Removed" } }))).toThrow(/\["review"\]/)
+
+    // What the person reviewed: each file by its path, with the hash it was given.
+    const payload = Schema.decodeUnknownSync(Schema.toCodecJson(ReviewGeneratedFiles.payloadSchema))
+    const reviewed = { session: "s1", files: [{ path: "a.md", hash: fileHash }, { path: "e.log" }] }
+    expect(payload(reviewed)).toEqual({ session, files: reviewed.files })
+    expect(() => payload({ session: "s1", files: [{ path: "../a.md" }] })).toThrow(
+      /at \["files"\]\[0\]\["path"\]/,
+    )
+    expect(() => payload({ session: "s1", files: [{ path: "a.md", hash: "x" }] })).toThrow(
+      /at \["files"\]\[0\]\["hash"\]/,
+    )
+    const many = Array.from({ length: LIMITS.maxGeneratedFiles + 1 }, (_, i) => ({ path: `f${i}` }))
+    expect(() => payload({ session: "s1", files: many })).toThrow(/at \["files"\]/)
+    expect(payload({ session: "s1", files: many.slice(1) }).files).toHaveLength(
+      LIMITS.maxGeneratedFiles,
+    )
+
+    // Person only: an agent's is Forbidden, as the engine refuses it.
+    const errors = Schema.decodeUnknownSync(Schema.toCodecJson(ReviewGeneratedFiles.errorSchema))
+    const refused = {
+      _tag: "Forbidden",
+      command: "ReviewGeneratedFiles",
+      origin: "agent",
+      reason: "personOnly",
+    }
+    expect(errors(refused)).toBeInstanceOf(Forbidden)
+    expect(errors({ _tag: "UnknownSession", session: "gone" })).toBeInstanceOf(UnknownSession)
+    expect(PERSON_ONLY).toContain("ReviewGeneratedFiles")
   })
 
   it("lists the repositories blocks registered, and a repository's changed files with their lines, through JSON, for a person only", () => {

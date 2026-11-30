@@ -1936,6 +1936,10 @@ describe("agent access", () => {
       GetBlock: agent.GetBlock(block("greet")),
       GetScriptFiles: agent.GetScriptFiles(block("greet")),
       GetGeneratedFiles: agent.GetGeneratedFiles({ session }),
+      ReviewGeneratedFiles: agent.ReviewGeneratedFiles({
+        session,
+        files: [{ path: "README.md" }],
+      }),
       GetRepositories: agent.GetRepositories({ session }),
       GetRepositoryChanges: agent.GetRepositoryChanges(block("greet")),
       GetRepositoryInfo: agent.GetRepositoryInfo(block("greet")),
@@ -2086,6 +2090,7 @@ const UNUSED = {
   GetBlock: unused,
   GetScriptFiles: unused,
   GetGeneratedFiles: unused,
+  ReviewGeneratedFiles: unused,
   GetRepositories: unused,
   GetRepositoryChanges: unused,
   GetRepositoryInfo: unused,

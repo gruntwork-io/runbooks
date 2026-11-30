@@ -33,6 +33,7 @@ import {
   Forbidden,
   type GetBlock,
   type GetGeneratedFiles,
+  type ReviewGeneratedFiles,
   type GetRepositories,
   type GetRepositoryChanges,
   type GetRepositoryFile,
@@ -115,6 +116,8 @@ export interface EngineShape {
   readonly getScriptFiles: Command<typeof GetScriptFiles>
   /** Person only: a generated file may hold a value no read redacts. */
   readonly getGeneratedFiles: Command<typeof GetGeneratedFiles, Caller>
+  /** Person only, as `getGeneratedFiles`. */
+  readonly reviewGeneratedFiles: Command<typeof ReviewGeneratedFiles, Caller>
   /** Person only, as the Files panel's other reads. */
   readonly getRepositories: Command<typeof GetRepositories, Caller>
   /** Person only: a repository's file may hold a value no read redacts. */
@@ -640,6 +643,11 @@ export class Engine extends Context.Service<Engine, EngineShape>()("@runbooks/co
             const found = yield* lookup(session)
             const { generated } = sessionRoots(found.summary().path, workingFolders, found.id)
             return yield* Effect.provideContext(readGeneratedFiles(generated), fileSystem)
+          }),
+
+          reviewGeneratedFiles: Effect.fn("Engine.reviewGeneratedFiles")(function* ({ session }) {
+            yield* personOnly("ReviewGeneratedFiles")
+            yield* lookup(session)
           }),
 
           getRepositories: Effect.fn("Engine.getRepositories")(function* ({ session }) {
