@@ -329,6 +329,92 @@ describe("the window following a repository's All files tab", () => {
     )
   })
 
+  it("lists again only the folders shown, as many at once as the pool holds, and a closed one as it opens again", async () => {
+    // Ten folders at the top, each holding one, all open; each listing
+    // answers when the test says, once the repository has changed.
+    const names = Array.from({ length: 10 }, (_, i) => `d${i}`)
+    let changed = false
+    let out = 0
+    let most = 0
+    const held: Array<() => void> = []
+    const main = fakeMain((_tag, payload) => {
+      const { path } = payload as { path?: string }
+      const answer =
+        path === undefined
+          ? listing(
+              undefined,
+              names.map((name) => folder(name)),
+            )
+          : listing(path, path.includes("/") ? [] : [folder("in")])
+      if (!changed) return answer
+      out++
+      most = Math.max(most, out)
+      return new Promise((resolve) => {
+        held.push(() => {
+          out--
+          resolve(answer)
+        })
+      })
+    })
+    await Effect.runPromise(
+      Effect.scoped(
+        Effect.gen(function* () {
+          const { store, changes } = yield* started(main)
+          yield* until(changes, (files) => files.folders.get("")?._tag === "Read")
+          for (const name of names) store.open(name)
+          store.open("d0/in")
+          yield* until(changes, (files) =>
+            [...names, "d0/in"].every((name) => files.folders.get(name)?._tag === "Read"),
+          )
+          // d1 closed; d0 closed with d0/in open inside it, so not shown.
+          store.close("d1")
+          store.close("d0")
+          expect(store.get().open).toEqual(new Set([...names.slice(2), "d0/in"]))
+          const before = main.asked.length
+
+          changed = true
+          store.follow("k1")
+          const listedAgain = new Set<string>()
+          while (listedAgain.size < 9) {
+            yield* Effect.sleep("5 millis")
+            for (const { tag, payload } of main.asked.slice(before))
+              if (tag === "GetRepositoryFolder")
+                listedAgain.add((payload as { path?: string }).path ?? "")
+            held.splice(0).forEach((answer) => answer())
+          }
+          expect(most).toBe(4)
+          expect(listedAgain).toEqual(new Set(["", ...names.slice(2)]))
+
+          // Opened again, d0 is listed again, and d0/in inside it, shown again.
+          const sent = main.asked.length
+          store.open("d0")
+          // Shown as it was until the answer.
+          expect(store.get().folders.get("d0")?._tag).toBe("Read")
+          for (let i = 0; i < 20 && main.asked.length < sent + 2; i++) {
+            yield* Effect.sleep("5 millis")
+            held.splice(0).forEach((answer) => answer())
+          }
+          expect(
+            main.asked.slice(sent).map(({ payload }) => (payload as { path?: string }).path),
+          ).toEqual(["d0", "d0/in"])
+          // d1, closed as the repository changed, is listed again as it opens.
+          store.open("d1")
+          for (let i = 0; i < 20 && main.asked.length < sent + 3; i++) {
+            yield* Effect.sleep("5 millis")
+            held.splice(0).forEach((answer) => answer())
+          }
+          // d5 was listed since the change: closed and opened, it reads nothing.
+          store.close("d5")
+          store.open("d5")
+          yield* Effect.sleep("20 millis")
+          expect(
+            main.asked.slice(sent).map(({ payload }) => (payload as { path?: string }).path),
+          ).toEqual(["d0", "d0/in", "d1"])
+        }),
+      ).pipe(Effect.timeout("2 seconds")),
+    )
+  })
+
   it("shows another file as read for the first time, and the answer to the last pick only, telling main to drop the others", async () => {
     // main.tf and README.md answer only when the test says: by then old.txt is picked.
     const later = new Map<string, () => void>()

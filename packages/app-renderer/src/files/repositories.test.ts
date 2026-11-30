@@ -122,6 +122,29 @@ describe("one read of the session's repositories", () => {
     ])
   })
 
+  it("asks for at most four checkouts at once, however many repositories there are", async () => {
+    const many = Array.from({ length: 10 }, (_, i) =>
+      repository({ block: `repo${i}`, folder: `/work/3fa85f64/repo${i}` }),
+    )
+    let out = 0
+    let most = 0
+    const shown = await once((tag, payload) => {
+      if (tag === "GetRepositories") return many
+      if (tag === "GetRepositoryChanges") return changesOf(many[0]?.folder ?? "", [])
+      const named = many.find(({ block }) => block === (payload as { block: string }).block)
+      out++
+      most = Math.max(most, out)
+      return new Promise((resolve) => {
+        setTimeout(() => {
+          out--
+          resolve(named === undefined ? undefined : infoOf(named))
+        }, 5)
+      })
+    })
+    expect(shown._tag === "Read" ? shown.infos.size : 0).toBe(10)
+    expect(most).toBe(4)
+  })
+
   it("asks for no checkout or changes while the session has no repository", async () => {
     const shown = await once((tag) =>
       tag === "GetRepositories" ? [] : dies({ name: "Error", message: tag }),
