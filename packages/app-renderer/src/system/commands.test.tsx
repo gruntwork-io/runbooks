@@ -9,7 +9,8 @@ import { installDom } from "../testDom.ts"
 // The system package's palette commands (commands.ts) in the window
 // (app.tsx), over a main with no runbook open that records each app command
 // the window sends (`SendAppCommand`), and Close Runbook
-// (sessions/windowCommands.ts), over a main with one open.
+// (sessions/windowCommands.ts), over a main with one open that the
+// Sessions dialog switches from.
 const uninstall = installDom()
 afterAll(uninstall)
 const { App } = await import("../app.tsx")
@@ -60,44 +61,6 @@ const VIEW = {
   },
   file: "/home/settings.json",
   problems: [],
-}
-
-/**
- * A main with one runbook open, session `s-1`, which `CloseSession`
- * closes, or fails with `closing` when given.
- */
-const runbookMain = (closing?: unknown) => {
-  let open = true
-  return fakeMain((tag) => {
-    if (tag === "ListSessions") return open ? [OPEN] : []
-    if (tag === "CloseSession") {
-      if (closing !== undefined) return closing
-      open = false
-      return null
-    }
-    if (tag === "GetDocument")
-      return {
-        hash: HASH,
-        tree: {
-          type: "root",
-          children: [{ type: "heading", depth: 1, children: [{ type: "text", value: "Deploy" }] }],
-        },
-        blocks: [],
-        warnings: [],
-      }
-    if (tag === "GetSettings") return VIEW
-    if (tag === "GetSession")
-      return {
-        session: "s-1",
-        name: "brave-badger",
-        path: "/work/deploy/runbook.mdx",
-        trust: { trusted: true, hash: HASH },
-        blocks: [],
-        shown: [],
-        warnings: [],
-      }
-    return undefined
-  }, STREAMS)
 }
 
 /** The window over `main`, with `sources` of its engine, once it shows `heading`. */
@@ -218,9 +181,96 @@ describe("the palette's version row", () => {
 })
 
 describe("Close Runbook", () => {
-  /** The CloseSession payloads the window sent. */
+  /** The CloseSession payloads the window sent: none, as main closes the runbook. */
   const closes = (main: FakeMain) =>
     main.asked.filter(({ tag }) => tag === "CloseSession").map(({ payload }) => payload)
+
+  const SWITCHED = {
+    session: "s-2",
+    name: "quiet-otter",
+    path: "/work/verify/runbook.mdx",
+    blocks: 0,
+    openedBy: "person",
+  }
+
+  /**
+   * A main with `s-1` open, Deploy, and `s-2` saved, Verify, which the
+   * Sessions dialog's switch opens in its place (`ResumeSession`). The
+   * engine then lists `s-2` alone. SendAppCommand answers `sending`.
+   */
+  const switchingMain = (sending: unknown = null) => {
+    let open: ReadonlyArray<typeof OPEN> = [OPEN]
+    const heading = (session: unknown) => (session === "s-2" ? "Verify" : "Deploy")
+    const view = (session: unknown) => ({
+      session,
+      name: session === "s-2" ? SWITCHED.name : OPEN.name,
+      path: session === "s-2" ? SWITCHED.path : OPEN.path,
+      trust: { trusted: true, hash: HASH },
+      blocks: [],
+      shown: [],
+      warnings: [],
+    })
+    const saved = (summary: typeof OPEN, isOpen: boolean) => ({
+      session: summary.session,
+      name: summary.name,
+      path: summary.path,
+      createdAt: new Date(Date.now() - 7_200_000).toISOString(),
+      usedAt: new Date(Date.now() - 3_600_000).toISOString(),
+      open: isOpen,
+      runbookFound: true,
+    })
+    return fakeMain((tag, payload) => {
+      const { session } = (payload ?? {}) as { readonly session?: unknown }
+      switch (tag) {
+        case "ListSessions":
+          return open
+        case "ListSavedSessions":
+          return {
+            sessions: [saved(OPEN, open.includes(OPEN)), saved(SWITCHED, open.includes(SWITCHED))],
+            more: false,
+          }
+        case "ResumeSession":
+          open = [SWITCHED]
+          return { _tag: "Opened", session: view(session) }
+        case "GetDocument":
+          return {
+            hash: HASH,
+            tree: {
+              type: "root",
+              children: [
+                {
+                  type: "heading",
+                  depth: 1,
+                  children: [{ type: "text", value: heading(session) }],
+                },
+              ],
+            },
+            blocks: [],
+            warnings: [],
+          }
+        case "GetSettings":
+          return VIEW
+        case "GetSession":
+          return view(session)
+        case "SendAppCommand":
+          return sending
+        default:
+          return undefined
+      }
+    }, STREAMS)
+  }
+
+  /** The window over `main`, switched from Deploy to Verify in the Sessions dialog. */
+  async function switched(main: FakeMain) {
+    const user = await windowOver(main, "Deploy")
+    await user.click(screen.getByRole("button", { name: "Menu" }))
+    await user.click(screen.getByRole("menuitem", { name: "Switch Session…" }))
+    const dialog = await screen.findByRole("dialog", { name: "Sessions" })
+    await user.click(within(dialog).getByRole("button", { name: /^quiet-otter/ }))
+    await screen.findByRole("heading", { name: "Verify" })
+    expect(screen.queryByRole("heading", { name: "Deploy" })).toBeNull()
+    return user
+  }
 
   it("is the Header menu's last session item, disabled with no runbook open, and the palette doesn't list it then", async () => {
     const user = await windowOver(welcomeMain(), WELCOME)
@@ -237,18 +287,18 @@ describe("Close Runbook", () => {
     expect(groupRows("Runbook")).toEqual(["Open Runbook…Ctrl+O", "Open from URL…Ctrl+Shift+O"])
   })
 
-  it("from the Header menu, closes the shown session as the person, and the window shows what is open then", async () => {
-    const main = runbookMain()
-    const user = await windowOver(main, "Deploy")
+  it("after a switch, from the Header menu, asks main to close the shown runbook, as File > Close Runbook does, and closes none itself", async () => {
+    const main = switchingMain()
+    const user = await switched(main)
     await user.click(screen.getByRole("button", { name: "Menu" }))
     await user.click(screen.getByRole("menuitem", { name: "Close Runbook" }))
-    await screen.findByRole("heading", { name: WELCOME })
-    expect(closes(main)).toEqual([{ session: "s-1" }])
+    await waitFor(() => expect(sent(main)).toEqual(["closeRunbook"]))
+    expect(closes(main)).toEqual([])
   })
 
-  it("from the palette, under Runbook with its shortcut, closes the shown session", async () => {
-    const main = runbookMain()
-    const user = await windowOver(main, "Deploy")
+  it("after a switch, from the palette, under Runbook with its shortcut, asks main the same", async () => {
+    const main = switchingMain()
+    const user = await switched(main)
     await user.keyboard("{Control>}k{/Control}")
     expect(groupRows("Runbook")).toEqual([
       "Open Runbook…Ctrl+O",
@@ -256,13 +306,19 @@ describe("Close Runbook", () => {
       "Close RunbookCtrl+Shift+W",
     ])
     await user.keyboard("close{Enter}")
-    await screen.findByRole("heading", { name: WELCOME })
-    expect(closes(main)).toEqual([{ session: "s-1" }])
+    await waitFor(() => expect(palette()).toBeNull())
+    await waitFor(() => expect(sent(main)).toEqual(["closeRunbook"]))
+    expect(closes(main)).toEqual([])
   })
 
-  it("leaves the runbook shown, asking nothing again, when the engine refuses to close it, and the console says why", async () => {
-    const main = runbookMain(
-      fails({ _tag: "Forbidden", command: "CloseSession", origin: "person", reason: "personOnly" }),
+  it("leaves the runbook shown when the engine refuses the app command, and the console says why", async () => {
+    const main = switchingMain(
+      fails({
+        _tag: "Forbidden",
+        command: "SendAppCommand",
+        origin: "agent",
+        reason: "personOnly",
+      }),
     )
     const logged: string[] = []
     const logging = spyOn(console, "log").mockImplementation((...args: unknown[]) => {
@@ -270,26 +326,19 @@ describe("Close Runbook", () => {
     })
     try {
       const user = await windowOver(main, "Deploy")
-      const listings = () => main.asked.filter(({ tag }) => tag === "ListSessions").length
-      const listed = listings()
       await user.click(screen.getByRole("button", { name: "Menu" }))
       await user.click(screen.getByRole("menuitem", { name: "Close Runbook" }))
-      await waitFor(() => expect(closes(main)).toEqual([{ session: "s-1" }]))
       await waitFor(() =>
         expect(
           logged.some((line) =>
             line.includes(
-              "The engine doesn't take CloseSession from this window, so the runbook stays open.",
+              "The engine doesn't take SendAppCommand from this window, so nothing was asked of Runbooks.",
             ),
           ),
         ).toBe(true),
       )
-      await new Promise((resolve) => {
-        setTimeout(resolve, 50)
-      })
       expect(screen.getByRole("heading", { name: "Deploy" })).toBeDefined()
-      expect(screen.queryByRole("heading", { name: WELCOME })).toBeNull()
-      expect(listings()).toBe(listed)
+      expect(closes(main)).toEqual([])
     } finally {
       logging.mockRestore()
     }

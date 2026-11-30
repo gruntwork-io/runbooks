@@ -1,6 +1,5 @@
 import { afterAll, describe, expect, it } from "bun:test"
-import { Effect, Schema } from "effect"
-import { SessionId } from "@runbooks/core/protocol"
+import { Effect } from "effect"
 import { type EngineBridge, makeEngineClient } from "./engine.ts"
 import { installDom } from "./testDom.ts"
 
@@ -56,11 +55,9 @@ const answering = (
   }
 }
 
-const shownWith = (bridge: EngineBridge, wanted?: SessionId) =>
+const shownWith = (bridge: EngineBridge) =>
   Effect.runPromise(
-    Effect.scoped(Effect.flatMap(makeEngineClient(bridge), (engine) => ask(engine, wanted))).pipe(
-      Effect.timeout("2 seconds"),
-    ),
+    Effect.scoped(Effect.flatMap(makeEngineClient(bridge), ask)).pipe(Effect.timeout("2 seconds")),
   )
 
 describe("what the window shows", () => {
@@ -231,39 +228,31 @@ describe("what the window shows", () => {
     expect(await shownWith(answering(listing([agents])))).toEqual({ _tag: "Welcome" })
   })
 
-  it("is the session a switch or a reset opened, while it is open, else the one a person opened last", async () => {
-    const first = SESSION.session
+  it("is the session a person opened last, which a switch or a reset opens and main's Close Runbook closes, and not one opened before it", async () => {
     const later = { ...SESSION, session: "9b2c1d3e-4f5a-4b6c-8d7e-0f1a2b3c4d5e", name: "later" }
-    const picked = async (wanted: string) => {
-      const asked: unknown[] = []
-      await shownWith(
-        answering(
-          {
-            ListSessions: (requestId) => ({
-              _tag: "Exit",
-              requestId,
-              exit: { _tag: "Success", value: [SESSION, later] },
-            }),
-            // Which session's document the window asks for is the one it shows.
-            GetDocument: (requestId) => ({
-              _tag: "Exit",
-              requestId,
-              exit: {
-                _tag: "Failure",
-                cause: [{ _tag: "Die", defect: { name: "Error", message: "stop" } }],
-              },
-            }),
-          },
-          asked,
-        ),
-        Schema.decodeSync(SessionId)(wanted),
-      )
-      return asked
-    }
-    expect(await picked(first)).toEqual([{ session: first }])
-    expect(await picked("0199a5c2-7e3b-7c4d-9a1f-3b2c4d5e6f70")).toEqual([
-      { session: later.session },
-    ])
+    const asked: unknown[] = []
+    await shownWith(
+      answering(
+        {
+          ListSessions: (requestId) => ({
+            _tag: "Exit",
+            requestId,
+            exit: { _tag: "Success", value: [SESSION, later] },
+          }),
+          // Which session's document the window asks for is the one it shows.
+          GetDocument: (requestId) => ({
+            _tag: "Exit",
+            requestId,
+            exit: {
+              _tag: "Failure",
+              cause: [{ _tag: "Die", defect: { name: "Error", message: "stop" } }],
+            },
+          }),
+        },
+        asked,
+      ),
+    )
+    expect(asked).toEqual([{ session: later.session }])
   })
 
   it("is the welcome screen when the engine has no runbook open", async () => {
