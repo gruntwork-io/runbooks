@@ -110,8 +110,14 @@ export const SavedRun = Schema.Union([
       Schema.Struct({ path: Schema.String, remoteUrl: Schema.NullOr(Schema.String) }),
     ),
     log: SavedLog,
+    /** What the run found (`BlockView.findings`), which a resumed session's view shows again. */
+    findings: Schema.optionalKey(Schema.Json),
   }),
-  Schema.TaggedStruct("Failed", { error: TaskError, log: SavedLog }),
+  Schema.TaggedStruct("Failed", {
+    error: TaskError,
+    log: SavedLog,
+    findings: Schema.optionalKey(Schema.Json),
+  }),
 ])
 export type SavedRun = typeof SavedRun.Type
 

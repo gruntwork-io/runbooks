@@ -136,7 +136,7 @@ const IDLE: Live["blocks"] = new Map(
 )
 
 /** A part draws its content as a region named by its title, as Chapter's view does. */
-const PartView: View<Schema.Json> = ({ props, children }) => (
+const PartView: View<Schema.Json, Schema.Json> = ({ props, children }) => (
   <section aria-label={String((props as { title?: unknown }).title)}>{children}</section>
 )
 
@@ -155,7 +155,7 @@ function page(
   document: DocumentView = THREE,
   blocks: Live["blocks"] = IDLE,
   shown: ReadonlyMap<number, ShownView> = new Map(),
-  views: Readonly<Record<string, View<Schema.Json>>> = {},
+  views: Readonly<Record<string, View<Schema.Json, Schema.Json>>> = {},
 ) {
   const live = makeLiveStore()
   live.set({ blocks, document, shown })
@@ -428,7 +428,7 @@ describe("a runbook's pages", () => {
   it("shows the page of a block a view's blockers link to, then scrolls its frame to the middle", async () => {
     const user = userEvent.setup()
     // A task's own view that says what something of its own waits for.
-    const Waits: View<Schema.Json> = ({ props, blockers }) => {
+    const Waits: View<Schema.Json, Schema.Json> = ({ props, blockers }) => {
       const { waitsFor } = props as { readonly waitsFor?: string }
       return waitsFor === undefined ? null : blockers?.(waitingFor(waitsFor))
     }

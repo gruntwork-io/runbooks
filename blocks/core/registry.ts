@@ -28,7 +28,7 @@ import type {
 export type AnyBlock =
   | DisplayBlock<any>
   | FormBlock<any, any>
-  | TaskBlock<any, any, any, any, any>
+  | TaskBlock<any, any, any, any, any, any>
   | CredentialBlock<any, any>
 
 /** A chooser of blocks of any class (`Chooser`). */
@@ -62,6 +62,13 @@ export type ViewPropsOf<B> = B extends { readonly variants: ReadonlyArray<infer 
       ? Pick<PropsOf<B>, NonNullable<B["shown"]>["props"][number] & keyof PropsOf<B>>
       : never
 
+/** What a block's runs find for its view (`TaskBlock.findings`): never for a block that finds nothing; any of a chooser's variants'. */
+export type FindingsOf<B> = B extends { readonly variants: ReadonlyArray<infer V> }
+  ? FindingsOf<V>
+  : B extends TaskBlock<any, any, any, any, any, infer F>
+    ? F
+    : never
+
 /** The tags that name a block or a chooser, not an alias. */
 export type BlockTags<R extends Registry> = {
   [T in keyof R]: R[T] extends AnyBlock | AnyChooser ? T : never
@@ -86,7 +93,7 @@ export type TagsOfClass<R extends Registry, C extends BlockClass> = {
  */
 export type ServicesOf<R extends Registry> = {
   [T in BlockTags<R>]: VariantsOf<R[T]> extends infer V
-    ? V extends TaskBlock<any, any, infer S, any, any>
+    ? V extends TaskBlock<any, any, infer S, any, any, any>
       ? S
       : never
     : never
@@ -176,6 +183,10 @@ export const shownPropsOf = (block: AnyBlock): ReadonlyArray<string> =>
 /** The props whose text is markdown: a display block's (`DisplayBlock.markdown`), or those another shows. */
 export const markdownPropsOf = (block: AnyBlock): ReadonlyArray<string> =>
   (block.class === "display" ? block.markdown : block.shown?.markdown) ?? []
+
+/** The schema of what `block`'s runs find (`TaskBlock.findings`): none for a block that finds nothing. */
+export const findingsSchemaOf = (block: AnyBlock): Schema.Codec<unknown, unknown> | undefined =>
+  block.class === "task" ? block.findings : undefined
 
 /**
  * The schema of the props `block`'s view gets: a display block's own; for

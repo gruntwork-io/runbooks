@@ -115,7 +115,7 @@ describe("a view map drawing from the props the engine sends", () => {
   /** Count's view, drawing one more than its decoded count. */
   const CountView: View<typeof CountProps.Type> = ({ props, status, children }) =>
     createElement("p", null, `${props.count + 1} ${status?._tag ?? "no status"}`, children)
-  const drawnFrom = (Drawn: View<Schema.Json> | undefined, props: Schema.Json) => {
+  const drawnFrom = (Drawn: View<Schema.Json, Schema.Json> | undefined, props: Schema.Json) => {
     if (Drawn === undefined) throw new Error("no view")
     return renderToStaticMarkup(
       createElement(
@@ -184,6 +184,73 @@ describe("a view map drawing from the props the engine sends", () => {
     expect(drawn({ count: 7 })).toBe(
       '<p class="block-no-view">The window can&#x27;t read the props of &lt;Count&gt;.</p>',
     )
+  })
+
+  it("gives a task's view what its latest run found, decoded with its block's schema, and says so when that does not decode", () => {
+    /** What a toy check finds, which the engine sends encoded: `count` as a string. */
+    const Found = Schema.Struct({ count: Schema.NumberFromString })
+    const checks = {
+      Checks: defineTask({
+        name: "Checks",
+        since: "0.31.0",
+        class: "task",
+        props: Schema.Struct({}),
+        children: { kind: "none" },
+        references: {},
+        runbookFiles: () => [],
+        provides: ["run"],
+        effects: [],
+        outputs: () => ({}),
+        run: () => Stream.empty,
+        instruction: () => [],
+        plugins: [],
+        findings: Found,
+      }),
+    } satisfies Registry
+    const ChecksView: View<{}, typeof Found.Type> = ({ findings }) =>
+      createElement("p", null, findings === undefined ? "none yet" : `${findings.count + 1} found`)
+    const Drawn = viewsFromJson(checks, { Checks: ChecksView }).Checks
+    if (Drawn === undefined) throw new Error("no view")
+    const drawnWith = (findings?: Schema.Json) =>
+      renderToStaticMarkup(
+        createElement(Drawn, {
+          props: {},
+          markdown: {},
+          status: undefined,
+          act: () => {},
+          hidden: { has: () => false, hide: () => {} },
+          assetUrl: (url) => url,
+          instructionMode: false,
+          ...(findings === undefined ? {} : { findings }),
+        }),
+      )
+    expect(drawnWith({ count: "2" })).toBe("<p>3 found</p>")
+    expect(drawnWith()).toBe("<p>none yet</p>")
+    expect(drawnWith({ count: 2 })).toBe(
+      '<p class="block-no-view">The window can&#x27;t read what &lt;Checks&gt;&#x27;s latest run found.</p>',
+    )
+    // A block that finds nothing gets none, whatever comes.
+    const CountFound: View<typeof CountProps.Type> = ({ findings }) =>
+      createElement("p", null, String(findings))
+    const Count = viewsFromJson(counted, { Count: CountFound }).Count
+    if (Count === undefined) throw new Error("no view")
+    expect(
+      renderToStaticMarkup(
+        createElement(Count, {
+          props: { count: "1" },
+          markdown: {},
+          status: undefined,
+          act: () => {},
+          hidden: { has: () => false, hide: () => {} },
+          assetUrl: (url) => url,
+          instructionMode: false,
+          findings: { count: "2" },
+        }),
+      ),
+    ).toBe("<p>undefined</p>")
+    expectTypeOf<ViewsFor<typeof checks>["Checks"]>().toEqualTypeOf<
+      View<{}, { readonly count: number }> | undefined
+    >()
   })
 
   it("keeps a view only for a tag that names a block in the registry, not an alias's", () => {

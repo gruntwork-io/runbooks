@@ -496,9 +496,11 @@ export interface TaskInput<N extends string = never> extends TaskReads {
 /**
  * What a run streams to the engine. Outputs are held until the run ends,
  * then published. A run gives environment only through `$RUNBOOK_ENV`,
- * which the engine reads once the run ends well.
+ * which the engine reads once the run ends well. `F` is what its block's
+ * runs find (`TaskBlock.findings`): a block that declares none gives no
+ * `Findings`.
  */
-export type TaskEvent<K extends string> =
+export type TaskEvent<K extends string, F = never> =
   /**
    * A line of the run's log. `cut` is how many characters of it the run
    * left out after `line`, as a run that keeps no more of a line than the
@@ -523,6 +525,12 @@ export type TaskEvent<K extends string> =
     }
   /** The run ends as a warning (exit 2): outputs are still published and later blocks still run. */
   | { readonly _tag: "Warning"; readonly message: string }
+  /**
+   * What the run found, for its block's view (`TaskBlock.findings`). A
+   * later one replaces it. The engine holds the latest until the run ends,
+   * then sends it with the block's view, however the run ended.
+   */
+  | { readonly _tag: "Findings"; readonly findings: F }
 
 /** The exit code that makes a run a warning. */
 const WARNING_EXIT_CODE = 2
@@ -822,13 +830,18 @@ export interface FolderPicker {
 /** The capabilities a task may add to `run`. */
 export type TaskCapability = Exclude<Capability, "run" | "git-credential">
 
-/** Runs on a click and gives outputs, files, and a pass or fail. May carry a form for its own parameters. */
+/**
+ * Runs on a click and gives outputs, files, and a pass or fail. May carry a
+ * form for its own parameters. `F` is what its runs find for its view
+ * (`findings`).
+ */
 export interface TaskBlock<
   P,
   K extends string,
   R,
   N extends string = never,
   S extends keyof P & string = never,
+  F = never,
 > extends BlockBase<P> {
   readonly class: "task"
   readonly provides: readonly ["run", ...ReadonlyArray<TaskCapability>]
@@ -873,7 +886,23 @@ export interface TaskBlock<
    */
   readonly exclusive?: (p: P) => boolean
   /** The one function that gets services. The engine calls it only in a trusted session. */
-  readonly run: (p: P, input: TaskInput<N>) => Stream.Stream<TaskEvent<K>, TaskError, R>
+  readonly run: (p: P, input: TaskInput<N>) => Stream.Stream<TaskEvent<K, F>, TaskError, R>
+  /**
+   * The schema of what its runs find for its view, such as what a
+   * Prerequisites check found of each tool: data its view draws that the
+   * outputs, which a failed run withdraws, and the log, which is text, do
+   * not give. A run gives it as a `Findings` event. The engine encodes a
+   * run's latest with this schema when the run ends, however it ends, and
+   * sends it with the block's view (the protocol's `BlockView.findings`)
+   * until the block's next run starts, the block is reset, or a reload
+   * starts it over; a saved session keeps it with the run. Encoded, it is
+   * JSON of at most the protocol's `LIMITS.maxFindingsChars` characters:
+   * the engine keeps none over that, or one the schema cannot encode, and
+   * says so in the run's log. Every client is sent it, as the log is, so it
+   * holds no secret: it says what the run found, never a value it was
+   * given. Absent: its runs find nothing.
+   */
+  readonly findings?: Schema.Codec<F, unknown>
   /**
    * What instruction mode shows the person in place of a run, built before
    * trust. Its values and outputs are redacted, as a run's are, and it
@@ -1156,9 +1185,10 @@ export const defineTask = <
   R = never,
   N extends string = never,
   S extends keyof P & string = never,
+  F = never,
 >(
-  block: TaskBlock<P, K, R, N, S>,
-): TaskBlock<P, K, R, N, S> => block
+  block: TaskBlock<P, K, R, N, S, F>,
+): TaskBlock<P, K, R, N, S, F> => block
 export const defineCredential = <P, S extends keyof P & string = never>(
   block: CredentialBlock<P, S>,
 ): CredentialBlock<P, S> => block

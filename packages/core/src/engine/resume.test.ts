@@ -94,15 +94,36 @@ const run = defineTask({
   run: (p) => SCRIPTS[p.command ?? ""] ?? Stream.empty,
 })
 
+/** What a toy `<Finds>` run finds: a count, which its schema encodes as text. */
+const Found = Schema.Struct({ count: Schema.FiniteFromString })
+
+/** What each `<Finds command>` run gives. */
+const FINDERS: Readonly<
+  Record<string, Stream.Stream<TaskEvent<never, typeof Found.Type>, TaskError>>
+> = {
+  finds: Stream.make({ _tag: "Findings", findings: { count: 2 } }),
+  findsThenFails: Stream.concat(
+    Stream.make({ _tag: "Findings", findings: { count: 3 } } as const),
+    Stream.fail(new TaskFailed({ message: "a tool is missing" })),
+  ),
+}
+
 /**
- * The toy registry, `<Run>` running `SCRIPTS`, and `<Wrap>`, a `<Run>` whose
- * run finishes the session (`TaskBlock.finishesSession`). An output whose
- * key starts with `secret` is sensitive.
+ * The toy registry, `<Run>` running `SCRIPTS`, `<Wrap>`, a `<Run>` whose
+ * run finishes the session (`TaskBlock.finishesSession`), and `<Finds>`,
+ * a `<Run>` whose runs find a count (`FINDERS`). An output whose key
+ * starts with `secret` is sensitive.
  */
 const REGISTRY = {
   ...TOY_REGISTRY,
   Run: run,
   Wrap: defineTask({ ...run, name: "Wrap", finishesSession: true }),
+  Finds: defineTask({
+    ...TOY_REGISTRY.Run,
+    name: "Finds",
+    findings: Found,
+    run: (p) => FINDERS[p.command ?? ""] ?? Stream.empty,
+  }),
 }
 
 const FORM = [
@@ -568,6 +589,45 @@ describe("resuming a session", () => {
       _tag: "Failed",
       error: new TaskFailed({ message: "Runbooks stopped before the run ended." }),
     })
+  })
+
+  it("brings back what each run found, a failed one's too, and none its block no longer reads", async () => {
+    const on = machine(
+      '<Finds id="ok" command="finds" />\n\n<Finds id="bad" command="findsThenFails" />',
+    )
+    await start(
+      on,
+      Effect.gen(function* () {
+        const rb = yield* open
+        yield* rb.trust
+        yield* rb.run("ok")
+        yield* rb.run("bad")
+      }),
+    )
+    const both = Effect.flatMap(open, (rb) => Effect.all([rb.block("ok"), rb.block("bad")]))
+    const [ok, bad] = await start(on, both)
+    expect(ok.status).toEqual({ _tag: "Done", outcome: "success" })
+    expect(ok.findings).toEqual({ count: "2" })
+    expect(bad.status).toEqual({
+      _tag: "Failed",
+      error: new TaskFailed({ message: "a tool is missing" }),
+    })
+    expect(bad.findings).toEqual({ count: "3" })
+
+    // As a block whose schema changed since would find it: a count its schema does not decode.
+    const saved = on.database.events().find((row) => row.block === "ok" && row.kind === "run")
+    if (saved === undefined) throw new Error("The run was not saved.")
+    const payload = Option.getOrThrow(testPlaintext(saved.payload))
+    expect(payload).toContain('"findings":{"count":"2"}')
+    on.database.put({
+      ...saved,
+      payload: testCiphertext(
+        payload.replace('"findings":{"count":"2"}', '"findings":{"count":2}'),
+      ),
+    })
+    const [changed] = await start(on, both)
+    expect(changed.status).toEqual({ _tag: "Done", outcome: "success" })
+    expect(changed.findings).toBeUndefined()
   })
 
   it("shows and hides each block as it did, from the runs and outputs it brings back", async () => {

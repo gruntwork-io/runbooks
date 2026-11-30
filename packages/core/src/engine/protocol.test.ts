@@ -475,6 +475,24 @@ describe("engine protocol", () => {
     expect(() => view({ ...base, files: many })).toThrow(/at \["files"\]/)
   })
 
+  it("carries what a task's run found as JSON, up to its limit as JSON", () => {
+    const json = Schema.toCodecJson(BlockView)
+    const base = { block: "greet", tag: "Run", class: "task", actions: [], outputs: {} }
+    const findings = { tools: [{ name: "git", status: "found", version: "2.43.0" }] }
+    const view = Schema.decodeUnknownSync(json)({ ...base, findings })
+    expect(view.findings).toEqual(findings)
+    expect(Schema.encodeSync(json)(view)).toEqual({ ...base, findings })
+    // As JSON, `{"note":"x...x"}` is 11 characters and the note.
+    const note = (chars: number) => ({ note: "x".repeat(chars - 11) })
+    expect(JSON.stringify(note(LIMITS.maxFindingsChars)).length).toBe(LIMITS.maxFindingsChars)
+    expect(
+      Schema.decodeUnknownSync(json)({ ...base, findings: note(LIMITS.maxFindingsChars) }).findings,
+    ).toEqual(note(LIMITS.maxFindingsChars))
+    expect(() =>
+      Schema.decodeUnknownSync(json)({ ...base, findings: note(LIMITS.maxFindingsChars + 1) }),
+    ).toThrow(/at \["findings"\]/)
+  })
+
   it("says how the files a block names changed on disk, within a limit it says it reached, through JSON", () => {
     const json = Schema.toCodecJson(BlockView)
     const base = { block: "greet", tag: "Run", class: "task", actions: [], outputs: {} }

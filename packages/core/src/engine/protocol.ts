@@ -98,6 +98,11 @@ export const LIMITS = {
   defaultWaitMillis: 30_000,
   /** The files a block's view lists for its latest run. */
   maxRunFiles: 10_000,
+  /**
+   * The characters of what a task's latest run found (`BlockView.findings`),
+   * as JSON. The engine keeps none over it, and says so in the run's log.
+   */
+  maxFindingsChars: 65_536,
   /** The events a session keeps for `Events` to replay. Older ones are dropped. */
   keptEvents: 10_000,
   /**
@@ -529,6 +534,26 @@ export const BlockView = Schema.Struct({
   files: Schema.optionalKey(Schema.Array(FileChange).check(Schema.isMaxLength(LIMITS.maxRunFiles))),
   /** Present when the run touched more paths than `files` lists. */
   filesTruncated: Schema.optionalKey(Schema.Literal(true)),
+  /**
+   * What the block's latest run found, for a task whose block declares it
+   * finds something (`TaskBlock.findings` in the block contract): the last
+   * the run gave, encoded with its block's schema, which its view decodes.
+   * Sent once the run has ended, whatever its end, a failure, a cancel or
+   * a time limit too, so the view says what a failed run found. Absent
+   * while it runs, for a run that gave none, and for a block that has not
+   * run since it was reset or started over. At most
+   * `LIMITS.maxFindingsChars` characters of JSON. It holds no sensitive
+   * value: every client is sent it, as the log is.
+   */
+  findings: Schema.optionalKey(
+    Schema.Json.check(
+      Schema.makeFilter((findings: Schema.Json) =>
+        JSON.stringify(findings).length <= LIMITS.maxFindingsChars
+          ? undefined
+          : `Expected findings of at most ${LIMITS.maxFindingsChars} characters as JSON.`,
+      ),
+    ),
+  ),
   /**
    * Present while a file the block names differs on disk from the text the
    * session holds, in a session that watches them (`WatchMode`): the block

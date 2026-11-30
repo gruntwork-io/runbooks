@@ -56,8 +56,10 @@ import {
   type EngineCommand,
   type EngineServed,
   EngineProtocol,
+  type BlockView,
   type EventEnvelope,
   Forbidden,
+  LIMITS,
   PERSON_ONLY,
   SessionId,
   type SessionView,
@@ -72,6 +74,49 @@ const blockId = Schema.decodeSync(BlockId)
 const sessionId = Schema.decodeSync(SessionId)
 
 type Script = () => Stream.Stream<TaskEvent<string>, TaskError>
+
+/** What a toy `<Finds>` finds: a count, which its schema encodes as text. */
+const Found = Schema.Struct({
+  count: Schema.FiniteFromString,
+  note: Schema.optionalKey(Schema.String),
+})
+
+/** The characters of a one-digit count's findings as JSON, but its note's: the note is the rest. */
+const NOTE_OVERHEAD = JSON.stringify({ count: "6", note: "" }).length
+
+const finding = (count: number, note?: string): TaskEvent<never, typeof Found.Type> => ({
+  _tag: "Findings",
+  findings: note === undefined ? { count } : { count, note },
+})
+
+/** What each `<Finds command>` run gives. */
+const FINDERS: Readonly<
+  Record<string, () => Stream.Stream<TaskEvent<never, typeof Found.Type>, TaskError>>
+> = {
+  twice: () => Stream.make(finding(1), finding(2)),
+  fails: () =>
+    Stream.concat(
+      Stream.make(finding(3)),
+      Stream.fail(new TaskFailed({ message: "the check failed" })),
+    ),
+  hangs: () =>
+    Stream.concat(
+      Stream.make(finding(4), { _tag: "Log", stream: "stdout", line: "found 4" } as const),
+      Stream.never,
+    ),
+  fits: () => Stream.make(finding(6, "x".repeat(LIMITS.maxFindingsChars - NOTE_OVERHEAD))),
+  large: () => Stream.make(finding(5, "x".repeat(LIMITS.maxFindingsChars - NOTE_OVERHEAD + 1))),
+  infinite: () => Stream.make(finding(Number.POSITIVE_INFINITY)),
+  thenLarge: () => Stream.make(finding(7), finding(8, "x".repeat(LIMITS.maxFindingsChars))),
+  // Each of its runs finds the count of runs before it, but none after its second.
+  counts: (() => {
+    let runs = 0
+    return () => {
+      runs += 1
+      return runs <= 2 ? Stream.make(finding(runs)) : Stream.empty
+    }
+  })(),
+}
 
 /** The toy registry, with `<Run>` running the script its `command` names. An output whose key starts with `secret` is sensitive. */
 const registryWith = (scripts: Readonly<Record<string, Script>>) => ({
@@ -91,6 +136,23 @@ const registryWith = (scripts: Readonly<Record<string, Script>>) => ({
       { kind: "text", markdown: `Sign in to the account ${p.account ?? "you use"}.` },
       { kind: "link", label: "The cloud's console", url: "https://console.example.com/" },
     ],
+  }),
+  /** A task whose runs find a count (`FINDERS`), as Prerequisites' find each tool. */
+  Finds: defineTask({
+    ...TOY_REGISTRY.Run,
+    name: "Finds",
+    findings: Found,
+    run: (p) => FINDERS[p.command ?? ""]?.() ?? Stream.empty,
+  }),
+  /**
+   * A task that finds nothing, whose run gives what it found all the same:
+   * a block's bug its types rule out, which the engine must still handle.
+   */
+  FindsUndeclared: defineTask({
+    ...TOY_REGISTRY.Run,
+    name: "FindsUndeclared",
+    run: () =>
+      Stream.make({ _tag: "Findings", findings: { count: "1" } } as unknown as TaskEvent<never>),
   }),
   /** A task with its own words for its run, as Check has. */
   Probe: defineTask({
@@ -814,6 +876,121 @@ const printed = (value: unknown): ReadonlyArray<string> => [
 const SECRET_DEFAULT = "fake-secret-default-5d1e"
 const SECRET_VALUE = "fake-secret-value-8b2c"
 const SECRET_SIGN_IN_DEFAULT = "fake-secret-sign-in-3a9f"
+
+describe("what a task's run found", () => {
+  /** Runs each of `blocks` to its end, in order. */
+  const ranAll = (
+    person: EngineClient,
+    session: SessionView["session"],
+    blocks: ReadonlyArray<string>,
+  ) =>
+    Effect.forEach(blocks, (block) =>
+      Effect.andThen(
+        person.RunBlock({ session, block: blockId(block) }),
+        person.WaitForBlock({ session, block: blockId(block), timeoutMillis: 5000 }),
+      ),
+    )
+
+  /** The block once its run has logged a line: what it gave before the line is recorded by then. */
+  const onceLogged = (
+    person: EngineClient,
+    target: { session: SessionView["session"]; block: BlockId },
+  ) =>
+    Effect.gen(function* () {
+      for (let tries = 0; tries < 500; tries += 1) {
+        const view = yield* person.GetBlock(target)
+        if ((view.log?.total ?? 0) > 0) return view
+        yield* Effect.sleep(Duration.millis(10))
+      }
+      throw new Error(`${target.block} logged nothing in 5 seconds.`)
+    })
+
+  it("is sent once a run ends, the latest it gave, encoded with its block's schema, a failed or cancelled run's too", async () => {
+    const runbook = ["twice", "fails", "hangs", "counts"]
+      .map((id) => `<Finds id="${id}" command="${id}" />`)
+      .join("\n\n")
+    await withClients({ runbook }, ({ person }) =>
+      Effect.gen(function* () {
+        const view = yield* opened(person)
+        const on = (block: string) => ({ session: view.session, block: blockId(block) })
+        yield* person.TrustSession({ session: view.session, hash: view.trust.hash })
+        expect((yield* person.GetBlock(on("twice"))).findings).toBeUndefined()
+        yield* ranAll(person, view.session, ["twice", "fails"])
+        const twice = yield* person.GetBlock(on("twice"))
+        expect(twice.status).toEqual({ _tag: "Done", outcome: "success" })
+        expect(twice.findings).toEqual({ count: "2" })
+        const fails = yield* person.GetBlock(on("fails"))
+        expect(fails.status).toEqual({
+          _tag: "Failed",
+          error: new TaskFailed({ message: "the check failed" }),
+        })
+        expect(fails.findings).toEqual({ count: "3" })
+
+        // Running, it has given what it found, and none is sent until it ends.
+        yield* person.RunBlock(on("hangs"))
+        const running = yield* onceLogged(person, on("hangs"))
+        expect(running.status).toEqual({ _tag: "Running" })
+        expect(running.findings).toBeUndefined()
+        expect(yield* person.CancelBlock(on("hangs"))).toBe("cancelled")
+        const cancelled = (yield* person.WaitForBlock({ ...on("hangs"), timeoutMillis: 5000 }))
+          .block
+        expect(cancelled.status).toMatchObject({ _tag: "Failed" })
+        expect(cancelled.findings).toEqual({ count: "4" })
+
+        // The next run drops the last one's, ended or not, and so does a reset.
+        yield* person.RunBlock(on("hangs"))
+        expect((yield* onceLogged(person, on("hangs"))).findings).toBeUndefined()
+        const counts = () =>
+          Effect.map(ranAll(person, view.session, ["counts"]), ([ran]) => ran?.block.findings)
+        expect(yield* counts()).toEqual({ count: "1" })
+        expect(yield* counts()).toEqual({ count: "2" })
+        expect(yield* counts()).toBeUndefined()
+        yield* person.ResetBlock(on("twice"))
+        expect((yield* person.GetBlock(on("twice"))).findings).toBeUndefined()
+      }),
+    )
+  })
+
+  it("keeps none over the limit, none its schema cannot encode, and none of a block that declares none, and says why in the run's log", async () => {
+    const runbook = [
+      ...["fits", "large", "infinite", "thenLarge"].map(
+        (id) => `<Finds id="${id}" command="${id}" />`,
+      ),
+      '<FindsUndeclared id="undeclared" />',
+    ].join("\n\n")
+    await withClients({ runbook }, ({ person }) =>
+      Effect.gen(function* () {
+        const view = yield* opened(person)
+        const on = (block: string) => ({ session: view.session, block: blockId(block) })
+        yield* person.TrustSession({ session: view.session, hash: view.trust.hash })
+        yield* ranAll(person, view.session, [
+          "fits",
+          "large",
+          "infinite",
+          "thenLarge",
+          "undeclared",
+        ])
+        const fits = yield* person.GetBlock(on("fits"))
+        expect(JSON.stringify(fits.findings).length).toBe(LIMITS.maxFindingsChars)
+        expect(fits.log?.total).toBe(0)
+        const logOf = (block: BlockView) =>
+          (block.log?.lines ?? []).map(({ text }) => text).join("\n")
+        for (const block of ["large", "thenLarge"]) {
+          const dropped = yield* person.GetBlock(on(block))
+          expect(dropped.status).toEqual({ _tag: "Done", outcome: "success" })
+          expect(dropped.findings).toBeUndefined()
+          expect(logOf(dropped)).toContain(`over the limit of ${LIMITS.maxFindingsChars}`)
+        }
+        const infinite = yield* person.GetBlock(on("infinite"))
+        expect(infinite.findings).toBeUndefined()
+        expect(logOf(infinite)).toContain("its block could not encode it")
+        const undeclared = yield* person.GetBlock(on("undeclared"))
+        expect(undeclared.findings).toBeUndefined()
+        expect(logOf(undeclared)).toContain("its block declares no findings")
+      }),
+    )
+  })
+})
 
 describe("the session's document", () => {
   it("runs a chooser's tag as the variant the parser chose: a display block, or a form with its fields", async () => {
