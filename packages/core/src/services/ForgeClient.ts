@@ -1,0 +1,66 @@
+/**
+ * What GitHub's and GitLab's clients have in common (API audit B6): the
+ * calls both make, in one shape, and the types they answer with. A caller
+ * that serves either forge picks the client by its provider and makes the
+ * same call. A call only one forge has (GitHub's device flow, GitLab's
+ * namespaces) is on that client's own shape.
+ */
+import type { Effect } from "effect"
+
+/** Who a token signs in as. */
+export interface ForgeUser {
+  readonly login: string
+  readonly name?: string | undefined
+  readonly avatarUrl?: string | undefined
+  readonly email?: string | undefined
+}
+
+/** What checking a token at its host learned of it. */
+export interface TokenValidation {
+  readonly user: ForgeUser
+  /**
+   * The token's scopes, where the host says: GitHub's X-OAuth-Scopes
+   * header, or GitLab's token details, read best-effort. Undefined when
+   * they can't be told, as for a fine-grained GitHub token or a GitLab
+   * project token.
+   */
+  readonly scopes?: string[] | undefined
+  /**
+   * When the token expires, as an ISO timestamp. Undefined for a token that
+   * doesn't expire, or whose expiry the host doesn't say.
+   */
+  readonly expiresAt?: string | undefined
+}
+
+/** A branch or tag of a repository. */
+export interface ForgeRef {
+  readonly ref: string
+  readonly type: "branch" | "tag"
+}
+
+/** A pull request a forge opened: on GitLab, a merge request. */
+export interface PullRequestResult {
+  readonly url: string
+  /** GitHub's pull request number, or GitLab's project-scoped iid (`!42`), never its global id. */
+  readonly number: number
+  readonly branch: string
+}
+
+/**
+ * The calls both clients make, each failing with the client's own error
+ * (GitHubApiError, GitLabApiError). Each takes an optional trailing `host`,
+ * the forge's instance as a bare host or a URL, which each client parses
+ * as its shape says. It defaults to github.com or gitlab.com; one given
+ * that doesn't parse fails the call with status 400, never falling back,
+ * so a token goes only to the host its caller named.
+ */
+export interface ForgeClientShape<E> {
+  readonly validateToken: (token: string, host?: string) => Effect.Effect<TokenValidation, E>
+  /** The names of a repository's labels. On GitLab, `owner` is the project's namespace path. */
+  readonly listLabels: (
+    token: string,
+    owner: string,
+    repo: string,
+    host?: string,
+  ) => Effect.Effect<string[], E>
+}

@@ -1,30 +1,6 @@
 import { Context, Effect } from "effect"
 import type { GitLabApiError } from "../errors/index.ts"
-
-export interface GitLabUser {
-  readonly login: string
-  readonly name?: string | undefined
-  readonly avatarUrl?: string | undefined
-  readonly email?: string | undefined
-}
-
-export interface GitLabTokenValidation {
-  readonly user: GitLabUser
-  /**
-   * GitLab's `GET /user` exposes no scope header, so scopes are introspected
-   * separately (best-effort): `/oauth/token/info` for OAuth tokens and
-   * `/personal_access_tokens/self` for personal access tokens. Undefined when
-   * scopes can't be determined (e.g. a project/group token or an introspection
-   * failure).
-   */
-  readonly scopes?: string[] | undefined
-  /**
-   * When the token expires, as an ISO timestamp, introspected with the
-   * scopes. Undefined for a token that doesn't expire or whose expiry can't
-   * be determined.
-   */
-  readonly expiresAt?: string | undefined
-}
+import type { ForgeClientShape, ForgeRef, PullRequestResult } from "./ForgeClient.ts"
 
 export type GitLabTokenType = "pat" | "oauth" | "unknown"
 
@@ -53,17 +29,6 @@ export interface CreateMRParams {
   readonly baseUrl?: string
 }
 
-/**
- * Result of a created merge request. `number` is the project-scoped **iid**
- * (the user-facing `!42`), NOT the global `id`. Shape matches GitHub's
- * PullRequestResult so the renderer's git:pr-result contract is reused.
- */
-export interface MergeRequestResult {
-  readonly url: string
-  readonly number: number
-  readonly branch: string
-}
-
 /** A group the user belongs to, or the user's personal namespace. */
 export interface GitLabNamespace {
   readonly id: number
@@ -90,34 +55,18 @@ export interface GitLabProjectList {
   readonly truncated: boolean
 }
 
-export interface GitLabRef {
-  readonly ref: string
-  readonly type: "branch" | "tag"
-}
-
-export interface GitLabClientShape {
-  /**
-   * Validate a token against a GitLab instance. `baseUrl` is the instance
-   * origin (e.g. `https://gitlab.example.com`); a bare host or a full URL is
-   * accepted (the client normalizes it) and it defaults to gitlab.com when
-   * omitted. One that is given but doesn't parse fails with status 400 — never
-   * a fallback to gitlab.com, which would send another instance's token there.
-   */
-  readonly validateToken: (
-    token: string,
-    baseUrl?: string,
-  ) => Effect.Effect<GitLabTokenValidation, GitLabApiError>
+/**
+ * A method's `baseUrl` is the instance origin (e.g.
+ * `https://gitlab.example.com`); a bare host or a full URL is accepted (the
+ * client normalizes it) and it defaults to gitlab.com when omitted. One that
+ * is given but doesn't parse fails with status 400 — never a fallback to
+ * gitlab.com, which would send another instance's token there.
+ */
+export interface GitLabClientShape extends ForgeClientShape<GitLabApiError> {
   readonly createMergeRequest: (
     token: string,
     params: CreateMRParams,
-  ) => Effect.Effect<MergeRequestResult, GitLabApiError>
-  /** `baseUrl` is the instance origin (bare host or full URL); see validateToken. */
-  readonly listLabels: (
-    token: string,
-    owner: string,
-    repo: string,
-    baseUrl?: string,
-  ) => Effect.Effect<string[], GitLabApiError>
+  ) => Effect.Effect<PullRequestResult, GitLabApiError>
   /**
    * The token user's personal namespace, then every group they belong to
    * (nested subgroups included), sorted by path.
@@ -141,7 +90,7 @@ export interface GitLabClientShape {
     token: string,
     projectPath: string,
     baseUrl?: string,
-  ) => Effect.Effect<GitLabRef[], GitLabApiError>
+  ) => Effect.Effect<ForgeRef[], GitLabApiError>
 }
 
 export class GitLabClient extends Context.Service<GitLabClient, GitLabClientShape>()(
