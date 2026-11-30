@@ -74,7 +74,9 @@ test.describe("Finish in the window", () => {
     await expect(checked.getByLabel("Outputs").locator("dd")).toHaveText(["ready"])
 
     await warned.getByRole("button", { name: "Finish", exact: true }).click()
-    await expect(warned.locator(".block-status")).toHaveText("Done, with warnings")
+    await expect(warned).toHaveAttribute("data-outcome", "warning")
+    // Its warnMessage, in place of "Done, with warnings".
+    await expect(warned.locator(".block-status")).toHaveText("Finished, with something to look at")
     // The log_warn line, then why a warning still gives its outputs.
     await expect(warned.getByLabel("Log")).toHaveText(
       /^\[[\dTZ:-]+\] \[WARN\] +one service is still starting\nThe script exited with code 2, a warning: its outputs are kept, and the blocks after it can run\.\n$/,
@@ -114,13 +116,13 @@ test.describe("Finish in the window", () => {
     await trust(first.page)
     const warned = first.page.locator("#runbook-block-warned")
     await warned.getByRole("button", { name: "Finish", exact: true }).click()
-    await expect(warned.locator(".block-status")).toHaveText("Done, with warnings")
+    await expect(warned.locator(".block-status")).toHaveText("Finished, with something to look at")
     await first.app.close()
 
     // Resumed: trusted as it was left, the warning still there.
     const second = await launch({ args: [testdata("end-to-end")], env: INSECURE_KEY })
     await expect(second.page.locator("#runbook-block-warned .block-status")).toHaveText(
-      "Done, with warnings",
+      "Finished, with something to look at",
     )
     await expect(prompt(second.page)).toHaveCount(0)
     const done = second.page.locator("#runbook-block-done")
@@ -157,7 +159,7 @@ test.describe("Finish in the window", () => {
     await expect(confetti(page)).toHaveCount(0, { timeout: 1000 })
 
     await warned.getByRole("button", { name: "Finish", exact: true }).click()
-    await expect(warned.locator(".block-status")).toHaveText("Done, with warnings")
+    await expect(warned.locator(".block-status")).toHaveText("Finished, with something to look at")
     await drawn(page)
     await expect(warned.getByText("Next: look at what it warned about.")).toHaveCount(0)
     await expect(warned.getByText("You finished this runbook!")).toHaveCount(0)
