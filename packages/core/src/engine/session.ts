@@ -2518,6 +2518,40 @@ export const makeSession = Effect.fnUntraced(function* (options: {
       )
     })
 
+  /** Logs `events`, numbered on from the last, at `at`. */
+  const logEvents = (events: ReadonlyArray<EngineEvent>, at: DateTime.Utc) => {
+    const first = log.end()
+    log.push(events.map((event, i) => ({ session: id, sequence: first + i, at, event })))
+  }
+
+  /**
+   * As `update`, for a running run's events and its log's flush: a change
+   * to what only the run holds (its log, the outputs it holds until it
+   * ends, its warning, the files it touched). No block's status, published
+   * outputs or shown text, no approval, reload hold, credential block or
+   * folder listing reads them, and the session saves none of them (a run
+   * is saved as its state changes), so the step derives nothing and saves
+   * nothing: a run's lines cost the same in a session of any size. Its end,
+   * which other blocks read, goes through `update` (`finish`). Only a run's
+   * own fibers call it, and a session's close ends them before it marks
+   * the session closed, so no step of it comes after.
+   */
+  const updateRunning = (
+    change: (emit: (event: EngineEvent) => void) => void,
+  ): Effect.Effect<void> =>
+    Effect.clockWith((clock) =>
+      Effect.sync(() => {
+        const events: EngineEvent[] = []
+        change((event) => events.push(event))
+        if (events.length === 0) return false
+        logEvents(events, DateTime.makeUnsafe(clock.currentTimeMillisUnsafe()))
+        return true
+      }),
+    ).pipe(
+      Effect.flatMap((logged) => (logged ? PubSub.publish(changed, undefined) : Effect.void)),
+      Effect.asVoid,
+    )
+
   /**
    * Whether the session renders `node`'s preview (`ShownView.preview`): it
    * is trusted, and the block declares `preview` and has no configuration
@@ -2707,8 +2741,7 @@ export const makeSession = Effect.fnUntraced(function* (options: {
             rerender: [],
             last: lastLogged(),
           }
-        const first = log.end()
-        log.push(events.map((event, i) => ({ session: id, sequence: first + i, at, event })))
+        logEvents(events, at)
         return {
           result,
           logged: events.length > 0,
@@ -2960,7 +2993,7 @@ export const makeSession = Effect.fnUntraced(function* (options: {
     })
 
   const record = (run: Run, runnable: Runnable, batch: ReadonlyArray<TaskEvent<string>>) =>
-    update((emit) => {
+    updateRunning((emit) => {
       const state = run.state
       if (state._tag !== "Running") return
       const lines: LogLine[] = []
@@ -3176,7 +3209,7 @@ export const makeSession = Effect.fnUntraced(function* (options: {
     const flushEvery = Effect.forever(
       Effect.andThen(
         Effect.sleep(LOG_FLUSH_INTERVAL),
-        update((emit) => flush(run, emit)),
+        updateRunning((emit) => flush(run, emit)),
       ),
     )
     const { block } = runnable
