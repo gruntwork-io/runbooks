@@ -4,22 +4,23 @@
  * far enough apart that the last starts off screen. The Header menu's
  * item opens it; Jump to section scrolls the runbook, and so does typing
  * a heading's name; the last row and Find in page hand the focus to the
- * find bar. The two that wait on the system package, its menu item and
- * its theme, are held in a commit of their own.
+ * find bar. View > Command Palette… opens and closes it, and Escape
+ * closes it; a theme command applies.
  *
  * Today's spec opens the palette by the menu item, as Cmd/Ctrl+K would,
  * since there the native accelerator is the only binding. The rebuilt
- * window has the shortcut itself, so these open it by the key, and they
- * add that the key toggles it, and that Go to chapter… and Jump to
- * section follow the chapter shown (index line 1229). The page's
- * Content-Security-Policy refuses nothing meanwhile: a modal dialog's or
- * menu's `<style>` would be refused.
+ * window has the shortcut itself, so these open it by the key and keep
+ * the menu item's check, and they add that the key toggles it, and that
+ * Go to chapter… and Jump to section follow the chapter shown (index line
+ * 1229). The page's Content-Security-Policy refuses nothing meanwhile: a
+ * modal dialog's or menu's `<style>` would be refused.
  *
  * Runs against the build in app-out/: `just app-test-e2e` builds it first.
  */
 import fs from "node:fs"
 import path from "node:path"
-import type { Page } from "@playwright/test"
+import type { ElectronApplication, Page } from "@playwright/test"
+import { runInMain } from "../electron/e2e/main-process.ts"
 import { expect, test, trust } from "./fixtures.ts"
 
 /** Sections far enough apart that the last one starts off screen. */
@@ -72,11 +73,12 @@ async function run(page: Page, query: string) {
 }
 
 test.describe("Command palette", () => {
+  let app: ElectronApplication
   let page: Page
   let refused: () => Promise<string[]>
 
   test.beforeEach(async ({ launch }, testInfo) => {
-    ;({ page } = await launch({ args: [written(testInfo.outputPath("runbook"))] }))
+    ;({ app, page } = await launch({ args: [written(testInfo.outputPath("runbook"))] }))
     await expect(
       page.locator(".runbook-body").getByRole("heading", { name: "Command palette" }),
     ).toBeVisible({ timeout: 60_000 })
@@ -85,6 +87,33 @@ test.describe("Command palette", () => {
 
   test.afterEach(async () => {
     expect(await refused()).toEqual([])
+  })
+
+  /** View > Command Palette…, the system package's menu item, by today's id. */
+  const clickPaletteMenuItem = () =>
+    runInMain(
+      app,
+      ({ Menu }) => {
+        const item = Menu.getApplicationMenu()?.getMenuItemById("command-palette")
+        if (!item) throw new Error("no Command Palette menu item")
+        item.click()
+      },
+      undefined,
+    )
+
+  test("the menu item opens and closes it, and Escape closes it", async () => {
+    await clickPaletteMenuItem()
+    await expect(palette(page)).toBeVisible()
+    await expect(palette(page).getByRole("combobox")).toBeFocused()
+    await expect(palette(page).getByRole("option", { name: /Jump to section/ })).toBeVisible()
+
+    await clickPaletteMenuItem()
+    await expect(palette(page)).toBeHidden()
+
+    await clickPaletteMenuItem()
+    await expect(palette(page).getByRole("combobox")).toBeFocused()
+    await page.keyboard.press("Escape")
+    await expect(palette(page)).toBeHidden()
   })
 
   test("Cmd/Ctrl+K opens and closes it", async () => {
@@ -164,6 +193,16 @@ test.describe("Command palette", () => {
     // Keys typed right away land in the find bar, not on the page.
     await page.keyboard.type("Verify")
     await expect(page.getByRole("search").getByRole("status")).toHaveText("1 of 2")
+  })
+
+  test("switches the theme", async () => {
+    const html = page.locator("html")
+    await expect(html).not.toHaveClass(/dark/)
+
+    await openPalette(page)
+    await run(page, "theme dark")
+    await expect(palette(page)).toBeHidden()
+    await expect(html).toHaveClass(/dark/)
   })
 })
 
