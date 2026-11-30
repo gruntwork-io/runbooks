@@ -2,6 +2,7 @@ import { describe, expect, expectTypeOf, it } from "bun:test"
 import { Context, Effect, Option, type Redacted, Schema, Stream } from "effect"
 import {
   type Alias,
+  BlockId,
   defineChooser,
   defineCredential,
   defineDisplay,
@@ -351,6 +352,33 @@ describe("registryProblems", () => {
     } satisfies Registry
     expect(registryProblems(broken)).toEqual([
       "Both: keeps text as written (asWritten), but draws it filled (markdown): name it in one",
+    ])
+  })
+
+  it("names a cosmetic prop that names blocks the block reads, or that its children fill", () => {
+    const fenced = defineTask({
+      name: "Fenced",
+      since: "0.31.0",
+      class: "task",
+      props: Schema.Struct({ title: Schema.String, from: BlockId, script: Schema.String }),
+      children: { kind: "fence", prop: "script" },
+      references: { from: "run" },
+      runbookFiles: () => [],
+      provides: ["run"],
+      effects: ["process"],
+      outputs: () => ({}),
+      run: () => Stream.empty,
+      instruction: () => [],
+      plugins: [],
+      cosmetic: ["title"],
+    })
+    const broken = {
+      Fenced: fenced,
+      Misread: { ...fenced, name: "Misread", cosmetic: ["title", "from", "script"] },
+    } satisfies Registry
+    expect(registryProblems(broken)).toEqual([
+      "Misread: from names blocks it reads (references), so it is not cosmetic",
+      "Misread: its children fill script, so it is not cosmetic",
     ])
   })
 
