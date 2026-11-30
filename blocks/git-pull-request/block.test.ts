@@ -546,6 +546,23 @@ describe("GitPullRequest's run", () => {
       )
       expect([...result.steps, ...result.pushes, ...result.opened]).toEqual([])
     })
+
+    it("refuses a login for another host than origin's, saying to name a login for origin's host in gitAuthId", async () => {
+      // GITHUB_HOST names origin's host, and changes nothing: the named login wins.
+      const result = await run(
+        { provider: "github" },
+        { repo: { ...github(), remote: "https://ghe.acme.com/acme/infra.git" } },
+        {
+          env: { GITHUB_TOKEN: GITHUB, GITHUB_HOST: "ghe.acme.com" },
+          credential: { provider: "github", host: "github.com", token: NAMED },
+          values: { branchName: "add-vpc" },
+        },
+      )
+      expect(result.failure).toBe(
+        "The GitHub token (the credential of signin) is for github.com, but this repository's origin is on ghe.acme.com. Name a block that signs in to ghe.acme.com in `gitAuthId`, then run this block again.",
+      )
+      expect([...result.steps, ...result.pushes, ...result.opened]).toEqual([])
+    })
   })
 
   it("opens a merge request on the GitLab instance origin is on, with the GitLab token", async () => {
