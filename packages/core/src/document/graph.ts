@@ -37,6 +37,12 @@ export interface WrittenReference {
    * nothing secret decides what shows.
    */
   readonly condition?: true
+  /**
+   * An `*AuthId`'s: the scope of the credential block it may name
+   * (`CredentialBlock.scope`). Another block, even one that gives
+   * environment variables, is a configuration error.
+   */
+  readonly scope?: string
   /** A file a block names, when the reference is written in it. */
   readonly inFile?: {
     /** Relative to the runbook's folder, for messages. */
@@ -177,11 +183,21 @@ function fits(
   const { source } = reference
   if (source._tag === "Prop") {
     const { capability } = source
+    const { scope } = reference
+    if (provides(block, capability) && scope !== undefined && !fills(block, scope)) {
+      const kinds = tagsWhere(registry, (each) => fills(each, scope))
+      report(
+        "missingCapability",
+        `\`${reference.prop}\` on ${blockName(from)} names ${blockName(target)}, and \`${reference.prop}\` names only a block that gives ${scope} credentials${
+          kinds.length > 0 ? `: ${kinds.join(", ")}` : ", and no block does"
+        }. To give the run the variables of ${blockName(target)}, name it in \`envFrom\` in place of \`${reference.prop}\`.`,
+        reference.span,
+        at(reference, from),
+      )
+      return false
+    }
     if (provides(block, capability)) return true
-    const providers = Object.keys(registry)
-      .filter((tag) => blocksOf(registry, tag).some((each) => provides(each, capability)))
-      .sort()
-      .map((tag) => `<${tag}>`)
+    const providers = tagsWhere(registry, (each) => provides(each, capability))
     report(
       "missingCapability",
       `\`${reference.prop}\` on ${blockName(from)} names ${blockName(target)}, which doesn't ${DOES[capability]}. ${
@@ -218,6 +234,19 @@ function fits(
     { ...at(reference, from), ...(suggestion !== undefined ? { suggestion } : {}) },
   )
   return false
+}
+
+/** Each tag whose block, or one of whose blocks, passes `test`, as `<Tag>`, sorted. */
+function tagsWhere(registry: Registry, test: (block: AnyBlock) => boolean): ReadonlyArray<string> {
+  return Object.keys(registry)
+    .filter((tag) => blocksOf(registry, tag).some(test))
+    .sort()
+    .map((tag) => `<${tag}>`)
+}
+
+/** Whether `block` is a credential block of `scope`. */
+function fills(block: AnyBlock, scope: string): boolean {
+  return block.class === "credential" && block.scope === scope
 }
 
 /** Whether `block` gives `capability` to blocks that name it. */

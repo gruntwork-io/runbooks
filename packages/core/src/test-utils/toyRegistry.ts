@@ -391,7 +391,8 @@ const CloudSource = Schema.Union([Schema.Literal("env"), Schema.Struct({ block: 
  * per-method field defaults. Its provider is named "cloud". `keysFrom` names
  * a block directly, a source after the environment. `sources` lists the
  * sources in place of the environment, naming its blocks inside its
- * entries, as AwsAuth's `detectCredentials` does. Shows `note`.
+ * entries, as AwsAuth's `detectCredentials` does. Shows `note`. Its scope is
+ * AwsAuth's, "aws", so `awsAuthId` may name it.
  */
 const cloudLogin = defineCredential({
   name: "CloudLogin",
@@ -424,7 +425,7 @@ const cloudLogin = defineCredential({
   runbookFiles: () => [],
   provides: ["env"],
   effects: ["network", "browser"],
-  scope: "cloud",
+  scope: "aws",
   provider: "cloud",
   envNames: ["CLOUD_TOKEN", "CLOUD_ACCOUNT"],
   outputs: () => ({ account: { sensitive: false }, token: { sensitive: true } }),

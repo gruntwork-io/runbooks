@@ -1,7 +1,13 @@
 import { describe, expect, it } from "bun:test"
 import { createHash } from "node:crypto"
 import { Schema } from "effect"
-import { BlockId, defineDisplay, defineTask, RunbookPath } from "@runbooks/blocks-core/contract"
+import {
+  BlockId,
+  defineCredential,
+  defineDisplay,
+  defineTask,
+  RunbookPath,
+} from "@runbooks/blocks-core/contract"
 import { MAX_VALUE_DEPTH } from "@runbooks/blocks-core/form"
 import { TOY_REGISTRY } from "../test-utils/toyRegistry.ts"
 import type { ConfigError, ConfigWarning } from "./configError.ts"
@@ -14,8 +20,22 @@ const id = Schema.decodeSync(BlockId)
 const toPath = Schema.decodeSync(RunbookPath)
 const toHash = Schema.decodeSync(ContentHash)
 
+/**
+ * The toy registry, with a credential block of each scope an *AuthId names
+ * that it has none of. CloudLogin's scope is "aws", GitLogin's "git".
+ */
+const SCOPED = {
+  ...TOY_REGISTRY,
+  GoogleLogin: defineCredential({
+    ...TOY_REGISTRY.CloudLogin,
+    name: "GoogleLogin",
+    scope: "google",
+  }),
+  AzureLogin: defineCredential({ ...TOY_REGISTRY.CloudLogin, name: "AzureLogin", scope: "azure" }),
+}
+
 const parse = (source: string, appVersion = "0.31.0") =>
-  parseRunbook(source, TOY_REGISTRY, { file: "demo/runbook.mdx", appVersion })
+  parseRunbook(source, SCOPED, { file: "demo/runbook.mdx", appVersion })
 
 const parsed = (source: string): RunbookDocument => {
   const result = parse(source)
@@ -1300,7 +1320,7 @@ describe("parseRunbook", () => {
 
     it("reads an *AuthId prop as an envFrom source after envFrom's own, with a warning that names the whole envFrom to write", () => {
       const doc = parsed(
-        '<Run id="a" command="ls" envFrom={["setup"]} awsAuthId="aws-prod" />\n\n<Run id="setup" command="make" />\n\n<GitLogin id="aws-prod" />',
+        '<Run id="a" command="ls" envFrom={["setup"]} awsAuthId="aws-prod" />\n\n<Run id="setup" command="make" />\n\n<CloudLogin id="aws-prod" />',
       )
       expect(doc.blocks[0]?.shared.envFrom).toEqual([id("setup"), id("aws-prod")])
       expect(brief(doc.warnings)).toEqual([
@@ -1327,9 +1347,12 @@ describe("parseRunbook", () => {
       )
       // Each id as the author wrote it, envFrom's spelling first.
       const spelled = parsed(
-        '<Run id="a" command="ls" envFrom="git_auth" githubAuthId="git-auth" googleAuthId="g-cloud" />\n\n<GitLogin id="git-auth" />\n\n<CloudLogin id="g-cloud" />',
+        '<Run id="a" command="ls" envFrom="git_auth" githubAuthId="git-auth" googleAuthId="g-cloud" />\n\n<GitLogin id="git-auth" />\n\n<GoogleLogin id="g-cloud" />',
       )
-      expect(spelled.warnings[0]?.suggestion).toBe('envFrom={["git_auth", "g-cloud"]}')
+      expect(spelled.warnings.map((w) => w.suggestion)).toEqual([
+        'envFrom={["git_auth", "g-cloud"]}',
+        'envFrom={["git_auth", "g-cloud"]}',
+      ])
       // One that is not an id is an error, and is not in the envFrom the others name.
       const bad = parse(
         '<Run id="a" command="ls" awsAuthId="a b" githubAuthId="gh" />\n\n<GitHubLogin id="gh" />',
@@ -1341,10 +1364,15 @@ describe("parseRunbook", () => {
 
     // Today's Command and Check take all five (src/domain/exec/authEnv.ts).
     it("reads each of the five *AuthId props as an envFrom source, with a warning that names the envFrom to write", () => {
-      for (const key of ["awsAuthId", "googleAuthId", "azureAuthId", "githubAuthId", "gitAuthId"]) {
-        const doc = parsed(
-          `<Run id="a" command="ls" ${key}="login" />\n\n<CloudLogin id="login" />`,
-        )
+      const kinds = [
+        ["awsAuthId", "CloudLogin"],
+        ["googleAuthId", "GoogleLogin"],
+        ["azureAuthId", "AzureLogin"],
+        ["githubAuthId", "GitHubLogin"],
+        ["gitAuthId", "GitLogin"],
+      ] as const
+      for (const [key, tag] of kinds) {
+        const doc = parsed(`<Run id="a" command="ls" ${key}="login" />\n\n<${tag} id="login" />`)
         expect(doc.blocks[0]?.shared.envFrom).toEqual([id("login")])
         expect(doc.edges.map((e) => [e.from, e.to, e.source])).toEqual([
           [0, 1, { _tag: "Prop", prop: key, capability: "env" }],
@@ -1360,8 +1388,9 @@ describe("parseRunbook", () => {
 
     it("adds no second source for an *AuthId that names a block envFrom or another *AuthId names", () => {
       const doc = parsed(
-        '<Run id="a" command="ls" envFrom={["one", "two"]} awsAuthId="one" gitAuthId="two" githubAuthId="two" />\n\n<GitLogin id="one" />\n\n<GitHubLogin id="two" />',
+        '<Run id="a" command="ls" envFrom={["one", "two"]} githubAuthId="one" gitAuthId="one" />\n\n<GitLogin id="one" />\n\n<GitHubLogin id="two" />',
       )
+      expect(doc.blocks.flatMap((b) => b.errors)).toEqual([])
       expect(doc.blocks[0]?.shared.envFrom).toEqual([id("one"), id("two")])
       expect(brief(doc.warnings.filter((w) => w.code === "envConflict"))).toEqual([
         [
@@ -1376,6 +1405,45 @@ describe("parseRunbook", () => {
       )
       expect(same.blocks[0]?.shared.envFrom).toEqual([id("git_auth")])
       expect(same.warnings.map((w) => w.code)).toEqual(["deprecatedProp"])
+    })
+
+    // Today's app gave a run only an *AuthId's own variables, from whatever
+    // block it named (web/src/components/mdx/_shared/hooks/useScriptExecution.ts):
+    // from a block of another kind, none. As a source, it would give them all.
+    it("refuses an *AuthId that names a block of another kind, saying to name it in envFrom", () => {
+      const source =
+        '<Run id="a" command="ls" awsAuthId="g" githubAuthId="setup" />\n\n<GoogleLogin id="g" />\n\n<Run id="setup" command="make" />'
+      expect(errors(source).map((e) => [e.code, e.location.prop, e.message])).toEqual([
+        [
+          "missingCapability",
+          "awsAuthId",
+          '`awsAuthId` on <Run id="a"> names <GoogleLogin id="g">, and `awsAuthId` names only a block that gives aws credentials: <CloudLogin>. To give the run the variables of <GoogleLogin id="g">, name it in `envFrom` in place of `awsAuthId`.',
+        ],
+        [
+          "missingCapability",
+          "githubAuthId",
+          '`githubAuthId` on <Run id="a"> names <Run id="setup">, and `githubAuthId` names only a block that gives git credentials: <GitHubLogin>, <GitLogin>. To give the run the variables of <Run id="setup">, name it in `envFrom` in place of `githubAuthId`.',
+        ],
+      ])
+      // No edge, and no warning that says it still works.
+      const doc = parsed(source)
+      expect(doc.edges).toEqual([])
+      expect(doc.warnings).toEqual([])
+      // What it may name does not depend on envFrom naming the block too.
+      const named = errors(
+        '<Run id="a" command="ls" envFrom={["g"]} gitAuthId="g" />\n\n<GoogleLogin id="g" />',
+      )
+      expect(named.map((e) => [e.code, e.location.prop])).toEqual([
+        ["missingCapability", "gitAuthId"],
+      ])
+      // Read as a block's git-credential prop, one the graph refuses says it no more than one read as a source.
+      const clone = parse(
+        '<Clone id="c" url="https://example.com/r.git" githubAuthId="cloud" />\n\n<CloudLogin id="cloud" />',
+      )
+      expect(configErrors(clone).map((e) => [e.code, e.location.prop])).toEqual([
+        ["missingCapability", "githubAuthId"],
+      ])
+      expect(clone._tag === "Parsed" ? clone.document.warnings : undefined).toEqual([])
     })
 
     it("warns when two credential blocks in one envFrom declare a name in common", () => {

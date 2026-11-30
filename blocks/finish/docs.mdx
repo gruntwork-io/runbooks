@@ -102,7 +102,7 @@ A runbook can have more than one `<Finish>`, for example one at the end of each 
 
 #### Deprecated props
 
-`awsAuthId`, `gitAuthId`, `githubAuthId`, `googleAuthId` and `azureAuthId` (string) each name an auth block, such as an [AwsAuth](/authoring/blocks/awsauth/) or [GitAuth](/authoring/blocks/gitauth/) block. They still work: each is read as one more `envFrom` source, after the ones `envFrom` names, and Runbooks shows a warning that names the one `envFrom` to write in place of them and the block's own `envFrom`. One that names a block `envFrom` or another of these props names already adds nothing.
+`awsAuthId`, `gitAuthId`, `githubAuthId`, `googleAuthId` and `azureAuthId` (string) each name an auth block of one kind: `awsAuthId` an [AwsAuth](/authoring/blocks/awsauth/), `googleAuthId` a [GoogleAuth](/authoring/blocks/googleauth/), `azureAuthId` an [AzureAuth](/authoring/blocks/azureauth/), and `gitAuthId` and `githubAuthId` a [GitAuth](/authoring/blocks/gitauth/), GitHubAuth or GitLabAuth. They still work: each is read as one more `envFrom` source, after the ones `envFrom` names, and Runbooks shows a warning that names the one `envFrom` to write in place of them and the block's own `envFrom`. One that names a block `envFrom` or another of these props names already adds nothing. One that names another kind of block, such as `awsAuthId` naming a GoogleAuth or a Command, is a configuration error: name that block in `envFrom` to give the final check its variables.
 
 ### Next steps
 
