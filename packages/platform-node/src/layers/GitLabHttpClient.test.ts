@@ -154,6 +154,17 @@ describe("GitLabHttpClient bounds", () => {
     expect(quoted.at(-1)).toBe(`199:${"x".repeat(lineChars - 4)} [4004 more characters]`)
   })
 
+  // A refused answer with no body has only its status line to say.
+  it("says a refused answer's status when it has no body, with or without its reason", async () => {
+    mockFetch(() => new Response(null, { status: 502, statusText: "Bad Gateway" }))
+    const named = await Effect.runPromise(Effect.flip(listLabels))
+    expect(named).toMatchObject({ _tag: "GitLabApiError", status: 502, message: "502 Bad Gateway" })
+    // HTTP/2 has no reason phrase.
+    mockFetch(() => new Response(null, { status: 502 }))
+    const bare = await Effect.runPromise(Effect.flip(listLabels))
+    expect(bare).toMatchObject({ _tag: "GitLabApiError", status: 502, message: "502" })
+  })
+
   // Review of rebuild/main at ea085423, finding 34 (follow-up): 100 pages of 8 MiB each.
   it("fails a list whose pages hold more than FORGE_HTTP.maxListBytes, having read no more", async () => {
     const page = JSON.stringify(

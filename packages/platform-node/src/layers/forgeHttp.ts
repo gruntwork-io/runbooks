@@ -55,7 +55,11 @@ export interface ForgeAnswer {
 export interface ForgeHttp<E> {
   /** One request. An answer of any status succeeds; no answer, or one too long, fails. */
   readonly send: (url: string, init?: RequestInit) => Effect.Effect<ForgeAnswer, E>
-  /** `answer` when its status is 2xx; otherwise its status, and its body, quoted, as the message. */
+  /**
+   * `answer` when its status is 2xx; otherwise its status, and its body,
+   * quoted, as the message, or with no body its status line: `502 Bad
+   * Gateway`, or `502` with no reason, as HTTP/2 gives none.
+   */
   readonly ok: (answer: ForgeAnswer) => Effect.Effect<ForgeAnswer, E>
   /** `answer`'s body as `schema` reads it. `what` names it in the error, which quotes none of it. */
   readonly decode: <A>(
@@ -151,7 +155,7 @@ export const makeForgeHttp = <E>(
               status: answer.status,
               message:
                 answer.body === ""
-                  ? answer.statusText
+                  ? `${answer.status} ${answer.statusText}`.trim()
                   : quoteLines(answer.body.split(/\r?\n/u)).join("\n"),
             }),
           ),
