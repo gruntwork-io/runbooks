@@ -11,9 +11,16 @@
  * Session section, as today's does (web/src/components/layout/Header.tsx),
  * in its words, and the palette doesn't. A rename and a reset need a runbook open, so with
  * none they are disabled, and the menus run neither.
+ *
+ * Close Runbook closes the session the window shows (`closeRunbook`), as
+ * File > Close Runbook does in main. The Header menu lists it last in its
+ * Session section, disabled with no runbook open, and the palette under
+ * Runbook while one is, with File > Close Runbook's shortcut, as today's
+ * do (CommandPalette.tsx).
  */
-import { History, Pencil, RotateCcw } from "lucide-react"
+import { History, Pencil, RotateCcw, X } from "lucide-react"
 import type { CommandSource } from "../palette/commands.ts"
+import { shortcutOf } from "../palette/shortcut.ts"
 
 export const sessionCommands: CommandSource = ({ sessions, navigation }) => {
   // A runbook is open while it publishes its places, as find's commands have it.
@@ -50,6 +57,18 @@ export const sessionCommands: CommandSource = ({ sessions, navigation }) => {
       headerMenu: "Session",
       disabled: noRunbook,
       run: sessions.resetSession,
+    },
+    {
+      _tag: "Action",
+      id: "closeRunbook",
+      group: "Runbook",
+      label: "Close Runbook",
+      icon: X,
+      shortcut: shortcutOf("W", { shift: true }),
+      unlisted: noRunbook,
+      headerMenu: "Session",
+      disabled: noRunbook,
+      run: sessions.closeRunbook,
     },
   ]
 }

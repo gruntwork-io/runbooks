@@ -27,6 +27,10 @@ export interface SessionRequests {
   readonly resetSession: () => void
   /** Calls `listener` at each `resetSession`, until the function it returns is called. */
   readonly onResetSession: (listener: () => void) => () => void
+  /** Close Runbook: closes the session the window shows, as File > Close Runbook does. */
+  readonly closeRunbook: () => void
+  /** Calls `listener` at each `closeRunbook`, until the function it returns is called. */
+  readonly onCloseRunbook: (listener: () => void) => () => void
 }
 
 /** A window's requests, which reach only the listeners added to them. */
@@ -34,6 +38,7 @@ export function makeSessionRequests(): SessionRequests {
   const renames = makeListeners()
   const switches = makeListeners()
   const resets = makeListeners()
+  const closes = makeListeners()
   return {
     renameSession: renames.notify,
     onRenameSession: renames.add,
@@ -41,5 +46,7 @@ export function makeSessionRequests(): SessionRequests {
     onSwitchSession: switches.add,
     resetSession: resets.notify,
     onResetSession: resets.add,
+    closeRunbook: closes.notify,
+    onCloseRunbook: closes.add,
   }
 }

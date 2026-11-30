@@ -8,8 +8,13 @@ import { latinLetter } from "../latinLetter.ts"
 /** Whether the window runs on macOS, where shortcuts use ⌘. */
 const onMac = (): boolean => /Mac/i.test(globalThis.navigator.userAgent)
 
-/** `key` with the platform's command key, as the platform shows it: "⌘K" on macOS, "Ctrl+K" elsewhere. */
-export const shortcutOf = (key: string): string => (onMac() ? `⌘${key}` : `Ctrl+${key}`)
+/**
+ * `key` with the platform's command key, and Shift when `shift`, as the
+ * platform shows it: "⌘K" or "⇧⌘W" on macOS, "Ctrl+K" or "Ctrl+Shift+W"
+ * elsewhere.
+ */
+export const shortcutOf = (key: string, { shift = false }: { readonly shift?: boolean } = {}) =>
+  onMac() ? `${shift ? "⇧" : ""}⌘${key}` : `Ctrl+${shift ? "Shift+" : ""}${key}`
 
 /**
  * Whether `event` is `key` with ⌘ on macOS, or with Ctrl elsewhere, and no

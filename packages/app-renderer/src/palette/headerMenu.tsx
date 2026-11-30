@@ -3,7 +3,8 @@
  * (Header.tsx): Command Palette… first, as the one place on Windows and
  * Linux, whose menu bar is hidden, that shows the palette's shortcut; then
  * each action of the window's commands that names a Header menu section
- * (`headerMenu`), by section, in the menu's order; then the theme and instruction mode, which are settings the engine keeps
+ * (`headerMenu`), by section, in the menu's order, without the shortcut
+ * the palette shows; then the theme and instruction mode, which are settings the engine keeps
  * (`ChangeSettings`). An item runs once the menu has closed. The
  * Preferences… menu item opens it.
  *
@@ -78,7 +79,8 @@ export function HeaderMenu({ commands }: { readonly commands: WindowCommands }) 
             ? []
             : [
                 <DropdownMenuSeparator key={section} />,
-                ...inSection.map(({ id, label, icon: Icon, shortcut, disabled, run }) => (
+                // Only Command Palette… shows its shortcut, as today's.
+                ...inSection.map(({ id, label, icon: Icon, disabled, run }) => (
                   <DropdownMenuItem
                     key={id}
                     disabled={disabled === true}
@@ -88,9 +90,6 @@ export function HeaderMenu({ commands }: { readonly commands: WindowCommands }) 
                   >
                     <Icon className="size-4" />
                     {label}
-                    {shortcut === undefined ? null : (
-                      <DropdownMenuShortcut>{shortcut}</DropdownMenuShortcut>
-                    )}
                   </DropdownMenuItem>
                 )),
               ]

@@ -7,7 +7,8 @@
  * finds it. A later launch's runbook opens while the page is up, and main
  * then reloads it. Each window command main sends (`system/windowCommands.ts`) runs the window's
  * command of its id (`WindowCommands.run`), and one it has none for does
- * nothing.
+ * nothing. Close Runbook (`SessionRequests.closeRunbook`) closes the
+ * session the window shows, and the window then shows what is open.
  */
 import { Effect } from "effect"
 import { type ReactNode, useEffect, useState } from "react"
@@ -53,6 +54,7 @@ type Shown =
   | { readonly _tag: "Failed"; readonly message: string }
 
 const NOT_SHOWN = failureLines(", so the window can't show the runbook")
+const NOT_CLOSED = failureLines(", so the runbook stays open")
 
 const failed = (message: string) => Effect.succeed<Shown>({ _tag: "Failed", message })
 
@@ -83,6 +85,25 @@ export const ask = (engine: EngineClient, wanted?: SessionId): Effect.Effect<Sho
     catchUnlessInterrupted((cause) => failed(NOT_SHOWN.failed(cause))),
   )
 
+/**
+ * Closes `session`, the one the window shows, as main's File > Close
+ * Runbook does (packages/app-main/src/system/systemMenu.ts): whether it
+ * closed, so the window asks again what is open. One the engine had closed
+ * already counts; the console says why it closed none.
+ */
+const close = (engine: EngineClient, session: SessionId): Effect.Effect<boolean> =>
+  engine.CloseSession({ session }).pipe(
+    Effect.as(true),
+    Effect.catchTags({
+      UnknownSession: () => Effect.succeed(true),
+      Forbidden: (error) => Effect.as(Effect.logWarning(NOT_CLOSED.refused(error.command)), false),
+      RpcClientError: (error) => Effect.as(Effect.logWarning(NOT_CLOSED.unanswered(error)), false),
+    }),
+    catchUnlessInterrupted((cause) =>
+      Effect.as(Effect.logWarning(NOT_CLOSED.failed(cause)), false),
+    ),
+  )
+
 export function App({
   engine,
   commands,
@@ -93,13 +114,33 @@ export function App({
 }) {
   const [shown, setShown] = useState<Shown>({ _tag: "Asking" })
   const [wanted, setWanted] = useState<SessionId | undefined>(undefined)
+  // Each close asks again what is open.
+  const [closes, setCloses] = useState(0)
   const requests = commands.sessions
   useEffect(() => {
     const fiber = Effect.runFork(
       Effect.flatMap(ask(engine, wanted), (next) => Effect.sync(() => setShown(next))),
     )
     return () => fiber.interruptUnsafe()
-  }, [engine, wanted])
+  }, [engine, wanted, closes])
+  const showing = shown._tag === "Runbook" ? shown.session.session : undefined
+  useEffect(
+    () =>
+      requests.onCloseRunbook(() => {
+        if (showing === undefined) return
+        Effect.runFork(
+          Effect.flatMap(close(engine, showing), (closed) =>
+            closed
+              ? Effect.sync(() => {
+                  setWanted(undefined)
+                  setCloses((n) => n + 1)
+                })
+              : Effect.void,
+          ),
+        )
+      }),
+    [requests, engine, showing],
+  )
   useEffect(() => {
     const fiber = Effect.runFork(
       followWindowCommands(engine, (command) => {
