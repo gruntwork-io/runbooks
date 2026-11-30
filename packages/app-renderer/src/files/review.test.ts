@@ -1,6 +1,13 @@
 import { describe, expect, it } from "bun:test"
 import type { GeneratedFile } from "@runbooks/core/protocol"
-import { firstChange, foldersHolding, summaryText, unmarked } from "./review.ts"
+import {
+  firstChange,
+  foldersHolding,
+  lastChange,
+  scrolledPast,
+  summaryText,
+  unmarked,
+} from "./review.ts"
 
 const hashOf = (letter: string) => letter.repeat(64)
 const file = (path: string, hash?: string): GeneratedFile => ({
@@ -44,5 +51,35 @@ describe("what the panel says of the review marks", () => {
     expect(firstChange({ _tag: "Modified", lines: { ...lines, removedBefore: [] } })).toBe(4)
     expect(firstChange({ _tag: "Modified" })).toBeUndefined()
     expect(firstChange({ _tag: "Added" })).toBeUndefined()
+  })
+
+  it("finds a change's last line: a changed one, or one removed lines stood before, the end too", () => {
+    const lines = { additions: 2, deletions: 1, changed: [{ from: 4, to: 5 }], removedBefore: [3] }
+    expect(lastChange({ _tag: "Modified", lines })).toBe(5)
+    expect(lastChange({ _tag: "Modified", lines: { ...lines, removedBefore: [3, 9] } })).toBe(9)
+    expect(lastChange({ _tag: "Modified", lines: { ...lines, changed: [] } })).toBe(3)
+    expect(lastChange({ _tag: "Modified" })).toBeUndefined()
+    expect(lastChange({ _tag: "Added" })).toBeUndefined()
+    expect(lastChange(undefined)).toBeUndefined()
+  })
+})
+
+describe("the files a scroll down goes past", () => {
+  const ends = new Map([
+    ["a.tf", 100],
+    ["b.tf", 300],
+    ["c.tf", 500],
+  ])
+  const scroll = (from: number, to: number) => scrolledPast(ends, { from, to })
+
+  it("are those whose end crossed the top of the panel", () => {
+    expect(scroll(0, 99)).toEqual([])
+    expect(scroll(99, 300)).toEqual(["a.tf", "b.tf"])
+    expect(scroll(300, 500)).toEqual(["c.tf"])
+  })
+
+  it("leave out files already past, and are none for a scroll up", () => {
+    expect(scroll(100, 200)).toEqual([])
+    expect(scroll(400, 0)).toEqual([])
   })
 })

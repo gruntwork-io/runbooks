@@ -932,6 +932,94 @@ describe("the generated files' review marks", () => {
   })
 })
 
+describe("scrolling down past the generated files' marks", () => {
+  /** The panel, each file's end where `ends` puts it in its scroll coordinates, and a scroll of it. */
+  const laidOut = async (ends: Readonly<Record<string, number>>) => {
+    const generated = reviewing()
+    // The engine takes each review: the read after it marks those files no more.
+    const split = await shown({
+      generated,
+      review: (files) => {
+        const paths = new Set((files as ReadonlyArray<{ path: string }>).map(({ path }) => path))
+        generated.files = generated.files.map((file) =>
+          paths.has(file.path) ? { ...file, review: undefined } : file,
+        )
+        return undefined
+      },
+    })
+    await screen.findByText("2 changed")
+    const panel = screen.getByRole("complementary", { name: "Files" })
+    // jsdom lays nothing out: the panel's top is at 100, and each element
+    // given ends where `ends` says, wherever the panel is scrolled to.
+    Object.defineProperty(panel, "scrollTop", { value: 0, writable: true, configurable: true })
+    panel.getBoundingClientRect = () => DOMRect.fromRect({ y: 100, height: 600 })
+    for (const [id, end] of Object.entries(ends)) {
+      const element = document.getElementById(id)
+      if (element === null) throw new Error(`nothing is ${id}`)
+      element.getBoundingClientRect = () =>
+        DOMRect.fromRect({ y: 100 + end - 10 - panel.scrollTop, height: 10 })
+    }
+    /** Scrolls the panel to `top`, as the person does with the wheel, or as the window does. */
+    const scrollTo = async (top: number, { byWheel = true } = {}) => {
+      if (byWheel) fireEvent.wheel(panel)
+      panel.scrollTop = top
+      fireEvent.scroll(panel)
+      await act(async () => {})
+    }
+    return { ...split, panel, scrollTo }
+  }
+
+  it("reviews a changed file past its last change, or past its card when the engine gives no lines", async () => {
+    const { reviews, panel, scrollTo } = await laidOut({
+      "generated-file-README.md": 300,
+      "generated-file-config/app.yaml:2": 500,
+      "generated-file-config/app.yaml:4": 700,
+      "generated-file-config/app.yaml": 800,
+      "generated-file-config/static.txt": 900,
+    })
+    // Room to scroll the last file past the top while some are marked.
+    expect(panel.querySelector(".files-review-room") === null).toBe(false)
+
+    // The window's scrolls, as a pick brings a file into view, review nothing.
+    await scrollTo(400, { byWheel: false })
+    await scrollTo(250, { byWheel: false })
+    expect(reviews()).toEqual([])
+
+    // README.md is added: past its card.
+    await scrollTo(350)
+    expect(reviews()).toEqual([[{ path: "README.md", hash: hashOf("a") }]])
+    // app.yaml: past its first change isn't past its last.
+    await scrollTo(650)
+    expect(reviews()).toHaveLength(1)
+    // Its last is the lines removed at its end, before its card ends.
+    await scrollTo(750)
+    expect(reviews().at(-1)).toEqual([{ path: "config/app.yaml", hash: hashOf("b") }])
+    // Not an element: printing one hangs bun's diff.
+    await waitFor(() => expect(screen.queryByText(/^\d+ changed$/) === null).toBe(true))
+    expect(panel.querySelector(".files-review-room") === null).toBe(true)
+    expect(reviews()).toHaveLength(2)
+  })
+
+  it("reviews none on a scroll up, nor a file already past", async () => {
+    const { reviews, scrollTo } = await laidOut({
+      "generated-file-README.md": 300,
+      "generated-file-config/app.yaml:4": 700,
+    })
+    await scrollTo(800, { byWheel: false })
+    await scrollTo(200)
+    await scrollTo(250)
+    expect(reviews()).toEqual([])
+    // Both in one scroll down.
+    await scrollTo(700)
+    expect(reviews()).toEqual([
+      [
+        { path: "README.md", hash: hashOf("a") },
+        { path: "config/app.yaml", hash: hashOf("b") },
+      ],
+    ])
+  })
+})
+
 describe("the divider beside the Files panel", () => {
   /** The split shown, its pane `pane` wide in a split `width` wide, and its divider. */
   const laidOut = async (given: Main = {}, pane = 637, width = 1280) => {
