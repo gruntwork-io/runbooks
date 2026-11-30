@@ -96,6 +96,9 @@ const IDENTITY_OUTPUTS = [
 /** The provider's sign-in methods, the block's tabs, in its order. */
 const METHODS = ["service_account", "oauth", "gcloud"] as const
 
+/** The tab the block opens on without `defaultTab`. */
+const DEFAULT_TAB: (typeof METHODS)[number] = "service_account"
+
 /** The method the block opens on (`methodTab`). */
 const MethodTab = methodTab({
   service_account: "Service Account Key",
@@ -171,7 +174,7 @@ const GoogleAuthProps = Schema.Struct({
         'Fills in the gcloud Config tab\'s configuration. The `"gcloud"` detection source reads the active configuration, not this one.',
     }),
   ),
-  defaultTab: Schema.optionalKey(MethodTab.annotate({ default: "service_account" })),
+  defaultTab: Schema.optionalKey(MethodTab.annotate({ default: DEFAULT_TAB })),
   oauthClientId: Schema.optionalKey(
     Schema.String.annotate({
       description:
@@ -262,9 +265,7 @@ export const request = (p: GoogleAuthProps): CredentialRequest => {
     pins: project === undefined ? {} : { project },
     requirements: scopes.length === 0 ? [] : [{ kind: "scopes", scopes }],
     settings: filledIn({ defaultRegion: p.defaultRegion, defaultZone: p.defaultZone }),
-    defaultMethod: Option.some(
-      METHODS.find((method) => method === p.defaultTab) ?? "service_account",
-    ),
+    defaultMethod: Option.some(METHODS.find((method) => method === p.defaultTab) ?? DEFAULT_TAB),
     methodDefaults: {
       service_account: filledIn({ project }),
       oauth: filledIn({

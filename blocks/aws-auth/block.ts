@@ -56,6 +56,12 @@ const AWS_NAMES = [
 /** The provider's sign-in methods, the block's tabs, in its order. */
 const METHODS = ["credentials", "sso", "profile"] as const
 
+/** The tab the block opens on without `defaultTab`. */
+const DEFAULT_TAB: (typeof METHODS)[number] = "credentials"
+
+/** Where the block looks for a login without `detectCredentials`. */
+const DEFAULT_SOURCES = ["env"] as const
+
 /** The method the block opens on (`methodTab`). */
 const MethodTab = methodTab({
   credentials: "Static Credentials",
@@ -106,12 +112,12 @@ const AwsAuthProps = Schema.Struct({
       default: US_EAST_1,
     }),
   ),
-  defaultTab: Schema.optionalKey(MethodTab.annotate({ default: "credentials" })),
+  defaultTab: Schema.optionalKey(MethodTab.annotate({ default: DEFAULT_TAB })),
   detectCredentials: Schema.optionalKey(
     Schema.Union([Schema.Literal(false), Schema.Array(Source)]).annotate({
       description:
         'Where the block looks for credentials before the user signs in, in order: `"env"`, the AWS environment variables; `{ env: { prefix: "PROD_" } }`, the same under a prefix; `{ block: "id" }`, the outputs of a block that runs, one at most. `false` looks nowhere.',
-      default: ["env"],
+      default: DEFAULT_SOURCES,
     }),
   ),
 }).check(
@@ -136,10 +142,10 @@ const sourceOf = (source: typeof Source.Type): DetectSource => {
 
 export const request = (p: AwsAuthProps): CredentialRequest => {
   const region = { defaultRegion: p.defaultRegion ?? US_EAST_1 }
-  const tab = METHODS.find((method) => method === p.defaultTab) ?? "credentials"
+  const tab = METHODS.find((method) => method === p.defaultTab) ?? DEFAULT_TAB
   return {
     detect:
-      p.detectCredentials === false ? [] : (p.detectCredentials ?? ["env" as const]).map(sourceOf),
+      p.detectCredentials === false ? [] : (p.detectCredentials ?? DEFAULT_SOURCES).map(sourceOf),
     pins:
       p.ssoAccountId !== undefined && p.ssoRoleName !== undefined
         ? { account: p.ssoAccountId, role: p.ssoRoleName }

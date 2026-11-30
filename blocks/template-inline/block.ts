@@ -114,6 +114,9 @@ const onlyWithGenerate = (prop: string) =>
     ),
   )
 
+/** Where Generate writes the file without `target`: the session's generated folder. */
+const DEFAULT_TARGET = "generated"
+
 const DisplayProps = Schema.Struct({
   /** The template: the text of the last code fence in its children. */
   template: Schema.String,
@@ -142,7 +145,7 @@ const TaskProps = Schema.Struct({
     Schema.Literals(["generated", "worktree"]).annotate({
       description:
         'With `generateFile`, where Generate writes the file: `"generated"`, the session\'s generated folder, which the Files panel shows, or `"worktree"`, the repository `repository` names.',
-      default: "generated",
+      default: DEFAULT_TARGET,
     }),
   ),
   /** The block that makes the repository `target="worktree"` writes into. */
@@ -229,7 +232,7 @@ const generate = Effect.fnUntraced(function* (
 ): Effect.fn.Return<TaskEvent<never>, TaskError, FileSystem | BoilerplateRenderer> {
   const fs = yield* FileSystem
   const renderer = yield* BoilerplateRenderer
-  const root = p.target === "worktree" ? "repository" : "generated"
+  const root = (p.target ?? DEFAULT_TARGET) === "worktree" ? "repository" : "generated"
   const into = input.paths.output
   const name = fill(p.outputPath ?? DEFAULT_FILE, runSources(input)).value
   // What a refusal says of the path: a value that fills it is the value,

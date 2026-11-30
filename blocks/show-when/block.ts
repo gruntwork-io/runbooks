@@ -40,6 +40,9 @@ const OutputName = Schema.String.check(
   }),
 )
 
+/** What the content does until the output exists, without `whenUnknown`. */
+const DEFAULT_WHEN_UNKNOWN = "show"
+
 /** The props that compare: an author writes exactly one. */
 const TESTS = ["equals", "notEquals", "in"] as const
 
@@ -82,7 +85,7 @@ const ShowWhenProps = Schema.Struct({
       message: 'it is "show" or "hide": whether the content shows until the output exists',
       description:
         "What the content does until the output exists, as before its block has run or after its latest run failed: `show` it or `hide` it.",
-      default: "show",
+      default: DEFAULT_WHEN_UNKNOWN,
     }),
   ),
 }).check(
@@ -127,6 +130,6 @@ export const showWhen = defineDisplay({
     block: p.output.block,
     key: p.output.key,
     ...comparisonOf(p),
-    whenUnknown: p.whenUnknown ?? "show",
+    whenUnknown: p.whenUnknown ?? DEFAULT_WHEN_UNKNOWN,
   }),
 })
