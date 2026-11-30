@@ -82,6 +82,15 @@ describe("the scrolls of an element the person makes", () => {
     ])
   })
 
+  it("end with a key that doesn't scroll: Tab moving focus scrolls the element, not the person", () => {
+    const { scrolls, pane, scrollTo } = setUp()
+    fireEvent.wheel(pane)
+    fireEvent.keyDown(screen.getByRole("button", { name: "Inside" }), { key: "Tab" })
+    // Focus moved to something far down: the scroll that shows it isn't the person's.
+    scrollTo(400)
+    expect(scrolls).toEqual([])
+  })
+
   it("end with a press elsewhere, or a while after the wheel", () => {
     const { scrolls, pane, scrollTo } = setUp()
     fireEvent.wheel(pane)
