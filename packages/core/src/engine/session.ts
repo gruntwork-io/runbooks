@@ -1481,6 +1481,8 @@ export interface Session {
   readonly denyApprovals: Effect.Effect<void>
   /** Every done block's outputs, by block id. */
   readonly outputs: () => Record<string, Record<string, OutputView>>
+  /** Every repository a block's latest run registered, done, in the runbook's order. */
+  readonly repositories: () => ReadonlyArray<RepositoryRef>
   /** Interrupts every run, logs `SessionClosed` and ends every `events` stream. Idempotent. */
   readonly close: Effect.Effect<void>
   /** Whether `close` has begun. Once begun, it ends, however its caller does. */
@@ -4474,6 +4476,12 @@ export const makeSession = Effect.fnUntraced(function* (options: {
           return outputs === undefined ? [] : [[slot.id, outputsView(outputs)]]
         }),
       ),
+
+    repositories: () =>
+      slots.flatMap((slot) => {
+        const state = runs.get(slot.index)?.state
+        return state?._tag === "Done" ? Option.toArray(state.repository) : []
+      }),
 
     // Once begun, a close ends: one cancelled halfway would leave the session
     // closing, with its `events` streams waiting for a `SessionClosed`.

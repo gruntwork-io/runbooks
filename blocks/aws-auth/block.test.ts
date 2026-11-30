@@ -17,7 +17,7 @@ import { FileSystem } from "@runbooks/core/services/FileSystem"
 import { testFileSystem } from "@runbooks/core/test-utils/TestFileSystem"
 import { testSessionStore } from "@runbooks/core/test-utils/TestSessionStore"
 import { testSettingsStore } from "@runbooks/core/test-utils/TestSettingsFile"
-import { makeTestBoilerplate } from "@runbooks/core/test-utils/TestLayer"
+import { makeTestBoilerplate, makeTestGitClient } from "@runbooks/core/test-utils/TestLayer"
 import { makeTestSpawner } from "@runbooks/core/test-utils/TestSpawner"
 import { saveRunbook } from "@runbooks/core/test-utils/saveRunbook"
 import { TOY_REGISTRY } from "@runbooks/core/test-utils/toyRegistry"
@@ -257,6 +257,7 @@ const trusted = <A>(
         Effect.provide(fakeCredentialProviders({ aws: AWS_FAKE })),
         Effect.provide(testSettingsStore()),
         Effect.provide(makeTestBoilerplate()),
+        Effect.provide(makeTestGitClient()),
         Effect.provide(testSessionStore()),
         Effect.provide(makeTestSpawner()),
         Effect.provide(Layer.succeed(FileSystem, fs)),

@@ -17,7 +17,7 @@ import { ContentHash, type TreeNode } from "../document/document.ts"
 import { MAX_NESTING } from "../document/mdx.ts"
 import { testCredentialProviders } from "../test-utils/TestCredentialProviders.ts"
 import { testSettingsStore } from "../test-utils/TestSettingsFile.ts"
-import { makeTestBoilerplate } from "../test-utils/TestLayer.ts"
+import { makeTestBoilerplate, makeTestGitClient } from "../test-utils/TestLayer.ts"
 import {
   type Hold,
   makeHold,
@@ -226,6 +226,7 @@ const withEngine = <A, E>(
       Effect.provide(testCredentialProviders({}, [])),
       Effect.provide(testSettingsStore(settings)),
       Effect.provide(makeTestBoilerplate()),
+      Effect.provide(makeTestGitClient()),
       Effect.provide(testSessionStore({ database })),
       Effect.provide(makeTestFileSystem({ [RUNBOOK]: runbook })),
       Effect.provideService(Caller, { origin }),
@@ -4066,6 +4067,7 @@ describe("a run's resources", () => {
         Effect.provide(testCredentialProviders({}, [])),
         Effect.provide(testSettingsStore()),
         Effect.provide(makeTestBoilerplate()),
+        Effect.provide(makeTestGitClient()),
         Effect.provide(testSessionStore()),
         Effect.provide(makeTestFileSystem({ [RUNBOOK]: '<Run id="a" command="hold" />' })),
         Effect.provideService(Caller, { origin: "person" }),

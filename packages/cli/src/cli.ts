@@ -32,6 +32,7 @@ import {
 import type { Registry, ServicesOf } from "@runbooks/blocks-core/registry"
 import type { CredentialProviders } from "@runbooks/core/credential/provider"
 import type { BoilerplateRenderer } from "@runbooks/core/services/BoilerplateRenderer"
+import type { GitClient } from "@runbooks/core/services/GitClient"
 import type { FileSystem } from "@runbooks/core/services/FileSystem"
 import type { StdioStreams } from "@runbooks/platform-node/mcp/stdio"
 import { describeFailure } from "./cliFailure.ts"
@@ -205,11 +206,15 @@ export const runCli = <R extends Registry>(
 ): Effect.Effect<
   ExitCode,
   never,
-  Command.Environment | FileSystem | BoilerplateRenderer | Exclude<ServicesOf<R>, Scope.Scope>
+  | Command.Environment
+  | FileSystem
+  | BoilerplateRenderer
+  | GitClient
+  | Exclude<ServicesOf<R>, Scope.Scope>
 > => {
   const cli = makeCli<
     CommandFailed | NotBuilt,
-    FileSystem | BoilerplateRenderer | Exclude<ServicesOf<R>, Scope.Scope>
+    FileSystem | BoilerplateRenderer | GitClient | Exclude<ServicesOf<R>, Scope.Scope>
   >({
     open: notBuilt("open", "start the Runbooks app with the runbook's path on its command line"),
     mcp: (args) =>

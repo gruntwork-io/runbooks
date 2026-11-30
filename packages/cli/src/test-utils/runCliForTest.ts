@@ -15,7 +15,7 @@ import { withInProcess } from "@runbooks/core/credential/inProcess"
 import type { CredentialProviders } from "@runbooks/core/credential/provider"
 import { faceValueGitCredentialProvider } from "@runbooks/core/domain/gitAuth/live"
 import { FileSystem as RunbooksFileSystem } from "@runbooks/core/services/FileSystem"
-import { makeTestBoilerplate } from "@runbooks/core/test-utils/TestLayer"
+import { makeTestBoilerplate, makeTestGitClient } from "@runbooks/core/test-utils/TestLayer"
 import { NodeFileSystemLive } from "@runbooks/platform-node/layers/NodeFileSystem"
 import { type ExitCode, runCli } from "../cli.ts"
 import { NoCredentialProviders } from "../testIsolation.ts"
@@ -108,6 +108,7 @@ export async function runCliForTest(
         options.fileSystem ?? NodeFileSystemLive,
         // A preview gives each template as written: these runs show none.
         makeTestBoilerplate(),
+        makeTestGitClient(),
       ),
     ),
     Effect.provideService(Console.Console, console),

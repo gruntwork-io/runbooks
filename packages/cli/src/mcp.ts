@@ -27,6 +27,7 @@ import type { CredentialProviders } from "@runbooks/core/credential/provider"
 import { serveEngine } from "@runbooks/core/handlers"
 import { makeInProcessClient } from "@runbooks/core/inProcess"
 import type { BoilerplateRenderer } from "@runbooks/core/services/BoilerplateRenderer"
+import type { GitClient } from "@runbooks/core/services/GitClient"
 import { FileSystem } from "@runbooks/core/services/FileSystem"
 import { NoSavedSessions } from "@runbooks/core/sessionStore"
 import { defaultAppUserData, serveAppOnStdio } from "@runbooks/platform-node/mcp/forward"
@@ -55,6 +56,7 @@ export interface McpOptions<R extends Registry> {
 type Services<R extends Registry> =
   | FileSystem
   | BoilerplateRenderer
+  | GitClient
   | Exclude<ServicesOf<R>, Scope.Scope>
 
 /** Why the command could not start: the lines it writes to stderr. */

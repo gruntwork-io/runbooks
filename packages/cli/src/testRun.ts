@@ -54,6 +54,7 @@ import {
   type SessionId,
 } from "@runbooks/core/protocol"
 import type { BoilerplateRenderer } from "@runbooks/core/services/BoilerplateRenderer"
+import type { GitClient } from "@runbooks/core/services/GitClient"
 import { errorMessage } from "@runbooks/core/errors/message"
 import { FileSystem } from "@runbooks/core/services/FileSystem"
 import { NoSavedSessions } from "@runbooks/core/sessionStore"
@@ -1090,7 +1091,7 @@ export const runTests = <R extends Registry>(
 ): Effect.Effect<
   ReadonlyArray<TestCaseReport>,
   never,
-  FileSystem | BoilerplateRenderer | Exclude<ServicesOf<R>, Scope.Scope>
+  FileSystem | BoilerplateRenderer | GitClient | Exclude<ServicesOf<R>, Scope.Scope>
 > =>
   Effect.gen(function* () {
     const reports: TestCaseReport[] = []

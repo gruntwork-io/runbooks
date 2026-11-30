@@ -25,6 +25,7 @@ import { testFileSystem } from "@runbooks/core/test-utils/TestFileSystem"
 import { memorySessionDatabase } from "@runbooks/core/test-utils/TestSessionDatabase"
 import { testSessionStore } from "@runbooks/core/test-utils/TestSessionStore"
 import { testSettingsStore } from "@runbooks/core/test-utils/TestSettingsFile"
+import { makeTestGitClient } from "@runbooks/core/test-utils/TestLayer"
 import { makeTestSpawner } from "@runbooks/core/test-utils/TestSpawner"
 import { TOY_REGISTRY } from "@runbooks/core/test-utils/toyRegistry"
 import { DEFAULT_FILE, filePathProblem, templateInline } from "./block.ts"
@@ -217,6 +218,7 @@ const withSession = <A>(
         Effect.provide(testSettingsStore()),
         Effect.provide(testSessionStore({ database: memorySessionDatabase() })),
         Effect.provide(makeTestSpawner()),
+        Effect.provide(makeTestGitClient()),
         Effect.provide(Layer.succeed(BoilerplateRenderer, shape)),
         Effect.provide(Layer.succeed(FileSystem, fs)),
       ),

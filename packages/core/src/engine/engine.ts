@@ -20,6 +20,7 @@ import { type FileFact, readRunbookFile } from "../document/files.ts"
 import { loadRunbook } from "../document/load.ts"
 import { BoilerplateRenderer } from "../services/BoilerplateRenderer.ts"
 import { FileSystem } from "../services/FileSystem.ts"
+import { GitClient } from "../services/GitClient.ts"
 import {
   AbsolutePath,
   type ActOnCredential,
@@ -59,6 +60,7 @@ import {
   type WatchMode,
 } from "./protocol.ts"
 import { baseEnvironment, leftOutOfBase, providerEnvironment, withLiveEnvironment } from "./env.ts"
+import { readRepositoryChanges } from "../domain/files/changes.ts"
 import { readGeneratedFiles } from "../domain/files/generated.ts"
 import { listFolders } from "./folders.ts"
 import { resolvePaths, sessionRoots } from "./roots.ts"
@@ -240,6 +242,7 @@ export class Engine extends Context.Service<Engine, EngineShape>()("@runbooks/co
     | SettingsStore
     | SessionStore
     | BoilerplateRenderer
+    | GitClient
     | Exclude<ServicesOf<R>, Scope.Scope>
   > =>
     Layer.effect(
@@ -294,6 +297,11 @@ export class Engine extends Context.Service<Engine, EngineShape>()("@runbooks/co
         // place, and the run files get the FileSystem alone.
         const services = yield* Effect.context<ServicesOf<R>>()
         const fileSystem = Context.pick(FileSystem)(yield* Effect.context<FileSystem>())
+        /** What the Files panel's repository reads run git and read files with. */
+        const repositoryReads = Context.pick(
+          FileSystem,
+          GitClient,
+        )(yield* Effect.context<FileSystem | GitClient>())
         /** Handed to a session when the person trusts it, and not before. */
         const runner: Runner = {
           start: (block, props, input, scope) => {
@@ -611,8 +619,9 @@ export class Engine extends Context.Service<Engine, EngineShape>()("@runbooks/co
 
           getRepositories: Effect.fn("Engine.getRepositories")(function* ({ session }) {
             yield* personOnly("GetRepositories")
-            yield* lookup(session)
-            return []
+            return (yield* lookup(session))
+              .repositories()
+              .map(({ block, path: folder }) => ({ block, folder }))
           }),
 
           getRepositoryChanges: Effect.fn("Engine.getRepositoryChanges")(function* ({
@@ -621,7 +630,13 @@ export class Engine extends Context.Service<Engine, EngineShape>()("@runbooks/co
           }) {
             yield* personOnly("GetRepositoryChanges")
             const found = yield* lookup(session)
-            return yield* new NoRepository({ session: found.id, block })
+            const repository = found.repositories().find((ref) => ref.block === block)
+            if (repository === undefined)
+              return yield* new NoRepository({ session: found.id, block })
+            return yield* Effect.provideContext(
+              readRepositoryChanges(repository.path),
+              repositoryReads,
+            )
           }),
 
           setValues: Effect.fn("Engine.setValues")(function* ({ session, block, values }) {

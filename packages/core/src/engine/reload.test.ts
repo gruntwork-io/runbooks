@@ -38,7 +38,7 @@ import {
 } from "../test-utils/TestSessionDatabase.ts"
 import { testSessionStore } from "../test-utils/TestSessionStore.ts"
 import { testSettingsStore } from "../test-utils/TestSettingsFile.ts"
-import { makeTestBoilerplate } from "../test-utils/TestLayer.ts"
+import { makeTestBoilerplate, makeTestGitClient } from "../test-utils/TestLayer.ts"
 import { TOY_REGISTRY } from "../test-utils/toyRegistry.ts"
 import { Engine } from "./engine.ts"
 import {
@@ -172,6 +172,7 @@ const withEngine = <A, E>(
       Effect.provide(providers.layer),
       Effect.provide(testSettingsStore(settings)),
       Effect.provide(makeTestBoilerplate()),
+      Effect.provide(makeTestGitClient()),
       Effect.provide(testSessionStore({ database })),
       Effect.provide(
         Layer.succeed(FileSystem, testFileSystem({ [RUNBOOK]: runbook, ...files }, ["/rb"])),

@@ -9,7 +9,7 @@ import { testCredentialProviders } from "@runbooks/core/test-utils/TestCredentia
 import { makeTestFileSystem } from "@runbooks/core/test-utils/TestFileSystem"
 import { testSessionStore } from "@runbooks/core/test-utils/TestSessionStore"
 import { testSettingsStore } from "@runbooks/core/test-utils/TestSettingsFile"
-import { makeTestBoilerplate } from "@runbooks/core/test-utils/TestLayer"
+import { makeTestBoilerplate, makeTestGitClient } from "@runbooks/core/test-utils/TestLayer"
 import { TOY_REGISTRY } from "@runbooks/core/test-utils/toyRegistry"
 import { MCP_LIMITS, TOOLS } from "./contract.ts"
 import { makeMcpServer } from "./tools.ts"
@@ -114,6 +114,7 @@ const served = (settings: SettingsChange) =>
   }).pipe(
     Layer.provideMerge(testSettingsStore(settings)),
     Layer.provideMerge(makeTestBoilerplate()),
+    Layer.provideMerge(makeTestGitClient()),
     Layer.provide(testCredentialProviders({}, [])),
     Layer.provide(testSessionStore()),
     Layer.provide(

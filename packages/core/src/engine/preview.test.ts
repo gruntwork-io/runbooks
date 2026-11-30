@@ -7,6 +7,7 @@ import type { RenderBounds } from "../services/WasmRuntime.ts"
 import { FileSystem } from "../services/FileSystem.ts"
 import { testCredentialProviders } from "../test-utils/TestCredentialProviders.ts"
 import { testFileSystem } from "../test-utils/TestFileSystem.ts"
+import { makeTestGitClient } from "../test-utils/TestLayer.ts"
 import { testSessionStore } from "../test-utils/TestSessionStore.ts"
 import { testSettingsStore } from "../test-utils/TestSettingsFile.ts"
 import { TOY_REGISTRY } from "../test-utils/toyRegistry.ts"
@@ -101,6 +102,7 @@ const withPreviews = <A, E>(
       Effect.provide(testCredentialProviders({}, [])),
       Effect.provide(testSettingsStore({})),
       Effect.provide(testSessionStore({})),
+      Effect.provide(makeTestGitClient()),
       Effect.provide(
         Layer.succeed(BoilerplateRenderer, {
           renderFile: () => Effect.die("a preview renders strictly"),

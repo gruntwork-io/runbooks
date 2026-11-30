@@ -11,7 +11,7 @@ import type { BlockStatus } from "@runbooks/blocks-core/status"
 import { type UseRootsSession, withRootsSession } from "../test-utils/rootSessions.ts"
 import { testCredentialProviders } from "../test-utils/TestCredentialProviders.ts"
 import { testSettingsStore } from "../test-utils/TestSettingsFile.ts"
-import { makeTestBoilerplate } from "../test-utils/TestLayer.ts"
+import { makeTestBoilerplate, makeTestGitClient } from "../test-utils/TestLayer.ts"
 import { testSessionStore } from "../test-utils/TestSessionStore.ts"
 import { makeTestFileSystem } from "../test-utils/TestFileSystem.ts"
 import { TOY_REGISTRY } from "../test-utils/toyRegistry.ts"
@@ -102,6 +102,7 @@ describe("the roots", () => {
         Effect.provide(testCredentialProviders({}, [])),
         Effect.provide(testSettingsStore()),
         Effect.provide(makeTestBoilerplate()),
+        Effect.provide(makeTestGitClient()),
         Effect.provide(testSessionStore()),
         Effect.provide(makeTestFileSystem({ "rb/runbook.mdx": '<Run id="a" />' })),
       ),
@@ -239,6 +240,80 @@ describe("a clone's target", () => {
         )
         expect(yield* rb.run("escape")).toEqual(outside("repository", repository, "../secret"))
       }),
+    )
+  })
+
+  it("is the session's repository once its run is done, and its changes are what git says of that folder, until it is reset", async () => {
+    const asked: string[] = []
+    await withRootsSession(
+      {
+        file: RUNBOOK,
+        workingFolders: "/work",
+        fileSystem: makeTestFileSystem({
+          [RUNBOOK]:
+            '<Clone id="clone" label="clone" localPath="infra" />\n\n<Touch id="touch" label="touch" root="working" path="a" />',
+        }),
+        git: {
+          status: (folder) => {
+            asked.push(folder)
+            return Effect.succeed([{ path: "old.txt", status: "D" }])
+          },
+          diff: (folder) =>
+            Effect.succeed([
+              {
+                path: "old.txt",
+                changeType: "modified",
+                additions: 0,
+                deletions: 1,
+                originalContent: `remove me in ${folder}\n`,
+                isBinary: false,
+              },
+            ]),
+        },
+      },
+      (rb) =>
+        Effect.gen(function* () {
+          const engine = yield* Engine
+          const [opened] = yield* engine.listSessions
+          if (opened === undefined) return yield* Effect.die("The session is not open.")
+          const { session } = opened
+          const clone = { session, block: blockId("clone") }
+          const noRepository = { _tag: "NoRepository", session, block: "clone" }
+          expect(yield* engine.getRepositories({ session })).toEqual([])
+          expect(yield* Effect.flip(engine.getRepositoryChanges(clone))).toMatchObject(noRepository)
+
+          expect(yield* rb.run("clone")).toEqual(done)
+          expect(yield* rb.run("touch")).toEqual(done)
+          const folder = `${rb.working}/infra`
+          expect(yield* engine.getRepositories({ session })).toEqual([
+            { block: blockId("clone"), folder },
+          ])
+          expect(yield* engine.getRepositoryChanges(clone)).toEqual({
+            folder,
+            files: [
+              {
+                path: "old.txt",
+                change: "deleted",
+                additions: 0,
+                deletions: 1,
+                diff: {
+                  _tag: "Lines",
+                  lines: [{ kind: "deletion", text: `remove me in ${folder}` }],
+                },
+              },
+            ],
+            total: 1,
+          })
+          expect(asked).toEqual([folder])
+          // A block that registered none has none.
+          expect(
+            yield* Effect.flip(engine.getRepositoryChanges({ session, block: blockId("touch") })),
+          ).toMatchObject({ _tag: "NoRepository", block: "touch" })
+
+          yield* engine.resetBlock(clone)
+          expect(yield* engine.getRepositories({ session })).toEqual([])
+          expect(yield* Effect.flip(engine.getRepositoryChanges(clone))).toMatchObject(noRepository)
+        }),
     )
   })
 })
