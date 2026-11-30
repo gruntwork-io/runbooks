@@ -7,8 +7,29 @@ import { Aside } from '@astrojs/starlight/components';
 `runbooks open` opens a runbook in the Runbooks desktop app.
 
 <Aside type="caution">
-`runbooks open` isn't built yet in this version. It prints `runbooks open is not built yet: start the Runbooks app with the runbook's path on its command line.` and exits with code 1. Until it is, start the Runbooks app itself with the runbook's source, and any of the flags below, as its command-line arguments. The app reads the source and flags as this page describes.
+`runbooks open` isn't built yet in this version. It prints `runbooks open is not built yet: start the Runbooks app with the runbook's path on its command line.` and exits with code 1. Until it is, start the app itself with the source: see [Until `runbooks open` is built](#until-runbooks-open-is-built).
 </Aside>
+
+## Until `runbooks open` is built
+
+Start the Runbooks app with the runbook's source as its argument. The app reads only three things from its command line:
+
+- Its first argument that doesn't start with `-`: the source, a path or URL as [Arguments](#arguments) describes.
+- `--watch`: [watch mode](/commands/watch/).
+- `--disable-live-file-reload`, with `--watch`.
+
+It ignores every other flag, and reads each flag whole: `--watch=true` doesn't turn on watch mode. `--runbook`, `--no-telemetry` and the global flags such as `--log-level` are the command's, for when it is built. Write the source as a plain argument, before any word that doesn't start with `-`:
+
+- With `--runbook=<source>`, the app finds no source and shows the welcome screen.
+- With `--log-level debug <source>`, the app reads `debug` as the source. `--runbook <source>` works only because the source is then the first such word.
+
+The rebuilt app isn't packaged yet. From a checkout of the [Runbooks repository](https://github.com/gruntwork-io/runbooks), run `bun install`, `just fetch-boilerplate`, `just _electron-binary` and `just app-build` once, then start it with Electron, the app's entry first, from the checkout:
+
+```bash
+mise x node -- npx electron app-out/main/index.js --watch /path/to/runbook
+```
+
+A relative source resolves against the folder you start the app in, here the checkout, so give a path from there or an absolute one.
 
 ## Usage
 
@@ -18,7 +39,7 @@ runbooks open [flags] [<source>]
 
 ## Arguments
 
-`<source>` is a local path or remote URL that points to a `runbook.mdx` file or to the directory that contains one. `--runbook <source>` names it as a flag instead.
+`<source>` is a local path or remote URL that points to a `runbook.mdx` file or to the directory that contains one. Once the command is built, `--runbook <source>` will name it as a flag instead.
 
 ### Local paths
 
@@ -32,7 +53,7 @@ Because `open` is the command name, write a folder that is named `open` as a pat
 
 ### Remote sources
 
-You can open a runbook directly from a GitHub or GitLab repo, or from a repo on any other git host, without cloning it first. The source can point at the repo root, at a directory containing a `runbook.mdx`, or at a runbook file. The same sources work in the desktop app's **Open from URL** dialog.
+You can open a runbook directly from a GitHub or GitLab repo, or from a repo on any other git host, without cloning it first. The source can point at the repo root, at a directory containing a `runbook.mdx`, or at a runbook file. This version opens a remote source only from the command line: earlier versions' **Open from URL** dialog isn't built yet.
 
 #### Browser URLs
 
@@ -118,7 +139,7 @@ These tokens are used only for HTTPS sources. SSH sources (`git@...` or `ssh://.
 | `--disable-live-file-reload` | With `--watch`, reloads the runbook but keeps the files its blocks name as Runbooks first read them. See [Flags](/commands/watch/#flags). |
 | `--no-telemetry` | Has no effect, because Runbooks sends no usage data (see [Telemetry](/security/telemetry/)). It is still accepted so existing launch commands keep working. |
 
-`--watch` and `--disable-live-file-reload` are read only when they start the app. The global flags `--log-level`, `--completions`, `--help` and `--version` work as for every command: see the [CLI reference](/commands/cli-reference/).
+`--watch` and `--disable-live-file-reload` are read only when they start the app, and the app reads them itself. `--runbook` and `--no-telemetry` are the command's: the app ignores them. The global flags `--log-level`, `--completions`, `--help` and `--version` work as for every command, and the app ignores them too: see the [CLI reference](/commands/cli-reference/).
 
 ## What it does
 

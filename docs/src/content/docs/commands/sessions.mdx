@@ -91,13 +91,13 @@ Which session opens depends on how you launch Runbooks:
 
 | Launch | What opens |
 |--------|------------|
-| `runbooks open SOURCE` | `SOURCE`, in its most recent session. A runbook you have not opened before gets a new one. |
-| `runbooks` with no arguments, in a terminal | The session last launched from the terminal's current directory. If there is none, the welcome screen. |
-| The dock, the Start menu, or a desktop shortcut | The most recent session. If there is none, the welcome screen. |
+| The app started with `SOURCE` on its command line (`runbooks open SOURCE` once it is built) | `SOURCE`, in its most recent session. A runbook you have not opened before gets a new one. |
+| **File > Open Runbook…** | The runbook you pick, in its most recent session, in place of the one the window shows. |
+| The app started with no source | The welcome screen. |
 
 A session you finished the runbook in is never what opens: its runbook opens in another session, as [Finishing a session](#finishing-a-session) describes.
 
-Runbooks records the directory you ran `runbooks open SOURCE` from, which is how `runbooks` alone finds the session later. Your home directory counts as no directory: `runbooks` run there opens the most recent session.
+Earlier versions resumed a session with no source given: the one last launched from the terminal's current directory, or the most recent one. This version doesn't yet.
 
 A [remote runbook](/commands/open/#remote-sources) is cloned again, into a new temporary directory, every time it opens, so each open of it starts a new session. Runbooks deletes its clones when it quits, so after that `runbooks` with no arguments shows the welcome screen where it would have resumed a remote runbook's session.
 
@@ -128,8 +128,6 @@ Choose **File > Switch Session…**, or **Switch Session…** in the app's menu,
 Click a session to open its runbook in it. Its blocks, environment and working directory come back as [Resuming a session](#resuming-a-session) describes. A session whose runbook file has been deleted is listed but can't be opened. So is a session of a remote runbook once Runbooks has quit, since it deletes its clones then. An open session, labelled **Open**, can't be switched to either: it is the one you have open, or one an agent opened.
 
 If a script is running, Runbooks asks before switching, since the switch stops it.
-
-The session you switch to counts as launched again. Launching Runbooks from the dock resumes it next, and so does `runbooks` run in the directory it was last launched from, unless it is a finished session.
 
 ## The session's history
 
