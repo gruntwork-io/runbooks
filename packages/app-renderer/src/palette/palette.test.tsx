@@ -575,6 +575,106 @@ const shownPages = () =>
     (each) => !each.hasAttribute("hidden"),
   )
 
+/**
+ * The palette's dialog as Chromium closes it: the kit's dialog fades out
+ * (`data-[state=closed]:animate-out`), and Radix keeps it in the page until
+ * the animation ends (Presence), which jsdom, laying nothing out, never
+ * starts. While `during` runs, a dialog's computed style names an opening
+ * animation while it is open and a closing one once it is closed, live, as
+ * Chromium's is.
+ */
+async function closingAnimated(during: () => Promise<void>) {
+  // Radix calls the global, which the DOM's install copied from jsdom's window.
+  const own = globalThis.getComputedStyle
+  globalThis.getComputedStyle = (element: Element, pseudo?: string | null) => {
+    const style = own(element, pseudo)
+    if (element.getAttribute("data-slot") !== "dialog-content") return style
+    return new Proxy(style, {
+      get: (target, property) => {
+        if (property === "animationName")
+          return element.getAttribute("data-state") === "closed" ? "exit" : "enter"
+        const value: unknown = Reflect.get(target, property, target)
+        return typeof value === "function" ? value.bind(target) : value
+      },
+    })
+  }
+  try {
+    await during()
+  } finally {
+    globalThis.getComputedStyle = own
+  }
+}
+
+/** A page block at `index`, whose noun is "chapter", as the chapter block's is: a `Part` here. */
+const chapter = (index: number, title: string) => ({
+  ...part(index, title),
+  page: { noun: "chapter" },
+})
+// A runbook in three chapters, as the chapter block's chapters test runbook is.
+const CHAPTERS = {
+  hash: `sha256:${"2".repeat(64)}`,
+  tree: {
+    type: "root",
+    children: [
+      heading(1, "Chapters"),
+      { type: "block", index: 0, children: [heading(2, "Name the app")] },
+      { type: "block", index: 1, children: [heading(2, "Deploy the app")] },
+      { type: "block", index: 2, children: [heading(2, "Check the deployment")] },
+    ],
+  },
+  blocks: [chapter(0, "Set up"), chapter(1, "Deploy"), chapter(2, "Verify")],
+  warnings: [],
+}
+
+describe("the palette in the window, over a runbook in chapters", () => {
+  it("starts afresh when opened again while it is still closing, Go to chapter… among its commands", async () => {
+    const user = userEvent.setup()
+    const session = {
+      session: "s-1",
+      name: "chapters",
+      path: "/work/chapters/runbook.mdx",
+      blocks: 3,
+      openedBy: "person",
+    }
+    const main = fakeMain((tag) => {
+      if (tag === "ListSessions") return [session]
+      if (tag === "GetDocument") return CHAPTERS
+      if (tag === "GetSettings") return VIEW
+      return undefined
+    })
+    const engine = engineOf(main)
+    render(
+      <ViewsContext value={{ Part: PartView }}>
+        <App engine={engine} runWindowCommand={() => {}} commands={makeWindowCommands(engine)} />
+      </ViewsContext>,
+    )
+    await screen.findByRole("heading", { name: "Name the app" })
+    await closingAnimated(async () => {
+      await user.keyboard("{Control>}k{/Control}")
+      await focused()
+      expect(options().slice(0, 2)).toEqual([
+        "Go to chapter…3 chapters",
+        "Jump to section…2 sections",
+      ])
+      await user.keyboard("jump{Enter}")
+      expect(options()).toEqual(["Chapters", "Name the app"])
+
+      await user.keyboard("{Escape}")
+      // Closed, and still in the page as it fades out.
+      const content = () => globalThis.document.querySelector('[data-slot="dialog-content"]')
+      expect(content()?.getAttribute("data-state")).toBe("closed")
+      await user.keyboard("{Control>}k{/Control}")
+      await focused()
+      expect(content()?.getAttribute("data-state")).toBe("open")
+      expect(screen.getByRole("combobox").getAttribute("placeholder")).not.toBe("Jump to section…")
+      expect(options().slice(0, 2)).toEqual([
+        "Go to chapter…3 chapters",
+        "Jump to section…2 sections",
+      ])
+    })
+  })
+})
+
 describe("the palette's places in a runbook", () => {
   it("lists the parts and the sections on screen, and jumps to the one chosen", async () => {
     const user = userEvent.setup()
