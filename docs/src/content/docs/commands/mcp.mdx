@@ -17,13 +17,9 @@ Agent access is off by default. The **AI Agent Access** dialog turns it on and o
 
 While agent access is on, the window says so at its bottom left: **AI agent access is on**. For two minutes after an agent's last command, it says **AI agent connected** instead, with what the agent last did that changes something, such as **Filled in config** or **Asked to run greet**: the command and the block it named, never a value, path or secret the agent sent. Click it to open the dialog, or click its **×** to turn agent access off.
 
-The menu has no **AI Agent Access…** item yet, so the dialog opens only from that indicator, and the first time takes the settings file. Quit the app, add `"agentAccess": true` under `settings` in its settings file, and start the app again:
+Open the dialog from **AI Agent Access…** in the **Menu** at the top right of the window, or by clicking that indicator.
 
-```json
-{ "version": 1, "settings": { "agentAccess": true } }
-```
-
-The settings file is `settings.json` in the app's user data folder, or in the folder you started the app with `--user-data-dir`:
+The app keeps its settings, `agentAccess` and `confirmAgentRuns` among them, in `settings.json` in its user data folder, or in the folder you started the app with `--user-data-dir`:
 
 | OS | User data folder |
 |----|------------------|
@@ -118,7 +114,6 @@ No tool shows a sensitive value: a form field marked `sensitive`, a sensitive ou
 
 ## Limitations
 
-- **No menu item.** The **AI Agent Access** dialog opens only from the indicator, which shows while agent access is on, so turning it on the first time takes the settings file.
 - **No copy buttons.** Select the command or the configuration in the dialog to copy it.
 - **Cancelling over HTTP.** A client that cancels a call with the 2025 protocol's cancel notification, and keeps the call's request open, doesn't stop it in the app, so a wait runs until its timeout. `runbooks mcp --app` cancels a call by ending its request, which does.
 - **Instruction mode.** While [instruction mode](/intro/instruction-mode/) is on, blocks show instructions and run nothing.
