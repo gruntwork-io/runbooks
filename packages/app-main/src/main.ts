@@ -147,6 +147,15 @@ const BOILERPLATE = appBoilerplate(
   path.join(import.meta.dirname, "wasmWorker.js"),
 )
 
+/**
+ * Today's app's user data folder, whose settings files the first start
+ * imports: `--user-data-dir`'s, as today's app takes it too, else
+ * `runbooks` in the OS's app data folder.
+ */
+const todaysUserData = app.commandLine.hasSwitch("user-data-dir")
+  ? app.getPath("userData")
+  : path.join(app.getPath("appData"), "runbooks")
+
 // The app's user data folder, in the OS's app data folder: APP_USER_DATA.
 // The old app's is `runbooks`. An app Electron starts from a file, as
 // electron-vite and Playwright start this one, is named "Electron", and
@@ -378,6 +387,7 @@ if (firstInstance)
               Layer.mergeAll(
                 appEngine({
                   userData: app.getPath("userData"),
+                  legacySettings: todaysUserData,
                   appVersion: __RUNBOOKS_VERSION__,
                   processEnvironment,
                   fakeCredentials,
