@@ -37,9 +37,9 @@ const FinishProps = Schema.Struct({
   ...scriptProps,
   /** Its heading, which it must have (`requiredTitle`): today's default, "Finish this runbook", is gone. */
   title: requiredTitle('name it, such as title="Finish this runbook"'),
-  /** Shown by the view, once the block passes (`shown`). */
+  /** Shown by the view, once the block passes (`shown`), above the frame's "Done". */
   successMessage: Schema.optionalKey(Schema.String),
-  /** Not drawn yet, as a Command's and a Check's messages are not. */
+  /** Its other messages (`messages`): the window's status line says each in its status. */
   warnMessage: Schema.optionalKey(Schema.String),
   failMessage: Schema.optionalKey(Schema.String),
   runningMessage: Schema.optionalKey(Schema.String),
@@ -76,7 +76,12 @@ export const finish = defineTask({
   // Today's button and running line. The frame's status line has no ellipsis, as Check's "Checking" has none.
   labels: { run: "Finish", running: "Running the final check" },
   finishesSession: true,
-  shown: { props: ["successMessage"], markdown: ["successMessage"] },
+  shown: {
+    props: ["successMessage", "warnMessage", "failMessage", "runningMessage"],
+    markdown: ["successMessage", "warnMessage", "failMessage", "runningMessage"],
+  },
+  // Not its successMessage, which its view draws with its next steps.
+  messages: { warning: "warnMessage", failure: "failMessage", running: "runningMessage" },
   plugins: [],
   cosmetic: ["title", "successMessage", "warnMessage", "failMessage", "runningMessage"],
 })

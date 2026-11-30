@@ -297,6 +297,41 @@ describe("what it shows", () => {
     })
     expect(JSON.stringify(filled?.markdown?.successMessage)).toContain('"value":"https://web.test"')
   })
+
+  it("names its warnMessage, failMessage and runningMessage its messages, filled, and nothing waits for what they read", async () => {
+    const runbook = [
+      '<Finish title="Finish" id="first" command="first" outputs={["url"]} />',
+      [
+        '<Finish title="Finish" id="done" command="done"',
+        '  warnMessage="Live at **{{ .outputs.first.url }}**, with a warning"',
+        '  failMessage="Not live at {{ .outputs.first.url }}"',
+        '  runningMessage="Checking {{ .outputs.first.url }}" />',
+      ].join("\n"),
+    ].join("\n\n")
+    const [block, before, filled] = await withSession(
+      runbook,
+      (s) =>
+        Effect.gen(function* () {
+          const { blocks } = yield* s.client.GetDocument({ session: s.session })
+          const idle = yield* s.status("done")
+          yield* s.run("first")
+          const session = yield* s.client.GetSession({ session: s.session })
+          return [blocks[1], idle, session.shown.find((one) => one.index === 1)] as const
+        }),
+      ({ script }) => (script.endsWith("first") ? { outputs: ["url=https://web.test"] } : {}),
+    )
+    // Not its successMessage: its view draws that, with its next steps.
+    expect(block).toMatchObject({
+      messages: { warning: "warnMessage", failure: "failMessage", running: "runningMessage" },
+    })
+    expect(before).toEqual({ _tag: "Idle" })
+    expect(filled?.props).toMatchObject({
+      warnMessage: "Live at **https://web.test**, with a warning",
+      failMessage: "Not live at https://web.test",
+      runningMessage: "Checking https://web.test",
+    })
+    expect(JSON.stringify(filled?.markdown?.warnMessage)).toContain('"value":"https://web.test"')
+  })
 })
 
 describe("running alone", () => {
