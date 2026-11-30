@@ -38,6 +38,8 @@ import {
 } from "@runbooks/blocks-core/contract"
 import type { ProviderConfig, ProviderInfo } from "../credential/provider.ts"
 import { MAX_NESTING } from "../document/mdx.ts"
+import { RemoteRunbooks } from "../domain/system/remoteRunbooks.ts"
+import { RemoteSourceError } from "../errors/index.ts"
 import { testCredentialProviders } from "../test-utils/TestCredentialProviders.ts"
 import { makeTestFileSystem } from "../test-utils/TestFileSystem.ts"
 import { testSessionStore } from "../test-utils/TestSessionStore.ts"
@@ -1031,6 +1033,62 @@ describe("the in-process transport", () => {
     )
   })
 
+  it("opens a person's runbook from a URL with main's RemoteRunbooks, answers why it can't, and refuses an agent", async () => {
+    const asked: Array<string> = []
+    const main = RemoteRunbooks.of({
+      open: (source) =>
+        Effect.suspend(() => {
+          asked.push(source)
+          return source === "github.com/org/gone"
+            ? Effect.fail(
+                new RemoteSourceError({
+                  url: source,
+                  message: "authentication required for github.com/org/gone",
+                }),
+              )
+            : Effect.void
+        }),
+    })
+    await Effect.runPromise(
+      Effect.gen(function* () {
+        const person = yield* makeInProcessClient("person")
+        const agent = yield* makeInProcessClient("agent")
+        yield* person.OpenFromUrl({ source: "github.com/org/repo//runbooks/vpc" })
+        expect(yield* Effect.flip(person.OpenFromUrl({ source: "github.com/org/gone" }))).toEqual(
+          new RemoteSourceError({
+            url: "github.com/org/gone",
+            message: "authentication required for github.com/org/gone",
+          }),
+        )
+        expect(yield* Effect.flip(agent.OpenFromUrl({ source: "github.com/org/repo" }))).toEqual(
+          new Forbidden({ command: "OpenFromUrl", origin: "agent", reason: "personOnly" }),
+        )
+        expect(asked).toEqual(["github.com/org/repo//runbooks/vpc", "github.com/org/gone"])
+      }).pipe(
+        Effect.scoped,
+        Effect.provide(
+          served({ runbook: RUNBOOK_TEXT, settings: AGENTS_ALLOWED }).pipe(
+            Layer.provide(Layer.succeed(RemoteRunbooks, main)),
+          ),
+        ),
+      ),
+    )
+  })
+
+  it("opens nothing from a URL with no app's main, saying so with the source's credentials left out", async () => {
+    await withClients({ runbook: RUNBOOK_TEXT }, ({ person }) =>
+      Effect.gen(function* () {
+        const refused = yield* Effect.flip(
+          person.OpenFromUrl({ source: "https://user:hunter2@github.com/org/repo" }),
+        )
+        expect(refused).toBeInstanceOf(RemoteSourceError)
+        expect(refused).toMatchObject({ url: "https://github.com/org/repo" })
+        expect(JSON.stringify(refused)).not.toContain("hunter2")
+        expect(yield* person.ListSessions()).toEqual([])
+      }),
+    )
+  })
+
   it("lets a person answer an approval and refuses an agent", async () => {
     await withClients({ runbook: RUNBOOK_TEXT, settings: AGENTS_ALLOWED }, ({ person, agent }) =>
       Effect.gen(function* () {
@@ -1974,6 +2032,7 @@ describe("agent access", () => {
       WatchWindowCommands: Stream.runCollect(agent.WatchWindowCommands()),
       SendAppCommand: agent.SendAppCommand({ command: "installCli" }),
       WatchAppCommands: Stream.runCollect(agent.WatchAppCommands()),
+      OpenFromUrl: agent.OpenFromUrl({ source: "github.com/org/repo" }),
       GetCustomCa: agent.GetCustomCa(),
     }
     return commands
@@ -2128,6 +2187,7 @@ const UNUSED = {
   WatchWindowCommands: () => Stream.die("not used in this test"),
   SendAppCommand: unused,
   WatchAppCommands: () => Stream.die("not used in this test"),
+  OpenFromUrl: unused,
   GetCustomCa: unused,
 }
 

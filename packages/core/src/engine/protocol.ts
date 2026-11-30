@@ -33,6 +33,7 @@ import { Field, FieldType, FieldValue, Section, Validation } from "@runbooks/blo
 import { Blocker, BlockStatus } from "@runbooks/blocks-core/status"
 import { CredentialAction, CredentialState } from "../credential/lifecycle.ts"
 import { ConfigError, ConfigWarning, Span } from "../document/configError.ts"
+import { RemoteSourceError } from "../errors/index.ts"
 import { ContentHash, TreeNode } from "../document/document.ts"
 
 /** The window's walk reads its allowlist from the core (`MarkdownPart`). */
@@ -219,6 +220,11 @@ export const LIMITS = {
    * settings file's path is bounded. Main sends none for a longer one.
    */
   maxLaunchFolderLength: 4096,
+  /**
+   * The characters of the remote source `OpenFromUrl` opens: a link or a
+   * go-getter source, as long as a launch folder may be.
+   */
+  maxRemoteSourceLength: 4096,
 } as const
 
 const LogLimit = Schema.Int.check(
@@ -2828,6 +2834,27 @@ export class WatchAppCommands extends Rpc.make("WatchAppCommands", {
 export const APP_COMMANDS_HELD = 16
 
 /**
+ * Person only. Opens the runbook the remote source `source` names (a
+ * GitHub or GitLab link, or a go-getter source), as File > Open from URL…
+ * does: main clones it, and opens the runbook it names there in place of
+ * the runbook the window shows, as File > Open Runbook… opens a file, then
+ * shows it. It answers once the clone is done and the runbook waits to
+ * open: what keeps it from opening after that goes where a launch's goes.
+ * Main serves it (`RemoteRunbooks`), and an engine with no app's main, as
+ * the CLI's, answers `RemoteSourceError` for every source.
+ *
+ * - `RemoteSourceError` when the source doesn't parse, its repository
+ *   can't be cloned, or it names no runbook: `url` is the source without
+ *   its credentials, and `message` says what to do.
+ * - Interrupted, as when the person cancels, the clone stops and nothing
+ *   opens.
+ */
+export class OpenFromUrl extends Rpc.make("OpenFromUrl", {
+  payload: { source: Schema.String.check(Schema.isMaxLength(LIMITS.maxRemoteSourceLength)) },
+  error: Schema.Union([RemoteSourceError, Forbidden]),
+}) {}
+
+/**
  * While agent access is off (`Settings.agentAccess`), every command an
  * agent sends is `Forbidden`, whatever the command: reads, streams and
  * settings too. Agent access is read as each command arrives, so a command
@@ -2883,6 +2910,7 @@ export const EngineProtocol = RpcGroup.make(
   WatchWindowCommands,
   SendAppCommand,
   WatchAppCommands,
+  OpenFromUrl,
   GetCustomCa,
 )
   // Each wraps the ones before it: CallerMiddleware runs first, and gives the next the caller.
@@ -2903,10 +2931,11 @@ export type EngineClient = RpcClient.RpcClient<EngineCommand, RpcClientError.Rpc
  * ones, opening what a launch of the app names, reading an open one's
  * folder, taking files a block names (which keeps its trust), answering an
  * approval, changing a setting, asking the window or main to act or
- * hearing either asked, reading the custom CA file's certificates, and the
- * Files panel's: the generated files and a repository's files, folders and
- * changes, which no read redacts, the repositories it lists, what each has
- * checked out, and which generated files the person reviewed.
+ * hearing either asked, opening a runbook from a URL, reading the custom
+ * CA file's certificates, and the Files panel's: the generated files and a
+ * repository's files, folders and changes, which no read redacts, the
+ * repositories it lists, what each has checked out, and which generated
+ * files the person reviewed.
  */
 export const PERSON_ONLY = [
   "TrustSession",
@@ -2931,6 +2960,7 @@ export const PERSON_ONLY = [
   "WatchWindowCommands",
   "SendAppCommand",
   "WatchAppCommands",
+  "OpenFromUrl",
   "GetCustomCa",
 ] as const satisfies ReadonlyArray<EngineCommand["_tag"]>
 export type PersonOnly = (typeof PERSON_ONLY)[number]

@@ -10,6 +10,7 @@ import {
 } from "../credential/lifecycle.ts"
 import { ConfigError } from "../document/configError.ts"
 import { ContentHash } from "../document/document.ts"
+import { RemoteSourceError } from "../errors/index.ts"
 import { RUNBOOK_FILE_LIMITS } from "../document/files.ts"
 import { MAX_SETTINGS_BYTES } from "../services/SettingsFile.ts"
 import {
@@ -55,6 +56,7 @@ import {
   ListSavedSessions,
   NEVER_WAITING_CREDENTIAL_ACTIONS,
   NoRepository,
+  OpenFromUrl,
   OpenSession,
   type Origin,
   PERSON_ONLY,
@@ -182,6 +184,7 @@ const Handlers = EngineProtocol.toLayer({
   WatchWindowCommands: () => Stream.die("not used in this test"),
   SendAppCommand: unused,
   WatchAppCommands: () => Stream.die("not used in this test"),
+  OpenFromUrl: unused,
   GetCustomCa: unused,
 })
 
@@ -2140,6 +2143,25 @@ describe("engine protocol", () => {
       expect(Schema.decodeUnknownSync(answered)(wire)).toEqual(answer)
     }
     expect(PERSON_ONLY).toContain("LaunchRunbook")
+  })
+
+  it("carries a remote source to open, of at most maxRemoteSourceLength characters, and why it can't open, for a person only, through JSON", () => {
+    const payload = Schema.toCodecJson(OpenFromUrl.payloadSchema)
+    const longest = `github.com/org/repo//${"a".repeat(LIMITS.maxRemoteSourceLength - 21)}`
+    expect(longest).toHaveLength(LIMITS.maxRemoteSourceLength)
+    expect(Schema.decodeUnknownSync(payload)({ source: longest })).toEqual({ source: longest })
+    expect(() => Schema.decodeUnknownSync(payload)({ source: `${longest}a` })).toThrow()
+    const errors = Schema.toCodecJson(OpenFromUrl.errorSchema)
+    const failure = new RemoteSourceError({
+      url: "github.com/org/gone",
+      message: "authentication required for github.com/org/gone",
+    })
+    const wire = JSON.parse(JSON.stringify(Schema.encodeSync(errors)(failure)))
+    const decoded = Schema.decodeUnknownSync(errors)(wire)
+    expect(decoded).toBeInstanceOf(RemoteSourceError)
+    expect(decoded).toEqual(failure)
+    expect(PERSON_ONLY).toContain("OpenFromUrl")
+    expect(Object.values(BASELINE_MCP_TOOLS)).not.toContain("OpenFromUrl")
   })
 
   it("gives the window an open session's folder, an absolute path, for a person only, through JSON", () => {

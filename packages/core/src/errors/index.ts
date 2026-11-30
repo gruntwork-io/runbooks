@@ -1,4 +1,4 @@
-import { Data } from "effect"
+import { Data, Schema } from "effect"
 
 // File system
 export class FileNotFoundError extends Data.TaggedError("FileNotFoundError")<{
@@ -157,10 +157,15 @@ export class SystemCaReadError extends Data.TaggedError("SystemCaReadError")<{
 }> {}
 
 // Remote source
-export class RemoteSourceError extends Data.TaggedError("RemoteSourceError")<{
-  readonly url: string
-  readonly message: string
-}> {}
+/**
+ * A remote source that can't be opened: `url` is the source without the
+ * credentials typed into it, and `message` says what to do. A schema, as
+ * `OpenFromUrl` answers it to the window.
+ */
+export class RemoteSourceError extends Schema.TaggedError<RemoteSourceError>()(
+  "RemoteSourceError",
+  { url: Schema.String, message: Schema.String },
+) {}
 
 // ---------------------------------------------------------------------------
 // Render vocabulary — shared between WasmRuntime, WarmRenderDispatcher, and
