@@ -63,6 +63,31 @@ const reader = () => {
   return { echo, runs }
 }
 
+/** A task that outputs `regions`, a list of options as JSON, as a script that lists them would. */
+const listRegions = defineTask({
+  name: "ListRegions",
+  since: "0.1.0",
+  class: "task",
+  props: Schema.Struct({}),
+  children: { kind: "none" },
+  references: {},
+  runbookFiles: () => [],
+  provides: ["run"],
+  effects: [],
+  outputs: () => ({ regions: { sensitive: false }, account: { sensitive: false } }),
+  run: () =>
+    Stream.make(
+      {
+        _tag: "Output",
+        key: "regions",
+        value: '[{"value": "eastus", "label": "East US"}, "westus2"]',
+      },
+      { _tag: "Output", key: "account", value: "1234" },
+    ),
+  instruction: () => [],
+  plugins: [],
+})
+
 interface Session {
   readonly client: EngineClient
   readonly session: SessionId
@@ -140,7 +165,7 @@ const withSession = <A>(
       }).pipe(
         Effect.provide(
           serveEngine({
-            registry: { ...TOY_REGISTRY, Inputs: inputs, Echo: echo },
+            registry: { ...TOY_REGISTRY, Inputs: inputs, Echo: echo, ListRegions: listRegions },
             appVersion: "0.31.0",
             workingFolders: "/work",
             stateFolders: "/state",
@@ -560,6 +585,110 @@ describe("Inputs", () => {
           ],
         ])
         expect(yield* s.shown("deploy")).toBe("Region=us-east-1 Count=3")
+      }),
+    )
+  })
+
+  it("fills a default that uses other fields and an output, once the output's block runs, and is submitted before it", async () => {
+    const runbook = [
+      '<ListRegions id="list_regions" />',
+      fenced('<Inputs id="config">', [
+        "variables:",
+        "  - name: ProjectName",
+        "    default: acme",
+        "  - name: BucketName",
+        '    default: "{{ .ProjectName }}-state"',
+        "  - name: AccountAlias",
+        '    default: "{{ .ProjectName }}-{{ .outputs.list_regions.account }}"',
+      ]),
+      '<Echo id="deploy" inputsId="config" />',
+    ].join("\n\n")
+    const runs = await withSession(runbook, (s) =>
+      Effect.gen(function* () {
+        // As today's Inputs: the form is submitted while its default waits, and its reader waits for it.
+        expect(yield* s.status("config")).toEqual({ _tag: "Idle" })
+        expect(yield* s.submit("config")).toEqual({ _tag: "Submitted" })
+        expect(yield* s.status("deploy")).toEqual({
+          _tag: "Blocked",
+          by: [{ _tag: "WaitingFor", block: blockId("config"), capability: "values" }],
+        })
+        yield* s.run("list_regions")
+        expect(yield* s.shown("deploy")).toBe(
+          "ProjectName=acme BucketName=acme-state AccountAlias=acme-1234",
+        )
+        yield* s.run("deploy")
+        return s.runs
+      }),
+    )
+    expect(runs).toEqual([
+      { ProjectName: "acme", BucketName: "acme-state", AccountAlias: "acme-1234" },
+    ])
+  })
+
+  it("takes a dropdown's options from a block's output: it waits for that block, then holds its value among them", async () => {
+    const runbook = [
+      '<ListRegions id="list_regions" />',
+      fenced('<Inputs id="config">', [
+        "variables:",
+        "  - name: Region",
+        "    type: enum",
+        '    options: "{{ fromJson .outputs.list_regions.regions }}"',
+        "    default: eastus",
+      ]),
+      '<Echo id="deploy" inputsId="config" />',
+    ].join("\n\n")
+    await withSession(runbook, (s) =>
+      Effect.gen(function* () {
+        const region = () =>
+          Effect.map(
+            s.client.GetBlock({ session: s.session, block: blockId("config") }),
+            ({ fields }) => fields?.[0],
+          )
+        expect(yield* s.status("config")).toEqual({
+          _tag: "Blocked",
+          by: [{ _tag: "WaitingFor", block: blockId("list_regions"), capability: "run" }],
+        })
+        expect((yield* region())?.unresolved).toEqual([
+          "Waits for list_regions to run: the options are its output regions.",
+        ])
+        yield* s.run("list_regions")
+        const listed = yield* region()
+        expect(listed?.options).toEqual(["eastus", "westus2"])
+        expect(listed?.optionLabels).toEqual({ eastus: "East US", westus2: "westus2" })
+        expect(yield* s.status("config")).toEqual({ _tag: "Idle" })
+        yield* s.set("config", { Region: "mars" })
+        expect((yield* region())?.error).toBe("Expected one of: eastus, westus2.")
+        expect(yield* s.status("config")).toEqual({ _tag: "NeedsInput", fields: ["Region"] })
+      }),
+    )
+  })
+
+  it("is submitted while a field its x-show-when hides waits for its options, and held once it shows", async () => {
+    const runbook = [
+      '<ListRegions id="list_regions" />',
+      fenced('<Inputs id="config">', [
+        "variables:",
+        "  - name: Cloud",
+        "    type: enum",
+        "    options: [aws, azure]",
+        "    default: aws",
+        "  - name: Region",
+        "    type: enum",
+        '    options: "{{ fromJson .outputs.list_regions.regions }}"',
+        "    x-show-when:",
+        "      Cloud: [azure]",
+      ]),
+      '<Echo id="deploy" inputsId="config" />',
+    ].join("\n\n")
+    await withSession(runbook, (s) =>
+      Effect.gen(function* () {
+        expect(yield* s.status("config")).toEqual({ _tag: "Idle" })
+        expect(yield* s.status("deploy")).toEqual({ _tag: "Idle" })
+        yield* s.set("config", { Cloud: "azure" })
+        expect(yield* s.status("config")).toEqual({
+          _tag: "Blocked",
+          by: [{ _tag: "WaitingFor", block: blockId("list_regions"), capability: "run" }],
+        })
       }),
     )
   })

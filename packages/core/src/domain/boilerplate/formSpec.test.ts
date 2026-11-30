@@ -173,7 +173,7 @@ describe("a boilerplate config's form", () => {
     )
   })
 
-  it("takes options from a block's output, which the engine refuses as not built yet", () => {
+  it("takes options from a block's output, which the engine reads once the block runs", () => {
     const { spec, problems } = read(
       [
         "variables:",

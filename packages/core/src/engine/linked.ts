@@ -8,15 +8,28 @@
  * run, or why it can't.
  */
 import { Result, Schema } from "effect"
-import type { BlockId } from "@runbooks/blocks-core/contract"
-import { type Field, FieldValue, templateText } from "@runbooks/blocks-core/form"
+import { BlockId } from "@runbooks/blocks-core/contract"
+import {
+  type Field,
+  FieldValue,
+  type OptionsSource,
+  templateText,
+} from "@runbooks/blocks-core/form"
 import { fillWithin, type Reference, referencesIn, unfilledPart } from "../document/fill.ts"
 import { valueAt } from "../document/valueTemplate.ts"
+import {
+  describeOptionsSource,
+  optionFields,
+  parseOutputOptions,
+} from "../domain/boilerplate/options.ts"
 import { isTemplateString } from "../domain/boilerplate/templateString.ts"
 import { type Held, hold, reveal } from "./held.ts"
 import { LIMITS } from "./protocol.ts"
 
-/** What a linked default comes to now. */
+/** A block id as the boilerplate reader wrote it (`OptionsSource.block`), as valueTemplate.ts reads one. */
+export const toBlockId = Schema.decodeSync(BlockId)
+
+/** What a linked default, or a field's options from an output, come to now. */
 export type Linked<A> =
   | { readonly _tag: "Ready"; readonly value: A }
   /** It reads an output of each of these blocks, which have not run, by the key it reads first. */
@@ -304,9 +317,48 @@ function asType(field: Field, text: string): FieldValue {
 /** A list's or map's JSON as a form value, its depth checked (`FieldValue`). */
 const decodeValue = Schema.decodeUnknownResult(Schema.fromJsonString(FieldValue))
 
-/** Each output a field's default waits for, as one message for each block. */
-export const waitMessages = (outputs: ReadonlyMap<BlockId, string>): ReadonlyArray<string> =>
-  Array.from(
-    outputs,
-    ([block, key]) => `Waits for ${block} to run: the default reads its output ${key}.`,
+/** Each output a field waits for, as one message for each block. */
+export const waitMessages = (
+  outputs: ReadonlyMap<BlockId, string>,
+  what: "default" | "options",
+): ReadonlyArray<string> =>
+  Array.from(outputs, ([block, key]) =>
+    what === "default"
+      ? `Waits for ${block} to run: the default reads its output ${key}.`
+      : `Waits for ${block} to run: the options are its output ${key}.`,
   )
+
+/**
+ * What a field's options from an output (`Field.optionsFrom`) come to, from
+ * what its block gave (`LinkLookup.output`). The boilerplate reader took
+ * the block's id from a `{{ .outputs.<block>.<key> }}`, so it is one.
+ */
+export function linkedOptions(
+  source: OptionsSource,
+  output: LinkLookup["output"],
+): Linked<Pick<Field, "options" | "optionLabels">> {
+  const reference = { expression: "", blockId: source.block, outputName: source.output }
+  const named = describeOptionsSource(reference)
+  const block = toBlockId(source.block)
+  const given = output(block, source.output)
+  if (given === "notRun") return { _tag: "Waiting", outputs: new Map([[block, source.output]]) }
+  if (given === undefined)
+    return {
+      _tag: "Failed",
+      error: `The options come from ${named}, which the block did not give when it ran.`,
+    }
+  if (given.sensitive)
+    return {
+      _tag: "Failed",
+      error: `The options come from ${named}, which is sensitive: a form shows its options, so they can't be a secret.`,
+    }
+  if (given.value.length > LIMITS.maxValuesChars)
+    return {
+      _tag: "Failed",
+      error: `The options come from ${named}, which holds more than ${LIMITS.maxValuesChars} characters, more than a form's values may hold.`,
+    }
+  const parsed = parseOutputOptions(reference, given.value)
+  return parsed.ok
+    ? { _tag: "Ready", value: optionFields(parsed.items) }
+    : { _tag: "Failed", error: parsed.error }
+}

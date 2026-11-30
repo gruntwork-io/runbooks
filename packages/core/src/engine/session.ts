@@ -192,6 +192,7 @@ import {
   fieldOutputsOf,
   linkedFieldsOf,
   isReadable,
+  optionsWaitFor,
   readsOthers,
   viewValuesOf,
   inputIn,
@@ -2029,11 +2030,12 @@ export const makeSession = Effect.fnUntraced(function* (options: {
 
   /**
    * Whether `wait` is a form's on a block of which it reads only outputs
-   * its fields' linked defaults read (`fieldOutputsOf`), as today's
-   * Inputs: the form may be submitted while a linked default waits, and
-   * its readers wait for what the default comes to (`isReadable`); a value
-   * typed over it waits for nothing. An output any other part of the form
-   * reads still holds it.
+   * its fields read (`fieldOutputsOf`), and no field asked for waits for
+   * its options from (`optionsWaitFor`), as today's Inputs: the form may
+   * be submitted while a linked default waits, and its readers wait for
+   * what the default comes to (`isReadable`); a value typed over it waits
+   * for nothing. A field's options still to come hold the form, while the
+   * field is asked for, and so does an output any other part of it reads.
    */
   const waitsOnlyForFields = (slot: Slot, { target, blocker }: Wait): boolean => {
     const form = forms.get(slot.index)
@@ -2041,7 +2043,11 @@ export const makeSession = Effect.fnUntraced(function* (options: {
     if (slot.node.class !== "form" || blocker.capability !== "run") return false
     if (form === undefined || read === undefined) return false
     const byFields = fieldOutputsOf(form).get(blocker.block)
-    return byFields !== undefined && Array.from(read.keys).every((key) => byFields.has(key))
+    return (
+      byFields !== undefined &&
+      Array.from(read.keys).every((key) => byFields.has(key)) &&
+      !optionsWaitFor(form, formSourcesOf(slot.index)).has(blocker.block)
+    )
   }
 
   const blockersOf = (slot: Slot): ReadonlyArray<Blocker> => [

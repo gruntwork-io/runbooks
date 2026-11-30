@@ -6,8 +6,9 @@
  * changes it, as it would in the window.
  *
  * A field that holds its linked default as written gives what it comes to
- * when the form is read (linked.ts), from what the form reads beyond its
- * own fields (`FormSources`).
+ * when the form is read, and a field's options from an output are read then
+ * too (linked.ts), from what the form reads beyond its own fields
+ * (`FormSources`).
  */
 import { Redacted, Result, Schema } from "effect"
 import type { BlockId, FormOutputDecls, TaskValues } from "@runbooks/blocks-core/contract"
@@ -32,13 +33,15 @@ import {
   type Linked,
   type LinkLookup,
   linkedValue,
+  linkedOptions,
   linkProblems,
   outputsReadBy,
+  toBlockId,
   waitMessages,
 } from "./linked.ts"
 import type { FieldView, Origin } from "./protocol.ts"
 
-/** What a form reads beyond its own fields, for its linked defaults. */
+/** What a form reads beyond its own fields, for its linked defaults and its options from outputs. */
 export interface FormSources {
   /**
    * A field of the forms its block reads (`inputsId`), as a linked default
@@ -161,12 +164,6 @@ function problemsOf(field: Field, description: TreeNode | undefined): ReadonlyAr
           `The description of ${named} is nested more than ${MAX_NESTING} levels deep. A description may nest its quotes and lists, and the parts inside them, at most ${MAX_NESTING} levels deep.`,
         ]
       : []),
-    // Options from outputs land in the next commit.
-    ...(field.optionsFrom === undefined
-      ? []
-      : [
-          `The options of ${named} come from the output "${field.optionsFrom.output}" of "${field.optionsFrom.block}", which is not built yet: list them in its options.`,
-        ]),
     ...(field.multiline === true && field.type !== "string"
       ? [`The field "${field.name}" is multiline, which only a string field can be.`]
       : []),
@@ -177,8 +174,7 @@ function problemsOf(field: Field, description: TreeNode | undefined): ReadonlyAr
  * A form for `spec`, from its defaults, none of them reviewed, its fields
  * in the order the window draws them, or why it cannot be made: for each
  * field in `spec`'s order, a description nested too deep for the window to
- * draw (`markdownTree`), options from an output, which are not built yet,
- * or a multiline field that is not a string; then
+ * draw (`markdownTree`), or a multiline field that is not a string; then
  * each linked default that can't be filled in, or reads itself
  * (`linkProblems`).
  */
@@ -222,8 +218,11 @@ export function sectionsOf(form: Form): ReadonlyArray<Section> {
   return [...found.values()]
 }
 
-/** Why a value is not one the field's type holds. */
-function typeError(field: Field, value: FieldValue): string | undefined {
+/** A field's options: as written, or its output's once read (`Field.optionsFrom`). */
+type Options = Pick<Field, "options" | "optionLabels">
+
+/** Why a value is not one the field's type holds, with `options` its options. */
+function typeError(field: Field, options: Options, value: FieldValue): string | undefined {
   switch (field.type) {
     case "string":
       return typeof value === "string" ? undefined : "Expected text."
@@ -234,11 +233,11 @@ function typeError(field: Field, value: FieldValue): string | undefined {
     case "bool":
       return typeof value === "boolean" ? undefined : "Expected true or false."
     case "enum": {
-      const options = field.options ?? []
-      if (typeof value === "string" && options.length === 0) return undefined
-      return typeof value === "string" && options.includes(value)
+      const listed = options.options ?? []
+      if (typeof value === "string" && listed.length === 0) return undefined
+      return typeof value === "string" && listed.includes(value)
         ? undefined
-        : `Expected one of: ${options.join(", ")}.`
+        : `Expected one of: ${listed.join(", ")}.`
     }
     case "list":
       return Array.isArray(value) ? undefined : "Expected a list."
@@ -250,12 +249,36 @@ function typeError(field: Field, value: FieldValue): string | undefined {
 }
 
 /**
- * The field's error for `value`: an empty field is the required check's to
+ * Why a value is not among options from an output (`Field.optionsFrom`): an
+ * enum's value, or one of a list's items. Unlike options written in the
+ * runbook, they bound a list's items, and an enum's value though there are
+ * none.
+ */
+function outsideOptions(field: Field, options: Options, value: FieldValue): string | undefined {
+  if (field.type !== "enum" && field.type !== "list") return undefined
+  const listed = options.options ?? []
+  const items = Array.isArray(value) ? value : [value]
+  if (items.every((item) => typeof item === "string" && listed.includes(item))) return undefined
+  return listed.length === 0
+    ? "Expected one of the options, and there are none."
+    : `Expected one of: ${listed.join(", ")}.`
+}
+
+/**
+ * The field's error for `value`, with `options` its options, undefined
+ * while they are still to come: an empty field is the required check's to
  * judge. No message holds the value, so a sensitive one stays out of it. The
  * required message names the field by its label, as the window draws it.
  */
-const fieldError = (field: Field, value: FieldValue | undefined): string | undefined =>
-  (value === undefined ? undefined : typeError(field, value)) ??
+const fieldError = (
+  field: Field,
+  options: Options | undefined,
+  value: FieldValue | undefined,
+): string | undefined =>
+  (value === undefined ? undefined : typeError(field, options ?? {}, value)) ??
+  (value === undefined || options === undefined || field.optionsFrom === undefined
+    ? undefined
+    : outsideOptions(field, options, value)) ??
   validateVariableValue(
     {
       name: field.name,
@@ -282,8 +305,11 @@ interface Checked extends Entry {
   readonly gives: Linked<Held<FieldValue> | undefined>
   /** It holds its linked default as written: `gives` is what that comes to. */
   readonly follows: boolean
-  /** Why it is not read yet: each block its default waits for (`FieldView.unresolved`). */
+  readonly options: Options
+  /** Why it is not read yet: each block its default or options wait for (`FieldView.unresolved`). */
   readonly waits: ReadonlyArray<string>
+  /** Each block its options wait for, while it is asked for. */
+  readonly optionsWaitFor: ReadonlyArray<BlockId>
   readonly error: string | undefined
 }
 
@@ -365,15 +391,40 @@ function check(form: Form, sources: FormSources): ReadonlyArray<Checked> {
     if (known !== undefined) return known
     const asked = shows(field)
     const gives = givenWhen(entry, asked)
-    const waits = gives._tag === "Waiting" ? waitMessages(gives.outputs) : []
+    const options: Linked<Options> =
+      field.optionsFrom === undefined
+        ? { _tag: "Ready", value: field }
+        : linkedOptions(field.optionsFrom, sources.output)
+    const optionsWaitFor = asked && options._tag === "Waiting" ? [...options.outputs.keys()] : []
+    const waits = [
+      ...(gives._tag === "Waiting" ? waitMessages(gives.outputs, "default") : []),
+      ...(asked && options._tag === "Waiting" ? waitMessages(options.outputs, "options") : []),
+    ]
+    const shownOptions = options._tag === "Ready" ? options.value : {}
     const error = !asked
       ? undefined
       : gives._tag === "Failed"
         ? gives.error
-        : gives._tag === "Waiting"
-          ? undefined
-          : fieldError(field, gives.value === undefined ? undefined : reveal(gives.value))
-    const result = { ...entry, asked, gives, follows: followsLink(entry), waits, error }
+        : options._tag === "Failed"
+          ? options.error
+          : gives._tag === "Waiting"
+            ? undefined
+            : fieldError(
+                field,
+                // Options still to come check nothing yet.
+                options._tag === "Waiting" ? undefined : shownOptions,
+                gives.value === undefined ? undefined : reveal(gives.value),
+              )
+    const result = {
+      ...entry,
+      asked,
+      gives,
+      follows: followsLink(entry),
+      options: shownOptions,
+      waits,
+      optionsWaitFor,
+      error,
+    }
     checked.set(field.name, result)
     return result
   }
@@ -514,7 +565,20 @@ export const fieldErrors = (
 export const isReadable = (form: Form, sources: FormSources): boolean =>
   check(form, sources).every(({ error, waits }) => error === undefined && waits.length === 0)
 
-/** Each output the form's fields read, by block: their linked defaults' (`outputsReadBy`). */
+/**
+ * Each block whose output the options of a field asked for wait on: the
+ * form can't be submitted until it runs, since no value can be checked
+ * against them. A linked default that waits holds only the form's readers
+ * (`isReadable`).
+ */
+export const optionsWaitFor = (form: Form, sources: FormSources): ReadonlySet<BlockId> =>
+  new Set(check(form, sources).flatMap((checked) => checked.optionsWaitFor))
+
+/**
+ * Each output the form's fields read, by block: their linked defaults'
+ * (`outputsReadBy`), and their options from an output, whether or not
+ * the field is asked for.
+ */
 export function fieldOutputsOf(form: Form): ReadonlyMap<BlockId, ReadonlySet<string>> {
   const read = new Map<BlockId, Set<string>>()
   const add = (block: BlockId, key: string) =>
@@ -523,6 +587,8 @@ export function fieldOutputsOf(form: Form): ReadonlyMap<BlockId, ReadonlySet<str
     if (field.default !== undefined)
       for (const [block, keys] of outputsReadBy(field.default))
         for (const key of keys) add(block, key)
+    if (field.optionsFrom !== undefined)
+      add(toBlockId(field.optionsFrom.block), field.optionsFrom.output)
   }
   return read
 }
@@ -568,14 +634,14 @@ export const unreviewedOf = (form: Form, sources: FormSources): ReadonlyArray<st
 export const fieldViews = (form: Form, sources: FormSources): ReadonlyArray<FieldView> =>
   check(form, sources)
     .filter(isShown)
-    .map(({ field, description, value, reviewed, error, follows, gives, waits }) => ({
+    .map(({ field, description, value, reviewed, error, follows, gives, options, waits }) => ({
       name: field.name,
       type: field.type,
       description,
       required: field.required,
       sensitive: field.sensitive,
-      ...(field.options === undefined ? {} : { options: field.options }),
-      ...(field.optionLabels === undefined ? {} : { optionLabels: field.optionLabels }),
+      ...(options.options === undefined ? {} : { options: options.options }),
+      ...(options.optionLabels === undefined ? {} : { optionLabels: options.optionLabels }),
       ...(field.section === undefined ? {} : { section: field.section }),
       ...(field.schema === undefined ? {} : { schema: field.schema }),
       ...(field.schemaInstanceLabel === undefined
@@ -685,8 +751,11 @@ export function outputsOf(
 }
 
 /**
- * Whether the form's fields read other blocks: a linked default. Their
- * views can then change with no change to the form.
+ * Whether the form's fields read other blocks: a linked default, or options
+ * from an output. Their views can then change with no change to the form.
  */
 export const readsOthers = (form: Form): boolean =>
-  form.some(({ field }) => field.default !== undefined && isLinked(field.default))
+  form.some(
+    ({ field }) =>
+      field.optionsFrom !== undefined || (field.default !== undefined && isLinked(field.default)),
+  )

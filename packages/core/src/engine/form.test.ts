@@ -207,8 +207,7 @@ describe("the values a reader gets", () => {
 })
 
 describe("a form's problems", () => {
-  it("are a linked default the fill can't fill in, naming each field and where it goes wrong, and options from an output, which are not built yet", () => {
-    const regions = { block: "regions", output: "names" }
+  it("are a linked default the fill can't fill in, naming each field and where it goes wrong", () => {
     const spec = toyFormSpec([
       field("bucket", { default: "{{ .Project | upper }}-state" }),
       field("tags", { type: "list", default: ["fixed", "{{ .Env }}-{{ .Env"] }),
@@ -216,16 +215,12 @@ describe("a form's problems", () => {
       field("note", { default: "{{ .Env" }),
       field("labels", { type: "map", default: { "{{ if .Team }}": "owner" } }),
       field("plain", { default: "no {braces} here" }),
+      field("region", { type: "enum", optionsFrom: { block: "regions", output: "names" } }),
     ])
     expect(problemsOf(spec)).toEqual([
       'The default of the field "bucket" holds a `{{ }}` Runbooks can\'t fill in: a default may name a value, `{{ .Name }}`, `{{ .inputs.Name }}` or `{{ .outputs.<block>.<key> }}`, and use `if`, `else if`, `else` and `end`, with `eq` and `ne`; no other function or pipe at character 1.',
       'The default of the field "tags" holds a `{{` with no `}}` after it at character 12.',
       'The default of the field "labels" holds an `if`, `else` or `end` that doesn\'t pair.',
-    ])
-    expect(
-      problemsOf(toyFormSpec([field("region", { type: "enum", optionsFrom: regions })])),
-    ).toEqual([
-      'The options of the field "region" come from the output "names" of "regions", which is not built yet: list them in its options.',
     ])
   })
 
@@ -607,5 +602,85 @@ describe("a linked default", () => {
     expect(given(typed)).toEqual({ mode: "b", extra: "mine" })
     const hidden = enter(typed, { mode: "a" }, "person", NONE).form
     expect(given(hidden)).toEqual({ mode: "a", extra: "a-x" })
+  })
+})
+
+describe("options from an output", () => {
+  const regions = { block: "list_regions", output: "regions" }
+  const listed = (value: string) => sourcesOf({}, { list_regions: { regions: value } })
+
+  it("wait for their block, then are its output's list, labels and all", () => {
+    const form = formOf(toyFormSpec([field("region", { type: "enum", optionsFrom: regions })]))
+    const waiting = viewOf(form, "region")
+    expect(waiting?.options).toBeUndefined()
+    expect(waiting?.unresolved).toEqual([
+      "Waits for list_regions to run: the options are its output regions.",
+    ])
+    expect(isReadable(form, NONE)).toBe(false)
+    const ran = listed('["us-east-1", {"value": "eu-west-1", "label": "Ireland"}]')
+    const view = viewOf(form, "region", ran)
+    expect(view?.options).toEqual(["us-east-1", "eu-west-1"])
+    expect(view?.optionLabels).toEqual({ "us-east-1": "us-east-1", "eu-west-1": "Ireland" })
+    expect(view?.unresolved).toEqual([])
+    expect(isReadable(form, ran)).toBe(true)
+  })
+
+  it("hold an enum's value, and each of a list's items, among them, though there are none", () => {
+    const form = enter(
+      formOf(
+        toyFormSpec([
+          field("region", { type: "enum", optionsFrom: regions }),
+          field("allowed", { type: "list", optionsFrom: regions }),
+        ]),
+      ),
+      { region: "mars", allowed: ["us-east-1", "mars"] },
+      "person",
+      NONE,
+    ).form
+    // Options still to come check nothing yet.
+    expect(fieldErrors(form, NONE)).toEqual([])
+    const expected = "Expected one of: us-east-1, eu-west-1."
+    expect(fieldErrors(form, listed('["us-east-1", "eu-west-1"]'))).toEqual([
+      ["region", expected],
+      ["allowed", expected],
+    ])
+    const none = "Expected one of the options, and there are none."
+    expect(fieldErrors(form, listed("[]"))).toEqual([
+      ["region", none],
+      ["allowed", none],
+    ])
+    const inside = enter(form, { region: "us-east-1", allowed: [] }, "person", NONE).form
+    expect(fieldErrors(inside, listed('["us-east-1"]'))).toEqual([])
+  })
+
+  it("are the field's error when the output is not a list of options, not given, or sensitive", () => {
+    const form = formOf(toyFormSpec([field("region", { type: "enum", optionsFrom: regions })]))
+    const errorWith = (sources: FormSources) => fieldErrors(form, sources).map(([, error]) => error)
+    expect(errorWith(listed('{"a": 1}'))).toEqual([
+      'The options come from output "regions" of block "list_regions", which must be a JSON array of strings or { "value", "label" } objects, but it is an object without a string value.',
+    ])
+    expect(errorWith(sourcesOf({}, { list_regions: {} }))).toEqual([
+      'The options come from output "regions" of block "list_regions", which the block did not give when it ran.',
+    ])
+    expect(
+      errorWith(sourcesOf({}, { list_regions: { regions: '["a"]' } }, ["list_regions.regions"])),
+    ).toEqual([
+      'The options come from output "regions" of block "list_regions", which is sensitive: a form shows its options, so they can\'t be a secret.',
+    ])
+  })
+
+  it("are the field's error, unread, when the output holds more than a form's values may", () => {
+    const form = formOf(toyFormSpec([field("region", { type: "enum", optionsFrom: regions })]))
+    const most = LIMITS.maxValuesChars
+    // A JSON array of one string: the most an output may hold, then one more.
+    const one = (chars: number) => `["${"r".repeat(chars - 4)}"]`
+    expect(fieldErrors(form, listed(one(most)))).toEqual([])
+    expect(viewOf(form, "region", listed(one(most)))?.options).toEqual(["r".repeat(most - 4)])
+    expect(fieldErrors(form, listed(one(most + 1)))).toEqual([
+      [
+        "region",
+        `The options come from output "regions" of block "list_regions", which holds more than ${most} characters, more than a form's values may hold.`,
+      ],
+    ])
   })
 })
