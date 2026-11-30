@@ -3,8 +3,10 @@
  * baseline/behaviour-changes/e2e-sessions.patch rewrites it, for the
  * rulings that a block's `cd` and `export` last only until its script ends
  * and that a script reads values from `env`, not from templates
- * (`runbookEnv`, `cd`, `scriptTemplates`), and that <Finish> and
- * <GitClone> name themselves (`requiredTitle`).
+ * (`runbookEnv`, `cd`, `scriptTemplates`), that <Finish> and <GitClone>
+ * name themselves (`requiredTitle`), and that GitClone's local checkout is a
+ * folder in the session's working folder, named relative to it
+ * (`localCheckout`).
  *
  * The app is launched on a throwaway runbook and user data folder, quit,
  * and launched again. The session's folder and what its blocks left come
@@ -22,6 +24,9 @@
  *   (`TaskBlock.staysDone`);
  * - a submitted form is Done and offers Undo Submit, where today's hid
  *   Submit;
+ * - a GitClone that used its checkout is Done and offers Reset, where
+ *   today's offered Stop using this repo (blocks/git-clone/docs.mdx, What
+ *   changed);
  * - a new session asks for trust again (finish.spec.ts), so each wait for
  *   the runbook trusts it if the app asks.
  *
@@ -422,8 +427,10 @@ test.describe("Saved sessions", () => {
     launch,
   }) => {
     const launchApp = launcher(launch)
-    // A local checkout outside the session, with one commit
-    const repo = path.join(tmpDir, "checkout")
+    // A repository outside the session, with one commit, which a Command
+    // checks out in the session's working folder: a local checkout is a
+    // folder there, named relative to it.
+    const repo = path.join(tmpDir, "origin")
     fs.mkdirSync(repo)
     const git = (...args: string[]) =>
       execFileSync("git", args, {
@@ -447,22 +454,29 @@ test.describe("Saved sessions", () => {
       path.join(cloneDir, "runbook.mdx"),
       `# Clone runbook
 
-<GitClone id="repo" title="Clone Repository" source="local" hideSourceSelect prefilledRepoDir="${repo}" />
+<Command id="checkout" command='git clone -q "${repo}" checkout && echo "pwd=$PWD"' />
+
+<GitClone id="repo" title="Clone Repository" source="local" hideSourceSelect prefilledRepoDir="checkout" />
 
 <Command id="where" env={{ CLONE_PATH: "{{ .outputs.repo.clone_path }}" }} command='echo "repo=$CLONE_PATH"' />
 `,
     )
 
+    /** The checkout, in the session's working folder. */
+    let checkout = ""
     const first = await launchApp(terminalDir("project"), [cloneDir])
     try {
       await expectRunbook(first.page, "Clone runbook")
+      const made = await run(first.page, "checkout")
+      const pwd = /^pwd=(.*)$/m.exec(await made.getByLabel("Log").innerText())?.[1]
+      if (pwd === undefined) throw new Error("The checkout block's log has no pwd= line.")
+      checkout = path.join(pwd, "checkout")
       const block = blockOf(first.page, "repo")
       const use = block.getByRole("button", { name: "Use This Repo", exact: true })
       await expect(use).toBeEnabled({ timeout: 30_000 })
       await use.click()
-      await expect(block.getByRole("button", { name: "Stop using this repo" })).toBeVisible({
-        timeout: 30_000,
-      })
+      await expect(block.locator(".block-status")).toHaveText("Done", { timeout: 30_000 })
+      await expect(block.getByRole("button", { name: "Reset", exact: true })).toBeVisible()
     } finally {
       await first.app.close()
     }
@@ -472,14 +486,15 @@ test.describe("Saved sessions", () => {
       await expectRunbook(second.page, "Clone runbook")
       // The checkout is still in use, and its outputs are there for the next block.
       const block = blockOf(second.page, "repo")
-      await expect(block.getByRole("button", { name: "Stop using this repo" })).toBeVisible()
+      await expect(block.locator(".block-status")).toHaveText("Done")
+      await expect(block.getByRole("button", { name: "Reset", exact: true })).toBeVisible()
       const where = await run(second.page, "where")
-      await expect(where.getByLabel("Log")).toContainText(`repo=${fs.realpathSync(repo)}`)
+      await expect(where.getByLabel("Log")).toContainText(`repo=${checkout}`)
     } finally {
       await second.app.close()
     }
 
-    fs.rmSync(repo, { recursive: true, force: true })
+    fs.rmSync(checkout, { recursive: true, force: true })
     const third = await launchApp(terminalDir("project"), [cloneDir])
     try {
       await expectRunbook(third.page, "Clone runbook")
@@ -487,7 +502,7 @@ test.describe("Saved sessions", () => {
       await expect(block.getByText("This block's repository is gone")).toBeVisible({
         timeout: 30_000,
       })
-      await expect(block.getByRole("button", { name: "Stop using this repo" })).toHaveCount(0)
+      await expect(block.getByRole("button", { name: "Reset", exact: true })).toHaveCount(0)
       // Its outputs went with it.
       await expect(
         blockOf(third.page, "where").getByRole("button", { name: "Run", exact: true }),
