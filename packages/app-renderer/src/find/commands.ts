@@ -10,6 +10,7 @@
  * which an event reaches without passing the document, so the find bar
  * always gets it.
  */
+import { latinLetter } from "../latinLetter.ts"
 
 /** Find…, Find Next and Find Previous, as the menu and the shortcuts name them. */
 export type FindAction = "open" | "next" | "previous"
@@ -77,16 +78,6 @@ export function onFindCommand(handle: (command: FindCommand) => void): () => voi
   }
   window.addEventListener(FIND_COMMAND, listener)
   return () => window.removeEventListener(FIND_COMMAND, listener)
-}
-
-/**
- * The letter a key press types, lower case: its `key` when that is a Latin
- * letter, else the letter of the key's place (`code`, KeyF for F), so the
- * shortcuts work on a layout such as Cyrillic, whose F key types "а".
- */
-function latinLetter(event: KeyboardEvent): string | undefined {
-  if (/^[a-z]$/i.test(event.key)) return event.key.toLowerCase()
-  return /^Key[A-Z]$/.test(event.code) ? event.code.slice(3).toLowerCase() : undefined
 }
 
 /**

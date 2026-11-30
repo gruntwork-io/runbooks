@@ -135,6 +135,36 @@ describe("opening the command palette", () => {
     expect(palette()).toBeNull()
   })
 
+  it("opens on Ctrl+K by the key's place on a layout whose letters aren't Latin, and by the letter on a Latin one", async () => {
+    await windowOver(welcomeMain())
+    /** A key press on the window, as a layout types it, and whether the page took it. */
+    const press = (key: string, code: string) => {
+      const event = new globalThis.window.KeyboardEvent("keydown", {
+        key,
+        code,
+        ctrlKey: true,
+        bubbles: true,
+        cancelable: true,
+      })
+      act(() => {
+        globalThis.window.dispatchEvent(event)
+      })
+      return event.defaultPrevented
+    }
+    // A Cyrillic layout: KeyK types "л".
+    expect(press("л", "KeyK")).toBe(true)
+    await focused()
+    expect(press("л", "KeyK")).toBe(true)
+    await waitFor(() => expect(palette()).toBeNull())
+    // Another Cyrillic letter is no shortcut.
+    expect(press("в", "KeyD")).toBe(false)
+    // Dvorak: KeyK types "t", and "k" is on KeyV.
+    expect(press("t", "KeyK")).toBe(false)
+    expect(palette()).toBeNull()
+    expect(press("k", "KeyV")).toBe(true)
+    await focused()
+  })
+
   it("opens from the Header menu's Command Palette… item, which shows the shortcut, with the focus in its search", async () => {
     const user = userEvent.setup()
     await windowOver(welcomeMain())
