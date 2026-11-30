@@ -39,9 +39,14 @@
  *   later launch that names no runbook resumes one only from a folder, and
  *   one already open is not shown again, as today's app does
  *   (electron/main/launch-session.ts `planSecondLaunch`).
+ * - File > Open from URL… (`OpenFromUrl`, which main serves as
+ *   `RemoteRunbooks`: `remoteRunbooksLayer`) clones the source the window
+ *   sends, answers the window with why it couldn't, and opens the runbook
+ *   the clone holds as File > Open Runbook… opens a file: one launch more,
+ *   in place of the shown runbook (`openFromUrl`).
  */
 import path from "node:path"
-import { Cause, Effect, Queue } from "effect"
+import { Cause, Effect, Layer, Queue } from "effect"
 import type { RpcClientError, RpcServer } from "effect/rpc"
 import { redactSecrets } from "@runbooks/core/domain/vcs/redact"
 import type { FileNotFoundError, FileReadError, RemoteSourceError } from "@runbooks/core/errors"
@@ -54,6 +59,7 @@ import {
   shownSession,
   type WatchMode,
 } from "@runbooks/core/protocol"
+import { RemoteRunbooks } from "@runbooks/core/domain/system/remoteRunbooks"
 import { isRemoteSource, redactSourceCredentials } from "@runbooks/core/remote-source"
 import type { Environment } from "@runbooks/core/services/Environment"
 import { FileSystem } from "@runbooks/core/services/FileSystem"
@@ -310,6 +316,46 @@ export interface Launches {
   /** Shows in the window the runbook a later launch opened. */
   readonly show: () => void
 }
+
+/** Where File > Open from URL… clones, and has the runbook open. */
+export interface OpenFromUrlOptions {
+  /** The runbooks waiting to open, which the clone's joins. */
+  readonly later: Queue.Enqueue<Launch>
+  /** The folder a remote source is cloned into. */
+  readonly clones: string
+  /** Main's standard error, one line at a time. */
+  readonly log: (line: string) => void
+}
+
+/**
+ * Clones the repository the remote source `source` names into `clones`,
+ * then has the runbook it names there open as File > Open Runbook… has a
+ * file open: it waits with the later launches (`waitToOpen`), and opens in
+ * place of the runbook the window shows. `RemoteSourceError` when the
+ * clone or the source fails, and nothing waits to open.
+ */
+export const openFromUrl = (
+  source: string,
+  { later, clones, log }: OpenFromUrlOptions,
+): Effect.Effect<void, RemoteSourceError, RemoteServices | FileSystem> =>
+  Effect.flatMap(resolveRemoteRunbook(source, clones), (runbook) =>
+    Effect.sync(() =>
+      waitToOpen(later, { argument: runbook, startedIn: undefined, inPlace: true }, log),
+    ),
+  )
+
+/** What serves `OpenFromUrl` in main's engine: `openFromUrl`, with the services it clones with. */
+export const remoteRunbooksLayer = (
+  options: OpenFromUrlOptions,
+): Layer.Layer<RemoteRunbooks, never, RemoteServices | FileSystem> =>
+  Layer.effect(
+    RemoteRunbooks,
+    Effect.map(Effect.context<RemoteServices | FileSystem>(), (services) =>
+      RemoteRunbooks.of({
+        open: (source) => openFromUrl(source, options).pipe(Effect.provideContext(services)),
+      }),
+    ),
+  )
 
 /** The runbook file `argument` names, a remote source's cloned into `clones`. */
 const runbookOf = (argument: string, startedIn: string | undefined, clones: string) =>

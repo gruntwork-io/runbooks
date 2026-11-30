@@ -13,9 +13,11 @@ import {
 import { createServer } from "node:net"
 import os from "node:os"
 import path from "node:path"
-import { Effect, Schema } from "effect"
+import { Effect, Layer, Schema } from "effect"
 import { TestClock } from "effect/testing"
 import { BlockId } from "@runbooks/blocks-core/contract"
+import { RemoteRunbooks } from "@runbooks/core/domain/system/remoteRunbooks"
+import { RemoteSourceError } from "@runbooks/core/errors"
 import { makeInProcessClient } from "@runbooks/core/inProcess"
 import type { EngineClient, SessionId } from "@runbooks/core/protocol"
 import { MAX_SESSION_AGE_MILLIS } from "@runbooks/core/sessionStore"
@@ -75,6 +77,8 @@ interface ClientOptions {
   readonly startsAt?: number
   /** The folder that stands in for the trash. None unless given: the engine deletes a folder. */
   readonly trash?: string
+  /** What opens a runbook from a URL. None unless given. */
+  readonly remoteRunbooks?: Layer.Layer<RemoteRunbooks>
 }
 
 /** The boilerplate CLI each engine here is given: a path in the test's folder, with nothing there. */
@@ -87,7 +91,14 @@ const withClient = <A>(
   use: (client: EngineClient) => Effect.Effect<A, unknown>,
   options: ClientOptions = {},
 ): Promise<A> => {
-  const { env = {}, fakeCredentials = false, cipherKey = 1, startsAt, trash } = options
+  const {
+    env = {},
+    fakeCredentials = false,
+    cipherKey = 1,
+    startsAt,
+    trash,
+    remoteRunbooks,
+  } = options
   const program = Effect.scoped(Effect.flatMap(makeInProcessClient("person"), use)).pipe(
     Effect.provide(
       appEngine({
@@ -106,6 +117,7 @@ const withClient = <A>(
         ...(trash !== undefined && {
           trash: appTrash(() => Promise.reject(new Error("Not the test's trash.")), trash),
         }),
+        ...(remoteRunbooks !== undefined && { remoteRunbooks }),
       }),
     ),
   )
@@ -186,6 +198,41 @@ const reopen = (client: EngineClient) =>
   })
 
 describe("the app's engine", () => {
+  it("opens a runbook from a URL with the RemoteRunbooks it is given, and none without", async () => {
+    const asked: Array<string> = []
+    const remoteRunbooks = Layer.succeed(
+      RemoteRunbooks,
+      RemoteRunbooks.of({
+        open: (source) =>
+          Effect.suspend(() => {
+            asked.push(source)
+            return source === "github.com/org/gone"
+              ? Effect.fail(new RemoteSourceError({ url: source, message: "not found" }))
+              : Effect.void
+          }),
+      }),
+    )
+    const given = await withClient(
+      (client) =>
+        Effect.gen(function* () {
+          yield* client.OpenFromUrl({ source: "github.com/org/repo" })
+          return yield* Effect.flip(client.OpenFromUrl({ source: "github.com/org/gone" }))
+        }),
+      { remoteRunbooks },
+    )
+    expect(asked).toEqual(["github.com/org/repo", "github.com/org/gone"])
+    expect(given).toEqual(
+      new RemoteSourceError({ url: "github.com/org/gone", message: "not found" }),
+    )
+    const none = await withClient((client) =>
+      Effect.flip(client.OpenFromUrl({ source: "github.com/org/repo" })),
+    )
+    expect(none).toMatchObject({
+      _tag: "RemoteSourceError",
+      message: "only the Runbooks app opens a runbook from a URL",
+    })
+  })
+
   it("signs credential blocks in against the fakes only unpackaged, when RUNBOOKS_FAKE_CREDENTIALS=1 asks", () => {
     const on = { RUNBOOKS_FAKE_CREDENTIALS: "1" }
     expect(fakeCredentialsOn(false, on)).toBe(true)

@@ -2,10 +2,24 @@ import { afterEach, beforeEach, describe, expect, it } from "bun:test"
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs"
 import os from "node:os"
 import path from "node:path"
-import { Effect, Result } from "effect"
+import { Effect, Layer, Queue, Result } from "effect"
+import { RemoteSourceError } from "@runbooks/core/errors"
 import type { WatchMode } from "@runbooks/core/protocol"
+import { VcsCredentials, type VcsCredentialsShape } from "@runbooks/core/services/VcsCredentials"
+import { makeTestEnvironment } from "@runbooks/core/test-utils/TestEnvironment"
+import { makeTestGitClient } from "@runbooks/core/test-utils/TestLayer"
+import { ChildProcessSpawnerLive } from "@runbooks/platform-node/layers/ChildProcessSpawner"
 import { NodeFileSystemLive } from "@runbooks/platform-node/layers/NodeFileSystem"
-import { findLaunchRunbook, launchArgument, launchOf, laterLaunch, watchModeOf } from "./launch.ts"
+import {
+  findLaunchRunbook,
+  type Launch,
+  launchArgument,
+  launchOf,
+  laterLaunch,
+  makeLaterLaunches,
+  openFromUrl,
+  watchModeOf,
+} from "./launch.ts"
 
 describe("what a launch opens", () => {
   const context = { defaultApp: false, desktop: { home: "/home/me", appFolder: "/opt/Runbooks" } }
@@ -213,5 +227,103 @@ describe("findLaunchRunbook", () => {
     expect(await find(path.join(folder, "with"), undefined)).toEqual(
       Result.succeed(path.join(folder, "with", "runbook.mdx")),
     )
+  })
+})
+
+describe("openFromUrl", () => {
+  let folder: string
+  beforeEach(() => {
+    folder = realpathSync(mkdtempSync(path.join(os.tmpdir(), "runbooks-open-from-url-")))
+  })
+  afterEach(() => rmSync(folder, { recursive: true, force: true }))
+
+  /** A clone that writes `runbooks/vpc/runbook.mdx` in its folder, and the URLs it was asked for. */
+  const cloned: Array<string> = []
+  beforeEach(() => {
+    cloned.length = 0
+  })
+  const git = makeTestGitClient({
+    cloneSimple: (url, dest) =>
+      Effect.sync(() => {
+        cloned.push(url)
+        mkdirSync(path.join(dest, "runbooks", "vpc"), { recursive: true })
+        writeFileSync(path.join(dest, "runbooks", "vpc", "runbook.mdx"), "# VPC\n")
+      }),
+  })
+  const unused = () => Effect.die("not used by a clone over ssh")
+  const credentials: VcsCredentialsShape = {
+    enumerateGitHubHosts: () => Effect.succeed({ configHosts: [], defaultHost: "github.com" }),
+    detectProvider: () => Effect.succeed(undefined),
+    tokenForHost: unused,
+    detectGitHubEnv: unused,
+    detectGitHubCli: unused,
+    detectGitLabEnv: unused,
+    detectGitLabCli: unused,
+    validateDirect: unused,
+    enumerateGitLabHosts: unused,
+    validateViaCli: unused,
+    cliStatus: unused,
+    invalidateCache: unused,
+    markTransportDegraded: unused,
+  }
+  const services = Layer.mergeAll(
+    git,
+    NodeFileSystemLive,
+    ChildProcessSpawnerLive,
+    makeTestEnvironment({}),
+    Layer.succeed(VcsCredentials, credentials),
+  )
+
+  /** Opens `source` from a URL, and gives how it went and the launches that wait to open after it. */
+  const open = (source: string) =>
+    Effect.runPromise(
+      Effect.gen(function* () {
+        const later = yield* makeLaterLaunches()
+        const lines: Array<string> = []
+        const result = yield* Effect.result(
+          openFromUrl(source, {
+            later,
+            clones: path.join(folder, "clones"),
+            log: (line) => lines.push(line),
+          }),
+        )
+        const waiting: ReadonlyArray<Launch> = yield* Queue.clear(later)
+        return { result, waiting, lines }
+      }).pipe(Effect.provide(services)),
+    )
+
+  it("clones the source's repository and has the runbook it names wait to open, in place of the shown one", async () => {
+    const { result, waiting, lines } = await open(
+      "git::ssh://git@git.example.com/org/repo.git//runbooks/vpc",
+    )
+    expect(result).toEqual(Result.succeed(undefined))
+    expect(cloned).toEqual(["ssh://git@git.example.com/org/repo.git"])
+    expect(waiting).toHaveLength(1)
+    const [launch] = waiting
+    expect(launch).toMatchObject({ startedIn: undefined, inPlace: true })
+    expect(launch?.argument?.startsWith(path.join(folder, "clones"))).toBe(true)
+    expect(launch?.argument?.endsWith(path.join("repo", "runbooks", "vpc", "runbook.mdx"))).toBe(
+      true,
+    )
+    expect(lines).toEqual([])
+  })
+
+  it("answers a source that doesn't parse with what it takes, clones nothing, and nothing waits", async () => {
+    const { result, waiting } = await open("not a url")
+    expect(Result.isFailure(result) && result.failure).toBeInstanceOf(RemoteSourceError)
+    expect(Result.isFailure(result) && result.failure.message).toStartWith("unsupported URL format")
+    expect(cloned).toEqual([])
+    expect(waiting).toEqual([])
+  })
+
+  it("answers a source whose repository holds no runbook there, and nothing waits", async () => {
+    const { result, waiting } = await open(
+      "git::ssh://git@git.example.com/org/repo.git//runbooks/gone",
+    )
+    expect(Result.isFailure(result) && result.failure).toMatchObject({
+      _tag: "RemoteSourceError",
+      message: '"runbooks/gone" was not found in git.example.com/org/repo',
+    })
+    expect(waiting).toEqual([])
   })
 })
