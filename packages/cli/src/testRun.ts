@@ -486,6 +486,9 @@ const runBlock = (
             }
           case "AlreadyRunning":
             return { actual: "fail", message: "The block is already running.", view }
+          // It passed, as a Finish with no final check does, and has nothing more to run.
+          case "AlreadyDone":
+            return endedAs(view, errors)
           // It hid after `showing` looked: as the app's, its button went before a click reached it.
           case "Hidden":
             return { actual: "hidden", message: "The block is hidden.", view }

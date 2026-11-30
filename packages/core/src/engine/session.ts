@@ -401,6 +401,8 @@ interface Runnable {
   readonly outputs: OutputDecls<string>
   /** It runs alone (`TaskBlock.exclusive`). */
   readonly exclusive: boolean
+  /** A run that passes leaves it nothing more to do (`TaskBlock.staysDone`). */
+  readonly staysDone: boolean
   /** It runs commands: the `process` effect. */
   readonly runsCommands: boolean
 }
@@ -1045,6 +1047,7 @@ function runnableOf(node: BlockNode, registry: Registry): Option.Option<Runnable
     block,
     outputs: block.outputs(node.props),
     exclusive: block.exclusive?.(node.props) ?? false,
+    staysDone: block.staysDone?.(node.props) ?? false,
     runsCommands: block.effects.includes("process"),
   })
 }
@@ -3779,6 +3782,12 @@ export const makeSession = Effect.fnUntraced(function* (options: {
     }
   }
 
+  /** Whether `slot` passed and a run would do nothing more (`TaskBlock.staysDone`): it runs again once reset. */
+  const keptDone = (slot: Slot, status: BlockStatus | undefined): boolean =>
+    status?._tag === "Done" &&
+    status.outcome === "success" &&
+    Option.exists(slot.runnable, ({ staysDone }) => staysDone)
+
   const runActionsOf = (
     slot: Slot,
     status: BlockStatus | undefined,
@@ -3790,7 +3799,9 @@ export const makeSession = Effect.fnUntraced(function* (options: {
         return ["cancel", "reset"]
       case "Done":
       case "Failed":
-        return notReady(slot) === undefined ? ["run", "reset"] : ["reset"]
+        return notReady(slot) === undefined && !keptDone(slot, status)
+          ? ["run", "reset"]
+          : ["reset"]
       case "Blocked":
       case "NeedsInput":
       case "Misconfigured":
@@ -4364,6 +4375,8 @@ export const makeSession = Effect.fnUntraced(function* (options: {
             return { _tag: "Refused", reason: { _tag: "AlreadyRunning" } } as const
           if (inOnePass(() => hiddenAt(slot.index)))
             return { _tag: "Refused", reason: { _tag: "Hidden" } } as const
+          if (keptDone(slot, statusOf(slot)))
+            return { _tag: "Refused", reason: { _tag: "AlreadyDone" } } as const
           const reason = notReady(slot) ?? unsubmittedFor(slot, origin) ?? reviewFor(slot, origin)
           if (reason !== undefined) return { _tag: "Refused", reason } as const
           if (asks)

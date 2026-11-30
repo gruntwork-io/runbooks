@@ -1734,6 +1734,12 @@ describe("the window asking the engine for a block", () => {
       { _tag: "RunBlock" },
       "It is already running.",
     ],
+    // It passed, as a Finish with no final check, so a run would do nothing more.
+    [
+      { _tag: "Refused", reason: { _tag: "AlreadyDone" } },
+      { _tag: "RunBlock" },
+      "It is done already: reset it to run it again.",
+    ],
     // Each field by its label, as the form shows it.
     [
       { _tag: "Refused", reason: { _tag: "NeedsInput", fields: ["aws_region", "apiToken"] } },

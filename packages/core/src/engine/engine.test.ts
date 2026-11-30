@@ -88,6 +88,11 @@ const registryWith = (scripts: Readonly<Record<string, Script>>) => {
       finishesSession: true,
       timeLimit: (p) => (p.shell === "timed" ? 20 : undefined),
     }),
+    /**
+     * A `<Run>` that stays done once a run passes (`TaskBlock.staysDone`),
+     * as a Finish with no final check does, unless its `shell` is `again`.
+     */
+    Kept: defineTask({ ...scripted, name: "Kept", staysDone: (p) => p.shell !== "again" }),
     /** A `<Run>` whose instruction shows the values it reads: `name=value`, in their order. */
     Show: defineTask({
       ...scripted,
@@ -4890,6 +4895,61 @@ describe("a task that finishes the session", () => {
         yield* rb.run("done")
         expect((yield* rb.wait("done")).block.status).toEqual({ _tag: "Done", outcome: "success" })
         expect((yield* rb.view).finished?.block).toBe(blockId("done"))
+      }),
+    )
+  })
+})
+
+describe("a task that stays done once a run passes", () => {
+  const warns: Script = () => Stream.make({ _tag: "Warning", message: "still starting" })
+  const fails: Script = () => Stream.fail(new TaskFailed({ message: "it failed" }))
+
+  it("offers no run once it passed and refuses one, until a reset; after a warning or a failure it runs again", async () => {
+    await withEngine(
+      [
+        '<Kept id="kept" command="ok" />',
+        '<Kept id="warned" command="warns" />',
+        '<Kept id="failed" command="fails" />',
+      ].join("\n\n"),
+      { ok, warns, fails },
+      Effect.gen(function* () {
+        const rb = yield* commandsFor(yield* open)
+        yield* rb.trust
+        expect((yield* rb.block("kept")).actions).toEqual(["run"])
+        yield* rb.run("kept")
+        expect((yield* rb.wait("kept")).block.status).toEqual({ _tag: "Done", outcome: "success" })
+        expect((yield* rb.block("kept")).actions).toEqual(["reset"])
+        expect(yield* rb.run("kept")).toEqual({ _tag: "Refused", reason: { _tag: "AlreadyDone" } })
+        expect(yield* rb.status("kept")).toEqual({ _tag: "Done", outcome: "success" })
+        yield* rb.reset("kept")
+        expect((yield* rb.block("kept")).actions).toEqual(["run"])
+        expect((yield* rb.run("kept"))._tag).toBe("Started")
+        expect((yield* rb.wait("kept")).block.actions).toEqual(["reset"])
+
+        yield* rb.run("warned")
+        expect((yield* rb.wait("warned")).block.status).toEqual({
+          _tag: "Done",
+          outcome: "warning",
+        })
+        expect((yield* rb.block("warned")).actions).toEqual(["run", "reset"])
+        yield* rb.run("failed")
+        expect(failedWith((yield* rb.wait("failed")).block.status)).toBe("TaskFailed")
+        expect((yield* rb.block("failed")).actions).toEqual(["run", "reset"])
+      }),
+    )
+  })
+
+  it("runs again after a pass when its props say it does not stay done", async () => {
+    await withEngine(
+      '<Kept id="again" shell="again" command="ok" />',
+      { ok },
+      Effect.gen(function* () {
+        const rb = yield* commandsFor(yield* open)
+        yield* rb.trust
+        yield* rb.run("again")
+        expect((yield* rb.wait("again")).block.status).toEqual({ _tag: "Done", outcome: "success" })
+        expect((yield* rb.block("again")).actions).toEqual(["run", "reset"])
+        expect((yield* rb.run("again"))._tag).toBe("Started")
       }),
     )
   })

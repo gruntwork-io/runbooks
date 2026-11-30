@@ -35,56 +35,83 @@ const NO_MISCONFIGURED = Schema.decodeUnknownSync(DocumentView)({
 /** A command the test case must not send. */
 const unsent = (command: string) => () => Effect.die(`${command} was sent`)
 
+/**
+ * The report of a test case of one step, `block`, in a runbook of `<Run>`
+ * blocks, over a client that shows the block as `shown` and answers its
+ * run with `refusal`.
+ */
+const reportOf = (block: string, shown: unknown, refusal: unknown) => {
+  const client: CaseClient = {
+    GetBlock: () => Effect.succeed(Schema.decodeUnknownSync(BlockView)(shown)),
+    RunBlock: () =>
+      Effect.succeed(Schema.decodeUnknownSync(RunResult)({ _tag: "Refused", reason: refusal })),
+    SetValues: unsent("SetValues"),
+    WaitForBlock: unsent("WaitForBlock"),
+    CancelBlock: unsent("CancelBlock"),
+    GetOutputs: unsent("GetOutputs"),
+    ActOnCredential: unsent("ActOnCredential"),
+    // No block is misconfigured: the case reads the document for those only.
+    GetDocument: () => Effect.succeed(NO_MISCONFIGURED),
+  }
+  return Effect.runPromise(
+    Effect.gen(function* () {
+      const loaded = yield* loadedOf(
+        `<Run id="${block}" command="${block}" />`,
+        `version: 1\ntests:\n  - name: race\n    steps:\n      - block: ${block}\n`,
+      )
+      const stop = yield* Deferred.make<void>()
+      return yield* runCase(
+        { registry: TOY_REGISTRY, verbose: false, stop, fuzzSeed: "race" },
+        loaded,
+        loaded.testFile.tests[0]!,
+        () =>
+          Effect.succeed(
+            Result.succeed({
+              client,
+              session: Schema.decodeSync(SessionId)("1b9d6bcd-bbfd-4b2d-9b5d-ab8dfbbd4bed"),
+              generated: "/rb/generated",
+            }),
+          ),
+      )
+    }).pipe(Effect.provide(NodeFileSystemLive)),
+  )
+}
+
 describe("a test case's step, as the engine answers", () => {
   it("is hidden, not failed, when its task hid between the look and the run", async () => {
     // The look saw it shown, with Run; the engine then refused the run, as it had hidden by then.
-    const shown = Schema.decodeUnknownSync(BlockView)({
-      block: "fix",
-      tag: "Run",
-      class: "task",
-      status: { _tag: "Idle" },
-      actions: ["run"],
-      outputs: {},
-    })
-    const client: CaseClient = {
-      GetBlock: () => Effect.succeed(shown),
-      RunBlock: () =>
-        Effect.succeed(
-          Schema.decodeUnknownSync(RunResult)({ _tag: "Refused", reason: { _tag: "Hidden" } }),
-        ),
-      SetValues: unsent("SetValues"),
-      WaitForBlock: unsent("WaitForBlock"),
-      CancelBlock: unsent("CancelBlock"),
-      GetOutputs: unsent("GetOutputs"),
-      ActOnCredential: unsent("ActOnCredential"),
-      // No block is misconfigured: the case reads the document for those only.
-      GetDocument: () => Effect.succeed(NO_MISCONFIGURED),
-    }
-    const report = await Effect.runPromise(
-      Effect.gen(function* () {
-        const loaded = yield* loadedOf(
-          '<Run id="fix" command="fix" />',
-          "version: 1\ntests:\n  - name: race\n    steps:\n      - block: fix\n",
-        )
-        const stop = yield* Deferred.make<void>()
-        return yield* runCase(
-          { registry: TOY_REGISTRY, verbose: false, stop, fuzzSeed: "race" },
-          loaded,
-          loaded.testFile.tests[0]!,
-          () =>
-            Effect.succeed(
-              Result.succeed({
-                client,
-                session: Schema.decodeSync(SessionId)("1b9d6bcd-bbfd-4b2d-9b5d-ab8dfbbd4bed"),
-                generated: "/rb/generated",
-              }),
-            ),
-        )
-      }).pipe(Effect.provide(NodeFileSystemLive)),
+    const report = await reportOf(
+      "fix",
+      {
+        block: "fix",
+        tag: "Run",
+        class: "task",
+        status: { _tag: "Idle" },
+        actions: ["run"],
+        outputs: {},
+      },
+      { _tag: "Hidden" },
     )
     expect(report.steps.map((step) => [step.block, step.actual, step.message])).toEqual([
       ["fix", "hidden", "Expected success, got hidden: The block is hidden."],
     ])
     expect(report.message).toBe("fix: Expected success, got hidden: The block is hidden.")
+  })
+
+  it("passes as its task did when the task stays done and the engine refuses another run", async () => {
+    // A task that passed, as a Finish with no final check, has nothing more to run.
+    const report = await reportOf(
+      "finish",
+      {
+        block: "finish",
+        tag: "Run",
+        class: "task",
+        status: { _tag: "Done", outcome: "success" },
+        actions: ["reset"],
+        outputs: {},
+      },
+      { _tag: "AlreadyDone" },
+    )
+    expect(report.steps.map((step) => [step.block, step.actual])).toEqual([["finish", "success"]])
   })
 })
