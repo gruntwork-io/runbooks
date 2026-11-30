@@ -59,7 +59,7 @@ export function makeWindowCommands(
   const palette = makeStore(false)
   const menu = makeStore(false)
   const settings = makeSettingsStore(undefined)
-  const published = makeStore<Published>({ navigation: undefined })
+  const published = makeStore<Published>({ navigation: undefined, logs: undefined })
   const sessions = makeSessionRequests()
   const now = (): CommandWindow => ({
     engine,

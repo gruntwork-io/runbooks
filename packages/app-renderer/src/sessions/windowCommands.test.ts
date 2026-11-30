@@ -75,7 +75,7 @@ describe("the sessions package's window commands", () => {
       commands
         .commands(commands.now())
         .flatMap((command) =>
-          command._tag === "Action" && command.headerMenu !== undefined
+          command._tag === "Action" && command.headerMenu === "Session"
             ? [[command.label, command.headerMenu, command.disabled === true]]
             : [],
         )
