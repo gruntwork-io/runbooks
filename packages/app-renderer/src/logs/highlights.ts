@@ -1,8 +1,8 @@
 /**
  * A log search's matches, painted with the CSS Custom Highlight API, as
  * today's log view paints them (web/src/lib/logSearch.ts): the log's text
- * stays as it is in the page, one text node a line, for find in page to
- * read. app.css colours the two names; find in page's own tests read the
+ * stays as it is in the page, for find in page to read: a line's text
+ * nodes, with its colours' and links' elements between them. app.css colours the two names; find in page's own tests read the
  * current match by `LOG_ACTIVE_HIGHLIGHT`. Without the API (jsdom), nothing
  * is painted.
  */
@@ -54,4 +54,34 @@ export function paintLogMatches(owner: object, ranges: Range[], current: Range |
 /** Takes away what `owner` painted. */
 export function clearLogMatches(owner: object): void {
   if (painted.delete(owner)) repaint()
+}
+
+/**
+ * A Range over characters `start` to `end` of the text `el` draws, across
+ * its text nodes, as today's rangeInRun; null when it draws fewer.
+ */
+export function textRange(el: Element, start: number, end: number): Range | null {
+  const walker = el.ownerDocument.createTreeWalker(el, NodeFilter.SHOW_TEXT)
+  const nodes: { readonly node: Text; readonly start: number }[] = []
+  let length = 0
+  for (let node = walker.nextNode(); node !== null; node = walker.nextNode()) {
+    if (!(node instanceof Text)) continue
+    nodes.push({ node, start: length })
+    length += node.data.length
+  }
+  if (nodes.length === 0 || end > length) return null
+  /** The node holding `offset`; `atEnd` picks the node a match ends in. */
+  const locate = (offset: number, atEnd: boolean) => {
+    for (let i = nodes.length - 1; i > 0; i--) {
+      const { node, start: from } = nodes[i]!
+      if (atEnd ? from < offset : from <= offset) return { node, offset: offset - from }
+    }
+    return { node: nodes[0]!.node, offset }
+  }
+  const from = locate(start, false)
+  const to = locate(end, true)
+  const range = el.ownerDocument.createRange()
+  range.setStart(from.node, from.offset)
+  range.setEnd(to.node, to.offset)
+  return range
 }

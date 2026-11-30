@@ -470,6 +470,65 @@
     background-color: #fb923c; /* orange-400 */
     color: #000;
   }
+  /*
+   * A log line's colours (logs/terminalText.tsx: ansi-to-react's classes),
+   * as today's TerminalText.css: One Dark, for the log's dark box.
+   */
+  .terminal-text code {
+    font: inherit;
+    background: transparent;
+    padding: 0;
+    white-space: inherit;
+  }
+  .terminal-text .ansi-red-fg,
+  .terminal-text .ansi-bright-red-fg {
+    color: #e06c75;
+  }
+  .terminal-text .ansi-green-fg,
+  .terminal-text .ansi-bright-green-fg {
+    color: #98c379;
+  }
+  .terminal-text .ansi-blue-fg,
+  .terminal-text .ansi-bright-blue-fg {
+    color: #61afef;
+  }
+  .terminal-text .ansi-yellow-fg,
+  .terminal-text .ansi-bright-yellow-fg {
+    color: #e5c07b;
+  }
+  .terminal-text .ansi-magenta-fg,
+  .terminal-text .ansi-bright-magenta-fg {
+    color: #c678dd;
+  }
+  .terminal-text .ansi-cyan-fg,
+  .terminal-text .ansi-bright-cyan-fg {
+    color: #56b6c2;
+  }
+  .terminal-text .ansi-white-fg,
+  .terminal-text .ansi-bright-white-fg {
+    color: #abb2bf;
+  }
+  .terminal-text .ansi-black-fg {
+    color: #5c6370;
+  }
+  .terminal-text .ansi-bright-black-fg {
+    color: #7f848e;
+  }
+  .terminal-text .ansi-bold {
+    font-weight: 700;
+  }
+  .terminal-text .ansi-italic {
+    font-style: italic;
+  }
+  .terminal-text .ansi-underline {
+    text-decoration: underline;
+  }
+  /* Preflight resets links to inherit; underline them so they read as links, in the line's colour. */
+  .terminal-text a {
+    text-decoration: underline;
+    text-underline-offset: 2px;
+    cursor: pointer;
+  }
 
   /* A run's outputs, as today's ViewOutputs.tsx's table: names, then values, on muted. */
   .block .block-outputs {

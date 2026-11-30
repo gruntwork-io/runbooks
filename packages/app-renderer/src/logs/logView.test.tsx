@@ -225,7 +225,7 @@ describe("a task's log", () => {
       expect(screen.queryByText(/^Lines /)).toBeNull()
     }))
 
-  it("follows the run as it writes, a text node a line", () =>
+  it("follows the run as it writes, a line to an element", () =>
     withLog(
       APPLY.slice(0, 2),
       async ({ write }) => {
@@ -435,6 +435,29 @@ describe("a task's log search", () => {
       },
       { failure: fails({ _tag: "UnknownSession", session: SESSION }) },
     ))
+
+  it("paints what a coloured line draws, after its backspaces", () =>
+    // Drawn as "Draf! Draft": only the second Draft is on screen.
+    withLog(["\u001b[32mDraft\b!\u001b[0m Draft"], async () => {
+      const user = userEvent.setup()
+      await user.click(button("Search logs"))
+      await user.type(logInput(), "Draft")
+      expect(logStatus().textContent).toBe("1 of 1")
+      const [active] = registry.get(LOG_ACTIVE_HIGHLIGHT) ?? []
+      expect(active?.toString()).toBe("Draft")
+      // In the text node after the green span.
+      expect(active?.startOffset).toBe(1)
+    }))
+
+  it("paints a match across a line's colours", () =>
+    withLog(["plan: \u001b[32m3 to add\u001b[0m, \u001b[31m1 to destroy\u001b[0m"], async () => {
+      const user = userEvent.setup()
+      await user.click(button("Search logs"))
+      await user.type(logInput(), "add, 1")
+      expect(current()).toEqual(["add, 1"])
+      expect(logBody().querySelector(".ansi-green-fg")?.textContent).toBe("3 to add")
+      expect(logBody().textContent).toBe("plan: 3 to add, 1 to destroy\n")
+    }))
 
   it("paints nothing once the log goes", () =>
     withLog(APPLY, async ({ unmount }) => {

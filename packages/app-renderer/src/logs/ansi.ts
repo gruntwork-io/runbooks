@@ -68,3 +68,94 @@ export function stripAnsi(text: string): string {
   }
   return kept
 }
+
+/**
+ * `text` without what ansi-to-react can't draw, as today's
+ * stripNonColorAnsi: character set designations (ESC ( B, from tput sgr0),
+ * then OSC sequences (ESC ] ... BEL or ST, such as gh's background colour
+ * queries), the ST optional.
+ */
+export function stripNonColorAnsi(text: string): string {
+  if (!text.includes(ESC)) return text
+  return withoutEach(withoutEach(text, charsetEnd), oscEnd)
+}
+
+/** The end of ESC, one of `()*` `/+-`, and the character after it if any, at `at`; else -1. */
+function charsetEnd(text: string, at: number): number {
+  const next = text[at + 1]
+  if (next === undefined || !"()*/+-".includes(next)) return -1
+  return isAny(text[at + 2]) ? at + 3 : at + 2
+}
+
+/** The end of ESC ], up to a BEL or ESC, and that BEL or ST, at `at`; else -1. */
+function oscEnd(text: string, at: number): number {
+  if (text[at + 1] !== "]") return -1
+  let end = at + 2
+  while (end < text.length && text[end] !== BEL && text[end] !== ESC) end++
+  if (text[end] === BEL) return end + 1
+  return text.startsWith(ST, end) ? end + ST.length : end
+}
+
+/** `text` without each sequence `endOf` finds at an ESC, in one pass. */
+function withoutEach(text: string, endOf: (text: string, at: number) => number): string {
+  let kept = ""
+  let at = 0
+  for (let esc = text.indexOf(ESC); esc >= 0; esc = text.indexOf(ESC, at)) {
+    const end = endOf(text, esc)
+    kept += text.slice(at, end < 0 ? esc + 1 : esc)
+    at = end < 0 ? esc + 1 : end
+  }
+  return kept + text.slice(at)
+}
+
+const BACKSPACE = "\b"
+
+/** Each backspace erases the character before it, but a line break, as ansi-to-react applies them. */
+function applyBackspaces(text: string): string {
+  if (!text.includes(BACKSPACE)) return text
+  for (;;) {
+    let kept = ""
+    for (let at = 0; at < text.length; at++) {
+      if (text[at] !== "\n" && text[at + 1] === BACKSPACE) at++
+      else kept += text[at]
+    }
+    if (kept.length === text.length) return kept
+    text = kept
+  }
+}
+
+/**
+ * Text after a carriage return overwrites the start of its line, as
+ * escape-carriage applies it for ansi-to-react.
+ */
+function applyCarriageReturns(text: string): string {
+  if (!text.includes("\r")) return text
+  text = text.replace(/\r+\n/g, "\n")
+  while (/\r./.test(text)) {
+    text = text.replace(
+      /^([^\r\n]*)\r+([^\r\n]+)/gm,
+      (_, base: string, insert: string) => insert + base.slice(insert.length),
+    )
+  }
+  return text
+}
+
+/** What anser takes as a CSI sequence's body, after the ESC [ it splits on. */
+const CSI_BODY = /^[!\x3c-\x3f]*[\d;]*[\x20-\x2c]*[\x40-\x7e]/
+
+/** Whether a line has colour, which TerminalText draws with ansi-to-react. */
+export const hasCsi = (cleaned: string) => cleaned.includes(`${ESC}[`)
+
+/**
+ * The text TerminalText draws for a line of output (`terminalText.tsx`), so
+ * a search matches what is on screen, as today's shownText. A line with
+ * colour goes through ansi-to-react, which applies its backspaces and
+ * carriage returns and drops its CSI sequences; any other line shows
+ * without its escape sequences. terminalText.test.tsx checks the two agree.
+ */
+export function shownText(text: string): string {
+  const cleaned = stripNonColorAnsi(text)
+  if (!hasCsi(cleaned)) return stripAnsi(cleaned)
+  const [first = "", ...chunks] = applyCarriageReturns(applyBackspaces(cleaned)).split(`${ESC}[`)
+  return first + chunks.map((chunk) => chunk.replace(CSI_BODY, "")).join("")
+}

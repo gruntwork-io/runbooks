@@ -1,11 +1,13 @@
 /**
  * Search in a run's log, as today's log view searches it
- * (web/src/lib/logSearch.ts): over each line's text as the view shows it,
- * so the count covers every line the view holds, whatever is on screen.
+ * (web/src/lib/logSearch.ts): over each line's text as the view draws it
+ * (`shownText`), colours and backspaces applied, so the count covers every
+ * line the view holds, whatever is on screen.
  * Lines are named by their place in the run's log (`LogPage.offset` on),
  * so a match keeps its place while lines arrive or older ones are dropped.
  */
 import type { LogLine } from "@runbooks/core/protocol"
+import { shownText } from "./ansi.ts"
 
 /** How a query matches: today's log search's toggles. */
 export interface QueryOptions {
@@ -73,8 +75,8 @@ export interface Found {
 export const NOTHING_FOUND: Found = { matches: [], capped: false }
 
 /**
- * Every match of `pattern` (a global RegExp) in `lines`, the first of which
- * is line `first` of the run's log, up to `MAX_MATCHES`. An empty match, such
+ * Every match of `pattern` (a global RegExp) in the text `lines` draw, the
+ * first of which is line `first` of the run's log, up to `MAX_MATCHES`. An empty match, such
  * as one for `^` or `x*`, is skipped: there is nothing to show.
  */
 export function findLogMatches(
@@ -85,7 +87,7 @@ export function findLogMatches(
   if (pattern === null) return NOTHING_FOUND
   const matches: LogMatch[] = []
   for (const [index, { text }] of lines.entries()) {
-    for (const match of text.matchAll(pattern)) {
+    for (const match of shownText(text).matchAll(pattern)) {
       if (!match[0]) continue
       if (matches.length === MAX_MATCHES) return { matches, capped: true }
       matches.push({ line: first + index, start: match.index, end: match.index + match[0].length })
