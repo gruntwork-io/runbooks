@@ -435,6 +435,7 @@ export function BlockFrame({
           {view?.filesOnDisk === undefined ? null : (
             <ScriptChange block={view.block} onDisk={view.filesOnDisk} onPage={onPage} />
           )}
+          {view?.gone === undefined ? null : <GoneNotice gone={view.gone} />}
           {block._tag === "Misconfigured" ? (
             <>
               <ul className="block-errors" aria-label="Configuration errors">
@@ -727,6 +728,25 @@ function alone(runsAlone: Extract<Blocker, { readonly _tag: "Exclusive" }>["runs
       throw new Error(`The frame has no words for ${String(unhandled)} running alone.`)
     }
   }
+}
+
+/**
+ * What a resumed session found gone of a block's done run, in its block's
+ * words (`BlockView.gone`): a warning under the block's description, its
+ * heading over its message, as today's GitClone says "This block's
+ * repository is gone" (GitClone.tsx). The engine started the block over,
+ * and the notice goes when it runs again or is reset.
+ */
+function GoneNotice({ gone }: { readonly gone: NonNullable<BlockView["gone"]> }) {
+  return (
+    <section className="block-gone" aria-label={gone.heading}>
+      <AlertTriangle aria-hidden="true" />
+      <div>
+        <p className="block-gone-heading">{gone.heading}</p>
+        <p className="block-gone-message">{gone.message}</p>
+      </div>
+    </section>
+  )
 }
 
 /** A block a blocked block waits for, and what it waits for that block to do. */
