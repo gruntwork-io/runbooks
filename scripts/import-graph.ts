@@ -85,7 +85,9 @@ const STRING_OR_COMMENT =
  * What `file` imports: `loads`, what it loads at run time, or, with
  * `staticOnly`, as it loads, not its `import()`s; and with `types`,
  * `typeOnly`, what the type forms name that Bun's scan does not, read from
- * its text without comments.
+ * its text without comments. A `#!` first line, as the CLI's entry has, is
+ * Bun's to run the file with; the scanner refuses it, so it is dropped
+ * first.
  */
 function importsOf(
   file: string,
@@ -93,7 +95,7 @@ function importsOf(
   types: boolean,
 ): { readonly loads: ReadonlyArray<string>; readonly typeOnly: ReadonlyArray<string> } {
   const loader = LOADERS[path.extname(file) as keyof typeof LOADERS] ?? "ts"
-  const text = readFileSync(file, "utf8")
+  const text = readFileSync(file, "utf8").replace(/^#!.*/, "")
   const scanned = new Bun.Transpiler({ loader }).scanImports(text)
   const loads = scanned
     .filter((found) => !staticOnly || found.kind !== "dynamic-import")
