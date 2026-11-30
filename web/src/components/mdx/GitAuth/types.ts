@@ -67,8 +67,11 @@ export interface GitAuthProps {
   description?: string
   /** Whether the block folds into a bar with its title once it's done, which expands it again when clicked. */
   autoCollapse?: boolean
-  /** Initial selected provider (default: 'github'). */
-  provider?: GitProvider
+  /**
+   * Initial selected provider (default: 'github'): 'github', 'gitlab', or a
+   * template expression that resolves to one of them against `inputsId`.
+   */
+  provider?: string
   /** When true, the provider picker is hidden and the provider is locked. */
   hideProviderSelect?: boolean
   /**

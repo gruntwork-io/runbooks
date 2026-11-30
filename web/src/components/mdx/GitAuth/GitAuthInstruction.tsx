@@ -6,6 +6,7 @@ import { useTemplateContext } from "@/contexts/useRunbook"
 import { resolveTemplateReferences } from "@/lib/templateUtils"
 import type { GitAuthProps } from "./types"
 import { PROVIDERS, isGitProvider } from "./providers"
+import { useResolvedProvider } from "./utils"
 
 /**
  * Instruction-mode rendering of a GitAuth block (spec §6.4): a plain "Log into
@@ -18,11 +19,12 @@ import { PROVIDERS, isGitProvider } from "./providers"
 export function GitAuthInstruction({
   id,
   description,
-  provider = "github",
+  provider: authoredProvider = "github",
   oauthScopes,
   inputsId,
   autoCollapse,
 }: GitAuthProps & { __registryType?: BlockComponentType }) {
+  const { provider, isResolved } = useResolvedProvider(authoredProvider, inputsId)
   // The interactive block reports an invalid `provider` as a configuration
   // error; here, fall back to GitHub rather than crash the runbook.
   const cfg = isGitProvider(provider) ? PROVIDERS[provider] : PROVIDERS.github
@@ -33,6 +35,18 @@ export function GitAuthInstruction({
     () => (description ? resolveTemplateReferences(description, templateCtx) : undefined),
     [description, templateCtx],
   )
+
+  if (!isResolved) {
+    return (
+      <Instruction
+        id={id}
+        autoCollapse={autoCollapse}
+        icon={LogIn}
+        title="Log into GitHub or GitLab"
+        description={resolvedDescription}
+      />
+    )
+  }
 
   return (
     <Instruction
