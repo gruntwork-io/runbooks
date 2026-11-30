@@ -119,6 +119,43 @@ const registryWith = (scripts: Readonly<Record<string, Script>>) => {
       plugins: [],
     }),
     /**
+     * A task that shows a list of steps, the markdown note of each by its
+     * place (`ShownProps.nestedMarkdown`), as Prerequisites shows each
+     * tool's install hint.
+     */
+    Steps: defineTask({
+      name: "Steps",
+      since: "0.1.0",
+      class: "task",
+      props: Schema.Struct({
+        steps: Schema.optionalKey(
+          Schema.Array(
+            Schema.Struct({ name: Schema.String, note: Schema.optionalKey(Schema.String) }),
+          ),
+        ),
+      }),
+      children: { kind: "none" },
+      references: {},
+      runbookFiles: () => [],
+      provides: ["run"],
+      effects: [],
+      outputs: (): OutputDecls<string> => ({}),
+      run: () => Stream.empty,
+      instruction: () => [],
+      plugins: [],
+      shown: {
+        props: ["steps"],
+        nestedMarkdown: {
+          steps: (steps) =>
+            Object.fromEntries(
+              steps.flatMap((step, at) =>
+                step.note === undefined ? [] : [[`${at}.note`, step.note]],
+              ),
+            ),
+        },
+      },
+    }),
+    /**
      * A `<Picker>` that counts each time it is asked for its folders
      * (`folderAsks`), which every step that derives the session's state
      * does. Its root is a repository it waits for none of, so it lists none.
@@ -3730,6 +3767,57 @@ describe("what a block shows, filled", () => {
           expect(said).not.toContain("tok-FAKE-IN-52d")
           expect(said).not.toContain("sk-FAKE-OUT-31a")
         }
+      }),
+    )
+  })
+
+  it("sends the markdown a task names inside a prop it shows, by its key: as written, then filled, each value text", async () => {
+    const text = (value: string): TreeNode => ({ type: "text", value })
+    const paragraph = (...children: ReadonlyArray<TreeNode>): TreeNode => ({
+      type: "root",
+      children: [{ type: "paragraph", children }],
+    })
+    const STEPS =
+      '<Steps id="steps" steps={[{ name: "a", note: "Install **{{ .inputs.name }}**" }, { name: "b" }, { name: "c", note: "Then [read](https://example.com/c)" }]} inputsId="config" />'
+    const install = (name: string) =>
+      paragraph(text("Install "), { type: "strong", children: [text(name)] })
+    const read = paragraph(text("Then "), {
+      type: "link",
+      url: "https://example.com/c",
+      title: null,
+      children: [text("read")],
+    })
+    await withEngine(
+      [FORM, STEPS, '<Steps id="none" />'].join("\n\n"),
+      {},
+      Effect.gen(function* () {
+        const rb = yield* commandsFor(yield* open)
+        const { blocks } = yield* rb.document
+        // As written in the document, under the prop's name, a dot and its key.
+        expect(blocks[1]).toMatchObject({
+          markdown: { "steps.0.note": install("{{ .inputs.name }}"), "steps.2.note": read },
+        })
+        expect(Object.keys((blocks[1]?._tag === "Configured" && blocks[1].markdown) || {})).toEqual(
+          ["steps.0.note", "steps.2.note"],
+        )
+        // A prop the props leave out has none.
+        expect(blocks[2]).not.toHaveProperty("markdown")
+        // Filled, the value in it text: a name written as a link stays text.
+        expect((yield* rb.view).shown).toContainEqual(
+          expect.objectContaining({
+            index: 1,
+            markdown: { "steps.0.note": install("Ada"), "steps.2.note": read },
+          }),
+        )
+        yield* rb.trust
+        yield* rb.set("config", { name: "[Grace](https://evil)" })
+        expect(yield* rb.run("config")).toEqual({ _tag: "Submitted" })
+        expect((yield* rb.view).shown).toContainEqual(
+          expect.objectContaining({
+            index: 1,
+            markdown: { "steps.0.note": install("[Grace](https://evil)"), "steps.2.note": read },
+          }),
+        )
       }),
     )
   })

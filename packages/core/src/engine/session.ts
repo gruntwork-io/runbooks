@@ -80,6 +80,7 @@ import type {
 } from "@runbooks/blocks-core/contract"
 import {
   labelsOf,
+  nestedMarkdownKey,
   PropError,
   type PropErrors,
   TaskCancelled,
@@ -780,11 +781,14 @@ function scriptLanguageOf(node: BlockNode, block: AnyBlock, text: string): strin
 /**
  * A block's markdown props (`markdownPropsOf`: a display block's, or those
  * another shows), each in `props` as `tree` gives its text: those `props`
- * hold as text, and `tree` makes a tree of. Undefined when there are none.
+ * hold as text, and `tree` makes a tree of. Beside them, the markdown
+ * nested in the props it shows (`nestedMarkdownOf`), from `decoded`, its
+ * props as written. Undefined when there are none.
  */
 function markdownOf(
   block: AnyBlock,
   props: Schema.Json | undefined,
+  decoded: unknown,
   tree: (text: string) => TreeNode | undefined,
 ): MarkdownTrees | undefined {
   if (props === null || typeof props !== "object") return undefined
@@ -795,7 +799,33 @@ function markdownOf(
     const made = typeof text === "string" ? tree(text) : undefined
     return made === undefined ? [] : [[name, made] as const]
   })
-  return trees.length === 0 ? undefined : Object.fromEntries(trees)
+  const all = [...trees, ...nestedMarkdownOf(block, decoded, tree)]
+  return all.length === 0 ? undefined : Object.fromEntries(all)
+}
+
+/**
+ * Each markdown text a block names inside a prop it shows
+ * (`ShownProps.nestedMarkdown`), from its decoded props, as `tree` gives
+ * it, under its `nestedMarkdownKey`. None for a prop the props leave out.
+ */
+function nestedMarkdownOf(
+  block: AnyBlock,
+  decoded: unknown,
+  tree: (text: string) => TreeNode | undefined,
+): ReadonlyArray<readonly [string, TreeNode]> {
+  const nested = block.class === "display" ? undefined : block.shown?.nestedMarkdown
+  if (nested === undefined || decoded === null || typeof decoded !== "object") return []
+  const values = new Map(Object.entries(decoded))
+  return Object.entries(nested).flatMap(([prop, textsOf]) => {
+    const value = values.get(prop)
+    if (textsOf === undefined || value === undefined || value === null) return []
+    return Object.entries(textsOf(value)).flatMap(([key, text]) => {
+      const made = tree(text)
+      return made === undefined
+        ? []
+        : [[nestedMarkdownKey<Readonly<Record<string, unknown>>>(prop, key), made] as const]
+    })
+  })
 }
 
 /** A task's own words for its run, for its decoded props (`labelsOf`): none for any other block. */
@@ -851,7 +881,7 @@ function documentViewOf(
       if (first !== undefined) return { _tag: "Misconfigured", ...placed, errors: [first, ...rest] }
       const sent = props.get(node.index)
       const scriptFiles = heldScriptFiles(node, block, texts.get(node.index) ?? NO_FILES)
-      const markdown = markdownOf(block, sent, markdownTree)
+      const markdown = markdownOf(block, sent, node.props, markdownTree)
       return {
         _tag: "Configured",
         ...placed,
@@ -2170,6 +2200,7 @@ export const makeSession = Effect.fnUntraced(function* (options: {
         : markdownOf(
             shows.block,
             shows.written,
+            node.props,
             Result.isSuccess(filled) ? (text) => fillMarkdown(text, sources).value : markdownTree,
           )
     return {

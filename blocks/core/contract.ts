@@ -760,7 +760,33 @@ export interface ShownProps<P, S extends keyof P & string> {
   readonly props: ReadonlyArray<S>
   /** Those of them whose text is markdown, drawn as `DisplayBlock.markdown`'s are. Absent: none. */
   readonly markdown?: ReadonlyArray<StringPropOf<Pick<P, S>>>
+  /**
+   * The markdown written inside those of them that are not text, such as
+   * the description and install hint of each tool in Prerequisites' list:
+   * for such a prop, each text by a key the block names, from the prop's
+   * value as written, decoded. A key says where its text is, never what it
+   * says (`requirements.0.install`), so the view finds the same key in the
+   * prop filled. Each is drawn as `markdown`'s props are: the engine sends
+   * its tree, each value filled into it text, under
+   * `nestedMarkdownKey(prop, key)` beside theirs, and the view draws
+   * `ViewProps.markdown` at that key, or the text where there is none. Its
+   * props' alone, so callable before trust. Absent: none.
+   */
+  readonly nestedMarkdown?: {
+    readonly [K in S]?: (value: NonNullable<P[K]>) => { readonly [key: string]: string }
+  }
 }
+
+/** A key of a markdown text nested in a prop (`ShownProps.nestedMarkdown`): its prop's name, a dot, and its key. */
+export type NestedMarkdownKey<P> = `${keyof P & string}.${string}`
+
+/**
+ * Where the engine sends the tree of the text a block's `nestedMarkdown`
+ * names `key` in `prop`, and where its view finds it. No prop's name has a
+ * dot, so no such key is a prop's.
+ */
+export const nestedMarkdownKey = <P>(prop: keyof P & string, key: string): NestedMarkdownKey<P> =>
+  `${prop}.${key}`
 
 /**
  * Gives the runbook values. Edited by the person; done when submitted and

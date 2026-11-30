@@ -12,6 +12,8 @@ import {
   defineTask,
   endWithExitCode,
   labelsOf,
+  type NestedMarkdownKey,
+  nestedMarkdownKey,
   requiredTitle,
   type FormBlock,
   type NestedReference,
@@ -401,6 +403,30 @@ describe("what the compiler rejects", () => {
     expectTypeOf<"shown">().not.toExtend<keyof DisplayBlock<Props>>()
   })
 
+  it("markdown nested in a prop the block does not show, or read from a value it is not", () => {
+    type Props = typeof UrlProps.Type
+    type Shown = NonNullable<FormBlock<Props, "url" | "envFrom">["shown"]>
+    const texts = () => ({})
+    expectTypeOf<{
+      props: readonly ["envFrom"]
+      nestedMarkdown: {
+        envFrom: (ids: ReadonlyArray<BlockId>) => { readonly [key: string]: string }
+      }
+    }>().toExtend<Shown>()
+    expectTypeOf<{
+      props: readonly ["url"]
+      nestedMarkdown: { dependsOn: typeof texts }
+    }>().not.toExtend<NonNullable<FormBlock<Props, "url">["shown"]>>()
+    expectTypeOf<{
+      props: readonly ["envFrom"]
+      nestedMarkdown: { envFrom: (value: number) => { readonly [key: string]: string } }
+    }>().not.toExtend<Shown>()
+    expectTypeOf<{
+      props: readonly ["envFrom"]
+      nestedMarkdown: { envFrom: () => { readonly [key: string]: number } }
+    }>().not.toExtend<Shown>()
+  })
+
   it("a preview on a form or a credential block, or one that is no pair of texts or asks for a service", () => {
     expectTypeOf<"preview">().toExtend<keyof DisplayBlock<object>>()
     expectTypeOf<"preview">().toExtend<keyof TaskBlock<object, never, never>>()
@@ -439,6 +465,16 @@ describe("what the compiler rejects", () => {
     expectTypeOf<{ readonly _tag: "Prop"; readonly prop: "nope" }>().not.toExtend<Source>()
     expectTypeOf<{ readonly _tag: "File"; readonly path: string }>().not.toExtend<Source>()
     expectTypeOf<{ readonly _tag: "File"; readonly path: RunbookPath }>().toExtend<Source>()
+  })
+})
+
+describe("nestedMarkdownKey", () => {
+  it("is the prop's name, a dot and the block's key, which no prop's name is", () => {
+    type Props = typeof UrlProps.Type
+    expect(nestedMarkdownKey<Props>("envFrom", "0.install")).toBe("envFrom.0.install")
+    expectTypeOf(nestedMarkdownKey<Props>("url", "a")).toEqualTypeOf<NestedMarkdownKey<Props>>()
+    expectTypeOf<"url">().not.toExtend<NestedMarkdownKey<Props>>()
+    expectTypeOf<"nope.a">().not.toExtend<NestedMarkdownKey<Props>>()
   })
 })
 

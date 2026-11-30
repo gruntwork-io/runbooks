@@ -1036,6 +1036,66 @@ describe("a block's frame, as the engine has the block", () => {
     expect(shown).not.toContain("<p>")
     expect(shown).not.toContain(".inputs")
   })
+
+  it("gives a task's view the markdown nested in a prop it shows, under its key, as the engine filled it or as written", () => {
+    const Toy: View<Schema.Json, Schema.Json> = ({ markdown }) => (
+      <div className="toy">
+        {Object.entries<ReactNode>(markdown).map(([name, drawn]) => (
+          <span key={name} data-key={name}>
+            {drawn}
+          </span>
+        ))}
+      </div>
+    )
+    const root = (value: string): TreeNode => ({
+      type: "root",
+      children: [{ type: "paragraph", children: [{ type: "text", value }] }],
+    })
+    const steps = (index: number) =>
+      placed({
+        index,
+        id: `steps-${index}`,
+        props: { steps: [{ note: "Install {{ .inputs.name }}" }] },
+        markdown: { "steps.0.note": root("Install {{ .inputs.name }}") },
+      })
+    const live = makeLiveStore()
+    live.set({
+      blocks: new Map(),
+      shown: new Map<number, ShownView>([
+        [
+          0,
+          {
+            index: 0,
+            props: { steps: [{ note: "Install Ada" }] },
+            markdown: { "steps.0.note": root("Install Ada") },
+          },
+        ],
+      ]),
+    })
+    const shown = renderToStaticMarkup(
+      <ViewsContext value={{ Example: Toy }}>
+        <FollowingContext value={{ ...followingViews(), live }}>
+          <Markdown
+            document={{
+              tree: {
+                type: "root",
+                children: [0, 1].map((index) => ({ type: "block", index, children: [] })),
+              },
+              blocks: [steps(0), steps(1)],
+            }}
+            runbook={RUNBOOK}
+            session={SESSION}
+          />
+        </FollowingContext>
+      </ViewsContext>,
+    )
+    expect(shown).toContain(
+      '<div class="toy"><span data-key="steps.0.note">Install Ada</span></div>',
+    )
+    expect(shown).toContain(
+      '<div class="toy"><span data-key="steps.0.note">Install {{ .inputs.name }}</span></div>',
+    )
+  })
 })
 
 /** Today's Button (`@runbooks/ui/button`) as the frame draws it with `look`: its markup, escaped as React escapes it. */
