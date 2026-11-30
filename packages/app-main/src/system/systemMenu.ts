@@ -13,7 +13,12 @@
  * The window binds Cmd/Ctrl+K, F and G itself (packages/app-renderer/src:
  * app.tsx, find/commands.ts), so those items show the key without
  * registering it (`registerAccelerator`, which only Linux and Windows
- * read).
+ * read). On macOS the item keeps its key, and the key still runs once,
+ * not twice: Chromium gives a Cmd key to the page first and to the main
+ * menu only when the page leaves it (no preventDefault), and the window's
+ * handlers call preventDefault (Electron 45: content/browser/renderer_host/
+ * render_widget_host_impl.cc, shell/browser/api/
+ * electron_api_web_contents_mac.mm `PlatformHandleKeyboardEvent`).
  *
  * Only `import type` from electron, so bun tests it.
  */
