@@ -43,6 +43,27 @@ describe("a line of output", () => {
     ])
   })
 
+  // Only http, https and www. become links: a log line is the script's
+  // output, and a javascript:, file: or data: link would run or open
+  // whatever it wrote.
+  for (const [what, text] of [
+    ["a javascript: URL", "javascript:alert(1)"],
+    ["a file: URL", "file:///etc/hosts"],
+    ["a data: URL", "data:text/html,<b>x</b>"],
+    ["an OSC 8 link to javascript:", "\x1b]8;;javascript:alert(1)\x1b\\click me\x1b]8;;\x1b\\"],
+  ]) {
+    it(`makes no link of ${what}, on a plain line or a coloured one`, () => {
+      const { container } = render(
+        <>
+          <TerminalText text={`Open ${text} now`} />
+          <TerminalText text={`\x1b[31mOpen ${text} now\x1b[0m`} />
+        </>,
+      )
+      expect(container.querySelectorAll(".terminal-text")).toHaveLength(2)
+      expect(container.querySelector("a")).toBeNull()
+    })
+  }
+
   it("colours with classes, which app.css colours, not inline styles", () => {
     const { container } = render(<TerminalText text={"\x1b[31merror\x1b[0m"} />)
     const red = container.querySelector(".ansi-red-fg")
