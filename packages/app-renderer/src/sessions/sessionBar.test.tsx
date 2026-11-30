@@ -17,7 +17,7 @@ const uninstall = installDom()
 afterAll(uninstall)
 const { SessionBar } = await import("./sessionBar.tsx")
 const { makeSessionRequests } = await import("./requests.ts")
-const { act, cleanup, render, screen } = await import("@testing-library/react")
+const { act, cleanup, render, screen, waitFor } = await import("@testing-library/react")
 const { userEvent } = await import("@testing-library/user-event")
 
 // The open session's bar, over a main that answers the engine's commands
@@ -352,5 +352,80 @@ describe("the notice of how the session opened", () => {
     cleanup()
     await barOf(renaming())
     expect(notice()).toBeNull()
+  })
+})
+
+describe("the copy buttons", () => {
+  const FOLDER = `/data/v0/sessions/${SESSION}`
+  /** The clipboard the window writes to: jsdom has none. Each write takes `answer`. */
+  const clipboardOf = (answer: () => Promise<void> = () => Promise.resolve()) => {
+    const written: string[] = []
+    Object.defineProperty(navigator, "clipboard", {
+      value: {
+        writeText: (text: string) => {
+          written.push(text)
+          return answer()
+        },
+      },
+      configurable: true,
+    })
+    return written
+  }
+  afterEach(() => {
+    Reflect.deleteProperty(navigator, "clipboard")
+  })
+
+  /** A main that answers `GetSessionFolder` with `answer`. */
+  const folderMain = (answer: unknown = { folder: FOLDER }) =>
+    fakeMain((tag) => (tag === "GetSessionFolder" ? answer : undefined))
+  const button = (name: string) => screen.getByRole("button", { name })
+  /** What the button named `name` says: the tooltip that describes it. */
+  const saying = (name: string) => {
+    const tooltip = button(name).getAttribute("aria-describedby")
+    return tooltip === null ? undefined : document.getElementById(tooltip)?.textContent
+  }
+  const says = (name: string, text: string) => waitFor(() => expect(saying(name)).toBe(text))
+
+  it("copies the session's name, and its folder, which it asks the engine for, saying so for a moment", async () => {
+    const user = userEvent.setup()
+    const written = clipboardOf()
+    const main = folderMain()
+    await barOf(main, { name: "prod-deploy" })
+    // Focused, each says what it copies.
+    act(() => button("Copy session name").focus())
+    await says("Copy session name", "Copy session name")
+    await user.click(button("Copy session name"))
+    await says("Copy session name", "Session name copied")
+    expect(written).toEqual(["prod-deploy"])
+
+    await user.click(button("Copy session directory"))
+    await says("Copy session directory", "Session directory copied")
+    expect(written).toEqual(["prod-deploy", FOLDER])
+    expect(main.asked.filter(({ tag }) => tag === "GetSessionFolder")).toEqual([
+      { tag: "GetSessionFolder", payload: { session: SESSION } },
+    ])
+    // Then each says nothing until asked again.
+    act(() => button("Copy session directory").blur())
+    await waitFor(() => expect(screen.queryByRole("tooltip")).toBeNull(), { timeout: 3_000 })
+  })
+
+  it("says why the folder was not copied when the session closed, writing nothing", async () => {
+    const user = userEvent.setup()
+    const written = clipboardOf()
+    await barOf(folderMain(fails({ _tag: "UnknownSession", session: SESSION })))
+    await user.click(button("Copy session directory"))
+    await says(
+      "Copy session directory",
+      "This runbook's session closed, so the session directory was not copied.",
+    )
+    expect(written).toEqual([])
+  })
+
+  it("says why the clipboard did not take what it copied", async () => {
+    const user = userEvent.setup()
+    clipboardOf(() => Promise.reject(new Error("Write permission denied.")))
+    await barOf(folderMain())
+    await user.click(button("Copy session name"))
+    await says("Copy session name", "The session name was not copied: Write permission denied.")
   })
 })
