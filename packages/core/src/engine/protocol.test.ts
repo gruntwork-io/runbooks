@@ -49,6 +49,7 @@ import {
   type ForbiddenReason,
   HIDDEN_LIMITS,
   LIMITS,
+  ListSavedSessions,
   NEVER_WAITING_CREDENTIAL_ACTIONS,
   NoRepository,
   OpenSession,
@@ -73,6 +74,7 @@ import {
   RunResult,
   ScriptFiles,
   SessionId,
+  SessionsUnreadable,
   SessionSummary,
   SessionView,
   SetValues,
@@ -2071,6 +2073,28 @@ describe("engine protocol", () => {
         "DeleteSavedSession",
       ]),
     )
+  })
+
+  it("says the sessions database could not answer a list, resume or delete, with why, through JSON", () => {
+    const unreadable = {
+      _tag: "SessionsUnreadable",
+      message: "The session store could not list the sessions: disk I/O error",
+    }
+    for (const command of [ListSavedSessions, ResumeSession, DeleteSavedSession]) {
+      const errors = Schema.toCodecJson(command.errorSchema)
+      const decoded = Schema.decodeUnknownSync(errors)(unreadable)
+      expect(decoded).toBeInstanceOf(SessionsUnreadable)
+      expect(decoded).toMatchObject({ message: unreadable.message })
+      expect(JSON.parse(JSON.stringify(Schema.encodeSync(errors)(decoded)))).toEqual(unreadable)
+      // The window shows why: there is always a reason.
+      expect(() => Schema.decodeUnknownSync(errors)({ _tag: "SessionsUnreadable" })).toThrow(
+        /message/,
+      )
+    }
+    // Starting the open session over reads no saved session, so it can't fail so.
+    expect(() =>
+      Schema.decodeUnknownSync(Schema.toCodecJson(ResetSession.errorSchema))(unreadable),
+    ).toThrow()
   })
 
   it("names the finished session a new one starts in place of, through JSON", () => {
