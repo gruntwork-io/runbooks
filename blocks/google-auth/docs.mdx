@@ -41,23 +41,33 @@ A service account key is long-lived. Prefer **Google Sign-In** or **gcloud Confi
 
 ## Props
 
-`title` is required. Every other prop is optional.
+{/* The props table: generated from the block's schema by `just props-tables`. Edit the schema, not the table. */}
 
-- `title` (string): the block's heading. A `<GoogleAuth>` without one, or with a blank one, is a configuration error, and the block can't sign in.
-- `id` (string): the block's id, which `envFrom` names.
-- `inputsId` (string or array): the [Inputs](/authoring/blocks/inputs/) blocks whose values its props read. See [Values in the props](#values-in-the-props).
-- `description` (string): the block's text, under its heading.
-- `defaultTab` (string): the tab the block opens on: `"service_account"`, `"oauth"` or `"gcloud"`. With none, it opens **Service Account Key**. Any other value is a configuration error. Earlier versions opened **Service Account Key** for it.
-- `project` (string): the project to use. See [Pinning the project](#pinning-the-project). It also fills in the **Service Account Key** tab's project.
-- `defaultRegion` (string): the region a run gets, as `GOOGLE_CLOUD_REGION`, `CLOUDSDK_COMPUTE_REGION` and `GOOGLE_REGION`, over the one the login comes with, such as `us-central1`.
-- `defaultZone` (string): the zone a run gets, as `CLOUDSDK_COMPUTE_ZONE` and `GOOGLE_ZONE`, over the one the login comes with, such as `us-central1-a`. A region or zone that isn't a Compute Engine name (lower-case letters, digits and hyphens) is an error the block shows when it starts.
-- `gcloudConfiguration` (string): fills in the **gcloud Config** tab's configuration. It doesn't change which configuration the `'gcloud'` detection source reads: that is always the active one.
-- `scopes` (array of strings): the OAuth scopes the block requires. See [Scopes](#scopes).
-- `oauthClientId`, `oauthClientSecret`, `oauthClientFile` (string): the OAuth client **Google Sign-In** uses. See [Your own OAuth client](#your-own-oauth-client).
-- `detectCredentials` (`false` or an array): where to look for credentials before the user signs in. See [Credential detection](#credential-detection).
-- `autoCollapse` (boolean): folds the block down to its title once it's signed in.
+| Prop | Type | Required | Default | Shown | Description |
+| --- | --- | --- | --- | --- | --- |
+| `id` | `string` | Yes |  | No | The block's id: letters, digits, `-` and `_`. Other blocks and the runbook's tests name the block by it. |
+| `title` | `string` | Yes |  | Yes | The block's heading, which it must have: one without it, or with a blank one, is a configuration error. It can read inputs and outputs, as `{{ .inputs.name }}`. |
+| `project` | `string` | No |  | No | The project the block signs in to: it refuses credentials that can't reach it, and after a Google Sign-In it selects it without asking. It also fills in the Service Account Key tab's project. |
+| `scopes` | `string[]` | No |  | No | OAuth scopes the block requires: Google Sign-In asks for them, and the block refuses a user's credentials that don't grant every one. A service account key is exempt. Without it, Google Sign-In asks for `https://www.googleapis.com/auth/cloud-platform`, `https://www.googleapis.com/auth/userinfo.email` and `openid`, and the block requires none. |
+| `defaultRegion` | `string` | No |  | No | The region a run gets, such as `us-central1`, over the one the credentials name, as `GOOGLE_CLOUD_REGION`, `CLOUDSDK_COMPUTE_REGION` and `GOOGLE_REGION`. |
+| `defaultZone` | `string` | No |  | No | The zone a run gets, such as `us-central1-a`, over the one the credentials name, as `CLOUDSDK_COMPUTE_ZONE` and `GOOGLE_ZONE`. |
+| `gcloudConfiguration` | `string` | No |  | No | Fills in the gcloud Config tab's configuration. The `"gcloud"` detection source reads the active configuration, not this one. |
+| `defaultTab` | `string` | No | `"service_account"` | No | The tab the block opens on: "service_account" (Service Account Key), "oauth" (Google Sign-In) or "gcloud" (gcloud Config). |
+| `oauthClientId` | `string` | No |  | No | The ID of the Desktop app OAuth client Google Sign-In uses. It needs `oauthClientSecret`. |
+| `oauthClientSecret` | `string` | No |  | No | The secret of the OAuth client `oauthClientId` names. It needs `oauthClientId`. |
+| `oauthClientFile` | `string` | No |  | No | The path to the Desktop app OAuth client's JSON file Google Sign-In uses, as Google Cloud Console downloads it, in place of `oauthClientId` and `oauthClientSecret`. |
+| `detectCredentials` | `false \| ("env" \| "adc" \| "gcloud" \| { env: { prefix?: string } } \| { block: string })[]` | No | `["env","adc"]` | No | Where the block looks for credentials before the user signs in, in order: `"env"`, the Google environment variables; `{ env: { prefix: "PROD_" } }`, the same under a prefix; `"adc"`, the Application Default Credentials; `"gcloud"`, the active gcloud configuration's; `{ block: "id" }`, the outputs of a block that runs, one at most. `false` looks nowhere. |
+| `description` | `string` | No |  | Yes | Text under the block's heading. It can read inputs and outputs, as `title` can. |
+| `autoCollapse` | `boolean` | No | `false` | No | Whether the block folds down to its heading once it's done. Click it to show the block in full again. |
+| `inputsId` | `string \| string[]` | No |  | No | ID of a form block, or an array of IDs, whose values the block's props read, as `{{ .inputs.name }}`. Later IDs override earlier ones. |
 
-A blank text prop sets nothing, as if it weren't there.
+**Shown**: the block only shows the prop. What it reads, such as `{{ .inputs.name }}`, fills in once it has a value, and the block doesn't wait for it.
+
+{/* End of the props table. */}
+
+More on [pinning the project](#pinning-the-project) (`project`), [scopes](#scopes) (`scopes`), [your own OAuth client](#your-own-oauth-client) (`oauthClientId`, `oauthClientSecret`, `oauthClientFile`), [credential detection](#credential-detection) (`detectCredentials`) and [values in the props](#values-in-the-props) (`inputsId`).
+
+A blank text prop sets nothing, as if it weren't there. A `defaultRegion` or `defaultZone` that isn't a Compute Engine name (lower-case letters, digits and hyphens) is an error the block shows when it starts.
 
 Each of these is a configuration error, shown at the prop:
 

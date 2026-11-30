@@ -141,17 +141,61 @@ const given = (text: string | undefined): string | undefined => {
 
 const GoogleAuthProps = Schema.Struct({
   title: requiredTitle('name it, such as title="Sign in to Google Cloud"'),
-  project: Schema.optionalKey(Schema.String),
-  scopes: Schema.optionalKey(Schema.Array(Schema.String)),
-  defaultRegion: Schema.optionalKey(Schema.String),
-  defaultZone: Schema.optionalKey(Schema.String),
-  gcloudConfiguration: Schema.optionalKey(Schema.String),
-  defaultTab: Schema.optionalKey(MethodTab),
-  oauthClientId: Schema.optionalKey(Schema.String),
-  oauthClientSecret: Schema.optionalKey(Schema.String),
-  oauthClientFile: Schema.optionalKey(Schema.String),
+  project: Schema.optionalKey(
+    Schema.String.annotate({
+      description:
+        "The project the block signs in to: it refuses credentials that can't reach it, and after a Google Sign-In it selects it without asking. It also fills in the Service Account Key tab's project.",
+    }),
+  ),
+  scopes: Schema.optionalKey(
+    Schema.Array(Schema.String).annotate({
+      description:
+        "OAuth scopes the block requires: Google Sign-In asks for them, and the block refuses a user's credentials that don't grant every one. A service account key is exempt. Without it, Google Sign-In asks for `https://www.googleapis.com/auth/cloud-platform`, `https://www.googleapis.com/auth/userinfo.email` and `openid`, and the block requires none.",
+    }),
+  ),
+  defaultRegion: Schema.optionalKey(
+    Schema.String.annotate({
+      description:
+        "The region a run gets, such as `us-central1`, over the one the credentials name, as `GOOGLE_CLOUD_REGION`, `CLOUDSDK_COMPUTE_REGION` and `GOOGLE_REGION`.",
+    }),
+  ),
+  defaultZone: Schema.optionalKey(
+    Schema.String.annotate({
+      description:
+        "The zone a run gets, such as `us-central1-a`, over the one the credentials name, as `CLOUDSDK_COMPUTE_ZONE` and `GOOGLE_ZONE`.",
+    }),
+  ),
+  gcloudConfiguration: Schema.optionalKey(
+    Schema.String.annotate({
+      description:
+        'Fills in the gcloud Config tab\'s configuration. The `"gcloud"` detection source reads the active configuration, not this one.',
+    }),
+  ),
+  defaultTab: Schema.optionalKey(MethodTab.annotate({ default: "service_account" })),
+  oauthClientId: Schema.optionalKey(
+    Schema.String.annotate({
+      description:
+        "The ID of the Desktop app OAuth client Google Sign-In uses. It needs `oauthClientSecret`.",
+    }),
+  ),
+  oauthClientSecret: Schema.optionalKey(
+    Schema.String.annotate({
+      description:
+        "The secret of the OAuth client `oauthClientId` names. It needs `oauthClientId`.",
+    }),
+  ),
+  oauthClientFile: Schema.optionalKey(
+    Schema.String.annotate({
+      description:
+        "The path to the Desktop app OAuth client's JSON file Google Sign-In uses, as Google Cloud Console downloads it, in place of `oauthClientId` and `oauthClientSecret`.",
+    }),
+  ),
   detectCredentials: Schema.optionalKey(
-    Schema.Union([Schema.Literal(false), Schema.Array(Source)]),
+    Schema.Union([Schema.Literal(false), Schema.Array(Source)]).annotate({
+      description:
+        'Where the block looks for credentials before the user signs in, in order: `"env"`, the Google environment variables; `{ env: { prefix: "PROD_" } }`, the same under a prefix; `"adc"`, the Application Default Credentials; `"gcloud"`, the active gcloud configuration\'s; `{ block: "id" }`, the outputs of a block that runs, one at most. `false` looks nowhere.',
+      default: DEFAULT_SOURCES,
+    }),
   ),
 }).check(
   Schema.makeFilter((p) => {
