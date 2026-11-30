@@ -107,6 +107,13 @@ export interface ViewProps<P> {
    */
   readonly values?: ShownView["values"]
   /**
+   * The file the block previews (`preview` in the block contract), as the
+   * engine last rendered it (`ShownView.preview`): what a display block's
+   * view, which is its whole body, or a task's draws. Absent before trust,
+   * and for a block that declares none.
+   */
+  readonly preview?: ShownView["preview"]
+  /**
    * The URL main serves the file `url` names in the runbook's assets/
    * folder at, for the block's session, or undefined when it names none:
    * the core's `assetUrl` (packages/core/src/document/assetUrl.ts),

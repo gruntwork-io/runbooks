@@ -399,6 +399,7 @@ export function BlockFrame({
                     runbook={runbook}
                     session={session}
                     values={shown?.values}
+                    preview={shown?.preview}
                   >
                     {children}
                   </Body>
@@ -677,6 +678,7 @@ function Body({
   runbook,
   session,
   values,
+  preview,
   children,
 }: {
   readonly block: Configured
@@ -696,6 +698,8 @@ function Body({
   readonly session: string
   /** The values its view is sent (`ShownView.values`), for a block whose view is sent them. */
   readonly values: ShownView["values"]
+  /** The file it previews (`ShownView.preview`), for a block that previews one. */
+  readonly preview: ShownView["preview"]
   readonly children: ReactNode
 }) {
   const drawn = useContext(ViewsContext)
@@ -717,6 +721,7 @@ function Body({
           hidden={hidden}
           assetUrl={assetOf}
           {...(values === undefined ? {} : { values })}
+          {...(preview === undefined ? {} : { preview })}
         >
           {children}
         </Own>
@@ -738,6 +743,7 @@ function Body({
         hidden={hidden}
         assetUrl={assetOf}
         {...(values === undefined ? {} : { values })}
+        {...(preview === undefined ? {} : { preview })}
         {...(block.class !== "form" || view?.fields === undefined ? {} : { fields: view.fields })}
         {...(view?.folders === undefined ? {} : { folders: view.folders })}
       >
