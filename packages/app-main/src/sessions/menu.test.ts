@@ -19,13 +19,14 @@ function fileMenu(send: (command: WindowCommand) => void): MenuItemConstructorOp
 }
 
 describe("the sessions package's menu entries", () => {
-  it("go in File between Open Runbook… and Close Runbook, with today's ids", () => {
+  it("go in File between Open Runbook… and Close Runbook, with today's ids and no accelerator", () => {
     const items = fileMenu(() => {})
     expect(items.map((item) => (item.type === "separator" ? "-" : item.label))).toEqual([
       "Open Runbook…",
       "-",
       "Switch Session…",
       "Rename Session…",
+      "Reset Session",
       "-",
       "Close Runbook",
       "-",
@@ -34,17 +35,23 @@ describe("the sessions package's menu entries", () => {
     expect(items.filter((item) => item.id !== undefined).map((item) => item.id)).toEqual([
       "switch-session",
       "rename-session",
+      "reset-session",
+    ])
+    expect(items.filter((item) => item.id !== undefined).map((item) => item.accelerator)).toEqual([
+      undefined,
+      undefined,
+      undefined,
     ])
   })
 
   it("send the window its command when clicked", () => {
     const sent: WindowCommand[] = []
     const items = fileMenu((command) => sent.push(command))
-    for (const label of ["Switch Session…", "Rename Session…"]) {
+    for (const label of ["Switch Session…", "Rename Session…", "Reset Session"]) {
       const click = items.find((item) => item.label === label)?.click
       if (click === undefined) throw new Error(`${label} does nothing`)
       ;(click as () => void)()
     }
-    expect(sent).toEqual(["switchSession", "renameSession"])
+    expect(sent).toEqual(["switchSession", "renameSession", "resetSession"])
   })
 })
