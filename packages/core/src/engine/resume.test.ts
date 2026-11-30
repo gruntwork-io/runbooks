@@ -1339,7 +1339,7 @@ describe("a finished session", () => {
       }),
     )
     expect(second.view.session).not.toBe(first.session)
-    expect(second.view.previousFinished).toEqual({ at: finished!.at })
+    expect(second.view.previousFinished).toEqual({ at: finished!.at, name: "" })
     expect(second.view.resumed).toBeUndefined()
     expect(second.view.finished).toBeUndefined()
     // Nothing of the finished session comes back: not its trust, values or runs.
