@@ -10,7 +10,9 @@
  *   lines that changed when the engine has both texts. A change of line
  *   endings alone, or of the final newline, has no lines, and no mark.
  * - A file the engine gave no hash, too large or unreadable, is reviewed by
- *   its path, and goes unmarked until it is gone.
+ *   its path, and goes unmarked while it has none. Once the engine gives it
+ *   one it is `Modified`, with no lines: what it was is not known. Today's
+ *   app reviews it as empty text, so every line shows as added.
  * - A file that is gone is new again if it comes back.
  */
 import { lineDiff } from "../../engine/filesOnDisk.ts"
@@ -77,8 +79,8 @@ export const reviewLines = (before: string, after: string): ReviewLines => {
 /** How `file` changed since `reviewed`, what the person last reviewed of it: undefined when it didn't. */
 const reviewOf = (file: GeneratedFile, reviewed: Seen | undefined): GeneratedReview | undefined => {
   if (reviewed === undefined) return { _tag: "Added" }
-  if (file.hash === undefined || reviewed.hash === undefined || reviewed.hash === file.hash)
-    return undefined
+  if (file.hash === undefined || reviewed.hash === file.hash) return undefined
+  // One reviewed with no hash was given no text either: modified, with no lines.
   if (reviewed.text === undefined || file.content._tag !== "Text") return { _tag: "Modified" }
   const lines = reviewLines(reviewed.text, file.content.text)
   return lines.additions === 0 && lines.deletions === 0 ? undefined : { _tag: "Modified", lines }

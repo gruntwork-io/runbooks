@@ -2030,8 +2030,9 @@ export type ReviewedFile = typeof ReviewedFile.Type
  * as the window showed it: `GetGeneratedFiles` gives it no `review` until
  * it changes again. A file whose hash is not the one the engine last gave
  * for it changed since, and keeps its `review`; so does one the engine
- * has not given. A file the engine gave no hash is reviewed by its path,
- * and its later changes go unmarked.
+ * has not given. A file the engine gave no hash is reviewed by its path:
+ * it goes unmarked while it has none, and is `Modified`, with no lines,
+ * once the engine gives it one.
  */
 export class ReviewGeneratedFiles extends Rpc.make("ReviewGeneratedFiles", {
   payload: {
