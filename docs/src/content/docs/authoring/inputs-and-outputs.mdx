@@ -8,6 +8,8 @@ Every runbook has a global context, a shared set of key-value pairs that blocks 
 
 Values enter the global context in two ways. [Input providers](#input-providers) such as `<Inputs>` and `<Template>` collect values from the user through a form, and consumer blocks pull them in with the [`inputsId` prop](#wiring-blocks-with-inputsid). Other blocks, such as `<Command>`, `<Check>`, `<GitClone>` and `<DirPicker>`, publish results that later blocks read through the [`outputs` namespace](#block-outputs).
 
+A script can also pass [environment variables](#environment-variables) to the scripts of the blocks that name it in `envFrom`.
+
 ## Variables
 
 Reference a variable in templates, scripts, and block props as `{{ .inputs.VarName }}`. A block gets the values from the input providers it names with [`inputsId`](#wiring-blocks-with-inputsid). For example:
@@ -165,11 +167,37 @@ For complex data (lists, maps), serialize as JSON:
 echo 'users=["alice","bob","charlie"]' >> "$RUNBOOK_OUTPUT"
 ```
 
-Runbooks sets `$RUNBOOK_OUTPUT` before the script runs, and reads the file when the script exits with code 0 or 2. Each line is one output:
+Runbooks sets `$RUNBOOK_OUTPUT` before the script runs, and reads the file when the script exits with code 0 or 2 (see [Exit codes](#exit-codes)). Each line is one output:
 
-- The key starts with a letter or underscore and contains only letters, digits and underscores. Runbooks ignores a line with any other key, such as `account-id=...`, and a line without an `=`.
-- The value is everything after the first `=`, up to the end of the line. Put a multi-line value on one line, for example as JSON or base64.
+- The key starts with a letter or underscore and contains only letters, digits and underscores.
+- The value is everything after the first `=`, up to the end of the line.
+- For a value with line breaks, write `key<<EOF`, then the value's lines, then `EOF` on a line of its own.
 - When a script writes the same key more than once, the last value wins.
+
+A line Runbooks can't read, such as `account-id=...` or one without an `=`, fails the run, and the error names the line. A Command or Check keeps only the outputs its `outputs` prop declares. See [Block outputs](/authoring/blocks/command/#block-outputs) for the limits.
+
+### Exit codes
+
+A script's exit code decides whether its outputs and its [environment variables](#environment-variables) count:
+
+| Exit code | Result | Outputs and `$RUNBOOK_ENV` | Blocks that wait for it |
+|-----------|--------|----------------------------|-------------------------|
+| 0 | Success | Kept | Can run |
+| 2 | Warning | Kept | Can run |
+| Any other, or past `timeoutMs` | Failure | Withdrawn | Keep waiting |
+
+Exit 2 when the script did its job but the person should look at something, such as a disk that is filling up. The block says "Done, with warnings", or a Check's `warnMessage`, and a [runbook test](/authoring/testing/) of it expects `warn`:
+
+```mdx
+<Check
+  id="disk-space"
+  title="Check the free disk space"
+  command='echo "Less than 10 GB free"; exit 2'
+  warnMessage="Running low on disk space"
+/>
+```
+
+This works the same for a Command, a Check and a Finish. Earlier versions of Runbooks showed a Command that exited 2 as failed, and the blocks after it kept waiting. See [Migrating](/authoring/migrating/).
 
 Other blocks publish outputs of their own, which their pages list: the auth blocks, such as [`<AwsAuth>`](/authoring/blocks/awsauth/) and [`<GitAuth>`](/authoring/blocks/gitauth/), [`<GitClone>`](/authoring/blocks/gitclone/), [`<GitPullRequest>`](/authoring/blocks/gitpullrequest/) and its wrappers, [`<DirPicker>`](/authoring/blocks/dirpicker/), and an [`<Iframe>`](/authoring/blocks/iframe/) whose local page sets outputs.
 
@@ -219,7 +247,7 @@ Runbooks can't mask what your scripts and templates produce from the real value:
 - A block's log shows everything its script prints, so don't `echo` a sensitive value, in the script that produces it or in one that uses it.
 - A file that a `<Template>` or a `<TemplateInline>` with `generateFile` writes holds the real value, and the block's preview and the generated files show it.
 
-To use a credential in later blocks without writing it anywhere, pass it through an auth block such as [`<AwsAuth>`](/authoring/blocks/awsauth/). For a credential no auth block handles, `export` it in the producing script, and later Command and Check scripts read it from the environment (see [Shell Execution Context](/security/shell-execution-context/)).
+To use a credential in later blocks without writing it anywhere, pass it through an auth block such as [`<AwsAuth>`](/authoring/blocks/awsauth/). For a credential no auth block handles, write it to [`$RUNBOOK_ENV`](#environment-variables) in the producing script, and name that block in the `envFrom` of each block whose script needs it.
 </Aside>
 
 ### Consuming outputs
@@ -330,6 +358,48 @@ environment = "{{ .inputs.Environment }}"
 # From a Command block's outputs
 account_id  = "{{ .outputs.create_account.account_id }}"
 ```
+
+## Environment variables
+
+A script passes environment variables to later scripts by writing `NAME=value` lines to the file `$RUNBOOK_ENV` names. A block that names it in `envFrom` runs with them. Here the first block passes `DEMO_PROJECT` to the second:
+
+```mdx
+<Command
+  id="set-initial-env"
+  command='echo "DEMO_PROJECT=runbooks-env-demo" >> "$RUNBOOK_ENV"'
+/>
+
+<Check
+  id="verify-env-vars"
+  envFrom="set-initial-env"
+  command='test "$DEMO_PROJECT" = runbooks-env-demo'
+/>
+```
+
+- **Only the blocks that name it get them.** A block that names `set-initial-env` only in `dependsOn` gets nothing from it. A block passes on only what its own script wrote, not what it got through its own `envFrom`.
+- **The block waits for each one.** It can run once every block its `envFrom` names is done: a script that exited 0 or 2, or a sign-in block that is signed in. If one of them fails later, it waits again.
+- **`envFrom` takes an ID or a list of IDs,** such as `envFrom={["login", "aws"]}`, read in that order. When two of them set the same variable, the later one's value wins, and Runbooks shows a warning that names both. Naming a block twice is a configuration error.
+- **The format is that of `$RUNBOOK_OUTPUT`.** See [Producing outputs](#producing-outputs). A line that sets a name Runbooks keeps for itself, such as `RUNBOOK_OUTPUT`, fails the run. Runbooks treats every value in `$RUNBOOK_ENV` as sensitive.
+- **Runbooks reads it when the script exits 0 or 2.** See [Exit codes](#exit-codes).
+- **Any interpreter can write it.** A Python script appends to the file at `os.environ["RUNBOOK_ENV"]`.
+
+An `export` in a Bash script, or a change to `os.environ` in Python, ends with its own script. Earlier versions of Runbooks kept a Bash script's exports for every later block. See [Migrating](/authoring/migrating/).
+
+Use an output for a value that other blocks show or that a template reads, and `$RUNBOOK_ENV` for one that only later scripts need. [Execution context](/authoring/blocks/command/#execution-context) lists everything else a script runs with.
+
+### Credentials from sign-in blocks
+
+Name a sign-in block in `envFrom` to give a script its credentials:
+
+```mdx
+<AwsAuth id="aws" title="Sign in to AWS" />
+
+<Command id="list-buckets" envFrom="aws" command="aws s3 ls" />
+```
+
+Runbooks reads the credentials when the run starts. A script whose block names no sign-in block gets none: Runbooks removes the variables the sign-in blocks give, such as `AWS_ACCESS_KEY_ID` and `GITHUB_TOKEN`, from the environment it started with, even when you set them in the terminal that started it. A sign-in block can still find a login there and pass it on.
+
+`awsAuthId`, `googleAuthId`, `azureAuthId`, `gitAuthId` and `githubAuthId` still work: each is read as one more `envFrom` source, with a warning that names the `envFrom` to write. See [Deprecated props](/authoring/blocks/command/#deprecated-props) and [Migrating](/authoring/migrating/).
 
 ## Example
 
