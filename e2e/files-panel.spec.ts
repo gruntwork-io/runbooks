@@ -11,10 +11,10 @@
  * local bare repository, a GitClone block takes it, and a Command edits it.
  * The tests pin what the panel shows the person: the generated file tree
  * and how it matches the folder on disk, a changed repository file's diff,
- * the list of changed files, and the divider between the runbook and the
- * panel. Switching between the repository and the generated files, and
- * the marks on generated files changed since the person last reviewed
- * them, come with the parts that draw them.
+ * the list of changed files, switching between the repository and the
+ * generated files, and the divider between the runbook and the panel. The
+ * marks on generated files changed since the person last reviewed them
+ * come with the review marks.
  * No network, no credentials: git runs with a sandboxed HOME and
  * GIT_CONFIG_GLOBAL/SYSTEM=/dev/null.
  *
@@ -388,6 +388,48 @@ test("the changed files view lists each added, modified and deleted file, and no
   // An added file is all additions, a deleted one all deletions.
   await expect(fileDiff(page, "added.txt").getByRole("row")).toHaveText([/\+\s*new file$/])
   await expect(fileDiff(page, "old.txt").getByRole("row")).toHaveText([/-\s*remove me$/])
+})
+
+test("a registered repository shows in the panel, and the panel switches between it and the generated files", async ({
+  launch,
+}) => {
+  const { page } = await open(launch)
+  await generate(page)
+  await expect(panelText(page, "3 files generated")).toBeVisible({ timeout: 20_000 })
+  // With only generated files there is nothing to switch to.
+  await expect(page.getByRole("button", { name: "Repository", exact: true })).toHaveCount(0)
+
+  // Registering the checkout switches the panel to it.
+  await useCheckout(page)
+  const repository = page.getByRole("button", { name: "Repository", exact: true })
+  const generated = page.getByRole("button", { name: "Generated files 3" })
+  await expect(repository).toBeVisible({ timeout: 20_000 })
+  await expect(generated).toBeVisible()
+  await expect(page.getByRole("button", { name: "All files", exact: true })).toBeVisible()
+  await expect(treeItem(page, "main.tf")).toBeVisible({ timeout: 20_000 })
+  await expect(page.getByRole("treeitem")).toHaveText([
+    "modules",
+    "main.tf",
+    "old.txt",
+    "README.md",
+  ])
+
+  // Its files open to their content, and its folders expand.
+  await treeItem(page, "main.tf").click()
+  await expect(page.getByTestId("code-file-main.tf").filter({ visible: true })).toContainText(
+    'region = "us-east-1"',
+  )
+  await treeItem(page, "modules").click()
+  await expect(treeItem(page, "vpc")).toBeVisible({ timeout: 20_000 })
+
+  await generated.click()
+  await expect(panelText(page, "3 files generated")).toBeVisible()
+  await expect(treeItem(page, "config")).toBeVisible()
+  await expect(treeItem(page, "main.tf")).toHaveCount(0)
+
+  await repository.click()
+  await expect(treeItem(page, "main.tf")).toBeVisible()
+  await expect(treeItem(page, "config")).toHaveCount(0)
 })
 
 /**
