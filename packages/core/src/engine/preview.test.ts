@@ -471,6 +471,16 @@ describe("renderPreview", () => {
     })
   })
 
+  it("shows a text of exactly `maxPreviewChars` whole, with no cut", async () => {
+    const full = "y".repeat(LIMITS.maxPreviewChars)
+    const renderer: RenderPreview = () => Effect.succeed({ text: full, length: full.length })
+    expect(await Effect.runPromise(renderPreview(renderer, request))).toEqual({
+      _tag: "Rendered",
+      file: "f.txt",
+      text: full,
+    })
+  })
+
   it("never cuts inside a character: an emoji, two UTF-16 units, that straddles the bound goes whole", () => {
     const straddles = "y".repeat(LIMITS.maxPreviewChars - 1) + "😀" + "z"
     const left = { text: "y".repeat(LIMITS.maxPreviewChars - 1), cut: 3 }
