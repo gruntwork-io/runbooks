@@ -20,7 +20,12 @@
  *
  * Nothing on Windows, whose PATH is in the registry.
  */
-import { spawn, spawnSync } from "node:child_process"
+import {
+  type ChildProcess,
+  spawn,
+  spawnSync,
+  type SpawnSyncOptionsWithStringEncoding,
+} from "node:child_process"
 import nodePath from "node:path"
 import { Effect } from "effect"
 import { errorMessage } from "@runbooks/core/errors/message"
@@ -44,6 +49,43 @@ const READ_PATH_TIMEOUT_MS = 10_000
 
 /** How long a read of PATH waits for the shell's output after the shell exits. */
 const EXIT_GRACE_MS = 500
+
+/**
+ * The most of the login shell's output either read takes: 1 MiB,
+ * spawnSync's own default, named. An environment is a few kilobytes; a
+ * shell that prints more than this is killed, and the read fails.
+ */
+const SHELL_OUTPUT_CAP_BYTES = 1024 * 1024
+
+/** How long a read gives the login shell, and how much of its output it takes: tests give smaller ones. */
+export interface ShellBounds {
+  readonly timeoutMs?: number
+  readonly outputCapBytes?: number
+}
+
+/**
+ * Kills the login shell and what its profile started: the shell runs
+ * `detached`, so it leads a process group of its own, and the negative
+ * pid signals the whole group, as platform-node's ChildProcessSpawner
+ * kills a script's (`killGroup`). SIGKILL, because `-i` makes bash and
+ * zsh ignore SIGTERM. Where the group can't be signalled, the shell alone,
+ * as there.
+ */
+function killShellGroup(pid: number | undefined, shell?: Pick<ChildProcess, "kill">): void {
+  // spawnSync gives 0 for a shell it couldn't start, and -0 would be main's own group.
+  if (pid === undefined || pid <= 0) return
+  try {
+    process.kill(-pid, "SIGKILL")
+  } catch {
+    // The group has gone, or can't be signalled: the shell alone. A
+    // second failure means it has gone too.
+    try {
+      shell?.kill("SIGKILL")
+    } catch {
+      /* already exited: nothing to do */
+    }
+  }
+}
 
 /**
  * Whether the app was launched from a terminal, whose env it has inherited.
@@ -101,7 +143,13 @@ export interface ShellHost {
  * macOS or Linux, before the engine reads it. Every failure is logged, and
  * leaves `env` as it was.
  */
-export function populateShellEnv({ platform, env, log: write }: ShellHost): void {
+export function populateShellEnv({
+  platform,
+  env,
+  log: write,
+  timeoutMs = CAPTURE_TIMEOUT_MS,
+  outputCapBytes = SHELL_OUTPUT_CAP_BYTES,
+}: ShellHost & ShellBounds): void {
   const log = (line: string) => write(`shell-env: ${line}`)
   if (platform === "win32") return
 
@@ -116,21 +164,41 @@ export function populateShellEnv({ platform, env, log: write }: ShellHost): void
     return
   }
 
+  const options: SpawnSyncOptionsWithStringEncoding & { readonly detached: boolean } = {
+    encoding: "utf8",
+    timeout: timeoutMs,
+    // `-i` makes bash and zsh ignore SIGTERM, spawnSync's default, which
+    // would leave it waiting on the shell however long its profile takes.
+    killSignal: "SIGKILL",
+    maxBuffer: outputCapBytes,
+    // The leader of a group of its own, for killShellGroup. spawnSync's
+    // types and docs leave `detached` out, but Node and Bun both honor it,
+    // as spawn does; the capture's group test fails should one stop.
+    detached: true,
+    windowsHide: true,
+    env,
+  }
   let result
   try {
-    result = spawnSync(shell, ["-ilc", ENV_DUMP_SCRIPT], {
-      encoding: "utf8",
-      timeout: CAPTURE_TIMEOUT_MS,
-      windowsHide: true,
-      env,
-    })
+    result = spawnSync(shell, ["-ilc", ENV_DUMP_SCRIPT], options)
   } catch (error) {
     log(`Failed to spawn login shell to capture env: ${errorMessage(error)}`)
     return
   }
 
+  // A shell that didn't exit by itself was killed, at the bound or the
+  // cap: what its profile started goes with it.
+  if (result.status === null) killShellGroup(result.pid)
+
   if (result.error) {
-    log(`Login shell exited with error: ${errorMessage(result.error)}`)
+    const { code } = result.error as NodeJS.ErrnoException
+    log(
+      code === "ETIMEDOUT"
+        ? `Login shell's output didn't end within ${timeoutMs / 1000} seconds`
+        : code === "ENOBUFS"
+          ? `Login shell printed more than ${outputCapBytes} bytes, the most the capture takes`
+          : `Login shell exited with error: ${errorMessage(result.error)}`,
+    )
     return
   }
 
@@ -160,13 +228,16 @@ export function populateShellEnv({ platform, env, log: write }: ShellHost): void
  * from a terminal: a terminal's env is as old as the terminal, and misses
  * what an installer has added to an rc file since.
  *
- * Rejects, saying why, on Windows, and when the shell can't be run or
- * prints no PATH.
+ * Rejects, saying why, on Windows, and when the shell can't be run,
+ * prints no PATH, doesn't finish within its bound, or prints more than its
+ * cap: the last two kill it, and what its profile started.
  */
 export async function readLoginShellPath({
   platform,
   env,
-}: Pick<ShellHost, "platform" | "env">): Promise<{ shell: string; path: string }> {
+  timeoutMs = READ_PATH_TIMEOUT_MS,
+  outputCapBytes = SHELL_OUTPUT_CAP_BYTES,
+}: Pick<ShellHost, "platform" | "env"> & ShellBounds): Promise<{ shell: string; path: string }> {
   if (platform === "win32") {
     throw new Error(
       "Runbooks can't read PATH again on Windows yet. Restart Runbooks to pick up a changed PATH.",
@@ -177,7 +248,7 @@ export async function readLoginShellPath({
     throw new Error("SHELL isn't set, so there's no login shell to read PATH from.")
   }
 
-  const stdout = await runLoginShell(shell, env)
+  const stdout = await runLoginShell(shell, env, { timeoutMs, outputCapBytes })
   const path = new Map(parseEnvDump(stdout)).get("PATH")
   if (!path) {
     throw new Error(`${shell} printed no PATH.`)
@@ -187,46 +258,80 @@ export async function readLoginShellPath({
 
 /**
  * What the login shell printed for ENV_DUMP_SCRIPT. Its stdin is empty, so an
- * rc file that reads it can't hang.
+ * rc file that reads it can't hang. However the read ends, it lets go of its
+ * timers, its listeners and the pipe.
  */
-function runLoginShell(shell: string, env: NodeJS.ProcessEnv): Promise<string> {
+function runLoginShell(
+  shell: string,
+  env: NodeJS.ProcessEnv,
+  { timeoutMs, outputCapBytes }: Required<ShellBounds>,
+): Promise<string> {
   return new Promise((resolve, reject) => {
     const child = spawn(shell, ["-ilc", ENV_DUMP_SCRIPT], {
       stdio: ["ignore", "pipe", "ignore"],
       windowsHide: true,
       env,
+      // The leader of a group of its own, for killShellGroup.
+      detached: true,
     })
-    let stdout = ""
-    child.stdout.setEncoding("utf8")
-    child.stdout.on("data", (chunk: string) => {
-      stdout += chunk
-    })
+    const chunks: Buffer[] = []
+    let bytes = 0
+    let settled = false
+    const timers = new Set<NodeJS.Timeout>()
 
-    const timers: NodeJS.Timeout[] = []
-    const settle = (settleWith: () => void) => {
-      for (const timer of timers) clearTimeout(timer)
-      settleWith()
+    const onData = (chunk: Buffer): void => {
+      bytes += chunk.length
+      if (bytes > outputCapBytes)
+        stop(`${shell} printed more than ${outputCapBytes} bytes, the most a read of PATH takes.`)
+      else chunks.push(chunk)
     }
-    timers.push(
-      setTimeout(() => {
-        child.kill()
-        settle(() =>
-          reject(
-            new Error(`${shell} didn't finish within ${READ_PATH_TIMEOUT_MS / 1000} seconds.`),
-          ),
-        )
-      }, READ_PATH_TIMEOUT_MS),
-    )
+    const onClose = (): void => settle(() => resolve(Buffer.concat(chunks).toString("utf8")))
+    // Something an rc file started in the background (an ssh-agent, say) can
+    // hold stdout open after the shell exits, which would hold off "close".
+    // Everything the shell printed has arrived soon after it exits, and the
+    // shell has finished within its bound.
+    const onExit = (): void => {
+      clearTimeout(bound)
+      after(EXIT_GRACE_MS, onClose)
+    }
+
+    /** Settles once, letting go of the timers, the listeners and the pipe. */
+    function settle(end: () => void): void {
+      if (settled) return
+      settled = true
+      for (const timer of timers) clearTimeout(timer)
+      child.stdout.off("data", onData)
+      child.off("close", onClose)
+      child.off("exit", onExit)
+      child.stdout.destroy()
+      end()
+    }
+    /** Ends the read before the shell has ended: kills its group, and says why. */
+    function stop(why: string): void {
+      if (settled) return
+      killShellGroup(child.pid, child)
+      settle(() => reject(new Error(why)))
+    }
+    function after(ms: number, run: () => void): NodeJS.Timeout {
+      const timer = setTimeout(() => {
+        timers.delete(timer)
+        run()
+      }, ms)
+      timers.add(timer)
+      return timer
+    }
+
+    child.stdout.on("data", onData)
+    child.on("close", onClose)
+    child.on("exit", onExit)
+    // Kept once settled, so that a later error (a kill that failed) is
+    // dropped rather than thrown.
     child.on("error", (error) => {
       settle(() => reject(new Error(`Couldn't run ${shell}: ${error.message}`, { cause: error })))
     })
-    child.on("close", () => settle(() => resolve(stdout)))
-    // Something an rc file started in the background (an ssh-agent, say) can
-    // hold stdout open after the shell exits, which would hold off "close".
-    // Everything the shell printed has arrived soon after it exits.
-    child.on("exit", () => {
-      timers.push(setTimeout(() => settle(() => resolve(stdout)), EXIT_GRACE_MS))
-    })
+    const bound = after(timeoutMs, () =>
+      stop(`${shell} didn't finish within ${timeoutMs / 1000} seconds.`),
+    )
   })
 }
 

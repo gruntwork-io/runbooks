@@ -258,12 +258,14 @@ app.on("second-instance", (_event, argv, workingDirectory) => {
 })
 
 // A desktop launch's scripts get the login shell profile's variables and
-// PATH: merged into process.env before anything below reads it.
-populateShellEnv({
-  platform: process.platform,
-  env: process.env,
-  log: (line) => console.warn(line),
-})
+// PATH: merged into process.env before anything below reads it. Not in a
+// second instance, which only hands its runbook to the first and quits.
+if (firstInstance)
+  populateShellEnv({
+    platform: process.platform,
+    env: process.env,
+    log: (line) => console.warn(line),
+  })
 /** The login shell's PATH, read again each time the window comes to the front. */
 const livePath = makeLivePath({
   platform: process.platform,

@@ -81,13 +81,77 @@ async function rejection(promise: Promise<unknown>): Promise<Error> {
   throw new Error("It did not reject.")
 }
 
+/** Waits until `holds`, or fails after two seconds. */
+const until = async (holds: () => boolean) => {
+  for (let i = 0; i < 200 && !holds(); i++) await Bun.sleep(10)
+  if (!holds()) throw new Error("It did not happen within two seconds.")
+}
+
 let tmpDir = ""
+/** Where a stuck shell writes its pid and its child's (`stuck`). */
+let pidsFile = ""
 beforeEach(() => {
   tmpDir = fs.realpathSync(fs.mkdtempSync(nodePath.join(os.tmpdir(), "runbooks-shell-env-")))
+  pidsFile = nodePath.join(tmpDir, "pids")
 })
 afterEach(() => {
+  // A test that failed may leave a stuck shell's group: it goes too.
+  const [shellPid, childPid] = stuckPids()
+  for (const target of [shellPid === undefined ? undefined : -shellPid, childPid])
+    if (target !== undefined)
+      try {
+        process.kill(target, "SIGKILL")
+      } catch {
+        /* gone already */
+      }
   fs.rmSync(tmpDir, { recursive: true, force: true })
 })
+
+/**
+ * Profile lines that hang like an interactive shell's: SIGTERM ignored, as
+ * `-i` makes bash and zsh do, and so by the children too, a child in the
+ * background, the shell's pid and that child's written to `pidsFile`, then
+ * a wait longer than any test's.
+ */
+const stuck = (): string[] => [
+  "trap '' TERM",
+  "sleep 30 &",
+  `echo "$$ $!" > '${pidsFile}'`,
+  "sleep 30",
+]
+
+/** The stuck shell's pid and its child's, once it has written them. */
+function stuckPids(): number[] {
+  if (pidsFile === "" || !fs.existsSync(pidsFile)) return []
+  return fs.readFileSync(pidsFile, "utf8").trim().split(" ").map(Number)
+}
+
+/** Whether `pid`, or the process group `-pid` names, is gone. */
+function gone(pid: number): boolean {
+  try {
+    process.kill(pid, 0)
+    return false
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code === "ESRCH"
+  }
+}
+
+/**
+ * Whether no process of the stuck shell's group is alive: the shell, its
+ * child, and the group (which `detached` gives the shell's pid), checked by
+ * pid. False until the shell has written them.
+ */
+function stuckGroupGone(): boolean {
+  const [shellPid, childPid] = stuckPids()
+  if (shellPid === undefined || childPid === undefined) return false
+  return gone(shellPid) && gone(childPid) && gone(-shellPid)
+}
+
+/** How much later than its bound a stopped read may return, on a busy machine. */
+const MARGIN_MS = 2_000
+
+/** Lines that print `bytes` bytes, as a profile that prints without end does. */
+const loud = (bytes: number): string => `head -c ${bytes} /dev/zero | tr '\\0' x`
 
 /** A stand-in for the user's $SHELL: runs `rcLines`, as an rc file would, then the capture script ("$2", after -ilc). */
 function fakeShell(rcLines: string[]): string {
@@ -131,6 +195,37 @@ describe.skipIf(process.platform === "win32")("populateShellEnv", () => {
     ])
   })
 
+  it("kills, at its bound, a login shell that ignores SIGTERM, and what its profile started", async () => {
+    const logged: string[] = []
+    const env = { PATH: "/usr/bin:/bin", SHELL: fakeShell(stuck()) }
+    const start = Date.now()
+    populateShellEnv({ platform: "linux", env, log: (line) => logged.push(line), timeoutMs: 500 })
+    expect(Date.now() - start).toBeLessThan(500 + MARGIN_MS)
+    expect(logged).toEqual(["shell-env: Login shell's output didn't end within 0.5 seconds"])
+    expect(env).toEqual({ PATH: "/usr/bin:/bin", SHELL: env.SHELL })
+    await until(stuckGroupGone)
+  })
+
+  it("kills a login shell that prints more than its cap, and says what the cap is", async () => {
+    const logged: string[] = []
+    const shell = fakeShell([...stuck().slice(0, 3), loud(5_000), "sleep 30"])
+    const env = { PATH: "/usr/bin:/bin", SHELL: shell }
+    const start = Date.now()
+    populateShellEnv({
+      platform: "linux",
+      env,
+      log: (line) => logged.push(line),
+      timeoutMs: 20_000,
+      outputCapBytes: 1_000,
+    })
+    expect(Date.now() - start).toBeLessThan(MARGIN_MS)
+    expect(logged).toEqual([
+      "shell-env: Login shell printed more than 1000 bytes, the most the capture takes",
+    ])
+    expect(env).toEqual({ PATH: "/usr/bin:/bin", SHELL: shell })
+    await until(stuckGroupGone)
+  })
+
   it("does nothing on Windows, and says why when there is no shell to run", () => {
     const windows = { SHELL: fakeShell(rc), GITLAB_HOST: "gitlab.session" }
     populateShellEnv({ platform: "win32", env: windows, log: () => {} })
@@ -171,6 +266,35 @@ describe.skipIf(process.platform === "win32")("readLoginShellPath", () => {
     expect(Date.now() - start).toBeLessThan(4000)
   })
 
+  it("rejects at its bound, and kills a login shell that ignores SIGTERM and what its profile started", async () => {
+    const shell = fakeShell(stuck())
+    const start = Date.now()
+    const error = await rejection(
+      readLoginShellPath({ platform: "linux", env: { SHELL: shell }, timeoutMs: 500 }),
+    )
+    expect(Date.now() - start).toBeLessThan(500 + MARGIN_MS)
+    expect(error.message).toBe(`${shell} didn't finish within 0.5 seconds.`)
+    await until(stuckGroupGone)
+  }, 10_000)
+
+  it("rejects once the shell prints more than its cap, saying what the cap is, and kills it", async () => {
+    const shell = fakeShell([...stuck().slice(0, 3), loud(5_000), "sleep 30"])
+    const start = Date.now()
+    const error = await rejection(
+      readLoginShellPath({
+        platform: "linux",
+        env: { SHELL: shell },
+        timeoutMs: 20_000,
+        outputCapBytes: 1_000,
+      }),
+    )
+    expect(Date.now() - start).toBeLessThan(MARGIN_MS)
+    expect(error.message).toBe(
+      `${shell} printed more than 1000 bytes, the most a read of PATH takes.`,
+    )
+    await until(stuckGroupGone)
+  }, 10_000)
+
   it("rejects, saying why, when SHELL isn't set or the shell prints no env, and on Windows", async () => {
     expect((await rejection(readLoginShellPath({ platform: "linux", env: {} }))).message).toBe(
       "SHELL isn't set, so there's no login shell to read PATH from.",
@@ -204,12 +328,6 @@ describe("appendPathEntries", () => {
 })
 
 describe("the live PATH", () => {
-  /** Waits until `holds`, or fails after two seconds. */
-  const until = async (holds: () => boolean) => {
-    for (let i = 0; i < 200 && !holds(); i++) await Bun.sleep(10)
-    if (!holds()) throw new Error("It did not happen within two seconds.")
-  }
-
   it("gives runs no PATH until a read adds to it, then the PATH with the new folders on the end", async () => {
     const logged: string[] = []
     const env: NodeJS.ProcessEnv = { PATH: "/usr/bin:/bin", SHELL: "/bin/zsh" }
