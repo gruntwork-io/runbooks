@@ -89,6 +89,7 @@ import {
 import { type FieldValue, type FormSpec, templateText } from "@runbooks/blocks-core/form"
 import {
   type AnyBlock,
+  cosmeticPropsOf,
   markdownPropsOf,
   type Registry,
   resolveNode,
@@ -1243,22 +1244,24 @@ export type RunbookReload = ReloadResult | Exclude<ReloadHeld, { readonly _tag: 
 
 /**
  * What a reload compares of a block to keep it (`DocumentChanged`): its
- * registry block, its own props as its schema encodes them, and its shared
- * props but those only shown. None for a block with errors, or whose props
- * do not encode as JSON: a reload never keeps it.
+ * registry block, its own props as its schema encodes them but those it
+ * declares cosmetic, and its shared props but those only shown. None for a
+ * block with errors, or whose props do not encode as a JSON object: a
+ * reload never keeps it.
  */
 function keepKeyOf(node: BlockNode, registry: Registry): string | undefined {
   if (node.errors.length > 0) return undefined
+  const block = blockOf(node, registry)
+  const cosmetic = new Set(cosmeticPropsOf(block))
   const shared = Object.entries(node.shared)
     .filter(([prop]) => !SHOWN_SHARED_PROPS.has(prop))
     .sort(([a], [b]) => (a < b ? -1 : 1))
-  const encoded = Result.flatMap(
-    Schema.encodeUnknownResult(blockOf(node, registry).props)(node.props),
-    (props) => Schema.decodeUnknownResult(Schema.Json)(props),
+  const encoded = Result.flatMap(Schema.encodeUnknownResult(block.props)(node.props), (props) =>
+    Schema.decodeUnknownResult(Schema.Record(Schema.String, Schema.Json))(props),
   )
-  return Result.isSuccess(encoded)
-    ? JSON.stringify([node.block, encoded.success, shared])
-    : undefined
+  if (Result.isFailure(encoded)) return undefined
+  const own = Object.entries(encoded.success).filter(([prop]) => !cosmetic.has(prop))
+  return JSON.stringify([node.block, own, shared])
 }
 
 // ---------------------------------------------------------------------------

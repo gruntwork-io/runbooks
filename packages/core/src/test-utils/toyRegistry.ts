@@ -152,7 +152,8 @@ const RunProps = Schema.Struct({
  * Task with the process effect: takes `dependsOn`, `envFrom` and `env`, and
  * gives environment to blocks that name it in `envFrom`. Outputs what
  * `outputs` lists. Takes markdown children, as Command does, so a form can
- * nest in it. Shows `doneMessage`, markdown, as Command its `successMessage`.
+ * nest in it. Shows `doneMessage`, markdown, as Command its `successMessage`,
+ * and a reload may change it and keep the run (`cosmetic`).
  */
 const run = defineTask({
   name: "Run",
@@ -169,6 +170,7 @@ const run = defineTask({
   instruction: (p) => [{ kind: "code", language: p.shell ?? "bash", code: p.command ?? "" }],
   plugins: [],
   shown: { props: ["doneMessage"], markdown: ["doneMessage"] },
+  cosmetic: ["doneMessage"],
 })
 
 /** A field as a toy form's YAML writes it: a `Field` whose flags default to off. */
@@ -226,7 +228,8 @@ const form = defineForm({
  * Form like DirPicker: fields from fenced YAML children, and outputs from its
  * `outputs` prop, each naming the field it carries. `outputs={{ PATH: "path" }}`
  * publishes the field `path` as `PATH`. Shows `label`, markdown and never
- * empty, and `levels`.
+ * empty, which a reload may change and keep its Submit (`cosmetic`), and
+ * `levels`.
  */
 const publisher = defineForm({
   name: "Publisher",
@@ -248,6 +251,7 @@ const publisher = defineForm({
   fields: (p) => Effect.succeed(toyFormSpec(p.variables)),
   plugins: [],
   shown: { props: ["label", "levels"], markdown: ["label"] },
+  cosmetic: ["label"],
 })
 
 /**
@@ -391,7 +395,8 @@ const CloudSource = Schema.Union([Schema.Literal("env"), Schema.Struct({ block: 
  * per-method field defaults. Its provider is named "cloud". `keysFrom` names
  * a block directly, a source after the environment. `sources` lists the
  * sources in place of the environment, naming its blocks inside its
- * entries, as AwsAuth's `detectCredentials` does. Shows `note`. Its scope is
+ * entries, as AwsAuth's `detectCredentials` does. Shows `note`, which a
+ * reload may change and keep its login (`cosmetic`). Its scope is
  * AwsAuth's, "aws", so `awsAuthId` may name it.
  */
 const cloudLogin = defineCredential({
@@ -453,6 +458,7 @@ const cloudLogin = defineCredential({
   instruction: (p) =>
     p.region === undefined ? [] : [{ kind: "text", markdown: `Signs in to ${p.region}.` }],
   shown: { props: ["note"] },
+  cosmetic: ["note"],
 })
 
 const gitHubLogin: Alias<typeof GitLoginProps.Type> = {
