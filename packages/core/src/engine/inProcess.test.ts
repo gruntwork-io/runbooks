@@ -750,13 +750,15 @@ describe("the in-process transport", () => {
         expect(
           yield* person.TrustSession({ session: view.session, hash: view.trust.hash }),
         ).toEqual({ _tag: "Trusted" })
-        expect((yield* person.RunBlock(target))._tag).toBe("Started")
+        const started = yield* person.RunBlock(target)
+        if (started._tag !== "Started") throw new Error(`not started: ${started._tag}`)
         const done = yield* person.WaitForBlock({ ...target, timeoutMillis: 5000 })
         expect(done.timedOut).toBe(false)
         expect(done.block.status).toEqual({ _tag: "Done", outcome: "success" })
 
         const page = yield* person.GetBlock({ ...target, logOffset: 1, logLimit: 1 })
         expect(page.log).toEqual({
+          run: started.run,
           offset: 1,
           total: 2,
           lines: [{ stream: "stderr", text: "warn" }],

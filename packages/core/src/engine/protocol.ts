@@ -284,6 +284,12 @@ export type LogLine = typeof LogLine.Type
 
 /** One page of the latest run's log. */
 export const LogPage = Schema.Struct({
+  /**
+   * The run whose log it is, as `RunBlock` started it and `LogLines` names
+   * it: a client that reads a log in pages starts over when it changes, as
+   * a new run starts its log over.
+   */
+  run: RunId,
   offset: LogOffset,
   /** How many lines the run has so far. The next page starts at `offset + lines.length`. */
   total: LogOffset,

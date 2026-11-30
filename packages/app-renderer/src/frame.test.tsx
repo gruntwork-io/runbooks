@@ -1438,6 +1438,7 @@ describe("a task's default view", () => {
             { _tag: "Running" },
             {
               log: {
+                run: "run-1",
                 offset,
                 total,
                 lines: texts.map((line) => ({ stream: "stdout", text: line })),
@@ -1495,7 +1496,12 @@ describe("a task's default view", () => {
                 { _tag: "Done", outcome: "success" },
                 {
                   actions: ["run", "reset"],
-                  log: { offset: 0, total: 1, lines: [{ stream: "stdout", text: "ran" }] },
+                  log: {
+                    run: "run-1",
+                    offset: 0,
+                    total: 1,
+                    lines: [{ stream: "stdout", text: "ran" }],
+                  },
                   ...more,
                 },
               ),

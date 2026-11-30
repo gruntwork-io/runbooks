@@ -421,7 +421,12 @@ describe("engine protocol", () => {
     )
     const view = Schema.decodeUnknownSync(BlockView)
     const base = { block: greet, tag: "Run", class: "task", actions: [], outputs: {} }
-    const page = (text: string) => ({ offset: 0, total: 1, lines: [{ stream: "stderr", text }] })
+    const page = (text: string) => ({
+      run,
+      offset: 0,
+      total: 1,
+      lines: [{ stream: "stderr", text }],
+    })
     expect(view({ ...base, log: page("x".repeat(16_384)) }).log?.lines[0]?.text).toHaveLength(
       16_384,
     )

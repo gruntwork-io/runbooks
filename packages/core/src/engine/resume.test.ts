@@ -571,7 +571,9 @@ describe("resuming a session", () => {
         (_, n) => `line ${n + 600 - MAX_SAVED_LOG_LINES}`,
       ),
     )
+    // A resumed run is a run of its own: its log names it.
     expect(resumed.wide).toEqual({
+      run: expect.any(String),
       offset: 1,
       total: 5,
       lines: ["b", "c", "d", "e"].map((c) => ({ stream: "stdout", text: c.repeat(16_384) })),
