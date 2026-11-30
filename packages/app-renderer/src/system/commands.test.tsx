@@ -1,5 +1,6 @@
 import { afterAll, afterEach, describe, expect, it, spyOn } from "bun:test"
 import { Effect, Exit, Scope } from "effect"
+import type { EngineClient } from "@runbooks/core/protocol"
 import { makeEngineClient } from "../engine.ts"
 import { type FakeMain, fails, fakeMain } from "../fakeMain.ts"
 import type { CommandSource } from "../palette/commands.ts"
@@ -14,7 +15,9 @@ afterAll(uninstall)
 const { App } = await import("../app.tsx")
 const { makeWindowCommands } = await import("../palette/windowCommands.ts")
 const { COMMAND_SOURCES } = await import("../palette/commands.ts")
-const { versionCommands } = await import("./commands.ts")
+const { agentAccessOf } = await import("../agentAccess/control.ts")
+const { pageSources } = await import("../pageSources.ts")
+const { makeDialogOpener } = await import("./customCaDialog.tsx")
 const { cleanup, render, screen, waitFor, within } = await import("@testing-library/react")
 const { userEvent } = await import("@testing-library/user-event")
 
@@ -97,17 +100,17 @@ const runbookMain = (closing?: unknown) => {
   }, STREAMS)
 }
 
-/** The window over `main`, with the page's `sources`, once it shows `heading`. */
+/** The window over `main`, with `sources` of its engine, once it shows `heading`. */
 async function windowOver(
   main: FakeMain,
   heading: string,
-  sources: ReadonlyArray<CommandSource> = COMMAND_SOURCES,
+  sources: (engine: EngineClient) => ReadonlyArray<CommandSource> = () => COMMAND_SOURCES,
 ) {
   const user = userEvent.setup()
   const scope = await Effect.runPromise(Scope.make())
   scopes.push(scope)
   const engine = await Effect.runPromise(Scope.provide(makeEngineClient(main.bridge), scope))
-  render(<App engine={engine} commands={makeWindowCommands(engine, sources)} />)
+  render(<App engine={engine} commands={makeWindowCommands(engine, sources(engine))} />)
   await screen.findByRole("heading", { name: heading })
   return user
 }
@@ -117,7 +120,7 @@ const WELCOME = "Open a runbook to get started."
 /** The window over `main`, with no runbook open, and the palette open over `sources`. */
 async function paletteOver(
   main: FakeMain,
-  sources: ReadonlyArray<CommandSource> = COMMAND_SOURCES,
+  sources: (engine: EngineClient) => ReadonlyArray<CommandSource> = () => COMMAND_SOURCES,
 ) {
   const user = await windowOver(main, WELCOME, sources)
   await user.keyboard("{Control>}k{/Control}")
@@ -199,8 +202,14 @@ describe("the palette's version row", () => {
 
   it("is the app's version, last under Help, which Enter copies, as today's", async () => {
     const written = clipboard()
-    // The page's version, as main.tsx adds it.
-    const user = await paletteOver(welcomeMain(), [...COMMAND_SOURCES, versionCommands("0.31.0")])
+    // The page's sources, with its version.
+    const user = await paletteOver(welcomeMain(), (engine) =>
+      pageSources({
+        customCa: makeDialogOpener(),
+        agentAccess: agentAccessOf(engine),
+        version: "0.31.0",
+      }),
+    )
     expect(groupRows("Help").at(-1)).toBe("Runbooks v0.31.0Copy")
     await user.keyboard("version{Enter}")
     await waitFor(() => expect(palette()).toBeNull())

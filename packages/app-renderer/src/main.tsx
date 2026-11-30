@@ -2,23 +2,21 @@
  * The rebuilt app's window: the React root, over one engine client per
  * page load (`engine.ts`), which lasts as long as the page, and the
  * window's commands (`palette/windowCommands.ts`), which the application
- * menu runs by id. The page's two dialogs of the app's settings, Custom
- * CA Certificate and AI Agent Access, show over the window, and their
- * commands come last, in the order the Header menu lists them, with the
- * palette's version row.
+ * menu runs by id, from the page's sources (`pageSources`). The page's
+ * two dialogs of the app's settings, Custom CA Certificate and AI Agent
+ * Access, show over the window.
  */
 import { Effect, Scope } from "effect"
 import { StrictMode } from "react"
 import { createRoot } from "react-dom/client"
-import { AgentAccess, agentAccessCommands } from "./agentAccess/agentAccess.tsx"
+import { AgentAccess } from "./agentAccess/agentAccess.tsx"
 import { agentAccessOf } from "./agentAccess/control.ts"
 import { App } from "./app.tsx"
 import { makeEngineClient } from "./engine.ts"
-import { COMMAND_SOURCES } from "./palette/commands.ts"
+import { pageSources } from "./pageSources.ts"
 import { makeWindowCommands } from "./palette/windowCommands.ts"
 import { DARK_QUERY, followTheme } from "./system/colorScheme.ts"
-import { versionCommands } from "./system/commands.ts"
-import { CustomCaDialog, customCaCommands, makeDialogOpener } from "./system/customCaDialog.tsx"
+import { CustomCaDialog, makeDialogOpener } from "./system/customCaDialog.tsx"
 
 /** The app's version, which the page is built with (electron.vite.app.config.ts), as main is. */
 declare const __RUNBOOKS_VERSION__: string
@@ -43,12 +41,10 @@ const customCa = makeDialogOpener()
 /** Agent access: the AI Agent Access dialog, and the indicator while access is on. */
 const agentAccess = agentAccessOf(client)
 
-const commands = makeWindowCommands(client, [
-  ...COMMAND_SOURCES,
-  customCaCommands(customCa),
-  agentAccessCommands(agentAccess),
-  versionCommands(__RUNBOOKS_VERSION__),
-])
+const commands = makeWindowCommands(
+  client,
+  pageSources({ customCa, agentAccess, version: __RUNBOOKS_VERSION__ }),
+)
 
 let rendered = false
 /** Renders the window, once. */

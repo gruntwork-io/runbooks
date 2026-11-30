@@ -14,11 +14,11 @@ const uninstall = installDom()
 afterAll(uninstall)
 const { act, cleanup, render, screen, waitFor, within } = await import("@testing-library/react")
 const { userEvent } = await import("@testing-library/user-event")
-const { actionWords, AgentAccess, agentAccessCommands } = await import("./agentAccess.tsx")
+const { actionWords, AgentAccess } = await import("./agentAccess.tsx")
 const { App } = await import("../app.tsx")
-const { COMMAND_SOURCES } = await import("../palette/commands.ts")
+const { pageSources } = await import("../pageSources.ts")
 const { makeWindowCommands } = await import("../palette/windowCommands.ts")
-const { customCaCommands, makeDialogOpener } = await import("../system/customCaDialog.tsx")
+const { makeDialogOpener } = await import("../system/customCaDialog.tsx")
 const { findTextRanges } = await import("../find/matches.ts")
 
 const SETTINGS = {
@@ -401,12 +401,10 @@ describe("the Header menu's AI Agent Access… item", () => {
     scope = opened
     const engine = Effect.runSync(Scope.provide(makeEngineClient(main.bridge), opened))
     const control = agentAccessOf(engine)
-    // The page's sources, as main.tsx makes them.
-    const commands = makeWindowCommands(engine, [
-      ...COMMAND_SOURCES,
-      customCaCommands(makeDialogOpener()),
-      agentAccessCommands(control),
-    ])
+    const commands = makeWindowCommands(
+      engine,
+      pageSources({ customCa: makeDialogOpener(), agentAccess: control, version: "0.31.0" }),
+    )
     render(
       <>
         <App engine={engine} commands={commands} />
