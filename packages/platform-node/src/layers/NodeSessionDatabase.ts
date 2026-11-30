@@ -68,6 +68,10 @@ export const MIGRATIONS = [
   `ALTER TABLE sessions ADD COLUMN name TEXT NOT NULL DEFAULT '';
    UPDATE sessions SET name = id;
    CREATE UNIQUE INDEX sessions_by_name ON sessions (name);`,
+  // The folder a session was last launched from (`SessionRow.launchedFrom`).
+  // One saved before has none: a launch with no folder resumes it.
+  `ALTER TABLE sessions ADD COLUMN launched_from TEXT;
+   CREATE INDEX sessions_by_launch ON sessions (launched_from, used_at);`,
 ]
 
 const SessionRecord = Schema.Struct({
@@ -79,6 +83,7 @@ const SessionRecord = Schema.Struct({
   trusted: Schema.NullOr(Schema.String),
   next_sequence: Schema.Number,
   finished_at: Schema.NullOr(Schema.Number),
+  launched_from: Schema.NullOr(Schema.String),
 })
 
 const EventRecord = Schema.Struct({
@@ -117,6 +122,7 @@ const toSessionRow = (row: unknown): SessionRow => {
     trusted: Option.fromNullOr(record.trusted),
     nextSequence: record.next_sequence,
     finishedAt: Option.fromNullOr(record.finished_at),
+    launchedFrom: Option.fromNullOr(record.launched_from),
   }
 }
 
@@ -328,6 +334,20 @@ export const nodeSessionDatabase = (dataFolder: string): Layer.Layer<SessionData
             ),
           ),
 
+        lastLaunchedFrom: (folder) =>
+          attempt("find the session launched last from a folder", () =>
+            Option.map(
+              Option.fromUndefinedOr(
+                db
+                  .prepare(
+                    "SELECT * FROM sessions WHERE launched_from = ? ORDER BY used_at DESC, rowid DESC LIMIT 1",
+                  )
+                  .get(folder),
+              ),
+              toSessionRow,
+            ),
+          ),
+
         session: (id) =>
           attempt("find a session", () =>
             Option.map(
@@ -347,11 +367,12 @@ export const nodeSessionDatabase = (dataFolder: string): Layer.Layer<SessionData
         putSession: (row) =>
           attempt("save a session", () =>
             run(
-              `INSERT INTO sessions (id, name, runbook, created_at, used_at, trusted, next_sequence, finished_at)
-               VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+              `INSERT INTO sessions (id, name, runbook, created_at, used_at, trusted, next_sequence, finished_at, launched_from)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
                ON CONFLICT (id) DO UPDATE SET name = excluded.name, runbook = excluded.runbook,
                  created_at = excluded.created_at, used_at = excluded.used_at, trusted = excluded.trusted,
-                 next_sequence = excluded.next_sequence, finished_at = excluded.finished_at`,
+                 next_sequence = excluded.next_sequence, finished_at = excluded.finished_at,
+                 launched_from = excluded.launched_from`,
               row.id,
               row.name,
               row.runbook,
@@ -360,6 +381,7 @@ export const nodeSessionDatabase = (dataFolder: string): Layer.Layer<SessionData
               Option.getOrNull(row.trusted),
               row.nextSequence,
               Option.getOrNull(row.finishedAt),
+              Option.getOrNull(row.launchedFrom),
             ),
           ),
 

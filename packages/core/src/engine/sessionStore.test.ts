@@ -223,6 +223,7 @@ describe("saving a session", () => {
         trusted: Option.none(),
         nextSequence: 7 + SEQUENCE_RESERVE,
         finishedAt: Option.none(),
+        launchedFrom: Option.none(),
       },
     ])
     expect(database.sessions()).toEqual([
@@ -235,6 +236,7 @@ describe("saving a session", () => {
         trusted: Option.some(hashOf("d")),
         nextSequence: 12,
         finishedAt: Option.none(),
+        launchedFrom: Option.none(),
       },
     ])
     expect(
@@ -367,7 +369,7 @@ describe("a session's name", () => {
 })
 
 describe("the saved sessions", () => {
-  const keepAs = (n: number, runbook = RUNBOOK) =>
+  const keepAs = (n: number, runbook = RUNBOOK, launchedFrom?: string) =>
     Effect.flatMap(SessionStore, (store) =>
       store.keep({
         id: idOf(n),
@@ -376,8 +378,63 @@ describe("the saved sessions", () => {
         runbookHash: hashOf("a"),
         createdAt: n,
         firstSequence: 0,
+        ...(launchedFrom === undefined ? {} : { launchedFrom: Option.some(launchedFrom) }),
       }),
     )
+
+  it("finds the session a launch resumes: the latest launched from its folder, or the latest of all with none", async () => {
+    const database = memorySessionDatabase()
+    const { result } = await withStore(
+      Effect.gen(function* () {
+        const store = yield* SessionStore
+        const idOfRow = Option.map(({ id }: { readonly id: SessionId }) => id)
+        const ask = (folder?: string) =>
+          Effect.map(store.lastLaunched(Option.fromUndefinedOr(folder)), idOfRow)
+        const empty = yield* ask()
+        yield* TestClock.setTime(1_000)
+        yield* keepAs(1, RUNBOOK, "/work/infra")
+        yield* TestClock.setTime(2_000)
+        yield* keepAs(2, "/rb/other.mdx", "/work/infra")
+        yield* TestClock.setTime(3_000)
+        yield* keepAs(3, RUNBOOK, "/work/app")
+        yield* TestClock.setTime(4_000)
+        // Launched from no folder: the most recent of all.
+        yield* keepAs(4)
+        const found = {
+          empty,
+          infra: yield* ask("/work/infra"),
+          app: yield* ask("/work/app"),
+          nowhere: yield* ask("/work"),
+          latest: yield* ask(),
+          read: Option.map(yield* store.saved(idOf(2)), ({ launchedFrom }) => launchedFrom),
+        }
+        // A row the engine did not make is none to resume.
+        yield* store.keep({
+          id: sessionId("../elsewhere"),
+          name: "elsewhere",
+          runbook: RUNBOOK,
+          runbookHash: hashOf("a"),
+          createdAt: 0,
+          firstSequence: 0,
+          launchedFrom: Option.some("/work/odd"),
+        })
+        return { ...found, odd: yield* ask("/work/odd") }
+      }),
+      { database },
+    )
+    expect(result).toEqual({
+      empty: Option.none(),
+      infra: Option.some(idOf(2)),
+      app: Option.some(idOf(3)),
+      nowhere: Option.none(),
+      latest: Option.some(idOf(4)),
+      read: Option.some(Option.some("/work/infra")),
+      odd: Option.none(),
+    })
+    expect(
+      database.sessions().map(({ launchedFrom }) => Option.getOrUndefined(launchedFrom)),
+    ).toEqual(["/work/infra", "/work/infra", "/work/app", undefined, "/work/odd"])
+  })
 
   it("lists every runbook's, the most recently used first, up to a limit, saying whether there are more", async () => {
     const database = memorySessionDatabase()
@@ -682,6 +739,7 @@ describe("the generated files a person reviewed, saved", () => {
       createdAt: 0,
       usedAt: 0,
       finishedAt: Option.none(),
+      launchedFrom: Option.none(),
       trusted: Option.none(),
       nextSequence: 0,
       events,
@@ -949,6 +1007,7 @@ const savedSession = (
   trusted,
   nextSequence: 0,
   finishedAt: Option.none(),
+  launchedFrom: Option.none(),
   events,
 })
 
