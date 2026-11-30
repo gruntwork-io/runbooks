@@ -89,7 +89,12 @@ export const FieldValue: Schema.Codec<FieldValue> = Schema.declare(
   { expected: `a value nested at most ${MAX_VALUE_DEPTH} levels deep` },
 ).pipe(Schema.decodeTo(Shape))
 
-/** A field's choices come from another block's output, read when the form is drawn. */
+/**
+ * A field's choices from another block's output: an enum's options, or a
+ * list's items. The output is a JSON array, each entry a string or a
+ * `{ value, label }`. The field waits for the block to run, and its value
+ * must then be among them.
+ */
 export const OptionsSource = Schema.Struct({
   block: Schema.String,
   output: Schema.String,
@@ -100,6 +105,16 @@ export const Field = Schema.Struct({
   name: Schema.NonEmptyString,
   type: FieldType,
   description: Schema.String,
+  /**
+   * What the field starts with, and what its Reset puts back. One that
+   * holds `{{ }}` is linked: it reads the form's other fields by name
+   * (`{{ .Name }}`, or `{{ .inputs.Name }}`), those of the forms the block
+   * reads (`inputsId`), and other blocks' outputs
+   * (`{{ .outputs.<block>.<key> }}`), with today's conditionals (`if`,
+   * `else if`, `else` and `end`, with `eq` and `ne`). A list's items, and a
+   * map's keys and values, may each be linked. While the field holds its
+   * default as written, it gives what the default comes to now.
+   */
   default: Schema.optionalKey(FieldValue),
   required: Schema.Boolean,
   /** An enum's choices, or a list's suggested items. */

@@ -221,6 +221,11 @@ export const FieldView = Schema.Struct({
   description: TreeNode,
   required: Schema.Boolean,
   sensitive: Schema.Boolean,
+  /**
+   * An enum's choices, or a list's suggested items: as the runbook lists
+   * them, or, for a field whose options come from an output
+   * (`Field.optionsFrom`), the output's once its block has run.
+   */
   options: Schema.optionalKey(Schema.Array(Schema.String)),
   optionLabels: Field.fields.optionLabels,
   /** The section the window groups the field in. */
@@ -231,7 +236,11 @@ export const FieldView = Schema.Struct({
   schemaInstanceLabel: Field.fields.schemaInstanceLabel,
   /** A string the window draws as a box of several lines (`Field.multiline`). */
   multiline: Field.fields.multiline,
-  /** Absent while the field is empty: an optional int left blank has no value, not `""`. */
+  /**
+   * Absent while the field is empty: an optional int left blank has no
+   * value, not `""`. A field that holds its linked default (`Field.default`)
+   * holds it as written: `resolvedValue` is what it comes to.
+   */
   value: Schema.optionalKey(Visible(FieldValue)),
   /** The runbook's default. Left out for a sensitive field. */
   default: Schema.optionalKey(FieldValue),
@@ -250,9 +259,17 @@ export const FieldView = Schema.Struct({
   validations: Schema.Array(Validation),
   /** An agent set or confirmed it. A default nobody looked at is unreviewed. */
   reviewed: Schema.Boolean,
-  /** For a value that reads other values: what it comes to now. */
+  /**
+   * What a field that holds its linked default comes to now, as the form's
+   * readers get it. Absent while it comes to nothing yet (`unresolved`), or
+   * cannot (`error`), and for a field that holds another value.
+   */
   resolvedValue: Schema.optionalKey(Visible(FieldValue)),
-  /** References in the value that cannot be resolved yet, and why. */
+  /**
+   * What the field waits for, one message for each block: its linked
+   * default, or its options, read an output of a block that has not run.
+   * While a field waits, the form's readers wait for the form.
+   */
   unresolved: Schema.Array(Schema.String),
 })
 export type FieldView = typeof FieldView.Type
