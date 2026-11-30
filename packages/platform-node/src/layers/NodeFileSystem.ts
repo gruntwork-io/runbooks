@@ -77,6 +77,78 @@ export async function readUpTo(filePath: string, maxBytes: number): Promise<File
   }
 }
 
+/** How a walk reads a folder: node:fs's promises, or a test's stand-in. */
+export interface WalkReader {
+  readonly readdir: (
+    dir: string,
+    options: { readonly withFileTypes: true },
+  ) => Promise<ReadonlyArray<{ readonly name: string; isFile(): boolean; isDirectory(): boolean }>>
+  readonly lstat: (at: string) => Promise<{ readonly size: number }>
+}
+
+/**
+ * The file system's `walk`, reading through `reader`. An entry removed while
+ * the walk goes (a script's temporary file) is skipped: a file or folder
+ * gone between its folder's read and its lstat, and a folder gone between
+ * its lstat and its own read. `dir` not there, and any other error, fail it.
+ */
+export const walkFolder = (
+  dir: string,
+  reader: WalkReader = fs,
+): Stream.Stream<WalkEntry, FileReadError> =>
+  // The walk runs in a fiber of the stream's own, so entries are pulled
+  // while it is still going. It holds up to WALK_BUFFER entries for the
+  // reader, and each offer past that waits for the reader to take some.
+  Stream.callback<WalkEntry, FileReadError>(
+    (queue) => {
+      const read = <A>(evaluate: () => Promise<A>) =>
+        Effect.tryPromise({
+          try: evaluate,
+          catch: (cause) => new FileReadError({ path: dir, cause }),
+        })
+      /** What `evaluate` reads, or none when it has gone. */
+      const readIfThere = <A>(evaluate: () => Promise<A>) =>
+        read(evaluate).pipe(
+          Effect.map(Option.some),
+          Effect.catchIf(
+            ({ cause }) => Predicate.hasProperty(cause, "code") && cause.code === "ENOENT",
+            () => Effect.succeedNone,
+          ),
+        )
+      const walkDir = (
+        currentDir: string,
+        entries: Awaited<ReturnType<WalkReader["readdir"]>>,
+      ): Effect.Effect<void, FileReadError> =>
+        Effect.gen(function* () {
+          for (const entry of entries) {
+            const fullPath = path.join(currentDir, entry.name)
+            // lstat, not stat: entries are classified by their Dirent (so
+            // symlinks are neither files nor directories here), and following a
+            // dangling or looping link would fail the whole walk.
+            const stat = yield* readIfThere(() => reader.lstat(fullPath))
+            if (Option.isNone(stat)) continue
+            yield* Queue.offer(queue, {
+              path: fullPath,
+              relativePath: path.relative(dir, fullPath),
+              isFile: entry.isFile(),
+              isDirectory: entry.isDirectory(),
+              size: stat.value.size,
+            })
+            if (!entry.isDirectory()) continue
+            const inside = yield* readIfThere(() =>
+              reader.readdir(fullPath, { withFileTypes: true }),
+            )
+            if (Option.isSome(inside)) yield* walkDir(fullPath, inside.value)
+          }
+        })
+      return read(() => reader.readdir(dir, { withFileTypes: true })).pipe(
+        Effect.flatMap((entries) => walkDir(dir, entries)),
+        Effect.andThen(Queue.end(queue)),
+      )
+    },
+    { bufferSize: WALK_BUFFER, strategy: "suspend" },
+  )
+
 const impl: FileSystemShape = {
   readFile: (filePath: string) =>
     Effect.tryPromise({
@@ -213,40 +285,7 @@ const impl: FileSystemShape = {
   isContainedInReal: (filePath: string, container: string) =>
     Effect.promise(() => isContainedInReal(filePath, container)),
 
-  walk: (dir: string) =>
-    // The walk runs in a fiber of the stream's own, so entries are pulled
-    // while it is still going. It holds up to WALK_BUFFER entries for the
-    // reader, and each offer past that waits for the reader to take some.
-    Stream.callback<WalkEntry, FileReadError>(
-      (queue) => {
-        const read = <A>(evaluate: () => Promise<A>) =>
-          Effect.tryPromise({
-            try: evaluate,
-            catch: (cause) => new FileReadError({ path: dir, cause }),
-          })
-        const walkDir = (currentDir: string): Effect.Effect<void, FileReadError> =>
-          Effect.gen(function* () {
-            const entries = yield* read(() => fs.readdir(currentDir, { withFileTypes: true }))
-            for (const entry of entries) {
-              const fullPath = path.join(currentDir, entry.name)
-              // lstat, not stat: entries are classified by their Dirent (so
-              // symlinks are neither files nor directories here), and following a
-              // dangling or looping link would fail the whole walk.
-              const stat = yield* read(() => fs.lstat(fullPath))
-              yield* Queue.offer(queue, {
-                path: fullPath,
-                relativePath: path.relative(dir, fullPath),
-                isFile: entry.isFile(),
-                isDirectory: entry.isDirectory(),
-                size: stat.size,
-              })
-              if (entry.isDirectory()) yield* walkDir(fullPath)
-            }
-          })
-        return Effect.andThen(walkDir(dir), Queue.end(queue))
-      },
-      { bufferSize: WALK_BUFFER, strategy: "suspend" },
-    ),
+  walk: (dir: string) => walkFolder(dir),
 
   watch: (paths: string[], options?: WatchOptions) =>
     Stream.callback<WatchEvent, FileWatchError | FileWatchLimitError>((queue) =>

@@ -1,11 +1,18 @@
 import { afterEach, beforeEach, describe, expect, it } from "bun:test"
 import * as nodeFs from "node:fs"
+import * as fsPromises from "node:fs/promises"
 import * as os from "node:os"
 import * as nodePath from "node:path"
 import { Effect, Option, Predicate, Result, Stream } from "effect"
 import { FileSystem, type FileSystemShape } from "@runbooks/core/services/FileSystem"
 import { fileSystemContract } from "@runbooks/core/test-utils/fileSystemContract"
-import { NodeFileSystemLive, WALK_BUFFER, watchErrorOf } from "./NodeFileSystem.ts"
+import {
+  NodeFileSystemLive,
+  WALK_BUFFER,
+  type WalkReader,
+  walkFolder,
+  watchErrorOf,
+} from "./NodeFileSystem.ts"
 
 let root = ""
 
@@ -200,6 +207,47 @@ describe("walk", () => {
       Effect.result(Stream.runCollect(fs.walk(nodePath.join(root, "none")))),
     )
     expect(Result.isFailure(walked) && walked.failure._tag).toBe("FileReadError")
+  })
+
+  // runbooks-reviewer on #634: a file removed between readdir and lstat
+  // failed the whole walk. The reader removes it at that point.
+  it("skips a file removed after its folder was read, and a folder removed before its own read", async () => {
+    nodeFs.mkdirSync(nodePath.join(root, "gone-folder", "inner"), { recursive: true })
+    nodeFs.writeFileSync(nodePath.join(root, "gone-folder", "inner", "f.txt"), "1")
+    nodeFs.writeFileSync(nodePath.join(root, "gone.txt"), "12")
+    nodeFs.writeFileSync(nodePath.join(root, "kept.txt"), "123")
+    const reader: WalkReader = {
+      readdir: fsPromises.readdir,
+      lstat: async (at) => {
+        if (at.endsWith("gone.txt")) nodeFs.rmSync(at)
+        const stat = await fsPromises.lstat(at)
+        if (at.endsWith("gone-folder")) nodeFs.rmSync(at, { recursive: true })
+        return stat
+      },
+    }
+    const entries = await Effect.runPromise(Stream.runCollect(walkFolder(root, reader)))
+    expect(entries.map((e) => `${e.relativePath} ${e.size}`).sort()).toEqual([
+      expect.stringMatching(/^gone-folder \d+$/u),
+      "kept.txt 3",
+    ])
+  })
+
+  it("fails on any other error: a file it may not lstat, a folder it may not read", async () => {
+    nodeFs.mkdirSync(nodePath.join(root, "sub"))
+    nodeFs.writeFileSync(nodePath.join(root, "sub", "f.txt"), "1")
+    const denied = (at: string) =>
+      Promise.reject(Object.assign(new Error(`EACCES: ${at}`), { code: "EACCES" }))
+    const walks = [
+      walkFolder(root, { readdir: fsPromises.readdir, lstat: denied }),
+      walkFolder(root, {
+        readdir: (dir, options) => (dir === root ? fsPromises.readdir(dir, options) : denied(dir)),
+        lstat: fsPromises.lstat,
+      }),
+    ]
+    for (const walk of walks) {
+      const walked = await Effect.runPromise(Effect.result(Stream.runCollect(walk)))
+      expect(Result.isFailure(walked) && walked.failure._tag).toBe("FileReadError")
+    }
   })
 
   it("reads no more than its buffer ahead of a reader that waits", async () => {
