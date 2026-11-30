@@ -140,6 +140,40 @@ function resolveHead(spawner: ProcessSpawnerShape, repoPath: string) {
 const SHOW_CONCURRENCY = 8
 
 /**
+ * The most characters of paths one `git diff` names, separators counted:
+ * Windows caps a command line at 32,767 characters, and the rest of it is
+ * git's own options. More paths than that go in more than one diff.
+ */
+export const DIFF_PATHS_CHARS = 16_384
+
+/** `paths` in runs that each name at most DIFF_PATHS_CHARS, a path longer than that in a run alone. */
+export function pathRuns(paths: ReadonlyArray<string>): string[][] {
+  const runs: string[][] = []
+  let chars = DIFF_PATHS_CHARS
+  for (const at of paths) {
+    if (chars + at.length + 1 > DIFF_PATHS_CHARS) {
+      runs.push([])
+      chars = 0
+    }
+    runs.at(-1)!.push(at)
+    chars += at.length + 1
+  }
+  return runs
+}
+
+/**
+ * git reads each pathspec as the path it names, whatever the user's own
+ * environment sets: no glob, no magic such as `:(glob)`, no case folding.
+ * git refuses the literal setting alongside any other, so each is set off.
+ */
+const LITERAL_PATHSPECS = {
+  GIT_LITERAL_PATHSPECS: "1",
+  GIT_GLOB_PATHSPECS: "0",
+  GIT_NOGLOB_PATHSPECS: "0",
+  GIT_ICASE_PATHSPECS: "0",
+} as const
+
+/**
  * Whether the checkout is a sparse checkout (`git sparse-checkout init` sets
  * core.sparseCheckout). An unset key, or a failure to read it, counts as not.
  */
@@ -577,7 +611,7 @@ function makeGitClient(spawner: ProcessSpawnerShape): GitClientShape {
         return { branch, refType, remoteUrl, commitSha } satisfies GitInfo
       }),
 
-    diff: (repoPath: string, filePath?: string) =>
+    diff: (repoPath: string, paths?: ReadonlyArray<string>) =>
       Effect.gen(function* () {
         // Diff the worktree against HEAD, the same base originalContent comes
         // from, so staged changes get real counts too (plain `git diff` is
@@ -587,8 +621,9 @@ function makeGitClient(spawner: ProcessSpawnerShape): GitClientShape {
         // compare against, so fall back to worktree vs index.
         const head = yield* resolveHead(spawner, repoPath)
 
-        // One diff for every path. -z keeps paths verbatim; --no-renames keeps
-        // one path per record, matching `status`. --raw adds each path's
+        // One diff for every path, or for the paths asked for, a diff for each
+        // run of them (`pathRuns`), each path literal. -z keeps paths
+        // verbatim; --no-renames keeps one path per record, matching `status`. --raw adds each path's
         // status letter, so paths added relative to HEAD skip the `git show`
         // below instead of spawning one that is certain to fail.
         // --no-ext-diff and --no-textconv: no external diff, diff driver or
@@ -605,8 +640,15 @@ function makeGitClient(spawner: ProcessSpawnerShape): GitClientShape {
         ]
         if (head) diffArgs.push(head)
         diffArgs.push("--")
-        if (filePath) diffArgs.push(filePath)
-        const fields = nulFields(yield* runGit(spawner, diffArgs, repoPath))
+        // The repository's environment, read once (`repoEnv` runs git to read
+        // its config) for the diff and every `git show` below.
+        const env = yield* repoEnv(spawner, repoPath)
+        const diffEnv = paths === undefined ? env : { ...env, ...LITERAL_PATHSPECS }
+        const outputs = yield* Effect.forEach(paths === undefined ? [[]] : pathRuns(paths), (run) =>
+          runGit(spawner, [...diffArgs, ...run], repoPath, undefined, diffEnv),
+        )
+        const fields = outputs.flatMap(nulFields)
+        const asked = paths === undefined ? undefined : new Set(paths)
 
         const addedPaths = new Set<string>()
         const stats: { addStr: string; delStr: string; diffPath: string }[] = []
@@ -627,6 +669,8 @@ function makeGitClient(spawner: ProcessSpawnerShape): GitClientShape {
           if (!match) continue
           // All three capture groups are required.
           const [, addStr, delStr, diffPath] = match
+          // A literal path names a folder's files too: only those asked for.
+          if (asked !== undefined && !asked.has(diffPath!)) continue
           stats.push({ addStr: addStr!, delStr: delStr!, diffPath: diffPath! })
         }
 
@@ -651,6 +695,8 @@ function makeGitClient(spawner: ProcessSpawnerShape): GitClientShape {
                       spawner,
                       ["show", "--no-textconv", `${head}:${diffPath}`],
                       repoPath,
+                      undefined,
+                      env,
                     ).pipe(
                       Effect.map((lines): string | undefined => lines.join("\n")),
                       Effect.orElseSucceed(() => undefined),

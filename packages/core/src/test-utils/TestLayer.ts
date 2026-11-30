@@ -162,7 +162,7 @@ const makeStubGitClient = (overrides: Partial<GitClientShape> = {}): GitClientSh
     Effect.fail(
       new GitError({ command: "info", stderr: notConfigured("GitClient", "getInfo"), exitCode: 1 }),
     ),
-  diff: (_repoPath, _filePath) =>
+  diff: (_repoPath, _paths) =>
     Effect.fail(
       new GitError({ command: "diff", stderr: notConfigured("GitClient", "diff"), exitCode: 1 }),
     ),

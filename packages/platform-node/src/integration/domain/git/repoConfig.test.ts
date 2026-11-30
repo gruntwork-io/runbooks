@@ -423,7 +423,7 @@ describe("a checkout's own git config and hooks (real git)", () => {
 
     // Each diff GitClient reads: every path, one path, and a.txt's contents at HEAD.
     const every = await run((git) => git.diff(repo))
-    const one = await run((git) => git.diff(repo, "a.txt"))
+    const one = await run((git) => git.diff(repo, ["a.txt"]))
     expect(fs.readdirSync(marks)).toEqual([])
     if (every._tag !== "Success" || one._tag !== "Success") throw new Error("no diff")
     expect(every.success.map(({ path: file, originalContent }) => [file, originalContent])).toEqual(

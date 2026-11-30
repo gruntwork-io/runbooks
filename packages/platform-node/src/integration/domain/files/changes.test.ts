@@ -5,7 +5,8 @@ import * as os from "node:os"
 import * as nodePath from "node:path"
 import { Effect, Layer, Schema } from "effect"
 import { readRepositoryChanges } from "@runbooks/core/domain/files/changes"
-import { RepositoryChanges } from "@runbooks/core/protocol"
+import { LIMITS, RepositoryChanges } from "@runbooks/core/protocol"
+import { ProcessSpawner, type SpawnOptions } from "@runbooks/core/services/ProcessSpawner"
 import { ChildProcessSpawnerLive } from "../../../layers/ChildProcessSpawner.ts"
 import { GitCliClientLive } from "../../../layers/GitCliClient.ts"
 import { NodeFileSystemLive } from "../../../layers/NodeFileSystem.ts"
@@ -59,10 +60,31 @@ afterEach(() => {
   nodeFs.rmSync(root, { recursive: true, force: true })
 })
 
+/** The arguments of each git the read runs. */
+const spawned: Array<ReadonlyArray<string>> = []
+
 /** The repository's changes, read with real git and the real filesystem. */
 const reading = Effect.suspend(() => readRepositoryChanges(at("repo"))).pipe(
   Effect.provide(
-    Layer.merge(NodeFileSystemLive, GitCliClientLive.pipe(Layer.provide(ChildProcessSpawnerLive))),
+    Layer.merge(
+      NodeFileSystemLive,
+      GitCliClientLive.pipe(
+        Layer.provide(
+          Layer.effect(
+            ProcessSpawner,
+            Effect.gen(function* () {
+              const inner = yield* ProcessSpawner
+              return {
+                spawn: (command: string, args: string[], options?: SpawnOptions) => {
+                  if (command === "git") spawned.push(args)
+                  return inner.spawn(command, args, options)
+                },
+              }
+            }),
+          ).pipe(Layer.provide(ChildProcessSpawnerLive)),
+        ),
+      ),
+    ),
   ),
 )
 const read = () => Effect.runPromise(reading)
@@ -119,6 +141,27 @@ describe("reading a repository's changed files with real git", () => {
     expect(JSON.stringify(changes)).not.toContain("secret")
     expect(Schema.decodeUnknownSync(RepositoryChanges)(changes)).toEqual(changes)
   })
+
+  it("reads the committed version of the files it lists only, past its bound, in one diff", async () => {
+    const count = LIMITS.maxRepositoryChanges + 20
+    const paths = Array.from({ length: count }, (_, i) => `f${String(i).padStart(3, "0")}.txt`)
+    for (const path of paths) nodeFs.writeFileSync(at("repo", path), "before\n")
+    git("add", ".")
+    git("commit", "-q", "-m", "many")
+    for (const path of paths) nodeFs.writeFileSync(at("repo", path), "after\n")
+    spawned.length = 0
+    const changes = await read()
+    expect(changes.total).toBe(count)
+    expect(changes.files.map(({ path, diff }) => [path, diff._tag])).toEqual(
+      paths.slice(0, LIMITS.maxRepositoryChanges).map((path) => [path, "Lines"]),
+    )
+    const shows = spawned.filter((args) => args.includes("show"))
+    expect(shows).toHaveLength(LIMITS.maxRepositoryChanges)
+    expect(shows.some((args) => args.some((arg) => arg.endsWith(`:${paths.at(-1)}`)))).toBe(false)
+    expect(spawned.filter((args) => args.includes("diff"))).toHaveLength(1)
+    // Each show is one git: the repository's config is read once for them all.
+    expect(spawned.length).toBeLessThan(LIMITS.maxRepositoryChanges + 20)
+  }, 120_000)
 
   it("is empty for a repository with nothing changed", async () => {
     expect(await read()).toEqual({ folder: at("repo"), files: [], total: 0 })
