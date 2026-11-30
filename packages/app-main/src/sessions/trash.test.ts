@@ -47,6 +47,34 @@ describe("the app's trash", () => {
     expect(given).toEqual([])
   })
 
+  it("trashes a session folder that is a link to nothing, the link itself, not as a folder that is not there", async () => {
+    const folder = path.join(root, "dirs", "0199a5c2-7e3b-7c4d-9a1f-3b2c4d5e6f70")
+    fs.mkdirSync(path.dirname(folder), { recursive: true })
+    fs.symlinkSync(path.join(root, "nowhere"), folder)
+    const given: string[] = []
+    const moved = await move(
+      appTrash(async (item) => void given.push(item), undefined),
+      folder,
+    )
+    expect(moved._tag).toBe("Success")
+    expect(given).toEqual([folder])
+    // Into the test folder, the link goes, still a link to nothing.
+    const testFolder = path.join(root, "trash")
+    fs.mkdirSync(testFolder)
+    expect(
+      (
+        await move(
+          appTrash(async () => {}, testFolder),
+          folder,
+        )
+      )._tag,
+    ).toBe("Success")
+    expect(() => fs.lstatSync(folder)).toThrow()
+    const taken = path.join(testFolder, path.basename(folder))
+    expect(fs.lstatSync(taken).isSymbolicLink()).toBe(true)
+    expect(fs.readlinkSync(taken)).toBe(path.join(root, "nowhere"))
+  })
+
   it("fails with why when the trash refuses the folder", async () => {
     const folder = sessionFolder()
     const moved = await move(
