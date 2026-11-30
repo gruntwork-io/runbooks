@@ -210,6 +210,8 @@ export const LIMITS = {
    * was opened.
    */
   maxRepositoryEntries: 1000,
+  /** The saved sessions `ListSavedSessions` gives at most: those used last. */
+  maxSavedSessions: 200,
 } as const
 
 const LogLimit = Schema.Int.check(
@@ -1270,6 +1272,43 @@ export type SetValuesResult = typeof SetValuesResult.Type
 
 export const CancelResult = Schema.Literals(["cancelled", "notRunning"])
 
+/** A session the engine saved, as the Sessions dialog lists it. */
+export const SavedSessionSummary = Schema.Struct({
+  session: SessionId,
+  /** What the person calls it (`SessionSummary.name`). */
+  name: Schema.String,
+  /** Its runbook's path. */
+  path: Schema.String,
+  createdAt: Schema.DateTimeUtc,
+  /** When it was last opened or closed. */
+  usedAt: Schema.DateTimeUtc,
+  /** When a run finished it (`Finished`), if one did. */
+  finishedAt: Schema.optionalKey(Schema.DateTimeUtc),
+  /** Whether it is open now. */
+  open: Schema.Boolean,
+  /** Whether its runbook's file is there: one that is not can't be opened. */
+  runbookFound: Schema.Boolean,
+})
+export type SavedSessionSummary = typeof SavedSessionSummary.Type
+
+export const SavedSessions = Schema.Struct({
+  /** The most recently used first, at most `LIMITS.maxSavedSessions`. */
+  sessions: Schema.Array(SavedSessionSummary),
+  /** Whether more are saved than `sessions` lists. */
+  more: Schema.Boolean,
+})
+export type SavedSessions = typeof SavedSessions.Type
+
+export const DeleteResult = Schema.Union([
+  /** Its saved state is gone, and its folder is in the system's trash. */
+  Schema.TaggedStruct("Deleted", {}),
+  /** It is open, so nothing was deleted: close it, or switch to another, first. */
+  Schema.TaggedStruct("SessionOpen", {}),
+  /** Its folder could not be moved to the trash, as `message` says, so nothing was deleted. */
+  Schema.TaggedStruct("NotTrashed", { message: Schema.String }),
+])
+export type DeleteResult = typeof DeleteResult.Type
+
 export const RenameResult = Schema.Union([
   /** The session is called `name` now, as `SessionRenamed` says. */
   Schema.TaggedStruct("Renamed", { name: Schema.String }),
@@ -1784,6 +1823,52 @@ export class GetDocument extends Rpc.make("GetDocument", {
 export class TrustSession extends Rpc.make("TrustSession", {
   payload: { ...session, hash: ContentHash },
   success: TrustResult,
+  error: Schema.Union([UnknownSession, Forbidden]),
+}) {}
+
+/**
+ * Person only. The sessions the engine saved, open or not, the most
+ * recently used first, at most `LIMITS.maxSavedSessions`.
+ */
+export class ListSavedSessions extends Rpc.make("ListSavedSessions", {
+  success: SavedSessions,
+  error: Forbidden,
+}) {}
+
+/**
+ * Person only. Opens the saved session `session`, as `OpenSession` resumes
+ * one, finished or not, in place of the open session `replacing`, which
+ * closes once it has opened and stays saved, in `replacing`'s watch mode
+ * (`off` with none). A session open already answers its view, and closes
+ * `replacing`. Opening it counts as using it: it is the one its runbook
+ * resumes next, unless it is finished.
+ */
+export class ResumeSession extends Rpc.make("ResumeSession", {
+  payload: { ...session, replacing: Schema.optionalKey(SessionId) },
+  success: OpenResult,
+  error: Schema.Union([UnknownSession, RunbookUnreadable, Forbidden]),
+}) {}
+
+/**
+ * Person only. Starts a new session of the open session's runbook in its
+ * place: its blocks as new, an empty folder, no trust. The session closes
+ * once the new one has opened, in its watch mode, and stays saved, so the
+ * person can switch back to it (`ResumeSession`).
+ */
+export class ResetSession extends Rpc.make("ResetSession", {
+  payload: session,
+  success: OpenResult,
+  error: Schema.Union([UnknownSession, RunbookUnreadable, Forbidden]),
+}) {}
+
+/**
+ * Person only. Deletes a saved session that is not open: its folder goes to
+ * the system's trash, its credential provider state is deleted, and so is
+ * what it saved. A folder that can't be moved keeps the session.
+ */
+export class DeleteSavedSession extends Rpc.make("DeleteSavedSession", {
+  payload: session,
+  success: DeleteResult,
   error: Schema.Union([UnknownSession, Forbidden]),
 }) {}
 
@@ -2641,6 +2726,10 @@ export const EngineProtocol = RpcGroup.make(
   GetDocument,
   TrustSession,
   RenameSession,
+  ListSavedSessions,
+  ResumeSession,
+  ResetSession,
+  DeleteSavedSession,
   Events,
   ReadEvents,
   GetBlock,
@@ -2686,17 +2775,21 @@ export type EngineClient = RpcClient.RpcClient<EngineCommand, RpcClientError.Rpc
 /**
  * The commands only a person sends. An agent's is `Forbidden`, whatever
  * the settings say, and MCP has no tool for it: trusting a session,
- * renaming one, taking files a block names (which keeps its trust),
- * answering an approval, changing a setting, asking the window or main to
- * act or hearing either asked, reading the custom CA file's certificates,
- * and the Files panel's: the generated files and a repository's files,
- * folders and changes, which no read redacts, the repositories it lists,
- * what each has checked out, and which generated files the person
- * reviewed.
+ * renaming one, listing, switching to, starting over and deleting saved
+ * ones, taking files a block names (which keeps its trust), answering an
+ * approval, changing a setting, asking the window or main to act or
+ * hearing either asked, reading the custom CA file's certificates, and the
+ * Files panel's: the generated files and a repository's files, folders and
+ * changes, which no read redacts, the repositories it lists, what each has
+ * checked out, and which generated files the person reviewed.
  */
 export const PERSON_ONLY = [
   "TrustSession",
   "RenameSession",
+  "ListSavedSessions",
+  "ResumeSession",
+  "ResetSession",
+  "DeleteSavedSession",
   "ReloadFiles",
   "GetGeneratedFiles",
   "ReviewGeneratedFiles",

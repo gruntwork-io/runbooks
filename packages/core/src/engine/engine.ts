@@ -66,6 +66,10 @@ import {
   type ReadEvents,
   type ReloadFiles,
   type RenameSession,
+  type ListSavedSessions,
+  type ResumeSession,
+  type ResetSession,
+  type DeleteSavedSession,
   type ResetBlock,
   type ResolveApproval,
   type RunBlock,
@@ -138,6 +142,14 @@ export interface EngineShape {
   readonly trustSession: Command<typeof TrustSession, Caller>
   /** Person only. */
   readonly renameSession: Command<typeof RenameSession, Caller>
+  /** Person only. */
+  readonly listSavedSessions: Command<typeof ListSavedSessions, Caller>
+  /** Person only. */
+  readonly resumeSession: Command<typeof ResumeSession, Caller>
+  /** Person only. */
+  readonly resetSession: Command<typeof ResetSession, Caller>
+  /** Person only. */
+  readonly deleteSavedSession: Command<typeof DeleteSavedSession, Caller>
   readonly events: (
     payload: Rpc.Payload<typeof Events>,
   ) => Stream.Stream<EventEnvelope, UnknownSession | UnknownSequence>
@@ -737,6 +749,22 @@ export class Engine extends Context.Service<Engine, EngineShape>()("@runbooks/co
                 return { _tag: "Renamed", name } as const
               }),
             )
+          }),
+
+          // The saved sessions come in the next commit: none is listed, and none resumes.
+          listSavedSessions: () =>
+            Effect.as(personOnly("ListSavedSessions"), { sessions: [], more: false }),
+          resumeSession: Effect.fn("Engine.resumeSession")(function* ({ session }) {
+            yield* personOnly("ResumeSession")
+            return yield* new UnknownSession({ session })
+          }),
+          resetSession: Effect.fn("Engine.resetSession")(function* ({ session }) {
+            yield* personOnly("ResetSession")
+            return yield* Effect.andThen(lookup(session), new UnknownSession({ session }))
+          }),
+          deleteSavedSession: Effect.fn("Engine.deleteSavedSession")(function* ({ session }) {
+            yield* personOnly("DeleteSavedSession")
+            return yield* new UnknownSession({ session })
           }),
 
           events: ({ session, after }) =>
