@@ -138,6 +138,12 @@ export const findLaunchRunbook = (
 export interface Launch {
   readonly argument: string
   readonly startedIn: string | undefined
+  /**
+   * Opens in place of the runbook the window shows, as File > Open
+   * Runbook… does: once it opens, the session the engine opened last
+   * before it closes. A later launch opens beside it.
+   */
+  readonly inPlace?: boolean
 }
 
 /** How many later launches may wait to open. One past them is refused. */
@@ -251,8 +257,16 @@ const openLaunch = (
       ? yield* resolveRemoteRunbook(launch.argument, clones)
       : yield* findLaunchRunbook(launch.argument, launch.startedIn)
     const client = yield* makeInProcessClient("person")
+    const replaced = launch.inPlace === true ? (yield* client.ListSessions()).at(-1) : undefined
     const result = yield* client.OpenSession({ path: runbook, watch })
-    if (result._tag === "Opened") return true
+    if (result._tag === "Opened") {
+      if (replaced !== undefined)
+        yield* client
+          .CloseSession({ session: replaced.session })
+          // Closed meanwhile: nothing is left to close.
+          .pipe(Effect.catchTag("UnknownSession", () => Effect.void))
+      return true
+    }
     say(`Runbooks could not open ${remote ? shown : runbook}:`)
     for (const error of result.errors) {
       const { file, span } = error.location

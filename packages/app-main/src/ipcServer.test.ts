@@ -825,6 +825,31 @@ describe("a runbook a later launch names", () => {
     ])
   })
 
+  it("opens one in place of the runbook shown, which closes once it opens, as File > Open Runbook… asks", async () => {
+    const one = path.join(folder, "one.mdx")
+    writeFileSync(one, "# One\n")
+    const { sessions, shown } = await serveLater(
+      FIXTURE,
+      [{ argument: one, startedIn: folder, inPlace: true }],
+      (seen) => seen.length === 1,
+    )
+    expect(sessions).toEqual([one])
+    expect(shown).toEqual(["shown"])
+    expect(logged).toEqual([])
+  })
+
+  it("keeps the runbook shown when the one to open in its place does not open", async () => {
+    const refused = path.join(folder, "refused.mdx")
+    writeFileSync(refused, "# Refused\n\n[click](javascript:alert(1))\n")
+    const { sessions, shown } = await serveLater(
+      FIXTURE,
+      [{ argument: refused, startedIn: folder, inPlace: true }],
+      () => logged.length === 2,
+    )
+    expect(sessions).toEqual([path.join(FIXTURE, "runbook.mdx")])
+    expect(shown).toEqual([])
+  })
+
   it("opens one at a time, and main shows each", async () => {
     const one = path.join(folder, "one.mdx")
     const two = path.join(folder, "two.mdx")
