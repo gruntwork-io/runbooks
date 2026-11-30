@@ -31,7 +31,7 @@ const el = (name: string, props: Record<string, unknown>, ...children: TreeNode[
 const SPAN = { start: { line: 3, column: 1 }, end: { line: 5, column: 3 } }
 /** The style every block's frame is drawn with (frame.tsx): above what is around it, in the page's text. */
 const FRAME_STYLE =
-  "position:relative;z-index:1;" +
+  "position:relative;z-index:1;clip-path:inset(0 calc(-1px * infinity) -4px);" +
   "color:var(--fgColor-default);font-family:var(--fontStack-sansSerif);font-size:1rem;" +
   "font-style:normal;font-weight:400;line-height:1.5;overflow-wrap:break-word;" +
   "text-align:start;white-space:normal"
@@ -389,7 +389,10 @@ describe("the walk", () => {
 
   // Review of #1141 at 48d90d29: a holder kept its title, so a
   // <span title="Safe: read only"> put that tooltip over the block's Run.
-  it("keeps none of the author's style or other props on an element that holds a block, as what it holds would take it on", () => {
+  // Review of #1154 at a56c1c6b: a list's start and a cell's colspan draw
+  // nothing over it, so they stay. A rowspan set a block beside the next
+  // row, where an Admonition's unwrapped text ran over it.
+  it("keeps none of the author's style, no title and no rowspan on an element that holds a block, and its other props", () => {
     const shown = html(
       root(
         el(
@@ -427,9 +430,9 @@ describe("the walk", () => {
     expect(shown).toContain('<div style="color:red" title="kept">beside</div>')
     expect(shown).toContain('<span style="overflow:visible"><section class="block"')
     expect(shown).toContain(
-      '<ol style="overflow:visible"><li style="overflow:visible"><section class="block"',
+      '<ol style="overflow:visible" start="3"><li style="overflow:visible"><section class="block"',
     )
-    expect(shown).toContain('<td style="overflow:visible"><section class="block"')
+    expect(shown).toContain('<td style="overflow:visible" colSpan="2"><section class="block"')
     expect(shown).not.toContain("Safe: read only")
     expect(shown).toContain('<ol start="3"><li>no block</li></ol>')
   })

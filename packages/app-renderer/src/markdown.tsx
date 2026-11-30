@@ -10,13 +10,13 @@
  *   `style` object through the CSSOM, which the CSP's `style-src` leaves
  *   alone. A style keeps only the properties `STYLE_PROPERTIES` names, so
  *   it can't move an element over a block or hide one, and an element that
- *   holds a block keeps none of it, nor any other prop, and clips nothing
- *   (`HOLDER_STYLE`). A
- *   `<details>` that holds a block draws open, so it shows the block until
- *   the person closes it. One whose line or click reaches all it holds,
- *   which a block can't undo, is its children when it holds a block
- *   (`AROUND_NO_BLOCK`). A `<br>` or `<hr>` takes no children: any the
- *   author wrote follow it. Any other element is its children.
+ *   holds a block keeps none of it, nor its `title` or a cell's rowspan,
+ *   and clips nothing (`HOLDER_STYLE`). A `<details>` that holds a block
+ *   draws open, so it shows the block until the person closes it. One
+ *   whose line or click reaches all it holds, which a block can't undo, is
+ *   its children when it holds a block (`AROUND_NO_BLOCK`). A `<br>` or
+ *   `<hr>` takes no children: any the author wrote follow it. Any other
+ *   element is its children.
  * - A link is clickable only to an http, https or mailto URL, or to a `#`
  *   fragment in the document (`linkTarget`), and only when it holds no
  *   block: a click on Run or Approve would follow it too. Any other shows
@@ -208,12 +208,16 @@ const STYLE_PROPERTIES: ReadonlySet<string> = new Set([
 /**
  * The style of an element that holds a block (`holdsBlock`), in place of
  * the author's, which the block would inherit (its color, its font size).
- * It keeps no other prop either: a `title` would show over the block's
- * untitled parts, its Run button among them. The element clips nothing,
- * so a block that a table cell beside it or deep nesting pushes past the
- * body's right edge stays where the pane
- * scrolls to it (runbook.tsx). github-markdown.css makes a table and a
- * `<pre>` scroll in their own box, which nesting can squeeze to no width.
+ * It keeps no `title` either, which would show over the block's untitled
+ * parts, its Run button among them. A cell keeps no rowspan, which would
+ * set the block beside the rows after it: text a later block draws past
+ * its own side (frame.tsx's `FRAME_LAYER` clips only top and bottom) is
+ * drawn over an earlier block. Its props that draw nothing over the block
+ * stay: an `<ol>`'s start, a cell's colspan, a `<details>`'s open. The
+ * element clips nothing, so a block that a table cell beside it or deep
+ * nesting pushes past the body's right edge stays where the pane scrolls
+ * to it (runbook.tsx). github-markdown.css makes a table and a `<pre>`
+ * scroll in their own box, which nesting can squeeze to no width.
  */
 const HOLDER_STYLE = { overflow: "visible" } as const
 
@@ -788,10 +792,12 @@ function element(
   const holding = !empty && holdsBlock(tree)
   const kept: Record<string, unknown> = holding ? { style: HOLDER_STYLE } : {}
   const own = ELEMENT_PROPS.get(name)
-  for (const [written, value] of holding ? [] : Object.entries(props)) {
+  for (const [written, value] of Object.entries(props)) {
     const lower = written.toLowerCase()
-    const prop = PROPS.get(lower) ?? own?.get(lower)
-    if (prop === undefined) continue
+    // A holder's title and style would reach the block, and a cell's rowspan
+    // would set it beside the next rows (`HOLDER_STYLE`).
+    const prop = (holding ? undefined : PROPS.get(lower)) ?? own?.get(lower)
+    if (prop === undefined || (holding && prop === "rowSpan")) continue
     if (prop === "style") {
       const style = authorStyle(value)
       if (style !== undefined) kept[prop] = style
