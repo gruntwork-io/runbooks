@@ -5,7 +5,7 @@
  * real symbolic link run against the real filesystem in platform-node.
  */
 import { describe, expect, it } from "bun:test"
-import { Effect, Option, Schema } from "effect"
+import { Effect, Layer, Option, Schema } from "effect"
 import { BlockId, PathOutsideRoot, type Root } from "@runbooks/blocks-core/contract"
 import type { BlockStatus } from "@runbooks/blocks-core/status"
 import { type UseRootsSession, withRootsSession } from "../test-utils/rootSessions.ts"
@@ -13,7 +13,8 @@ import { testCredentialProviders } from "../test-utils/TestCredentialProviders.t
 import { testSettingsStore } from "../test-utils/TestSettingsFile.ts"
 import { makeTestBoilerplate, makeTestGitClient } from "../test-utils/TestLayer.ts"
 import { testSessionStore } from "../test-utils/TestSessionStore.ts"
-import { makeTestFileSystem } from "../test-utils/TestFileSystem.ts"
+import { makeTestFileSystem, testFileSystem } from "../test-utils/TestFileSystem.ts"
+import { FileSystem } from "../services/FileSystem.ts"
 import { TOY_REGISTRY } from "../test-utils/toyRegistry.ts"
 import { Caller } from "./protocol.ts"
 import { Engine } from "./engine.ts"
@@ -313,6 +314,76 @@ describe("a clone's target", () => {
           yield* engine.resetBlock(clone)
           expect(yield* engine.getRepositories({ session })).toEqual([])
           expect(yield* Effect.flip(engine.getRepositoryChanges(clone))).toMatchObject(noRepository)
+        }),
+    )
+  })
+
+  it("gives the repository's checkout, folders and files from its folder, until it is reset", async () => {
+    const disk = testFileSystem({
+      [RUNBOOK]: '<Clone id="clone" label="clone" localPath="infra" />',
+    })
+    await withRootsSession(
+      {
+        file: RUNBOOK,
+        workingFolders: "/work",
+        fileSystem: Layer.succeed(FileSystem, disk),
+        git: {
+          getInfo: (folder) =>
+            Effect.succeed({
+              branch: "main",
+              refType: "branch",
+              remoteUrl: `file://${folder}.git`,
+            }),
+          checkIgnored: () => Effect.succeed(new Set<string>()),
+        },
+      },
+      (rb) =>
+        Effect.gen(function* () {
+          const engine = yield* Engine
+          const [opened] = yield* engine.listSessions
+          if (opened === undefined) return yield* Effect.die("The session is not open.")
+          const { session } = opened
+          const clone = { session, block: blockId("clone") }
+          const noRepository = { _tag: "NoRepository", session, block: "clone" }
+          const file = { ...clone, path: "modules/vpc.tf" }
+          expect(yield* Effect.flip(engine.getRepositoryInfo(clone))).toMatchObject(noRepository)
+          expect(yield* Effect.flip(engine.getRepositoryFolder(clone))).toMatchObject(noRepository)
+          expect(yield* Effect.flip(engine.getRepositoryFile(file))).toMatchObject(noRepository)
+
+          expect(yield* rb.run("clone")).toEqual(done)
+          const folder = `${rb.working}/infra`
+          yield* disk.mkdir(folder)
+          yield* disk.mkdir(`${folder}/modules`)
+          yield* disk.writeFile(`${folder}/main.tf`, "# main\n")
+          yield* disk.writeFile(`${folder}/modules/vpc.tf`, "# vpc\n")
+          expect(yield* engine.getRepositoryInfo(clone)).toEqual({
+            folder,
+            ref: "main",
+            refType: "branch",
+            remoteUrl: `file://${folder}.git`,
+          })
+          expect(yield* engine.getRepositoryFolder(clone)).toEqual({
+            folder,
+            entries: [
+              { name: "main.tf", kind: "file" },
+              { name: "modules", kind: "folder" },
+            ],
+          })
+          expect(yield* engine.getRepositoryFolder({ ...clone, path: "modules" })).toEqual({
+            folder,
+            path: "modules",
+            entries: [{ name: "vpc.tf", kind: "file" }],
+          })
+          expect(yield* engine.getRepositoryFile(file)).toEqual({
+            path: "modules/vpc.tf",
+            size: 6,
+            content: { _tag: "Text", text: "# vpc\n" },
+          })
+
+          yield* engine.resetBlock(clone)
+          expect(yield* Effect.flip(engine.getRepositoryInfo(clone))).toMatchObject(noRepository)
+          expect(yield* Effect.flip(engine.getRepositoryFolder(clone))).toMatchObject(noRepository)
+          expect(yield* Effect.flip(engine.getRepositoryFile(file))).toMatchObject(noRepository)
         }),
     )
   })
