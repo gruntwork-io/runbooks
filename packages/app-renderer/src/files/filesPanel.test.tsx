@@ -14,7 +14,8 @@ import { installDom } from "../testDom.ts"
 // The window's modules load in a page, as in the app (testDom.ts).
 const uninstall = installDom()
 afterAll(uninstall)
-const { FilesSplit, lineCount, sizeText } = await import("./filesPanel.tsx")
+const { FilesSplit, lineCount } = await import("./filesPanel.tsx")
+const { sizeText } = await import("./words.ts")
 const { act, cleanup, fireEvent, render, screen, within } = await import("@testing-library/react")
 const { userEvent } = await import("@testing-library/user-event")
 

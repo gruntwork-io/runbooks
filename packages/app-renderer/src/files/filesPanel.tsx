@@ -14,15 +14,7 @@
  *   (`GetGeneratedFiles`): its path, which a button copies, a tree of its
  *   files, folders collapsed at first, and each file's text.
  */
-import {
-  ChevronRight,
-  Copy,
-  File as FileIcon,
-  Folder,
-  FolderOpen,
-  PanelRightClose,
-  PanelRightOpen,
-} from "lucide-react"
+import { PanelRightClose, PanelRightOpen } from "lucide-react"
 import { Effect } from "effect"
 import {
   type CSSProperties,
@@ -43,20 +35,15 @@ import {
 } from "@runbooks/core/protocol"
 import { FollowingContext } from "../following.ts"
 import { type GeneratedRead, makeGeneratedStore } from "./generatedFiles.ts"
-import { filesInTreeOrder, rowsOf, type TreeNode, treeOf } from "./tree.ts"
+import { CopyButton } from "./copy.tsx"
+import { FileTree } from "./fileTree.tsx"
+import { filesInTreeOrder, type TreeNode, treeOf } from "./tree.ts"
 import { clampWidth, type Held, keyedWidth, shownWidth } from "./width.ts"
+import { sizeText } from "./words.ts"
 
 /** "1 file generated", "3 files generated". */
 export const countText = (count: number): string =>
   `${count} ${count === 1 ? "file" : "files"} generated`
-
-/** A size as today's panel writes one: bytes, KB or MB. */
-export const sizeText = (bytes: number): string =>
-  bytes < 1024
-    ? `${bytes} B`
-    : bytes < 1024 * 1024
-      ? `${(bytes / 1024).toFixed(1)} KB`
-      : `${(bytes / (1024 * 1024)).toFixed(1)} MB`
 
 /** A text's lines, as a card counts them: a last newline ends a line, it starts none. */
 export const lineCount = (text: string): number =>
@@ -289,43 +276,13 @@ function Generated({ generated }: { readonly generated: GeneratedFiles }) {
         </p>
       ) : null}
       <FolderPath folder={generated.folder} />
-      <ul className="files-tree" role="tree" aria-label="Generated files">
-        {rowsOf(tree, open).map(({ node, level, setSize, position }) => (
-          <li
-            key={node.path}
-            role="treeitem"
-            aria-label={node.name}
-            aria-level={level}
-            aria-setsize={setSize}
-            aria-posinset={position}
-            aria-expanded={node._tag === "Folder" ? open.has(node.path) : undefined}
-            aria-selected={node._tag === "File" ? selected === node.path : undefined}
-            tabIndex={0}
-            style={{ paddingLeft: `${(level - 1) * 0.875 + 0.25}rem` }}
-            onClick={() => pick(node)}
-            onKeyDown={(event) => {
-              const folder = node._tag === "Folder"
-              const opens =
-                event.key === "Enter" ||
-                event.key === " " ||
-                (folder && event.key === (open.has(node.path) ? "ArrowLeft" : "ArrowRight"))
-              if (!opens) return
-              event.preventDefault()
-              pick(node)
-            }}
-          >
-            {node._tag === "Folder" ? (
-              <>
-                <ChevronRight aria-hidden data-open={open.has(node.path) ? "" : undefined} />
-                {open.has(node.path) ? <FolderOpen aria-hidden /> : <Folder aria-hidden />}
-              </>
-            ) : (
-              <FileIcon aria-hidden />
-            )}
-            <span>{node.name}</span>
-          </li>
-        ))}
-      </ul>
+      <FileTree
+        label="Generated files"
+        nodes={tree}
+        open={open}
+        selected={selected}
+        onPick={pick}
+      />
       {filesInTreeOrder(tree).map((path) => {
         const file = byPath.get(path)
         return file === undefined ? null : <FileCard key={path} file={file} />
@@ -339,29 +296,10 @@ const cardId = (path: string) => `generated-file-${path}`
 
 /** The folder, as today's panel shows it (`./generated`), and a button that copies its full path. */
 function FolderPath({ folder }: { readonly folder: string }) {
-  const [copied, setCopied] = useState<"Copied" | "Not copied" | undefined>(undefined)
-  const copy = () => {
-    navigator.clipboard.writeText(folder).then(
-      () => setCopied("Copied"),
-      () => setCopied("Not copied"),
-    )
-  }
   return (
     <div className="files-path">
       <span title={folder}>{`./${folder.split(/[\\/]/).at(-1) ?? ""}`}</span>
-      <button
-        type="button"
-        title={`Copy full path: ${folder}`}
-        aria-label={`Copy full path: ${folder}`}
-        onClick={copy}
-      >
-        <Copy aria-hidden />
-      </button>
-      {copied === undefined ? null : (
-        <span className="files-copied" role="status">
-          {copied}
-        </span>
-      )}
+      <CopyButton text={folder} label={`Copy full path: ${folder}`} />
     </div>
   )
 }
