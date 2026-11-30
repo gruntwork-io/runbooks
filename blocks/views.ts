@@ -6,6 +6,8 @@
  *
  * `import * as ownViews from "./views.ts"` is the tag-to-view map, which
  * blocks/viewMap.ts checks against the registry and the window draws from.
+ * The lint holds this file to such lines (`block-name-outside-its-folder`),
+ * and views.test.ts to one for each View.tsx, each a registry block's.
  */
 export { AdmonitionView as Admonition } from "./admonition/View.tsx"
 export { ChapterView as Chapter } from "./chapter/View.tsx"

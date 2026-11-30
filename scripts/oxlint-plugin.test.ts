@@ -323,8 +323,8 @@ describe("block-name-outside-its-folder", () => {
       "blocks/command/block.ts": 'export const name = "Command"\nexport const sibling = "Check"\n',
       "blocks/git-auth/block.ts": 'export const name = "GitHubAuth"\n',
       "blocks/views.ts": [
-        'export const views = { Command: () => import("./command/View.tsx") }',
-        "export const others = { GitHubAuth: 1 }",
+        'export { CommandView as Command } from "./command/View.tsx"',
+        'export { CommandView as GitHubAuth } from "./command/View.tsx"',
       ].join("\n"),
     })
     expect(brief(found)).toEqual([
@@ -366,6 +366,26 @@ describe("block-name-outside-its-folder", () => {
       "block-name-outside-its-folder blocks/index.ts:2",
     ])
     expect(found[0]?.message).toContain('"./command/block.ts"')
+  })
+
+  it("holds blocks/views.ts to one line per view, each naming its block's View.tsx, so a view adds one line", () => {
+    const found = lint({
+      ...tree,
+      "blocks/views.ts": [
+        'export { CommandView as Command } from "./command/View.tsx"',
+        'import { CommandView } from "./command/View.tsx"',
+        "export const views = {}",
+        'export { CommandView as Command } from "./command/block.ts"',
+        'export { CommandView as Command, OtherView as Other } from "./command/View.tsx"',
+      ].join("\n"),
+    })
+    expect(brief(found)).toEqual(
+      [2, 3, 4, 5].map((line) => `block-name-outside-its-folder blocks/views.ts:${line}`),
+    )
+    expect(found[0]?.message).toBe(
+      'blocks/views.ts holds one line per block with a view of its own, naming the view in the block\'s View.tsx, `export { AdmonitionView as Admonition } from "./admonition/View.tsx"`, and nothing else.',
+    )
+    expect(lint({ "blocks/views.ts": "/** No views yet. */\nexport {}\n" })).toEqual([])
   })
 })
 
