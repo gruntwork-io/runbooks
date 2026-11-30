@@ -1152,6 +1152,8 @@ class Parse {
       if (value !== undefined) this.refer(index, key, capability, written.get(key), value, span)
     }
     const envFrom = [...(decoded.success.envFrom ?? [])]
+    const asWritten = new Map(idsAsWritten(written.get("envFrom")))
+    const read: Array<[string, Written]> = []
     for (const [key, prop] of aliases) {
       const named = prop.value
       const id = typeof named === "string" ? blockIdOf(named) : Option.none<BlockId>()
@@ -1165,18 +1167,32 @@ class Parse {
         })
         continue
       }
+      read.push([key, prop])
+      if (!asWritten.has(id.value)) asWritten.set(id.value, named)
       // A block already named keeps its place: a second entry would make it conflict with itself.
       if (!envFrom.includes(id.value)) {
         envFrom.push(id.value)
         this.refer(index, key, "env", prop, id.value, span)
       }
+    }
+    // Each warning names the one envFrom that replaces every *AuthId of the block and its own envFrom.
+    const suggestion = `envFrom={[${envFrom.map((id) => `"${asWritten.get(id) ?? id}"`).join(", ")}]}`
+    const replaced = [
+      ...(decoded.success.envFrom === undefined ? [] : ["envFrom"]),
+      ...read.map(([key]) => key),
+    ].map((key) => `\`${key}\``)
+    const inPlaceOf =
+      replaced.length > 1
+        ? `, in place of ${replaced.slice(0, -1).join(", ")} and ${replaced.at(-1)},`
+        : ""
+    for (const [key, prop] of read) {
       this.warn(
         "deprecatedProp",
-        `\`${key}\` still works, and \`envFrom\` replaces it: envFrom={["${named}"]} passes the same variables.`,
+        `\`${key}\` still works, and \`envFrom\` replaces it: ${suggestion}${inPlaceOf} passes the same variables.`,
         prop.span,
         where,
         key,
-        `envFrom={["${named}"]}`,
+        suggestion,
       )
     }
     return envFrom.length > 0 ? { ...decoded.success, envFrom } : decoded.success

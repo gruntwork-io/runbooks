@@ -53,7 +53,7 @@ Command and [Check](/authoring/blocks/check/) blocks share most of their feature
 
 #### Deprecated props
 
-`awsAuthId`, `gitAuthId`, `githubAuthId`, `googleAuthId` and `azureAuthId` (string) each name an auth block, such as an [AwsAuth](/authoring/blocks/awsauth/) or [GitAuth](/authoring/blocks/gitauth/) block. They still work: each is read as one more `envFrom` source, after the ones `envFrom` names, and Runbooks shows a warning that names the `envFrom` to write instead. One that names a block `envFrom` or another of these props names already adds nothing. `awsAuthId="aws"` and `envFrom={["aws"]}` pass the same variables.
+`awsAuthId`, `gitAuthId`, `githubAuthId`, `googleAuthId` and `azureAuthId` (string) each name an auth block, such as an [AwsAuth](/authoring/blocks/awsauth/) or [GitAuth](/authoring/blocks/gitauth/) block. They still work: each is read as one more `envFrom` source, after the ones `envFrom` names, and Runbooks shows a warning that names the one `envFrom` to write in place of them and the block's own `envFrom`. One that names a block `envFrom` or another of these props names already adds nothing. `awsAuthId="aws"` and `envFrom={["aws"]}` pass the same variables.
 
 ### Inline content
 
