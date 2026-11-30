@@ -1328,3 +1328,146 @@ describe("a forge's token among the run's variables", () => {
     for (const seen of tokensIn(spawns)) expect(seen).toEqual({ ...seen, tokens: [], kept: "kept" })
   })
 })
+
+describe("a resumed GitClone's check (checkResumed)", () => {
+  const WORKING = "/work/s-1"
+  const FOLDER = `${WORKING}/infra`
+  const ENV = { PATH: "/usr/bin:/bin", HOME: "/home/someone" }
+
+  /**
+   * What GitClone's check finds of a done run whose repository is at
+   * `folder` (none for a run that made none), with `files` and `folders` on
+   * disk and git the fake `world` describes, and the gits it started.
+   * `unreadable` makes the folder's `stat` fail as one that can't be read.
+   */
+  const checkOf = async (
+    folder: string | undefined,
+    disk: {
+      readonly files?: Record<string, string>
+      readonly folders?: ReadonlyArray<string>
+      readonly unreadable?: true
+    },
+    world: World = {},
+    env: Record<string, string> = ENV,
+  ) => {
+    const fs = testFileSystem(disk.files ?? {}, disk.folders ?? [])
+    const served: FileSystemShape = {
+      ...fs,
+      stat: (at) =>
+        disk.unreadable === true && at === folder
+          ? Effect.fail(new FileReadError({ path: at, cause: "permission denied" }))
+          : fs.stat(at),
+    }
+    const git = fakeGit(fs, world)
+    const check = gitClone.checkResumed
+    if (check === undefined) throw new Error("GitClone checks no resumed run.")
+    const found = await Effect.runPromise(
+      check(
+        { title: "Clone the infrastructure repository" },
+        {
+          env: Object.fromEntries(
+            Object.entries(env).map(([name, value]) => [name, Redacted.make(value)]),
+          ),
+          repository:
+            folder === undefined
+              ? Option.none()
+              : Option.some({ block: blockId("repo"), path: folder, remoteUrl: Option.none() }),
+        },
+      ).pipe(Effect.provide(Layer.merge(Layer.succeed(FileSystem, served), git.spawner))),
+    )
+    return { found: Option.getOrUndefined(found), spawns: git.spawns }
+  }
+
+  /** What the block says of a repository at `folder` gone for `why`, in today's words (useGitClone.ts). */
+  const goneFor = (folder: string, why: string) => ({
+    heading: "This block's repository is gone",
+    message: `The repository at ${folder} is gone: ${why}. Clone it again, or select another checkout.`,
+  })
+
+  it("finds nothing gone while the folder is a checkout's top folder, as git finds it", async () => {
+    const { found } = await checkOf(
+      FOLDER,
+      { folders: [FOLDER] },
+      { checkouts: { infra: { files: ["README.md"] } } },
+    )
+    expect(found).toBeUndefined()
+  })
+
+  it.each([
+    { what: "no folder", disk: { folders: [WORKING] }, world: {}, why: "there is no folder there" },
+    {
+      what: "a file",
+      disk: { files: { [FOLDER]: "notes" } },
+      world: {},
+      why: "it is a file, not a folder",
+    },
+    {
+      what: "a folder git finds no repository in",
+      disk: { folders: [FOLDER] },
+      world: { checkouts: { infra: { repository: false as const } } },
+      why: "git finds no repository there",
+    },
+    {
+      what: "a folder inside another checkout",
+      disk: { folders: [`${WORKING}/outer`, `${WORKING}/outer/infra`] },
+      world: { checkouts: { "outer/infra": { top: "outer" } } },
+      why: `git finds it inside the checkout at ${WORKING}/outer`,
+      folder: `${WORKING}/outer/infra`,
+    },
+  ])(
+    "says the repository is gone when there is $what, and why, in today's words",
+    async ({ disk, world, why, folder = FOLDER }) => {
+      const { found } = await checkOf(folder, disk, world)
+      expect(found).toEqual(goneFor(folder, why))
+    },
+  )
+
+  it.each([
+    {
+      what: "git is older than 2.38",
+      disk: { folders: [FOLDER] },
+      world: {
+        version: "git version 2.37.1",
+        checkouts: { infra: { repository: false as const } },
+      },
+    },
+    {
+      what: "git can't read the folder's config",
+      disk: { folders: [FOLDER] },
+      world: {
+        checkouts: { infra: { repository: false as const, config: "unreadable" as const } },
+      },
+    },
+    {
+      what: "the folder can't be read",
+      disk: { folders: [FOLDER], unreadable: true as const },
+      world: {},
+    },
+  ])("can't tell, and so keeps the run, when $what", async ({ disk, world }) => {
+    const { found } = await checkOf(FOLDER, disk, world)
+    expect(found).toBeUndefined()
+  })
+
+  it("keeps a run that made no repository, and starts no git for it", async () => {
+    const { found, spawns } = await checkOf(undefined, { folders: [FOLDER] })
+    expect(found).toBeUndefined()
+    expect(spawns).toEqual([])
+  })
+
+  it("runs git as a local checkout's run does: its version first, the folder's config read, no forge's token and no fsmonitor", async () => {
+    const { spawns } = await checkOf(
+      FOLDER,
+      { folders: [FOLDER] },
+      { checkouts: { infra: {} } },
+      { ...ENV, GITHUB_TOKEN: TOKEN, KEPT: "kept" },
+    )
+    expect(spawns[0]?.args).toEqual(["--version"])
+    expect(spawns.some(({ args }) => args[0] === "config")).toBe(true)
+    const top = spawns.find(
+      ({ args }) => args.join(" ") === `-C ${FOLDER} rev-parse --show-toplevel`,
+    )
+    expect(top?.env.GITHUB_TOKEN).toBeUndefined()
+    expect(top?.env.KEPT).toBe("kept")
+    expect(lastValue(top?.env ?? {}, "core.fsmonitor")).toBe("false")
+  })
+})
