@@ -14,9 +14,10 @@ import { listen } from "@runbooks/platform-node/mcp/listener"
 import { runCliForTest, tempFolder } from "./test-utils/runCliForTest.ts"
 
 // `runbooks mcp` as an agent's host starts it: the binary, over the
-// registry it ships with, the fake credential providers and the Node
-// layers, speaking MCP on its stdin and stdout. It gets PATH from this
-// process's environment, and a home and a temporary folder of its own.
+// registry it ships with and the Node layers, speaking MCP on its stdin and
+// stdout. It gets PATH from this process's environment, a home and a
+// temporary folder of its own, and RUNBOOKS_FAKE_CREDENTIALS=1, so AwsAuth
+// signs in against the fake credential provider, which knows its key.
 //
 // The runbook is a copy of AwsAuth's `mcp` testdata: a form with a
 // sensitive field, an AwsAuth, and two Commands, one reading its keys.
@@ -76,6 +77,7 @@ const ENV = () => ({
   HOME: home,
   TMPDIR: home,
   BUN_RUNTIME_TRANSPILER_CACHE_PATH: "0",
+  RUNBOOKS_FAKE_CREDENTIALS: "1",
 })
 
 /** `runbooks mcp <argv>`, its stdin `input`, then closed. */

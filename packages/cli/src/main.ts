@@ -5,17 +5,10 @@
  * process's exit code. Nothing else here reads the process.
  */
 import { writeSync } from "node:fs"
-import { constants } from "node:os"
+import { constants, tmpdir } from "node:os"
 import path from "node:path"
 import { Effect, Layer } from "effect"
 import * as registry from "@runbooks/blocks"
-import { fakeScripts } from "@runbooks/blocks/fakes"
-import { fakeCredentialProviders } from "@runbooks/core/credential/fake"
-import { withInProcess } from "@runbooks/core/credential/inProcess"
-import {
-  faceValueGitCredentialProvider,
-  gitCredentialProvider,
-} from "@runbooks/core/domain/gitAuth/live"
 import { ChildProcessSpawnerLive } from "@runbooks/platform-node/layers/ChildProcessSpawner"
 import { GitCliClientLive } from "@runbooks/platform-node/layers/GitCliClient"
 import { GitHubHttpClientLive } from "@runbooks/platform-node/layers/GitHubHttpClient"
@@ -27,6 +20,13 @@ import { ProcessEnvironmentLive } from "@runbooks/platform-node/layers/ProcessEn
 import { wasmBoilerplate } from "@runbooks/platform-node/layers/WasmBoilerplate"
 import { appVersion } from "./appVersion.ts" with { type: "macro" }
 import { runCli } from "./cli.ts"
+import {
+  cliCredentialProviders,
+  FAKE_CREDENTIALS,
+  fakeCredentialsOn,
+  isCompiled,
+  vendoredPlugins,
+} from "./credentialProviders.ts"
 import { vendoredBoilerplate, vendoredWasm } from "./vendoredBoilerplate.ts"
 
 const env: Record<string, string> = {}
@@ -45,17 +45,29 @@ const BOILERPLATE = vendoredBoilerplate(
  */
 const HOST_CLIENTS = Layer.mergeAll(GitHubHttpClientLive, GitLabHttpClientLive)
 
-/** Every provider but GitAuth's: the fake, until the plugin transport runs the real ones. */
-const FAKES = fakeCredentialProviders(fakeScripts)
+/** Whether credential blocks sign in against the fakes: never in a compiled `runbooks`. */
+const FAKE = fakeCredentialsOn(isCompiled(process.execPath), env)
+if (FAKE)
+  writeSync(
+    2,
+    `${FAKE_CREDENTIALS}=1: credential blocks sign in against the fake providers, not AWS or any other.\n`,
+  )
 
 /**
- * GitAuth's provider, in process. `runbooks test` takes a token at face
- * value, as today's test runner; `runbooks mcp` checks it with the host,
- * reads gh's and glab's logins, and offers Sign in with GitHub, as the app.
+ * GitAuth's provider in process, and the others the vendored plugins, each
+ * start copied into a folder of its own in the temporary folder
+ * (`credentialProviders.ts`).
  */
+const PROVIDERS = cliCredentialProviders({
+  fakeCredentials: FAKE,
+  plugins: vendoredPlugins(process.execPath, path.resolve(import.meta.dir, "../../..")),
+  runDir: tmpdir(),
+  caller: `runbooks/${appVersion()}`,
+  host: { platform: process.platform, arch: process.arch },
+})
 const CREDENTIAL_PROVIDERS = {
-  test: withInProcess({ git: faceValueGitCredentialProvider }, FAKES),
-  mcp: withInProcess({ git: gitCredentialProvider }, FAKES).pipe(
+  test: PROVIDERS.test,
+  mcp: PROVIDERS.mcp.pipe(
     Layer.provide(Layer.mergeAll(HOST_CLIENTS, ChildProcessSpawnerLive, ProcessEnvironmentLive)),
   ),
 }

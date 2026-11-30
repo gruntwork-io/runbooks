@@ -20,9 +20,10 @@
  *   Iframe's outputs, which its page sets) is refused: each test case
  *   named in `AGENT_REFUSED` fails with that refusal.
  *
- * Credential blocks sign in against the fake providers the `runbooks`
- * binary ships with in this phase. Each command runs with only PATH from
- * this process's environment, and a home and temporary folder of its own.
+ * Credential blocks sign in against the fake providers, whose logins the
+ * fixtures use: each command runs from source with
+ * RUNBOOKS_FAKE_CREDENTIALS=1. Each command runs with only PATH from this
+ * process's environment, and a home and temporary folder of its own.
  */
 import { describe, expect, it } from "bun:test"
 import { spawnSync } from "node:child_process"
@@ -65,13 +66,15 @@ const freshFolder = () =>
 
 /**
  * What every command starts with: this process's PATH, `home` as its home
- * and temporary folder, and no transpiler cache to write there.
+ * and temporary folder, no transpiler cache to write there, and the fake
+ * credential providers.
  */
 const isolated = (home: string) => ({
   PATH: process.env["PATH"] ?? "",
   HOME: home,
   TMPDIR: home,
   BUN_RUNTIME_TRANSPILER_CACHE_PATH: "0",
+  RUNBOOKS_FAKE_CREDENTIALS: "1",
 })
 
 describe("step 3's fixtures", () => {

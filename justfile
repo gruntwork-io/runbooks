@@ -334,8 +334,9 @@ test-e2e-run: _no-nested-node-modules fetch-boilerplate
 
 # Run the baseline's fixtures through the rebuilt `runbooks test`, with the
 # behaviour-change patches applied to a copy (baseline/gate/fixtures.ts).
-# Exits 1, naming each fixture and test case, when one does not pass.
-test-runbooks: fetch-boilerplate
+# Its credential blocks sign in through the plugins `just fetch-plugins`
+# fetches. Exits 1, naming each fixture and test case, when one does not pass.
+test-runbooks: fetch-boilerplate fetch-plugins
     mise x bun -- bun baseline/gate/fixtures.ts
 
 # Check that each of today's e2e specs the baseline names has a counterpart
