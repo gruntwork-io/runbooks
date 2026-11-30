@@ -183,25 +183,44 @@ describe("the app's git provider", () => {
     expect(error.message).toBe(
       "GitLab at https://gitlab.com: refused by]52;c;ZmFrZS1jbGlwLTAwMDE= [31mred[0m2J done",
     )
-    // A token split by a control character is still the token.
-    const split = Option.getOrThrow(
+    // A token split by a control, a space, a line break or a zero-width space is still the token.
+    for (const separator of ["\u0007", " ", "\n", "\u200b"]) {
+      const split = Option.getOrThrow(
+        await signInError(
+          await opened({
+            gitlab: {
+              validateToken: (token: string) =>
+                Effect.fail(
+                  new GitLabApiError({
+                    status: 404,
+                    message: `no such token: ${token.slice(0, 4)}${separator}${token.slice(4)}`,
+                  }),
+                ),
+            } as unknown as GitLabClientShape,
+          }),
+          "gitlab",
+        ),
+      )
+      expect([separator, split.message]).toEqual([
+        separator,
+        "GitLab at https://gitlab.com: (what it said held a secret the app sent it, so the app does not show it)",
+      ])
+    }
+    // A format character goes from what is shown: a bidi override would reorder the line.
+    const reordered = Option.getOrThrow(
       await signInError(
         await opened({
           gitlab: {
-            validateToken: (token: string) =>
+            validateToken: () =>
               Effect.fail(
-                new GitLabApiError({
-                  status: 404,
-                  message: `no such token: ${token.slice(0, 4)}\u0007${token.slice(4)}`,
-                }),
+                new GitLabApiError({ status: 404, message: "not \u202efound\u200b here" }),
               ),
           } as unknown as GitLabClientShape,
         }),
         "gitlab",
       ),
     )
-    expect(split.message).not.toContain(TOKEN)
-    expect(split.message).toContain("held a secret the app sent it, so the app does not show it")
+    expect(reordered.message).toBe("GitLab at https://gitlab.com: not found here")
     // And a token that holds one, as fetch quotes a header value it refuses.
     const pasted = "fake-pasted\u0007token-0002"
     const refused = Option.getOrThrow(
