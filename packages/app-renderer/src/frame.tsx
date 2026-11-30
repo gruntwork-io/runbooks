@@ -35,7 +35,8 @@
  *   gets and draws where it chooses, and its class's default draws below
  *   it: a form's fields and actions, a task's fields, actions, log and
  *   outputs. A form's view gets its fields and folders too
- *   (`BlockView.fields`, `BlockView.folders`). A task's default
+ *   (`BlockView.fields`, `BlockView.folders`), and a task's what its
+ *   latest run found (`BlockView.findings`). A task's default
  *   offers the actions the engine says it takes now (`BlockView.actions`),
  *   a run as Run or its block's own word for one (`DocumentBlock.labels`),
  *   and shows its latest run's log and outputs, as text; a form's draws its
@@ -795,6 +796,7 @@ function Body({
         {...(preview === undefined ? {} : { preview })}
         {...(block.class !== "form" || view?.fields === undefined ? {} : { fields: view.fields })}
         {...(view?.folders === undefined ? {} : { folders: view.folders })}
+        {...(view?.findings === undefined ? {} : { findings: view.findings })}
       >
         {children}
       </Own>

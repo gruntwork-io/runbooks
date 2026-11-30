@@ -235,6 +235,22 @@ describe("what the compiler rejects", () => {
     expectTypeOf<() => Stream.Stream<TaskEvent<"status">, never, never>>().toExtend<Run>()
   })
 
+  it("findings a run gives that are not what its block finds, or from a block that finds nothing", () => {
+    type Found = { readonly count: number }
+    type Run = TaskBlock<object, never, never, never, never, Found>["run"]
+    expectTypeOf<() => Stream.Stream<TaskEvent<never, Found>, never, never>>().toExtend<Run>()
+    expectTypeOf<
+      () => Stream.Stream<TaskEvent<never, { readonly count: string }>, never, never>
+    >().not.toExtend<Run>()
+    // A block that declares no findings gives none: its events' findings are `never`.
+    expectTypeOf<() => Stream.Stream<TaskEvent<never, Found>, never, never>>().not.toExtend<
+      TaskBlock<object, never, never>["run"]
+    >()
+    expectTypeOf<TaskBlock<object, never, never, never, never, Found>["findings"]>().toEqualTypeOf<
+      Schema.Codec<Found, unknown> | undefined
+    >()
+  })
+
   it("a run that reads a path its task did not name", () => {
     const clone = defineTask({
       name: "Clone",

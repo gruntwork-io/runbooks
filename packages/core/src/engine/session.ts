@@ -286,7 +286,7 @@ export interface Runner {
     props: unknown,
     input: TaskInput<string>,
     scope: Scope.Scope,
-  ) => Stream.Stream<TaskEvent<string>, TaskError>
+  ) => Stream.Stream<TaskEvent<string, unknown>, TaskError>
   /** Makes the working folder and resolves each path a run names inside its root (`resolvePaths`). */
   readonly resolve: (
     at: RunRoots,
@@ -461,6 +461,11 @@ interface Run {
   readonly files: Map<string, FileChange["change"]>
   /** Whether the run touched more paths than `files` holds. */
   filesTruncated: boolean
+  /**
+   * What the run found (`TaskBlock.findings`), the latest it gave, encoded
+   * as its view is sent it (`keptFindings`). Sent only once the run ended.
+   */
+  findings: Schema.Json | undefined
 }
 
 const sameStatus = Schema.toEquivalence(BlockStatus)
@@ -1036,6 +1041,55 @@ type SubmitState = "never" | "submitted" | "reset"
  */
 export type FormValues = "afterSubmit" | "live"
 
+/**
+ * What a run found, as its view is sent it (`BlockView.findings`): encoded
+ * with its block's schema (`TaskBlock.findings`), JSON of at most
+ * `LIMITS.maxFindingsChars` characters. Otherwise none, and the line the
+ * run's log says why in.
+ */
+function keptFindings(
+  block: TaskOf<AnyBlock>,
+  findings: unknown,
+): Result.Result<Schema.Json, string> {
+  const schema = block.findings
+  if (schema === undefined)
+    return Result.fail(
+      "Runbooks did not keep what the run found: its block declares no findings. This is a bug in Runbooks, not in the runbook.",
+    )
+  const encoded = Result.flatMap(Schema.encodeUnknownResult(schema)(findings), (json) =>
+    Schema.decodeUnknownResult(Schema.Json)(json),
+  )
+  if (Result.isFailure(encoded))
+    return Result.fail(
+      `Runbooks did not keep what the run found: its block could not encode it (${encoded.failure.message.replace(/\s+/g, " ")}). This is a bug in Runbooks, not in the runbook.`,
+    )
+  const chars = JSON.stringify(encoded.success).length
+  return chars > LIMITS.maxFindingsChars
+    ? Result.fail(
+        `Runbooks did not keep what the run found for the block's view: it is ${chars} characters as JSON, over the limit of ${LIMITS.maxFindingsChars}.`,
+      )
+    : Result.succeed(encoded.success)
+}
+
+/**
+ * A saved run's findings, if its block reads them now: decoded with its
+ * block's schema, and kept as a run's are (`keptFindings`). A block whose
+ * schema changed since the session was saved shows none until it runs.
+ */
+function restoredFindings(slot: Slot, saved: Schema.Json | undefined): Schema.Json | undefined {
+  if (saved === undefined || Option.isNone(slot.runnable)) return undefined
+  const { block } = slot.runnable.value
+  if (block.findings === undefined) return undefined
+  return Option.match(Schema.decodeUnknownOption(block.findings)(saved), {
+    onNone: () => undefined,
+    onSome: (findings) => Result.getOrUndefined(keptFindings(block, findings)),
+  })
+}
+
+/** A run's findings as it is saved: absent when it has none. */
+const savedFindingsOf = (run: Run): { readonly findings?: Schema.Json } =>
+  run.findings === undefined ? {} : { findings: run.findings }
+
 /** A run as it is saved. Its log is saved from the end. */
 function savedRunOf(run: Run): SavedRun {
   const { state, log } = run
@@ -1059,12 +1113,14 @@ function savedRunOf(run: Run): SavedRun {
           onSome: (ref) => ({ path: ref.path, remoteUrl: Option.getOrNull(ref.remoteUrl) }),
         }),
         log: savedLogOf(log.slice(log.start()), log.end()),
+        ...savedFindingsOf(run),
       }
     case "Failed":
       return {
         _tag: "Failed",
         error: state.error,
         log: savedLogOf(log.slice(log.start()), log.end()),
+        ...savedFindingsOf(run),
       }
   }
 }
@@ -1078,7 +1134,11 @@ function restoredRun(slot: Slot, saved: SavedRun): Run | undefined {
   if (Option.isNone(slot.runnable)) return undefined
   const restore = (
     state: RunState,
-    kept: { readonly omitted: number; readonly lines: ReadonlyArray<LogLine> },
+    kept: {
+      readonly omitted: number
+      readonly lines: ReadonlyArray<LogLine>
+      readonly findings?: Schema.Json
+    },
   ): Run => {
     const log = makeWindow(RUN_LOG, kept.omitted)
     log.push(kept.lines)
@@ -1090,6 +1150,7 @@ function restoredRun(slot: Slot, saved: SavedRun): Run | undefined {
       state,
       files: new Map(),
       filesTruncated: false,
+      findings: restoredFindings(slot, kept.findings),
     }
   }
   switch (saved._tag) {
@@ -1124,10 +1185,13 @@ function restoredRun(slot: Slot, saved: SavedRun): Run | undefined {
             }),
           ),
         },
-        saved.log,
+        { ...saved.log, ...(saved.findings === undefined ? {} : { findings: saved.findings }) },
       )
     case "Failed":
-      return restore({ _tag: "Failed", error: saved.error }, saved.log)
+      return restore(
+        { _tag: "Failed", error: saved.error },
+        { ...saved.log, ...(saved.findings === undefined ? {} : { findings: saved.findings }) },
+      )
   }
 }
 
@@ -3014,7 +3078,7 @@ export const makeSession = Effect.fnUntraced(function* (options: {
       run.log.push(lines)
     })
 
-  const record = (run: Run, runnable: Runnable, batch: ReadonlyArray<TaskEvent<string>>) =>
+  const record = (run: Run, runnable: Runnable, batch: ReadonlyArray<TaskEvent<string, unknown>>) =>
     updateRunning((emit) => {
       const state = run.state
       if (state._tag !== "Running") return
@@ -3035,6 +3099,12 @@ export const makeSession = Effect.fnUntraced(function* (options: {
             state.warned = true
             lines.push(logLine("stderr", event.message))
             break
+          case "Findings": {
+            const kept = keptFindings(runnable.block, event.findings)
+            run.findings = Result.getOrUndefined(kept)
+            if (Result.isFailure(kept)) lines.push(logLine("stderr", kept.failure))
+            break
+          }
         }
       }
       run.log.push(lines)
@@ -3344,6 +3414,7 @@ export const makeSession = Effect.fnUntraced(function* (options: {
             flushed: 0,
             files: new Map(),
             filesTruncated: false,
+            findings: undefined,
             state: {
               _tag: "Running",
               scope: runScope,
@@ -3549,6 +3620,10 @@ export const makeSession = Effect.fnUntraced(function* (options: {
         ? {}
         : { files: Array.from(run.files, ([file, change]) => ({ path: file, change })) }),
       ...(run?.filesTruncated === true ? { filesTruncated: true as const } : {}),
+      // A run's findings are sent once it has ended (`BlockView.findings`).
+      ...(run === undefined || run.state._tag === "Running" || run.findings === undefined
+        ? {}
+        : { findings: run.findings }),
       ...(shown === undefined ? {} : { filesOnDisk: shown }),
       ...(folders === undefined ? {} : { folders }),
     }

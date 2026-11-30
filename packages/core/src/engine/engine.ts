@@ -267,10 +267,11 @@ export class Engine extends Context.Service<Engine, EngineShape>()("@runbooks/co
         const runner: Runner = {
           start: (block, props, input, scope) => {
             // The block is one of `registry`'s, so what it asks for is in `ServicesOf<R>`.
-            const run: Stream.Stream<TaskEvent<string>, TaskError, ServicesOf<R>> = block.run(
-              props,
-              input,
-            )
+            const run: Stream.Stream<
+              TaskEvent<string, unknown>,
+              TaskError,
+              ServicesOf<R>
+            > = block.run(props, input)
             const limit =
               options.blockTimeLimits === "ignore" ? undefined : block.timeLimit?.(props)
             const limited =

@@ -23,10 +23,12 @@ import type { Rpc } from "effect/rpc"
 import {
   type AnyBlock,
   type BlockTags,
+  type FindingsOf,
   type PropsOf,
   type Registry,
   isAlias,
   isChooser,
+  findingsSchemaOf,
   type TagsOfClass,
   type ViewPropsOf,
   viewPropsSchema,
@@ -78,7 +80,11 @@ export interface Hidden {
   readonly hide: (key: string) => void
 }
 
-export interface ViewProps<P> {
+/**
+ * What a block's view gets. `F` is what its block's runs find
+ * (`TaskBlock.findings`): never for a block that finds nothing.
+ */
+export interface ViewProps<P, F = never> {
   readonly props: P
   /**
    * Each of its markdown props (`DisplayBlock.markdown`, or those of the
@@ -90,6 +96,13 @@ export interface ViewProps<P> {
   readonly markdown: Readonly<Partial<Record<StringPropOf<P>, ReactNode>>>
   /** Absent for a display block, which has no lifecycle. */
   readonly status: BlockStatus | undefined
+  /**
+   * What the block's latest run found (`TaskBlock.findings`), decoded with
+   * its block's schema, once the run has ended, a failed one's too
+   * (`BlockView.findings`). Absent while it runs, before its first run,
+   * after a reset, and for a block that finds nothing.
+   */
+  readonly findings?: F
   readonly act: (request: ViewRequest) => void
   readonly hidden: Hidden
   /**
@@ -148,37 +161,55 @@ export interface ViewProps<P> {
   readonly children?: ReactNode
 }
 
-export type View<P> = ComponentType<ViewProps<P>>
+export type View<P, F = never> = ComponentType<ViewProps<P, F>>
 
 /**
  * The views a registry needs: one for each display block, and any others,
- * each with the props its block's view gets (`ViewPropsOf`).
+ * each with the props its block's view gets (`ViewPropsOf`) and what its
+ * runs find (`FindingsOf`).
  */
 export type ViewsFor<R extends Registry> = {
   readonly [T in TagsOfClass<R, "display">]: View<PropsOf<R[T]>>
 } & {
-  readonly [T in Exclude<BlockTags<R>, TagsOfClass<R, "display">>]?: View<ViewPropsOf<R[T]>>
+  readonly [T in Exclude<BlockTags<R>, TagsOfClass<R, "display">>]?: View<
+    ViewPropsOf<R[T]>,
+    FindingsOf<R[T]>
+  >
 }
 
-/** A view the frame draws with the JSON the engine sends. */
-type JsonView = View<Schema.Json>
+/** A view the frame draws with the JSON the engine sends: its props, and what its block's latest run found. */
+type JsonView = View<Schema.Json, Schema.Json>
+
+/** A line in a block's place that says what of the engine's JSON the window can't read. */
+const unread = (what: string) => createElement("p", { className: "block-no-view" }, what)
 
 /**
- * `Own` drawing from JSON props, decoded with `schema`. The engine encoded
- * them with the same schema, so they decode; props that do not would be a
- * bug in the block, so it draws a line that says so in the block's place.
+ * `Own` drawing from JSON props, decoded with `schema`, and from what its
+ * block's latest run found, decoded with `findings`, its block's schema
+ * for it. The engine encoded each with the same schema, so they decode;
+ * JSON that does not would be a bug in the block, so it draws a line that
+ * says so in the block's place.
  */
-function fromJson<P>(tag: string, schema: Schema.Codec<P, unknown>, Own: View<P>): JsonView {
+function fromJson<P, F>(
+  tag: string,
+  schema: Schema.Codec<P, unknown>,
+  findings: Schema.Codec<F, unknown> | undefined,
+  Own: View<P, F>,
+): JsonView {
   const decode = Schema.decodeUnknownOption(schema)
-  return function Decoded({ props, ...rest }: ViewProps<Schema.Json>) {
-    return Option.match(decode(props), {
-      onNone: () =>
-        createElement(
-          "p",
-          { className: "block-no-view" },
-          `The window can't read the props of <${tag}>.`,
-        ),
-      onSome: (decoded) => createElement(Own, { ...rest, props: decoded }),
+  const decodeFindings = findings === undefined ? undefined : Schema.decodeUnknownOption(findings)
+  return function Decoded({
+    props,
+    findings: found,
+    ...rest
+  }: ViewProps<Schema.Json, Schema.Json>) {
+    const decoded = decode(props)
+    if (Option.isNone(decoded)) return unread(`The window can't read the props of <${tag}>.`)
+    if (found === undefined || decodeFindings === undefined)
+      return createElement(Own, { ...rest, props: decoded.value })
+    return Option.match(decodeFindings(found), {
+      onNone: () => unread(`The window can't read what <${tag}>'s latest run found.`),
+      onSome: (read) => createElement(Own, { ...rest, props: decoded.value, findings: read }),
     })
   }
 }
@@ -209,12 +240,14 @@ export const variantViewKey = (block: {
  */
 export function viewsFromJson<R extends Registry>(blocks: R, own: ViewsFor<R>): JsonViews {
   return Object.fromEntries(
-    Object.entries<View<any>>(own).flatMap(([tag, Own]) => {
+    Object.entries<View<any, any>>(own).flatMap(([tag, Own]) => {
       const entry = Object.hasOwn(blocks, tag) ? blocks[tag] : undefined
       if (entry === undefined || isAlias(entry)) return []
       const drawn = (key: string, block: AnyBlock): ReadonlyArray<readonly [string, JsonView]> => {
         const schema = viewPropsSchema(block)
-        return schema === undefined ? [] : [[key, fromJson(tag, schema, Own)]]
+        return schema === undefined
+          ? []
+          : [[key, fromJson(tag, schema, findingsSchemaOf(block), Own)]]
       }
       return isChooser(entry)
         ? entry.variants.flatMap((variant) =>
