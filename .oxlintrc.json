@@ -79,7 +79,8 @@
     "runbooks/no-computed-import": "error",
     "runbooks/blocks-core-imports-only-effect": "error",
     "runbooks/no-throw-in-blocks": "error",
-    "runbooks/no-import-meta-in-core-or-blocks": "error"
+    "runbooks/no-import-meta-in-core-or-blocks": "error",
+    "runbooks/no-test-import-in-core-or-blocks": "error"
   },
   "overrides": [
     {
@@ -363,6 +364,9 @@
     {
       "files": ["blocks/**", "packages/core/**"],
       "rules": {
+        "no-eval": "error",
+        "no-new-func": "error",
+        "typescript/no-implied-eval": "error",
         "no-restricted-imports": [
           "error",
           {

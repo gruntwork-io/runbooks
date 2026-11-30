@@ -57,6 +57,11 @@
  * no import names, which neither the import rules nor
  * scripts/import-graph.test.ts read, and `import.meta.env` is `process.env`.
  * Their tests may.
+ *
+ * no-test-import-in-core-or-blocks: the core's and the blocks' code imports
+ * no test file (`*.test.ts`, `*.spec.ts`). A test may reach the OS, through
+ * `import.meta` or a global the I/O rules leave to tests, and what it
+ * exports would run here, outside the tests' exemption.
  */
 import { existsSync, readFileSync } from "node:fs"
 import { builtinModules } from "node:module"
@@ -443,6 +448,12 @@ const pluginBinaryOutsideOwner = {
  */
 const NO_IO: ReadonlySet<PackageName> = new Set(["blocks-core", "core", "blocks"])
 
+/** Whether `file` is a test, which the I/O rules leave alone. */
+const isTest = (file: string): boolean => /\.test\.tsx?$/.test(file)
+
+/** A module path whose last part names a test file, with or without its extension. */
+const TEST_MODULE = /(^|\/)[^/]+\.(test|spec)(\.[cm]?[jt]sx?)?$/
+
 const noComputedImport = {
   meta: {
     type: "problem",
@@ -484,13 +495,34 @@ const noImportMetaInCoreOrBlocks = {
   create(context: Context) {
     const { file } = fileOf(context)
     const pkg = packageOf(file)
-    if (pkg === undefined || !NO_IO.has(pkg) || /\.test\.tsx?$/.test(file)) return {}
+    if (pkg === undefined || !NO_IO.has(pkg) || isTest(file)) return {}
     return {
       MetaProperty: (node: Node) => {
         if (node.meta?.name !== "import") return
         context.report({ node, messageId: "meta", data: { dir: PACKAGES[pkg].dir } })
       },
     }
+  },
+}
+
+const noTestImportInCoreOrBlocks = {
+  meta: {
+    type: "problem",
+    docs: { description: "The core's and the blocks' code imports no test file" },
+    messages: {
+      test: "{{dir}} does no I/O, and a test may: {{spec}}, imported here, would run outside the tests' exemption. Move what both need into a file that is not a test.",
+    },
+    schema: ROOT_OPTION,
+  },
+  create(context: Context) {
+    const { file } = fileOf(context)
+    const pkg = packageOf(file)
+    if (pkg === undefined || !NO_IO.has(pkg) || isTest(file)) return {}
+    return imports((node: Node) => {
+      const spec = specOf(node)
+      if (spec !== undefined && TEST_MODULE.test(spec))
+        context.report({ node, messageId: "test", data: { dir: PACKAGES[pkg].dir, spec } })
+    })
   },
 }
 
@@ -638,5 +670,6 @@ export default {
     "blocks-core-imports-only-effect": blocksCoreImportsOnlyEffect,
     "no-throw-in-blocks": noThrowInBlocks,
     "no-import-meta-in-core-or-blocks": noImportMetaInCoreOrBlocks,
+    "no-test-import-in-core-or-blocks": noTestImportInCoreOrBlocks,
   },
 }
