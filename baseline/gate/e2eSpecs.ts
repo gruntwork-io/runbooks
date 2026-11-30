@@ -328,10 +328,10 @@ export const E2E_COUNTERPARTS: { readonly [Spec in OldSpec]: Counterpart } = {
     ],
   },
   "web/e2e/script-env.spec.ts": {
-    specs: [],
+    specs: ["script-env.spec.ts"],
     uncovered: [
       {
-        left: "a Check's chip naming the output it waits for (:21-24, :48-49), which the index holds for Command only (ROWS.commandScript); typing a value in its place, data-state entered, the run printing it, Reset, and a long-title field scrolling inside the block (:26-58); the Check disabled while it waits is covered (check.spec.ts:30-31)",
+        left: "a Check's chip naming the output it waits for (:21-23, :48-49), which the index holds for Command only (ROWS.commandScript); typing a value in its place, data-state entered, the run printing it, Reset, and the field for a long title scrolling inside the block (:26-58): the engine keeps no value entered for an output",
       },
       { left: NO_CONSOLE_CHECK },
     ],
