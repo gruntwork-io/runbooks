@@ -38,6 +38,7 @@ import {
   type Settings,
   type SettingsChange,
 } from "@runbooks/core/protocol"
+import { filesCommands, type GeneratedFilesShown } from "../files/commands.ts"
 import { find, findInPage } from "../find/commands.ts"
 import { logsCommands, type SessionLogs } from "../logs/commands.ts"
 import type { PageMoves } from "../pages.tsx"
@@ -148,11 +149,13 @@ export interface Navigation {
 /**
  * What the shown runbook's parts publish to the window's commands, each
  * while it is drawn and absent otherwise (`usePublished`): the runbook's
- * places (`navigation`), and the session's logs (`logs`).
+ * places (`navigation`), the session's logs (`logs`), and its generated
+ * files (`files`).
  */
 export interface Published {
   readonly navigation: Navigation | undefined
   readonly logs: SessionLogs | undefined
+  readonly files: GeneratedFilesShown | undefined
 }
 
 /** What the window has now, for its commands. */
@@ -374,6 +377,7 @@ export const COMMAND_SOURCES: ReadonlyArray<CommandSource> = [
   systemCommands,
   navigationCommands,
   findCommands,
+  filesCommands,
   logsCommands,
   appearanceCommands,
   helpCommands,

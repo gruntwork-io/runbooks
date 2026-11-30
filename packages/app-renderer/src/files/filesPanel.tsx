@@ -6,7 +6,8 @@
  *   hidden and shows itself once the session has generated files, until
  *   the person hides it ("Hide files workspace"); "Show generated files"
  *   brings it back. Narrower, a toggle shows the runbook ("Markdown") or
- *   the panel ("Code") (app.css).
+ *   the panel ("Code") (app.css). The palette's Show or Hide generated
+ *   files does whichever the layout calls for (`GeneratedFilesShown`).
  * - The divider drags the runbook's width, an arrow key moves it 16px, a
  *   click leaves it, and a double-click gives the layout's width back. The
  *   width is the engine's `Settings.runbookWidth`: the window keeps none.
@@ -44,6 +45,7 @@ import type {
   SessionId,
 } from "@runbooks/core/protocol"
 import { FollowingContext } from "../following.ts"
+import { usePublished } from "../palette/windowCommands.ts"
 import { type GeneratedRead, makeGeneratedStore } from "./generatedFiles.ts"
 import {
   descriptionsOf,
@@ -62,6 +64,20 @@ import { useUserScrolls } from "./userScrolls.ts"
 import { FileTree } from "./fileTree.tsx"
 import { filesInTreeOrder, type TreeNode, treeOf } from "./tree.ts"
 import { clampWidth, type Held, keyedWidth, shownWidth } from "./width.ts"
+
+/** Where the panel stands beside the runbook, as app.css's breakpoint has it. */
+const WIDE = "(width >= 1250px)"
+
+/** The window's media query for `WIDE`: a page with none, as jsdom, counts as wide. */
+const wideQuery = () => globalThis.window.matchMedia?.(WIDE)
+
+const followWidth = (changed: () => void) => {
+  const query = wideQuery()
+  query?.addEventListener("change", changed)
+  return () => query?.removeEventListener("change", changed)
+}
+
+const isWide = () => wideQuery()?.matches ?? true
 
 /** "1 file generated", "3 files generated". */
 export const countText = (count: number): string =>
@@ -102,6 +118,14 @@ export function FilesSplit({
   const hasRepository = repositories._tag === "Read" && repositories.repositories.length > 0
   const shown = chosen ?? (hasFiles || hasRepository)
   const width = shownWidth(saved, held)
+  const wide = useSyncExternalStore(followWidth, isWide, isWide)
+  usePublished("files", {
+    shown: wide ? shown : narrow === "files",
+    toggle: () => {
+      if (wide) setChosen(!shown)
+      else setNarrow(narrow === "files" ? "runbook" : "files")
+    },
+  })
 
   const save = (next: number | null) => {
     const basis = saved
