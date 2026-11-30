@@ -172,7 +172,7 @@ Reference files relative to the runbook's folder:
 <Iframe src="./assets/dashboard/index.html" />
 ```
 
-A script `path` on a `<Command>`, `<Check>` or `<Finish>` block must stay inside the runbook's folder: a path with a `..` segment fails.
+A file or folder a block names must be inside the runbook's folder once `..` parts and symbolic links are followed. One outside it, or one that doesn't exist, is a configuration error. Runbooks reads each one when the runbook opens, and refuses a file over 1 MiB, and a folder holding over 8 MiB, over 2,000 files and folders, or folders over 16 deep. It leaves out the `.git`, `.svn` and `.hg` folders in a folder a block names. See also [Paths Runbooks refuses](#paths-runbooks-refuses).
 
 These paths are for block props. A script itself starts elsewhere, so it can't use them to find files next to the runbook. See [Where scripts start](#where-scripts-start).
 
@@ -209,3 +209,21 @@ A `cd` lasts until its own script ends. The next block starts in the same place 
 `verify-workdir` succeeds. To work in another folder, `cd` to it in each script that needs it, or name a repository in the block's `repository`. Earlier versions of Runbooks moved every later script with a `cd`. See [Migrating](/authoring/migrating/).
 
 No environment variable names the runbook's folder, so a script can't call another script that ships with the runbook. Give each script file its own block with `path`. See [Execution context](/authoring/blocks/command/#execution-context) for what else a script runs with.
+
+### Paths Runbooks refuses
+
+Runbooks keeps what it writes for a block inside the folder it writes in, and out of every folder git reads as a repository's own (`.git`). A file there can be git config or a hook, which git runs at the next git command.
+
+| What | Refused |
+|------|---------|
+| A `<GitClone>`'s `prefilledLocalPath` or `prefilledRepoDir` | An absolute path, one that leads above the session's working folder, the working folder itself, or one with a `.git` part. Each is a configuration error. |
+| A `<GitClone>`'s `prefilledRepoPath` | An absolute path, or one with a `..` part. A configuration error. |
+| A `<DirPicker>`'s `rootDir` | An absolute path, or one above the runbook's folder. A configuration error. |
+| A `<TemplateInline>`'s `outputPath` | A path with a `..` part, into a `.git` folder, or that doesn't end in a file's name. See [TemplateInline](/authoring/blocks/templateinline/). |
+| A file a `<Template>` renders | One that would be written outside its folder through a symbolic link, or into a `.git` folder. The block fails. |
+| A file a script leaves in `$GENERATED_FILES` | One whose place in the generated folder leads outside it, or into a `.git` folder. The run fails. |
+| A change a `<GitPullRequest>` would commit | A file in a `.git` folder, or a symbolic link into one. The block fails before it commits. |
+
+Runbooks reads a `.git` part as git does on any system: in any case, so `.GIT` counts too, and in the other spellings some file systems read as `.git`, such as Windows' `git~1`. It also follows the symbolic links in the path, so a link a cloned repository holds into its own `.git` is refused too.
+
+A script can still write anywhere your user can. Runbooks checks only what it writes itself: the files it copies from `$GENERATED_FILES`, a template's files, and a pull request's commit.
