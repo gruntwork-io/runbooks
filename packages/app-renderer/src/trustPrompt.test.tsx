@@ -1,4 +1,4 @@
-import { afterAll, describe, expect, it } from "bun:test"
+import { afterAll, afterEach, describe, expect, it } from "bun:test"
 import { Effect, Schema } from "effect"
 import { renderToStaticMarkup } from "react-dom/server"
 import {
@@ -21,6 +21,9 @@ import { installDom } from "./testDom.ts"
 const uninstall = installDom()
 afterAll(uninstall)
 const { Runbook } = await import("./runbook.tsx")
+const { cleanup, render, screen } = await import("@testing-library/react")
+const { userEvent } = await import("@testing-library/user-event")
+afterEach(cleanup)
 
 // The trust prompt on the runbook page, over a document and trust state as
 // the engine sends them, rendered to the markup the page would hold.
@@ -97,8 +100,15 @@ interface Shown {
   readonly trusting?: Trusting
 }
 
-/** The page holding `blocks`, the window following a session it shows as `shown` says. */
-const page = (blocks: ReadonlyArray<Record<string, unknown>>, shown: Shown = {}) => {
+/**
+ * The page holding `blocks`, the window following a session it shows as
+ * `shown` says, whose trust does `onTrust`.
+ */
+const pageOf = (
+  blocks: ReadonlyArray<Record<string, unknown>>,
+  shown: Shown = {},
+  onTrust: () => Effect.Effect<void> = () => Effect.void,
+) => {
   const { trust = { trusted: false }, instructionMode = false, ended, trusting = {} } = shown
   const live = makeLiveStore()
   live.set({
@@ -119,7 +129,7 @@ const page = (blocks: ReadonlyArray<Record<string, unknown>>, shown: Shown = {})
     act: () => Effect.succeed(undefined),
     enter: () => Effect.succeed({ said: undefined, sequence: undefined }),
     resolve: () => Effect.succeed(undefined),
-    trust: () => Effect.void,
+    trust: onTrust,
     reload: () => Effect.void,
     hide: () => Effect.void,
   }
@@ -132,12 +142,16 @@ const page = (blocks: ReadonlyArray<Record<string, unknown>>, shown: Shown = {})
     blocks: blocks.map((block, index) => ({ ...placed(block), index })),
     warnings: [],
   })
-  return renderToStaticMarkup(
+  return (
     <FollowingContext value={following}>
       <Runbook session={session} document={document} />
-    </FollowingContext>,
+    </FollowingContext>
   )
 }
+
+/** `pageOf`'s page as the markup it holds. */
+const page = (blocks: ReadonlyArray<Record<string, unknown>>, shown: Shown = {}) =>
+  renderToStaticMarkup(pageOf(blocks, shown))
 
 /** The items the prompt lists, as text. */
 const listedIn = (markup: string): ReadonlyArray<string> => {
@@ -151,6 +165,23 @@ const listedIn = (markup: string): ReadonlyArray<string> => {
 }
 
 describe("the trust prompt", () => {
+  // Review of rebuild/main at ea085423, finding 23: the button's click
+  // failed no test.
+  it("asks the engine to trust the session each time the person clicks its button", async () => {
+    const user = userEvent.setup()
+    let asked = 0
+    render(
+      pageOf([COMMAND], {}, () =>
+        Effect.sync(() => {
+          asked += 1
+        }),
+      ),
+    )
+    expect(asked).toBe(0)
+    await user.click(screen.getByRole("button", { name: "I trust this runbook" }))
+    expect(asked).toBe(1)
+  })
+
   it("lists each block that declares an effect, each effect in plain words, while the session is untrusted", () => {
     const shown = page([NOTE, COMMAND, FORM, SIGN_IN, BROKEN])
     expect(shown).toContain('aria-label="Trust this runbook"')
