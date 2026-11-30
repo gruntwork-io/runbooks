@@ -308,6 +308,12 @@ export const FieldView = Schema.Struct({
   /** The runbook's default. Left out for a sensitive field. */
   default: Schema.optionalKey(FieldValue),
   /**
+   * `default` uses other values, with `{{ }}`: while the field holds it as
+   * written, `resolvedValue` is what it comes to and `unresolved` what it
+   * waits for. False when `default` is left out.
+   */
+  linkedDefault: Schema.Boolean,
+  /**
    * Why the form takes no value typed in it, when it takes none. `locked`:
    * nobody may change it, as the runbook locks it (`x-locked`), or hides it
    * (`x-hidden`) and it shows only for its error. `inherited`: its value

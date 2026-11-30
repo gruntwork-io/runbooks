@@ -1429,6 +1429,7 @@ describe("engine protocol", () => {
       sensitive: false,
       validations: [],
       reviewed: false,
+      linkedDefault: false,
       unresolved: [],
       ...value,
     })
@@ -1437,6 +1438,29 @@ describe("engine protocol", () => {
     expect(Schema.decodeUnknownSync(json)(empty)).toEqual(field({}))
     const blank = field({ type: "string", value: { _tag: "Shown", value: "" } })
     expect(Schema.decodeUnknownSync(json)(Schema.encodeSync(json)(blank))).toEqual(blank)
+  })
+
+  it("always says whether a field's default is linked", () => {
+    const json = Schema.toCodecJson(FieldView)
+    const linked: FieldView = {
+      name: "bucket",
+      type: "string",
+      description: { type: "root", children: [] },
+      required: false,
+      sensitive: false,
+      default: "{{ .Project }}-state",
+      linkedDefault: true,
+      value: { _tag: "Shown", value: "{{ .Project }}-state" },
+      resolvedValue: { _tag: "Shown", value: "acme-state" },
+      validations: [],
+      reviewed: false,
+      unresolved: [],
+    }
+    const wire = JSON.parse(JSON.stringify(Schema.encodeSync(json)(linked)))
+    expect(wire.linkedDefault).toBe(true)
+    expect(Schema.decodeUnknownSync(json)(wire)).toEqual(linked)
+    const { linkedDefault: _, ...unsaid } = wire
+    expect(() => Schema.decodeUnknownSync(json)(unsaid)).toThrow()
   })
 
   it("says why nobody may change a field, locked or inherited, and nothing for one that can be changed", () => {
@@ -1449,6 +1473,7 @@ describe("engine protocol", () => {
       sensitive: false,
       validations: [],
       reviewed: false,
+      linkedDefault: false,
       unresolved: [],
       ...value,
     })
@@ -1486,6 +1511,7 @@ describe("engine protocol", () => {
       section: "Accounts",
       validations: [],
       reviewed: false,
+      linkedDefault: false,
       unresolved: [],
       schema: { email: "string", id: "int" },
       schemaInstanceLabel: "Account name",

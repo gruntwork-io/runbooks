@@ -650,6 +650,7 @@ export const fieldViews = (form: Form, sources: FormSources): ReadonlyArray<Fiel
       ...(field.multiline === undefined ? {} : { multiline: field.multiline }),
       ...(value === undefined ? {} : { value: visible(value) }),
       ...(field.default === undefined || field.sensitive ? {} : { default: field.default }),
+      linkedDefault: !field.sensitive && isLinkedDefault(field),
       ...(isLocked(field)
         ? { readOnly: "locked" as const }
         : isSetByView(field)

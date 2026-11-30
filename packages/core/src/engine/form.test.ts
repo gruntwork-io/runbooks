@@ -342,6 +342,30 @@ describe("a linked default", () => {
     expect(viewOf(project(), "Project")?.resolvedValue).toBeUndefined()
   })
 
+  it("is said to be linked in the view, whatever the field holds, and a plain or a sensitive field's default is not", () => {
+    const form = formOf(
+      toyFormSpec([
+        field("Project", { default: "acme" }),
+        field("bucket", { default: "{{ .Project }}-state" }),
+        field("hosts", { type: "list", default: ["a", "{{ .Project }}.example.com"] }),
+        field("token", { sensitive: true, default: "{{ .Project }}-token" }),
+        field("note"),
+      ]),
+    )
+    const linked = (shown: Form) =>
+      Object.fromEntries(fieldViews(shown, NONE).map((view) => [view.name, view.linkedDefault]))
+    expect(linked(form)).toEqual({
+      Project: false,
+      bucket: true,
+      hosts: true,
+      token: false,
+      note: false,
+    })
+    const typed = enter(form, { bucket: "mine" }, "person", NONE).form
+    expect(linked(typed)).toMatchObject({ bucket: true })
+    expect(viewOf(typed, "bucket")?.default).toBe("{{ .Project }}-state")
+  })
+
   it("fills again when a field it reads changes, until someone types over it, and its default as written links it again", () => {
     const web = enter(project(), { Project: "web" }, "person", NONE).form
     expect(given(web)).toMatchObject({ bucket: "web-state", replica: "web-state" })

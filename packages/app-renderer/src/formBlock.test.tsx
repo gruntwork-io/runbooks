@@ -42,6 +42,7 @@ const regionField = (value?: string) => ({
   sensitive: false,
   validations: [],
   reviewed: false,
+  linkedDefault: false,
   unresolved: [],
   ...(value === undefined ? {} : { value: { _tag: "Shown", value } }),
 })

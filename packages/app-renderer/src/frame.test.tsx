@@ -377,6 +377,7 @@ const REGION = {
   sensitive: false,
   validations: [],
   reviewed: false,
+  linkedDefault: false,
   unresolved: [],
 }
 
