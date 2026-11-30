@@ -252,6 +252,7 @@ function changesAt(
         : changes
     }
     case "Outside":
+    case "GitFolder":
     case "NotAFile":
     case "Unreadable":
     case "OverLimit":

@@ -325,3 +325,141 @@ describe("parseRunbook without the files", () => {
     expect(fileHashes(result.document)).toEqual([])
   })
 })
+
+// ---------------------------------------------------------------------------
+// Further files: a block's files name more (`runbookFilesFrom`)
+// ---------------------------------------------------------------------------
+
+const asRunbookPath = Schema.decodeSync(RunbookPath)
+const toyRun = TOY_REGISTRY.Run
+if (toyRun === undefined || !("class" in toyRun) || toyRun.class !== "task")
+  throw new Error("no toy Run")
+
+/**
+ * A toy block whose files say what further folders it reads, as a
+ * template's config names its dependencies: each line of a `list` file in
+ * what it has read, a path relative to the runbook's folder.
+ */
+const BUNDLE_REGISTRY = {
+  ...TOY_REGISTRY,
+  Bundle: {
+    ...toyRun,
+    name: "Bundle",
+    runbookFilesFrom: (_p: unknown, texts: ReadonlyMap<string, string>) =>
+      [...texts]
+        .filter(([file]) => file === "list" || file.endsWith("/list"))
+        .flatMap(([, text]) => text.split("\n").filter((line) => line !== ""))
+        .map((line) => asRunbookPath(line)),
+  },
+}
+
+/** Loads `/rb/runbook.mdx`, a Bundle naming `main`, from an in-memory folder holding `files`. */
+const loadBundle = (
+  files: Record<string, string>,
+  realpaths: Readonly<Record<string, string>> = {},
+): Promise<ParseResult> =>
+  Effect.runPromise(
+    Effect.gen(function* () {
+      const fs = yield* FileSystem
+      // Each folder the files are in.
+      for (const file of ["/rb/x", ...Object.keys(files)])
+        yield* fs.mkdir(file.slice(0, file.lastIndexOf("/")), { recursive: true })
+      const linked = {
+        ...fs,
+        realpath: (path: string) =>
+          realpaths[path] === undefined ? fs.realpath(path) : Effect.succeed(realpaths[path]),
+      }
+      return yield* loadRunbook(RUNBOOK, BUNDLE_REGISTRY, { appVersion: "0.31.0" }).pipe(
+        Effect.provideService(FileSystem, linked),
+      )
+    }).pipe(
+      Effect.provide(makeTestFileSystem({ [RUNBOOK]: '<Bundle id="b" path="main" />', ...files })),
+    ),
+  )
+
+describe("a block whose files name further files", () => {
+  it("reads, hashes and gives its run each further folder they name, round after round, each once", async () => {
+    const result = await loadBundle({
+      "/rb/main/list": "shared\n",
+      "/rb/main/a.txt": "a",
+      // `main` again, and `deep`, which shared's list names in the next round.
+      "/rb/shared/list": "main\ndeep\n",
+      "/rb/shared/b.txt": "{{ .outputs.b.x }}",
+      "/rb/deep/c.txt": "c",
+      "/rb/unnamed/d.txt": "d",
+    })
+    if (result._tag === "Invalid") throw new Error(result.errors.map((e) => e.message).join("\n"))
+    const [node] = result.document.blocks
+    // A further file's template references are checked as the block's own files' are.
+    expect(node?.errors.map((e) => e.message)).toEqual([
+      'shared/b.txt, a file <Bundle id="b"> names, reads {{ .outputs.b.x }}, and <Bundle id="b"> doesn\'t declare `x`. It declares no outputs.',
+    ])
+    expect(node?.files.map(String)).toEqual(["main", "shared", "deep"])
+    expect(Object.keys(result.document.hash.files)).toEqual(["deep", "main", "shared"])
+    expect([...(result.texts.get(0)?.keys() ?? [])]).toEqual([
+      "main/a.txt",
+      "main/list",
+      "shared/b.txt",
+      "shared/list",
+      "deep/c.txt",
+    ])
+  })
+
+  it("is asked at most 16 times, so a chain of further folders stops", async () => {
+    const chain = Object.fromEntries(
+      Array.from({ length: 20 }, (_, n) => [`/rb/d${n + 1}/list`, `d${n + 2}\n`]),
+    )
+    const result = await loadBundle({ "/rb/main/list": "d1\n", ...chain })
+    if (result._tag === "Invalid") throw new Error(result.errors.map((e) => e.message).join("\n"))
+    expect(result.document.blocks[0]?.files.map(String)).toEqual([
+      "main",
+      ...Array.from({ length: 16 }, (_, n) => `d${n + 1}`),
+    ])
+  })
+
+  it("refuses a further path outside the runbook's folder, in .git as written or through a link, or missing, at the block", async () => {
+    const result = await loadBundle(
+      {
+        "/rb/main/list": "../outside\n.git/hooks\nhooks\ngone\n",
+        "/outside/x.txt": "x",
+        "/rb/.git/hooks/pre-commit": "x",
+        "/rb/hooks/pre-commit": "x",
+      },
+      { "/rb/hooks": "/rb/.git/hooks" },
+    )
+    if (result._tag === "Invalid") throw new Error(result.errors.map((e) => e.message).join("\n"))
+    expect(result.document.blocks[0]?.errors.map((e) => [e.code, e.message])).toEqual([
+      [
+        "badFile",
+        "<Bundle id=\"b\"> names ../outside, which is outside the runbook's folder. A block can only name files in its runbook's folder.",
+      ],
+      [
+        "badFile",
+        "<Bundle id=\"b\"> names .git/hooks, which is in a folder git reads as a repository's own (.git). A block can't name a file or folder there.",
+      ],
+      [
+        "badFile",
+        "<Bundle id=\"b\"> names hooks, which is in a folder git reads as a repository's own (.git). A block can't name a file or folder there.",
+      ],
+      [
+        "badFile",
+        "<Bundle id=\"b\"> names gone, which doesn't exist. The path is relative to the runbook's folder.",
+      ],
+    ])
+    expect(Object.keys(result.document.hash.files)).toEqual(["main"])
+  })
+
+  it("is asked again when a session parses with the files it holds, naming the same", async () => {
+    const first = await loadBundle({ "/rb/main/list": "shared\n", "/rb/shared/b.txt": "b" })
+    if (first._tag === "Invalid") throw new Error("refused")
+    const again = parseRunbook(
+      first.source,
+      BUNDLE_REGISTRY,
+      { file: RUNBOOK, appVersion: "0.31.0" },
+      first.files,
+    )
+    if (again._tag === "Invalid") throw new Error("refused")
+    expect(again.document.blocks[0]?.files.map(String)).toEqual(["main", "shared"])
+    expect(again.document.hash).toEqual(first.document.hash)
+  })
+})

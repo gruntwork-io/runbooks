@@ -15,6 +15,7 @@ import {
   type NestedReference,
   type ReferenceValue,
   type RunbookPath,
+  type RunbookTexts,
   type ShowCondition,
 } from "@runbooks/blocks-core/contract"
 import {
@@ -90,10 +91,16 @@ export function parseRunbook(
   return startParse(source, registry, options).finish(files)
 }
 
-/** A parse in two steps, for a caller that reads the files the blocks name in between. */
+/** A parse in steps, for a caller that reads the files the blocks name in between. */
 export interface StartedParse {
   /** Each path a block names, once, relative to the runbook's folder. */
   readonly files: ReadonlyArray<RunbookPath>
+  /**
+   * The further paths the files read so far say their blocks read
+   * (`runbookFilesFrom`), each once, that `files` doesn't hold yet: none
+   * once the blocks name nothing new. The caller reads them and asks again.
+   */
+  readonly more: (files: ReadonlyMap<RunbookPath, FileFact>) => ReadonlyArray<RunbookPath>
   readonly finish: (files: ReadonlyMap<RunbookPath, FileFact>) => ParseResult
 }
 
@@ -104,8 +111,15 @@ export function startParse(
 ): StartedParse {
   const parse = new Parse(source, registry, options)
   const files = parse.start()
-  return { files, finish: (facts) => parse.finish(facts) }
+  return {
+    files,
+    more: (facts) => parse.more(facts).unread,
+    finish: (facts) => parse.finish(facts),
+  }
 }
+
+/** How many times the parser asks a block for further files (`runbookFilesFrom`), at most. */
+const FURTHER_ROUNDS = 16
 
 /**
  * The props named `<cloud>AuthId` that `envFrom` replaces (open decision 5),
@@ -279,6 +293,17 @@ interface NamedFile {
   readonly noun?: string
 }
 
+/** A block that may name further files (`runbookFilesFrom`), and how far it has. */
+interface Further {
+  readonly name: (texts: RunbookTexts) => ReadonlyArray<RunbookPath>
+  /** Where its paths are named, as its own `runbookFiles` without a prop. */
+  readonly at: Omit<NamedFile, "path" | "prop">
+  /** How many times it was asked. */
+  asked: number
+  /** Whether it named nothing new the last time it was asked. */
+  done: boolean
+}
+
 class Parse {
   /** Every error, the runbook's and the blocks'. */
   private readonly errors: ConfigError[] = []
@@ -292,8 +317,10 @@ class Parse {
   private readonly refused = new Set<MdxNode>()
   /** The nodes at the top of the runbook, where a page is written. */
   private topLevel: ReadonlySet<MdxNode> = new Set()
-  /** Every path a block names, in file order. */
+  /** Every path a block names, in file order, then each further one as it is named. */
   private readonly named: NamedFile[] = []
+  /** Each block that may name further files, by its index. */
+  private readonly further = new Map<number, Further>()
   /** The files each task names that are its scripts, by its index: they make no edges. */
   private readonly scriptFiles = new Map<number, ReadonlySet<string>>()
   /** Each block's YAML children, parsed, by its index, and where the YAML starts in the file. */
@@ -365,9 +392,48 @@ class Parse {
     return [...new Set(this.named.map((named) => named.path))]
   }
 
-  /** The result, given what is at each path `start` returned. */
+  /**
+   * Asks each block that may name further files, once all it names so far
+   * is in `files`, with their texts: each path it names that it hadn't is
+   * named, at the block, as `runbookFiles`' are. `unread` holds those that
+   * `files` doesn't. A block is asked until it names nothing new, at most
+   * `FURTHER_ROUNDS` times.
+   */
+  more(files: ReadonlyMap<RunbookPath, FileFact>): {
+    readonly named: number
+    readonly unread: ReadonlyArray<RunbookPath>
+  } {
+    if (this.stopped !== undefined) return { named: 0, unread: [] }
+    let named = 0
+    const unread = new Set<RunbookPath>()
+    for (const [index, further] of this.further) {
+      if (further.done || further.asked >= FURTHER_ROUNDS) continue
+      const own = this.named.filter((file) => file.index === index)
+      const texts = new Map<string, string>()
+      for (const file of own) {
+        const fact = files.get(file.path)
+        if (fact?._tag === "Found") for (const read of fact.texts) texts.set(read.path, read.text)
+      }
+      further.asked += 1
+      const known = new Set(own.map((file) => file.path))
+      const added = further
+        .name(texts)
+        .filter((path, at, all) => !known.has(path) && all.indexOf(path) === at)
+      further.done = added.length === 0
+      for (const path of added) {
+        this.named.push({ ...further.at, path })
+        named += 1
+        if (!files.has(path)) unread.add(path)
+      }
+    }
+    return { named, unread: [...unread] }
+  }
+
+  /** The result, given what is at each path `start` and `more` returned. */
   finish(files: ReadonlyMap<RunbookPath, FileFact>): ParseResult {
     if (this.stopped !== undefined) return this.stopped
+    // A caller that holds every file, as a session reloading, asks no `more` of its own.
+    while (this.more(files).named > 0);
     const hashes = new Map<RunbookPath, ContentHash>()
     const texts = new Map<number, Map<string, string>>()
     for (const named of this.named) {
@@ -800,6 +866,7 @@ class Parse {
         yamlRead || childrenProp === undefined ? new Set<string>() : new Set([childrenProp])
       this.badProps(index, props.failure.issue, written, span, where, block.children, fence, skip)
     } else {
+      const noun = block.runbookFileNoun === undefined ? {} : { noun: block.runbookFileNoun }
       for (const file of block.runbookFiles(props.success)) {
         const prop = [...written].find(([, value]) => value.value === file)?.[0]
         const at = prop === undefined ? undefined : written.get(prop)
@@ -809,9 +876,17 @@ class Parse {
           where,
           span: at?.span ?? span,
           ...(prop ? { prop } : {}),
-          ...(block.runbookFileNoun === undefined ? {} : { noun: block.runbookFileNoun }),
+          ...noun,
         })
       }
+      const furtherOf = block.runbookFilesFrom
+      if (furtherOf !== undefined)
+        this.further.set(index, {
+          name: (texts) => furtherOf(props.success, texts),
+          at: { index, where, span, ...noun },
+          asked: 0,
+          done: false,
+        })
       for (const [prop, entry] of Object.entries(block.references)) {
         const named = entry === undefined ? undefined : namedBy(entry, props.success[prop])
         if (named === undefined) continue
@@ -1590,6 +1665,8 @@ export function fileProblem(
       return `${noun === undefined ? ", which doesn't exist" : `: ${noun} not found`}. The path is relative to the runbook's folder.`
     case "Outside":
       return ", which is outside the runbook's folder. A block can only name files in its runbook's folder."
+    case "GitFolder":
+      return ", which is in a folder git reads as a repository's own (.git). A block can't name a file or folder there."
     case "NotAFile":
       return fact.path === named
         ? ", which is neither a file nor a folder. A block can only name a file or a folder."

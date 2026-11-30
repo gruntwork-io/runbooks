@@ -1,9 +1,11 @@
 import { describe, expect, it } from "bun:test"
 import { DateTime, Effect, Logger, Option, Schema } from "effect"
 import { TestClock } from "effect/testing"
-import { BlockId, TaskFailed } from "@runbooks/blocks-core/contract"
+import { BlockId, RunbookPath, TaskFailed } from "@runbooks/blocks-core/contract"
 import { ContentHash, type RunbookDocument } from "../document/document.ts"
+import { type FileFact, fileHash } from "../document/files.ts"
 import { loadRunbook } from "../document/load.ts"
+import { parseRunbook } from "../document/parse.ts"
 import { SessionDatabaseError } from "../errors/index.ts"
 import { FileSystem } from "../services/FileSystem.ts"
 import type { EventRow } from "../services/SessionDatabase.ts"
@@ -1092,6 +1094,37 @@ describe("resuming a saved session", () => {
       savedSession([readEvent(textChanged, "form", values({}))], trusted),
     )
     expect(untouched.resumed.problems).toEqual([{ _tag: "RunbookChanged", blocks: [] }])
+  })
+
+  it("keys a block's file hashes by each path it names, the further ones its files name too", () => {
+    const run = TOY_REGISTRY.Run
+    if (run === undefined || !("class" in run) || run.class !== "task")
+      throw new Error("no toy Run")
+    const toPath = Schema.decodeSync(RunbookPath)
+    // As a template's config names its dependencies.
+    const registry = {
+      ...TOY_REGISTRY,
+      Bundle: { ...run, runbookFilesFrom: () => [toPath("shared")] },
+    }
+    const found = (folder: string, text: string): FileFact => ({
+      _tag: "Found",
+      hash: fileHash(Buffer.from(text)),
+      texts: [{ path: `${folder}/x`, text }],
+    })
+    const parsed = parseRunbook(
+      '<Bundle id="b" path="main" />',
+      registry,
+      { file: RUNBOOK, appVersion: "0.31.0" },
+      new Map([
+        [toPath("main"), found("main", "m")],
+        [toPath("shared"), found("shared", "s")],
+      ]),
+    )
+    if (parsed._tag !== "Parsed") throw new Error("refused")
+    expect(Object.keys(fileHashesOf(parsed.document, registry).get(blockId("b")) ?? {})).toEqual([
+      "main",
+      "shared",
+    ])
   })
 
   it("takes back the run of the first of two blocks with one id, by its own files", async () => {
