@@ -109,10 +109,20 @@ export const normalizeHost = (provider: GitProvider, host: string): string | und
  * A host as an error names it: whole, or cut to MAX_TARGET_CHARS (253, a
  * DNS name's limit) and ended with "…". Only a name no resolver takes is
  * that long, but gh's and glab's host lists, the environment and a pin can
- * hold one, and an error that named it whole would be as long.
+ * hold one, and an error that named it whole would be as long. It cuts
+ * between characters, never inside a surrogate pair, and counts UTF-16
+ * units as the contract does (`isMaxLength` reads `.length`): a character
+ * that would end past the bound is left out whole.
  */
-export const cutHost = (host: string): string =>
-  host.length <= MAX_TARGET_CHARS ? host : `${host.slice(0, MAX_TARGET_CHARS - 1)}…`
+export const cutHost = (host: string): string => {
+  if (host.length <= MAX_TARGET_CHARS) return host
+  let kept = ""
+  for (const character of host) {
+    if (kept.length + character.length > MAX_TARGET_CHARS - 1) break
+    kept += character
+  }
+  return `${kept}…`
+}
 
 /** The host a provider signs in at when nothing names one. */
 export const DEFAULT_HOSTS: { readonly [P in GitProvider]: string } = {
