@@ -15,12 +15,28 @@
  * test case passed, and no step of a test with no steps was skipped
  * (`unwrittenSkips`), and 1 otherwise, naming each runbook and test case
  * that did not.
+ *
+ * It runs them in two passes. The real pass signs credential blocks in
+ * through the plugins `just fetch-plugins` fetches, with
+ * RUNBOOKS_FAKE_CREDENTIALS taken out of its environment. The fakes pass
+ * runs the fixtures SIGNS_IN_WITH_FAKES names, and only those, with
+ * RUNBOOKS_FAKE_CREDENTIALS=1, so their credential blocks sign in against
+ * the fake providers, which never contact a cloud. The verdict counts
+ * both, and its summary says how many ran on the fakes.
+ *
+ * A testdata/ fixture signs in with the fakes in two steps. A test case
+ * sets a fake's login in its `env`, as its block's page names it, such as
+ * `AWS_SECRET_ACCESS_KEY: fake-aws-secret-0001` for AwsAuth
+ * (blocks/aws-auth/fake.ts); and SIGNS_IN_WITH_FAKES names the fixture's
+ * folder, as FIXTURES names it, with why. An entry that names no fixture's
+ * folder fails the gate before anything runs.
  */
 import { cpSync, existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import path from "node:path"
 import { Effect, Result, Schema } from "effect"
 import { TestReport } from "@runbooks/cli/contract"
+import { FAKE_CREDENTIALS } from "@runbooks/cli/credentialProviders"
 import { parseTestFile, type TestFile } from "@runbooks/cli/testFile"
 import {
   type UnwrittenSkip,
@@ -33,7 +49,7 @@ import { filesIn, PATCH_DIR, patchFiles } from "../behaviour-changes.ts"
 const ROOT = path.resolve(import.meta.dir, "../..")
 const MAIN = path.join(ROOT, "packages", "cli", "src", "main.ts")
 
-/** How long the whole run may take: the fixtures' own timeouts are 2 to 10 minutes each. */
+/** How long each pass may take: the fixtures' own timeouts are 2 to 10 minutes each. */
 const RUN_TIMEOUT_MILLIS = 45 * 60_000
 
 /** The last lines of a failed step's log that the summary prints. */
@@ -41,6 +57,47 @@ const LOG_TAIL_LINES = 40
 
 /** The folder of each fixture, from the root: its `runbook_test.yml`'s. */
 export const FIXTURE_FOLDERS: ReadonlyArray<string> = FIXTURES.map((file) => path.dirname(file))
+
+/**
+ * The fixtures whose credential blocks sign in with the fake providers'
+ * logins, by folder as FIXTURES names it, and why. The gate runs them on
+ * the fakes, and leaves them out of the real pass.
+ */
+export const SIGNS_IN_WITH_FAKES: Readonly<Record<string, string>> = {}
+
+/**
+ * The selected fixture folders in their passes: those `onFakes` names run
+ * on the fakes, every other in the real pass. An entry of `onFakes` that is
+ * not a fixture's folder is `unknown`: a folder that doesn't exist, or one
+ * spelled so that its fixture would run in the real pass as well.
+ */
+export function passesOf(
+  folders: ReadonlyArray<string>,
+  selected: ReadonlyArray<string>,
+  onFakes: Readonly<Record<string, string>>,
+): {
+  readonly real: ReadonlyArray<string>
+  readonly fakes: ReadonlyArray<string>
+  readonly unknown: ReadonlyArray<string>
+} {
+  return {
+    real: selected.filter((folder) => !Object.hasOwn(onFakes, folder)),
+    fakes: selected.filter((folder) => Object.hasOwn(onFakes, folder)),
+    unknown: Object.keys(onFakes).filter((folder) => !folders.includes(folder)),
+  }
+}
+
+/**
+ * The environment a pass runs in: `env` with RUNBOOKS_FAKE_CREDENTIALS=1
+ * on the fakes, and without it in the real pass, whatever `env` holds.
+ */
+export function passEnvironment(
+  env: Readonly<Record<string, string | undefined>>,
+  fakes: boolean,
+): Record<string, string | undefined> {
+  const rest = Object.fromEntries(Object.entries(env).filter(([name]) => name !== FAKE_CREDENTIALS))
+  return fakes ? { ...rest, [FAKE_CREDENTIALS]: "1" } : rest
+}
 
 /**
  * Of the patches, by name and the files each changes, those that rewrite
@@ -142,10 +199,27 @@ export function verdictOf(
   }
 }
 
+/** The passes' verdicts as one. */
+export const combinedVerdict = (verdicts: ReadonlyArray<Verdict>): Verdict => ({
+  missing: verdicts.flatMap((verdict) => verdict.missing),
+  unexpected: verdicts.flatMap((verdict) => verdict.unexpected),
+  failures: verdicts.flatMap((verdict) => verdict.failures),
+  unwrittenSkips: verdicts.flatMap((verdict) => verdict.unwrittenSkips),
+  passed: verdicts.reduce((sum, verdict) => sum + verdict.passed, 0),
+})
+
 const tail = (text: string, lines: number) => text.trimEnd().split("\n").slice(-lines).join("\n")
 
-/** The verdict as lines a person reads in CI's log. */
-export function describeVerdict(verdict: Verdict, under: string, fixtures: number): string {
+/**
+ * The verdict as lines a person reads in CI's log: with `onFakes`, its
+ * summary says how many of the fixtures ran on the fakes.
+ */
+export function describeVerdict(
+  verdict: Verdict,
+  under: string,
+  fixtures: number,
+  onFakes?: number,
+): string {
   const short = (runbook: string) => path.relative(under, path.dirname(runbook))
   const failed = new Set(verdict.failures.map((failure) => failure.runbook))
   return [
@@ -173,7 +247,7 @@ export function describeVerdict(verdict: Verdict, under: string, fixtures: numbe
     ...verdict.unwrittenSkips.map(
       ({ runbook, skip }) => `SKIPPED ${short(runbook)} > ${unwrittenSkipMessage(skip)}`,
     ),
-    `${fixtures} fixtures: ${fixtures - verdict.missing.length - failed.size} passed every test case, ${failed.size} failed, ${verdict.missing.length} missing; ${verdict.passed} test cases passed, ${verdict.failures.length} did not${verdict.unwrittenSkips.length === 0 ? "" : `; ${verdict.unwrittenSkips.length} skipped a block no step says to skip`}.`,
+    `${fixtures} fixtures: ${fixtures - verdict.missing.length - failed.size} passed every test case, ${failed.size} failed, ${verdict.missing.length} missing; ${onFakes === undefined ? "" : `${onFakes} of them ran on the fake credentials; `}${verdict.passed} test cases passed, ${verdict.failures.length} did not${verdict.unwrittenSkips.length === 0 ? "" : `; ${verdict.unwrittenSkips.length} skipped a block no step says to skip`}.`,
   ].join("\n")
 }
 
@@ -193,11 +267,58 @@ export function testFilesOf(folders: ReadonlyArray<string>): ReadonlyMap<string,
   )
 }
 
+/**
+ * Runs `runbooks test` over the copies of `folders` under `work`, on the
+ * fakes or in the real pass: its verdict, and whether the run itself
+ * succeeded, or undefined when it wrote no report.
+ */
+function runPass(
+  work: string,
+  folders: ReadonlyArray<string>,
+  fakes: boolean,
+): { readonly verdict: Verdict; readonly clean: boolean } | undefined {
+  const runbooks = folders.map((folder) => path.join(work, folder))
+  const reportFile = path.join(work, fakes ? "report-fakes.json" : "report.json")
+  if (fakes) console.log(`On the fake credentials (${FAKE_CREDENTIALS}=1): ${folders.join(", ")}`)
+  const ran = Bun.spawnSync(
+    [process.execPath, MAIN, "test", "--output", "json", "--output-file", reportFile, ...runbooks],
+    {
+      cwd: work,
+      env: passEnvironment(process.env, fakes),
+      stdout: "inherit",
+      stderr: "inherit",
+      timeout: RUN_TIMEOUT_MILLIS,
+    },
+  )
+  if (!existsSync(reportFile)) {
+    console.error(`runbooks test wrote no report: it exited ${ran.exitCode ?? ran.signalCode}.`)
+    return undefined
+  }
+  const report = Schema.decodeUnknownSync(Schema.fromJsonString(TestReport))(
+    readFileSync(reportFile, "utf8"),
+  )
+  return {
+    verdict: verdictOf(
+      runbooks.map((folder) => path.join(folder, "runbook.mdx")),
+      report,
+      testFilesOf(runbooks),
+    ),
+    clean: report.failure === undefined && ran.exitCode === 0,
+  }
+}
+
 /** Runs the gate: 0 when every fixture passed, 1 otherwise. */
 function main(wanted: ReadonlyArray<string>): number {
   const { run, unknown } = selectedFixtures(FIXTURE_FOLDERS, wanted)
   if (unknown.length > 0) {
     console.error(`Not fixtures the baseline names: ${unknown.join(", ")}`)
+    return 1
+  }
+  const passes = passesOf(FIXTURE_FOLDERS, run, SIGNS_IN_WITH_FAKES)
+  if (passes.unknown.length > 0) {
+    console.error(
+      `SIGNS_IN_WITH_FAKES names folders that are not fixtures: ${passes.unknown.join(", ")}. Name each fixture's folder as FIXTURES names it.`,
+    )
     return 1
   }
   const { apply, mixed } = fixturePatches(
@@ -222,41 +343,20 @@ function main(wanted: ReadonlyArray<string>): number {
       return 1
     }
     console.log(`Applied ${apply.length} behaviour-change patches: ${apply.join(", ")}`)
-    const runbooks = run.map((folder) => path.join(work, folder))
-    const reportFile = path.join(work, "report.json")
-    const ran = Bun.spawnSync(
-      [
-        process.execPath,
-        MAIN,
-        "test",
-        "--output",
-        "json",
-        "--output-file",
-        reportFile,
-        ...runbooks,
-      ],
-      { cwd: work, stdout: "inherit", stderr: "inherit", timeout: RUN_TIMEOUT_MILLIS },
-    )
-    if (!existsSync(reportFile)) {
-      console.error(`runbooks test wrote no report: it exited ${ran.exitCode ?? ran.signalCode}.`)
-      return 1
-    }
-    const report = Schema.decodeUnknownSync(Schema.fromJsonString(TestReport))(
-      readFileSync(reportFile, "utf8"),
-    )
-    const verdict = verdictOf(
-      runbooks.map((folder) => path.join(folder, "runbook.mdx")),
-      report,
-      testFilesOf(runbooks),
-    )
-    console.log(describeVerdict(verdict, work, run.length))
+    const ran = [
+      ...(passes.real.length === 0 ? [] : [runPass(work, passes.real, false)]),
+      ...(passes.fakes.length === 0 ? [] : [runPass(work, passes.fakes, true)]),
+    ]
+    const done = ran.filter((pass) => pass !== undefined)
+    if (done.length < ran.length) return 1
+    const verdict = combinedVerdict(done.map((pass) => pass.verdict))
+    console.log(describeVerdict(verdict, work, run.length, passes.fakes.length))
     const ok =
       verdict.missing.length === 0 &&
       verdict.unexpected.length === 0 &&
       verdict.failures.length === 0 &&
       verdict.unwrittenSkips.length === 0 &&
-      report.failure === undefined &&
-      ran.exitCode === 0
+      done.every((pass) => pass.clean)
     return ok ? 0 : 1
   } finally {
     rmSync(work, { recursive: true, force: true })

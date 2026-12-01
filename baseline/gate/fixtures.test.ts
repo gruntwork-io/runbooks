@@ -1,14 +1,20 @@
 import { describe, expect, it } from "bun:test"
 import { Effect } from "effect"
 import type { TestReport } from "@runbooks/cli/contract"
+import { FAKE_CREDENTIALS } from "@runbooks/cli/credentialProviders"
 import { parseTestFile } from "@runbooks/cli/testFile"
 import { FIXTURES } from "../baseline.ts"
 import { filesIn, patchFiles } from "../behaviour-changes.ts"
 import {
+  combinedVerdict,
   describeVerdict,
   FIXTURE_FOLDERS,
   fixturePatches,
+  passEnvironment,
+  passesOf,
   selectedFixtures,
+  SIGNS_IN_WITH_FAKES,
+  type Verdict,
   verdictOf,
 } from "./fixtures.ts"
 
@@ -209,5 +215,75 @@ describe("the fixture gate's verdict", () => {
     expect(text).toContain(
       "2 test cases passed, 0 did not; 1 skipped a block no step says to skip.",
     )
+  })
+})
+
+describe("the fixture gate's fakes pass", () => {
+  const folders = ["testdata/a", "testdata/b", "testdata/c"]
+  const onFakes = { "testdata/b": "its AwsAuth block signs in with the fake's secret key" }
+
+  it("runs each selected fixture the list names on the fakes, and every other in the real pass", () => {
+    expect(passesOf(folders, folders, onFakes)).toEqual({
+      real: ["testdata/a", "testdata/c"],
+      fakes: ["testdata/b"],
+      unknown: [],
+    })
+    expect(passesOf(folders, ["testdata/a"], onFakes)).toEqual({
+      real: ["testdata/a"],
+      fakes: [],
+      unknown: [],
+    })
+  })
+
+  // One that names no folder, and one spelled so that its fixture would
+  // run in the real pass as well as on the fakes.
+  it("names each entry of the list that is not a fixture's folder", () => {
+    const passes = passesOf(folders, folders, { "testdata/x": "gone", "testdata/a/": "spelled" })
+    expect(passes.unknown).toEqual(["testdata/x", "testdata/a/"])
+    expect(passes.real).toEqual(folders)
+  })
+
+  it("lists only fixtures' folders, each with why", () => {
+    expect(passesOf(FIXTURE_FOLDERS, FIXTURE_FOLDERS, SIGNS_IN_WITH_FAKES).unknown).toEqual([])
+    expect(Object.values(SIGNS_IN_WITH_FAKES).filter((why) => why.trim() === "")).toEqual([])
+  })
+
+  it("sets the CLI's fakes flag on the fakes pass, and takes it out of the real pass", () => {
+    const flag = FAKE_CREDENTIALS
+    expect(passEnvironment({ PATH: "/bin", [flag]: "1" }, false)).toEqual({ PATH: "/bin" })
+    expect(passEnvironment({ PATH: "/bin" }, true)).toEqual({ PATH: "/bin", [flag]: "1" })
+    expect(passEnvironment({ [flag]: "true" }, true)).toEqual({ [flag]: "1" })
+  })
+
+  it("counts both passes in one verdict, and says how many fixtures ran on the fakes", () => {
+    const real: Verdict = {
+      missing: ["/w/a/runbook.mdx"],
+      unexpected: [],
+      failures: [],
+      unwrittenSkips: [],
+      passed: 2,
+    }
+    const fakes: Verdict = {
+      missing: [],
+      unexpected: ["/w/d/runbook.mdx"],
+      failures: [{ runbook: "/w/c/runbook.mdx", test: "one", message: undefined, steps: [] }],
+      unwrittenSkips: [],
+      passed: 3,
+    }
+    const verdict = combinedVerdict([real, fakes])
+    expect(verdict).toEqual({
+      missing: ["/w/a/runbook.mdx"],
+      unexpected: ["/w/d/runbook.mdx"],
+      failures: fakes.failures,
+      unwrittenSkips: [],
+      passed: 5,
+    })
+    expect(describeVerdict(verdict, "/w", 3, 1)).toContain(
+      "3 fixtures: 1 passed every test case, 1 failed, 1 missing; 1 of them ran on the fake credentials; 5 test cases passed, 1 did not.",
+    )
+    expect(describeVerdict(verdict, "/w", 3, 0)).toContain(
+      "1 missing; 0 of them ran on the fake credentials; 5 test cases",
+    )
+    expect(describeVerdict(verdict, "/w", 3)).not.toContain("fake credentials")
   })
 })

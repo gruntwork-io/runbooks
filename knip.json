@@ -21,7 +21,7 @@
     "packages/core/src/{credential,document,domain,errors,plugin,services,test-utils}/**/*.ts",
     "packages/core/src/{cut-text,path-validation,relative-path,remote-source,types}.ts",
     "packages/core/src/engine/{handlers,inProcess,preview,protocol,sessionStore,settings}.ts",
-    "packages/cli/src/{testFile,testRun}.ts",
+    "packages/cli/src/{credentialProviders,testFile,testRun}.ts",
     "packages/platform-node/src/layers/**/*.ts",
     "packages/cli/src/contract.ts",
     "packages/platform-node/src/mcp/{contract,forward,listener,stdio}.ts",
