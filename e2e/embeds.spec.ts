@@ -270,9 +270,13 @@ test.describe("embedded pages", () => {
     // No src, so no guest: the element alone, which no class of the app's styles.
     await addWebview(page, {})
     const webview = page.locator("body > webview")
-    await expect(webview).toHaveCSS("display", "flex")
+    await expect(
+      webview,
+      "a webview lays itself out with `:host { display: flex; }` in its shadow root; the window's CSP must allow that style by its hash (WEBVIEW_STYLE in app-main's contentSecurityPolicy.ts)",
+    ).toHaveCSS("display", "flex")
     expect(
       await webview.evaluate((element) => element.shadowRoot?.querySelector("style")?.textContent),
+      "Electron's webview puts another style in its shadow root; recheck WEBVIEW_STYLE, its hash and WEBVIEW_STYLE_CHECKED_ON in app-main's contentSecurityPolicy.ts",
     ).toBe(":host { display: flex; }")
   })
 

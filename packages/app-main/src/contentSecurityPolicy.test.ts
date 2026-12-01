@@ -1,8 +1,10 @@
 import { describe, expect, it } from "bun:test"
 import { createHash } from "node:crypto"
+import { createRequire } from "node:module"
 import {
   contentSecurityPolicy,
   WEBVIEW_STYLE,
+  WEBVIEW_STYLE_CHECKED_ON,
   WEBVIEW_STYLE_HASH,
 } from "./contentSecurityPolicy.ts"
 import { DEV_SERVER_NONCE } from "./devServerNonce.ts"
@@ -47,9 +49,20 @@ describe("the window's CSP", () => {
     }
   })
 
+  it("was read from the Electron installed: another may write another style", () => {
+    const { version }: { readonly version: string } = createRequire(import.meta.url)(
+      "electron/package.json",
+    )
+    expect(
+      version,
+      `Electron is ${version}; recheck WEBVIEW_STYLE against web-view-impl.ts in that version, then update WEBVIEW_STYLE_CHECKED_ON`,
+    ).toBe(WEBVIEW_STYLE_CHECKED_ON)
+  })
+
   it("hashes the webview's style as Chromium does: the base64 of the SHA-256 of its text", () => {
-    // Electron 45.2.3's <webview> appends this <style> to its shadow root
-    // (WebViewImpl's constructor, lib/renderer/web-view/web-view-impl.ts).
+    // The <style> Electron's <webview> appends to its shadow root, in
+    // WEBVIEW_STYLE_CHECKED_ON (WebViewImpl's constructor,
+    // lib/renderer/web-view/web-view-impl.ts).
     expect(WEBVIEW_STYLE).toBe(":host { display: flex; }")
     const digest = createHash("sha256").update(WEBVIEW_STYLE, "utf8").digest("base64")
     expect(WEBVIEW_STYLE_HASH).toBe(`'sha256-${digest}'`)
