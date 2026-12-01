@@ -407,6 +407,26 @@ export function runbookFilesContract(name: string, subject: RunbookFilesSubject)
         expect(touched).toEqual([])
       })
 
+      it("a path in .git is refused, as written or through a link, and nothing in it is read", async () => {
+        const tree = {
+          ".git/hooks/pre-commit": "x",
+          hooks: { kind: "link", to: ".git/hooks" },
+        } as const
+        for (const named of [".git/hooks", "hooks"]) {
+          const loaded = await load(tree, named)
+          refused(
+            loaded,
+            `names ${named}, which is in a folder git reads as a repository's own (.git)`,
+          )
+          expect(readsOf(loaded, ".git/hooks/pre-commit")).toEqual([])
+        }
+        // A `.git` that is a link to another folder is still git's, as written.
+        refused(
+          await load({ "store/hooks/x": "x", ".git": { kind: "link", to: "store" } }, ".git/hooks"),
+          "names .git/hooks, which is in a folder git reads as a repository's own (.git)",
+        )
+      })
+
       it("a file that can't be read is refused, never counted as empty", async () => {
         refused(
           await load({

@@ -3974,11 +3974,8 @@ export const makeSession = Effect.fnUntraced(function* (options: {
     return labelsOf(slot.runnable.value.block, slot.node.props, values)
   }
 
-  /** The paths a block names, as the parser named them from its props: none when they don't decode. */
-  const pathsOf = (slot: Slot): ReadonlyArray<RunbookPath> =>
-    slot.node.props === undefined
-      ? []
-      : (resolveNode(registry, slot.node)?.block.runbookFiles(slot.node.props) ?? [])
+  /** The paths a block names, further ones too, as the parser named them: none when its props don't decode. */
+  const pathsOf = (slot: Slot): ReadonlyArray<RunbookPath> => slot.node.files
 
   /**
    * Sets each block's `filesOnDisk` from the files the session holds and

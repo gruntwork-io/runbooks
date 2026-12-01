@@ -8,6 +8,7 @@ import { createHash } from "node:crypto"
 import path from "node:path"
 import { Effect, Option, Result, Schema } from "effect"
 import type { RunbookPath } from "@runbooks/blocks-core/contract"
+import { gitFolderPart } from "../domain/git/git-folder.ts"
 import type { FileNotFoundError, FileReadError } from "../errors/index.ts"
 import { isContainedIn } from "../path-validation.ts"
 import { type FileStat, FileSystem } from "../services/FileSystem.ts"
@@ -38,6 +39,12 @@ export type FileFact =
   | { readonly _tag: "Missing" }
   /** Outside the runbook's folder, written so or through a symbolic link. */
   | { readonly _tag: "Outside" }
+  /**
+   * In a folder git reads as a repository's own (`.git`, `gitFolderPart`),
+   * written so or through a symbolic link, as a run's paths may not be. It
+   * is not read.
+   */
+  | { readonly _tag: "GitFolder" }
   /**
    * Neither a file nor a folder: a symbolic link in the folder, a named
    * pipe, a socket, a device. It is not read.
@@ -76,6 +83,7 @@ const VCS_DIRS: ReadonlySet<string> = new Set([".git", ".svn", ".hg"])
 const toHash = Schema.decodeSync(ContentHash)
 const MISSING: FileFact = { _tag: "Missing" }
 const OUTSIDE: FileFact = { _tag: "Outside" }
+const GIT_FOLDER: FileFact = { _tag: "GitFolder" }
 /** Missing where nothing is; unreadable, shown as `shown`, where something is but can't be read. */
 const notRead = (error: FileNotFoundError | FileReadError, shown: string): FileFact =>
   error._tag === "FileNotFoundError" ? MISSING : { _tag: "Unreadable", path: shown }
@@ -91,6 +99,7 @@ export const readRunbookFile = (
     const fs = yield* FileSystem
     const resolved = path.resolve(folder, file)
     if (!isContainedIn(resolved, folder)) return OUTSIDE
+    if (gitFolderPart(file) !== undefined) return GIT_FOLDER
     const stat = yield* Effect.result(fs.stat(resolved))
     if (Result.isFailure(stat)) return notRead(stat.failure, file)
     const real = yield* fs.realpath(resolved).pipe(Effect.option)
@@ -99,6 +108,8 @@ export const readRunbookFile = (
     // It exists: macOS resolves no path to a file its user can't read.
     if (Option.isNone(real)) return { _tag: "Unreadable", path: file }
     if (!isContainedIn(real.value, realFolder.success)) return OUTSIDE
+    if (gitFolderPart(path.relative(realFolder.success, real.value)) !== undefined)
+      return GIT_FOLDER
 
     if (stat.success.isDirectory) return yield* readFolder(real.value, file)
     if (!stat.success.isFile) return { _tag: "NotAFile", path: file }

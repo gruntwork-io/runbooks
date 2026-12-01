@@ -55,6 +55,8 @@ export const loadRunbook = (
     const parse = startParse(head.text, registry, { file, appVersion: options.appVersion })
     const folder = path.dirname(file)
     const facts = new Map<RunbookPath, FileFact>()
-    for (const named of parse.files) facts.set(named, yield* readRunbookFile(folder, named))
+    // The files the blocks name, then the further ones those files say they read, until no more.
+    for (let next = parse.files; next.length > 0; next = parse.more(facts))
+      for (const named of next) facts.set(named, yield* readRunbookFile(folder, named))
     return parse.finish(facts)
   })

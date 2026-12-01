@@ -405,7 +405,8 @@ export function fileHashesOf(
       if (node.id === undefined || seen.has(node.id)) return []
       seen.add(node.id)
       const block = node.errors.length > 0 ? undefined : resolveNode(registry, node)?.block
-      const files = block?.runbookFiles(node.props) ?? []
+      // Each the parser named, further ones too (`runbookFilesFrom`), as the document hashed them.
+      const files = block === undefined ? [] : node.files
       const hashes = files.flatMap((file) => {
         const hash = document.hash.files[file]
         return hash === undefined ? [] : [[file, hash] as const]
