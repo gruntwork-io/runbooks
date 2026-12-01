@@ -31,7 +31,7 @@ index c5178d8b..5eadf681 100644
  <GitClone
      id="clone-after-cd"
 diff --git a/testdata/sample-runbooks/dual-clone/runbook_test.yml b/testdata/sample-runbooks/dual-clone/runbook_test.yml
-index 681bd059..10256232 100644
+index b78ad963..b1cb0bb5 100644
 --- a/testdata/sample-runbooks/dual-clone/runbook_test.yml
 +++ b/testdata/sample-runbooks/dual-clone/runbook_test.yml
 @@ -7,8 +7,8 @@ settings:
@@ -43,14 +43,11 @@ index 681bd059..10256232 100644
 +      cd-subdir changes directory for its own script only, and verify-cwd
 +      starts in the working directory, not in subdir. Backend coverage for the UI test
        that used to live in web/e2e/test-sample-runbooks.spec.ts.
-     steps:
-       - block: cd-subdir
-@@ -21,7 +21,7 @@ tests:
+     # clone-after-cd reads test-remotes/infra.bundle, not the network: see its README.
+     env:
+@@ -39,4 +39,4 @@ tests:
        - type: output_matches
          block: verify-cwd
          output: cwd
 -        pattern: "/subdir$"
 +        pattern: "/working/[0-9a-f-]+$"
- 
-     # TODO: issue #94 regression (GitClone after cd resolves paths relative to
-     # initial workDir, not drifted CWD) — currently covered only via the

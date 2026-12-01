@@ -212,7 +212,7 @@ In [instruction mode](/intro/instruction-mode/), the block shows the clone as a 
 
 ## Testing
 
-In a [runbook test](/authoring/testing/), a `<GitClone>` runs as in the app, with the test's working folder: `success` once the clone is done, `fail` when it fails. A test clones over the network, as the app does, unless git is told to read the URL as a local folder, for example with `url.<folder>.insteadOf` passed in `GIT_CONFIG_COUNT`, `GIT_CONFIG_KEY_0` and `GIT_CONFIG_VALUE_0` from a Command's `$RUNBOOK_ENV` that the block names in `envFrom`.
+In a [runbook test](/authoring/testing/), a `<GitClone>` runs as in the app, with the test's working folder: `success` once the clone is done, `fail` when it fails. A test clones over the network, as the app does, unless git is told to read the URL as a local folder or a git bundle, with `url.<folder>.insteadOf` passed in `GIT_CONFIG_COUNT`, `GIT_CONFIG_KEY_0` and `GIT_CONFIG_VALUE_0`: from the test case's `env`, with a bundle kept beside the runbook (see [Testing GitClone blocks](/authoring/testing/#testing-gitclone-blocks)), or from a Command's `$RUNBOOK_ENV` that the block names in `envFrom`. A block without a `prefilledUrl` gets its URL from the test's `inputs`, as `<id>.gitUrl`.
 
 ## What changed
 

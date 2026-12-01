@@ -17,8 +17,43 @@ settings:
 tests:
   - name: happy-path
     description: Standard successful execution
+    # Each clone reads a bundle in test-remotes, not GitHub: see its README.
+    # git takes the longest matching URL, so runbooks-test isn't read as runbooks.
+    env:
+      GIT_CONFIG_COUNT: "2"
+      GIT_CONFIG_KEY_0: url.${RUNBOOKS_TEST_DIR}/test-remotes/runbooks-test.bundle.insteadOf
+      GIT_CONFIG_VALUE_0: https://github.com/gruntwork-io/runbooks-test
+      GIT_CONFIG_KEY_1: url.${RUNBOOKS_TEST_DIR}/test-remotes/runbooks.bundle.insteadOf
+      GIT_CONFIG_VALUE_1: https://github.com/gruntwork-io/runbooks
 
     steps:
       - block: clone-from-inputs
+        assertions:
+          - type: output_matches
+            block: clone-from-inputs
+            output: clone_path
+            pattern: "/runbooks-test$"
+          - type: output_equals
+            block: clone-from-inputs
+            output: repo_owner
+            value: gruntwork-io
+          - type: output_equals
+            block: clone-from-inputs
+            output: repo_name
+            value: runbooks-test
+          - type: file_exists
+            path: "../runbooks-test/README.md"
+      # repo_url comes from defaults, branch from overrides: only that branch has NEW-SYNTAX.md.
       - block: clone-merged
-        expect: skip
+        expect: success
+        assertions:
+          - type: output_matches
+            block: clone-merged
+            output: clone_path
+            pattern: "/runbooks$"
+          - type: output_equals
+            block: clone-merged
+            output: repo_name
+            value: runbooks
+          - type: file_exists
+            path: "../runbooks/NEW-SYNTAX.md"
