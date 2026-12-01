@@ -416,6 +416,7 @@ class Parse {
         tree: this.tree,
         blocks: blocks.map((node) => ({
           ...node,
+          files: this.named.flatMap((named) => (named.index === node.index ? [named.path] : [])),
           errors: [...(this.blockErrors.get(node.index) ?? [])].sort(order),
         })),
         edges,
@@ -858,6 +859,8 @@ class Parse {
       inputs: [...inputs],
       ...(showWhen !== undefined ? { showWhen } : {}),
       span,
+      // `finish` gives each the paths it named once they are read.
+      files: [],
       errors: [],
     }
     return [{ type: "block", index, children }]

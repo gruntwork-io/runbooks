@@ -371,6 +371,18 @@ interface BlockBase<P> {
    */
   readonly runbookFiles: (p: P) => ReadonlyArray<RunbookPath>
   /**
+   * Further files and folders in the runbook's folder that the files it
+   * names say it reads: a template's dependencies, which its boilerplate.yml
+   * names. The engine calls it once it has read what `runbookFiles` names,
+   * with their texts, then again with each further one's added, until it
+   * names nothing new, at most 16 times. Each path it gives is read, hashed
+   * and refused as one `runbookFiles` names is, outside the runbook's
+   * folder or in a `.git` among them, and the run gets its texts in
+   * `TaskInput.files`. Like `runbookFiles`, it must not throw: a text it
+   * can't read names nothing. Absent: none.
+   */
+  readonly runbookFilesFrom?: (p: P, texts: RunbookTexts) => ReadonlyArray<RunbookPath>
+  /**
    * What the files `runbookFiles` names are, in the words of the error that
    * says one doesn't exist: "script file", "template directory". Today's app
    * said "Script file not found", and a runbook test's `error_contains` may
@@ -1299,6 +1311,7 @@ type GetsNoServices<F extends BlockFunction> = [AskedServices] extends [Services
  */
 export const BEFORE_TRUST = {
   runbookFiles: true,
+  runbookFilesFrom: true,
   outputs: true,
   fields: true,
   paths: true,

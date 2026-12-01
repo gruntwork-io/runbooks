@@ -323,6 +323,13 @@ export const BlockNode = Schema.Struct({
   showWhen: Schema.optionalKey(ShowCondition),
   span: Span,
   /**
+   * Each file and folder in the runbook's folder the block names, in the
+   * order the parser read them: its `runbookFiles`, then its
+   * `runbookFilesFrom`. None when its props don't decode. The document's
+   * hash covers each.
+   */
+  files: Schema.Array(RunbookPath),
+  /**
    * The configuration errors in this block, in file order, each with a code
    * from `BlockErrorCode`. A block with any is `Misconfigured` and never runs.
    */
