@@ -1,11 +1,20 @@
 import { describe, expect, it } from "bun:test"
 import { Client, InMemoryTransport } from "@modelcontextprotocol/client"
-import { Effect, Layer, Schema, Stream } from "effect"
-import { BlockId, defineTask, type TaskError, type TaskEvent } from "@runbooks/blocks-core/contract"
+import { Effect, Layer, Option, Redacted, Schema, Stream } from "effect"
+import {
+  BlockId,
+  CredentialError,
+  defineTask,
+  type TaskError,
+  type TaskEvent,
+} from "@runbooks/blocks-core/contract"
 import { serveEngine } from "@runbooks/core/handlers"
 import { makeInProcessClient } from "@runbooks/core/inProcess"
 import { type EngineClient, type SettingsChange } from "@runbooks/core/protocol"
-import { testCredentialProviders } from "@runbooks/core/test-utils/TestCredentialProviders"
+import {
+  type ScriptedProvider,
+  testCredentialProviders,
+} from "@runbooks/core/test-utils/TestCredentialProviders"
 import { makeTestFileSystem } from "@runbooks/core/test-utils/TestFileSystem"
 import { testSessionStore } from "@runbooks/core/test-utils/TestSessionStore"
 import { testSettingsStore } from "@runbooks/core/test-utils/TestSettingsFile"
@@ -127,6 +136,54 @@ const LINKED_TEXT = [
   ].join("\n"),
 ].join("\n\n")
 
+/** A runbook whose one block signs in to a git host, which a person may type. */
+const SIGNIN = "/rb/signin.mdx"
+
+const NOT_A_HOST = "That is not a host, such as git.example.com."
+
+/** `<GitLogin>`'s provider: a token sign-in, at a host it lists or one typed, which has no space. */
+const gitProvider = (): ScriptedProvider => ({
+  info: {
+    methods: [
+      {
+        name: "token",
+        label: "Token",
+        fields: [{ name: "token", label: "Token", required: true, secret: true }],
+      },
+    ],
+    levels: [
+      {
+        name: "host",
+        label: "Host",
+        chosen: "beforeSignIn",
+        typed: { label: "Other instance…", placeholder: "git.example.com" },
+      },
+    ],
+    sources: [],
+    requirements: [],
+    names: ["GITHUB_TOKEN"],
+  },
+  targets: (_level, _parent, typed) =>
+    Option.match(typed, {
+      onNone: () => Effect.succeed([{ id: "github.com", name: "github.com" }]),
+      onSome: (host) =>
+        host.includes(" ")
+          ? Effect.fail(new CredentialError({ kind: "invalidParams", message: NOT_A_HOST }))
+          : Effect.succeed([{ id: host, name: host }]),
+    }),
+  signIn: (_method, _fields, { pins }) =>
+    Stream.make({
+      _tag: "SignedIn",
+      identity: {
+        principal: "octocat",
+        kind: "user",
+        method: "token",
+        targets: { host: { id: pins.host ?? "", name: pins.host ?? "" } },
+      },
+    }),
+  env: Effect.succeed({ values: [], expiresAt: Option.none() }),
+})
+
 const served = (settings: SettingsChange) =>
   serveEngine({
     registry: REGISTRY,
@@ -138,7 +195,7 @@ const served = (settings: SettingsChange) =>
     Layer.provideMerge(testSettingsStore(settings)),
     Layer.provideMerge(makeTestBoilerplate()),
     Layer.provideMerge(makeTestGitClient()),
-    Layer.provide(testCredentialProviders({}, [])),
+    Layer.provide(testCredentialProviders({ git: gitProvider }, [])),
     Layer.provide(testSessionStore()),
     Layer.provide(
       makeTestFileSystem({
@@ -147,6 +204,7 @@ const served = (settings: SettingsChange) =>
         [ASKING]: '<Ask id="where" question="Region?" answers={["region"]} />',
         [LINKED]: LINKED_TEXT,
         [AGAIN]: AGAIN_TEXT,
+        [SIGNIN]: '<GitLogin id="git" />',
       }),
     ),
   )
@@ -364,6 +422,65 @@ describe("the MCP tools", () => {
           event: { _tag: "SessionFinished", block: "done" },
         }),
       ])
+    })
+  })
+
+  it("shows an agent a level that takes a typed target, in get_block and act_on_block's description, and takes one it does not list", async () => {
+    await withTools(AGENTS, async ({ mcp, person }) => {
+      const { tools } = await mcp.listTools()
+      expect(tools.find((tool) => tool.name === "act_on_block")?.description).toContain(
+        "A ChoosingTarget `level` with `typed` also takes an `id` it does not list in `options`",
+      )
+      expect(
+        JSON.stringify(tools.find((tool) => tool.name === "get_block")?.outputSchema),
+      ).toContain('"typed"')
+      const session = await person((client) => openTrusted(client, SIGNIN))
+      const git = blockId("git")
+      const stateOf = async () =>
+        (await call(mcp, "get_block", { session, block: "git" })).structured?.result.credential
+      for (let i = 0; i < 100 && (await stateOf())?._tag !== "SignedOut"; i++) await Bun.sleep(10)
+      // A secret is typed by a person.
+      await person((client) =>
+        client.ActOnCredential({
+          session,
+          block: git,
+          action: { _tag: "SignIn", method: "token", fields: { token: Redacted.make("tok") } },
+        }),
+      )
+      for (let i = 0; i < 100 && (await stateOf())?._tag !== "ChoosingTarget"; i++)
+        await Bun.sleep(10)
+      expect(await stateOf()).toEqual({
+        _tag: "ChoosingTarget",
+        level: {
+          name: "host",
+          label: "Host",
+          chosen: "beforeSignIn",
+          typed: { label: "Other instance…", placeholder: "git.example.com" },
+        },
+        options: [{ id: "github.com", name: "github.com" }],
+        chosen: {},
+      })
+      const choose = (id: string) =>
+        call(mcp, "act_on_block", {
+          session,
+          block: "git",
+          action: { _tag: "ChooseTarget", level: "host", id },
+        })
+      expect((await choose("not a host")).structured).toEqual({
+        result: {
+          _tag: "NotOffered",
+          field: "id",
+          value: "not a host",
+          offered: ["github.com"],
+          message: NOT_A_HOST,
+        },
+      })
+      expect((await choose("git.example.com")).structured).toEqual({ result: { _tag: "Accepted" } })
+      for (let i = 0; i < 100 && (await stateOf())?._tag !== "Ready"; i++) await Bun.sleep(10)
+      expect(await stateOf()).toMatchObject({
+        _tag: "Ready",
+        identity: { targets: { host: { id: "git.example.com" } } },
+      })
     })
   })
 

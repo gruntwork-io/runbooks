@@ -71,6 +71,10 @@ const RUNS: ToolHints = {
   openWorldHint: true,
 }
 
+/** How an agent chooses a target a level does not list (`Level.typed`), as a person types one. */
+const TYPED_TARGET =
+  "A ChoosingTarget `level` with `typed` also takes an `id` it does not list in `options`, such as a self-hosted instance's host, written like `typed.placeholder`: the provider checks it, and a NotOffered result's `message` says why it was not taken."
+
 const RUNS_FOR_REAL =
   "It runs the block's scripts on the person's machine, with their environment and credentials: they can create, change or destroy real resources."
 
@@ -184,7 +188,7 @@ export const TOOLS: { readonly [C in AgentCommand]: ToolDescriptor } = {
   ActOnCredential: {
     name: "act_on_block",
     title: "Act on a sign-in block",
-    description: `Takes an \`action\` on a credential block, one whose get_session \`actions\` hold \`credential\`: the input schema lists each action, and get_block's \`credential\` the block's state. ${APPROVED_CREDENTIAL_ACTIONS.join(", ")} (ChooseTarget once signed in) use or forget a login, so an agent's may await the person's approval. ${TAGGED_RESULT} ${AWAITING_APPROVAL} ${RUNS_FOR_REAL}`,
+    description: `Takes an \`action\` on a credential block, one whose get_session \`actions\` hold \`credential\`: the input schema lists each action, and get_block's \`credential\` the block's state. ${APPROVED_CREDENTIAL_ACTIONS.join(", ")} (ChooseTarget once signed in) use or forget a login, so an agent's may await the person's approval. ${TYPED_TARGET} ${TAGGED_RESULT} ${AWAITING_APPROVAL} ${RUNS_FOR_REAL}`,
     hints: RUNS,
   },
   ReadEvents: {
