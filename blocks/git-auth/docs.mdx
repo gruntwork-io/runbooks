@@ -277,7 +277,7 @@ The block doesn't sign in.
 
 ## Testing
 
-`runbooks test` signs GitAuth blocks in with a provider that takes a token at face value. It looks where `detectCredentials` says, as the app does, but sends the token nowhere, runs neither gh nor glab, and never opens a browser, so a fake token is enough, and a test shows that the block is wired up and says nothing about whether the token works. For `github.com` it takes `RUNBOOKS_GITHUB_TOKEN` first, then the variables under [Hosts](#hosts). The account is unknown under test, so a run gets no `GITHUB_USER` or `GITLAB_USER`. With nothing to find, the step is skipped, and the blocks that name the block in `envFrom` are blocked.
+`runbooks test` signs GitAuth blocks in with a provider that takes a token at face value. It looks where `detectCredentials` says, as the app does, but sends the token nowhere, runs neither gh nor glab, and never opens a browser, so a fake token is enough, and a test shows that the block is wired up and says nothing about whether the token works. For `github.com` it takes `RUNBOOKS_GITHUB_TOKEN` first, then the variables under [Hosts](#hosts). The account is unknown under test, so a run gets no `GITHUB_USER` or `GITLAB_USER`. With nothing to find, the step is skipped, and the blocks that name the block in `envFrom` are blocked. So a step that expects `skip` checks that the block finds no login: it fails, naming the login, when the block finds one.
 
 ```yaml
 tests:
@@ -303,6 +303,7 @@ A test step's `env_prefix` has the block look in the environment under that pref
 
 ## Changes from earlier versions
 
+- In a runbook test, a step that expects `skip` looks for a login, and fails when the block finds one. It skipped the block without looking. See [Testing](#testing).
 - `title` is required, on GitHubAuth and GitLabAuth too. It was "Git Authentication", "GitHub Authentication" and "GitLab Authentication" by default.
 - Every prop can read `{{ .inputs }}` and `{{ .outputs }}`, such as `host`, not only `title` and `description`. See [Values in the props](#values-in-the-props).
 - The token reaches only the runs of blocks that name the block in `envFrom`, not every later block, and the block publishes identity only, without `__AUTHENTICATED`. See [Giving blocks the token](#giving-blocks-the-token).

@@ -27,6 +27,15 @@ tests:
       repo-config.GithubOrgName: "test-org"
       repo-config.GithubRepoName: "test-repo"
 
+    # No AWS credentials, so aws-auth finds none, even in a CI job that has some.
+    env:
+      AWS_ACCESS_KEY_ID: ""
+      AWS_SECRET_ACCESS_KEY: ""
+      AWS_SESSION_TOKEN: ""
+      AWS_PROFILE: ""
+      AWS_ROLE_ARN: ""
+      AWS_WEB_IDENTITY_TOKEN_FILE: ""
+
     steps:
       - block: aws-auth
         expect: skip
