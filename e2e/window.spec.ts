@@ -242,19 +242,29 @@ test.describe("the rebuilt app's window", () => {
     expect(shown).toEqual([PAGE, "Runbooks"])
   })
 
-  test("opens no other window, and opens only an http, https or mailto URL outside the app", async ({
-    launch,
-  }) => {
-    const { app, page } = await launch()
-    const opened = await recordBrowserOpens(app)
-    const windows = await page.evaluate(() =>
-      ["file:///etc/hosts", "https://example.invalid/new", "mailto:ops@example.invalid"].map(
-        (url) => window.open(url),
-      ),
-    )
-    expect(windows).toEqual([null, null, null])
-    await expect.poll(opened).toEqual(["https://example.invalid/new", "mailto:ops@example.invalid"])
-    expect(app.windows()).toHaveLength(1)
+  test.describe("logging the local file it may not open", () => {
+    // Chromium logs the file:// URL the test opens, which the window's origin
+    // may not show, whole: no other file, and no other refusal, passes.
+    test.use({
+      consoleErrors: { named: [/^Not allowed to load local resource: file:\/\/\/etc\/hosts$/] },
+    })
+
+    test("opens no other window, and opens only an http, https or mailto URL outside the app", async ({
+      launch,
+    }) => {
+      const { app, page } = await launch()
+      const opened = await recordBrowserOpens(app)
+      const windows = await page.evaluate(() =>
+        ["file:///etc/hosts", "https://example.invalid/new", "mailto:ops@example.invalid"].map(
+          (url) => window.open(url),
+        ),
+      )
+      expect(windows).toEqual([null, null, null])
+      await expect
+        .poll(opened)
+        .toEqual(["https://example.invalid/new", "mailto:ops@example.invalid"])
+      expect(app.windows()).toHaveLength(1)
+    })
   })
 
   test("opens a mailto link it follows in the mail app, and stays on its page", async ({
