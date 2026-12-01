@@ -2,7 +2,7 @@ import { describe, expect, it } from "bun:test"
 import { Redacted, Result, Schema } from "effect"
 import { BlockId } from "@runbooks/blocks-core/contract"
 import type { OutputValue } from "../domain/exec/outputValues.ts"
-import type { TreeNode } from "./document.ts"
+import type { TreeNode } from "./tree.ts"
 import {
   type FillSources,
   fill,

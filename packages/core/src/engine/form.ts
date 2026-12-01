@@ -19,7 +19,7 @@ import {
   type Section,
   templateText,
 } from "@runbooks/blocks-core/form"
-import type { TreeNode } from "../document/document.ts"
+import type { TreeNode } from "../document/tree.ts"
 import { markdownTree } from "../document/markdown.ts"
 import { MAX_NESTING } from "../document/mdx.ts"
 import { nearest } from "../document/nearest.ts"

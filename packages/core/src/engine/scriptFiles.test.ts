@@ -7,7 +7,7 @@
 import { describe, expect, it } from "bun:test"
 import { Deferred, Effect, Fiber, Layer, Schema, Stream } from "effect"
 import { BlockId, defineTask, RunbookPath } from "@runbooks/blocks-core/contract"
-import type { ContentHash } from "../document/document.ts"
+import type { ContentHash } from "../document/contentHash.ts"
 import { FileSystem } from "../services/FileSystem.ts"
 import { testCredentialProviders } from "../test-utils/TestCredentialProviders.ts"
 import { testFileSystem } from "../test-utils/TestFileSystem.ts"

@@ -23,7 +23,7 @@ import {
   type ProviderConfig,
   type ProviderInfo,
 } from "../credential/provider.ts"
-import type { ContentHash } from "../document/document.ts"
+import type { ContentHash } from "../document/contentHash.ts"
 import { FileSystem } from "../services/FileSystem.ts"
 import {
   blockOfStateDir,

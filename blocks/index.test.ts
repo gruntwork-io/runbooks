@@ -11,7 +11,8 @@ import {
   registryProblems,
   resolveNode,
 } from "@runbooks/blocks-core/registry"
-import type { BlockNode, TreeNode } from "@runbooks/core/document/document"
+import type { BlockNode } from "@runbooks/core/document/document"
+import type { TreeNode } from "@runbooks/core/document/tree"
 import { loadRunbook } from "@runbooks/core/document/load"
 import { markdownTree } from "@runbooks/core/document/markdown"
 import { FileSystem } from "@runbooks/core/services/FileSystem"

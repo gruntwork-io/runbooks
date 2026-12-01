@@ -9,8 +9,8 @@
 import { describe, expect, it } from "bun:test"
 import { Redacted, Schema } from "effect"
 import { BlockId, RunbookPath } from "@runbooks/blocks-core/contract"
-import { ContentHash } from "../document/document.ts"
-import { RUN_ENV_LIMITS } from "./env.ts"
+import { ContentHash } from "../document/contentHash.ts"
+import { RUN_ENV_LIMITS } from "./envLimits.ts"
 import {
   draftNextRun,
   type NextRunDraft,

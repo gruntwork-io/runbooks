@@ -14,12 +14,12 @@ import {
   TRANSITIONS,
 } from "../credential/lifecycle.ts"
 import { ConfigError } from "../document/configError.ts"
-import { ContentHash } from "../document/document.ts"
+import { ContentHash } from "../document/contentHash.ts"
 import { RemoteSourceError } from "../errors/index.ts"
 import { RUNBOOK_FILE_LIMITS } from "../document/files.ts"
 import { scriptSources } from "../domain/exec/scriptTask.ts"
 import { MAX_SETTINGS_BYTES } from "../services/SettingsFile.ts"
-import { RUN_ENV_LIMITS } from "./env.ts"
+import { RUN_ENV_LIMITS } from "./envLimits.ts"
 import {
   ActResult,
   AgentAccessMiddleware,

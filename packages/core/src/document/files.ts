@@ -12,7 +12,7 @@ import { gitFolderPart } from "../domain/git/git-folder.ts"
 import type { FileNotFoundError, FileReadError } from "../errors/index.ts"
 import { isContainedIn } from "../path-validation.ts"
 import { type FileStat, FileSystem } from "../services/FileSystem.ts"
-import { ContentHash } from "./document.ts"
+import { ContentHash } from "./contentHash.ts"
 
 /** One file's text, by its path relative to the runbook's folder. */
 export interface FileText {
