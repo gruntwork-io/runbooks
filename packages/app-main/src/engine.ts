@@ -100,8 +100,14 @@ export interface AppEngineOptions {
    * Absent: GetCustomCa reads the file the settings name.
    */
   readonly customCa?: Stream.Stream<CustomCaView>
-  /** Whether credential blocks sign in against the fake providers: `fakeCredentialsOn`. */
-  readonly fakeCredentials: boolean
+  /**
+   * Whether the app is packaged: Electron's `app.isPackaged`, which no
+   * environment changes. A packaged app's credential blocks sign in through
+   * the plugins whatever `processEnvironment` holds. An unpackaged one's
+   * sign in against the fakes when it holds RUNBOOKS_FAKE_CREDENTIALS=1
+   * (`fakeCredentialsOn`).
+   */
+  readonly packaged: boolean
   /** The vendored credential plugins the other blocks sign in through, outside dev mode: `appPlugins`. */
   readonly plugins: VendoredPlugins
   /** What encrypts each saved session's payloads: in the app, `safeStorageCipher`. */
@@ -147,7 +153,7 @@ const credentialProviders = (
   never,
   GitHubClient | GitLabClient | ProcessSpawner | FileSystem
 > =>
-  options.fakeCredentials
+  fakeCredentialsOn(options.packaged, options.processEnvironment)
     ? withInProcess({ git: faceValueGitCredentialProvider }, fakeCredentialProviders(fakeScripts))
     : withInProcess(
         { git: gitCredentialProvider },

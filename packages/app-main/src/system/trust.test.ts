@@ -229,7 +229,7 @@ describe("the custom CA setting", () => {
             processEnvironment: { PATH: process.env["PATH"] ?? "/usr/bin:/bin" },
             // As main gives it.
             customCa: trust.changes,
-            fakeCredentials: false,
+            packaged: true,
             plugins: {
               binDir: "/app/resources/bin",
               lockFile: "/app/resources/plugins.lock",

@@ -302,7 +302,7 @@ describe("sessionRunbook", () => {
             legacySettings: path.join(root, "user data"),
             appVersion: "0.31.0",
             processEnvironment: {},
-            fakeCredentials: false,
+            packaged: true,
             plugins: {
               binDir: "/app/resources/bin",
               lockFile: "/app/resources/plugins.lock",

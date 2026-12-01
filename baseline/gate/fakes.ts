@@ -63,8 +63,8 @@ export const GUARDED: Readonly<Record<string, Guard>> = {
     guard: "fakeCredentialsOn",
     proof: {
       file: "packages/app-main/src/engine.test.ts",
-      test: "signs credential blocks in against the fakes only unpackaged, when RUNBOOKS_FAKE_CREDENTIALS=1 asks",
-      asserts: "expect(fakeCredentialsOn(true, on)).toBe(false)",
+      test: "finds the fake's login for a credential block in dev mode, and a packaged app asked for the fakes signs it in through its plugin",
+      asserts: "expect(await stateOf({ packaged: true })).toMatchObject({",
     },
     why: "the dev mode (#733): only an app that is not packaged, with RUNBOOKS_FAKE_CREDENTIALS=1",
   },

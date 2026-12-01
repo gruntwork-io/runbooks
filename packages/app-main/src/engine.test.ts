@@ -72,7 +72,8 @@ const stoppedIn = (session: string) =>
 interface ClientOptions {
   /** Added to the engine's process environment. */
   readonly env?: Readonly<Record<string, string>>
-  readonly fakeCredentials?: boolean
+  /** Whether the app is packaged (`AppEngineOptions.packaged`): true unless given. */
+  readonly packaged?: boolean
   /** The test cipher's key: 1 unless given. */
   readonly cipherKey?: number
   /** When the engine starts, on a test clock, in milliseconds since the epoch. The real clock unless given. */
@@ -97,14 +98,7 @@ const withClient = <A>(
   use: (client: EngineClient) => Effect.Effect<A, unknown>,
   options: ClientOptions = {},
 ): Promise<A> => {
-  const {
-    env = {},
-    fakeCredentials = false,
-    cipherKey = 1,
-    startsAt,
-    trash,
-    remoteRunbooks,
-  } = options
+  const { env = {}, packaged = true, cipherKey = 1, startsAt, trash, remoteRunbooks } = options
   const program = Effect.scoped(Effect.flatMap(makeInProcessClient("person"), use)).pipe(
     Effect.provide(
       appEngine({
@@ -118,7 +112,7 @@ const withClient = <A>(
         legacySettings: userData(),
         appVersion: "0.31.0",
         processEnvironment: { PATH: process.env["PATH"] ?? "/usr/bin:/bin", ...env },
-        fakeCredentials,
+        packaged,
         // The checked-in lock: the pins a packaged app ships with.
         plugins: { binDir: pluginBin(), lockFile: LOCK, whenMissing: PLUGINS_MISSING },
         sessionCipher: testSessionCipher({ key: cipherKey }),
@@ -255,8 +249,9 @@ describe("the app's engine", () => {
     expect(fakeCredentialsOn(false, { RUNBOOKS_FAKE_CREDENTIALS: "true" })).toBe(false)
   })
 
-  it("finds the fake's login for a credential block in dev mode, and otherwise signs it in through its plugin", async () => {
-    const stateOf = (fakeCredentials: boolean) =>
+  it("finds the fake's login for a credential block in dev mode, and a packaged app asked for the fakes signs it in through its plugin", async () => {
+    // Each engine is asked for the fakes; only an unpackaged one gives them.
+    const stateOf = ({ packaged }: { readonly packaged: boolean }) =>
       withClient(
         (client) =>
           Effect.gen(function* () {
@@ -273,14 +268,17 @@ describe("the app's engine", () => {
               if (block.status?._tag !== "Running") return block.credential
             }
           }),
-        { env: { AWS_SECRET_ACCESS_KEY: "fake-aws-secret-0001" }, fakeCredentials },
+        {
+          env: { AWS_SECRET_ACCESS_KEY: "fake-aws-secret-0001", RUNBOOKS_FAKE_CREDENTIALS: "1" },
+          packaged,
+        },
       )
-    expect(await stateOf(true)).toMatchObject({ _tag: "Found", source: "env" })
-    // Out of dev mode the transport owner runs the aws plugin from the bin folder, pinned by
+    expect(await stateOf({ packaged: false })).toMatchObject({ _tag: "Found", source: "env" })
+    // Packaged, the transport owner runs the aws plugin from the bin folder, pinned by
     // the lock: with no binary there, the block says which file and what to do.
     const binary = path.join(pluginBin(), binaryName("credential", "aws", PLATFORM))
     mkdirSync(pluginBin())
-    expect(await stateOf(false)).toMatchObject({
+    expect(await stateOf({ packaged: true })).toMatchObject({
       _tag: "Unavailable",
       error: {
         kind: "providerFailed",
@@ -289,7 +287,7 @@ describe("the app's engine", () => {
     })
     // One there that is not the pinned binary does not start.
     writeFileSync(binary, "#!/bin/sh\nexit 0\n", { mode: 0o755 })
-    expect(await stateOf(false)).toMatchObject({
+    expect(await stateOf({ packaged: true })).toMatchObject({
       _tag: "Unavailable",
       error: {
         kind: "providerFailed",
@@ -305,7 +303,7 @@ describe("the app's engine", () => {
     process.env["HTTPS_PROXY"] = process.env["HTTP_PROXY"] = proxy.url
     // A copy of the fixture for each engine, so none resumes another's session.
     let copies = 0
-    const stateOf = (fakeCredentials: boolean, env: Readonly<Record<string, string>>) => {
+    const stateOf = (devMode: boolean, env: Readonly<Record<string, string>>) => {
       const runbook = path.join(folder, `git-${copies++}`)
       cpSync(GIT_FIXTURE, runbook, { recursive: true })
       return withClient(
@@ -318,7 +316,9 @@ describe("the app's engine", () => {
               if (block.credential?._tag !== "Detecting") return block.credential
             }
           }),
-        { env, fakeCredentials },
+        devMode
+          ? { env: { ...env, RUNBOOKS_FAKE_CREDENTIALS: "1" }, packaged: false }
+          : { env, packaged: true },
       )
     }
     const token = { APP_GITHUB_TOKEN: "fake-github-token-0001" }
