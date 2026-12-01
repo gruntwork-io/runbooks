@@ -171,6 +171,20 @@ describe("importGraph", () => {
     expect(graph.modules.map(chain)).toEqual(["main.ts -> b.ts -> yaml"])
   })
 
+  it("keeps a file that is not code, as a text import names one, as a file it reads no import from", () => {
+    const graph = graphOf(
+      {
+        "main.ts": 'import launcher from "./launcher.sh" with { type: "text" }\nimport "./b.ts"\n',
+        "launcher.sh": '#!/bin/sh\nexec "$APP" "$@"\n',
+        "b.ts": 'import "yaml"\n',
+      },
+      {},
+      "main.ts",
+    )
+    expect(graph.files.map(({ name }) => name).sort()).toEqual(["b.ts", "launcher.sh", "main.ts"])
+    expect(graph.modules.map(chain)).toEqual(["main.ts -> b.ts -> yaml"])
+  })
+
   it("follows the CLI's entry, which starts with a `#!` line", () => {
     expect(readFileSync(path.join(REPO, "packages/cli/src/main.ts"), "utf8")).toStartWith("#!")
     expect(importGraph(REPO, "packages/cli/src/main.ts").files.length).toBeGreaterThan(1)
