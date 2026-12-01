@@ -17,12 +17,19 @@
  * host fills a block's title and the host it pins, as of the form's
  * latest Submit.
  *
+ * Other instance… runs outside dev mode, with the git provider the app
+ * ships, at GitHub's stand-in (forge-stand-in.ts): a host typed there is
+ * refused at its field when it isn't one, and signed in to with the token
+ * typed, the one request the stand-in gets, and the run that names the
+ * block gets that host.
+ *
  * Runs against the build in app-out/: `just app-build` builds it first.
  */
 import fs from "node:fs"
 import path from "node:path"
 import type { Page } from "@playwright/test"
 import { expect, expectCleanRunbook, recordReceivedByPage, test, trust } from "./fixtures.ts"
+import { forgeStandIn } from "./forge-stand-in.ts"
 import { filesHolding, secretsIn } from "./secrets.ts"
 
 const testdata = (name: string) =>
@@ -227,5 +234,91 @@ test.describe("GitAuth in the window", () => {
     // The token is bound to github.example.com, so the block starts over, signed out, on a token.
     await expect(github.getByRole("tab", { selected: true })).toHaveText("Personal Access Token")
     await expect(github.getByText("Signed in.")).toHaveCount(0)
+  })
+
+  test("other instance: a host typed under Other instance… is refused at its field when it isn't one, and signed in to with the token typed, the one request it gets, and the run that names the block gets that host", async ({
+    launch,
+    userDataDir,
+  }, testInfo) => {
+    // Not dev mode: the token is checked at GitHub's stand-in, the host typed.
+    const forge = await forgeStandIn(({ method, url }) =>
+      method === "GET" && url === "/api/v3/user"
+        ? [200, { login: "octo-e2e", name: "Octo E2E" }]
+        : [404, { message: "Not Found" }],
+    )
+    try {
+      // gh and glab, where installed, read empty configuration folders: no login of the machine's is listed.
+      const cliConfig = testInfo.outputPath("cli-config")
+      fs.mkdirSync(cliConfig, { recursive: true })
+      const launched = await launch({
+        args: [testdata("other-instance")],
+        env: {
+          FORGE: forge.host,
+          NODE_EXTRA_CA_CERTS: forge.ca,
+          GH_CONFIG_DIR: cliConfig,
+          GLAB_CONFIG_DIR: cliConfig,
+        },
+      })
+      const { app, page, output } = launched
+      await expectCleanRunbook(page)
+      await trust(page)
+
+      const git = blockOf(page, "git")
+      await git.getByRole("tab", { name: "Personal Access Token" }).click()
+      await git.getByRole("textbox", { name: /^Personal Access Token/ }).fill(TYPED)
+      await git.getByRole("button", { name: "Sign in" }).click()
+
+      // The hosts it knows, github.com first, then Other instance…, reached from the keyboard.
+      const hosts = git.getByRole("group", { name: "Choose the Host" })
+      await expect(hosts.getByRole("button").first()).toHaveText("github.com")
+      await expect(hosts.getByRole("button").last()).toHaveText("Other instance…")
+      const other = hosts.getByRole("button", { name: "Other instance…" })
+      await other.press("Enter")
+      await expect(other).toHaveAttribute("aria-expanded", "true")
+      const field = hosts.getByRole("textbox", { name: "Host" })
+      await expect(field).toBeFocused()
+      await expect(field).toHaveAttribute("placeholder", "github.example.com")
+
+      // What isn't a host is refused at the field, quoting none of it, and nothing is sent.
+      await field.fill("not a host")
+      await field.press("Enter")
+      const refusal =
+        "That is not a GitHub host, such as github.com, acme.ghe.com or github.example.com."
+      await expect(hosts.getByRole("alert")).toHaveText(refusal)
+      await expect(field).toHaveAttribute("aria-invalid", "true")
+      await expect(field).toHaveAccessibleDescription(refusal)
+      expect(forge.received).toEqual([])
+
+      // The stand-in's host, written as a URL, is taken bare, as a host pin is.
+      await field.fill(`${forge.web}/acme`)
+      await hosts.getByRole("button", { name: "Use" }).click()
+      await expect(git.getByText("Signed in.")).toBeVisible()
+      await expect(cardOf(page, "git")).toHaveText([
+        "signed in as",
+        "octo-e2e",
+        "provider",
+        "GitHub (github)",
+        "host",
+        forge.host,
+      ])
+      // The one request the host got: the check of the token typed for it.
+      expect(forge.received).toEqual([
+        { method: "GET", url: "/api/v3/user", authorization: `Bearer ${TYPED}`, body: "" },
+      ])
+
+      // deploy exits 7 unless it gets the token and the host typed.
+      const deploy = blockOf(page, "deploy")
+      await deploy.getByRole("button", { name: "Run" }).click()
+      await expect(deploy).toHaveAttribute("data-status", "Done")
+      await expect(deploy).toHaveAttribute("data-outcome", "success")
+
+      // The token is in no page, main's output or file the app left.
+      expect(secretsIn(await page.content(), [TYPED])).toEqual([])
+      await app.close()
+      expect(secretsIn(output(), [TYPED])).toEqual([])
+      expect(filesHolding(userDataDir, [TYPED])).toEqual([])
+    } finally {
+      await forge.close()
+    }
   })
 })
