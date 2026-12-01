@@ -144,9 +144,18 @@ test.describe("the rebuilt app's window", () => {
   })
 
   test.describe("logging the inline styles it refuses", () => {
-    // Chromium logs each inline style it refuses, the <style> and the
-    // attribute ("Applying inline style violates ...").
-    test.use({ consoleErrors: { named: [/^Applying inline style violates /] } })
+    // Chromium logs each inline style it refuses ("Applying inline style
+    // violates ..."), with the hash of what it refused: the <style>'s text,
+    // "body { margin: 77px }", and the attribute's, "margin: 77px", whose
+    // refusal adds that a hash allows no style attribute.
+    test.use({
+      consoleErrors: {
+        named: [
+          /^Applying inline style violates .* a hash \('sha256-\+mw7CTteeObBJF2rSQuKcFn\+7I4OJiLiT0uDGMphX0A='\)/,
+          /^Applying inline style violates .* a hash \('sha256-nqpU83G0JfNbJzddglm8nTwRceVhIB3b1iQelD9f27A='\).* Note that hashes do not apply to event handlers, style attributes /,
+        ],
+      },
+    })
 
     test("styles its page from its own stylesheet, and refuses an inline one", async ({
       launch,
