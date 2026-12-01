@@ -36,7 +36,7 @@ import * as net from "node:net"
 import path from "node:path"
 import type { ElectronApplication, Page, TestInfo } from "@playwright/test"
 import { readFromMain, runInMain } from "../electron/e2e/main-process.ts"
-import { clickMenuItem, expect, test, trust } from "./fixtures.ts"
+import { clickMenuItem, expect, runbookHeading, test, trust } from "./fixtures.ts"
 
 /** Where the docs say the command is installed on macOS and Linux. */
 const UNIX_LAUNCHER_PATH = "/usr/local/bin/runbooks"
@@ -69,7 +69,7 @@ function writeRunbook(
 }
 
 async function expectRunbook(page: Page, heading: string): Promise<void> {
-  await expect(page.getByRole("heading", { name: heading })).toBeVisible({ timeout: 60_000 })
+  await expect(runbookHeading(page, heading)).toBeVisible({ timeout: 60_000 })
 }
 
 const welcome = (page: Page) => page.getByRole("heading", { name: "Open a runbook" })

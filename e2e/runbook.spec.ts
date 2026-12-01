@@ -11,7 +11,7 @@
  */
 import fs from "node:fs"
 import path from "node:path"
-import { expect, test, trust } from "./fixtures.ts"
+import { expect, runbookHeading, test, trust } from "./fixtures.ts"
 
 const runbook = (name: string) => path.join(import.meta.dirname, "runbooks", name)
 
@@ -31,7 +31,7 @@ test.describe("a runbook given on the command line", () => {
   }) => {
     const { page } = await launch({ args: [runbook("walk")] })
     await expect(page.getByRole("heading", { level: 1, name: "Walk the document" })).toBeVisible()
-    await expect(page.getByRole("heading", { name: "Set up the network" })).toBeVisible()
+    await expect(runbookHeading(page, "Set up the network")).toBeVisible()
     // The body's list: the trust prompt above it lists the Command.
     await expect(page.locator(".runbook-body").getByRole("listitem")).toHaveText([
       "Create the VPC",
@@ -291,7 +291,7 @@ test.describe("a runbook given on the command line", () => {
       ].join("\n"),
     )
     const { page, output } = await launch({ args: [file] })
-    await expect(page.getByRole("heading", { name: "As deep as may be" })).toBeVisible()
+    await expect(runbookHeading(page, "As deep as may be")).toBeVisible()
     const body = page.locator(".runbook-body")
     await expect(body).toContainText("The bottom of the elements.")
     await expect(body).toContainText("The bottom of the quotes.")

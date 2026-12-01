@@ -55,6 +55,7 @@ import {
   expect,
   type Launched,
   type LaunchOptions,
+  runbookHeading,
   test,
   trust,
 } from "./fixtures.ts"
@@ -178,7 +179,7 @@ test.describe("Saved sessions", () => {
    * a status.
    */
   async function expectRunbook(page: Page, heading = "Session runbook"): Promise<void> {
-    await expect(page.getByRole("heading", { name: heading })).toBeVisible({ timeout: 60_000 })
+    await expect(runbookHeading(page, heading)).toBeVisible({ timeout: 60_000 })
     await expect(page.locator("[data-status]").first()).toBeAttached()
     const prompt = page.getByRole("region", { name: "Trust this runbook" })
     if (await prompt.isVisible()) {
@@ -740,7 +741,7 @@ test.describe("Saved sessions", () => {
     fs.writeFileSync(path.join(historyDir, "runbook.mdx"), HISTORY_RUNBOOK)
     fs.writeFileSync(path.join(historyDir, "greet.sh"), GREET_SCRIPT)
     fs.writeFileSync(path.join(historyDir, "reply.sh"), REPLY_SCRIPT)
-    const historyHeading = (page: Page) => page.getByRole("heading", { name: "History runbook" })
+    const historyHeading = (page: Page) => runbookHeading(page, "History runbook")
 
     const { app, page } = await launchApp(terminalDir("project"), [runbookDir])
     try {

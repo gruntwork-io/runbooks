@@ -17,6 +17,7 @@ import {
   expect,
   test as base,
   type ElectronApplication,
+  type Locator,
   type Page,
 } from "@playwright/test"
 import { MOCK_KEYCHAIN } from "../electron/e2e/launch.ts"
@@ -233,6 +234,16 @@ export function clickMenuItem(app: ElectronApplication, labels: readonly string[
     labels,
   )
 }
+
+/**
+ * A heading in the runbook's own text, by its name. The runbook's name
+ * above it is a heading too (runbook.tsx: the document's title, or its
+ * folder's name), and `getByRole`'s `name` matches any heading whose name
+ * holds it, case aside: a runbook in a folder named `scrollbar` that opens
+ * with "# Scrollbar" has two. So this looks in the runbook's body alone.
+ */
+export const runbookHeading = (page: Page, name: string): Locator =>
+  page.locator(".runbook-body").getByRole("heading", { name })
 
 /** Trusts the runbook through the trust prompt. */
 export async function trust(page: Page) {
