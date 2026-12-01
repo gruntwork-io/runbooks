@@ -434,6 +434,14 @@ describe("the binary that runs", () => {
     expect(readdirSync(runDir)).toEqual([])
   })
 
+  it("makes runDir, which only this user can open, when it is not there", async () => {
+    rmSync(runDir, { recursive: true })
+    const configured = await run(Effect.map(open(), (session) => session.configured))
+    expect(configured.received).toMatchObject({ caller: "runbooks/test" })
+    expect(statSync(runDir).mode & 0o777).toBe(0o700)
+    expect(readdirSync(runDir)).toEqual([])
+  })
+
   /** Answers configure, then waits for standard input to close. */
   const PINNED_SCRIPT = [
     "#!/bin/sh",
