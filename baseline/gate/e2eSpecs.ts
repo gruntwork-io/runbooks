@@ -6,14 +6,18 @@
  *   just gate-e2e-specs   (bun baseline/gate/e2eSpecs.ts)
  *
  * A credit is a `Proof`, as fakes.ts's guards have: a test in e2e/ by its
- * title, and a whole line of its body that asserts what the old spec did.
- * An item that says what a test in e2e/ does cites it the same way, not
- * by a line number. Each thing no test covers is one of three
- * (`Uncovered`): a behaviour the rebuild changes on purpose, which CHANGES
- * names; work an open row of the index's Follow-ups owed holds; or left,
- * which nothing covers and no row holds. The gate exits 1, naming each,
- * while a spec has no counterpart in e2e/, anything is left, or a credit or
- * citation is stale: its test is gone, or no longer has its line.
+ * title, and one assertion of its body that asserts what the old spec did,
+ * as whole lines of code: `expect(`, `expect.poll(` or a call of a helper
+ * of fixtures.ts's that ASSERTION_HELPERS allows, that the test makes
+ * once, and the test not skipped or marked to fail. An item that says what
+ * a test in e2e/ does cites it the same way, not by a line number. Each
+ * thing no test covers is one of three (`Uncovered`): a behaviour the
+ * rebuild changes on purpose, which CHANGES names; work an open row of the
+ * index's Follow-ups owed holds; or left, which nothing covers and no row
+ * holds. The gate exits 1, naming each, while a spec has no counterpart in
+ * e2e/, anything is left, or a credit or citation is stale (`faultOf`):
+ * it is no assertion, its file can't be read as code, or its test is gone,
+ * no longer makes it, makes it twice, or is skipped.
  * e2eSpecs.test.ts checks, with the unit tests, that the map names every
  * spec of the baseline's and only those, that each credit and citation
  * holds, in a spec `just app-test-e2e` runs, and that each row it cites is
@@ -23,7 +27,7 @@ import { existsSync, readFileSync } from "node:fs"
 import path from "node:path"
 import { E2E_SPECS, STEP_0_E2E_SPECS } from "../baseline.ts"
 import type { BehaviourChange } from "../behaviour-changes.ts"
-import { type Proof, proofHolds } from "./fakes.ts"
+import { caseIn, codeOf, faultsOf, linesAt, type Proof, skipsOf, spanOf } from "./fakes.ts"
 
 const ROOT = path.resolve(import.meta.dir, "../..")
 
@@ -132,6 +136,10 @@ const PREREQUISITES_UNTRUSTED =
   "shows what each check runs before it is trusted: the trust prompt names it, and its view lists its tools and their version commands"
 const INSTALL =
   "every way to install it explains that a development build can't, and nothing is written"
+const OPEN_RUNBOOK =
+  "File > Open Runbook… opens the chosen runbook, View > Reload keeps it, and File > Close Runbook closes it"
+const CANCELLED_RERUN =
+  "a block waits while the block whose output it reads runs again, and its Cancel for that block leaves that block Cancelled, with the earlier run's output, which it reads"
 
 export const E2E_COUNTERPARTS: { readonly [Spec in OldSpec]: Counterpart } = {
   "electron/e2e/agent-access.spec.ts": {
@@ -159,6 +167,11 @@ export const E2E_COUNTERPARTS: { readonly [Spec in OldSpec]: Counterpart } = {
           {
             file: "e2e/agent-access.spec.ts",
             test: AGENT_RUN,
+            asserts: "await expect(enabled).not.toBeChecked()",
+          },
+          {
+            file: "e2e/agent-access.spec.ts",
+            test: AGENT_RUN,
             asserts: "await expect(enabled).toBeChecked()",
           },
         ],
@@ -181,8 +194,11 @@ export const E2E_COUNTERPARTS: { readonly [Spec in OldSpec]: Counterpart } = {
           {
             file: "e2e/agent-access.spec.ts",
             test: AGENT_RUN,
-            asserts:
+            asserts: [
+              "await expect",
+              '.poll(async () => (await call("run_block", { session, block: "config" })).reason)',
               '.toMatchObject({ _tag: "NeedsReview", form: "config", unreviewed: ["Name"] })',
+            ].join("\n"),
           },
         ],
       },
@@ -198,8 +214,18 @@ export const E2E_COUNTERPARTS: { readonly [Spec in OldSpec]: Counterpart } = {
       },
       {
         file: "e2e/command-palette.spec.ts",
+        test: "the menu item opens and closes it, and Escape closes it",
+        asserts: 'await expect(palette(page), "closed by the menu item").toBeHidden()',
+      },
+      {
+        file: "e2e/command-palette.spec.ts",
         test: "Cmd/Ctrl+K opens and closes it",
         asserts: "await expect(palette(page)).toBeHidden()",
+      },
+      {
+        file: "e2e/command-palette.spec.ts",
+        test: "the Header menu's Command Palette… item opens it with focus",
+        asserts: 'await expect(palette(page).getByRole("combobox")).toBeFocused()',
       },
       {
         file: "e2e/command-palette.spec.ts",
@@ -250,13 +276,32 @@ export const E2E_COUNTERPARTS: { readonly [Spec in OldSpec]: Counterpart } = {
       {
         file: "e2e/concurrent-runs.spec.ts",
         test: "stops one running block with its Cancel, and the other keeps running",
-        asserts: 'await expect(status(survivor)).toHaveText("Running")',
+        asserts: 'await expect(status(stopped), "stopped by its Cancel").toHaveText("Cancelled")',
       },
       {
         file: "e2e/concurrent-runs.spec.ts",
-        test: "a block waits while the block whose output it reads runs again, and its Cancel for that block leaves that block Cancelled, with the earlier run's output, which it reads",
+        test: "stops one running block with its Cancel, and the other keeps running",
+        asserts: 'await expect(survivor).toHaveAttribute("data-outcome", "success")',
+      },
+      {
+        file: "e2e/concurrent-runs.spec.ts",
+        test: CANCELLED_RERUN,
         asserts:
           'await expect(waiting(consumer)).toHaveText(["producer to run successfully Cancel producer"])',
+      },
+      {
+        file: "e2e/concurrent-runs.spec.ts",
+        test: CANCELLED_RERUN,
+        asserts: [
+          "await expect(status(producer)).toHaveText(",
+          '"Cancelled. Blocks that read this one still use its earlier outputs, and the cancelled run may have changed things.",',
+          ")",
+        ].join("\n"),
+      },
+      {
+        file: "e2e/concurrent-runs.spec.ts",
+        test: CANCELLED_RERUN,
+        asserts: 'await expect(consumer.getByLabel("Log")).toHaveText("read run 1\\n")',
       },
       {
         file: "e2e/concurrent-runs.spec.ts",
@@ -283,7 +328,8 @@ export const E2E_COUNTERPARTS: { readonly [Spec in OldSpec]: Counterpart } = {
       {
         file: "e2e/custom-ca.spec.ts",
         test: "lists the certificates main trusts, though the file is removed after it was chosen",
-        asserts: "await expect(shown.getByText(CA_NAME)).toBeVisible()",
+        asserts:
+          'await expect(shown.getByText(CA_NAME), "listed once its file is removed").toBeVisible()',
       },
     ],
   },
@@ -349,22 +395,33 @@ export const E2E_COUNTERPARTS: { readonly [Spec in OldSpec]: Counterpart } = {
       {
         file: "e2e/find-in-page.spec.ts",
         test: "finds, steps through and highlights matches without losing focus",
-        asserts: 'await expect(status).toHaveText("1 of 3")',
+        asserts: 'expect(await highlightSize("runbooks-find-match")).toBe(3)',
       },
       {
         file: "e2e/find-in-page.spec.ts",
         test: "reopens with the last query and reports no results",
-        asserts: 'await expect(input).toHaveValue("needle")',
+        asserts: 'await expect(input, "the last query, on reopening").toHaveValue("needle")',
       },
       {
         file: "e2e/find-in-page.spec.ts",
         test: "starts at the first match in view and scrolls each match into view",
-        asserts: "await expect.poll(currentMatchInView).toBe(true)",
+        asserts: 'await expect(status).toHaveText("2 of 4")',
+      },
+      {
+        file: "e2e/find-in-page.spec.ts",
+        test: "starts at the first match in view and scrolls each match into view",
+        asserts:
+          "await expect.poll(currentMatchInView, { message: `match ${current} in view` }).toBe(true)",
       },
       {
         file: "e2e/find-in-page.spec.ts",
         test: "searches maximized logs with Find…, where Escape closes the search first",
         asserts: 'await expect(dialog.getByRole("search")).toBeHidden()',
+      },
+      {
+        file: "e2e/find-in-page.spec.ts",
+        test: "searches maximized logs with Find…, where Escape closes the search first",
+        asserts: "await expect(dialog).toBeVisible()",
       },
       {
         file: "e2e/find-in-page.spec.ts",
@@ -378,13 +435,21 @@ export const E2E_COUNTERPARTS: { readonly [Spec in OldSpec]: Counterpart } = {
       {
         file: "e2e/iframe.spec.ts",
         test: PICKER,
-        asserts:
-          'await expect.poll(sent).toBe(\'{"environment":"production","token":"<redacted>"}\')',
+        asserts: 'await expect.poll(sent).toBe(\'{"environment":"staging","token":"<redacted>"}\')',
       },
       {
         file: "e2e/iframe.spec.ts",
         test: PICKER,
-        asserts: 'await expect(field("Region")).toHaveValue("eu-west-1")',
+        asserts: [
+          "await expect",
+          '.poll(sent, { message: "the values again, once they change" })',
+          '.toBe(\'{"environment":"production","token":"<redacted>"}\')',
+        ].join("\n"),
+      },
+      {
+        file: "e2e/iframe.spec.ts",
+        test: PICKER,
+        asserts: 'await expect(show).toContainText("Deploying to eu-west-1, zone b")',
       },
     ],
   },
@@ -450,8 +515,12 @@ export const E2E_COUNTERPARTS: { readonly [Spec in OldSpec]: Counterpart } = {
       {
         file: "e2e/aws-auth.spec.ts",
         test: AWS_SIGN_IN,
-        asserts:
-          'await expect(keys.getByRole("tab", { selected: true })).toHaveText("Static Credentials")',
+        asserts: 'await expect(keys.getByText("AWS Authentication (Optional)")).toBeVisible()',
+      },
+      {
+        file: "e2e/aws-auth.spec.ts",
+        test: AWS_SIGN_IN,
+        asserts: 'await expect(keys.getByLabel("Configuration errors")).toHaveCount(0)',
       },
       {
         file: "e2e/check.spec.ts",
@@ -489,7 +558,12 @@ export const E2E_COUNTERPARTS: { readonly [Spec in OldSpec]: Counterpart } = {
         file: "e2e/google-auth.spec.ts",
         test: GOOGLE_SIGN_IN,
         asserts:
-          'await expect(key.getByRole("tab", { selected: true })).toHaveText("Service Account Key")',
+          'await expect(key.locator(".block-title")).toHaveText("Google Cloud Authentication (Optional)")',
+      },
+      {
+        file: "e2e/google-auth.spec.ts",
+        test: GOOGLE_SIGN_IN,
+        asserts: 'await expect(key.getByLabel("Configuration errors")).toHaveCount(0)',
       },
       {
         file: "e2e/inputs.spec.ts",
@@ -821,7 +895,12 @@ export const E2E_COUNTERPARTS: { readonly [Spec in OldSpec]: Counterpart } = {
       {
         file: "e2e/chapter.spec.ts",
         test: CHAPTERS,
-        asserts: 'await expect(bar).toContainText("Chapter 1 of 3 · Set up")',
+        asserts: 'await expect(setUp.getByRole("heading", { name: "Name the app" })).toBeVisible()',
+      },
+      {
+        file: "e2e/chapter.spec.ts",
+        test: CHAPTERS,
+        asserts: 'await expect(page.getByRole("heading", { name: "Deploy the app" })).toBeHidden()',
       },
       { file: "e2e/chapter.spec.ts", test: CHAPTERS, asserts: "await expectCleanRunbook(page)" },
       CHECKS_CONSOLE,
@@ -834,7 +913,19 @@ export const E2E_COUNTERPARTS: { readonly [Spec in OldSpec]: Counterpart } = {
       },
       {
         left: "a Finish counted as a chapter step: Verify was 0/2, and blocks/chapter/testdata/chapters swaps its Finish for an Admonition, 0/1",
-        cites: [{ file: "e2e/chapter.spec.ts", test: CHAPTERS, asserts: "/Verify\\s*0\\/1/," }],
+        cites: [
+          {
+            file: "e2e/chapter.spec.ts",
+            test: CHAPTERS,
+            asserts: [
+              "await expect(await contents(page)).toHaveText([",
+              "/Set up\\s*2\\/2/,",
+              "/Deploy hello-world\\s*0\\/1/,",
+              "/Verify\\s*0\\/1/,",
+              "])",
+            ].join("\n"),
+          },
+        ],
       },
     ],
   },
@@ -846,6 +937,11 @@ export const E2E_COUNTERPARTS: { readonly [Spec in OldSpec]: Counterpart } = {
         asserts: 'await expect(block.getByText("Run this command:")).toBeVisible()',
       },
       {
+        file: "e2e/block-frame.spec.ts",
+        test: INSTRUCTION_MODE,
+        asserts: 'await expect(block.getByRole("button", { name: "Run" })).toHaveCount(0)',
+      },
+      {
         file: "e2e/command.spec.ts",
         test: COMMAND_END_TO_END,
         asserts: 'await expect(fails.getByRole("button", { name: "Run" })).toBeVisible()',
@@ -854,13 +950,18 @@ export const E2E_COUNTERPARTS: { readonly [Spec in OldSpec]: Counterpart } = {
     uncovered: [
       { what: "Mark step as done, and data-completed (:38-41)", row: ROWS.markDone },
       {
-        left: "no banner while the mode is off, and the menu's Instruction mode toggle: block-frame.spec.ts sets the setting",
+        left: "no banner while the mode is off, and the menu's Instruction mode toggle: block-frame.spec.ts launches with the setting on (`settings: { instructionMode: true }`) and finds the banner",
         cites: [
           {
             file: "e2e/block-frame.spec.ts",
             test: INSTRUCTION_MODE,
-            asserts:
-              'const { page } = await launch({ args: [runbook("walk")], settings: { instructionMode: true } })',
+            asserts: [
+              "await expect(",
+              "page.getByText(",
+              '"Instruction mode: nothing here runs automatically. Each step shows the exact command to copy and run yourself.",',
+              "),",
+              ").toBeVisible()",
+            ].join("\n"),
           },
         ],
       },
@@ -968,8 +1069,11 @@ export const E2E_COUNTERPARTS: { readonly [Spec in OldSpec]: Counterpart } = {
           {
             file: "e2e/git-clone.spec.ts",
             test: GIT_CLONE_END_TO_END,
-            asserts:
+            asserts: [
+              'await expect(clone.locator(".block-status")).toContainText(',
               '"is already there. Set Replace Existing to delete it and clone in its place, or set Local Path to another folder.",',
+              ")",
+            ].join("\n"),
           },
         ],
       },
@@ -1054,8 +1158,15 @@ export const E2E_COUNTERPARTS: { readonly [Spec in OldSpec]: Counterpart } = {
       },
       {
         file: "e2e/system.spec.ts",
-        test: "File > Open Runbook… opens the chosen runbook, View > Reload keeps it, and File > Close Runbook closes it",
-        asserts: 'await expectRunbook(page, "Second runbook")',
+        test: OPEN_RUNBOOK,
+        asserts:
+          'await expect(page.getByRole("heading", { name: "First runbook" })).toHaveCount(0)',
+      },
+      {
+        file: "e2e/system.spec.ts",
+        test: OPEN_RUNBOOK,
+        asserts:
+          'await expect(page.getByRole("heading", { name: "Second runbook" })).toHaveCount(0)',
       },
     ],
     uncovered: [
@@ -1065,8 +1176,11 @@ export const E2E_COUNTERPARTS: { readonly [Spec in OldSpec]: Counterpart } = {
           {
             file: "e2e/system.spec.ts",
             test: INSTALL,
-            asserts:
+            asserts: [
+              "await expect",
+              ".poll(() => shownDialogs(app))",
               '.toEqual([{ kind: "error", text: expect.stringContaining("development build") }])',
+            ].join("\n"),
           },
         ],
       },
@@ -1082,6 +1196,84 @@ interface SpecProof {
   readonly proof: Proof
 }
 
+/** A credit or citation that doesn't hold, and why (`faultOf`). */
+interface Stale extends SpecProof {
+  readonly why: string
+}
+
+/**
+ * The helpers of e2e/fixtures.ts's a credit may call in place of
+ * `expect(`: each asserts, and clean-checks.spec.ts tests that it fails on
+ * each thing it checks. A helper a spec defines for itself is no credit:
+ * credit an `expect(` of the test's own.
+ */
+export const ASSERTION_HELPERS = ["expectCleanRunbook"] as const
+
+/** Where ASSERTION_HELPERS are. */
+const FIXTURES = "e2e/fixtures.ts"
+
+/** An assertion, awaited or not: `expect(`, `expect.poll(` or a call of one of ASSERTION_HELPERS. */
+const ASSERTION = new RegExp(
+  `^(?:await )?(?:expect|expect\\.poll|(${ASSERTION_HELPERS.join("|")}))\\(`,
+  "u",
+)
+
+/** Whether `fixtures` exports a function `helper`, as code. */
+export const definesHelper = (fixtures: string, helper: string): boolean =>
+  new RegExp(`^export (?:async )?function ${helper}\\(`, "mu").test(codeOf(fixtures, FIXTURES).code)
+
+/**
+ * The statements of a credit's lines: a line starts one, unless it goes on
+ * with the one before, inside its brackets or chained on with a leading
+ * `.`. Each is its lines joined, so `await expect` then `.poll(read)`
+ * reads `await expect.poll(read)`.
+ */
+export function statementsOf(asserts: string): ReadonlyArray<string> {
+  const codes = codeOf(asserts).code.split("\n")
+  const statements: Array<string> = []
+  let depth = 0
+  for (const [at, line] of asserts.split("\n").entries()) {
+    const last = statements.length - 1
+    if (last >= 0 && (depth > 0 || line.startsWith("."))) statements[last] += line
+    else statements.push(line)
+    for (const char of codes[at] ?? "")
+      if ("([{".includes(char)) depth++
+      else if (")]}".includes(char)) depth--
+  }
+  return statements
+}
+
+/**
+ * Why a credit or citation doesn't hold, or undefined while it does: its
+ * lines are not one assertion (`ASSERTION`); its file can't be read as code
+ * (`faultsOf`); its test is gone, or doesn't make the assertion, or makes
+ * it more than once, so the credit doesn't say which; the test is skipped
+ * or marked to fail (`skipsOf`); or the helper it calls is not one
+ * fixtures.ts exports.
+ */
+export function faultOf(proof: Proof, textOf: (file: string) => string): string | undefined {
+  const shown = `\`${proof.asserts.split("\n").join(" ")}\``
+  const statements = statementsOf(proof.asserts)
+  const assertion = statements.length === 1 ? ASSERTION.exec(statements[0] ?? "") : null
+  if (assertion === null)
+    return `credits ${shown}, which is not one assertion: \`expect(\`, \`expect.poll(\` or a call of ${ASSERTION_HELPERS.join(", ")}`
+  const source = textOf(proof.file)
+  const faults = faultsOf(source, proof.file)
+  if (faults.length > 0) return `can't be read as code: ${faults.join("; ")}`
+  const code = codeOf(source, proof.file)
+  const span = caseIn(code, proof.test)
+  if (span === undefined) return "is gone"
+  const times = linesAt(spanOf(code, span), proof.asserts).length
+  if (times === 0) return `no longer asserts ${shown}`
+  if (times > 1) return `asserts ${shown} ${times} times, so the credit doesn't say which`
+  const skips = skipsOf(code, span)
+  if (skips.length > 0) return `is skipped, or marked to fail: ${skips.join("; ")}`
+  const helper = assertion[1]
+  if (helper !== undefined && !definesHelper(textOf(FIXTURES), helper))
+    return `calls ${helper}, which ${FIXTURES} doesn't export`
+  return undefined
+}
+
 /**
  * What the gate finds: the old specs with no counterpart in e2e/, each
  * thing left, and each credit or citation that no longer holds, by spec.
@@ -1089,7 +1281,7 @@ interface SpecProof {
 export interface Verdict {
   readonly withoutCounterpart: ReadonlyArray<string>
   readonly left: ReadonlyArray<{ readonly spec: string; readonly left: string }>
-  readonly stale: ReadonlyArray<SpecProof>
+  readonly stale: ReadonlyArray<Stale>
 }
 
 export function verdictOf(map: Counterparts, textOf: (file: string) => string): Verdict {
@@ -1101,7 +1293,10 @@ export function verdictOf(map: Counterparts, textOf: (file: string) => string): 
     left: entries.flatMap(([spec, { uncovered = [] }]) =>
       uncovered.flatMap((item) => ("left" in item ? [{ spec, left: item.left }] : [])),
     ),
-    stale: proofsOf(map).filter(({ proof }) => !proofHolds(proof, textOf)),
+    stale: proofsOf(map).flatMap((one) => {
+      const why = faultOf(one.proof, textOf)
+      return why === undefined ? [] : [{ ...one, why }]
+    }),
   }
 }
 
@@ -1117,6 +1312,16 @@ export const proofsOf = (map: Counterparts): ReadonlyArray<SpecProof> =>
     [...covers, ...uncovered.flatMap(({ cites = [] }) => cites)].map((proof) => ({ spec, proof })),
   )
 
+/** The gate's exit code: 1 while an old spec has no counterpart, anything is left, or a credit or citation is stale, and 0 otherwise. */
+export const exitCodeOf = (verdict: Verdict): 0 | 1 =>
+  verdict.withoutCounterpart.length === 0 && verdict.left.length === 0 && verdict.stale.length === 0
+    ? 0
+    : 1
+
+/** The line the gate prints for a credit or citation that doesn't hold. */
+export const staleLineOf = ({ spec, proof, why }: Stale): string =>
+  `STALE ${spec}: ${proof.file}'s "${proof.test}" ${why}`
+
 function main(): number {
   const textOf = (file: string) => {
     const full = path.join(ROOT, file)
@@ -1126,10 +1331,7 @@ function main(): number {
   const items = itemsOf(E2E_COUNTERPARTS).map(({ item }) => item)
   for (const spec of verdict.withoutCounterpart) console.log(`NO COUNTERPART ${spec}`)
   for (const { spec, left } of verdict.left) console.log(`LEFT ${spec}: ${left}`)
-  for (const { spec, proof } of verdict.stale)
-    console.log(
-      `STALE ${spec}: ${proof.file}'s "${proof.test}" is gone, or no longer asserts \`${proof.asserts}\``,
-    )
+  for (const stale of verdict.stale) console.log(staleLineOf(stale))
   const total = Object.keys(E2E_COUNTERPARTS).length
   const rows = items.filter((item) => "row" in item).length
   const changes = items.filter((item) => "change" in item).length
@@ -1137,11 +1339,7 @@ function main(): number {
   console.log(
     `${total} old e2e specs: ${total - verdict.withoutCounterpart.length} have a counterpart in e2e/, ${verdict.withoutCounterpart.length} have none; of what they test that e2e/ doesn't, ${verdict.left.length} left, ${rows} held by an index row, ${changes} changed on purpose; ${verdict.stale.length} of ${proofs} credits and citations stale.`,
   )
-  return verdict.withoutCounterpart.length === 0 &&
-    verdict.left.length === 0 &&
-    verdict.stale.length === 0
-    ? 0
-    : 1
+  return exitCodeOf(verdict)
 }
 
 if (import.meta.main) process.exitCode = main()

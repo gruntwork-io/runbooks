@@ -13,12 +13,16 @@ import {
   importersOf,
   callIn,
   codeOf,
+  exitCodeOf,
+  faultsOf,
   proofHolds,
   proofRuns,
   realPickersOf,
+  staleLinesOf,
   testCaseIn,
   verdictOf,
 } from "./fakes.ts"
+import { ASSERTION_HELPERS, E2E_COUNTERPARTS, proofsOf } from "./e2eSpecs.ts"
 
 const ROOT = path.resolve(import.meta.dir, "../..")
 const textIn = (root: string) => (file: string) => readFileSync(path.join(root, file), "utf8")
@@ -163,6 +167,27 @@ describe("the fakes gate's proofs", () => {
     )
   })
 
+  it("don't hold for a line after the test case's call closes: a describe's hook after it", () => {
+    const followed = [
+      'test.describe("the engine", () => {',
+      '  test("checks", async () => {',
+      "    expect(on(false)).toBe(true)",
+      "  })",
+      "",
+      '  test.describe("more", () => {',
+      "    test.beforeEach(() => {",
+      "      expect(on(true)).toBe(false)",
+      "    })",
+      "  })",
+      "})",
+    ].join("\n")
+    expect(proofHolds(proof("checks", "expect(on(false)).toBe(true)"), () => followed)).toBe(true)
+    expect(proofHolds(proof("checks", "expect(on(true)).toBe(false)"), () => followed)).toBe(false)
+    expect(testCaseIn(followed, "checks")?.endsWith("    expect(on(false)).toBe(true)\n  })")).toBe(
+      true,
+    )
+  })
+
   it("don't hold when the assertion is only in a comment, a whole line's or a trailing one", () => {
     const commented = source.replace("    expect(on(true))", "    // expect(on(true))")
     const trailing = source.replace(
@@ -173,6 +198,19 @@ describe("the fakes gate's proofs", () => {
       expect(
         proofHolds(proof("names the packaged case", "expect(on(true)).toBe(false)"), () => text),
       ).toBe(false)
+  })
+
+  it("don't hold when the test's title is only in a comment, though a test after it makes the assertion", () => {
+    const commented = [
+      '// test("checks", async () => {',
+      "//   expect(on(true)).toBe(false)",
+      "// })",
+      'test("other", async () => {',
+      "  expect(on(true)).toBe(false)",
+      "})",
+    ].join("\n")
+    expect(testCaseIn(commented, "checks")).toBeUndefined()
+    expect(proofHolds(proof("checks", "expect(on(true)).toBe(false)"), () => commented)).toBe(false)
   })
 
   it("don't hold when the assertion's line is in a block comment with no stars or a template literal, or has code after it", () => {
@@ -189,6 +227,48 @@ describe("the fakes gate's proofs", () => {
         proofHolds(proof("names the packaged case", pin), () => text),
       ),
     ).toEqual([false, false, false])
+  })
+
+  it("don't hold when the assertion's line is in a template's head or middle, before or between its substitutions", () => {
+    const pin = "expect(on(true)).toBe(false)"
+    const told = "    expect(on(true)).toBe(true)"
+    const head = source.replace(
+      `    ${pin}`,
+      `${told}\n    const note = \`\n    ${pin}\n    \${a}\``,
+    )
+    const middle = source.replace(
+      `    ${pin}`,
+      `${told}\n    const note = \`\${a}\n    ${pin}\n    \${b}\``,
+    )
+    expect(
+      [head, middle].map((text) => proofHolds(proof("names the packaged case", pin), () => text)),
+    ).toEqual([false, false])
+  })
+
+  it("hold when the assertion's line has a regular expression of slashes, which reads no comment in it", () => {
+    const pin = 'expect(url.replace(/\\/\\//gu, "/")).toBe("a/b")'
+    const slashed = source.replace("    expect(on(true)).toBe(false)", `    ${pin}`)
+    expect(proofHolds(proof("names the packaged case", pin), () => slashed)).toBe(true)
+  })
+
+  it("hold when an assertion over several lines is that many lines of code in a row, and not with a line between, commented or changed", () => {
+    const polled = [
+      'it("polls", async () => {',
+      "  await expect",
+      "    .poll(read)",
+      "    .toBe(1)",
+      "})",
+    ].join("\n")
+    const pin = "await expect\n.poll(read)\n.toBe(1)"
+    expect(proofHolds(proof("polls", pin), () => polled)).toBe(true)
+    expect(
+      [
+        polled.replace("    .poll(read)\n", "    .poll(read)\n    .not\n"),
+        polled.replace("    .poll(read)\n", "    .poll(read)\n    // read again\n"),
+        polled.replace("    .toBe(1)", "    // .toBe(1)"),
+        polled.replace("    .toBe(1)", "    .toBe(2)"),
+      ].map((text) => proofHolds(proof("polls", pin), () => text)),
+    ).toEqual([false, false, false, false])
   })
 
   it("hold when the assertion has a comment's and a template's marks in a string, and not once the string changes", () => {
@@ -273,6 +353,88 @@ describe("the fakes gate's scanner", () => {
     expect(await scanned([{ source }])).toEqual(["read"])
     expect(codeOf(source).code).toBe("const mdx = `${title}\n         \n`\nconst next = 1")
   }, 15_000)
+
+  const pattern = (literal: string) =>
+    `${literal.slice(0, 1)}${" ".repeat(literal.lastIndexOf("/") - 1)}${literal.slice(literal.lastIndexOf("/"))}`
+
+  it("reads satisfies, decorators, and regular expressions with quotes, slashes, parentheses and a comment's marks, whose patterns are no code", () => {
+    const quoted = "/[\"'`(]\\/*x(?=\\))/gu"
+    const opened = "/^Open \\(:\\d+\\) \\/\\/ \\/\\*/"
+    const source = [
+      "@sealed",
+      "class Box {",
+      "  @field() readonly size = 1",
+      "}",
+      'const options = { name: "box" } satisfies Options',
+      `const pattern = ${quoted}`,
+      'const joined = url.replace(/\\/\\//gu, "/")',
+      "const half = size / 2 / options.size",
+      "const mean = (a + b) / 2 + (c) / 4",
+      "const share = parts[0] / 2 + parts[1] / 4",
+      "const note = `head ${a} middle ${b} tail`",
+      `expect(text).toMatch(${opened})`,
+    ].join("\n")
+    expect(faultsOf(source)).toEqual([])
+    const { text, code } = codeOf(source)
+    expect(text).toBe(source)
+    expect(code.split("\n")).toEqual([
+      "@sealed",
+      "class Box {",
+      "  @field() readonly size = 1",
+      "}",
+      'const options = { name: "   " } satisfies Options',
+      `const pattern = ${pattern(quoted)}`,
+      'const joined = url.replace(/    /gu, " ")',
+      "const half = size / 2 / options.size",
+      "const mean = (a + b) / 2 + (c) / 4",
+      "const share = parts[0] / 2 + parts[1] / 4",
+      "const note = `     ${a}        ${b}     `",
+      `expect(text).toMatch(${pattern(opened)})`,
+    ])
+  })
+
+  it("reads a shebang as no fault, and finds a token it doesn't know, each kind of unterminated token, a } that closes nothing, and a { or template never closed", () => {
+    expect(faultsOf("#!/usr/bin/env bun\nconst a = 1\n")).toEqual([])
+    expect(faultsOf("const a = 1 \\ 2")).toEqual(["line 1: `\\`, which is no token"])
+    expect(faultsOf('const a = 1\nconst b = "open\nconst c = 2')).toEqual([
+      "line 2: an unterminated string",
+    ])
+    expect(faultsOf("const a = `open")).toEqual(["line 1: an unterminated template"])
+    expect(faultsOf("const a = /open\nconst b = 2")).toEqual([
+      "line 1: an unterminated regular expression",
+    ])
+    expect(faultsOf("/* open")).toEqual(["line 1: an unterminated comment"])
+    expect(faultsOf("}\n")).toEqual(["line 1: a } that closes nothing"])
+    expect(faultsOf("if (a) {\n  b()\n")).toEqual(["line 1: a { never closed"])
+    expect(faultsOf("const a = `${b\n")).toEqual(["line 1: a template's ${ never closed"])
+  })
+
+  it("blanks an unterminated string's, template's or regular expression's contents in code to the end of its line, its last character too", () => {
+    expect(
+      ['const b = "open\nconst c = 2', "const b = `open", "const b = /open\nconst c = 2"].map(
+        (source) => codeOf(source).code,
+      ),
+    ).toEqual(['const b = "    \nconst c = 2', "const b = `    ", "const b = /    \nconst c = 2"])
+  })
+
+  it("reads every file the gates read, each TypeScript, not TSX, with no fault", () => {
+    const files = [
+      ...new Set([
+        ...Object.values(GUARDED).flatMap((guard) => [
+          ...guard.entry.map((entry) => entry.file),
+          guard.proof.file,
+        ]),
+        ...proofsOf(E2E_COUNTERPARTS).map(({ proof }) => proof.file),
+        ...(ASSERTION_HELPERS.length > 0 ? ["e2e/fixtures.ts"] : []),
+      ]),
+    ]
+    expect(files.length).toBeGreaterThan(40)
+    expect(files.filter((file) => !file.endsWith(".ts"))).toEqual([])
+    const read = textIn(ROOT)
+    expect(
+      files.flatMap((file) => faultsOf(read(file)).map((fault) => `${file} ${fault}`)),
+    ).toEqual([])
+  })
 })
 
 describe("the fakes gate's entry calls", () => {
@@ -313,9 +475,12 @@ describe("the fakes gate's verdict", () => {
     "engine.test.ts": 'it("is dev only", () => {\n  expect(devOn(true)).toBe(false)\n})',
     "named.test.ts": 'it("is dev only", () => {\n  expect(devOn(false)).toBe(true)\n})',
     "failing.test.ts": 'it("is dev only", () => {\n  expect(devOn(true)).toBe(false)\n})',
+    "twice.test.ts":
+      'it("is dev only", () => {\n  expect(devOn(true)).toBe(false)\n  expect(devOn(true)).toBe(false)\n})',
+    "unread.ts": 'engine({\n  dev: isDev,\n  at: "open\n})',
   }
 
-  it("names an importer past no guard, an entry with no real provider, a computed import and each stale line", () => {
+  it("names an importer past no guard, an entry with no real provider, a computed import and each stale line, a proof made twice among them", () => {
     const verdict = verdictOf(
       {
         importers: [
@@ -330,6 +495,8 @@ describe("the fakes gate's verdict", () => {
           importer("after.ts"),
           importer("strings.ts"),
           importer("failing.ts"),
+          importer("twice.ts"),
+          importer("unread.ts"),
         ],
         real: { "main.ts": ["picks.ts"], "cli.ts": [] },
         computed: { "wasm.ts": ["path"], "new.ts": ["where"] },
@@ -346,6 +513,8 @@ describe("the fakes gate's verdict", () => {
           "after.ts": { ...guard, entry: [{ ...guard.entry[0]!, file: "after.ts" }] },
           "strings.ts": { ...guard, entry: [{ ...guard.entry[0]!, file: "strings.ts" }] },
           "failing.ts": { ...guard, proof: { ...guard.proof, file: "failing.test.ts" } },
+          "twice.ts": { ...guard, proof: { ...guard.proof, file: "twice.test.ts" } },
+          "unread.ts": { ...guard, entry: [{ ...guard.entry[0]!, file: "unread.ts" }] },
           "gone.ts": guard,
         },
         computed: { "wasm.ts": "the wasm", "old.ts": "was here" },
@@ -370,12 +539,51 @@ describe("the fakes gate's verdict", () => {
           file: "failing.ts",
           why: "failing.test.ts's \"is dev only\" doesn't run as one test that passes",
         },
+        {
+          file: "twice.ts",
+          why: "twice.test.ts's \"is dev only\" asserts `expect(devOn(true)).toBe(false)` 2 times, so the proof doesn't say which",
+        },
+        {
+          file: "unread.ts",
+          why: "unread.ts can't be read as code: line 3: an unterminated string",
+        },
         { file: "gone.ts", why: "no entry loads a fake through it" },
       ],
       noReal: ["cli.ts"],
       computed: ["new.ts: import(where)"],
       staleComputed: ["old.ts"],
     })
+  })
+})
+
+describe("the fakes gate's exit and stale lines", () => {
+  const none = { unguarded: [], staleGuards: [], noReal: [], computed: [], staleComputed: [] }
+
+  it("exits 1 on a failure of each kind alone, and 0 with none", () => {
+    expect(exitCodeOf(none)).toBe(0)
+    const importer: Importer = { entry: "main.ts", importer: "a.ts", fakes: ["fake.ts"], via: [] }
+    expect(
+      [
+        { unguarded: [importer] },
+        { staleGuards: [{ file: "a.ts", why: "no entry loads a fake through it" }] },
+        { noReal: ["main.ts"] },
+        { computed: ["a.ts: import(where)"] },
+        { staleComputed: ["a.ts"] },
+      ].map((one) => exitCodeOf({ ...none, ...one })),
+    ).toEqual([1, 1, 1, 1, 1])
+  })
+
+  it("prints each stale guard, then each stale computed import, on a line of its own", () => {
+    expect(
+      staleLinesOf({
+        ...none,
+        staleGuards: [{ file: "engine.ts", why: "no entry loads a fake through it" }],
+        staleComputed: ["loader.ts"],
+      }),
+    ).toEqual([
+      "STALE GUARD engine.ts: no entry loads a fake through it",
+      "STALE COMPUTED loader.ts: no entry loads it with a computed import()",
+    ])
   })
 })
 

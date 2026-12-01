@@ -237,7 +237,9 @@ test.describe("Iframe in the window", () => {
     const config = blockOf(page, "deploy_config")
     await config.getByRole("textbox", { name: /^Environment/ }).fill("production")
     await config.getByRole("button", { name: "Submit" }).click()
-    await expect.poll(sent).toBe('{"environment":"production","token":"<redacted>"}')
+    await expect
+      .poll(sent, { message: "the values again, once they change" })
+      .toBe('{"environment":"production","token":"<redacted>"}')
     // And when it asks.
     await inPicker(
       'document.getElementById("inputs").textContent = "asked"; parent.postMessage({ type: "runbooks:get-inputs" }, "*")',
