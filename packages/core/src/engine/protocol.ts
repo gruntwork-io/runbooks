@@ -694,9 +694,17 @@ export const BlockView = Schema.Struct({
   /**
    * The outputs the block publishes, which the blocks that read them read:
    * while it is done; and for a task whose rerun was cancelled after it was
-   * done, that done run's (`CancelBlock`). Empty otherwise.
+   * done, that done run's (`CancelBlock`, `keptOutputs`). Empty otherwise.
    */
   outputs: Schema.Record(Schema.String, OutputView),
+  /**
+   * Present for a task that declares outputs, whose latest run was
+   * cancelled after a done run: it is no longer done, and its `outputs`
+   * are that done run's, which the blocks that read them still use. What
+   * the cancelled run changed is not known. The window says both under the
+   * block's status.
+   */
+  keptOutputs: Schema.optionalKey(Schema.Literal(true)),
   /**
    * A form block's fields, or a task's own form, in the order the window
    * draws them: those in no section first, then each section's.

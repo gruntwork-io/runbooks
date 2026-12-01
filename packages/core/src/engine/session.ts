@@ -4451,6 +4451,10 @@ export const makeSession = Effect.fnUntraced(function* (options: {
     const folders = folderViews.get(slot.index)
     const sections = form === undefined ? [] : sectionsOf(form)
     const lost = gone.get(slot.id)
+    // Outputs a cancelled rerun kept, of a block that has outputs to read.
+    const keptOutputs =
+      keptAt(slot.index) !== undefined &&
+      Option.exists(slot.runnable, ({ outputs: declared }) => Object.keys(declared).length > 0)
     return {
       ...summaryOf(slot),
       ...lastLogged(),
@@ -4458,6 +4462,7 @@ export const makeSession = Effect.fnUntraced(function* (options: {
       ...(labels === undefined ? {} : { labels }),
       ...(run === undefined ? {} : { log: logPage(run, logOffset, logLimit) }),
       outputs: outputs === undefined ? {} : outputsView(outputs),
+      ...(keptOutputs ? { keptOutputs } : {}),
       ...(form === undefined ? {} : { fields: fieldViews(form, formSourcesOf(slot.index)) }),
       ...(sections.length === 0 ? {} : { sections }),
       ...(credential === undefined ? {} : { credential }),
