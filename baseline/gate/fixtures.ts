@@ -11,15 +11,22 @@
  * that touches a fixture (`fixturePatches`), and runs
  * packages/cli/src/main.ts over the copies with this process's
  * environment, so a job's test credentials reach the runbooks. The tree is
- * left as it was. It exits 0 when the report names every fixture and every
- * test case passed, and 1 otherwise, naming each runbook and test case
+ * left as it was. It exits 0 when the report names every fixture, every
+ * test case passed, and no step of a test with no steps was skipped
+ * (`unwrittenSkips`), and 1 otherwise, naming each runbook and test case
  * that did not.
  */
 import { cpSync, existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import path from "node:path"
-import { Schema } from "effect"
+import { Effect, Result, Schema } from "effect"
 import { TestReport } from "@runbooks/cli/contract"
+import { parseTestFile, type TestFile } from "@runbooks/cli/testFile"
+import {
+  type UnwrittenSkip,
+  unwrittenSkipMessage,
+  unwrittenSkips,
+} from "../../scripts/test-files/skips.ts"
 import { FIXTURES } from "../baseline.ts"
 import { filesIn, PATCH_DIR, patchFiles } from "../behaviour-changes.ts"
 
@@ -84,11 +91,21 @@ export interface Verdict {
   /** Runbooks the report has that are not fixtures. */
   readonly unexpected: ReadonlyArray<string>
   readonly failures: ReadonlyArray<Failure>
+  /** Steps of a test with no steps that the run skipped, which no step's `expect: skip` says. */
+  readonly unwrittenSkips: ReadonlyArray<{ readonly runbook: string; readonly skip: UnwrittenSkip }>
   readonly passed: number
 }
 
-/** The report against the runbook files it should name, each test case of each passed. */
-export function verdictOf(runbooks: ReadonlyArray<string>, report: TestReport): Verdict {
+/**
+ * The report against the runbook files it should name, each test case of
+ * each passed, and none skipping a block no step says to: `testFiles` holds
+ * each runbook's test file, by the runbook's path.
+ */
+export function verdictOf(
+  runbooks: ReadonlyArray<string>,
+  report: TestReport,
+  testFiles: ReadonlyMap<string, TestFile>,
+): Verdict {
   const named = report.runbooks.map((runbook) => runbook.path)
   const failures = report.runbooks.flatMap((runbook) =>
     runbook.tests
@@ -112,6 +129,12 @@ export function verdictOf(runbooks: ReadonlyArray<string>, report: TestReport): 
     missing: runbooks.filter((runbook) => !named.includes(runbook)),
     unexpected: named.filter((runbook) => !runbooks.includes(runbook)),
     failures,
+    unwrittenSkips: report.runbooks.flatMap((runbook) => {
+      const testFile = testFiles.get(runbook.path)
+      return testFile === undefined
+        ? []
+        : unwrittenSkips(testFile, runbook.tests).map((skip) => ({ runbook: runbook.path, skip }))
+    }),
     passed: report.runbooks.reduce(
       (sum, runbook) => sum + runbook.tests.filter((test) => test.outcome === "passed").length,
       0,
@@ -147,8 +170,27 @@ export function describeVerdict(verdict: Verdict, under: string, fixtures: numbe
             ]),
       ]),
     ]),
-    `${fixtures} fixtures: ${fixtures - verdict.missing.length - failed.size} passed every test case, ${failed.size} failed, ${verdict.missing.length} missing; ${verdict.passed} test cases passed, ${verdict.failures.length} did not.`,
+    ...verdict.unwrittenSkips.map(
+      ({ runbook, skip }) => `SKIPPED ${short(runbook)} > ${unwrittenSkipMessage(skip)}`,
+    ),
+    `${fixtures} fixtures: ${fixtures - verdict.missing.length - failed.size} passed every test case, ${failed.size} failed, ${verdict.missing.length} missing; ${verdict.passed} test cases passed, ${verdict.failures.length} did not${verdict.unwrittenSkips.length === 0 ? "" : `; ${verdict.unwrittenSkips.length} skipped a block no step says to skip`}.`,
   ].join("\n")
+}
+
+/**
+ * Each fixture folder's test file, by its runbook's path. One that doesn't
+ * decode is left out: the run fails its test cases, saying why.
+ */
+export function testFilesOf(folders: ReadonlyArray<string>): ReadonlyMap<string, TestFile> {
+  return new Map(
+    folders.flatMap((folder) => {
+      const file = path.join(folder, "runbook_test.yml")
+      const decoded = Effect.runSync(Effect.result(parseTestFile(file, readFileSync(file, "utf8"))))
+      return Result.isSuccess(decoded)
+        ? [[path.join(folder, "runbook.mdx"), decoded.success] as const]
+        : []
+    }),
+  )
 }
 
 /** Runs the gate: 0 when every fixture passed, 1 otherwise. */
@@ -205,12 +247,14 @@ function main(wanted: ReadonlyArray<string>): number {
     const verdict = verdictOf(
       runbooks.map((folder) => path.join(folder, "runbook.mdx")),
       report,
+      testFilesOf(runbooks),
     )
     console.log(describeVerdict(verdict, work, run.length))
     const ok =
       verdict.missing.length === 0 &&
       verdict.unexpected.length === 0 &&
       verdict.failures.length === 0 &&
+      verdict.unwrittenSkips.length === 0 &&
       report.failure === undefined &&
       ran.exitCode === 0
     return ok ? 0 : 1

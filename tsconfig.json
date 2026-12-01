@@ -8,6 +8,7 @@
     { "path": "./scripts/plugins" },
     { "path": "./scripts/docs" },
     { "path": "./scripts/source" },
+    { "path": "./scripts/test-files" },
     { "path": "./blocks/core" },
     { "path": "./blocks" },
     { "path": "./packages/ui" },

@@ -35,7 +35,7 @@ import { StdioClientTransport } from "@modelcontextprotocol/client/stdio"
 import { Data, Deferred, Effect, Predicate, Result, Schedule, Schema, type Scope } from "effect"
 import * as registry from "@runbooks/blocks"
 import { TestReport } from "@runbooks/cli/contract"
-import { boundTestFile, readTestFile, targetsOf } from "@runbooks/cli/testFile"
+import { boundTestFile, parseTestFile, readTestFile, targetsOf } from "@runbooks/cli/testFile"
 import { type CaseClient, type CaseSession, type Loaded, runCase } from "@runbooks/cli/testRun"
 import { loadRunbook } from "@runbooks/core/document/load"
 import {
@@ -53,6 +53,7 @@ import {
 } from "@runbooks/core/protocol"
 import { TOOLS } from "@runbooks/platform-node/mcp/contract"
 import { NodeFileSystemLive } from "@runbooks/platform-node/layers/NodeFileSystem"
+import { unwrittenSkipMessage, unwrittenSkips } from "../scripts/test-files/skips.ts"
 import { RUNBOOKS_VERSION } from "../src/runbooks-version.ts"
 import { AGENT_REFUSED, BLOCK_TESTDATA, LEFT_OUT, NOT_OVER_MCP, STEP_3_FIXTURES } from "./step3.ts"
 
@@ -150,11 +151,23 @@ describe("step 3's fixtures, through runbooks test", () => {
       expect(report.runbooks.map((runbook) => runbook.path)).toEqual(
         RUNBOOKS.map((runbook) => path.join(ROOT, runbook, "runbook.mdx")).sort(),
       )
-      for (const runbook of report.runbooks)
-        expect({ runbook: runbook.path, tests: runbook.tests.map(outcomeOf) }).toEqual({
+      // Each test case passed, and none with no steps skipped a block no step says to skip.
+      for (const runbook of report.runbooks) {
+        const testFile = path.join(path.dirname(runbook.path), "runbook_test.yml")
+        const skipped = unwrittenSkips(
+          Effect.runSync(parseTestFile(testFile, nodeFs.readFileSync(testFile, "utf8"))),
+          runbook.tests,
+        )
+        expect({
+          runbook: runbook.path,
+          tests: runbook.tests.map(outcomeOf),
+          skipped: skipped.map(unwrittenSkipMessage),
+        }).toEqual({
           runbook: runbook.path,
           tests: runbook.tests.map(({ name }) => ({ name, outcome: "passed" })),
+          skipped: [],
         })
+      }
       expect(ran.status).toBe(0)
     } finally {
       nodeFs.rmSync(home, { recursive: true, force: true })
