@@ -12,8 +12,8 @@
  *   repository on this machine;
  * - GitHub's API is an HTTPS server in this process, on 127.0.0.1 only,
  *   with the committed test CA's certificate, which the app trusts through
- *   NODE_EXTRA_CA_CERTS. It records each request, so the test sees what
- *   was sent and with which token.
+ *   NODE_EXTRA_CA_CERTS (e2e/forge-stand-in.ts). It records each request,
+ *   so the test sees what was sent and with which token.
  *
  * The trust prompt's words; the form, its folded settings and the button's
  * name; the pull request opened, its outputs and what origin got; then a
@@ -24,10 +24,9 @@
  */
 import { execFileSync } from "node:child_process"
 import fs from "node:fs"
-import https from "node:https"
-import type { AddressInfo } from "node:net"
 import path from "node:path"
 import { expect, expectCleanRunbook, test, trust } from "./fixtures.ts"
+import { forgeStandIn } from "./forge-stand-in.ts"
 
 const testdata = (name: string) =>
   path.join(import.meta.dirname, "..", "blocks", "git-pull-request", "testdata", name)
@@ -35,75 +34,29 @@ const testdata = (name: string) =>
 /** The fake token the runbook's `github` gives. */
 const TOKEN = "fake-token-for-the-stand-in"
 
-/** A request GitHub's stand-in got. */
-interface Received {
-  readonly method: string
-  readonly url: string
-  readonly authorization: string | undefined
-  readonly body: string
-}
-
-/**
- * The committed test CA and its leaf for localhost, 127.0.0.1 and ::1
- * (scripts/gen-tls-fixtures.sh). Only this test's app trusts the CA.
- */
-const TLS_FIXTURES = path.join(import.meta.dirname, "..", "test", "fixtures", "tls")
-
 /** GitHub's API, on 127.0.0.1 with the test CA's certificate, until `close`. */
-async function githubStandIn() {
-  const received: Received[] = []
+function githubStandIn() {
   let opened = 0
-  const server = https.createServer(
-    {
-      key: fs.readFileSync(path.join(TLS_FIXTURES, "localhost-key.pem")),
-      cert: fs.readFileSync(path.join(TLS_FIXTURES, "localhost-cert.pem")),
-    },
-    (request, response) => {
-      let body = ""
-      request.on("data", (chunk: Buffer) => (body += chunk.toString("utf8")))
-      request.on("end", () => {
-        const { method = "", url = "" } = request
-        received.push({ method, url, authorization: request.headers.authorization, body })
-        const send = (status: number, value: unknown) => {
-          response.writeHead(status, { "content-type": "application/json" })
-          response.end(JSON.stringify(value))
-        }
-        if (method === "GET" && url === "/api/v3/user")
-          return send(200, { login: "octo-e2e", name: "Octo E2E", email: "octo@example.com" })
-        if (method === "POST" && url === "/api/v3/repos/acme/infra/pulls") {
-          opened += 1
-          // GitHub's answer to a second pull request from the same branch.
-          if (opened > 1)
-            return send(422, {
-              message: "Validation Failed",
-              errors: [{ message: "A pull request already exists for acme:add-vpc." }],
-            })
-          const { head } = JSON.parse(body) as { head: string }
-          return send(201, { number: 7, html_url: `${web}/acme/infra/pull/7`, head: { ref: head } })
-        }
-        if (method === "POST" && url === "/api/v3/repos/acme/infra/issues/7/labels")
-          return send(200, [])
-        return send(404, { message: "Not Found" })
-      })
-    },
-  )
-  // The loopback address alone, which the leaf certificate names: no other
-  // interface, so nothing off this machine reaches the stand-in.
-  await new Promise<void>((resolve) => {
-    server.listen(0, "127.0.0.1", resolve)
+  return forgeStandIn(({ method, url, body }, web) => {
+    if (method === "GET" && url === "/api/v3/user")
+      return [200, { login: "octo-e2e", name: "Octo E2E", email: "octo@example.com" }]
+    if (method === "POST" && url === "/api/v3/repos/acme/infra/pulls") {
+      opened += 1
+      // GitHub's answer to a second pull request from the same branch.
+      if (opened > 1)
+        return [
+          422,
+          {
+            message: "Validation Failed",
+            errors: [{ message: "A pull request already exists for acme:add-vpc." }],
+          },
+        ]
+      const { head } = JSON.parse(body) as { head: string }
+      return [201, { number: 7, html_url: `${web}/acme/infra/pull/7`, head: { ref: head } }]
+    }
+    if (method === "POST" && url === "/api/v3/repos/acme/infra/issues/7/labels") return [200, []]
+    return [404, { message: "Not Found" }]
   })
-  const host = `127.0.0.1:${(server.address() as AddressInfo).port}`
-  const web = `https://${host}`
-  return {
-    host,
-    web,
-    ca: path.join(TLS_FIXTURES, "ca.pem"),
-    received,
-    close: () =>
-      new Promise<void>((resolve) => {
-        server.close(() => resolve())
-      }),
-  }
 }
 
 /** git, with no config but the test's, in `cwd`: what it printed. */
