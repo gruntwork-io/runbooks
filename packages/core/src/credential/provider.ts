@@ -135,6 +135,15 @@ export const Level = Schema.Struct({
    * no subscription. False when absent. A pin always names a target.
    */
   optional: Schema.optionalKey(Schema.Boolean),
+  /**
+   * The person may also type a target here that `targets` does not list: a
+   * self-hosted instance's host. `label` names that choice ("Other
+   * instance…"), and `placeholder` is an example of what to type. Absent
+   * when only a listed target can be chosen.
+   */
+  typed: Schema.optionalKey(
+    Schema.Struct({ label: Schema.String, placeholder: Schema.optionalKey(Schema.String) }),
+  ),
 })
 export type Level = typeof Level.Type
 

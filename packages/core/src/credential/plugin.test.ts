@@ -482,6 +482,22 @@ describe("what the engine gets", () => {
     expect(unavailable).toMatchObject({ kind: "toolMissing", message: "Install the CLI." })
   })
 
+  it("describes a level the person may type a target at, with its label and placeholder", async () => {
+    const levels: Wire.ConfigureResult["levels"] = [
+      {
+        name: "host",
+        label: "Host",
+        chosen: "beforeSignIn",
+        typed: { label: "Other instance…", placeholder: "gitlab.example.com" },
+      },
+      { name: "project", label: "Project", chosen: "afterSignIn", typed: { label: "Other…" } },
+    ]
+    const info = await withProvider({}, (provider) => provider.describe, {
+      configured: [{ ...CONFIGURED, levels }],
+    })
+    expect(info.levels).toEqual(levels)
+  })
+
   it("gives each error kind as the plugin answered it", async () => {
     const kinds = Wire.ErrorKind.literals.filter((kind) => kind !== "notConfigured")
     for (const kind of kinds) {
