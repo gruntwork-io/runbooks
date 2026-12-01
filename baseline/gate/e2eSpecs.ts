@@ -41,26 +41,23 @@ export const INDEX = ".more9s/rebuild.md"
 
 /** The rows of the index's Follow-ups owed the map cites, each by words only it has. */
 export const ROWS = {
-  loginShell: "The login shell's environment (the old app's `populateShellEnv`) isn't read",
   resolvedValues: "The window draws no `resolvedValue`, `unresolved`, `validations` or `reviewed`",
   checkAgain: "While a credential block waits at a source, the window offers no Check again",
-  resumed: "The window shows neither `SessionView.resumed` nor its problems",
-  finishedNotice: "The next open after a finished session shows no notice",
-  palette: "Today's docs promise the command palette's",
+  markDone: "instruction mode has no Mark as done",
   commandScript:
     "Command draws no command, script metadata or environment variables with their chips",
   authHelp: "The auth blocks' placeholders and help text need a protocol addition",
-  finishButton: "Finished, Finish's button stays enabled beside Reset",
 } as const
 
-const NO_CONSOLE_CHECK = "no console errors: no spec in e2e/ reads the console"
+const NO_CONSOLE_CHECK =
+  "no console errors: of the specs in e2e/, only resize-runbook.spec.ts reads the console, for its own runbook"
 
 export const E2E_COUNTERPARTS: { readonly [Spec in OldSpec]: Counterpart } = {
   "electron/e2e/agent-access.spec.ts": {
     specs: ["agent-access.spec.ts"],
     uncovered: [
       {
-        left: 'access is off by default and turned on from the header menu\'s "AI Agent Access..." (:82-90): each test launches with the setting (agent-access.spec.ts:6-8)',
+        left: "access off by default (:82-87): agent-access.spec.ts:78 writes agentAccess before every launch, so no test finds it off with no setting; turning it on from the header menu is covered (agent-access.spec.ts:164-170)",
       },
       {
         what: "get_session's open session with its block ids, and the trust banner read as a block (:129-137), now the engine's session view (agent-access.spec.ts:181-186)",
@@ -72,15 +69,7 @@ export const E2E_COUNTERPARTS: { readonly [Spec in OldSpec]: Counterpart } = {
       },
     ],
   },
-  "electron/e2e/command-palette.spec.ts": {
-    specs: [],
-    uncovered: [
-      { what: "Jump to section, scoped to the chapter on screen (:125, :140)", row: ROWS.palette },
-      {
-        left: "the palette opening and closing, from the header menu too; its last row finding in page, find in page from it, and the theme switch (:106, :118, :153, :169, :180)",
-      },
-    ],
-  },
+  "electron/e2e/command-palette.spec.ts": { specs: ["command-palette.spec.ts"] },
   "electron/e2e/concurrent-runs.spec.ts": {
     specs: ["block-frame.spec.ts", "git-pull-request.spec.ts"],
     uncovered: [
@@ -94,12 +83,7 @@ export const E2E_COUNTERPARTS: { readonly [Spec in OldSpec]: Counterpart } = {
       },
     ],
   },
-  "electron/e2e/custom-ca.spec.ts": {
-    specs: [],
-    uncovered: [
-      { left: "a CA file chosen from the menu trusted, kept across a relaunch, and removed (:72)" },
-    ],
-  },
+  "electron/e2e/custom-ca.spec.ts": { specs: ["custom-ca.spec.ts"] },
   "electron/e2e/electron.spec.ts": { specs: ["window.spec.ts", "launch.spec.ts"] },
   "electron/e2e/execution-flow.spec.ts": {
     specs: ["command.spec.ts", "check.spec.ts"],
@@ -115,20 +99,16 @@ export const E2E_COUNTERPARTS: { readonly [Spec in OldSpec]: Counterpart } = {
       { what: "kitchen-sink's GitHubPullRequest naming its repository", change: "repository" },
     ],
   },
-  "electron/e2e/find-in-page.spec.ts": {
-    specs: ["find-in-page.spec.ts"],
-    uncovered: [
-      {
-        left: 'searching maximized logs, where Escape closes the search first (:301): find-in-page.spec.ts:15-18 defers it to "the logs package", which no row names',
-      },
-      {
-        left: "staying clear of the narrow layout's Markdown/Code toggle (:355): deferred to the files panel package, which no row names",
-      },
-    ],
-  },
+  "electron/e2e/find-in-page.spec.ts": { specs: ["find-in-page.spec.ts"] },
   "electron/e2e/iframe-messaging.spec.ts": { specs: ["iframe.spec.ts"] },
   "electron/e2e/iframe.spec.ts": {
-    specs: ["iframe.spec.ts", "embeds.spec.ts", "runbook-assets.spec.ts"],
+    specs: [
+      "iframe.spec.ts",
+      "embeds.spec.ts",
+      "runbook-assets.spec.ts",
+      "clipboard.spec.ts",
+      "window.spec.ts",
+    ],
     uncovered: [
       {
         left: "a local page's guest having no require, process or window.api, and shell.openExternal not called (:198): the rebuilt local page has a relay preload",
@@ -138,11 +118,11 @@ export const E2E_COUNTERPARTS: { readonly [Spec in OldSpec]: Counterpart } = {
         left: "a localhost guest loading, and the web partition unable to load the runbook's stylesheets (:310)",
       },
       {
-        left: "each runbook's pages getting storage of their own (:350): the rebuilt app shares persist:embed-local and persist:embed-web",
+        left: "each runbook's pages getting storage of their own (:350): a rebuilt page's origin is its session's id (packages/app-main/src/runbookAssets.ts:6), where the old app's was the runbook's, and no test reads a page's storage",
       },
       { left: "the end of a long host staying in view (:373)" },
       {
-        left: "the app frame granted clipboard-write (:459): window.spec.ts:242-249 denies every permission",
+        left: "the app frame's microphone and camera queries answering denied (:467-468): window.spec.ts:242-249 asks for Notification and geolocation only",
       },
     ],
   },
@@ -190,7 +170,7 @@ export const E2E_COUNTERPARTS: { readonly [Spec in OldSpec]: Counterpart } = {
   },
   "electron/e2e/runbook-assets.spec.ts": { specs: ["runbook-assets.spec.ts"] },
   "electron/e2e/runbook-scrollbar.spec.ts": {
-    specs: ["runbook-scrollbar.spec.ts"],
+    specs: ["runbook-scrollbar.spec.ts", "chapter.spec.ts"],
     uncovered: [
       {
         left: "the scrollbar against the divider with the files shown, and the box dragged to its narrowest beside them (:211-254): runbook-scrollbar.spec.ts's runbook generates no files, so the Files panel stays hidden",
@@ -201,17 +181,14 @@ export const E2E_COUNTERPARTS: { readonly [Spec in OldSpec]: Counterpart } = {
     ],
   },
   "electron/e2e/sessions.spec.ts": {
-    specs: ["saved-sessions.spec.ts", "finish.spec.ts", "template.spec.ts", "launch.spec.ts"],
+    specs: [
+      "sessions.spec.ts",
+      "saved-sessions.spec.ts",
+      "finish.spec.ts",
+      "template.spec.ts",
+      "launch.spec.ts",
+    ],
     uncovered: [
-      {
-        what: '"Resumed session <name>" with Dismiss on the second launch (:206, :226-227)',
-        row: ROWS.resumed,
-      },
-      {
-        what: '"You finished this runbook in session ..." on the next launch (:591)',
-        row: ROWS.finishedNotice,
-      },
-      { what: "a finished Finish's button disabled (:644)", row: ROWS.finishButton },
       {
         what: "the first run's export back on resume and on a switch (:229, :564), now through $RUNBOOK_ENV: no spec in e2e/ asserts it",
         change: "runbookEnv",
@@ -227,35 +204,15 @@ export const E2E_COUNTERPARTS: { readonly [Spec in OldSpec]: Counterpart } = {
         change: "localCheckout",
       },
       {
-        left: "the window title \"<name> - Gruntwork Runbooks\", a script's working folder the session's own, Copy session directory, the folder's UUIDv7 name, and the runbook's folder getting nothing (:198)",
+        left: "after a relaunch, the submitted form offering no Submit (:370-372): the rebuild keeps Submit beside Undo Submit (the form ruling of 2026-11-28, (g); sessions.spec.ts:415), a behaviour change CHANGES doesn't name",
       },
-      {
-        left: "with no arguments, resuming the session last launched from that folder, or from the home folder the latest (:242)",
-      },
-      { left: "renaming from the title bar and the header menu, kept across launches (:282)" },
-      {
-        left: "after a relaunch, the form still submitted with no Submit, a run's log and output, a reader running on the resumed output, and Reset Session starting over (:327)",
-      },
-      {
-        left: 'a repository kept on the next launch, and "This block\'s repository is gone" once it is deleted (:406)',
-      },
-      {
-        left: "File > Reset Session making a new folder, keeping the old one, and the next launch resuming the new session (:492)",
-      },
-      {
-        left: 'switching in the Sessions dialog, its "Stop the running script?", and Delete moving a session to the trash (:540)',
-      },
-      {
-        left: 'the Sessions dialog\'s "Finished" mark, switching back to a finished session and its notice, and the third launch continuing the new session (:591)',
-      },
-      { left: "View > Reload showing the runbook open now, in its session (:661)" },
     ],
   },
   "electron/e2e/theme.spec.ts": {
     specs: ["theme.spec.ts"],
     uncovered: [
       {
-        left: "the header menu's Dark and Light, switching back to Light while the app runs, and where the choice is kept (localStorage, theme.json): theme.spec.ts:8-14 owes a behaviour change CHANGES doesn't name",
+        left: "where the choice is kept, which the old spec reads from localStorage's runbooks-theme and main's theme.json (:65, :76, :97-98): the rebuild keeps it in settings.json (theme.spec.ts:61, :71; header :14-17), a behaviour change CHANGES doesn't name",
       },
     ],
   },
@@ -296,7 +253,7 @@ export const E2E_COUNTERPARTS: { readonly [Spec in OldSpec]: Counterpart } = {
         row: ROWS.commandScript,
       },
       {
-        left: "a Finish counted as a chapter step: Verify was 0/2, and blocks/chapter/testdata/chapters swaps its Finish for an Admonition (chapter.spec.ts:86-90, 0/1)",
+        left: "a Finish counted as a chapter step: Verify was 0/2, and blocks/chapter/testdata/chapters swaps its Finish for an Admonition (chapter.spec.ts:87-91, 0/1)",
       },
       { left: `no MDX errors, and ${NO_CONSOLE_CHECK} (:51-52)` },
     ],
@@ -304,7 +261,7 @@ export const E2E_COUNTERPARTS: { readonly [Spec in OldSpec]: Counterpart } = {
   "web/e2e/instruction-mode.spec.ts": {
     specs: ["block-frame.spec.ts", "command.spec.ts"],
     uncovered: [
-      { what: "Mark step as done, and data-completed (:38-41)", row: ROWS.finishedNotice },
+      { what: "Mark step as done, and data-completed (:38-41)", row: ROWS.markDone },
       {
         left: "no banner while the mode is off, and the menu's Instruction mode toggle: block-frame.spec.ts:44 sets the setting",
       },
@@ -319,14 +276,7 @@ export const E2E_COUNTERPARTS: { readonly [Spec in OldSpec]: Counterpart } = {
       { left: NO_CONSOLE_CHECK },
     ],
   },
-  "web/e2e/resize-runbook.spec.ts": {
-    specs: [],
-    uncovered: [
-      {
-        left: "dragging the runbook and files divider, with arrow keys, a click doing nothing, a 400px minimum, kept across a reload and reset by a double click, and no console errors",
-      },
-    ],
-  },
+  "web/e2e/resize-runbook.spec.ts": { specs: ["resize-runbook.spec.ts"] },
   "web/e2e/script-env.spec.ts": {
     specs: ["script-env.spec.ts"],
     uncovered: [
@@ -347,10 +297,10 @@ export const E2E_COUNTERPARTS: { readonly [Spec in OldSpec]: Counterpart } = {
     ],
   },
   "web/e2e/test-sample-runbooks.spec.ts": {
-    specs: ["inputs.spec.ts", "prerequisites.spec.ts"],
+    specs: ["inputs.spec.ts", "prerequisites.spec.ts", "resize-runbook.spec.ts"],
     uncovered: [
       {
-        left: "opening demo1, demo2, demo3, homepage-demo, markdown-only-full, my-first-runbook and next-app with no errors (:55, :89, :213, :307, :378, :468, :545): no spec in e2e/ opens a sample runbook",
+        left: "opening demo1, demo2, demo3, homepage-demo, markdown-only-full, my-first-runbook and next-app with no errors (:55, :89, :213, :307, :378, :468, :545): resize-runbook.spec.ts opens my-first-runbook, but reads the console only after the window first draws (:32-36) and checks none of its title, blocks or MDX errors",
       },
       {
         left: "the files each generates, in the files panel: demo2's large form, demo3's template, my-first-runbook, next-app's welcome-card (:144, :276, :434, :618)",
@@ -362,7 +312,7 @@ export const E2E_COUNTERPARTS: { readonly [Spec in OldSpec]: Counterpart } = {
     ],
   },
   "electron/e2e/files-panel.spec.ts": {
-    specs: [],
+    specs: ["files-panel.spec.ts", "clipboard.spec.ts"],
     uncovered: [
       { what: "TemplateInline writing its file on a click on Generate", change: "generateButton" },
       { what: "edit-repo naming its repository", change: "repository" },
@@ -374,19 +324,14 @@ export const E2E_COUNTERPARTS: { readonly [Spec in OldSpec]: Counterpart } = {
         what: "GitClone's local checkout taking the checkout by its absolute path",
         change: "localCheckout",
       },
-      {
-        left: "the files tree with its folders and counts, Copy full path, a repository's diff and changed files, switching between the repository and the generated files, changed-since-reviewed marks, scrolling past a file reviewing it, and the divider (:284 to :528); the files on disk are covered (template.spec.ts:31-61, template-inline.spec.ts:38-83, command.spec.ts:48-52)",
-      },
     ],
   },
   "electron/e2e/system.spec.ts": {
     specs: ["system.spec.ts"],
     uncovered: [
-      { what: "a desktop launch's login shell environment (:428)", row: ROWS.loginShell },
       {
-        left: "installing the runbooks command from the welcome button, the menu and the palette (:221)",
+        left: "the welcome button's reason in the window, as an alert (:231): the rebuilt button says it in main's error box (system.spec.ts:159-161; header :14-16), a behaviour change CHANGES doesn't name",
       },
-      { left: "Open from URL, Switch Session and Rename Session (:282)" },
     ],
   },
 }
