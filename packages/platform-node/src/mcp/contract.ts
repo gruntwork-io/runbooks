@@ -71,9 +71,9 @@ const RUNS: ToolHints = {
   openWorldHint: true,
 }
 
-/** How an agent chooses a target a level does not list (`Level.typed`), as a person types one. */
+/** What an agent chooses at a level the person may type a target at (`Level.typed`). */
 const TYPED_TARGET =
-  "A ChoosingTarget `level` with `typed` also takes an `id` it does not list in `options`, such as a self-hosted instance's host, written like `typed.placeholder`: the provider checks it, and a NotOffered result's `message` says why it was not taken."
+  "At a ChoosingTarget `level` with `typed`, an agent chooses only an `id` in `options`: only the person types one it does not list, such as a self-hosted instance's host, in the window, and an agent's is NotOffered."
 
 const RUNS_FOR_REAL =
   "It runs the block's scripts on the person's machine, with their environment and credentials: they can create, change or destroy real resources."

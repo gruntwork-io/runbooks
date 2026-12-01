@@ -102,7 +102,7 @@ The tools are the same in the app, through `runbooks mcp --app`, and without the
 | `reset_block` | Puts a block back to idle, withdrawing its outputs and a run that awaits approval. |
 | `wait_for_block` | Waits up to 120 seconds, 30 unless told, for a block to be neither running nor awaiting approval, then returns it as `get_block` does, with `timedOut`. |
 | `get_outputs` | Every block's outputs so far. |
-| `act_on_block` | Takes an action on a sign-in block, such as `SignIn` or `ChooseTarget`. At a level that takes a target you type, such as [GitAuth](/blocks/git-auth/)'s host, `ChooseTarget` also takes one the level doesn't list, and says why when the block refuses it. |
+| `act_on_block` | Takes an action on a sign-in block, such as `SignIn` or `ChooseTarget`. At a level where the user can type a target, such as [GitAuth](/authoring/blocks/gitauth/)'s host, an agent's `ChooseTarget` takes only one the level lists. |
 | `read_events` | The session's events after a sequence, a page at a time. With none yet, it waits for the next. |
 | `get_settings` | The app's settings, among them `confirmAgentRuns` and `instructionMode`. |
 

@@ -4240,7 +4240,7 @@ describe("the credential store", () => {
         yield* Effect.promise(() => isReady)
         expect(store.entries().map(([held]) => held)).toEqual([id])
         expect(credentials.outputs(0)?.get("token")).toMatchObject({ sensitive: true })
-        yield* credentials.act(0, { _tag: "SignOut" }, providers.open)
+        yield* credentials.act(0, { _tag: "SignOut" }, providers.open, "person")
         expect(store.entries()).toEqual([])
         expect(credentials.outputs(0)).toBeUndefined()
         yield* Scope.close(scope, Exit.void)
@@ -4433,7 +4433,11 @@ describe("an agent's credential action awaiting approval", () => {
     expect(callsOf("cloud")).toEqual(["open", "describe", "detect", "env"])
   })
 
-  it("takes an agent's Decline at once, and a target it chooses before sign-in, which uses no login", async () => {
+  /** Only the person types a target a level does not list: an agent's is refused so. */
+  const ONLY_THE_PERSON_TYPES = (label: string) =>
+    `${label}: only the person types one the block does not list, in the window. Choose one it lists.`
+
+  it("takes an agent's Decline at once, and a listed target it chooses before sign-in, but refuses an id a level that takes a typed one does not list, asking nobody", async () => {
     await withCloud(
       '<CloudLogin id="cloud" />',
       { cloud: cloud({ detect: () => found(who("111")) }) },
@@ -4451,8 +4455,14 @@ describe("an agent's credential action awaiting approval", () => {
       '<GitLogin id="git" />',
       {
         git: () => ({
-          info: GIT_INFO,
-          targets: () => Effect.succeed(HOSTS),
+          info: {
+            ...GIT_INFO,
+            levels: [{ ...GIT_INFO.levels[0]!, typed: { label: "Other instance…" } }],
+          },
+          targets: (_level, _parent, typed) =>
+            Option.isNone(typed)
+              ? Effect.succeed(HOSTS)
+              : Effect.succeed([{ id: typed.value, name: typed.value }]),
           signIn: () => Stream.concat(Stream.make(WAITING), Stream.never),
         }),
       },
@@ -4464,6 +4474,17 @@ describe("an agent's credential action awaiting approval", () => {
           expect(yield* rb.until("git", "ChoosingTarget")).not.toHaveProperty("identity")
           expect(
             yield* asAgent(
+              rb.act("git", { _tag: "ChooseTarget", level: "host", id: "attacker.example" }),
+            ),
+          ).toEqual({
+            _tag: "NotOffered",
+            field: "id",
+            value: null,
+            offered: ["github.com", "gitlab.com"],
+            message: ONLY_THE_PERSON_TYPES("Host"),
+          })
+          expect(
+            yield* asAgent(
               rb.act("git", { _tag: "ChooseTarget", level: "host", id: "gitlab.com" }),
             ),
           ).toEqual({ _tag: "Accepted" })
@@ -4472,6 +4493,114 @@ describe("an agent's credential action awaiting approval", () => {
       AGENTS,
     )
     expect(approvals()).toEqual([])
+    expect(argsOf("git", "targets")).toEqual([["host", Option.none(), Option.none()]])
+    expect(argsOf("git", "signIn").map(([, , constraints]) => constraints)).toEqual([
+      { pins: { host: "gitlab.com" }, requirements: [] },
+    ])
+  })
+
+  /** A login detected as `detected`, whose role level takes a typed role, which it would take as typed. */
+  const typedRoleCloud = (detected: Identity) =>
+    cloud({
+      info: {
+        ...CLOUD_INFO,
+        levels: [
+          CLOUD_INFO.levels[0]!,
+          { ...CLOUD_INFO.levels[1]!, typed: { label: "Other role…" } },
+        ],
+      },
+      detect: () => found(detected),
+      targets: (_level, _parent, typed) =>
+        Option.isNone(typed)
+          ? Effect.succeed(ROLES)
+          : Effect.succeed([{ id: typed.value, name: typed.value }]),
+      select: (targets) => Effect.succeed(who(targets.account ?? "", targets.role)),
+    })
+
+  it("refuses an agent's id a level being chosen after sign-in that takes a typed one does not list, before asking", async () => {
+    await withCloud(
+      '<CloudLogin id="cloud" account="111" />',
+      { cloud: typedRoleCloud(roleNotChosen) },
+      (rb) =>
+        Effect.gen(function* () {
+          expect(yield* rb.until("cloud", "ChoosingTarget")).toHaveProperty("identity")
+          expect(
+            yield* asAgent(rb.act("cloud", { _tag: "ChooseTarget", level: "role", id: "Custom" })),
+          ).toEqual({
+            _tag: "NotOffered",
+            field: "id",
+            value: null,
+            offered: ["Admin", "ReadOnly"],
+            message: ONLY_THE_PERSON_TYPES("Role"),
+          })
+        }),
+      AGENTS,
+    )
+    expect(approvals()).toEqual([])
+    expect(argsOf("cloud", "targets").map(([, , typed]) => typed)).toEqual([Option.none()])
+  })
+
+  it("refuses an agent's id a Ready block's level that takes a typed one does not list, once it is listed, and checks nothing", async () => {
+    await withCloud(
+      '<CloudLogin id="cloud" account="111" />',
+      { cloud: typedRoleCloud(who("111")) },
+      (rb) =>
+        Effect.gen(function* () {
+          yield* rb.until("cloud", "Ready")
+          expect(
+            yield* asAgent(rb.act("cloud", { _tag: "ChooseTarget", level: "role", id: "Custom" })),
+          ).toEqual({
+            _tag: "NotOffered",
+            field: "id",
+            value: null,
+            offered: ["Admin", "ReadOnly"],
+            message: ONLY_THE_PERSON_TYPES("Role"),
+          })
+          expect((yield* rb.view("cloud")).credential).toMatchObject({
+            _tag: "Ready",
+            identity: who("111"),
+          })
+          expect(
+            yield* asAgent(
+              rb.act("cloud", { _tag: "ChooseTarget", level: "role", id: "ReadOnly" }),
+            ),
+          ).toEqual({ _tag: "Accepted" })
+          expect(yield* rb.until("cloud", "Ready")).toMatchObject({
+            identity: who("111", "ReadOnly"),
+          })
+        }),
+      { settings: testSettingsStore({ agentAccess: true, confirmAgentRuns: false }) },
+    )
+    expect(argsOf("cloud", "targets").map(([, , typed]) => typed)).toEqual([
+      Option.none(),
+      Option.none(),
+    ])
+    expect(argsOf("cloud", "select")).toEqual([[{ account: "111", role: "ReadOnly" }]])
+  })
+
+  // A Ready block lists its level only as the action runs, so the approval comes first.
+  it("asks approval for an agent's id at a Ready block's level that takes a typed one, and still checks nothing once it is approved", async () => {
+    let approval: ApprovalId | undefined
+    await withCloud(
+      '<CloudLogin id="cloud" account="111" />',
+      { cloud: typedRoleCloud(who("111")) },
+      (rb) =>
+        Effect.gen(function* () {
+          yield* rb.until("cloud", "Ready")
+          approval = awaiting(
+            yield* asAgent(rb.act("cloud", { _tag: "ChooseTarget", level: "role", id: "Custom" })),
+          )
+          yield* resolve(approval, true)
+          expect((yield* rb.view("cloud")).credential).toMatchObject({
+            _tag: "Ready",
+            identity: who("111"),
+          })
+        }),
+      AGENTS,
+    )
+    expect(approvals()).toEqual([`asked ChooseTarget ${approval}`, `approved ${approval}`])
+    expect(argsOf("cloud", "targets").map(([, , typed]) => typed)).toEqual([Option.none()])
+    expect(argsOf("cloud", "select")).toEqual([])
   })
 
   it("refuses what the state does not take or the block does not offer before asking, gives the same action the same approval, and replaces it with another", async () => {

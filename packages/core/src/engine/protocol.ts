@@ -439,6 +439,9 @@ export type LogPage = typeof LogPage.Type
  * those that use or forget a login. ChooseTarget waits only while the block
  * holds an identity (a target chosen after sign-in): before sign-in, as
  * GitAuth's provider and host, it chooses where to sign in and uses nothing.
+ * An agent chooses only a target the level lists at a level that takes a
+ * typed one (`Level.typed`), so the host a login goes to before sign-in is
+ * one the block lists, or one the person typed.
  */
 export const APPROVED_CREDENTIAL_ACTIONS = [
   "Confirm",
