@@ -298,6 +298,7 @@ A test step's `env_prefix` has the block look in the environment under that pref
 - A GitLab `host` or `instanceUrl` that isn't one is a configuration error. It was `gitlab.com`, with no error.
 - An `oauthClientId` string is the app for every host. It was the app for `host`, or for `github.com` without one.
 - The `'cli'` source runs gh or glab, and finds nothing when neither is installed. It no longer reads their configuration files for a token. A token glab renews isn't followed: when it expires, the user signs in again.
+- The CA file glab's configuration names in a host's `ca_cert` is no longer trusted. Add the CA with **Custom CA Certificate…**. See [Custom CA certificates](/security/custom-ca-certificates/).
 - `runbooks test` reads the block's `detectCredentials`, prefix included, and reports its configuration errors, as the app does.
 - A test step's `env_prefix` has the block look in the prefixed variables first, then where `detectCredentials` says, the unprefixed variables by default. A step with `env_prefix: CI_` looked in the `CI_` variables only, and was skipped when they held no token. See [Testing](#testing).
 - These are now configuration errors, shown in the block's place. The block ran with each before:
