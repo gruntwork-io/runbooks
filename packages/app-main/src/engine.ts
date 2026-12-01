@@ -3,8 +3,10 @@
  * the Node layers, as the CLI's entry points build theirs. What it keeps
  * goes in the app's user data folder, which the entry point passes in:
  *
- * - `settings.json`, the settings store's file. It never reads the old
- *   app's folder: there is no import of today's settings.
+ * - `settings.json`, the settings store's file. On the first start with no
+ *   settings file, the store keeps what today's app's own files hold: the
+ *   theme, the custom CA and agent access (`legacySettings`, below). It
+ *   writes nothing in today's folder.
  * - `v0/sessions/db/sessions.db`, the sessions database
  *   (`nodeSessionDatabase`): what each session saves, so that opening its
  *   runbook again resumes it. Each payload is encrypted with the cipher the

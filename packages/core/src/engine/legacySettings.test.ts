@@ -77,16 +77,17 @@ describe("the first start", () => {
     expect(file.replaced).toHaveLength(1)
   })
 
-  it("reads each of today's files through the FileSystem, at most so many bytes, and writes none", async () => {
+  it("reads today's custom-ca.json, theme.json and agent-access.json through the FileSystem, at most so many bytes, never vcs-auth.json, and writes none", async () => {
     const calls: ServiceCall[] = []
     await start(memorySettingsFile(), TODAY, calls)
     expect(calls).toEqual(
-      Object.values(LEGACY_FILES).map((name) => ({
+      ["custom-ca.json", "theme.json", "agent-access.json"].map((name) => ({
         service: "FileSystem",
         method: "readFileUpTo",
         args: [at(name), MAX_LEGACY_FILE_BYTES],
       })),
     )
+    expect(calls.flatMap((call) => call.args)).not.toContain(at("vcs-auth.json"))
   })
 
   it("keeps the same settings each time it runs, until one is saved", async () => {
@@ -147,6 +148,13 @@ describe("the first start", () => {
       [at(LEGACY_FILES.agentAccess)]: '{"enabled":true',
     })
     expect(settings).toEqual({ ...DEFAULT_SETTINGS, caBundleFile: "/Users/me/corp-ca.pem" })
+
+    const notAnObject = await start(memorySettingsFile(), {
+      ...TODAY,
+      // JSON, but read as an object its `path` would throw.
+      [at(LEGACY_FILES.customCa)]: "null",
+    })
+    expect(notAnObject.settings).toEqual({ ...DEFAULT_SETTINGS, theme: "dark", agentAccess: true })
   })
 
   it("does not import today's settings again once the settings file is gone: a person who deletes it gets the defaults", async () => {
