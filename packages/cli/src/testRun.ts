@@ -505,15 +505,12 @@ const runBlock = (
       case "Started": {
         const { view, why } = yield* settle(s, block, s.timeout)
         const ended = endedAs(view, errors)
-        // The block's status may not say so: a cancelled run of a done block puts back its run before.
         if (why === "timedOut")
           return {
             ...ended,
             actual: "timeout",
             message: `The run took longer than ${s.timeout} ms.`,
           }
-        if (why === "stopped")
-          return { ...ended, actual: "cancelled", message: "The run was cancelled." }
         return ended
       }
     }

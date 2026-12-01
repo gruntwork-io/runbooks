@@ -8,7 +8,7 @@
  * | 0                 | success | published       | yes |
  * | 2                 | warning | published       | yes |
  * | other, or timeout | failure | withdrawn       | no  |
- * | stopped           | cancelled, or the done run it replaced, put back | withdrawn, or that run's | no, or as that run |
+ * | stopped           | cancelled | withdrawn; after a done run, its outputs kept | no  |
  */
 import { describe, expect, it } from "bun:test"
 import { Effect, Schema } from "effect"
@@ -132,7 +132,9 @@ describe("a run that does not end", () => {
     )
   })
 
-  it("publishes none of what it wrote when it is stopped, and puts back the done run it replaced", async () => {
+  // The human's ruling on #1571 (2026-12-01): a cancelled rerun of a done
+  // block is no longer done, but a block that reads its outputs still can.
+  it("publishes none of what it wrote when it is stopped, and after a done run keeps only that run's outputs", async () => {
     await withSession(runbookOf('["never", 0, "never"]'), (rb) =>
       Effect.gen(function* () {
         yield* rb.start("w")
@@ -146,8 +148,13 @@ describe("a run that does not end", () => {
         expect(yield* rb.run("w")).toEqual({ _tag: "Done", outcome: "success" })
         yield* rb.start("w")
         while (rb.wrote("w") < 3) yield* Effect.sleep("1 millis")
-        expect(yield* rb.stop("w")).toEqual({ _tag: "Done", outcome: "success" })
-        yield* expectKept(rb)
+        expect(yield* rb.stop("w")).toMatchObject({
+          _tag: "Failed",
+          error: { _tag: "TaskCancelled" },
+        })
+        expect(yield* rb.outputs).toEqual(PUBLISHED)
+        expect(yield* rb.status("next")).toEqual(waitingFor("run"))
+        expect(yield* rb.status("reader")).toEqual(waitingFor("env"))
       }),
     )
   })

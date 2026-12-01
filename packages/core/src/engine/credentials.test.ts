@@ -1465,13 +1465,40 @@ describe("walking a credential block's detection sources in order", () => {
           expect(yield* rb.status("keys")).toEqual({ _tag: "Running" })
           expect(yield* rb.status("cloud")).toEqual(done)
           expect(yield* rb.status("deploy")).toEqual({ _tag: "Idle" })
-          // The stopped run puts back the done one it replaced.
-          expect(yield* rb.stop("keys")).toEqual({ _tag: "Done", outcome: "success" })
+          // Cancelled, no longer done, it keeps the outputs the login was found in.
+          expect(yield* rb.stop("keys")).toMatchObject({
+            _tag: "Failed",
+            error: { _tag: "TaskCancelled" },
+          })
           expect(yield* rb.status("cloud")).toEqual(done)
+          expect(Object.keys((yield* rb.outputs).keys ?? {})).toEqual(["accessKey", "secretKey"])
+          expect(yield* rb.status("deploy")).toEqual({ _tag: "Idle" })
         }),
     )
     const statuses = statusesOf("cloud")
     expect(statuses.slice(statuses.findIndex((status) => status._tag === "Done"))).toEqual([done])
+  })
+
+  it("finds its login, once it looks again, in the outputs a block source kept when its rerun was cancelled", async () => {
+    await withCloud(
+      runbookOf(
+        '<Script id="keys" label="keys" writesOutput={["accessKey=AKIAKEYS", "secretKey=keys-SECRET"]} declares={["accessKey", "secretKey"]} ends={[0, "never"]} />',
+        '<CloudLogin id="cloud" account="222" role="Admin" sources={[{ block: "keys" }]} />',
+      ),
+      { cloud: walking(() => "none") },
+      (rb) =>
+        Effect.gen(function* () {
+          yield* rb.run("keys")
+          yield* rb.until("cloud", "Ready")
+          yield* rb.start("keys")
+          yield* rb.stop("keys")
+          yield* rb.act("cloud", { _tag: "SignOut" })
+          yield* rb.until("cloud", "SignedOut")
+          expect(yield* rb.act("cloud", { _tag: "CheckAgain" })).toEqual({ _tag: "Accepted" })
+          expect(yield* rb.until("cloud", "Ready")).toMatchObject({ source: "keys" })
+        }),
+    )
+    expect(askedOf("cloud")).toEqual(["keys", "keys"])
   })
 
   it("starts its walk over on Check again while it waits, and takes no other action then", async () => {

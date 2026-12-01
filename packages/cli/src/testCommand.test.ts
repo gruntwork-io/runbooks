@@ -946,18 +946,25 @@ tests:
     expect(seen.runs).toBe(1)
   })
 
-  it("reports a block cancelled on Ctrl-C as cancelled when it ran again after a pass", async () => {
+  // The human's ruling on #1571 (2026-12-01): a cancelled rerun of a done
+  // block is no longer done, but it keeps that run's outputs for its readers.
+  it("reports a block cancelled on Ctrl-C as cancelled when it ran again after a pass, with the outputs it kept, a sensitive one hidden", async () => {
     runbook(
-      '# Again\n\n<Script id="again" hangsAfter={1} />\n',
+      '# Again\n\n<Script id="again" hangsAfter={1} outputs={["region=us-east-1", "token=t0ken-SECRET"]} sensitive={["token"]} />\n',
       "version: 1\ntests:\n  - name: twice\n    steps:\n      - block: again\n      - block: again\n",
     )
     const { code, stdout } = await runTest(["rb", "--output", "json"], Deferred.await(seen.hanging))
     expect(code).toBe(1)
     const [twice] = decodeReport(JSON.parse(stdout)).runbooks[0]!.tests
-    expect(twice!.steps.map((s) => [s.block, s.actual])).toEqual([
-      ["again", "success"],
-      ["again", "cancelled"],
+    const kept = {
+      region: { _tag: "Shown", value: "us-east-1" },
+      token: { _tag: "Hidden" },
+    } as const
+    expect(twice!.steps.map((s) => [s.block, s.actual, s.outputs])).toEqual([
+      ["again", "success", kept],
+      ["again", "cancelled", kept],
     ])
+    expect(stdout).not.toContain("t0ken-SECRET")
     expect(seen.interrupted).toBe(1)
   })
 
