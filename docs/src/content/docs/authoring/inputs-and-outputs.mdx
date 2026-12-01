@@ -304,7 +304,7 @@ Use `fromJson` to parse JSON output values, then `range` to iterate:
 
 When a block references outputs from a block that isn't done, it says "Waiting for:" and names that block, with a link to it, and its Run or Generate button is disabled. Text it shows keeps the `{{ }}` of an output that isn't there yet as written.
 
-A Command or Check block's button is also disabled while the upstream block is running again. If that run is stopped, the upstream block goes back to the run that gave the outputs, and the block can run with them. See [Run order](/authoring/blocks/command/#run-order). A field whose options come from an output waits for its block too.
+A Command or Check block's button is also disabled while the upstream block is running again. If that run is stopped, the upstream block says "Cancelled", and it keeps the outputs its earlier run gave: the block can run with them. See [Run order](/authoring/blocks/command/#run-order). A field whose options come from an output waits for its block too.
 
 After a block runs, its outputs are listed under its log, each name with its value. A [sensitive output](#sensitive-outputs) says "Hidden: it is sensitive." in place of its value.
 

@@ -2,8 +2,9 @@
  * Blocks running at once in the window, end to end, on
  * e2e/runbooks/concurrent: two blocks run together, and stopping one
  * leaves the other running; a block waits while the block whose output it
- * reads runs again, and its Cancel for that block puts that block's
- * earlier run back; an `exclusive` block runs alone.
+ * reads runs again, and its Cancel for that block leaves that block
+ * Cancelled, still giving its earlier run's output; an `exclusive` block
+ * runs alone.
  *
  * Most of the runbook's scripts wait until a file is in the folder
  * `$CONCURRENT_FLAGS` names, the test's own, so the test decides how long
@@ -78,7 +79,7 @@ test.describe("blocks running at once", () => {
     await expect(status(stopped)).toHaveText("Cancelled")
   })
 
-  test("a block waits while the block whose output it reads runs again, and its Cancel for that block puts the earlier run back, which it reads", async ({
+  test("a block waits while the block whose output it reads runs again, and its Cancel for that block leaves that block Cancelled, with the earlier run's output, which it reads", async ({
     launch,
   }, testInfo) => {
     const { flag, launchOptions } = flagsFor(testInfo)
@@ -108,9 +109,12 @@ test.describe("blocks running at once", () => {
     await expect(consumer.getByRole("button", { name: "Run", exact: true })).toHaveCount(0)
 
     await cancelProducer.click()
-    // The producer is as its first run left it, and the consumer can run with that run's output.
-    await expect(producer).toHaveAttribute("data-status", "Done")
-    await expect(producer).toHaveAttribute("data-outcome", "success")
+    // The human's ruling on #1571 (2026-12-01): the producer is no longer
+    // done, but keeps its first run's output, which the consumer can run with.
+    await expect(producer).toHaveAttribute("data-status", "Failed")
+    await expect(status(producer)).toHaveText(
+      "Cancelled. Blocks that read this one still use its earlier outputs, and the cancelled run may have changed things.",
+    )
     await expect(producer.getByLabel("Outputs").locator("dd")).toHaveText(["run 1"])
     await expect(status(consumer)).toHaveText("Ready")
 
