@@ -32,8 +32,9 @@ test.describe("Linked defaults in the window", () => {
     const { page } = await launch({ args: [DEMO] })
     await trust(page)
 
-    // In an Inputs block: Service Name follows App Name, and so does the
-    // TemplateInline that reads it.
+    // In an Inputs block: Service Name follows App Name as it is typed. The
+    // TemplateInline that reads the form shows its starting values until
+    // the form is submitted (ruling H1), then the submitted ones.
     const naming = page.locator("#runbook-block-naming")
     const serviceName = linkedValue(naming, "Service Name")
     await expect(serviceName).toHaveText("web-service")
@@ -43,6 +44,8 @@ test.describe("Linked defaults in the window", () => {
     await expect(preview).toContainText("Service name: web-service")
     await naming.getByRole("textbox", { name: "App Name" }).fill("api")
     await expect(serviceName).toHaveText("api-service")
+    await expect(preview).toContainText("Service name: web-service")
+    await naming.getByRole("button", { name: "Submit" }).click()
     await expect(preview).toContainText("Service name: api-service")
 
     // Waiting on a script's output: the field says which block it waits

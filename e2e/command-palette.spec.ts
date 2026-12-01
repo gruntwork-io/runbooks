@@ -21,7 +21,7 @@ import fs from "node:fs"
 import path from "node:path"
 import type { ElectronApplication, Page } from "@playwright/test"
 import { runInMain } from "../electron/e2e/main-process.ts"
-import { expect, test, trust } from "./fixtures.ts"
+import { expect, runbookHeading, test, trust } from "./fixtures.ts"
 
 /** Sections far enough apart that the last one starts off screen. */
 const RUNBOOK = [
@@ -138,7 +138,7 @@ test.describe("Command palette", () => {
 
   test("Jump to section scrolls the runbook to the chosen heading", async () => {
     const runbook = page.getByRole("main")
-    const verify = page.getByRole("heading", { name: "Verify" })
+    const verify = runbookHeading(page, "Verify")
     expect(await runbook.evaluate((el) => el.scrollTop)).toBe(0)
 
     await openPalette(page)
@@ -152,7 +152,7 @@ test.describe("Command palette", () => {
   })
 
   test("typing a heading's name jumps to it without the Jump to section step", async () => {
-    const verify = page.getByRole("heading", { name: "Verify" })
+    const verify = runbookHeading(page, "Verify")
     await openPalette(page)
     await expect(
       palette(page).getByRole("option", { name: /Jump to section › Verify/ }),
@@ -245,7 +245,7 @@ test.describe("Command palette in a runbook with chapters", () => {
     await expect(options).toHaveText(["Chapters", "Check the deployment"])
     await run(page, "check")
     await expect(palette(page)).toBeHidden()
-    await expect(page.getByRole("heading", { name: "Check the deployment" })).toBeInViewport()
+    await expect(runbookHeading(page, "Check the deployment")).toBeInViewport()
     expect(await refused()).toEqual([])
   })
 })
@@ -276,7 +276,7 @@ test.describe("Command palette in a runbook with a closed <details>", () => {
     await expect(palette(page)).toBeHidden()
 
     await page.getByText("More", { exact: true }).click()
-    await expect(page.getByRole("heading", { name: "Hidden step" })).toBeVisible()
+    await expect(runbookHeading(page, "Hidden step")).toBeVisible()
     await openPalette(page)
     await run(page, "jump")
     await expect(options).toHaveText(["Folded", "Hidden step", "Shown step"])

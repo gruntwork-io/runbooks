@@ -30,7 +30,7 @@ import fs from "node:fs"
 import path from "node:path"
 import type { ElectronApplication, Page, TestInfo } from "@playwright/test"
 import { readFromMain, resizeMainWindow } from "../electron/e2e/main-process.ts"
-import { expect, type Launched, type LaunchOptions, test } from "./fixtures.ts"
+import { expect, type Launched, type LaunchOptions, runbookHeading, test } from "./fixtures.ts"
 
 const paragraphs = (chapter: string) =>
   Array.from({ length: 60 }, (_, i) => `${chapter} paragraph ${i + 1}.`).join("\n\n")
@@ -202,7 +202,7 @@ test.describe("runbook scrollbar", () => {
     fs.writeFileSync(path.join(runbookDir, "assets", "page.html"), "<p>An embedded page.</p>")
     fs.writeFileSync(path.join(runbookDir, "runbook.mdx"), runbook)
     const launched = await launch({ args: [...switches, runbookDir] })
-    await expect(launched.page.getByRole("heading", { name: "Scrollbar" })).toBeVisible({
+    await expect(runbookHeading(launched.page, "Scrollbar")).toBeVisible({
       timeout: 60_000,
     })
     return launched

@@ -24,7 +24,14 @@
 import fs from "node:fs"
 import path from "node:path"
 import type { Locator, Page, TestInfo } from "@playwright/test"
-import { expect, type Launched, type LaunchOptions, test, trust } from "./fixtures.ts"
+import {
+  expect,
+  type Launched,
+  type LaunchOptions,
+  runbookHeading,
+  test,
+  trust,
+} from "./fixtures.ts"
 
 function runbook(heading: string, message: string): string {
   return `# ${heading}\n\n<Command id="greet" command="echo ${message}" />\n`
@@ -45,7 +52,7 @@ async function launchOn(
   folder: string,
 ): Promise<Page> {
   const { page } = await launch({ args: [...flags, folder] })
-  await expect(page.getByRole("heading", { name: "Before edit" })).toBeVisible()
+  await expect(runbookHeading(page, "Before edit")).toBeVisible()
   await trust(page)
   return page
 }
@@ -57,7 +64,7 @@ async function launchOn(
 async function editRunbook(page: Page, file: string): Promise<void> {
   await expect(async () => {
     fs.writeFileSync(file, runbook("After edit", "watch-after"))
-    await expect(page.getByRole("heading", { name: "After edit" })).toBeVisible({
+    await expect(runbookHeading(page, "After edit")).toBeVisible({
       timeout: 2_000,
     })
   }).toPass({ timeout: 15_000 })
@@ -155,7 +162,7 @@ test.describe("Watch mode", () => {
     )
     await editScript(script, scriptFile, "script-after")
 
-    await expect(page.getByRole("heading", { name: "Before edit" })).toBeVisible()
+    await expect(runbookHeading(page, "Before edit")).toBeVisible()
     await expect(page.getByRole("heading", { name: "After edit" })).toHaveCount(0)
     const block = await runGreet(page)
     await expect(block.getByLabel("Log")).toHaveText(printed("watch-before"))

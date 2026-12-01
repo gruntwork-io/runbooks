@@ -17,7 +17,14 @@ import fs from "node:fs"
 import path from "node:path"
 import type { ElectronApplication, Page, TestInfo } from "@playwright/test"
 import { readFromMain } from "../electron/e2e/main-process.ts"
-import { expect, type Launched, type LaunchOptions, runAsPage, test } from "./fixtures.ts"
+import {
+  expect,
+  type Launched,
+  type LaunchOptions,
+  runAsPage,
+  runbookHeading,
+  test,
+} from "./fixtures.ts"
 
 const FIXTURE = path.join(import.meta.dirname, "runbooks", "media")
 
@@ -72,7 +79,7 @@ async function openMedia(
   testInfo: TestInfo,
 ): Promise<{ app: ElectronApplication; page: Page }> {
   const { app, page } = await launch({ args: [mediaRunbook(testInfo)] })
-  await expect(page.getByRole("heading", { name: "Runbook assets" })).toBeVisible()
+  await expect(runbookHeading(page, "Runbook assets")).toBeVisible()
   return { app, page }
 }
 

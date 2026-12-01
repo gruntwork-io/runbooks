@@ -35,7 +35,14 @@ import * as os from "node:os"
 import * as path from "node:path"
 import type { Locator, Page } from "@playwright/test"
 import { readFromMain, resizeMainWindow, runInMain } from "../electron/e2e/main-process.ts"
-import { expect, type Launched, type LaunchOptions, test, trust } from "./fixtures.ts"
+import {
+  expect,
+  type Launched,
+  type LaunchOptions,
+  runbookHeading,
+  test,
+  trust,
+} from "./fixtures.ts"
 
 // The app's default size, which shows the panel beside the runbook (from
 // 1250px wide).
@@ -212,7 +219,7 @@ async function open(launch: Launch, { resumed = false } = {}): Promise<Launched>
   const { app, page } = launched
   await resizeMainWindow(app, WINDOW_WIDTH, WINDOW_HEIGHT)
   await expect.poll(() => page.evaluate(() => window.innerWidth)).toBe(WINDOW_WIDTH)
-  await expect(page.getByRole("heading", { name: "Files panel" }).first()).toBeVisible({
+  await expect(runbookHeading(page, "Files panel")).toBeVisible({
     timeout: 60_000,
   })
   // The window draws the runbook before it reads the session, then the
