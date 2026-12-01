@@ -616,8 +616,61 @@ export function inputIn(
   const { asked, error, field, gives } = checked
   if (!asked || error !== undefined || gives._tag !== "Ready") return "ready"
   const value = valueAt(gives.value === undefined ? emptyOf(field) : reveal(gives.value), keys)
-  const mayBeEmpty = keys.length === 0 && field.default !== undefined
-  return value === undefined || (value === "" && !mayBeEmpty) ? "empty" : "ready"
+  return isEmptyInput(field, keys, value) ? "empty" : "ready"
+}
+
+/**
+ * Whether `value`, what a field asked for with no error gives at `keys`,
+ * leaves a block that reads it waiting (`inputIn`): nothing, or `""`
+ * where the field has no default, or at a map's key.
+ */
+const isEmptyInput = (
+  field: Field,
+  keys: ReadonlyArray<string>,
+  value: FieldValue | undefined,
+): boolean =>
+  value === undefined || (value === "" && !(keys.length === 0 && field.default !== undefined))
+
+/**
+ * What a run started now gets at `{{ .inputs.<name>.<keys> }}` from a form
+ * that has the field `name`, as its values (`valuesOf`) give it, held
+ * sensitive as `givenOf` holds it:
+ *
+ * - `Waiting` while the run cannot start for it: its linked default waits
+ *   for a block, or the field is asked for and has an error, or gives
+ *   nothing a block may read (`inputIn`'s `empty`).
+ * - `Missing` where the value has no `keys` a run reads: a hidden field's
+ *   default without them. The run fails, naming the reference.
+ * - `Value` otherwise.
+ */
+export type InputRead =
+  | { readonly _tag: "Value"; readonly value: FieldValue; readonly sensitive: boolean }
+  | { readonly _tag: "Waiting" | "Missing"; readonly sensitive: boolean }
+
+/**
+ * Reads the form's fields as a run started now gets them (`InputRead`),
+ * the form checked once for every read: undefined for a field it does not
+ * have.
+ */
+export function inputReader(
+  form: Form,
+  sources: FormSources,
+): (path: readonly [string, ...Array<string>]) => InputRead | undefined {
+  const checked = new Map(check(form, sources).map((entry) => [entry.field.name, entry]))
+  return ([name, ...keys]) => {
+    const found = checked.get(name)
+    if (found === undefined) return undefined
+    const given = givenOf(found)
+    const { sensitive } = given
+    const { asked, error, field, gives } = found
+    if (gives._tag === "Waiting" || (asked && error !== undefined))
+      return { _tag: "Waiting", sensitive }
+    const value = valueAt(reveal(given), keys)
+    if (asked && isEmptyInput(field, keys, value)) return { _tag: "Waiting", sensitive }
+    return value === undefined
+      ? { _tag: "Missing", sensitive }
+      : { _tag: "Value", value, sensitive }
+  }
 }
 
 /**

@@ -159,6 +159,8 @@ import {
   type LogLine,
   type LogPage,
   LIMITS,
+  type NextRun,
+  type NextRunScript,
   NEVER_WAITING_CREDENTIAL_ACTIONS,
   type Origin,
   type OutputView,
@@ -199,6 +201,7 @@ import {
   readsOthers,
   viewValuesOf,
   inputIn,
+  inputReader,
   makeForm,
   sectionsOf,
   outputsOf,
@@ -227,6 +230,16 @@ import {
   withReserved,
 } from "./env.ts"
 import { filesOnDiskOf, sameFiles } from "./filesOnDisk.ts"
+import {
+  draftNextRun,
+  nextRunProblems,
+  nextRunScript,
+  type NextRunDraft,
+  type NextRunScripts,
+  type ReferenceRead,
+  versioned,
+  type Versioned,
+} from "./nextRun.ts"
 import { folderDepth, type FolderRequest } from "./folders.ts"
 import { type Held, hold, redacted, reveal, visible } from "./held.ts"
 import type { Linked } from "./linked.ts"
@@ -608,12 +621,19 @@ const readBlocks = Effect.fnUntraced(function* (
             ),
         )
       case "task":
-        return block.fields === undefined
-          ? Effect.succeed(readProps(document, node, block))
-          : Effect.map(
-              readForm(document, node, block.fields(node.props, texts.get(node.index) ?? NO_FILES)),
-              (formRead) => withShownProps(document, formRead, block),
-            )
+        return Effect.map(
+          block.fields === undefined
+            ? Effect.succeed(readProps(document, node, block))
+            : Effect.map(
+                readForm(
+                  document,
+                  node,
+                  block.fields(node.props, texts.get(node.index) ?? NO_FILES),
+                ),
+                (formRead) => withShownProps(document, formRead, block),
+              ),
+          (taskRead) => withNextRunShown(document, taskRead, block, texts.get(node.index)),
+        )
       case "display":
         return Effect.succeed(readProps(document, node, block))
     }
@@ -833,6 +853,61 @@ function heldScriptFiles(
 /** What `text`, one of `node`'s scripts, is written in, as its block says (`scriptLanguage`): `text` when it says nothing. */
 function scriptLanguageOf(node: BlockNode, block: AnyBlock, text: string): string {
   return (block.class === "task" ? block.scriptLanguage?.(node.props, text) : undefined) ?? "text"
+}
+
+/**
+ * Each script `node`'s block runs (`TaskBlock.scripts`), in its order, as
+ * a next run shows it (`nextRunScript`): an inline one from its prop, a
+ * file's from its text as the session read it (`files`). A file whose text
+ * the session does not hold is left out, as `heldScriptFiles` leaves it.
+ * None for a block that declares no scripts.
+ */
+function nextRunScriptsOf(
+  node: BlockNode,
+  block: AnyBlock,
+  files: RunbookTexts,
+): ReadonlyArray<NextRunScript> {
+  if (block.class !== "task" || block.scripts === undefined) return []
+  const props: Readonly<Record<string, unknown>> = propsRecord(node.props)
+  return block.scripts(node.props).flatMap((source): ReadonlyArray<NextRunScript> => {
+    const text = source._tag === "File" ? files.get(source.path) : props[source.prop]
+    return typeof text === "string"
+      ? [nextRunScript(source, text, scriptLanguageOf(node, block, text))]
+      : []
+  })
+}
+
+/** A block's decoded props, by name: none when they are not an object. */
+const propsRecord = (props: unknown): Readonly<Record<string, unknown>> =>
+  props !== null && typeof props === "object" ? Object.fromEntries(Object.entries(props)) : {}
+
+/**
+ * A task's read, refused when what a window shows before its run
+ * (`NextRun`) could not hold its scripts and its `env` (`nextRunProblems`):
+ * one configuration error for each reason, at its `env` prop where that is
+ * the cause. A read that failed already, or a block that declares no
+ * scripts, is as it was.
+ */
+function withNextRunShown(
+  document: RunbookDocument,
+  read: BlockRead,
+  block: AnyBlock,
+  files: RunbookTexts | undefined,
+): BlockRead {
+  if (read.node.errors.length > 0) return read
+  const scripts = nextRunScriptsOf(read.node, block, files ?? NO_FILES)
+  if (scripts.length === 0) return read
+  const problems = nextRunProblems(scripts, read.node.shared.env ?? {})
+  if (problems.length === 0) return read
+  return {
+    node: problems
+      .map(({ message, prop }) =>
+        openError(document, read.node, message, prop === undefined ? {} : { prop }),
+      )
+      .reduce(withError, read.node),
+    form: Option.none(),
+    props: Option.none(),
+  }
 }
 
 /**
@@ -2449,18 +2524,23 @@ export const makeSession = Effect.fnUntraced(function* (options: {
     const values = viewValuesFor(node)
     const hidden = mayHide(node) ? hiddenAt(node.index) : undefined
     const preview = previews.get(node.index)
+    const nextRun = nextRunOf(node)
     const reads =
       (title !== undefined && holdsReference(title)) ||
       (description !== undefined && holdsReference(description)) ||
       (shows !== undefined && jsonHoldsReference(shows.showing))
     if (!reads)
-      return values === undefined && hidden === undefined && preview === undefined
+      return values === undefined &&
+        hidden === undefined &&
+        preview === undefined &&
+        nextRun === undefined
         ? undefined
         : {
             index: node.index,
             ...(values === undefined ? {} : { values }),
             ...(hidden === true ? { hidden } : {}),
             ...(preview === undefined ? {} : { preview }),
+            ...(nextRun === undefined ? {} : { nextRun }),
           }
     const sources = fillSourcesOf(node)
     // Props their schema refuses filled show as written, their trees too.
@@ -2487,6 +2567,7 @@ export const makeSession = Effect.fnUntraced(function* (options: {
       ...(values === undefined ? {} : { values }),
       ...(hidden === true ? { hidden } : {}),
       ...(preview === undefined ? {} : { preview }),
+      ...(nextRun === undefined ? {} : { nextRun }),
     }
   }
 
@@ -2581,18 +2662,170 @@ export const makeSession = Effect.fnUntraced(function* (options: {
       return [{ _tag: "FieldsChanged", block: slot.id, fields }]
     })
 
+  /** Each task's next run as last drafted, by its place: its version, and what it was drafted from. */
+  const nextRuns = new Map<number, Versioned>()
+  /** Each task's scripts as its next run shows them, by its place: undefined for one that runs none. */
+  const nextRunScriptsAt = new Map<number, NextRunScripts | undefined>()
+  /** The places whose values or outputs each task's next run reads (`readPlacesOf`), by its place. */
+  const readPlaces = new Map<number, ReadonlySet<number>>()
+  /**
+   * The places a step moved before its shown views were derived
+   * (`shownChanges`): a form a SetValues was sent to, and a block whose
+   * outputs were published or withdrawn, whatever their values.
+   */
+  const movedPlaces = new Set<number>()
+
+  /** Notes the place of the block whose outputs `event` publishes or withdraws, if it does. */
+  const movedBy = (event: EngineEvent) => {
+    if (event._tag !== "OutputsPublished" && event._tag !== "OutputsWithdrawn") return
+    const at = blockIndices.get(event.block)
+    if (at !== undefined) movedPlaces.add(at)
+  }
+
+  /**
+   * The places whose values or outputs the task at `index` reads, its own
+   * among them: the forms it reads (`valueSourcesOf`) and the blocks whose
+   * outputs its props read (`Slot.readsOutputs`), then, for each form block
+   * among them, what that form reads in turn: the forms its `inputsId`
+   * names, and the outputs its fields' defaults and options read, which the
+   * document's edges hold, a form's fields from a file too. A task or
+   * credential block it reads is not followed: only its own run or sign-in
+   * moves its outputs.
+   */
+  const readPlacesOf = (index: number): ReadonlySet<number> => {
+    const known = readPlaces.get(index)
+    if (known !== undefined) return known
+    const read = new Set([index])
+    const follow = [index]
+    for (let at = follow.pop(); at !== undefined; at = follow.pop()) {
+      const node = document.blocks[at]
+      if (node === undefined || (at !== index && node.class !== "form")) continue
+      const next = [
+        ...inputsReadBy(node, blockIndices).map((from) => from.index),
+        ...(slotAt.get(at)?.readsOutputs ?? []).map((from) => from.index),
+      ]
+      for (const place of next)
+        if (!read.has(place)) {
+          read.add(place)
+          follow.push(place)
+        }
+    }
+    readPlaces.set(index, read)
+    return read
+  }
+
+  /** The scripts the task in `slot` runs, as its next run shows them (`nextRunScriptsOf`). */
+  const scriptsOf = (slot: Slot): NextRunScripts | undefined => {
+    if (!nextRunScriptsAt.has(slot.index)) {
+      const [first, ...rest] = Option.isSome(slot.runnable)
+        ? nextRunScriptsOf(slot.node, slot.runnable.value.block, texts.get(slot.index) ?? NO_FILES)
+        : []
+      nextRunScriptsAt.set(slot.index, first === undefined ? undefined : [first, ...rest])
+    }
+    return nextRunScriptsAt.get(slot.index)
+  }
+
+  /** Whether the block in `target` declares its output `key` sensitive: a form's, when its field is. */
+  const declaresSensitive = (target: Slot, key: string): boolean => {
+    const credential = credentialSlotAt.get(target.index)
+    const decls = Option.isSome(target.runnable)
+      ? target.runnable.value.outputs
+      : (credential?.outputs ?? {})
+    if (Object.hasOwn(decls, key)) return decls[key]?.sensitive === true
+    const field = Object.hasOwn(target.formOutputs, key)
+      ? target.formOutputs[key]?.field
+      : undefined
+    return (
+      field !== undefined &&
+      (forms.get(target.index) ?? []).some(
+        (entry) => entry.field.name === field && entry.field.sensitive,
+      )
+    )
+  }
+
+  /**
+   * What a run started now gets of `.outputs.<block>.<key>`, as `readsFor`
+   * gives it: the output, `Waiting` while the block is not done, `Missing`
+   * when its done block did not give it. Sensitive when it is held so, or
+   * its block declares it so, whatever it reads.
+   */
+  const outputRead = (block: BlockId, key: string): ReferenceRead => {
+    const target = slotAt.get(blockIndices.get(block) ?? -1)
+    if (target === undefined) return { _tag: "Missing", sensitive: false }
+    const given = doneOutputs(target)
+    const held = given?.get(key)
+    const sensitive = held?.sensitive === true || declaresSensitive(target, key)
+    if (held !== undefined) return { _tag: "Value", value: reveal(held), sensitive }
+    return { _tag: given === undefined ? "Waiting" : "Missing", sensitive }
+  }
+
+  /**
+   * The task's next run as it stands now (`draftNextRun`), its `env` read
+   * as a run started now reads it: an input from the last of the forms it
+   * reads with the field, as for its values (`valuesFor`), an output as
+   * its block gave it (`outputRead`). Undefined for a block that is no
+   * task, has configuration errors, or runs no script.
+   */
+  const nextRunDraftOf = (node: BlockNode): NextRunDraft | undefined => {
+    const slot = slotAt.get(node.index)
+    const scripts = slot === undefined ? undefined : scriptsOf(slot)
+    if (slot === undefined || scripts === undefined) return undefined
+    let readers: ReadonlyArray<ReturnType<typeof inputReader>> | undefined
+    const readersOf = () =>
+      (readers ??= [...slot.reads, slot].reverse().flatMap(({ index }) => {
+        const form = readFormAt(index)
+        return form === undefined ? [] : [inputReader(form, formSourcesOf(index))]
+      }))
+    return draftNextRun(document.hash.combined, scripts, node.shared.env ?? {}, (reference) => {
+      if (reference._tag === "Output") return outputRead(reference.block, reference.key)
+      for (const reader of readersOf()) {
+        const got = reader(reference.path)
+        if (got !== undefined)
+          return got._tag === "Value" ? { ...got, value: templateText(got.value) } : got
+      }
+      return { _tag: "Missing", sensitive: false }
+    })
+  }
+
+  /**
+   * The task's next run (`ShownView.nextRun`), with its version
+   * (`versioned`): a new one once a place it reads moved in the step
+   * (`movedPlaces`), or it drafts otherwise.
+   */
+  const nextRunOf = (node: BlockNode): NextRun | undefined => {
+    const draft = nextRunDraftOf(node)
+    if (draft === undefined) {
+      nextRuns.delete(node.index)
+      return undefined
+    }
+    const read = readPlacesOf(node.index)
+    const next = versioned(
+      nextRuns.get(node.index),
+      draft,
+      Array.from(movedPlaces).some((place) => read.has(place)),
+    )
+    nextRuns.set(node.index, next)
+    return { version: next.version, ...draft.view }
+  }
+
   /** What each block that has one shows, as the session last logged it, by its place. */
   const shownLogged = new Map<number, ShownView>()
 
-  /** A `ShownChanged` for each block whose filled text changed since it was last logged. */
-  const shownChanges = (): ReadonlyArray<EngineEvent> =>
-    document.blocks.flatMap((node): ReadonlyArray<EngineEvent> => {
+  /**
+   * A `ShownChanged` for each block whose filled text changed since it was
+   * last logged. What the step moved is then taken (`movedPlaces`).
+   */
+  const shownChanges = (): ReadonlyArray<EngineEvent> => {
+    const changes = document.blocks.flatMap((node): ReadonlyArray<EngineEvent> => {
       const shown = shownOf(node)
       const before = shownLogged.get(node.index)
       if (shown === undefined || (before !== undefined && sameShown(before, shown))) return []
       shownLogged.set(node.index, shown)
       return [{ _tag: "ShownChanged", shown }]
     })
+    movedPlaces.clear()
+    return changes
+  }
 
   /**
    * A credential block's props filled, or the PropError that fails the
@@ -2761,10 +2994,12 @@ export const makeSession = Effect.fnUntraced(function* (options: {
       if (outputs === undefined) {
         if (before === undefined) return []
         published.delete(slot.index)
+        movedPlaces.add(slot.index)
         return [{ _tag: "OutputsWithdrawn", block: slot.id }]
       }
       if (before !== undefined && sameOutputs(before, outputs)) return []
       published.set(slot.index, outputs)
+      movedPlaces.add(slot.index)
       return [{ _tag: "OutputsPublished", block: slot.id, outputs: outputsView(outputs) }]
     })
 
@@ -3134,7 +3369,10 @@ export const makeSession = Effect.fnUntraced(function* (options: {
     Effect.clockWith((clock) =>
       Effect.sync(() => {
         const events: EngineEvent[] = []
-        const emit = (event: EngineEvent) => events.push(event)
+        const emit = (event: EngineEvent) => {
+          movedBy(event)
+          events.push(event)
+        }
         const at = DateTime.makeUnsafe(clock.currentTimeMillisUnsafe())
         const result = change(emit, at)
         // A block's props fill from the outputs published, so what `change`
@@ -4188,6 +4426,9 @@ export const makeSession = Effect.fnUntraced(function* (options: {
           // Every place is new: each block that has one logs what it shows again,
           // and each form lists its folders again, the listing before stopped.
           shownLogged.clear()
+          nextRuns.clear()
+          nextRunScriptsAt.clear()
+          readPlaces.clear()
           foldersAsked.clear()
           folderViews.clear()
           slots = nextSlots
@@ -4525,6 +4766,8 @@ export const makeSession = Effect.fnUntraced(function* (options: {
             }
             const sources = formSourcesOf(slot.index)
             const entered = enter(form, values, origin, sources)
+            // Equal values or not: a next run that reads the form renews its version.
+            movedPlaces.add(slot.index)
             changeForm(slot, entered.form, emit)
             return {
               errors: Object.fromEntries(fieldErrors(entered.form, sources)),
