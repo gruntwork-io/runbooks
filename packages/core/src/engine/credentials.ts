@@ -1076,8 +1076,9 @@ export function makeCredentials(
    * Signs in: first chooses each level chosen before sign-in that is not
    * pinned, holding the method and fields; then runs the provider's sign-in,
    * showing each prompt, and takes the identity it ends with. A level that
-   * is not optional and offers one target is chosen without asking: there
-   * is nothing to choose.
+   * offers one target is chosen without asking, as there is nothing to
+   * choose, unless none is a choice too (`optional`) or one typed is
+   * (`typed`).
    */
   const signIn = (
     credential: Credential,
@@ -1101,7 +1102,12 @@ export function makeCredentials(
             ),
           )
           const [only, ...more] = options
-          if (only === undefined || more.length > 0 || level.optional === true)
+          if (
+            only === undefined ||
+            more.length > 0 ||
+            level.optional === true ||
+            level.typed !== undefined
+          )
             return {
               _tag: "ChoosingTarget",
               level,
