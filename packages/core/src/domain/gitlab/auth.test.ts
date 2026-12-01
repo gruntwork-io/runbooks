@@ -682,6 +682,8 @@ describe("readGlabHostMeta", () => {
         token: !!null abc123
         is_oauth2: "true"
         oauth2_expiry_date: 2030-01-02 15:04:05 -0700 MST
+    git.corp.example:
+        token: glpat-pat
     keyringhost.example:
         use_keyring: true
 `
@@ -692,6 +694,14 @@ describe("readGlabHostMeta", () => {
     expect(meta.oauth2ExpiryDate).toBeInstanceOf(Date)
     expect(meta.oauth2ExpiryDate!.toISOString()).toBe("2030-01-02T22:04:05.000Z")
     expect(meta.useKeyring).toBe(false)
+  })
+
+  it("reads a host with a token and no is_oauth2 as not OAuth", () => {
+    expect(readGlabHostMeta(yaml, "git.corp.example")).toEqual({
+      isOAuth2: false,
+      oauth2ExpiryDate: undefined,
+      useKeyring: false,
+    })
   })
 
   it("reads the use_keyring marker", () => {
