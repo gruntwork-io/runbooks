@@ -8,7 +8,6 @@ import {
   detectConfigCredentials,
   detectConfigHosts,
   detectHostMeta,
-  collectGlabCaCertPems,
   resolveGlabConfigPaths,
   parseGlabToken,
   parseGlabExpiry,
@@ -683,9 +682,6 @@ describe("readGlabHostMeta", () => {
         token: !!null abc123
         is_oauth2: "true"
         oauth2_expiry_date: 2030-01-02 15:04:05 -0700 MST
-    git.corp.example:
-        token: glpat-pat
-        ca_cert: /etc/ssl/corp-ca.pem
     keyringhost.example:
         use_keyring: true
 `
@@ -695,18 +691,7 @@ describe("readGlabHostMeta", () => {
     expect(meta.isOAuth2).toBe(true)
     expect(meta.oauth2ExpiryDate).toBeInstanceOf(Date)
     expect(meta.oauth2ExpiryDate!.toISOString()).toBe("2030-01-02T22:04:05.000Z")
-    expect(meta.caCert).toBeUndefined()
     expect(meta.useKeyring).toBe(false)
-  })
-
-  it("reads ca_cert for a PAT host", () => {
-    const meta = readGlabHostMeta(yaml, "git.corp.example")
-    expect(meta).toEqual({
-      isOAuth2: false,
-      oauth2ExpiryDate: undefined,
-      caCert: "/etc/ssl/corp-ca.pem",
-      useKeyring: false,
-    })
   })
 
   it("reads the use_keyring marker", () => {
@@ -723,7 +708,6 @@ describe("readGlabHostMeta", () => {
     expect(readGlabHostMeta(yaml, "missing.example")).toEqual({
       isOAuth2: false,
       oauth2ExpiryDate: undefined,
-      caCert: undefined,
       useKeyring: false,
     })
     expect(readGlabHostMeta(":::not yaml [", "gitlab.com").isOAuth2).toBe(false)
@@ -874,50 +858,28 @@ describe("mayAutoSendGlabToken", () => {
   })
 })
 
-describe("detectHostMeta / collectGlabCaCertPems (harvest)", () => {
-  const PEM = "-----BEGIN CERTIFICATE-----\nFAKECORPCA\n-----END CERTIFICATE-----\n"
-  const config = `hosts:
+describe("detectHostMeta", () => {
+  it("finds the host's meta in the first config defining it", async () => {
+    const layer = Layer.merge(
+      makeTestEnvironment({ HOME: "/home/u" }),
+      makeTestFileSystem({
+        "/home/u/.config/glab-cli/config.yml": `hosts:
     gitlab.com:
         token: glpat-a
     git.corp.example:
         token: glpat-b
-        ca_cert: /etc/ssl/corp-ca.pem
-    broken.example:
-        ca_cert: /etc/ssl/missing.pem
-`
-
-  it("detectHostMeta finds the host's meta in the first config defining it", async () => {
-    const layer = Layer.merge(
-      makeTestEnvironment({ HOME: "/home/u" }),
-      makeTestFileSystem({ "/home/u/.config/glab-cli/config.yml": config }),
+        api_protocol: http
+`,
+      }),
     )
     const meta = await Effect.runPromise(
       detectHostMeta("git.corp.example").pipe(Effect.provide(layer)),
     )
-    expect(meta?.caCert).toBe("/etc/ssl/corp-ca.pem")
+    expect(meta?.apiProtocol).toBe("http")
 
     const missing = await Effect.runPromise(
       detectHostMeta("not-configured.example").pipe(Effect.provide(layer)),
     )
     expect(missing).toBeUndefined()
-  })
-
-  it("collects readable ca_cert PEM contents and skips unreadable/non-PEM files", async () => {
-    const layer = Layer.merge(
-      makeTestEnvironment({ HOME: "/home/u" }),
-      makeTestFileSystem({
-        "/home/u/.config/glab-cli/config.yml": config,
-        "/etc/ssl/corp-ca.pem": PEM,
-        // /etc/ssl/missing.pem deliberately absent
-      }),
-    )
-    const pems = await Effect.runPromise(collectGlabCaCertPems().pipe(Effect.provide(layer)))
-    expect(pems).toEqual([PEM])
-  })
-
-  it("returns an empty list when no glab config exists", async () => {
-    const layer = Layer.merge(makeTestEnvironment({ HOME: "/home/u" }), makeTestFileSystem({}))
-    const pems = await Effect.runPromise(collectGlabCaCertPems().pipe(Effect.provide(layer)))
-    expect(pems).toEqual([])
   })
 })

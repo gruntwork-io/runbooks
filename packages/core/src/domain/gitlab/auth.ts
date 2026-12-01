@@ -538,7 +538,7 @@ export function parseGlabToken(
 }
 
 // ---------------------------------------------------------------------------
-// glab per-host metadata (OAuth staleness + ca_cert harvest)
+// glab per-host metadata (OAuth staleness, keyring, api_protocol)
 // ---------------------------------------------------------------------------
 
 export interface GlabHostMeta {
@@ -546,8 +546,6 @@ export interface GlabHostMeta {
   readonly isOAuth2: boolean
   /** Parsed oauth2_expiry_date, when present and parseable. */
   readonly oauth2ExpiryDate?: Date | undefined
-  /** Per-host ca_cert PEM path (harvested into installSystemTrust). */
-  readonly caCert?: string | undefined
   /** True when the host stores its token in the OS keyring (use_keyring). */
   readonly useKeyring: boolean
   /** The host's `api_protocol`, lowercased, when set (glab defaults to https). */
@@ -579,7 +577,7 @@ export function parseGlabExpiry(value: unknown): Date | undefined {
 
 /**
  * Read a host's auth metadata from glab config.yml contents: `is_oauth2`,
- * `oauth2_expiry_date`, `ca_cert`, `api_protocol`, `use_keyring` (host-level,
+ * `oauth2_expiry_date`, `api_protocol`, `use_keyring` (host-level,
  * falling back to the top-level `use_keyring`). These are observed glab
  * behavior, not stable APIs — every read is tolerant. `skip_tls_verify` is
  * deliberately NEVER read: we never disable verification. Exported for
@@ -594,10 +592,6 @@ const hostMetaFromConfig = (parsed: GlabConfig | null, host: string): GlabHostMe
   return {
     isOAuth2: asBool(entry.is_oauth2),
     oauth2ExpiryDate: parseGlabExpiry(entry.oauth2_expiry_date),
-    caCert:
-      typeof entry.ca_cert === "string" && entry.ca_cert.trim().length > 0
-        ? entry.ca_cert.trim()
-        : undefined,
     useKeyring: asBool(entry.use_keyring) || asBool(parsed?.use_keyring),
     apiProtocol:
       typeof entry.api_protocol === "string" && entry.api_protocol.trim().length > 0
@@ -685,8 +679,8 @@ export const detectConfigHosts = () =>
   }).pipe(Effect.map((info) => info ?? { hosts: [] as string[], defaultHost: DEFAULT_GITLAB_HOST }))
 
 /**
- * Read a host's glab metadata (is_oauth2 / oauth2_expiry_date / ca_cert /
- * use_keyring) from the first glab config that defines the host. Undefined
+ * Read a host's glab metadata (is_oauth2 / oauth2_expiry_date / use_keyring /
+ * api_protocol) from the first glab config that defines the host. Undefined
  * when no config defines it.
  */
 export const detectHostMeta = (host: string) =>
@@ -714,34 +708,4 @@ export const mayAutoSendGlabToken = (target: string, host: string) =>
     if (origin.host !== host) return false
     if (origin.protocol === "https:") return true
     return (yield* detectHostMeta(host))?.apiProtocol === "http"
-  })
-
-/**
- * ca_cert harvest: collect the PEM CONTENTS of every per-host `ca_cert`
- * path in glab's config (first config with hosts, matching detectConfigHosts).
- * Unreadable files are skipped — the harvest is strictly best-effort and
- * strictly additive (fed into installSystemTrust as extraPems). Environments
- * where the CA exists only in a PEM referenced by glab config succeed
- * silently, with no error card and no subprocess transport.
- */
-export const collectGlabCaCertPems = () =>
-  Effect.gen(function* () {
-    const fs = yield* FileSystem
-    const config = yield* scanGlabConfigs((content) => {
-      const parsed = parseGlabConfig(content)
-      const hosts = Object.keys(parsed?.hosts ?? {})
-      return hosts.length > 0 ? { parsed, hosts } : undefined
-    })
-    if (!config) return [] as string[]
-
-    const pems: string[] = []
-    for (const host of config.hosts) {
-      const caCertPath = hostMetaFromConfig(config.parsed, host).caCert
-      if (!caCertPath) continue
-      const pem = yield* fs.readFile(caCertPath).pipe(Effect.orElseSucceed(() => ""))
-      if (pem.includes("-----BEGIN CERTIFICATE-----")) {
-        pems.push(pem)
-      }
-    }
-    return pems
   })
