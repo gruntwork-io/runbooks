@@ -276,9 +276,17 @@ const TRIVIA: ReadonlySet<SyntaxKind> = new Set([
  * `/` from a division, which the parser tells it: this keeps a stack of
  * the braces and templates open, and reads a `/` after an operand
  * (`DIVIDES_AFTER`) as a division and anywhere else as a regular
- * expression, whose text is code. It reads TypeScript, not JSX.
+ * expression, whose text is code. It reads TypeScript, not JSX: in a .tsx
+ * file it reads JSX's text as code, where a `'` opens a string to the
+ * line's end, and it throws at an entity such as `&#8984;` (below).
+ *
+ * Where the scanner reads no further, as typescript@7.0.2's doesn't past a
+ * `#` that starts no private name (`#`, `#1`, an entity's), handing back
+ * the same empty token for ever, this throws a plain Error naming `file`
+ * (or only the source), the line and offset, and the token, rather than
+ * loop.
  */
-export function codeOf(source: string): Code {
+export function codeOf(source: string, file?: string): Code {
   const text = source.split("")
   const code = source.split("")
   const blank = (chars: Array<string>, start: number, end: number) => {
@@ -288,6 +296,7 @@ export function codeOf(source: string): Code {
   const scanner = createScanner(false, undefined, source)
   const open: Array<"brace" | "template"> = []
   let last: SyntaxKind | undefined
+  let read = 0
   for (let kind = scanner.scan(); kind !== SyntaxKind.EndOfFile; kind = scanner.scan()) {
     if (kind === SyntaxKind.CloseBraceToken && open.pop() === "template")
       kind = scanner.reScanTemplateToken(false)
@@ -296,9 +305,16 @@ export function codeOf(source: string): Code {
       (last === undefined || !DIVIDES_AFTER.has(last))
     )
       kind = scanner.reScanSlashToken()
-    if (TRIVIA.has(kind)) continue
     const start = scanner.getTokenStart()
     const end = scanner.getTokenEnd()
+    if (end <= read) {
+      const line = source.slice(0, start).split("\n").length
+      throw new Error(
+        `TypeScript's scanner reads no further in ${file ?? "the source"}, at line ${line} (offset ${start}): a ${SyntaxKind[kind]} token ${JSON.stringify(source.slice(start, end))} before ${JSON.stringify(source.slice(start, start + 12))}`,
+      )
+    }
+    read = end
+    if (TRIVIA.has(kind)) continue
     if (kind === SyntaxKind.SingleLineCommentTrivia || kind === SyntaxKind.MultiLineCommentTrivia) {
       blank(text, start, end)
       blank(code, start, end)
@@ -365,7 +381,7 @@ export function hasLine(code: Code, pin: string): boolean {
 
 /** Whether the proof's test case is in its file and asserts what it says, as a whole line of code. */
 export const proofHolds = (proof: Proof, textOf: (file: string) => string): boolean => {
-  const code = codeOf(textOf(proof.file))
+  const code = codeOf(textOf(proof.file), proof.file)
   const span = caseIn(code, proof.test)
   return span !== undefined && hasLine(spanOf(code, span), proof.asserts)
 }
@@ -394,7 +410,7 @@ export function callIn(code: string, callee: string): string | undefined {
 
 /** What `entry` lacks of what it says it passes: the pins missing from its file, or its call. */
 function missingFrom(entry: EntryPasses, textOf: (file: string) => string): ReadonlyArray<string> {
-  const code = codeOf(textOf(entry.file))
+  const code = codeOf(textOf(entry.file), entry.file)
   const scope = entry.call === undefined ? code : spanOf(code, callSpanIn(code.code, entry.call))
   return entry.passes.filter((pin) => !hasLine(scope, pin))
 }
