@@ -34,7 +34,9 @@ import { Blocker, BlockStatus } from "@runbooks/blocks-core/status"
 import { CredentialAction, CredentialState } from "../credential/lifecycle.ts"
 import { ConfigError, ConfigWarning, Span } from "../document/configError.ts"
 import { RemoteSourceError } from "../errors/index.ts"
-import { ContentHash, TreeNode } from "../document/document.ts"
+import { ContentHash, envNameProblem, TreeNode } from "../document/document.ts"
+import { INVISIBLE_CHARACTER } from "../document/invisible.ts"
+import { RUN_ENV_LIMITS } from "./env.ts"
 
 /**
  * Why main opened no runbook from a URL (`OpenFromUrl`): the window, which
@@ -184,6 +186,42 @@ export const LIMITS = {
   /** The least time between two renders of one block's preview: four a second at most. */
   previewEveryMillis: 250,
   /**
+   * The invisible characters a script of a task's next run lists
+   * (`NextRunScript.invisible`): the first in the script. `invisibleCut`
+   * counts the rest.
+   */
+  maxInvisibleCharacters: 100,
+  /**
+   * The scripts a task's next run lists (`NextRun.scripts`). Today's blocks
+   * give one; four, each listing `maxInvisibleCharacters`, take under a
+   * third of `maxNextRunChars`. A block whose props give more is a
+   * configuration error when the runbook opens.
+   */
+  maxNextRunScripts: 4,
+  /**
+   * The variables a next run's `env` lists, and the parts one variable's
+   * value is written in (`EnvVariable.parts`). No limit counted either
+   * before; both take `maxValues`'s number, the values one `SetValues`
+   * enters. A block whose `env` holds more is a configuration error when
+   * the runbook opens.
+   */
+  maxNextRunEnv: 256,
+  maxEnvParts: 256,
+  /**
+   * The characters of a task's next run as JSON (`NextRun`), as a
+   * `LogLines` event's (`maxLogBatchChars`): a quarter of a `ReadEvents`
+   * page, and 128 of them fit what a session keeps (`keptEventChars`), as
+   * 128 full `LogLines` do. The rest of a `ShownView` has no cap of its
+   * own (its `values` may hold four pages, `maxValuesChars`), so the next
+   * run alone is bounded to a quarter page. A run's environment
+   * may hold far more (`RUN_ENV_LIMITS.totalBytes`, near a MiB), so the
+   * view leaves out what passes it: in the order written, each value from
+   * the first that would take the next run past it is `Skipped`, and the
+   * run still gets it. A block whose next run passes it with every value
+   * `Skipped` is a configuration error when the runbook opens.
+   */
+  maxNextRunChars: 65_536,
+  /**
    * The files `GetGeneratedFiles` lists: the first the engine finds in the
    * generated folder, as today's Files panel lists its first 500.
    */
@@ -232,6 +270,35 @@ export const LIMITS = {
    */
   maxRemoteSourceLength: 4096,
 } as const
+
+/**
+ * Which next run of a task a client showed (`NextRun.version`), which a
+ * person's Run sends back (`RunBlock`'s `nextRunVersion`). A client
+ * compares it for equality and sends it, and reads nothing from it.
+ *
+ * - The engine draws each version from 128 random bits
+ *   (`crypto.getRandomValues`), written as 32 lowercase hex digits. So no
+ *   version comes twice, short of a 128-bit chance, after a value goes back
+ *   to what it was or after a restart too, with no state kept: it is no
+ *   hash and no counter.
+ * - It renews whenever what a run would run may have changed: the script
+ *   the session holds (a reload, `ReloadFiles`), or a source a value of
+ *   its `env` reads. Every `SetValues` that touches a field the block
+ *   reads renews it, and so does every output published or withdrawn by a
+ *   block it reads, whether the value changed or not. An engine that kept
+ *   the version for an equal value would tell an agent that set a guess
+ *   into a sensitive field whether the guess was the value.
+ * - What it tells: when, and how many times, something the next run reads
+ *   changed. A sensitive field a person types in renews it at each
+ *   keystroke the window sends, so a client that reads events learns how
+ *   many changes there were and when, which for a value typed key by key
+ *   is about its length and the rhythm of its typing. It tells nothing of
+ *   what the value holds.
+ */
+export const NextRunVersion = Schema.String.check(Schema.isPattern(/^[0-9a-f]{32}$/)).pipe(
+  Schema.brand("NextRunVersion"),
+)
+export type NextRunVersion = typeof NextRunVersion.Type
 
 const LogLimit = Schema.Int.check(
   Schema.isGreaterThanOrEqualTo(0),
@@ -412,7 +479,21 @@ export const Approval = Schema.Struct({
   approval: ApprovalId,
   block: BlockId,
   action: Schema.Literals(["run", ...APPROVED_CREDENTIAL_ACTIONS]),
-})
+  /**
+   * For a run of a task that has a next run (`ShownView.nextRun`): the
+   * version it was asked against. A change to the next run changes its
+   * version and withdraws the approval, as a change to what it was asked
+   * against does, so the person approves only what a window draws at this
+   * version, and the agent asks again. Absent for any other approval.
+   */
+  nextRunVersion: Schema.optionalKey(NextRunVersion),
+}).check(
+  Schema.makeFilter((approval: { readonly action: string; readonly nextRunVersion?: string }) =>
+    approval.nextRunVersion !== undefined && approval.action !== "run"
+      ? "Expected a next run's version on a run's approval only."
+      : undefined,
+  ),
+)
 export type Approval = typeof Approval.Type
 
 /** What a client may ask of a block now. The engine refuses anything else. */
@@ -735,6 +816,230 @@ export const PreviewView = Schema.Union([
 export type PreviewView = typeof PreviewView.Type
 
 /**
+ * Where an invisible character is in a text (`INVISIBLE_CHARACTER`, the
+ * rule the repo's own scan uses), as that scan names one:
+ * `line:column U+XXXX`. A next run lists each; none is refused.
+ */
+export const InvisibleCharacter = Schema.Struct({
+  /** Its line, from 1, the text split at each `\n`. */
+  line: LineNumber,
+  /** Its column, from 1, in UTF-16 code units, as an editor counts them. */
+  column: Schema.Int.check(Schema.isGreaterThanOrEqualTo(1)),
+  /** Its code point: U+202E is 0x202E. */
+  codePoint: Schema.Int.check(
+    Schema.makeFilter((codePoint: number) =>
+      codePoint >= 0 &&
+      codePoint <= 0x10ffff &&
+      INVISIBLE_CHARACTER.test(String.fromCodePoint(codePoint))
+        ? undefined
+        : "Expected the code point of an invisible character (INVISIBLE_CHARACTER).",
+    ),
+  ),
+})
+export type InvisibleCharacter = typeof InvisibleCharacter.Type
+
+/**
+ * One script a task's next run runs (`TaskBlock.scripts` in the block
+ * contract), as the session holds it: where its text is, and what a window
+ * shows of it before it reads the text. The text is the document's
+ * (`NextRun.document`): an inline script is its block's prop `source.prop`
+ * in `DocumentBlock.props`, and a file's text is `GetScriptFiles`'s. It runs
+ * as written: a `{{ }}` in it is text.
+ */
+export const NextRunScript = Schema.Struct({
+  source: Schema.Union([
+    /** Written in the block's prop `prop`, as Command's `command`. */
+    Schema.TaggedStruct("Prop", { prop: Schema.String }),
+    /** The runbook file `path` names, one of `DocumentBlock.scriptFiles`. */
+    Schema.TaggedStruct("File", { path: RunbookPath }),
+  ]),
+  /** What it is written in, as `ScriptFile.language` and the instruction's `code` step say. */
+  language: Schema.String,
+  /** Its lines, the text split at each `\n`: an empty script has one. */
+  lines: LineNumber,
+  /**
+   * Each invisible character in it, in order: the first
+   * `LIMITS.maxInvisibleCharacters`. Empty when it has none.
+   */
+  invisible: Schema.Array(InvisibleCharacter).check(
+    Schema.isMaxLength(LIMITS.maxInvisibleCharacters),
+  ),
+  /** Present when it has more invisible characters than `invisible` lists: how many more. */
+  invisibleCut: Schema.optionalKey(Schema.Int.check(Schema.isGreaterThan(0))),
+}).check(
+  Schema.makeFilter(
+    (script: {
+      readonly lines: number
+      readonly invisible: ReadonlyArray<InvisibleCharacter>
+      readonly invisibleCut?: number
+    }) => {
+      const { lines, invisible, invisibleCut } = script
+      if (invisibleCut !== undefined && invisible.length < LIMITS.maxInvisibleCharacters)
+        return `Expected invisibleCut only after ${LIMITS.maxInvisibleCharacters} invisible characters.`
+      let before: InvisibleCharacter | undefined
+      for (const found of invisible) {
+        const inOrder =
+          before === undefined ||
+          found.line > before.line ||
+          (found.line === before.line && found.column > before.column)
+        if (!inOrder || found.line > lines)
+          return `Expected invisible characters in order, each on one of the script's ${lines} lines.`
+        before = found
+      }
+      return undefined
+    },
+  ),
+)
+export type NextRunScript = typeof NextRunScript.Type
+
+/**
+ * What a reference in an `env` value names: a field of a form the block
+ * reads (`{{ .inputs.<name> }}`; a map field's key follows its name, as
+ * `.inputs.tags.env`), or an output of a block (`{{ .outputs.<block>.<key> }}`).
+ */
+export const ReferenceSource = Schema.Union([
+  Schema.TaggedStruct("Input", { path: Schema.NonEmptyArray(Schema.String) }),
+  Schema.TaggedStruct("Output", { block: BlockId, key: Schema.String }),
+])
+export type ReferenceSource = typeof ReferenceSource.Type
+
+/**
+ * What a reference in an `env` value reads now: what a run started now
+ * would get. A reference to a sensitive value, a sensitive field's or an
+ * output its block declares sensitive, is `Hidden` whatever it reads:
+ * empty, waiting, missing, skipped, or in a variable too large. Only the
+ * other states tell those apart.
+ */
+export const ReferenceState = Schema.Union([
+  /**
+   * The text a run gets, whole: empty for an optional field that holds
+   * none. Whether its variable fits a process is `EnvVariable.tooLarge`'s
+   * to say.
+   */
+  Schema.TaggedStruct("Shown", { value: Schema.String }),
+  /**
+   * A sensitive value. A run gets it, and the view tells nothing of it:
+   * not whether it is empty, waits, is missing or was skipped, nor its
+   * length.
+   */
+  Schema.TaggedStruct("Hidden", {}),
+  /**
+   * No value a run can start with yet: a required field that holds none,
+   * or an output of a block not done. The block's status says it waits
+   * (`Blocked`), naming the form or block.
+   */
+  Schema.TaggedStruct("Waiting", {}),
+  /**
+   * Nothing to read where it should be: an output its done block did not
+   * give, or a key a map field does not hold. A run now fails before it
+   * starts, naming the reference.
+   */
+  Schema.TaggedStruct("Missing", {}),
+  /**
+   * Not shown: in the order written, it or a value before it would take
+   * the next run past `LIMITS.maxNextRunChars`. A run gets it.
+   */
+  Schema.TaggedStruct("Skipped", {}),
+])
+export type ReferenceState = typeof ReferenceState.Type
+
+/**
+ * One part of an `env` value, in order: text the author wrote, which a run
+ * gets as written (a `{{ "{{" }}` as `{{`, trims applied), or a reference
+ * and what it reads now.
+ */
+export const EnvPart = Schema.Union([
+  Schema.TaggedStruct("Text", { text: Schema.NonEmptyString }),
+  Schema.TaggedStruct("Reference", { source: ReferenceSource, state: ReferenceState }),
+])
+export type EnvPart = typeof EnvPart.Type
+
+/**
+ * One variable of the block's `env` prop, filled as a run started now would
+ * fill it: its value is its parts, joined. No parts is an empty value.
+ */
+export const EnvVariable = Schema.Struct({
+  name: Schema.String.check(
+    Schema.makeFilter((name: string) =>
+      envNameProblem(name) === undefined
+        ? undefined
+        : "Expected a variable the block's env may set: letters, digits and _, not a reserved name.",
+    ),
+  ),
+  /** At most `LIMITS.maxEnvParts`. */
+  parts: Schema.Array(EnvPart).check(Schema.isMaxLength(LIMITS.maxEnvParts)),
+  /**
+   * Present when a run would refuse the variable, by the run's own rule
+   * (engine/env.ts): `NAME=value` in UTF-8 with its NUL, the value being
+   * its text and what it reads now, comes to `tooLarge` bytes, over
+   * `RUN_ENV_LIMITS.variableBytes`, the most a process takes for one
+   * variable. A run fails before it starts, naming it. Never present on a
+   * variable that reads a `Hidden` value, whose size it would tell: a run
+   * of one too large fails all the same.
+   */
+  tooLarge: Schema.optionalKey(
+    Schema.Int.check(Schema.isGreaterThan(RUN_ENV_LIMITS.variableBytes)),
+  ),
+}).check(
+  Schema.makeFilter(
+    (variable: { readonly parts: ReadonlyArray<EnvPart>; readonly tooLarge?: number }) =>
+      variable.tooLarge === undefined ||
+      variable.parts.every((part) => part._tag === "Text" || part.state._tag !== "Hidden")
+        ? undefined
+        : "Expected tooLarge only on a variable that reads no Hidden value.",
+  ),
+)
+export type EnvVariable = typeof EnvVariable.Type
+
+/**
+ * What a task's next run would run, as it stands now: its scripts as the
+ * session holds them, and the variables its `env` gives them, filled. For a
+ * task whose block declares scripts (`TaskBlock.scripts` in the block
+ * contract) and whose props give one or more, without configuration
+ * errors; built before trust, as an instruction is, since building it runs
+ * nothing. A window draws it before Run, and a person's Run sends its
+ * `version` back (`RunBlock`), so the run is what they read.
+ *
+ * - Each script's text is the one a run runs: the session read and hashed
+ *   it when the runbook opened (`document`) and never reads it again. A
+ *   file saved on disk since does not change it: the block's `filesOnDisk`
+ *   shows the change until `ReloadFiles` takes it, which changes
+ *   `document` and `version`. A script file over
+ *   `RUNBOOK_FILE_LIMITS.fileBytes`, or one that is not UTF-8 text, or
+ *   holds a NUL, is a configuration error (`badFile`) when the runbook
+ *   opens, so a next run never holds a script cut short or one that is
+ *   not text.
+ * - `env` is the block's `env` prop, in the order written. It is not the
+ *   whole environment: the base environment and what `envFrom` sources
+ *   give a run are not shown, and are read as the run starts.
+ * - It changes as what it reads does: a value entered in a form the block
+ *   reads, an output published or withdrawn, a reload. Each gives a new
+ *   `version` (`NextRunVersion` says when), and a `ShownChanged`.
+ * - It is at most `LIMITS.maxNextRunChars` characters as JSON, of at most
+ *   `LIMITS.maxNextRunScripts` scripts and `LIMITS.maxNextRunEnv`
+ *   variables. What would pass it is `Skipped`, never cut.
+ */
+export const NextRun = Schema.Struct({
+  version: NextRunVersion,
+  /** The hash of the document its scripts are from (`DocumentView.hash`), which a window's text must be from. */
+  document: ContentHash,
+  /** In its block's order (`TaskBlock.scripts`). */
+  scripts: Schema.NonEmptyArray(NextRunScript).check(Schema.isMaxLength(LIMITS.maxNextRunScripts)),
+  env: Schema.Array(EnvVariable).check(Schema.isMaxLength(LIMITS.maxNextRunEnv)),
+}).check(
+  Schema.makeFilter((next: { readonly env: ReadonlyArray<{ readonly name: string }> }) => {
+    if (new Set(next.env.map(({ name }) => name)).size !== next.env.length)
+      return "Expected each env variable once."
+    // Its length only: the error never quotes a value, which may be a secret.
+    const chars = JSON.stringify(next).length
+    return chars > LIMITS.maxNextRunChars
+      ? `Expected a next run of at most ${LIMITS.maxNextRunChars} characters as JSON, got ${chars}.`
+      : undefined
+  }),
+)
+export type NextRun = typeof NextRun.Type
+
+/**
  * What a block shows, its text filled from what it reads now, as the
  * block contract's Filling says (blocks/core/contract.ts): references,
  * `{{ if }}` with `eq` and `ne`, and a sensitive value as `<redacted>`.
@@ -751,9 +1056,9 @@ export type PreviewView = typeof PreviewView.Type
  * (`ShownProps` in the block contract), or one whose view is sent its
  * forms' values (`values`), or one that has a show condition or is
  * written inside a block that has one (`hidden`), or, in a trusted
- * session, one that previews a file (`preview`). Any other block shows
- * them as `DocumentBlock` has them, which never changes while the
- * document doesn't.
+ * session, one that previews a file (`preview`), or a task that runs a
+ * script (`nextRun`). Any other block shows them as `DocumentBlock` has
+ * them, which never changes while the document doesn't.
  */
 export const ShownView = Schema.Struct({
   /**
@@ -802,6 +1107,12 @@ export const ShownView = Schema.Struct({
    * trust a render could run the template's code, so there is none.
    */
   preview: Schema.optionalKey(PreviewView),
+  /**
+   * What the task's next run would run (`NextRun`), for a task whose props
+   * give it a script, trusted or not. A sensitive value in its `env` is
+   * `Hidden`, never `<redacted>` text.
+   */
+  nextRun: Schema.optionalKey(NextRun),
 }).check(
   Schema.makeFilter((shown: { readonly props?: unknown; readonly markdown?: unknown }) =>
     shown.markdown === undefined || shown.props !== undefined
@@ -1232,6 +1543,15 @@ export const Refusal = Schema.Union([
    * inside is hidden.
    */
   Schema.TaggedStruct("Hidden", {}),
+  /**
+   * The run sent a `nextRunVersion` that is not the version of the block's
+   * next run now (`ShownView.nextRun`): its script or a value its `env`
+   * reads changed since the client showed it, or the block has no next
+   * run. Nothing started. Its `nextRun` shows what a run would run now.
+   * Checked once nothing else refuses the run, and before an agent's run
+   * is asked approval.
+   */
+  Schema.TaggedStruct("NextRunChanged", {}),
 ])
 export type Refusal = typeof Refusal.Type
 
@@ -2576,9 +2896,16 @@ export class ConfirmValues extends Rpc.make("ConfirmValues", {
   error: ClassError,
 }) {}
 
-/** Runs a task or submits a form: the block's main button. */
+/**
+ * Runs a task or submits a form: the block's main button. With
+ * `nextRunVersion`, the run starts only if the block's next run is still
+ * the one the client showed (`NextRun.version`), and is refused
+ * `NextRunChanged` if not. A window sends it for every block it draws a
+ * next run for. Without it, as from the test CLI or an agent that sends
+ * none, the run runs what the block's next run is when it starts.
+ */
 export class RunBlock extends Rpc.make("RunBlock", {
-  payload: block,
+  payload: { ...block, nextRunVersion: Schema.optionalKey(NextRunVersion) },
   success: RunResult,
   error: StartError,
 }) {}

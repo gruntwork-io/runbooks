@@ -1,7 +1,12 @@
 import { describe, expect, expectTypeOf, it } from "bun:test"
 import { Cause, Context, DateTime, Effect, Exit, Layer, Option, Schema, Stream } from "effect"
 import { Rpc, type RpcClient, RpcTest } from "effect/rpc"
-import { BlockId, type Instruction as ContractInstruction } from "@runbooks/blocks-core/contract"
+import {
+  BlockId,
+  type Instruction as ContractInstruction,
+  RunbookPath,
+  type ScriptSource,
+} from "@runbooks/blocks-core/contract"
 import { MAX_VALUE_DEPTH } from "@runbooks/blocks-core/form"
 import {
   type CredentialAction,
@@ -12,7 +17,9 @@ import { ConfigError } from "../document/configError.ts"
 import { ContentHash } from "../document/document.ts"
 import { RemoteSourceError } from "../errors/index.ts"
 import { RUNBOOK_FILE_LIMITS } from "../document/files.ts"
+import { scriptSources } from "../domain/exec/scriptTask.ts"
 import { MAX_SETTINGS_BYTES } from "../services/SettingsFile.ts"
+import { RUN_ENV_LIMITS } from "./env.ts"
 import {
   ActResult,
   AgentAccessMiddleware,
@@ -31,6 +38,7 @@ import {
   type EngineEvent,
   EngineProtocol,
   EventEnvelope,
+  EnvVariable,
   EventPage,
   Events,
   FieldView,
@@ -49,12 +57,16 @@ import {
   Forbidden,
   type ForbiddenReason,
   HIDDEN_LIMITS,
+  InvisibleCharacter,
   LaunchResult,
   LaunchRunbook,
   GetSessionFolder,
   LIMITS,
   ListSavedSessions,
   NEVER_WAITING_CREDENTIAL_ACTIONS,
+  NextRun,
+  NextRunScript,
+  NextRunVersion,
   NoRepository,
   OpenFromUrl,
   OpenSession,
@@ -76,6 +88,7 @@ import {
   SavedSessions,
   RunBlock,
   RunId,
+  ReferenceState,
   RunResult,
   ScriptFiles,
   SessionFolder,
@@ -2406,5 +2419,376 @@ describe("engine protocol", () => {
     for (const command of Object.values(BASELINE_MCP_TOOLS)) {
       expect(EngineProtocol.requests.has(command)).toBe(true)
     }
+  })
+})
+
+describe("a task's next run, which a window draws before Run", () => {
+  const drawn = "0123456789abcdef0123456789abcdef"
+  const version = Schema.decodeUnknownSync(NextRunVersion)(drawn)
+  const scriptPath = Schema.decodeUnknownSync(RunbookPath)("scripts/check.sh")
+  // Command and Check declare their scripts with scriptSources: the `command` prop, or the file `path` names.
+  const inline = { _tag: "Prop", prop: "command" } as const
+  const file = { _tag: "File", path: scriptPath } as const
+  const bash = { source: inline, language: "bash", lines: 1, invisible: [] }
+
+  it("carries a Command's inline script and a Check's file, each where its text is, with its env filled per reference, through JSON", () => {
+    expect(scriptSources({ command: 'echo "Deploying $TAG"' })).toEqual([inline])
+    expect(scriptSources({ path: scriptPath })).toEqual([file])
+    expectTypeOf<ScriptSource<{ readonly command?: string }>>().toExtend<NextRunScript["source"]>()
+
+    const command: NextRun = {
+      version,
+      document: hash,
+      scripts: [bash],
+      env: [
+        {
+          name: "TAG",
+          parts: [
+            { _tag: "Text", text: "v" },
+            {
+              _tag: "Reference",
+              source: { _tag: "Output", block: greet, key: "tag" },
+              state: { _tag: "Shown", value: "1.2.3" },
+            },
+          ],
+        },
+        {
+          name: "REGION",
+          parts: [
+            {
+              _tag: "Reference",
+              source: { _tag: "Input", path: ["Region"] },
+              state: { _tag: "Waiting" },
+            },
+          ],
+        },
+        {
+          name: "TOKEN",
+          parts: [
+            { _tag: "Text", text: "Bearer " },
+            {
+              _tag: "Reference",
+              source: { _tag: "Input", path: ["Token"] },
+              state: { _tag: "Hidden" },
+            },
+          ],
+        },
+        {
+          name: "STAGE",
+          parts: [
+            {
+              _tag: "Reference",
+              source: { _tag: "Input", path: ["tags", "stage"] },
+              state: { _tag: "Missing" },
+            },
+          ],
+        },
+        { name: "EMPTY", parts: [] },
+        {
+          name: "NOTES",
+          parts: [
+            {
+              _tag: "Reference",
+              source: { _tag: "Output", block: greet, key: "notes" },
+              state: { _tag: "Skipped" },
+            },
+          ],
+        },
+        {
+          name: "BIG",
+          parts: [{ _tag: "Text", text: "x" }],
+          tooLarge: RUN_ENV_LIMITS.variableBytes + 1,
+        },
+      ],
+    }
+    const check: NextRun = {
+      version,
+      document: hash,
+      scripts: [{ source: file, language: "python3", lines: 12, invisible: [] }],
+      env: [],
+    }
+    const view = Schema.toCodecJson(ShownView)
+    const event = Schema.toCodecJson(EventEnvelope)
+    for (const nextRun of [command, check]) {
+      const shown: ShownView = { index: 2, nextRun }
+      const sent = JSON.parse(JSON.stringify(Schema.encodeSync(view)(shown)))
+      expect(sent).toEqual(shown)
+      expect(Schema.decodeUnknownSync(view)(sent)).toEqual(shown)
+      const changed: EventEnvelope = {
+        session,
+        sequence: 3,
+        at,
+        event: { _tag: "ShownChanged", shown },
+      }
+      const logged = JSON.parse(JSON.stringify(Schema.encodeSync(event)(changed)))
+      expect(Schema.decodeUnknownSync(event)(logged)).toEqual(changed)
+    }
+  })
+
+  it("is none for a task that runs no script: a next run holds one script or more", () => {
+    // A Finish with no final check declares no script.
+    expect(scriptSources({})).toEqual([])
+    expect(Schema.decodeUnknownSync(ShownView)({ index: 4 })).toEqual({ index: 4 })
+    expect(() =>
+      Schema.decodeUnknownSync(NextRun)({ version, document: hash, scripts: [], env: [] }),
+    ).toThrow(/at \["scripts"\]/)
+    expect(() =>
+      Schema.decodeUnknownSync(NextRun)({ version, document: "abc", scripts: [bash], env: [] }),
+    ).toThrow(/at \["document"\]/)
+  })
+
+  it("never carries a sensitive value: Hidden holds nothing, and a value written into one is not sent", () => {
+    expectTypeOf<Extract<ReferenceState, { readonly _tag: "Hidden" }>>().toEqualTypeOf<{
+      readonly _tag: "Hidden"
+    }>()
+    const secret = "s3cret-token-0123456789"
+    const leaky = { _tag: "Hidden", value: secret }
+    const state = Schema.toCodecJson(ReferenceState)
+    expect(JSON.stringify(Schema.encodeUnknownSync(state)(leaky))).toBe('{"_tag":"Hidden"}')
+    expect(Schema.decodeUnknownSync(state)(leaky)).toEqual({ _tag: "Hidden" })
+
+    // A whole view a bug filled with the value, as an engine would send it, a ShownChanged's too.
+    const shown = {
+      index: 1,
+      nextRun: {
+        version,
+        document: hash,
+        scripts: [bash],
+        env: [
+          {
+            name: "TOKEN",
+            parts: [
+              { _tag: "Reference", source: { _tag: "Input", path: ["Token"] }, state: leaky },
+            ],
+          },
+        ],
+      },
+    }
+    const sent = JSON.stringify(Schema.encodeUnknownSync(Schema.toCodecJson(ShownView))(shown))
+    expect(sent).not.toContain(secret)
+    expect(sent).toContain('"state":{"_tag":"Hidden"}')
+    const event = { session, sequence: 0, at, event: { _tag: "ShownChanged", shown } }
+    expect(
+      JSON.stringify(Schema.encodeUnknownSync(Schema.toCodecJson(EventEnvelope))(event)),
+    ).not.toContain(secret)
+  })
+
+  it("flags an invisible character by the repo scan's rule, by line and column, in order, the first 100 and how many more", () => {
+    const character = Schema.decodeUnknownSync(InvisibleCharacter)
+    // What scripts/source/invisible-characters.test.ts finds written literally, a
+    // Hangul filler, a joiner and variation selectors too...
+    for (const codePoint of [
+      0x200b, 0x202e, 0xfeff, 0x2066, 0x2069, 0x00ad, 0x2060, 0x206a, 0xe0041, 0x3164, 0x034f,
+      0xfe00, 0xe0100,
+    ])
+      expect(character({ line: 2, column: 4, codePoint })).toEqual({
+        line: 2,
+        column: 4,
+        codePoint,
+      })
+    // ...and what it passes, U+FE0F too, with a letter and code points that are none.
+    for (const codePoint of [
+      0x200a, 0x2010, 0x2029, 0x2030, 0xfefe, 0xff00, 0x00e9, 0x2764, 0xfe0f, 0x41, -1, 0x110000,
+    ])
+      expect(() => character({ line: 2, column: 4, codePoint })).toThrow(/at \["codePoint"\]/)
+    expect(() => character({ line: 0, column: 1, codePoint: 0x200b })).toThrow(/at \["line"\]/)
+    expect(() => character({ line: 1, column: 0, codePoint: 0x200b })).toThrow(/at \["column"\]/)
+
+    const script = Schema.decodeUnknownSync(NextRunScript)
+    const zeroWidth = (line: number, column: number) => ({ line, column, codePoint: 0x200b })
+    const threeLines = { ...bash, lines: 3 }
+    const found = [zeroWidth(1, 2), zeroWidth(1, 5), zeroWidth(3, 1)]
+    expect(script({ ...threeLines, invisible: found }).invisible).toEqual(found)
+    for (const misplaced of [
+      [zeroWidth(1, 5), zeroWidth(1, 2)],
+      [zeroWidth(2, 1), zeroWidth(1, 9)],
+      [zeroWidth(1, 2), zeroWidth(1, 2)],
+      [zeroWidth(4, 1)],
+    ])
+      expect(() => script({ ...threeLines, invisible: misplaced })).toThrow(/in order/)
+
+    const first = Array.from({ length: LIMITS.maxInvisibleCharacters }, (_, index) =>
+      zeroWidth(1, index + 1),
+    )
+    expect(script({ ...bash, invisible: first, invisibleCut: 7 }).invisibleCut).toBe(7)
+    expect(() => script({ ...bash, invisible: [...first, zeroWidth(1, 101)] })).toThrow(
+      /at \["invisible"\]/,
+    )
+    expect(() => script({ ...bash, invisible: first, invisibleCut: 0 })).toThrow(
+      /at \["invisibleCut"\]/,
+    )
+    expect(() => script({ ...bash, invisible: [zeroWidth(1, 1)], invisibleCut: 7 })).toThrow(
+      /invisibleCut only after 100/,
+    )
+  })
+
+  it("says a variable is too large by the run's own rule, never one that reads a Hidden value", () => {
+    const variable = Schema.decodeUnknownSync(EnvVariable)
+    const text = { _tag: "Text", text: "x" } as const
+    const over = { name: "BIG", parts: [text], tooLarge: RUN_ENV_LIMITS.variableBytes + 1 }
+    expect(variable(over)).toEqual(over)
+    expect(() => variable({ ...over, tooLarge: RUN_ENV_LIMITS.variableBytes })).toThrow(
+      /at \["tooLarge"\]/,
+    )
+    const shown = { _tag: "Shown", value: "abc" } as const
+    const reading = (state: ReferenceState) => ({
+      ...over,
+      parts: [text, { _tag: "Reference", source: { _tag: "Input", path: ["Name"] }, state }],
+    })
+    expect(variable(reading(shown)).tooLarge).toBe(RUN_ENV_LIMITS.variableBytes + 1)
+    expect(() => variable(reading({ _tag: "Hidden" }))).toThrow(/no Hidden value/)
+    // Shown carries the value whole, and no length of its own.
+    expectTypeOf<Extract<ReferenceState, { readonly _tag: "Shown" }>>().toEqualTypeOf<{
+      readonly _tag: "Shown"
+      readonly value: string
+    }>()
+    expectTypeOf<Extract<ReferenceState, { readonly _tag: "Skipped" }>>().toEqualTypeOf<{
+      readonly _tag: "Skipped"
+    }>()
+  })
+
+  it("is bounded whole: its scripts, its variables, each variable's parts and its characters as JSON, each at its limit and one past", () => {
+    const decode = Schema.decodeUnknownSync(NextRun)
+    // Decoded from what a wire would carry, so each array may pass its limit.
+    const next = (fields: Readonly<Record<string, unknown>>) => ({
+      version,
+      document: hash,
+      scripts: [bash],
+      env: [],
+      ...fields,
+    })
+    const named = (count: number) =>
+      Array.from({ length: count }, (_, index) => ({ name: `V${index}`, parts: [] }))
+    const texts = (count: number) =>
+      Array.from({ length: count }, () => ({ _tag: "Text", text: "a" }) as const)
+
+    const scripts = Array.from({ length: LIMITS.maxNextRunScripts }, () => bash)
+    expect(decode(next({ scripts })).scripts).toHaveLength(4)
+    // Four scripts of a MiB each, every one listing 100 invisible characters at the
+    // end of its last line, take under a third of the whole.
+    const last = 1_048_577
+    const heavy = {
+      ...bash,
+      lines: last,
+      invisible: Array.from({ length: LIMITS.maxInvisibleCharacters }, (_, index) => ({
+        line: last,
+        column: 1_048_476 + index,
+        codePoint: 0xe01ef,
+      })),
+      invisibleCut: 1_048_576,
+    }
+    const heaviest = decode(next({ scripts: [heavy, heavy, heavy, heavy] }))
+    expect(JSON.stringify(heaviest).length).toBeLessThan(LIMITS.maxNextRunChars / 3)
+    expect(() => decode(next({ scripts: [...scripts, bash] }))).toThrow(/at \["scripts"\]/)
+
+    expect(decode(next({ env: named(LIMITS.maxNextRunEnv) })).env).toHaveLength(256)
+    expect(() => decode(next({ env: named(LIMITS.maxNextRunEnv + 1) }))).toThrow(/at \["env"\]/)
+
+    const parts = (count: number) => next({ env: [{ name: "V", parts: texts(count) }] })
+    expect(decode(parts(LIMITS.maxEnvParts)).env[0]?.parts).toHaveLength(256)
+    expect(() => decode(parts(LIMITS.maxEnvParts + 1))).toThrow(/at \["env"\]\[0\]\["parts"\]/)
+
+    // A Shown value padded to the limit, then one character past it.
+    const holding = (value: string) =>
+      next({
+        env: [
+          {
+            name: "V",
+            parts: [
+              {
+                _tag: "Reference",
+                source: { _tag: "Output", block: greet, key: "notes" },
+                state: { _tag: "Shown", value },
+              },
+            ],
+          },
+        ],
+      })
+    const fill = "x".repeat(LIMITS.maxNextRunChars - JSON.stringify(holding("")).length)
+    expect(JSON.stringify(decode(holding(fill))).length).toBe(LIMITS.maxNextRunChars)
+    expect(() => decode(holding(`${fill}x`))).toThrow(/at most 65536 characters as JSON, got 65537/)
+
+    // The reviewer's probe: 70 variables of one 131,072-character value each,
+    // 9.18 million characters in one ShownChanged.
+    const probe = next({
+      env: Array.from({ length: 70 }, (_, index) => ({
+        name: `V${index}`,
+        parts: [
+          {
+            _tag: "Reference",
+            source: { _tag: "Input", path: [`f${index}`] },
+            state: { _tag: "Shown", value: "x".repeat(RUN_ENV_LIMITS.variableBytes) },
+          },
+        ],
+      })),
+    })
+    expect(() => decode(probe)).toThrow(/at most 65536 characters as JSON/)
+    expect(() => Schema.decodeUnknownSync(ShownView)({ index: 0, nextRun: probe })).toThrow(
+      /at most 65536 characters as JSON/,
+    )
+  })
+
+  it("names each env variable once, as a block's env may, and a reference by what it reads", () => {
+    const variable = Schema.decodeUnknownSync(EnvVariable)
+    for (const name of ["RUNBOOK_OUTPUT", "REPO_FILES", "1ST", "MY-VAR", ""])
+      expect(() => variable({ name, parts: [] })).toThrow(/at \["name"\]/)
+    expect(() => variable({ name: "X", parts: [{ _tag: "Text", text: "" }] })).toThrow(
+      /at \["parts"\]\[0\]\["text"\]/,
+    )
+    expect(() =>
+      variable({
+        name: "X",
+        parts: [
+          { _tag: "Reference", source: { _tag: "Input", path: [] }, state: { _tag: "Waiting" } },
+        ],
+      }),
+    ).toThrow(/at \["parts"\]\[0\]\["source"\]\["path"\]/)
+    expect(() =>
+      Schema.decodeUnknownSync(NextRun)({
+        version,
+        document: hash,
+        scripts: [bash],
+        env: [
+          { name: "A", parts: [] },
+          { name: "A", parts: [{ _tag: "Text", text: "again" }] },
+        ],
+      }),
+    ).toThrow(/each env variable once/)
+  })
+
+  it("runs only the next run a client showed: RunBlock sends its version, and a run past a change is refused, through JSON", () => {
+    const payload = Schema.decodeUnknownSync(Schema.toCodecJson(RunBlock.payloadSchema))
+    const shown = { session: "s1", block: "greet", nextRunVersion: drawn }
+    expect(payload(shown)).toEqual({ session, block: greet, nextRunVersion: version })
+    // None, as the test CLI's run and an agent's that sends none.
+    expect(payload({ session: "s1", block: "greet" })).toEqual({ session, block: greet })
+    // 128 random bits as 32 lowercase hex digits, and nothing else.
+    for (const nextRunVersion of [
+      "",
+      drawn.slice(1),
+      `${drawn}0`,
+      drawn.toUpperCase(),
+      `${drawn.slice(1)}g`,
+      "v1",
+    ])
+      expect(() => payload({ ...shown, nextRunVersion })).toThrow(/at \["nextRunVersion"\]/)
+
+    const result = Schema.toCodecJson(RunResult)
+    const refused: RunResult = { _tag: "Refused", reason: { _tag: "NextRunChanged" } }
+    const sent = JSON.parse(JSON.stringify(Schema.encodeSync(result)(refused)))
+    expect(sent).toEqual({ _tag: "Refused", reason: { _tag: "NextRunChanged" } })
+    expect(Schema.decodeUnknownSync(result)(sent)).toEqual(refused)
+  })
+
+  it("says which next run an agent's run awaits approval for, on a run's approval only, through JSON", () => {
+    const json = Schema.toCodecJson(Approval)
+    const approval = Schema.decodeUnknownSync(ApprovalId)("a1")
+    const asked: Approval = { approval, block: greet, action: "run", nextRunVersion: version }
+    const sent = JSON.parse(JSON.stringify(Schema.encodeSync(json)(asked)))
+    expect(sent).toEqual({ approval: "a1", block: "greet", action: "run", nextRunVersion: drawn })
+    expect(Schema.decodeUnknownSync(json)(sent)).toEqual(asked)
+    expect(() => Schema.decodeUnknownSync(json)({ ...sent, action: "SignIn" })).toThrow(
+      /a run's approval only/,
+    )
   })
 })

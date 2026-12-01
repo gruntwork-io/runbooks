@@ -114,4 +114,22 @@ describe("a test case's step, as the engine answers", () => {
     )
     expect(report.steps.map((step) => [step.block, step.actual])).toEqual([["finish", "success"]])
   })
+
+  it("fails, saying so, if the engine refuses its run as changed since shown, which a test never sends", async () => {
+    const report = await reportOf(
+      "fix",
+      {
+        block: "fix",
+        tag: "Run",
+        class: "task",
+        status: { _tag: "Idle" },
+        actions: ["run"],
+        outputs: {},
+      },
+      { _tag: "NextRunChanged" },
+    )
+    expect(report.steps.map((step) => [step.block, step.actual, step.message])).toEqual([
+      ["fix", "fail", "Expected success, got fail: The block's next run changed."],
+    ])
+  })
 })

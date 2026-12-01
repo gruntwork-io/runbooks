@@ -13,6 +13,7 @@ import { DateTime, Effect, Layer, Option, Redacted } from "effect"
 import { CredentialError } from "@runbooks/blocks-core/contract"
 import type { InProcessProvider } from "../../credential/inProcess.ts"
 import { cutText } from "../../cut-text.ts"
+import { INVISIBLE_CHARACTER } from "../../document/invisible.ts"
 import { Environment } from "../../services/Environment.ts"
 import { FileSystem } from "../../services/FileSystem.ts"
 import type { ForgeApiError, ForgeClientShape } from "../../services/ForgeClient.ts"
@@ -44,12 +45,13 @@ const isControl = (char: string): boolean => {
 }
 
 /**
- * Whether `char` is a format character (`\p{Cf}`: a zero-width space, or a
- * bidi override that reorders a line) or another a font draws as nothing
- * (`\p{Default_Ignorable_Code_Point}`: the combining grapheme joiner
- * U+034F, the Hangul filler U+3164).
+ * Whether `char` is invisible (`INVISIBLE_CHARACTER`: a zero-width space, a
+ * bidi override that reorders a line, the combining grapheme joiner
+ * U+034F, the Hangul filler U+3164), or U+FE0F, which the rule passes for
+ * an emoji's sake. A secret check compares words with every one of them
+ * gone (`bare`), U+FE0F too: a host may put one inside a token it echoes.
  */
-const isFormat = (char: string): boolean => /[\p{Cf}\p{Default_Ignorable_Code_Point}]/u.test(char)
+const isFormat = (char: string): boolean => INVISIBLE_CHARACTER.test(char) || char === "\uFE0F"
 
 /**
  * Whether `char` shows as a blank: whitespace, or U+2800, the blank Braille

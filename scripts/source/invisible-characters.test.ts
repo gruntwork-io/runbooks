@@ -1,5 +1,5 @@
 /**
- * A format character written literally in a file shows as nothing, or
+ * An invisible character written literally in a file shows as nothing, or
  * reorders the line around it, so a reviewer reads other code than the
  * one that runs (Trojan Source, CVE-2021-42574). A file writes each as an
  * escape, such as `\u200b`, which anyone reading it sees. oxlint reads no
@@ -10,16 +10,16 @@ import { describe, expect, it } from "bun:test"
 import { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import path from "node:path"
+import { INVISIBLE_CHARACTER } from "@runbooks/core/document/invisible"
 
-const REPO = path.resolve(import.meta.dirname, "..")
+const REPO = path.resolve(import.meta.dirname, "../..")
 
 /**
- * Format characters (`\p{Cf}`): zero-width characters, direction marks,
- * bidi embeddings, overrides and isolates, the soft hyphen, the byte order
- * mark and the tag characters. U+FE0F, which asks for an emoji's colour
- * form, is no format character and passes.
+ * The core's rule (`INVISIBLE_CHARACTER`), which a next run's scripts are
+ * scanned with too: format characters and default-ignorable code points,
+ * but U+FE0F, which asks for an emoji's colour form, as after ⚠, and passes.
  */
-const INVISIBLE = /\p{Cf}/gu
+const INVISIBLE = new RegExp(INVISIBLE_CHARACTER.source, "gu")
 
 /** Each invisible character written literally in `text`, as `line:column U+XXXX`. */
 const invisibleIn = (text: string): string[] =>
@@ -65,9 +65,16 @@ describe("invisible format characters in source", () => {
       "1:3 U+206A",
       "1:5 U+E0041",
     ])
+    // Default-ignorable, no format character: drawn as nothing all the same.
+    expect(invisibleIn("\u3164=\u034f\ufe00 \u{e0100}")).toEqual([
+      "1:1 U+3164",
+      "1:3 U+034F",
+      "1:4 U+FE00",
+      "1:6 U+E0100",
+    ])
   })
 
-  it("pass written as an escape, as do the characters that are no format characters", () => {
+  it("pass written as an escape, as do the characters that are visible, and U+FE0F", () => {
     expect(invisibleIn("a\\u200bc \\u202e \\u{feff}")).toEqual([])
     expect(invisibleIn("\u200a\u2010\u2029\u2030\ufefe\uff00 \u00e9 \u2764\ufe0f")).toEqual([])
   })

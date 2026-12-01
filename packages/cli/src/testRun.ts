@@ -497,6 +497,9 @@ const runBlock = (
           // It hid after `showing` looked: as the app's, its button went before a click reached it.
           case "Hidden":
             return { actual: "hidden", message: "The block is hidden.", view }
+          // A test sends no next run's version, so the engine never refuses its run as changed.
+          case "NextRunChanged":
+            return { actual: "fail", message: "The block's next run changed.", view }
         }
       }
       case "Started": {
