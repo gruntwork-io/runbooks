@@ -520,9 +520,24 @@ describe("GoogleAuth — gcloud tab", () => {
     },
   }
 
-  it("lists configurations on tab entry and authenticates with the selected one", async () => {
+  const SIGNED_IN: Handlers = {
+    "google:env-credentials": () => ({
+      found: true,
+      valid: true,
+      source: "adc",
+      credentialType: "authorized_user",
+      account: { principal: "dev@example.com", accountType: "user" },
+    }),
+  }
+
+  const openGcloudTab = async () => {
+    fireEvent.click(await screen.findByRole("button", { name: "gcloud Config" }))
+    await screen.findAllByRole("button", { name: "Reload" })
+  }
+
+  it("names the account before the click, and continues with the configuration's settings", async () => {
     installApi({
-      ...NO_CREDENTIALS,
+      ...SIGNED_IN,
       "google:gcloud-configurations": () => listing,
       "google:gcloud-auth": () => ({
         valid: true,
@@ -533,26 +548,203 @@ describe("GoogleAuth — gcloud tab", () => {
       "google:check-project": () => ({ enabled: true }),
     })
 
-    renderBlock(<GoogleAuth id="gcp" />)
+    renderBlock(<GoogleAuth id="gcp" detectCredentials={false} />)
+    await openGcloudTab()
 
-    fireEvent.click(await screen.findByRole("button", { name: "gcloud Config" }))
+    expect(screen.getAllByText("You will sign in as")).toHaveLength(1)
+    expect(screen.getAllByText("dev@example.com")).toHaveLength(1)
+    expect(callsTo("google:env-credentials")).toEqual([{ source: "adc" }])
+    expect(screen.getAllByText("proj-a")).toHaveLength(1)
+    expect(screen.getAllByText("from your gcloud configuration default")).toHaveLength(1)
+    expect(screen.queryAllByText("Signed in as")).toHaveLength(0)
 
-    // The listing is a pure disk read in MAIN; no gcloud binary is invoked.
-    await waitFor(() => expect(invoke).toHaveBeenCalledWith("google:gcloud-configurations", {}))
-    expect(await screen.findByText("default")).toBeInTheDocument()
-    // A configuration with no ADC is listed but not selectable.
-    const staging = screen.getByText("staging").closest("button")!
-    expect(staging).toBeDisabled()
-    expect(screen.getByText("No ADC")).toBeInTheDocument()
-
-    fireEvent.click(screen.getByRole("button", { name: "Use Selected Configuration" }))
+    fireEvent.click(screen.getByRole("button", { name: "Continue as dev@example.com" }))
 
     expect(await screen.findByText("✓ Authenticated to Google Cloud")).toBeInTheDocument()
-    expect(invoke).toHaveBeenCalledWith("google:gcloud-auth", {
-      blockId: "gcp",
-      configuration: "default",
-      projectId: "proj-a",
+    expect(callsTo("google:gcloud-auth")).toEqual([
+      {
+        blockId: "gcp",
+        configuration: "default",
+        confirmedPrincipal: "dev@example.com",
+        projectId: "proj-a",
+      },
+    ])
+  })
+
+  it("does not use a configuration set up for another account, and says so", async () => {
+    installApi({
+      ...SIGNED_IN,
+      "google:gcloud-configurations": () => ({
+        ...listing,
+        configurations: [
+          {
+            name: "default",
+            isActive: true,
+            account: "someone-else@example.org",
+            project: "other-org-proj",
+            authType: "adc-user",
+          },
+        ],
+      }),
+      "google:gcloud-auth": () => ({
+        valid: true,
+        account: { principal: "dev@example.com", accountType: "user" },
+        projects: [
+          { projectId: "proj-a", displayName: "A" },
+          { projectId: "proj-b", displayName: "B" },
+        ],
+      }),
     })
+
+    renderBlock(<GoogleAuth id="gcp" detectCredentials={false} />)
+    await openGcloudTab()
+
+    expect(screen.getAllByText("Chosen after sign-in")).toHaveLength(1)
+    expect(screen.queryAllByText("other-org-proj")).toHaveLength(0)
+    expect(screen.getAllByText(/is set up for someone-else@example\.org/)).toHaveLength(1)
+
+    fireEvent.click(screen.getByRole("button", { name: "Change" }))
+    expect(screen.getByText("default").closest("button")!).toBeDisabled()
+    expect(screen.getByRole("button", { pressed: true })).toHaveTextContent("No configuration")
+
+    fireEvent.click(screen.getByRole("button", { name: "Continue as dev@example.com" }))
+
+    await waitFor(() =>
+      expect(callsTo("google:gcloud-auth")).toEqual([
+        { blockId: "gcp", confirmedPrincipal: "dev@example.com" },
+      ]),
+    )
+  })
+
+  it("keeps the search box while a search is typed, after a reload shortens the list", async () => {
+    const named = (name: string) => ({ name, isActive: false, authType: "config-only" as const })
+    const sevenMore = ["one", "two", "three", "four", "five", "six", "seven"].map(named)
+    let configurations = [...listing.configurations, ...sevenMore]
+    installApi({
+      ...SIGNED_IN,
+      "google:gcloud-configurations": () => ({ ...listing, configurations }),
+    })
+
+    renderBlock(<GoogleAuth id="gcp" detectCredentials={false} />)
+    await openGcloudTab()
+    fireEvent.click(screen.getByRole("button", { name: "Change" }))
+    fireEvent.change(screen.getByPlaceholderText("Search configurations..."), {
+      target: { value: "stag" },
+    })
+
+    configurations = listing.configurations
+    fireEvent.click(screen.getAllByRole("button", { name: "Reload" })[0]!)
+    await waitFor(() => expect(callsTo("google:gcloud-configurations")).toHaveLength(2))
+    fireEvent.click(await screen.findByRole("button", { name: "Change" }))
+
+    expect(screen.getAllByPlaceholderText("Search configurations...")).toHaveLength(1)
+    expect(screen.getByPlaceholderText("Search configurations...")).toHaveValue("stag")
+  })
+
+  it("lets the reader choose no configuration under Change", async () => {
+    installApi({
+      ...SIGNED_IN,
+      "google:gcloud-configurations": () => listing,
+      "google:gcloud-auth": () => ({
+        valid: true,
+        account: { principal: "dev@example.com", accountType: "user" },
+        projectId: "proj-z",
+      }),
+    })
+
+    renderBlock(<GoogleAuth id="gcp" detectCredentials={false} />)
+    await openGcloudTab()
+    fireEvent.click(screen.getByRole("button", { name: "Change" }))
+    fireEvent.click(screen.getByText("No configuration"))
+    fireEvent.click(screen.getByRole("button", { name: "Done" }))
+
+    expect(screen.getAllByText("Chosen after sign-in")).toHaveLength(1)
+
+    fireEvent.click(screen.getByRole("button", { name: "Continue as dev@example.com" }))
+
+    await waitFor(() =>
+      expect(callsTo("google:gcloud-auth")).toEqual([
+        { blockId: "gcp", confirmedPrincipal: "dev@example.com" },
+      ]),
+    )
+  })
+
+  it("shows the project the runbook pins, over the configuration's", async () => {
+    installApi({ ...SIGNED_IN, "google:gcloud-configurations": () => listing })
+
+    renderBlock(<GoogleAuth id="gcp" detectCredentials={false} project="pinned-proj" />)
+    await openGcloudTab()
+
+    expect(screen.getAllByText("pinned-proj")).toHaveLength(1)
+    expect(screen.getAllByText("set by this runbook")).toHaveLength(1)
+    expect(screen.queryAllByText("proj-a")).toHaveLength(0)
+  })
+
+  it("says before the click when the login lacks a scope the runbook needs", async () => {
+    const directory = "https://www.googleapis.com/auth/admin.directory.rolemanagement"
+    const cloudPlatform = "https://www.googleapis.com/auth/cloud-platform"
+    installApi({
+      "google:env-credentials": () => ({
+        found: true,
+        valid: false,
+        source: "adc",
+        account: { principal: "dev@example.com", accountType: "user" },
+        insufficientScopes: true,
+        missingScopes: [directory],
+      }),
+      "google:gcloud-configurations": () => listing,
+    })
+
+    renderBlock(
+      <GoogleAuth id="gcp" detectCredentials={false} scopes={[cloudPlatform, directory]} />,
+    )
+    await openGcloudTab()
+
+    expect(
+      screen.getAllByText("Your gcloud login is missing scopes this runbook needs"),
+    ).toHaveLength(1)
+    expect(screen.getAllByText(directory)).toHaveLength(1)
+    expect(
+      screen.getAllByText(
+        `gcloud auth application-default login --scopes=${cloudPlatform},${directory}`,
+      ),
+    ).toHaveLength(1)
+    expect(callsTo("google:env-credentials")).toEqual([
+      { source: "adc", scopes: [cloudPlatform, directory] },
+    ])
+    expect(screen.queryAllByRole("button", { name: /^Continue/ })).toHaveLength(0)
+  })
+
+  it("says Google did not confirm the login, and gives the reason", async () => {
+    installApi({
+      "google:env-credentials": () => ({
+        found: true,
+        valid: false,
+        source: "adc",
+        warning: "getaddrinfo ENOTFOUND oauth2.googleapis.com",
+      }),
+      "google:gcloud-configurations": () => listing,
+    })
+
+    renderBlock(<GoogleAuth id="gcp" detectCredentials={false} />)
+    await openGcloudTab()
+
+    expect(screen.getAllByText("Google did not confirm your gcloud login")).toHaveLength(1)
+    expect(screen.getAllByText("getaddrinfo ENOTFOUND oauth2.googleapis.com")).toHaveLength(1)
+    expect(screen.queryAllByRole("button", { name: /^Continue/ })).toHaveLength(0)
+    expect(screen.queryAllByRole("button", { name: "Change" })).toHaveLength(0)
+  })
+
+  it("says how to create the login when there is none", async () => {
+    const { adc: _adc, ...listingWithoutAdc } = listing
+    installApi({ ...NO_CREDENTIALS, "google:gcloud-configurations": () => listingWithoutAdc })
+
+    renderBlock(<GoogleAuth id="gcp" detectCredentials={false} />)
+    await openGcloudTab()
+
+    expect(screen.getAllByText("No gcloud login found")).toHaveLength(1)
+    expect(screen.getAllByText("gcloud auth application-default login")).toHaveLength(1)
+    expect(screen.queryAllByRole("button", { name: /^Continue/ })).toHaveLength(0)
   })
 })
 
@@ -600,6 +792,7 @@ describe("GoogleAuth — credential detection", () => {
     expect(invoke).toHaveBeenCalledWith("google:env-credentials-confirm", {
       blockId: "gcp",
       source: "env",
+      confirmedPrincipal: "dev@example.com",
       projectId: "proj-a",
     })
   })
@@ -744,7 +937,7 @@ describe("GoogleAuth — required scopes", () => {
     expect(await screen.findByText(/Waiting for browser sign-in/i)).toBeInTheDocument()
   })
 
-  it("shows the gcloud --scopes command when Sign-In is unavailable", async () => {
+  it("sends the reader to another sign-in method, with a command that runs as copied, when Sign-In has no client", async () => {
     installApi({
       "google:oauth-available": () => ({ available: false }),
       "google:env-credentials": () => insufficient,
@@ -754,12 +947,22 @@ describe("GoogleAuth — required scopes", () => {
 
     expect(await screen.findByText("Credentials missing required scopes")).toBeInTheDocument()
     expect(
-      screen.getByText(
-        `gcloud auth application-default login --client-id-file="$GOOGLE_OAUTH_CLIENT_CREDENTIALS" --scopes=${CLOUD_PLATFORM},${DIRECTORY}`,
+      screen.getAllByText(
+        `gcloud auth application-default login --scopes=${CLOUD_PLATFORM},${DIRECTORY}`,
       ),
-    ).toBeInTheDocument()
-    expect(screen.queryByRole("button", { name: "Sign in with required scopes" })).toBeNull()
-    expect(screen.getByRole("button", { name: "Check again" })).toBeInTheDocument()
+    ).toHaveLength(1)
+    expect(screen.queryAllByText(/GOOGLE_OAUTH_CLIENT_CREDENTIALS/)).toHaveLength(0)
+    expect(screen.queryAllByText(/unavailable in this build/)).toHaveLength(0)
+    expect(screen.queryAllByText(/OAuth client/)).toHaveLength(0)
+    expect(screen.queryAllByRole("button", { name: "Sign in with required scopes" })).toHaveLength(
+      0,
+    )
+    expect(screen.getAllByRole("button", { name: "Check again" })).toHaveLength(1)
+
+    fireEvent.click(screen.getByRole("button", { name: "Use Different Credentials" }))
+
+    expect(await screen.findAllByRole("button", { name: "gcloud Config" })).toHaveLength(1)
+    expect(screen.queryAllByText("Credentials missing required scopes")).toHaveLength(0)
   })
 
   it("does not enforce default scopes when the author omits the prop", async () => {
@@ -780,5 +983,210 @@ describe("GoogleAuth — required scopes", () => {
 
     expect(await screen.findByText("Google Cloud Credentials Detected")).toBeInTheDocument()
     expect(screen.getByRole("button", { name: "Use These Credentials" })).toBeInTheDocument()
+  })
+})
+
+describe("GoogleAuth setup guidance", () => {
+  const consoleLinks = (guide: HTMLElement) =>
+    [...guide.querySelectorAll("a")].map((link) => link.getAttribute("href"))
+
+  const guideFor = (question: string) => screen.getByText(question).closest("details")!
+
+  it("explains the OAuth client to the reader, with the steps closed until asked for", async () => {
+    installApi({ ...NO_CREDENTIALS, "google:oauth-available": () => ({ available: false }) })
+
+    renderBlock(<GoogleAuth id="gcp" detectCredentials={false} defaultTab="oauth" />)
+
+    expect(await screen.findAllByText("How do I create an OAuth client?")).toHaveLength(1)
+    expect(screen.getAllByText("Sign in as yourself in your browser.")).toHaveLength(1)
+    expect(screen.queryAllByText(/oauthClientFile|GOOGLE_OAUTH_CLIENT_CREDENTIALS/)).toHaveLength(0)
+    const guide = guideFor("How do I create an OAuth client?")
+    expect(guide.open).toBe(false)
+    expect(consoleLinks(guide)).toEqual([
+      "https://console.cloud.google.com/",
+      "https://console.developers.google.com/apis/api/cloudresourcemanager.googleapis.com/overview",
+      "https://console.developers.google.com/auth/branding",
+      "https://console.developers.google.com/auth/clients",
+      "https://console.developers.google.com/auth/audience",
+      "https://console.developers.google.com/auth/scopes",
+    ])
+  })
+
+  it("lists the runbook's own scopes in the OAuth client steps", async () => {
+    installApi({ ...NO_CREDENTIALS, "google:oauth-available": () => ({ available: false }) })
+    const drive = "https://www.googleapis.com/auth/drive"
+
+    renderBlock(
+      <GoogleAuth id="gcp" detectCredentials={false} defaultTab="oauth" scopes={[drive]} />,
+    )
+
+    await screen.findAllByText("How do I create an OAuth client?")
+    const scopes = [...guideFor("How do I create an OAuth client?").querySelectorAll("ul li")]
+    expect(scopes.map((scope) => scope.textContent)).toEqual([drive])
+  })
+
+  it("says how to get a service account key", async () => {
+    renderBlock(<GoogleAuth id="gcp" detectCredentials={false} />)
+
+    expect(
+      await screen.findAllByText("Sign in as a service account, using its key file."),
+    ).toHaveLength(1)
+    const guide = guideFor("How do I get a key?")
+    expect(guide.open).toBe(false)
+    expect(consoleLinks(guide)).toEqual([
+      "https://console.cloud.google.com/iam-admin/serviceaccounts",
+    ])
+    expect(guide.querySelectorAll("ol > li")).toHaveLength(5)
+  })
+
+  it("gives the same gcloud login steps when there is no login and when the account is wrong", async () => {
+    installApi({
+      "google:env-credentials": () => ({
+        found: true,
+        valid: true,
+        source: "adc",
+        account: { principal: "dev@example.com", accountType: "user" },
+      }),
+      "google:gcloud-configurations": () => ({
+        configurations: [],
+        adc: { path: "/home/u/.config/gcloud/adc.json", type: "authorized_user" },
+      }),
+    })
+
+    renderBlock(<GoogleAuth id="gcp" detectCredentials={false} defaultTab="gcloud" />)
+
+    await screen.findAllByText("You will sign in as")
+    const guide = guideFor("Not the right account?")
+    expect(guide.querySelectorAll("ol > li")).toHaveLength(4)
+    expect(consoleLinks(guide)).toEqual(["https://docs.cloud.google.com/sdk/docs/install"])
+    expect(screen.getAllByText("Use your existing gcloud login on this machine.")).toHaveLength(1)
+  })
+})
+
+describe("GoogleAuth methods prop", () => {
+  const TAB_NAMES = ["Service Account Key", "Google Sign-In", "gcloud Config"]
+  const tabNames = () =>
+    screen
+      .queryAllByRole("button")
+      .map((button) => button.textContent ?? "")
+      .filter((name) => TAB_NAMES.includes(name))
+  const detectionSources = () => callsTo("google:env-credentials").map((call) => call.source)
+  const OTHER_METHOD_HINT = /use another sign-in method/
+
+  it("shows one listed method without a tab bar", async () => {
+    renderBlock(<GoogleAuth id="gcp" methods={["oauth"]} />)
+
+    expect(await screen.findAllByText("Sign in as yourself in your browser.")).toHaveLength(1)
+    expect(tabNames()).toEqual([])
+    expect(screen.queryAllByLabelText("Service account key JSON")).toHaveLength(0)
+  })
+
+  it("shows the listed methods as tabs in the author's order, opening on the first", async () => {
+    renderBlock(<GoogleAuth id="gcp" methods={["oauth", "service_account"]} />)
+
+    expect(await screen.findAllByText("Sign in as yourself in your browser.")).toHaveLength(1)
+    expect(tabNames()).toEqual(["Google Sign-In", "Service Account Key"])
+  })
+
+  it("offers no gcloud command for missing scopes when gcloud is not listed", async () => {
+    const DIRECTORY = "https://www.googleapis.com/auth/admin.directory.rolemanagement"
+    installApi({
+      "google:env-credentials": () => ({
+        found: true,
+        valid: false,
+        insufficientScopes: true,
+        missingScopes: [DIRECTORY],
+        grantedScopes: [],
+        account: { principal: "admin@example.com", accountType: "user", scopes: [] },
+        credentialType: "authorized_user",
+        envVar: "GOOGLE_APPLICATION_CREDENTIALS",
+      }),
+    })
+
+    renderBlock(<GoogleAuth id="gcp" methods={["service_account"]} scopes={[DIRECTORY]} />)
+
+    expect(await screen.findAllByText("Credentials missing required scopes")).toHaveLength(1)
+    expect(screen.queryAllByText(/gcloud auth application-default login/)).toHaveLength(0)
+    expect(screen.queryAllByRole("button", { name: "Check again" })).toHaveLength(0)
+
+    fireEvent.click(screen.getByRole("button", { name: "Use Different Credentials" }))
+
+    expect(await screen.findAllByLabelText("Service account key JSON")).toHaveLength(1)
+  })
+
+  it("does not check the gcloud login on load when gcloud is not listed", async () => {
+    renderBlock(<GoogleAuth id="gcp" methods={["oauth", "service_account"]} />)
+
+    await screen.findAllByText("Sign in as yourself in your browser.")
+    expect(detectionSources()).toEqual(["env"])
+  })
+
+  it("still checks the gcloud login on load when gcloud is listed", async () => {
+    renderBlock(<GoogleAuth id="gcp" methods={["service_account", "gcloud"]} />)
+
+    await screen.findAllByLabelText("Service account key JSON")
+    expect(detectionSources()).toEqual(["env", "adc"])
+  })
+
+  it("shows a configuration error, and no sign-in form, when defaultTab is not listed", async () => {
+    renderBlock(<GoogleAuth id="gcp" methods={["oauth"]} defaultTab="gcloud" />)
+
+    expect(await screen.findAllByText("Invalid Configuration:")).toHaveLength(1)
+    expect(
+      screen.getAllByText(
+        'The chosen GoogleAuth defaultTab must appear in the list of methods. The defaultTab is "gcloud" and methods lists: oauth.',
+      ),
+    ).toHaveLength(1)
+    expect(screen.queryAllByText("Sign in as yourself in your browser.")).toHaveLength(0)
+    expect(detectionSources()).toEqual([])
+  })
+
+  it("points to another sign-in method only when there is one", async () => {
+    const { unmount } = renderBlock(
+      <GoogleAuth id="gcp" detectCredentials={false} methods={["service_account"]} />,
+    )
+    await screen.findAllByText("How do I get a key?")
+    expect(screen.queryAllByText(OTHER_METHOD_HINT)).toHaveLength(0)
+    unmount()
+
+    renderBlock(
+      <GoogleAuth id="gcp" detectCredentials={false} methods={["service_account", "oauth"]} />,
+    )
+    await screen.findAllByText("How do I get a key?")
+    expect(screen.queryAllByText(OTHER_METHOD_HINT)).toHaveLength(1)
+  })
+
+  it("does not point away from a gcloud login that lacks scopes when gcloud is the only method", async () => {
+    const directory = "https://www.googleapis.com/auth/admin.directory.rolemanagement"
+    const missingScopes: Handlers = {
+      "google:env-credentials": () => ({
+        found: true,
+        valid: false,
+        source: "adc",
+        account: { principal: "dev@example.com", accountType: "user" },
+        insufficientScopes: true,
+        missingScopes: [directory],
+      }),
+      "google:gcloud-configurations": () => ({
+        configurations: [],
+        configRoot: "/home/u/.config/gcloud",
+        adc: { path: "/home/u/.config/gcloud/adc.json", type: "authorized_user" },
+      }),
+    }
+    const blockWith = (methods: ("gcloud" | "oauth")[]) => (
+      <GoogleAuth id="gcp" detectCredentials={false} scopes={[directory]} methods={methods} />
+    )
+    const ANOTHER_METHOD = /sign in with another method/
+    const MISSING = "Your gcloud login is missing scopes this runbook needs"
+
+    installApi(missingScopes)
+    const { unmount } = renderBlock(blockWith(["gcloud"]))
+    expect(await screen.findAllByText(MISSING)).toHaveLength(1)
+    expect(screen.queryAllByText(ANOTHER_METHOD)).toHaveLength(0)
+    unmount()
+
+    renderBlock(blockWith(["gcloud", "oauth"]))
+    expect(await screen.findAllByText(MISSING)).toHaveLength(1)
+    expect(screen.queryAllByText(ANOTHER_METHOD)).toHaveLength(1)
   })
 })

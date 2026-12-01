@@ -66,6 +66,38 @@ The block then never uses a token from an environment variable or from the `gh` 
 There is no registered Gruntwork GitLab app, so GitLab has no OAuth flow and authenticates via a Personal Access Token, the `glab` CLI, or an environment variable such as `GITLAB_TOKEN`. When GitLab reports a token's scopes, the success card lists them and warns if the token has neither `api` nor `write_repository`, since pushing branches and opening merge requests may fail.
 </Aside>
 
+### Setting the provider from an Inputs block
+
+`provider` accepts a template expression. Ask the user for the provider once in an [`<Inputs>`](/authoring/blocks/inputs/) block, then lock the block to the answer:
+
+`````mdx
+<Inputs id="git-host">
+```yaml
+variables:
+  - name: GitProvider
+    type: enum
+    options: [github, gitlab]
+    description: Where your repositories are hosted
+```
+</Inputs>
+
+<GitAuth
+  id="git-auth"
+  inputsId="git-host"
+  provider="{{ .inputs.GitProvider }}"
+  hideProviderSelect
+/>
+`````
+
+The block resolves the expression against the `<Inputs>` blocks named by `inputsId`.
+
+- Until the input has a value, the block names the input it is waiting for. It does not look for credentials, sign in or publish outputs.
+- Once the expression resolves to `github` or `gitlab`, the block behaves as if you had written that value in `provider`.
+- Any other value is a configuration error.
+- If the user changes the answer, the block switches providers as the dropdown does. It signs out of the current provider and looks for credentials for the new one.
+
+In [instruction mode](/intro/instruction-mode/), the block asks the user to log into GitHub or GitLab until the input has a value.
+
 ### Hosts
 
 Both providers support more than their public SaaS host. Set `host` to pin the block to one host and hide the host picker. With `host` unset, the block offers a picker whenever more than one host is available.
@@ -122,7 +154,7 @@ A sign-in detected from `glab` is kept fresh. GitLab OAuth tokens last two hours
 | Prop | Type | Required | Default | Description |
 | --- | --- | --- | --- | --- |
 | `id` | `string` | Yes | - | Unique block ID. |
-| `provider` | `'github' \| 'gitlab'` | No | `'github'` | The initially selected provider. |
+| `provider` | `'github' \| 'gitlab'` or a template expression | No | `'github'` | The initially selected provider. A template expression resolves against `inputsId`. See [Setting the provider from an Inputs block](#setting-the-provider-from-an-inputs-block). |
 | `hideProviderSelect` | `boolean` | No | `false` | When `true`, hide the provider dropdown and lock the provider to `provider`. |
 | `title` | `string` | No | `"Git Authentication"` | Block title (supports template expressions). |
 | `description` | `string` | No | - | Block description (supports template expressions). |
@@ -133,7 +165,7 @@ A sign-in detected from `glab` is kept fresh. GitLab OAuth tokens last two hours
 | `instanceUrl` | `string` | No | - | GitLab only. The starting value of the editable *GitLab Instance URL* field, such as `https://gitlab.example.com`. Credentials are detected and tokens validated against this instance. Takes precedence over `host`. |
 | `detectCredentials` | `false \| GitCredentialSource[]` | No | `['env', 'cli']` | Credential detection sources, applied to the selected provider. Set to `false` to disable. See [Disabling detection](#disabling-detection). |
 | `defaultTab` | `'oauth' \| 'pat'` | No | `'oauth'` (GitHub), `'pat'` (GitLab) | Which authentication tab the block opens on. GitLab has no OAuth flow, so `'oauth'` falls back to `'pat'` there. Re-applied when the user switches providers. |
-| `inputsId` | `string \| string[]` | No | - | ID of one or more `<Inputs>` blocks. `title` and `description` resolve `{{ .inputs.VarName }}` expressions against them. |
+| `inputsId` | `string \| string[]` | No | - | ID of one or more `<Inputs>` blocks. `title`, `description` and `provider` resolve `{{ .inputs.VarName }}` expressions against them. |
 
 ## Usage
 
@@ -167,6 +199,8 @@ Blocks can reference an auth block by ID so they wait for authentication and rec
 
 - `gitAuthId` references a `<GitAuth>` block of either provider and injects the token and user it produced. Use this for GitLab.
 - `githubAuthId` is GitHub only. It reads `GITHUB_TOKEN` and `GITHUB_USER`, so it cannot reference a GitLab block.
+
+A block can set both. A `<GitClone>` or pull request block signs in with one block, so it uses the `gitAuthId` block and ignores `githubAuthId`. A `<Command>`, `<Check>` or `<Finish>` waits for both blocks and gets the variables of both. Where both set `GITHUB_TOKEN` or `GITHUB_USER`, the `gitAuthId` block's value wins.
 
 <Aside type="caution">
 A GitLab `<GitAuth>` block cannot be referenced via `githubAuthId`. Use `gitAuthId`, or rely on the session environment, from which any `<Command>` or `<Check>` inherits `GITLAB_TOKEN` without an explicit reference.
