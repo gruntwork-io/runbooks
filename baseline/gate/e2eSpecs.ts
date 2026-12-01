@@ -220,6 +220,10 @@ export const E2E_COUNTERPARTS: { readonly [Spec in OldSpec]: Counterpart } = {
       { what: "the runbooks' scripts reading values through their env", change: "scriptTemplates" },
       { what: "the finished runbook's Finish having a title", change: "requiredTitle" },
       {
+        what: "GitClone's local checkout named relative to the session's working folder (:406)",
+        change: "localCheckout",
+      },
+      {
         left: "the window title \"<name> - Gruntwork Runbooks\", a script's working folder the session's own, Copy session directory, the folder's UUIDv7 name, and the runbook's folder getting nothing (:198)",
       },
       {
@@ -359,6 +363,14 @@ export const E2E_COUNTERPARTS: { readonly [Spec in OldSpec]: Counterpart } = {
     uncovered: [
       { what: "TemplateInline writing its file on a click on Generate", change: "generateButton" },
       { what: "edit-repo naming its repository", change: "repository" },
+      {
+        what: "the Template re-rendering as an input changes, before any Generate",
+        change: "templateGenerate",
+      },
+      {
+        what: "GitClone's local checkout taking the checkout by its absolute path",
+        change: "localCheckout",
+      },
       {
         left: "the files tree with its folders and counts, Copy full path, a repository's diff and changed files, switching between the repository and the generated files, changed-since-reviewed marks, scrolling past a file reviewing it, and the divider (:284 to :528); the files on disk are covered (template.spec.ts:31-61, template-inline.spec.ts:38-83, command.spec.ts:48-52)",
       },

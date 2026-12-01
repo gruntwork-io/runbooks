@@ -1,7 +1,8 @@
 /**
  * Watch mode in the window, end to end: the old app's
- * electron/e2e/watch-mode.spec.ts, its 4th test as #682 patched it
- * (baseline/behaviour-changes/e2e-watch-mode.patch). The app's flags pick
+ * electron/e2e/watch-mode.spec.ts, its 4th test as #682 changed it
+ * (`inlineCommandReloads` in baseline/behaviour-changes.ts, which
+ * baseline/gate/e2eSpecs.ts names for it). The app's flags pick
  * the session's watch mode (packages/app-main/src/launch.ts): none
  * `notice`, `--watch` `runbookAndFiles`, and `--watch
  * --disable-live-file-reload` `runbook`.

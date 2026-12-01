@@ -1,7 +1,8 @@
 /**
  * Agent access, end to end: the old app's electron/e2e/agent-access.spec.ts
- * as baseline/behaviour-changes/e2e-agent-access.patch rewrites it for
- * decision 12's ruling: the tools take the engine's arguments and give its
+ * as decision 12's ruling changes it (`agentTools` and `unsubmittedReader`
+ * in baseline/behaviour-changes.ts, which baseline/gate/e2eSpecs.ts names
+ * for it): the tools take the engine's arguments and give its
  * results, and the person answers an agent's request in the block, with
  * Approve or Deny. As there, the first test turns access on from the
  * Header's Menu (AI Agent Access…); the others launch with the setting
