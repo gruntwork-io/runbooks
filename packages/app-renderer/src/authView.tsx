@@ -15,6 +15,11 @@
  * the engine last sent: a block's props fill from forms, so a form's Submit
  * may send another.
  *
+ * At a level that takes a typed target (`Level.typed`), its label is the
+ * last choice: it opens a field, labelled with the level, to type one the
+ * engine does not list, as a self-hosted instance's host. What the engine
+ * says of it, the provider's words when it refuses it, shows at the field.
+ *
  * Secrets travel one way. A secret field is a password input the page
  * holds nothing of: its value goes into the sign-in action as a Redacted,
  * and the field is emptied once the action is sent. Nothing keeps what is
@@ -32,9 +37,9 @@
  * (DetectionHint.tsx), and a field the method doesn't need says
  * "(optional)", as today's GoogleAuth and AwsAuth forms do.
  */
-import { DateTime, Redacted } from "effect"
+import { DateTime, Effect, Redacted } from "effect"
 import { AlertTriangle } from "lucide-react"
-import { type FormEvent, Fragment, useId, useState } from "react"
+import { type FormEvent, Fragment, type ReactNode, useId, useState } from "react"
 import type { ViewRequest } from "@runbooks/blocks/viewMap"
 import type { BlockView } from "@runbooks/core/protocol"
 import { Button } from "@runbooks/ui/button"
@@ -51,11 +56,14 @@ type Typed = ReadonlyMap<string, ReadonlyMap<string, string>>
 export function AuthView({
   state,
   act,
+  ask,
   block,
   onPage,
 }: {
   readonly state: State | undefined
   readonly act: (request: ViewRequest) => void
+  /** As `act`, and gives what to tell the person of the engine's answer, which this view shows itself. */
+  readonly ask: (request: ViewRequest) => Effect.Effect<string | undefined>
   /** The block's own id. */
   readonly block: string | undefined
   /** The ids of the blocks on the page, which a link to one scrolls to. */
@@ -121,24 +129,13 @@ export function AuthView({
       return (
         <>
           {state.identity === undefined ? null : <IdentityCard identity={state.identity} />}
-          <div role="group" aria-label={`Choose the ${state.level.label}`} className="auth-targets">
-            <p className="form-label">{`Choose the ${state.level.label}:`}</p>
-            <Buttons
-              buttons={[
-                ...state.options.map(
-                  (target) =>
-                    [
-                      targetName(target),
-                      { _tag: "ChooseTarget", level: state.level.name, id: target.id },
-                    ] as const,
-                ),
-                ...(state.level.optional === true
-                  ? [["None", { _tag: "ChooseTarget", level: state.level.name, id: null }] as const]
-                  : []),
-              ]}
-              send={send}
-            />
-          </div>
+          <Targets
+            // A level of its own each time, so nothing typed at one shows at the next.
+            key={state.level.name}
+            state={state}
+            send={send}
+            ask={(action) => ask({ _tag: "ActOnCredential", action })}
+          />
           <Buttons buttons={[["Cancel", { _tag: "Cancel" }]]} send={send} />
         </>
       )
@@ -237,10 +234,13 @@ function Buttons({
   buttons,
   send,
   lead,
+  last,
 }: {
   readonly buttons: ReadonlyArray<readonly [string, Action]>
   readonly send: (action: Action) => void
   readonly lead?: string
+  /** A button of the caller's own after them, in the same row. */
+  readonly last?: ReactNode
 }) {
   return (
     <div className="block-actions">
@@ -257,6 +257,99 @@ function Buttons({
           {label}
         </Button>
       ))}
+      {last}
+    </div>
+  )
+}
+
+/**
+ * The targets the engine offers at one level, a button each, None at an
+ * optional level, and last, at a level that takes a typed target, its
+ * label, which opens a field to type one in. What the engine answers for a
+ * typed one shows at the field, and nothing once it takes it: the block
+ * moves on.
+ */
+function Targets({
+  state,
+  send,
+  ask,
+}: {
+  readonly state: Extract<State, { readonly _tag: "ChoosingTarget" }>
+  readonly send: (action: Action) => void
+  readonly ask: (action: Action) => Effect.Effect<string | undefined>
+}) {
+  const id = useId()
+  const [typing, setTyping] = useState(false)
+  const [refused, setRefused] = useState<string>()
+  const { level } = state
+  const choose = (target: string | null): Action => ({
+    _tag: "ChooseTarget",
+    level: level.name,
+    id: target,
+  })
+  const submit = (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault()
+    const control = event.currentTarget.elements.namedItem("typed")
+    if (control === null || !("value" in control)) return
+    Effect.runFork(
+      Effect.flatMap(ask(choose(control.value)), (said) => Effect.sync(() => setRefused(said))),
+    )
+  }
+  return (
+    <div role="group" aria-label={`Choose the ${level.label}`} className="auth-targets">
+      <p className="form-label">{`Choose the ${level.label}:`}</p>
+      <Buttons
+        buttons={[
+          ...state.options.map((target) => [targetName(target), choose(target.id)] as const),
+          ...(level.optional === true ? [["None", choose(null)] as const] : []),
+        ]}
+        send={send}
+        last={
+          level.typed === undefined ? null : (
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              aria-expanded={typing}
+              aria-controls={typing ? `${id}-typed` : undefined}
+              onClick={() => setTyping(true)}
+            >
+              {level.typed.label}
+            </Button>
+          )
+        }
+      />
+      {level.typed === undefined || !typing ? null : (
+        <form id={`${id}-typed`} className="form auth-form" onSubmit={submit}>
+          <div className="form-field">
+            <label htmlFor={`${id}-field`} className="form-label">
+              {level.label}
+            </label>
+            <input
+              id={`${id}-field`}
+              name="typed"
+              type="text"
+              required
+              autoFocus
+              spellCheck={false}
+              autoComplete="off"
+              placeholder={level.typed.placeholder}
+              aria-invalid={refused !== undefined}
+              aria-describedby={refused === undefined ? undefined : `${id}-refused`}
+            />
+            {refused === undefined ? null : (
+              <p id={`${id}-refused`} className="form-error" role="alert">
+                {refused}
+              </p>
+            )}
+          </div>
+          <div className="block-actions">
+            <Button type="submit" size="sm">
+              Use
+            </Button>
+          </div>
+        </form>
+      )}
     </div>
   )
 }

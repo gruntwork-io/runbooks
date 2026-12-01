@@ -472,8 +472,11 @@ function acted(result: ActResult): string | undefined {
       return "It goes ahead once you approve it."
     case "NotAllowed":
       return `It can't do that while it is ${result.state}.`
+    // A target typed at a level that takes one: why, in the provider's words, shown at the field.
     case "NotOffered":
-      return `It doesn't offer ${result.value ?? "no choice"} for its ${result.field}. It offers: ${result.offered.join(", ")}.`
+      return result.message !== undefined
+        ? result.message
+        : `It doesn't offer ${result.value ?? "no choice"} for its ${result.field}. It offers: ${result.offered.join(", ")}.`
     // Only an agent's action is refused so, and the window is a person.
     case "Refused":
       return "It didn't go ahead: a form it reads is not Submitted yet."

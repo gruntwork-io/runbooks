@@ -348,6 +348,11 @@ export function BlockFrame({
   const act = (request: ViewRequest) => {
     Effect.runFork(ask(request))
   }
+  // As `ask`, for a view that shows what the engine answered itself, so the frame says nothing of it.
+  const answer = (request: ViewRequest): Effect.Effect<string | undefined> =>
+    block.id === undefined || (instructionMode && !takenInInstructionMode(request))
+      ? Effect.succeed(undefined)
+      : following.act(block.id, request)
   // A block this one waits for, cancelled from its blockers, as `ask` would; the answer shows here.
   const cancel: Cancel | undefined =
     instructionMode && !takenInInstructionMode({ _tag: "CancelBlock" })
@@ -499,6 +504,7 @@ export function BlockFrame({
                     block={block}
                     view={view}
                     act={act}
+                    answer={answer}
                     cancel={cancel}
                     hidden={hidden}
                     fields={fields}
@@ -899,6 +905,7 @@ function Body({
   block,
   view,
   act,
+  answer,
   cancel,
   hidden,
   fields,
@@ -913,6 +920,8 @@ function Body({
   readonly block: Configured
   readonly view: BlockView | undefined
   readonly act: (request: ViewRequest) => void
+  /** As `act`, and gives what to tell the person of the answer, for a view that says it itself. */
+  readonly answer: (request: ViewRequest) => Effect.Effect<string | undefined>
   /** Cancels a block it waits for, from the blockers it draws. */
   readonly cancel: Cancel | undefined
   /** What the person hid in the block's runbook, for its own view. */
@@ -1015,7 +1024,13 @@ function Body({
       return (
         <div className="block-body">
           {children}
-          <AuthView state={view?.credential} act={act} block={block.id} onPage={onPage} />
+          <AuthView
+            state={view?.credential}
+            act={act}
+            ask={answer}
+            block={block.id}
+            onPage={onPage}
+          />
           {view === undefined ? null : <Outputs outputs={view.outputs} />}
         </div>
       )
