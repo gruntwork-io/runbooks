@@ -77,7 +77,7 @@ test.describe("the rebuilt app's window", () => {
     // violates the following Content Security Policy directive ..."). It
     // logs no refusal of eval or Function: each throws an EvalError
     // instead, which the test catches.
-    test.use({ consoleErrors: [/^Executing inline script violates /] })
+    test.use({ consoleErrors: { named: [/^Executing inline script violates /] } })
 
     test("refuses to run a string as code: eval, Function and an inline script, under the one policy main sends, which has no 'unsafe-eval'", async ({
       launch,
@@ -142,7 +142,7 @@ test.describe("the rebuilt app's window", () => {
   test.describe("logging the inline styles it refuses", () => {
     // Chromium logs each inline style it refuses, the <style> and the
     // attribute ("Applying inline style violates ...").
-    test.use({ consoleErrors: [/^Applying inline style violates /] })
+    test.use({ consoleErrors: { named: [/^Applying inline style violates /] } })
 
     test("styles its page from its own stylesheet, and refuses an inline one", async ({
       launch,
@@ -170,7 +170,9 @@ test.describe("the rebuilt app's window", () => {
 
   test.describe("logging the files it refuses", () => {
     // Chromium logs each file it refuses, with its URL.
-    test.use({ consoleErrors: [/file:\/\/\S*\/planted\.js/, /file:\/\/\S*\/planted\.css/] })
+    test.use({
+      consoleErrors: { named: [/file:\/\/\S*\/planted\.js/, /file:\/\/\S*\/planted\.css/] },
+    })
 
     test("refuses a script and a stylesheet from a file:// path", async ({ launch }, testInfo) => {
       const script = testInfo.outputPath("planted.js")

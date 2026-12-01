@@ -22,7 +22,14 @@ import {
 } from "@playwright/test"
 import { MOCK_KEYCHAIN } from "../electron/e2e/launch.ts"
 import { readFromMain, runInMain } from "../electron/e2e/main-process.ts"
-import { APP_PAGES, type LoggedError, ofTheApp, verdictOf } from "./console-errors.ts"
+import {
+  APP_PAGES,
+  CONSOLE_ERRORS_OPTION,
+  type LoggedError,
+  type NamedErrors,
+  ofTheApp,
+  verdictOf,
+} from "./console-errors.ts"
 
 export { expect }
 
@@ -84,18 +91,19 @@ const ENDED_WITHIN = 30_000
 
 /** What the teardown's check of the window's errors says when it fails. */
 const CONSOLE_CHECK =
-  "The window logged errors the test doesn't expect (unexpected), or didn't log ones it does (unmatched). Fix the window, or name each error the test logs on purpose with test.use({ consoleErrors: [...] })"
+  "The window logged errors the test doesn't expect (unexpected), or didn't log ones it does (unmatched). Fix the window, or name each error the test logs on purpose with test.use({ consoleErrors: { named: [...] } })"
 
 export const test = base.extend<{
   /**
    * The errors the window logs on purpose in this test, each a pattern its
-   * text matches, set with `test.use({ consoleErrors: [...] })` in a
-   * describe of the test's own; none unless set. After the test, each
+   * text matches, set with `test.use({ consoleErrors: { named: [...] } })`
+   * in a describe of the test's own; none unless set. After the test, each
    * error the app's page logged in an app it launched (a console message
    * of type "error", or an exception nothing caught) must match one, and
-   * each must match one.
+   * each must match one. The patterns sit in an object: Playwright would
+   * misread a list of them (`NamedErrors`).
    */
-  consoleErrors: ReadonlyArray<RegExp>
+  consoleErrors: NamedErrors
   /**
    * A user data folder of the test's own, in its output folder, removed
    * after it. A worker killed mid-test (a teardown past its timeout) leaves
@@ -112,7 +120,7 @@ export const test = base.extend<{
    */
   launchAgain: (args: ReadonlyArray<string>, options?: { readonly cwd?: string }) => Promise<Ended>
 }>({
-  consoleErrors: [[], { option: true }],
+  consoleErrors: CONSOLE_ERRORS_OPTION,
   userDataDir: async ({}, use, testInfo) => {
     const made = testInfo.outputPath("user-data")
     fs.mkdirSync(made, { recursive: true })
@@ -190,7 +198,7 @@ export const test = base.extend<{
       return { app, page, output: () => output, errors: () => ofTheApp(heard) }
     })
     // Read before the apps close: what a window logs as the teardown closes it is no test's.
-    const verdict = verdictOf(logged, consoleErrors)
+    const verdict = verdictOf(logged, consoleErrors.named)
     for (const app of open) await app.close()
     expect(verdict, CONSOLE_CHECK).toEqual({ unexpected: [], unmatched: [] })
   },

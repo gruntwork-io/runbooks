@@ -204,7 +204,9 @@ test.describe("a runbook's assets", () => {
   test.describe("logging each 404", () => {
     // Chromium logs each image main answers with a 404: the four refused.
     test.use({
-      consoleErrors: [/^Failed to load resource: the server responded with a status of 404\b/],
+      consoleErrors: {
+        named: [/^Failed to load resource: the server responded with a status of 404\b/],
+      },
     })
 
     test("serves nothing for another session's host, or for a path out of assets/", async ({
@@ -262,11 +264,13 @@ test.describe("a runbook's assets", () => {
   test.describe("logging each load the policy refuses", () => {
     // Chromium logs each load the policy refuses, with its URL.
     test.use({
-      consoleErrors: [
-        /'data:image\/png;base64,/,
-        /'https:\/\/example\.invalid\/pixel\.png'/,
-        /'https:\/\/example\.invalid\/tone\.wav'/,
-      ],
+      consoleErrors: {
+        named: [
+          /'data:image\/png;base64,/,
+          /'https:\/\/example\.invalid\/pixel\.png'/,
+          /'https:\/\/example\.invalid\/tone\.wav'/,
+        ],
+      },
     })
 
     test("loads no image or media from anywhere but a runbook's assets", async ({ launch }) => {
