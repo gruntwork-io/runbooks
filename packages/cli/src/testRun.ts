@@ -374,8 +374,8 @@ interface Session {
 export const millisSince = (started: bigint): Effect.Effect<number> =>
   Effect.map(Clock.monotonicTimeNanos, (now) => Number((now - started) / 1_000_000n))
 
-/** Waits for the block to stop running, up to `millis`; then, or on Ctrl-C or SIGTERM, cancels it. */
-const settle = (s: Session, block: BlockId, millis: number) =>
+/** The block once it stops running, or why the wait ended first: `millis` passed, or Ctrl-C or SIGTERM. */
+const waitFor = (s: Session, block: BlockId, millis: number) =>
   Effect.gen(function* () {
     const started = yield* Clock.monotonicTimeNanos
     const waited = Effect.gen(function* () {
@@ -390,10 +390,16 @@ const settle = (s: Session, block: BlockId, millis: number) =>
         if (!timedOut) return view
       }
     })
-    const outcome = yield* Effect.raceFirst(
-      waited.pipe(Effect.map((view) => (view === undefined ? "timedOut" : view))),
+    return yield* Effect.raceFirst(
+      waited.pipe(Effect.map((view) => (view === undefined ? ("timedOut" as const) : view))),
       Deferred.await(s.stop).pipe(Effect.as("stopped" as const)),
     )
+  })
+
+/** Waits for the block to stop running, up to `millis`; then, or on Ctrl-C or SIGTERM, cancels it. */
+const settle = (s: Session, block: BlockId, millis: number) =>
+  Effect.gen(function* () {
+    const outcome = yield* waitFor(s, block, millis)
     if (typeof outcome !== "string") return { view: outcome, why: undefined }
     yield* s.client.CancelBlock({ session: s.session, block })
     const { block: view } = yield* s.client.WaitForBlock({
@@ -406,24 +412,30 @@ const settle = (s: Session, block: BlockId, millis: number) =>
 
 /**
  * Waits for a credential block to settle, up to `millis`: to stop running
- * and to have a state. A block that starts over, as what its props read
- * changed, has no state, and is Idle, not Running, until the engine starts
- * it again, so WaitForBlock returns at once: it is looked at again.
+ * (Detecting, Confirming, SigningIn) and to have a state. A block that
+ * starts over, as what its props read changed, has no state, and is Idle,
+ * not Running, until the engine starts it again, so WaitForBlock returns at
+ * once: it is looked at again. It has no run to cancel: at the bound, or on
+ * Ctrl-C or SIGTERM, it is read as it is then, and the test case's end
+ * closes the session, which stops its provider's call.
  */
 const settleCredential = (s: Session, block: BlockId, millis: number) =>
   Effect.gen(function* () {
     const started = yield* Clock.monotonicTimeNanos
     for (;;) {
-      const settled = yield* settle(s, block, Math.max(1, millis - (yield* millisSince(started))))
-      const startingOver =
-        settled.view.credential === undefined && settled.view.status?._tag === "Idle"
+      const outcome = yield* waitFor(s, block, Math.max(1, millis - (yield* millisSince(started))))
+      const view =
+        typeof outcome === "string"
+          ? yield* s.client.GetBlock({ session: s.session, block })
+          : outcome
+      const startingOver = view.credential === undefined && view.status?._tag === "Idle"
       if (
         !startingOver ||
-        settled.why !== undefined ||
+        typeof outcome === "string" ||
         (yield* millisSince(started)) >= millis ||
         (yield* Deferred.isDone(s.stop))
       )
-        return settled
+        return { view }
       yield* Effect.sleep(STARTING_OVER_POLL_MILLIS)
     }
   })
@@ -475,6 +487,7 @@ const runBlock = (
       // As today's runner: a login it finds is used, so the test confirms it, as the person would.
       if (state === "Found") {
         yield* s.client.ActOnCredential({ session: s.session, block, action: { _tag: "Confirm" } })
+        // Confirming, which is running, until the provider has checked the login.
         return signedIn(
           endedAs((yield* settleCredential(s, block, CREDENTIAL_WAIT_MILLIS)).view, errors),
         )
