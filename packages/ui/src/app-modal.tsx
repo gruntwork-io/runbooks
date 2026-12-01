@@ -5,7 +5,8 @@
  * It is modal to the person and says so to assistive technology
  * (`aria-modal`), but it is not modal to Radix: Radix's modal dialog locks
  * the page's scroll with a `<style>` element, which the window's
- * Content-Security-Policy (style-src 'self') refuses. So it draws a
+ * Content-Security-Policy refuses (its style-src allows the bundle's
+ * stylesheet and Electron's webview style alone). So it draws a
  * backdrop of its own, in Radix's portal with it, which dims and covers
  * the window. Radix closes it on Escape anywhere in the window, on a click
  * outside it, the backdrop's included, and when focus leaves it

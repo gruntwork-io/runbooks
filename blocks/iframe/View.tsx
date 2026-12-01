@@ -230,15 +230,15 @@ export function IframeView({
         </p>
       ) : loaded ? (
         // A page that sets no background expects a white one. Electron
-        // makes a webview display: flex with a <style> in its shadow root,
-        // which the window's CSP refuses, so `flex` sets it from the
-        // stylesheet: laid out inline, the webview ignores its height.
+        // makes a webview display: flex, without which it ignores its
+        // height, with a <style> in its shadow root that the window's CSP
+        // allows by its hash (WEBVIEW_STYLE, app-main's contentSecurityPolicy.ts).
         <webview
           key={loads}
           ref={(element) => setWebview(element as EmbedWebview | null)}
           src={url}
           title={named ? props.title : source.location}
-          className="flex w-full bg-white"
+          className="w-full bg-white"
           style={{ height: cssHeight(props.height) }}
         />
       ) : (

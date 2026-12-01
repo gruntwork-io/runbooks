@@ -105,6 +105,8 @@ test.describe("Iframe in the window", () => {
       /^runbook-asset:\/\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\/site\/index\.html$/,
     )
     await expect(frame).toHaveAttribute("title", "Local site")
+    // Electron's own style, by its hash in the window's policy: laid out inline, it ignores its height.
+    await expect(frame).toHaveCSS("display", "flex")
     await expect(frame).toHaveCSS("height", "260px")
     await expect.poll(() => laidOutHeight(frame)).toBe(260)
     const src = (await frame.getAttribute("src")) ?? ""

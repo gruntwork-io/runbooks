@@ -1,5 +1,10 @@
 import { describe, expect, it } from "bun:test"
-import { contentSecurityPolicy } from "./contentSecurityPolicy.ts"
+import { createHash } from "node:crypto"
+import {
+  contentSecurityPolicy,
+  WEBVIEW_STYLE,
+  WEBVIEW_STYLE_HASH,
+} from "./contentSecurityPolicy.ts"
 import { DEV_SERVER_NONCE } from "./devServerNonce.ts"
 
 const directives = (policy: string) =>
@@ -11,9 +16,9 @@ const directives = (policy: string) =>
   )
 
 describe("the window's CSP", () => {
-  it("lets a build's page run its scripts, load its stylesheet and a runbook's images and media, and nothing else", () => {
+  it("lets a build's page run its scripts, load its stylesheet and a runbook's images and media, apply the webview's style, and nothing else", () => {
     expect(contentSecurityPolicy(undefined)).toBe(
-      "default-src 'none'; script-src 'self'; style-src 'self'; img-src runbook-asset:; media-src runbook-asset:; base-uri 'none'; form-action 'none'",
+      "default-src 'none'; script-src 'self'; style-src 'self' 'sha256-XNfYdUW7S7AWSxlvq47SGsGIxvvzKwvUGdsFQQ/zXf4='; img-src runbook-asset:; media-src runbook-asset:; base-uri 'none'; form-action 'none'",
     )
   })
 
@@ -25,13 +30,32 @@ describe("the window's CSP", () => {
       new Map([
         ...build,
         ["script-src", ["'self'", nonce]],
-        ["style-src", ["'self'", nonce]],
+        ["style-src", ["'self'", WEBVIEW_STYLE_HASH, nonce]],
         ["connect-src", ["'self'", "ws://localhost:5173"]],
       ]),
     )
   })
 
-  it("never allows inline or evaluated code without a nonce", () => {
+  it("allows one inline style, Electron's webview's, by its hash: no 'unsafe-inline', no other hash, and no hash for a script", () => {
+    for (const devServer of [undefined, new URL("http://localhost:5173/")]) {
+      const policy = directives(contentSecurityPolicy(devServer))
+      const hashes = (directive: string) =>
+        (policy.get(directive) ?? []).filter((source) => /^'sha(256|384|512)-/.test(source))
+      expect(policy.get("style-src")).not.toContain("'unsafe-inline'")
+      expect(hashes("style-src")).toEqual([WEBVIEW_STYLE_HASH])
+      expect(hashes("script-src")).toEqual([])
+    }
+  })
+
+  it("hashes the webview's style as Chromium does: the base64 of the SHA-256 of its text", () => {
+    // Electron 45.2.3's <webview> appends this <style> to its shadow root
+    // (WebViewImpl's constructor, lib/renderer/web-view/web-view-impl.ts).
+    expect(WEBVIEW_STYLE).toBe(":host { display: flex; }")
+    const digest = createHash("sha256").update(WEBVIEW_STYLE, "utf8").digest("base64")
+    expect(WEBVIEW_STYLE_HASH).toBe(`'sha256-${digest}'`)
+  })
+
+  it("has no 'unsafe-' keyword or wildcard: inline code runs only by a nonce or the webview style's hash", () => {
     for (const devServer of [undefined, new URL("http://localhost:5173/")]) {
       const policy = contentSecurityPolicy(devServer)
       expect(policy).not.toContain("unsafe-")
