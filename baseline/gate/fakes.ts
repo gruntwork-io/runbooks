@@ -221,14 +221,18 @@ export function computedIn(
   )
 }
 
-/** The text of the test case `name` in `source`: from its line to the next case or the suite's end. */
+/**
+ * The text of the test case `name` in `source`: from its line to the next
+ * case, or to a line that is only `})`, which closes a top-level case or
+ * the suite (not the `}) => {` of parameters that wrap).
+ */
 export function testCaseIn(source: string, name: string): string | undefined {
   const start = [`it("${name}"`, `test("${name}"`]
     .map((opening) => source.indexOf(opening))
     .find((at) => at >= 0)
   if (start === undefined) return undefined
   const rest = source.slice(start + 1)
-  const end = rest.search(/\n\s*(?:it|test|describe)\(|\n\}\)/u)
+  const end = rest.search(/\n\s*(?:it|test|describe)\(|\n\}\)[^\S\n]*(?:\n|$)/u)
   return end < 0 ? rest : rest.slice(0, end)
 }
 

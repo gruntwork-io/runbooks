@@ -142,6 +142,26 @@ describe("the fakes gate's proofs", () => {
     expect(proofHolds(proof("is gone", "expect(on(true)).toBe(false)"), () => source)).toBe(false)
   })
 
+  it("hold in a top-level test case whose parameters wrap, to the line that closes it, and no further", () => {
+    const wrapped = [
+      'test("trusts the CA", async ({',
+      "  launch,",
+      "}) => {",
+      "  expect(on(true)).toBe(false)",
+      "})",
+      "",
+      'test("removes it", async () => {',
+      "  expect(on(false)).toBe(true)",
+      "})",
+    ].join("\n")
+    expect(proofHolds(proof("trusts the CA", "expect(on(true)).toBe(false)"), () => wrapped)).toBe(
+      true,
+    )
+    expect(proofHolds(proof("trusts the CA", "expect(on(false)).toBe(true)"), () => wrapped)).toBe(
+      false,
+    )
+  })
+
   it("don't hold when the assertion is only in a comment, a whole line's or a trailing one", () => {
     const commented = source.replace("    expect(on(true))", "    // expect(on(true))")
     const trailing = source.replace(
