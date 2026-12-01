@@ -60,9 +60,8 @@ export interface CliOptions<R extends Registry = Registry> {
    * What each command signs its credential blocks in with. GitAuth's `git`
    * provider is served in process: `runbooks test` takes a token at face
    * value, opens no browser and asks no host, as today's test runner;
-   * `runbooks mcp` signs in as the app does. Until the plugin transport
-   * runs the real providers, the entry point gives the fake for the others,
-   * with each provider's script from `@runbooks/blocks/fakes`.
+   * `runbooks mcp` signs in as the app does. The others are the plugins,
+   * or the fakes behind `fakeCredentialsOn` (`credentialProviders.ts`).
    */
   readonly credentialProviders: {
     readonly test: Layer.Layer<CredentialProviders, never, FileSystem>

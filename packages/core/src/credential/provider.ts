@@ -290,9 +290,9 @@ export class CredentialProviders extends Context.Service<
 
 /**
  * Providers none of which opens: each fails with `providerFailed`, saying
- * that `runner`, as "runbooks test", does not run them yet. The app and
- * the test CLI run with these until the plugin transport runs the real
- * ones.
+ * that `runner`, as "runbooks test", does not run them yet. The CLI's
+ * tests run with these where a test gives no providers of its own
+ * (`NoCredentialProviders`).
  */
 export const noCredentialProviders = (runner: string): Layer.Layer<CredentialProviders> =>
   Layer.succeed(CredentialProviders, {
