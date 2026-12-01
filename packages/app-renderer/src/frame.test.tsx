@@ -479,6 +479,20 @@ describe("a block's frame, as the engine has the block", () => {
     )
   })
 
+  // The human's ruling on #1571 (2026-12-01): a cancelled rerun of a done
+  // block is no longer done, and nothing is known of what it changed.
+  it("says a block cancelled after a done run still gives that run's outputs to the blocks that read it, and may have changed things", () => {
+    const cancelled = { _tag: "Failed", error: { _tag: "TaskCancelled" } }
+    const shown = (fields: Record<string, unknown>) =>
+      /<p class="block-status">(.*?)<\/p>/.exec(
+        page(followingViews(view("setup", cancelled, fields)), placed({ id: "setup" })),
+      )?.[1]
+    expect([shown({ keptOutputs: true }), shown({})]).toEqual([
+      "Cancelled. Blocks that read this one still use its earlier outputs, and the cancelled run may have changed things.",
+      "Cancelled",
+    ])
+  })
+
   describe("for a task that names its messages", () => {
     const MESSAGES = {
       success: "successMessage",

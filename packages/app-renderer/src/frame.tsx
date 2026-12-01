@@ -465,6 +465,7 @@ export function BlockFrame({
                   running={runWords(view).running}
                   message={messageOf(block, status, runbook, session)}
                   cancel={cancel}
+                  kept={view?.keptOutputs === true}
                 />
               )}
               {said === undefined ? null : <p className="block-said">{said}</p>}
@@ -651,6 +652,7 @@ function Status({
   running,
   message,
   cancel,
+  kept,
 }: {
   readonly status: BlockStatus
   readonly onPage: ReadonlySet<string>
@@ -660,6 +662,8 @@ function Status({
   readonly message: ReactNode | undefined
   /** Cancels a block it waits for (`Blockers`). */
   readonly cancel: Cancel | undefined
+  /** It was cancelled after a done run, whose outputs it keeps (`BlockView.keptOutputs`). */
+  readonly kept: boolean
 }) {
   switch (status._tag) {
     case "Idle":
@@ -680,7 +684,7 @@ function Status({
         </p>
       )
     case "Failed":
-      return <p className="block-status">{message ?? failure(status.error)}</p>
+      return <p className="block-status">{message ?? failure(status.error, kept)}</p>
     case "Misconfigured":
       return <p className="block-status">Its configuration has errors, so it doesn't run.</p>
     default: {
@@ -690,8 +694,12 @@ function Status({
   }
 }
 
-/** Why a block did not finish, in words. */
-function failure(error: Failure): string {
+/**
+ * Why a block did not finish, in words. A cancel after a done run says the
+ * blocks that read it still use that run's outputs (`kept`), and that
+ * nothing is known of what the cancelled run changed.
+ */
+function failure(error: Failure, kept: boolean): string {
   switch (error._tag) {
     // A TaskFailed message says its exit code, when it has one.
     case "TaskFailed":
@@ -699,7 +707,9 @@ function failure(error: Failure): string {
     case "CredentialError":
       return `Failed: ${error.message}`
     case "TaskCancelled":
-      return "Cancelled"
+      return kept
+        ? "Cancelled. Blocks that read this one still use its earlier outputs, and the cancelled run may have changed things."
+        : "Cancelled"
     case "TaskTimedOut":
       return `Timed out after ${Math.round(error.afterMillis / 1000)} seconds`
     case "PropError":
@@ -1151,7 +1161,11 @@ function TaskView({
   )
 }
 
-/** The outputs a task's latest run gave, by name: each value as text, or that it is hidden. */
+/**
+ * The outputs the block gives the blocks that read it, by name: each value
+ * as text, or that it is hidden. A task's latest done run's, also once a
+ * rerun after it was cancelled (`BlockView.keptOutputs`).
+ */
 function Outputs({ outputs }: { readonly outputs: BlockView["outputs"] }) {
   const named = Object.entries(outputs)
   if (named.length === 0) return null
