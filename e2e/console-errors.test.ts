@@ -5,11 +5,20 @@ const refused: LoggedError = {
   kind: "console",
   text: "Refused to execute inline script because it violates the following Content Security Policy directive",
   url: "runbooks-app://window/index.html",
+  page: "runbooks-app://window/index.html",
 }
 const thrown: LoggedError = {
   kind: "uncaught",
   text: "TypeError: Cannot read properties of undefined (reading 'session')",
   url: "runbooks-app://window/assets/index.js",
+  page: "runbooks-app://window/index.html",
+}
+/** What a `<webview>` guest's page, a site's, logged. */
+const guests: LoggedError = {
+  kind: "console",
+  text: "Failed to load resource: the server responded with a status of 404 ()",
+  url: "https://runbooks.gruntwork.io/favicon.ico",
+  page: "https://runbooks.gruntwork.io/authoring/blocks/command/",
 }
 
 describe("verdictOf", () => {
@@ -56,5 +65,14 @@ describe("verdictOf", () => {
       unexpected: [thrown],
       unmatched: [/index\.js/],
     })
+  })
+
+  it("counts only what the app's own page logged: a guest's error is neither unexpected nor a match", () => {
+    expect(verdictOf([guests, refused], [])).toEqual({ unexpected: [refused], unmatched: [] })
+    expect(verdictOf([guests], [/Failed to load resource/])).toEqual({
+      unexpected: [],
+      unmatched: [/Failed to load resource/],
+    })
+    expect(verdictOf([{ ...refused, page: "" }], [])).toEqual({ unexpected: [], unmatched: [] })
   })
 })

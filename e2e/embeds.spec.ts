@@ -388,56 +388,63 @@ test.describe("embedded pages", () => {
     })
   })
 
-  test("a guest opens no window, and its main frame leaves its partition neither by its own navigation nor the window's", async ({
-    launch,
-  }, testInfo) => {
-    await withSite(launch, testInfo, async ({ app, page, origin, asked }) => {
-      await loadSite(app, page, origin)
-      expect(await inGuest(app, origin, `String(window.open("${origin}/popup"))`)).toBe("null")
-      // A tag can ask for popups; main still opens no window for its guest.
-      await addWebview(page, { src: `${origin}/allows-popups`, allowpopups: "on" })
-      await expect
-        .poll(() => inGuest(app, `${origin}/allows-popups`, "document.title").catch(() => ""))
-        .toBe("ran")
-      expect(
-        await inGuest(app, `${origin}/allows-popups`, `String(window.open("${origin}/popup"))`),
-      ).toBe("null")
+  test.describe("logging each src main refuses to load", () => {
+    // Electron's <webview> logs each src the window sets that main refuses to
+    // load (packages/app-main/src/embeds.ts:154): the local guest's site URL
+    // and the site guest's file.
+    test.use({ consoleErrors: [/^Unexpected error while loading URL\b/] })
 
-      const local = `runbook-asset://${await sessionHost(page)}/site/index.html`
-      await addWebview(page, { src: local, id: "local" })
-      await expect
-        .poll(() => inGuest(app, local, "document.readyState").catch(() => ""))
-        .toBe("complete")
-      await inGuest(app, local, `location.href = "${origin}/from-the-page"; true`)
-      await page.evaluate(
-        (url) => document.getElementById("local")?.setAttribute("src", url),
-        `${origin}/from-the-window`,
-      )
-      // The window sets the site guest's src to a file: no will-navigate sees
-      // that, and a browser loads a file it is sent to.
-      const secret = testInfo.outputPath("secret.txt")
-      fs.writeFileSync(secret, SECRET)
-      await page.evaluate(
-        (url) => document.querySelector("#runbook-block-site webview")?.setAttribute("src", url),
-        pathToFileURL(secret).href,
-      )
-      await page.waitForTimeout(NOT_ASKED_WITHIN)
-      expect(await shownByGuests(app)).not.toContain(SECRET)
+    test("a guest opens no window, and its main frame leaves its partition neither by its own navigation nor the window's", async ({
+      launch,
+    }, testInfo) => {
+      await withSite(launch, testInfo, async ({ app, page, origin, asked }) => {
+        await loadSite(app, page, origin)
+        expect(await inGuest(app, origin, `String(window.open("${origin}/popup"))`)).toBe("null")
+        // A tag can ask for popups; main still opens no window for its guest.
+        await addWebview(page, { src: `${origin}/allows-popups`, allowpopups: "on" })
+        await expect
+          .poll(() => inGuest(app, `${origin}/allows-popups`, "document.title").catch(() => ""))
+          .toBe("ran")
+        expect(
+          await inGuest(app, `${origin}/allows-popups`, `String(window.open("${origin}/popup"))`),
+        ).toBe("null")
 
-      expect(asked).toEqual(["/page", "/allows-popups"])
-      // Playwright counts each guest as a page too, so ask main for its windows.
-      expect(
-        await readFromMain(
-          app,
-          ({ BrowserWindow }) => BrowserWindow.getAllWindows().length,
-          undefined,
-        ),
-      ).toBe(1)
-      expect((await guestsOf(app)).map((guest) => guest.partition).sort()).toEqual([
-        "persist:embed-local",
-        "persist:embed-web",
-        "persist:embed-web",
-      ])
+        const local = `runbook-asset://${await sessionHost(page)}/site/index.html`
+        await addWebview(page, { src: local, id: "local" })
+        await expect
+          .poll(() => inGuest(app, local, "document.readyState").catch(() => ""))
+          .toBe("complete")
+        await inGuest(app, local, `location.href = "${origin}/from-the-page"; true`)
+        await page.evaluate(
+          (url) => document.getElementById("local")?.setAttribute("src", url),
+          `${origin}/from-the-window`,
+        )
+        // The window sets the site guest's src to a file: no will-navigate sees
+        // that, and a browser loads a file it is sent to.
+        const secret = testInfo.outputPath("secret.txt")
+        fs.writeFileSync(secret, SECRET)
+        await page.evaluate(
+          (url) => document.querySelector("#runbook-block-site webview")?.setAttribute("src", url),
+          pathToFileURL(secret).href,
+        )
+        await page.waitForTimeout(NOT_ASKED_WITHIN)
+        expect(await shownByGuests(app)).not.toContain(SECRET)
+
+        expect(asked).toEqual(["/page", "/allows-popups"])
+        // Playwright counts each guest as a page too, so ask main for its windows.
+        expect(
+          await readFromMain(
+            app,
+            ({ BrowserWindow }) => BrowserWindow.getAllWindows().length,
+            undefined,
+          ),
+        ).toBe(1)
+        expect((await guestsOf(app)).map((guest) => guest.partition).sort()).toEqual([
+          "persist:embed-local",
+          "persist:embed-web",
+          "persist:embed-web",
+        ])
+      })
     })
   })
 

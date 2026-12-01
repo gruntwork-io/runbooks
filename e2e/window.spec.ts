@@ -72,113 +72,138 @@ test.describe("the rebuilt app's window", () => {
     await expect(page).toHaveTitle("Runbooks")
   })
 
-  test("refuses to run a string as code: eval, Function and an inline script, under the one policy main sends, which has no 'unsafe-eval'", async ({
-    launch,
-  }) => {
-    const { app } = await launch()
-    const refused = await runAsPage(
-      app,
-      `(() => {
-        // Each refusal, as the page is told of it: what was refused, and under which policy, as the page got it.
-        window.violations = []
-        document.addEventListener("securitypolicyviolation", (event) =>
-          window.violations.push({
-            blocked: event.blockedURI,
-            directive: event.effectiveDirective,
-            disposition: event.disposition,
-            policy: event.originalPolicy,
-          }),
-        )
-        const run = (code) => { try { code(); return "ran" } catch (error) { return error.constructor.name } }
-        const inline = document.createElement("script")
-        inline.textContent = "window.inlineRan = true"
-        document.head.append(inline)
-        return {
-          eval: run(() => eval("1")),
-          Function: run(() => new Function("return 1")),
-          inlineScript: window.inlineRan === true ? "ran" : "refused",
-          policiesInMarkup: document.querySelectorAll('meta[http-equiv="Content-Security-Policy" i]').length,
-        }
-      })()`,
-    )
-    expect(refused).toEqual({
-      eval: "EvalError",
-      Function: "EvalError",
-      inlineScript: "refused",
-      policiesInMarkup: 0,
+  test.describe("logging the inline script it refuses", () => {
+    // Chromium logs the inline script it refuses. It logs no refusal of eval
+    // or Function: each throws an EvalError instead, which the test catches.
+    test.use({ consoleErrors: [/^Refused to execute inline script /] })
+
+    test("refuses to run a string as code: eval, Function and an inline script, under the one policy main sends, which has no 'unsafe-eval'", async ({
+      launch,
+    }) => {
+      const { app } = await launch()
+      const refused = await runAsPage(
+        app,
+        `(() => {
+            // Each refusal, as the page is told of it: what was refused, and under which policy, as the page got it.
+            window.violations = []
+            document.addEventListener("securitypolicyviolation", (event) =>
+              window.violations.push({
+                blocked: event.blockedURI,
+                directive: event.effectiveDirective,
+                disposition: event.disposition,
+                policy: event.originalPolicy,
+              }),
+            )
+            const run = (code) => { try { code(); return "ran" } catch (error) { return error.constructor.name } }
+            const inline = document.createElement("script")
+            inline.textContent = "window.inlineRan = true"
+            document.head.append(inline)
+            return {
+              eval: run(() => eval("1")),
+              Function: run(() => new Function("return 1")),
+              inlineScript: window.inlineRan === true ? "ran" : "refused",
+              policiesInMarkup: document.querySelectorAll('meta[http-equiv="Content-Security-Policy" i]').length,
+            }
+          })()`,
+      )
+      expect(refused).toEqual({
+        eval: "EvalError",
+        Function: "EvalError",
+        inlineScript: "refused",
+        policiesInMarkup: 0,
+      })
+      // The page is told of each refusal in a task of its own, after it.
+      await expect.poll(() => runAsPage(app, "window.violations.length")).toBe(3)
+      const violations = (await runAsPage(app, "window.violations")) as ReadonlyArray<{
+        readonly blocked: string
+        readonly directive: string
+        readonly disposition: string
+        readonly policy: string
+      }>
+      expect(
+        violations
+          .map(({ blocked, directive, disposition }) => ({ blocked, directive, disposition }))
+          .sort((a, b) => a.blocked.localeCompare(b.blocked)),
+      ).toEqual([
+        { blocked: "eval", directive: "script-src", disposition: "enforce" },
+        { blocked: "eval", directive: "script-src", disposition: "enforce" },
+        { blocked: "inline", directive: "script-src-elem", disposition: "enforce" },
+      ])
+      // Done when: the policy the window got, main's header and the page's only one, has no 'unsafe-eval'.
+      const [policy, ...others] = new Set(violations.map((violation) => violation.policy))
+      expect({ others }).toEqual({ others: [] })
+      expect(policy).toMatch(/(^|; )script-src 'self'(;|$)/)
+      expect(policy).not.toContain("'unsafe-eval'")
     })
-    // The page is told of each refusal in a task of its own, after it.
-    await expect.poll(() => runAsPage(app, "window.violations.length")).toBe(3)
-    const violations = (await runAsPage(app, "window.violations")) as ReadonlyArray<{
-      readonly blocked: string
-      readonly directive: string
-      readonly disposition: string
-      readonly policy: string
-    }>
-    expect(
-      violations
-        .map(({ blocked, directive, disposition }) => ({ blocked, directive, disposition }))
-        .sort((a, b) => a.blocked.localeCompare(b.blocked)),
-    ).toEqual([
-      { blocked: "eval", directive: "script-src", disposition: "enforce" },
-      { blocked: "eval", directive: "script-src", disposition: "enforce" },
-      { blocked: "inline", directive: "script-src-elem", disposition: "enforce" },
-    ])
-    // Done when: the policy the window got, main's header and the page's only one, has no 'unsafe-eval'.
-    const [policy, ...others] = new Set(violations.map((violation) => violation.policy))
-    expect({ others }).toEqual({ others: [] })
-    expect(policy).toMatch(/(^|; )script-src 'self'(;|$)/)
-    expect(policy).not.toContain("'unsafe-eval'")
   })
 
-  test("styles its page from its own stylesheet, and refuses an inline one", async ({ launch }) => {
-    const { app, page } = await launch()
-    // Tailwind's preflight, in the app's stylesheet, takes the body's margin away.
-    await expect.poll(() => page.evaluate(() => getComputedStyle(document.body).margin)).toBe("0px")
-    const inline = await runAsPage(
-      app,
-      `(() => {
-        const style = document.createElement("style")
-        style.textContent = "body { margin: 77px }"
-        document.head.append(style)
-        const attribute = document.createElement("p")
-        attribute.setAttribute("style", "margin: 77px")
-        document.body.append(attribute)
-        return [getComputedStyle(document.body).margin, getComputedStyle(attribute).margin]
-      })()`,
-    )
-    expect(inline).toEqual(["0px", "0px"])
+  test.describe("logging the inline styles it refuses", () => {
+    // Chromium logs each inline style it refuses: the <style> and the attribute.
+    test.use({ consoleErrors: [/^Refused to apply inline style /] })
+
+    test("styles its page from its own stylesheet, and refuses an inline one", async ({
+      launch,
+    }) => {
+      const { app, page } = await launch()
+      // Tailwind's preflight, in the app's stylesheet, takes the body's margin away.
+      await expect
+        .poll(() => page.evaluate(() => getComputedStyle(document.body).margin))
+        .toBe("0px")
+      const inline = await runAsPage(
+        app,
+        `(() => {
+            const style = document.createElement("style")
+            style.textContent = "body { margin: 77px }"
+            document.head.append(style)
+            const attribute = document.createElement("p")
+            attribute.setAttribute("style", "margin: 77px")
+            document.body.append(attribute)
+            return [getComputedStyle(document.body).margin, getComputedStyle(attribute).margin]
+          })()`,
+      )
+      expect(inline).toEqual(["0px", "0px"])
+    })
   })
 
-  test("refuses a script and a stylesheet from a file:// path", async ({ launch }, testInfo) => {
-    const script = testInfo.outputPath("planted.js")
-    const stylesheet = testInfo.outputPath("planted.css")
-    fs.writeFileSync(script, "window.plantedRan = true")
-    fs.writeFileSync(stylesheet, "body { margin: 77px }")
-    const { app } = await launch()
-    const loaded = await runAsPage(
-      app,
-      `new Promise((resolve) => {
-        const settled = (element) => new Promise((done) => {
-          element.addEventListener("load", () => done("loaded"))
-          element.addEventListener("error", () => done("refused"))
-        })
-        const script = document.createElement("script")
-        script.src = ${JSON.stringify(pathToFileURL(script).href)}
-        const stylesheet = document.createElement("link")
-        stylesheet.rel = "stylesheet"
-        stylesheet.href = ${JSON.stringify(pathToFileURL(stylesheet).href)}
-        const both = Promise.all([settled(script), settled(stylesheet)])
-        document.head.append(script, stylesheet)
-        both.then(([scriptLoad, stylesheetLoad]) => resolve({
-          script: scriptLoad,
-          ran: window.plantedRan === true,
-          stylesheet: stylesheetLoad,
-          margin: getComputedStyle(document.body).margin,
-        }))
-      })`,
-    )
-    expect(loaded).toEqual({ script: "refused", ran: false, stylesheet: "refused", margin: "0px" })
+  test.describe("logging the files it refuses", () => {
+    // Chromium logs each file it refuses, with its URL.
+    test.use({ consoleErrors: [/file:\/\/\S*\/planted\.js/, /file:\/\/\S*\/planted\.css/] })
+
+    test("refuses a script and a stylesheet from a file:// path", async ({ launch }, testInfo) => {
+      const script = testInfo.outputPath("planted.js")
+      const stylesheet = testInfo.outputPath("planted.css")
+      fs.writeFileSync(script, "window.plantedRan = true")
+      fs.writeFileSync(stylesheet, "body { margin: 77px }")
+      const { app } = await launch()
+      const loaded = await runAsPage(
+        app,
+        `new Promise((resolve) => {
+            const settled = (element) => new Promise((done) => {
+              element.addEventListener("load", () => done("loaded"))
+              element.addEventListener("error", () => done("refused"))
+            })
+            const script = document.createElement("script")
+            script.src = ${JSON.stringify(pathToFileURL(script).href)}
+            const stylesheet = document.createElement("link")
+            stylesheet.rel = "stylesheet"
+            stylesheet.href = ${JSON.stringify(pathToFileURL(stylesheet).href)}
+            const both = Promise.all([settled(script), settled(stylesheet)])
+            document.head.append(script, stylesheet)
+            both.then(([scriptLoad, stylesheetLoad]) => resolve({
+              script: scriptLoad,
+              ran: window.plantedRan === true,
+              stylesheet: stylesheetLoad,
+              margin: getComputedStyle(document.body).margin,
+            }))
+          })`,
+      )
+      expect(loaded).toEqual({
+        script: "refused",
+        ran: false,
+        stylesheet: "refused",
+        margin: "0px",
+      })
+    })
   })
 
   test("has no require or process", async ({ launch }) => {

@@ -9,8 +9,7 @@
  * Differences from the baseline, for the rebuilt app alone: the app's
  * window, at the size of the old spec's page (1280 wide, the panel's
  * layout from 1250); the runbook's pane is `.app-main`, the window's
- * scroller, where the old one was `runbook-scroller`; and the console's
- * errors are read from the page, where the old spec's fixture read them.
+ * scroller, where the old one was `runbook-scroller`.
  *
  * Runs against the build in app-out/: `just app-test-e2e` builds it first.
  */
@@ -31,10 +30,6 @@ test.describe("runbook resize handle", () => {
   test("drags the runbook's width beside the files workspace", async ({ launch }) => {
     const { app, page } = await launch({ args: [RUNBOOK] })
     await expectCleanRunbook(page)
-    const errors: string[] = []
-    page.on("console", (message) => {
-      if (message.type() === "error") errors.push(message.text())
-    })
     await resizeMainWindow(app, 1280, 900)
     await expect.poll(() => page.evaluate(() => window.innerWidth)).toBe(1280)
     // The pane, which scrolls: the width the handle drags, scrollbar included.
@@ -81,8 +76,6 @@ test.describe("runbook resize handle", () => {
     await page.reload()
     await showFiles(page)
     await expect.poll(width).toBeCloseTo(defaultWidth, 0)
-
-    expect(errors).toEqual([])
   })
 })
 

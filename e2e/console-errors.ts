@@ -4,12 +4,21 @@
  * runs it without Playwright or Electron.
  */
 
-/** An error the window's page logged: a console message of type "error", or an exception nothing caught. */
+/**
+ * Where the app's own page comes from (packages/app-main/src/pageScheme.ts).
+ * Playwright hears a `<webview>` guest as a page too, but a guest shows a
+ * site's page or a runbook author's, which logs what it likes.
+ */
+export const APP_PAGES = "runbooks-app://window/"
+
+/** An error a page logged: a console message of type "error", or an exception nothing caught. */
 export interface LoggedError {
   readonly kind: "console" | "uncaught"
   readonly text: string
   /** The script or resource it came from, as Playwright gives it. */
   readonly url: string
+  /** The URL of the page that logged it, when it was logged: "" for none. */
+  readonly page: string
 }
 
 /** Each logged error no expected pattern matches, and each expected pattern no logged error matched. */
@@ -18,15 +27,19 @@ export interface ConsoleVerdict {
   readonly unmatched: ReadonlyArray<RegExp>
 }
 
-/** `logged` against `expected`, each pattern tried on an error's text. */
+/**
+ * `logged` against `expected`, each pattern tried on an error's text. Only
+ * what the app's own page logged counts (`APP_PAGES`).
+ */
 export function verdictOf(
   logged: ReadonlyArray<LoggedError>,
   expected: ReadonlyArray<RegExp>,
 ): ConsoleVerdict {
+  const apps = logged.filter((error) => error.page.startsWith(APP_PAGES))
   // `search` starts at 0 whatever a /g pattern's lastIndex is.
   const matches = (pattern: RegExp, error: LoggedError) => error.text.search(pattern) !== -1
   return {
-    unexpected: logged.filter((error) => !expected.some((pattern) => matches(pattern, error))),
-    unmatched: expected.filter((pattern) => !logged.some((error) => matches(pattern, error))),
+    unexpected: apps.filter((error) => !expected.some((pattern) => matches(pattern, error))),
+    unmatched: expected.filter((pattern) => !apps.some((error) => matches(pattern, error))),
   }
 }

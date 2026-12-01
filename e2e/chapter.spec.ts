@@ -47,9 +47,6 @@ const contents = async (page: Page) => {
 }
 
 test.describe("Chapter in the window", () => {
-  // No test here logs an error on purpose.
-  test.use({ consoleErrors: [] })
-
   test("chapters: one chapter at a time, with the chapter bar, Contents and links, whose blocks use each other's outputs", async ({
     launch,
   }) => {

@@ -22,7 +22,7 @@ import {
 } from "@playwright/test"
 import { MOCK_KEYCHAIN } from "../electron/e2e/launch.ts"
 import { readFromMain, runInMain } from "../electron/e2e/main-process.ts"
-import { type LoggedError, verdictOf } from "./console-errors.ts"
+import { APP_PAGES, type LoggedError, verdictOf } from "./console-errors.ts"
 
 export { expect }
 
@@ -33,7 +33,7 @@ const MAIN = path.join(OUT, "main", "index.js")
 const START_GATE = path.join(import.meta.dirname, "start-gate.mjs")
 
 /** The renderer's page, as the window shows it: from the app's own scheme (packages/app-main/src/pageScheme.ts). */
-export const PAGE = "runbooks-app://window/index.html"
+export const PAGE = `${APP_PAGES}index.html`
 
 export interface Launched {
   readonly app: ElectronApplication
@@ -85,12 +85,12 @@ export const test = base.extend<{
   /**
    * The errors the window logs on purpose in this test, each a pattern its
    * text matches, set with `test.use({ consoleErrors: [...] })` in a
-   * describe of the test's own. After the test, each error the window of
-   * an app it launched logged (a console message of type "error", or an
-   * exception nothing caught) must match one, and each must match one.
-   * Unset, the test's errors are not checked.
+   * describe of the test's own; none unless set. After the test, each
+   * error the app's page logged in an app it launched (a console message
+   * of type "error", or an exception nothing caught) must match one, and
+   * each must match one.
    */
-  consoleErrors: ReadonlyArray<RegExp> | undefined
+  consoleErrors: ReadonlyArray<RegExp>
   /**
    * A user data folder of the test's own, in its output folder, removed
    * after it. A worker killed mid-test (a teardown past its timeout) leaves
@@ -107,7 +107,7 @@ export const test = base.extend<{
    */
   launchAgain: (args: ReadonlyArray<string>, options?: { readonly cwd?: string }) => Promise<Ended>
 }>({
-  consoleErrors: [undefined, { option: true }],
+  consoleErrors: [[], { option: true }],
   userDataDir: async ({}, use, testInfo) => {
     const made = testInfo.outputPath("user-data")
     fs.mkdirSync(made, { recursive: true })
@@ -145,10 +145,20 @@ export const test = base.extend<{
       const context = app.context()
       context.on("console", (message) => {
         if (message.type() === "error")
-          logged.push({ kind: "console", text: message.text(), url: message.location().url })
+          logged.push({
+            kind: "console",
+            text: message.text(),
+            url: message.location().url,
+            page: message.page()?.url() ?? "",
+          })
       })
       context.on("weberror", (error) => {
-        logged.push({ kind: "uncaught", text: String(error.error()), url: error.location().url })
+        logged.push({
+          kind: "uncaught",
+          text: String(error.error()),
+          url: error.location().url,
+          page: error.page()?.url() ?? "",
+        })
       })
       let output = ""
       const keep = (chunk: Buffer) => {
@@ -170,10 +180,9 @@ export const test = base.extend<{
       return { app, page, output: () => output }
     })
     // Read before the apps close: what a window logs as the teardown closes it is no test's.
-    const verdict = consoleErrors === undefined ? undefined : verdictOf(logged, consoleErrors)
+    const verdict = verdictOf(logged, consoleErrors)
     for (const app of open) await app.close()
-    if (verdict !== undefined)
-      expect(verdict, CONSOLE_CHECK).toEqual({ unexpected: [], unmatched: [] })
+    expect(verdict, CONSOLE_CHECK).toEqual({ unexpected: [], unmatched: [] })
   },
   launchAgain: async ({ userDataDir }, use) => {
     await use(

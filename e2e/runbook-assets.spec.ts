@@ -201,80 +201,98 @@ test.describe("a runbook's assets", () => {
     }
   })
 
-  test("serves nothing for another session's host, or for a path out of assets/", async ({
-    launch,
-  }, testInfo) => {
-    const { app, page } = await openMedia(launch, testInfo)
-    const own = new URL((await page.locator('img[alt="pixel"]').getAttribute("src")) ?? "").host
-    // A session id no session has: ids are random.
-    const other = "6ec0bd7f-11c0-43da-975e-2a8ad9ebae0b"
-    const urls = [
-      `runbook-asset://${own}/pixel.png`,
-      `runbook-asset://${other}/pixel.png`,
-      `runbook-asset://${own}/..%2Foutside.png`,
-      `runbook-asset://${own}/%2e%2e%2Foutside.png`,
-      `runbook-asset://${own}/link.png`,
-    ]
+  test.describe("logging each 404", () => {
+    // Chromium logs each image main answers with a 404: the four refused.
+    test.use({
+      consoleErrors: [/^Failed to load resource: the server responded with a status of 404\b/],
+    })
 
-    // As the page loads them: only the first, the control, loads.
-    const loads = await runAsPage(
-      app,
-      `Promise.all(${JSON.stringify(urls)}.map((src) => new Promise((resolve) => {
-        const img = new Image()
-        img.addEventListener("load", () => resolve("loaded"))
-        img.addEventListener("error", () => resolve("refused"))
-        img.src = src
-      })))`,
-    )
-    expect(loads).toEqual(["loaded", "refused", "refused", "refused", "refused"])
+    test("serves nothing for another session's host, or for a path out of assets/", async ({
+      launch,
+    }, testInfo) => {
+      const { app, page } = await openMedia(launch, testInfo)
+      const own = new URL((await page.locator('img[alt="pixel"]').getAttribute("src")) ?? "").host
+      // A session id no session has: ids are random.
+      const other = "6ec0bd7f-11c0-43da-975e-2a8ad9ebae0b"
+      const urls = [
+        `runbook-asset://${own}/pixel.png`,
+        `runbook-asset://${other}/pixel.png`,
+        `runbook-asset://${own}/..%2Foutside.png`,
+        `runbook-asset://${own}/%2e%2e%2Foutside.png`,
+        `runbook-asset://${own}/link.png`,
+      ]
 
-    // As main answers them: a 404 with no body.
-    const answers = await readFromMain(
-      app,
-      async ({ BrowserWindow }, asked) => {
-        const [appWindow] = BrowserWindow.getAllWindows()
-        if (!appWindow) throw new Error("the app has no window")
-        return Promise.all(
-          asked.map(async (url) => {
-            const res = await appWindow.webContents.session.fetch(url)
-            return [res.status, (await res.arrayBuffer()).byteLength]
-          }),
-        )
-      },
-      urls,
-    )
-    expect(answers).toEqual([
-      [200, PNG.length],
-      [404, 0],
-      [404, 0],
-      [404, 0],
-      [404, 0],
-    ])
+      // As the page loads them: only the first, the control, loads.
+      const loads = await runAsPage(
+        app,
+        `Promise.all(${JSON.stringify(urls)}.map((src) => new Promise((resolve) => {
+            const img = new Image()
+            img.addEventListener("load", () => resolve("loaded"))
+            img.addEventListener("error", () => resolve("refused"))
+            img.src = src
+          })))`,
+      )
+      expect(loads).toEqual(["loaded", "refused", "refused", "refused", "refused"])
+
+      // As main answers them: a 404 with no body.
+      const answers = await readFromMain(
+        app,
+        async ({ BrowserWindow }, asked) => {
+          const [appWindow] = BrowserWindow.getAllWindows()
+          if (!appWindow) throw new Error("the app has no window")
+          return Promise.all(
+            asked.map(async (url) => {
+              const res = await appWindow.webContents.session.fetch(url)
+              return [res.status, (await res.arrayBuffer()).byteLength]
+            }),
+          )
+        },
+        urls,
+      )
+      expect(answers).toEqual([
+        [200, PNG.length],
+        [404, 0],
+        [404, 0],
+        [404, 0],
+        [404, 0],
+      ])
+    })
   })
 
-  test("loads no image or media from anywhere but a runbook's assets", async ({ launch }) => {
-    const { app } = await launch()
-    const violations = await runAsPage(
-      app,
-      `new Promise((resolve) => {
-        const seen = []
-        document.addEventListener("securitypolicyviolation", (event) => {
-          seen.push([event.effectiveDirective, event.blockedURI])
-          if (seen.length === 3) resolve(seen.sort())
-        })
-        const remote = new Image()
-        remote.src = "https://example.invalid/pixel.png"
-        const inline = new Image()
-        inline.src = "data:image/png;base64,${PNG.toString("base64")}"
-        const audio = new Audio()
-        audio.src = "https://example.invalid/tone.wav"
-        setTimeout(() => resolve(seen.sort()), 5_000)
-      })`,
-    )
-    expect(violations).toEqual([
-      ["img-src", "data"],
-      ["img-src", "https://example.invalid/pixel.png"],
-      ["media-src", "https://example.invalid/tone.wav"],
-    ])
+  test.describe("logging each load the policy refuses", () => {
+    // Chromium logs each load the policy refuses, with its URL.
+    test.use({
+      consoleErrors: [
+        /'data:image\/png;base64,/,
+        /'https:\/\/example\.invalid\/pixel\.png'/,
+        /'https:\/\/example\.invalid\/tone\.wav'/,
+      ],
+    })
+
+    test("loads no image or media from anywhere but a runbook's assets", async ({ launch }) => {
+      const { app } = await launch()
+      const violations = await runAsPage(
+        app,
+        `new Promise((resolve) => {
+            const seen = []
+            document.addEventListener("securitypolicyviolation", (event) => {
+              seen.push([event.effectiveDirective, event.blockedURI])
+              if (seen.length === 3) resolve(seen.sort())
+            })
+            const remote = new Image()
+            remote.src = "https://example.invalid/pixel.png"
+            const inline = new Image()
+            inline.src = "data:image/png;base64,${PNG.toString("base64")}"
+            const audio = new Audio()
+            audio.src = "https://example.invalid/tone.wav"
+            setTimeout(() => resolve(seen.sort()), 5_000)
+          })`,
+      )
+      expect(violations).toEqual([
+        ["img-src", "data"],
+        ["img-src", "https://example.invalid/pixel.png"],
+        ["media-src", "https://example.invalid/tone.wav"],
+      ])
+    })
   })
 })

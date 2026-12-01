@@ -63,10 +63,8 @@ test.describe("consoleErrors, naming what the window logs", () => {
   })
 })
 
-test.describe("consoleErrors, naming nothing", () => {
-  test.use({ consoleErrors: [] })
-
-  test("fails on a console error the test doesn't name", async ({ launch }) => {
+test.describe("consoleErrors, unset", () => {
+  test("fails on a console error, which the test doesn't name", async ({ launch }) => {
     test.fail()
     const { page } = await launch()
     const logged = page.waitForEvent("console", (message) => message.type() === "error")
