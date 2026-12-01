@@ -158,6 +158,7 @@ function deferred<T>() {
 
 afterEach(() => {
   vi.clearAllMocks()
+  vi.useRealTimers()
 })
 
 describe("GitAuth in a session: recording sign-ins", () => {
@@ -791,6 +792,37 @@ describe("GitAuth: a sign-in detected from glab nears expiry", () => {
     )
   })
 
+  it("keeps the sign-in through a failed renewal and clears the warning once a retry works", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    const later = inMinutes(120)
+    let calls = 0
+    renderInSession(
+      {
+        ...glabDetected(inMinutes(3)),
+        "gitlab:refresh-cli-credential": () =>
+          ++calls === 1
+            ? {
+                outcome: "transient",
+                host: "gitlab.com",
+                error:
+                  "glab is signed in to gitlab.com, but Runbooks could not get a working token from it.",
+              }
+            : renewed(later),
+      },
+      <GitLabAuth id="git" />,
+    )
+
+    const notice = await screen.findByRole("alert")
+    expect(notice).toHaveTextContent("could not get a working token")
+    expect(publishedOutputs()).toMatchObject({ __AUTHENTICATED: "true" })
+
+    await act(() => vi.advanceTimersByTimeAsync(30_000))
+    await waitFor(() => expect(callsTo("gitlab:refresh-cli-credential")).toHaveLength(2))
+    await waitFor(() => expect(recorded().at(-1)).toMatchObject({ expiresAt: later }))
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument()
+    expect(screen.getByTestId("git")).toHaveClass("bg-success-muted")
+  })
+
   it("takes a fresher expiry that main reports after renewing on its own", async () => {
     renderInSession(glabDetected(inMinutes(60)), <GitLabAuth id="git" />)
     await screen.findByText(/Authenticated to GitLab/)
@@ -865,15 +897,18 @@ describe("GitAuth: a sign-in detected from glab nears expiry", () => {
     expect(await screen.findByText("These credentials have expired")).toBeInTheDocument()
   })
 
-  it("signs a resumed glab sign-in out when glab cannot renew it", async () => {
+  const GLAB_FAILED: Result<"gitlab:refresh-cli-credential"> = {
+    outcome: "failed",
+    host: "gitlab.com",
+    error: "glab could not renew your sign-in for gitlab.com.",
+  }
+
+  it("signs a resumed glab sign-in out when glab cannot renew it and GitLab refuses the session's copy", async () => {
     renderInSession(
       {
         "gitlab:enumerate-hosts": () => onlyGitLabHost("gitlab.com"),
-        "gitlab:refresh-cli-credential": () => ({
-          outcome: "failed",
-          host: "gitlab.com",
-          error: "glab could not renew your sign-in for gitlab.com.",
-        }),
+        "gitlab:refresh-cli-credential": () => GLAB_FAILED,
+        "gitlab:validate": () => ({ valid: false, status: 401, error: "401 Unauthorized" }),
       },
       <GitLabAuth id="git" />,
       SAVED_GLAB,
@@ -883,5 +918,72 @@ describe("GitAuth: a sign-in detected from glab nears expiry", () => {
       await screen.findByText("glab could not renew your sign-in for gitlab.com."),
     ).toBeInTheDocument()
     await waitFor(() => expect(publishedOutputs()).toEqual({ GIT_PROVIDER: "gitlab" }))
+  })
+
+  it("keeps a resumed glab sign-in while the session's copy still works", async () => {
+    const later = inMinutes(30)
+    renderInSession(
+      {
+        "gitlab:enumerate-hosts": () => onlyGitLabHost("gitlab.com"),
+        "gitlab:refresh-cli-credential": () => GLAB_FAILED,
+        "gitlab:validate": () => ({ valid: true, user: { login: "tanuki" }, expiresAt: later }),
+      },
+      <GitLabAuth id="git" />,
+      SAVED_GLAB,
+    )
+
+    await waitFor(() => expect(callsTo("gitlab:validate")).toHaveLength(1))
+    await waitFor(() => expect(recorded().at(-1)).toMatchObject({ expiresAt: later }))
+    expect(screen.getByTestId("git")).toHaveClass("bg-success-muted")
+    expect(screen.queryByText(/Authentication failed/)).not.toBeInTheDocument()
+    expect(publishedOutputs()).toMatchObject({ __AUTHENTICATED: "true" })
+  })
+
+  it("keeps a resumed glab sign-in when glab fails only for a while", async () => {
+    renderInSession(
+      {
+        "gitlab:enumerate-hosts": () => onlyGitLabHost("gitlab.com"),
+        "gitlab:refresh-cli-credential": () => ({
+          outcome: "transient",
+          host: "gitlab.com",
+          error:
+            "glab is signed in to gitlab.com, but Runbooks could not get a working token from it.",
+        }),
+      },
+      <GitLabAuth id="git" />,
+      SAVED_GLAB,
+    )
+
+    await waitFor(() => expect(callsTo("gitlab:refresh-cli-credential").length).toBeGreaterThan(0))
+    expect(await screen.findByText(/Authenticated to GitLab/)).toBeInTheDocument()
+    expect(screen.queryByText(/Authentication failed/)).not.toBeInTheDocument()
+    expect(publishedOutputs()).toMatchObject({ __AUTHENTICATED: "true" })
+    expect(callsTo("gitlab:validate")).toEqual([])
+  })
+
+  it("signs a resumed glab sign-in back in once glab can renew it again", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    let glabWorks = false
+    renderInSession(
+      {
+        ...glabDetected(inMinutes(120)),
+        "gitlab:refresh-cli-credential": () =>
+          glabWorks ? renewed(inMinutes(120), "unchanged") : GLAB_FAILED,
+        "gitlab:validate": () => ({ valid: false, status: 401, error: "401 Unauthorized" }),
+      },
+      <GitLabAuth id="git" />,
+      SAVED_GLAB,
+    )
+
+    expect(
+      await screen.findByText("glab could not renew your sign-in for gitlab.com."),
+    ).toBeInTheDocument()
+    await waitFor(() => expect(publishedOutputs()).toEqual({ GIT_PROVIDER: "gitlab" }))
+
+    glabWorks = true
+    await act(() => vi.advanceTimersByTimeAsync(30_000))
+    expect(await screen.findByText(/Authenticated to GitLab/)).toBeInTheDocument()
+    await waitFor(() => expect(publishedOutputs()).toMatchObject({ __AUTHENTICATED: "true" }))
+    expect(screen.queryByText(/Authentication failed/)).not.toBeInTheDocument()
   })
 })

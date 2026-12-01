@@ -75,6 +75,12 @@ const DETECTION_DISABLED_HINT = "This runbook doesn't use existing credentials â
 const cliRenewFailedMessage = (cliLabel: string, loginCmd: string) =>
   `${cliLabel} could not renew your sign-in. Run '${loginCmd}', then select Re-authenticate.`
 
+/**
+ * How long to wait before the nth retry (from 1) of a CLI renewal that left no
+ * usable credential: a flaky network or keyring usually recovers within minutes.
+ */
+const cliRenewRetryDelay = (n: number) => Math.min(30_000 * 2 ** (n - 1), 5 * 60_000)
+
 /** A CLI-detected OAuth sign-in that main can renew from the CLI's own token store. */
 function isCliRenewable(
   provider: ProviderConfig,
@@ -261,6 +267,12 @@ export function useGitAuth({
   const [cliRenewError, setCliRenewError] = useState<string | null>(null)
   const [cliRenewUnsupported, setCliRenewUnsupported] = useState(false)
   const lastCliRenewKeyRef = useRef<string | null>(null)
+  // Consecutive renewals that left no usable credential; each schedules a retry.
+  const [cliRenewFailures, setCliRenewFailures] = useState(0)
+  const [cliRenewRetryNonce, setCliRenewRetryNonce] = useState(0)
+  // Set when a restored CLI sign-in was signed out because the CLI could not
+  // renew it: the login to sign back in as once a renewal works again.
+  const [cliRecoveryLogin, setCliRecoveryLogin] = useState<string | null>(null)
   // While a restored CLI sign-in is re-checked, its saved expiry is not shown.
   const [restoreCheckPending, setRestoreCheckPending] = useState(
     () =>
@@ -1365,6 +1377,8 @@ export function useGitAuth({
     setSessionEnvWarning(null)
     setCliRenewError(null)
     setCliRenewUnsupported(false)
+    setCliRenewFailures(0)
+    setCliRecoveryLogin(null)
     setRestoreCheckPending(false)
     lastCliRenewKeyRef.current = null
   }, [stopOAuthPolling])
@@ -1600,6 +1614,7 @@ export function useGitAuth({
         setMissingScope(shouldWarnMissingScope(result.scopes))
       }
       setCliRenewError(null)
+      setCliRenewFailures(0)
       return true
     },
     [shouldWarnMissingScope],
@@ -1608,7 +1623,7 @@ export function useGitAuth({
   // The copy for a renewal that left no usable credential.
   const cliRenewFailure = useCallback(
     (result: CliRenewal): string => {
-      if (result?.outcome === "failed") return result.error
+      if (result?.outcome === "failed" || result?.outcome === "transient") return result.error
       if (result?.outcome === "unreachable") {
         return `Runbooks could not reach ${result.host} to renew your ${provider.cli.binary} sign-in. Check your connection, then select Re-authenticate.`
       }
@@ -1620,10 +1635,11 @@ export function useGitAuth({
   // Renew once the sign-in enters the expiry warning, and again once it has
   // expired: glab only refreshes a token that is due, so the first attempt
   // can find the same token, which then carries the sign-in to its expiry.
+  // A renewal that fails is retried with backoff and never signs the block out.
   useEffect(() => {
     if (!cliRenewable || restoreCheckPending) return
     if (expiry !== "expiring" && expiry !== "expired") return
-    const key = `${expiry}#${expiresAt}`
+    const key = `${expiry}#${expiresAt}#${cliRenewRetryNonce}`
     if (lastCliRenewKeyRef.current === key) return
     lastCliRenewKeyRef.current = key
     const runId = detectionRunRef.current
@@ -1638,18 +1654,63 @@ export function useGitAuth({
           setCliRenewUnsupported(true)
           return
         }
-        if (!applyCliRenewal(result, login)) setCliRenewError(cliRenewFailure(result))
+        if (applyCliRenewal(result, login)) return
+        setCliRenewError(cliRenewFailure(result))
+        setCliRenewFailures((n) => n + 1)
       })
   }, [
     cliRenewable,
     restoreCheckPending,
     expiry,
     expiresAt,
+    cliRenewRetryNonce,
     userInfo,
     requestCliRenewal,
     applyCliRenewal,
     cliRenewFailure,
   ])
+
+  useEffect(() => {
+    if (!cliRenewable || cliRenewFailures === 0) return
+    if (expiry !== "expiring" && expiry !== "expired") return
+    const timer = setTimeout(
+      () => setCliRenewRetryNonce((n) => n + 1),
+      cliRenewRetryDelay(cliRenewFailures),
+    )
+    return () => clearTimeout(timer)
+  }, [cliRenewable, cliRenewFailures, expiry])
+
+  // A sign-in signed out because the CLI could not renew it comes back by
+  // itself: renewal is retried with backoff, and once it works for the same
+  // user, detection runs again as the Reload button does.
+  useEffect(() => {
+    if (authStatus !== "failed" || cliRecoveryLogin === null) return
+    let attempt = 1
+    let timer: ReturnType<typeof setTimeout> | undefined
+    let cancelled = false
+    const tryRenew = () => {
+      void requestCliRenewal()
+        .catch(() => undefined)
+        .then((result) => {
+          if (cancelled) return
+          if (result === undefined || result.outcome === "not-glab") return
+          const renewed =
+            (result.outcome === "refreshed" || result.outcome === "unchanged") &&
+            result.user.login === cliRecoveryLogin
+          if (renewed) {
+            retryUnreachable()
+            return
+          }
+          attempt += 1
+          timer = setTimeout(tryRenew, cliRenewRetryDelay(attempt))
+        })
+    }
+    timer = setTimeout(tryRenew, cliRenewRetryDelay(attempt))
+    return () => {
+      cancelled = true
+      clearTimeout(timer)
+    }
+  }, [authStatus, cliRecoveryLogin, requestCliRenewal, retryUnreachable])
 
   // Main also renews on its own, before a git operation or API call that
   // would use a token about to expire, or after GitLab refused one.
@@ -1719,8 +1780,22 @@ export function useGitAuth({
           void validateSession()
           return
         }
-        if (result.outcome === "unreachable") return
-        if (!applyCliRenewal(result, login)) fail(cliRenewFailure(result))
+        // Left as it is: the expiry effect retries the renewal.
+        if (result.outcome === "unreachable" || result.outcome === "transient") return
+        if (applyCliRenewal(result, login)) return
+        // The session's copy is usable until it expires or GitLab refuses it.
+        const message = cliRenewFailure(result)
+        void validateToken(undefined, { useSessionToken: true }).then((check) => {
+          if (!current()) return
+          if (!check.valid && check.errorKind) return
+          if (check.valid && check.user?.login === login) {
+            if (check.expiresAt !== undefined) setExpiresAt(check.expiresAt)
+            setCliRenewError(message)
+            return
+          }
+          fail(message)
+          setCliRecoveryLogin(login)
+        })
       })
     // Runs once, for the sign-in the block mounted with.
     // eslint-disable-next-line react-hooks/exhaustive-deps
