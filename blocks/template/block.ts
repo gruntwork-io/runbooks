@@ -3,7 +3,9 @@
  * a Generate that renders the template's files with the form's values.
  *
  * - `path` names the template's folder. The engine reads and hashes every
- *   file in it when the runbook opens; the form is its `boilerplate.yml`,
+ *   file in it when the runbook opens, and in each folder in the runbook's
+ *   folder a dependency renders from (`dependencyFolders`), beside the
+ *   template's too, refused as `path` is; the form is its `boilerplate.yml`,
  *   or else its `boilerplate.yaml`, read by the shared boilerplate reader
  *   (`formSpec.ts`), as an Inputs block's `path` is. A folder with neither,
  *   or a malformed config, is a configuration error at `path`.
@@ -40,6 +42,7 @@ import {
 import type { FormSpec } from "@runbooks/blocks-core/form"
 import { templateVariables, withoutValues } from "@runbooks/blocks-core/template"
 import { boilerplateOptionsConfig } from "@runbooks/core/domain/boilerplate/boilerplateOptions"
+import { dependencyFolders } from "@runbooks/core/domain/boilerplate/dependencies"
 import {
   boilerplateFileIn,
   joinedPath,
@@ -94,29 +97,27 @@ const TemplateProps = Schema.Struct({
 export type TemplateProps = typeof TemplateProps.Type
 
 /**
- * Each file of the template's folder, by its path in the folder. The CLI
- * reads only a boilerplate.yml, so a folder whose config is a
- * boilerplate.yaml gives it under that name. The CLI takes only a list of
- * strings as an enum's options, and the form has checked each value against
- * the options already, so a config with options from an output or with
- * labels is given with options it takes (`boilerplateOptionsConfig`).
+ * Each file of the template's folder and of each dependency's
+ * (`dependencyFolders`), by its path in the runbook's folder, so a
+ * dependency's template-url leads where it does there. The CLI reads only a
+ * boilerplate.yml, so a template whose config is a boilerplate.yaml gives it
+ * under that name. The CLI takes only a list of strings as an enum's
+ * options, and the form has checked each value against the options already,
+ * so a config with options from an output or with labels is given with
+ * options it takes (`boilerplateOptionsConfig`).
  */
 function templateFiles(p: TemplateProps, files: RunbookTexts): ReadonlyMap<string, string> {
-  const prefix = `${p.path}/`
-  const inFolder = new Map(
-    Array.from(files)
-      .filter(([file]) => file.startsWith(prefix))
-      .map(([file, text]) => [file.slice(prefix.length), text]),
-  )
-  const yaml = inFolder.get("boilerplate.yaml")
-  if (yaml !== undefined && !inFolder.has("boilerplate.yml")) {
-    inFolder.delete("boilerplate.yaml")
-    inFolder.set("boilerplate.yml", yaml)
+  const all = new Map(files)
+  const yml = joinedPath(p.path, "boilerplate.yml")
+  const yaml = all.get(joinedPath(p.path, "boilerplate.yaml"))
+  if (yaml !== undefined && !all.has(yml)) {
+    all.delete(joinedPath(p.path, "boilerplate.yaml"))
+    all.set(yml, yaml)
   }
-  const config = inFolder.get("boilerplate.yml")
+  const config = all.get(yml)
   const taken = config === undefined ? undefined : boilerplateOptionsConfig(config)
-  if (taken !== undefined) inFolder.set("boilerplate.yml", taken)
-  return inFolder
+  if (taken !== undefined) all.set(yml, taken)
+  return all
 }
 
 /** The form the template's config gives, or why there is none. */
@@ -236,17 +237,23 @@ const render = (
     Effect.gen(function* () {
       const fs = yield* FileSystem
       const renderer = yield* BoilerplateRenderer
-      const template = yield* runFolder(fs, "runbooks-template-")
+      // The runbook's files the block named, each at its path there: its template's and its dependencies'.
+      const copy = yield* runFolder(fs, "runbooks-template-")
       const rendered = yield* runFolder(fs, "runbooks-rendered-")
       for (const [file, text] of templateFiles(p, input.files)) {
-        const at = joinedPath(template, file)
+        const at = joinedPath(copy, file)
         yield* Effect.andThen(
           fs.mkdir(parentOf(at), { recursive: true }),
           fs.writeFile(at, text),
         ).pipe(Effect.mapError(() => failed(`Runbooks could not copy the template's ${file}.`)))
       }
       yield* renderer
-        .renderTemplate(template, rendered, templateVariables(input.values, input.outputs))
+        .renderTemplate(
+          joinedPath(copy, p.path),
+          rendered,
+          templateVariables(input.values, input.outputs),
+          copy,
+        )
         .pipe(
           Effect.mapError((error) =>
             failed(
@@ -290,6 +297,7 @@ export const template = defineTask({
   children: { kind: "none" },
   references: { repository: "repository" },
   runbookFiles: (p) => [p.path],
+  runbookFilesFrom: (p, texts) => dependencyFolders(p.path, texts),
   // Today's app said "Template directory not found".
   runbookFileNoun: "template directory",
   provides: ["run", "values"],

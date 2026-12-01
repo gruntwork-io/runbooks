@@ -209,7 +209,7 @@ describe("runbooks test, on a runbook with a template", () => {
     )
     expect(out).toMatch(
       new RegExp(
-        `${RegExp.escape(`${failed("snippet")}open ${tmp}/`)}runbooks-template-\\w+/<redacted>: no such file or directory\\n`,
+        `${RegExp.escape(`${failed("snippet")}open ${tmp}/`)}runbooks-template-\\w+/templates/snippet/<redacted>: no such file or directory\\n`,
       ),
     )
     expect(out).toContain("Results: 0 passed, 3 failed")

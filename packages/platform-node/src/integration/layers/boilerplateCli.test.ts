@@ -111,6 +111,12 @@ async function render(
   variables: Record<string, unknown> = {},
   /** Runs before the render, with the temp folder and the output folder's path. */
   prepare?: (root: string, out: string) => void,
+  /**
+   * Whether the render is given a folder it may read that holds the
+   * template's, as the `<Template>` block gives its copy of the runbook's
+   * files: `read/` in the temp folder, with the template at `read/template`.
+   */
+  withReadRoot = false,
 ): Promise<Rendered> {
   if (!existsSync(BINARY))
     throw new Error(`${BINARY} is missing: run \`just fetch-boilerplate\` before these tests.`)
@@ -118,7 +124,8 @@ async function render(
   // from `{{ templateFolder }}` is local whatever the folder is called.
   const root = mkdtempSync(path.join(os.tmpdir(), "boilerplate.cli-"))
   roots.push(root)
-  const template = path.join(root, "template")
+  const read = withReadRoot ? path.join(root, "read") : root
+  const template = path.join(read, "template")
   for (const [file, text] of Object.entries(typeof files === "function" ? files(root) : files)) {
     mkdirSync(path.dirname(path.join(template, file)), { recursive: true })
     writeFileSync(path.join(template, file), text)
@@ -129,7 +136,7 @@ async function render(
     Effect.result(
       Effect.gen(function* () {
         const r = yield* BoilerplateRenderer
-        yield* r.renderTemplate(template, out, variables)
+        yield* r.renderTemplate(template, out, variables, withReadRoot ? read : undefined)
       }),
     ).pipe(Effect.provide(renderer)),
   )
@@ -607,6 +614,55 @@ describe("the cold render, against the vendored boilerplate CLI", () => {
       const { out, result } = await render(withDependency(outputFolder), { Folder: "x" })
       expect(Result.isSuccess(result)).toBe(true)
       expect(filesIn(out)).toEqual({ "a.txt": "a\n", [at]: "d\n" })
+    })
+
+    // The <Template> block gives the render its copy of the folders Runbooks
+    // read, each at its path in the runbook's folder: a dependency beside the
+    // template renders from there, and one outside it or not there doesn't.
+    describe("given the folder Runbooks read", () => {
+      it.each(["../dep", "{{ templateFolder }}/../dep", "parts/../../dep"])(
+        "renders %p, a dependency beside the template in it",
+        async (url) => {
+          const { out, result } = await render(besideIt(url), {}, undefined, true)
+          if (Result.isFailure(result)) throw new Error(result.failure.message)
+          expect(filesIn(out)).toEqual({ "a.txt": "a\n", "src/d.txt": "outside\n" })
+        },
+      )
+
+      it("refuses a dependency outside it, before rendering", async () => {
+        const { out, result } = await render(
+          { ...fromUrl("../../away"), "../../away/boilerplate.yml": "variables: []\n" },
+          {},
+          undefined,
+          true,
+        )
+        expect(filesIn(out)).toEqual({})
+        expect(Result.isFailure(result) ? result.failure.message : "rendered").toContain(
+          `renders "../../away", a folder outside the runbook's folder, which Runbooks didn't read`,
+        )
+      })
+
+      it("refuses a dependency that leaves it through a symbolic link in it", async () => {
+        const files = { ...fromUrl("../dep"), "../../away/boilerplate.yml": "variables: []\n" }
+        const { out, result } = await render(
+          files,
+          {},
+          (root) => symlinkSync(path.join(root, "away"), path.join(root, "read", "dep")),
+          true,
+        )
+        expect(filesIn(out)).toEqual({})
+        expect(Result.isFailure(result) ? result.failure.message : "rendered").toContain(
+          `renders "../dep", a folder outside the runbook's folder`,
+        )
+      })
+
+      it("refuses a dependency it doesn't hold, which Runbooks didn't read", async () => {
+        const { out, result } = await render(fromUrl("../missing"), {}, undefined, true)
+        expect(filesIn(out)).toEqual({})
+        expect(Result.isFailure(result) ? result.failure.message : "rendered").toContain(
+          `renders "../missing", a folder Runbooks didn't read`,
+        )
+      })
     })
   })
 

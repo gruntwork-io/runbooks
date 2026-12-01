@@ -1,0 +1,82 @@
+import { describe, expect, it } from "bun:test"
+import { dependencyFolders } from "./dependencies.ts"
+
+/** A config whose dependencies render from each of `urls`. */
+const dependingOn = (...urls: ReadonlyArray<string>) =>
+  [
+    "variables: []",
+    "dependencies:",
+    ...urls.flatMap((url, n) => [
+      `  - name: d${n}`,
+      `    template-url: "${url}"`,
+      `    output-folder: "./d${n}"`,
+    ]),
+  ].join("\n")
+
+const named = (template: string, texts: Record<string, string>) =>
+  dependencyFolders(template, new Map(Object.entries(texts))).map(String)
+
+describe("a template's dependency folders", () => {
+  it("are each relative template-url, or one from {{ templateFolder }}, joined to its config's folder", () => {
+    expect(
+      named("templates/unit", {
+        "templates/unit/boilerplate.yml": dependingOn(
+          "../src/python",
+          "{{ templateFolder }}/../src/node",
+          "{{templateFolder}}/../shared",
+        ),
+      }),
+    ).toEqual(["templates/src/python", "templates/src/node", "templates/shared"])
+  })
+
+  it("leave out one in the template's own folder, which is read already, and one in a folder named", () => {
+    expect(
+      named("templates/unit", {
+        "templates/unit/boilerplate.yml": dependingOn("./parts", "../src", "../src/inner"),
+      }),
+    ).toEqual(["templates/src"])
+  })
+
+  it("name nothing the render can't read as a local folder before it renders", () => {
+    expect(
+      named("templates/unit", {
+        "templates/unit/boilerplate.yml": dependingOn(
+          "{{ .Folder }}/x",
+          "../{{ .Name }}",
+          // A function with no `.` in it, which a folder name may hold.
+          "../{{ outputFolder }}",
+          "/srv/templates/x",
+          "git::https://example.com/r.git",
+          "github.com/o/r",
+          "../my.templates/x",
+        ),
+      }),
+    ).toEqual([])
+  })
+
+  it("name one that leaves the runbook's folder, so the engine refuses it", () => {
+    expect(
+      named("templates/unit", {
+        "templates/unit/boilerplate.yml": dependingOn("../../../outside"),
+      }),
+    ).toEqual(["../outside"])
+  })
+
+  it("follow a dependency's own once its config is read, one inside the template's folder too, each once", () => {
+    expect(
+      named("templates/unit", {
+        "templates/unit/boilerplate.yml": dependingOn("../src", "./parts"),
+        // Back to the template, and on to `common`.
+        "templates/src/boilerplate.yml": dependingOn("../unit", "../common"),
+        "templates/unit/parts/boilerplate.yml": dependingOn("../../common", "../../extra"),
+      }),
+    ).toEqual(["templates/src", "templates/common", "templates/extra"])
+  })
+
+  it("read a template's boilerplate.yaml when it has no boilerplate.yml, and name nothing from a config that isn't YAML", () => {
+    expect(
+      named("t", { "t/boilerplate.yaml": dependingOn("../shared"), "u/boilerplate.yml": ":" }),
+    ).toEqual(["shared"])
+    expect(named("u", { "u/boilerplate.yml": "dependencies: [\n" })).toEqual([])
+  })
+})

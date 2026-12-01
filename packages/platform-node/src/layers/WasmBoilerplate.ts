@@ -286,10 +286,11 @@ export const wasmBoilerplate = (cli: BoilerplateCli) =>
           templateDir: string,
           outputDir: string,
           variables: Record<string, unknown>,
+          readRoot?: string,
         ) =>
           Effect.gen(function* () {
             // Before anything is written: everything the CLI writes stays inside the output folder.
-            yield* checkWrites(fs, templateDir, outputDir, variables)
+            yield* checkWrites(fs, templateDir, outputDir, variables, readRoot)
             // Ensure output root exists so boilerplate doesn't trip on it.
             yield* fs.mkdir(outputDir, { recursive: true }).pipe(
               Effect.mapError(
