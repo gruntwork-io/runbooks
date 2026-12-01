@@ -11,7 +11,9 @@ import {
   GUARDED,
   type Importer,
   importersOf,
+  callIn,
   proofHolds,
+  proofRuns,
   realPickersOf,
   testCaseIn,
   verdictOf,
@@ -139,6 +141,47 @@ describe("the fakes gate's proofs", () => {
     ).toBe(false)
     expect(proofHolds(proof("is gone", "expect(on(true)).toBe(false)"), () => source)).toBe(false)
   })
+
+  it("don't hold when the assertion is only in a comment", () => {
+    const commented = source.replace("    expect(on(true))", "    // expect(on(true))")
+    expect(
+      proofHolds(proof("names the packaged case", "expect(on(true)).toBe(false)"), () => commented),
+    ).toBe(false)
+  })
+
+  it("run when the named test case is the one test that runs, and passes", () => {
+    const root = treeOf({
+      "package.json": "{}",
+      "pkg/package.json": "{}",
+      "pkg/src/guard.test.ts": [
+        'import { expect, it } from "bun:test"',
+        'it("is dev only", () => {',
+        "  expect(1 + 1).toBe(2)",
+        "})",
+        'it("is dev only, and fails", () => {',
+        "  expect(1 + 1).toBe(3)",
+        "})",
+        'it("is (dev) only?", () => {',
+        "  expect(true).toBe(true)",
+        "})",
+      ].join("\n"),
+    })
+    const runs = (test: string) =>
+      proofRuns(root, { file: "pkg/src/guard.test.ts", test, asserts: "expect" })
+    expect(runs("is dev only")).toBe(true)
+    expect(runs("is (dev) only?")).toBe(true)
+    expect(runs("is dev only, and fails")).toBe(false)
+    expect(runs("is gone")).toBe(false)
+  })
+})
+
+describe("the fakes gate's entry calls", () => {
+  it("are the text from the callee's name to the parenthesis that closes its call, and not a longer name's", () => {
+    const code = "window({ dev: isDev })\nmyEngine(1)\nengine({ dev: isDev, at: f(x) })\nengine(2)"
+    expect(callIn(code, "engine")).toBe("engine({ dev: isDev, at: f(x) })")
+    expect(callIn(code, "gone")).toBeUndefined()
+    expect(callIn("engine({ dev: f(x) ", "engine")).toBeUndefined()
+  })
 })
 
 describe("the fakes gate's verdict", () => {
@@ -150,6 +193,7 @@ describe("the fakes gate's verdict", () => {
   })
   const guard = {
     guard: "devOn",
+    entry: [{ file: "main.ts", call: "engine", passes: ["dev: isDev,"] }],
     proof: {
       file: "engine.test.ts",
       test: "is dev only",
@@ -157,15 +201,24 @@ describe("the fakes gate's verdict", () => {
     },
     why: "dev only",
   }
-  const tests: Readonly<Record<string, string>> = {
+  const texts: Readonly<Record<string, string>> = {
+    "main.ts": "engine({\n  dev: isDev,\n})",
+    "told.ts": "window({ dev: isDev, })\nengine({\n  // dev: isDev,\n  dev: false,\n})",
     "engine.test.ts": 'it("is dev only", () => {\n  expect(devOn(true)).toBe(false)\n})',
     "named.test.ts": 'it("is dev only", () => {\n  expect(devOn(false)).toBe(true)\n})',
+    "failing.test.ts": 'it("is dev only", () => {\n  expect(devOn(true)).toBe(false)\n})',
   }
 
   it("names an importer past no guard, an entry with no real provider, a computed import and each stale line", () => {
     const verdict = verdictOf(
       {
-        importers: [importer("cli.ts"), importer("engine.ts"), importer("named.ts")],
+        importers: [
+          importer("cli.ts"),
+          importer("engine.ts"),
+          importer("named.ts"),
+          importer("told.ts"),
+          importer("failing.ts"),
+        ],
         real: { "main.ts": ["picks.ts"], "cli.ts": [] },
         computed: { "wasm.ts": ["path"], "new.ts": ["where"] },
       },
@@ -173,15 +226,29 @@ describe("the fakes gate's verdict", () => {
         guarded: {
           "engine.ts": guard,
           "named.ts": { ...guard, proof: { ...guard.proof, file: "named.test.ts" } },
+          "told.ts": { ...guard, entry: [{ ...guard.entry[0]!, file: "told.ts" }] },
+          "failing.ts": { ...guard, proof: { ...guard.proof, file: "failing.test.ts" } },
           "gone.ts": guard,
         },
         computed: { "wasm.ts": "the wasm", "old.ts": "was here" },
       },
-      (file) => tests[file] ?? "",
+      (file) => texts[file] ?? "",
+      (proof) => proof.file !== "failing.test.ts",
     )
     expect({ ...verdict, unguarded: verdict.unguarded.map((found) => found.importer) }).toEqual({
       unguarded: ["cli.ts"],
-      staleGuards: ["named.ts", "gone.ts"],
+      staleGuards: [
+        {
+          file: "named.ts",
+          why: 'named.test.ts\'s "is dev only" no longer asserts `expect(devOn(true)).toBe(false)`',
+        },
+        { file: "told.ts", why: "told.ts's engine(…) no longer passes `dev: isDev,`" },
+        {
+          file: "failing.ts",
+          why: "failing.test.ts's \"is dev only\" doesn't run as one test that passes",
+        },
+        { file: "gone.ts", why: "no entry loads a fake through it" },
+      ],
       noReal: ["cli.ts"],
       computed: ["new.ts: import(where)"],
       staleComputed: ["old.ts"],
@@ -197,7 +264,7 @@ describe("the fakes in this tree", () => {
     expect(fakes).toContain("blocks/aws-auth/fake.ts")
   })
 
-  it("reach the app's main process only behind its dev mode, each guard's proof holding", () => {
+  it("reach the app's main process only behind its dev mode, each guard's entry and proof holding, and each proof running", () => {
     const app = importersOf(ROOT, "packages/app-main/src/main.ts", fakes)
     expect(app.length).toBeGreaterThan(0)
     const all = ENTRIES.flatMap((entry) => importersOf(ROOT, entry, fakes))
@@ -205,6 +272,7 @@ describe("the fakes in this tree", () => {
       { importers: all, real: {}, computed: {} },
       { guarded: GUARDED, computed: {} },
       textIn(ROOT),
+      (proof) => proofRuns(ROOT, proof),
     )
     expect(app.filter(({ importer }) => !Object.hasOwn(GUARDED, importer))).toEqual([])
     expect(verdict.staleGuards).toEqual([])
@@ -216,6 +284,7 @@ describe("the fakes in this tree", () => {
       { importers: [], real: {}, computed },
       { guarded: {}, computed: COMPUTED },
       textIn(ROOT),
+      () => true,
     )
     expect({ computed: verdict.computed, stale: verdict.staleComputed }).toEqual({
       computed: [],

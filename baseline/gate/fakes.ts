@@ -12,17 +12,21 @@
  *
  * - a file it loads imports a fake (`fakesIn`) itself, unless it is a fake
  *   or GUARDED names it, with the guard that keeps the fake out of a
- *   shipped run and the test case whose assertion proves it;
+ *   shipped run, what the entry passes the guard to decide from, and the
+ *   test case whose assertion proves it;
  * - no file it loads, but the fakes, picks the real providers (`REAL`);
  * - a file it loads has an `import()` of a module chosen at run time,
  *   which the graph can't follow, unless COMPUTED names it with what it
  *   loads (the lint no-computed-import already refuses a template
  *   literal in every package, and any computed one in the core and the
  *   blocks);
- * - GUARDED or COMPUTED names a file no entry loads as it says, or a
- *   proof whose test case no longer asserts it.
+ * - GUARDED or COMPUTED names a file no entry loads as it says; or a
+ *   guard's entry no longer passes what it says, outside a comment; or
+ *   its proof's test case no longer asserts it outside a comment, or
+ *   doesn't run as exactly one test that passes (`bun test -t`).
  */
-import { readFileSync } from "node:fs"
+import { spawnSync } from "node:child_process"
+import { existsSync, readFileSync } from "node:fs"
 import path from "node:path"
 import { importGraph, readsAsCode } from "../../scripts/import-graph.ts"
 
@@ -51,9 +55,26 @@ export interface Proof {
   readonly asserts: string
 }
 
-/** A file that imports a fake and picks it only behind `guard`, which `proof` shows. */
+/**
+ * What an entry passes a guard to decide from, by its text: a mutant of
+ * it (a packaged app told it isn't) passes every test, since no test
+ * runs an entry, so the gate holds the entry to it. With `call`, each of
+ * `passes` is looked for in the entry's first call to it, from `call(`
+ * to its closing parenthesis: the same text may be passed elsewhere.
+ */
+export interface EntryPasses {
+  readonly file: string
+  readonly call?: string
+  readonly passes: ReadonlyArray<string>
+}
+
+/**
+ * A file that imports a fake and picks it only behind `guard`, deciding
+ * from what `entry` passes it, which `proof` shows.
+ */
 export interface Guard {
   readonly guard: string
+  readonly entry: ReadonlyArray<EntryPasses>
   readonly proof: Proof
   readonly why: string
 }
@@ -61,19 +82,37 @@ export interface Guard {
 export const GUARDED: Readonly<Record<string, Guard>> = {
   "packages/app-main/src/engine.ts": {
     guard: "fakeCredentialsOn",
+    entry: [
+      {
+        file: "packages/app-main/src/main.ts",
+        call: "appEngine",
+        passes: ["packaged: app.isPackaged,"],
+      },
+    ],
     proof: {
       file: "packages/app-main/src/engine.test.ts",
-      test: "signs credential blocks in against the fakes only unpackaged, when RUNBOOKS_FAKE_CREDENTIALS=1 asks",
-      asserts: "expect(fakeCredentialsOn(true, on)).toBe(false)",
+      test: "finds the fake's login for a credential block in dev mode, and a packaged app asked for the fakes signs it in through its plugin",
+      asserts: "expect(await stateOf({ packaged: true })).toMatchObject({",
     },
     why: "the dev mode (#733): only an app that is not packaged, with RUNBOOKS_FAKE_CREDENTIALS=1",
   },
   "packages/cli/src/credentialProviders.ts": {
     guard: "fakeCredentialsOn",
+    entry: [
+      {
+        file: "packages/cli/src/main.ts",
+        passes: ["const RUNBOOKS: Runbooks = { execPath: process.execPath, main: Bun.main }"],
+      },
+      {
+        file: "packages/cli/src/main.ts",
+        call: "cliCredentialProviders",
+        passes: ["runbooks: RUNBOOKS,"],
+      },
+    ],
     proof: {
       file: "packages/cli/src/credentialProviders.test.ts",
-      test: "are the fakes only from source, when RUNBOOKS_FAKE_CREDENTIALS=1 asks",
-      asserts: "expect(fakeCredentialsOn(true, ON)).toBe(false)",
+      test: "are the plugins for a compiled runbooks asked for the fakes, one named bun too: it runs the aws plugin from its bin folder, pinned by the lock",
+      asserts: "expect(await describeAws(providersOf(runbooks)[command])).toMatchObject({",
     },
     why: "as the app's dev mode: only a runbooks run from source by Bun, not compiled, with RUNBOOKS_FAKE_CREDENTIALS=1, for the tests whose runbooks sign in with the fakes' logins",
   },
@@ -192,15 +231,87 @@ export function testCaseIn(source: string, name: string): string | undefined {
   return end < 0 ? rest : rest.slice(0, end)
 }
 
-/** Whether the proof's test case is in its file and asserts what it says. */
+/** `source` without its comment lines: a line that starts `//`, `/*` or `*`. */
+export const codeOf = (source: string): string =>
+  source
+    .split("\n")
+    .filter((line) => !/^\s*(?:\/\/|\/\*|\*)/u.test(line))
+    .join("\n")
+
+/** Whether the proof's test case is in its file and asserts what it says, outside a comment. */
 export const proofHolds = (proof: Proof, textOf: (file: string) => string): boolean =>
-  testCaseIn(textOf(proof.file), proof.test)?.includes(proof.asserts) === true
+  testCaseIn(codeOf(textOf(proof.file)), proof.test)?.includes(proof.asserts) === true
+
+/**
+ * The text of `code`'s first call to `callee`, from `callee(` to the
+ * parenthesis that closes it, or undefined with no such call. It counts
+ * parentheses, strings and all.
+ */
+export function callIn(code: string, callee: string): string | undefined {
+  const start = code.search(new RegExp(`(?<![\\w.$])${callee}\\(`, "u"))
+  if (start < 0) return undefined
+  let depth = 0
+  for (let at = code.indexOf("(", start); at < code.length; at++) {
+    if (code[at] === "(") depth++
+    else if (code[at] === ")" && --depth === 0) return code.slice(start, at + 1)
+  }
+  return undefined
+}
+
+/** What `entry` lacks of what it says it passes: the texts missing from its file, or its call. */
+function missingFrom(entry: EntryPasses, textOf: (file: string) => string): ReadonlyArray<string> {
+  const code = codeOf(textOf(entry.file))
+  const scope = entry.call === undefined ? code : (callIn(code, entry.call) ?? "")
+  return entry.passes.filter((text) => !scope.includes(text))
+}
+
+/** Why a GUARDED file's guard no longer stands, or undefined while it does. */
+export function staleness(
+  guard: Guard,
+  loaded: boolean,
+  textOf: (file: string) => string,
+  ran: (proof: Proof) => boolean,
+): string | undefined {
+  if (!loaded) return "no entry loads a fake through it"
+  for (const entry of guard.entry) {
+    const missing = missingFrom(entry, textOf)
+    if (missing.length > 0)
+      return `${entry.file}${entry.call === undefined ? "" : `'s ${entry.call}(…)`} no longer passes ${missing.map((text) => `\`${text}\``).join(", ")}`
+  }
+  if (!proofHolds(guard.proof, textOf))
+    return `${guard.proof.file}'s "${guard.proof.test}" no longer asserts \`${guard.proof.asserts}\``
+  if (!ran(guard.proof))
+    return `${guard.proof.file}'s "${guard.proof.test}" doesn't run as one test that passes`
+  return undefined
+}
+
+/**
+ * Whether the proof's test case runs as exactly one test, which passes:
+ * `bun test <file> -t <its name>`, from the package the file is in, with
+ * no failure and no error between tests.
+ */
+export function proofRuns(root: string, proof: Proof): boolean {
+  const file = path.join(root, proof.file)
+  let cwd = path.dirname(file)
+  while (cwd.startsWith(root) && cwd !== root && !existsSync(path.join(cwd, "package.json")))
+    cwd = path.dirname(cwd)
+  const name = `${proof.test.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&")}$`
+  const run = spawnSync(process.execPath, ["test", file, "-t", name], { cwd, encoding: "utf8" })
+  const out = `${run.stdout}${run.stderr}`
+  return (
+    run.status === 0 &&
+    /^\s*1 pass$/mu.test(out) &&
+    /^\s*0 fail$/mu.test(out) &&
+    !/^\s*\d+ errors?$/mu.test(out) &&
+    /\bRan 1 test\b/u.test(out)
+  )
+}
 
 /** What the gate finds, over every entry. */
 export interface Verdict {
   readonly unguarded: ReadonlyArray<Importer>
-  /** GUARDED files no entry loads a fake through, or whose proof no longer holds. */
-  readonly staleGuards: ReadonlyArray<string>
+  /** GUARDED files whose guard no longer stands, and why (`staleness`). */
+  readonly staleGuards: ReadonlyArray<{ readonly file: string; readonly why: string }>
   /** Entries that pick no real provider. */
   readonly noReal: ReadonlyArray<string>
   /** Computed `import()`s COMPUTED does not name, as "file: argument". */
@@ -220,15 +331,15 @@ export function verdictOf(
     readonly computed: Readonly<Record<string, string>>
   },
   textOf: (file: string) => string,
+  ran: (proof: Proof) => boolean,
 ): Verdict {
   return {
     unguarded: found.importers.filter(({ importer }) => !Object.hasOwn(allowed.guarded, importer)),
-    staleGuards: Object.entries(allowed.guarded)
-      .filter(
-        ([file, { proof }]) =>
-          !found.importers.some(({ importer }) => importer === file) || !proofHolds(proof, textOf),
-      )
-      .map(([file]) => file),
+    staleGuards: Object.entries(allowed.guarded).flatMap(([file, guard]) => {
+      const loaded = found.importers.some(({ importer }) => importer === file)
+      const why = staleness(guard, loaded, textOf, ran)
+      return why === undefined ? [] : [{ file, why }]
+    }),
     noReal: Object.entries(found.real)
       .filter(([, pickers]) => pickers.length === 0)
       .map(([entry]) => entry),
@@ -252,13 +363,15 @@ function main(): number {
     real: Object.fromEntries(ENTRIES.map((entry) => [entry, realPickersOf(ROOT, entry, fakes)])),
     computed: Object.assign({}, ...ENTRIES.map((entry) => computedIn(ROOT, entry))),
   }
-  const verdict = verdictOf(found, { guarded: GUARDED, computed: COMPUTED }, textOf)
+  const verdict = verdictOf(found, { guarded: GUARDED, computed: COMPUTED }, textOf, (proof) =>
+    proofRuns(ROOT, proof),
+  )
   for (const importer of found.importers) {
     const guard = GUARDED[importer.importer]
     console.log(
       guard === undefined
         ? `UNGUARDED ${importer.entry} loads ${importer.fakes.join(", ")} through ${chainOf(importer)}`
-        : `GUARDED ${importer.entry} loads ${importer.fakes.join(", ")} through ${chainOf(importer)}, behind ${guard.guard}: ${guard.why} (${guard.proof.file}: ${guard.proof.asserts})`,
+        : `GUARDED ${importer.entry} loads ${importer.fakes.join(", ")} through ${chainOf(importer)}, behind ${guard.guard}: ${guard.why} (${guard.entry.map((entry) => `${entry.file}${entry.call === undefined ? "" : `'s ${entry.call}(…)`} passes ${entry.passes.map((text) => `\`${text}\``).join(", ")}`).join("; ")}; ${guard.proof.file}: "${guard.proof.test}")`,
     )
   }
   for (const [entry, pickers] of Object.entries(found.real))
@@ -269,10 +382,7 @@ function main(): number {
     )
   for (const line of verdict.computed)
     console.log(`COMPUTED IMPORT ${line}: the import graph can't follow it`)
-  for (const file of verdict.staleGuards)
-    console.log(
-      `STALE GUARD ${file}: no entry loads a fake through it, or its proof no longer holds`,
-    )
+  for (const { file, why } of verdict.staleGuards) console.log(`STALE GUARD ${file}: ${why}`)
   for (const file of verdict.staleComputed)
     console.log(`STALE COMPUTED ${file}: no entry loads it with a computed import()`)
   const failures =

@@ -24,17 +24,20 @@ import {
   cliCredentialProviders,
   FAKE_CREDENTIALS,
   fakeCredentialsOn,
-  isCompiled,
   vendoredPlugins,
 } from "./credentialProviders.ts"
+import type { Runbooks } from "./runbooksBinary.ts"
 import { vendoredBoilerplate, vendoredWasm } from "./vendoredBoilerplate.ts"
 
 const env: Record<string, string> = {}
 for (const [name, value] of Object.entries(process.env)) if (value !== undefined) env[name] = value
 
+/** This `runbooks`: whether it is compiled, and so where its plugins are and whether it may use the fakes. */
+const RUNBOOKS: Runbooks = { execPath: process.execPath, main: Bun.main }
+
 /** The vendored boilerplate CLI: beside a compiled `runbooks`, or this repository's. */
 const BOILERPLATE = vendoredBoilerplate(
-  process.execPath,
+  RUNBOOKS,
   process.platform,
   path.resolve(import.meta.dir, "../../.."),
 )
@@ -45,9 +48,8 @@ const BOILERPLATE = vendoredBoilerplate(
  */
 const HOST_CLIENTS = Layer.mergeAll(GitHubHttpClientLive, GitLabHttpClientLive)
 
-/** Whether credential blocks sign in against the fakes: never in a compiled `runbooks`. */
-const FAKE = fakeCredentialsOn(isCompiled(process.execPath), env)
-if (FAKE)
+// cliCredentialProviders decides it from RUNBOOKS; this only says so.
+if (fakeCredentialsOn(RUNBOOKS, env))
   writeSync(
     2,
     `${FAKE_CREDENTIALS}=1: credential blocks sign in against the fake providers, not AWS or any other.\n`,
@@ -59,8 +61,9 @@ if (FAKE)
  * (`credentialProviders.ts`).
  */
 const PROVIDERS = cliCredentialProviders({
-  fakeCredentials: FAKE,
-  plugins: vendoredPlugins(process.execPath, path.resolve(import.meta.dir, "../../..")),
+  runbooks: RUNBOOKS,
+  environment: env,
+  plugins: vendoredPlugins(RUNBOOKS, path.resolve(import.meta.dir, "../../..")),
   runDir: tmpdir(),
   caller: `runbooks/${appVersion()}`,
   host: { platform: process.platform, arch: process.arch },
@@ -78,7 +81,7 @@ const CREDENTIAL_PROVIDERS = {
  * would need it as an entry point of its own.
  */
 const BOILERPLATE_WASM = vendoredWasm(
-  process.execPath,
+  RUNBOOKS,
   path.resolve(import.meta.dir, "../../.."),
   path.resolve(import.meta.dir, "../../platform-node/src/layers/wasmWorker.ts"),
 )

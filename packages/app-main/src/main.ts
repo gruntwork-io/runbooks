@@ -286,9 +286,8 @@ const processEnvironment: Record<string, string> = {}
 for (const [name, value] of Object.entries(process.env))
   if (value !== undefined) processEnvironment[name] = value
 
-/** The dev mode's fake credential providers: never in a packaged app. */
-const fakeCredentials = fakeCredentialsOn(app.isPackaged, processEnvironment)
-if (fakeCredentials)
+// appEngine decides it from `packaged`; this only says so.
+if (fakeCredentialsOn(app.isPackaged, processEnvironment))
   console.warn(
     `${FAKE_CREDENTIALS}=1: credential blocks sign in against the fake providers, not AWS or any other.`,
   )
@@ -501,7 +500,7 @@ if (firstInstance)
                   ),
                   // What the Custom CA Certificate dialog shows: what main trusts.
                   customCa: trust.changes,
-                  fakeCredentials,
+                  packaged: app.isPackaged,
                   plugins: appPlugins(RESOURCES, app.isPackaged),
                   boilerplate: BOILERPLATE.cli,
                   boilerplateWasm: BOILERPLATE.wasm,

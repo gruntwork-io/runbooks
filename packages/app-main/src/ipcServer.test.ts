@@ -147,7 +147,7 @@ const withServer = <A>(use: (seen: Seen) => Effect.Effect<A, unknown, Scope.Scop
               userData: path.join(folder, "user data"),
               legacySettings: path.join(folder, "user data"),
               appVersion: "0.31.0",
-              fakeCredentials: false,
+              packaged: true,
               plugins: {
                 binDir: "/app/resources/bin",
                 lockFile: "/app/resources/plugins.lock",
@@ -606,7 +606,7 @@ const launchEngine = (launchRunbook?: Layer.Layer<Rpc.Handler<"LaunchRunbook">>)
       userData: path.join(folder, "user data"),
       legacySettings: path.join(folder, "user data"),
       appVersion: "0.31.0",
-      fakeCredentials: false,
+      packaged: true,
       plugins: {
         binDir: "/app/resources/bin",
         lockFile: "/app/resources/plugins.lock",
