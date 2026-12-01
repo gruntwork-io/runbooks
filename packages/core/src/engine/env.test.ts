@@ -6,7 +6,7 @@
  * script environment allowlist, by name.
  */
 import { describe, expect, it } from "bun:test"
-import { Effect, Layer, Option, Redacted, Result, Schema } from "effect"
+import { Deferred, Effect, Layer, Option, Redacted, Result, Schema } from "effect"
 import { BlockId, CredentialError, defineChooser } from "@runbooks/blocks-core/contract"
 import type { BlockStatus } from "@runbooks/blocks-core/status"
 import type { CredentialEnv, CredentialValue } from "../credential/provider.ts"
@@ -108,7 +108,10 @@ describe("the live environment over the base", () => {
         file: RUNBOOK,
         workingFolders: "/work",
         processEnvironment: { PATH: "/usr/bin:/bin", SSL_CERT_FILE: "/etc/corp.pem" },
-        liveEnvironment: Effect.sync(() => ({ SSL_CERT_FILE: bundle ?? "/etc/corp.pem" })),
+        liveEnvironment: {
+          now: Effect.sync(() => ({ SSL_CERT_FILE: bundle ?? "/etc/corp.pem" })),
+          freshPath: Effect.succeedNone,
+        },
         fileSystem: makeTestFileSystem({
           [RUNBOOK]: '<Run id="a" command="a" />\n\n<Run id="b" command="b" />',
         }),
@@ -126,6 +129,113 @@ describe("the live environment over the base", () => {
       { PATH: "/usr/bin:/bin", SSL_CERT_FILE: "/etc/corp.pem" },
       { PATH: "/usr/bin:/bin", SSL_CERT_FILE: "/data/custom-ca-bundle.pem" },
     ])
+  })
+})
+
+describe("PATH read again for a run (TaskBlock.freshPath)", () => {
+  const ENVIRONMENT = { PATH: "/usr/bin:/bin" }
+  const TWO = '<Fresh id="f" command="f" />\n\n<Run id="r" command="r" />'
+
+  /**
+   * An entry point whose read of PATH adds /opt/new, once `released` lets
+   * it end, and gives `notRead`. `asked` says each time a run asks.
+   */
+  const entryPoint = (notRead: Option.Option<{ readonly message: string }>) => {
+    let path = ENVIRONMENT.PATH
+    let asks = 0
+    const asked = Deferred.makeUnsafe<void>()
+    const released = Deferred.makeUnsafe<void>()
+    return {
+      asks: () => asks,
+      asked,
+      released,
+      liveEnvironment: {
+        now: Effect.sync(() => ({ PATH: path })),
+        freshPath: Effect.gen(function* () {
+          asks++
+          yield* Deferred.succeed(asked, undefined)
+          yield* Deferred.await(released)
+          if (Option.isNone(notRead)) path = `${ENVIRONMENT.PATH}:/opt/new`
+          return notRead
+        }),
+      },
+    }
+  }
+
+  const session = <A>(live: ReturnType<typeof entryPoint> | undefined, use: UseEnvSession<A>) =>
+    withEnvSession(
+      {
+        file: RUNBOOK,
+        workingFolders: "/work",
+        processEnvironment: ENVIRONMENT,
+        ...(live === undefined ? {} : { liveEnvironment: live.liveEnvironment }),
+        fileSystem: makeTestFileSystem({ [RUNBOOK]: TWO }),
+        spawner: makeRecordingSpawner(() => ({ lines: [], exitCode: 0 })).layer,
+      },
+      use,
+    )
+
+  it("waits for the entry point's read before the run starts, which then has the folders it added; a block that doesn't ask waits for none", async () => {
+    const live = entryPoint(Option.none())
+    const seen = await session(live, (rb) =>
+      Effect.gen(function* () {
+        yield* rb.start("f")
+        yield* Deferred.await(live.asked)
+        // Running, and waiting on the read: the block's own run hasn't started.
+        const waiting = { status: yield* rb.status("f"), started: rb.inputOf("f") !== undefined }
+        yield* Deferred.succeed(live.released, undefined)
+        const ended = yield* rb.wait("f")
+        expect(yield* rb.run("r")).toEqual(done)
+        return { waiting, ended, fresh: rb.inputOf("f"), other: rb.inputOf("r") }
+      }),
+    )
+    expect(seen.waiting).toEqual({ status: { _tag: "Running" }, started: false })
+    expect(seen.ended).toEqual(done)
+    expect(Redacted.value(seen.fresh!.env["PATH"]!)).toBe("/usr/bin:/bin:/opt/new")
+    expect(seen.fresh!.pathNotRead).toEqual(Option.none())
+    // The Run after it gets the read's PATH too, but asked for none.
+    expect(live.asks()).toBe(1)
+    expect(Redacted.value(seen.other!.env["PATH"]!)).toBe("/usr/bin:/bin:/opt/new")
+    expect(seen.other!.pathNotRead).toEqual(Option.none())
+  })
+
+  it("runs with the PATH from before when the read fails, and tells the run why", async () => {
+    const why = { message: "Runbooks couldn't read PATH again from your login shell: zsh exited." }
+    const live = entryPoint(Option.some(why))
+    const fresh = await session(live, (rb) =>
+      Effect.gen(function* () {
+        yield* Deferred.succeed(live.released, undefined)
+        expect(yield* rb.run("f")).toEqual(done)
+        return rb.inputOf("f")
+      }),
+    )
+    expect(Redacted.value(fresh!.env["PATH"]!)).toBe("/usr/bin:/bin")
+    expect(fresh!.pathNotRead).toEqual(Option.some(why))
+  })
+
+  it("stops while it waits for the read when the person stops it, as a run does, and its own run never starts", async () => {
+    const live = entryPoint(Option.none())
+    const seen = await session(live, (rb) =>
+      Effect.gen(function* () {
+        yield* rb.start("f")
+        yield* Deferred.await(live.asked)
+        const stopped = yield* rb.stop("f")
+        return { stopped, started: rb.inputOf("f") !== undefined }
+      }),
+    )
+    expect(seen.stopped).toMatchObject({ _tag: "Failed", error: { _tag: "TaskCancelled" } })
+    expect(seen.started).toBe(false)
+  })
+
+  it("runs at once with the PATH it has where the entry point reads none, as the CLI's", async () => {
+    const fresh = await session(undefined, (rb) =>
+      Effect.gen(function* () {
+        expect(yield* rb.run("f")).toEqual(done)
+        return rb.inputOf("f")
+      }),
+    )
+    expect(Redacted.value(fresh!.env["PATH"]!)).toBe("/usr/bin:/bin")
+    expect(fresh!.pathNotRead).toEqual(Option.none())
   })
 })
 

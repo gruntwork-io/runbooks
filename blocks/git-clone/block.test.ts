@@ -1167,6 +1167,7 @@ describe("the token a clone sends", () => {
       values: new Map([["gitUrl", Redacted.make<FieldValue>(url)]]),
       outputs: new Map(),
       files: new Map(),
+      pathNotRead: Option.none(),
     }
     return Effect.runPromise(
       Stream.runCollect(runGitClone(input)).pipe(

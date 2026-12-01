@@ -35,7 +35,7 @@
  * host and running neither CLI.
  */
 import path from "node:path"
-import { type Effect, Layer, type Stream } from "effect"
+import { Layer, type Stream } from "effect"
 import * as registry from "@runbooks/blocks"
 import * as fakeScripts from "@runbooks/blocks/fakes"
 import { fakeCredentialProviders } from "@runbooks/core/credential/fake"
@@ -48,7 +48,7 @@ import {
   faceValueGitCredentialProvider,
   gitCredentialProvider,
 } from "@runbooks/core/domain/gitAuth/live"
-import { serveEngine } from "@runbooks/core/handlers"
+import { type LiveEnvironment, serveEngine } from "@runbooks/core/handlers"
 import type { CustomCaView, EngineServed } from "@runbooks/core/protocol"
 import type { FileSystem } from "@runbooks/core/services/FileSystem"
 import type { GitHubClient } from "@runbooks/core/services/GitHubClient"
@@ -92,8 +92,11 @@ export interface AppEngineOptions {
   readonly appVersion: string
   /** The app's process environment, read at the entry point. */
   readonly processEnvironment: Readonly<Record<string, string>>
-  /** What main sets over it later, read as each run starts (`EngineOptions.liveEnvironment`). */
-  readonly liveEnvironment?: Effect.Effect<Readonly<Record<string, string | undefined>>>
+  /**
+   * What main sets over it later, read as each run starts, and its reads of
+   * PATH for the runs that ask for one (`LiveEnvironment`).
+   */
+  readonly liveEnvironment?: LiveEnvironment
   /**
    * The custom CA main trusts, then each change of it, which `GetCustomCa`
    * waits on and answers (`TrustedCustomCa`): main's trust's `changes`.
