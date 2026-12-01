@@ -176,7 +176,8 @@ steps:
 | `fail` | Block failed: its script exited with a code other than 0 or 2, or a form refused its values. |
 | `warn` | Block completed with warning (exit code 2). |
 | `blocked` | Block is blocked: a block its `dependsOn` or `envFrom` names, or whose outputs it reads, hasn't finished with a success or a warning, or a sign-in block it names was skipped. The block doesn't run. |
-| `skip` | Don't run this block. On a sign-in block, such as an `<AwsAuth>` in a test that has no AWS credentials, the step still looks for a login, and passes only when it finds none: see [Testing sign-in blocks](#testing-sign-in-blocks). [Pull request blocks](#testing-pull-request-blocks) can only be tested with `skip` or `blocked`. |
+| `ready` | Only for a [pull request block](#testing-pull-request-blocks), which never runs in a test: the block would run now. The step reads the block and doesn't run it. When the block isn't ready, the step fails and says what the block waits for. |
+| `skip` | Don't run this block. On a sign-in block, such as an `<AwsAuth>` in a test that has no AWS credentials, the step still looks for a login, and passes only when it finds none: see [Testing sign-in blocks](#testing-sign-in-blocks). [Pull request blocks](#testing-pull-request-blocks) can only be tested with `ready`, `blocked` or `skip`. |
 | `hidden` | Block is hidden by its [`showWhenBlock`](/authoring/blocks/showwhen/#show-a-block-after-another-ones-result): the block it names hasn't run, or its latest run didn't end with the status the prop gives. Or it is inside a [`<ShowWhen>`](/authoring/blocks/showwhen/) whose condition doesn't hold for the outputs so far. The block doesn't run. |
 | `config_error` | Block has a configuration error, such as a missing prop. |
 
@@ -468,17 +469,33 @@ A clone sends a token only when it has one: from the sign-in block its `gitAuthI
 
 ## Testing pull request blocks
 
-`<GitPullRequest>`, `<GitHubPullRequest>`, and `<GitLabMergeRequest>` blocks never run in tests, since they would push a branch and open a real pull request. A step that names one must use `expect: skip`, or `expect: blocked`, which checks that the block waits, such as for a sign-in block that found no login, without running it: any other is an error at its line in `runbook_test.yml`. A test with no `steps` expects them to skip.
+`<GitPullRequest>`, `<GitHubPullRequest>`, and `<GitLabMergeRequest>` blocks never run in tests, since they would push a branch and open a real pull request. A step that names one reads the block without running it, and must use one of these, or it is an error at its line in `runbook_test.yml`:
+
+- `expect: ready` checks that the block would run now: the sign-in block it names has signed in, each block it waits for has finished, such as the clone its `repository` names and the blocks in its `dependsOn`, and each value it reads and each field of its own form is filled. When the block isn't ready, the step fails and names what it waits for: `create-pr: Expected ready, got blocked: Waiting for clone_repo`.
+- `expect: blocked` checks that the block waits, such as for a sign-in block that found no login.
+- `expect: skip` checks nothing.
+
+A test with no `steps` expects them to skip.
 
 ```yaml
 # runbook_test.yml
 tests:
-  - name: skip-without-credentials
+  - name: without-credentials
     steps:
       - block: gh-auth
         expect: skip
-      - block: create-pr   # gitAuthId="gh-auth"
+      - block: create-pr    # gitAuthId="gh-auth"
         expect: blocked
+  - name: with-a-token
+    env:
+      GITHUB_TOKEN: fake-token
+    steps:
+      - block: gh-auth
+        expect: success
+      - block: clone-repo   # create-pr's repository
+        expect: success
+      - block: create-pr
+        expect: ready
 ```
 
 ## Testing Finish blocks

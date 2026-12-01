@@ -74,7 +74,7 @@ describe("runbooks test, on a runbook that opens a pull request", () => {
       ),
     )
     expect(out).toContain(
-      "declares push, so a test never runs it: say expect: skip, or expect: blocked",
+      'tests[0].steps[0].expect: <GitPullRequest> "pr" declares push, so a test never runs it: say expect: ready',
     )
     expect(code).not.toBe(0)
   })

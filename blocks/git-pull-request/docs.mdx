@@ -188,7 +188,7 @@ In [instruction mode](/intro/instruction-mode/), the block shows the command to 
 
 ## Testing
 
-A `<GitPullRequest>` pushes, so a [runbook test](/authoring/testing/) never runs it: give its step `expect: skip`, or `expect: blocked` to check that it waits, such as for its `gitAuthId` block when that block finds no login. Any other expectation is an error in the test file.
+A `<GitPullRequest>` pushes, so a [runbook test](/authoring/testing/) never runs it. Give its step `expect: ready` to check that it would run: its `gitAuthId` block has signed in, its `repository` and the blocks it waits for have finished, and its fields are filled. Give it `expect: blocked` to check that it waits, such as for its `gitAuthId` block when that block finds no login, or `expect: skip`. Any other expectation is an error in the test file.
 
 ## What changed
 

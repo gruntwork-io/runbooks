@@ -72,7 +72,7 @@ interface KindRules {
  * - Only a task can warn, or be hidden: by its `showWhenBlock`, or by a
  *   block it is written inside, as ShowWhen. A hidden one does not run.
  * - A credential can wait on a block it reads outputs from, so it can be blocked.
- * - An external block never runs: it skips, or is blocked, and says so.
+ * - An external block never runs: it skips, is blocked, or is ready to run, and says so.
  *
  * `error_contains` goes with `config_error`, `missing_outputs` with
  * `blocked` and `set_outputs` with a form that declares outputs.
@@ -91,10 +91,10 @@ export const KIND_RULES: { readonly [K in StepKind]: KindRules } = {
     expects: ["success", "fail", "blocked", "skip", "config_error"],
     keys: ["env_prefix", "error_contains", "missing_outputs", "assertions"],
   },
-  external: { expects: ["skip", "blocked"], keys: [] },
+  external: { expects: ["skip", "blocked", "ready"], keys: [] },
 }
 
-/** What a step that says no `expect` expects. An external block's step must say `skip` or `blocked`. */
+/** What a step that says no `expect` expects. An external block's step must say `skip`, `blocked` or `ready`. */
 export const DEFAULT_EXPECT: ExpectedStatus = "success"
 
 // ---------------------------------------------------------------------------
@@ -480,7 +480,7 @@ function stepIssues(step: Step, at: ReadonlyArray<PropertyKey>, target: Target):
       path: step.expect === undefined ? at : [...at, "expect"],
       issue:
         target.kind === "external"
-          ? `${what} ${target.external ?? "is external"}, so a test never runs it: say expect: skip, or expect: blocked`
+          ? `${what} ${target.external ?? "is external"}, so a test never runs it: say expect: ready, expect: blocked, or expect: skip`
           : `${what} cannot be expected to be ${expect}. Expected one of ${quoted(rules.expects)}`,
     })
   for (const key of allowedKeys) {

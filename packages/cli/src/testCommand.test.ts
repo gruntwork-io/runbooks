@@ -1499,7 +1499,7 @@ tests:
     // An external block, which declares push, waits for the sign-in: a test
     // never runs it, but can check that it waits.
     const PUSH = `${CLOUD}\n\n<Push id="publish" envFrom={["cloud"]} say={["pushing"]} />`
-    const blockedPush = (env: string) =>
+    const blockedPush = (env: string, publishExpects: "blocked" | "ready" = "blocked") =>
       [
         "version: 1",
         "tests:",
@@ -1509,7 +1509,7 @@ tests:
         "      - block: cloud",
         `        expect: ${env === "" ? "skip" : "success"}`,
         "      - block: publish",
-        "        expect: blocked",
+        `        expect: ${publishExpects}`,
       ].join("\n")
     const runPush = () =>
       runCliForTest(["test", "rb", "--output", "json"], {
@@ -1517,6 +1517,7 @@ tests:
         cwd: folder.path,
         credentialProviders: fakeCredentialProviders({ cloud }),
       })
+    const LOGIN = "CLOUD_TOKEN: fake-key-0001"
 
     it("that finds no login leaves an external block that reads it blocked, which a step can expect, and never runs it", async () => {
       runbook(PUSH, blockedPush(""))
@@ -1532,16 +1533,127 @@ tests:
       expect(seen.runs).toBe(0)
     })
 
-    it("that signs in fails an external block's step that expects blocked, and doesn't run it either", async () => {
-      runbook(PUSH, blockedPush("CLOUD_TOKEN: fake-key-0001"))
+    it("that signs in fails an external block's step that expects blocked when it is ready, and doesn't run it either", async () => {
+      runbook(PUSH, blockedPush(LOGIN))
       const { code, stdout } = await runPush()
       const [test] = decodeReport(JSON.parse(stdout)).runbooks[0]!.tests
       expect(test!.steps.map((step) => [step.block, step.actual, step.passed])).toEqual([
         ["cloud", "success", true],
-        ["publish", "idle", false],
+        ["publish", "ready", false],
       ])
       expect(code).toBe(1)
       expect(seen.runs).toBe(0)
+    })
+
+    it("checks that an external block would run, its sign-in signed in, and never runs it", async () => {
+      runbook(PUSH, blockedPush(LOGIN, "ready"))
+      const { code, stdout } = await runPush()
+      const [test] = decodeReport(JSON.parse(stdout)).runbooks[0]!.tests
+      expect(
+        test!.steps.map((step) => [step.block, step.expected, step.actual, step.passed]),
+      ).toEqual([
+        ["cloud", "success", "success", true],
+        ["publish", "ready", "ready", true],
+      ])
+      expect(test!.outcome).toBe("passed")
+      expect(code).toBe(0)
+      expect(seen.runs).toBe(0)
+    })
+
+    it("fails an external block's ready step that waits, naming what it waits for, and doesn't run it", async () => {
+      runbook(PUSH, blockedPush("", "ready"))
+      const { code, stdout } = await runPush()
+      const [test] = decodeReport(JSON.parse(stdout)).runbooks[0]!.tests
+      expect(
+        test!.steps.map((step) => [
+          step.block,
+          step.expected,
+          step.actual,
+          step.passed,
+          step.message,
+        ]),
+      ).toEqual([
+        ["cloud", "skip", "skip", true, "No login was found to sign in with."],
+        ["publish", "ready", "blocked", false, "Expected ready, got blocked: Waiting for cloud"],
+      ])
+      expect(code).toBe(1)
+      expect(seen.runs).toBe(0)
+    })
+
+    it("fails an external block's ready step while a block it reads hasn't run, or a value it reads is empty", async () => {
+      runbook(
+        [
+          "# Publish",
+          '<Form id="config">\n```yaml\n- name: tag\n  type: string\n```\n</Form>',
+          '<Script id="build" say={["building"]} />',
+          '<Push id="publish" dependsOn={["build"]} inputsId="config" env={{ TAG: "{{ .inputs.tag }}" }} />',
+        ].join("\n\n"),
+        [
+          "version: 1",
+          "tests:",
+          ...(
+            [
+              ["nothing ran", []],
+              ["built", ["build"]],
+            ] as const
+          ).flatMap(([name, before]) => [
+            `  - name: ${name}`,
+            "    steps:",
+            ...before.map((block) => `      - block: ${block}`),
+            "      - block: publish",
+            "        expect: ready",
+          ]),
+          "  - name: given",
+          "    inputs:",
+          "      config.tag: v1",
+          "    steps:",
+          "      - block: build",
+          "      - block: publish",
+          "        expect: ready",
+        ].join("\n"),
+      )
+      const { code, stdout } = await runPush()
+      const tests = decodeReport(JSON.parse(stdout)).runbooks[0]!.tests
+      expect(tests.map((test) => [test.name, test.outcome, test.steps.at(-1)?.message])).toEqual([
+        [
+          "nothing ran",
+          "failed",
+          "Expected ready, got blocked: Waiting for build, a value for tag in config",
+        ],
+        ["built", "failed", "Expected ready, got blocked: Waiting for a value for tag in config"],
+        ["given", "passed", undefined],
+      ])
+      expect(code).toBe(1)
+      // build, in "built" and "given": never publish.
+      expect(seen.runs).toBe(2)
+    })
+
+    it("fails an external block's ready step while it is hidden, naming when it shows", async () => {
+      runbook(
+        [
+          "# Publish",
+          '<Script id="check" say={["checking"]} />',
+          '<Push id="publish" showWhenBlock={{ id: "check", status: "fail" }} />',
+        ].join("\n\n"),
+        [
+          "version: 1",
+          "tests:",
+          "  - name: hidden",
+          "    steps:",
+          "      - block: check",
+          "      - block: publish",
+          "        expect: ready",
+        ].join("\n"),
+      )
+      const { code, stdout } = await runPush()
+      const [test] = decodeReport(JSON.parse(stdout)).runbooks[0]!.tests
+      expect(test!.steps.map((step) => [step.block, step.actual, step.passed])).toEqual([
+        ["check", "success", true],
+        ["publish", "hidden", false],
+      ])
+      expect(test!.steps[1]!.message).toStartWith("Expected ready, got hidden: It shows only when ")
+      expect(code).toBe(1)
+      expect(seen.runs).toBe(1)
     })
   })
 
