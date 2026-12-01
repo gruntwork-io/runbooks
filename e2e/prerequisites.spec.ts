@@ -21,9 +21,6 @@ const CHECK = { name: "Check the tools", exact: true } as const
 const AGAIN = { name: "Check again", exact: true } as const
 
 test.describe("Prerequisites in the window", () => {
-  // No test here logs an error on purpose.
-  test.use({ consoleErrors: [] })
-
   test("shows what each check runs before it is trusted: the trust prompt names it, and its view lists its tools and their version commands", async ({
     launch,
   }) => {
