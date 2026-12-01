@@ -258,6 +258,7 @@ export function OAuthFlow({
           </div>
         )}
       </div>
+      <OAuthClientSetupGuide scopes={requestedScopes} />
     </div>
   )
 }
