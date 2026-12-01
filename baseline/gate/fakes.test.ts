@@ -12,6 +12,7 @@ import {
   type Importer,
   importersOf,
   callIn,
+  codeOf,
   proofHolds,
   proofRuns,
   realPickersOf,
@@ -222,6 +223,56 @@ describe("the fakes gate's proofs", () => {
     expect(runs("is dev only, and fails")).toBe(false)
     expect(runs("is gone")).toBe(false)
   })
+})
+
+describe("the fakes gate's scanner", () => {
+  /**
+   * What codeOf does with each source: "read", the error it throws, or "no
+   * end". Each scans in a bun of its own, killed at `within` ms, so a scan
+   * that never ends fails the test rather than hold it.
+   */
+  const scanned = (sources: ReadonlyArray<{ source: string; file?: string }>, within = 5_000) => {
+    const fakes = JSON.stringify(path.join(import.meta.dir, "fakes.ts"))
+    const script = `const { codeOf } = await import(${fakes}); try { codeOf(process.env.SOURCE ?? "", process.env.FILE || undefined); console.log("read") } catch (error) { console.log(String(error)) }`
+    return Promise.all(
+      sources.map(async ({ source, file }) => {
+        const run = Bun.spawn({
+          cmd: [process.execPath, "-e", script],
+          env: { ...process.env, SOURCE: source, FILE: file ?? "" },
+          stdout: "pipe",
+          timeout: within,
+        })
+        const out = (await new Response(run.stdout).text()).trim()
+        return (await run.exited) === 0 ? out : `no end (${run.signalCode})`
+      }),
+    )
+  }
+  const stops = (at: string, before: string) =>
+    `Error: TypeScript's scanner reads no further in ${at}: a PrivateIdentifier token "" before ${JSON.stringify(before)}`
+
+  it("throws where TypeScript's scanner reads no further, rather than loop: a bare #, one that starts no private name, and an entity in a .tsx file's JSX", async () => {
+    expect(
+      await scanned([
+        { source: "#" },
+        { source: "#1" },
+        { source: "a #1 b" },
+        { source: "const a = 1\nconst b = &#1;" },
+        { source: "<kbd>&#8984;O</kbd>", file: "welcomeWays.tsx" },
+      ]),
+    ).toEqual([
+      stops("the source, at line 1 (offset 0)", "#"),
+      stops("the source, at line 1 (offset 0)", "#1"),
+      stops("the source, at line 1 (offset 2)", "#1 b"),
+      stops("the source, at line 2 (offset 23)", "#1;"),
+      stops("welcomeWays.tsx, at line 1 (offset 6)", "#8984;O</kbd"),
+    ])
+  }, 15_000)
+
+  it("reads a template's text after a substitution as text, its stack telling the template's } from a block's, so a # there throws nothing", async () => {
+    const source = "const mdx = `${title}\n# Heading\n`\nconst next = 1"
+    expect(await scanned([{ source }])).toEqual(["read"])
+    expect(codeOf(source).code).toBe("const mdx = `${title}\n         \n`\nconst next = 1")
+  }, 15_000)
 })
 
 describe("the fakes gate's entry calls", () => {
