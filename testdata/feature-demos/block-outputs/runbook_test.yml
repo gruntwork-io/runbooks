@@ -106,14 +106,14 @@ tests:
       #   block: account-config
       #   min_count: 1
 
-      # A sensitive: output is stored under its plain key with its real value
+      # A sensitive: output is stored under its plain key. A test can't read
+      # its value, only that it exists: the length below shows it is real
       - type: output_exists
         block: fetch-api-token
         output: api_user
-      - type: output_matches
+      - type: output_exists
         block: fetch-api-token
         output: api_token
-        pattern: "^demo-[0-9]+-token$"
       # A downstream script's template gets the real token (demo-<10-digit
       # timestamp>-token, 21 characters), not <redacted> (10)
       - type: output_equals
