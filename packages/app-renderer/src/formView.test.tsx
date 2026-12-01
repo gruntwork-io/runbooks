@@ -909,7 +909,7 @@ describe("FormView's linked defaults", () => {
   ) => field(name, type, { default: written, linkedDefault: true, value: shown(written), ...rest })
   const group = (name: string) => screen.getByRole("group", { name })
 
-  it("draws what a linked default comes to, not its {{ }}, with the default as written when pointed at", () => {
+  it("draws what a linked default comes to, not its {{ }}, with the default as written below it", () => {
     lateEngine([
       linked("BucketName", "string", "{{ .ProjectName }}-state", {
         resolvedValue: shown("acme-state"),
@@ -918,7 +918,10 @@ describe("FormView's linked defaults", () => {
     const bucket = group("Bucket Name")
     expect(bucket.textContent).toBe("acme-state")
     expect(screen.queryByRole("textbox", { name: "Bucket Name" })).toBeNull()
-    expect(inside(bucket).getByTitle("{{ .ProjectName }}-state").textContent).toBe("acme-state")
+    // In the page's text, after the value, where a keyboard or screen reader reaches it.
+    const written = screen.getByText("{{ .ProjectName }}-state")
+    expect(written.parentElement?.textContent).toBe("Default: {{ .ProjectName }}-state")
+    expect(bucket.compareDocumentPosition(written) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
     // It holds its default, so it has no Reset.
     expect(screen.queryByRole("button", { name: "Reset Bucket Name to its default" })).toBeNull()
   })
@@ -1029,6 +1032,56 @@ describe("FormView's linked defaults", () => {
       linked("BucketName", "string", written, { resolvedValue: shown("acme-state") }),
     ])
     expect(group("Bucket Name").textContent).toBe("acme-state")
+  })
+
+  it("puts the focus in the control that takes the value's place on Clear, for the next keys typed", async () => {
+    const user = userEvent.setup()
+    lateEngine([
+      linked("BucketName", "string", "{{ .ProjectName }}-state", {
+        resolvedValue: shown("acme-state"),
+      }),
+      linked("Replicas", "int", "{{ .Count }}", { resolvedValue: shown(3) }),
+      linked("Hosts", "list", ["{{ .ProjectName }}.example.com"], {
+        resolvedValue: shown(["acme.example.com"]),
+      }),
+      linked(
+        "Tags",
+        "map",
+        { "{{ .ProjectName }}:Team": "DevOps" },
+        {
+          resolvedValue: shown({ "acme:Team": "DevOps" }),
+        },
+      ),
+      linked(
+        "AWSAccounts",
+        "map",
+        { "{{ .ProjectName }}": { email: "ops@{{ .ProjectName }}.com" } },
+        {
+          schema: { email: "string" },
+          resolvedValue: shown({ acme: { email: "ops@acme.com" } }),
+        },
+      ),
+    ]).page()
+    // From the keyboard: the Clear button has the focus, and Enter presses it.
+    const clear = async (name: string) => {
+      inside(group(name)).getByRole("button", { name: "Clear linked value" }).focus()
+      await user.keyboard("{Enter}")
+    }
+    await clear("Bucket Name")
+    expect(globalThis.document.activeElement).toBe(box("Bucket Name"))
+    await user.keyboard("mine")
+    expect(box("Bucket Name").value).toBe("mine")
+    await clear("Replicas")
+    expect(globalThis.document.activeElement).toBe(screen.getByLabelText("Replicas"))
+    await clear("Hosts")
+    expect(globalThis.document.activeElement).toBe(box("Hosts"))
+    await clear("Tags")
+    expect(globalThis.document.activeElement).toBe(box("Tags"))
+    // A control that is a group: the first thing in it a person presses.
+    await clear("AWS Accounts")
+    expect(globalThis.document.activeElement).toBe(
+      inside(group("AWS Accounts")).getByRole("button", { name: "Add" }),
+    )
   })
 
   it("draws a field that holds another value, or a default that uses nothing, as its control, and a locked linked field with no Clear", () => {

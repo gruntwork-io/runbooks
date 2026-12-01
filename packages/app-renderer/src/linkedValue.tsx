@@ -2,10 +2,10 @@
  * A field that holds its linked default as written (`FieldView.linkedDefault`)
  * draws what the default comes to now (`resolvedValue`), or each block it
  * waits for (`unresolved`), in place of its `{{ }}`, after today's link
- * icon. Pointing at it shows the default as written. A value that uses a
- * sensitive value shows as hidden. Clear empties the field, so the person
- * types a value of their own; the field's Reset (formView.tsx) links it
- * again.
+ * icon. The default as written shows below it, as muted text, as a field's
+ * description does. A value that uses a sensitive value shows as hidden.
+ * Clear empties the field, so the person types a value of their own; the
+ * field's Reset (formView.tsx) links it again.
  *
  * It is one value, where today's form draws a chip for each value the
  * default uses, which the person can type over alone: the engine keeps no
@@ -76,29 +76,33 @@ export function LinkedValue({
   readonly onClear: (() => void) | undefined
 }) {
   return (
-    <div
-      role="group"
-      aria-labelledby={labelId}
-      className="flex items-start gap-2 rounded-md border border-input bg-card px-3 py-2 text-foreground"
-    >
-      <Link2 aria-hidden="true" className="mt-1 size-4 shrink-0 text-muted-foreground" />
+    <>
       <div
-        className="min-w-0 flex-1 break-words"
-        title={field.default === undefined ? undefined : lineOf(field.default)}
+        role="group"
+        aria-labelledby={labelId}
+        className="flex items-start gap-2 rounded-md border border-input bg-card px-3 py-2 text-foreground"
       >
-        <ComesTo field={field} />
+        <Link2 aria-hidden="true" className="mt-1 size-4 shrink-0 text-muted-foreground" />
+        <div className="min-w-0 flex-1 break-words">
+          <ComesTo field={field} />
+        </div>
+        {onClear === undefined ? null : (
+          <button
+            type="button"
+            aria-label="Clear linked value"
+            title="Clear linked value"
+            className="mt-0.5 shrink-0 cursor-pointer rounded-sm text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
+            onClick={onClear}
+          >
+            <X aria-hidden="true" className="size-4" />
+          </button>
+        )}
       </div>
-      {onClear === undefined ? null : (
-        <button
-          type="button"
-          aria-label="Clear linked value"
-          title="Clear linked value"
-          className="mt-0.5 shrink-0 cursor-pointer rounded-sm text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
-          onClick={onClear}
-        >
-          <X aria-hidden="true" className="size-4" />
-        </button>
+      {field.default === undefined ? null : (
+        <p className="m-0 text-sm break-words text-muted-foreground">
+          Default: <span className="font-mono">{lineOf(field.default)}</span>
+        </p>
       )}
-    </div>
+    </>
   )
 }

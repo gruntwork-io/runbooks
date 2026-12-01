@@ -20,7 +20,8 @@
  * chevron (CollapsibleToggle.tsx, as GitClone's Additional Settings); one
  * that doesn't is a heading over a rule. A field the person can change back to
  * its default has a Reset that sends the default. One that holds its linked
- * default draws what that comes to (`linkedValue.tsx`).
+ * default draws what that comes to (`linkedValue.tsx`), and its Clear puts
+ * the focus in the control that takes its place.
  *
  * It looks as today's form does (BoilerplateInputsForm.tsx, FormControls.tsx),
  * with today's Buttons (`@runbooks/ui/button`).
@@ -32,6 +33,7 @@ import { CommandEmpty, CommandInput, CommandItem, CommandList, CommandRoot } fro
 import { Effect, Equal, Exit } from "effect"
 import { ChevronDown, ChevronRight, ChevronsUpDown, RotateCcw, X } from "lucide-react"
 import { type ReactNode, useId, useState } from "react"
+import { flushSync } from "react-dom"
 import {
   type BlockView,
   type FieldView,
@@ -397,6 +399,18 @@ function FormField({
   )
 }
 
+/** What a person types in or presses in a control. */
+const OPERABLE = "input, select, textarea, button"
+
+/** Focuses the field's control: the element `id` names, or the first one a person operates in it. */
+function focusControl(id: string): void {
+  const control = globalThis.document.getElementById(id)
+  const target = control?.matches(OPERABLE)
+    ? control
+    : control?.querySelector<HTMLElement>(OPERABLE)
+  target?.focus()
+}
+
 function Control(props: ControlProps) {
   const { id, field, value, onChange } = props
   if (field.sensitive) return <SecretControl {...props} />
@@ -406,7 +420,15 @@ function Control(props: ControlProps) {
       <LinkedValue
         labelId={props.labelId}
         field={field}
-        onClear={disabled ? undefined : () => onChange(blankOf(field.type))}
+        onClear={
+          disabled
+            ? undefined
+            : () => {
+                // At once, so the control is there to take the focus the Clear button had.
+                flushSync(() => onChange(blankOf(field.type)))
+                focusControl(id)
+              }
+        }
       />
     )
   switch (field.type) {
