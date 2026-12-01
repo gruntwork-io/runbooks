@@ -7,7 +7,7 @@ Some organizations sign their servers' certificates with a private certificate a
 
 Runbooks already trusts the CAs in your operating system's trust store. If your IT team installed the CA there, you don't need to do anything else. On macOS, the certificate must be set to **Always Trust** in Keychain Access. Add a custom CA certificate when you have the CA as a file instead.
 
-Runbooks reads the trust store when it starts, and again when you choose **Check again** on a sign-in block, or when a GitHub or GitLab sign-in, or a pull or merge request a block opens, fails on a certificate no authority it trusts signed, before it shows the error. So a CA installed there while Runbooks is running needs no restart. **Check again** on an AWS, Google Cloud or Azure sign-in block also reconnects the block with the CAs Runbooks found there. If Runbooks can't read the store again, the error says so, and a restart picks the CA up.
+Runbooks reads the trust store when it starts, and again when you choose **Check again** on a sign-in block, or when a GitHub or GitLab sign-in, or a pull or merge request a block opens, fails on a certificate no authority it trusts signed, before it shows the error. So a CA installed there while Runbooks is running needs no restart. **Check again** on an AWS, Google Cloud or Azure sign-in block also reconnects the block with the CAs Runbooks found there. Until runbooks-plugins 0.3.2, the Azure CLI that the Azure block runs then trusts those CAs, and a custom CA, in place of its public ones, not beside them. If Runbooks can't read the store again, the error says so, and a restart picks the CA up.
 
 ## Add a custom CA certificate
 
@@ -25,10 +25,10 @@ To stop trusting the certificate, open the dialog and click **Remove**.
 
 ## `runbooks test` and `runbooks mcp`
 
-The `runbooks` command doesn't use the custom CA setting, and doesn't read the trust store again. Set `NODE_EXTRA_CA_CERTS` to your organization's CA certificate file in the environment you start it in: it trusts the file's certificates in addition to its own. A certificate error in `runbooks test` or `runbooks mcp` says so.
+The `runbooks` command doesn't use the custom CA setting, and doesn't read the trust store again. Set `NODE_EXTRA_CA_CERTS` to your organization's CA certificate file in the environment you start it in: it trusts the file's certificates in addition to its own. It reads the variable only as it starts, so start `runbooks mcp` again after setting it: a **Check again** that an agent asks for doesn't pick the certificate up. A certificate error in `runbooks mcp` says to set the variable.
 
 ```bash
-NODE_EXTRA_CA_CERTS=/path/to/corp-ca.pem runbooks test ./my-runbook
+NODE_EXTRA_CA_CERTS=/path/to/corp-ca.pem runbooks mcp
 ```
 
 ## What uses it

@@ -1047,7 +1047,7 @@ describe("GitPullRequest's run", () => {
     expect(result.pushes).toHaveLength(1)
   })
 
-  it("says how to fix it in `runbooks test` and `runbooks mcp`, which give no SystemTrust: NODE_EXTRA_CA_CERTS, then run it again", async () => {
+  it("says how to fix it in `runbooks mcp`, which gives no SystemTrust: NODE_EXTRA_CA_CERTS, then run it again", async () => {
     const untrusted = await failingWith(
       "tls",
       "unable to get local issuer certificate (UNABLE_TO_GET_ISSUER_CERT_LOCALLY)",

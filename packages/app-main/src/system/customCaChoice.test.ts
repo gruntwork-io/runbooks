@@ -17,6 +17,7 @@ import { parseCustomCa } from "@runbooks/core/domain/system/customCa"
 import { CUSTOM_CA_ITEM } from "@runbooks/core/domain/vcs/forge-failure"
 import { makeInProcessClient } from "@runbooks/core/inProcess"
 import { testSessionCipher } from "@runbooks/core/test-utils/TestSessionCipher"
+import { unchangedSystemTrust } from "@runbooks/core/test-utils/TestSystemTrust"
 import { NodeFileSystemLive } from "@runbooks/platform-node/layers/NodeFileSystem"
 import { appEngine } from "../engine.ts"
 import { chooseCustomCa, chooseDialogOptions, customCaMenu, NOT_TRUSTED } from "./customCaChoice.ts"
@@ -110,7 +111,7 @@ describe("Choose File…", () => {
       env: {},
       log: () => {},
       // The Custom CA Certificate dialog never reads the OS store again.
-      coldRead: Effect.die(new Error("The dialog read the OS trust store.")),
+      coldRead: () => Effect.die(new Error("The dialog read the OS trust store.")),
     })
     if (options.trusting !== undefined) trust.trustCustom(trustedOf(options.trusting))
     const before = trust.custom()
@@ -164,6 +165,7 @@ describe("Choose File…", () => {
             legacySettings: path.join(folder, "user data"),
             appVersion: "0.31.0",
             processEnvironment: { PATH: process.env["PATH"] ?? "/usr/bin:/bin" },
+            systemTrust: unchangedSystemTrust,
             packaged: true,
             plugins: {
               binDir: "/app/resources/bin",

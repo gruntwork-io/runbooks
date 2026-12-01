@@ -181,7 +181,7 @@ describe("the app's git provider", () => {
     expect(wrong.message).not.toContain("Custom CA Certificate")
   })
 
-  it("says how to fix them in `runbooks test` and `runbooks mcp`, which give no SystemTrust: NODE_EXTRA_CA_CERTS, then run it again, and no menu or Check again", async () => {
+  it("says how to fix them in `runbooks mcp`, which gives no SystemTrust: NODE_EXTRA_CA_CERTS, then run it again, and no menu or Check again", async () => {
     const untrusted = await failing(
       "tls",
       "unable to verify the first certificate (UNABLE_TO_VERIFY_LEAF_SIGNATURE)",

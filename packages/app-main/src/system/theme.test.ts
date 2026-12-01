@@ -5,6 +5,7 @@ import path from "node:path"
 import { Effect } from "effect"
 import { makeInProcessClient } from "@runbooks/core/inProcess"
 import { testSessionCipher } from "@runbooks/core/test-utils/TestSessionCipher"
+import { unchangedSystemTrust } from "@runbooks/core/test-utils/TestSystemTrust"
 import { appEngine } from "../engine.ts"
 import { serveTheme, WINDOW_BACKGROUND, windowBackground } from "./theme.ts"
 
@@ -49,6 +50,7 @@ describe("the app's theme", () => {
         Effect.scoped,
         Effect.provide(
           appEngine({
+            systemTrust: unchangedSystemTrust,
             boilerplate: { path: "/app/resources/bin/boilerplate", whenMissing: "Reinstall." },
             boilerplateWasm: {
               folder: "/app/resources/wasm",

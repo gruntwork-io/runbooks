@@ -9,8 +9,9 @@ import { Deferred, Effect } from "effect"
  * started after it has ended. An ask while a read runs waits for the read
  * queued after it, queueing it if no ask has yet: one read waits, however
  * many ask. A read that began before the ask could miss what changed just
- * before it, so no ask takes the answer of one already running. `read`
- * never rejects: a failed read is an answer.
+ * before it, so no ask takes the answer of one already running. A failed
+ * read should be an answer. One that rejects or throws anyway is a defect
+ * to its askers, and the reads go on: the next ask starts one.
  *
  * `ask` starts the read, or queues it, at once; the effect it gives waits
  * for its answer.
@@ -24,12 +25,20 @@ export function oneReadAtATime<A>(read: () => Promise<A>): () => Effect.Effect<A
   /** Runs the read `answer`'s askers wait for, then the one queued during it, if one was. */
   const start = (answer: Deferred.Deferred<A>): void => {
     running = answer
-    void read().then((answered) => {
-      Deferred.doneUnsafe(answer, Effect.succeed(answered))
+    /** Answers this read's askers, then starts the one queued, however it ended. */
+    const settle = (answered: Effect.Effect<A>) => {
+      Deferred.doneUnsafe(answer, answered)
       running = queued
       queued = undefined
       if (running !== undefined) start(running)
-    })
+    }
+    // Through a promise of its own, so a read that throws rejects it.
+    void new Promise<A>((resolve) => {
+      resolve(read())
+    }).then(
+      (answered) => settle(Effect.succeed(answered)),
+      (error: unknown) => settle(Effect.die(error)),
+    )
   }
 
   return () => {

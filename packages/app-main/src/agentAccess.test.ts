@@ -16,6 +16,7 @@ import { Effect, Option, Stream } from "effect"
 import { makeInProcessClient } from "@runbooks/core/inProcess"
 import type { AgentListenerView, EngineClient } from "@runbooks/core/protocol"
 import { testSessionCipher } from "@runbooks/core/test-utils/TestSessionCipher"
+import { unchangedSystemTrust } from "@runbooks/core/test-utils/TestSystemTrust"
 import {
   type AgentEndpoint,
   DEFAULT_PORT,
@@ -105,6 +106,7 @@ const withApp = (
       Effect.scoped,
       Effect.provide(
         appEngine({
+          systemTrust: unchangedSystemTrust,
           boilerplate: {
             path: "/app/resources/bin/boilerplate",
             whenMissing: "Reinstall the test app.",

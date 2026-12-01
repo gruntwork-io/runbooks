@@ -13,6 +13,7 @@ import {
   type WindowCommand,
 } from "@runbooks/core/protocol"
 import { testSessionCipher } from "@runbooks/core/test-utils/TestSessionCipher"
+import { unchangedSystemTrust } from "@runbooks/core/test-utils/TestSystemTrust"
 import { appEngine } from "../engine.ts"
 import { makeLaterLaunches } from "../launch.ts"
 import { INSTALL_CLI, UNINSTALL_CLI } from "./cliInstallDialogs.ts"
@@ -427,6 +428,7 @@ describe("the runbook the window shows", () => {
         Effect.scoped,
         Effect.provide(
           appEngine({
+            systemTrust: unchangedSystemTrust,
             boilerplate: { path: "/app/resources/bin/boilerplate", whenMissing: "Reinstall." },
             boilerplateWasm: {
               folder: "/app/resources/wasm",

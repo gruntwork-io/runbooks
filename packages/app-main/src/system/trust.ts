@@ -59,7 +59,11 @@ import {
   pemCertificateBlocks,
   readCustomCa,
 } from "@runbooks/core/domain/system/customCa"
-import { dedupePems, installSystemTrust } from "@runbooks/core/domain/tls/system-ca"
+import {
+  dedupePems,
+  installSystemTrust,
+  type StoreLocation,
+} from "@runbooks/core/domain/tls/system-ca"
 import type { SpawnError, SystemCaReadError } from "@runbooks/core/errors"
 import { errorMessage } from "@runbooks/core/errors/message"
 import { makeInProcessClient } from "@runbooks/core/inProcess"
@@ -129,11 +133,19 @@ export interface MainTrust extends SystemTrustShape {
   readonly changes: Stream.Stream<CustomCaView>
 }
 
-/** A read of the OS trust store in a process of its own, and how it can fail: `coldReadSystemPems`. */
-export type ColdRead = Effect.Effect<
-  ReadonlyArray<string>,
-  SystemCaReadError | SpawnError | Cause.TimeoutError
->
+/**
+ * A read of the OS trust store in a process of its own, which finds the
+ * store where `store` puts it, and how it can fail: `coldReadSystemPems`.
+ */
+export type ColdRead = (
+  store: StoreLocation,
+) => Effect.Effect<ReadonlyArray<string>, SystemCaReadError | SpawnError | Cause.TimeoutError>
+
+/** Whether `pem` is one PEM certificate and nothing else, as each of the store's is. */
+const isOneCertificate = (pem: string): boolean => {
+  const blocks = pemCertificateBlocks(pem)
+  return blocks.length === 1 && blocks[0] === pem.trim()
+}
 
 /** Why a cold read of the trust store failed, as the words for a certificate failure quote it. */
 const whyNotRead = (error: SystemCaReadError | SpawnError | Cause.TimeoutError): string => {
@@ -190,7 +202,9 @@ function replaceFile(file: string, contents: string): void {
  * when this runs are the ones the app started with, put back when the
  * custom CA is removed, except a value naming `bundle` itself, which an
  * app launched from a script an earlier run ran inherits: what that stood
- * in for is unknown, so it is unset.
+ * in for is unknown, so it is unset. The cold read's child finds the store
+ * where the app started with it (STORE_LOCATION_ENV_VARS), never in the
+ * bundle SSL_CERT_FILE names while a custom CA is trusted.
  */
 export function makeMainTrust({
   bundle,
@@ -208,7 +222,7 @@ export function makeMainTrust({
    * The OS store, read in a process of its own: Node keeps its first read
    * of the store for the life of the process, so main's own never sees a
    * certificate installed after start. In the app, `coldReadSystemPems`,
-   * which stops a child that doesn't finish in time.
+   * which stops a child that doesn't finish in time or writes too much.
    */
   readonly coldRead: ColdRead
 }): MainTrust {
@@ -223,6 +237,12 @@ export function makeMainTrust({
     if (value === undefined || value.length === 0) continue
     if (path.resolve(value) === bundle) delete env[name]
     else original[name] = value
+  }
+  const certDir = env["SSL_CERT_DIR"]
+  /** Where the store was at start, which no custom CA has changed. */
+  const storeAtStart: StoreLocation = {
+    ...(original.SSL_CERT_FILE === undefined ? {} : { SSL_CERT_FILE: original.SSL_CERT_FILE }),
+    ...(certDir === undefined || certDir.length === 0 ? {} : { SSL_CERT_DIR: certDir }),
   }
   const atStart = new Set(launchSystem)
   const folder = path.dirname(bundle)
@@ -338,13 +358,19 @@ export function makeMainTrust({
   /**
    * One read of the OS store: trusts what it holds now, besides what it held
    * at start, in main and then in the bundle; or keeps trust and says why.
-   * Never rejects.
+   * Only a certificate is trusted: anything else the child gave is passed
+   * over, and the log says so. Never rejects.
    */
   const readOnce = (): Promise<Option.Option<TrustNotRead>> =>
     Effect.runPromise(
-      coldRead.pipe(
+      coldRead(storeAtStart).pipe(
         Effect.match({
-          onSuccess: (pems): Option.Option<TrustNotRead> => {
+          onSuccess: (read): Option.Option<TrustNotRead> => {
+            const pems = read.filter(isOneCertificate)
+            if (pems.length < read.length)
+              log(
+                `The system's trust store gave ${read.length - pems.length} entries that aren't one certificate each: they aren't trusted.`,
+              )
             const before = system
             system = dedupePems([...launchSystem, ...pems])
             try {

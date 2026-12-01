@@ -5,10 +5,11 @@
  * (packages/app-main/src/system/trust.ts), and gives this service to the
  * engine. The engine reads the store again on a sign-in block's Check
  * again, and opens a credential plugin again when what it trusts changed
- * (`caBundleFile`); GitAuth's provider, the pull request blocks and the
- * remote runbook's token check read it once after a certificate failure
- * (`withTrustReread`). The CLI and the tests have none: their trust is the
- * one they started with, and their words say so (`certificateFailureText`).
+ * (`caBundleFile`); GitAuth's provider and the pull request blocks read it
+ * once after a certificate failure (`withTrustReread`). The `runbooks`
+ * command has none: its trust is the one it started with, and its words
+ * say so (`certificateFailureText`). The app's engine always has it
+ * (`AppEngineOptions.systemTrust`).
  */
 import { Context, type Effect, type Option } from "effect"
 
