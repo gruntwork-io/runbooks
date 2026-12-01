@@ -275,7 +275,7 @@ if (firstInstance)
     env: process.env,
     log: (line) => console.warn(line),
   })
-/** The login shell's PATH, read again each time the window comes to the front. */
+/** The login shell's PATH, read again each time the window comes to the front, and for a run that asks. */
 const livePath = makeLivePath({
   platform: process.platform,
   env: process.env,
@@ -499,7 +499,7 @@ if (firstInstance)
                       Effect.all([trust.runEnvironment, livePath.runEnvironment]),
                       ([caBundle, loginPath]) => ({ ...caBundle, ...loginPath }),
                     ),
-                    freshPath: Effect.succeedNone,
+                    freshPath: livePath.freshPath,
                   },
                   // What the Custom CA Certificate dialog shows: what main trusts.
                   customCa: trust.changes,

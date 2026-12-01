@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it } from "bun:test"
 import * as fs from "node:fs"
 import * as os from "node:os"
 import * as nodePath from "node:path"
-import { Effect } from "effect"
+import { Effect, Option } from "effect"
 import {
   appendPathEntries,
   isTerminalLaunch,
@@ -351,43 +351,187 @@ describe("the live PATH", () => {
     expect(logged).toEqual(["shell-env: Added to PATH from /bin/zsh: /opt/homebrew/bin"])
   })
 
-  it("reads once at a time, once more after a read when asked during it, says why a read failed, and reads nothing on Windows", async () => {
-    const logged: string[] = []
-    let reads = 0
-    let finish: (value: { shell: string; path: string }) => void = () => {}
+  /**
+   * A reader whose reads end when the test says: each waits until it calls
+   * `finish` with the PATH the login shell gives, or `fail` with why it
+   * gives none.
+   */
+  function heldReads() {
+    const reads: Array<{ finish: (path: string) => void; fail: (why: string) => void }> = []
+    const read = () =>
+      new Promise<{ shell: string; path: string }>((resolve, reject) => {
+        reads.push({
+          finish: (path) => resolve({ shell: "/bin/zsh", path }),
+          fail: (why) => reject(new Error(why)),
+        })
+      })
+    /** The `at`th read the reader was asked for, from 0. */
+    const nth = (at: number) => {
+      const held = reads[at]
+      if (held === undefined) throw new Error(`There was no read ${at}.`)
+      return held
+    }
+    return { reads, read, nth }
+  }
+
+  /** A check's wait for a read (`freshPath`), and its answer once it has one. */
+  function check(live: ReturnType<typeof makeLivePath>) {
+    const seen: { done: boolean; answer?: Option.Option<{ readonly message: string }> } = {
+      done: false,
+    }
+    void Effect.runPromise(live.freshPath).then((answer) => {
+      seen.done = true
+      seen.answer = answer
+    })
+    return seen
+  }
+
+  it("runs one read at a time: the switches and checks that ask during it share one more", async () => {
+    const held = heldReads()
     const live = makeLivePath({
       platform: "linux",
-      env: { PATH: "/usr/bin" },
-      log: (line) => logged.push(line),
-      read: () => {
-        reads++
-        return reads === 1
-          ? new Promise((resolve) => {
-              finish = resolve
-            })
-          : Promise.reject(new Error("/bin/zsh printed no PATH."))
-      },
+      env: { PATH: "/usr/bin", SHELL: "/bin/zsh" },
+      log: () => {},
+      read: held.read,
     })
     live.refresh()
     live.refresh()
     live.refresh()
-    expect(reads).toBe(1)
-    finish({ shell: "/bin/zsh", path: "/usr/bin" })
-    await until(() => logged.length > 0)
-    expect(reads).toBe(2)
-    expect(logged).toEqual(["shell-env: PATH was not read again: /bin/zsh printed no PATH."])
+    const checks = [check(live), check(live)]
+    await Bun.sleep(10)
+    expect(held.reads).toHaveLength(1)
+    held.nth(0).finish("/usr/bin")
+    await until(() => held.reads.length === 2)
+    await Bun.sleep(10)
+    expect(held.reads).toHaveLength(2)
+    held.nth(1).finish("/usr/bin")
+    await until(() => checks.every(({ done }) => done))
+    await Bun.sleep(10)
+    expect(held.reads).toHaveLength(2)
+  })
 
-    let windowsReads = 0
+  it("has a check wait for a read that starts after it asks: the one queued after the read running, or else one it starts", async () => {
+    const held = heldReads()
+    const env: NodeJS.ProcessEnv = { PATH: "/usr/bin", SHELL: "/bin/zsh" }
+    const live = makeLivePath({ platform: "linux", env, log: () => {}, read: held.read })
+    live.refresh()
+    const queued = check(live)
+    // A switch during the read joins the check's.
+    live.refresh()
+    held.nth(0).finish("/usr/bin:/opt/one")
+    await until(() => held.reads.length === 2)
+    // The read that ended started before the check asked.
+    expect(queued.done).toBe(false)
+    expect(env.PATH).toBe("/usr/bin:/opt/one")
+    held.nth(1).finish("/usr/bin:/opt/two")
+    await until(() => queued.done)
+    expect(queued.answer).toEqual(Option.none())
+    expect(env.PATH).toBe("/usr/bin:/opt/one:/opt/two")
+    expect(held.reads).toHaveLength(2)
+
+    const started = check(live)
+    await until(() => held.reads.length === 3)
+    await Bun.sleep(10)
+    expect(started.done).toBe(false)
+    held.nth(2).finish("/usr/bin:/opt/three")
+    await until(() => started.done)
+    expect(env.PATH).toBe("/usr/bin:/opt/one:/opt/two:/opt/three")
+  })
+
+  it("keeps PATH as it was when a read fails, and says why in main's log and to each check that waited for it", async () => {
+    const held = heldReads()
+    const logged: string[] = []
+    const env: NodeJS.ProcessEnv = { PATH: "/usr/bin", SHELL: "/bin/zsh" }
+    const live = makeLivePath({
+      platform: "linux",
+      env,
+      log: (line) => logged.push(line),
+      read: held.read,
+    })
+    live.refresh()
+    held.nth(0).finish("/usr/bin:/opt/homebrew/bin")
+    await until(() => env.PATH !== "/usr/bin")
+    live.refresh()
+    const checks = [check(live), check(live)]
+    held.nth(1).finish("/usr/bin")
+    await until(() => held.reads.length === 3)
+    held.nth(2).fail("/bin/zsh printed no PATH.")
+    await until(() => checks.every(({ done }) => done))
+    const why = Option.some({
+      message: "Runbooks couldn't read PATH again from your login shell: /bin/zsh printed no PATH.",
+    })
+    expect(checks.map(({ answer }) => answer)).toEqual([why, why])
+    expect(env.PATH).toBe("/usr/bin:/opt/homebrew/bin")
+    expect(await Effect.runPromise(live.runEnvironment)).toEqual({
+      PATH: "/usr/bin:/opt/homebrew/bin",
+    })
+    expect(logged).toEqual([
+      "shell-env: Added to PATH from /bin/zsh: /opt/homebrew/bin",
+      "shell-env: PATH was not read again: /bin/zsh printed no PATH.",
+    ])
+  })
+
+  it("reads again at each switch, however soon after the last read ended: there is no rate limit", async () => {
+    let reads = 0
+    const live = makeLivePath({
+      platform: "linux",
+      env: { PATH: "/usr/bin", SHELL: "/bin/zsh" },
+      log: () => {},
+      read: () => {
+        reads++
+        return Promise.resolve({ shell: "/bin/zsh", path: "/usr/bin" })
+      },
+    })
+    expect(await Effect.runPromise(live.freshPath)).toEqual(Option.none())
+    expect(reads).toBe(1)
+    live.refresh()
+    await until(() => reads === 2)
+    await Bun.sleep(10)
+    live.refresh()
+    await until(() => reads === 3)
+    expect(await Effect.runPromise(live.freshPath)).toEqual(Option.none())
+    expect(reads).toBe(4)
+  })
+
+  it("reads nothing on Windows, and gives a check none at once", async () => {
+    let reads = 0
     const windows = makeLivePath({
       platform: "win32",
       env: {},
       log: () => {},
       read: () => {
-        windowsReads++
+        reads++
         return Promise.resolve({ shell: "cmd", path: "C:\\x" })
       },
     })
     windows.refresh()
-    expect(windowsReads).toBe(0)
+    expect(await Effect.runPromise(windows.freshPath)).toEqual(Option.none())
+    expect(reads).toBe(0)
   })
 })
+
+describe.skipIf(process.platform === "win32")(
+  "the live PATH, with a login shell that hangs",
+  () => {
+    it("stops a read the shell doesn't finish within its time limit, keeps PATH, and tells the check why", async () => {
+      const shell = fakeShell(stuck())
+      const env: NodeJS.ProcessEnv = { PATH: "/usr/bin:/bin", SHELL: shell }
+      const live = makeLivePath({
+        platform: "linux",
+        env,
+        log: () => {},
+        read: (host) => readLoginShellPath({ ...host, timeoutMs: 500 }),
+      })
+      const start = Date.now()
+      const notRead = await Effect.runPromise(live.freshPath)
+      expect(Date.now() - start).toBeLessThan(500 + MARGIN_MS)
+      expect(Option.map(notRead, ({ message }) => message)).toEqual(
+        Option.some(
+          `Runbooks couldn't read PATH again from your login shell: ${shell} didn't finish within 0.5 seconds.`,
+        ),
+      )
+      expect(env.PATH).toBe("/usr/bin:/bin")
+      await until(stuckGroupGone)
+    }, 10_000)
+  },
+)
