@@ -370,6 +370,13 @@ interface BlockBase<P> {
    * `badProp` error at its line.
    */
   readonly runbookFiles: (p: P) => ReadonlyArray<RunbookPath>
+  /**
+   * What the files `runbookFiles` names are, in the words of the error that
+   * says one doesn't exist: "script file", "template directory". Today's app
+   * said "Script file not found", and a runbook test's `error_contains` may
+   * hold those words. Absent: the error says the path doesn't exist.
+   */
+  readonly runbookFileNoun?: string
 }
 
 // ---------------------------------------------------------------------------
