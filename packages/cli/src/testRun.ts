@@ -484,7 +484,8 @@ const runBlock = (
       return signedIn(endedAs(view, errors))
     }
     if (expect === "skip") return { actual: "skip" } satisfies Ended
-    if (target?.kind === "display" || node?.class === "display")
+    // An external block never runs: its step, which expects blocked, reads it.
+    if (target?.kind === "display" || target?.kind === "external" || node?.class === "display")
       return endedAs(yield* s.client.GetBlock({ session: s.session, block }), errors)
     if (step.set_outputs !== undefined) {
       const fieldOf = fieldOfOutput(s.registry, node)

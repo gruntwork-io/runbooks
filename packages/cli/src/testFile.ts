@@ -34,7 +34,7 @@ import { ExpectedStatus } from "./contract.ts"
 /**
  * A block's kind, for a test: its class, unless it is external. A block that
  * declares the `push` effect, or uses a plugin at a level beyond `read`, is
- * external: a test cannot reach what it changes, so it is only skipped.
+ * external: a test cannot reach what it changes, so it never runs it.
  */
 export const StepKind = Schema.Literals(["display", "form", "task", "credential", "external"])
 export type StepKind = typeof StepKind.Type
@@ -71,7 +71,7 @@ interface KindRules {
  * - Only a task can warn, or be hidden: by its `showWhenBlock`, or by a
  *   block it is written inside, as ShowWhen. A hidden one does not run.
  * - A credential can wait on a block it reads outputs from, so it can be blocked.
- * - An external block only skips, and says so.
+ * - An external block never runs: it skips, or is blocked, and says so.
  *
  * `error_contains` goes with `config_error`, `missing_outputs` with
  * `blocked` and `set_outputs` with a form that declares outputs.
@@ -90,10 +90,10 @@ export const KIND_RULES: { readonly [K in StepKind]: KindRules } = {
     expects: ["success", "fail", "blocked", "skip", "config_error"],
     keys: ["env_prefix", "error_contains", "missing_outputs", "assertions"],
   },
-  external: { expects: ["skip"], keys: [] },
+  external: { expects: ["skip", "blocked"], keys: [] },
 }
 
-/** What a step that says no `expect` expects. An external block's step must say `skip`. */
+/** What a step that says no `expect` expects. An external block's step must say `skip` or `blocked`. */
 export const DEFAULT_EXPECT: ExpectedStatus = "success"
 
 // ---------------------------------------------------------------------------
@@ -429,7 +429,7 @@ function stepIssues(step: Step, at: ReadonlyArray<PropertyKey>, target: Target):
       path: step.expect === undefined ? at : [...at, "expect"],
       issue:
         target.kind === "external"
-          ? `${what} ${target.external ?? "is external"}, so a test only skips it: say expect: skip`
+          ? `${what} ${target.external ?? "is external"}, so a test never runs it: say expect: skip, or expect: blocked`
           : `${what} cannot be expected to be ${expect}. Expected one of ${quoted(rules.expects)}`,
     })
   for (const key of allowedKeys) {

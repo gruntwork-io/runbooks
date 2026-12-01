@@ -58,7 +58,7 @@ describe("runbooks test, on a runbook that opens a pull request", () => {
     expect(nodeFs.readdirSync(home)).toEqual([])
   })
 
-  it("refuses a test that expects the pull request to run: it pushes, so a test only skips it", () => {
+  it("refuses a test that expects the pull request to run: it pushes, so a test never runs it", () => {
     const { code, out } = runbooksTest(
       endToEndWith(
         "expects-success",
@@ -73,7 +73,9 @@ describe("runbooks test, on a runbook that opens a pull request", () => {
         ].join("\n"),
       ),
     )
-    expect(out).toContain("declares push, so a test only skips it: say expect: skip")
+    expect(out).toContain(
+      "declares push, so a test never runs it: say expect: skip, or expect: blocked",
+    )
     expect(code).not.toBe(0)
   })
 })
