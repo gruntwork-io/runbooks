@@ -23,7 +23,11 @@
  * It writes no file: the token lives in memory, and signOut drops it.
  */
 import { Clock, Context, DateTime, Duration, Effect, Option, Redacted, Ref, Stream } from "effect"
-import { CredentialError, type Requirement } from "@runbooks/blocks-core/contract"
+import {
+  CredentialError,
+  MAX_CHECKED_TARGETS,
+  type Requirement,
+} from "@runbooks/blocks-core/contract"
 import type {
   Constraints,
   CredentialProvider,
@@ -51,6 +55,7 @@ import {
 import { GITLAB_TOKEN_ENV_VARS, mayAutoSendEnvToken, envTokenHost } from "../gitlab/auth.ts"
 import {
   CLI_SOURCE,
+  cutHost,
   DEFAULT_HOSTS,
   DEFAULT_OAUTH_SCOPES,
   GIT_PROVIDER_OUTPUT,
@@ -211,56 +216,92 @@ interface Refusal {
   readonly error: CredentialError
 }
 
-type Unchecked = NonNullable<CredentialError["checked"]>["unchecked"][number]
+type Limit = NonNullable<CredentialError["checked"]>["unchecked"][number]["limit"]
+
+/** A host left unchecked, and the limit that stopped it. */
+interface Unchecked {
+  readonly host: string
+  readonly limit: Limit
+}
 
 /** The hosts `lookups` left unchecked, `next` the first not done: each past the limit, and each from `next` on. */
 const uncheckedOf = (lookups: ReadonlyArray<Lookup>, next: number): ReadonlyArray<Unchecked> =>
   lookups.flatMap((lookup, index): ReadonlyArray<Unchecked> => {
-    if (lookup.pastLimit) return [{ target: lookup.host, limit: "count" }]
-    return index >= next ? [{ target: lookup.host, limit: "time" }] : []
+    if (lookup.pastLimit) return [{ host: lookup.host, limit: "count" }]
+    return index >= next ? [{ host: lookup.host, limit: "time" }] : []
   })
+
+/** `hosts`, each cut, then how many more were left out, when `more` is any. */
+const listed = (hosts: ReadonlyArray<string>, more: number): string => {
+  const names = hosts.map(cutHost).join(", ")
+  if (more <= 0) return names
+  return names === "" ? `${more} host${more === 1 ? "" : "s"}` : `${names}, and ${more} more`
+}
 
 /**
  * Why detection found no token it could use, when a host refused one or a
- * limit left hosts unchecked: the first refusal's own words, then every
- * other host refused, in the order checked, then the hosts it didn't check
- * and why. Only the first is quoted: a refusal quotes its host's words, up
- * to 200 characters, and a source can be refused at MAX_HOSTS_PER_SOURCE
- * hosts for each provider. Its kind is `timedOut` at the deadline, else
- * the first refusal's, else `notSignedIn`.
+ * limit left hosts unchecked: the first refusal's own words, then the
+ * other hosts refused, in the order checked, then the hosts it didn't
+ * check, for each limit, and how to reach one. Only the first refusal is
+ * quoted: each quotes its host's words, up to 200 characters, and a
+ * source can be refused at MAX_HOSTS_PER_SOURCE hosts for each provider.
+ * `checked` and the message name at most MAX_CHECKED_TARGETS hosts in
+ * each list, each cut by `cutHost`, and count the rest. Its kind is
+ * `timedOut` at the deadline, else the first refusal's, else
+ * `notSignedIn`.
  */
 const notDetected = (
   refused: ReadonlyArray<Refusal>,
   unchecked: ReadonlyArray<Unchecked>,
   timedOut: boolean,
 ): CredentialError => {
-  const left = (limit: Unchecked["limit"]) =>
-    unchecked.flatMap((each) => (each.limit === limit ? [each.target] : [])).join(", ")
+  const refusedNamed = refused.slice(0, MAX_CHECKED_TARGETS)
+  const uncheckedNamed = unchecked.slice(0, MAX_CHECKED_TARGETS)
+  /** The hosts `limit` stopped, as `checked` names them, and a count of the others it stopped. */
+  const left = (limit: Limit) => {
+    const all = unchecked.filter((each) => each.limit === limit).length
+    const named = uncheckedNamed.flatMap((each) => (each.limit === limit ? [each.host] : []))
+    return all === 0 ? undefined : listed(named, all - named.length)
+  }
+  const [time, count] = [left("time"), left("count")]
   const minutes = Math.round(CREDENTIAL_LIMITS.detect / 60_000)
-  const [first, ...more] = refused
-  const s = more.length === 1 ? "" : "s"
+  const [first, ...others] = refusedNamed
+  const failed = refused.length - 1
+  const s = failed === 1 ? "" : "s"
   const said = [
     ...(first === undefined ? [] : [first.error.message]),
-    ...(more.length === 0
+    ...(failed <= 0
       ? []
       : [
-          `The token${s} for ${more.length} more host${s} failed too: ${more.map(({ host }) => host).join(", ")}.`,
+          `The token${s} for ${failed} more host${s} failed too: ${listed(
+            others.map(({ host }) => host),
+            refused.length - refusedNamed.length,
+          )}.`,
         ]),
     ...(timedOut
       ? [
-          `Detection stopped at its ${minutes}-minute limit${left("time") === "" ? "." : `, leaving ${left("time")} unchecked.`}`,
+          `Detection stopped at its ${minutes}-minute limit${time === undefined ? "." : `, leaving ${time} unchecked.`}`,
         ]
       : []),
-    ...(left("count") === ""
+    ...(count === undefined
       ? []
       : [
-          `It checks at most ${MAX_HOSTS_PER_SOURCE} hosts for a provider in a source, so it didn't check ${left("count")}: to use one, pin the block to it with host or instanceUrl.`,
+          `It checks at most ${MAX_HOSTS_PER_SOURCE} hosts for a provider in a source, counting the default host, so it didn't check ${count}.`,
         ]),
+    ...(timedOut || count !== undefined
+      ? ["To use a host it didn't check, pin the block to it with host or instanceUrl."]
+      : []),
   ]
+  const more = (all: number) => all - MAX_CHECKED_TARGETS
   return new CredentialError({
     kind: timedOut ? "timedOut" : (refused[0]?.error.kind ?? "notSignedIn"),
     message: said.map((each) => (/[.!?]$/.test(each) ? each : `${each}.`)).join(" "),
-    checked: { refused: refused.map(({ host }) => host), unchecked },
+    checked: {
+      refused: refusedNamed.map(({ host }) => cutHost(host)),
+      ...(more(refused.length) > 0 ? { refusedMore: more(refused.length) } : {}),
+      unchecked: uncheckedNamed.map(({ host, limit }) => ({ target: cutHost(host), limit })),
+      ...(more(unchecked.length) > 0 ? { uncheckedMore: more(unchecked.length) } : {}),
+    },
   })
 }
 
@@ -612,8 +653,10 @@ export const makeGitProvider =
           // The first lookup not done: the one being read or checked when the deadline comes.
           let next = 0
           const search = Effect.gen(function* () {
+            // A source's hosts for a provider are listed only once the search
+            // reaches them: a login found before asks no CLI for the rest.
             for (const source of sources)
-              for (const provider of providers)
+              for (const provider of providers) {
                 lookups.push(
                   ...(yield* lookupsAt(
                     source,
@@ -621,24 +664,25 @@ export const makeGitProvider =
                     pins.provider === provider ? pins.host : undefined,
                   )),
                 )
-            for (; next < lookups.length; next++) {
-              const lookup = lookups[next]
-              if (lookup === undefined || lookup.pastLimit) continue
-              const found = yield* lookup.read
-              if (Option.isNone(found)) continue
-              const taken = yield* Effect.result(take(found.value))
-              if (taken._tag === "Success")
-                return Option.some<Detected>({
-                  identity: taken.success,
-                  source:
-                    lookup.source.kind === "env"
-                      ? "env"
-                      : lookup.source.kind === "named"
-                        ? lookup.source.name
-                        : lookup.source.from,
-                })
-              refused.push({ host: lookup.host, error: taken.failure })
-            }
+                for (; next < lookups.length; next++) {
+                  const lookup = lookups[next]
+                  if (lookup === undefined || lookup.pastLimit) continue
+                  const found = yield* lookup.read
+                  if (Option.isNone(found)) continue
+                  const taken = yield* Effect.result(take(found.value))
+                  if (taken._tag === "Success")
+                    return Option.some<Detected>({
+                      identity: taken.success,
+                      source:
+                        lookup.source.kind === "env"
+                          ? "env"
+                          : lookup.source.kind === "named"
+                            ? lookup.source.name
+                            : lookup.source.from,
+                    })
+                  refused.push({ host: lookup.host, error: taken.failure })
+                }
+              }
             return Option.none<Detected>()
           })
           const found = yield* search.pipe(
@@ -822,7 +866,7 @@ export const makeGitProvider =
             if (target?.id !== id)
               return yield* refuse(
                 "pinMismatch",
-                `The login is for ${current.identity.targets[LEVELS.provider]?.name ?? ""} at ${shownHost(current.host)}.`,
+                `The login is for ${current.identity.targets[LEVELS.provider]?.name ?? ""} at ${cutHost(shownHost(current.host))}.`,
               )
           }
           return current.identity

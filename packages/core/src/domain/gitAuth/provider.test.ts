@@ -1,7 +1,11 @@
 import { describe, expect, it } from "bun:test"
 import { Clock, DateTime, Duration, Effect, Fiber, Layer, Option, Redacted, Stream } from "effect"
 import { TestClock } from "effect/testing"
-import { CredentialError } from "@runbooks/blocks-core/contract"
+import {
+  CredentialError,
+  MAX_CHECKED_TARGETS,
+  MAX_TARGET_CHARS,
+} from "@runbooks/blocks-core/contract"
 import type {
   Constraints,
   CredentialProvider,
@@ -42,6 +46,8 @@ interface Seen {
   readonly polls: Array<number>
   readonly started: Array<readonly [string, ReadonlyArray<string>, string]>
   readonly cli: Array<readonly [GitProvider, string]>
+  /** Each provider whose CLI was asked which hosts it is logged into. */
+  readonly hosts: Array<GitProvider>
 }
 
 interface Options {
@@ -76,7 +82,7 @@ const MAX_FAKE_POLLS = 1_000
 
 /** A provider over the test's services, and what it asked of them. */
 const open = async (options: Options = {}) => {
-  const seen: Seen = { checks: [], polls: [], started: [], cli: [] }
+  const seen: Seen = { checks: [], polls: [], started: [], cli: [], hosts: [] }
   const polls = [...(options.polls ?? [])]
   const services: GitAuthServices = {
     check: (provider, host, token) =>
@@ -135,7 +141,11 @@ const open = async (options: Options = {}) => {
           ),
         ),
       ),
-    cliHosts: (provider) => Effect.succeed(options.cliHosts?.[provider] ?? []),
+    cliHosts: (provider) =>
+      Effect.sync(() => {
+        seen.hosts.push(provider)
+        return options.cliHosts?.[provider] ?? []
+      }),
     runbooksGithubToken: false,
   }
   const build =
@@ -500,6 +510,114 @@ describe("the git provider's detection", () => {
     for (const token of tokens) expect(Bun.inspect(failure)).not.toContain(token)
   })
 
+  it("names at most MAX_CHECKED_TARGETS hosts it left unchecked, and counts the rest", async () => {
+    const atLimit = refusingHosts(MAX_HOSTS_PER_SOURCE + MAX_CHECKED_TARGETS)
+    const full = await failureOf((await open(atLimit.options)).provider)
+    const unread = atLimit.hosts.slice(MAX_HOSTS_PER_SOURCE)
+    expect(full.checked).toEqual({
+      refused: atLimit.hosts.slice(0, MAX_HOSTS_PER_SOURCE),
+      unchecked: unread.map((target) => ({ target, limit: "count" })),
+    })
+    for (const host of unread) expect(full.message).toContain(host)
+    expect(full.message).not.toContain(" more.")
+
+    const past = refusingHosts(MAX_HOSTS_PER_SOURCE + MAX_CHECKED_TARGETS + 1)
+    const cut = await failureOf((await open(past.options)).provider)
+    const last = past.hosts.at(-1) ?? ""
+    expect(cut.checked?.unchecked).toEqual(
+      past.hosts.slice(MAX_HOSTS_PER_SOURCE, -1).map((target) => ({ target, limit: "count" })),
+    )
+    expect(cut.checked?.uncheckedMore).toBe(1)
+    expect(cut.message).toContain(", and 1 more")
+    expect(cut.message).not.toContain(last)
+  })
+
+  it("names at most MAX_CHECKED_TARGETS hosts refused, counting the rest, and every one a source refuses for both providers", async () => {
+    // The CLI is logged into github.com, gitlab.com and four more hosts of
+    // each, and every host refuses its token: ten refusals at one source.
+    const ghes = Array.from({ length: MAX_HOSTS_PER_SOURCE - 1 }, (_, i) => `ghes${i + 1}.example`)
+    const gitlab = refusingHosts(MAX_HOSTS_PER_SOURCE)
+    const options = {
+      cliHosts: { github: ghes, gitlab: gitlab.options.cliHosts.gitlab },
+      cliTokens: {
+        ...gitlab.options.cliTokens,
+        ...Object.fromEntries(
+          ["github.com", ...ghes].map((host) => [host, `fake-revoked-${host}`]),
+        ),
+      },
+    }
+    const github = ["github.com", ...ghes]
+    const both = await failureOf((await open(options)).provider)
+    expect(both.checked).toEqual({ refused: [...github, ...gitlab.hosts], unchecked: [] })
+    // A refused GITHUB_TOKEN before them makes eleven.
+    const eleven = await open({ ...options, environment: { GITHUB_TOKEN: "fake-revoked-env" } })
+    const result = await run(eleven.provider.detect([ENV, CLI], NONE))
+    if (result._tag === "Success") throw new Error("detection did not fail")
+    expect(result.failure.checked).toEqual({
+      refused: ["github.com", ...github, ...gitlab.hosts.slice(0, -1)],
+      refusedMore: 1,
+      unchecked: [],
+    })
+    expect(result.failure.message).toContain(", and 1 more")
+    expect(result.failure.message).not.toContain(gitlab.hosts.at(-1) ?? "")
+  })
+
+  it("names the hosts past MAX_HOSTS_PER_SOURCE when none before them had a token, and fails as not signed in", async () => {
+    const others = Array.from(
+      { length: MAX_HOSTS_PER_SOURCE },
+      (_, i) => `gitlab${i + 1}.corp.example`,
+    )
+    const last = `https://${others.at(-1) ?? ""}`
+    const { provider, seen } = await open({
+      settings: { providers: "gitlab" },
+      cliHosts: { gitlab: others },
+      cliTokens: { [others.at(-1) ?? ""]: "fake-gitlab-token-0001" },
+    })
+    const failure = await failureOf(provider)
+    expect(failure.kind).toBe("notSignedIn")
+    expect(failure.checked).toEqual({ refused: [], unchecked: [{ target: last, limit: "count" }] })
+    expect(failure.message).toContain(last)
+    expect(failure.message).toContain("pin the block to it with host or instanceUrl")
+    expect(seen.cli).toHaveLength(MAX_HOSTS_PER_SOURCE)
+    expect(seen.checks).toEqual([])
+  })
+
+  it("asks the CLI for GitLab's hosts only once GitHub's gave no login", async () => {
+    const { provider, seen } = await open({
+      cliHosts: { github: ["ghes.example.com"], gitlab: ["gitlab.corp.example"] },
+      cliTokens: { "github.com": "fake-github-token-0001" },
+    })
+    expect(await found(provider, [CLI])).toMatchObject({ host: "github.com" })
+    expect(seen.hosts).toEqual(["github"])
+  })
+
+  it("cuts a host longer than MAX_TARGET_CHARS where it names it, refused or unchecked", async () => {
+    // Labels of 60 characters: a name past 253 that still parses as a host.
+    const long = (tag: string) => `${`${tag}`.padEnd(60, "x")}.`.repeat(5) + "example"
+    const others = [
+      "gitlab1.corp.example",
+      long("r"),
+      "gitlab3.corp.example",
+      "gitlab4.corp.example",
+      long("u"),
+    ]
+    const { provider } = await open({
+      settings: { providers: "gitlab" },
+      cliHosts: { gitlab: others },
+      cliTokens: Object.fromEntries(
+        ["gitlab.com", ...others].map((host, i) => [host, `fake-revoked-glab-token-${i}`]),
+      ),
+    })
+    const failure = await failureOf(provider)
+    const [refused, unchecked] = [`https://${long("r")}`, `https://${long("u")}`]
+    const cut = (host: string) => `${host.slice(0, MAX_TARGET_CHARS - 1)}…`
+    expect(failure.checked?.refused[2]).toBe(cut(refused))
+    expect(failure.checked?.unchecked).toEqual([{ target: cut(unchecked), limit: "count" }])
+    expect(failure.message).toContain(cut(refused))
+    expect(failure.message).toContain(cut(unchecked))
+    for (const host of [refused, unchecked]) expect(failure.message).not.toContain(host)
+  })
+
   it("stops at its 2-minute deadline, and names the hosts it left unchecked, the one it was checking first", async () => {
     // Each host takes 50 seconds to refuse: two are refused by 100 seconds, and the
     // third is still being checked at 120.
@@ -518,6 +636,8 @@ describe("the git provider's detection", () => {
     const failure = timed.result.failure
     expect(timed.seconds).toBe(120)
     expect(failure.kind).toBe("timedOut")
+    expect(failure.message).toContain("2-minute limit")
+    expect(failure.message).toContain("pin the block to it with host or instanceUrl")
     expect(failure.checked).toEqual({
       refused: hosts.slice(0, 2),
       unchecked: hosts.slice(2).map((target) => ({ target, limit: "time" })),
@@ -854,6 +974,20 @@ describe("the git provider's targets and login", () => {
     })
     await Effect.runPromise(provider.signOut)
     expect(await run(provider.env)).toMatchObject({ failure: { kind: "notSignedIn" } })
+  })
+
+  it("names a login's host longer than MAX_TARGET_CHARS cut, when it refuses another target", async () => {
+    const host = `${"x".repeat(60)}.`.repeat(5) + "example"
+    const { provider } = await open({ settings: { providers: "gitlab" } })
+    const at = pins({ provider: "gitlab", host: `https://${host}` })
+    expect(await kindOf(signInWith(provider, "pat", { token: "fake-gitlab-token-0001" }, at))).toBe(
+      "succeeded",
+    )
+    const result = await run(provider.select({ host: "https://gitlab.com" }))
+    if (result._tag === "Success") throw new Error("select took another host")
+    expect(result.failure.message).toBe(
+      `The login is for GitLab at ${host.slice(0, MAX_TARGET_CHARS - 1)}….`,
+    )
   })
 })
 
