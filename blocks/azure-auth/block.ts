@@ -55,7 +55,7 @@ import { methodTab } from "@runbooks/core/credential/methodTab"
  * Every name the provider may set for a run: every one is stripped from
  * every run's base environment, and the provider starts with the
  * machine's own values of them. The plugin's `names` at the version
- * resources/plugins.lock pins (0.3.0). The six from `ARM_USE_OIDC` to
+ * resources/plugins.lock pins. The six from `ARM_USE_OIDC` to
  * `ARM_OIDC_REQUEST_TOKEN` are where it finds a federated token, so a
  * machine's own token reaches no run: azurerm would prefer it to the
  * sign-in. Of those six, a run gets only `AZURE_FEDERATED_TOKEN_FILE`,
