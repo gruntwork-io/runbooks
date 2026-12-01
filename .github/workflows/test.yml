@@ -231,7 +231,15 @@ jobs:
           # binary or chrome-sandbox). Run install.js to populate the download cache,
           # then extract the cached zip ourselves with unzip (synchronous, complete).
           rm -rf node_modules/electron/dist node_modules/electron/path.txt
-          node node_modules/electron/install.js || true
+          # install.js asks GitHub's release CDN once, and the CDN answers with an
+          # error at times (618), so ask again until the zip is cached: up to 3
+          # more times, 1, 2 then 4 seconds apart, as _electron-binary does.
+          for wait in 1 2 4 0; do
+            node node_modules/electron/install.js || true
+            if ls "$HOME"/.cache/electron/*/electron-*-linux-x64.zip >/dev/null 2>&1; then break; fi
+            if [ "$wait" = 0 ]; then echo "The Electron download failed 4 times." >&2; exit 1; fi
+            sleep "$wait"
+          done
           zip="$(ls -1 "$HOME"/.cache/electron/*/electron-*-linux-x64.zip | head -n1)"
           rm -rf node_modules/electron/dist
           mkdir -p node_modules/electron/dist

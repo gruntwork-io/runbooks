@@ -23,8 +23,18 @@ _no-nested-node-modules:
 # 42, `bun install` no longer does this (the package has no postinstall), and
 # electron-vite dev/preview fail with "Electron uninstall" until it is there.
 # Exits at once when the binary already matches the installed package.
+# The installer asks GitHub's release CDN once, and the CDN answers with an
+# error at times (618), so a failed run is run again up to 3 more times, 1, 2
+# then 4 seconds apart, as fetch-boilerplate and fetch-plugins ask again.
 _electron-binary:
-    @mise x node -- node node_modules/electron/install.js
+    #!/usr/bin/env bash
+    set -euo pipefail
+    for wait in 1 2 4; do
+        mise x node -- node node_modules/electron/install.js && exit 0
+        echo "[_electron-binary] the Electron download failed; trying again in ${wait}s" >&2
+        sleep "$wait"
+    done
+    mise x node -- node node_modules/electron/install.js
 
 # Start Electron app in dev mode with HMR. Depends on fetch-boilerplate so
 # the app always renders with the vendored boilerplate under resources/ —
