@@ -763,6 +763,7 @@ describe("Engine", () => {
           expect(view.log?.run).toBe(second._tag === "Started" ? second.run : undefined)
           expect(view.log?.lines.map(({ text }) => text)).toEqual(["cancelled"])
           expect(view.outputs).toEqual(US_EAST.a)
+          expect(view.keptOutputs).toBe(true)
           expect(yield* rb.outputs).toEqual(US_EAST)
           expect([
             yield* rb.status("b"),
@@ -814,6 +815,7 @@ describe("Engine", () => {
           yield* rb.cancel("a")
           expect(failedWith(yield* rb.status("a"))).toBe("TaskCancelled")
           expect(yield* rb.outputs).toEqual({})
+          expect(yield* rb.block("a")).not.toHaveProperty("keptOutputs")
           expect([yield* rb.status("b"), yield* rb.status("c")]).toEqual([
             readersWaiting,
             readersWaiting,
@@ -863,10 +865,13 @@ describe("Engine", () => {
           yield* rb.cancel("a")
           expect(failedWith(yield* rb.status("a"))).toBe("TaskCancelled")
           expect(yield* rb.outputs).toEqual(US_EAST)
+          expect((yield* rb.block("a")).keptOutputs).toBe(true)
           expect(yield* rb.status("c")).toEqual({ _tag: "Idle" })
 
           yield* rb.run("a")
-          expect(failedWith((yield* rb.wait("a")).block.status)).toBe("TaskFailed")
+          const failed = (yield* rb.wait("a")).block
+          expect(failedWith(failed.status)).toBe("TaskFailed")
+          expect(failed).not.toHaveProperty("keptOutputs")
           expect(yield* rb.outputs).toEqual({})
           expect(yield* rb.status("c")).toEqual(readersWaiting)
 
@@ -879,6 +884,27 @@ describe("Engine", () => {
             US_EAST.a,
             "withdrawn",
           ])
+        }),
+      )
+    })
+
+    it("of a done block that declares no outputs has its view say nothing of outputs kept", async () => {
+      const again = makeGate()
+      await withEngine(
+        '<Run id="quiet" command="quiet" />',
+        { quiet: inTurn(ok, gated(again)) },
+        Effect.gen(function* () {
+          const rb = yield* commandsFor(yield* open)
+          yield* rb.trust
+          yield* rb.run("quiet")
+          yield* rb.wait("quiet")
+          yield* rb.run("quiet")
+          yield* Deferred.await(again.taken)
+          yield* rb.cancel("quiet")
+          const view = yield* rb.block("quiet")
+          expect(failedWith(view.status)).toBe("TaskCancelled")
+          expect(view.outputs).toEqual({})
+          expect(view).not.toHaveProperty("keptOutputs")
         }),
       )
     })
@@ -910,8 +936,9 @@ describe("Engine", () => {
         { writes, ok },
         Effect.gen(function* () {
           const rb = yield* commandsFor(yield* open)
+          const a = yield* rb.block("a")
           return {
-            a: failedWith(yield* rb.status("a")),
+            a: [failedWith(a.status), a.keptOutputs],
             b: yield* rb.status("b"),
             c: yield* rb.status("c"),
             outputs: yield* rb.outputs,
@@ -921,7 +948,7 @@ describe("Engine", () => {
         database,
       )
       expect(resumed).toEqual({
-        a: "TaskCancelled",
+        a: ["TaskCancelled", true],
         b: readersWaiting,
         c: { _tag: "Idle" },
         outputs: US_EAST,

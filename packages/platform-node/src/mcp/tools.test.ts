@@ -453,6 +453,7 @@ describe("the MCP tools", () => {
         error: { _tag: "TaskCancelled" },
       })
       expect(again.structured?.result.outputs).toEqual(kept)
+      expect(again.structured?.result.keptOutputs).toBe(true)
       const outputs = await call(mcp, "get_outputs", { session })
       expect(outputs.structured?.result).toEqual({ again: kept })
       const statusOf = async (block: string) =>
