@@ -117,16 +117,22 @@ describe("the e2e specs' verdict", () => {
     })
   })
 
-  it("fails a credit whose test no longer asserts it: a blanked expect, one in a comment, a renamed test, an emptied spec", () => {
+  it("fails a credit whose test no longer asserts it: a blanked expect, one in a comment or a template, a changed string, a renamed test, an emptied spec", () => {
     const map = { "a.spec.ts": { covers: [finds, other] } }
     expect(verdictOf(map, () => SPEC).stale).toEqual([])
     expect(verdictOf(map, () => SPEC.replaceAll("expect(", "")).stale).toEqual([
       { spec: "a.spec.ts", proof: finds },
       { spec: "a.spec.ts", proof: other },
     ])
-    expect(
-      verdictOf(map, () => SPEC.replace(`    ${finds.asserts}`, `    // ${finds.asserts}`)).stale,
-    ).toEqual([{ spec: "a.spec.ts", proof: finds }])
+    const around = (open: string, close: string) =>
+      SPEC.replace(`    ${finds.asserts}`, `    ${open}\n    ${finds.asserts}\n    ${close}`)
+    for (const text of [
+      SPEC.replace(`    ${finds.asserts}`, `    // ${finds.asserts}`),
+      around("/*", "*/"),
+      around("const note = `", "`"),
+      SPEC.replace('getByText("found")', 'getByText("lost")'),
+    ])
+      expect(verdictOf(map, () => text).stale).toEqual([{ spec: "a.spec.ts", proof: finds }])
     expect(verdictOf(map, () => SPEC.replace('test("finds it"', 'test("sees it"')).stale).toEqual([
       { spec: "a.spec.ts", proof: finds },
     ])

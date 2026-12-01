@@ -174,6 +174,30 @@ describe("the fakes gate's proofs", () => {
       ).toBe(false)
   })
 
+  it("don't hold when the assertion's line is in a block comment with no stars or a template literal, or has code after it", () => {
+    const pin = "expect(on(true)).toBe(false)"
+    const told = "    expect(on(true)).toBe(true)"
+    const unstarred = source.replace(`    ${pin}`, `${told}\n    /*\n    ${pin}\n    */`)
+    const template = source.replace(
+      `    ${pin}`,
+      `${told}\n    const note = \`\n    ${pin}\n    \``,
+    )
+    const after = source.replace(`    ${pin}`, `    ${pin}; ${told.trim()}`)
+    expect(
+      [unstarred, template, after].map((text) =>
+        proofHolds(proof("names the packaged case", pin), () => text),
+      ),
+    ).toEqual([false, false, false])
+  })
+
+  it("hold when the assertion has a comment's and a template's marks in a string, and not once the string changes", () => {
+    const pin = 'expect(urlOf(true)).toBe("http://host/*`x`*/")'
+    const marked = source.replace("    expect(on(true)).toBe(false)", `    ${pin}`)
+    expect(proofHolds(proof("names the packaged case", pin), () => marked)).toBe(true)
+    const changed = marked.replace("http://host", "http://other")
+    expect(proofHolds(proof("names the packaged case", pin), () => changed)).toBe(false)
+  })
+
   it("run when the named test case is the one test that runs, and passes", () => {
     const root = treeOf({
       "package.json": "{}",
@@ -231,6 +255,10 @@ describe("the fakes gate's verdict", () => {
     "told.ts": "window({ dev: isDev, })\nengine({\n  // dev: isDev,\n  dev: false,\n})",
     "trailing.ts": "engine({\n  dev: false, // dev: isDev,\n})",
     "inline.ts": "engine({ dev: false, other: { dev: isDev, } })",
+    "unstarred.ts": "engine({\n  dev: false,\n  /*\n  dev: isDev,\n  */\n})",
+    "template.ts": "engine({\n  dev: false,\n  note: `\n  dev: isDev,\n  `,\n})",
+    "after.ts": "engine({\n  dev: isDev, dev: false,\n})",
+    "strings.ts": 'engine({\n  at: "http://host/*(`",\n  dev: isDev,\n})',
     "engine.test.ts": 'it("is dev only", () => {\n  expect(devOn(true)).toBe(false)\n})',
     "named.test.ts": 'it("is dev only", () => {\n  expect(devOn(false)).toBe(true)\n})',
     "failing.test.ts": 'it("is dev only", () => {\n  expect(devOn(true)).toBe(false)\n})',
@@ -246,6 +274,10 @@ describe("the fakes gate's verdict", () => {
           importer("told.ts"),
           importer("trailing.ts"),
           importer("inline.ts"),
+          importer("unstarred.ts"),
+          importer("template.ts"),
+          importer("after.ts"),
+          importer("strings.ts"),
           importer("failing.ts"),
         ],
         real: { "main.ts": ["picks.ts"], "cli.ts": [] },
@@ -258,6 +290,10 @@ describe("the fakes gate's verdict", () => {
           "told.ts": { ...guard, entry: [{ ...guard.entry[0]!, file: "told.ts" }] },
           "trailing.ts": { ...guard, entry: [{ ...guard.entry[0]!, file: "trailing.ts" }] },
           "inline.ts": { ...guard, entry: [{ ...guard.entry[0]!, file: "inline.ts" }] },
+          "unstarred.ts": { ...guard, entry: [{ ...guard.entry[0]!, file: "unstarred.ts" }] },
+          "template.ts": { ...guard, entry: [{ ...guard.entry[0]!, file: "template.ts" }] },
+          "after.ts": { ...guard, entry: [{ ...guard.entry[0]!, file: "after.ts" }] },
+          "strings.ts": { ...guard, entry: [{ ...guard.entry[0]!, file: "strings.ts" }] },
           "failing.ts": { ...guard, proof: { ...guard.proof, file: "failing.test.ts" } },
           "gone.ts": guard,
         },
@@ -276,6 +312,9 @@ describe("the fakes gate's verdict", () => {
         { file: "told.ts", why: "told.ts's engine(…) no longer passes `dev: isDev,`" },
         { file: "trailing.ts", why: "trailing.ts's engine(…) no longer passes `dev: isDev,`" },
         { file: "inline.ts", why: "inline.ts's engine(…) no longer passes `dev: isDev,`" },
+        { file: "unstarred.ts", why: "unstarred.ts's engine(…) no longer passes `dev: isDev,`" },
+        { file: "template.ts", why: "template.ts's engine(…) no longer passes `dev: isDev,`" },
+        { file: "after.ts", why: "after.ts's engine(…) no longer passes `dev: isDev,`" },
         {
           file: "failing.ts",
           why: "failing.test.ts's \"is dev only\" doesn't run as one test that passes",
