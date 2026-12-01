@@ -28,7 +28,7 @@ import {
 } from "../gitlab/auth.ts"
 import { redactSecrets } from "../vcs/redact.ts"
 import { type GitAuthServices, makeGitProvider, type TokenCheck } from "./provider.ts"
-import { type GitProvider, PROVIDER_LABELS } from "./request.ts"
+import { cutHost, type GitProvider, PROVIDER_LABELS } from "./request.ts"
 
 /** The most of an error's own words a message quotes: a host's answer can be a whole page. */
 const MAX_QUOTED = 200
@@ -100,7 +100,7 @@ const quoted = (message: string, secret: string | undefined): string => {
 const refusalOf =
   (provider: GitProvider, host: string, secret?: string) =>
   (error: ForgeApiError): CredentialError => {
-    const at = `${PROVIDER_LABELS[provider]} at ${host}`
+    const at = `${PROVIDER_LABELS[provider]} at ${cutHost(host)}`
     const said = quoted(error.message, secret)
     if (error.kind === "tls" || error.kind === "server-cert")
       return new CredentialError({ kind: "tlsError", message: `${at}: ${said}` })

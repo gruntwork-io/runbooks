@@ -1,5 +1,6 @@
 import { describe, expect, it } from "bun:test"
 import { Effect, Layer, Option, Redacted, Stream } from "effect"
+import { MAX_TARGET_CHARS } from "@runbooks/blocks-core/contract"
 import type { ProviderConfig } from "../../credential/provider.ts"
 import { GitHubApiError, GitLabApiError } from "../../errors/index.ts"
 import { Environment } from "../../services/Environment.ts"
@@ -491,6 +492,18 @@ describe("the app's git provider, with glab logged into gitlab.com and a self-ho
       "glab config get token --host gitlab.corp.example",
     ])
     expect(checked).toEqual(["https://gitlab.com", CORP])
+  })
+
+  it("names a pinned host longer than a DNS name cut to MAX_TARGET_CHARS, in its refusal and in checked", async () => {
+    const long = `https://${`${"x".repeat(60)}.`.repeat(5)}example`
+    const result = await detectAt((await withGlab({ [long.slice(8)]: STALE })).provider, {
+      provider: "gitlab",
+      host: long,
+    })
+    if (result._tag === "Success") throw new Error("detection found a login")
+    const cut = `${long.slice(0, MAX_TARGET_CHARS - 1)}…`
+    expect(result.failure.checked).toEqual({ refused: [cut], unchecked: [] })
+    expect(result.failure.message).toBe(`GitLab at ${cut} refused the token.`)
   })
 
   it("names each host whose token was refused, in the order tried, and never a token", async () => {

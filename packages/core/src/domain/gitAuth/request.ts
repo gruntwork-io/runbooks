@@ -8,6 +8,7 @@
  * A token is held by provider and host, and matched to a remote by
  * provider, never by the remote's host name.
  */
+import { MAX_TARGET_CHARS } from "@runbooks/blocks-core/contract"
 import { DEFAULT_GITHUB_HOST, tryNormalizeGitHubHost } from "../git/github-host.ts"
 import { DEFAULT_GITLAB_BASE_URL, tryNormalizeGitLabBaseUrl } from "../git/gitlab-host.ts"
 
@@ -103,6 +104,15 @@ export const IDENTITY_OUTPUTS: { readonly [P in GitProvider]: ReadonlyArray<stri
  */
 export const normalizeHost = (provider: GitProvider, host: string): string | undefined =>
   provider === "github" ? tryNormalizeGitHubHost(host) : tryNormalizeGitLabBaseUrl(host)
+
+/**
+ * A host as an error names it: whole, or cut to MAX_TARGET_CHARS (253, a
+ * DNS name's limit) and ended with "…". Only a name no resolver takes is
+ * that long, but gh's and glab's host lists, the environment and a pin can
+ * hold one, and an error that named it whole would be as long.
+ */
+export const cutHost = (host: string): string =>
+  host.length <= MAX_TARGET_CHARS ? host : `${host.slice(0, MAX_TARGET_CHARS - 1)}…`
 
 /** The host a provider signs in at when nothing names one. */
 export const DEFAULT_HOSTS: { readonly [P in GitProvider]: string } = {
