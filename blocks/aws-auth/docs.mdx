@@ -170,17 +170,20 @@ In instruction mode, the block shows "Log into AWS", with the account `ssoAccoun
 
 ## Testing
 
-`runbooks test` signs AwsAuth blocks in against a fake AWS provider, which never contacts AWS. Its secret key is `fake-aws-secret-0001`: set it in a test's `env` as `AWS_SECRET_ACCESS_KEY`, or under the prefix the block reads, and the block finds it. A test step for the block confirms what it finds. With nothing to find, the step is skipped, and the blocks that name the block in `envFrom` are blocked.
+`runbooks test` signs AwsAuth blocks in through the AWS credential plugin, as the app does, so a test that signs in needs AWS credentials that work. The block looks for them as [Credential detection](#credential-detection) says, in the environment `runbooks test` starts in, with a test's `env` on top. In CI, the job exports them before it runs `runbooks test`. A test step for the block confirms what it finds. With nothing to find, the step is skipped, and the blocks that name the block in `envFrom` are blocked.
 
 ```yaml
 tests:
+  # The job exports AWS_ACCESS_KEY_ID and AWS_SECRET_ACCESS_KEY.
   - name: signs in
-    env:
-      AWS_SECRET_ACCESS_KEY: fake-aws-secret-0001
     steps:
       - block: aws
         expect: success
 ```
+
+A compiled `runbooks` runs the plugin from the folder it is in. Run from source, it runs the one in the repository's `resources/bin`, where `just fetch-plugins` puts it. If the plugin isn't there, or isn't the one `resources/plugins.lock` pins, the step fails with an error that names the file and says what to do.
+
+Run from source with `RUNBOOKS_FAKE_CREDENTIALS=1`, as the repository's own tests are, `runbooks` signs AwsAuth blocks in against a fake AWS provider instead, which never contacts AWS. Its secret key is `fake-aws-secret-0001`: set it in a test's `env` as `AWS_SECRET_ACCESS_KEY`, or under the prefix the block reads, and the block finds it. A compiled `runbooks` ignores `RUNBOOKS_FAKE_CREDENTIALS`.
 
 ## Security
 
