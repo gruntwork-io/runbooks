@@ -249,33 +249,16 @@ const readTokenRun = (
   })
 
 /**
- * Outcome of a `glab auth status --hostname H` run, disambiguated by stderr
- * text: `No token found (checked config file, keyring, and
- * environment variables)` = not-logged-in vs `API call failed: …` =
- * instance/transport problem — never conflated in error copy.
- */
-type GlabAuthStatus = "ok" | "not-logged-in" | "api-failed" | "error"
-
-const classifyGlabAuthStatus = (result: GlabRunResult): GlabAuthStatus => {
-  if (result.exitCode === 0) return "ok"
-  const stderr = result.stderr.join("\n")
-  if (stderr.includes("No token found")) return "not-logged-in"
-  if (stderr.includes("API call failed")) return "api-failed"
-  return "error"
-}
-
-/**
- * Run `glab auth status --hostname <H>` (10s timeout, all output on stderr —
+ * Run `glab auth status --hostname <H>` (10s timeout, all output on stderr:
  * a network call) for its OAuth-refresh SIDE EFFECT: glab refreshes a stale
- * OAuth token and rewrites its config on this call.
+ * OAuth token and rewrites its config on this call. True when glab exits 0.
  */
 const authStatusRun = (host: string) =>
   Effect.gen(function* () {
     const result = yield* Effect.result(
       runGlab(["auth", "status", "--hostname", host], GLAB_STATUS_TIMEOUT_MS),
     )
-    if (result._tag === "Failure") return "error" as const
-    return classifyGlabAuthStatus(result.success)
+    return result._tag === "Success" && result.success.exitCode === 0
   })
 
 /**
@@ -305,8 +288,7 @@ export const readGlabTokenForHost = (
     // our own spawns.
     return yield* glabSemaphoreFor(host).withPermits(1)(
       Effect.gen(function* () {
-        const refreshed = (yield* authStatusRun(host)) === "ok"
-        if (!refreshed) {
+        if (!(yield* authStatusRun(host))) {
           return { kind: "oauth-stale" } as const
         }
         const read = yield* readTokenRun(host)
