@@ -1222,6 +1222,21 @@ export class CredentialError extends Schema.TaggedError<CredentialError>()("Cred
   unmet: Schema.optionalKey(Schema.Array(Requirement)),
   /** For `toolMissing`: the tool and where to get it. */
   tool: Schema.optionalKey(Schema.Struct({ name: Schema.String, installUrl: Schema.String })),
+  /**
+   * For a detection that checks a login at several targets in turn, as
+   * GitAuth's does at each git host: the targets whose login was refused,
+   * in the order checked, and those it left unchecked, each with the limit
+   * that stopped it first (`count`, the most targets it checks; `time`,
+   * its deadline), in the order it would have checked them.
+   */
+  checked: Schema.optionalKey(
+    Schema.Struct({
+      refused: Schema.Array(Schema.String),
+      unchecked: Schema.Array(
+        Schema.Struct({ target: Schema.String, limit: Schema.Literals(["count", "time"]) }),
+      ),
+    }),
+  ),
 }) {}
 
 /**
