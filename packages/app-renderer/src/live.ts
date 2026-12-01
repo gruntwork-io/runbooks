@@ -9,7 +9,9 @@
  * - Each batch of events says which blocks changed, and the window reads
  *   each of them again with `GetBlock` before it shows the batch: their
  *   status, actions, log and instruction come from that read, never from
- *   the event.
+ *   the event. A block whose actions change while its status stays, as a
+ *   done task's while a block it waits for runs, has a
+ *   `BlockActionsChanged` of its own.
  * - A block's instruction is built from the values and outputs it reads,
  *   and the window shows it only in instruction mode, as the settings give
  *   it (`Settings.instructionMode`). In the mode, an event that changes a
@@ -158,6 +160,7 @@ function mark(
 ) {
   switch (event._tag) {
     case "BlockStatusChanged":
+    case "BlockActionsChanged":
     case "LogLines":
     case "FilesChanged":
     case "FilesOnDiskChanged":

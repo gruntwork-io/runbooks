@@ -523,7 +523,8 @@ export const BlockSummary = Schema.Struct({
    * Present while the block is hidden: its `ShownView.hidden`, by its id,
    * so an agent or the test CLI reading one block knows it without the
    * document's places. A hidden task's actions lack `run`. No event
-   * carries it: a flip is logged as its place's `ShownChanged`.
+   * carries it: a flip is logged as its place's `ShownChanged`, and a
+   * task's actions as its `BlockActionsChanged`.
    */
   hidden: Schema.optionalKey(Schema.Literal(true)),
 })
@@ -2055,6 +2056,20 @@ export const EngineEvent = Schema.Union([
    */
   Schema.TaggedStruct("Unwatched", { message: Schema.String }),
   Schema.TaggedStruct("BlockStatusChanged", { block: BlockId, status: BlockStatus }),
+  /**
+   * The block's actions changed while its status stayed as it was: what a
+   * client that read its view (`BlockSummary.actions`) offers is no longer
+   * what the session takes. A done or failed task can't run while a block
+   * it waits for runs, or an `exclusive` block, and can again once that
+   * block ends; a task hidden or shown again loses or gains `run`, and one
+   * an agent's run awaits approval for gains `cancel`. A change that moves
+   * the status too comes as that `BlockStatusChanged` alone, after which
+   * the view has the actions.
+   */
+  Schema.TaggedStruct("BlockActionsChanged", {
+    block: BlockId,
+    actions: Schema.Array(BlockAction),
+  }),
   /**
    * Batched: the engine sends lines as they arrive, at most a few batches
    * a second, each of at most `LIMITS.maxLogBatchChars`.

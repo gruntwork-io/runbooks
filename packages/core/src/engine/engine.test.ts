@@ -1552,6 +1552,69 @@ describe("Engine exclusive runs", () => {
     )
   })
 
+  // CI on #1573 (e2e/concurrent-runs.spec.ts:152): a cancelled task's status
+  // stayed while one that runs alone ran, so no event named it, and the
+  // window kept offering the Run its view had before.
+  it("says when a task that has run can't run again while one that runs alone runs, and when it can, though its status stays", async () => {
+    const gate = makeGate()
+    const cancelled = makeGate()
+    const runbook = [
+      '<Solo id="migrate" command="migrate" />',
+      '<Run id="build" command="ok" />',
+      '<Run id="lint" command="lint" />',
+    ].join("\n\n")
+    await withEngine(
+      runbook,
+      { migrate: gated(gate), ok, lint: gated(cancelled) },
+      Effect.gen(function* () {
+        const rb = yield* commandsFor(yield* open)
+        yield* rb.trust
+        yield* rb.run("build")
+        yield* rb.wait("build")
+        yield* rb.run("lint")
+        yield* Deferred.await(cancelled.taken)
+        yield* rb.cancel("lint")
+        const { sequence: before } = yield* rb.block("lint")
+        if (before === undefined) throw new Error("The session logged no event before the run.")
+        const recording = yield* rb.record
+
+        yield* rb.run("migrate")
+        yield* Deferred.await(gate.taken)
+        for (const held of ["build", "lint"])
+          expect((yield* rb.block(held)).actions).toEqual(["reset"])
+        yield* Deferred.succeed(gate.open, undefined)
+        yield* rb.wait("migrate")
+
+        yield* rb.close
+        const events = yield* Fiber.join(recording)
+        const actions = events.flatMap(({ sequence, event }) =>
+          sequence > before && event._tag === "BlockActionsChanged"
+            ? [[String(event.block), event.actions]]
+            : [],
+        )
+        expect(actions).toEqual([
+          ["build", ["reset"]],
+          ["lint", ["reset"]],
+          ["build", ["run", "reset"]],
+          ["lint", ["run", "reset"]],
+        ])
+        // Their statuses never moved.
+        expect([
+          statusesOf(events, "build").at(-1),
+          failedWith(statusesOf(events, "lint").at(-1)),
+        ]).toEqual([{ _tag: "Done", outcome: "success" }, "TaskCancelled"])
+        expect(
+          events.filter(
+            ({ sequence, event }) =>
+              sequence > before &&
+              event._tag === "BlockStatusChanged" &&
+              (event.block === blockId("build") || event.block === blockId("lint")),
+          ),
+        ).toEqual([])
+      }),
+    )
+  })
+
   it("holds a task that runs alone while tasks that run commands run, naming each, but not while one that runs none does", async () => {
     const build = makeGate()
     const lint = makeGate()

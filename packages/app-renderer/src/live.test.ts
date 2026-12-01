@@ -515,6 +515,33 @@ describe("the window following a session", () => {
     )
   })
 
+  it("re-reads a block whose actions changed while its status stayed, and shows them", async () => {
+    const done = { _tag: "Done", outcome: "success" }
+    const engine: Engine = {
+      build: task("build", { status: done, actions: ["run", "reset"] }),
+      other: task("other"),
+    }
+    const main = fakeMain(answering(engine))
+    await following(main, (next) =>
+      Effect.gen(function* () {
+        expect((yield* next).blocks.get("build")?.actions).toEqual(["run", "reset"])
+        engine.build = task("build", { status: done, actions: ["reset"] })
+        main.stream("Events", [
+          event({ _tag: "BlockActionsChanged", block: "build", actions: ["reset"] }),
+        ])
+        const changed = yield* next
+        expect(changed.ended).toBeUndefined()
+        expect(changed.blocks.get("build")?.actions).toEqual(["reset"])
+        const reads = main.asked.filter(({ tag }) => tag === "GetBlock")
+        expect(reads.map(({ payload }) => (payload as { block: string }).block)).toEqual([
+          "build",
+          "other",
+          "build",
+        ])
+      }),
+    )
+  })
+
   it("re-reads a block whose files changed on disk, and shows what its view says of them", async () => {
     const engine: Engine = { greet: task("greet"), other: task("other") }
     const main = fakeMain(answering(engine))

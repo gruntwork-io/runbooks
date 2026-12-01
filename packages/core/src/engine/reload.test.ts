@@ -522,6 +522,8 @@ describe("reloading a session's runbook", () => {
           "BlockStatusChanged added",
           "BlockStatusChanged form",
           "BlockStatusChanged changed",
+          // Still done, it can't run until `changed` is done again.
+          "BlockActionsChanged dependent",
           "SessionClosed",
         ])
         const changes = events.flatMap(({ event }) =>
@@ -534,6 +536,43 @@ describe("reloading a session's runbook", () => {
         // The log goes on from the sequence the session had reached.
         const sequences = events.map((envelope) => envelope.sequence)
         expect(sequences).toEqual(sequences.map((_, i) => i))
+      }),
+      { scripts: SCRIPTS },
+    ))
+
+  it("says no block's actions changed when a reload only moves blocks, each to where one with other actions was", () =>
+    withEngine(
+      runbookOf(
+        '<Run id="idle" command="kept" outputs={["out"]} />',
+        '<Run id="ran" command="kept" outputs={["out"]} />',
+      ),
+      Effect.gen(function* () {
+        const rb = yield* opened
+        const recording = yield* rb.record
+        yield* rb.trust
+        yield* rb.run("ran")
+        expect([(yield* rb.block("idle")).actions, (yield* rb.block("ran")).actions]).toEqual([
+          ["run"],
+          ["run", "reset"],
+        ])
+        const { sequence } = yield* rb.session
+        // `idle` moves to where `ran` was.
+        expect(
+          yield* rb.save(
+            runbookOf(
+              '<Run id="added" command="kept" outputs={["out"]} />',
+              '<Run id="idle" command="kept" outputs={["out"]} />',
+              '<Run id="ran" command="kept" outputs={["out"]} />',
+            ),
+          ),
+        ).toEqual({ _tag: "Reloaded" })
+        yield* rb.close
+        expect(after(yield* Fiber.join(recording), sequence)).toEqual([
+          "DocumentChanged",
+          "TrustChanged",
+          "BlockStatusChanged added",
+          "SessionClosed",
+        ])
       }),
       { scripts: SCRIPTS },
     ))
