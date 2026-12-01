@@ -28,6 +28,10 @@
  *   PATH, as today's (system/shellEnvironment.ts).
  * - New: a folder the profile puts on PATH after launch reaches the
  *   scripts that start after the window comes to the front again.
+ * - A Prerequisites check reads PATH again from the login shell before it
+ *   looks, as today's did when a tool was missing; new: before every
+ *   check, and a read that fails leaves PATH as it was and says so in the
+ *   block.
  *
  * Runs against the build in app-out/: `just app-build` builds it first.
  */
@@ -459,6 +463,68 @@ set -euo pipefail
     await expect.poll(added).toContain(bin)
     await run("after")
     expect(fs.readFileSync(after, "utf8")).toContain("tool=ran")
+  })
+
+  test("a Prerequisites check reads PATH again first, so Check again finds a tool the profile puts on PATH after launch, and says when it couldn't read it", async ({
+    launch,
+  }, testInfo) => {
+    const home = testInfo.outputPath("home")
+    fs.mkdirSync(home, { recursive: true })
+    fs.writeFileSync(path.join(home, ".bash_profile"), "")
+    const runbookDir = writeRunbook(
+      testInfo,
+      "later-tool",
+      `# Later tool
+
+<Prerequisites id="tools" title="Tools this runbook needs">
+
+\`\`\`yaml
+tools:
+  - runbooks-e2e-profile-tool
+\`\`\`
+
+</Prerequisites>
+`,
+    )
+    // A terminal launch: its PATH is read again all the same.
+    const { page } = await launch({
+      args: [runbookDir],
+      env: { HOME: home, SHELL: "/bin/bash", TERM: "xterm-256color", TERM_PROGRAM: "runbooks-e2e" },
+    })
+    await expectRunbook(page, "Later tool")
+    await trust(page)
+    const block = page.locator("#runbook-block-tools")
+    const tool = block.locator('[data-testid="tool-runbooks-e2e-profile-tool"]')
+    await block.getByRole("button", { name: "Check the tools", exact: true }).click()
+    await expect(block).toHaveAttribute("data-status", "Failed", { timeout: 30_000 })
+    await expect(tool).toHaveAttribute("data-status", "missing")
+
+    // A tool installed since, whose installer put its folder on PATH in the
+    // profile. The test brings the window to the front nowhere: the check reads.
+    const bin = path.join(home, "profile-bin")
+    fs.mkdirSync(bin)
+    fs.writeFileSync(path.join(bin, "runbooks-e2e-profile-tool"), "#!/bin/sh\necho tool=ran\n", {
+      mode: 0o755,
+    })
+    fs.writeFileSync(path.join(home, ".bash_profile"), 'export PATH="$HOME/profile-bin:$PATH"\n')
+    const again = block.getByRole("button", { name: "Check again", exact: true })
+    await again.click()
+    await expect(block).toHaveAttribute("data-status", "Done", { timeout: 30_000 })
+    await expect(block).toHaveAttribute("data-outcome", "success")
+    await expect(tool).toHaveAttribute("data-status", "found")
+    await expect(tool).toContainText(`Found at ${path.join(bin, "runbooks-e2e-profile-tool")}`)
+
+    // A profile that ends the shell before it prints PATH: the check looks on
+    // the PATH from before, which still has the tool, and says so.
+    fs.writeFileSync(path.join(home, ".bash_profile"), "exit 3\n")
+    const words =
+      "Runbooks couldn't read PATH again from your login shell: /bin/bash printed no PATH. The check used the PATH from before."
+    await again.click()
+    await expect(block.getByText(words, { exact: true })).toBeVisible({ timeout: 30_000 })
+    await expect(block).toHaveAttribute("data-status", "Done")
+    await expect(block).toHaveAttribute("data-outcome", "success")
+    await expect(tool).toHaveAttribute("data-status", "found")
+    await expect(block.getByLabel("Log")).toContainText(`[WARN]  ${words}`)
   })
 
   test("a terminal launch gives scripts the value it was started with, over the profile's", async ({
