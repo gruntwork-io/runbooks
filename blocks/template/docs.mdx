@@ -107,7 +107,7 @@ The block shows the `boilerplate` command that renders the same files, with a `-
 - **Hooks don't run.** A template that needs one does its work in a [Command](/authoring/blocks/command/) after the `<Template>` instead.
 - **Files stay inside.** A dependency's `output-folder`, or a file's or folder's name, that leaves the output folder, a templated one beyond the forms above, and a `template-url` the CLI may fetch each fail the block. A dependency's folder is read when the runbook opens, so one outside the runbook's folder, or one that doesn't exist, is a configuration error at the block. Earlier versions read a dependency from anywhere on disk, and only when they rendered.
 - **Values are text.** A value or an output holding `{{ }}` was rendered as a template.
-- **A default that uses other values** uses only a value, an output, and `if`, `else if`, `else` and `end` with `eq` and `ne`, and shows as written. The Inputs block's [list](/authoring/blocks/inputs/#whats-different-from-earlier-versions) has the rest.
+- **A default that uses other values** uses only a value, an output, and `if`, `else if`, `else` and `end` with `eq` and `ne`, and shows what it comes to, as one value. The Inputs block's [list](/authoring/blocks/inputs/#whats-different-from-earlier-versions) has the rest.
 - **`target="worktree"` names its repository** with `repository`, rather than writing into the repository the page was showing.
 - **The template reads the outputs its files name**, and waits for them, rather than every output on the page.
 - **The template's own form wins** a variable it shares with a block `inputsId` names. Earlier versions showed the other block's value, read-only.

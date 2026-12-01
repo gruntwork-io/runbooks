@@ -898,3 +898,132 @@ describe("FormView's sections and resets", () => {
     ])
   })
 })
+
+describe("FormView's linked defaults", () => {
+  /** A field that holds its linked default as written, as the engine sends it. */
+  const linked = (
+    name: string,
+    type: FieldView["type"],
+    written: FieldValue,
+    rest: Partial<Omit<FieldView, "name" | "type">> = {},
+  ) => field(name, type, { default: written, linkedDefault: true, value: shown(written), ...rest })
+  const group = (name: string) => screen.getByRole("group", { name })
+
+  it("draws what a linked default comes to, not its {{ }}, with the default as written when pointed at", () => {
+    lateEngine([
+      linked("BucketName", "string", "{{ .ProjectName }}-state", {
+        resolvedValue: shown("acme-state"),
+      }),
+    ]).page()
+    const bucket = group("Bucket Name")
+    expect(bucket.textContent).toBe("acme-state")
+    expect(screen.queryByRole("textbox", { name: "Bucket Name" })).toBeNull()
+    expect(inside(bucket).getByTitle("{{ .ProjectName }}-state").textContent).toBe("acme-state")
+    // It holds its default, so it has no Reset.
+    expect(screen.queryByRole("button", { name: "Reset Bucket Name to its default" })).toBeNull()
+  })
+
+  it("draws what it waits for until it comes to a value", async () => {
+    const waiting = "Waits for create-account to run: the default reads its output account_id."
+    const written = "acme-{{ .outputs.create_account.account_id }}"
+    const engine = lateEngine([
+      linked("AccountAlias", "string", written, { unresolved: [waiting] }),
+    ])
+    engine.page()
+    expect(group("Account Alias").textContent).toBe(waiting)
+    await engine.show([
+      linked("AccountAlias", "string", written, { resolvedValue: shown("acme-123456789012") }),
+    ])
+    expect(group("Account Alias").textContent).toBe("acme-123456789012")
+  })
+
+  it("draws a list's items and a map's entries a line each, and a value that uses a sensitive one as hidden", () => {
+    lateEngine([
+      linked("Repositories", "list", ["github.com/{{ .ProjectName }}/modules"], {
+        resolvedValue: shown(["github.com/acme/modules", "github.com/acme/live"]),
+      }),
+      linked(
+        "Tags",
+        "map",
+        { "{{ .ProjectName }}:Team": "DevOps" },
+        {
+          resolvedValue: shown({ "acme:Team": "DevOps", Environment: "dev" }),
+        },
+      ),
+      linked("Endpoint", "string", "https://ci:{{ .token }}@example.com", {
+        resolvedValue: { _tag: "Hidden" },
+      }),
+    ]).page()
+    const lines = (name: string) =>
+      Array.from(group(name).querySelectorAll("span"), (line) => line.textContent)
+    expect(lines("Repositories")).toEqual(["github.com/acme/modules", "github.com/acme/live"])
+    expect(lines("Tags")).toEqual(["acme:Team: DevOps", "Environment: dev"])
+    expect(group("Endpoint").textContent).toBe("Hidden: it uses a sensitive value.")
+    expect(group("Endpoint").textContent).not.toContain("example.com")
+  })
+
+  it("clears for a value of the person's own, and Reset links it again at once", async () => {
+    const user = userEvent.setup()
+    const written = "{{ .ProjectName }}-state"
+    const engine = lateEngine([
+      linked("BucketName", "string", written, { resolvedValue: shown("acme-state") }),
+      linked("Replicas", "int", "{{ .Count }}", { resolvedValue: shown(3) }),
+      linked("Hosts", "list", ["{{ .ProjectName }}.example.com"], {
+        resolvedValue: shown(["acme.example.com"]),
+      }),
+    ])
+    engine.page()
+    await user.click(
+      inside(group("Bucket Name")).getByRole("button", { name: "Clear linked value" }),
+    )
+    expect(box("Bucket Name").value).toBe("")
+    await user.type(box("Bucket Name"), "mine")
+    expect(engine.sent).toEqual([
+      { BucketName: "" },
+      { BucketName: "m" },
+      { BucketName: "mi" },
+      { BucketName: "min" },
+      { BucketName: "mine" },
+    ])
+    await user.click(inside(group("Replicas")).getByRole("button", { name: "Clear linked value" }))
+    expect(engine.sent.at(-1)).toEqual({ Replicas: "" })
+    await user.click(inside(group("Hosts")).getByRole("button", { name: "Clear linked value" }))
+    expect(engine.sent.at(-1)).toEqual({ Hosts: [] })
+    // The engine's view of the person's value: it comes to nothing linked.
+    const own = field("BucketName", "string", {
+      default: written,
+      linkedDefault: true,
+      value: shown("mine"),
+    })
+    const emptied = field("Replicas", "int", { default: "{{ .Count }}", linkedDefault: true })
+    await engine.show([own, emptied])
+    await user.click(screen.getByRole("button", { name: "Reset Bucket Name to its default" }))
+    expect(engine.sent.at(-1)).toEqual({ BucketName: written })
+    // Linked again before the engine answers, with nothing to show until its view does.
+    expect(screen.queryByRole("textbox", { name: "Bucket Name" })).toBeNull()
+    expect(group("Bucket Name").textContent).toBe("")
+    await engine.show([
+      linked("BucketName", "string", written, { resolvedValue: shown("acme-state") }),
+    ])
+    expect(group("Bucket Name").textContent).toBe("acme-state")
+  })
+
+  it("draws a field that holds another value, or a default that uses nothing, as its control, and a locked linked field with no Clear", () => {
+    lateEngine([
+      field("BucketName", "string", {
+        default: "{{ .ProjectName }}-state",
+        linkedDefault: true,
+        value: shown("mine"),
+      }),
+      field("ProjectName", "string", { default: "acme", value: shown("acme") }),
+      linked("Region", "string", "{{ .outputs.whoami.region }}", {
+        readOnly: "locked",
+        resolvedValue: shown("eu-west-1"),
+      }),
+    ]).page()
+    expect(box("Bucket Name").value).toBe("mine")
+    expect(box("Project Name").value).toBe("acme")
+    expect(group("Region (locked)").textContent).toBe("eu-west-1")
+    expect(screen.queryByRole("button", { name: "Clear linked value" })).toBeNull()
+  })
+})
