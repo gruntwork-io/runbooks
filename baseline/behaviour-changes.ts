@@ -200,7 +200,7 @@ export const CHANGES: Record<BehaviourChange, Change> = {
    */
   degradedSignIn: {
     before:
-      "A token whose validation meets a TLS error signs in once gh or glab validates it (degraded auth)",
+      "A token whose host's certificate chain isn't trusted (kind tls) signs in once gh or glab validates it, after a trust refresh and one retry: degraded auth. An expired or wrong-host certificate (server-cert) never did",
     after: "It stays unreachable, with the TLS error",
   },
   /**

@@ -811,6 +811,17 @@ describe("readGlabTokenForHost — OAuth staleness (fake clock)", () => {
     expect(result).toEqual({ kind: "oauth-stale" })
   })
 
+  it("stale token + glab missing: degrades to oauth-stale", async () => {
+    const { layer } = makeRecordingSpawner(() => "ENOENT")
+    const now = () => new Date("2030-06-01T01:00:00Z") // already expired
+    const result = await Effect.runPromise(
+      readGlabTokenForHost(HOST, now).pipe(
+        Effect.provide(Layer.mergeAll(layer, envLayer, fsLayer("2030-06-01 00:00:00 +0000"))),
+      ),
+    )
+    expect(result).toEqual({ kind: "oauth-stale" })
+  })
+
   it("non-OAuth host: never consults glab auth status regardless of clock", async () => {
     const { layer, calls } = makeRecordingSpawner(() => ({
       lines: [{ line: "glpat-pat-token", source: "stdout" }],
