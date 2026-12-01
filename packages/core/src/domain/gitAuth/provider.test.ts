@@ -280,6 +280,25 @@ describe("the git provider's detection", () => {
     })
   })
 
+  it("goes past a github.com token its host refuses to the enterprise server's token gh's variables bind", async () => {
+    const { provider, seen } = await open({
+      environment: {
+        GH_HOST: "ghes.example.com",
+        GITHUB_TOKEN: "fake-revoked-token",
+        GH_ENTERPRISE_TOKEN: "fake-ghes-token-0001",
+      },
+    })
+    expect(await found(provider, [ENV])).toMatchObject({
+      source: "env",
+      host: "ghes.example.com",
+      principal: "hubber",
+    })
+    expect(seen.checks).toEqual([
+      ["github", "github.com", "fake-revoked-token"],
+      ["github", "ghes.example.com", "fake-ghes-token-0001"],
+    ])
+  })
+
   it("never sends a github.com token to a pinned enterprise host", async () => {
     const { provider, seen } = await open({
       environment: { GITHUB_TOKEN: "fake-github-token-0001" },
