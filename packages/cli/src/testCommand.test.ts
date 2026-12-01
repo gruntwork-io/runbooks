@@ -20,7 +20,7 @@ import path from "node:path"
 import { Clock, Deferred, Effect, Redacted, Schema, Stream } from "effect"
 import { endWithExitCode, TaskFailed } from "@runbooks/blocks-core/contract"
 import { defineTask, type TaskEvent } from "@runbooks/blocks-core/contract"
-import type { Registry } from "@runbooks/blocks-core/registry"
+import { blocksOf, isAlias, type Registry } from "@runbooks/blocks-core/registry"
 import { FileSystem } from "@runbooks/core/services/FileSystem"
 import {
   FAKE_SCRIPT,
@@ -73,6 +73,8 @@ const ScriptProps = Schema.Struct({
   takesMillis: Schema.optionalKey(Schema.Int),
   /** The block's own time limit, as a Command's `timeoutMs` gives it. */
   timeLimitMillis: Schema.optionalKey(Schema.Int),
+  /** The GITHUB_TOKEN the run must get, from a block `envFrom` names: it fails with another. */
+  tokenIs: Schema.optionalKey(Schema.String),
 })
 type ScriptProps = typeof ScriptProps.Type
 
@@ -102,6 +104,9 @@ const script = defineTask({
       Effect.gen(function* () {
         seen.runs++
         const fs = yield* FileSystem
+        const token = input.env["GITHUB_TOKEN"]
+        if (p.tokenIs !== undefined && (token === undefined || Redacted.value(token) !== p.tokenIs))
+          return yield* new TaskFailed({ message: "The run got another GITHUB_TOKEN." })
         const steps: Array<Stream.Stream<TaskEvent<string>, TaskFailed, never>> = [
           Stream.fromIterable(
             (p.say ?? []).map((line) => ({
@@ -156,6 +161,25 @@ const script = defineTask({
 })
 
 const REGISTRY: Registry = { ...TOY_REGISTRY, Script: script }
+
+/**
+ * The tag of the registry's git credential block, found by its provider, as
+ * a test outside the block's folder may not name it.
+ */
+const GIT_TAG = (() => {
+  const registry: Registry = blocks
+  const tag = Object.keys(registry).find((name) => {
+    const entry = registry[name]!
+    return (
+      !isAlias(entry) &&
+      blocksOf(registry, name).some(
+        (block) => block.class === "credential" && block.provider === "git",
+      )
+    )
+  })
+  if (tag === undefined) throw new Error("the registry has no git credential block")
+  return tag
+})()
 
 /** GitAuth's testdata: `github` looks only in the APP_ variables. */
 const GIT_FIXTURE = path.resolve(import.meta.dirname, "../../../blocks/git-auth/testdata/prefixed")
@@ -1084,6 +1108,104 @@ tests:
       actual: "skip",
       message: "Expected success, got skip: No login was found to sign in with.",
     })
+  })
+
+  it("has a credential block a step gives an env_prefix look in the environment under it first, then as its props say, as today's runner", async () => {
+    const cloud: FakeScript = {
+      ...FAKE_SCRIPT,
+      prefix: "CLOUD",
+      names: { token: "CLOUD_TOKEN", account: "CLOUD_ACCOUNT" },
+      logins: [
+        {
+          token: "fake-key-0001",
+          principal: "fake-key@example.com",
+          kind: "user",
+          targets: { account: "111111111111", role: "Admin" },
+        },
+      ],
+    }
+    runbook(
+      '# Cloud\n\n<CloudLogin id="cloud" />\n\n<CloudLogin id="other" />\n',
+      [
+        "version: 1",
+        "tests:",
+        "  - name: prefixed",
+        "    env:",
+        "      CI_CLOUD_TOKEN: fake-key-0001",
+        "    steps:",
+        "      - block: cloud",
+        "        env_prefix: CI_",
+        "      - block: other",
+        "        expect: skip",
+        "  - name: unprefixed",
+        "    env:",
+        "      CLOUD_TOKEN: fake-key-0001",
+        "    steps:",
+        "      - block: cloud",
+        "        env_prefix: CI_",
+        "  - name: neither",
+        "    steps:",
+        "      - block: cloud",
+        "        env_prefix: CI_",
+        "        expect: skip",
+      ].join("\n"),
+    )
+    const { stdout } = await runCliForTest(["test", "rb", "--output", "json"], {
+      registry: REGISTRY,
+      cwd: folder.path,
+      credentialProviders: fakeCredentialProviders({ cloud }),
+    })
+    const tests = decodeReport(JSON.parse(stdout)).runbooks[0]!.tests
+    expect(tests.map((test) => [test.name, test.outcome, test.message])).toEqual([
+      ["prefixed", "passed", undefined],
+      ["unprefixed", "passed", undefined],
+      ["neither", "passed", undefined],
+    ])
+  })
+
+  it("has GitAuth a step gives an env_prefix take the prefixed token first, then the unprefixed one its default source reads", async () => {
+    runbook(
+      [
+        "# GitHub",
+        `<${GIT_TAG} id="github" title="Sign in to GitHub" />`,
+        '<Script id="ci" envFrom={["github"]} tokenIs="fake-ci-token" />',
+        '<Script id="own" envFrom={["github"]} tokenIs="fake-own-token" />',
+      ].join("\n\n"),
+      [
+        "version: 1",
+        "tests:",
+        "  - name: prefixed",
+        "    env:",
+        "      CI_GITHUB_TOKEN: fake-ci-token",
+        "      GITHUB_TOKEN: fake-own-token",
+        "    steps:",
+        "      - block: github",
+        "        env_prefix: CI_",
+        "      - block: ci",
+        "  - name: unprefixed",
+        "    env:",
+        "      GITHUB_TOKEN: fake-own-token",
+        "    steps:",
+        "      - block: github",
+        "        env_prefix: CI_",
+        "      - block: own",
+        "  - name: neither",
+        "    steps:",
+        "      - block: github",
+        "        env_prefix: CI_",
+        "        expect: skip",
+      ].join("\n"),
+    )
+    const { stdout } = await runCliForTest(["test", "rb", "--output", "json"], {
+      registry: { ...REGISTRY, [GIT_TAG]: (blocks as Registry)[GIT_TAG]! },
+      cwd: folder.path,
+    })
+    const tests = decodeReport(JSON.parse(stdout)).runbooks[0]!.tests
+    expect(tests.map((test) => [test.name, test.outcome, test.message])).toEqual([
+      ["prefixed", "passed", undefined],
+      ["unprefixed", "passed", undefined],
+      ["neither", "passed", undefined],
+    ])
   })
 
   it("signs GitAuth in with its provider at face value, as the entry point does, beside the ones it is given", async () => {

@@ -276,7 +276,7 @@ tests:
 
 `runbooks mcp` signs them in as the app does: it checks each token with its host.
 
-A test step's `env_prefix` isn't read. To test a block that reads prefixed variables, give it the prefix in `detectCredentials`, such as `{ env: { prefix: 'CI_' } }`, and set `CI_GITHUB_TOKEN` in the test's `env`.
+A test step's `env_prefix` has the block look in the environment under that prefix first, then where `detectCredentials` says. So a step with `env_prefix: CI_` takes `CI_GITHUB_TOKEN` when the test's `env` sets it, and `GITHUB_TOKEN` when it doesn't. To test a block that reads only prefixed variables, as the app will, give it the prefix in `detectCredentials`, such as `{ env: { prefix: 'CI_' } }`.
 
 ## Security
 
@@ -297,7 +297,7 @@ A test step's `env_prefix` isn't read. To test a block that reads prefixed varia
 - An `oauthClientId` string is the app for every host. It was the app for `host`, or for `github.com` without one.
 - The `'cli'` source runs gh or glab, and finds nothing when neither is installed. It no longer reads their configuration files for a token. A token glab renews isn't followed: when it expires, the user signs in again.
 - `runbooks test` reads the block's `detectCredentials`, prefix included, and reports its configuration errors, as the app does.
-- A test step's `env_prefix` is no longer read, so a step with `env_prefix: CI_` finds no token in the `CI_` variables, and is skipped. Give the block the prefix in `detectCredentials` instead. See [Testing](#testing).
+- A test step's `env_prefix` has the block look in the prefixed variables first, then where `detectCredentials` says, the unprefixed variables by default. A step with `env_prefix: CI_` looked in the `CI_` variables only, and was skipped when they held no token. See [Testing](#testing).
 - These are now configuration errors, shown in the block's place. The block ran with each before:
   - Two `{ block }` sources. The block waited for the first.
   - A `{ block }` source whose id no block has. The block waited for it forever.

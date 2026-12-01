@@ -236,6 +236,23 @@ describe("runbook_test.yml", () => {
     ).toContain('A step for <Publish> "publish" cannot have assertions')
   })
 
+  it("refuses a second env_prefix for a block in one test case, at its line: the block's detection starts once", () => {
+    expect(
+      decode(
+        withSteps(
+          "- block: git\n  env_prefix: CI_\n- block: git\n- block: git\n  env_prefix: CI_\n- block: git\n  env_prefix: TEST_",
+        ),
+      ).message,
+    ).toBe(
+      'runbook_test.yml:11:9: tests[0].steps[3].env_prefix: <GitLogin> "git" has env_prefix CI_ in an earlier step of this test case. A block looks for a login once, as its test case starts, so its steps give it one prefix',
+    )
+    expect(
+      decode(
+        `${withSteps("- block: git\n  env_prefix: CI_")}  - name: two\n    steps:\n      - block: git\n        env_prefix: TEST_\n`,
+      ).message,
+    ).toBeUndefined()
+  })
+
   it("holds a chooser's step to the variant its block is", () => {
     expect(
       decode(withSteps("- block: asked\n  set_outputs: { region: eu-west-1 }")).message,
