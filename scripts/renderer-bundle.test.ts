@@ -120,4 +120,14 @@ describe("the renderer bundle of Effect Schema and the engine protocol", () => {
     console.log(`renderer bundle: ${chunk.code.length} bytes minified, ${gzipped} gzipped`)
     expect(gzipped).toBeLessThan(MAX_GZIP_BYTES)
   })
+
+  // The protocol reads a few things from these two, from the small modules
+  // beside them. Each loads far more than the window reads (every parse
+  // schema, buildRunEnv), and the budget alone would absorb either.
+  it("loads neither document/document.ts nor engine/env.ts", () => {
+    const loaded = chunk.moduleIds.filter((id) =>
+      /document\/document\.ts$|engine\/env\.ts$/.test(id),
+    )
+    expect(loaded).toEqual([])
+  })
 })
