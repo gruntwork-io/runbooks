@@ -6,7 +6,8 @@
  * A block's status is derived, never set: `statusOf` reads the block's node,
  * its latest run, its form, the trust state and the blocks it waits for.
  * After every change the session derives every status again and logs a
- * `BlockStatusChanged` for each one that moved.
+ * `BlockStatusChanged` for each one that moved, and a `BlockActionsChanged`
+ * for each whose actions changed while its status did not.
  *
  * A form is done while it is submitted and nothing stops it: a change that
  * makes it invalid takes it out of `Done`, and fixing it brings it back, as
@@ -1832,6 +1833,8 @@ export const makeSession = Effect.fnUntraced(function* (options: {
   /** Each done form's and credential block's outputs, as last published. */
   const published = new Map<number, ReadonlyMap<string, Held<string>>>()
   const statuses = new Map<number, BlockStatus>()
+  /** Each block's actions as of its status logged last, or its `BlockActionsChanged` since. */
+  const actionsLogged = new Map<number, ReadonlyArray<BlockAction>>()
   const log = makeWindow(EVENT_LOG, options.firstSequence)
   /** The last event the session has logged, as a view's `sequence`: none while it has logged none. */
   const lastLogged = (): { readonly sequence?: number } =>
@@ -3044,13 +3047,26 @@ export const makeSession = Effect.fnUntraced(function* (options: {
       return [{ _tag: "OutputsPublished", block: slot.id, outputs: outputsView(outputs) }]
     })
 
+  /**
+   * A `BlockStatusChanged` for each block whose status moved, and a
+   * `BlockActionsChanged` for each whose actions changed while its status
+   * did not: a client that read a view then reads it again either way.
+   */
   const statusChanges = (): ReadonlyArray<EngineEvent> =>
-    slots.flatMap((slot) => {
+    slots.flatMap((slot): ReadonlyArray<EngineEvent> => {
       const status = statusOf(slot)
+      if (status === undefined) return []
       const before = statuses.get(slot.index)
-      if (status === undefined || (before !== undefined && sameStatus(before, status))) return []
-      statuses.set(slot.index, status)
-      return [{ _tag: "BlockStatusChanged" as const, block: slot.id, status }]
+      const actions = actionsOf(slot, status)
+      const actionsBefore = actionsLogged.get(slot.index)
+      actionsLogged.set(slot.index, actions)
+      if (before === undefined || !sameStatus(before, status)) {
+        statuses.set(slot.index, status)
+        return [{ _tag: "BlockStatusChanged", block: slot.id, status }]
+      }
+      return actionsBefore === undefined || actionsBefore.join() === actions.join()
+        ? []
+        : [{ _tag: "BlockActionsChanged", block: slot.id, actions }]
     })
 
   /** The blocks running now, as a reload counts them. */
@@ -4497,6 +4513,7 @@ export const makeSession = Effect.fnUntraced(function* (options: {
           // Moved for every block the document still has, so the derived changes compare against them.
           moveTo(published, before, nextSlots, () => true)
           moveTo(statuses, before, nextSlots, () => true)
+          moveTo(actionsLogged, before, nextSlots, () => true)
           // What blocks hold is saved again, against the new runbook and its
           // files. Trust is only when a person chose this hash over one they
           // trusted or chose: after the watcher reloads, the hash saved stays

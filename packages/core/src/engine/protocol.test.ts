@@ -1926,6 +1926,22 @@ describe("engine protocol", () => {
     expect(Schema.decodeUnknownSync(view)(wire)).toEqual(held)
   })
 
+  it("says a block's actions changed, and what they are, through JSON, and refuses one it doesn't know", () => {
+    const json = Schema.toCodecJson(EventEnvelope)
+    const envelope: EventEnvelope = {
+      session,
+      sequence: 0,
+      at,
+      event: { _tag: "BlockActionsChanged", block: greet, actions: ["reset"] },
+    }
+    const wire = JSON.parse(JSON.stringify(Schema.encodeSync(json)(envelope)))
+    expect(wire.event).toEqual({ _tag: "BlockActionsChanged", block: "greet", actions: ["reset"] })
+    expect(Schema.decodeUnknownSync(json)(wire)).toEqual(envelope)
+    expect(() =>
+      Schema.decodeUnknownSync(json)({ ...wire, event: { ...wire.event, actions: ["launch"] } }),
+    ).toThrow()
+  })
+
   it("says the session stopped watching, and why, through JSON", () => {
     const message =
       "Runbooks could not watch /rb/runbook.mdx for changes: ENOSPC: System limit for number of file watchers reached."
