@@ -368,12 +368,12 @@ export const makeGitProvider =
           return identity
         })
 
-      /** The environment's token for `provider`, under `prefix`, at the host its variables bind it to. */
+      /** The environment's tokens for `provider`, under `prefix`, each at the host its variables bind it to: GitHub's for github.com, then an enterprise server; GitLab's for one instance. */
       const fromEnv = (
         provider: GitProvider,
         prefix: string,
         host: string | undefined,
-      ): Option.Option<Candidate> => {
+      ): ReadonlyArray<Candidate> => {
         if (provider === "github") {
           if (
             services.runbooksGithubToken &&
@@ -382,31 +382,35 @@ export const makeGitProvider =
           ) {
             const token = given(environment[RUNBOOKS_GITHUB_TOKEN])
             if (token !== undefined)
-              return Option.some({
-                provider,
-                host: DEFAULT_GITHUB_HOST,
-                token: Redacted.make(token),
-                method: "env",
-                unnamed: `the token in ${RUNBOOKS_GITHUB_TOKEN}`,
-              })
+              return [
+                {
+                  provider,
+                  host: DEFAULT_GITHUB_HOST,
+                  token: Redacted.make(token),
+                  method: "env",
+                  unnamed: `the token in ${RUNBOOKS_GITHUB_TOKEN}`,
+                },
+              ]
           }
           const bindings = githubEnvBindings(environment, prefix)
           const hosts =
             host === undefined
               ? [bindings.standard, bindings.enterprise].flatMap((each) => each ?? [])
               : [host]
-          for (const each of hosts) {
+          return hosts.flatMap((each) => {
             const found = githubEnvCredentialForHost(each, environment, prefix)
-            if (found !== undefined)
-              return Option.some({
-                provider,
-                host: each,
-                token: Redacted.make(found.token),
-                method: "env",
-                unnamed: `the token in ${found.envVar}`,
-              })
-          }
-          return Option.none()
+            return found === undefined
+              ? []
+              : [
+                  {
+                    provider,
+                    host: each,
+                    token: Redacted.make(found.token),
+                    method: "env",
+                    unnamed: `the token in ${found.envVar}`,
+                  },
+                ]
+          })
         }
         const names =
           prefix === ""
@@ -416,16 +420,18 @@ export const makeGitProvider =
               )
         const name = names.find((each) => given(environment[each]) !== undefined)
         const bound = envTokenHost(environment, prefix)
-        if (name === undefined || bound === undefined) return Option.none()
+        if (name === undefined || bound === undefined) return []
         const target = host ?? hostToBaseUrl(bound)
-        if (!mayAutoSendEnvToken(target, environment, prefix)) return Option.none()
-        return Option.some({
-          provider,
-          host: target,
-          token: Redacted.make(environment[name] ?? ""),
-          method: "env",
-          unnamed: `the token in ${name}`,
-        })
+        if (!mayAutoSendEnvToken(target, environment, prefix)) return []
+        return [
+          {
+            provider,
+            host: target,
+            token: Redacted.make(environment[name] ?? ""),
+            method: "env",
+            unnamed: `the token in ${name}`,
+          },
+        ]
       }
 
       /** The hosts the CLI is asked for `provider`'s token at: the pinned host, else the default host, then each host it is logged into. */
@@ -500,15 +506,11 @@ export const makeGitProvider =
               // when the hosts before it gave none their host takes.
               const lookups: ReadonlyArray<Effect.Effect<Option.Option<Candidate>>> =
                 source.kind === "env"
-                  ? [
-                      Effect.succeed(
-                        fromEnv(
-                          provider,
-                          Option.getOrElse(source.prefix, () => ""),
-                          host,
-                        ),
-                      ),
-                    ]
+                  ? fromEnv(
+                      provider,
+                      Option.getOrElse(source.prefix, () => ""),
+                      host,
+                    ).map((each) => Effect.succeedSome(each))
                   : source.kind === "named"
                     ? (yield* cliHostsAt(provider, host)).map((each) => fromCli(provider, each))
                     : [Effect.succeed(fromValues(provider, source.values, source.from, host))]
