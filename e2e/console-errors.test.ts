@@ -1,11 +1,6 @@
 import { describe, expect, it } from "bun:test"
 import { createRequire } from "node:module"
-import {
-  CONSOLE_ERRORS_OPTION,
-  type LoggedError,
-  type NamedErrors,
-  verdictOf,
-} from "./console-errors.ts"
+import { CONSOLE_ERRORS_OPTION, type LoggedError, namedIn, verdictOf } from "./console-errors.ts"
 import type { test as e2e } from "./fixtures.ts"
 
 /** Chromium's console error for an inline script the policy refuses, from Electron 45's pieces of it. */
@@ -93,6 +88,13 @@ describe("verdictOf", () => {
   })
 })
 
+/** Where a fixture list comes from, as Playwright's loader gives it. */
+interface Location {
+  readonly file: string
+  readonly line: number
+  readonly column: number
+}
+
 /** A fixture as Playwright's pool registers it: `fn` is a value's own value. */
 interface Registration {
   readonly fn: unknown
@@ -101,19 +103,24 @@ interface Registration {
 /**
  * The part of Playwright's fixture pool the tests below use, from
  * `playwright/lib/common` (in its package's exports, with no types). Its
- * loader builds one pool from test.extend's fixtures, then one for each
- * describe's test.use, on the pool above it.
+ * loader builds one pool from test.extend's fixtures, with a project's
+ * `use` from the config as `overrides`, then one for each describe's
+ * test.use, on the pool above it.
  */
 interface FixturePools {
   readonly fixtures: {
     readonly FixturePool: new (
       lists: ReadonlyArray<{
         readonly fixtures: Readonly<Record<string, unknown>>
-        readonly location: { readonly file: string; readonly line: number; readonly column: number }
+        readonly location: Location
       }>,
       onLoadError: (error: unknown) => void,
       parent?: { readonly resolve: (name: string) => Registration | undefined },
       inDescribe?: boolean,
+      configured?: {
+        readonly overrides: Readonly<Record<string, unknown>>
+        readonly location: Location
+      },
     ) => { readonly resolve: (name: string) => Registration | undefined }
   }
 }
@@ -126,10 +133,10 @@ describe("consoleErrors, as Playwright reads it", () => {
     [{ fixtures: { consoleErrors: CONSOLE_ERRORS_OPTION }, location }],
     (error) => loadErrors.push(error),
   )
-  /** What the fixture gets in a describe that does `test.use({ consoleErrors: set })`. */
-  const used = (set: NamedErrors) =>
+  /** What the fixture gets in a describe that does `test.use(set)`. */
+  const used = (set: Readonly<Record<string, unknown>>) =>
     new fixtures.FixturePool(
-      [{ fixtures: { consoleErrors: set }, location }],
+      [{ fixtures: set, location }],
       (error) => loadErrors.push(error),
       declared,
       true,
@@ -140,28 +147,46 @@ describe("consoleErrors, as Playwright reads it", () => {
     expect(loadErrors).toEqual([])
   })
 
+  it("is an option: a project's use in the config sets it, where a fixture that isn't one is refused", () => {
+    const configErrors: unknown[] = []
+    const set = { named: [/^first/] }
+    const configured = new fixtures.FixturePool(
+      [{ fixtures: { consoleErrors: CONSOLE_ERRORS_OPTION }, location }],
+      (error) => configErrors.push(error),
+      undefined,
+      undefined,
+      { overrides: { consoleErrors: set }, location },
+    )
+    expect(configErrors).toEqual([])
+    expect(configured.resolve("consoleErrors")?.fn).toBe(set)
+  })
+
   it("hands the fixture two patterns a test names as two, and any other number as many", () => {
-    const two = { named: [/^first/, /^second/] }
-    expect(used(two)).toBe(two)
-    expect(used(two)).toEqual({ named: [/^first/, /^second/] })
-    for (const named of [[/^first/], [/^first/, /^second/, /^third/]]) {
+    const first = /^first/
+    const second = /^second/
+    const two = { named: [first, second] }
+    expect(used({ consoleErrors: two })).toBe(two)
+    expect(namedIn(used({ consoleErrors: two }))).toEqual([first, second])
+    for (const named of [[first], [first, second, /^third/]]) {
       const set = { named }
-      expect(used(set)).toBe(set)
+      expect(used({ consoleErrors: set })).toBe(set)
+      expect(namedIn(used({ consoleErrors: set }))).toBe(named)
     }
     expect(loadErrors).toEqual([])
   })
 
-  it("can't be set to a bare list, which Playwright reads as [value, options]: the first pattern alone", () => {
+  it("can't be set to a bare list, which Playwright reads as [value, options], and the fixture refuses what reaches it", () => {
     const first = /^first/
     // @ts-expect-error: test.use's type refuses a list for consoleErrors.
-    const bare: Parameters<typeof e2e.use>[0] = { consoleErrors: [first, /^second/] }
-    const pool = new fixtures.FixturePool(
-      [{ fixtures: bare, location }],
-      (error) => loadErrors.push(error),
-      declared,
-      true,
-    )
-    expect(pool.resolve("consoleErrors")?.fn).toBe(first)
+    const two: Parameters<typeof e2e.use>[0] = { consoleErrors: [first, /^second/] }
+    // @ts-expect-error: a list of one too.
+    const one: Parameters<typeof e2e.use>[0] = { consoleErrors: [first] }
+    // Two: the first pattern alone, the second taken for the options. One: the list.
+    expect(used(two)).toBe(first)
+    expect(used(one)).toEqual([first])
     expect(loadErrors).toEqual([])
+    // And a cast past the type of a `named` that isn't a list.
+    for (const reached of [used(two), used(one), { named: first }])
+      expect(() => namedIn(reached)).toThrow("consoleErrors takes { named: [...] }, not a list")
   })
 })

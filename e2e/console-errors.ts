@@ -40,6 +40,24 @@ export const CONSOLE_ERRORS_OPTION: [NamedErrors, { option: true }] = [
   { option: true },
 ]
 
+/**
+ * The patterns `option`, the fixture's `consoleErrors`, names. A bare list
+ * gets past the option's type only by a cast, and then reaches the fixture
+ * as its first pattern, or as a list of one: either throws here, plainly,
+ * before the test runs, not as a TypeError in its teardown. So does a
+ * `named` that isn't a list.
+ */
+export function namedIn(option: unknown): ReadonlyArray<RegExp> {
+  if (
+    typeof option === "object" &&
+    option !== null &&
+    "named" in option &&
+    Array.isArray(option.named)
+  )
+    return option.named
+  throw new Error("consoleErrors takes { named: [...] }, not a list")
+}
+
 /** Each logged error no expected pattern matches, and each expected pattern no logged error matched. */
 export interface ConsoleVerdict {
   readonly unexpected: ReadonlyArray<LoggedError>

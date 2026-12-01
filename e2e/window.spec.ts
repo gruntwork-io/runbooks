@@ -74,9 +74,13 @@ test.describe("the rebuilt app's window", () => {
 
   test.describe("logging the inline script it refuses", () => {
     // Chromium logs the inline script it refuses ("Executing inline script
-    // violates the following Content Security Policy directive ..."). It
-    // logs no refusal of eval or Function: each throws an EvalError
-    // instead, which the test catches.
+    // violates the following Content Security Policy directive ..."). Run
+    // through `runAsPage`, eval and Function log no refusal: each throws an
+    // EvalError, which the test catches, and this test's CI run on #1580
+    // (46684052131) logged the inline script's refusal alone. Run from a
+    // page's own script, a caught eval does log one ("Evaluating a string
+    // as JavaScript violates ..."), as runbooks-reviewer saw in headless
+    // Chromium 143.
     test.use({ consoleErrors: { named: [/^Executing inline script violates /] } })
 
     test("refuses to run a string as code: eval, Function and an inline script, under the one policy main sends, which has no 'unsafe-eval'", async ({

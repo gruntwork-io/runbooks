@@ -27,6 +27,7 @@ import {
   CONSOLE_ERRORS_OPTION,
   type LoggedError,
   type NamedErrors,
+  namedIn,
   ofTheApp,
   verdictOf,
 } from "./console-errors.ts"
@@ -130,6 +131,7 @@ export const test = base.extend<{
     fs.rmSync(dir, { recursive: true, force: true })
   },
   launch: async ({ userDataDir, consoleErrors }, use) => {
+    const named = namedIn(consoleErrors)
     const open = new Set<ElectronApplication>()
     const logged: LoggedError[] = []
     await use(async (options = {}) => {
@@ -198,7 +200,7 @@ export const test = base.extend<{
       return { app, page, output: () => output, errors: () => ofTheApp(heard) }
     })
     // Read before the apps close: what a window logs as the teardown closes it is no test's.
-    const verdict = verdictOf(logged, consoleErrors.named)
+    const verdict = verdictOf(logged, named)
     for (const app of open) await app.close()
     expect(verdict, CONSOLE_CHECK).toEqual({ unexpected: [], unmatched: [] })
   },
