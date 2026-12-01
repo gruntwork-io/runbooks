@@ -42,6 +42,7 @@ const field = (
   sensitive: false,
   validations: [],
   reviewed: false,
+  linkedDefault: false,
   unresolved: [],
   ...rest,
 })

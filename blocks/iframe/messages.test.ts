@@ -100,6 +100,7 @@ describe("submitStep", () => {
     sensitive: false,
     validations: [],
     reviewed: true,
+    linkedDefault: false,
     unresolved: [],
     readOnly: "view",
     ...(value === undefined ? {} : { value: { _tag: "Shown", value } }),
