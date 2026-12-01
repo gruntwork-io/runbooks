@@ -51,8 +51,12 @@
   .palette-key > kbd {
     @apply rounded border border-border bg-muted px-1 font-sans text-[10px] leading-4;
   }
+  /*
+   * A column, so the runbook's card grows into the room the session bar
+   * above it leaves, to the pane's foot: a short runbook's doesn't scroll.
+   */
   .app-main {
-    @apply flex-1 overflow-y-auto px-4 pt-3 pb-3 dark:scheme-dark;
+    @apply flex flex-1 flex-col overflow-y-auto px-4 pt-3 pb-3 dark:scheme-dark;
   }
   .runbook,
   .welcome,
@@ -61,8 +65,7 @@
     @apply mx-auto w-full max-w-[55rem];
   }
   .runbook {
-    @apply rounded-lg border border-border p-6 shadow-md lg:p-8;
-    min-height: 100%;
+    @apply shrink-0 grow rounded-lg border border-border p-6 shadow-md lg:p-8;
   }
   /* The runbook's name, as today's header bar shows it. */
   .runbook-name {
