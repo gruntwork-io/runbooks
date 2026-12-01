@@ -32,6 +32,9 @@
  * the format `shasum -a 256 -c` reads. Problems go to standard error, all of
  * them in one pass.
  *
+ * A request that fails, or whose answer is not ok, is asked again up to 3 more
+ * times, 1, 2 then 4 seconds apart, unless part of the answer has arrived.
+ *
  * Exit codes: 0 done. 1 a binary, a pin, the release, the bin folder or a
  * schema does not match the lock, or a download failed; fetch and bump then change
  * nothing.
@@ -41,6 +44,7 @@ import { createHash } from "node:crypto"
 import { createReadStream } from "node:fs"
 import * as fs from "node:fs/promises"
 import path from "node:path"
+import { setTimeout as sleep } from "node:timers/promises"
 import { parseArgs } from "node:util"
 import { Effect, Exit, Option, Predicate, Schema } from "effect"
 import { Platform, type PluginEntry, PluginKind } from "@runbooks/core/plugin/transport"
@@ -70,8 +74,12 @@ export const LIMITS = {
   releaseBytes: 1024 * 1024,
   /** One request, from sending it to the last byte of the answer. */
   requestMillis: 5 * 60_000,
+  /** The wait before asking again after a failed request, doubled before each later try. */
+  retryMillis: 1000,
 }
 type Limits = typeof LIMITS
+/** How many more times a failed request is asked: GitHub's release CDN answers 618 at times. */
+const RETRIES = 3
 
 export interface Context {
   /** The repo root: the lock is `<root>/resources/plugins.lock`. */
@@ -343,7 +351,7 @@ async function downloadTo(url: string, file: string, limits: Limits): Promise<Do
   const hash = createHash("sha256")
   const handle = await fs.open(file, "wx", 0o600)
   try {
-    const failed = await get(url, limits.binaryBytes, limits.requestMillis, async (chunk) => {
+    const failed = await get(url, limits.binaryBytes, limits, async (chunk) => {
       hash.update(chunk)
       await handle.write(chunk)
     })
@@ -354,35 +362,76 @@ async function downloadTo(url: string, file: string, limits: Limits): Promise<Do
   return { kind: "done", sha256: hash.digest("hex") }
 }
 
-/** GETs `url`, giving each chunk of the answer to `take`. Why it failed, or undefined. */
+/**
+ * GETs `url`, giving each chunk of the answer to `take`. Why it failed, or undefined.
+ *
+ * A request that fails, or whose answer is not ok, is asked again up to RETRIES more times,
+ * `limits.retryMillis` apart and twice that before each later try, each try bounded by
+ * `limits.requestMillis`. Only until the first chunk goes to `take`: a failure partway
+ * through the answer is not asked again, because what `take` already has (a file being
+ * written, a hash) can't be taken back. An answer past `limit` is not asked again either.
+ */
 async function get(
+  url: string,
+  limit: number,
+  limits: Limits,
+  take: (chunk: Uint8Array) => void | Promise<void>,
+  headers: Record<string, string> = {},
+): Promise<string | undefined> {
+  for (let tries = 1; ; tries++) {
+    const tried = await getOnce(url, limit, limits.requestMillis, take, headers)
+    if (tried.kind === "done") return undefined
+    if (!tried.again || tries > RETRIES) {
+      return tries === 1 ? tried.reason : `${tried.reason}, after ${tries} tries`
+    }
+    await sleep(limits.retryMillis * 2 ** (tries - 1))
+  }
+}
+
+type Try =
+  | { readonly kind: "done" }
+  | { readonly kind: "failed"; readonly reason: string; readonly again: boolean }
+
+async function getOnce(
   url: string,
   limit: number,
   timeoutMillis: number,
   take: (chunk: Uint8Array) => void | Promise<void>,
-  headers: Record<string, string> = {},
-): Promise<string | undefined> {
+  headers: Record<string, string>,
+): Promise<Try> {
   let response: Response
   try {
     response = await fetch(url, { signal: AbortSignal.timeout(timeoutMillis), headers })
   } catch (error) {
-    return `request to ${url} failed: ${messageOf(error)}`
+    return { kind: "failed", reason: `request to ${url} failed: ${messageOf(error)}`, again: true }
   }
   if (!response.ok || response.body === null) {
     await response.body?.cancel()
-    return `HTTP ${response.status} from ${url}`
+    return { kind: "failed", reason: `HTTP ${response.status} from ${url}`, again: true }
   }
   let received = 0
+  let taken = false
   try {
     for await (const chunk of response.body) {
       received += chunk.byteLength
-      if (received > limit) return `larger than ${limit} bytes, the limit for it`
+      if (received > limit) {
+        return {
+          kind: "failed",
+          reason: `larger than ${limit} bytes, the limit for it`,
+          again: false,
+        }
+      }
+      taken = true
       await take(chunk)
     }
   } catch (error) {
-    return `download from ${url} failed: ${messageOf(error)}`
+    return {
+      kind: "failed",
+      reason: `download from ${url} failed: ${messageOf(error)}`,
+      again: !taken,
+    }
   }
-  return undefined
+  return { kind: "done" }
 }
 
 async function getText(
@@ -395,7 +444,7 @@ async function getText(
   const failed = await get(
     url,
     limit,
-    limits.requestMillis,
+    limits,
     (chunk) => {
       chunks.push(chunk)
     },

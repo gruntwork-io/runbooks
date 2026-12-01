@@ -12,11 +12,15 @@ import {
   statSync,
   writeFileSync,
 } from "node:fs"
+import { type Server as HttpServer, type ServerResponse, createServer } from "node:http"
 import { tmpdir } from "node:os"
 import path from "node:path"
 import { Effect } from "effect"
 import { readPluginsLock } from "@runbooks/platform-node/layers/PluginsLock"
 import { type Context, EXIT, LIMITS, main } from "./lock.ts"
+
+/** No test waits between tries, except the one about the wait. */
+const TEST_LIMITS = { ...LIMITS, retryMillis: 0 }
 
 const sha256 = (bytes: string | Uint8Array) => createHash("sha256").update(bytes).digest("hex")
 
@@ -42,6 +46,7 @@ let lockFile = ""
 let routes = new Map<string, () => Response>()
 let requests: Array<string> = []
 let server: ReturnType<typeof Bun.serve> | undefined
+let hosts: Array<HttpServer> = []
 let out: Array<string> = []
 let err: Array<string> = []
 
@@ -97,15 +102,71 @@ beforeEach(() => {
 })
 afterEach(async () => {
   await server?.stop(true)
+  for (const host of hosts) {
+    host.closeAllConnections()
+    await new Promise<void>((resolve) => {
+      host.close(() => resolve())
+    })
+  }
+  hosts = []
   rmSync(root, { recursive: true, force: true })
 })
+
+/** One answer from a release host: the whole of it, or a dropped connection. */
+type Answer = (response: ServerResponse) => void
+const status =
+  (code: number): Answer =>
+  (response) => {
+    response.writeHead(code).end()
+  }
+const served =
+  (bytes: string): Answer =>
+  (response) => {
+    response.writeHead(200).end(bytes)
+  }
+/** Drops the connection before any answer. */
+const dropped: Answer = (response) => {
+  response.destroy()
+}
+/** Sends the headers of an answer `bytes` long and the first `sent` bytes of it, then drops the connection. */
+const cutOff =
+  (bytes: string, sent: number): Answer =>
+  (response) => {
+    response.writeHead(200, { "content-length": String(bytes.length) })
+    response.flushHeaders()
+    if (sent > 0) response.write(bytes.slice(0, sent))
+    // Long enough for what was sent to arrive first.
+    setTimeout(() => response.destroy(), 100)
+  }
+
+/**
+ * A release host that gives each request the next of `answers`, and records when each came.
+ * It is node:http, not Bun.serve: GitHub's release CDN answers 618 at times, and Bun's
+ * `Response` takes only 200 to 599.
+ */
+const releaseHost = async (answers: Array<Answer>) => {
+  const arrivals: Array<number> = []
+  const host = createServer((_, response) => {
+    arrivals.push(performance.now())
+    const answer = answers.shift() ?? status(404)
+    answer(response)
+  })
+  hosts.push(host)
+  await new Promise<void>((resolve) => {
+    host.listen(0, "127.0.0.1", resolve)
+  })
+  const address = host.address()
+  if (address === null || typeof address === "string") throw new Error("the host has no port")
+  const origin = `http://127.0.0.1:${address.port}`
+  return { arrivals, origin, releases: { download: origin, api: origin } }
+}
 
 const context = (overrides: Partial<Context> = {}): Context => {
   const base = server?.url.origin ?? ""
   return {
     root,
     releases: { download: base, api: base },
-    limits: LIMITS,
+    limits: TEST_LIMITS,
     host: { platform: "darwin", arch: "arm64" },
     out: (line) => out.push(line),
     err: (line) => err.push(line),
@@ -205,13 +266,15 @@ describe("fetch", () => {
           }),
         ),
     )
-    const limits = { ...LIMITS, binaryBytes: limit }
+    const limits = { ...TEST_LIMITS, binaryBytes: limit }
     expect(await run(["fetch"], { limits })).toBe(EXIT.mismatch)
     expect(stderr()).toContain(`${asset("aws", "darwin-arm64")}: larger than ${limit} bytes`)
     expect(installed()).toEqual([])
     expect(staging()).toEqual([])
 
-    expect(await run(["fetch"], { limits: { ...LIMITS, binaryBytes: limit + 1 } })).toBe(EXIT.ok)
+    expect(await run(["fetch"], { limits: { ...TEST_LIMITS, binaryBytes: limit + 1 } })).toBe(
+      EXIT.ok,
+    )
     expect(installed()).toEqual(["runbooks-credential-aws"])
   })
 
@@ -294,6 +357,80 @@ describe("fetch", () => {
     expect(stderr()).toContain(`${lockFile}: `)
     expect(stderr()).toContain('["plugins"][0]["kind"]')
     expect(requests).toEqual([])
+  })
+})
+
+describe("asking the release host again", () => {
+  const AWS = binary("aws", "darwin-arm64")
+  const ASSET = asset("aws", "darwin-arm64")
+  const assetUrl = (origin: string) => `${origin}${RELEASES}/download/v0.1.0/${ASSET}`
+
+  beforeEach(() => writeLock(["aws"]))
+
+  it.each([
+    ["HTTP 618, as GitHub's release CDN answers at times", status(618)],
+    ["a connection dropped before any answer", dropped],
+    ["a connection dropped after the headers, before any of the file", cutOff(AWS, 0)],
+  ])("fetch asks again after %s, and installs what the next answer gives", async (_, first) => {
+    const host = await releaseHost([first, served(AWS)])
+    expect(await run(["fetch"], { releases: host.releases })).toBe(EXIT.ok)
+    expect(readFileSync(path.join(bin, "runbooks-credential-aws"), "utf8")).toBe(AWS)
+    expect(host.arrivals).toHaveLength(2)
+  })
+
+  it("asks at most three more times, then says how many times it asked and the last answer", async () => {
+    const host = await releaseHost([
+      status(618),
+      status(618),
+      status(618),
+      status(502),
+      served(AWS),
+    ])
+    expect(await run(["fetch"], { releases: host.releases })).toBe(EXIT.mismatch)
+    expect(stderr()).toContain(`${ASSET}: HTTP 502 from ${assetUrl(host.origin)}, after 4 tries`)
+    expect(host.arrivals).toHaveLength(4)
+    expect(installed()).toEqual([])
+    expect(staging()).toEqual([])
+  })
+
+  it("waits twice as long before each next try", async () => {
+    const retryMillis = 25
+    const host = await releaseHost([status(618), status(618), status(618), served(AWS)])
+    const limits = { ...TEST_LIMITS, retryMillis }
+    expect(await run(["fetch"], { releases: host.releases, limits })).toBe(EXIT.ok)
+    const gaps = host.arrivals.slice(1).map((at, i) => at - (host.arrivals[i] ?? at))
+    expect(gaps).toHaveLength(3)
+    // At least 25, 50 and 100 ms; a timer can fire up to a millisecond early.
+    for (const [i, gap] of gaps.entries()) {
+      expect(gap).toBeGreaterThanOrEqual(retryMillis * 2 ** i - 1)
+    }
+  })
+
+  it("does not ask again once part of the file has arrived, and moves nothing in", async () => {
+    const host = await releaseHost([cutOff(AWS, 10), served(AWS)])
+    expect(await run(["fetch"], { releases: host.releases })).toBe(EXIT.mismatch)
+    expect(stderr()).toContain(`${ASSET}: download from ${assetUrl(host.origin)} failed: `)
+    expect(host.arrivals).toHaveLength(1)
+    expect(installed()).toEqual([])
+    expect(staging()).toEqual([])
+  })
+
+  it("does not ask again for an answer past the size limit", async () => {
+    const host = await releaseHost([served("x".repeat(65)), served(AWS)])
+    const limits = { ...TEST_LIMITS, binaryBytes: 64 }
+    expect(await run(["fetch"], { releases: host.releases, limits })).toBe(EXIT.mismatch)
+    expect(stderr()).toContain(`${ASSET}: larger than 64 bytes`)
+    expect(host.arrivals).toHaveLength(1)
+  })
+
+  it("pins asks again too, for the release's SHA256SUMS", async () => {
+    const sums = PLATFORMS.map(
+      (platform) => `${sha256(binary("aws", platform))}  ${asset("aws", platform)}`,
+    )
+    const host = await releaseHost([status(618), served(`${sums.join("\n")}\n`)])
+    expect(await run(["pins"], { releases: host.releases })).toBe(EXIT.ok)
+    expect(out).toEqual(sums)
+    expect(host.arrivals).toHaveLength(2)
   })
 })
 
@@ -519,7 +656,7 @@ describe("bump", () => {
     expect(stderr()).toContain("gruntwork-io/runbooks-plugins v0.9.0: HTTP 404")
 
     release("0.2.0")
-    expect(await run(["bump", "0.2.0"], { limits: { ...LIMITS, sumsBytes: 100 } })).toBe(
+    expect(await run(["bump", "0.2.0"], { limits: { ...TEST_LIMITS, sumsBytes: 100 } })).toBe(
       EXIT.mismatch,
     )
     expect(stderr()).toContain("SHA256SUMS: larger than 100 bytes")
