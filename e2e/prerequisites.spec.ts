@@ -12,7 +12,7 @@
  * Runs against the build in app-out/: `just app-test-e2e` builds it first.
  */
 import path from "node:path"
-import { expect, test, trust } from "./fixtures.ts"
+import { expect, expectCleanRunbook, test, trust } from "./fixtures.ts"
 
 const testdata = (name: string) =>
   path.join(import.meta.dirname, "..", "blocks", "prerequisites", "testdata", name)
@@ -25,6 +25,7 @@ test.describe("Prerequisites in the window", () => {
     launch,
   }) => {
     const { page } = await launch({ args: [testdata("end-to-end")] })
+    await expectCleanRunbook(page)
     const prompt = page.getByRole("region", { name: "Trust this runbook" })
     await expect(prompt.getByRole("listitem")).toHaveText([
       "<Prerequisites> before (The demo tool, before it is installed) may run commands and scripts on this computer.",

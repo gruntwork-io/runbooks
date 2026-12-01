@@ -16,7 +16,7 @@
  */
 import fs from "node:fs"
 import path from "node:path"
-import { expect, test, trust } from "./fixtures.ts"
+import { expect, expectCleanRunbook, test, trust } from "./fixtures.ts"
 
 const DEMO = path.join(import.meta.dirname, "..", "testdata", "feature-demos", "script-env")
 
@@ -36,6 +36,7 @@ test.describe("A block's env in the window", () => {
     userDataDir,
   }) => {
     const { page } = await launch({ args: [DEMO] })
+    await expectCleanRunbook(page)
     await trust(page)
     const fetch = page.locator("#runbook-block-fetch_title")
     const print = page.locator("#runbook-block-print_title")

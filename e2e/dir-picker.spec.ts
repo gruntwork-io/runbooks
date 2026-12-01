@@ -12,7 +12,7 @@
  */
 import path from "node:path"
 import type { Locator } from "@playwright/test"
-import { expect, test, trust } from "./fixtures.ts"
+import { expect, expectCleanRunbook, test, trust } from "./fixtures.ts"
 
 const testdata = (name: string) =>
   path.join(import.meta.dirname, "..", "blocks", "dir-picker", "testdata", name)
@@ -27,6 +27,7 @@ test.describe("DirPicker in the window", () => {
     launch,
   }) => {
     const { page } = await launch({ args: [testdata("root-dir")] })
+    await expectCleanRunbook(page)
     const target = page.locator("#runbook-block-target")
     const show = page.locator("#runbook-block-show")
     await trust(page)

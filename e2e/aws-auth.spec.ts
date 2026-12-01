@@ -28,7 +28,7 @@
 import fs from "node:fs"
 import path from "node:path"
 import type { Page } from "@playwright/test"
-import { expect, recordReceivedByPage, test, trust } from "./fixtures.ts"
+import { expect, expectCleanRunbook, recordReceivedByPage, test, trust } from "./fixtures.ts"
 import { filesHolding, secretsIn } from "./secrets.ts"
 
 const testdata = (name: string) =>
@@ -57,6 +57,7 @@ test.describe("AwsAuth in the window", () => {
   }, testInfo) => {
     const launched = await launch({ args: [testdata("sign-in")], env: DEV_MODE })
     const { app, page, output } = launched
+    await expectCleanRunbook(page)
     const read = await recordReceivedByPage(launched, testInfo.outputPath())
     await trust(page)
     const keys = blockOf(page, "keys")
@@ -200,6 +201,7 @@ test.describe("AwsAuth in the window", () => {
       args: [testdata("detect")],
       env: { ...DEV_MODE, AWS_SECRET_ACCESS_KEY: SECRET, PROD_AWS_SECRET_ACCESS_KEY: SECRET },
     })
+    await expectCleanRunbook(page)
     await trust(page)
     const aws = blockOf(page, "aws")
 
@@ -223,6 +225,7 @@ test.describe("AwsAuth in the window", () => {
     launch,
   }) => {
     const { page } = await launch({ args: [testdata("values")], env: DEV_MODE })
+    await expectCleanRunbook(page)
     await trust(page)
     const aws = blockOf(page, "aws")
     const form = blockOf(page, "account")

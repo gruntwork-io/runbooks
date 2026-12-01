@@ -25,7 +25,7 @@ import path from "node:path"
 import type { ElectronApplication, Locator, Page } from "@playwright/test"
 import { readFromMain, runInMain } from "../electron/e2e/main-process.ts"
 import { inGuest } from "../electron/e2e/webview-guests.ts"
-import { expect, test, trust } from "./fixtures.ts"
+import { expect, expectCleanRunbook, test, trust } from "./fixtures.ts"
 
 const testdata = (name: string) =>
   fs.realpathSync(path.join(import.meta.dirname, "..", "blocks", "iframe", "testdata", name))
@@ -60,6 +60,7 @@ test.describe("Iframe in the window", () => {
     launch,
   }) => {
     const { page } = await launch({ args: [testdata("pages")] })
+    await expectCleanRunbook(page)
 
     const docs = blockOf(page, "docs")
     await expect(docs.getByText("Command block docs", { exact: true })).toBeVisible()
@@ -197,6 +198,7 @@ test.describe("Iframe in the window", () => {
     launch,
   }) => {
     const { app, page } = await launch({ args: [testdata("picker")] })
+    await expectCleanRunbook(page)
     await trust(page)
     const picker = blockOf(page, "region_picker")
     const status = picker.locator(".block-status")

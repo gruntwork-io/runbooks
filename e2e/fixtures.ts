@@ -252,6 +252,33 @@ export async function trust(page: Page) {
   await expect(prompt).toHaveCount(0)
 }
 
+/**
+ * Asserts the window draws the runbook it has open with nothing wrong in
+ * it, once it has drawn the runbook or failed to: not the Failed view
+ * (app.tsx), in its Warnings list exactly `warnings`, in order, none unless
+ * given, no note on parts it can't show (runbook.tsx), and no block's
+ * Configuration errors (frame.tsx).
+ */
+export async function expectCleanRunbook(
+  page: Page,
+  { warnings = [] }: { readonly warnings?: ReadonlyArray<string | RegExp> } = {},
+): Promise<void> {
+  await expect(page.locator("article.runbook, p.failed")).toBeVisible()
+  await expect(page.locator("p.failed"), "the Failed view").toHaveText([])
+  await expect(
+    page.getByRole("list", { name: "Warnings" }).getByRole("listitem"),
+    "Warnings",
+  ).toHaveText(warnings)
+  await expect(page.locator(".unknown-parts"), "the parts the window can't show").toHaveText([])
+  // A chapter not shown hides its blocks, and their errors count too.
+  await expect(
+    page
+      .getByRole("list", { name: "Configuration errors", includeHidden: true })
+      .getByRole("listitem", { includeHidden: true }),
+    "Configuration errors",
+  ).toHaveText([])
+}
+
 /** Has main record every message it sends the app's window, and returns a reader of them. */
 export async function recordSentToPage(app: ElectronApplication): Promise<() => Promise<string[]>> {
   await runInMain(

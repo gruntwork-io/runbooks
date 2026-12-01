@@ -27,7 +27,7 @@ import fs from "node:fs"
 import https from "node:https"
 import type { AddressInfo } from "node:net"
 import path from "node:path"
-import { expect, test, trust } from "./fixtures.ts"
+import { expect, expectCleanRunbook, test, trust } from "./fixtures.ts"
 
 const testdata = (name: string) =>
   path.join(import.meta.dirname, "..", "blocks", "git-pull-request", "testdata", name)
@@ -144,6 +144,7 @@ test.describe("GitPullRequest in the window", () => {
           NODE_EXTRA_CA_CERTS: github.ca,
         },
       })
+      await expectCleanRunbook(page)
       const block = (id: string) => page.locator(`#runbook-block-${id}`)
       const pr = block("pr")
       const run = async (id: string, button = "Run") => {

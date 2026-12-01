@@ -10,7 +10,7 @@
  */
 import fs from "node:fs"
 import path from "node:path"
-import { expect, test, trust } from "./fixtures.ts"
+import { expect, expectCleanRunbook, test, trust } from "./fixtures.ts"
 
 const PREVIEW = path.join(
   import.meta.dirname,
@@ -40,6 +40,7 @@ test.describe("TemplateInline in the window", () => {
     userDataDir,
   }) => {
     const { page } = await launch({ args: [PREVIEW] })
+    await expectCleanRunbook(page)
     const [shown, generated] = [
       page.locator(".template-inline").first(),
       page.locator("#runbook-block-config"),

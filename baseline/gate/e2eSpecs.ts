@@ -75,6 +75,13 @@ const READS_CONSOLE: Proof = {
   asserts: "expect(errors).toEqual([])",
 }
 
+/** resize-runbook.spec.ts finding my-first-runbook drawn with no warning, misconfigured block or part the window can't show. */
+const DRAWS_CLEAN: Proof = {
+  file: "e2e/resize-runbook.spec.ts",
+  test: "drags the runbook's width beside the files workspace",
+  asserts: "await expectCleanRunbook(page)",
+}
+
 /** A block waiting for the block its dependsOn names. */
 const WAITS_FOR: Proof = {
   file: "e2e/block-frame.spec.ts",
@@ -810,6 +817,7 @@ export const E2E_COUNTERPARTS: { readonly [Spec in OldSpec]: Counterpart } = {
         test: CHAPTERS,
         asserts: 'await expect(bar).toContainText("Chapter 1 of 3 · Set up")',
       },
+      { file: "e2e/chapter.spec.ts", test: CHAPTERS, asserts: "await expectCleanRunbook(page)" },
     ],
     uncovered: [
       { what: "the Verify chapter's Finish having a title", change: "requiredTitle" },
@@ -821,7 +829,7 @@ export const E2E_COUNTERPARTS: { readonly [Spec in OldSpec]: Counterpart } = {
         left: "a Finish counted as a chapter step: Verify was 0/2, and blocks/chapter/testdata/chapters swaps its Finish for an Admonition, 0/1",
         cites: [{ file: "e2e/chapter.spec.ts", test: CHAPTERS, asserts: "/Verify\\s*0\\/1/," }],
       },
-      { left: `no MDX errors, and ${NO_CONSOLE_CHECK} (:51-52)`, cites: [READS_CONSOLE] },
+      { left: `${NO_CONSOLE_CHECK} (:51-52)`, cites: [READS_CONSOLE] },
     ],
   },
   "web/e2e/instruction-mode.spec.ts": {
@@ -938,11 +946,12 @@ export const E2E_COUNTERPARTS: { readonly [Spec in OldSpec]: Counterpart } = {
         asserts: 'await expect(prompt.getByRole("listitem")).toHaveText([',
       },
       READS_CONSOLE,
+      DRAWS_CLEAN,
     ],
     uncovered: [
       {
-        left: "opening demo1, demo2, demo3, homepage-demo, markdown-only-full, my-first-runbook and next-app with no errors (:55, :89, :213, :307, :378, :468, :545): resize-runbook.spec.ts opens my-first-runbook, but reads the console only after the window first draws and checks none of its title, blocks or MDX errors",
-        cites: [READS_CONSOLE],
+        left: "opening demo1, demo2, demo3, markdown-only-full, homepage-demo and next-app with no errors (:55, :89, :213, :307, :468, :545): no spec in e2e/ opens them; resize-runbook.spec.ts opens my-first-runbook and finds it drawn clean, but reads the console only after the window first draws and checks none of its title or blocks (:378)",
+        cites: [READS_CONSOLE, DRAWS_CLEAN],
       },
       {
         left: "the files each generates, in the files panel: demo2's large form, demo3's template, my-first-runbook, next-app's welcome-card (:144, :276, :434, :618)",

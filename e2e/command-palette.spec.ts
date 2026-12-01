@@ -21,7 +21,7 @@ import fs from "node:fs"
 import path from "node:path"
 import type { ElectronApplication, Page } from "@playwright/test"
 import { runInMain } from "../electron/e2e/main-process.ts"
-import { expect, runbookHeading, test, trust } from "./fixtures.ts"
+import { expect, expectCleanRunbook, runbookHeading, test, trust } from "./fixtures.ts"
 
 /** Sections far enough apart that the last one starts off screen. */
 const RUNBOOK = [
@@ -215,6 +215,7 @@ test.describe("Command palette in a runbook with chapters", () => {
     launch,
   }) => {
     const { page } = await launch({ args: [chapters] })
+    await expectCleanRunbook(page)
     await trust(page)
     const refused = await watchPolicy(page)
     const bar = page.getByRole("navigation", { name: "Chapter bar" })

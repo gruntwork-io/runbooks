@@ -17,7 +17,7 @@
 import path from "node:path"
 import type { Locator, Page } from "@playwright/test"
 import { resizeMainWindow } from "../electron/e2e/main-process.ts"
-import { expect, test } from "./fixtures.ts"
+import { expect, expectCleanRunbook, test } from "./fixtures.ts"
 
 const RUNBOOK = path.join(
   import.meta.dirname,
@@ -30,6 +30,7 @@ const RUNBOOK = path.join(
 test.describe("runbook resize handle", () => {
   test("drags the runbook's width beside the files workspace", async ({ launch }) => {
     const { app, page } = await launch({ args: [RUNBOOK] })
+    await expectCleanRunbook(page)
     const errors: string[] = []
     page.on("console", (message) => {
       if (message.type() === "error") errors.push(message.text())

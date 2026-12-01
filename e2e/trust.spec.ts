@@ -9,7 +9,7 @@
  */
 import fs from "node:fs"
 import path from "node:path"
-import { expect, test } from "./fixtures.ts"
+import { expect, expectCleanRunbook, test } from "./fixtures.ts"
 
 const runbook = (name: string) => path.join(import.meta.dirname, "runbooks", name)
 
@@ -19,6 +19,7 @@ test.describe("the trust prompt", () => {
     userDataDir,
   }) => {
     const { page } = await launch({ args: [runbook("walk")] })
+    await expectCleanRunbook(page)
     const prompt = page.getByRole("region", { name: "Trust this runbook" })
     const block = page.getByRole("region", { name: "<Command> block" })
     await expect(prompt.getByRole("listitem")).toHaveText([
@@ -46,6 +47,7 @@ test.describe("the trust prompt", () => {
     userDataDir,
   }) => {
     const { page } = await launch({ args: [runbook("previews")] })
+    await expectCleanRunbook(page)
     const prompt = page.getByRole("region", { name: "Trust this runbook" })
     const block = page.locator(".template-inline")
     await expect(prompt).toContainText(
@@ -76,6 +78,7 @@ test.describe("the trust prompt", () => {
     launch,
   }) => {
     const { page } = await launch({ args: [runbook("trust-overlay")] })
+    await expectCleanRunbook(page)
     await expect(page.getByText("An overlay that would cover the trust prompt.")).toBeVisible()
     const button = page
       .getByRole("region", { name: "Trust this runbook" })

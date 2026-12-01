@@ -24,7 +24,7 @@
 import fs from "node:fs"
 import path from "node:path"
 import type { Page } from "@playwright/test"
-import { expect, recordReceivedByPage, test, trust } from "./fixtures.ts"
+import { expect, expectCleanRunbook, recordReceivedByPage, test, trust } from "./fixtures.ts"
 import { filesHolding, secretsIn } from "./secrets.ts"
 
 const testdata = (name: string) =>
@@ -66,6 +66,7 @@ test.describe("AzureAuth in the window", () => {
   }, testInfo) => {
     const launched = await launch({ args: [testdata("sign-in")], env: DEV_MODE })
     const { app, page, output } = launched
+    await expectCleanRunbook(page)
     const read = await recordReceivedByPage(launched, testInfo.outputPath())
     await trust(page)
     const sp = blockOf(page, "sp")
@@ -251,6 +252,7 @@ test.describe("AzureAuth in the window", () => {
       args: [testdata("detect")],
       env: { ...DEV_MODE, CI_ARM_CLIENT_SECRET: SECRET },
     })
+    await expectCleanRunbook(page)
     await trust(page)
     const azure = blockOf(page, "azure")
 
@@ -286,6 +288,7 @@ test.describe("AzureAuth in the window", () => {
       args: [testdata("values")],
       env: { ...DEV_MODE, ARM_CLIENT_SECRET: SECRET },
     })
+    await expectCleanRunbook(page)
     await trust(page)
     const azure = blockOf(page, "azure")
     const form = blockOf(page, "where")

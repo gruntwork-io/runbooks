@@ -12,7 +12,7 @@
 import { spawnSync } from "node:child_process"
 import fs from "node:fs"
 import path from "node:path"
-import { expect, test, trust } from "./fixtures.ts"
+import { expect, expectCleanRunbook, test, trust } from "./fixtures.ts"
 
 const testdata = (name: string) =>
   path.join(import.meta.dirname, "..", "blocks", "command", "testdata", name)
@@ -29,6 +29,7 @@ test.describe("Command in the window", () => {
     userDataDir,
   }) => {
     const { page } = await launch({ args: [testdata("end-to-end")] })
+    await expectCleanRunbook(page)
     const setup = page.locator("#runbook-block-setup")
     const consume = page.locator("#runbook-block-consume")
     const fails = page.locator("#runbook-block-fails")
@@ -72,6 +73,7 @@ test.describe("Command in the window", () => {
     launch,
   }) => {
     const { page } = await launch({ args: [testdata("messages")] })
+    await expectCleanRunbook(page)
     const who = page.locator("#runbook-block-who")
     const greet = page.locator("#runbook-block-greet")
     const fails = page.locator("#runbook-block-fails")
@@ -112,6 +114,7 @@ test.describe("Command in the window", () => {
         args: [testdata("stop")],
         env: { SLEEPS_PIDS_FILE: pidsFile },
       })
+      await expectCleanRunbook(page)
       const sleeps = page.locator("#runbook-block-sleeps")
       await trust(page)
 

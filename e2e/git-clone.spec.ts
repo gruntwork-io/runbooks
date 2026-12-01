@@ -14,7 +14,7 @@
  */
 import fs from "node:fs"
 import path from "node:path"
-import { expect, test, trust } from "./fixtures.ts"
+import { expect, expectCleanRunbook, test, trust } from "./fixtures.ts"
 
 const testdata = (name: string) =>
   path.join(import.meta.dirname, "..", "blocks", "git-clone", "testdata", name)
@@ -27,6 +27,7 @@ test.describe("GitClone in the window", () => {
     launch,
   }) => {
     const { page } = await launch({ args: [testdata("end-to-end")] })
+    await expectCleanRunbook(page)
     const origin = page.locator("#runbook-block-origin")
     const clone = page.locator("#runbook-block-clone")
     const after = page.locator("#runbook-block-after")
@@ -147,6 +148,7 @@ test.describe("GitClone in the window", () => {
     userDataDir,
   }) => {
     const { page } = await launch({ args: [testdata("untrusted-folders")] })
+    await expectCleanRunbook(page)
     const plant = page.locator("#runbook-block-plant")
     const planted = page.locator("#runbook-block-planted")
     const files = page.locator("#runbook-block-files")

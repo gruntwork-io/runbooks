@@ -11,7 +11,7 @@
  */
 import path from "node:path"
 import type { Locator, Page } from "@playwright/test"
-import { expect, test, trust } from "./fixtures.ts"
+import { expect, expectCleanRunbook, test, trust } from "./fixtures.ts"
 
 const testdata = (name: string) =>
   path.join(import.meta.dirname, "..", "blocks", "inputs", "testdata", name)
@@ -56,6 +56,7 @@ test.describe("Inputs in the window", () => {
     launch,
   }) => {
     const { page } = await launch({ args: [testdata("end-to-end")] })
+    await expectCleanRunbook(page)
     const config = page.locator("#runbook-block-config")
     const deploy = page.locator("#runbook-block-deploy")
     const greet = page.locator("#runbook-block-greet")
@@ -125,6 +126,7 @@ test.describe("Inputs in the window", () => {
 
   test("path: forms read from a folder's boilerplate.yaml and from a file", async ({ launch }) => {
     const { page } = await launch({ args: [testdata("path")] })
+    await expectCleanRunbook(page)
     const network = page.locator("#runbook-block-network")
     const tags = page.locator("#runbook-block-tags")
     const describe = page.locator("#runbook-block-describe")
@@ -151,6 +153,7 @@ test.describe("Inputs in the window", () => {
     launch,
   }) => {
     const { page } = await launch({ args: [testdata("prefilled")] })
+    await expectCleanRunbook(page)
     const settings = page.locator("#runbook-block-settings")
     const show = page.locator("#runbook-block-show")
     await trust(page)
@@ -195,6 +198,7 @@ test.describe("Inputs in the window", () => {
     launch,
   }) => {
     const { page } = await launch({ args: [testdata("all-types")] })
+    await expectCleanRunbook(page)
     const form = page.locator("#runbook-block-all_types")
     const show = page.locator("#runbook-block-show")
     const field = (name: string) => form.getByTestId(`field-${name}`)
@@ -352,6 +356,7 @@ test.describe("Inputs in the window", () => {
     launch,
   }) => {
     const { page } = await launch({ args: [runbook("sensitive-number")] })
+    await expectCleanRunbook(page)
     const form = page.locator("#runbook-block-secrets")
     const show = page.locator("#runbook-block-show")
     const pin = form.getByRole("textbox", { name: "Pin" })
@@ -439,6 +444,7 @@ test.describe("Inputs in the window", () => {
     launch,
   }) => {
     const { page } = await launch({ args: [testdata("merge")] })
+    await expectCleanRunbook(page)
     const defaults = page.locator("#runbook-block-defaults")
     const overrides = page.locator("#runbook-block-overrides")
     const merged = page.locator("#runbook-block-merged")
@@ -462,6 +468,7 @@ test.describe("Inputs in the window", () => {
     launch,
   }) => {
     const { page } = await launch({ args: [testdata("embedded")] })
+    await expectCleanRunbook(page)
     const createRepo = page.locator("#runbook-block-create_repo")
     const scaffold = page.locator("#runbook-block-scaffold")
     await trust(page)

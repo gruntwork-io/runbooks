@@ -18,7 +18,7 @@
  */
 import fs from "node:fs"
 import path from "node:path"
-import { expect, test, trust } from "./fixtures.ts"
+import { expect, expectCleanRunbook, test, trust } from "./fixtures.ts"
 
 /** Inputs' test runbook: `config` is a form whose required Name starts empty. */
 const RUNBOOK = path.join(import.meta.dirname, "..", "blocks", "inputs", "testdata", "end-to-end")
@@ -31,6 +31,7 @@ test.describe("Saved sessions", () => {
     launch,
   }) => {
     const first = await launch({ args: [RUNBOOK], env: INSECURE_KEY })
+    await expectCleanRunbook(first.page)
     await trust(first.page)
     const typed = first.page.locator("#runbook-block-config")
     await typed.getByRole("textbox", { name: "Name" }).fill("web")
