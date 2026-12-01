@@ -45,9 +45,11 @@ export interface FileSystemShape {
   ) => Effect.Effect<Array<{ name: string; isFile: boolean; isDirectory: boolean }>, FileReadError>
   readonly stat: (path: string) => Effect.Effect<FileStat, FileNotFoundError>
   readonly exists: (path: string) => Effect.Effect<boolean>
+  /** Writes the file, creating it with `options.mode` (default 0o666, less the umask) if missing. */
   readonly writeFile: (
     path: string,
     content: string | Buffer,
+    options?: { mode?: number },
   ) => Effect.Effect<void, FileWriteError>
   /** Appends to the file, creating it if missing. */
   readonly appendFile: (path: string, content: string) => Effect.Effect<void, FileWriteError>

@@ -1,8 +1,9 @@
 /**
  * Test configuration types and YAML parser.
  */
-import * as fs from "node:fs"
+import { Effect } from "effect"
 import YAML from "yaml"
+import { FileSystem } from "../../src/services/FileSystem.ts"
 import { DEFAULT_GENERATED_DIR } from "../../src/domain/files/generated.ts"
 import type { OutputValues } from "../../src/domain/exec/outputValues.ts"
 
@@ -250,11 +251,15 @@ function parseInputValue(raw: unknown): InputValue {
   return { literal: raw }
 }
 
-/** Load a test config from a YAML file. */
-export function loadConfig(configPath: string): TestConfig {
-  const data = fs.readFileSync(configPath, "utf-8")
-  return parseConfig(data)
-}
+/** Load a test config from a YAML file. Fails when it can't be read or parsed. */
+export const loadConfig = Effect.fnUntraced(function* (configPath: string) {
+  const fs = yield* FileSystem
+  const data = yield* fs.readFile(configPath)
+  return yield* Effect.try({
+    try: () => parseConfig(data),
+    catch: (e) => (e instanceof Error ? e : new Error(String(e))),
+  })
+})
 
 /** Parse a test config from YAML string. */
 export function parseConfig(data: string): TestConfig {

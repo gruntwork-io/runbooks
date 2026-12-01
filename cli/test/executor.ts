@@ -5,15 +5,14 @@
  * document order (or in the order a test's steps list them), captures
  * outputs, and validates assertions.
  */
-import * as fs from "node:fs"
 import * as os from "node:os"
 import * as path from "node:path"
-import { spawnSync, execFileSync } from "node:child_process"
-import { Result, ManagedRuntime } from "effect"
+import { Effect, Option, Result } from "effect"
 
 import { ExecutableRegistry } from "../../src/domain/registry/executable.ts"
 import { stringArrayProp, stringProp, type PropValue, type Props } from "../../src/mdx.ts"
-import { NodeFileSystemLive } from "../../src/layers/NodeFileSystem.ts"
+import { FileSystem } from "../../src/services/FileSystem.ts"
+import type { FileNotFoundError, FileReadError, FileWriteError } from "../../src/errors/index.ts"
 import { buildCloneSteps } from "../../src/domain/git/cloneSteps.ts"
 import {
   githubEnvCredentialForHost,
@@ -31,13 +30,7 @@ import {
   resolveScriptRunner,
   wrapBashScript,
 } from "../../src/domain/exec/script.ts"
-import {
-  LEVEL_LOG_CHANNELS,
-  RUNBOOK_LOG_CHANNEL,
-  logChannelFiles,
-  orderLogChannelLines,
-  tagLogLine,
-} from "../../src/domain/exec/logChannels.ts"
+import { LOG_CHANNELS, logChannelFiles, tagLogLine } from "../../src/domain/exec/logChannels.ts"
 import { extractToolList, parsePrerequisitesSpec } from "../../src/domain/prerequisites/spec.ts"
 import {
   LOOKUP_TIMEOUT_MS,
@@ -104,6 +97,8 @@ import {
   type AuthDependency,
 } from "./validation.ts"
 import { AUTH_BLOCK_TYPES, PR_BLOCK_TYPES } from "./blockTypes.ts"
+import { outputText, runFailure, runProcess, type ProcessOptions } from "./process.ts"
+import { run } from "../runtime.ts"
 import { AZURE_AUTH_ENV_VARS } from "../../src/domain/exec/authEnv.ts"
 import { unknownBlocksError } from "../../src/runbooks-version.ts"
 import type { ParsedComponent } from "../../src/domain/registry/executable.ts"
@@ -222,12 +217,14 @@ function makeStepResult(block: string, expectedStatus: ExpectedStatus): StepResu
  * starting) counts as having them, so the checkout runs and fails with the
  * real error instead of passing an empty clone.
  */
-function hasCommits(repoDir: string, env: NodeJS.ProcessEnv): boolean {
-  const proc = spawnSync("git", ["-C", repoDir, "rev-parse", "--verify", "-q", "HEAD"], {
-    stdio: "ignore",
+function hasCommits(repoDir: string, env: NodeJS.ProcessEnv, timeoutMs: number) {
+  return runProcess("git", ["-C", repoDir, "rev-parse", "--verify", "-q", "HEAD"], {
     env,
-  })
-  return proc.status !== 1
+    timeoutMs,
+  }).pipe(
+    Effect.map((rev) => rev.timedOut || rev.exitCode !== 1),
+    Effect.catch(() => Effect.succeed(true)),
+  )
 }
 
 // ---------------------------------------------------------------------------
@@ -389,27 +386,26 @@ export class TestExecutor {
 
   /** Initialize the executor: parse runbook, build registry, validate config. */
   async init(): Promise<void> {
-    // Build executable registry using Effect + FileSystem service
-    const runtime = ManagedRuntime.make(NodeFileSystemLive)
-    try {
-      this.registry = await runtime.runPromise(ExecutableRegistry.create(this.runbookPath))
-    } finally {
-      await runtime.dispose()
-    }
-
-    // Build validator
     this.validator = new InputValidator(this.runbookPath)
-    this.validator.init()
-
-    // Parse template blocks
-    this.templateInlines = parseTemplateInlineBlocks(this.runbookPath)
-    this.templates = parseTemplateBlocks(this.runbookPath)
-
-    // Parse auth dependencies
-    this.authDeps = parseAuthDependencies(this.runbookPath)
-    this.runDeps = parseRunDependencies(this.runbookPath)
-    this.showWhenBlocks = parseShowWhenBlocks(this.runbookPath)
-    const showWhens = parseShowWhens(this.runbookPath)
+    const [registry, , templateInlines, templates, authDeps, runDeps, showWhenBlocks, showWhens] =
+      await run(
+        Effect.all([
+          ExecutableRegistry.create(this.runbookPath),
+          this.validator.init(),
+          parseTemplateInlineBlocks(this.runbookPath),
+          parseTemplateBlocks(this.runbookPath),
+          parseAuthDependencies(this.runbookPath),
+          parseRunDependencies(this.runbookPath),
+          parseShowWhenBlocks(this.runbookPath),
+          parseShowWhens(this.runbookPath),
+        ]),
+      )
+    this.registry = registry
+    this.templateInlines = templateInlines
+    this.templates = templates
+    this.authDeps = authDeps
+    this.runDeps = runDeps
+    this.showWhenBlocks = showWhenBlocks
     this.showWhens = showWhens.spans
     this.showWhenErrors = showWhens.errors
     this.inputsIds = new Map(
@@ -503,7 +499,7 @@ export class TestExecutor {
    * use_temp_working_dir, runTestSuite also passes a fresh `workingDir` per
    * test case, so files and clones don't carry over either.
    */
-  runTest(tc: TestCase, workingDir = this.defaultWorkingDir): TestResult {
+  async runTest(tc: TestCase, workingDir = this.defaultWorkingDir): Promise<TestResult> {
     const start = Date.now()
     const result: TestResult = {
       testCase: tc.name,
@@ -601,7 +597,7 @@ export class TestExecutor {
     try {
       // 5. Process each planned step
       for (const { block, step, implicit = false } of plan) {
-        const stepResult = this.processBlock(block, step, registryWarnings, implicit)
+        const stepResult = await this.processBlock(block, step, registryWarnings, implicit)
         result.stepResults.push(stepResult)
 
         if (!stepResult.passed) {
@@ -613,7 +609,7 @@ export class TestExecutor {
         // Per-step assertions
         if (step.assertions) {
           for (const assertion of step.assertions) {
-            const ar = runAssertion(assertion, this.makeAssertionCtx())
+            const ar = await run(runAssertion(assertion, this.makeAssertionCtx()))
             stepResult.assertionResults.push(ar)
             if (!ar.passed) {
               result.status = "failed"
@@ -628,7 +624,7 @@ export class TestExecutor {
       // Post-test assertions
       if (result.status !== "failed" && tc.assertions) {
         for (const assertion of tc.assertions) {
-          const ar = runAssertion(assertion, this.makeAssertionCtx())
+          const ar = await run(runAssertion(assertion, this.makeAssertionCtx()))
           result.assertions.push(ar)
           if (!ar.passed) {
             result.status = "failed"
@@ -640,7 +636,7 @@ export class TestExecutor {
     } finally {
       if (tc.cleanup) {
         for (const cleanup of tc.cleanup) {
-          this.runCleanup(cleanup)
+          await this.runCleanup(cleanup)
         }
       }
     }
@@ -768,7 +764,7 @@ export class TestExecutor {
    * options (env_prefix, set_outputs). The result's actualStatus is what
    * happened; `passed` compares it with `step.expect`.
    */
-  runSessionStep(step: TestStep): StepResult {
+  async runSessionStep(step: TestStep): Promise<StepResult> {
     const block = this.getBlocks().find((b) => b.id === step.block)
     if (!block) {
       const result = makeStepResult(step.block, step.expect)
@@ -787,7 +783,7 @@ export class TestExecutor {
    * outputs its templates read, and the inputs it reads that have no value
    * or an invalid one.
    */
-  blockedReasons(blockId: string): string[] {
+  async blockedReasons(blockId: string): Promise<string[]> {
     const block = this.getBlocks().find((b) => b.id === blockId)
     if (!block) return []
     const reasons: string[] = []
@@ -810,7 +806,7 @@ export class TestExecutor {
 
     const outputs = this.templateOutputs()
     const missingOutputs = new Set<string>()
-    for (const dep of extractOutputDependencies(...this.blockSources(block))) {
+    for (const dep of extractOutputDependencies(...(await this.blockSources(block)))) {
       if (dep.optional) continue
       const value = outputs[normalizeBlockId(dep.blockId)]?.[dep.outputName]
       if (value === undefined) missingOutputs.add(`outputs.${dep.blockId}.${dep.outputName}`)
@@ -851,7 +847,7 @@ export class TestExecutor {
    * The text of block `block` that templates are rendered in: its props,
    * its script and env for a script block, and its template's files.
    */
-  blockSources(block: ParsedComponent): string[] {
+  async blockSources(block: ParsedComponent): Promise<string[]> {
     const sources: string[] = []
     const collect = (value: PropValue): void => {
       if (typeof value === "string") sources.push(value)
@@ -869,25 +865,8 @@ export class TestExecutor {
     if (inline) sources.push(inline.content)
     const tmpl = this.templates.get(block.id)
     if (tmpl) {
-      const walk = (dir: string): void => {
-        let entries: fs.Dirent[]
-        try {
-          entries = fs.readdirSync(dir, { withFileTypes: true })
-        } catch {
-          return
-        }
-        for (const entry of entries) {
-          // The files renderTemplateDir skips aren't rendered, so they wait for nothing
-          if (entry.name === "boilerplate.yml" || entry.name.startsWith(".")) continue
-          const full = path.join(dir, entry.name)
-          if (entry.isDirectory()) walk(full)
-          else
-            try {
-              sources.push(fs.readFileSync(full, "utf-8"))
-            } catch {}
-        }
-      }
-      walk(path.join(path.dirname(this.runbookPath), tmpl.templatePath))
+      const templateDir = path.join(path.dirname(this.runbookPath), tmpl.templatePath)
+      sources.push(...(await run(renderedFileContents(templateDir))))
     }
     return sources
   }
@@ -950,16 +929,16 @@ export class TestExecutor {
    * outputs (and which ones), those that name it in `dependsOn`, and those
    * that use it as their auth block.
    */
-  dependentsOf(
+  async dependentsOf(
     blockId: string,
-  ): Array<{ block: string; outputs?: string[]; dependsOn?: true; authBlock?: true }> {
+  ): Promise<Array<{ block: string; outputs?: string[]; dependsOn?: true; authBlock?: true }>> {
     const target = normalizeBlockId(blockId)
     const result: Array<{ block: string; outputs?: string[]; dependsOn?: true; authBlock?: true }> =
       []
     for (const block of this.getBlocks()) {
       if (block.id === blockId) continue
       const outputs = new Set<string>()
-      for (const dep of extractOutputDependencies(...this.blockSources(block))) {
+      for (const dep of extractOutputDependencies(...(await this.blockSources(block)))) {
         if (normalizeBlockId(dep.blockId) === target) outputs.add(dep.outputName)
       }
       const dependsOn = (this.runDeps.get(block.id) ?? []).some(
@@ -983,12 +962,12 @@ export class TestExecutor {
   // Block processing
   // -----------------------------------------------------------------------
 
-  private processBlock(
+  private async processBlock(
     block: ParsedComponent,
     step: TestStep,
     registryWarnings: string[],
     implicit: boolean,
-  ): StepResult {
+  ): Promise<StepResult> {
     const start = Date.now()
 
     const result = makeStepResult(`${lowercaseFirst(block.type)}:${block.id}`, step.expect)
@@ -1177,7 +1156,11 @@ export class TestExecutor {
   // Block dispatch
   // -----------------------------------------------------------------------
 
-  private dispatchBlock(block: ParsedComponent, step: TestStep, start: number): StepResult {
+  private async dispatchBlock(
+    block: ParsedComponent,
+    step: TestStep,
+    start: number,
+  ): Promise<StepResult> {
     const result = makeStepResult(`${lowercaseFirst(block.type)}:${block.id}`, step.expect)
 
     if (this.options.verbose) {
@@ -1363,7 +1346,11 @@ export class TestExecutor {
   // Check / Command block
   // -----------------------------------------------------------------------
 
-  private runCheckOrCommand(block: ParsedComponent, step: TestStep, start: number): StepResult {
+  private async runCheckOrCommand(
+    block: ParsedComponent,
+    step: TestStep,
+    start: number,
+  ): Promise<StepResult> {
     const result = makeStepResult(`${lowercaseFirst(block.type)}:${block.id}`, step.expect)
 
     // Find the executable by component ID
@@ -1410,56 +1397,53 @@ export class TestExecutor {
       return result
     }
 
-    // Create temp files for outputs and file capture
-    const outputFile = path.join(
-      fs.mkdtempSync(path.join(os.tmpdir(), "runbook-output-")),
-      "output.txt",
-    )
-    fs.writeFileSync(outputFile, "")
-    const filesDir = fs.mkdtempSync(path.join(os.tmpdir(), "runbook-files-"))
-    // The log files, as in the app: RUNBOOK_LOG, which the log_* helpers
-    // append to, and one per level (RUNBOOK_INFO_LOG etc.)
-    const logChannelDir = fs.mkdtempSync(path.join(os.tmpdir(), "runbook-log-channels-"))
-    const scriptLog = logChannelFiles(logChannelDir, [RUNBOOK_LOG_CHANNEL])[0]!
-    const levelLogs = logChannelFiles(logChannelDir, LEVEL_LOG_CHANNELS)
-    for (const { path: logFile } of [scriptLog, ...levelLogs]) fs.writeFileSync(logFile, "")
-    // Made below; declared here so the finally can remove them
-    let envDir = ""
-    let pwdDir = ""
-    let scriptDir = ""
+    // The temp dirs made below, which the finally removes
+    const tempDirs: string[] = []
 
     try {
-      // Prepare the script
       const {
         interpreter,
         args: interpreterArgs,
         wrap: isBash,
       } = resolveScriptRunner(scriptContent, foundExec.language)
 
-      let scriptToWrite = scriptContent
-      let envCapturePath = ""
-      let pwdCapturePath = ""
+      // Temp files for outputs, file capture, the env and pwd capture, and the
+      // log files, as in the app: RUNBOOK_LOG, which the log_* helpers append
+      // to, and one per level (RUNBOOK_INFO_LOG etc.)
+      const files = await run(
+        Effect.gen(function* () {
+          const fs = yield* FileSystem
+          const tempDir = (prefix: string) =>
+            Effect.tap(fs.mkdtemp(prefix), (dir) => Effect.sync(() => tempDirs.push(dir)))
+          const emptyFile = (dir: string, name: string) =>
+            Effect.as(fs.writeFile(path.join(dir, name), ""), path.join(dir, name))
 
-      if (isBash) {
-        envDir = fs.mkdtempSync(path.join(os.tmpdir(), "runbook-env-"))
-        envCapturePath = path.join(envDir, "env.txt")
-        fs.writeFileSync(envCapturePath, "")
-        pwdDir = fs.mkdtempSync(path.join(os.tmpdir(), "runbook-pwd-"))
-        pwdCapturePath = path.join(pwdDir, "pwd.txt")
-        fs.writeFileSync(pwdCapturePath, "")
-        scriptToWrite = wrapBashScript(scriptContent, envCapturePath, pwdCapturePath)
-      }
+          const outputFile = yield* emptyFile(yield* tempDir("runbook-output-"), "output.txt")
+          const filesDir = yield* tempDir("runbook-files-")
+          const logFiles = logChannelFiles(yield* tempDir("runbook-log-channels-"), LOG_CHANNELS)
+          for (const { path: logFile } of logFiles) yield* fs.writeFile(logFile, "")
 
-      scriptDir = fs.mkdtempSync(path.join(os.tmpdir(), "runbook-script-"))
-      const scriptPath = path.join(scriptDir, "script.sh")
-      fs.writeFileSync(scriptPath, scriptToWrite, { mode: 0o700 })
+          let scriptToWrite = scriptContent
+          let envCapturePath = ""
+          let pwdCapturePath = ""
+          if (isBash) {
+            envCapturePath = yield* emptyFile(yield* tempDir("runbook-env-"), "env.txt")
+            pwdCapturePath = yield* emptyFile(yield* tempDir("runbook-pwd-"), "pwd.txt")
+            scriptToWrite = wrapBashScript(scriptContent, envCapturePath, pwdCapturePath)
+          }
+
+          const scriptPath = path.join(yield* tempDir("runbook-script-"), "script.sh")
+          yield* fs.writeFile(scriptPath, scriptToWrite, { mode: 0o700 })
+          return { outputFile, filesDir, logFiles, envCapturePath, pwdCapturePath, scriptPath }
+        }),
+      )
 
       // Build environment. The per-block vars go on last, as in the app.
       const env = this.sessionEnvWithTestEnv()
-      env["RUNBOOK_OUTPUT"] = outputFile
-      env["GENERATED_FILES"] = filesDir
+      env["RUNBOOK_OUTPUT"] = files.outputFile
+      env["GENERATED_FILES"] = files.filesDir
       if (this.activeWorkTreePath) env["REPO_FILES"] = this.activeWorkTreePath
-      for (const { envVar, path: logFile } of [scriptLog, ...levelLogs]) env[envVar] = logFile
+      for (const { envVar, path: logFile } of files.logFiles) env[envVar] = logFile
 
       // The credentials of each auth block the block references, merged in
       // the app's order
@@ -1470,55 +1454,25 @@ export class TestExecutor {
       // Then the block's env, as data, as in the app
       Object.assign(env, blockEnv)
 
-      // Run the script. spawnSync returns only once the script has exited, so
-      // it can't order stdout, stderr and the log files by arrival the way
-      // the app does. Instead the script's stdout and stderr append to
-      // RUNBOOK_LOG, the file the log_* helpers append to: every write lands
-      // at the end of the one file, so the logs keep the order the script
-      // wrote them in. (Unlike in the app, a script that reads RUNBOOK_LOG
-      // back sees its own output there too.)
-      const args = [...interpreterArgs, scriptPath]
-      const outputFd = fs.openSync(scriptLog.path, "a")
-      let proc: ReturnType<typeof spawnSync>
-      try {
-        proc = spawnSync(interpreter, args, {
+      const script = await run(
+        runScript(interpreter, [...interpreterArgs, files.scriptPath], {
           cwd: this.sessionWorkDir,
           env,
-          timeout: this.options.timeout,
-          stdio: ["pipe", outputFd, outputFd],
-        })
-      } finally {
-        fs.closeSync(outputFd)
-      }
-
-      const readLog = (logFile: string) => {
-        try {
-          return fs.readFileSync(logFile, "utf-8")
-        } catch {
-          return "" // the script removed it
-        }
-      }
-      // The per-level files' lines follow, tagged with their level and
-      // ordered by time (see orderLogChannelLines).
-      const levelLogLines = orderLogChannelLines(
-        levelLogs.map(({ level, path: logFile }) => {
-          const text = readLog(logFile)
-          try {
-            return { level, text, lastWritten: fs.statSync(logFile).mtime }
-          } catch {
-            return { level, text }
-          }
+          timeoutMs: this.options.timeout,
+          // RUNBOOK_LOG's lines name their own level, so they're shown as
+          // written. A line in a per-level file is tagged with the file's
+          // level and the time it was read.
+          logChannels: files.logFiles.map(({ path: logFile, level }) => ({
+            path: logFile,
+            formatLine: level ? (line: string) => tagLogLine(line, level, new Date()) : undefined,
+          })),
         }),
       )
-      let logs = readLog(scriptLog.path)
-      if (levelLogLines.length > 0) {
-        if (logs !== "" && !logs.endsWith("\n")) logs += "\n"
-        logs += levelLogLines.join("\n") + "\n"
-      }
-      const exitCode = proc.status ?? -1
+      const logs = script.lines.map(({ line }) => `${line}\n`).join("")
+      const exitCode = script.exitCode
       let status: string
 
-      if (proc.error && (proc.error as NodeJS.ErrnoException).code === "ETIMEDOUT") {
+      if (script.timedOut) {
         status = "timeout"
         result.error = "Script timed out"
       } else if (exitCode === 0) {
@@ -1541,17 +1495,17 @@ export class TestExecutor {
       // Parse outputs. Sensitive ones come back Redacted: later blocks'
       // templates and assertions reveal them, and printing them shows <redacted>.
       if (status === "success" || status === "warn") {
-        try {
-          result.outputs = parseBlockOutputsContent(fs.readFileSync(outputFile, "utf-8"))
-        } catch {
-          /* no outputs */
-        }
+        const outputs = await run(Effect.option(readFile(files.outputFile)))
+        if (Option.isSome(outputs)) result.outputs = parseBlockOutputsContent(outputs.value)
 
         // Carry the script's exports and final cwd into later blocks
-        if (isBash) this.applyEnvCapture(envCapturePath, pwdCapturePath, blockEnv)
+        if (isBash) await this.applyEnvCapture(files.envCapturePath, files.pwdCapturePath, blockEnv)
 
         // Copy captured files to output directory
-        this.creditGeneratedFiles(block.id, this.captureFiles(filesDir, this.resolveOutputPath()))
+        this.creditGeneratedFiles(
+          block.id,
+          await run(captureFiles(files.filesDir, this.resolveOutputPath())),
+        )
       }
 
       if (this.options.verbose) {
@@ -1567,21 +1521,15 @@ export class TestExecutor {
       result.duration = Date.now() - start
       return result
     } finally {
-      // Cleanup temp files. The env capture holds every variable the script
-      // saw, credentials included, so it must not outlive the block.
-      for (const dir of [
-        path.dirname(outputFile),
-        filesDir,
-        logChannelDir,
-        envDir,
-        pwdDir,
-        scriptDir,
-      ]) {
-        if (dir)
-          try {
-            fs.rmSync(dir, { recursive: true, force: true })
-          } catch {}
-      }
+      // The env capture holds every variable the script saw, credentials
+      // included, so it must not outlive the block.
+      await run(
+        Effect.forEach(tempDirs, (dir) =>
+          Effect.flatMap(FileSystem, (fs) => fs.rm(dir, { recursive: true, force: true })).pipe(
+            Effect.ignore,
+          ),
+        ),
+      )
     }
   }
 
@@ -1595,7 +1543,11 @@ export class TestExecutor {
    * reads. Unlike the app, a missing tool doesn't make it read PATH again: a
    * test has the PATH it was started with.
    */
-  private runPrerequisites(block: ParsedComponent, step: TestStep, start: number): StepResult {
+  private async runPrerequisites(
+    block: ParsedComponent,
+    step: TestStep,
+    start: number,
+  ): Promise<StepResult> {
     const result = makeStepResult(`${lowercaseFirst(block.type)}:${block.id}`, step.expect)
 
     // Validation reports a block without a valid tool list before any block runs.
@@ -1610,42 +1562,53 @@ export class TestExecutor {
     }
 
     const env = this.sessionEnvWithTestEnv()
+    // As in the app, the lookup reads bash's stdout, and a probe reads all
+    // its output, since some tools print their version to stderr.
     const bash = (args: string[], timeoutMs: number) => {
-      const proc = spawnSync("bash", args, {
-        cwd: this.sessionWorkDir,
-        env,
-        timeout: timeoutMs,
-        encoding: "utf-8",
-        stdio: ["ignore", "pipe", "pipe"],
-      })
-      let failure: RunFailure | null = null
-      if (proc.error) {
-        failure =
-          (proc.error as NodeJS.ErrnoException).code === "ETIMEDOUT"
-            ? { reason: "timeout", timeoutMs }
-            : { reason: "error", cause: proc.error }
-      }
-      return { output: proc.stdout ?? "", exitCode: proc.status ?? -1, failure }
+      const failed = (failure: RunFailure) => ({ stdout: "", output: "", exitCode: -1, failure })
+      return run(
+        runProcess("bash", args, { cwd: this.sessionWorkDir, env, timeoutMs }).pipe(
+          Effect.map((ran) =>
+            ran.timedOut
+              ? failed({ reason: "timeout", timeoutMs })
+              : {
+                  stdout: outputText(ran, "stdout"),
+                  output: ran.lines.map(({ line }) => line).join("\n"),
+                  exitCode: ran.exitCode,
+                  failure: null,
+                },
+          ),
+          Effect.catchTag("SpawnError", (error) =>
+            Effect.succeed(failed({ reason: "error", cause: error.cause })),
+          ),
+        ),
+      )
     }
 
     const { tools } = parsed.spec
     let status: PrerequisitesStatus = "fail"
     let log: LogEntry[]
-    const lookup = bash(lookupArgs(tools.map((tool) => tool.name)), LOOKUP_TIMEOUT_MS)
+    const lookup = await bash(lookupArgs(tools.map((tool) => tool.name)), LOOKUP_TIMEOUT_MS)
     if (lookup.failure) {
       log = [lookupFailedLog(lookup.failure)]
     } else {
-      const paths = parseLookupOutput(lookup.output.split("\n"))
-      const checked = tools.map((tool) => {
+      const paths = parseLookupOutput(lookup.stdout.split("\n"))
+      const checked = []
+      for (const tool of tools) {
         const toolPath = paths.get(tool.name) ?? null
-        if (!toolPath || !tool.versionArgs) return checkTool(tool, toolPath, null)
-        const probe = bash(probeArgs(toolPath, tool.versionArgs), PROBE_TIMEOUT_MS)
-        return checkTool(
-          tool,
-          toolPath,
-          probe.failure ?? { output: probe.output, exitCode: probe.exitCode },
+        if (!toolPath || !tool.versionArgs) {
+          checked.push(checkTool(tool, toolPath, null))
+          continue
+        }
+        const probe = await bash(probeArgs(toolPath, tool.versionArgs), PROBE_TIMEOUT_MS)
+        checked.push(
+          checkTool(
+            tool,
+            toolPath,
+            probe.failure ?? { output: probe.output, exitCode: probe.exitCode },
+          ),
         )
-      })
+      }
       const toolResults = checked.map((checkedTool) => checkedTool.result)
       status = prerequisitesStatus(parsed.spec, toolResults)
       log = checkLog(parsed.spec, checked)
@@ -1683,14 +1646,21 @@ export class TestExecutor {
    * as the script got it) stays the block's unless the script changed it: the
    * session keeps the value it had.
    */
-  private applyEnvCapture(
+  private async applyEnvCapture(
     envCapturePath: string,
     pwdCapturePath: string,
     blockEnv: Record<string, string>,
-  ): void {
+  ): Promise<void> {
+    const [envCapture, pwdCapture] = await run(
+      Effect.all([
+        Effect.option(readFile(envCapturePath)),
+        Effect.option(readFile(pwdCapturePath)),
+      ]),
+    )
+    if (Option.isNone(envCapture)) return
     let env: Record<string, string> | undefined
     try {
-      env = parseEnvCaptureContent(fs.readFileSync(envCapturePath, "utf-8"))
+      env = parseEnvCaptureContent(envCapture.value)
     } catch {
       /* nothing captured */
     }
@@ -1705,12 +1675,7 @@ export class TestExecutor {
     }
     this.sessionEnv = Object.entries(captured).map(([k, v]) => `${k}=${v}`)
 
-    let pwd = ""
-    try {
-      pwd = fs.readFileSync(pwdCapturePath, "utf-8").trim()
-    } catch {
-      /* keep the current cwd */
-    }
+    const pwd = Option.getOrElse(pwdCapture, () => "").trim()
     if (pwd) this.sessionWorkDir = pwd
   }
 
@@ -1718,7 +1683,11 @@ export class TestExecutor {
   // TemplateInline block
   // -----------------------------------------------------------------------
 
-  private runTemplateInline(step: TestStep, block: TemplateInlineBlock, start: number): StepResult {
+  private async runTemplateInline(
+    step: TestStep,
+    block: TemplateInlineBlock,
+    start: number,
+  ): Promise<StepResult> {
     const result = makeStepResult(step.block, step.expect)
 
     // Render the template. The real values decide whether it renders and go
@@ -1758,8 +1727,14 @@ export class TestExecutor {
 
       const outputFile = path.join(outputDir, block.outputPath)
       try {
-        fs.mkdirSync(path.dirname(outputFile), { recursive: true })
-        fs.writeFileSync(outputFile, rendered)
+        await run(
+          Effect.flatMap(FileSystem, (fs) =>
+            Effect.andThen(
+              fs.mkdir(path.dirname(outputFile), { recursive: true }),
+              fs.writeFile(outputFile, rendered),
+            ),
+          ),
+        )
         this.creditGeneratedFiles(block.id, 1)
         if (this.options.verbose) console.log(`--- Wrote file: ${outputFile} ---`)
       } catch (e: unknown) {
@@ -1793,7 +1768,11 @@ export class TestExecutor {
   // Template block
   // -----------------------------------------------------------------------
 
-  private runTemplate(step: TestStep, block: TemplateBlock, start: number): StepResult {
+  private async runTemplate(
+    step: TestStep,
+    block: TemplateBlock,
+    start: number,
+  ): Promise<StepResult> {
     const result = makeStepResult(step.block, step.expect)
 
     const runbookDir = path.dirname(this.runbookPath)
@@ -1813,7 +1792,7 @@ export class TestExecutor {
       outputDir = this.resolveOutputPath()
     }
 
-    fs.mkdirSync(outputDir, { recursive: true })
+    await run(Effect.flatMap(FileSystem, (fs) => fs.mkdir(outputDir, { recursive: true })))
 
     // Template rendering requires the boilerplate WASM binary.
     // For now, we attempt a simple file-copy-with-substitution approach.
@@ -1823,7 +1802,10 @@ export class TestExecutor {
       // whether the Template declares it or imports it. The two namespaces
       // win over an input with the same name.
       const vars = { ...inputs, inputs, outputs }
-      this.creditGeneratedFiles(block.id, this.renderTemplateDir(templatePath, outputDir, vars))
+      this.creditGeneratedFiles(
+        block.id,
+        await run(renderTemplateDir(templatePath, outputDir, vars)),
+      )
     } catch (e: unknown) {
       result.passed = false
       result.actualStatus = "error"
@@ -1841,37 +1823,6 @@ export class TestExecutor {
     }
 
     return result
-  }
-
-  /**
-   * Walk a template directory, render each file through Go template, and write
-   * to the output directory. Skips `boilerplate.yml` and hidden files. Returns
-   * the number of files written.
-   */
-  private renderTemplateDir(
-    templateDir: string,
-    outputDir: string,
-    vars: Record<string, unknown>,
-  ): number {
-    let written = 0
-    const entries = fs.readdirSync(templateDir, { withFileTypes: true })
-    for (const entry of entries) {
-      if (entry.name === "boilerplate.yml" || entry.name.startsWith(".")) continue
-
-      const srcPath = path.join(templateDir, entry.name)
-      const destPath = path.join(outputDir, entry.name)
-
-      if (entry.isDirectory()) {
-        fs.mkdirSync(destPath, { recursive: true })
-        written += this.renderTemplateDir(srcPath, destPath, vars)
-      } else {
-        const content = fs.readFileSync(srcPath, "utf-8")
-        const rendered = renderGoTemplate(content, vars)
-        fs.writeFileSync(destPath, rendered)
-        written++
-      }
-    }
-    return written
   }
 
   // -----------------------------------------------------------------------
@@ -2124,7 +2075,11 @@ export class TestExecutor {
    * interactive auth. Like runAwsAuth this never reaches the network, so the
    * credential is taken at face value — the test asserts wiring, not validity.
    */
-  private runGoogleAuth(block: ParsedComponent, step: TestStep, start: number): StepResult {
+  private async runGoogleAuth(
+    block: ParsedComponent,
+    step: TestStep,
+    start: number,
+  ): Promise<StepResult> {
     const result = makeStepResult(`googleAuth:${block.id}`, step.expect)
 
     const prefix = step.env_prefix ?? ""
@@ -2139,7 +2094,7 @@ export class TestExecutor {
     // Last resort: gcloud's well-known ADC file — the block's `'adc'` source.
     if (!credential) {
       const adcFile = this.resolveAdcFile()
-      if (adcFile && fs.existsSync(adcFile)) {
+      if (adcFile && (await run(Effect.flatMap(FileSystem, (fs) => fs.exists(adcFile))))) {
         credential = { name: "GOOGLE_APPLICATION_CREDENTIALS", value: adcFile }
       }
     }
@@ -2243,19 +2198,20 @@ export class TestExecutor {
     return null
   }
 
-  private resolveAzureCliDir(): string | null {
+  private async resolveAzureCliDir(): Promise<string | null> {
     const dir = this.hasEnv("AZURE_CONFIG_DIR")
       ? this.getenv("AZURE_CONFIG_DIR")
       : path.join(os.homedir(), ".azure")
     if (!dir) return null
-    return fs.existsSync(path.join(dir, "azureProfile.json")) ? dir : null
+    const profile = path.join(dir, "azureProfile.json")
+    return (await run(Effect.flatMap(FileSystem, (fs) => fs.exists(profile)))) ? dir : null
   }
 
-  private readAzureCliDefault(dir: string): { tenantId?: string; subscriptionId?: string } {
+  private async readAzureCliDefault(
+    dir: string,
+  ): Promise<{ tenantId?: string; subscriptionId?: string }> {
     try {
-      const text = fs
-        .readFileSync(path.join(dir, "azureProfile.json"), "utf8")
-        .replace(/^\uFEFF/, "")
+      const text = (await run(readFile(path.join(dir, "azureProfile.json")))).replace(/^\uFEFF/, "")
       const profile = JSON.parse(text) as {
         subscriptions?: Array<{
           id?: string
@@ -2277,14 +2233,18 @@ export class TestExecutor {
     }
   }
 
-  private runAzureAuth(block: ParsedComponent, step: TestStep, start: number): StepResult {
+  private async runAzureAuth(
+    block: ParsedComponent,
+    step: TestStep,
+    start: number,
+  ): Promise<StepResult> {
     const result = makeStepResult(`azureAuth:${block.id}`, step.expect)
     const prefix = step.env_prefix ?? ""
     const creds: Record<string, string> = {}
 
     const sp =
       this.findAzureServicePrincipal(prefix) ?? (prefix ? this.findAzureServicePrincipal("") : null)
-    const cliDir = sp ? null : this.resolveAzureCliDir()
+    const cliDir = sp ? null : await this.resolveAzureCliDir()
 
     if (!sp && !cliDir) {
       this.blockStates.set(block.id, "skipped")
@@ -2295,7 +2255,7 @@ export class TestExecutor {
       return result
     }
 
-    const cliDefault = cliDir ? this.readAzureCliDefault(cliDir) : {}
+    const cliDefault = cliDir ? await this.readAzureCliDefault(cliDir) : {}
     const envTenant =
       this.firstEnv(prefix, ["ARM_TENANT_ID", "AZURE_TENANT_ID"]) ||
       this.firstEnv("", ["ARM_TENANT_ID", "AZURE_TENANT_ID"])
@@ -2386,7 +2346,11 @@ export class TestExecutor {
     return result
   }
 
-  private runGitClone(block: ParsedComponent, step: TestStep, start: number): StepResult {
+  private async runGitClone(
+    block: ParsedComponent,
+    step: TestStep,
+    start: number,
+  ): Promise<StepResult> {
     const result = makeStepResult(`gitClone:${block.id}`, step.expect)
 
     // A block pointed at an existing checkout clones nothing — it just adopts
@@ -2452,16 +2416,17 @@ export class TestExecutor {
         throw new Error(`Invalid ref "${ref}": a git ref cannot begin with "-"`)
       }
 
+      const timeoutMs = this.options.timeout
       for (const gitStep of cloneSteps.success) {
         // A repository with no commits has nothing to check out, as in the app.
-        if (gitStep.skipIfNoCommits && !hasCommits(destPath, cloneEnv)) continue
+        if (gitStep.skipIfNoCommits && !(await run(hasCommits(destPath, cloneEnv, timeoutMs)))) {
+          continue
+        }
         // Every step gets the clone's auth: a sparse clone is blobless, so its
         // checkout fetches file contents lazily from origin.
-        execFileSync("git", gitStep.args, {
-          timeout: this.options.timeout,
-          stdio: "pipe",
-          env: cloneEnv,
-        })
+        const git = await run(runProcess("git", gitStep.args, { env: cloneEnv, timeoutMs }))
+        const failure = runFailure(git, timeoutMs)
+        if (failure) throw new Error(`Command failed: git ${gitStep.args.join(" ")}: ${failure}`)
       }
     } catch (e: unknown) {
       result.passed = this.matchesExpectedStatus(step.expect, "fail")
@@ -2473,7 +2438,7 @@ export class TestExecutor {
     }
 
     // Count files
-    const fileCount = countFiles(destPath)
+    const fileCount = await run(countFiles(destPath))
 
     result.outputs = { clone_path: destPath, file_count: String(fileCount) }
     if (ref) result.outputs["ref"] = ref
@@ -2558,13 +2523,13 @@ export class TestExecutor {
    * cloning it. Emits the same `clone_path` output and becomes the active
    * worktree, so the rest of the runbook behaves identically either way.
    */
-  private runGitCloneLocal(
+  private async runGitCloneLocal(
     block: ParsedComponent,
     step: TestStep,
     start: number,
     result: StepResult,
     repoDir: string | undefined,
-  ): StepResult {
+  ): Promise<StepResult> {
     if (!repoDir) {
       this.blockStates.set(block.id, "skipped")
       result.actualStatus = "skipped"
@@ -2576,19 +2541,22 @@ export class TestExecutor {
 
     const resolved = path.isAbsolute(repoDir) ? repoDir : path.join(this.workingDir, repoDir)
 
-    let repoRoot: string
+    const timeoutMs = 30000
+    let repoRoot = ""
+    let failure: string | null
     try {
-      repoRoot = execFileSync("git", ["rev-parse", "--show-toplevel"], {
-        cwd: resolved,
-        timeout: 30000,
-        stdio: "pipe",
-      })
-        .toString()
-        .trim()
+      const revParse = await run(
+        runProcess("git", ["rev-parse", "--show-toplevel"], { cwd: resolved, timeoutMs }),
+      )
+      failure = runFailure(revParse, timeoutMs)
+      repoRoot = outputText(revParse, "stdout").trim()
     } catch (e: unknown) {
+      failure = errorMessage(e)
+    }
+    if (failure) {
       result.passed = this.matchesExpectedStatus(step.expect, "fail")
       result.actualStatus = "fail"
-      result.error = `Not a git repository: ${resolved} (${String(e)})`
+      result.error = `Not a git repository: ${resolved} (${failure})`
       result.duration = Date.now() - start
       return result
     }
@@ -2598,14 +2566,15 @@ export class TestExecutor {
     // nothing about the repo the user picked.
     let fileCount = 0
     try {
-      const tracked = execFileSync("git", ["ls-files"], {
-        cwd: repoRoot,
-        timeout: 30000,
-        stdio: "pipe",
-      }).toString()
-      fileCount = tracked.split("\n").filter((line) => line.trim() !== "").length
-    } catch {
+      const tracked = await run(runProcess("git", ["ls-files"], { cwd: repoRoot, timeoutMs }))
       // Best-effort: a repo with no commits still counts as usable.
+      if (!runFailure(tracked, timeoutMs)) {
+        fileCount = outputText(tracked, "stdout")
+          .split("\n")
+          .filter((line) => line.trim() !== "").length
+      }
+    } catch {
+      // git didn't start; the checkout still counts as usable
     }
 
     result.outputs = { clone_path: repoRoot, file_count: String(fileCount) }
@@ -2859,26 +2828,6 @@ export class TestExecutor {
     if (error) console.log(`  Error: ${error}`)
   }
 
-  /** Copy a block's $GENERATED_FILES tree into `toDir`. Returns the number of files copied. */
-  private captureFiles(fromDir: string, toDir: string): number {
-    if (!fs.existsSync(fromDir)) return 0
-    let copied = 0
-    const entries = fs.readdirSync(fromDir, { withFileTypes: true })
-    for (const entry of entries) {
-      const src = path.join(fromDir, entry.name)
-      const dest = path.join(toDir, entry.name)
-      if (entry.isDirectory()) {
-        fs.mkdirSync(dest, { recursive: true })
-        copied += this.captureFiles(src, dest)
-      } else {
-        fs.mkdirSync(path.dirname(dest), { recursive: true })
-        fs.copyFileSync(src, dest)
-        copied++
-      }
-    }
-    return copied
-  }
-
   /**
    * Add to the files a block has written this test case. files_generated
    * checks this count rather than the output dir, which can hold files from
@@ -2893,37 +2842,139 @@ export class TestExecutor {
    * directory; both forms run with the output directory as cwd, which is
    * created first because nothing else does unless a block generated files.
    */
-  private runCleanup(action: { command?: string; path?: string }): void {
+  private async runCleanup(action: { command?: string; path?: string }): Promise<void> {
     const label = action.command || action.path
     if (!label) return
 
+    const timeoutMs = 30000
+    let failure: string | null
     try {
       const script =
         action.command ||
-        fs.readFileSync(path.join(path.dirname(this.runbookPath), action.path!), "utf-8")
+        (await run(readFile(path.join(path.dirname(this.runbookPath), action.path!))))
       const cwd = this.resolveOutputPath()
-      fs.mkdirSync(cwd, { recursive: true })
-      execFileSync("/bin/bash", ["-c", script], {
-        cwd,
-        env: this.sessionEnvWithTestEnv(),
-        timeout: 30000,
-        stdio: "pipe",
-      })
+      const env = this.sessionEnvWithTestEnv()
+      const cleanup = await run(
+        Effect.flatMap(FileSystem, (fs) =>
+          Effect.andThen(
+            fs.mkdir(cwd, { recursive: true }),
+            runProcess("/bin/bash", ["-c", script], { cwd, env, timeoutMs }),
+          ),
+        ),
+      )
+      failure = runFailure(cleanup, timeoutMs)
     } catch (e: unknown) {
-      // Non-fatal, but never silent: a skipped teardown can leak real resources.
-      console.warn(`  ⚠ cleanup "${label}" failed: ${describeCleanupError(e)}`)
+      failure = errorMessage(e)
     }
+    // Non-fatal, but never silent: a skipped teardown can leak real resources.
+    if (failure) console.warn(`  ⚠ cleanup "${label}" failed: ${failure}`)
   }
 }
 
-/** A short reason for a failed cleanup that doesn't echo the whole script back. */
-function describeCleanupError(e: unknown): string {
-  const { status, stderr } = (e ?? {}) as { status?: number | null; stderr?: Buffer | string }
-  if (typeof status === "number") {
-    const detail = stderr?.toString().trim()
-    return detail ? `exit code ${status}: ${detail}` : `exit code ${status}`
-  }
-  return errorMessage(e)
+function readFile(filePath: string) {
+  return Effect.flatMap(FileSystem, (fs) => fs.readFile(filePath))
+}
+
+/**
+ * Run a block's script, so its output reads as it does in the app: stdout,
+ * stderr and the lines appended to the log channels, in the order they
+ * arrive. A script that can't start exits -1, with one line saying why.
+ */
+function runScript(command: string, args: readonly string[], options: ProcessOptions) {
+  return runProcess(command, args, options).pipe(
+    Effect.catchTag("SpawnError", (error) =>
+      Effect.succeed({
+        lines: [
+          {
+            line: `Failed to start ${command}: ${errorMessage(error.cause)}`,
+            source: "stderr" as const,
+          },
+        ],
+        exitCode: -1,
+        timedOut: false,
+      }),
+    ),
+  )
+}
+
+/**
+ * Render each file of a template directory through Go template, and write it
+ * to the output directory. Skips `boilerplate.yml` and hidden files. Returns
+ * the number of files written.
+ */
+function renderTemplateDir(
+  templateDir: string,
+  outputDir: string,
+  vars: Record<string, unknown>,
+): Effect.Effect<number, FileNotFoundError | FileReadError | FileWriteError, FileSystem> {
+  return Effect.gen(function* () {
+    const fs = yield* FileSystem
+    let written = 0
+    for (const entry of yield* fs.readdirWithTypes(templateDir)) {
+      if (entry.name === "boilerplate.yml" || entry.name.startsWith(".")) continue
+
+      const srcPath = path.join(templateDir, entry.name)
+      const destPath = path.join(outputDir, entry.name)
+
+      if (entry.isDirectory) {
+        yield* fs.mkdir(destPath, { recursive: true })
+        written += yield* renderTemplateDir(srcPath, destPath, vars)
+      } else {
+        const content = yield* fs.readFile(srcPath)
+        yield* fs.writeFile(destPath, renderGoTemplate(content, vars))
+        written++
+      }
+    }
+    return written
+  })
+}
+
+/**
+ * The content of each file under a Template block's directory that
+ * renderTemplateDir renders. A file or directory that can't be read is left
+ * out, since nothing renders from it.
+ */
+function renderedFileContents(dir: string): Effect.Effect<string[], never, FileSystem> {
+  return Effect.gen(function* () {
+    const fs = yield* FileSystem
+    const entries = yield* fs.readdirWithTypes(dir).pipe(Effect.orElseSucceed(() => []))
+    const contents: string[] = []
+    for (const entry of entries) {
+      if (entry.name === "boilerplate.yml" || entry.name.startsWith(".")) continue
+      const full = path.join(dir, entry.name)
+      if (entry.isDirectory) {
+        contents.push(...(yield* renderedFileContents(full)))
+        continue
+      }
+      const content = yield* Effect.option(fs.readFile(full))
+      if (Option.isSome(content)) contents.push(content.value)
+    }
+    return contents
+  })
+}
+
+/** Copy a block's $GENERATED_FILES tree into `toDir`. Returns the number of files copied. */
+function captureFiles(
+  fromDir: string,
+  toDir: string,
+): Effect.Effect<number, FileReadError | FileWriteError, FileSystem> {
+  return Effect.gen(function* () {
+    const fs = yield* FileSystem
+    if (!(yield* fs.exists(fromDir))) return 0
+    let copied = 0
+    for (const entry of yield* fs.readdirWithTypes(fromDir)) {
+      const src = path.join(fromDir, entry.name)
+      const dest = path.join(toDir, entry.name)
+      if (entry.isDirectory) {
+        yield* fs.mkdir(dest, { recursive: true })
+        copied += yield* captureFiles(src, dest)
+      } else {
+        yield* fs.copyFile(src, dest)
+        copied++
+      }
+    }
+    return copied
+  })
 }
 
 /** A block ID as templates name it, with hyphens turned into underscores. */

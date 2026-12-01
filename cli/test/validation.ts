@@ -4,9 +4,9 @@
  * Parses MDX component blocks, validates their configuration, and validates
  * test input values against boilerplate variable schemas.
  */
-import * as fs from "node:fs"
 import * as path from "node:path"
 import { Effect, Result } from "effect"
+import { FileSystem } from "../../src/services/FileSystem.ts"
 import { parseBoilerplateConfig } from "../../src/domain/boilerplate/config.ts"
 import {
   hiddenVariables,
@@ -37,6 +37,7 @@ import {
 import type { BoilerplateConfig, BoilerplateVariable } from "../../src/types.ts"
 import { AUTH_BLOCK_TYPES, BLOCK_TYPES, PR_BLOCK_TYPES } from "./blockTypes.ts"
 import { errorMessage } from "../../src/errors/message.ts"
+import { ioErrorMessage } from "../runtime.ts"
 
 // ---------------------------------------------------------------------------
 // Types
@@ -111,41 +112,43 @@ export class InputValidator {
   constructor(private runbookPath: string) {}
 
   /**
-   * Parse and validate all components. Call before using other methods.
-   * Throws for a runbook the app refuses to show.
+   * Parse and validate all components. Run before using other methods.
+   * Fails for a runbook that can't be read or that the app refuses to show.
    */
-  init(): void {
-    const elements = readRunbookElements(this.runbookPath)
-    const runbookDir = path.dirname(this.runbookPath)
+  init() {
+    return Effect.gen({ self: this }, function* () {
+      const elements = yield* readRunbookElements(this.runbookPath)
+      const runbookDir = path.dirname(this.runbookPath)
 
-    // Detect unknown block types
-    this.detectUnknownBlocks(elements)
+      // Detect unknown block types
+      this.detectUnknownBlocks(elements)
 
-    // Parse all component types
-    const components: ParsedComponent[] = []
-    components.push(...this.parseInputsBlocks(elements, runbookDir))
-    components.push(...this.parseRunBlocks(elements, "Check"))
-    components.push(...this.parseRunBlocks(elements, "Command"))
-    components.push(...this.parseRunBlocks(elements, "Finish"))
-    components.push(...this.parseRunBlocks(elements, "Prerequisites"))
-    components.push(...this.parseTemplateBlocks(elements, runbookDir))
-    components.push(...this.parseTemplateInlineBlocks(elements))
-    for (const authType of AUTH_BLOCK_TYPES) {
-      components.push(...this.parseAuthBlocks(elements, authType))
-    }
-    components.push(...this.parseAuthBlocks(elements, "GitClone"))
-    for (const prType of PR_BLOCK_TYPES) {
-      components.push(...this.parseAuthBlocks(elements, prType))
-    }
-    // Only an Iframe with an id can set outputs, so only those are steps.
-    components.push(...findComponents(elements, "Iframe").filter((comp) => comp.hasExplicitId))
+      // Parse all component types
+      const components: ParsedComponent[] = []
+      components.push(...(yield* this.parseInputsBlocks(elements, runbookDir)))
+      components.push(...this.parseRunBlocks(elements, "Check"))
+      components.push(...this.parseRunBlocks(elements, "Command"))
+      components.push(...this.parseRunBlocks(elements, "Finish"))
+      components.push(...this.parseRunBlocks(elements, "Prerequisites"))
+      components.push(...(yield* this.parseTemplateBlocks(elements, runbookDir)))
+      components.push(...this.parseTemplateInlineBlocks(elements))
+      for (const authType of AUTH_BLOCK_TYPES) {
+        components.push(...this.parseAuthBlocks(elements, authType))
+      }
+      components.push(...this.parseAuthBlocks(elements, "GitClone"))
+      for (const prType of PR_BLOCK_TYPES) {
+        components.push(...this.parseAuthBlocks(elements, prType))
+      }
+      // Only an Iframe with an id can set outputs, so only those are steps.
+      components.push(...findComponents(elements, "Iframe").filter((comp) => comp.hasExplicitId))
 
-    // Sort by document position (each component's own offset in the source)
-    components.sort((a, b) => a.index - b.index)
+      // Sort by document position (each component's own offset in the source)
+      components.sort((a, b) => a.index - b.index)
 
-    this.validateShowWhenBlocks(components)
+      this.validateShowWhenBlocks(components)
 
-    this.allComponents = components
+      this.allComponents = components
+    })
   }
 
   getComponents(): ParsedComponent[] {
@@ -297,63 +300,54 @@ export class InputValidator {
     }
   }
 
-  private parseInputsBlocks(
-    elements: readonly MdxElement[],
-    runbookDir: string,
-  ): ParsedComponent[] {
-    const components = findComponents(elements, "Inputs")
-    const results: ParsedComponent[] = []
+  private parseInputsBlocks(elements: readonly MdxElement[], runbookDir: string) {
+    return Effect.gen({ self: this }, function* () {
+      const components = findComponents(elements, "Inputs")
+      const results: ParsedComponent[] = []
 
-    for (const comp of components) {
-      const errors = validateComponent(comp)
-      if (errors.length > 0) {
-        this.configErrors.push(...errors)
-        results.push(comp)
-        continue
-      }
-
-      if (this.schemas.has(comp.id)) continue
-
-      const schema: InputsBlockSchema = { id: comp.id, variables: new Map() }
-
-      const configPath = stringProp(comp.props, "path")
-      if (configPath) {
-        const boilerplatePath = resolveBoilerplatePath(runbookDir, configPath)
-        try {
-          this.addVariables(schema, "Inputs", loadBoilerplateConfig(boilerplatePath))
-        } catch (e: unknown) {
-          this.configErrors.push({
-            componentType: "Inputs",
-            componentId: comp.id,
-            message: `Failed to load boilerplate config: ${errorMessage(e)}`,
-          })
+      for (const comp of components) {
+        const errors = validateComponent(comp)
+        if (errors.length > 0) {
+          this.configErrors.push(...errors)
+          results.push(comp)
+          continue
         }
-      } else {
-        const yamlContent = comp.content.trim() ? extractInlineYAML(comp.content) : ""
-        if (yamlContent === null) {
-          this.configErrors.push({
-            componentType: "Inputs",
-            componentId: comp.id,
-            message: MISSING_FENCE_MESSAGE,
-          })
-        } else if (yamlContent) {
-          try {
-            this.addVariables(schema, "Inputs", parseConfig(yamlContent))
-          } catch (e: unknown) {
+
+        if (this.schemas.has(comp.id)) continue
+
+        const schema: InputsBlockSchema = { id: comp.id, variables: new Map() }
+
+        const configPath = stringProp(comp.props, "path")
+        if (configPath) {
+          const boilerplatePath = resolveBoilerplatePath(runbookDir, configPath)
+          yield* this.addBoilerplateVariables(schema, "Inputs", comp.id, boilerplatePath)
+        } else {
+          const yamlContent = comp.content.trim() ? extractInlineYAML(comp.content) : ""
+          if (yamlContent === null) {
             this.configErrors.push({
               componentType: "Inputs",
               componentId: comp.id,
-              message: `Failed to parse inline YAML: ${errorMessage(e)}`,
+              message: MISSING_FENCE_MESSAGE,
             })
+          } else if (yamlContent) {
+            try {
+              this.addVariables(schema, "Inputs", parseConfig(yamlContent))
+            } catch (e: unknown) {
+              this.configErrors.push({
+                componentType: "Inputs",
+                componentId: comp.id,
+                message: `Failed to parse inline YAML: ${errorMessage(e)}`,
+              })
+            }
           }
         }
+
+        this.schemas.set(comp.id, schema)
+        results.push(comp)
       }
 
-      this.schemas.set(comp.id, schema)
-      results.push(comp)
-    }
-
-    return results
+      return results
+    })
   }
 
   private parseRunBlocks(
@@ -367,50 +361,75 @@ export class InputValidator {
     return components
   }
 
-  private parseTemplateBlocks(
-    elements: readonly MdxElement[],
-    runbookDir: string,
-  ): ParsedComponent[] {
-    const components = findComponents(elements, "Template")
-    const results: ParsedComponent[] = []
+  private parseTemplateBlocks(elements: readonly MdxElement[], runbookDir: string) {
+    return Effect.gen({ self: this }, function* () {
+      const fs = yield* FileSystem
+      const components = findComponents(elements, "Template")
+      const results: ParsedComponent[] = []
 
-    for (const comp of components) {
-      const errors = validateComponent(comp)
-      if (errors.length > 0) {
-        this.configErrors.push(...errors)
-        results.push(comp)
-        continue
-      }
+      for (const comp of components) {
+        const errors = validateComponent(comp)
+        if (errors.length > 0) {
+          this.configErrors.push(...errors)
+          results.push(comp)
+          continue
+        }
 
-      const templatePath = stringProp(comp.props, "path")
-      const templateDir = path.join(runbookDir, templatePath)
-      if (!fs.existsSync(templateDir)) {
-        this.configErrors.push({
-          componentType: "Template",
-          componentId: comp.id,
-          message: `Template directory not found: ${templatePath}`,
-        })
-        results.push(comp)
-        continue
-      }
+        const templatePath = stringProp(comp.props, "path")
+        const templateDir = path.join(runbookDir, templatePath)
+        if (!(yield* fs.exists(templateDir))) {
+          this.configErrors.push({
+            componentType: "Template",
+            componentId: comp.id,
+            message: `Template directory not found: ${templatePath}`,
+          })
+          results.push(comp)
+          continue
+        }
 
-      const boilerplatePath = resolveBoilerplatePath(runbookDir, templatePath)
-      try {
+        const boilerplatePath = resolveBoilerplatePath(runbookDir, templatePath)
         const schema: InputsBlockSchema = { id: comp.id, variables: new Map() }
-        this.addVariables(schema, "Template", loadBoilerplateConfig(boilerplatePath))
-        this.schemas.set(comp.id, schema)
-      } catch (e: unknown) {
-        this.configErrors.push({
-          componentType: "Template",
-          componentId: comp.id,
-          message: `Failed to load boilerplate config: ${errorMessage(e)}`,
-        })
+        if (yield* this.addBoilerplateVariables(schema, "Template", comp.id, boilerplatePath)) {
+          this.schemas.set(comp.id, schema)
+        }
+
+        results.push(comp)
       }
 
-      results.push(comp)
-    }
+      return results
+    })
+  }
 
-    return results
+  /**
+   * Add the variables of the boilerplate.yml at `boilerplatePath` to
+   * `schema`. When it can't be read or parsed, this records a configuration
+   * error for the block instead and returns false.
+   */
+  private addBoilerplateVariables(
+    schema: InputsBlockSchema,
+    componentType: "Inputs" | "Template",
+    componentId: string,
+    boilerplatePath: string,
+  ) {
+    return loadBoilerplateConfig(boilerplatePath).pipe(
+      Effect.flatMap((config) =>
+        Effect.try({
+          try: () => this.addVariables(schema, componentType, config),
+          catch: (e) => e,
+        }),
+      ),
+      Effect.as(true),
+      Effect.catch((e) =>
+        Effect.sync(() => {
+          this.configErrors.push({
+            componentType,
+            componentId,
+            message: `Failed to load boilerplate config: ${ioErrorMessage(e)}`,
+          })
+          return false
+        }),
+      ),
+    )
   }
 
   private parseTemplateInlineBlocks(elements: readonly MdxElement[]): ParsedComponent[] {
@@ -449,8 +468,8 @@ export class InputValidator {
  * merge, and the one a GitClone or pull request block signs in with. A block
  * that references none has no entry.
  */
-export function parseAuthDependencies(runbookPath: string): Map<string, readonly AuthDependency[]> {
-  const elements = readRunbookElements(runbookPath)
+export const parseAuthDependencies = Effect.fnUntraced(function* (runbookPath: string) {
+  const elements = yield* readRunbookElements(runbookPath)
   const deps = new Map<string, readonly AuthDependency[]>()
   const refsOf = (comp: ParsedComponent, props: readonly AuthDependency["prop"][]) =>
     props.flatMap((prop) => {
@@ -472,7 +491,7 @@ export function parseAuthDependencies(runbookPath: string): Map<string, readonly
   }
 
   return deps
-}
+})
 
 // ---------------------------------------------------------------------------
 // Run dependency parsing
@@ -484,8 +503,8 @@ const RUN_DEPENDENT_TYPES = ["Check", "Command", "Finish"] as const
  * The ids each Check, Command and Finish block names in its `dependsOn` prop,
  * by block id. A block without the prop has no entry.
  */
-export function parseRunDependencies(runbookPath: string): Map<string, string[]> {
-  const elements = readRunbookElements(runbookPath)
+export const parseRunDependencies = Effect.fnUntraced(function* (runbookPath: string) {
+  const elements = yield* readRunbookElements(runbookPath)
   const deps = new Map<string, string[]>()
 
   for (const blockType of RUN_DEPENDENT_TYPES) {
@@ -496,15 +515,15 @@ export function parseRunDependencies(runbookPath: string): Map<string, string[]>
   }
 
   return deps
-}
+})
 
 /**
  * The `showWhenBlock` condition of each Check, Command and Finish block that
  * has a valid one, by block id. A block with an invalid one gets a config
  * error from InputValidator instead.
  */
-export function parseShowWhenBlocks(runbookPath: string): Map<string, ShowWhenBlock> {
-  const elements = readRunbookElements(runbookPath)
+export const parseShowWhenBlocks = Effect.fnUntraced(function* (runbookPath: string) {
+  const elements = yield* readRunbookElements(runbookPath)
   const conditions = new Map<string, ShowWhenBlock>()
 
   for (const blockType of RUN_DEPENDENT_TYPES) {
@@ -517,7 +536,7 @@ export function parseShowWhenBlocks(runbookPath: string): Map<string, ShowWhenBl
   }
 
   return conditions
-}
+})
 
 /** A <ShowWhen> block: its condition, and the span of the runbook it holds. */
 export interface ShowWhenSpan {
@@ -533,8 +552,8 @@ export interface ShowWhenSpan {
  * rest, as the app reports them: props it can't read, or an output of a block
  * no block on the page has.
  */
-export function parseShowWhens(runbookPath: string): { spans: ShowWhenSpan[]; errors: string[] } {
-  const elements = readRunbookElements(runbookPath)
+export const parseShowWhens = Effect.fnUntraced(function* (runbookPath: string) {
+  const elements = yield* readRunbookElements(runbookPath)
   const ids = new Set(
     elements.map((element) => normalizeId(stringProp(element.props, "id"))).filter(Boolean),
   )
@@ -555,7 +574,7 @@ export function parseShowWhens(runbookPath: string): { spans: ShowWhenSpan[]; er
     }
   }
   return { spans, errors }
-}
+})
 
 // ---------------------------------------------------------------------------
 // Template block parsing (for the test runner)
@@ -582,8 +601,8 @@ export interface TemplateBlock {
 // fenced examples are skipped and the first block with an id wins, so a
 // documented example can't replace the real block's content.
 
-export function parseTemplateInlineBlocks(runbookPath: string): Map<string, TemplateInlineBlock> {
-  const elements = readRunbookElements(runbookPath)
+export const parseTemplateInlineBlocks = Effect.fnUntraced(function* (runbookPath: string) {
+  const elements = yield* readRunbookElements(runbookPath)
   const blocks = new Map<string, TemplateInlineBlock>()
 
   for (const comp of findComponents(elements, "TemplateInline")) {
@@ -601,10 +620,10 @@ export function parseTemplateInlineBlocks(runbookPath: string): Map<string, Temp
   }
 
   return blocks
-}
+})
 
-export function parseTemplateBlocks(runbookPath: string): Map<string, TemplateBlock> {
-  const elements = readRunbookElements(runbookPath)
+export const parseTemplateBlocks = Effect.fnUntraced(function* (runbookPath: string) {
+  const elements = yield* readRunbookElements(runbookPath)
   const blocks = new Map<string, TemplateBlock>()
 
   for (const comp of findComponents(elements, "Template")) {
@@ -619,7 +638,7 @@ export function parseTemplateBlocks(runbookPath: string): Map<string, TemplateBl
   }
 
   return blocks
-}
+})
 
 /**
  * The ids a prop such as `inputsId` or `dependsOn` names, in order: one for
@@ -655,19 +674,24 @@ export function inputsIdsOf(block: ParsedComponent): string[] {
 
 /**
  * The JSX elements of the runbook at `runbookPath`, as the app reads them.
- * Throws for a runbook the app refuses to show: one that requires another
- * version of Runbooks, isn't valid MDX, or fails remarkLiteralOnly.
+ * Fails for a runbook that can't be read, or that the app refuses to show:
+ * one that requires another version of Runbooks, isn't valid MDX, or fails
+ * remarkLiteralOnly.
  */
-function readRunbookElements(runbookPath: string): readonly MdxElement[] {
-  const content = fs.readFileSync(runbookPath, "utf-8")
+const readRunbookElements = Effect.fnUntraced(function* (runbookPath: string) {
+  const fs = yield* FileSystem
+  const content = yield* fs.readFile(runbookPath)
   const requirementError = versionRequirementError(content)
-  if (requirementError) throw new Error(requirementError)
+  if (requirementError) return yield* Effect.fail(new Error(requirementError))
   const parsed = parseMdx(content)
   if (!parsed.ok) {
-    throw new Error(`${path.basename(runbookPath)} is not a valid runbook: ${parsed.error}`)
+    return yield* Effect.fail(
+      new Error(`${path.basename(runbookPath)} is not a valid runbook: ${parsed.error}`),
+    )
   }
-  return parsed.elements
-}
+  const elements: readonly MdxElement[] = parsed.elements
+  return elements
+})
 
 // ---------------------------------------------------------------------------
 // Component validation
@@ -796,10 +820,10 @@ function resolveBoilerplatePath(runbookDir: string, templatePath: string): strin
   return path.join(fullPath, "boilerplate.yml")
 }
 
-function loadBoilerplateConfig(configPath: string): BoilerplateConfig {
-  const content = fs.readFileSync(configPath, "utf-8")
-  return parseConfig(content)
-}
+const loadBoilerplateConfig = Effect.fnUntraced(function* (configPath: string) {
+  const fs = yield* FileSystem
+  return yield* parseBoilerplateConfig(yield* fs.readFile(configPath))
+})
 
 /** The Inputs block's error for unfenced inline YAML (extractYamlFromChildren). */
 const MISSING_FENCE_MESSAGE =

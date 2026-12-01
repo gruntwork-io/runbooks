@@ -83,9 +83,9 @@ const impl: FileSystemShape = {
       catch: () => false as never,
     }),
 
-  writeFile: (filePath: string, content: string | Buffer) =>
+  writeFile: (filePath: string, content: string | Buffer, options?: { mode?: number }) =>
     Effect.tryPromise({
-      try: () => fs.writeFile(filePath, content),
+      try: () => fs.writeFile(filePath, content, options),
       catch: (err) => new FileWriteError({ path: filePath, cause: err }),
     }),
 

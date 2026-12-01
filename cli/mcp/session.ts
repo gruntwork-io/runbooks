@@ -6,9 +6,10 @@
  * Nothing runs when a session opens. Every block runs only from runBlock or
  * runAll, with the runner's semantics and limits (see LIMITATIONS).
  */
-import * as fs from "node:fs"
-import * as os from "node:os"
 import * as path from "node:path"
+import { Effect, Option } from "effect"
+import { FileSystem } from "../../src/services/FileSystem.ts"
+import { run } from "../runtime.ts"
 import { TestExecutor } from "../test/executor.ts"
 import type { StepResult } from "../test/config.ts"
 import { AUTH_BLOCK_TYPES, PR_BLOCK_TYPES } from "../test/blockTypes.ts"
@@ -131,16 +132,14 @@ export interface RunOptions {
 const DEFAULT_LOG_CHARS = 8000
 
 /** Resolve a runbook path given as a directory or a runbook file. */
-export function resolveRunbookPath(input: string): string {
+export async function resolveRunbookPath(input: string): Promise<string> {
   const abs = path.resolve(input)
-  let stat: fs.Stats
-  try {
-    stat = fs.statSync(abs)
-  } catch {
-    throw new Error(`Path not found: ${abs}`)
+  const stat = await run(Effect.flatMap(FileSystem, (fs) => Effect.option(fs.stat(abs))))
+  if (Option.isNone(stat)) throw new Error(`Path not found: ${abs}`)
+  const file = stat.value.isDirectory ? path.join(abs, "runbook.mdx") : abs
+  if (!(await run(Effect.flatMap(FileSystem, (fs) => fs.exists(file))))) {
+    throw new Error(`No runbook.mdx in ${abs}`)
   }
-  const file = stat.isDirectory() ? path.join(abs, "runbook.mdx") : abs
-  if (!fs.existsSync(file)) throw new Error(`No runbook.mdx in ${abs}`)
   return file
 }
 
@@ -192,11 +191,17 @@ export class RunbookSession {
 
   /** Open a runbook. Parses it and checks its configuration; runs nothing. */
   static async open(id: string, input: string, opts: OpenOptions = {}): Promise<RunbookSession> {
-    const runbookPath = resolveRunbookPath(input)
-    const workingDir = opts.workingDir
-      ? path.resolve(opts.workingDir)
-      : fs.mkdtempSync(path.join(os.tmpdir(), "runbooks-mcp-"))
-    fs.mkdirSync(workingDir, { recursive: true })
+    const runbookPath = await resolveRunbookPath(input)
+    const workingDir = await run(
+      Effect.gen(function* () {
+        const fs = yield* FileSystem
+        const dir = opts.workingDir
+          ? path.resolve(opts.workingDir)
+          : yield* fs.mkdtemp("runbooks-mcp-")
+        yield* fs.mkdir(dir, { recursive: true })
+        return dir
+      }),
+    )
     const timeoutMs = opts.timeoutMs ?? DEFAULT_TIMEOUT_MS
     const executor = new TestExecutor(runbookPath, workingDir, "generated", {
       timeout: timeoutMs,
@@ -204,7 +209,7 @@ export class RunbookSession {
     })
     await executor.init()
     const session = new RunbookSession(id, runbookPath, workingDir, timeoutMs, executor)
-    const parsed = parseMdx(fs.readFileSync(runbookPath, "utf-8"))
+    const parsed = parseMdx(await run(Effect.flatMap(FileSystem, (fs) => fs.readFile(runbookPath))))
     if (parsed.ok) {
       session.dirPickers = findComponents(parsed.elements, "DirPicker").map((c) => c.id)
     }
@@ -230,7 +235,7 @@ export class RunbookSession {
   }
 
   /** The runbook's blocks, their dependencies and statuses, its inputs and its limitations. */
-  describe() {
+  async describe() {
     const unknown = this.executor.getUnknownBlockTypes()
     const warnings = [
       ...unknown.map((t) => `Block type ${t} is unknown to this version of Runbooks.`),
@@ -245,7 +250,7 @@ export class RunbookSession {
       working_dir: this.workingDir,
       generated_files_dir: this.executor.getOutputDir(),
       script_timeout_seconds: Math.round(this.timeoutMs / 1000),
-      blocks: this.executor.getBlocks().map((b) => this.summary(b)),
+      blocks: await Promise.all(this.executor.getBlocks().map((b) => this.summary(b))),
       inputs: this.inputsView(),
       input_errors: this.inputErrors,
       warnings,
@@ -253,9 +258,9 @@ export class RunbookSession {
     }
   }
 
-  private summary(block: ParsedComponent) {
+  private async summary(block: ParsedComponent) {
     const rec = this.record(block.id)
-    const blockedBy = rec.status === "success" ? [] : this.executor.blockedReasons(block.id)
+    const blockedBy = rec.status === "success" ? [] : await this.executor.blockedReasons(block.id)
     return {
       id: block.id,
       type: block.type,
@@ -394,14 +399,14 @@ export class RunbookSession {
   }
 
   /** Block `id` in full: status, dependencies, why it's blocked, its last run's logs and outputs. */
-  getBlock(id: string, logChars = DEFAULT_LOG_CHARS) {
+  async getBlock(id: string, logChars = DEFAULT_LOG_CHARS) {
     const block = this.block(id)
     const rec = this.record(id)
     const auth = this.executor.getAuthDependencies(id).map((dep) => dep.authBlockId)
     const logs = tail(rec.logs, logChars)
     const configError = this.executor.getBlockConfigError(block)
     const templateWarnings = unsupportedTemplateActions(
-      this.executor.blockSources(block).join("\n"),
+      (await this.executor.blockSources(block)).join("\n"),
     )
     return {
       id,
@@ -416,7 +421,7 @@ export class RunbookSession {
         auth_blocks: auth,
         depends_on: this.executor.getRunDependencies(id),
       },
-      blocked_by: this.executor.blockedReasons(id),
+      blocked_by: await this.executor.blockedReasons(id),
       ...(configError ? { config_error: configError } : {}),
       last_run:
         rec.runs > 0
@@ -451,7 +456,7 @@ export class RunbookSession {
    * Run block `id` once. Refuses, with the reasons, when the block is blocked
    * or can't run headless; never runs a block another way than the app would.
    */
-  runBlock(id: string, opts: RunOptions = {}) {
+  async runBlock(id: string, opts: RunOptions = {}) {
     const block = this.block(id)
     if (PR_BLOCKS.has(block.type)) {
       this.store(id, { status: "unsupported", error: BLOCK_TYPE_NOTES[block.type] })
@@ -460,18 +465,18 @@ export class RunbookSession {
     const review = this.reviewNeeded(id)
     if (review) {
       return {
-        ...this.getBlock(id, opts.logChars),
+        ...(await this.getBlock(id, opts.logChars)),
         status: "needs_review" as const,
         needs_review: review,
       }
     }
     const configError = this.executor.getBlockConfigError(block)
-    const blocked = configError ? [] : this.executor.blockedReasons(id)
+    const blocked = configError ? [] : await this.executor.blockedReasons(id)
     if (blocked.length > 0) {
       this.store(id, { status: "blocked", error: blocked.join("\n") })
       return this.getBlock(id, opts.logChars)
     }
-    const result = this.executor.runSessionStep({
+    const result = await this.executor.runSessionStep({
       block: id,
       expect: "success",
       ...(opts.envPrefix ? { env_prefix: opts.envPrefix } : {}),
@@ -489,7 +494,7 @@ export class RunbookSession {
    * The result lists the blocks that wait on this one, and what they read from
    * it, since they stay blocked until those outputs exist.
    */
-  skipBlock(id: string) {
+  async skipBlock(id: string) {
     const block = this.block(id)
     const refused = unskippableReason(block.type)
     if (refused) throw new Error(refused)
@@ -500,9 +505,9 @@ export class RunbookSession {
       )
     }
     this.store(id, { status: "skipped" })
-    const dependents = this.executor.dependentsOf(id)
+    const dependents = await this.executor.dependentsOf(id)
     return {
-      ...this.getBlock(id),
+      ...(await this.getBlock(id)),
       dependents,
       ...(dependents.length > 0
         ? {
@@ -518,7 +523,7 @@ export class RunbookSession {
    * that doesn't end in success, warn or valid. Pull request blocks are left
    * unrun and reported, and the run carries on past them.
    */
-  runAll(opts: { fromId?: string; rerun?: boolean } = {}) {
+  async runAll(opts: { fromId?: string; rerun?: boolean } = {}) {
     const blocks = this.executor.getBlocks()
     let start = 0
     if (opts.fromId) {
@@ -536,7 +541,7 @@ export class RunbookSession {
         ran.push({ id: block.id, type: block.type, status: "unsupported" })
         continue
       }
-      const view = this.runBlock(block.id)
+      const view = await this.runBlock(block.id)
       const err = view.last_run?.error
       ran.push({
         id: block.id,

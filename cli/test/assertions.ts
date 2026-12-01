@@ -1,10 +1,11 @@
 /**
  * Test assertion runners.
  */
-import * as fs from "node:fs"
 import * as path from "node:path"
-import { execFileSync } from "node:child_process"
+import { Effect, Option, Stream } from "effect"
 import type { TestAssertion, AssertionResult } from "./config.ts"
+import { FileSystem } from "../../src/services/FileSystem.ts"
+import type { ProcessSpawner } from "../../src/services/ProcessSpawner.ts"
 import {
   isSensitiveOutput,
   maskOutput,
@@ -12,6 +13,8 @@ import {
   type OutputValue,
 } from "../../src/domain/exec/outputValues.ts"
 import { errorMessage } from "../../src/errors/message.ts"
+import { ioErrorMessage } from "../runtime.ts"
+import { runFailure, runProcess } from "./process.ts"
 
 // ---------------------------------------------------------------------------
 // Assertion executor
@@ -30,8 +33,11 @@ export interface AssertionContext {
   timeout: number
 }
 
-/** Run a single assertion and return the result. */
-export function runAssertion(assertion: TestAssertion, ctx: AssertionContext): AssertionResult {
+/** Run a single assertion. An assertion that can't be checked fails. */
+export function runAssertion(
+  assertion: TestAssertion,
+  ctx: AssertionContext,
+): Effect.Effect<AssertionResult, never, FileSystem | ProcessSpawner> {
   switch (assertion.type) {
     case "file_exists":
       return assertFileExists(assertion.path!, ctx)
@@ -50,21 +56,25 @@ export function runAssertion(assertion: TestAssertion, ctx: AssertionContext): A
     case "file_equals":
       return assertFileEquals(assertion.path!, assertion.value!, ctx)
     case "output_equals":
-      return assertOutputEquals(assertion.block!, assertion.output!, assertion.value ?? "", ctx)
+      return Effect.succeed(
+        assertOutputEquals(assertion.block!, assertion.output!, assertion.value ?? "", ctx),
+      )
     case "output_matches":
-      return assertOutputMatches(assertion.block!, assertion.output!, assertion.pattern!, ctx)
+      return Effect.succeed(
+        assertOutputMatches(assertion.block!, assertion.output!, assertion.pattern!, ctx),
+      )
     case "output_exists":
-      return assertOutputExists(assertion.block!, assertion.output!, ctx)
+      return Effect.succeed(assertOutputExists(assertion.block!, assertion.output!, ctx))
     case "files_generated":
-      return assertFilesGenerated(assertion.block!, assertion.min_count ?? 1, ctx)
+      return Effect.succeed(assertFilesGenerated(assertion.block!, assertion.min_count ?? 1, ctx))
     case "script":
       return assertScript(assertion.command!, ctx)
     default:
-      return {
+      return Effect.succeed({
         type: assertion.type,
         passed: false,
         message: `Unknown assertion type: ${String(assertion.type)}`,
-      }
+      })
   }
 }
 
@@ -81,176 +91,92 @@ function resolvePath(relPath: string, ctx: AssertionContext): string {
 // File assertions
 // ---------------------------------------------------------------------------
 
-function assertFileExists(filePath: string, ctx: AssertionContext): AssertionResult {
-  const fullPath = resolvePath(filePath, ctx)
-  try {
-    const stat = fs.statSync(fullPath)
-    if (stat.isDirectory()) {
-      return {
-        type: "file_exists",
-        passed: false,
-        message: `Path exists but is a directory: ${filePath}`,
-      }
-    }
-    return { type: "file_exists", passed: true }
-  } catch (e: unknown) {
-    if ((e as NodeJS.ErrnoException).code === "ENOENT") {
-      return { type: "file_exists", passed: false, message: `File does not exist: ${filePath}` }
-    }
-    return {
-      type: "file_exists",
-      passed: false,
-      message: `Error checking file: ${errorMessage(e)}`,
-    }
-  }
-}
+/** The path's stat, or None when it can't be read, as for a missing path. */
+const statOf = (fullPath: string) =>
+  Effect.flatMap(FileSystem, (fs) => Effect.option(fs.stat(fullPath)))
 
-function assertNotExists(
+const assertFileExists = Effect.fnUntraced(function* (filePath: string, ctx: AssertionContext) {
+  const stat = yield* statOf(resolvePath(filePath, ctx))
+  if (Option.isNone(stat)) return fail("file_exists", `File does not exist: ${filePath}`)
+  if (stat.value.isDirectory) {
+    return fail("file_exists", `Path exists but is a directory: ${filePath}`)
+  }
+  return pass("file_exists")
+})
+
+const assertNotExists = Effect.fnUntraced(function* (
   kind: "file" | "dir",
   targetPath: string,
   ctx: AssertionContext,
-): AssertionResult {
+) {
   const type = kind === "file" ? "file_not_exists" : "dir_not_exists"
   const noun = kind === "file" ? "File" : "Directory"
-  const lowerNoun = kind === "file" ? "file" : "directory"
-  const fullPath = resolvePath(targetPath, ctx)
-  try {
-    fs.statSync(fullPath)
-    return { type, passed: false, message: `${noun} exists but should not: ${targetPath}` }
-  } catch (e: unknown) {
-    if ((e as NodeJS.ErrnoException).code === "ENOENT") {
-      return { type, passed: true }
-    }
-    return { type, passed: false, message: `Error checking ${lowerNoun}: ${errorMessage(e)}` }
-  }
-}
+  const stat = yield* statOf(resolvePath(targetPath, ctx))
+  if (Option.isNone(stat)) return pass(type)
+  return fail(type, `${noun} exists but should not: ${targetPath}`)
+})
 
-function assertDirExists(dirPath: string, ctx: AssertionContext): AssertionResult {
-  const fullPath = resolvePath(dirPath, ctx)
-  try {
-    const stat = fs.statSync(fullPath)
-    if (!stat.isDirectory()) {
-      return {
-        type: "dir_exists",
-        passed: false,
-        message: `Path exists but is not a directory: ${dirPath}`,
-      }
-    }
-    return { type: "dir_exists", passed: true }
-  } catch (e: unknown) {
-    if ((e as NodeJS.ErrnoException).code === "ENOENT") {
-      return { type: "dir_exists", passed: false, message: `Directory does not exist: ${dirPath}` }
-    }
-    return {
-      type: "dir_exists",
-      passed: false,
-      message: `Error checking directory: ${errorMessage(e)}`,
-    }
+const assertDirExists = Effect.fnUntraced(function* (dirPath: string, ctx: AssertionContext) {
+  const stat = yield* statOf(resolvePath(dirPath, ctx))
+  if (Option.isNone(stat)) return fail("dir_exists", `Directory does not exist: ${dirPath}`)
+  if (!stat.value.isDirectory) {
+    return fail("dir_exists", `Path exists but is not a directory: ${dirPath}`)
   }
-}
+  return pass("dir_exists")
+})
 
-function assertFileContains(
+/** `check`'s result for the file's content, or a failed assertion when the file can't be read. */
+const assertOnContent = (
+  type: AssertionResult["type"],
   filePath: string,
-  substring: string,
   ctx: AssertionContext,
-): AssertionResult {
-  const fullPath = resolvePath(filePath, ctx)
-  try {
-    const content = fs.readFileSync(fullPath, "utf-8")
-    if (content.includes(substring)) {
-      return { type: "file_contains", passed: true }
+  check: (content: string) => AssertionResult,
+) =>
+  Effect.flatMap(FileSystem, (fs) => fs.readFile(resolvePath(filePath, ctx))).pipe(
+    Effect.map(check),
+    Effect.catch((e) => Effect.succeed(fail(type, `Failed to read file: ${ioErrorMessage(e)}`))),
+  )
+
+const assertFileContains = (filePath: string, substring: string, ctx: AssertionContext) =>
+  assertOnContent("file_contains", filePath, ctx, (content) =>
+    content.includes(substring)
+      ? pass("file_contains")
+      : fail("file_contains", `File ${filePath} does not contain "${substring}"`),
+  )
+
+const assertFileNotContains = (filePath: string, substring: string, ctx: AssertionContext) =>
+  assertOnContent("file_not_contains", filePath, ctx, (content) =>
+    content.includes(substring)
+      ? fail("file_not_contains", `File ${filePath} contains "${substring}" but should not`)
+      : pass("file_not_contains"),
+  )
+
+const assertFileMatches = (filePath: string, pattern: string, ctx: AssertionContext) =>
+  assertOnContent("file_matches", filePath, ctx, (content) => {
+    let re: RegExp
+    try {
+      re = new RegExp(pattern)
+    } catch (e: unknown) {
+      return fail("file_matches", `Invalid regex pattern: ${errorMessage(e)}`)
     }
-    return {
-      type: "file_contains",
-      passed: false,
-      message: `File ${filePath} does not contain "${substring}"`,
-    }
-  } catch (e: unknown) {
-    return {
-      type: "file_contains",
-      passed: false,
-      message: `Failed to read file: ${errorMessage(e)}`,
-    }
-  }
+    return re.test(content)
+      ? pass("file_matches")
+      : fail("file_matches", `File ${filePath} does not match pattern "${pattern}"`)
+  })
+
+const assertFileEquals = (filePath: string, expected: string, ctx: AssertionContext) =>
+  assertOnContent("file_equals", filePath, ctx, (content) =>
+    content === expected
+      ? pass("file_equals")
+      : fail("file_equals", `File ${filePath} content does not equal expected value`),
+  )
+
+function pass(type: AssertionResult["type"]): AssertionResult {
+  return { type, passed: true }
 }
 
-function assertFileNotContains(
-  filePath: string,
-  substring: string,
-  ctx: AssertionContext,
-): AssertionResult {
-  const fullPath = resolvePath(filePath, ctx)
-  try {
-    const content = fs.readFileSync(fullPath, "utf-8")
-    if (!content.includes(substring)) {
-      return { type: "file_not_contains", passed: true }
-    }
-    return {
-      type: "file_not_contains",
-      passed: false,
-      message: `File ${filePath} contains "${substring}" but should not`,
-    }
-  } catch (e: unknown) {
-    return {
-      type: "file_not_contains",
-      passed: false,
-      message: `Failed to read file: ${errorMessage(e)}`,
-    }
-  }
-}
-
-function assertFileMatches(
-  filePath: string,
-  pattern: string,
-  ctx: AssertionContext,
-): AssertionResult {
-  const fullPath = resolvePath(filePath, ctx)
-  try {
-    const content = fs.readFileSync(fullPath, "utf-8")
-    const re = new RegExp(pattern)
-    if (re.test(content)) {
-      return { type: "file_matches", passed: true }
-    }
-    return {
-      type: "file_matches",
-      passed: false,
-      message: `File ${filePath} does not match pattern "${pattern}"`,
-    }
-  } catch (e: unknown) {
-    if (e instanceof SyntaxError) {
-      return { type: "file_matches", passed: false, message: `Invalid regex pattern: ${e.message}` }
-    }
-    return {
-      type: "file_matches",
-      passed: false,
-      message: `Failed to read file: ${errorMessage(e)}`,
-    }
-  }
-}
-
-function assertFileEquals(
-  filePath: string,
-  expected: string,
-  ctx: AssertionContext,
-): AssertionResult {
-  const fullPath = resolvePath(filePath, ctx)
-  try {
-    const content = fs.readFileSync(fullPath, "utf-8")
-    if (content === expected) {
-      return { type: "file_equals", passed: true }
-    }
-    return {
-      type: "file_equals",
-      passed: false,
-      message: `File ${filePath} content does not equal expected value`,
-    }
-  } catch (e: unknown) {
-    return {
-      type: "file_equals",
-      passed: false,
-      message: `Failed to read file: ${errorMessage(e)}`,
-    }
-  }
+function fail(type: AssertionResult["type"], message: string): AssertionResult {
+  return { type, passed: false, message }
 }
 
 // ---------------------------------------------------------------------------
@@ -372,46 +298,44 @@ function assertFilesGenerated(
   }
 }
 
-export function countFiles(dir: string): number {
-  if (!fs.existsSync(dir)) return 0
-  let count = 0
-  const entries = fs.readdirSync(dir, { withFileTypes: true })
-  for (const entry of entries) {
-    if (entry.isDirectory()) {
-      count += countFiles(path.join(dir, entry.name))
-    } else {
-      count++
-    }
-  }
-  return count
-}
+/** The number of entries under `dir` that aren't directories, or 0 when it doesn't exist. */
+export const countFiles = Effect.fnUntraced(function* (dir: string) {
+  const fs = yield* FileSystem
+  if (!(yield* fs.exists(dir))) return 0
+  return yield* fs.walk(dir).pipe(
+    Stream.filter((entry) => !entry.isDirectory),
+    Stream.runCount,
+  )
+})
 
 // ---------------------------------------------------------------------------
 // Script assertion
 // ---------------------------------------------------------------------------
 
 /**
- * Run a script command as a bash assertion.
- * Uses execFileSync with bash to avoid shell injection risks — the command
- * string is passed as a single argument to bash -c, not interpolated into
- * a shell invocation.
+ * Run a script command as a bash assertion. The command is the single
+ * argument of `bash -c`, so nothing interpolates it into a shell command
+ * line. It passes when the command exits 0.
  */
-function assertScript(command: string, ctx: AssertionContext): AssertionResult {
-  try {
+const assertScript = (command: string, ctx: AssertionContext) =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem
+    const timeoutMs = Math.min(ctx.timeout, 30000)
     // Scripts run from the output dir, the same base every path assertion
     // uses. It only exists once a block has generated files, so create it.
-    fs.mkdirSync(ctx.outputDir, { recursive: true })
-    execFileSync("/bin/bash", ["-c", command], {
+    yield* fs.mkdir(ctx.outputDir, { recursive: true })
+    const run = yield* runProcess("/bin/bash", ["-c", command], {
       cwd: ctx.outputDir,
       env: ctx.env,
-      timeout: Math.min(ctx.timeout, 30000),
-      stdio: "pipe",
+      timeoutMs,
     })
-    return { type: "script", passed: true }
-  } catch (e: unknown) {
-    return { type: "script", passed: false, message: `Script assertion failed: ${errorMessage(e)}` }
-  }
-}
+    const failure = runFailure(run, timeoutMs)
+    return failure ? fail("script", `Script assertion failed: ${failure}`) : pass("script")
+  }).pipe(
+    Effect.catch((e) =>
+      Effect.succeed(fail("script", `Script assertion failed: ${ioErrorMessage(e)}`)),
+    ),
+  )
 
 export function envListToRecord(envList: string[]): Record<string, string> {
   const result: Record<string, string> = {}

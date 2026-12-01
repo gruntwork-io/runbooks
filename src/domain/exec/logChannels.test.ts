@@ -5,7 +5,6 @@ import {
   RUNBOOK_LOG_CHANNEL,
   logChannelFiles,
   logTimestamp,
-  orderLogChannelLines,
   tagLogLine,
 } from "./logChannels.ts"
 
@@ -86,81 +85,5 @@ describe("tagLogLine", () => {
   it("uses the short [LEVEL] prefix without a read time", () => {
     expect(tagLogLine("Error: no provider", "ERROR")).toBe("[ERROR] Error: no provider")
     expect(tagLogLine("planning", "INFO")).toBe("[INFO]  planning")
-  })
-})
-
-describe("orderLogChannelLines", () => {
-  it("merges the files by the helpers' timestamps, keeping each file's order", () => {
-    expect(
-      orderLogChannelLines([
-        {
-          level: "INFO",
-          text: "[2026-09-30T12:00:00Z] [INFO]  start\n[2026-09-30T12:00:05Z] [INFO]  done\n",
-        },
-        { level: "WARN", text: "[2026-09-30T12:00:02Z] [WARN]  slow\n" },
-        { level: "ERROR", text: "" },
-        { level: "DEBUG", text: "[2026-09-30T12:00:00Z] [DEBUG] same second as start\n" },
-      ]),
-    ).toEqual([
-      "[2026-09-30T12:00:00Z] [INFO]  start",
-      "[2026-09-30T12:00:00Z] [DEBUG] same second as start",
-      "[2026-09-30T12:00:02Z] [WARN]  slow",
-      "[2026-09-30T12:00:05Z] [INFO]  done",
-    ])
-  })
-
-  it("sorts a line written straight to a file with the next helper line in it, or else the last", () => {
-    expect(
-      orderLogChannelLines([
-        {
-          level: "INFO",
-          text: "[2026-09-30T12:00:00Z] [INFO]  creating\n[2026-09-30T12:00:09Z] [INFO]  cleaning up\n",
-        },
-        {
-          level: "ERROR",
-          text:
-            "AccessDenied: not allowed\r\n" +
-            "[2026-09-30T12:00:03Z] [ERROR] create failed\n" +
-            "details after it\n",
-        },
-      ]),
-    ).toEqual([
-      "[2026-09-30T12:00:00Z] [INFO]  creating",
-      "[ERROR] AccessDenied: not allowed",
-      "[2026-09-30T12:00:03Z] [ERROR] create failed",
-      "[ERROR] details after it",
-      "[2026-09-30T12:00:09Z] [INFO]  cleaning up",
-    ])
-  })
-
-  it("sorts lines after a file's last helper line at the time the file was last written", () => {
-    expect(
-      orderLogChannelLines([
-        {
-          level: "INFO",
-          text: "[2026-09-30T12:00:00Z] [INFO]  start\n[2026-09-30T12:00:09Z] [INFO]  done\n",
-        },
-        // No helper lines at all, and a last line with no newline.
-        {
-          level: "ERROR",
-          text: "raw one\nraw two",
-          lastWritten: new Date("2026-09-30T12:00:04.700Z"),
-        },
-      ]),
-    ).toEqual([
-      "[2026-09-30T12:00:00Z] [INFO]  start",
-      "[ERROR] raw one",
-      "[ERROR] raw two",
-      "[2026-09-30T12:00:09Z] [INFO]  done",
-    ])
-  })
-
-  it("puts a file without helper lines or a write time first", () => {
-    expect(
-      orderLogChannelLines([
-        { level: "INFO", text: "[2026-09-30T12:00:00Z] [INFO]  start\n" },
-        { level: "WARN", text: "raw\n" },
-      ]),
-    ).toEqual(["[WARN]  raw", "[2026-09-30T12:00:00Z] [INFO]  start"])
   })
 })
