@@ -104,7 +104,8 @@ const HEADLESS_RETRY = "run it again"
  * to fix it, for `classifyTlsError`'s two certificate kinds: "tls", a chain
  * no authority Runbooks trusts signed, which adding the authority fixes;
  * and "server-cert", a certificate that is itself wrong, which no added
- * authority fixes. `at` names the host, as "GitLab at gitlab.example.com".
+ * authority fixes: the host's administrator does, unless it is this
+ * computer's clock that puts the certificate out of date. `at` names the host, as "GitLab at gitlab.example.com".
  *
  * Where `trust` is the app's (`SystemTrust`), the authority goes in with
  * the Custom CA setting or in the system's trust store, then `retry`, the
@@ -136,7 +137,7 @@ export const certificateFailureText = (
         : `${untrusted} Add your organization's CA certificate with ${CUSTOM_CA_ITEM}, then ${again}. If you install it in the system's trust store instead, restart Runbooks: it couldn't read the store again (${quoted(error.trustNotRead, secret)}). Error: ${said}`
     }
     case "server-cert":
-      return `${at}: its certificate is invalid: it has expired, isn't valid yet, was revoked or was issued for another host. Adding a CA certificate won't fix it: ask the host's administrator to fix its certificate, then ${again}. Error: ${said}`
+      return `${at}: its certificate is invalid: it has expired, isn't valid yet, was revoked or was issued for another host. Adding a CA certificate won't fix it: check this computer's date and time, or ask the host's administrator to fix its certificate, then ${again}. Error: ${said}`
     case "network":
     case undefined:
       return undefined

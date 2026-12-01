@@ -23,6 +23,7 @@
  */
 import { Effect, Predicate } from "effect"
 import type { Cause } from "effect"
+import { cutText } from "../../cut-text.ts"
 import { Environment } from "../../services/Environment.ts"
 import { ProcessSpawner, collectOutput } from "../../services/ProcessSpawner.ts"
 import { VCS_TOKEN_ENV_VARS } from "../vcs/redact.ts"
@@ -183,7 +184,7 @@ export const refreshSystemPems = <E, R>(
 // TLS / network error classification (the misdiagnosis fix's foundation)
 // ---------------------------------------------------------------------------
 
-/** Trust-store fixable (→ refresh + probe + CA-install card). */
+/** Fixed by trusting the chain's authority: the message says where to add it ("tls"). */
 const TLS_TRUST_CODES = new Set([
   "UNABLE_TO_GET_ISSUER_CERT_LOCALLY",
   // Issuer of a looked-up cert not found / root not flagged trusted — same
@@ -197,7 +198,7 @@ const TLS_TRUST_CODES = new Set([
   "ERR_CERT_AUTHORITY_INVALID",
 ])
 
-/** NOT fixable by trust changes (→ admin card, no refresh/probe). */
+/** Not fixed by any trusted authority: the message sends the person to the host's administrator ("server-cert"). */
 const SERVER_CERT_CODES = new Set([
   "CERT_HAS_EXPIRED",
   // Validity-window problems on the server's own cert — clock skew or a cert
@@ -257,9 +258,20 @@ export const classifyTlsError = (err: unknown): VcsTransportErrorKind | undefine
   return undefined
 }
 
-/** The error under `err`: its cause, else an AggregateError's first error. */
+/**
+ * The most of an error's own words `transportReason` gives. Node's and
+ * Bun's TLS and socket errors say what failed in under a hundred; a longer
+ * message is a client's, which can quote what it was sent.
+ */
+const MAX_TRANSPORT_REASON = 300
+
+/**
+ * What is under `err`: its cause, else an AggregateError's first error. The
+ * walk goes on only into an Error (`transportReason`): a cause can be any
+ * value, such as the request's options with their headers.
+ */
 const underneath = (err: unknown): unknown => {
-  if (Predicate.hasProperty(err, "cause") && Predicate.isObject(err.cause)) return err.cause
+  if (Predicate.hasProperty(err, "cause") && err.cause !== undefined) return err.cause
   if (Predicate.hasProperty(err, "errors") && Array.isArray(err.errors)) return err.errors[0]
   return undefined
 }
@@ -269,17 +281,21 @@ const underneath = (err: unknown): unknown => {
  * `err`, with its code when they don't hold it, such as "unable to verify
  * the first certificate (UNABLE_TO_VERIFY_LEAF_SIGNATURE)". Node's fetch
  * fails with TypeError("fetch failed"), which says nothing: the TLS or
- * socket error is its cause, sometimes inside an AggregateError.
+ * socket error is its cause, sometimes inside an AggregateError. Only an
+ * Error is gone into, never another value a cause holds, and the words are
+ * cut to MAX_TRANSPORT_REASON.
  */
 export const transportReason = (err: unknown): string => {
   const seen = new Set<unknown>([err])
   let innermost = err
-  for (let next = underneath(err); Predicate.isObject(next) && !seen.has(next);) {
+  for (let next = underneath(err); next instanceof Error && !seen.has(next);) {
     seen.add(next)
     innermost = next
     next = underneath(next)
   }
-  const words = errorMessage(innermost)
+  const said = errorMessage(innermost)
+  const words =
+    said.length > MAX_TRANSPORT_REASON ? `${cutText(said, MAX_TRANSPORT_REASON)}…` : said
   const code = Predicate.hasProperty(innermost, "code") ? innermost.code : undefined
   return typeof code === "string" && !words.includes(code) ? `${words} (${code})` : words
 }

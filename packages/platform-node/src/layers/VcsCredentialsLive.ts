@@ -131,10 +131,10 @@ const toDetection = (
   // A transport failure (no HTTP response — status 0) whose OpenSSL code
   // classifyTlsError did not recognize is STILL unreachable, never "invalid":
   // a 401/403 always carries an HTTP status, so status 0 cannot be a credential
-  // outcome. Default it to the generic cert-chain card ("tls"). Without this
-  // backstop an unenumerated cert code (e.g. a future/rare X509_V_ERR_*)
-  // resurrects the "Invalid credentials detected" misdiagnosis the tri-state
-  // exists to kill.
+  // outcome. Default it to the untrusted-chain kind ("tls"), whose message
+  // says how to trust the chain's authority. Without this backstop an
+  // unenumerated cert code (e.g. a future/rare X509_V_ERR_*) resurrects the
+  // "Invalid credentials detected" misdiagnosis the tri-state exists to kill.
   if (validation.status === 0) {
     return {
       outcome: "unreachable",

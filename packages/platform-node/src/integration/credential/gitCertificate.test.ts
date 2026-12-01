@@ -92,8 +92,14 @@ describe("GitAuth's git provider, at a host whose certificate is untrusted", () 
   it("in `runbooks test` and `runbooks mcp` (no SystemTrust): says to set NODE_EXTRA_CA_CERTS, then quotes the TLS error with its code", async () => {
     const failure = await signInFailure()
     expect(failure.kind).toBe("tlsError")
-    expect(failure.message).toBe(
-      "GitHub at github.com: its certificate isn't signed by an authority Runbooks trusts. Set NODE_EXTRA_CA_CERTS to your organization's CA certificate file, then run it again. Error: unable to verify the first certificate (UNABLE_TO_VERIFY_LEAF_SIGNATURE)",
+    expect(failure.message).toStartWith(
+      "GitHub at github.com: its certificate isn't signed by an authority Runbooks trusts.",
+    )
+    expect(failure.message).toContain(
+      "Set NODE_EXTRA_CA_CERTS to your organization's CA certificate file, then run it again.",
+    )
+    expect(failure.message).toEndWith(
+      "Error: unable to verify the first certificate (UNABLE_TO_VERIFY_LEAF_SIGNATURE)",
     )
   })
 

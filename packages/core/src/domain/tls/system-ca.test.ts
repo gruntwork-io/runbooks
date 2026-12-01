@@ -254,4 +254,18 @@ describe("transportReason", () => {
     expect(transportReason(a)).toBe("b")
     expect(transportReason(new TypeError("fetch failed"))).toBe("fetch failed")
   })
+
+  it("goes into no cause that isn't an Error, such as a request's options with their headers", () => {
+    const options = { headers: { authorization: "Bearer FAKE-token-0001" } }
+    expect(transportReason(new TypeError("fetch failed", { cause: options }))).toBe("fetch failed")
+    const aggregate = new AggregateError([options], "connect failed")
+    expect(transportReason(aggregate)).toBe("connect failed")
+  })
+
+  it("cuts an error's words at 300 characters, and still names its code", () => {
+    const long = Object.assign(new Error("x".repeat(5000)), { code: "EPROTO" })
+    expect(transportReason(new TypeError("fetch failed", { cause: long }))).toBe(
+      `${"x".repeat(300)}… (EPROTO)`,
+    )
+  })
 })
