@@ -76,7 +76,7 @@ export function IframeView({
   readonly props: IframeProps
   /**
    * The URL main serves a file in the runbook's assets folder at, for the
-   * block's session, given its `./assets/` path: `blocks/views.ts`'s
+   * block's session, given its `./assets/` path: `blocks/viewMap.ts`'s
    * `ViewProps.assetUrl`. The block checks `src` with the same rule, so it
    * gives one for every page the block takes.
    */
@@ -265,6 +265,3 @@ export function IframeView({
     </div>
   )
 }
-
-/** This block's line in the view map (`blocks/views.ts`), under its tag. */
-export const view = { Iframe: IframeView }

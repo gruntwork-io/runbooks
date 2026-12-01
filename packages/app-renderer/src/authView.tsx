@@ -35,7 +35,7 @@
 import { DateTime, Redacted } from "effect"
 import { AlertTriangle } from "lucide-react"
 import { type FormEvent, Fragment, useId, useState } from "react"
-import type { ViewRequest } from "@runbooks/blocks/views"
+import type { ViewRequest } from "@runbooks/blocks/viewMap"
 import type { BlockView } from "@runbooks/core/protocol"
 import { Button } from "@runbooks/ui/button"
 import { BlockLink } from "./blockLink.tsx"

@@ -1,7 +1,7 @@
 import { afterAll, afterEach, describe, expect, it, spyOn } from "bun:test"
 import { Effect, Schema, Scope } from "effect"
 import { Search as SearchIcon } from "lucide-react"
-import type { View } from "@runbooks/blocks/views"
+import type { View } from "@runbooks/blocks/viewMap"
 import {
   DocumentView,
   type EngineClient,

@@ -196,7 +196,7 @@ export function TemplateInlineView({
 }: {
   /** The block's props, of which the view reads only the template (`ViewProps.props`). */
   readonly props?: Partial<Pick<DisplayProps, "template">>
-  /** The file as the engine last rendered it: `blocks/views.ts`'s `ViewProps.preview`. Absent before trust. */
+  /** The file as the engine last rendered it: `blocks/viewMap.ts`'s `ViewProps.preview`. Absent before trust. */
   readonly preview?: ShownView["preview"]
   /** The frame's "Waiting for:" list: `ViewProps.blockers`. */
   readonly blockers?: (by: Blockers) => ReactNode
@@ -213,5 +213,3 @@ export function TemplateInlineView({
     </div>
   )
 }
-
-export const view = { TemplateInline: TemplateInlineView }

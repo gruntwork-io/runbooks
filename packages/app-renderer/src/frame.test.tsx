@@ -2,7 +2,7 @@ import { afterAll, afterEach, describe, expect, it } from "bun:test"
 import { Effect, Fiber, Queue, Schema } from "effect"
 import type { ReactNode } from "react"
 import { renderToStaticMarkup } from "react-dom/server"
-import type { View, ViewRequest } from "@runbooks/blocks/views"
+import type { View, ViewRequest } from "@runbooks/blocks/viewMap"
 import { cn } from "@runbooks/ui/cn"
 import {
   ApprovalId,

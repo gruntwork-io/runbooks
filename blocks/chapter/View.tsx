@@ -17,6 +17,3 @@ export function ChapterView({
 }) {
   return <section aria-label={props.title}>{children}</section>
 }
-
-/** This block's line in the view map (`blocks/views.ts`), under its tag. */
-export const view = { Chapter: ChapterView }

@@ -361,5 +361,3 @@ export function PrerequisitesView({
     </div>
   )
 }
-
-export const view = { Prerequisites: PrerequisitesView }

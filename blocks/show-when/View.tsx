@@ -16,6 +16,3 @@ export function ShowWhenView({
 }) {
   return <>{children}</>
 }
-
-/** This block's line in the view map (`blocks/views.ts`), under its tag. */
-export const view = { ShowWhen: ShowWhenView }

@@ -13,7 +13,7 @@
  */
 import { Effect, Semaphore } from "effect"
 import { createContext, useContext, useSyncExternalStore } from "react"
-import type { Hidden, ViewRequest } from "@runbooks/blocks/views"
+import type { Hidden, ViewRequest } from "@runbooks/blocks/viewMap"
 import type {
   ActResult,
   ApprovalId,

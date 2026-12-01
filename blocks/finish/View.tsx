@@ -69,5 +69,3 @@ export function FinishView({
     </div>
   )
 }
-
-export const view = { Finish: FinishView }

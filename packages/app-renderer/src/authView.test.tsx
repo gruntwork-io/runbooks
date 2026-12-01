@@ -1,6 +1,6 @@
 import { afterAll, afterEach, describe, expect, it } from "bun:test"
 import { Redacted, Schema } from "effect"
-import type { ViewRequest } from "@runbooks/blocks/views"
+import type { ViewRequest } from "@runbooks/blocks/viewMap"
 import { BlockView } from "@runbooks/core/protocol"
 import { installDom } from "./testDom.ts"
 
