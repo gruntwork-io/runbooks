@@ -20,6 +20,7 @@
     { "path": "./packages/app-renderer" },
     { "path": "./packages/app-renderer/tsconfig.test.json" },
     { "path": "./tsconfig.e2e.json" },
+    { "path": "./e2e/tsconfig.test.json" },
     { "path": "./web/tsconfig.json" }
   ],
   /* The shadcn/ui CLI runs from the repo root (components.json lives here, next
