@@ -336,6 +336,12 @@ test-e2e-run: _no-nested-node-modules fetch-boilerplate
 test-runbooks: build compile-test-cli
     resources/bin/runbooks-test test testdata/...
 
+# Map each of the old app's e2e specs the baseline names to the specs in
+# e2e/ that cover it (baseline/gate/e2eSpecs.ts). Exits 1, naming each, while
+# one has no counterpart or anything it tested is left uncovered.
+gate-e2e-specs:
+    mise x bun -- bun baseline/gate/e2eSpecs.ts
+
 # Run the baseline's fixtures through the rebuilt `runbooks test`, with the
 # behaviour-change patches applied to a copy (baseline/gate/fixtures.ts).
 # Exits 1, naming each fixture and test case, when one does not pass. With
