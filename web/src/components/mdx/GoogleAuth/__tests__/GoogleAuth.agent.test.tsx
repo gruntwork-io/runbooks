@@ -31,6 +31,37 @@ describe("GoogleAuth agent adapter", () => {
     expect(availableActions(detail)).not.toContain("select_project")
   })
 
+  it("offers only the sign-in actions of the listed methods", async () => {
+    const api = renderWithAgent(
+      <GoogleAuth id="gcp" detectCredentials={false} methods={["service_account"]} />,
+      { "google:oauth-available": (() => ({ available: true })) as never },
+    )
+    const offered = availableActions(await askAgent(api, { op: "get_block", blockId: "gcp" }))
+    expect(offered).not.toContain("sign_in_with_gcloud")
+    expect(offered).not.toContain("start_browser_sign_in")
+    expect(offered).toContain("retry_detection")
+  })
+
+  it("refuses to sign in while the methods configuration is wrong", async () => {
+    const api = renderWithAgent(<GoogleAuth id="gcp" methods={["oauth"]} defaultTab="gcloud" />, {
+      "google:oauth-available": (() => ({ available: true })) as never,
+    })
+    const offered = availableActions(await askAgent(api, { op: "get_block", blockId: "gcp" }))
+    expect(offered).not.toContain("sign_in_with_gcloud")
+    expect(offered).not.toContain("start_browser_sign_in")
+
+    for (const action of ["sign_in_with_gcloud", "start_browser_sign_in"]) {
+      const answer = await askAgent(api, { op: "act_on_block", blockId: "gcp", action, params: {} })
+      expect(answer).toEqual({
+        ok: false,
+        reason:
+          'The chosen GoogleAuth defaultTab must appear in the list of methods. The defaultTab is "gcloud" and methods lists: oauth.',
+      })
+    }
+    expect(api.callsTo("google:gcloud-configurations")).toHaveLength(0)
+    expect(api.callsTo("google:oauth-start")).toHaveLength(0)
+  })
+
   it("picks the project from the block's picker", async () => {
     const api = renderWithAgent(<GoogleAuth id="gcp" />, {
       "google:oauth-available": (() => ({ available: true })) as never,
@@ -73,5 +104,48 @@ describe("GoogleAuth agent adapter", () => {
       expect(api.callsTo("google:set-project")[0]).toMatchObject({ projectId: "proj-two" }),
     )
     expect(await screen.findByText("✓ Authenticated to Google Cloud")).toBeInTheDocument()
+  })
+
+  it("signs in with the gcloud login when the agent names no configuration", async () => {
+    const credentialsPath = "/home/u/.config/gcloud/application_default_credentials.json"
+    const account = { principal: "dev@example.com", accountType: "user" }
+    const api = renderWithAgent(<GoogleAuth id="gcp" detectCredentials={false} />, {
+      "google:oauth-available": (() => ({ available: true })) as never,
+      "google:credential-committed": (() => ({ ok: true })) as never,
+      "google:gcloud-configurations": (() => ({
+        configurations: [],
+        configRoot: "/home/u/.config/gcloud",
+        adc: { path: credentialsPath, type: "authorized_user" },
+      })) as never,
+      "google:env-credentials": (() => ({
+        found: true,
+        valid: true,
+        source: "adc",
+        credentialType: "authorized_user",
+        account,
+      })) as never,
+      "google:gcloud-auth": (() => ({
+        valid: true,
+        account,
+        projectId: "proj-a",
+        credentialsPath,
+      })) as never,
+      "google:check-project": (() => ({ enabled: true })) as never,
+    })
+
+    await askAgent(api, {
+      op: "act_on_block",
+      blockId: "gcp",
+      action: "sign_in_with_gcloud",
+      params: {},
+    })
+
+    await vi.waitFor(() =>
+      expect(api.callsTo("google:gcloud-auth")).toEqual([
+        { blockId: "gcp", confirmedPrincipal: "dev@example.com" },
+      ]),
+    )
+    expect(await screen.findByText("✓ Authenticated to Google Cloud")).toBeInTheDocument()
+    expect(api.callsTo("google:gcloud-configurations")).toHaveLength(1)
   })
 })
