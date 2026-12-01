@@ -1242,6 +1242,70 @@ tests:
     expect(unprefixed!.steps[0]).toMatchObject({ block: "github", actual: "skip", passed: true })
   })
 
+  // A sign-in block's step looks for a login, whatever it expects.
+  describe("a sign-in step", () => {
+    const cloud: FakeScript = {
+      ...FAKE_SCRIPT,
+      prefix: "CLOUD",
+      names: { token: "CLOUD_TOKEN", account: "CLOUD_ACCOUNT" },
+      logins: [
+        {
+          token: "fake-key-0001",
+          principal: "fake-key@example.com",
+          kind: "user",
+          targets: { account: "111111111111", role: "Admin" },
+        },
+      ],
+    }
+    const runCloud = () =>
+      runCliForTest(["test", "rb", "--output", "json"], {
+        registry: REGISTRY,
+        cwd: folder.path,
+        credentialProviders: fakeCredentialProviders({ cloud }),
+      })
+
+    // A form's value the test gives changes the block's pinned account, so
+    // the block starts over, with no state for a moment, after the form's
+    // step: its step waits for it to look again, whatever it expects.
+    it("whose block starts over waits for it to look again", async () => {
+      runbook(
+        [
+          "# Cloud",
+          '<Form id="cfg">\n```yaml\n- name: account\n  type: string\n  default: "000000000000"\n```\n</Form>',
+          '<CloudLogin id="cloud" inputsId="cfg" account="{{ .inputs.account }}" />',
+          '<Script id="deploy" envFrom={["cloud"]} say={["deploying"]} />',
+        ].join("\n\n"),
+        [
+          "version: 1",
+          "tests:",
+          ...[
+            ["its account", "111111111111", "success", "success"],
+            ["another account", "222222222222", "skip", "blocked"],
+          ].flatMap(([name, account, cloudExpects, deployExpects]) => [
+            `  - name: ${name}`,
+            "    inputs:",
+            `      cfg.account: "${account}"`,
+            "    env:",
+            "      CLOUD_TOKEN: fake-key-0001",
+            "    steps:",
+            "      - block: cfg",
+            "      - block: cloud",
+            `        expect: ${cloudExpects}`,
+            "      - block: deploy",
+            `        expect: ${deployExpects}`,
+          ]),
+        ].join("\n"),
+      )
+      const { code, stdout } = await runCloud()
+      const tests = decodeReport(JSON.parse(stdout)).runbooks[0]!.tests
+      expect(tests.map((test) => [test.name, test.outcome, test.message])).toEqual([
+        ["its account", "passed", undefined],
+        ["another account", "passed", undefined],
+      ])
+      expect(code).toBe(0)
+    })
+  })
+
   it("fails every test case of a runbook that does not open, and lists its errors", async () => {
     runbook("# Bad\n\n<Nope />\n", DEPLOY_TEST)
     const { code, stdout } = await runTest(["rb"])

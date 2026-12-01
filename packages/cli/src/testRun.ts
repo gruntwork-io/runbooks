@@ -158,6 +158,8 @@ const DEFAULT_TIMEOUT_MILLIS = 5 * 60 * 1000
 const CANCEL_WAIT_MILLIS = 10_000
 /** How long a credential block has to settle after the session is trusted. */
 const CREDENTIAL_WAIT_MILLIS = 30_000
+/** How often a credential step looks again at a block starting over, which has no state yet. */
+const STARTING_OVER_POLL_MILLIS = 100
 /** The log lines a step's report keeps: its last. */
 const REPORTED_LOG_LINES = 200
 /** The largest file a file assertion reads. */
@@ -402,6 +404,30 @@ const settle = (s: Session, block: BlockId, millis: number) =>
   })
 
 /**
+ * Waits for a credential block to settle, up to `millis`: to stop running
+ * and to have a state. A block that starts over, as what its props read
+ * changed, has no state, and is Idle, not Running, until the engine starts
+ * it again, so WaitForBlock returns at once: it is looked at again.
+ */
+const settleCredential = (s: Session, block: BlockId, millis: number) =>
+  Effect.gen(function* () {
+    const started = yield* Clock.monotonicTimeNanos
+    for (;;) {
+      const settled = yield* settle(s, block, Math.max(1, millis - (yield* millisSince(started))))
+      const startingOver =
+        settled.view.credential === undefined && settled.view.status?._tag === "Idle"
+      if (
+        !startingOver ||
+        settled.why !== undefined ||
+        (yield* millisSince(started)) >= millis ||
+        (yield* Deferred.isDone(s.stop))
+      )
+        return settled
+      yield* Effect.sleep(STARTING_OVER_POLL_MILLIS)
+    }
+  })
+
+/**
  * For a form step's `set_outputs`: the field each output carries, as the
  * block declares it. A name it does not declare stays as written, so
  * SetValues refuses it.
@@ -432,12 +458,12 @@ const runBlock = (
     if (target?.kind === "display" || node?.class === "display")
       return endedAs(yield* s.client.GetBlock({ session: s.session, block }), errors)
     if (node?.class === "credential") {
-      const { view } = yield* settle(s, block, CREDENTIAL_WAIT_MILLIS)
+      const { view } = yield* settleCredential(s, block, CREDENTIAL_WAIT_MILLIS)
       const state = view.credential?._tag
       // As today's runner: a login it finds is used, so the test confirms it, as the person would.
       if (state === "Found") {
         yield* s.client.ActOnCredential({ session: s.session, block, action: { _tag: "Confirm" } })
-        return endedAs((yield* settle(s, block, CREDENTIAL_WAIT_MILLIS)).view, errors)
+        return endedAs((yield* settleCredential(s, block, CREDENTIAL_WAIT_MILLIS)).view, errors)
       }
       // As today's runner: with no login to find, the step is skipped.
       if (state === "SignedOut")
