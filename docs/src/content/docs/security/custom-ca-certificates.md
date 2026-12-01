@@ -3,7 +3,7 @@ title: Custom CA certificates
 description: Trust servers whose certificates come from your organization's private certificate authority
 ---
 
-Some organizations sign their servers' certificates with a private certificate authority (CA), for example for a self-hosted GitLab, an internal registry or a TLS-inspecting proxy. Runbooks can't verify those servers until it trusts that CA: connections to them fail with a certificate error, which the GitHub and GitLab auth blocks show as **Invalid certificate chain**.
+Some organizations sign their servers' certificates with a private certificate authority (CA), for example for a self-hosted GitLab, an internal registry or a TLS-inspecting proxy. Runbooks can't verify those servers until it trusts that CA: connections to them fail with a certificate error. The GitAuth, GitHubAuth and GitLabAuth blocks, and the pull request blocks, say when adding a custom CA certificate fixes one, and when only the server's administrator can, such as for an expired certificate.
 
 Runbooks already trusts the CAs in your operating system's trust store. If your IT team installed the CA there, you don't need to do anything else. On macOS, the certificate must be set to **Always Trust** in Keychain Access. Add a custom CA certificate when you have the CA as a file instead.
 

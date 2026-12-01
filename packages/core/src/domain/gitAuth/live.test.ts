@@ -122,6 +122,35 @@ describe("the app's git provider", () => {
     expect(await signInKind(gitlabRefused, "gitlab")).toBe("accessDenied")
   })
 
+  it("says how to fix each certificate failure: add the authority for an untrusted chain, the host's administrator for its own certificate", async () => {
+    const failing = async (kind: "tls" | "server-cert", message: string) =>
+      Option.getOrThrow(
+        await signInError(
+          await opened({
+            gitlab: gitlab(Effect.fail(new GitLabApiError({ status: 0, message, kind }))),
+          }),
+          "gitlab",
+        ),
+      )
+    const untrusted = await failing(
+      "tls",
+      "unable to verify the first certificate (UNABLE_TO_VERIFY_LEAF_SIGNATURE)",
+    )
+    expect(untrusted.kind).toBe("tlsError")
+    expect(untrusted.message).toBe(
+      "GitLab at https://gitlab.com: its certificate isn't signed by an authority Runbooks trusts. Add your organization's CA certificate with Custom CA Certificate…, in the Runbooks menu on macOS or the Help menu on Windows and Linux, then Check again or sign in again. Error: unable to verify the first certificate (UNABLE_TO_VERIFY_LEAF_SIGNATURE)",
+    )
+    const wrong = await failing(
+      "server-cert",
+      "Hostname/IP does not match certificate's altnames: Host: gitlab.com. is not in the cert's altnames: DNS:proxy.example (ERR_TLS_CERT_ALTNAME_INVALID)",
+    )
+    expect(wrong.kind).toBe("tlsError")
+    expect(wrong.message).toStartWith(
+      "GitLab at https://gitlab.com: its certificate is invalid: it has expired, isn't valid yet, was revoked or was issued for another host. Adding a CA certificate won't fix it: ask the host's administrator to fix its certificate, then Check again or sign in again. Error: Hostname/IP does not match",
+    )
+    expect(wrong.message).not.toContain("Custom CA Certificate")
+  })
+
   it("shows no host's answer that echoes the token, redacts other tokens in one, and cuts a long one", async () => {
     // The clients put the host's answer, as it came, in the error's message.
     const answering = (status: number, kind?: "tls") => (body: (token: string) => string) => ({

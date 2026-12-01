@@ -14,6 +14,7 @@ import path from "node:path"
 import type { BrowserWindow, MessageBoxOptions, OpenDialogOptions } from "electron"
 import { Effect } from "effect"
 import { parseCustomCa } from "@runbooks/core/domain/system/customCa"
+import { CUSTOM_CA_ITEM } from "@runbooks/core/domain/vcs/forge-failure"
 import { makeInProcessClient } from "@runbooks/core/inProcess"
 import { testSessionCipher } from "@runbooks/core/test-utils/TestSessionCipher"
 import { NodeFileSystemLive } from "@runbooks/platform-node/layers/NodeFileSystem"
@@ -47,6 +48,15 @@ describe("the Custom CA Certificate menu item", () => {
       expect(customCaMenu(platform)).toEqual([
         { menu: "Help", section: "settings", command: "customCa", item },
       ])
+  })
+
+  it("is where a certificate failure's words send the person: the app menu, Runbooks, on macOS, and Help on Windows and Linux", () => {
+    const [mac] = customCaMenu("darwin")
+    expect(CUSTOM_CA_ITEM).toStartWith(`${mac?.item.label}, in the Runbooks menu on macOS`)
+    expect(mac?.menu).toBe("app")
+    expect(CUSTOM_CA_ITEM).toEndWith("or the Help menu on Windows and Linux")
+    for (const platform of ["linux", "win32"] as const)
+      expect(customCaMenu(platform)[0]?.menu).toBe("Help")
   })
 })
 

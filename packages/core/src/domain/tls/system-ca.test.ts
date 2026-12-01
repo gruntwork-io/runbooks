@@ -9,6 +9,7 @@ import {
   dedupePems,
   installSystemTrust,
   refreshSystemPems,
+  transportReason,
 } from "./system-ca.ts"
 import type { CaSources } from "./system-ca.ts"
 
@@ -208,5 +209,49 @@ describe("classifyTlsError", () => {
     expect(classifyTlsError(a)).toBeUndefined()
     ;(b as { code?: string }).code = "ENOTFOUND"
     expect(classifyTlsError(a)).toBe("network")
+  })
+})
+
+describe("transportReason", () => {
+  it("gives the words of the error under Node's fetch failed, with its code", () => {
+    // Node 24's own words for an untrusted chain, as its fetch rejects.
+    const cause = Object.assign(
+      new Error(
+        "unable to verify the first certificate; if the root CA is installed locally, try running Node.js with --use-system-ca",
+      ),
+      { code: "UNABLE_TO_VERIFY_LEAF_SIGNATURE" },
+    )
+    expect(transportReason(new TypeError("fetch failed", { cause }))).toBe(
+      "unable to verify the first certificate; if the root CA is installed locally, try running Node.js with --use-system-ca (UNABLE_TO_VERIFY_LEAF_SIGNATURE)",
+    )
+  })
+
+  it("gives Bun's error, which carries its code itself, as it is, and names a code its words already hold once", () => {
+    const bun = Object.assign(new TypeError("unable to verify the first certificate"), {
+      code: "UNABLE_TO_VERIFY_LEAF_SIGNATURE",
+    })
+    expect(transportReason(bun)).toBe(
+      "unable to verify the first certificate (UNABLE_TO_VERIFY_LEAF_SIGNATURE)",
+    )
+    const dns = Object.assign(new Error("getaddrinfo ENOTFOUND git.example"), { code: "ENOTFOUND" })
+    expect(transportReason(new TypeError("fetch failed", { cause: dns }))).toBe(
+      "getaddrinfo ENOTFOUND git.example",
+    )
+  })
+
+  it("goes into an AggregateError's first error, and stops at a cycle", () => {
+    const aggregate = new AggregateError(
+      [Object.assign(new Error("connect ECONNREFUSED 127.0.0.1:443"), { code: "ECONNREFUSED" })],
+      "",
+    )
+    expect(transportReason(new TypeError("fetch failed", { cause: aggregate }))).toBe(
+      "connect ECONNREFUSED 127.0.0.1:443",
+    )
+    const a: { cause?: unknown } = new Error("a")
+    const b: { cause?: unknown } = new Error("b")
+    a.cause = b
+    b.cause = a
+    expect(transportReason(a)).toBe("b")
+    expect(transportReason(new TypeError("fetch failed"))).toBe("fetch failed")
   })
 })

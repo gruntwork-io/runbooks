@@ -92,6 +92,8 @@ The branch can't be the base branch, or one of `main`, `master`, `develop`, `dev
 
 A push that `origin` doesn't answer, such as an SSH connection that stalls, stops after 10 minutes, and the run fails. A push only goes to a remote host: git refuses to push to a repository on this machine.
 
+When the provider's certificate fails as the request is opened, the branch is pushed already, since git checks certificates by its own rules. The run fails and says which of two problems it is, then quotes the error: a certificate no authority Runbooks trusts signed, which adding your organization's CA certificate with **Custom CA Certificate…** fixes (see [Custom CA certificates](/security/custom-ca-certificates/)), or a certificate that has expired or was issued for another host, which only the host's administrator can fix. Once it is fixed, run the block again with the **Branch Name** the message names, so the run picks up on the pushed branch and opens its request.
+
 ## The token
 
 The block pushes and calls the provider's API with the token of the login `gitAuthId` names (see below), or else a token from its variables, such as an auth block's that it names in `envFrom`:
@@ -207,5 +209,6 @@ A `<GitPullRequest>` pushes, so a [runbook test](/authoring/testing/) can only s
 - **Git Push** is gone: to add changes to the request, run the block again with the same **Branch Name**. Before, **Git Push** pushed commits made since the request was opened, without committing.
 - "Delete branch and retry" is **Replace Existing Branch**, and "create another" is running the block again with an empty **Branch Name**, which needs new changes: see [Running it again](#running-it-again).
 - A request already open from the branch ends the run with a warning. Before, the block showed it as an error.
+- A certificate error from the provider's API says whether adding a CA certificate fixes it, and the **Branch Name** to run again with. Before, the block showed the API's error alone.
 - A push that stalls stops after 10 minutes. Before, it waited until the user stopped it.
 - An [AI agent](/commands/mcp/) sets the form with `set_inputs` and runs the block, as for any task. Before, the in-app agent had the block's own `push` and `delete_branch_and_retry` actions.
