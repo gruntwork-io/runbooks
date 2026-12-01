@@ -2,11 +2,12 @@ import { describe, expect, it } from "bun:test"
 import { existsSync, readFileSync } from "node:fs"
 import path from "node:path"
 import { E2E_SPECS, STEP_0_E2E_SPECS } from "../baseline.ts"
-import { E2E_COUNTERPARTS, INDEX, itemsOf, verdictOf } from "./e2eSpecs.ts"
+import { E2E_COUNTERPARTS, INDEX, itemsOf, proofsOf, verdictOf } from "./e2eSpecs.ts"
 
 const ROOT = path.resolve(import.meta.dir, "../..")
 const E2E = path.join(ROOT, "e2e")
 const sorted = (items: Iterable<string>) => [...items].sort((a, b) => a.localeCompare(b))
+const textOf = (file: string) => readFileSync(path.join(ROOT, file), "utf8")
 
 describe("the e2e specs' counterparts", () => {
   it("name each of the old app's 25 specs and step 0's two, and no other", () => {
@@ -16,7 +17,7 @@ describe("the e2e specs' counterparts", () => {
     expect(Object.keys(E2E_COUNTERPARTS)).toHaveLength(27)
   })
 
-  it("name only specs in e2e/ that `just app-test-e2e` runs", async () => {
+  it("credit and cite only tests in specs that `just app-test-e2e` runs", async () => {
     const config: {
       readonly default: { readonly testDir?: string; readonly testMatch?: string }
     } = await import(path.join(E2E, "playwright.config.ts"))
@@ -27,19 +28,27 @@ describe("the e2e specs' counterparts", () => {
       readFileSync(path.join(ROOT, "justfile"), "utf8"),
     )?.[1]
     expect(recipe).toContain("playwright test --config e2e/playwright.config.ts")
-    const named = [...new Set(Object.values(E2E_COUNTERPARTS).flatMap(({ specs }) => specs))]
+    const named = [...new Set(proofsOf(E2E_COUNTERPARTS).map(({ proof }) => proof.file))]
     expect(named.length).toBeGreaterThan(0)
-    const notRun = named.filter((spec) => {
-      const file = path.join(E2E, spec)
-      return !existsSync(file) || !runs.match(path.relative(path.join(E2E, testDir), file))
+    const notRun = named.filter((file) => {
+      const full = path.join(ROOT, file)
+      return (
+        path.dirname(full) !== E2E ||
+        !existsSync(full) ||
+        !runs.match(path.relative(path.join(E2E, testDir), full))
+      )
     })
     expect(notRun).toEqual([])
+  })
+
+  it("credit, for each old spec with a counterpart, tests that still assert what each credit says", () => {
+    expect(verdictOf(E2E_COUNTERPARTS, textOf).stale).toEqual([])
   })
 
   it("say, of each spec with no counterpart, what it tested", () => {
     expect(
       Object.entries(E2E_COUNTERPARTS)
-        .filter(([, { specs, uncovered = [] }]) => specs.length === 0 && uncovered.length === 0)
+        .filter(([, { covers, uncovered = [] }]) => covers.length === 0 && uncovered.length === 0)
         .map(([spec]) => spec),
     ).toEqual([])
   })
@@ -63,23 +72,104 @@ describe("the e2e specs' counterparts", () => {
 })
 
 describe("the e2e specs' verdict", () => {
+  const SPEC = `test.describe("a", () => {
+  test("finds it", async ({ page }) => {
+    await expect(page.getByText("found")).toBeVisible()
+  })
+
+  test("finds the other", async ({ page }) => {
+    await expect(page.getByText("other")).toBeVisible()
+  })
+})
+`
+  const finds = {
+    file: "e2e/a.spec.ts",
+    test: "finds it",
+    asserts: 'await expect(page.getByText("found")).toBeVisible()',
+  }
+  const other = {
+    file: "e2e/a.spec.ts",
+    test: "finds the other",
+    asserts: 'await expect(page.getByText("other")).toBeVisible()',
+  }
+
   it("names each spec with no counterpart and each thing left, but not a change or a row", () => {
     expect(
-      verdictOf({
-        "a.spec.ts": { specs: ["a.spec.ts"] },
-        "b.spec.ts": { specs: [], uncovered: [{ what: "its menu", row: "| a row" }] },
-        "c.spec.ts": {
-          specs: ["c.spec.ts"],
-          uncovered: [
-            { what: "its export", change: "runbookEnv" },
-            { left: "its drag" },
-            { what: "its chip", row: "| a row" },
-          ],
+      verdictOf(
+        {
+          "a.spec.ts": { covers: [finds] },
+          "b.spec.ts": { covers: [], uncovered: [{ what: "its menu", row: "| a row" }] },
+          "c.spec.ts": {
+            covers: [other],
+            uncovered: [
+              { what: "its export", change: "runbookEnv" },
+              { left: "its drag" },
+              { what: "its chip", row: "| a row" },
+            ],
+          },
         },
-      }),
+        () => SPEC,
+      ),
     ).toEqual({
       withoutCounterpart: ["b.spec.ts"],
       left: [{ spec: "c.spec.ts", left: "its drag" }],
+      stale: [],
     })
+  })
+
+  it("fails a credit whose test no longer asserts it: a blanked expect, one in a comment, a renamed test, an emptied spec", () => {
+    const map = { "a.spec.ts": { covers: [finds, other] } }
+    expect(verdictOf(map, () => SPEC).stale).toEqual([])
+    expect(verdictOf(map, () => SPEC.replaceAll("expect(", "")).stale).toEqual([
+      { spec: "a.spec.ts", proof: finds },
+      { spec: "a.spec.ts", proof: other },
+    ])
+    expect(
+      verdictOf(map, () => SPEC.replace(`    ${finds.asserts}`, `    // ${finds.asserts}`)).stale,
+    ).toEqual([{ spec: "a.spec.ts", proof: finds }])
+    expect(verdictOf(map, () => SPEC.replace('test("finds it"', 'test("sees it"')).stale).toEqual([
+      { spec: "a.spec.ts", proof: finds },
+    ])
+    expect(verdictOf(map, () => "").stale).toHaveLength(2)
+  })
+
+  it("fails a citation in what is left or changed as it fails a credit", () => {
+    const cited = {
+      "a.spec.ts": {
+        covers: [finds],
+        uncovered: [
+          { left: "its drag, but its click is covered", cites: [other] },
+          { what: "its export", change: "runbookEnv" as const, cites: [other] },
+        ],
+      },
+    }
+    expect(verdictOf(cited, () => SPEC).stale).toEqual([])
+    expect(
+      verdictOf(cited, () => SPEC.replace('test("finds the other"', 'test("drops the other"'))
+        .stale,
+    ).toEqual([
+      { spec: "a.spec.ts", proof: other },
+      { spec: "a.spec.ts", proof: other },
+    ])
+  })
+
+  it("fails every one of the real map's credits for a spec whose covering spec stops asserting, is emptied, or is another spec", () => {
+    const PALETTE = "electron/e2e/command-palette.spec.ts"
+    const CA = "electron/e2e/custom-ca.spec.ts"
+    const { covers } = E2E_COUNTERPARTS[PALETTE]
+    expect(covers.length).toBeGreaterThan(1)
+    const changed = (target: string, change: (text: string) => string) => (file: string) =>
+      file === target ? change(textOf(file)) : textOf(file)
+    const staleOf = (map: typeof E2E_COUNTERPARTS, read: (file: string) => string) =>
+      verdictOf(map, read).stale.map(({ spec }) => spec)
+    const blanked = changed("e2e/command-palette.spec.ts", (text) => text.replaceAll("expect(", ""))
+    expect(staleOf(E2E_COUNTERPARTS, blanked)).toEqual(covers.map(() => PALETTE))
+    const emptied = changed("e2e/custom-ca.spec.ts", () => "")
+    expect(staleOf(E2E_COUNTERPARTS, emptied)).toEqual(E2E_COUNTERPARTS[CA].covers.map(() => CA))
+    const toTheme = {
+      ...E2E_COUNTERPARTS,
+      [PALETTE]: { covers: covers.map((proof) => ({ ...proof, file: "e2e/theme.spec.ts" })) },
+    }
+    expect(staleOf(toTheme, textOf)).toEqual(covers.map(() => PALETTE))
   })
 })
