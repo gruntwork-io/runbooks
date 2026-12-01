@@ -1671,9 +1671,6 @@ describe("engine protocol", () => {
     )
     expect(() => change({ theme: "purple" })).toThrow(/at \["changes"\]\["theme"\]/)
     expect(() => change({ caBundleFile: "certs/ca.pem" })).toThrow(/Expected an absolute path/)
-    expect(() => change({ recentGitHubHosts: ["a", "b", "c", "d", "e", "f"] })).toThrow(
-      /at \["changes"\]\["recentGitHubHosts"\]/,
-    )
   })
 
   it("keeps what a runbook's display blocks were hidden under, by runbook, within bounds", () => {
@@ -1710,10 +1707,6 @@ describe("engine protocol", () => {
         })),
         caBundleFile: `/${"c".repeat(4095)}`,
         proxy: `http://${"p".repeat(2033)}:1`,
-        recentGitHubHosts: Array(5).fill("h".repeat(255)),
-        recentGitLabHosts: Array(5).fill("h".repeat(255)),
-        lastSelectedGitHubHost: "h".repeat(255),
-        lastSelectedGitLabHost: "h".repeat(255),
       },
     })
     expect(longest.length).toBeLessThan(MAX_SETTINGS_BYTES)
@@ -1749,10 +1742,6 @@ describe("engine protocol", () => {
         proxy: null,
         agentAccess: false,
         confirmAgentRuns: true,
-        recentGitHubHosts: ["github.example.com"],
-        lastSelectedGitHubHost: null,
-        recentGitLabHosts: [],
-        lastSelectedGitLabHost: "gitlab.example.com:8443",
         hiddenInRunbooks: [{ runbook: "/runbooks/deploy/runbook.mdx", keys: ["welcome"] }],
       },
       file: "/data/settings.json",

@@ -37,10 +37,6 @@ const SETTINGS = {
   proxy: null,
   agentAccess: false,
   confirmAgentRuns: true,
-  recentGitHubHosts: [],
-  lastSelectedGitHubHost: null,
-  recentGitLabHosts: [],
-  lastSelectedGitLabHost: null,
   hiddenInRunbooks: [],
 }
 

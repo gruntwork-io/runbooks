@@ -127,10 +127,6 @@ const settingsWith = (on: boolean, fields: Record<string, unknown> = {}) =>
     proxy: null,
     agentAccess: false,
     confirmAgentRuns: true,
-    recentGitHubHosts: [],
-    lastSelectedGitHubHost: null,
-    recentGitLabHosts: [],
-    lastSelectedGitLabHost: null,
     hiddenInRunbooks: [],
     ...fields,
   })

@@ -1,13 +1,13 @@
 /**
- * The nineteen behaviour changes the rulings make (nine on 2026-11-23, open
+ * The twenty behaviour changes the rulings make (nine on 2026-11-23, open
  * decision 9's, the refused `<style>` of 2026-11-26, watch mode's
  * `--disable-live-file-reload` of 2026-11-27, decision 12's MCP tools
  * and ruling 4's agent run of an unsubmitted form's reader, both of
  * 2026-11-28, the required title of 2026-11-29, Template's Generate
  * and GitClone's local checkout, which the ruling of 2026-11-29 that
- * every listed behaviour change stays keeps, and glab's ca_cert harvest
- * and the gh and glab degraded sign-in, which the ruling of 2026-12-01
- * drops), applied to the
+ * every listed behaviour change stays keeps, and glab's ca_cert harvest,
+ * the gh and glab degraded sign-in and the recent hosts, which the ruling
+ * of 2026-12-01 drops), applied to the
  * baseline fixtures, and the kitchen-sink runbook, that rely on the old
  * behaviour. Each patch in `behaviour-changes/` rewrites one of them.
  * Today's app still runs the originals, so the patches stay out of the
@@ -44,6 +44,7 @@ export type BehaviourChange =
   | "localCheckout"
   | "caCertHarvest"
   | "degradedSignIn"
+  | "recentHosts"
 
 interface Change {
   readonly before: string
@@ -201,6 +202,17 @@ export const CHANGES: Record<BehaviourChange, Change> = {
     before:
       "A token whose validation meets a TLS error signs in once gh or glab validates it (degraded auth)",
     after: "It stays unreachable, with the TLS error",
+  },
+  /**
+   * Ruled 2026-12-01 by the human, on the old GitAuth behaviours the
+   * rebuild wrote and never called: "1, drop. 2, drop, 3, build. 4, change
+   * the wording. 5, build other instance now, drop recent hosts."
+   * This is item 5's drop.
+   */
+  recentHosts: {
+    before:
+      "GitAuth's host lists remember the GitHub and GitLab hosts signed in to before, across restarts",
+    after: "Nothing remembers a host",
   },
 }
 
