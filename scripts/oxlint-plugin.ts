@@ -32,7 +32,8 @@
  * (`baseline/props.json`), which the rebuild carries. Code names a block
  * when a string is its tag or holds `<Tag`, or a key, JSX element or export
  * is named for it. Comments and prose are not checked: "Check" and "Template"
- * are words too.
+ * are words too. blocks/index.ts and blocks/views.ts hold one line per
+ * block and nothing else (`LINES`).
  *
  * plugin-binary-outside-owner: no file in the packages but the transport
  * owner names a plugin binary, so nothing else can start one. A binary is
@@ -72,8 +73,10 @@ const REPO = path.resolve(import.meta.dirname, "..")
 
 /** The registry: one line per block or alias. */
 const REGISTRY = "blocks/index.ts"
+/** The views: one line per block with a view of its own. */
+const VIEWS = "blocks/views.ts"
 /** The files a block adds its lines to. */
-const REGISTRY_FILES: ReadonlySet<string> = new Set([REGISTRY, "blocks/views.ts"])
+const REGISTRY_FILES: ReadonlySet<string> = new Set([REGISTRY, VIEWS])
 /** The blocks the frozen baseline holds, by tag. */
 const BASELINE_BLOCKS = "baseline/props.json"
 
@@ -83,6 +86,32 @@ const BASELINE_BLOCKS = "baseline/props.json"
  * the registry: a line naming the view would load React into them.
  */
 const REGISTRY_LINE = /^export \{ (\w+) as (\w+) \} from "\.\/([\w-]+)\/block\.ts"$/
+
+/** A file of one line per block: the form of its line, and what the file holds, for its message. */
+interface LineForm {
+  readonly line: RegExp
+  readonly holds: string
+}
+
+/** Each file of one line per block, and its form. */
+const LINES: ReadonlyMap<string, LineForm> = new Map([
+  [
+    REGISTRY,
+    {
+      line: REGISTRY_LINE,
+      holds:
+        'one line per block or alias, naming the block\'s block.ts, `export { command as Command } from "./command/block.ts"`',
+    },
+  ],
+  [
+    VIEWS,
+    {
+      line: /^export \{ (\w+) as (\w+) \} from "\.\/([\w-]+)\/View\.tsx"$/,
+      holds:
+        'one line per block with a view of its own, naming the view in the block\'s View.tsx, `export { AdmonitionView as Admonition } from "./admonition/View.tsx"`',
+    },
+  ],
+])
 
 interface Position {
   readonly line: number
@@ -322,8 +351,7 @@ const blockNameOutsideItsFolder = {
         "{{tag}} is the block in blocks/{{folder}}/. Only that folder and its lines in blocks/index.ts and blocks/views.ts may name it: elsewhere, ask the registry, or key on a class or capability.",
       unregistered:
         "{{tag}} is a block the rebuild carries ({{baseline}}). Only its folder and its registry lines may name it: elsewhere, ask the registry, or key on a class or capability.",
-      notALine:
-        'blocks/index.ts holds one line per block or alias, naming the block\'s block.ts, `export { command as Command } from "./command/block.ts"`, and nothing else.',
+      notALine: "{{file}} holds {{holds}}, and nothing else.",
     },
     schema: ROOT_OPTION,
   },
@@ -332,6 +360,7 @@ const blockNameOutsideItsFolder = {
     if (packageOf(file) === undefined) return {}
     const { folders, tagInText } = blocksOf(root)
     const inFolder = blockFolderOf(file)
+    const lines = LINES.get(file)
 
     const allowed = (tag: string, node: Node): boolean => {
       const folder = folders.get(tag)
@@ -374,7 +403,9 @@ const blockNameOutsideItsFolder = {
       TSPropertySignature: (node: Node) => node.computed === true || name(node.key),
       JSXIdentifier: (node: Node) => name(node),
       ExportSpecifier: (node: Node) => name(node.exported),
-      ...(file === REGISTRY ? { Program: (node: Node) => registryLines(node, context) } : {}),
+      ...(lines === undefined
+        ? {}
+        : { Program: (node: Node) => registryLines(node, context, file, lines) }),
     }
   },
 }
@@ -646,14 +677,19 @@ const noThrowInBlocks = {
   },
 }
 
-/** Reports each statement in the registry that is not one registry line. `export {}` keeps an empty registry a module. */
-function registryLines(program: Node, context: Context): void {
+/** Reports each statement in `file` that is not one of its lines. `export {}` keeps an empty one a module. */
+function registryLines(
+  program: Node,
+  context: Context,
+  file: string,
+  { line: form, holds }: LineForm,
+): void {
   for (const node of program.body ?? []) {
     const line = context.sourceCode.lines[node.loc.start.line - 1] ?? ""
     const exports = node.type === "ExportNamedDeclaration" && !node.declaration
     const empty = exports && node.source === null && node.specifiers?.length === 0
-    const one = exports && node.specifiers?.length === 1 && REGISTRY_LINE.test(line)
-    if (!empty && !one) context.report({ node, messageId: "notALine" })
+    const one = exports && node.specifiers?.length === 1 && form.test(line)
+    if (!empty && !one) context.report({ node, messageId: "notALine", data: { file, holds } })
   }
 }
 

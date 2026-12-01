@@ -1,4 +1,6 @@
 import { describe, expect, expectTypeOf, it } from "bun:test"
+import { existsSync, readdirSync } from "node:fs"
+import path from "node:path"
 import { Effect, Schema, Stream } from "effect"
 import { createElement } from "react"
 import { renderToStaticMarkup } from "react-dom/server"
@@ -11,6 +13,7 @@ import {
 } from "@runbooks/blocks-core/contract"
 import { blocksOf, isAlias, isChooser, type Registry } from "@runbooks/blocks-core/registry"
 import * as registry from "./index.ts"
+import * as ownViews from "./views.ts"
 import {
   type View,
   type ViewRequest,
@@ -343,5 +346,33 @@ describe("the app's view map", () => {
     // block of any class may have one: any view is a registry block's.
     const others = blocks.filter(([tag, kind]) => kind !== "display" && drawn.includes(tag))
     expect(drawn.sort()).toEqual([...display, ...others.map(([tag]) => tag)].sort())
+  })
+
+  it("draws each line of views.ts: each names a block in the registry, not an alias or a tag it lacks", () => {
+    // The map keeps only a block's view, so a line for any other tag would draw nowhere.
+    const strays = Object.keys(ownViews).filter((tag) => {
+      const entry = Object.hasOwn(registry, tag) ? (registry as Registry)[tag] : undefined
+      return entry === undefined || isAlias(entry)
+    })
+    expect(Object.keys(ownViews).length).toBeGreaterThan(0)
+    expect(strays).toEqual([])
+  })
+
+  it("has a line in views.ts for each block folder with a View.tsx, as the registry has one for each with a block.ts", () => {
+    const withView = readdirSync(import.meta.dir, { withFileTypes: true })
+      .filter(
+        (entry) =>
+          entry.isDirectory() && existsSync(path.join(import.meta.dir, entry.name, "View.tsx")),
+      )
+      .map((entry) => entry.name)
+    // A block's folder is its name in kebab case (AwsAuth: aws-auth), as index.test.ts holds.
+    const lined = Object.keys(ownViews).flatMap((tag) => {
+      const entry = Object.hasOwn(registry, tag) ? (registry as Registry)[tag] : undefined
+      return entry === undefined || isAlias(entry)
+        ? []
+        : [entry.name.replace(/([a-z0-9])([A-Z])/gu, "$1-$2").toLowerCase()]
+    })
+    expect(withView.length).toBeGreaterThan(0)
+    expect(lined.sort()).toEqual(withView.sort())
   })
 })
