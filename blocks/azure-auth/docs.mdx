@@ -260,7 +260,7 @@ echo "sensitive:ARM_CLIENT_SECRET=$SECRET" >> "$RUNBOOK_OUTPUT"
 
 ### Confirming a detected sign-in
 
-When the block finds a sign-in and pins neither tenant nor subscription, it shows who it belongs to, its tenant and subscription, and where it found it, and waits for the user to choose **Use this login**, or **Sign in another way**. Until then, no block gets it. When it pins one, a sign-in that fits is used without asking.
+When the block finds a sign-in and pins neither tenant nor subscription, it shows who it belongs to, its tenant and subscription, and where it found it, and waits for the user to choose **Use this login**, or **Sign in another way**. Until then, no block gets it. When it pins one, a sign-in that fits is used without asking. Once the user chooses **Use this login**, the block says "Confirming…" while it checks the sign-in, and **Cancel** takes it back to the choice.
 
 ### Workload identity federation
 

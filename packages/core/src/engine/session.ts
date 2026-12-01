@@ -1988,6 +1988,7 @@ export const makeSession = Effect.fnUntraced(function* (options: {
       case undefined:
       case "Detecting":
       case "Found":
+      case "Confirming":
       case "SigningIn":
       case "ChoosingTarget":
       case "Unavailable":

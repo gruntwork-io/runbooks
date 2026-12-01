@@ -167,6 +167,19 @@ describe("the common auth view", () => {
     expect(actions(sent)).toEqual(["Confirm", "Decline"])
   })
 
+  it("says it is confirming a login once the person uses it, still showing who it is, and offers Cancel alone", async () => {
+    const { sent, move } = lived({ _tag: "Found", identity: IDENTITY, source: "env" })
+    await click("Use this login")
+    move({ _tag: "Confirming", identity: IDENTITY, source: "env" })
+    expect(document.querySelector(".auth-found .block-status")?.textContent).toBe("Confirming…")
+    expect(
+      document.querySelector('.auth-found dl[aria-label="Signed in as"] dd')?.textContent,
+    ).toBe("arn:aws:iam::111111111111:user/dev")
+    expect(screen.getAllByRole("button").map((button) => button.textContent)).toEqual(["Cancel"])
+    await click("Cancel")
+    expect(actions(sent)).toEqual(["Confirm", "Cancel"])
+  })
+
   it("says where it found a login: the environment, a block's outputs, the login it had, or a source of the provider's", () => {
     const said = (source: string) => {
       drawn({ _tag: "Found", identity: IDENTITY, source })

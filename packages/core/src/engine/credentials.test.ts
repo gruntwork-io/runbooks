@@ -1255,6 +1255,113 @@ describe("detecting a credential", () => {
 // runbooks test: a step's env_prefix is a source its block asks first
 // ---------------------------------------------------------------------------
 
+describe("confirming a found login", () => {
+  /** A provider that finds 111 in the environment and gives its values once `answer` completes. */
+  const answersLate = (answer: Deferred.Deferred<CredentialEnv>) =>
+    cloud({ detect: () => found(who("111")), env: Deferred.await(answer) })
+
+  it("is Confirming, and running, from the Confirm until the provider has checked the login", async () => {
+    const answer = Deferred.makeUnsafe<CredentialEnv>()
+    await withCloud(
+      runbookOf('<CloudLogin id="cloud" />', DEPLOY),
+      { cloud: answersLate(answer) },
+      (rb) =>
+        Effect.gen(function* () {
+          yield* rb.until("cloud", "Found")
+          expect(yield* rb.act("cloud", { _tag: "Confirm" })).toEqual({ _tag: "Accepted" })
+          const confirming = yield* rb.view("cloud")
+          expect(confirming.credential).toEqual({
+            _tag: "Confirming",
+            identity: who("111"),
+            source: "env",
+          })
+          expect(confirming.status).toEqual({ _tag: "Running" })
+          expect(yield* rb.status("deploy")).toEqual(WAITING_FOR_CLOUD)
+          yield* Deferred.succeed(answer, cloudEnv("tok-SECRET"))
+          expect(yield* rb.until("cloud", "Ready")).toMatchObject({
+            identity: who("111"),
+            source: "env",
+          })
+        }),
+    )
+    expect(movesOf("cloud")).toEqual(["Detecting", "Found", "Confirming", "Ready"])
+    expect(callsOf("cloud")).toEqual(["open", "describe", "detect", "env"])
+  })
+
+  it("takes only Cancel while confirming, and the check goes on", async () => {
+    const answer = Deferred.makeUnsafe<CredentialEnv>()
+    await withCloud('<CloudLogin id="cloud" />', { cloud: answersLate(answer) }, (rb) =>
+      Effect.gen(function* () {
+        yield* rb.until("cloud", "Found")
+        yield* rb.act("cloud", { _tag: "Confirm" })
+        yield* rb.until("cloud", "Confirming")
+        for (const action of [
+          { _tag: "Confirm" },
+          { _tag: "Decline" },
+          { _tag: "SignIn", method: "sso", fields: {} },
+          { _tag: "ChooseTarget", level: "account", id: "111" },
+          { _tag: "CheckAgain" },
+          { _tag: "SignOut" },
+        ] as const)
+          expect(yield* rb.act("cloud", action)).toEqual({
+            _tag: "NotAllowed",
+            state: "Confirming",
+          })
+        yield* Deferred.succeed(answer, cloudEnv("tok-SECRET"))
+        yield* rb.until("cloud", "Ready")
+      }),
+    )
+    expect(movesOf("cloud")).toEqual(["Detecting", "Found", "Confirming", "Ready"])
+    expect(callsOf("cloud")).toEqual(["open", "describe", "detect", "env"])
+  })
+
+  it("goes back to Found on Cancel, with the same login, stopping the check and signing nothing out", async () => {
+    let stopped = false
+    let checks = 0
+    await withCloud(
+      runbookOf('<CloudLogin id="cloud" />', DEPLOY),
+      {
+        cloud: cloud({
+          detect: () => found(who("111")),
+          // The first check never answers; the one after Cancel does.
+          env: Effect.suspend(() =>
+            ++checks === 1
+              ? Effect.never.pipe(Effect.ensuring(Effect.sync(() => (stopped = true))))
+              : Effect.succeed(cloudEnv("tok-SECRET")),
+          ),
+        }),
+      },
+      (rb) =>
+        Effect.gen(function* () {
+          yield* rb.until("cloud", "Found")
+          yield* rb.act("cloud", { _tag: "Confirm" })
+          yield* rb.until("cloud", "Confirming")
+          expect(yield* rb.act("cloud", { _tag: "Cancel" })).toEqual({ _tag: "Accepted" })
+          expect(stopped).toBe(true)
+          expect(yield* rb.until("cloud", "Found")).toEqual({
+            _tag: "Found",
+            identity: who("111"),
+            source: "env",
+          })
+          expect(yield* rb.status("cloud")).toEqual({ _tag: "Idle" })
+          expect(yield* rb.status("deploy")).toEqual(WAITING_FOR_CLOUD)
+          // The login is still there, so it can be confirmed again.
+          yield* rb.act("cloud", { _tag: "Confirm" })
+          yield* rb.until("cloud", "Ready")
+        }),
+    )
+    expect(movesOf("cloud")).toEqual([
+      "Detecting",
+      "Found",
+      "Confirming",
+      "Found",
+      "Confirming",
+      "Ready",
+    ])
+    expect(callsOf("cloud")).toEqual(["open", "describe", "detect", "env", "env"])
+  })
+})
+
 describe("a credential block the engine gives a prefix (a test step's env_prefix)", () => {
   const none = cloud({ detect: () => Effect.succeed(Option.none()) })
   const CI = { kind: "env", prefix: Option.some("CI_") }
@@ -2898,7 +3005,7 @@ describe("a level with no target", () => {
           expect(yield* rb.until("cloud", "Ready")).toMatchObject({ identity: who("111", null) })
         }),
     )
-    expect(movesOf("cloud")).toEqual(["Detecting", "Found", "Ready"])
+    expect(movesOf("cloud")).toEqual(["Detecting", "Found", "Confirming", "Ready"])
     expect(callsOf("cloud")).toEqual(["open", "describe", "detect", "env"])
   })
 

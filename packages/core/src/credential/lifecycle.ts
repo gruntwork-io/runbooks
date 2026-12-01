@@ -38,6 +38,8 @@ export const CredentialState = Schema.Union([
   Schema.TaggedStruct("Detecting", {}),
   /** A login was found in a source and the block pins nothing, so the person confirms it. */
   Schema.TaggedStruct("Found", { identity: Identity, source: Schema.String }),
+  /** A found login the person confirmed, while the provider checks it and lists its targets. */
+  Schema.TaggedStruct("Confirming", { identity: Identity, source: Schema.String }),
   Schema.TaggedStruct("SignedOut", {
     methods: Schema.Array(MethodView),
     defaultMethod: Schema.optionalKey(Schema.String),
@@ -116,7 +118,9 @@ export const TRANSITIONS: {
   readonly [S in CredentialStateTag]: ReadonlyArray<CredentialStateTag>
 } = {
   Detecting: ["Found", "Ready", "ChoosingTarget", "SignedOut", "RequirementNotMet", "Unavailable"],
-  Found: ["Ready", "ChoosingTarget", "SignedOut"],
+  Found: ["Confirming", "SignedOut"],
+  /** Cancel goes back to Found: the login is still there. */
+  Confirming: ["Ready", "ChoosingTarget", "SignedOut", "Found"],
   SignedOut: ["SigningIn", "ChoosingTarget", "Detecting"],
   SigningIn: [
     "SigningIn",
@@ -141,6 +145,7 @@ export const TRANSITIONS: {
 export function statusOf(state: CredentialState): BlockStatus {
   switch (state._tag) {
     case "Detecting":
+    case "Confirming":
     case "SigningIn":
       return { _tag: "Running" }
     case "Found":

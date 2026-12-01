@@ -250,7 +250,7 @@ echo "sensitive:GOOGLE_CREDENTIALS=$(cat "$KEY_FILE")" >> "$RUNBOOK_OUTPUT"
 
 ### Confirming detected credentials
 
-When the block finds credentials and pins no project, it shows who they belong to, their project, and where it found them, and waits for the user to choose **Use this login**, or **Sign in another way**. Until then, no block gets them. When it pins a project, credentials that reach it are used without asking.
+When the block finds credentials and pins no project, it shows who they belong to, their project, and where it found them, and waits for the user to choose **Use this login**, or **Sign in another way**. Until then, no block gets them. When it pins a project, credentials that reach it are used without asking. Once the user chooses **Use this login**, the block says "Confirming…" while it checks them, and **Cancel** takes it back to the choice.
 
 ### Workload identity federation
 
