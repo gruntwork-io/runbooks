@@ -378,6 +378,56 @@ describe("GitLabHttpClient.createMergeRequest", () => {
   })
 })
 
+describe("GitLabHttpClient.findOpenMergeRequest", () => {
+  const mr = (over: Record<string, unknown> = {}) => ({
+    id: 9999,
+    iid: 7,
+    web_url: "https://gitlab.example.com/group/sub/proj/-/merge_requests/7",
+    state: "opened",
+    source_branch: "runbook/123",
+    target_branch: "main",
+    source_project_id: 5,
+    target_project_id: 5,
+    ...over,
+  })
+  const find = () =>
+    Effect.runPromise(
+      Effect.flatMap(GitLabClient, (c) =>
+        c.findOpenMergeRequest("glpat-abc", {
+          owner: "group/sub",
+          repo: "proj",
+          baseBranch: "main",
+          headBranch: "runbook/123",
+          baseUrl: "https://gitlab.example.com",
+        }),
+      ).pipe(Effect.provide(GitLabHttpClientLive)),
+    )
+
+  it("asks the instance for open MRs from the branch into the base, and maps the iid", async () => {
+    const urls: string[] = []
+    mockFetch((url) => {
+      urls.push(url)
+      return json([mr()])
+    })
+
+    expect(await find()).toEqual({
+      url: "https://gitlab.example.com/group/sub/proj/-/merge_requests/7",
+      number: 7,
+      branch: "runbook/123",
+    })
+    expect(urls).toEqual([
+      "https://gitlab.example.com/api/v4/projects/group%2Fsub%2Fproj/merge_requests?state=opened&source_branch=runbook%2F123&target_branch=main",
+    ])
+  })
+
+  it("skips an MR from a fork's branch of the same name, a closed one, and one into another base", async () => {
+    mockFetch(() =>
+      json([mr({ source_project_id: 6 }), mr({ state: "closed" }), mr({ target_branch: "dev" })]),
+    )
+    expect(await find()).toBeUndefined()
+  })
+})
+
 describe("GitLabHttpClient.listLabels", () => {
   const listLabels = (token: string, owner: string, repo: string) =>
     Effect.gen(function* () {

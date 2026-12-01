@@ -56,6 +56,7 @@ const PRResultEventSchema = z.object({
   prUrl: z.string(),
   prNumber: z.number(),
   branchName: z.string(),
+  alreadyOpen: z.boolean().optional(),
 })
 
 const OutputsEventSchema = z.object({
@@ -303,8 +304,8 @@ export function useGitPullRequest({
           api.on("git:pr-result", (data: unknown) => {
             const parsed = PRResultEventSchema.safeParse(data)
             if (parsed.success && isMine(parsed.data)) {
-              const { prUrl, prNumber, branchName } = parsed.data
-              setPRResult({ prUrl, prNumber, branchName })
+              const { prUrl, prNumber, branchName, alreadyOpen } = parsed.data
+              setPRResult({ prUrl, prNumber, branchName, ...(alreadyOpen ? { alreadyOpen } : {}) })
             }
           }),
           api.on("git:outputs", (data: unknown) => {

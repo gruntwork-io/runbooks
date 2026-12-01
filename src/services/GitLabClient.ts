@@ -64,6 +64,16 @@ export interface MergeRequestResult {
   readonly branch: string
 }
 
+/** Which open merge request to look for; field names as in CreateMRParams. */
+export interface FindOpenMRParams {
+  readonly owner: string
+  readonly repo: string
+  readonly baseBranch: string
+  readonly headBranch: string
+  /** GitLab instance origin; see CreateMRParams.baseUrl. */
+  readonly baseUrl?: string
+}
+
 /** A group the user belongs to, or the user's personal namespace. */
 export interface GitLabNamespace {
   readonly id: number
@@ -111,6 +121,15 @@ export interface GitLabClientShape {
     token: string,
     params: CreateMRParams,
   ) => Effect.Effect<MergeRequestResult, GitLabApiError>
+  /**
+   * The open MR from `headBranch` into `baseBranch` of owner/repo, or
+   * undefined when there is none. An MR from a fork's branch of the same name
+   * does not count: its source project is another project.
+   */
+  readonly findOpenMergeRequest: (
+    token: string,
+    params: FindOpenMRParams,
+  ) => Effect.Effect<MergeRequestResult | undefined, GitLabApiError>
   /** `baseUrl` is the instance origin (bare host or full URL); see validateToken. */
   readonly listLabels: (
     token: string,

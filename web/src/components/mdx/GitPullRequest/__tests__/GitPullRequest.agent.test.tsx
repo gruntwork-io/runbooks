@@ -120,4 +120,22 @@ describe("GitPullRequest agent adapter", () => {
     })
     expect(availableActions(detail)).toEqual(expect.arrayContaining(["push", "create_another"]))
   })
+
+  it("says when the pull request was already open from the branch and the push updated it", async () => {
+    hookState = {
+      status: "success",
+      prResult: {
+        prUrl: "https://github.com/acme/live/pull/20",
+        prNumber: 20,
+        branchName: "runbook/upgrade",
+        alreadyOpen: true,
+      },
+    }
+    const api = renderWithAgent(<GitPullRequest id="pr" />)
+    const detail = await askAgent(api, { op: "get_block", blockId: "pr" })
+    expect(detail).toMatchObject({
+      status: "success",
+      state: { url: "https://github.com/acme/live/pull/20", number: 20, alreadyOpen: true },
+    })
+  })
 })

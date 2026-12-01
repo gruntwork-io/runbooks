@@ -314,11 +314,14 @@ function buildPrParams(params: PullRequestRequest, repoPath: string): CreatePull
 
 /**
  * Shared response handling for git:pull-request and git:merge-request. On
- * success, emit git:pr-result + git:outputs + git:status and return the PR/MR
- * summary; on failure, emit a git:error (tagging the recoverable branch_exists
+ * success (a new PR/MR, or one already open from the head branch that the
+ * push updated), emit git:pr-result + git:outputs + git:status and return the
+ * PR/MR summary; on failure, emit a git:error (tagging the recoverable branch_exists
  * code only for a local branch-name collision) + git:status.
  */
-function respondToGitPrExit<A extends { url: string; number: number; branch: string }>(
+function respondToGitPrExit<
+  A extends { url: string; number: number; branch: string; alreadyOpen: boolean },
+>(
   send: SendGitRequestEvent,
   exit: Exit.Exit<A, unknown>,
   headBranch: string,
@@ -329,6 +332,7 @@ function respondToGitPrExit<A extends { url: string; number: number; branch: str
       prUrl: pr.url,
       prNumber: pr.number,
       branchName: pr.branch,
+      alreadyOpen: pr.alreadyOpen,
     })
     send("git:outputs", { outputs: prBlockOutputs(pr) })
     send("git:status", { status: "success", exitCode: 0 })

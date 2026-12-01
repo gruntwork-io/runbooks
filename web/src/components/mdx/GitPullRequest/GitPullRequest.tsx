@@ -621,6 +621,7 @@ function GitPullRequestInteractive({
           repository: activeWorkTree?.gitInfo.repoUrl,
           url: prResult?.prUrl,
           number: prResult?.prNumber,
+          alreadyOpen: prResult?.alreadyOpen,
           branchConflict: conflictBranchName ?? undefined,
           changedFiles: changeSummary ?? undefined,
         },
