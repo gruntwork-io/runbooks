@@ -207,12 +207,13 @@ export const CHANGES: Record<BehaviourChange, Change> = {
    * Ruled 2026-12-01 by the human, on the old GitAuth behaviours the
    * rebuild wrote and never called: "1, drop. 2, drop, 3, build. 4, change
    * the wording. 5, build other instance now, drop recent hosts."
-   * This is item 5's drop.
+   * This is item 5's drop. The host picked last, which today's app
+   * reselected, is dropped with the lists, under the same ruling.
    */
   recentHosts: {
     before:
-      "GitAuth's host lists remember the GitHub and GitLab hosts signed in to before, across restarts",
-    after: "Nothing remembers a host",
+      "GitAuth's host lists remember the GitHub and GitLab hosts signed in to before, across restarts, and reselect the host picked last (lastSelectedGitHubHost and lastSelectedGitLabHost, electron/main/recent-hosts.ts:9-12)",
+    after: "Nothing remembers a host, or reselects the host picked last",
   },
 }
 

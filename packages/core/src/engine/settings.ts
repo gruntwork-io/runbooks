@@ -57,7 +57,9 @@ import {
  * The version of the settings file this release reads and writes. Adding a
  * setting does not raise it: an older release keeps a setting it does not
  * know. Renaming or removing one, or changing what its values mean, does,
- * and comes with the step that reads the version before.
+ * and comes with the step that reads the version before. This holds from
+ * the first release that ships the settings file: no release has written
+ * one before it, so a setting renamed or removed until then leaves it at 1.
  */
 export const SETTINGS_VERSION = 1
 
