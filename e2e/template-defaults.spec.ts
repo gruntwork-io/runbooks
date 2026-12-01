@@ -9,9 +9,9 @@
  *
  * What differs from the old spec: the rebuilt form draws a linked default as
  * one value, not as a chip for each value it uses (linkedValue.tsx), so
- * there is no chip to type a value in place of, nor its Reset. Pointing at
- * the value shows the default as written, where the old app showed each
- * chip's expression.
+ * there is no chip to type a value in place of, nor its Reset. The default
+ * as written shows below the value, where the old app showed each chip's
+ * expression.
  *
  * Runs against the build in app-out/: `just app-test-e2e` builds it first.
  */
@@ -38,7 +38,7 @@ test.describe("Linked defaults in the window", () => {
     const naming = page.locator("#runbook-block-naming")
     const serviceName = linkedValue(naming, "Service Name")
     await expect(serviceName).toHaveText("web-service")
-    await expect(serviceName.getByTitle("{{ .AppName }}-service")).toHaveText("web-service")
+    await expect(naming.getByText("{{ .AppName }}-service", { exact: true })).toBeVisible()
     await expect(naming.getByRole("textbox", { name: "Service Name" })).toHaveCount(0)
     const preview = page.locator("#runbook-block-naming_preview").getByLabel("File text")
     await expect(preview).toContainText("Service name: web-service")
@@ -91,6 +91,7 @@ test.describe("Linked defaults in the window", () => {
     await bucket.getByRole("button", { name: "Clear linked value" }).click()
     const bucketBox = template.getByRole("textbox", { name: "Bucket Name" })
     await expect(bucketBox).toHaveValue("")
+    await expect(bucketBox).toBeFocused()
     await bucketBox.fill("my-bucket")
     await expect(replica).toHaveText("my-bucket")
     await resetBucket.click()
