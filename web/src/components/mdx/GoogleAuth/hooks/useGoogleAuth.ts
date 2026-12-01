@@ -365,7 +365,9 @@ export function useGoogleAuth({
   const [nothingDetected, setNothingDetected] = useState(false)
   // Counter that re-arms the detection effect for "Check again".
   const [detectionAttempt, setDetectionAttempt] = useState(0)
-  const detectionAttemptedRef = useRef(resumes)
+  // The attempt whose detection has started. A resumed sign-in stands in for
+  // attempt 0's.
+  const startedAttemptRef = useRef(resumes ? 0 : -1)
   // For block-based detection, which block we paused the walk on.
   const [waitingForBlockId, setWaitingForBlockId] = useState<string | null>(null)
   // Sources listed AFTER the block source we paused on. Detection resumes here
@@ -1064,14 +1066,14 @@ export function useGoogleAuth({
 
   // Effect #1 — run detection once the session is ready.
   useEffect(() => {
-    if (detectCredentials === false || detectionAttemptedRef.current) {
+    if (detectCredentials === false || startedAttemptRef.current === detectionAttempt) {
       return
     }
     if (!sessionReady) {
       return
     }
 
-    detectionAttemptedRef.current = true
+    startedAttemptRef.current = detectionAttempt
 
     // MDX authors must write detectCredentials={false}; the string "false"
     // would arrive truthy. Anything that is neither `false` nor an array is
@@ -1079,7 +1081,6 @@ export function useGoogleAuth({
     void trySourcesInOrder(Array.isArray(detectCredentials) ? detectCredentials : []).then(
       applyDetectionOutcome,
     )
-    // detectionAttempt is unread: bumping it is what re-runs this effect.
   }, [detectCredentials, sessionReady, trySourcesInOrder, detectionAttempt, applyDetectionOutcome])
 
   // Effect #2 — resume the walk once the block we paused on has run.
@@ -1311,7 +1312,6 @@ export function useGoogleAuth({
     setWarningMessage(null)
     setWaitingForBlockId(null)
     remainingSourcesRef.current = []
-    detectionAttemptedRef.current = false
     setDetectionAttempt((prev) => prev + 1)
   }, [stopOAuthPolling])
 

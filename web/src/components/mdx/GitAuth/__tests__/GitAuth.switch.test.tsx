@@ -196,6 +196,65 @@ describe("GitAuth — provider switch (real hook)", () => {
     expect(screen.queryByText(/Authenticated to GitLab/i)).toBeNull()
   })
 
+  it("Reload detects against the re-read host when clicked before the sign-in's render has run its effects", async () => {
+    let enumerations = 0
+    let releaseFirstCheck!: () => void
+    const firstCheck = new Promise<void>((resolve) => {
+      releaseFirstCheck = resolve
+    })
+    const testApi = installApi({
+      "gitlab:enumerate-hosts": () => {
+        enumerations += 1
+        return {
+          hosts: [
+            { host: "gitlab.com", sources: ["env"], hasCredential: true },
+            { host: "git.corp.example", sources: ["glab"], hasCredential: true },
+          ],
+          defaultHost: enumerations === 1 ? "gitlab.com" : "git.corp.example",
+        }
+      },
+      "gitlab:env-credentials": async ({ host }) => {
+        if (testApi.callsTo("gitlab:env-credentials").length === 1) await firstCheck
+        return host === "gitlab.com"
+          ? {
+              found: true,
+              valid: true,
+              user: { login: "tanuki" },
+              envVar: "GITLAB_TOKEN",
+              host: "gitlab.com",
+            }
+          : { found: false }
+      },
+      "gitlab:cli-credentials": ({ host }) =>
+        host === "git.corp.example"
+          ? { found: true, user: { login: "corp-user" }, host: "git.corp.example" }
+          : { found: false },
+    })
+
+    renderWithApi(<GitAuth id="git" provider="gitlab" />)
+    await waitFor(() => expect(testApi.callsTo("gitlab:env-credentials")).toHaveLength(1))
+
+    // A MutationObserver callback runs once the sign-in's render is in the
+    // DOM, and before React runs that render's effects in a later task.
+    let clicked = false
+    const observer = new MutationObserver(() => {
+      if (clicked || !screen.queryByText(/Authenticated to GitLab \(gitlab\.com\)/i)) return
+      clicked = true
+      observer.disconnect()
+      fireEvent.click(screen.getByRole("button", { name: "Reload" }))
+    })
+    observer.observe(document.body, { childList: true, subtree: true, characterData: true })
+    // Outside act, so React schedules the render as it does in the app.
+    releaseFirstCheck()
+
+    await screen.findByText(/Authenticated to GitLab \(git\.corp\.example\)/i)
+    expect(clicked).toBe(true)
+    expect(testApi.callsTo("gitlab:env-credentials").map(({ host }) => host)).toEqual([
+      "gitlab.com",
+      "git.corp.example",
+    ])
+  })
+
   it("Reload detects only against the host the re-read glab config names", async () => {
     // The card signed in on gitlab.com; the user then ran `glab auth login`
     // for a self-managed host, which is now glab's default. Reload must not
@@ -292,6 +351,47 @@ describe("GitAuth — provider switch (real hook)", () => {
     expect(publishedOutputs()).toMatchObject({ GIT_PROVIDER: "gitlab" })
     expect(publishedOutputs()).not.toHaveProperty("GITHUB_TOKEN")
     expect(screen.getByRole("tab", { name: /GitLab/ })).toHaveAttribute("aria-selected", "true")
+  })
+
+  it("detects GitLab when it is picked before the GitHub sign-in's render has run its effects", async () => {
+    const testApi = installApi({
+      "gitlab:cli-credentials": () => ({ found: true, user: { login: "tanuki" } }),
+      "session:set-env": () => ({ ok: true }),
+    })
+    const envChecks = testApi.hold("github:env-credentials")
+
+    renderWithApi(
+      <>
+        <GitAuth id="git" />
+        <OutputsProbe id="git" />
+      </>,
+    )
+    await waitFor(() => expect(envChecks).toHaveLength(1))
+
+    // A MutationObserver callback runs once the sign-in's render is in the
+    // DOM, and before React runs that render's effects in a later task.
+    let clicked = false
+    const observer = new MutationObserver(() => {
+      if (clicked || !screen.queryByText(/Authenticated to GitHub/i)) return
+      clicked = true
+      observer.disconnect()
+      fireEvent.click(screen.getByRole("tab", { name: /GitLab/ }))
+    })
+    observer.observe(document.body, { childList: true, subtree: true, characterData: true })
+    // Outside act, so React schedules the render as it does in the app.
+    envChecks[0]!.resolve({
+      found: true,
+      valid: true,
+      user: { login: "octocat" },
+      envVar: "GITHUB_TOKEN",
+    })
+
+    await screen.findByText(/Authenticated to GitLab/i)
+    expect(clicked).toBe(true)
+    expect(envChecks).toHaveLength(1)
+    expect(testApi.callsTo("gitlab:cli-credentials").length).toBeGreaterThan(0)
+    expect(screen.getByText("@tanuki")).toBeInTheDocument()
+    expect(publishedOutputs()).toMatchObject({ GIT_PROVIDER: "gitlab", GITLAB_USER: "tanuki" })
   })
 
   it("publishes the new provider as GIT_PROVIDER on a switch", async () => {
