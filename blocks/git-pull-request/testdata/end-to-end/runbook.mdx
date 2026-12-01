@@ -1,6 +1,6 @@
 # GitPullRequest, end to end
 
-`runbooks test` runs this runbook with a real git and no network. It skips the pull request, which pushes. The window runs all of it in `e2e/git-pull-request.spec.ts`, against a GitHub API it stands in for on this machine.
+`runbooks test` runs this runbook with a real git and no network. It checks that the pull request would run, and never runs it, as it pushes. The window runs all of it in `e2e/git-pull-request.spec.ts`, against a GitHub API it stands in for on this machine.
 
 `origin` makes a repository with one commit, at `$ORIGIN_REPO` when that is set, else `origin.git` in the working folder. It has git read `https://localhost:8443/acme/infra.git` as that folder, so a block that names `origin` in `envFrom` clones the folder when it clones the URL.
 

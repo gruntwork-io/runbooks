@@ -13,7 +13,7 @@
  * - The token is the provider's, from the run's variables (`envFrom`), and
  *   goes only to the host it is for, which must be the host of the
  *   repository's origin (`run.ts`).
- * - It pushes (`push`), so it is external: a runbook test only skips it.
+ * - It pushes (`push`), so it is external: a runbook test never runs it.
  * - Its outputs are `PR_ID` and `PR_URL`, as today's.
  */
 import { Effect, Schema } from "effect"

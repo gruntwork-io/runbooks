@@ -13,8 +13,18 @@ tests:
         expect: success
       - block: github
         expect: success
-      # It pushes, so a test only skips it.
+      # It pushes, so a test never runs it: the step checks that it would.
       - block: pr
-        expect: skip
+        expect: ready
       - block: more
         expect: success
+  - name: waits-for-the-change
+    steps:
+      - block: origin
+        expect: success
+      - block: infra
+        expect: success
+      - block: github
+        expect: success
+      - block: pr
+        expect: blocked
