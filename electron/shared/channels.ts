@@ -1391,6 +1391,8 @@ export type GitLabCliRefreshResult =
       expiresAt?: string | undefined
     }
   | { outcome: "unreachable"; host: string; errorKind: VcsErrorKind; error?: string | undefined }
+  // glab reports a sign-in but gave no working token; main left the session credential as it was.
+  | { outcome: "transient"; host: string; error: string }
   | { outcome: "failed"; host: string; error: string }
 
 /** Tri-state metadata carried by detection/validation results. */

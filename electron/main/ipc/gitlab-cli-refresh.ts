@@ -21,11 +21,11 @@ import type { OrchestratedDetection } from "./vcs-tristate.ts"
 import { getMainWindow } from "../window.ts"
 import { makeLogger } from "../logger.ts"
 import { detectHostMeta, glabAuthStatusForHost } from "../../../src/domain/gitlab/auth.ts"
-import type { GlabHostMeta } from "../../../src/domain/gitlab/auth.ts"
+import type { GlabAuthStatus, GlabHostMeta } from "../../../src/domain/gitlab/auth.ts"
 import { normalizeGitLabBaseUrl } from "../../../src/domain/git/gitlab-host.ts"
 import type { VcsUserInfo } from "../../../src/services/VcsCredentials.ts"
 import { GitError, GitLabApiError } from "../../../src/errors/index.ts"
-import { registerSecret } from "../../../src/domain/vcs/redact.ts"
+import { redactSecrets, registerSecret } from "../../../src/domain/vcs/redact.ts"
 import type { VcsTransportErrorKind } from "../../../src/errors/index.ts"
 
 const log = makeLogger("ipc:gitlab-cli-refresh")
@@ -35,6 +35,13 @@ const log = makeLogger("ipc:gitlab-cli-refresh")
  * GitAuth block would otherwise warn that the sign-in is expiring.
  */
 export const GLAB_REFRESH_WINDOW_MS = 5 * 60_000
+
+/**
+ * Waits between attempts to get a working token from glab. glab's own refresh
+ * can be mid-flight, its keyring read can fail once, or the network can drop a
+ * request, so one bad answer says little about the sign-in.
+ */
+export const GLAB_RETRY_DELAYS_MS: readonly number[] = [1_000, 3_000]
 
 export type GlabRefreshResult =
   /** The session credential is not a glab OAuth sign-in for that host. */
@@ -52,6 +59,11 @@ export type GlabRefreshResult =
       readonly errorKind: VcsTransportErrorKind
       readonly error?: string | undefined
     }
+  /**
+   * glab reports a sign-in, but no working token came out of it. The
+   * session credential is left as it is, to be renewed on a later attempt.
+   */
+  | { readonly outcome: "transient"; readonly host: string; readonly error: string }
   /** glab has no working token for the host, or it belongs to another user. */
   | { readonly outcome: "failed"; readonly host: string; readonly error: string }
 
@@ -69,20 +81,45 @@ export interface GlabRefreshDeps {
   readonly sessionBinding: () => { host: string; source?: string | undefined } | undefined
   readonly sessionEnv: () => Promise<{ token?: string | undefined; user?: string | undefined }>
   readonly hostMeta: (host: string) => Promise<GlabHostMeta | undefined>
-  /** Run a cheap glab command; glab refreshes its OAuth token first when it is due. */
-  readonly nudgeGlab: (host: string) => Promise<void>
+  /**
+   * Run `glab auth status`; glab refreshes its OAuth token first when it is
+   * due. Its answer tells a signed-out glab from one that failed for a while.
+   */
+  readonly nudgeGlab: (host: string) => Promise<GlabAuthStatus>
   /** Re-read glab's token for `host` (bypassing any cache) and validate it. */
   readonly detect: (host: string) => Promise<OrchestratedDetection>
   /** Write the session env; false when nothing was written (a different session is open). */
   readonly writeSession: (host: string, env: Record<string, string>) => Promise<boolean>
   readonly notify: (event: GlabRefreshedEvent) => void
   readonly now: () => number
+  readonly sleep: (ms: number) => Promise<void>
 }
 
 export const glabExpiredMessage = (host: string): string =>
   `glab could not renew your sign-in for ${host}. Run 'glab auth login --hostname ${host}', then select Re-authenticate.`
 
+const glabTransientMessage = (host: string, reason: string): string =>
+  `glab is signed in to ${host}, but Runbooks could not get a working token from it (${reason}). Runbooks keeps trying; select Re-authenticate to try again now.`
+
 const NOT_GLAB: GlabRefreshResult = { outcome: "not-glab" }
+
+/** Why a detection gave no usable token, for the log and the transient copy. */
+function describeDetection(result: OrchestratedDetection): string {
+  const parts: string[] = [result.outcome]
+  if (result.status !== undefined) parts.push(`HTTP ${result.status}`)
+  if (result.errorKind) parts.push(result.errorKind)
+  if (result.outcome === "valid") parts.push("no token or user")
+  const detail = result.error ?? result.hint
+  if (detail) parts.push(redactSecrets(detail))
+  return parts.join(", ")
+}
+
+/**
+ * glab cannot produce a token for the host: it reports no sign-in, or GitLab
+ * refuses both glab's token and the one glab handed over.
+ */
+const glabSignedOut = (status: GlabAuthStatus | undefined, result: OrchestratedDetection) =>
+  status === "not-logged-in" || (status === "api-failed" && result.outcome === "invalid")
 
 /**
  * Bring the session's glab credential up to date with glab. `requestedHost`,
@@ -105,21 +142,37 @@ export async function refreshGlabCredential(
   // `glab config get token` only reads; a glab command that calls the API is
   // what makes glab refresh a token that is due.
   const expiry = meta.oauth2ExpiryDate?.getTime()
+  let status: GlabAuthStatus | undefined
   if (expiry === undefined || expiry < deps.now() + GLAB_REFRESH_WINDOW_MS) {
-    await deps.nudgeGlab(host)
+    status = await deps.nudgeGlab(host)
   }
 
-  const result = await deps.detect(host)
-  if (result.outcome === "unreachable") {
-    return {
-      outcome: "unreachable",
-      host,
-      errorKind: result.errorKind ?? "network",
-      error: result.error,
-    }
+  let result = await deps.detect(host)
+  for (const delay of GLAB_RETRY_DELAYS_MS) {
+    if (result.outcome === "valid" && result.token && result.user) break
+    log.warn(
+      `glab gave no working token for ${host} (${describeDetection(result)}; glab auth status: ${status ?? "not run"}); retrying in ${delay}ms`,
+    )
+    await deps.sleep(delay)
+    status = await deps.nudgeGlab(host)
+    result = await deps.detect(host)
   }
+
   if (result.outcome !== "valid" || !result.token || !result.user) {
-    return { outcome: "failed", host, error: glabExpiredMessage(host) }
+    const reason = describeDetection(result)
+    log.warn(`glab gave no working token for ${host} (${reason}; glab auth status: ${status})`)
+    if (result.outcome === "unreachable") {
+      return {
+        outcome: "unreachable",
+        host,
+        errorKind: result.errorKind ?? "network",
+        error: result.error,
+      }
+    }
+    if (glabSignedOut(status, result)) {
+      return { outcome: "failed", host, error: glabExpiredMessage(host) }
+    }
+    return { outcome: "transient", host, error: glabTransientMessage(host, reason) }
   }
   if (session.user && result.user.login !== session.user) {
     return {
@@ -176,9 +229,7 @@ const liveDeps: GlabRefreshDeps = {
       ),
     ),
   hostMeta: (host) => runtime.runPromise(detectHostMeta(host)),
-  nudgeGlab: async (host) => {
-    await runtime.runPromise(glabAuthStatusForHost(host))
-  },
+  nudgeGlab: (host) => runtime.runPromise(glabAuthStatusForHost(host)),
   detect: (host) => {
     const baseUrl = normalizeGitLabBaseUrl(host)
     return withTlsOrchestration({
@@ -198,6 +249,10 @@ const liveDeps: GlabRefreshDeps = {
     getMainWindow()?.webContents.send("gitlab:cli-credential-refreshed", event)
   },
   now: () => Date.now(),
+  sleep: (ms) =>
+    new Promise((resolve) => {
+      setTimeout(resolve, ms)
+    }),
 }
 
 // One refresh at a time per requested host: concurrent callers (the block's
@@ -214,12 +269,23 @@ export function refreshGlabSessionCredential(requestedHost?: string): Promise<Gl
       if (result.outcome === "refreshed" || result.outcome === "unchanged") {
         recordGlabSessionExpiry(result.host, result.expiresAt)
       }
-      if (result.outcome !== "not-glab") log.info(`glab session credential: ${result.outcome}`)
+      if (result.outcome === "failed" || result.outcome === "transient") {
+        log.warn(`glab session credential: ${result.outcome}: ${result.error}`)
+      } else if (result.outcome !== "not-glab") {
+        log.info(`glab session credential: ${result.outcome}`)
+      }
       return result
     })
     .catch((err: unknown): GlabRefreshResult => {
-      log.warn("glab session credential refresh failed", err)
-      return NOT_GLAB
+      log.warn("glab session credential refresh threw", err)
+      // A throw says nothing about the sign-in; a glab binding is retried later.
+      const binding = liveDeps.sessionBinding()
+      if (binding?.source !== "cli") return NOT_GLAB
+      return {
+        outcome: "transient",
+        host: binding.host,
+        error: glabTransientMessage(binding.host, redactSecrets(String(err))),
+      }
     })
     .finally(() => {
       inFlight.delete(key)
