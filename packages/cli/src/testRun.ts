@@ -310,7 +310,7 @@ function endedAs(view: BlockView, errors: ReadonlyArray<string>): Ended {
             view,
           }
         case "CredentialError":
-          return { actual: "fail", message: `${error.kind}: ${error.message}`, view }
+          return { actual: "fail", message: credentialFailure(error), view }
         case "TaskBlocked":
           return { actual: "blocked", message: `Waiting for ${error.by.join(", ")}`, view }
         case "PropError":
@@ -468,14 +468,48 @@ function fieldOfOutput(
   return (output) => fields.get(output) ?? output
 }
 
-/** What a signed-in credential block found, as a step's message: never a secret. */
-function signedIn(ended: Ended): Ended {
+type CredentialFailure = Extract<
+  Extract<NonNullable<BlockView["status"]>, { readonly _tag: "Failed" }>["error"],
+  { readonly _tag: "CredentialError" }
+>
+
+/**
+ * A credential block's error, as a step's message. The credential client
+ * has taken out of it each secret it knows.
+ */
+function credentialFailure(error: CredentialFailure): string {
+  return `${error.kind}: ${error.message}`
+}
+
+/**
+ * What a signed-in credential block found, as a step's message: never a
+ * secret. A step that expects skip also says what to change.
+ */
+function signedIn(ended: Ended, expect: ExpectedStatus): Ended {
   const credential = ended.view?.credential
   if (ended.actual !== "success" || credential?._tag !== "Ready") return ended
+  const found = `It found a login: ${credential.identity.principal}, from ${credential.source}.`
   return {
     ...ended,
-    message: `It found a login: ${credential.identity.principal}, from ${credential.source}.`,
+    message:
+      expect === "skip"
+        ? `${found} Empty the variables it reads in the test's env, or expect success.`
+        : found,
   }
+}
+
+/**
+ * A credential block that found no login it could use, as a step's end:
+ * `skip`. A login it found and passed over, as one its provider refused,
+ * counts as none; the step's message says why it was passed over.
+ */
+function noLogin(view: BlockView): Ended {
+  const state = view.credential
+  const why =
+    state?._tag === "SignedOut" && state.lastError !== undefined
+      ? ` ${credentialFailure(state.lastError)}`
+      : ""
+  return { actual: "skip", message: `No login was found to sign in with.${why}`, view }
 }
 
 /**
@@ -502,12 +536,12 @@ const runBlock = (
         // Confirming, which is running, until the provider has checked the login.
         return signedIn(
           endedAs((yield* settleCredential(s, block, CREDENTIAL_WAIT_MILLIS)).view, errors),
+          expect,
         )
       }
       // As today's runner: with no login to find, the step is skipped.
-      if (state === "SignedOut")
-        return { actual: "skip", message: "No login was found to sign in with.", view }
-      return signedIn(endedAs(view, errors))
+      if (state === "SignedOut") return noLogin(view)
+      return signedIn(endedAs(view, errors), expect)
     }
     if (expect === "skip") return { actual: "skip" } satisfies Ended
     if (target?.kind === "display" || node?.class === "display")

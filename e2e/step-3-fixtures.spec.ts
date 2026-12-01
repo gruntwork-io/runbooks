@@ -13,7 +13,8 @@
  *   it waits for trust, types each of the test case's `inputs` into its
  *   field (a list's items and a map's entries each added with Add), then
  *   takes each step in order: Run or Submit a task or form and
- *   see it Done or Failed; use the login a credential block found; see a
+ *   see it Done or Failed; use the login a credential block found and see
+ *   it signed in, or failed and saying why; see a
  *   blocked block's blockers, a block's configuration errors, a display
  *   block drawn without any, a hidden block not shown. A `skip` step is not
  *   looked at, as the CLI does not look at it. Then the step's assertions,
@@ -382,6 +383,13 @@ async function enter(page: Page, block: string, field: string, value: Given) {
   else await control.fill(value)
 }
 
+/**
+ * What a credential block's frame says in each state whose status is
+ * Failed (authView.tsx): RequirementNotMet, Expired, Unavailable.
+ */
+const SIGN_IN_FAILED =
+  /^(The login lacks what the block requires: .+\.|The login has expired\. Sign out, then sign in again\.|Can't sign in: .+)$/
+
 /** Takes the step in the window, and sees the block end as it expects. */
 async function take(page: Page, step: Step) {
   const frame = blockOf(page, step.block)
@@ -422,6 +430,17 @@ async function take(page: Page, step: Step) {
         await expect(signedIn.or(useIt)).toBeVisible()
         if (await useIt.isVisible()) await useIt.click()
         await expect(signedIn).toBeVisible()
+        return
+      }
+      if (kind === "credential" && step.expect === "fail") {
+        // As the CLI does: a login the block found is used, then the block's status is Failed,
+        // and its frame says why in the words of the state it failed in (authView.tsx).
+        const why = frame.getByRole("alert")
+        const useIt = frame.getByRole("button", { name: "Use this login" })
+        await expect(why.or(useIt)).toBeVisible()
+        if (await useIt.isVisible()) await useIt.click()
+        await expect(frame).toHaveAttribute("data-status", "Failed")
+        await expect(why).toHaveText(SIGN_IN_FAILED)
         return
       }
       if (kind !== "task" && kind !== "form") break

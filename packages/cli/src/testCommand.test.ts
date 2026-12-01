@@ -1424,8 +1424,47 @@ tests:
       expect(test!.steps.map((step) => [step.block, step.expected, step.passed])).toEqual([
         ["cloud", "skip", false],
       ])
-      expect(test!.steps[0]!.message).toContain("fake-key@example.com")
+      const { message } = test!.steps[0]!
+      expect(message).toContain("fake-key@example.com, from env.")
+      expect(message).toEndWith(
+        "Empty the variables it reads in the test's env, or expect success.",
+      )
       expect(stdout).not.toContain("fake-key-0001")
+    })
+
+    it("that expects skip fails when its block signs in without asking, as one that pins its targets does, naming the login", async () => {
+      runbook(
+        CLOUD.replace(
+          '<CloudLogin id="cloud" />',
+          '<CloudLogin id="cloud" account="111111111111" role="Admin" />',
+        ),
+        skipThenBlocked("CLOUD_TOKEN: fake-key-0001"),
+      )
+      const { code, stdout } = await runCloud()
+      expect(code).toBe(1)
+      const [test] = decodeReport(JSON.parse(stdout)).runbooks[0]!.tests
+      expect(test!.steps.map((step) => [step.block, step.actual, step.passed])).toEqual([
+        ["cloud", "success", false],
+      ])
+      expect(test!.steps[0]!.message).toContain("It found a login: fake-key@example.com, from env.")
+    })
+
+    it("that expects skip passes when the login it found was refused, which counts as none, saying why", async () => {
+      runbook(CLOUD, skipThenBlocked("CLOUD_TOKEN: fake-key-9999"))
+      const { code, stdout } = await runCloud()
+      expect(code).toBe(0)
+      const [test] = decodeReport(JSON.parse(stdout)).runbooks[0]!.tests
+      expect(
+        test!.steps.map((step) => [step.block, step.actual, step.passed, step.message]),
+      ).toEqual([
+        [
+          "cloud",
+          "skip",
+          true,
+          "No login was found to sign in with. accessDenied: The token in env is not one the fake knows.",
+        ],
+        ["deploy", "blocked", true, "Waiting for cloud"],
+      ])
     })
 
     it("that expects skip passes when it looked and found none, and the blocks that read it are blocked", async () => {
