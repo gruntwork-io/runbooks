@@ -63,7 +63,10 @@ export const FIXTURE_FOLDERS: ReadonlyArray<string> = FIXTURES.map((file) => pat
  * logins, by folder as FIXTURES names it, and why. The gate runs them on
  * the fakes, and leaves them out of the real pass.
  */
-export const SIGNS_IN_WITH_FAKES: Readonly<Record<string, string>> = {}
+export const SIGNS_IN_WITH_FAKES: Readonly<Record<string, string>> = {
+  "testdata/sample-runbooks/lambda":
+    "its signed-in case's AwsAuth block signs in with the fake AWS provider's secret key, so its plan, apply and invoke run",
+}
 
 /**
  * The selected fixture folders in their passes: those `onFakes` names run
@@ -251,6 +254,14 @@ export function describeVerdict(
   ].join("\n")
 }
 
+/** The gate's summary of both passes: every fixture they ran, and those on the fakes. */
+export const describeGate = (
+  verdict: Verdict,
+  under: string,
+  passes: { readonly real: ReadonlyArray<string>; readonly fakes: ReadonlyArray<string> },
+): string =>
+  describeVerdict(verdict, under, passes.real.length + passes.fakes.length, passes.fakes.length)
+
 /**
  * Each fixture folder's test file, by its runbook's path. One that doesn't
  * decode is left out: the run fails its test cases, saying why.
@@ -350,7 +361,7 @@ function main(wanted: ReadonlyArray<string>): number {
     const done = ran.filter((pass) => pass !== undefined)
     if (done.length < ran.length) return 1
     const verdict = combinedVerdict(done.map((pass) => pass.verdict))
-    console.log(describeVerdict(verdict, work, run.length, passes.fakes.length))
+    console.log(describeGate(verdict, work, passes))
     const ok =
       verdict.missing.length === 0 &&
       verdict.unexpected.length === 0 &&
