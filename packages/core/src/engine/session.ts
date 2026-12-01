@@ -161,11 +161,13 @@ import {
   LIMITS,
   type NextRun,
   type NextRunScript,
+  type NextRunVersion,
   NEVER_WAITING_CREDENTIAL_ACTIONS,
   type Origin,
   type OutputView,
   type PreviewView,
   type PreviousFinished,
+  type ReferenceSource,
   type Refusal,
   RunId,
   type ScriptFile,
@@ -237,6 +239,7 @@ import {
   type NextRunDraft,
   type NextRunScripts,
   type ReferenceRead,
+  sensitiveNames,
   versioned,
   type Versioned,
 } from "./nextRun.ts"
@@ -1522,10 +1525,14 @@ export interface Session {
    * Runs a task or submits a form. An agent's also waits until every field
    * it reads is reviewed, and its task's run, while the settings say so, for
    * the person's approval. An agent's is `Forbidden` while agent access is off.
+   * With `nextRunVersion`, it is refused `NextRunChanged` unless that is the
+   * version of the block's next run now, once nothing else refuses it and
+   * before an agent's is asked approval.
    */
   readonly runBlock: (
     block: BlockId,
     origin: Origin,
+    nextRunVersion?: NextRunVersion,
   ) => Effect.Effect<RunResult, UnknownSession | UnknownBlock | WrongClass | Forbidden>
   /** Enters values in a form, or a task's own form, as if typed. */
   readonly setValues: (
@@ -2760,23 +2767,19 @@ export const makeSession = Effect.fnUntraced(function* (options: {
   }
 
   /**
-   * The task's next run as it stands now (`draftNextRun`), its `env` read
-   * as a run started now reads it: an input from the last of the forms it
-   * reads with the field, as for its values (`valuesFor`), an output as
-   * its block gave it (`outputRead`). Undefined for a block that is no
-   * task, has configuration errors, or runs no script.
+   * What each reference in the `env` of the task in `slot` reads, as a run
+   * started now reads it: an input from the last of the forms it reads with
+   * the field, as for its values (`valuesFor`), an output as its block gave
+   * it (`outputRead`).
    */
-  const nextRunDraftOf = (node: BlockNode): NextRunDraft | undefined => {
-    const slot = slotAt.get(node.index)
-    const scripts = slot === undefined ? undefined : scriptsOf(slot)
-    if (slot === undefined || scripts === undefined) return undefined
+  const referenceReaderOf = (slot: Slot): ((reference: ReferenceSource) => ReferenceRead) => {
     let readers: ReadonlyArray<ReturnType<typeof inputReader>> | undefined
     const readersOf = () =>
       (readers ??= [...slot.reads, slot].reverse().flatMap(({ index }) => {
         const form = readFormAt(index)
         return form === undefined ? [] : [inputReader(form, formSourcesOf(index))]
       }))
-    return draftNextRun(document.hash.combined, scripts, node.shared.env ?? {}, (reference) => {
+    return (reference) => {
       if (reference._tag === "Output") return outputRead(reference.block, reference.key)
       for (const reader of readersOf()) {
         const got = reader(reference.path)
@@ -2784,7 +2787,24 @@ export const makeSession = Effect.fnUntraced(function* (options: {
           return got._tag === "Value" ? { ...got, value: templateText(got.value) } : got
       }
       return { _tag: "Missing", sensitive: false }
-    })
+    }
+  }
+
+  /**
+   * The task's next run as it stands now (`draftNextRun`), its `env` read
+   * as a run started now reads it (`referenceReaderOf`). Undefined for a
+   * block that is no task, has configuration errors, or runs no script.
+   */
+  const nextRunDraftOf = (node: BlockNode): NextRunDraft | undefined => {
+    const slot = slotAt.get(node.index)
+    const scripts = slot === undefined ? undefined : scriptsOf(slot)
+    if (slot === undefined || scripts === undefined) return undefined
+    return draftNextRun(
+      document.hash.combined,
+      scripts,
+      node.shared.env ?? {},
+      referenceReaderOf(slot),
+    )
   }
 
   /**
@@ -2807,6 +2827,16 @@ export const makeSession = Effect.fnUntraced(function* (options: {
     nextRuns.set(node.index, next)
     return { version: next.version, ...draft.view }
   }
+
+  /**
+   * `NextRunChanged` for a run that sent `version` when that is not the
+   * version of the block's next run as last shown (`ShownView.nextRun`),
+   * every version for a block that has none.
+   */
+  const nextRunChanged = (slot: Slot, version: NextRunVersion | undefined): Refusal | undefined =>
+    version === undefined || nextRuns.get(slot.index)?.version === version
+      ? undefined
+      : { _tag: "NextRunChanged" }
 
   /** What each block that has one shows, as the session last logged it, by its place. */
   const shownLogged = new Map<number, ShownView>()
@@ -3389,6 +3419,7 @@ export const makeSession = Effect.fnUntraced(function* (options: {
             ...approvalChanges(),
             ...derivedOutputChanges(),
             ...shownChanges(),
+            ...renewedApprovals(),
             ...linkedFieldChanges(),
             ...statusChanges(),
             ...finishedChanges(),
@@ -3601,6 +3632,21 @@ export const makeSession = Effect.fnUntraced(function* (options: {
   const approvalChanges = (): ReadonlyArray<EngineEvent> =>
     Array.from(approvals.values()).flatMap((held) => (holds(held) ? [] : [withdrawn(held)]))
 
+  /**
+   * `ApprovalResolved`, denied, for each run's approval asked against a
+   * version of its block's next run that is no longer the one shown, once
+   * the step's shown views gave each next run its version
+   * (`shownChanges`): the person approves only what a window draws at the
+   * version the approval names.
+   */
+  const renewedApprovals = (): ReadonlyArray<EngineEvent> =>
+    Array.from(approvals.values()).flatMap((held) =>
+      held.approval.nextRunVersion === undefined ||
+      nextRuns.get(held.slot.index)?.version === held.approval.nextRunVersion
+        ? []
+        : [withdrawn(held)],
+    )
+
   /** Withdraws the block's approval, if it has one: whether it had. */
   const withdraw = (slot: Slot): Effect.Effect<boolean> =>
     update((emit) => {
@@ -3629,7 +3675,14 @@ export const makeSession = Effect.fnUntraced(function* (options: {
             : asked._tag === "act" && sameAction(held.asked.action, asked.action))
         if (same) return held.approval.approval
         if (held !== undefined) emit(withdrawn(held))
-        const approval = { approval: decodeApprovalId(crypto.randomUUID()), block: slot.id, action }
+        // A run's names the version of its block's next run it was asked against.
+        const nextRunVersion = asked._tag === "run" ? nextRuns.get(slot.index)?.version : undefined
+        const approval: Approval = {
+          approval: decodeApprovalId(crypto.randomUUID()),
+          block: slot.id,
+          action,
+          ...(nextRunVersion === undefined ? {} : { nextRunVersion }),
+        }
         approvals.set(slot.id, { approval, slot, asked })
         emit({ _tag: "ApprovalRequested", approval })
         return approval.approval
@@ -3893,13 +3946,16 @@ export const makeSession = Effect.fnUntraced(function* (options: {
     runnable: Runnable,
     sources: ReadonlyArray<EnvSource>,
     reads: TaskReads,
+    sensitive: ReadonlySet<string>,
   ) =>
     runnable.block.effects.includes("process")
       ? Effect.flatMap(
           runnable.block.freshPath === true ? freshPath : Effect.succeedNone,
           (pathNotRead) =>
             Effect.flatMap(ownEnv(run.slot.node.shared.env ?? {}, reads), (own) =>
-              Effect.flatMap(baseEnvironment, (base) => buildRunEnv({ base, sources, own })),
+              Effect.flatMap(baseEnvironment, (base) =>
+                buildRunEnv({ base, sources, own, sensitive }),
+              ),
             ).pipe(
               Effect.tap(({ conflicts }) =>
                 conflicts.length === 0
@@ -3928,6 +3984,7 @@ export const makeSession = Effect.fnUntraced(function* (options: {
     runScope: Scope.Closeable,
     at: RunRoots,
     reads: TaskReads,
+    sensitive: ReadonlySet<string>,
     sources: ReadonlyArray<EnvSource>,
     runner: Runner,
   ) => {
@@ -3944,7 +4001,7 @@ export const makeSession = Effect.fnUntraced(function* (options: {
     return Effect.scopedWith((held) =>
       Effect.gen(function* () {
         yield* Effect.forkChild(flushEvery)
-        const built = yield* runEnv(run, runnable, sources, reads)
+        const built = yield* runEnv(run, runnable, sources, reads, sensitive)
         const gitCredential = yield* gitCredentialFor(run.slot)
         const named = block.paths?.(props, reads.values) ?? {}
         const paths = yield* runner.resolve(at, named, block.repository)
@@ -4036,6 +4093,8 @@ export const makeSession = Effect.fnUntraced(function* (options: {
       const previous = runs.get(slot.index)
       const at: RunRoots = { roots, repository: repositoryFor(slot) }
       const reads = readsFor(slot)
+      // The names in its `env` that read a sensitive value, as its next run shows them `Hidden`.
+      const sensitive = sensitiveNames(slot.node.shared.env ?? {}, referenceReaderOf(slot))
       const sources = yield* envSourcesFor(slot)
       // The run starts, or nothing changes: a RunBlock cancelled here would
       // leave the block Running with nothing to run it. The run itself
@@ -4067,7 +4126,7 @@ export const makeSession = Effect.fnUntraced(function* (options: {
           })
           // Started at once, so a cancel that comes before the run's first step still ends it.
           yield* Effect.forkIn(
-            task(run, runnable, runScope, at, reads, sources, runner),
+            task(run, runnable, runScope, at, reads, sensitive, sources, runner),
             runScope,
             {
               startImmediately: true,
@@ -4079,11 +4138,16 @@ export const makeSession = Effect.fnUntraced(function* (options: {
     })
 
   /** Submits a form, as its button does: it is done from now on while it stays valid. It has no run. */
-  const submit = (slot: Slot, origin: Origin) =>
+  const submit = (slot: Slot, origin: Origin, nextRunVersion: NextRunVersion | undefined) =>
     Effect.gen(function* () {
       if (slot.node.errors.length > 0)
         return { _tag: "Refused", reason: { _tag: "Misconfigured" } } as const
-      const reason = notReady(slot) ?? unsubmittedFor(slot, origin) ?? reviewFor(slot, origin)
+      // A form has no next run: a Submit that sends a version is refused.
+      const reason =
+        notReady(slot) ??
+        unsubmittedFor(slot, origin) ??
+        reviewFor(slot, origin) ??
+        nextRunChanged(slot, nextRunVersion)
       if (reason !== undefined) return { _tag: "Refused", reason } as const
       yield* update(() => {
         submits.set(slot.index, "submitted")
@@ -4721,13 +4785,13 @@ export const makeSession = Effect.fnUntraced(function* (options: {
         }),
       ),
 
-    runBlock: (block, origin) =>
+    runBlock: (block, origin, nextRunVersion) =>
       lock.withPermit(
         Effect.gen(function* () {
           yield* notClosing
           const asks = yield* asksApproval(origin, "RunBlock")
           const slot = yield* formOrTaskSlot(block)
-          if (slot.node.class === "form") return yield* submit(slot, origin)
+          if (slot.node.class === "form") return yield* submit(slot, origin, nextRunVersion)
           if (Option.isNone(slot.runnable))
             return { _tag: "Refused", reason: { _tag: "Misconfigured" } } as const
           const runnable = slot.runnable.value
@@ -4738,7 +4802,12 @@ export const makeSession = Effect.fnUntraced(function* (options: {
             return { _tag: "Refused", reason: { _tag: "Hidden" } } as const
           if (keptDone(slot, statusOf(slot)))
             return { _tag: "Refused", reason: { _tag: "AlreadyDone" } } as const
-          const reason = notReady(slot) ?? unsubmittedFor(slot, origin) ?? reviewFor(slot, origin)
+          // The version last: another refusal says what to do first.
+          const reason =
+            notReady(slot) ??
+            unsubmittedFor(slot, origin) ??
+            reviewFor(slot, origin) ??
+            nextRunChanged(slot, nextRunVersion)
           if (reason !== undefined) return { _tag: "Refused", reason } as const
           if (asks)
             return yield* ask(slot, "run", {

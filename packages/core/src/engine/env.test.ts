@@ -27,6 +27,7 @@ import {
   type EnvSource,
   leftOutOfBase,
   providerEnvironment,
+  type RunEnvLayers,
   taskSource,
   withLiveEnvironment,
   withReserved,
@@ -695,10 +696,16 @@ const toyHandle = (
 const gitLogin = (values: ReadonlyArray<CredentialValue>, block = GIT): EnvSource =>
   credentialSource(block, TOY_REGISTRY.GitLogin.envNames, toyHandle(values))
 
-const build = (layers: Parameters<typeof buildRunEnv>[0]) =>
+/** Builds a run's environment from `layers`, no variable of its own `env` reading a sensitive value unless they say. */
+const build = (
+  layers: Omit<RunEnvLayers, "sensitive"> & { readonly sensitive?: RunEnvLayers["sensitive"] },
+) =>
   Effect.runPromise(
     Effect.result(
-      Effect.map(buildRunEnv(layers), ({ env, conflicts }) => ({ env: revealed(env), conflicts })),
+      Effect.map(buildRunEnv({ sensitive: new Set(), ...layers }), ({ env, conflicts }) => ({
+        env: revealed(env),
+        conflicts,
+      })),
     ),
   )
 
@@ -1046,6 +1053,7 @@ describe("the layers", () => {
           ),
         ],
         own: {},
+        sensitive: new Set(),
       }),
     )
     expect(revealed(env)).toEqual({ OK: "1", TOKEN: "t" })
@@ -1177,5 +1185,46 @@ describe("the environment's size", () => {
     expect(message).toContain("HUGE in env is 150006 bytes")
     expect(message).toContain("131072 bytes")
     expect(message).not.toContain("€")
+  })
+
+  it("names a variable that reads a sensitive value past the bound, but not its size", async () => {
+    // SECRET is 6 + 1 + 140,000 + 1 bytes; PLAIN_0, from a task, 7 + 1 + 140,000 + 1.
+    const result = await build({
+      base: new Map(),
+      sources: [writes("plain", 1, 140_000)],
+      own: { SECRET: Redacted.make("s".repeat(140_000)) },
+      sensitive: new Set(["SECRET"]),
+    })
+    const message = Result.isFailure(result) ? result.failure.message : ""
+    expect(message).toContain(
+      "SECRET in env is over the 131072 bytes a process can take for one variable, as NAME=value with its NUL. It reads a sensitive value, so its size is not told.",
+    )
+    expect(message).toContain("PLAIN_0 from plain is 140009 bytes")
+    expect(message).not.toContain("140008")
+    expect(message).not.toContain("140000")
+  })
+
+  it("fails a run past what a process can be started with, telling no size that counts a variable that reads a sensitive value", async () => {
+    // The block's env: 8 variables of 2 + 1 + 120,000 + 1 + 8 bytes, one reading a sensitive value.
+    const own = Object.fromEntries(
+      Array.from({ length: 8 }, (_, i) => [`V${i}`, Redacted.make("v".repeat(120_000))]),
+    )
+    const layers = {
+      base: new Map([["PATH", Redacted.make("/usr/bin")]]),
+      sources: [writes("m1", 1, 100_000)],
+      own,
+    }
+    const told = await build({ ...layers, sensitive: new Set(["V3"]) })
+    const plain = await build(layers)
+    const message = Result.isFailure(told) ? told.failure.message : ""
+    // With m1's 4 + 1 + 100,000 + 1 + 8 bytes and PATH's 22, the whole is 1,060,132.
+    expect(Result.isFailure(plain) ? plain.failure.message : "").toContain(
+      "The run's environment is 1060132 bytes, over the 983040 bytes a process can be started with. Most of it came from the block's env (960096 bytes), m1 (100014 bytes) and the base environment (22 bytes).",
+    )
+    expect(message).toContain(
+      "The run's environment is over the 983040 bytes a process can be started with. Most of it came from the block's env, m1 (100014 bytes) and the base environment (22 bytes). A variable in it reads a sensitive value, so no size that counts it is told.",
+    )
+    expect(message).not.toContain("1060132")
+    expect(message).not.toContain("960096")
   })
 })
