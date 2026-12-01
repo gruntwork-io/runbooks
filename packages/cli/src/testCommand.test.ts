@@ -1916,6 +1916,29 @@ tests:
     expect(seen.runs).toBe(2)
   })
 
+  it("expects an external block to skip in a test that lists no steps, and never runs it", async () => {
+    // Nothing keeps publish waiting, so it is ready: a step that expected blocked would fail.
+    runbook(
+      ["# Publish", '<Script id="build" />', '<Push id="publish" dependsOn={["build"]} />'].join(
+        "\n\n",
+      ),
+      "version: 1\ntests:\n  - name: every block\n",
+    )
+    const { code, stdout } = await runCliForTest(["test", "rb", "--output", "json"], {
+      registry: { ...REGISTRY, Push: { ...script, name: "Push", effects: ["process", "push"] } },
+      cwd: folder.path,
+    })
+    expect(code).toBe(0)
+    const [test] = decodeReport(JSON.parse(stdout)).runbooks[0]!.tests
+    expect(
+      test!.steps.map((step) => [step.block, step.expected, step.actual, step.passed]),
+    ).toEqual([
+      ["build", "success", "success", true],
+      ["publish", "skip", "skip", true],
+    ])
+    expect(seen.runs).toBe(1)
+  })
+
   describe("a form the test gives no inputs, in a test that lists no steps", () => {
     const FORMS = [
       "# Forms",
