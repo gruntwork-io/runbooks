@@ -10,6 +10,7 @@ import { makeTestFileSystem } from "@runbooks/core/test-utils/TestFileSystem"
 import { TOY_REGISTRY } from "@runbooks/core/test-utils/toyRegistry"
 import {
   boundTestFile,
+  expandEnvValue,
   FuzzConfig,
   KIND_RULES,
   kindOf,
@@ -72,6 +73,9 @@ const withSteps = (steps: string) =>
     .map((line) => `      ${line}`)
     .join("\n")}\n`
 
+/** A test file with one test case whose env sets X to `value`, single-quoted. */
+const withEnvValue = (value: string) => `tests: [{ name: a, env: { X: '${value}' } }]\n`
+
 const FULL = `version: 1
 settings:
   use_temp_working_dir: true
@@ -83,6 +87,8 @@ tests:
     description: Every key the format has
     env:
       STAGE: test
+      PATH: \${RUNBOOKS_TEST_DIR}/test-stubs/bin:/usr/bin:/bin
+      LITERAL: $\${HOME} costs $5
     inputs:
       config.region: us-west-2
       config.count: 3
@@ -394,6 +400,37 @@ describe("runbook_test.yml", () => {
     expect(message).not.toContain("there is no key fuzz")
   })
 
+  it("takes ${RUNBOOKS_TEST_DIR} and $${ in an env value, and refuses any other ${ there at its line, naming the one token", () => {
+    const { message } = decode(
+      [
+        "version: 1",
+        "tests:",
+        "  - name: one",
+        "    description: ${NOT_AN_ENV_VALUE}",
+        "    env:",
+        "      PATH: ${RUNBOOKS_TEST_DIR}/test-stubs/bin:${RUNBOOKS_TEST_DIR}/more",
+        "      LITERAL: $${HOME} costs $5, $$ and a$b",
+        "      HOME_DIR: ${HOME}/bin",
+        "      LOWER: ${runbooks_test_dir}",
+        "      OPEN: x${RUNBOOKS_TEST_DIR",
+        "      TWO: ${A}:$${ok}:${B}",
+        "    inputs:",
+        "      config.region: ${AWS_REGION}",
+        "",
+      ].join("\n"),
+    )
+    const refused = (name: string, tokens: string) =>
+      `tests[0].env.${name}: ${tokens} can't be used: an env value expands only \${RUNBOOKS_TEST_DIR}, the folder runbook_test.yml is in. Write $\${ for a literal \${.`
+    expect(message).toBe(
+      [
+        `runbook_test.yml:8:7: ${refused("HOME_DIR", "${HOME}")}`,
+        `runbook_test.yml:9:7: ${refused("LOWER", "${runbooks_test_dir}")}`,
+        `runbook_test.yml:10:7: ${refused("OPEN", "${RUNBOOKS_TEST_DIR")}`,
+        `runbook_test.yml:11:7: ${refused("TWO", "${A}, ${B}")}`,
+      ].join("\n"),
+    )
+  })
+
   it("refuses an alias that names a node that holds it, at the alias, and throws nothing", () => {
     expect(decode("version: 1\ntests:\n  - &t [*t]\n").message).toBe(
       "runbook_test.yml:3:9: An alias names a node that holds it, so the data would hold itself.",
@@ -413,6 +450,31 @@ describe("runbook_test.yml", () => {
     expect(decode("version: 1\nversion: 1\ntests: [{ name: a }]\n").message).toContain(
       "runbook_test.yml:2:1: a key appears twice in one map.",
     )
+  })
+})
+
+describe("a test case's env value", () => {
+  it("has each ${RUNBOOKS_TEST_DIR} replaced by the folder and each $${ by ${, and the rest as written", () => {
+    const dir = "/real/rb"
+    expect(expandEnvValue("${RUNBOOKS_TEST_DIR}/test-stubs/bin:/usr/bin:/bin", dir)).toBe(
+      "/real/rb/test-stubs/bin:/usr/bin:/bin",
+    )
+    expect(
+      expandEnvValue("url.${RUNBOOKS_TEST_DIR}/a.bundle.insteadOf=${RUNBOOKS_TEST_DIR}", dir),
+    ).toBe("url./real/rb/a.bundle.insteadOf=/real/rb")
+    expect(expandEnvValue("$${RUNBOOKS_TEST_DIR} and $${HOME}", dir)).toBe(
+      "${RUNBOOKS_TEST_DIR} and ${HOME}",
+    )
+    // A `$` before the escape stays: `$`, then `$${`.
+    expect(expandEnvValue("$$${RUNBOOKS_TEST_DIR}", dir)).toBe("$${RUNBOOKS_TEST_DIR}")
+    expect(expandEnvValue("$HOME costs $5, $$ and a$b {x}", dir)).toBe(
+      "$HOME costs $5, $$ and a$b {x}",
+    )
+    expect(expandEnvValue("", dir)).toBe("")
+    // Another `${`, which the format refuses before any run, stays as written.
+    expect(expandEnvValue("${HOME}:${RUNBOOKS_TEST_DIR}", dir)).toBe("${HOME}:/real/rb")
+    // The folder goes in as it is, never read for `$` again.
+    expect(expandEnvValue("${RUNBOOKS_TEST_DIR}/x", "/a/$${b}/$&")).toBe("/a/$${b}/$&/x")
   })
 })
 
@@ -529,10 +591,25 @@ describe("the JSON Schema for editors", () => {
     ],
     ["a cleanup with neither key", "tests: [{ name: a, cleanup: [{ run: x }] }]\n"],
     ["an env value that is not text", "tests: [{ name: a, env: { PORT: 8080 } }]\n"],
+    ["an env value with another ${", withEnvValue("${HOME}/bin")],
+    ["an env value with a ${ left open", withEnvValue("a${RUNBOOKS_TEST_DIR")],
+    ["an env value with an empty ${}", withEnvValue("${}")],
+    ["an env value with another ${ after an escape", withEnvValue("$${A}${B}")],
     ["no test case", "version: 1\ntests: []\n"],
     ["another version", "version: 2\ntests: [{ name: a }]\n"],
     ["a test case with no name", "tests: [{ description: a }]\n"],
   ])("refuses what TestFile refuses: %s", (_, text) => {
     expect(verdicts(text)).toEqual(["Failure", "Failure"])
+  })
+
+  it.each([
+    "${RUNBOOKS_TEST_DIR}${RUNBOOKS_TEST_DIR}",
+    "$${HOME}",
+    "$$${RUNBOOKS_TEST_DIR}",
+    "$$$${X}",
+    "a$b costs $5, $$ {x}",
+    "$",
+  ])("accepts what TestFile accepts: the env value %s", (value) => {
+    expect(verdicts(withEnvValue(value))).toEqual(["Success", "Success"])
   })
 })

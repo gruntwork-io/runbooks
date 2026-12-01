@@ -11,6 +11,7 @@ import {
   mkdtempSync,
   readdirSync,
   readFileSync,
+  realpathSync,
   rmSync,
   symlinkSync,
   writeFileSync,
@@ -77,6 +78,8 @@ const ScriptProps = Schema.Struct({
   timeLimitMillis: Schema.optionalKey(Schema.Int),
   /** The GITHUB_TOKEN the run must get, from a block `envFrom` names: it fails with another. */
   tokenIs: Schema.optionalKey(Schema.String),
+  /** Variables of the run's environment each published as an output, its name in lower case. */
+  reportsEnv: Schema.optionalKey(Schema.Array(Schema.String)),
 })
 type ScriptProps = typeof ScriptProps.Type
 
@@ -97,9 +100,10 @@ const script = defineTask({
   provides: ["run"],
   effects: ["process"],
   outputs: (p) =>
-    Object.fromEntries(
-      outputPairs(p).map(([key]) => [key, { sensitive: (p.sensitive ?? []).includes(key) }]),
-    ),
+    Object.fromEntries([
+      ...outputPairs(p).map(([key]) => [key, { sensitive: (p.sensitive ?? []).includes(key) }]),
+      ...(p.reportsEnv ?? []).map((name) => [name.toLowerCase(), { sensitive: false }]),
+    ]),
   timeLimit: (p) => p.timeLimitMillis,
   run: (p, input) =>
     Stream.unwrap(
@@ -138,6 +142,18 @@ const script = defineTask({
         steps.push(
           Stream.fromIterable(
             outputPairs(p).map(([key, value]) => ({ _tag: "Output" as const, key, value })),
+          ),
+        )
+        steps.push(
+          Stream.fromIterable(
+            (p.reportsEnv ?? []).map((name) => {
+              const value = input.env[name]
+              return {
+                _tag: "Output" as const,
+                key: name.toLowerCase(),
+                value: value === undefined ? "" : Redacted.value(value),
+              }
+            }),
           ),
         )
         if (p.signal !== undefined) yield* Deferred.succeed(signal(p.signal), undefined)
@@ -700,6 +716,73 @@ tests:
       "rb/runbook.mdx deploy | boom",
     ])
     expect(stdout).toContain("✓ setup: success (expected success")
+  })
+
+  it("gives a run each ${RUNBOOKS_TEST_DIR} in its test case's env as the real folder runbook_test.yml is in, and each $${ as ${", async () => {
+    runbook(
+      '# Paths\n\n<Script id="where" reportsEnv={["PATH", "GIT_CONFIG_KEY_0"]} />',
+      [
+        "version: 1",
+        "tests:",
+        "  - name: the folder",
+        "    env:",
+        "      PATH: ${RUNBOOKS_TEST_DIR}/test-stubs/bin:/usr/bin:/bin",
+        "      GIT_CONFIG_KEY_0: url.${RUNBOOKS_TEST_DIR}/remotes/infra.bundle.insteadOf",
+        "  - name: as written",
+        "    env:",
+        "      PATH: $${RUNBOOKS_TEST_DIR}:$PATH",
+        "  - name: none",
+        "",
+      ].join("\n"),
+      path.join("real", "rb"),
+    )
+    // The runbook is opened through a link: the token is the folder's real path.
+    symlinkSync(path.join(folder.path, "real"), path.join(folder.path, "link"))
+    const real = realpathSync(path.join(folder.path, "real", "rb"))
+    const { code, stdout } = await runCliForTest(
+      ["test", path.join("link", "rb"), "--output", "json"],
+      { registry: REGISTRY, cwd: folder.path, env: { PATH: "/start/bin" } },
+    )
+    const outputs = decodeReport(JSON.parse(stdout)).runbooks[0]!.tests.map((test) => [
+      test.name,
+      test.outcome,
+      Object.fromEntries(
+        Object.entries(test.steps[0]?.outputs ?? {}).map(([key, view]) => [
+          key,
+          view._tag === "Shown" ? view.value : view._tag,
+        ]),
+      ),
+    ])
+    expect(outputs).toEqual([
+      [
+        "the folder",
+        "passed",
+        {
+          path: `${real}/test-stubs/bin:/usr/bin:/bin`,
+          git_config_key_0: `url.${real}/remotes/infra.bundle.insteadOf`,
+        },
+      ],
+      ["as written", "passed", { path: "${RUNBOOKS_TEST_DIR}:$PATH", git_config_key_0: "" }],
+      ["none", "passed", { path: "/start/bin", git_config_key_0: "" }],
+    ])
+    expect(code).toBe(0)
+  })
+
+  it("fails a test file whose env value holds another ${ as its runbook's config test, at its line, and runs nothing", async () => {
+    runbook(
+      DEPLOY,
+      "version: 1\ntests:\n  - name: one\n    env:\n      PATH: ${HOME}/bin:/usr/bin\n",
+    )
+    const { code, stdout } = await runTest(["rb", "--output", "json"])
+    expect(code).toBe(1)
+    const report = decodeReport(JSON.parse(stdout))
+    expect(report.runbooks.map((r) => r.tests.map((test) => [test.name, test.outcome]))).toEqual([
+      [["config", "failed"]],
+    ])
+    expect(report.runbooks[0]?.tests[0]?.message).toBe(
+      "rb/runbook_test.yml:5:7: tests[0].env.PATH: ${HOME} can't be used: an env value expands only ${RUNBOOKS_TEST_DIR}, the folder runbook_test.yml is in. Write $${ for a literal ${.",
+    )
+    expect(seen.runs).toBe(0)
   })
 
   it("fails a test file with an unknown key as its runbook's config test, with its line, and runs nothing", async () => {
