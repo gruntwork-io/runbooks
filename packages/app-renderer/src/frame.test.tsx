@@ -743,6 +743,98 @@ describe("a block's frame, as the engine has the block", () => {
     )
   })
 
+  it("offers Cancel for each block it waits for that the engine offers a cancel, cancels that block, and says the answer", async () => {
+    const user = userEvent.setup()
+    const asked: string[] = []
+    const views = followingViews(
+      view("consumer", {
+        _tag: "Blocked",
+        by: [
+          { _tag: "WaitingFor", block: "producer", capability: "run" },
+          { _tag: "Exclusive", block: "alone", runsAlone: "running" },
+          { _tag: "WaitingFor", block: "build", capability: "run" },
+          { _tag: "WaitingFor", block: "config", capability: "values" },
+        ],
+      }),
+      view("producer", { _tag: "Running" }, { actions: ["cancel", "reset"] }),
+      view("alone", { _tag: "Running" }, { actions: ["cancel", "reset"] }),
+      view("build", { _tag: "Idle" }, { actions: ["run"] }),
+      view("config", { _tag: "Idle" }, { class: "form", actions: ["run", "setValues"] }),
+    )
+    const blocks = [
+      placed({ id: "consumer" }),
+      placed({ id: "producer" }),
+      placed({ id: "alone" }),
+      placed({ id: "build" }),
+      placed({ id: "config", class: "form" }),
+    ]
+    render(
+      <FollowingContext
+        value={{
+          ...views,
+          act: (block, request) =>
+            Effect.sync(() => {
+              asked.push(`${request._tag} ${block}`)
+              return "It wasn't running, so nothing was cancelled."
+            }),
+        }}
+      >
+        <Markdown
+          document={{
+            tree: {
+              type: "root",
+              children: blocks.map((_, index) => ({ type: "block", index, children: [] })),
+            },
+            blocks: blocks.map((block, index) => ({ ...block, index })),
+          }}
+          runbook={RUNBOOK}
+          session={SESSION}
+        />
+      </FollowingContext>,
+    )
+    const consumer = document.getElementById("runbook-block-consumer")
+    if (consumer === null) throw new Error("The page drew no frame for consumer.")
+    const waiting = Array.from(consumer.querySelectorAll(".block-blockers li"), (li) => [
+      li.querySelector(".block-link")?.textContent,
+      li.querySelector("button")?.textContent,
+    ])
+    expect(waiting).toEqual([
+      ["producer", "Cancel producer"],
+      ["alone", "Cancel alone"],
+      ["build", undefined],
+      ["config", undefined],
+    ])
+    await user.click(screen.getByRole("button", { name: "Cancel producer" }))
+    expect(asked).toEqual(["CancelBlock producer"])
+    expect(consumer.querySelector(".block-said")?.textContent).toBe(
+      "It wasn't running, so nothing was cancelled.",
+    )
+  })
+
+  it("offers no Cancel for a block it waits for in instruction mode, where it runs nothing", () => {
+    const shown = page(
+      inInstructionMode(
+        followingViews(
+          view(
+            "config",
+            {
+              _tag: "Blocked",
+              by: [{ _tag: "WaitingFor", block: "producer", capability: "run" }],
+            },
+            { class: "form" },
+          ),
+          view("producer", { _tag: "Running" }, { actions: ["cancel", "reset"] }),
+        ),
+      ),
+      placed({ id: "config", class: "form" }),
+      placed({ id: "producer" }),
+    )
+    expect(shown).toContain(
+      '<a href="#runbook-block-producer" class="block-link">producer</a> to run successfully',
+    )
+    expect(shown).not.toContain("Cancel producer")
+  })
+
   it("names a block it waits for as text when the page draws no frame for it", () => {
     const shown = page(
       followingViews(
@@ -1038,7 +1130,7 @@ describe("a block's frame, as the engine has the block", () => {
     ])
   })
 
-  it("gives a display block's and a task's view the frame's blockers, each block a link to its frame, or its text when the page draws none", () => {
+  it("gives a display block's and a task's view the frame's blockers, each block a link to its frame, or its text when the page draws none, and Cancel for one the engine offers a cancel", () => {
     // As a preview that waits gives them (`PreviewView`).
     const { by } = waitingOn([
       { _tag: "EmptyInput", block: "config", input: "id" },
@@ -1050,7 +1142,12 @@ describe("a block's frame, as the engine has the block", () => {
     )
     const shown = renderToStaticMarkup(
       <ViewsContext value={{ Note: Toy, Run: Toy }}>
-        <FollowingContext value={followingViews(view("gen", { _tag: "Idle" }))}>
+        <FollowingContext
+          value={followingViews(
+            view("gen", { _tag: "Idle" }),
+            view("build", { _tag: "Running" }, { actions: ["cancel", "reset"] }),
+          )}
+        >
           <Markdown
             document={{
               tree: {
@@ -1082,6 +1179,7 @@ describe("a block's frame, as the engine has the block", () => {
     expect(
       times('<a href="#runbook-block-build" class="block-link">build</a> to run successfully'),
     ).toBe(2)
+    expect(times(">Cancel build</button>")).toBe(2)
     expect(times('<code class="block-link">gone</code> to run successfully')).toBe(2)
   })
 
