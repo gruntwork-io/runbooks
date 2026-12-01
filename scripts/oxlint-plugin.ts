@@ -32,8 +32,8 @@
  * (`baseline/props.json`), which the rebuild carries. Code names a block
  * when a string is its tag or holds `<Tag`, or a key, JSX element or export
  * is named for it. Comments and prose are not checked: "Check" and "Template"
- * are words too. blocks/index.ts and blocks/views.ts hold one line per
- * block and nothing else (`LINES`).
+ * are words too. blocks/index.ts, blocks/views.ts and blocks/fakes.ts hold
+ * one line per block, view or fake, and nothing else (`LINES`).
  *
  * plugin-binary-outside-owner: no file in the packages but the transport
  * owner names a plugin binary, so nothing else can start one. A binary is
@@ -109,6 +109,14 @@ const LINES: ReadonlyMap<string, LineForm> = new Map([
       line: /^export \{ (\w+) as (\w+) \} from "\.\/([\w-]+)\/View\.tsx"$/,
       holds:
         'one line per block with a view of its own, naming the view in the block\'s View.tsx, `export { AdmonitionView as Admonition } from "./admonition/View.tsx"`',
+    },
+  ],
+  [
+    "blocks/fakes.ts",
+    {
+      line: /^export \{ (\w+) as (\w+) \} from "\.\/([\w-]+)\/fake\.ts"$/,
+      holds:
+        'one line per credential provider with a fake, naming the fake in its block\'s fake.ts, `export { AWS_FAKE as aws } from "./aws-auth/fake.ts"`',
     },
   ],
 ])
