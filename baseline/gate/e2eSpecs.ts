@@ -66,7 +66,21 @@ export const ROWS = {
 } as const
 
 const NO_CONSOLE_CHECK =
-  "no console errors: of the specs in e2e/, only resize-runbook.spec.ts reads the console, for its own runbook"
+  "no console errors: of the specs in e2e/, only admonition, chapter and prerequisites check every error the window logs, and resize-runbook.spec.ts reads the console for its own runbook"
+
+/**
+ * The check of the errors the window logs, which fixtures.ts's teardown
+ * makes after each test that sets `consoleErrors`, as each test of
+ * admonition.spec.ts, chapter.spec.ts and prerequisites.spec.ts does
+ * (`consoleErrors: []`). A teardown has no line in a test to credit, so
+ * this credits clean-checks.spec.ts's test that the check fails a test
+ * with `consoleErrors: []` on an error its window logs.
+ */
+const CHECKS_CONSOLE: Proof = {
+  file: "e2e/clean-checks.spec.ts",
+  test: "fails on a console error the test doesn't name",
+  asserts: "test.fail()",
+}
 
 /** resize-runbook.spec.ts's console check, the one spec in e2e/ that reads the console. */
 const READS_CONSOLE: Proof = {
@@ -807,8 +821,8 @@ export const E2E_COUNTERPARTS: { readonly [Spec in OldSpec]: Counterpart } = {
         test: "types: closing or confirming fades the whole note off the page, until the runbook opens again",
         asserts: 'await expect(warning).toHaveCSS("transition-duration", "1s")',
       },
+      CHECKS_CONSOLE,
     ],
-    uncovered: [{ left: `${NO_CONSOLE_CHECK} (:33)`, cites: [READS_CONSOLE] }],
   },
   "web/e2e/chapters.spec.ts": {
     covers: [
@@ -818,6 +832,7 @@ export const E2E_COUNTERPARTS: { readonly [Spec in OldSpec]: Counterpart } = {
         asserts: 'await expect(bar).toContainText("Chapter 1 of 3 · Set up")',
       },
       { file: "e2e/chapter.spec.ts", test: CHAPTERS, asserts: "await expectCleanRunbook(page)" },
+      CHECKS_CONSOLE,
     ],
     uncovered: [
       { what: "the Verify chapter's Finish having a title", change: "requiredTitle" },
@@ -829,7 +844,6 @@ export const E2E_COUNTERPARTS: { readonly [Spec in OldSpec]: Counterpart } = {
         left: "a Finish counted as a chapter step: Verify was 0/2, and blocks/chapter/testdata/chapters swaps its Finish for an Admonition, 0/1",
         cites: [{ file: "e2e/chapter.spec.ts", test: CHAPTERS, asserts: "/Verify\\s*0\\/1/," }],
       },
-      { left: `${NO_CONSOLE_CHECK} (:51-52)`, cites: [READS_CONSOLE] },
     ],
   },
   "web/e2e/instruction-mode.spec.ts": {
@@ -872,6 +886,7 @@ export const E2E_COUNTERPARTS: { readonly [Spec in OldSpec]: Counterpart } = {
         test: PREREQUISITES_END_TO_END,
         asserts: 'await expect(outputs.locator("dd").nth(4)).toHaveText("1.2.3")',
       },
+      CHECKS_CONSOLE,
     ],
     uncovered: [
       {
@@ -889,7 +904,6 @@ export const E2E_COUNTERPARTS: { readonly [Spec in OldSpec]: Counterpart } = {
           },
         ],
       },
-      { left: NO_CONSOLE_CHECK, cites: [READS_CONSOLE] },
     ],
   },
   "web/e2e/resize-runbook.spec.ts": {

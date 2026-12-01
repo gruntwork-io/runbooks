@@ -41,6 +41,9 @@ const hiddenIn = (userDataDir: string): unknown => {
 }
 
 test.describe("Admonition in the window", () => {
+  // No test here logs an error on purpose.
+  test.use({ consoleErrors: [] })
+
   test("types: each type a note named for it, in its own colors, with no frame around it", async ({
     launch,
   }) => {

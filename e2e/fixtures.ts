@@ -22,6 +22,7 @@ import {
 } from "@playwright/test"
 import { MOCK_KEYCHAIN } from "../electron/e2e/launch.ts"
 import { readFromMain, runInMain } from "../electron/e2e/main-process.ts"
+import { type LoggedError, verdictOf } from "./console-errors.ts"
 
 export { expect }
 
@@ -76,7 +77,20 @@ export interface Ended {
 /** How long a launch that opens no window may take to end. */
 const ENDED_WITHIN = 30_000
 
+/** What the teardown's check of the window's errors says when it fails. */
+const CONSOLE_CHECK =
+  "The window logged errors the test doesn't expect (unexpected), or didn't log ones it does (unmatched). Fix the window, or name each error the test logs on purpose with test.use({ consoleErrors: [...] })"
+
 export const test = base.extend<{
+  /**
+   * The errors the window logs on purpose in this test, each a pattern its
+   * text matches, set with `test.use({ consoleErrors: [...] })` in a
+   * describe of the test's own. After the test, each error the window of
+   * an app it launched logged (a console message of type "error", or an
+   * exception nothing caught) must match one, and each must match one.
+   * Unset, the test's errors are not checked.
+   */
+  consoleErrors: ReadonlyArray<RegExp> | undefined
   /**
    * A user data folder of the test's own, in its output folder, removed
    * after it. A worker killed mid-test (a teardown past its timeout) leaves
@@ -93,6 +107,7 @@ export const test = base.extend<{
    */
   launchAgain: (args: ReadonlyArray<string>, options?: { readonly cwd?: string }) => Promise<Ended>
 }>({
+  consoleErrors: [undefined, { option: true }],
   userDataDir: async ({}, use, testInfo) => {
     const made = testInfo.outputPath("user-data")
     fs.mkdirSync(made, { recursive: true })
@@ -101,8 +116,9 @@ export const test = base.extend<{
     await use(dir)
     fs.rmSync(dir, { recursive: true, force: true })
   },
-  launch: async ({ userDataDir }, use) => {
+  launch: async ({ userDataDir, consoleErrors }, use) => {
     const open = new Set<ElectronApplication>()
+    const logged: LoggedError[] = []
     await use(async (options = {}) => {
       const { defaultUserData, env, args = [], cwd, settings } = options
       if (settings !== undefined) {
@@ -125,6 +141,15 @@ export const test = base.extend<{
       })
       open.add(app)
       app.on("close", () => open.delete(app))
+      // Heard from before the start, so the window's first page load is too.
+      const context = app.context()
+      context.on("console", (message) => {
+        if (message.type() === "error")
+          logged.push({ kind: "console", text: message.text(), url: message.location().url })
+      })
+      context.on("weberror", (error) => {
+        logged.push({ kind: "uncaught", text: String(error.error()), url: error.location().url })
+      })
       let output = ""
       const keep = (chunk: Buffer) => {
         output += chunk.toString()
@@ -144,7 +169,11 @@ export const test = base.extend<{
       await expect(page.getByRole("banner").locator(".app-title")).toHaveText("Runbooks")
       return { app, page, output: () => output }
     })
+    // Read before the apps close: what a window logs as the teardown closes it is no test's.
+    const verdict = consoleErrors === undefined ? undefined : verdictOf(logged, consoleErrors)
     for (const app of open) await app.close()
+    if (verdict !== undefined)
+      expect(verdict, CONSOLE_CHECK).toEqual({ unexpected: [], unmatched: [] })
   },
   launchAgain: async ({ userDataDir }, use) => {
     await use(

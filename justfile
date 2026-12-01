@@ -304,8 +304,9 @@ test: test-unit test-e2e test-runbooks test-docs
 # Run backend unit tests (Bun test runner)
 # test/** is excluded: test/integration/ is the Node-environment Vitest suite
 # (Bun 1.3.x has no tls.setDefaultCACertificates) — see `just test-integration`.
+# An e2e folder's *.spec.ts are Playwright's; its *.test.ts are unit tests.
 test-backend: _no-nested-node-modules
-    mise x bun -- bun test --path-ignore-patterns='web/**' --path-ignore-patterns='docs/**' --path-ignore-patterns='node_modules/**' --path-ignore-patterns='**/e2e/**' --path-ignore-patterns='test/**'
+    mise x bun -- bun test --path-ignore-patterns='web/**' --path-ignore-patterns='docs/**' --path-ignore-patterns='node_modules/**' --path-ignore-patterns='**/e2e/**/*.spec.ts' --path-ignore-patterns='test/**'
 
 # web/ has no package.json of its own: the renderer's dependencies live in the
 # root package.json/bun.lock, so the tests resolve the same node_modules tree
