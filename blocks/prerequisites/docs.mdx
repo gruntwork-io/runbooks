@@ -123,10 +123,11 @@ fi`}
 
 When the user clicks **Check the tools**, Runbooks:
 
-1. Looks for each tool on PATH, with the check's environment and working directory, the way a script finds a command (`type -P` in bash). Only an executable file counts, not a shell function or alias.
-2. Runs each tool it found that has a `version` or `versionArgs`, with its version arguments, at most four at once. Each tool gets 15 seconds. A tool whose version command exits with a non-zero code, or doesn't finish, is broken, whatever it printed. A version manager's shim, such as mise's, can be on PATH and still fail to run a tool, and its error can name a version.
-3. Reads the first version number in what each tool that ran printed, on stdout or stderr. A version number is two or more numbers joined by dots, such as `1.8.2`.
-4. Compares each version with the tool's constraint.
+1. Reads PATH again from your login shell, on macOS and Linux, and adds the folders it has and Runbooks' doesn't to the end of PATH: see [Tools a runbook installs](#tools-a-runbook-installs).
+2. Looks for each tool on PATH, with the check's environment and working directory, the way a script finds a command (`type -P` in bash). Only an executable file counts, not a shell function or alias.
+3. Runs each tool it found that has a `version` or `versionArgs`, with its version arguments, at most four at once. Each tool gets 15 seconds. A tool whose version command exits with a non-zero code, or doesn't finish, is broken, whatever it printed. A version manager's shim, such as mise's, can be on PATH and still fail to run a tool, and its error can name a version.
+4. Reads the first version number in what each tool that ran printed, on stdout or stderr. A version number is two or more numbers joined by dots, such as `1.8.2`.
+5. Compares each version with the tool's constraint.
 
 The check runs only when the user clicks **Check the tools**, or **Check again** after a check. Opening the runbook runs nothing, and neither does resuming its [session](/commands/sessions/): a resumed session shows the last check's marks, a failed check's too, as it ended. While the check runs, **Cancel** stops it.
 
@@ -172,9 +173,13 @@ The block succeeds when every tool is found, counting an `anyOf` list as found w
 
 ## Tools a runbook installs
 
-The check looks on the PATH it runs with: the environment Runbooks started with, the variables of the blocks it names in `envFrom`, and its own `env`. It doesn't read PATH again from your login shell when a tool is missing.
+The check looks on the PATH it runs with: the environment Runbooks started with, the variables of the blocks it names in `envFrom`, and its own `env`.
 
-A tool you install yourself, in a terminal, is found once you come back to Runbooks: each time its window comes to the front, Runbooks reads PATH again from your login shell, on macOS and Linux, and adds the folders it has and Runbooks' doesn't to the end of the PATH every script starts with. The log names the folders it added. A login shell that hasn't finished within 10 seconds, or that prints more than 1 MiB, is stopped, with what its profile started, and PATH stays as it was; the log says which. But a block that installs a tool runs while the window stays in front. So when a block installs a tool, have it put the tool's folder on PATH in `$RUNBOOK_ENV`, and name that block in the Prerequisites block's `envFrom`:
+Before each check, **Check again** too, Runbooks reads PATH again from your login shell, on macOS and Linux, and adds the folders it has and Runbooks' doesn't to the end of the PATH every script starts with. It does the same each time its window comes to the front. So a tool you install yourself, in a terminal, is found when you check again, even into a folder your shell profile only now puts on PATH. One read runs at a time: a check that starts while one runs waits for the next, which starts when that one ends, so it sees what changed before you clicked. A check can wait up to about 20 seconds for a slow login shell.
+
+A login shell that hasn't finished within 10 seconds, or that prints more than 1 MiB, is stopped, with what its profile started. When PATH can't be read again, the check looks on the PATH from before, and says so below the tools and in its log, such as "Runbooks couldn't read PATH again from your login shell: /bin/zsh didn't finish within 10 seconds. The check used the PATH from before." The tools still decide whether the check passes.
+
+A block that installs a tool into a folder of its own, not one your login shell's PATH has, should put that folder on PATH in `$RUNBOOK_ENV`, and the Prerequisites block should name it in `envFrom`:
 
 ````mdx
 <Command
@@ -195,7 +200,7 @@ tools:
 </Prerequisites>
 ````
 
-A tool you install yourself while Runbooks is open, into a folder only a new shell's PATH has, isn't found until you restart Runbooks.
+On Windows, Runbooks doesn't read PATH again: restart Runbooks to find a tool installed into a new folder on PATH.
 
 ## Outputs
 
@@ -255,7 +260,7 @@ tests:
 ## What changed
 
 - The block needs a `title`. Before, it defaulted to "Tools this runbook needs".
-- The check doesn't read PATH again from your login shell when a tool is missing. A block that installs a tool puts its folder on PATH through `$RUNBOOK_ENV`, and the check names it in `envFrom`. Before, the check read PATH again and added the new folders to the session's PATH. Runbooks now reads it again each time its window comes to the front, for every script.
+- The check reads PATH again from your login shell before every check, and says below the tools when it couldn't. Before, it read PATH again only when a tool was missing, and said so only in its log. Runbooks also reads it again each time its window comes to the front, for every script.
 - The check runs with the environment Runbooks started with, the variables of the blocks it names in `envFrom`, and its own `env`. Before, it ran with the session's environment, which held every variable earlier blocks exported.
 - The block shows each tool's version command, before the runbook is trusted. Before, the commands showed only in instruction mode.
 - An argument in `versionArgs` that reads a value is a configuration error. Before, it reached the tool as text.
