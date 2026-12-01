@@ -203,6 +203,12 @@ export function savedReviewOf(reviewed: ReadonlyMap<string, Seen>): SavedReview 
 export const reviewedOf = (saved: SavedReview): ReadonlyMap<string, Seen> =>
   new Map(saved.files.map(({ path, ...seen }) => [path, seen]))
 
+/** A run's outputs, each value as it is: the session store encrypts them. */
+export const SavedOutputs = Schema.Array(
+  Schema.Struct({ key: Schema.String, value: Schema.String, sensitive: Schema.Boolean }),
+)
+export type SavedOutputs = typeof SavedOutputs.Type
+
 export const SavedRun = Schema.Union([
   /** A form block, submitted. */
   Schema.TaggedStruct("Submitted", {}),
@@ -212,9 +218,7 @@ export const SavedRun = Schema.Union([
   Schema.TaggedStruct("Running", {}),
   Schema.TaggedStruct("Done", {
     outcome: Outcome,
-    outputs: Schema.Array(
-      Schema.Struct({ key: Schema.String, value: Schema.String, sensitive: Schema.Boolean }),
-    ),
+    outputs: SavedOutputs,
     /** What the script wrote to `$RUNBOOK_ENV`. */
     env: Schema.Record(Schema.String, Schema.String),
     repository: Schema.NullOr(
@@ -227,6 +231,8 @@ export const SavedRun = Schema.Union([
   }),
   Schema.TaggedStruct("Failed", {
     error: TaskError,
+    /** The outputs a run cancelled after a done one kept of that run. */
+    kept: Schema.optionalKey(SavedOutputs),
     log: SavedLog,
     findings: Schema.optionalKey(Schema.Json),
     ...SavedFiles.fields,

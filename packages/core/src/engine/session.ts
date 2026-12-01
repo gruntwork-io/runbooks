@@ -263,6 +263,7 @@ import {
   savedFilesOf,
   savedLogOf,
   type SavedFiles,
+  type SavedOutputs,
   type SavedRun,
   type SessionSaver,
 } from "./sessionStore.ts"
@@ -424,6 +425,12 @@ const EVENT_LOG: WindowBounds<EventEnvelope> = {
 interface Wait {
   readonly target: number
   readonly blocker: Extract<Blocker, { _tag: "WaitingFor" }>
+  /**
+   * It waits only to read the target's outputs, naming it in no prop such
+   * as `dependsOn`: the outputs a cancelled rerun keeps (`Failed.kept`)
+   * satisfy it.
+   */
+  readonly outputsOnly: boolean
 }
 
 /** A task with no configuration errors: what running it needs. */
@@ -483,11 +490,12 @@ type RunState =
       /** The folder the task makes its repository in, once resolved. */
       repository: Option.Option<string>
       /**
-       * The block's run before this one, when that run was done. A cancel
-       * puts it back, so the block and its readers are as they were before
-       * this run started.
+       * The outputs the block published as this run started: its done run's,
+       * or those a cancelled run kept. A cancel keeps them published
+       * (`Failed.kept`); a reset's stop drops them first (`stop`), so nothing
+       * comes back that the reset withdraws.
        */
-      readonly replaces: Option.Option<DoneRun>
+      kept: Option.Option<ReadonlyMap<string, Held<string>>>
     }
   | {
       readonly _tag: "Done"
@@ -498,7 +506,17 @@ type RunState =
       /** The repository the task made, for a task that names it with `repository`. */
       readonly repository: Option.Option<RepositoryRef>
     }
-  | { readonly _tag: "Failed"; readonly error: TaskError }
+  | {
+      readonly _tag: "Failed"
+      readonly error: TaskError
+      /**
+       * A run cancelled after a done one keeps that run's outputs published
+       * (`Running.kept`), so the blocks that read them still can, though the
+       * block is no longer done (blocks/core/status.ts). None for any other
+       * failure, and for a cancel of a block that was not done.
+       */
+      readonly kept: Option.Option<ReadonlyMap<string, Held<string>>>
+    }
 
 type Running = Extract<RunState, { readonly _tag: "Running" }>
 
@@ -528,10 +546,19 @@ interface Run {
   findings: Schema.Json | undefined
 }
 
-/** A run that ended well. Nothing changes a run once it has ended. */
-type DoneRun = Run & { readonly state: Extract<RunState, { readonly _tag: "Done" }> }
-
-const isDoneRun = (run: Run): run is DoneRun => run.state._tag === "Done"
+/** The outputs a run leaves published: a done run's, or those a cancelled one kept. */
+const outputsOfRun = (run: Run | undefined): ReadonlyMap<string, Held<string>> | undefined => {
+  const state = run?.state
+  switch (state?._tag) {
+    case "Done":
+      return state.outputs
+    case "Failed":
+      return Option.getOrUndefined(state.kept)
+    case "Running":
+    case undefined:
+      return undefined
+  }
+}
 
 const sameStatus = Schema.toEquivalence(BlockStatus)
 const sameShown = Schema.toEquivalence(ShownView)
@@ -1081,11 +1108,17 @@ function slotsOf(document: RunbookDocument, registry: Registry): ReadonlyArray<S
       if (walked.has(target) && edge.source._tag !== "Output") continue
       // Reading a block's outputs needs it to have run, as `dependsOn` does.
       const capability = edge.source._tag === "Prop" ? edge.source.capability : "run"
-      const seen = waits.some(
+      const outputsOnly = edge.source._tag === "Output"
+      const seen = waits.findIndex(
         (wait) => wait.target === edge.to && wait.blocker.capability === capability,
       )
-      if (!seen)
-        waits.push({ target: edge.to, blocker: { _tag: "WaitingFor", block: target, capability } })
+      if (seen === -1)
+        waits.push({
+          target: edge.to,
+          blocker: { _tag: "WaitingFor", block: target, capability },
+          outputsOnly,
+        })
+      else if (!outputsOnly) waits[seen] = { ...waits[seen]!, outputsOnly }
     }
     const reads = inputsReadBy(node, indices)
     const keysRead = new Map<number, Set<string>>()
@@ -1274,6 +1307,18 @@ const savedFilesOfRun = (run: Run) =>
     run.filesTruncated,
   )
 
+/** Outputs as they are saved: each value as it is, with whether it is sensitive. */
+const savedOutputsOf = (outputs: ReadonlyMap<string, Held<string>>): SavedOutputs =>
+  Array.from(outputs, ([key, output]) => ({
+    key,
+    value: reveal(output),
+    sensitive: output.sensitive,
+  }))
+
+/** Outputs as a resumed session takes them back. */
+const restoredOutputs = (saved: SavedOutputs): ReadonlyMap<string, Held<string>> =>
+  new Map(saved.map(({ key, value, sensitive }) => [key, hold(sensitive, value)]))
+
 /** A run as it is saved. Its log is saved from the end. */
 function savedRunOf(run: Run): SavedRun {
   const { state, log } = run
@@ -1284,11 +1329,7 @@ function savedRunOf(run: Run): SavedRun {
       return {
         _tag: "Done",
         outcome: state.outcome,
-        outputs: Array.from(state.outputs, ([key, output]) => ({
-          key,
-          value: reveal(output),
-          sensitive: output.sensitive,
-        })),
+        outputs: savedOutputsOf(state.outputs),
         env: Object.fromEntries(
           Array.from(state.env, ([name, value]) => [name, Redacted.value(value)]),
         ),
@@ -1304,6 +1345,10 @@ function savedRunOf(run: Run): SavedRun {
       return {
         _tag: "Failed",
         error: state.error,
+        ...Option.match(state.kept, {
+          onNone: () => ({}),
+          onSome: (kept) => ({ kept: savedOutputsOf(kept) }),
+        }),
         log: savedLogOf(log.slice(log.start()), log.end()),
         ...savedFindingsOf(run),
         ...savedFilesOfRun(run),
@@ -1345,11 +1390,13 @@ function restoredRun(slot: Slot, saved: SavedRun): Run | undefined {
     case "Submitted":
     case "ResetAfterSubmit":
       return undefined
+    // A run the app stopped on failed: it keeps nothing, as a run that fails does.
     case "Running":
       return restore(
         {
           _tag: "Failed",
           error: new TaskFailed({ message: "Runbooks stopped before the run ended." }),
+          kept: Option.none(),
         },
         { omitted: 0, lines: [] },
       )
@@ -1358,9 +1405,7 @@ function restoredRun(slot: Slot, saved: SavedRun): Run | undefined {
         {
           _tag: "Done",
           outcome: saved.outcome,
-          outputs: new Map(
-            saved.outputs.map(({ key, value, sensitive }) => [key, hold(sensitive, value)]),
-          ),
+          outputs: restoredOutputs(saved.outputs),
           env: new Map(
             Object.entries(saved.env).map(([name, value]) => [name, Redacted.make(value)]),
           ),
@@ -1378,7 +1423,11 @@ function restoredRun(slot: Slot, saved: SavedRun): Run | undefined {
       )
     case "Failed":
       return restore(
-        { _tag: "Failed", error: saved.error },
+        {
+          _tag: "Failed",
+          error: saved.error,
+          kept: Option.map(Option.fromUndefinedOr(saved.kept), restoredOutputs),
+        },
         { ...saved.log, ...(saved.findings === undefined ? {} : { findings: saved.findings }) },
         saved,
       )
@@ -2154,10 +2203,12 @@ export const makeSession = Effect.fnUntraced(function* (options: {
 
   /**
    * A block that reads values waits for a readable form (`isReadable`), as
-   * it reads it (`formAt`); any other reference, for a done block.
+   * it reads it (`formAt`); one that only reads outputs, for a done block or
+   * the outputs a cancelled rerun kept (`Failed.kept`); any other
+   * reference, for a done block.
    */
   const isSatisfied = (
-    { target, blocker }: Wait,
+    { target, blocker, outputsOnly }: Wait,
     formAt: (index: number) => Form | undefined,
   ): boolean => {
     switch (blocker.capability) {
@@ -2166,6 +2217,7 @@ export const makeSession = Effect.fnUntraced(function* (options: {
         return form !== undefined && isReadable(form, formSourcesOf(target, formAt))
       }
       case "run":
+        return isDone(target) || (outputsOnly && keptAt(target) !== undefined)
       case "env":
       case "git-credential":
       case "repository":
@@ -2463,17 +2515,18 @@ export const makeSession = Effect.fnUntraced(function* (options: {
    * A block's outputs as a reader that reads forms with `formAt` gets them:
    * once it is done, a form's from `formAt`, as that reader reads the
    * form's values, so a credential block reads them as of the form's latest
-   * Submit (`signInFormAt`); any other block's as it last published them.
+   * Submit (`signInFormAt`); any other block's as it publishes them
+   * (`outputsPublished`).
    */
   const outputsAsRead = (
     slot: Slot,
     formAt: (index: number) => Form | undefined,
   ): ReadonlyMap<string, Held<string>> | undefined => {
-    const done = doneOutputs(slot)
-    if (done === undefined || slot.node.class !== "form") return done
+    const given = outputsPublished(slot)
+    if (given === undefined || slot.node.class !== "form") return given
     const form = formAt(slot.index)
     return form === undefined
-      ? done
+      ? given
       : outputsOf(form, slot.formOutputs, formSourcesOf(slot.index, formAt))
   }
 
@@ -2766,14 +2819,15 @@ export const makeSession = Effect.fnUntraced(function* (options: {
 
   /**
    * What a run started now gets of `.outputs.<block>.<key>`, as `readsFor`
-   * gives it: the output, `Waiting` while the block is not done, `Missing`
-   * when its done block did not give it. Sensitive when it is held so, or
+   * gives it: the output, `Waiting` while the block publishes none (it is
+   * not done, and no cancelled rerun kept its outputs), `Missing` when
+   * what it publishes lacks the key. Sensitive when it is held so, or
    * its block declares it so, whatever it reads.
    */
   const outputRead = (block: BlockId, key: string): ReferenceRead => {
     const target = slotAt.get(blockIndices.get(block) ?? -1)
     if (target === undefined) return { _tag: "Missing", sensitive: false }
-    const given = doneOutputs(target)
+    const given = outputsPublished(target)
     const held = given?.get(key)
     const sensitive = held?.sensitive === true || declaresSensitive(target, key)
     if (held !== undefined) return { _tag: "Value", value: reveal(held), sensitive }
@@ -2938,7 +2992,7 @@ export const makeSession = Effect.fnUntraced(function* (options: {
     const outputs: BlockOutputs = new Map(
       slot.readsOutputs.map((read) => {
         const target = slotAt.get(read.index)
-        const given = target === undefined ? undefined : doneOutputs(target)
+        const given = target === undefined ? undefined : outputsPublished(target)
         const named = Array.from(given ?? []).filter(([key]) => read.keys.has(key))
         return [read.id, new Map(named.map(([key, value]) => [key, redacted(value)]))] as const
       }),
@@ -3517,12 +3571,18 @@ export const makeSession = Effect.fnUntraced(function* (options: {
       Effect.map(({ result, last }) => ({ result, ...last })),
     )
 
-  /** Where the block an `outputs` detection source names stands, by its status. */
+  /**
+   * Where the block an `outputs` detection source names stands, by its
+   * status: a source whose rerun was cancelled is read for the outputs it
+   * kept (`Failed.kept`), as any block that reads them is.
+   */
   const sourceRunOf = (block: BlockId): SourceRun => {
     const slot = slots.find((candidate) => candidate.id === block)
     const status = slot === undefined ? undefined : statusOf(slot)
     if (slot !== undefined && status?._tag === "Done")
-      return { _tag: "Done", outputs: doneOutputs(slot) ?? new Map() }
+      return { _tag: "Done", outputs: outputsPublished(slot) ?? new Map() }
+    const kept = slot === undefined ? undefined : keptAt(slot.index)
+    if (kept !== undefined) return { _tag: "Done", outputs: kept }
     return status?._tag === "Failed" ? { _tag: "Failed" } : { _tag: "Pending" }
   }
 
@@ -3736,10 +3796,18 @@ export const makeSession = Effect.fnUntraced(function* (options: {
     }
   }
 
-  /** A done block's outputs: its run's, or a form's or credential block's as last published. */
-  const doneOutputs = (slot: Slot): ReadonlyMap<string, Held<string>> | undefined => {
-    const run = runs.get(slot.index)
-    return run?.state._tag === "Done" ? run.state.outputs : published.get(slot.index)
+  /**
+   * The outputs a block publishes: a done run's, or those a cancelled run
+   * kept (`Failed.kept`); or a form's or credential block's as last
+   * published.
+   */
+  const outputsPublished = (slot: Slot): ReadonlyMap<string, Held<string>> | undefined =>
+    outputsOfRun(runs.get(slot.index)) ?? published.get(slot.index)
+
+  /** The outputs the task at `index` kept of its done run when a rerun was cancelled. */
+  const keptAt = (index: number): ReadonlyMap<string, Held<string>> | undefined => {
+    const state = runs.get(index)?.state
+    return state?._tag === "Failed" ? Option.getOrUndefined(state.kept) : undefined
   }
 
   /**
@@ -3854,8 +3922,9 @@ export const makeSession = Effect.fnUntraced(function* (options: {
 
   /**
    * Ends a run: publishes its outputs if it ended well, or records why it
-   * did not. A cancelled run that replaced a done one puts that one back
-   * (`Running.replaces`), and publishes its outputs again. A clean success
+   * did not. A cancelled run keeps the outputs the block published as it
+   * started (`Running.kept`), and publishes them again: the block is not
+   * done, but the blocks that read its outputs still can. A clean success
    * of a task that finishes the session finishes it, if nothing has.
    */
   const finish = (run: Run, exit: Exit.Exit<void, TaskError>) =>
@@ -3889,16 +3958,10 @@ export const makeSession = Effect.fnUntraced(function* (options: {
           })
       } else {
         const error = taskErrorOf(exit.cause)
-        run.state = { _tag: "Failed", error }
-        if (error._tag === "TaskCancelled" && Option.isSome(state.replaces) && isCurrent(run)) {
-          const before = state.replaces.value
-          runs.set(run.slot.index, before)
-          emit({
-            _tag: "OutputsPublished",
-            block: run.slot.id,
-            outputs: outputsView(before.state.outputs),
-          })
-        }
+        const kept = error._tag === "TaskCancelled" ? state.kept : Option.none()
+        run.state = { _tag: "Failed", error, kept }
+        if (Option.isSome(kept) && isCurrent(run))
+          emit({ _tag: "OutputsPublished", block: run.slot.id, outputs: outputsView(kept.value) })
       }
     })
 
@@ -4155,11 +4218,12 @@ export const makeSession = Effect.fnUntraced(function* (options: {
               env: new Map(),
               warned: false,
               repository: Option.none(),
-              replaces: Option.filter(Option.fromUndefinedOr(previous), isDoneRun),
+              kept: Option.fromUndefinedOr(outputsOfRun(previous)),
             },
           }
           yield* update((emit) => {
-            if (previous?.state._tag === "Done") emit({ _tag: "OutputsWithdrawn", block: slot.id })
+            if (outputsOfRun(previous) !== undefined)
+              emit({ _tag: "OutputsWithdrawn", block: slot.id })
             runs.set(slot.index, run)
             gone.delete(slot.id)
           })
@@ -4205,12 +4269,18 @@ export const makeSession = Effect.fnUntraced(function* (options: {
     }
   }
 
-  /** Interrupts the block's run if it is running, and waits until it has ended. */
-  const stop = (slot: Slot) => {
+  /**
+   * Interrupts the block's run if it is running, and waits until it has
+   * ended. A cancel and the session's close keep the outputs the block
+   * published as the run started (`Running.kept`); a reset's stop
+   * (`"drop"`) keeps none, so no follower sees them published again for
+   * the moment before the reset withdraws them.
+   */
+  const stop = (slot: Slot, outputs: "keep" | "drop") => {
     const run = runs.get(slot.index)
-    return run?.state._tag === "Running"
-      ? Effect.as(Scope.close(run.state.scope, Exit.void), true)
-      : Effect.succeed(false)
+    if (run?.state._tag !== "Running") return Effect.succeed(false)
+    if (outputs === "drop") run.state.kept = Option.none()
+    return Effect.as(Scope.close(run.state.scope, Exit.void), true)
   }
 
   const actionsOf = (slot: Slot, status: BlockStatus | undefined): ReadonlyArray<BlockAction> => {
@@ -4369,7 +4439,7 @@ export const makeSession = Effect.fnUntraced(function* (options: {
   ): BlockView => {
     const run = runs.get(slot.index)
     const form = forms.get(slot.index)
-    const outputs = doneOutputs(slot)
+    const outputs = outputsPublished(slot)
     // A block whose detection waits for a source's block shows no state: its status says what it waits for.
     const credential =
       credentialSlotAt.has(slot.index) && credentials.waitingFor(slot.index) === undefined
@@ -4482,8 +4552,8 @@ export const makeSession = Effect.fnUntraced(function* (options: {
           // own as its status moves, as every update derives.
           for (const slot of slots) {
             if (isKept(slot.id)) continue
-            const done = runs.get(slot.index)?.state._tag === "Done"
-            if (done || (!still.has(slot.id) && published.has(slot.index)))
+            const ran = outputsOfRun(runs.get(slot.index)) !== undefined
+            if (ran || (!still.has(slot.id) && published.has(slot.index)))
               emit({ _tag: "OutputsWithdrawn", block: slot.id })
           }
           const nextForms = new Map<number, Form>()
@@ -4910,7 +4980,7 @@ export const makeSession = Effect.fnUntraced(function* (options: {
           const slot = yield* taskSlot(block)
           // A run awaiting approval is not running, so the two never meet.
           if (yield* withdraw(slot)) return "cancelled"
-          return (yield* stop(slot)) ? "cancelled" : "notRunning"
+          return (yield* stop(slot, "keep")) ? "cancelled" : "notRunning"
         }),
       ),
 
@@ -4921,13 +4991,13 @@ export const makeSession = Effect.fnUntraced(function* (options: {
           yield* notClosing
           const slot = yield* formOrTaskSlot(block)
           yield* withdraw(slot)
-          yield* stop(slot)
+          yield* stop(slot, "drop")
           yield* update((emit) => {
             if (submits.has(slot.index)) submits.set(slot.index, "reset")
             gone.delete(slot.id)
             const run = runs.get(slot.index)
             if (run === undefined) return
-            if (run.state._tag === "Done") emit({ _tag: "OutputsWithdrawn", block: slot.id })
+            if (outputsOfRun(run) !== undefined) emit({ _tag: "OutputsWithdrawn", block: slot.id })
             runs.delete(slot.index)
           })
         }),
@@ -5020,7 +5090,7 @@ export const makeSession = Effect.fnUntraced(function* (options: {
     outputs: () =>
       Object.fromEntries(
         slots.flatMap((slot) => {
-          const outputs = doneOutputs(slot)
+          const outputs = outputsPublished(slot)
           return outputs === undefined ? [] : [[slot.id, outputsView(outputs)]]
         }),
       ),
@@ -5043,7 +5113,11 @@ export const makeSession = Effect.fnUntraced(function* (options: {
           closeState = "closing"
           // Every running script is stopped at once, each with its grace. The
           // scope's finalizers run in turn, and each run's waits for its stop.
-          yield* Effect.forEach(slots, stop, { concurrency: "unbounded", discard: true })
+          // Each keeps what a cancel keeps, which the session's next resume has.
+          yield* Effect.forEach(slots, (slot) => stop(slot, "keep"), {
+            concurrency: "unbounded",
+            discard: true,
+          })
           yield* Scope.close(scope, Exit.void)
           yield* update((emit) => emit({ _tag: "SessionClosed" }))
           closeState = "closed"

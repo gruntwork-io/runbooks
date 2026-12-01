@@ -201,6 +201,7 @@ const opened = Effect.gen(function* () {
         engine.waitForBlock({ ...target(block), timeoutMillis: 5000 }),
       ),
     start: (block: string) => engine.runBlock(target(block)),
+    cancel: (block: string) => engine.cancelBlock(target(block)),
     wait: (block: string) => engine.waitForBlock({ ...target(block), timeoutMillis: 5000 }),
     block: (block: string) => engine.getBlock(target(block)),
     set: (block: string, values: Readonly<Record<string, string>>) =>
@@ -539,6 +540,54 @@ describe("reloading a session's runbook", () => {
       }),
       { scripts: SCRIPTS },
     ))
+
+  it("withdraws the outputs a cancelled rerun kept when a reload starts its block over, and keeps them with a block it keeps", () => {
+    const runs = new Map<string, number>()
+    /** Says it ran, as `name`, then on each later run runs until it is cancelled. */
+    const onceThenHangs =
+      (name: string): Script =>
+      (input) => {
+        const run = (runs.get(name) ?? 0) + 1
+        runs.set(name, run)
+        return run === 1 ? says(`${name} ran`, name)(input) : Stream.never
+      }
+    return withEngine(
+      runbookOf(
+        '<Run id="kept" command="kept" outputs={["out"]} />',
+        '<Run id="changed" command="changed" outputs={["out"]} />',
+      ),
+      Effect.gen(function* () {
+        const rb = yield* opened
+        const recording = yield* rb.record
+        yield* rb.trust
+        for (const block of ["kept", "changed"]) {
+          yield* rb.run(block)
+          yield* rb.start(block)
+          yield* rb.cancel(block)
+        }
+        const { sequence } = yield* rb.session
+        expect(
+          yield* rb.save(
+            runbookOf(
+              '<Run id="kept" command="kept" outputs={["out"]} />',
+              '<Run id="changed" command="changed" args={["--now"]} outputs={["out"]} />',
+            ),
+          ),
+        ).toEqual({ _tag: "Reloaded" })
+        const [kept, changed] = [yield* rb.block("kept"), yield* rb.block("changed")]
+        expect([kept.status?._tag, kept.outputs]).toEqual([
+          "Failed",
+          { out: { _tag: "Shown", value: "kept" } },
+        ])
+        expect([changed.status, changed.outputs]).toEqual([{ _tag: "Idle" }, {}])
+        yield* rb.close
+        expect(after(yield* Fiber.join(recording), sequence).slice(0, 1)).toEqual([
+          "OutputsWithdrawn changed",
+        ])
+      }),
+      { scripts: { kept: onceThenHangs("kept"), changed: onceThenHangs("changed") } },
+    )
+  })
 
   it("says no block's actions changed when a reload only moves blocks, each to where one with other actions was", () =>
     withEngine(

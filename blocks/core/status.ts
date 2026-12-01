@@ -1,15 +1,23 @@
 /**
  * One status for every block that has a lifecycle. The engine moves a block
- * between these; a block never sets its own. Outputs and environment
- * contributions exist exactly while a block is `Done`. Defined as schemas
- * because the engine protocol carries them to every client.
+ * between these; a block never sets its own. Environment contributions
+ * exist exactly while a block is `Done`. Outputs exist while it is `Done`,
+ * and one more while: a task whose run was cancelled (`Failed` with
+ * `TaskCancelled`) after it was done keeps that done run's outputs, so the
+ * blocks that only read them can still run, as today's app has it. A first
+ * run cancelled publishes nothing, and a rerun that fails or runs out of
+ * time withdraws them. Defined as schemas because the engine protocol
+ * carries them to every client.
  */
 import { Schema } from "effect"
 import { BlockId, Capability, CredentialError, TaskError } from "./contract.ts"
 
 /** Why a block cannot start yet. */
 export const Blocker = Schema.Union([
-  /** A referenced block is not done. */
+  /**
+   * A referenced block is not done; for a block that only reads its
+   * outputs, nor cancelled with the outputs of the done run before it.
+   */
   Schema.TaggedStruct("WaitingFor", { block: BlockId, capability: Capability }),
   /** The session is not trusted, so nothing runs. */
   Schema.TaggedStruct("Untrusted", {}),

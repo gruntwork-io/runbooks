@@ -140,7 +140,34 @@ const fileForm = defineForm({
   plugins: [],
 })
 
-const REGISTRY = { ...TOY_REGISTRY, Shell: shell, Mint: mint, FileForm: fileForm }
+/** Runs of each `Stall`, by its label. */
+const stalls = new Map<string, number>()
+
+/** A task whose first run gives `k` "first", and whose every later run runs until it is cancelled. */
+const stall = defineTask({
+  name: "Stall",
+  since: "0.1.0",
+  class: "task",
+  props: Schema.Struct({ label: Schema.String }),
+  children: { kind: "none" },
+  references: {},
+  runbookFiles: () => [],
+  provides: ["run"],
+  effects: [],
+  outputs: () => ({ k: { sensitive: false } }),
+  run: (p) =>
+    Stream.suspend(() => {
+      const runs = (stalls.get(p.label) ?? 0) + 1
+      stalls.set(p.label, runs)
+      return runs === 1
+        ? Stream.fromIterable<TaskEvent<string>>([{ _tag: "Output", key: "k", value: "first" }])
+        : Stream.never
+    }),
+  instruction: () => [],
+  plugins: [],
+})
+
+const REGISTRY = { ...TOY_REGISTRY, Shell: shell, Mint: mint, Stall: stall, FileForm: fileForm }
 
 /** A toy form's block, its fields written as YAML lines. */
 const form = (open: string, fields: ReadonlyArray<string>, close = "</Form>") =>
@@ -227,6 +254,7 @@ const commandsFor = (session: SessionId) =>
           ...(nextRunVersion === undefined ? {} : { nextRunVersion }),
         }),
       wait: (block: string) => engine.waitForBlock({ ...target(block), timeoutMillis: 5_000 }),
+      cancel: (block: string) => engine.cancelBlock(target(block)),
       confirm: (block: string) => engine.confirmValues(target(block)),
       approve: (approval: ApprovalId) =>
         engine.resolveApproval({ session, approval, approve: true }),
@@ -358,6 +386,29 @@ describe("a task's next run", () => {
       MINTED: [{ _tag: "Shown", value: "minted" }],
       GONE: [{ _tag: "Missing" }],
     })
+  })
+
+  it("shows the outputs a cancelled rerun kept, as a run started now reads them, and Waiting while the rerun runs", async () => {
+    const runbook = [
+      '<Stall id="stall" label="kept" />',
+      '<Shell id="deploy" command="echo" env={{ KEPT: "{{ .outputs.stall.k }}" }} />',
+    ].join("\n\n")
+    const { result } = await withEngine(
+      runbook,
+      Effect.gen(function* () {
+        const rb = yield* opened
+        yield* rb.run("stall")
+        const done = yield* rb.nextRun
+        yield* rb.start("stall")
+        const rerunning = yield* rb.nextRun
+        yield* rb.cancel("stall")
+        yield* rb.wait("stall")
+        return { done, rerunning, cancelled: yield* rb.nextRun }
+      }),
+    )
+    expect(statesOf(result.done)).toEqual({ KEPT: [{ _tag: "Shown", value: "first" }] })
+    expect(statesOf(result.rerunning)).toEqual({ KEPT: [{ _tag: "Waiting" }] })
+    expect(statesOf(result.cancelled)).toEqual({ KEPT: [{ _tag: "Shown", value: "first" }] })
   })
 
   it("is read again from what a reload took: its scripts, and the forms it reads", async () => {

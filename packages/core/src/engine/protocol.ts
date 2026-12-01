@@ -691,6 +691,11 @@ export const BlockView = Schema.Struct({
    */
   labels: Schema.optionalKey(TaskLabels),
   log: Schema.optionalKey(LogPage),
+  /**
+   * The outputs the block publishes, which the blocks that read them read:
+   * while it is done; and for a task whose rerun was cancelled after it was
+   * done, that done run's (`CancelBlock`). Empty otherwise.
+   */
   outputs: Schema.Record(Schema.String, OutputView),
   /**
    * A form block's fields, or a task's own form, in the order the window
@@ -722,8 +727,7 @@ export const BlockView = Schema.Struct({
    * finds something (`TaskBlock.findings` in the block contract): the last
    * the run gave, encoded with its block's schema, which its view decodes.
    * Sent once the run has ended, whatever its end, a failure, a cancel or
-   * a time limit too, so the view says what a failed run found; a cancel
-   * that put back the done run before it (`CancelBlock`) has that run's. Absent
+   * a time limit too, so the view says what a failed run found. Absent
    * while it runs, for a run that gave none, and for a block that has not
    * run since it was reset or started over. At most
    * `LIMITS.maxFindingsChars` characters of JSON. It holds no sensitive
@@ -2929,11 +2933,13 @@ export class RunBlock extends Rpc.make("RunBlock", {
 
 /**
  * Stops a task's run, and answers once what it started has ended or had its
- * grace. A run awaiting approval is withdrawn: `cancelled`. A run that
- * replaced a done one puts that one back, as it was: the block is done, its
- * view has that run's log, files and findings, and its readers read its
- * outputs and environment again (`OutputsPublished`). Any other stopped run
- * fails with `TaskCancelled`.
+ * grace. A run awaiting approval is withdrawn: `cancelled`. A stopped run
+ * fails with `TaskCancelled`: the block is no longer done, whatever it was
+ * before, and its view has the cancelled run's log, files and findings. A
+ * run that replaced a done one keeps that run's outputs published
+ * (`OutputsPublished`), so the blocks that only read them can run with
+ * them; a block that names it in `dependsOn` or `envFrom` waits for a run
+ * that ends well.
  */
 export class CancelBlock extends Rpc.make("CancelBlock", {
   payload: block,

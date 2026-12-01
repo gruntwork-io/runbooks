@@ -18,19 +18,34 @@ const RUNBOOK = "/rb/runbook.mdx"
 const SECRET_FIELD = "s3cr3t-field-value"
 const SECRET_OUTPUT = "s3cr3t-output-value"
 const SECRET_TYPED = "s3cr3t-typed-in-a-wrong-place"
+/** What `again`'s cancelled rerun writes, which no read shows. */
+const SECRET_RERUN = "s3cr3t-of-a-cancelled-run"
 
 type Script = () => Stream.Stream<TaskEvent<string>, TaskError>
 
 /** 200 lines of 16,000 characters: a log page of all of them is over MCP_LIMITS.maxResultChars. */
 const LOUD = Array.from({ length: 200 }, (_, i) => `${i} `.padEnd(16_000, "x"))
 
+/** `again`'s runs so far. */
+let againRuns = 0
+
+const greeting: Script = () =>
+  Stream.make(
+    { _tag: "Log", stream: "stdout", line: "hello" },
+    { _tag: "Output", key: "greeting", value: "hi" },
+    { _tag: "Output", key: "secret_token", value: SECRET_OUTPUT },
+  )
+
 const SCRIPTS: Readonly<Record<string, Script>> = {
-  greet: () =>
-    Stream.make(
-      { _tag: "Log", stream: "stdout", line: "hello" },
-      { _tag: "Output", key: "greeting", value: "hi" },
-      { _tag: "Output", key: "secret_token", value: SECRET_OUTPUT },
-    ),
+  greet: greeting,
+  /** Greets, then on each later run writes other outputs and runs until it is cancelled. */
+  again: () =>
+    againRuns++ === 0
+      ? greeting()
+      : Stream.make(
+          { _tag: "Output", key: "greeting", value: "bye" },
+          { _tag: "Output", key: "secret_token", value: SECRET_RERUN },
+        ).pipe(Stream.concat(Stream.never)),
   loud: () =>
     Stream.fromIterable(LOUD.map((line) => ({ _tag: "Log", stream: "stdout", line }) as const)),
   regions: () => Stream.make({ _tag: "Output", key: "names", value: '["us-east-1", "eu-west-1"]' }),
@@ -67,6 +82,14 @@ const RUNBOOK_TEXT = [
   ].join("\n"),
   '<Run id="greet" command="greet" outputs={["greeting", "secret_token"]} />',
   '<Run id="loud" command="loud" />',
+].join("\n\n")
+
+/** A block that runs again until cancelled, one that names it in `dependsOn`, and one that reads its output. */
+const AGAIN = "/rb/again.mdx"
+const AGAIN_TEXT = [
+  '<Run id="again" command="again" outputs={["greeting", "secret_token"]} />',
+  '<Run id="after" command="greet" dependsOn={["again"]} />',
+  '<Run id="reply" command="reply {{ .outputs.again.greeting }}" />',
 ].join("\n\n")
 
 /** A runbook whose one block finishes the session. */
@@ -123,6 +146,7 @@ const served = (settings: SettingsChange) =>
         [FINISHING]: '<Wrap id="done" />',
         [ASKING]: '<Ask id="where" question="Region?" answers={["region"]} />',
         [LINKED]: LINKED_TEXT,
+        [AGAIN]: AGAIN_TEXT,
       }),
     ),
   )
@@ -404,6 +428,49 @@ describe("the MCP tools", () => {
       expect(all).toContain("greeting")
       expect(all).toContain('"hi"')
       for (const secret of [SECRET_FIELD, SECRET_OUTPUT]) expect(all).not.toContain(secret)
+    })
+  })
+
+  // The human's ruling on #1571 (2026-12-01): a cancelled rerun of a done
+  // block is no longer done, but a block that reads its outputs still can.
+  it("shows a cancelled rerun as Cancelled, with the outputs of the done run before it, a sensitive one Hidden, which only a block that reads them runs with", async () => {
+    againRuns = 0
+    await withTools({ agentAccess: true, confirmAgentRuns: false }, async ({ mcp, person }) => {
+      const session = await person((client) => openTrusted(client, AGAIN))
+      await call(mcp, "run_block", { session, block: "again" })
+      await call(mcp, "wait_for_block", { session, block: "again", timeoutMillis: 10_000 })
+      expect(
+        (await call(mcp, "run_block", { session, block: "again" })).structured?.result,
+      ).toMatchObject({ _tag: "Started" })
+      expect(
+        (await call(mcp, "cancel_block", { session, block: "again" })).structured?.result,
+      ).toBe("cancelled")
+
+      const kept = { greeting: { _tag: "Shown", value: "hi" }, secret_token: { _tag: "Hidden" } }
+      const again = await call(mcp, "get_block", { session, block: "again" })
+      expect(again.structured?.result.status).toEqual({
+        _tag: "Failed",
+        error: { _tag: "TaskCancelled" },
+      })
+      expect(again.structured?.result.outputs).toEqual(kept)
+      const outputs = await call(mcp, "get_outputs", { session })
+      expect(outputs.structured?.result).toEqual({ again: kept })
+      const statusOf = async (block: string) =>
+        (await call(mcp, "get_block", { session, block })).structured?.result.status
+      expect(await statusOf("after")).toEqual({
+        _tag: "Blocked",
+        by: [{ _tag: "WaitingFor", block: "again", capability: "run" }],
+      })
+      expect(await statusOf("reply")).toEqual({ _tag: "Idle" })
+      const events = await call(mcp, "read_events", { session, limit: 1000 })
+      const published = events.structured?.result.events.flatMap(
+        ({ event }: { event: { _tag: string; outputs?: unknown } }) =>
+          event._tag === "OutputsPublished" ? [event.outputs] : [],
+      )
+      expect(published).toEqual([kept, kept])
+      const seen = [again, outputs, events].map(({ text }) => text).join("\n")
+      for (const secret of [SECRET_OUTPUT, SECRET_RERUN]) expect(seen).not.toContain(secret)
+      expect(seen).not.toContain("bye")
     })
   })
 
