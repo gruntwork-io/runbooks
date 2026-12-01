@@ -263,6 +263,19 @@ test.describe("embedded pages", () => {
     })
   })
 
+  test("a webview is a flex box, by the <style> Electron puts in its shadow root, which the window's policy allows by its hash", async ({
+    launch,
+  }) => {
+    const { page } = await launch()
+    // No src, so no guest: the element alone, which no class of the app's styles.
+    await addWebview(page, {})
+    const webview = page.locator("body > webview")
+    await expect(webview).toHaveCSS("display", "flex")
+    expect(
+      await webview.evaluate((element) => element.shadowRoot?.querySelector("style")?.textContent),
+    ).toBe(":host { display: flex; }")
+  })
+
   test("a page in the assets folder loads in the local partition with its stylesheet and script; the window's session serves it as bytes", async ({
     launch,
   }, testInfo) => {

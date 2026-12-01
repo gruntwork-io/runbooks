@@ -3,7 +3,8 @@
  * (packages/ui), and the runbook prose's github-markdown.css, as the old app
  * has them (web/src/css), with the walk's classes styled here. Vite builds
  * this into a stylesheet the page links, which the CSP's style-src 'self'
- * allows; it allows no inline style.
+ * allows; it allows no inline style but the one Electron's <webview> puts in
+ * its shadow root (WEBVIEW_STYLE, packages/app-main/src/contentSecurityPolicy.ts).
  */
 @import "tailwindcss" source("./");
 @import "../../ui/src/theme.css";
