@@ -2301,7 +2301,7 @@ describe("signing in", () => {
               expect(yield* rb.act("git", choose("not a host"))).toEqual({
                 _tag: "NotOffered",
                 field: "id",
-                value: "not a host",
+                value: null,
                 offered: ["github.com", "gitlab.com"],
                 message,
               })
@@ -2356,7 +2356,7 @@ describe("signing in", () => {
               expect(yield* rb.act("git", choose("git.example.com"))).toEqual({
                 _tag: "NotOffered",
                 field: "id",
-                value: "git.example.com",
+                value: null,
                 offered: ["github.com", "gitlab.com"],
                 message: `The provider answered with ${answer.length} targets for it, not one.`,
               })
@@ -2386,9 +2386,17 @@ describe("signing in", () => {
           expect(yield* rb.act("git", choose(over))).toEqual({
             _tag: "NotOffered",
             field: "id",
-            value: over,
+            value: null,
             offered: ["github.com", "gitlab.com"],
             message: `What is typed for Host is at most ${MAX_TYPED_TARGET} characters.`,
+          })
+          // Half of an astral character: no UTF-8 encodes it, so the plugin would get U+FFFD.
+          expect(yield* rb.act("git", choose("git.example.com\uD83D"))).toEqual({
+            _tag: "NotOffered",
+            field: "id",
+            value: null,
+            offered: ["github.com", "gitlab.com"],
+            message: "What is typed for Host holds a broken character: type it again.",
           })
           expect(yield* rb.act("git", choose(astral))).toEqual({ _tag: "Accepted" })
           yield* rb.until("git", "Ready")
@@ -2423,7 +2431,7 @@ describe("signing in", () => {
             expect(yield* Fiber.join(acting)).toEqual({
               _tag: "NotOffered",
               field: "id",
-              value: "git.example.com",
+              value: null,
               offered: ["github.com", "gitlab.com"],
               message: "The credential provider did not answer.",
             })
@@ -2459,16 +2467,20 @@ describe("signing in", () => {
         })
       const role = (id: string) => ({ _tag: "ChooseTarget", level: "role", id }) as const
 
-      it("changes to the one target the provider names for an id the level does not list", async () => {
+      it("changes to the one target the provider names for an id the level does not list, by the provider's id", async () => {
         await withCloud(
           '<CloudLogin id="cloud" account="111" />',
-          { cloud: typedCloud((typed) => Effect.succeed([{ id: typed, name: typed }])) },
+          {
+            cloud: typedCloud((typed) =>
+              Effect.succeed([{ id: `roles/${typed.toLowerCase()}`, name: `${typed} role` }]),
+            ),
+          },
           (rb) =>
             Effect.gen(function* () {
               yield* rb.until("cloud", "Ready")
               expect(yield* rb.act("cloud", role("Custom"))).toEqual({ _tag: "Accepted" })
               expect(yield* rb.until("cloud", "Ready")).toMatchObject({
-                identity: who("111", "Custom"),
+                identity: who("111", "roles/custom"),
               })
               expect(yield* rb.act("cloud", role("ReadOnly"))).toEqual({ _tag: "Accepted" })
               expect(yield* rb.until("cloud", "Ready")).toMatchObject({
@@ -2483,9 +2495,107 @@ describe("signing in", () => {
           ["role", Option.some("111"), Option.none()],
         ])
         expect(argsOf("cloud", "select")).toEqual([
-          [{ account: "111", role: "Custom" }],
+          [{ account: "111", role: "roles/custom" }],
           [{ account: "111", role: "ReadOnly" }],
         ])
+      })
+
+      it("refuses an id of more code points than the wire takes, or with a lone surrogate, before anything is asked", async () => {
+        await withCloud(
+          '<CloudLogin id="cloud" account="111" />',
+          { cloud: typedCloud((typed) => Effect.succeed([{ id: typed, name: typed }])) },
+          (rb) =>
+            Effect.gen(function* () {
+              yield* rb.until("cloud", "Ready")
+              expect(yield* rb.act("cloud", role("a".repeat(MAX_TYPED_TARGET + 1)))).toEqual({
+                _tag: "NotOffered",
+                field: "id",
+                value: null,
+                offered: [],
+                message: `What is typed for Role is at most ${MAX_TYPED_TARGET} characters.`,
+              })
+              expect(yield* rb.act("cloud", role("Custom\uDC00"))).toEqual({
+                _tag: "NotOffered",
+                field: "id",
+                value: null,
+                offered: [],
+                message: "What is typed for Role holds a broken character: type it again.",
+              })
+              expect((yield* rb.view("cloud")).credential?._tag).toBe("Ready")
+            }),
+        )
+        expect(callsOf("cloud").filter((method) => method === "targets")).toEqual([])
+      })
+
+      it("gives up on a provider that does not list the level, as on any call, and refuses the id, staying Ready", async () => {
+        const asked = Effect.runSync(Deferred.make<void>())
+        let answered: ActResult | undefined
+        await withCloud(
+          '<CloudLogin id="cloud" account="111" />',
+          {
+            cloud: typedCloud(() => Effect.succeed(ROLES), {
+              targets: () => Effect.andThen(Deferred.succeed(asked, undefined), Effect.never),
+            }),
+          },
+          (rb) =>
+            Effect.gen(function* () {
+              yield* rb.until("cloud", "Ready")
+              const acting = yield* Effect.forkChild(
+                Effect.tap(rb.act("cloud", role("Custom")), (result) =>
+                  Effect.sync(() => (answered = result)),
+                ),
+              )
+              yield* Deferred.await(asked)
+              yield* TestClock.adjust(PROVIDER_CALL_TIMEOUT_MILLIS - 1)
+              expect(answered).toBeUndefined()
+              yield* TestClock.adjust(1)
+              expect(yield* Fiber.join(acting)).toEqual({
+                _tag: "NotOffered",
+                field: "id",
+                value: null,
+                offered: [],
+                message: "The credential provider did not answer.",
+              })
+              expect((yield* rb.view("cloud")).credential?._tag).toBe("Ready")
+            }),
+          { testClock: true },
+        )
+        expect(argsOf("cloud", "select")).toEqual([])
+      })
+
+      it("leaves a run that reads the block's values while an id is refused to get them", async () => {
+        const reading = Effect.runSync(Deferred.make<void>())
+        const give = Effect.runSync(Deferred.make<void>())
+        let envs = 0
+        await withCloud(
+          runbookOf('<CloudLogin id="cloud" account="111" />', DEPLOY),
+          {
+            cloud: typedCloud(
+              () => Effect.fail(credentialError("invalidParams", "No role Nope.")),
+              {
+                // The first is the sign-in's; the run's waits until the id is refused.
+                env: Effect.suspend(() =>
+                  envs++ === 0
+                    ? Effect.succeed(cloudEnv("tok-SECRET"))
+                    : Effect.andThen(
+                        Deferred.succeed(reading, undefined),
+                        Effect.as(Deferred.await(give), cloudEnv("tok-SECRET")),
+                      ),
+                ),
+              },
+            ),
+          },
+          (rb) =>
+            Effect.gen(function* () {
+              yield* rb.until("cloud", "Ready")
+              const running = yield* Effect.forkChild(rb.run("deploy"))
+              yield* Deferred.await(reading)
+              expect(yield* rb.act("cloud", role("Nope"))).toMatchObject({ _tag: "NotOffered" })
+              yield* Deferred.succeed(give, undefined)
+              expect(yield* Fiber.join(running)).toEqual(done)
+              expect(rb.envOf("deploy")).toMatchObject({ CLOUD_TOKEN: "tok-SECRET" })
+            }),
+        )
       })
 
       it.each([
@@ -2516,7 +2626,7 @@ describe("signing in", () => {
                 expect(yield* rb.act("cloud", role("Nope"))).toEqual({
                   _tag: "NotOffered",
                   field: "id",
-                  value: "Nope",
+                  value: null,
                   offered,
                   message,
                 })
@@ -2545,21 +2655,56 @@ describe("signing in", () => {
           },
         ],
       ] as const)(
-        "leaves a defect in %s a defect: the id is not answered as refused, and nothing is selected",
+        "leaves a defect in %s a defect: the id is not answered as refused, nothing is selected, and the block is Expired on time",
         async (_, { check, ...script }) => {
           await withCloud(
             '<CloudLogin id="cloud" account="111" />',
-            { cloud: typedCloud(check, script) },
+            { cloud: typedCloud(check, { ...script, env: expiring(60) }) },
             (rb) =>
               Effect.gen(function* () {
                 yield* rb.until("cloud", "Ready")
                 const acted = yield* Effect.exit(rb.act("cloud", role("Nope")))
                 expect(Exit.isFailure(acted) && Cause.hasDies(acted.cause)).toBe(true)
+                yield* TestClock.adjust(55 * MINUTE - 1)
+                expect((yield* rb.view("cloud")).credential?._tag).toBe("Ready")
+                yield* TestClock.adjust(1)
+                yield* rb.until("cloud", "Expired")
               }),
+            { testClock: true },
           )
           expect(argsOf("cloud", "select")).toEqual([])
+          expect(movesOf("cloud")).toEqual(["Detecting", "Ready", "Expired"])
         },
       )
+
+      it("is Expired on time after an action interrupted while the provider checks an id", async () => {
+        const asked = Effect.runSync(Deferred.make<void>())
+        await withCloud(
+          '<CloudLogin id="cloud" account="111" />',
+          {
+            cloud: typedCloud(
+              () => Effect.andThen(Deferred.succeed(asked, undefined), Effect.never),
+              {
+                env: expiring(60),
+              },
+            ),
+          },
+          (rb) =>
+            Effect.gen(function* () {
+              yield* rb.until("cloud", "Ready")
+              const acting = yield* Effect.forkChild(rb.act("cloud", role("Custom")))
+              yield* Deferred.await(asked)
+              yield* Fiber.interrupt(acting)
+              yield* TestClock.adjust(55 * MINUTE - 1)
+              expect((yield* rb.view("cloud")).credential?._tag).toBe("Ready")
+              yield* TestClock.adjust(1)
+              yield* rb.until("cloud", "Expired")
+            }),
+          { testClock: true },
+        )
+        expect(argsOf("cloud", "select")).toEqual([])
+        expect(movesOf("cloud")).toEqual(["Detecting", "Ready", "Expired"])
+      })
     })
 
     // While its provider answers, the block it reads an output of moves, and it starts over.
@@ -4425,6 +4570,31 @@ describe("an agent's credential action awaiting approval", () => {
     ])
     expect(callsOf("cloud")).not.toContain("signOut")
     expect(argsOf("cloud", "select")).toEqual([[{ account: "111", role: "Admin" }]])
+  })
+
+  it("refuses a target chosen after sign-in that the level does not offer, or another level, before asking", async () => {
+    await withCloud(
+      '<CloudLogin id="cloud" account="111" />',
+      { cloud: selecting(CLOUD_INFO, roleNotChosen) },
+      (rb) =>
+        Effect.gen(function* () {
+          expect(yield* rb.until("cloud", "ChoosingTarget")).toHaveProperty("identity")
+          expect(
+            yield* asAgent(rb.act("cloud", { _tag: "ChooseTarget", level: "role", id: "Nope" })),
+          ).toEqual({
+            _tag: "NotOffered",
+            field: "id",
+            value: "Nope",
+            offered: ["Admin", "ReadOnly"],
+          })
+          expect(
+            yield* asAgent(rb.act("cloud", { _tag: "ChooseTarget", level: "account", id: "222" })),
+          ).toEqual({ _tag: "NotOffered", field: "level", value: "account", offered: ["role"] })
+        }),
+      AGENTS,
+    )
+    expect(approvals()).toEqual([])
+    expect(argsOf("cloud", "select")).toEqual([])
   })
 
   it.each([

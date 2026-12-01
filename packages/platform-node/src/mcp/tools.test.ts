@@ -470,7 +470,7 @@ describe("the MCP tools", () => {
         result: {
           _tag: "NotOffered",
           field: "id",
-          value: "not a host",
+          value: null,
           offered: ["github.com"],
           message: NOT_A_HOST,
         },

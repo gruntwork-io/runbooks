@@ -47,6 +47,7 @@ import {
   type CredentialEnv,
   type CredentialProvider,
   CredentialProviders,
+  MAX_TYPED_TARGET,
   type ProviderConfig,
   type ProviderInfo,
   type ResolvedSource,
@@ -893,6 +894,71 @@ export function credentialProviderContract(name: string, given: CredentialSubjec
       )
       expect(kinds.env).toBe("notSignedIn")
       expect(kinds.levels).toEqual(Array(kinds.count).fill(["notSignedIn", "notSignedIn"]))
+    })
+
+    it("answers what is typed at a level before sign-in that takes it with the one target it names, or invalidParams, under each parent, and its placeholder with one", async () => {
+      const answers = await withProvider("offline", (provider) =>
+        Effect.gen(function* () {
+          const info = yield* provider.describe
+          /** The parents of the level at `index`: the targets the level before it lists, under each of its own. */
+          const parentsAt = (
+            index: number,
+          ): Effect.Effect<ReadonlyArray<Option.Option<string>>> => {
+            const above = info.levels[index - 1]
+            if (above === undefined) return Effect.succeed([Option.none()])
+            return Effect.flatMap(parentsAt(index - 1), (parents) =>
+              Effect.map(
+                Effect.forEach(parents, (parent) =>
+                  Effect.orElseSucceed(
+                    provider.targets(above.name, parent, Option.none()),
+                    () => [],
+                  ),
+                ),
+                (listed) => listed.flat().map((target) => Option.some(target.id)),
+              ),
+            )
+          }
+          const answered = (level: string, parent: Option.Option<string>, typed: string) =>
+            Effect.map(
+              Effect.result(provider.targets(level, parent, Option.some(typed))),
+              (result) =>
+                Result.isSuccess(result)
+                  ? `${result.success.length} targets`
+                  : result.failure.kind === "invalidParams"
+                    ? "invalidParams"
+                    : `failed ${result.failure.kind}`,
+            )
+          const typedLevels = info.levels.flatMap((level, index) =>
+            level.chosen === "beforeSignIn" && level.typed !== undefined
+              ? [{ level, index, typed: level.typed }]
+              : [],
+          )
+          return yield* Effect.forEach(typedLevels, ({ level, index, typed }) =>
+            Effect.gen(function* () {
+              const parents = yield* parentsAt(index)
+              const texts = ["", "not a target, typed", "x".repeat(MAX_TYPED_TARGET)]
+              const each = yield* Effect.forEach(parents, (parent) =>
+                Effect.forEach(texts, (text) => answered(level.name, parent, text)),
+              )
+              const placeholder =
+                typed.placeholder === undefined
+                  ? []
+                  : yield* Effect.forEach(parents, (parent) =>
+                      answered(level.name, parent, typed.placeholder ?? ""),
+                    )
+              return { level: level.name, parents: parents.length, each: each.flat(), placeholder }
+            }),
+          )
+        }),
+      )
+      for (const { level, parents, each, placeholder } of answers) {
+        expect([level, parents > 0]).toEqual([level, true])
+        expect([
+          level,
+          each.filter((answer) => answer !== "1 targets" && answer !== "invalidParams"),
+        ]).toEqual([level, []])
+        expect([level, placeholder.filter((answer) => answer !== "1 targets")]).toEqual([level, []])
+      }
     })
 
     it("refuses a method, field, pin level or requirement kind it does not have with invalidParams", async () => {
