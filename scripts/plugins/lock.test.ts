@@ -17,7 +17,7 @@ import { tmpdir } from "node:os"
 import path from "node:path"
 import { Effect } from "effect"
 import { readPluginsLock } from "@runbooks/platform-node/layers/PluginsLock"
-import { type Context, EXIT, LIMITS, main } from "./lock.ts"
+import { type Context, EXIT, LIMITS, get, main } from "./lock.ts"
 
 /** No test waits between tries, except the one about the wait. */
 const TEST_LIMITS = { ...LIMITS, retryMillis: 0 }
@@ -138,6 +138,11 @@ const cutOff =
     // Long enough for what was sent to arrive first.
     setTimeout(() => response.destroy(), 100)
   }
+/** Sends the headers of an answer, then nothing more until the connection closes. */
+const stalled: Answer = (response) => {
+  response.writeHead(200, { "content-length": "100" })
+  response.flushHeaders()
+}
 
 /**
  * A release host that gives each request the next of `answers`, and records when each came.
@@ -394,16 +399,43 @@ describe("asking the release host again", () => {
   })
 
   it("waits twice as long before each next try", async () => {
-    const retryMillis = 25
+    const retryMillis = 100
     const host = await releaseHost([status(618), status(618), status(618), served(AWS)])
     const limits = { ...TEST_LIMITS, retryMillis }
     expect(await run(["fetch"], { releases: host.releases, limits })).toBe(EXIT.ok)
     const gaps = host.arrivals.slice(1).map((at, i) => at - (host.arrivals[i] ?? at))
     expect(gaps).toHaveLength(3)
-    // At least 25, 50 and 100 ms; a timer can fire up to a millisecond early.
+    // At least 100, 200 and 400 ms; a timer can fire up to a millisecond early.
     for (const [i, gap] of gaps.entries()) {
       expect(gap).toBeGreaterThanOrEqual(retryMillis * 2 ** i - 1)
     }
+    // And not twice that: together under half again the 700 ms of waits.
+    expect(gaps.reduce((sum, gap) => sum + gap, 0)).toBeLessThan(1.5 * 7 * retryMillis)
+  })
+
+  it("gives each try its own timeout, and fails after 4 tries when every answer stalls", async () => {
+    const requestMillis = 200
+    const host = await releaseHost([stalled, stalled, stalled, stalled, served(AWS)])
+    const limits = { ...TEST_LIMITS, requestMillis }
+    expect(await run(["fetch"], { releases: host.releases, limits })).toBe(EXIT.mismatch)
+    expect(stderr()).toContain(`${ASSET}: download from ${assetUrl(host.origin)} failed: `)
+    expect(stderr()).toContain(", after 4 tries")
+    // The reason's own full stop ("The operation timed out.") goes before the count.
+    expect(stderr()).not.toContain("., after")
+    expect(host.arrivals).toHaveLength(4)
+    const gaps = host.arrivals.slice(1).map((at, i) => at - (host.arrivals[i] ?? at))
+    for (const gap of gaps) expect(gap).toBeGreaterThanOrEqual(requestMillis - 1)
+    // About 800 ms; a timeout far longer than requestMillis fails here, not by hanging.
+  }, 3000)
+
+  it("does not ask again once a chunk went to `take`, even when `take` fails on it", async () => {
+    const host = await releaseHost([served(AWS), served(AWS)])
+    const url = assetUrl(host.origin)
+    const failed = await get(url, 1024, TEST_LIMITS, () => {
+      throw new Error("no space left on device")
+    })
+    expect(failed).toBe(`download from ${url} failed: no space left on device`)
+    expect(host.arrivals).toHaveLength(1)
   })
 
   it("does not ask again once part of the file has arrived, and moves nothing in", async () => {

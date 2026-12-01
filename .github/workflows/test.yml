@@ -116,6 +116,9 @@ jobs:
     needs: stack-tip
     if: needs.stack-tip.outputs.run == 'true'
     runs-on: ubuntu-latest
+    # check-plugin-schemas and check-plugin-pins each read a release's SHA256SUMS,
+    # with 4 tries of 5 minutes on a stalling host. The job takes under 2 minutes.
+    timeout-minutes: 15
     steps:
       - name: Checkout code
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -148,6 +151,8 @@ jobs:
     needs: stack-tip
     if: needs.stack-tip.outputs.run == 'true'
     runs-on: ubuntu-latest
+    # fetch-boilerplate's curls have no time limit. The job takes 4 to 12 minutes.
+    timeout-minutes: 25
     steps:
       - name: Checkout code
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -193,6 +198,9 @@ jobs:
     needs: stack-tip
     if: needs.stack-tip.outputs.run == 'true'
     runs-on: ubuntu-latest
+    # fetch-plugins gives each of a binary's 4 tries 5 minutes, so a stalling
+    # release host could hold the job an hour. It takes under half a minute.
+    timeout-minutes: 15
     steps:
       - name: Checkout code
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -214,6 +222,9 @@ jobs:
     needs: stack-tip
     if: needs.stack-tip.outputs.run == 'true'
     runs-on: ubuntu-latest
+    # fetch-boilerplate's curls and Electron's installer have no time limit.
+    # The job takes 5 to 18 minutes.
+    timeout-minutes: 40
     steps:
       - name: Checkout code
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -233,14 +244,16 @@ jobs:
           rm -rf node_modules/electron/dist node_modules/electron/path.txt
           # install.js asks GitHub's release CDN once, and the CDN answers with an
           # error at times (618), so ask again until the zip is cached: up to 3
-          # more times, 1, 2 then 4 seconds apart, as _electron-binary does.
+          # more times, 1, 2 then 4 seconds apart, as _electron-binary does. Only
+          # the installed version's zip counts: a cached zip of another one is stale.
+          version="$(jq -r .version node_modules/electron/package.json)"
           for wait in 1 2 4 0; do
             node node_modules/electron/install.js || true
-            if ls "$HOME"/.cache/electron/*/electron-*-linux-x64.zip >/dev/null 2>&1; then break; fi
-            if [ "$wait" = 0 ]; then echo "The Electron download failed 4 times." >&2; exit 1; fi
+            if ls "$HOME"/.cache/electron/*/"electron-v$version-linux-x64.zip" >/dev/null 2>&1; then break; fi
+            if [ "$wait" = 0 ]; then echo "The Electron download failed 4 times, or node is missing." >&2; exit 1; fi
             sleep "$wait"
           done
-          zip="$(ls -1 "$HOME"/.cache/electron/*/electron-*-linux-x64.zip | head -n1)"
+          zip="$(ls -1 "$HOME"/.cache/electron/*/"electron-v$version-linux-x64.zip" | head -n1)"
           rm -rf node_modules/electron/dist
           mkdir -p node_modules/electron/dist
           unzip -q "$zip" -d node_modules/electron/dist
