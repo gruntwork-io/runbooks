@@ -313,6 +313,11 @@ jobs:
           retention-days: 30
           if-no-files-found: ignore
 
+  # The rebuilt `runbooks test` over every fixture in testdata/, through the
+  # baseline gate's fixture runner (baseline/gate/fixtures.ts): it applies the
+  # behaviour-change patches to a copy of testdata/ and runs packages/cli from
+  # source with this job's environment, so the test credentials reach the
+  # runbooks. The sign-in blocks run the real plugin binaries.
   test-runbooks:
     name: Runbook Tests
     needs: stack-tip
@@ -330,8 +335,10 @@ jobs:
       - name: Install dependencies
         run: bun install --frozen-lockfile
 
-      - name: Compile test CLI
-        run: just compile-test-cli
+      - name: Fetch the boilerplate CLI and the plugin binaries
+        run: |
+          just fetch-boilerplate
+          just fetch-plugins
 
       - name: Configure AWS credentials via OIDC
         uses: aws-actions/configure-aws-credentials@e1253824e5c10ff9df46874f81ed3ec929e19cfd # v6.3.0
@@ -354,7 +361,7 @@ jobs:
       - name: Run runbook tests
         env:
           RUNBOOKS_GITHUB_TOKEN: ${{ secrets.RUNBOOKS_GITHUB_TOKEN }}
-        run: resources/bin/runbooks-test test testdata/...
+        run: bun baseline/gate/fixtures.ts
 
   test-runbooks-app-token:
     name: Runbook Tests (GitHub App Token)
@@ -372,16 +379,19 @@ jobs:
       - name: Install dependencies
         run: bun install --frozen-lockfile
 
-      - name: Compile test CLI
-        run: just compile-test-cli
+      - name: Fetch the boilerplate CLI and the plugin binaries
+        run: |
+          just fetch-boilerplate
+          just fetch-plugins
 
       - name: Run GitHub auth flows with installation token
         env:
-          # No RUNBOOKS_GITHUB_TOKEN: force the executor's fallback chain
-          # (RUNBOOKS_GITHUB_TOKEN -> GITHUB_TOKEN -> GH_TOKEN) to land on the
-          # ghs_ installation token, exercising validateInstallationToken.
+          # No RUNBOOKS_GITHUB_TOKEN: the GitHub sign-in's sources
+          # (RUNBOOKS_GITHUB_TOKEN -> GITHUB_TOKEN -> GH_TOKEN) land on the
+          # job's ghs_ installation token, which verify-auth.sh checks against
+          # GitHub's installation endpoint, as validateInstallationToken does.
           GITHUB_TOKEN: ${{ github.token }}
-        run: resources/bin/runbooks-test test testdata/feature-demos/github-auth/...
+        run: bun baseline/gate/fixtures.ts testdata/feature-demos/github-auth
 
   test-docs:
     name: Documentation Tests
