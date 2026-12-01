@@ -230,6 +230,11 @@ describe("the custom CA setting", () => {
             // As main gives it.
             customCa: trust.changes,
             fakeCredentials: false,
+            plugins: {
+              binDir: "/app/resources/bin",
+              lockFile: "/app/resources/plugins.lock",
+              whenMissing: "Reinstall.",
+            },
             sessionCipher: testSessionCipher({ key: 1 }),
           }),
         ),

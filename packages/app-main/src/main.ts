@@ -33,9 +33,10 @@
  * It hosts the engine (`engine.ts`), which keeps its files in the user data
  * folder, and reads the process's environment once, here, for its runs.
  * The engine encrypts what it saves of a session with Electron's
- * safeStorage (`sessionCipher.ts`). Unpackaged, with
- * RUNBOOKS_FAKE_CREDENTIALS=1, its credential blocks sign in against the
- * fake providers (`fakeCredentialsOn`); with
+ * safeStorage (`sessionCipher.ts`). Its credential blocks sign in through
+ * the vendored plugins (`appPlugins`). Unpackaged, with
+ * RUNBOOKS_FAKE_CREDENTIALS=1, they sign in against the fake providers
+ * instead (`fakeCredentialsOn`); with
  * RUNBOOKS_TEST_INSECURE_SESSION_KEY=1, where Linux has no secret service,
  * it saves sessions with Chromium's hardcoded key (`insecureSessionKeyOn`).
  * The engine serves the window's page over IPC (`ipcServer.ts`), and only
@@ -140,6 +141,7 @@ import { startUpdater } from "./system/updater.ts"
 import { appBoilerplate } from "./vendoredBoilerplate.ts"
 import { appTrash, testTrashFolderOn } from "./sessions/trash.ts"
 import { desktopFolders } from "./sessions/launchFolder.ts"
+import { appPlugins } from "./vendoredPlugins.ts"
 
 /** The repository's version, set by the build (electron.vite.app.config.ts). */
 declare const __RUNBOOKS_VERSION__: string
@@ -155,12 +157,14 @@ const PRELOAD = path.join(import.meta.dirname, "../preload/index.cjs")
 /** The preload of a guest that shows a page in a runbook's assets/: the relay (`embedPreload.ts`). */
 const EMBED_PRELOAD = path.join(import.meta.dirname, "../preload/embed.cjs")
 
-/**
- * The vendored boilerplate: beside app.asar in a packaged app, else the
- * repository's resources/. The WASM's worker is built beside main.
- */
+/** What the app vendors: beside app.asar in a packaged app, else the repository's resources/. */
+const RESOURCES = app.isPackaged
+  ? process.resourcesPath
+  : path.join(import.meta.dirname, "../../resources")
+
+/** The vendored boilerplate. The WASM's worker is built beside main. */
 const BOILERPLATE = appBoilerplate(
-  app.isPackaged ? process.resourcesPath : path.join(import.meta.dirname, "../../resources"),
+  RESOURCES,
   process.platform,
   app.isPackaged,
   path.join(import.meta.dirname, "wasmWorker.js"),
@@ -498,6 +502,7 @@ if (firstInstance)
                   // What the Custom CA Certificate dialog shows: what main trusts.
                   customCa: trust.changes,
                   fakeCredentials,
+                  plugins: appPlugins(RESOURCES, app.isPackaged),
                   boilerplate: BOILERPLATE.cli,
                   boilerplateWasm: BOILERPLATE.wasm,
                   sessionCipher: safeStorageCipher(safeStorage, {

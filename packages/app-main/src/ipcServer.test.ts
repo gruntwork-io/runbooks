@@ -148,6 +148,11 @@ const withServer = <A>(use: (seen: Seen) => Effect.Effect<A, unknown, Scope.Scop
               legacySettings: path.join(folder, "user data"),
               appVersion: "0.31.0",
               fakeCredentials: false,
+              plugins: {
+                binDir: "/app/resources/bin",
+                lockFile: "/app/resources/plugins.lock",
+                whenMissing: "Reinstall.",
+              },
               sessionCipher: testSessionCipher(),
               processEnvironment: { PATH: process.env["PATH"] ?? "/usr/bin:/bin" },
             }),
@@ -602,6 +607,11 @@ const launchEngine = (launchRunbook?: Layer.Layer<Rpc.Handler<"LaunchRunbook">>)
       legacySettings: path.join(folder, "user data"),
       appVersion: "0.31.0",
       fakeCredentials: false,
+      plugins: {
+        binDir: "/app/resources/bin",
+        lockFile: "/app/resources/plugins.lock",
+        whenMissing: "Reinstall.",
+      },
       sessionCipher: testSessionCipher(),
       processEnvironment: { PATH: process.env["PATH"] ?? "/usr/bin:/bin" },
     }),

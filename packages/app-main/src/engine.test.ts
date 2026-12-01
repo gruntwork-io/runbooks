@@ -22,6 +22,8 @@ import { makeInProcessClient } from "@runbooks/core/inProcess"
 import type { EngineClient, SessionId } from "@runbooks/core/protocol"
 import { MAX_SESSION_AGE_MILLIS } from "@runbooks/core/sessionStore"
 import { testSessionCipher } from "@runbooks/core/test-utils/TestSessionCipher"
+import { Platform } from "@runbooks/core/plugin/transport"
+import { binaryName } from "@runbooks/platform-node/layers/NodePluginProcess"
 import { appEngine, fakeCredentialsOn } from "./engine.ts"
 import { appTrash } from "./sessions/trash.ts"
 
@@ -85,6 +87,10 @@ interface ClientOptions {
 const missingBoilerplate = () => path.join(folder, "no-boilerplate", "boilerplate")
 /** The boilerplate WASM each engine here is given: a folder in the test's folder, not there. */
 const missingWasm = () => path.join(folder, "no-boilerplate", "wasm")
+/** The plugin binaries each engine here is given: an empty folder of the test's, unless a test puts one there. */
+const pluginBin = () => path.join(folder, "plugin-bin")
+/** What the engine is told the person does about a plugin binary that is missing or not the pinned one. */
+const PLUGINS_MISSING = "Reinstall the test app's plugins."
 
 /** Runs `use` with a client of an app engine on the user data folder, which closes once it is done. */
 const withClient = <A>(
@@ -113,6 +119,8 @@ const withClient = <A>(
         appVersion: "0.31.0",
         processEnvironment: { PATH: process.env["PATH"] ?? "/usr/bin:/bin", ...env },
         fakeCredentials,
+        // The checked-in lock: the pins a packaged app ships with.
+        plugins: { binDir: pluginBin(), lockFile: LOCK, whenMissing: PLUGINS_MISSING },
         sessionCipher: testSessionCipher({ key: cipherKey }),
         ...(trash !== undefined && {
           trash: appTrash(() => Promise.reject(new Error("Not the test's trash.")), trash),
@@ -132,6 +140,12 @@ const withClient = <A>(
 
 /** AwsAuth's testdata: `aws` looks in the environment for the fake's secret key. */
 const AWS_FIXTURE = path.resolve(import.meta.dirname, "../../../blocks/aws-auth/testdata/detect")
+/** The plugins' lock, as a packaged app ships it beside its bin folder. */
+const LOCK = path.resolve(import.meta.dirname, "../../../resources/plugins.lock")
+/** This host's platform, as the lock names it. */
+const PLATFORM = Schema.decodeUnknownSync(Platform)(
+  `${process.platform === "win32" ? "windows" : process.platform}-${process.arch === "x64" ? "amd64" : process.arch}`,
+)
 
 /**
  * A proxy on 127.0.0.1 that notes the first line of each request it is sent
@@ -241,7 +255,7 @@ describe("the app's engine", () => {
     expect(fakeCredentialsOn(false, { RUNBOOKS_FAKE_CREDENTIALS: "true" })).toBe(false)
   })
 
-  it("finds the fake's login for a credential block in dev mode, and opens no provider otherwise", async () => {
+  it("finds the fake's login for a credential block in dev mode, and otherwise signs it in through its plugin", async () => {
     const stateOf = (fakeCredentials: boolean) =>
       withClient(
         (client) =>
@@ -262,11 +276,24 @@ describe("the app's engine", () => {
         { env: { AWS_SECRET_ACCESS_KEY: "fake-aws-secret-0001" }, fakeCredentials },
       )
     expect(await stateOf(true)).toMatchObject({ _tag: "Found", source: "env" })
+    // Out of dev mode the transport owner runs the aws plugin from the bin folder, pinned by
+    // the lock: with no binary there, the block says which file and what to do.
+    const binary = path.join(pluginBin(), binaryName("credential", "aws", PLATFORM))
+    mkdirSync(pluginBin())
     expect(await stateOf(false)).toMatchObject({
       _tag: "Unavailable",
       error: {
         kind: "providerFailed",
-        message: "The app does not run credential providers yet, so aws cannot sign in.",
+        message: `The aws credential plugin is not installed for ${PLATFORM} at "${binary}". ${PLUGINS_MISSING}`,
+      },
+    })
+    // One there that is not the pinned binary does not start.
+    writeFileSync(binary, "#!/bin/sh\nexit 0\n", { mode: 0o755 })
+    expect(await stateOf(false)).toMatchObject({
+      _tag: "Unavailable",
+      error: {
+        kind: "providerFailed",
+        message: `The aws credential plugin's binary "${binary}" is not the one this app pins, so it did not start. ${PLUGINS_MISSING}`,
       },
     })
   })
