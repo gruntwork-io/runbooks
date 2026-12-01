@@ -22,7 +22,7 @@ import {
 } from "@playwright/test"
 import { MOCK_KEYCHAIN } from "../electron/e2e/launch.ts"
 import { readFromMain, runInMain } from "../electron/e2e/main-process.ts"
-import { APP_PAGES, type LoggedError, verdictOf } from "./console-errors.ts"
+import { APP_PAGES, type LoggedError, ofTheApp, verdictOf } from "./console-errors.ts"
 
 export { expect }
 
@@ -44,6 +44,11 @@ export interface Launched {
    * loads, before `app.whenReady()`.
    */
   readonly output: () => string
+  /**
+   * The errors this app's page has logged so far, as the teardown's check
+   * counts them (`consoleErrors`), in the order Playwright heard them.
+   */
+  readonly errors: () => ReadonlyArray<LoggedError>
 }
 
 /**
@@ -142,10 +147,15 @@ export const test = base.extend<{
       open.add(app)
       app.on("close", () => open.delete(app))
       // Heard from before the start, so the window's first page load is too.
+      const heard: LoggedError[] = []
+      const hear = (error: LoggedError) => {
+        heard.push(error)
+        logged.push(error)
+      }
       const context = app.context()
       context.on("console", (message) => {
         if (message.type() === "error")
-          logged.push({
+          hear({
             kind: "console",
             text: message.text(),
             url: message.location().url,
@@ -153,7 +163,7 @@ export const test = base.extend<{
           })
       })
       context.on("weberror", (error) => {
-        logged.push({
+        hear({
           kind: "uncaught",
           text: String(error.error()),
           url: error.location().url,
@@ -177,7 +187,7 @@ export const test = base.extend<{
       )
       const page = await app.firstWindow()
       await expect(page.getByRole("banner").locator(".app-title")).toHaveText("Runbooks")
-      return { app, page, output: () => output }
+      return { app, page, output: () => output, errors: () => ofTheApp(heard) }
     })
     // Read before the apps close: what a window logs as the teardown closes it is no test's.
     const verdict = verdictOf(logged, consoleErrors)

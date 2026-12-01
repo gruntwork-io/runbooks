@@ -27,15 +27,16 @@ export interface ConsoleVerdict {
   readonly unmatched: ReadonlyArray<RegExp>
 }
 
-/**
- * `logged` against `expected`, each pattern tried on an error's text. Only
- * what the app's own page logged counts (`APP_PAGES`).
- */
+/** What of `logged` the app's own page logged (`APP_PAGES`): the errors the check counts. */
+export const ofTheApp = (logged: ReadonlyArray<LoggedError>): ReadonlyArray<LoggedError> =>
+  logged.filter((error) => error.page.startsWith(APP_PAGES))
+
+/** `logged` against `expected`, each pattern tried on an error's text, of what the app's page logged. */
 export function verdictOf(
   logged: ReadonlyArray<LoggedError>,
   expected: ReadonlyArray<RegExp>,
 ): ConsoleVerdict {
-  const apps = logged.filter((error) => error.page.startsWith(APP_PAGES))
+  const apps = ofTheApp(logged)
   // `search` starts at 0 whatever a /g pattern's lastIndex is.
   const matches = (pattern: RegExp, error: LoggedError) => error.text.search(pattern) !== -1
   return {
