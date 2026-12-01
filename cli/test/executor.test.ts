@@ -2544,6 +2544,53 @@ describe("TestExecutor — git auth blocks", () => {
     expect(result.status).toBe("failed")
     expect(result.error).toContain('Unsupported provider "bitbucket"')
   })
+
+  const GIT_HOST_QUESTION = [
+    '<Inputs id="git-host">',
+    "```yaml",
+    "variables:",
+    "  - name: GitProvider",
+    "    type: string",
+    "```",
+    "</Inputs>",
+  ].join("\n")
+  const AUTH_FOR_CHOSEN_HOST = `${GIT_HOST_QUESTION}\n\n<GitAuth id="auth" inputsId="git-host" provider="{{ .inputs.GitProvider }}" />`
+
+  const runAuthForAnswer = (executor: TestExecutor, answer?: string) =>
+    executor.runTest({
+      name: "auth",
+      env: { ...NO_GITLAB_ENV, GITLAB_TOKEN: "fake-gitlab-token" },
+      ...(answer === undefined ? {} : { inputs: { "git-host.GitProvider": { literal: answer } } }),
+      steps: [
+        { block: "auth", expect: "success" },
+        { block: "report", expect: "success" },
+      ],
+    })
+
+  it("GitAuth takes its provider from an Inputs block", async () => {
+    const executor = await makeExecutor(AUTH_FOR_CHOSEN_HOST)
+
+    const result = runAuthForAnswer(executor, "gitlab")
+
+    expect(result.error).toBeUndefined()
+    expect(result.stepResults[1]?.outputs).toMatchObject({ gitlab_token: "fake-gitlab-token" })
+  })
+
+  it("fails a GitAuth block whose provider input is not a provider", async () => {
+    const executor = await makeExecutor(AUTH_FOR_CHOSEN_HOST)
+
+    const result = runAuthForAnswer(executor, "bitbucket")
+
+    expect(result.error).toContain('Unsupported provider "bitbucket"')
+  })
+
+  it("fails a GitAuth block whose provider input is unanswered", async () => {
+    const executor = await makeExecutor(AUTH_FOR_CHOSEN_HOST)
+
+    const result = runAuthForAnswer(executor)
+
+    expect(result.error).toContain("{{.inputs.GitProvider}} but that variable is not defined")
+  })
 })
 
 // ---------------------------------------------------------------------------
