@@ -7,7 +7,7 @@
  *   GitHub, as the app.
  * - Every other provider is the plugin of its name, from the vendored
  *   plugins (`vendoredPlugins`, `nodeCredentialProviders`), as in the app.
- * - With `fakeCredentials` (`fakeCredentialsOn`), they sign in against the
+ * - From source, asked for them (`fakeCredentialsOn`), they sign in against the
  *   fakes (`@runbooks/blocks/fakes`) instead, which run in memory and start
  *   no binary: for the tests whose runbooks sign in with the fakes' logins.
  */
@@ -31,6 +31,7 @@ import {
   type NodeCredentialProvidersConfig,
   type VendoredPlugins,
 } from "@runbooks/platform-node/layers/NodeCredentialProviders"
+import { isCompiled, type Runbooks } from "./runbooksBinary.ts"
 
 /** The variable that asks a `runbooks` run from source for the fake credential providers. */
 export const FAKE_CREDENTIALS = "RUNBOOKS_FAKE_CREDENTIALS"
@@ -42,21 +43,19 @@ export const FAKE_CREDENTIALS = "RUNBOOKS_FAKE_CREDENTIALS"
  * whatever its environment says.
  */
 export const fakeCredentialsOn = (
-  compiled: boolean,
+  runbooks: Runbooks,
   environment: Readonly<Record<string, string>>,
-): boolean => !compiled && environment[FAKE_CREDENTIALS] === "1"
-
-/** Whether `runbooks`, running as `execPath`, is compiled: Bun runs it from source otherwise. */
-export const isCompiled = (execPath: string): boolean => path.basename(execPath, ".exe") !== "bun"
+): boolean => !isCompiled(runbooks) && environment[FAKE_CREDENTIALS] === "1"
 
 /**
- * The vendored credential plugins for a `runbooks` running as `execPath`:
+ * The vendored credential plugins for `runbooks`:
  * a compiled one's beside it, with the lock beside its bin folder, as a
  * packaged app holds both; else `repository`'s resources/bin and
  * resources/plugins.lock (`just fetch-plugins`).
  */
-export function vendoredPlugins(execPath: string, repository: string): VendoredPlugins {
-  return isCompiled(execPath)
+export function vendoredPlugins(runbooks: Runbooks, repository: string): VendoredPlugins {
+  const { execPath } = runbooks
+  return isCompiled(runbooks)
     ? {
         binDir: path.dirname(execPath),
         lockFile: path.join(path.dirname(execPath), "..", "plugins.lock"),
@@ -70,8 +69,10 @@ export function vendoredPlugins(execPath: string, repository: string): VendoredP
 }
 
 export interface CliCredentialProvidersConfig extends NodeCredentialProvidersConfig {
-  /** Whether they are the fakes: `fakeCredentialsOn`. */
-  readonly fakeCredentials: boolean
+  /** This `runbooks`: a compiled one's are never the fakes (`fakeCredentialsOn`). */
+  readonly runbooks: Runbooks
+  /** Its environment: from source, RUNBOOKS_FAKE_CREDENTIALS=1 asks for the fakes. */
+  readonly environment: Readonly<Record<string, string>>
 }
 
 /** Each command's providers, as the module comment says. */
@@ -85,7 +86,7 @@ export const cliCredentialProviders = (
     FileSystem | GitHubClient | GitLabClient | ProcessSpawner | Environment
   >
 } => {
-  const others = config.fakeCredentials
+  const others = fakeCredentialsOn(config.runbooks, config.environment)
     ? fakeCredentialProviders(fakeScripts)
     : nodeCredentialProviders(config)
   return {

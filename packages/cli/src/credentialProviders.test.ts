@@ -17,9 +17,9 @@ import { ProcessEnvironmentLive } from "@runbooks/platform-node/layers/ProcessEn
 import {
   cliCredentialProviders,
   fakeCredentialsOn,
-  isCompiled,
   vendoredPlugins,
 } from "./credentialProviders.ts"
+import { isCompiled, type Runbooks } from "./runbooksBinary.ts"
 
 // What `runbooks test` and `runbooks mcp` sign an AwsAuth in with, over
 // the checked-in lock and a bin folder of the test's own, through the
@@ -33,6 +33,18 @@ const PLATFORM = Schema.decodeUnknownSync(Platform)(
 )
 const WHEN_MISSING = "Fetch the test's plugins."
 const ON = { RUNBOOKS_FAKE_CREDENTIALS: "1" }
+/** A compiled `runbooks`, as `bun build --compile` makes one: its modules are in Bun's embedded file system. */
+const COMPILED: Runbooks = { execPath: "/opt/runbooks/bin/runbooks", main: "/$bunfs/root/runbooks" }
+/** The same, with its executable named `bun`. */
+const COMPILED_AS_BUN: Runbooks = {
+  execPath: "/opt/runbooks/bin/bun",
+  main: "/$bunfs/root/runbooks",
+}
+/** `runbooks` from source: Bun runs main.ts. */
+const FROM_SOURCE: Runbooks = {
+  execPath: "/usr/local/bin/bun",
+  main: "/src/runbooks/packages/cli/src/main.ts",
+}
 
 let root = ""
 beforeEach(() => {
@@ -42,9 +54,11 @@ beforeEach(() => {
 afterEach(() => rmSync(root, { recursive: true, force: true }))
 
 /** Each command's providers, the fakes if `fakeCredentials`, over the test's empty bin folder. */
-const providersOf = (fakeCredentials: boolean) => {
+/** Each command's providers for `runbooks`, with RUNBOOKS_FAKE_CREDENTIALS=1 in its environment. */
+const providersOf = (runbooks: Runbooks) => {
   const { test, mcp } = cliCredentialProviders({
-    fakeCredentials,
+    runbooks,
+    environment: ON,
     plugins: { binDir: path.join(root, "bin"), lockFile: LOCK, whenMissing: WHEN_MISSING },
     runDir: path.join(root, "run"),
     caller: "runbooks/test",
@@ -86,31 +100,40 @@ const describeAws = (providers: Layer.Layer<CredentialProviders, never, FileSyst
 
 describe("the credential providers runbooks signs in with", () => {
   it("are the fakes only from source, when RUNBOOKS_FAKE_CREDENTIALS=1 asks", () => {
-    expect(fakeCredentialsOn(false, ON)).toBe(true)
-    expect(fakeCredentialsOn(true, ON)).toBe(false)
-    expect(fakeCredentialsOn(false, {})).toBe(false)
-    expect(fakeCredentialsOn(false, { RUNBOOKS_FAKE_CREDENTIALS: "true" })).toBe(false)
-    expect(isCompiled("/usr/local/bin/bun")).toBe(false)
-    expect(isCompiled("C:/bun/bun.exe")).toBe(false)
-    expect(isCompiled("/opt/runbooks/bin/runbooks")).toBe(true)
+    expect(fakeCredentialsOn(FROM_SOURCE, ON)).toBe(true)
+    expect(fakeCredentialsOn(COMPILED, ON)).toBe(false)
+    expect(fakeCredentialsOn(COMPILED_AS_BUN, ON)).toBe(false)
+    expect(fakeCredentialsOn(FROM_SOURCE, {})).toBe(false)
+    expect(fakeCredentialsOn(FROM_SOURCE, { RUNBOOKS_FAKE_CREDENTIALS: "true" })).toBe(false)
+  })
+
+  it("count runbooks as compiled unless Bun runs a .ts entry from outside its embedded file system", () => {
+    expect(isCompiled(FROM_SOURCE)).toBe(false)
+    expect(isCompiled({ execPath: "C:/bun/bun.exe", main: "C:/src/runbooks/main.ts" })).toBe(false)
+    expect(isCompiled(COMPILED)).toBe(true)
+    expect(isCompiled(COMPILED_AS_BUN)).toBe(true)
+    expect(isCompiled({ execPath: "/opt/bun", main: "/$bunfs/root/main.ts" })).toBe(true)
+    expect(isCompiled({ execPath: "B:/runbooks.exe", main: "B:/~BUN/root/runbooks.exe" })).toBe(
+      true,
+    )
+  })
+
+  it("are the plugins for a compiled runbooks asked for the fakes, one named bun too: it runs the aws plugin from its bin folder, pinned by the lock", async () => {
+    const binary = path.join(root, "bin", binaryName("credential", "aws", PLATFORM))
+    for (const runbooks of [COMPILED, COMPILED_AS_BUN])
+      for (const command of ["test", "mcp"] as const)
+        expect(await describeAws(providersOf(runbooks)[command])).toMatchObject({
+          _tag: "Failure",
+          failure: {
+            kind: "providerFailed",
+            message: `The aws credential plugin is not installed for ${PLATFORM} at "${binary}". ${WHEN_MISSING}`,
+          },
+        })
   })
 
   for (const command of ["test", "mcp"] as const)
-    it(`are the plugins for runbooks ${command}: a compiled one runs the aws plugin from its bin folder, pinned by the lock`, async () => {
-      const providers = providersOf(fakeCredentialsOn(true, ON))[command]
-      const binary = path.join(root, "bin", binaryName("credential", "aws", PLATFORM))
-      expect(await describeAws(providers)).toMatchObject({
-        _tag: "Failure",
-        failure: {
-          kind: "providerFailed",
-          message: `The aws credential plugin is not installed for ${PLATFORM} at "${binary}". ${WHEN_MISSING}`,
-        },
-      })
-    })
-
-  for (const command of ["test", "mcp"] as const)
     it(`are the fakes for runbooks ${command} from source with RUNBOOKS_FAKE_CREDENTIALS=1`, async () => {
-      const described = await describeAws(providersOf(fakeCredentialsOn(false, ON))[command])
+      const described = await describeAws(providersOf(FROM_SOURCE)[command])
       expect(
         described._tag === "Success" ? described.success.methods.map(({ name }) => name) : [],
       ).toEqual(fakeScripts["aws"]?.methods.map(({ name }) => name) ?? ["the aws fake"])
@@ -119,7 +142,10 @@ describe("the credential providers runbooks signs in with", () => {
 
 describe("the credential plugins runbooks runs", () => {
   it("are beside a compiled runbooks, with the lock beside its bin folder, and if one is missing the person reinstalls Runbooks", () => {
-    const plugins = vendoredPlugins("/opt/runbooks/resources/bin/runbooks", "/src/runbooks")
+    const plugins = vendoredPlugins(
+      { ...COMPILED, execPath: "/opt/runbooks/resources/bin/runbooks" },
+      "/src/runbooks",
+    )
     expect(plugins.binDir).toBe("/opt/runbooks/resources/bin")
     expect(plugins.lockFile).toBe("/opt/runbooks/resources/plugins.lock")
     expect(plugins.whenMissing).toContain("reinstall Runbooks")
@@ -127,7 +153,7 @@ describe("the credential plugins runbooks runs", () => {
   })
 
   it("are the repository's resources/bin and resources/plugins.lock when Bun runs main.ts, and if one is missing the developer fetches it", () => {
-    const plugins = vendoredPlugins("/usr/local/bin/bun", "/src/runbooks")
+    const plugins = vendoredPlugins(FROM_SOURCE, "/src/runbooks")
     expect(plugins.binDir).toBe("/src/runbooks/resources/bin")
     expect(plugins.lockFile).toBe("/src/runbooks/resources/plugins.lock")
     expect(plugins.whenMissing).toContain("just fetch-plugins")

@@ -72,8 +72,8 @@ export const GUARDED: Readonly<Record<string, Guard>> = {
     guard: "fakeCredentialsOn",
     proof: {
       file: "packages/cli/src/credentialProviders.test.ts",
-      test: "are the fakes only from source, when RUNBOOKS_FAKE_CREDENTIALS=1 asks",
-      asserts: "expect(fakeCredentialsOn(true, ON)).toBe(false)",
+      test: "are the plugins for a compiled runbooks asked for the fakes, one named bun too: it runs the aws plugin from its bin folder, pinned by the lock",
+      asserts: "expect(await describeAws(providersOf(runbooks)[command])).toMatchObject({",
     },
     why: "as the app's dev mode: only a runbooks run from source by Bun, not compiled, with RUNBOOKS_FAKE_CREDENTIALS=1, for the tests whose runbooks sign in with the fakes' logins",
   },
