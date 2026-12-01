@@ -5,6 +5,7 @@ import {
   BlockClass,
   BlockId,
   type CredentialBlock,
+  CredentialError,
   type DisplayBlock,
   defineCredential,
   defineDisplay,
@@ -12,6 +13,8 @@ import {
   defineTask,
   endWithExitCode,
   labelsOf,
+  MAX_CHECKED_TARGETS,
+  MAX_TARGET_CHARS,
   type NestedMarkdownKey,
   nestedMarkdownKey,
   requiredTitle,
@@ -78,6 +81,52 @@ describe("BlockId", () => {
       expect(() => decode(written)).toThrow("an id is letters, digits, `-` and `_`")
     },
   )
+})
+
+describe("CredentialError's checked targets", () => {
+  /** `count` targets as a list names them, each `chars` characters long. */
+  const targets = (count: number, chars = 20) =>
+    Array.from({ length: count }, (_, i) => `${i}`.padEnd(chars, "x"))
+  /** Whether a CredentialError may carry `checked`: its constructor throws when not. */
+  const valid = (checked: NonNullable<CredentialError["checked"]>) => {
+    try {
+      return (
+        new CredentialError({ kind: "accessDenied", message: "Refused.", checked }).checked !==
+        undefined
+      )
+    } catch {
+      return false
+    }
+  }
+
+  it("names at most MAX_CHECKED_TARGETS in each list", () => {
+    const unchecked = (count: number) =>
+      targets(count).map((target) => ({ target, limit: "count" as const }))
+    expect(valid({ refused: targets(MAX_CHECKED_TARGETS), unchecked: [] })).toBe(true)
+    expect(valid({ refused: targets(MAX_CHECKED_TARGETS + 1), unchecked: [] })).toBe(false)
+    expect(valid({ refused: [], unchecked: unchecked(MAX_CHECKED_TARGETS) })).toBe(true)
+    expect(valid({ refused: [], unchecked: unchecked(MAX_CHECKED_TARGETS + 1) })).toBe(false)
+  })
+
+  it("names a target of at most MAX_TARGET_CHARS, a DNS name's 253", () => {
+    expect(MAX_TARGET_CHARS).toBe(253)
+    const [atLimit = "", overLimit = ""] = [
+      targets(1, MAX_TARGET_CHARS)[0],
+      targets(1, MAX_TARGET_CHARS + 1)[0],
+    ]
+    expect(valid({ refused: [atLimit], unchecked: [] })).toBe(true)
+    expect(valid({ refused: [overLimit], unchecked: [] })).toBe(false)
+    expect(valid({ refused: [], unchecked: [{ target: atLimit, limit: "time" }] })).toBe(true)
+    expect(valid({ refused: [], unchecked: [{ target: overLimit, limit: "time" }] })).toBe(false)
+  })
+
+  it("counts the targets a list left out, only when it left some", () => {
+    const full = { refused: targets(MAX_CHECKED_TARGETS), unchecked: [] }
+    expect(valid({ ...full, refusedMore: 1, uncheckedMore: 19_990 })).toBe(true)
+    expect(valid({ ...full, refusedMore: 0 })).toBe(false)
+    expect(valid({ ...full, uncheckedMore: 0 })).toBe(false)
+    expect(valid({ ...full, uncheckedMore: 1.5 })).toBe(false)
+  })
 })
 
 describe("requiredTitle", () => {

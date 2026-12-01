@@ -1215,6 +1215,22 @@ export const CredentialErrorKind = Schema.Literals([
 ])
 export type CredentialErrorKind = typeof CredentialErrorKind.Type
 
+/**
+ * The most targets each of a CredentialError's `checked` lists names. Ten
+ * keep the error a few lines long, and hold every host one GitAuth source
+ * checks for both its providers, five each. The targets past it are
+ * counted, not named.
+ */
+export const MAX_CHECKED_TARGETS = 10
+/**
+ * The longest target `checked` names: 253 characters, a DNS name's limit.
+ * A provider cuts a longer one, which no resolver takes.
+ */
+export const MAX_TARGET_CHARS = 253
+const CheckedTarget = Schema.String.check(Schema.isMaxLength(MAX_TARGET_CHARS))
+/** How many targets a list left out, present only when it left some. */
+const MoreTargets = Schema.Int.check(Schema.isGreaterThanOrEqualTo(1))
+
 export class CredentialError extends Schema.TaggedError<CredentialError>()("CredentialError", {
   kind: CredentialErrorKind,
   message: Schema.String,
@@ -1227,14 +1243,18 @@ export class CredentialError extends Schema.TaggedError<CredentialError>()("Cred
    * GitAuth's does at each git host: the targets whose login was refused,
    * in the order checked, and those it left unchecked, each with the limit
    * that stopped it first (`count`, the most targets it checks; `time`,
-   * its deadline), in the order it would have checked them.
+   * its deadline), in the order it would have checked them. Each list
+   * names at most MAX_CHECKED_TARGETS, and its `More` count says how many
+   * it left out.
    */
   checked: Schema.optionalKey(
     Schema.Struct({
-      refused: Schema.Array(Schema.String),
+      refused: Schema.Array(CheckedTarget).check(Schema.isMaxLength(MAX_CHECKED_TARGETS)),
+      refusedMore: Schema.optionalKey(MoreTargets),
       unchecked: Schema.Array(
-        Schema.Struct({ target: Schema.String, limit: Schema.Literals(["count", "time"]) }),
-      ),
+        Schema.Struct({ target: CheckedTarget, limit: Schema.Literals(["count", "time"]) }),
+      ).check(Schema.isMaxLength(MAX_CHECKED_TARGETS)),
+      uncheckedMore: Schema.optionalKey(MoreTargets),
     }),
   ),
 }) {}
