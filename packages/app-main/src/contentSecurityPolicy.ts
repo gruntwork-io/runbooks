@@ -33,13 +33,21 @@ import { DEV_SERVER_NONCE } from "./devServerNonce.ts"
 /**
  * The `<style>` Electron's `<webview>` puts in its shadow root to lay
  * itself out as a flex box, as WebViewImpl's constructor does in Electron
- * 45.2.3 (lib/renderer/web-view/web-view-impl.ts, in Electron Framework):
- * `style.textContent = ':host { display: flex; }'`. Laid out inline, a
- * webview ignores its height. An Electron that changes this text logs the
- * style's refusal, with the new text's hash, in every e2e spec that draws
- * a webview.
+ * `WEBVIEW_STYLE_CHECKED_ON` (lib/renderer/web-view/web-view-impl.ts, in
+ * Electron Framework): `style.textContent = ':host { display: flex; }'`.
+ * Laid out inline, a webview ignores its height. An Electron that changes
+ * this text logs the style's refusal, with the new text's hash, in every
+ * e2e spec that draws a webview.
  */
 export const WEBVIEW_STYLE = ":host { display: flex; }"
+
+/**
+ * The Electron whose web-view-impl.ts `WEBVIEW_STYLE` was read from.
+ * package.json takes any Electron 45 from 45.2.3 on (`^45.2.3`), so
+ * contentSecurityPolicy.test.ts fails on any other installed version until
+ * the style is rechecked there.
+ */
+export const WEBVIEW_STYLE_CHECKED_ON = "45.2.3"
 
 /** `WEBVIEW_STYLE`'s hash source, the base64 of its SHA-256 (contentSecurityPolicy.test.ts computes it). */
 export const WEBVIEW_STYLE_HASH = "'sha256-XNfYdUW7S7AWSxlvq47SGsGIxvvzKwvUGdsFQQ/zXf4='"
