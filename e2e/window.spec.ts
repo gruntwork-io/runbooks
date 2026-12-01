@@ -73,9 +73,11 @@ test.describe("the rebuilt app's window", () => {
   })
 
   test.describe("logging the inline script it refuses", () => {
-    // Chromium logs the inline script it refuses. It logs no refusal of eval
-    // or Function: each throws an EvalError instead, which the test catches.
-    test.use({ consoleErrors: [/^Refused to execute inline script /] })
+    // Chromium logs the inline script it refuses ("Executing inline script
+    // violates the following Content Security Policy directive ..."). It
+    // logs no refusal of eval or Function: each throws an EvalError
+    // instead, which the test catches.
+    test.use({ consoleErrors: [/^Executing inline script violates /] })
 
     test("refuses to run a string as code: eval, Function and an inline script, under the one policy main sends, which has no 'unsafe-eval'", async ({
       launch,
@@ -138,8 +140,9 @@ test.describe("the rebuilt app's window", () => {
   })
 
   test.describe("logging the inline styles it refuses", () => {
-    // Chromium logs each inline style it refuses: the <style> and the attribute.
-    test.use({ consoleErrors: [/^Refused to apply inline style /] })
+    // Chromium logs each inline style it refuses, the <style> and the
+    // attribute ("Applying inline style violates ...").
+    test.use({ consoleErrors: [/^Applying inline style violates /] })
 
     test("styles its page from its own stylesheet, and refuses an inline one", async ({
       launch,

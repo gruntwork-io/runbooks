@@ -1,9 +1,10 @@
 import { describe, expect, it } from "bun:test"
 import { type LoggedError, verdictOf } from "./console-errors.ts"
 
+/** Chromium's console error for an inline script the policy refuses, from Electron 45's pieces of it. */
 const refused: LoggedError = {
   kind: "console",
-  text: "Refused to execute inline script because it violates the following Content Security Policy directive",
+  text: "Executing inline script violates the following Content Security Policy directive 'script-src 'self''. Either the 'unsafe-inline' keyword, a hash ('sha256-...'), or a nonce ('nonce-...') is required to enable inline execution. Note that 'script-src-elem' was not explicitly set, so 'script-src' is used as a fallback. The action has been blocked.",
   url: "runbooks-app://window/index.html",
   page: "runbooks-app://window/index.html",
 }
@@ -31,7 +32,7 @@ describe("verdictOf", () => {
       unexpected: [refused, thrown],
       unmatched: [],
     })
-    expect(verdictOf([refused, thrown], [/^Refused/])).toEqual({
+    expect(verdictOf([refused, thrown], [/^Executing inline script/])).toEqual({
       unexpected: [thrown],
       unmatched: [],
     })
@@ -39,7 +40,7 @@ describe("verdictOf", () => {
 
   it("names each expected pattern no error matched", () => {
     const missing = /Failed to load resource/
-    expect(verdictOf([refused], [/^Refused/, missing])).toEqual({
+    expect(verdictOf([refused], [/^Executing inline script/, missing])).toEqual({
       unexpected: [],
       unmatched: [missing],
     })
@@ -74,5 +75,13 @@ describe("verdictOf", () => {
       unmatched: [/Failed to load resource/],
     })
     expect(verdictOf([{ ...refused, page: "" }], [])).toEqual({ unexpected: [], unmatched: [] })
+  })
+
+  it("takes a page for the app's by its URL's start, the app's host whole, not by a look-alike", () => {
+    const lookalikes = [
+      "https://example.invalid/?from=runbooks-app://window/index.html",
+      "runbooks-app://window.example.invalid/index.html",
+    ].map((page) => ({ ...refused, page }))
+    expect(verdictOf(lookalikes, [])).toEqual({ unexpected: [], unmatched: [] })
   })
 })

@@ -70,13 +70,15 @@ export const ROWS = {
  * teardown makes after every test in e2e/, against the errors the test
  * names (`consoleErrors`), none unless it sets them. A teardown has no
  * line in a test to credit, so this credits clean-checks.spec.ts's test
- * that the check fails a test that leaves `consoleErrors` unset, as the
- * tests credited with it do, on an error its window logs.
+ * that the launch hears, as the check counts them, a console error and an
+ * uncaught exception from the app's page. Its two tests that the check
+ * then fails a test (`test.fail()`) are left uncredited: a credit names
+ * what a test asserts, and theirs is only that the test fails.
  */
 const CHECKS_CONSOLE: Proof = {
   file: "e2e/clean-checks.spec.ts",
-  test: "fails on a console error, which the test doesn't name",
-  asserts: "test.fail()",
+  test: "passes a console error and an uncaught exception the test names",
+  asserts: 'expect(errors().map((e) => e.kind)).toEqual(["console", "uncaught"])',
 }
 
 /** resize-runbook.spec.ts finding my-first-runbook drawn with no warning, misconfigured block or part the window can't show. */
