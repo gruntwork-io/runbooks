@@ -21,6 +21,25 @@ export interface LoggedError {
   readonly page: string
 }
 
+/**
+ * The errors a test names as ones its window logs on purpose
+ * (`consoleErrors` in fixtures.ts): patterns an error's text matches.
+ *
+ * An object, not a list. Playwright reads a fixture value that is a list
+ * whose second item is an object as `[value, options]` (`isFixtureTuple`,
+ * @playwright/test 1.65), so `test.use({ consoleErrors: [/a/, /b/] })`
+ * would hand the fixture `/a/` alone, and take `/b/` for its options.
+ */
+export interface NamedErrors {
+  readonly named: ReadonlyArray<RegExp>
+}
+
+/** How fixtures.ts declares `consoleErrors`: an option, naming none until a test sets it. */
+export const CONSOLE_ERRORS_OPTION: [NamedErrors, { option: true }] = [
+  { named: [] },
+  { option: true },
+]
+
 /** Each logged error no expected pattern matches, and each expected pattern no logged error matched. */
 export interface ConsoleVerdict {
   readonly unexpected: ReadonlyArray<LoggedError>

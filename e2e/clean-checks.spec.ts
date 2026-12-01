@@ -48,7 +48,7 @@ const LOGGED = "an error the test logs on purpose"
 const THROWN = "an exception the test throws on purpose"
 
 test.describe("consoleErrors, naming what the window logs", () => {
-  test.use({ consoleErrors: [new RegExp(LOGGED), new RegExp(`^Error: ${THROWN}$`)] })
+  test.use({ consoleErrors: { named: [new RegExp(LOGGED), new RegExp(`^Error: ${THROWN}$`)] } })
 
   test("passes a console error and an uncaught exception the test names", async ({ launch }) => {
     const { page, errors } = await launch()
@@ -81,7 +81,7 @@ test.describe("consoleErrors, unset", () => {
 })
 
 test.describe("consoleErrors, naming an error the window never logs", () => {
-  test.use({ consoleErrors: [new RegExp(LOGGED)] })
+  test.use({ consoleErrors: { named: [new RegExp(LOGGED)] } })
 
   test("fails on an error the test names that the window never logged", async ({ launch }) => {
     const { page, errors } = await launch()

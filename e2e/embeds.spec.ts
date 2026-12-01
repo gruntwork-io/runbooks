@@ -392,7 +392,7 @@ test.describe("embedded pages", () => {
     // Electron's <webview> logs each src the window sets that main refuses to
     // load (packages/app-main/src/embeds.ts:154): the local guest's site URL
     // and the site guest's file.
-    test.use({ consoleErrors: [/^Unexpected error while loading URL\b/] })
+    test.use({ consoleErrors: { named: [/^Unexpected error while loading URL\b/] } })
 
     test("a guest opens no window, and its main frame leaves its partition neither by its own navigation nor the window's", async ({
       launch,
