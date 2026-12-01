@@ -122,16 +122,16 @@ fetch-boilerplate target_os="" target_arch="":
     rm -f resources/bin/boilerplate resources/bin/boilerplate.exe
 
     echo "[fetch-boilerplate] $VERSION CLI for ${os}_${arch}"
-    curl -fL --retry 3 -o "resources/bin/$bin_name" "${base}/boilerplate_${os}_${arch}${asset_suffix}"
+    curl -fL --retry 3 --retry-all-errors -o "resources/bin/$bin_name" "${base}/boilerplate_${os}_${arch}${asset_suffix}"
     if [ "$os" != "windows" ]; then
         chmod +x "resources/bin/$bin_name"
     fi
 
     echo "[fetch-boilerplate] $VERSION WASM blob (boilerplate-full.wasm.br)"
-    curl -fL --retry 3 -o resources/wasm/boilerplate-full.wasm.br "${base}/boilerplate-full.wasm.br"
+    curl -fL --retry 3 --retry-all-errors -o resources/wasm/boilerplate-full.wasm.br "${base}/boilerplate-full.wasm.br"
 
     echo "[fetch-boilerplate] $VERSION wasm_exec.js"
-    curl -fL --retry 3 -o resources/wasm/wasm_exec.js "${base}/wasm_exec.js"
+    curl -fL --retry 3 --retry-all-errors -o resources/wasm/wasm_exec.js "${base}/wasm_exec.js"
 
     echo "$target_id" > "$MARKER"
     echo "[fetch-boilerplate] Done"
