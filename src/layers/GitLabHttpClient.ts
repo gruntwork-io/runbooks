@@ -21,6 +21,7 @@ import type {
   GitLabClientShape,
   GitLabTokenValidation,
   CreateMRParams,
+  FindOpenMRParams,
   MergeRequestResult,
   GitLabNamespace,
   GitLabProject,
@@ -334,6 +335,42 @@ const impl: GitLabClientShape = {
           source_branch: string
         }
         return { url: data.web_url, number: data.iid, branch: data.source_branch }
+      },
+      catch: toGitLabApiError,
+    }),
+
+  findOpenMergeRequest: (token: string, params: FindOpenMRParams) =>
+    Effect.tryPromise({
+      try: async (): Promise<MergeRequestResult | undefined> => {
+        const apiBase = gitlabApiBase(resolveBaseUrl(params.baseUrl))
+        const projectId = encodeURIComponent(`${params.owner}/${params.repo}`)
+        const query = new URLSearchParams({
+          state: "opened",
+          source_branch: params.headBranch,
+          target_branch: params.baseBranch,
+        })
+        const resp = await gitlabFetch(
+          `${apiBase}/projects/${projectId}/merge_requests?${query.toString()}`,
+          token,
+        )
+        await assertOk(resp)
+        const mrs = (await resp.json()) as Array<{
+          web_url: string
+          iid: number
+          state: string
+          source_branch: string
+          target_branch: string
+          source_project_id: number
+          target_project_id: number
+        }>
+        const mr = mrs.find(
+          (m) =>
+            m.state === "opened" &&
+            m.source_branch === params.headBranch &&
+            m.target_branch === params.baseBranch &&
+            m.source_project_id === m.target_project_id,
+        )
+        return mr && { url: mr.web_url, number: mr.iid, branch: mr.source_branch }
       },
       catch: toGitLabApiError,
     }),

@@ -1213,7 +1213,14 @@ export interface IpcEventMap {
   // that sent it, since several PR/MR blocks can be running at once.
   "git:log": { requestId: string; line: string; timestamp: string; replace?: boolean }
   "git:status": { requestId: string; status: string; exitCode: number }
-  "git:pr-result": { requestId: string; prUrl: string; prNumber: number; branchName: string }
+  "git:pr-result": {
+    requestId: string
+    prUrl: string
+    prNumber: number
+    branchName: string
+    /** The head branch already had this PR/MR open, and the push updated it. */
+    alreadyOpen: boolean
+  }
   "git:outputs": { requestId: string; outputs: Record<string, string> }
   "git:error": { requestId: string; message?: string; code?: string; branchName?: string }
   "file:open-runbook": { path: string; remoteSource?: string }

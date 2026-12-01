@@ -116,6 +116,8 @@ After a successful create, the block produces outputs that can be referenced by 
 | `PR_ID` | The pull request number, or the GitLab merge request **iid** | `42` |
 | `PR_URL` | The full URL of the created pull/merge request | `https://github.com/org/repo/pull/42` |
 
+If the head branch already has an open PR/MR into the same base branch, in the same repository, the push adds the commits to it and the block succeeds with that PR/MR's `PR_ID` and `PR_URL`, saying it updated the open PR/MR rather than opening a new one. The open PR/MR's title, description and labels are left as they are. A PR/MR from a fork's branch of the same name doesn't count.
+
 Pass an output to a later block's script with its [`env`](/authoring/blocks/command/#passing-values-as-environment-variables) prop:
 
 ```mdx
@@ -151,7 +153,7 @@ After a PR/MR is created, its branch stays checked out, and "create another" fil
 
 - With a new name and new changes, the new branch starts from the open PR/MR's branch, so the new PR/MR also contains the open one's commits.
 - With a new name and no new changes, the create is refused with "Nothing to commit". The open PR/MR's commits are already on the remote, and a new PR/MR would only repeat them. Nothing is pushed, and the open PR/MR's branch stays checked out.
-- With the open PR/MR's branch name, the block picks up on that branch, commits any new changes and pushes them to it, so they become part of the open PR/MR, and then reports that the PR/MR already exists.
+- With the open PR/MR's branch name, the block picks up on that branch, commits any new changes and pushes them to it, so they become part of the open PR/MR, and then shows that PR/MR as updated, with its outputs.
 
 The block shows **Git Push** until you choose "create another".
 

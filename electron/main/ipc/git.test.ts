@@ -397,9 +397,12 @@ describe("remote URL handling (real git, stand-in ssh)", () => {
     }> = []
     let apiServer: http.Server
     const originalFetch = globalThis.fetch
+    /** Whether acme/infra has an MR open from runbook/change, so creating another is refused. */
+    let mrAlreadyOpen = false
 
     beforeEach(async () => {
       apiRequests = []
+      mrAlreadyOpen = false
       // Answers the few GitLab endpoints these flows call, as gitlab.corp would.
       apiServer = http.createServer((req, res) => {
         const chunks: Buffer[] = []
@@ -418,6 +421,35 @@ describe("remote URL handling (real git, stand-in ssh)", () => {
           if (url.pathname === "/api/v4/user") {
             res.end(
               JSON.stringify({ username: "tanuki", name: "Tanuki", email: "tanuki@gitlab.corp" }),
+            )
+          } else if (
+            req.method === "POST" &&
+            url.pathname === "/api/v4/projects/acme%2Finfra/merge_requests" &&
+            mrAlreadyOpen
+          ) {
+            res.statusCode = 409
+            res.end(
+              JSON.stringify({
+                message: ["Another open merge request already exists for this source branch: !5"],
+              }),
+            )
+          } else if (
+            req.method === "GET" &&
+            url.pathname === "/api/v4/projects/acme%2Finfra/merge_requests" &&
+            mrAlreadyOpen
+          ) {
+            res.end(
+              JSON.stringify([
+                {
+                  iid: 5,
+                  web_url: `${url.origin}/acme/infra/-/merge_requests/5`,
+                  state: "opened",
+                  source_branch: url.searchParams.get("source_branch"),
+                  target_branch: url.searchParams.get("target_branch"),
+                  source_project_id: 1,
+                  target_project_id: 1,
+                },
+              ]),
             )
           } else if (
             req.method === "POST" &&
@@ -676,6 +708,51 @@ describe("remote URL handling (real git, stand-in ssh)", () => {
         "git:status",
       ])
       expect(sent.filter(([, requestId]) => requestId !== "req-7")).toEqual([])
+    })
+
+    it("git:merge-request adopts the MR already open from the branch, with the outputs a new one gets", async () => {
+      await authenticate({ GITLAB_TOKEN: GITLAB_SECRET, GITLAB_HOST: "gitlab.corp" })
+      mrAlreadyOpen = true
+      const sent: Array<[channel: string, payload: Record<string, unknown>]> = []
+      const recording = {
+        sender: {
+          send: (channel: string, payload: Record<string, unknown>) =>
+            sent.push([channel, payload]),
+        },
+      }
+
+      const result = (await handlers.get("git:merge-request")!(recording, {
+        worktreePath: checkout("[git@gitlab.corp:2222]:acme/infra.git"),
+        owner: "acme",
+        repo: "infra",
+        title: "Change",
+        baseBranch: "main",
+        headBranch: "runbook/change",
+        commitMessage: "Change",
+        requestId: "req-5",
+      })) as GitResult
+
+      const MR_URL = "https://gitlab.corp/acme/infra/-/merge_requests/5"
+      expect(result).toEqual({ url: MR_URL, number: 5 })
+      expect(sent).toContainEqual([
+        "git:pr-result",
+        {
+          prUrl: MR_URL,
+          prNumber: 5,
+          branchName: "runbook/change",
+          alreadyOpen: true,
+          requestId: "req-5",
+        },
+      ])
+      expect(sent).toContainEqual([
+        "git:outputs",
+        { outputs: { PR_ID: "5", PR_URL: MR_URL }, requestId: "req-5" },
+      ])
+      expect(sent).toContainEqual([
+        "git:status",
+        { status: "success", exitCode: 0, requestId: "req-5" },
+      ])
+      expect(sent.map(([channel]) => channel)).not.toContain("git:error")
     })
 
     it("git:init-default-branch validates the GitLab token at gitlab.corp for a [git@gitlab.corp:2222]:… origin", async () => {

@@ -279,11 +279,124 @@ describe("head branch with an open PR/MR", () => {
     push: () => Effect.sync(() => void steps.push("push")),
   })
 
-  it("says the pull request already exists and that the commits went to its branch", async () => {
+  const prExists = new GitHubApiError({
+    status: 422,
+    message:
+      '{"message":"Validation Failed","errors":[{"resource":"PullRequest","code":"custom","message":"A pull request already exists for acme:runbook/123."}]}',
+  })
+  const mrExists = new GitLabApiError({
+    status: 409,
+    message: '{"message":["Another open merge request already exists for this source branch: !7"]}',
+  })
+
+  it("adopts the open pull request: returns it as the result, and leaves its labels alone", async () => {
+    const steps: string[] = []
+    const logs: string[] = []
+    const lookups: unknown[][] = []
+    const layer = makeTestLayer({
+      git: onOpenBranch(steps),
+      github: {
+        createPullRequest: () => Effect.fail(prExists),
+        findOpenPullRequest: (...args) =>
+          Effect.sync(() => {
+            lookups.push(args)
+            return {
+              url: "https://ghe.acme.com/acme/infra/pull/20",
+              number: 20,
+              branch: "runbook/123",
+            }
+          }),
+        addLabels: () => Effect.sync(() => void steps.push("addLabels")),
+      },
+    })
+
+    const pr = await Effect.runPromise(
+      createPullRequest("tok", { ...params, labels: ["upgrade"], host: "ghe.acme.com" }, (l) =>
+        logs.push(l),
+      ).pipe(Effect.provide(layer)),
+    )
+
+    expect(pr).toEqual({
+      url: "https://ghe.acme.com/acme/infra/pull/20",
+      number: 20,
+      branch: "runbook/123",
+      alreadyOpen: true,
+    })
+    expect(steps).toEqual(["push"])
+    expect(lookups).toEqual([
+      [
+        "tok",
+        expect.objectContaining({
+          owner: "acme",
+          repo: "infra",
+          baseBranch: "main",
+          headBranch: "runbook/123",
+        }),
+        "ghe.acme.com",
+      ],
+    ])
+    expect(logs).toContain(
+      "A pull request from runbook/123 is already open (#20), so the pushed commits updated it instead of opening a new one. Its title, description and labels were left as they are.",
+    )
+  })
+
+  it("adopts the open merge request on the repo's own instance", async () => {
+    const lookups: unknown[] = []
+    const layer = makeTestLayer({
+      git: onOpenBranch([]),
+      gitlab: {
+        createMergeRequest: () => Effect.fail(mrExists),
+        findOpenMergeRequest: (_token, p) =>
+          Effect.sync(() => {
+            lookups.push(p)
+            return {
+              url: "https://gitlab.com/acme/infra/-/merge_requests/7",
+              number: 7,
+              branch: "runbook/123",
+            }
+          }),
+      },
+    })
+
+    const mr = await Effect.runPromise(
+      createMergeRequest("tok", params).pipe(Effect.provide(layer)),
+    )
+
+    expect(mr).toEqual({
+      url: "https://gitlab.com/acme/infra/-/merge_requests/7",
+      number: 7,
+      branch: "runbook/123",
+      alreadyOpen: true,
+    })
+    expect(lookups).toEqual([
+      expect.objectContaining({
+        owner: "acme",
+        repo: "infra",
+        baseBranch: "main",
+        headBranch: "runbook/123",
+        baseUrl: "https://gitlab.com",
+      }),
+    ])
+  })
+
+  it("marks a newly opened pull request as not already open", async () => {
+    const layer = makeTestLayer({
+      git: onOpenBranch([]),
+      github: { createPullRequest: (_token, p) => openedPr(p) },
+    })
+
+    const pr = await Effect.runPromise(createPullRequest("tok", params).pipe(Effect.provide(layer)))
+
+    expect(pr.alreadyOpen).toBe(false)
+  })
+
+  it("when no open pull request can be found, says it already exists and that the commits went to its branch", async () => {
     const steps: string[] = []
     const layer = makeTestLayer({
       git: onOpenBranch(steps),
       github: {
+        // GitHub found one; the lookup doesn't (closed meanwhile, or from a fork).
+        findOpenPullRequest: () => Effect.succeed(undefined),
         createPullRequest: () =>
           Effect.fail(
             new GitHubApiError({
@@ -309,11 +422,13 @@ describe("head branch with an open PR/MR", () => {
     }
   })
 
-  it("says the merge request already exists and that the commits went to its branch", async () => {
+  it("when the open merge request can't be looked up, says it already exists and that the commits went to its branch", async () => {
     const steps: string[] = []
     const layer = makeTestLayer({
       git: onOpenBranch(steps),
       gitlab: {
+        findOpenMergeRequest: () =>
+          Effect.fail(new GitLabApiError({ status: 403, message: "403 Forbidden" })),
         createMergeRequest: () =>
           Effect.fail(
             new GitLabApiError({

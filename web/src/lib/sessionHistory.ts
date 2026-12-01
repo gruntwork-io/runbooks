@@ -119,7 +119,12 @@ const SavedPullRequestSchema = z.discriminatedUnion("status", [
   z.object({ status: z.literal("none") }),
   z.object({
     status: z.literal("created"),
-    result: z.object({ prUrl: z.string(), prNumber: z.number(), branchName: z.string() }),
+    result: z.object({
+      prUrl: z.string(),
+      prNumber: z.number(),
+      branchName: z.string(),
+      alreadyOpen: z.boolean().optional(),
+    }),
     /** What the main process registered as the block's outputs for it */
     outputs: z.record(z.string(), z.string()),
   }),
