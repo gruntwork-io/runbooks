@@ -337,10 +337,10 @@ export const E2E_COUNTERPARTS: { readonly [Spec in OldSpec]: Counterpart } = {
     ],
   },
   "web/e2e/template-defaults.spec.ts": {
-    specs: [],
+    specs: ["template-defaults.spec.ts"],
     uncovered: [
       {
-        what: "the default's chip, typing over it, Reset, the linked Replica following it, and Clear linked value",
+        what: "the default's chips, a value typed in place of one, and its Reset (:17-32, :35-46): the window draws what the default comes to as one value (linkedValue.tsx)",
         row: ROWS.resolvedValues,
       },
       { left: NO_CONSOLE_CHECK },
