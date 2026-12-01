@@ -1,0 +1,98 @@
+import { describe, expect, it } from "bun:test"
+import path from "node:path"
+import { fixturesIn, linesOutside, passedIn, registryLines } from "./toyBlock.ts"
+
+const ROOT = path.resolve(import.meta.dir, "../..")
+const PATCH = path.join(import.meta.dir, "toy-block.patch")
+
+const git = (...args: ReadonlyArray<string>) =>
+  Bun.spawnSync(["git", ...args], { cwd: ROOT, stdout: "pipe", stderr: "pipe" })
+
+describe("the toy block", () => {
+  it("applies to this tree, so the gate can add it", () => {
+    const check = git("apply", "--check", PATCH)
+    // To remake it: `git apply` it, change it, `git add -N blocks/toy`, write
+    // `git diff -- blocks/toy blocks/index.ts blocks/views.ts` over it, `git reset blocks/toy`
+    // and `git apply --reverse` it.
+    expect({ exit: check.exitCode, stderr: check.stderr.toString() }).toEqual({
+      exit: 0,
+      stderr: "",
+    })
+  })
+
+  it("adds a block with a fixture in blocks/toy/, and lines only to the registry's two files", () => {
+    const numstat = git("apply", "--numstat", PATCH).stdout.toString()
+    expect(linesOutside(numstat, "blocks/toy/").map(({ file }) => file)).toEqual([
+      "blocks/index.ts",
+      "blocks/views.ts",
+    ])
+    expect(fixturesIn(numstat, "blocks/toy/")).toEqual(["blocks/toy/testdata/says"])
+  })
+})
+
+describe("the toy block gate", () => {
+  it("counts the lines a patch adds outside the folder, and no line it only removes", () => {
+    const numstat = [
+      "1\t0\tblocks/index.ts",
+      "10\t0\tblocks/toy/View.tsx",
+      "0\t3\tdocs/old.md",
+      "3\t0\tblocks/toyish/block.ts",
+      "2\t1\tblocks/views.ts",
+      "",
+    ].join("\n")
+    expect(linesOutside(numstat, "blocks/toy/")).toEqual([
+      { file: "blocks/index.ts", added: 1 },
+      { file: "blocks/toyish/block.ts", added: 3 },
+      { file: "blocks/views.ts", added: 2 },
+    ])
+  })
+
+  it("lets a block add a line to each of the registry's two files, or one, and no more", () => {
+    const index = { file: "blocks/index.ts", added: 1 }
+    const views = { file: "blocks/views.ts", added: 1 }
+    expect(registryLines([index, views])).toEqual({ total: 2, fits: true })
+    expect(registryLines([index])).toEqual({ total: 1, fits: true })
+    expect(registryLines([index, { ...views, added: 2 }])).toEqual({ total: 3, fits: false })
+  })
+
+  it("refuses a binary file's count, which is no line count", () => {
+    expect(() => linesOutside("-\t-\tblocks/toy/icon.png\n", "blocks/toy/")).toThrow(
+      "Not a line count",
+    )
+  })
+
+  it("finds the fixtures the patch adds, each a folder with a runbook_test.yml", () => {
+    const numstat = [
+      "5\t0\tblocks/toy/testdata/says/runbook.mdx",
+      "16\t0\tblocks/toy/testdata/says/runbook_test.yml",
+      "16\t0\tblocks/toy/testdata/again/runbook_test.yml",
+      "4\t0\tblocks/toy/testdata/notes.yml",
+      "16\t0\tblocks/other/testdata/says/runbook_test.yml",
+    ].join("\n")
+    expect(fixturesIn(numstat, "blocks/toy/")).toEqual([
+      "blocks/toy/testdata/says",
+      "blocks/toy/testdata/again",
+    ])
+  })
+
+  it("passes over MCP only a fixture whose own test case passed, not one that failed, was skipped or is missing", () => {
+    const junit = `<testsuites>
+      <testcase name="passes every test case of blocks/toy/testdata/a, but one" time="1" />
+      <testcase name="passes every test case of blocks/toy/testdata/b, but one" time="1">
+        <failure message="expected passed" />
+      </testcase>
+      <testcase name="passes every test case of blocks/toy/testdata/c, but one" time="0">
+        <skipped />
+      </testcase>
+      <testcase name="passes every test case of blocks/toy/testdata/bc, but one" time="1" />
+    </testsuites>`
+    expect(
+      passedIn(junit, [
+        "blocks/toy/testdata/a",
+        "blocks/toy/testdata/b",
+        "blocks/toy/testdata/c",
+        "blocks/toy/testdata/d",
+      ]),
+    ).toEqual(["blocks/toy/testdata/a"])
+  })
+})
