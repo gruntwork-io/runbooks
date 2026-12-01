@@ -368,10 +368,11 @@ async function downloadTo(url: string, file: string, limits: Limits): Promise<Do
  * A request that fails, or whose answer is not ok, is asked again up to RETRIES more times,
  * `limits.retryMillis` apart and twice that before each later try, each try bounded by
  * `limits.requestMillis`. Only until the first chunk goes to `take`: a failure partway
- * through the answer is not asked again, because what `take` already has (a file being
- * written, a hash) can't be taken back. An answer past `limit` is not asked again either.
+ * through the answer, or in `take` itself, is not asked again, because what `take` already
+ * has (a file being written, a hash) can't be taken back. An answer past `limit` is not
+ * asked again either.
  */
-async function get(
+export async function get(
   url: string,
   limit: number,
   limits: Limits,
@@ -382,7 +383,7 @@ async function get(
     const tried = await getOnce(url, limit, limits.requestMillis, take, headers)
     if (tried.kind === "done") return undefined
     if (!tried.again || tries > RETRIES) {
-      return tries === 1 ? tried.reason : `${tried.reason}, after ${tries} tries`
+      return tries === 1 ? tried.reason : `${tried.reason.replace(/\.$/, "")}, after ${tries} tries`
     }
     await sleep(limits.retryMillis * 2 ** (tries - 1))
   }
