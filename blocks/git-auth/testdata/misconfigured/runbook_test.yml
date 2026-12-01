@@ -42,5 +42,10 @@ tests:
       - block: from_sign_in
         expect: config_error
         error_contains: "off"
+  # A token in the environment, which `off` would find if it looked: it doesn't.
+  - name: detection off
+    env:
+      GITHUB_TOKEN: fake-github-token-0001
+    steps:
       - block: off
         expect: skip

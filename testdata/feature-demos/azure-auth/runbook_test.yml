@@ -8,7 +8,7 @@ settings:
 tests:
   - name: skip-without-credentials
     description: With no service principal and no Azure CLI sign-in, azure-auth
-      skips and the azureAuthId steps skip too.
+      finds no login, and the azureAuthId steps are blocked.
     env:
       ARM_CLIENT_ID: ""
       ARM_TENANT_ID: ""
@@ -25,9 +25,9 @@ tests:
       - block: azure-auth
         expect: skip
       - block: show-account
-        expect: skip
+        expect: blocked
       - block: check-azure-env
-        expect: skip
+        expect: blocked
 
   - name: service-principal-wiring
     description: A service principal under the RUNBOOKS_TEST_ prefix reaches

@@ -37,7 +37,7 @@ tests:
       # both token types belongs in the git-clone demo.
 
   - name: skip-without-credentials
-    description: With no token in the env, gh-auth skips and dependents skip too.
+    description: With no token in the env, gh-auth finds none, and its dependents are blocked.
     env:
       GITHUB_TOKEN: ""
       GH_TOKEN: ""
@@ -46,4 +46,4 @@ tests:
       - block: gh-auth
         expect: skip
       - block: verify-auth
-        expect: skip
+        expect: blocked

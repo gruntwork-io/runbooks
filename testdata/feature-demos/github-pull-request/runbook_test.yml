@@ -6,7 +6,7 @@ settings:
 
 tests:
   - name: skip-without-credentials
-    description: Auth block skips when no credentials; dependent clone and PR blocks also skip
+    description: Auth block finds no credentials; the dependent clone and PR blocks are blocked
     env:
       GITHUB_TOKEN: ""
       GH_TOKEN: ""
@@ -15,6 +15,6 @@ tests:
       - block: gh-auth
         expect: skip
       - block: clone-repo
-        expect: skip
+        expect: blocked
       - block: create-pr
-        expect: skip
+        expect: blocked
