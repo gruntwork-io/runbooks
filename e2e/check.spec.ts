@@ -9,7 +9,7 @@
  */
 import fs from "node:fs"
 import path from "node:path"
-import { expect, test, trust } from "./fixtures.ts"
+import { expect, expectCleanRunbook, test, trust } from "./fixtures.ts"
 
 const testdata = (name: string) =>
   path.join(import.meta.dirname, "..", "blocks", "check", "testdata", name)
@@ -19,6 +19,7 @@ test.describe("Check in the window", () => {
     launch,
   }) => {
     const { page } = await launch({ args: [testdata("end-to-end")] })
+    await expectCleanRunbook(page)
     const tools = page.locator("#runbook-block-tools")
     const disk = page.locator("#runbook-block-disk")
     const report = page.locator("#runbook-block-report")
@@ -66,6 +67,7 @@ test.describe("Check in the window", () => {
     const go = testInfo.outputPath("go")
     fs.mkdirSync(path.dirname(go), { recursive: true })
     const { page } = await launch({ args: [testdata("waits")], env: { CHECK_GO_FILE: go } })
+    await expectCleanRunbook(page)
     const waits = page.locator("#runbook-block-waits")
     await trust(page)
 

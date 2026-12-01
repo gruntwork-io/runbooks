@@ -22,7 +22,7 @@
 import fs from "node:fs"
 import path from "node:path"
 import type { Page } from "@playwright/test"
-import { expect, test, trust } from "./fixtures.ts"
+import { expect, expectCleanRunbook, test, trust } from "./fixtures.ts"
 
 const testdata = (name: string) =>
   fs.realpathSync(path.join(import.meta.dirname, "..", "blocks", "admonition", "testdata", name))
@@ -45,6 +45,7 @@ test.describe("Admonition in the window", () => {
     launch,
   }) => {
     const { page } = await launch({ args: [testdata("types")] })
+    await expectCleanRunbook(page)
 
     // kitchen-sink: renders all admonition types.
     for (const text of [
@@ -163,6 +164,7 @@ test.describe("Admonition in the window", () => {
   }, testInfo) => {
     const runbook = testdata("permanent-hide")
     const first = await launch({ args: [runbook] })
+    await expectCleanRunbook(first.page)
     const welcome = noteOf(first.page, "welcome")
     await expect(welcome).toContainText("This is your first time running this runbook.")
     await welcome.getByRole("checkbox", { name: "Don't show me this again" }).check()
@@ -238,6 +240,7 @@ test.describe("Admonition in the window", () => {
     launch,
   }) => {
     const { page } = await launch({ args: [testdata("values")] })
+    await expectCleanRunbook(page)
     await trust(page)
     const note = noteOf(page, "heads_up")
     const ship = page.locator("#runbook-block-ship .block-title")

@@ -18,7 +18,7 @@
 import fs from "node:fs"
 import path from "node:path"
 import type { Page } from "@playwright/test"
-import { expect, test, trust } from "./fixtures.ts"
+import { expect, expectCleanRunbook, test, trust } from "./fixtures.ts"
 
 const testdata = (name: string) =>
   fs.realpathSync(path.join(import.meta.dirname, "..", "blocks", "show-when", "testdata", name))
@@ -46,6 +46,7 @@ test.describe("ShowWhen in the window", () => {
     launch,
   }) => {
     const { page } = await launch({ args: [testdata("providers")] })
+    await expectCleanRunbook(page)
     await trust(page)
     const github = page.getByText("On GitHub", { exact: false })
     const gitlab = page.getByText("On GitLab", { exact: false })
@@ -87,6 +88,7 @@ test.describe("ShowWhen in the window", () => {
     launch,
   }) => {
     const { page } = await launch({ args: [testdata("after-a-failure")] })
+    await expectCleanRunbook(page)
     await trust(page)
 
     // Neither shows until the check has a result.

@@ -11,7 +11,7 @@
  */
 import fs from "node:fs"
 import path from "node:path"
-import { expect, runbookHeading, test, trust } from "./fixtures.ts"
+import { expect, expectCleanRunbook, runbookHeading, test, trust } from "./fixtures.ts"
 
 const runbook = (name: string) => path.join(import.meta.dirname, "runbooks", name)
 
@@ -30,6 +30,7 @@ test.describe("a runbook given on the command line", () => {
     launch,
   }) => {
     const { page } = await launch({ args: [runbook("walk")] })
+    await expectCleanRunbook(page)
     await expect(page.getByRole("heading", { level: 1, name: "Walk the document" })).toBeVisible()
     await expect(runbookHeading(page, "Set up the network")).toBeVisible()
     // The body's list: the trust prompt above it lists the Command.
@@ -114,6 +115,7 @@ test.describe("a runbook given on the command line", () => {
     launch,
   }) => {
     const { page } = await launch({ args: [runbook("fixed-overlay")] })
+    await expectCleanRunbook(page)
     const overlay = page.getByText("An overlay that would cover the window.")
     await expect(overlay).toBeVisible()
     // The author's style applies, set through the CSSOM under the CSP, less
@@ -148,6 +150,7 @@ test.describe("a runbook given on the command line", () => {
     launch,
   }) => {
     const { page } = await launch({ args: [runbook("cover-block")] })
+    await expectCleanRunbook(page)
     await expect(page.getByText("An overlay over the blocks.")).toBeVisible()
     const under: Record<string, string> = {}
     for (const id of ["covered", "hidden", "folded"]) {
@@ -184,6 +187,7 @@ test.describe("a runbook given on the command line", () => {
     launch,
   }) => {
     const { page } = await launch({ args: [runbook("push-block")] })
+    await expectCleanRunbook(page)
     await trust(page)
     const frames = page.locator("section[id^='runbook-block-']")
     const ids = await frames.evaluateAll((all) => all.map((frame) => frame.id))

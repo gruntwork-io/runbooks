@@ -21,7 +21,7 @@ import fs from "node:fs"
 import path from "node:path"
 import type { Page } from "@playwright/test"
 import { resizeMainWindow } from "../electron/e2e/main-process.ts"
-import { expect, test, trust } from "./fixtures.ts"
+import { expect, expectCleanRunbook, test, trust } from "./fixtures.ts"
 
 const testdata = (name: string) =>
   fs.realpathSync(path.join(import.meta.dirname, "..", "blocks", "chapter", "testdata", name))
@@ -51,6 +51,8 @@ test.describe("Chapter in the window", () => {
     launch,
   }) => {
     const { app, page } = await launch({ args: [testdata("chapters")] })
+    // web/e2e/chapters.spec.ts: no MDX errors.
+    await expectCleanRunbook(page)
     await trust(page)
     const bar = barOf(page)
 

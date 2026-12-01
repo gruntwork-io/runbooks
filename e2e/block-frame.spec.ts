@@ -9,7 +9,7 @@
  * (trust.spec.ts trusts one).
  */
 import path from "node:path"
-import { expect, test } from "./fixtures.ts"
+import { expect, expectCleanRunbook, test } from "./fixtures.ts"
 
 const runbook = (name: string) => path.join(import.meta.dirname, "runbooks", name)
 
@@ -18,6 +18,7 @@ test.describe("a block's frame", () => {
     launch,
   }) => {
     const { page } = await launch({ args: [runbook("walk")] })
+    await expectCleanRunbook(page)
     const block = page.getByRole("region", { name: "<Command> block" })
     await expect(block.getByRole("img", { name: "Step: not done" })).toBeVisible()
     await expect(block.getByText("Waiting for you to trust this runbook.")).toBeVisible()
@@ -28,6 +29,7 @@ test.describe("a block's frame", () => {
     launch,
   }) => {
     const { page } = await launch({ args: [runbook("waiting")] })
+    await expectCleanRunbook(page)
     const deploy = page.locator("#runbook-block-deploy")
     const build = page.locator("#runbook-block-build")
     const link = deploy.getByRole("link", { name: "build" })

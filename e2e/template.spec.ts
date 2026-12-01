@@ -10,7 +10,7 @@
  */
 import fs from "node:fs"
 import path from "node:path"
-import { expect, test, trust } from "./fixtures.ts"
+import { expect, expectCleanRunbook, test, trust } from "./fixtures.ts"
 
 const GENERATE = path.join(import.meta.dirname, "..", "blocks", "template", "testdata", "generate")
 
@@ -33,6 +33,7 @@ test.describe("Template in the window", () => {
     userDataDir,
   }) => {
     const { page } = await launch({ args: [GENERATE] })
+    await expectCleanRunbook(page)
     const vpc = page.locator("#runbook-block-vpc")
     await trust(page)
 

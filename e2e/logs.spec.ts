@@ -18,7 +18,7 @@ import fs from "node:fs"
 import path from "node:path"
 import type { ElectronApplication, Locator, Page } from "@playwright/test"
 import { readFromMain, runInMain } from "../electron/e2e/main-process.ts"
-import { expect, test, trust } from "./fixtures.ts"
+import { expect, expectCleanRunbook, test, trust } from "./fixtures.ts"
 
 /** count writes `[time] [INFO]  counting`, then step 1 to step 300. */
 const RUNBOOK = path.join(import.meta.dirname, "runbooks", "logs")
@@ -59,6 +59,7 @@ test.describe("A task's log", () => {
     launch,
   }) => {
     const { page } = await launch({ args: [RUNBOOK] })
+    await expectCleanRunbook(page)
     const count = await ran(page)
     const log = count.getByRole("region", { name: "Log output" })
     // The window follows the last 200 lines; the log reads the rest.

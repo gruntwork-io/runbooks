@@ -15,7 +15,7 @@
 import fs from "node:fs"
 import path from "node:path"
 import type { Locator, Page, TestInfo } from "@playwright/test"
-import { expect, type LaunchOptions, test, trust } from "./fixtures.ts"
+import { expect, expectCleanRunbook, type LaunchOptions, test, trust } from "./fixtures.ts"
 
 const RUNBOOK = path.join(import.meta.dirname, "runbooks", "concurrent")
 
@@ -38,6 +38,7 @@ test.describe("blocks running at once", () => {
   }, testInfo) => {
     const { flag, launchOptions } = flagsFor(testInfo)
     const { page } = await launch(launchOptions)
+    await expectCleanRunbook(page)
     const waiter = frame(page, "waiter")
     const signaller = frame(page, "signaller")
     await trust(page)

@@ -14,7 +14,7 @@
 import fs from "node:fs"
 import path from "node:path"
 import type { Page } from "@playwright/test"
-import { expect, test, trust } from "./fixtures.ts"
+import { expect, expectCleanRunbook, test, trust } from "./fixtures.ts"
 
 const testdata = (name: string) =>
   path.join(import.meta.dirname, "..", "blocks", "finish", "testdata", name)
@@ -47,6 +47,7 @@ test.describe("Finish in the window", () => {
     launch,
   }) => {
     const { page } = await launch({ args: [testdata("end-to-end")] })
+    await expectCleanRunbook(page)
     const setup = page.locator("#runbook-block-setup")
     const done = page.locator("#runbook-block-done")
     const checked = page.locator("#runbook-block-checked")
@@ -100,6 +101,7 @@ test.describe("Finish in the window", () => {
     const go = testInfo.outputPath("go")
     fs.mkdirSync(path.dirname(go), { recursive: true })
     const { page } = await launch({ args: [testdata("waits")], env: { FINISH_GO_FILE: go } })
+    await expectCleanRunbook(page)
     const waits = page.locator("#runbook-block-waits")
     await trust(page)
 

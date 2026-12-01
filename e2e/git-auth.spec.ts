@@ -22,7 +22,7 @@
 import fs from "node:fs"
 import path from "node:path"
 import type { Page } from "@playwright/test"
-import { expect, recordReceivedByPage, test, trust } from "./fixtures.ts"
+import { expect, expectCleanRunbook, recordReceivedByPage, test, trust } from "./fixtures.ts"
 import { filesHolding, secretsIn } from "./secrets.ts"
 
 const testdata = (name: string) =>
@@ -66,6 +66,7 @@ test.describe("GitAuth in the window", () => {
       },
     })
     const { app, page, output } = launched
+    await expectCleanRunbook(page)
     const read = await recordReceivedByPage(launched, testInfo.outputPath())
     await trust(page)
 
@@ -202,6 +203,7 @@ test.describe("GitAuth in the window", () => {
         GH_HOST: "github.example.com",
       },
     })
+    await expectCleanRunbook(page)
     await trust(page)
     const github = blockOf(page, "github")
     const form = blockOf(page, "where")

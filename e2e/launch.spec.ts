@@ -11,7 +11,7 @@ import path from "node:path"
 import type { Page, TestInfo } from "@playwright/test"
 import { readFromMain, runInMain } from "../electron/e2e/main-process.ts"
 import { call } from "./bridge.ts"
-import { expect, test } from "./fixtures.ts"
+import { expect, expectCleanRunbook, test } from "./fixtures.ts"
 
 /** A runbook folder: the Command block's end-to-end fixture. */
 const RUNBOOK_FOLDER = path.resolve(
@@ -118,6 +118,7 @@ test.describe("launching the rebuilt app", () => {
   test("with a runbook file's path, opens that runbook", async ({ launch }) => {
     const runbook = path.join(WALK, "runbook.mdx")
     const { page } = await launch({ args: [runbook] })
+    await expectCleanRunbook(page)
     await expect(page.getByRole("heading", { level: 1, name: "Walk the document" })).toBeVisible()
     expect(await openRunbooks(page)).toEqual([runbook])
   })

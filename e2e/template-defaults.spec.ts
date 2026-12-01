@@ -18,7 +18,7 @@
  */
 import path from "node:path"
 import type { Locator } from "@playwright/test"
-import { expect, test, trust } from "./fixtures.ts"
+import { expect, expectCleanRunbook, test, trust } from "./fixtures.ts"
 
 const DEMO = path.join(import.meta.dirname, "..", "testdata", "feature-demos", "template-defaults")
 
@@ -36,6 +36,7 @@ test.describe("Linked defaults in the window", () => {
     launch,
   }) => {
     const { page } = await launch({ args: [DEMO] })
+    await expectCleanRunbook(page)
     await trust(page)
 
     // In an Inputs block: Service Name follows App Name as it is typed. The
