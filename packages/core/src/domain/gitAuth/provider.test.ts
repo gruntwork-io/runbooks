@@ -1,5 +1,5 @@
 import { describe, expect, it } from "bun:test"
-import { Clock, DateTime, Effect, Fiber, Layer, Option, Redacted, Stream } from "effect"
+import { Clock, DateTime, Duration, Effect, Fiber, Layer, Option, Redacted, Stream } from "effect"
 import { TestClock } from "effect/testing"
 import { CredentialError } from "@runbooks/blocks-core/contract"
 import type {
@@ -14,7 +14,12 @@ import { makeTestFileSystem } from "../../test-utils/TestFileSystem.ts"
 import { oauthUnavailableMessage } from "../github/auth.ts"
 import { mayAutoSendGlabToken } from "../gitlab/auth.ts"
 import { faceValueGitCredentialProvider } from "./live.ts"
-import { type GitAuthServices, makeGitProvider, type TokenCheck } from "./provider.ts"
+import {
+  type GitAuthServices,
+  makeGitProvider,
+  MAX_HOSTS_PER_SOURCE,
+  type TokenCheck,
+} from "./provider.ts"
 import type { GitProvider } from "./request.ts"
 
 // The in-process git provider over services of the test's own: a check that
@@ -52,6 +57,8 @@ interface Options {
   readonly expired?: boolean
   readonly scopes?: ReadonlyArray<string>
   readonly faceValue?: boolean
+  /** How long each check takes before the host answers, on the clock. */
+  readonly checkTakes?: Duration.Input
 }
 
 const config = (options: Options): ProviderConfig => ({
@@ -75,6 +82,7 @@ const open = async (options: Options = {}) => {
     check: (provider, host, token) =>
       Effect.gen(function* () {
         seen.checks.push([provider, host, Redacted.value(token)])
+        if (options.checkTakes !== undefined) yield* Effect.sleep(options.checkTakes)
         const user = TOKENS[Redacted.value(token)]
         if (user === undefined)
           return yield* new CredentialError({ kind: "accessDenied", message: `${host} refused it` })
@@ -436,6 +444,86 @@ describe("the git provider's detection", () => {
     })
     expect(await found(first.provider, [CLI])).toMatchObject({ host: "github.com" })
     expect(first.seen.cli).toEqual([["github", "github.com"]])
+  })
+
+  /** gitlab.com and the next `count - 1` hosts glab is logged into, each holding a token GitLab refuses. */
+  const refusingHosts = (count: number) => {
+    const others = Array.from({ length: count - 1 }, (_, i) => `gitlab${i + 1}.corp.example`)
+    const tokens = Object.fromEntries(
+      ["gitlab.com", ...others].map((host, i) => [host, `fake-revoked-glab-token-${i}`]),
+    )
+    return {
+      options: {
+        settings: { providers: "gitlab" },
+        cliHosts: { gitlab: others },
+        cliTokens: tokens,
+      },
+      hosts: ["https://gitlab.com", ...others.map((host) => `https://${host}`)],
+      tokens: Object.values(tokens),
+    }
+  }
+
+  /** The error detection fails with: it must fail. */
+  const failureOf = async (provider: CredentialProvider) => {
+    const result = await run(provider.detect([CLI], NONE))
+    if (result._tag === "Success")
+      throw new Error("detection found a login, or none, and did not fail")
+    return result.failure
+  }
+
+  it("checks every host up to MAX_HOSTS_PER_SOURCE, and names each one refused, in order", async () => {
+    const { options, hosts, tokens } = refusingHosts(MAX_HOSTS_PER_SOURCE)
+    const { provider, seen } = await open(options)
+    const failure = await failureOf(provider)
+    expect(failure.kind).toBe("accessDenied")
+    expect(failure.checked).toEqual({ refused: hosts, unchecked: [] })
+    expect(seen.checks.map(([, host]) => host)).toEqual(hosts)
+    // The first refusal in its own words, ended, then each other host named.
+    expect(failure.message).toStartWith(`${hosts[0]} refused it. `)
+    for (const host of hosts) expect(failure.message).toContain(host)
+    for (const token of tokens) expect(Bun.inspect(failure)).not.toContain(token)
+  })
+
+  it("leaves a host past MAX_HOSTS_PER_SOURCE unchecked and unread, and names it with the limit", async () => {
+    const { options, hosts, tokens } = refusingHosts(MAX_HOSTS_PER_SOURCE + 1)
+    const { provider, seen } = await open(options)
+    const failure = await failureOf(provider)
+    const last = hosts.at(-1) ?? ""
+    expect(failure.kind).toBe("accessDenied")
+    expect(failure.checked).toEqual({
+      refused: hosts.slice(0, -1),
+      unchecked: [{ target: last, limit: "count" }],
+    })
+    expect(seen.cli).toHaveLength(MAX_HOSTS_PER_SOURCE)
+    expect(seen.checks.map(([, host]) => host)).not.toContain(last)
+    expect(failure.message).toContain(last)
+    for (const token of tokens) expect(Bun.inspect(failure)).not.toContain(token)
+  })
+
+  it("stops at its 2-minute deadline, and names the hosts it left unchecked, the one it was checking first", async () => {
+    // Each host takes 50 seconds to refuse: two are refused by 100 seconds, and the
+    // third is still being checked at 120.
+    const { options, hosts } = refusingHosts(4)
+    const { provider, seen } = await open({ ...options, checkTakes: "50 seconds" })
+    const timed = await Effect.runPromise(
+      Effect.gen(function* () {
+        const fiber = yield* Effect.forkChild(Effect.result(provider.detect([CLI], NONE)))
+        let seconds = 0
+        for (; seconds < 600 && fiber.pollUnsafe() === undefined; seconds += 10)
+          yield* TestClock.adjust("10 seconds")
+        return { result: yield* Fiber.join(fiber), seconds }
+      }).pipe(Effect.provide(TestClock.layer())),
+    )
+    if (timed.result._tag === "Success") throw new Error("detection did not fail")
+    const failure = timed.result.failure
+    expect(timed.seconds).toBe(120)
+    expect(failure.kind).toBe("timedOut")
+    expect(failure.checked).toEqual({
+      refused: hosts.slice(0, 2),
+      unchecked: hosts.slice(2).map((target) => ({ target, limit: "time" })),
+    })
+    expect(seen.checks).toHaveLength(3)
+    for (const host of hosts.slice(2)) expect(failure.message).toContain(host)
   })
 
   it("sends glab's token over plain http only to a host glab itself reaches over http, asking glab nothing otherwise", async () => {

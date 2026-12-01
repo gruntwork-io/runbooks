@@ -493,7 +493,7 @@ describe("the app's git provider, with glab logged into gitlab.com and a self-ho
     expect(checked).toEqual(["https://gitlab.com", CORP])
   })
 
-  it("names the host whose token was refused, the first one tried, and never a token", async () => {
+  it("names each host whose token was refused, in the order tried, and never a token", async () => {
     const REVOKED = "fake-revoked-glab-token-0001"
     const refusal = async (
       tokens: Readonly<Record<string, string>>,
@@ -512,8 +512,14 @@ describe("the app's git provider, with glab logged into gitlab.com and a self-ho
       { provider: "gitlab" },
     )
     expect([pinned.kind, unpinned.kind]).toEqual(["accessDenied", "accessDenied"])
+    expect([pinned.checked, unpinned.checked]).toEqual([
+      { refused: [CORP], unchecked: [] },
+      { refused: ["https://gitlab.com", CORP], unchecked: [] },
+    ])
     expect(pinned.message).toContain("GitLab at https://gitlab.corp.example ")
+    expect(pinned.message).not.toContain("gitlab.com")
     expect(unpinned.message).toContain("GitLab at https://gitlab.com ")
+    expect(unpinned.message).toContain(CORP)
     for (const shown of [Bun.inspect(pinned), Bun.inspect(unpinned)])
       for (const token of [CORP_TOKEN, STALE, REVOKED]) expect(shown).not.toContain(token)
   })
