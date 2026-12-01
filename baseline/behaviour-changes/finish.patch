@@ -28,7 +28,7 @@ index 106ae749..426ab46d 100644
  >
  
 diff --git a/testdata/feature-demos/finish/runbook_test.yml b/testdata/feature-demos/finish/runbook_test.yml
-index 479d0587..b1f74213 100644
+index 92a114fe..bf6a6791 100644
 --- a/testdata/feature-demos/finish/runbook_test.yml
 +++ b/testdata/feature-demos/finish/runbook_test.yml
 @@ -8,15 +8,13 @@ settings:
@@ -48,5 +48,5 @@ index 479d0587..b1f74213 100644
 +      Without the setup block, .demo-ready never exists, so the final check
 +      fails.
      steps:
-       - block: setup
-         expect: skip
+       - block: finish
+         expect: fail

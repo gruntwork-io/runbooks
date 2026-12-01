@@ -8,10 +8,10 @@ settings:
 tests:
   - name: happy-path
     description: |
-      Standard successful execution with fuzzed inputs. Environment checks
-      are skipped because they verify the host machine, not runbook logic.
+      Standard successful execution with fuzzed inputs. check-git-version
+      isn't listed, so it doesn't run: whether it passes depends on the
+      host's git version. git-version-mismatch runs it.
     inputs:
-      git-version-inputs.GitVersion: "2.50.1"
       project.ProjectName:
         fuzz:
           type: string
@@ -28,9 +28,7 @@ tests:
           options: ["Go", "Python", "JavaScript", "TypeScript", "Rust"]
     steps:
       - block: check-git
-        expect: skip
-      - block: check-git-version
-        expect: skip
+        expect: success
       - block: project
         expect: success
       - block: run-setup
@@ -38,27 +36,27 @@ tests:
       - block: final-message
         expect: success
 
+  - name: git-version-mismatch
+    description: |
+      No git is version 0.0.0, so check-git-version fails on any host.
+    inputs:
+      git-version-inputs.GitVersion: "0.0.0"
+    steps:
+      - block: check-git-version
+        expect: fail
+
   - name: template-renders-inputs-into-readme
     description: |
       The project Template renders ProjectName, Author, and Language into
       README.md. Backend coverage for the Playwright "generates template
       files and shows them in the file panel" body.
     inputs:
-      git-version-inputs.GitVersion: "2.50.1"
       project.ProjectName: "test-project"
       project.Author: "Alice"
       project.Language: "Go"
     steps:
-      - block: check-git
-        expect: skip
-      - block: check-git-version
-        expect: skip
       - block: project
         expect: success
-      - block: run-setup
-        expect: skip
-      - block: final-message
-        expect: skip
     assertions:
       - type: file_exists
         path: README.md

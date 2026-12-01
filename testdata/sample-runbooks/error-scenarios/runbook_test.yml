@@ -54,8 +54,9 @@ tests:
       - block: cmd-with-redirect
         expect: success
 
+      # Its env reads inputs, and no form gives them: the run fails, naming them.
       - block: cmd-missing-vars
-        expect: skip
+        expect: fail
 
       - block: cmd-exec-fail
         expect: fail

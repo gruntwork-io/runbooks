@@ -25,9 +25,11 @@ tests:
         ManagedBy: "terragrunt"
       infra-live-elements-inputs.CatalogRepositories:
         - "gruntwork-io/terraform-aws-service-catalog"
+      test1.Name: "Ada"
+      infrastructure-live-root-repo-inputs.GithubOrgName: "acme-org"
     steps:
-      # Only exercise the two Template blocks. Skip environment checks,
-      # GitHub-dependent commands, and unrelated blocks.
+      # Exercise the two Template blocks, test-command1 and the CI preview.
+      # The skipped blocks need gh or mise, or reach GitHub.
       - block: check-tools
         expect: skip
       - block: install-gh-latest-version
@@ -39,11 +41,11 @@ tests:
       - block: lookup-latest-versions-of-opentofu-and-terragrunt
         expect: skip
       - block: test-command1
-        expect: skip
+        expect: success
       - block: mise-config-inputs
         expect: success
       - block: ci-workflow-preview
-        expect: skip
+        expect: success
       - block: infra-live-elements-inputs
         expect: success
       - block: create-pull-request-with-changes
@@ -77,9 +79,9 @@ tests:
       infra-live-elements-inputs.CatalogRepositories:
         - "gruntwork-io/terraform-aws-service-catalog"
       infra-live-elements-inputs.CatalogTags: ""
-      # mise-config-inputs is skipped in steps below, but TerragruntVersion is
-      # required — supply a placeholder so validation doesn't reject the case.
       mise-config-inputs.TerragruntVersion: "latest"
+      test1.Name: "Ada"
+      infrastructure-live-root-repo-inputs.GithubOrgName: "acme-org"
     steps:
       - block: check-tools
         expect: skip
@@ -92,11 +94,11 @@ tests:
       - block: lookup-latest-versions-of-opentofu-and-terragrunt
         expect: skip
       - block: test-command1
-        expect: skip
+        expect: success
       - block: mise-config-inputs
-        expect: skip
+        expect: success
       - block: ci-workflow-preview
-        expect: skip
+        expect: success
       - block: infra-live-elements-inputs
         expect: success
       - block: create-pull-request-with-changes
