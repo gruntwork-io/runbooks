@@ -90,6 +90,15 @@ export const Level = /* @__PURE__ */ Schema.StructWithRest(
           "The person may choose no target here: an Azure tenant-level sign-in has no subscription. False when absent. A pin always names a target.",
       }),
     ),
+    typed: Schema.optionalKey(
+      Schema.StructWithRest(
+        Schema.Struct({ label: Schema.String, placeholder: Schema.optionalKey(Schema.String) }),
+        [Schema.Record(Schema.String, Schema.Json.annotate({ expected: "JSON value" }))],
+      ).annotate({
+        description:
+          "The person may also type a target here that targets does not list: a self-hosted instance's host. label names that choice, such as Other instance…, and placeholder is an example of what to type. Runbooks sends what the person typed to targets as typed, and chooses the one target the plugin answers with. Absent when only a listed target can be chosen.",
+      }),
+    ),
   }),
   [Schema.Record(Schema.String, Schema.Json.annotate({ expected: "JSON value" }))],
 ).annotate({ identifier: "level" })
@@ -170,7 +179,20 @@ export const BaseId = /* @__PURE__ */ Schema.Union([Schema.Int, Schema.String]).
 export type BaseId = typeof BaseId.Type
 
 export const TargetsParams = /* @__PURE__ */ Schema.StructWithRest(
-  Schema.Struct({ level: Schema.String, parent: Schema.optionalKey(Schema.String) }),
+  Schema.Struct({
+    level: Schema.String,
+    parent: Schema.optionalKey(Schema.String),
+    typed: Schema.optionalKey(
+      Schema.String.annotate({
+        description:
+          "What the person typed at a level that has typed, and never sent for one without it. The plugin checks it as it checks a pin, and answers with the one target it names, whose id is written as the plugin writes ids (a URL becomes its host). It fails with invalidParams, saying what it expected, when the text names no target.",
+      }).check(
+        Schema.isMaxCodePoints(1024).annotate({
+          expected: "a string with at most 1024 code points",
+        }),
+      ),
+    ),
+  }),
   [Schema.Record(Schema.String, Schema.Json.annotate({ expected: "JSON value" }))],
 ).annotate({ identifier: "targetsParams" })
 export type TargetsParams = typeof TargetsParams.Type
