@@ -941,23 +941,29 @@ describe("the git provider's targets and login", () => {
       environment: { GH_HOST: "acme.ghe.com" },
       cliHosts: { github: ["github.com", "ghes.example.com"], gitlab: ["gitlab.corp.example"] },
     })
-    expect(await Effect.runPromise(provider.targets("provider", Option.none()))).toEqual([
+    expect(
+      await Effect.runPromise(provider.targets("provider", Option.none(), Option.none())),
+    ).toEqual([
       { id: "github", name: "GitHub" },
       { id: "gitlab", name: "GitLab" },
     ])
-    expect(await Effect.runPromise(provider.targets("host", Option.some("github")))).toEqual([
+    expect(
+      await Effect.runPromise(provider.targets("host", Option.some("github"), Option.none())),
+    ).toEqual([
       { id: "github.com", name: "github.com" },
       { id: "acme.ghe.com", name: "acme.ghe.com" },
       { id: "ghes.example.com", name: "ghes.example.com" },
     ])
-    expect(await Effect.runPromise(provider.targets("host", Option.some("gitlab")))).toEqual([
+    expect(
+      await Effect.runPromise(provider.targets("host", Option.some("gitlab"), Option.none())),
+    ).toEqual([
       { id: "https://gitlab.com", name: "gitlab.com" },
       { id: "https://gitlab.corp.example", name: "gitlab.corp.example" },
     ])
-    expect(await run(provider.targets("host", Option.none()))).toMatchObject({
+    expect(await run(provider.targets("host", Option.none(), Option.none()))).toMatchObject({
       failure: { kind: "invalidParams" },
     })
-    expect(await run(provider.targets("org", Option.none()))).toMatchObject({
+    expect(await run(provider.targets("org", Option.none(), Option.none()))).toMatchObject({
       failure: { kind: "invalidParams" },
     })
   })
@@ -966,9 +972,9 @@ describe("the git provider's targets and login", () => {
     const { provider } = await open({
       settings: { providers: "gitlab", host: "https://gitlab.corp.example" },
     })
-    expect(await Effect.runPromise(provider.targets("host", Option.some("gitlab")))).toEqual([
-      { id: "https://gitlab.corp.example", name: "gitlab.corp.example" },
-    ])
+    expect(
+      await Effect.runPromise(provider.targets("host", Option.some("gitlab"), Option.none())),
+    ).toEqual([{ id: "https://gitlab.corp.example", name: "gitlab.corp.example" }])
   })
 
   it("selects the login's own targets, refuses others, and drops the login on sign-out", async () => {

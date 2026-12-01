@@ -327,10 +327,10 @@ describe("the fake credential plugin", () => {
   it("lists the targets the login may reach at each level, under a parent, and selects one", async () => {
     const result = await withFake((provider) =>
       Effect.gen(function* () {
-        const before = yield* kindOf(provider.targets("account", Option.none()))
+        const before = yield* kindOf(provider.targets("account", Option.none(), Option.none()))
         yield* signIn(provider, "browser", {})
-        const accounts = yield* provider.targets("account", Option.none())
-        const roles = yield* provider.targets("role", Option.some("111111111111"))
+        const accounts = yield* provider.targets("account", Option.none(), Option.none())
+        const roles = yield* provider.targets("role", Option.some("111111111111"), Option.none())
         const identity = yield* provider.select({ account: "111111111111", role: null })
         const refused = yield* kindOf(provider.select({ account: "222222222222" }))
         return { before, accounts, roles, targets: identity.targets, refused }

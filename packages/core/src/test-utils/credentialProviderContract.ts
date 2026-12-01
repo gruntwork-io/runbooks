@@ -883,7 +883,7 @@ export function credentialProviderContract(name: string, given: CredentialSubjec
             env: yield* kindOf(provider.env),
             levels: yield* Effect.forEach(after, (level) =>
               Effect.all([
-                kindOf(provider.targets(level.name, Option.none())),
+                kindOf(provider.targets(level.name, Option.none(), Option.none())),
                 kindOf(provider.select({ [level.name]: "none-chosen" })),
               ]),
             ),

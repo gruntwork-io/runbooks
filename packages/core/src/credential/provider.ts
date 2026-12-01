@@ -147,6 +147,13 @@ export const Level = Schema.Struct({
 })
 export type Level = typeof Level.Type
 
+/**
+ * The most code points a typed target may have: the most the wire's
+ * `targetsParams.typed` takes (plugin/credential.schema.json). The engine
+ * refuses a longer one before it calls the provider.
+ */
+export const MAX_TYPED_TARGET = 1024
+
 /** What `describe` returns: everything the auth view draws before anything is signed in. */
 export const ProviderInfo = Schema.Struct({
   methods: Schema.Array(Method),
@@ -245,9 +252,17 @@ export interface CredentialProvider {
     fields: { readonly [name: string]: Redacted.Redacted<string> },
     constraints: Constraints,
   ) => Stream.Stream<SignInEvent, CredentialError>
+  /**
+   * The targets at `level` under `parent`. With `typed`, what the person
+   * typed at a level that takes it (`Level.typed`), which the engine sends
+   * only for an id the level does not list: the provider checks it as it
+   * checks a pin, and answers with the one target it names, or fails with
+   * `invalidParams` saying what it expected.
+   */
   readonly targets: (
     level: string,
     parent: Option.Option<string>,
+    typed: Option.Option<string>,
   ) => Effect.Effect<ReadonlyArray<Target>, CredentialError>
   /** The chosen target id at each level, by level name: null where an optional level has none. */
   readonly select: (targets: {

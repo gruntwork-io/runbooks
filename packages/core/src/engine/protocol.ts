@@ -1618,7 +1618,8 @@ export const ActResult = Schema.Union([
    * The action names a sign-in method, a level or a target the block does
    * not offer now, in its field `field`. Nothing changed. A null `id` is no
    * target, at a level that is not optional. A Ready block holds no list of
-   * a level's targets, so for an `id` it offers none.
+   * a level's targets, so for an `id` it offers none, but at a level that
+   * takes a typed target, which it lists to check the id.
    */
   Schema.TaggedStruct("NotOffered", {
     field: Schema.Literals(["method", "level", "id"]),

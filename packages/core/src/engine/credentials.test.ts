@@ -8,10 +8,12 @@
 import path from "node:path"
 import { describe, expect, it } from "bun:test"
 import {
+  Cause,
   DateTime,
   Deferred,
   Effect,
   Exit,
+  Fiber,
   type Layer,
   Option,
   Redacted,
@@ -29,12 +31,16 @@ import {
   type CredentialEnv,
   CredentialProviders,
   type Identity,
+  type Level,
+  MAX_TYPED_TARGET,
   type ProviderConfig,
   type ProviderInfo,
   type ResolvedSource,
   type SignInEvent,
+  type Target,
 } from "../credential/provider.ts"
 import type { SystemTrustShape } from "../services/SystemTrust.ts"
+import { TargetsParams } from "../plugin/generated/credential.ts"
 import { type EnvSession, type UseEnvSession, withEnvSession } from "../test-utils/envSessions.ts"
 import { stateDirOf } from "../credential/stateDir.ts"
 import {
@@ -1707,7 +1713,7 @@ describe("a detected login the block pins (open decision 7)", () => {
           })
         }),
     )
-    expect(argsOf("cloud", "targets")).toEqual([["role", Option.some("111")]])
+    expect(argsOf("cloud", "targets")).toEqual([["role", Option.some("111"), Option.none()]])
     expect(argsOf("cloud", "select")).toEqual([[{ account: "111", role: "ReadOnly" }]])
   })
 
@@ -1880,7 +1886,7 @@ describe("signing in", () => {
           })
         }),
     )
-    expect(argsOf("git", "targets")).toEqual([["host", Option.none()]])
+    expect(argsOf("git", "targets")).toEqual([["host", Option.none(), Option.none()]])
     const [method, fields, constraints] = argsOf("git", "signIn")[0] ?? []
     expect(method).toBe("token")
     expect(Redacted.value((fields as Record<string, Redacted.Redacted<string>>).token!)).toBe(
@@ -1975,8 +1981,8 @@ describe("signing in", () => {
         }),
     )
     expect(argsOf("git", "targets")).toEqual([
-      ["provider", Option.none()],
-      ["host", Option.some("gitlab")],
+      ["provider", Option.none(), Option.none()],
+      ["host", Option.some("gitlab"), Option.none()],
     ])
     const [, , constraints] = argsOf("git", "signIn")[0] ?? []
     expect(constraints).toEqual({
@@ -2185,6 +2191,412 @@ describe("signing in", () => {
     )
     expect(argsOf("cloud", "select")).toEqual([[{ account: "111", role: "ReadOnly" }]])
   })
+  describe("a target typed at a level that takes one", () => {
+    const TYPED_HOST = {
+      name: "host",
+      label: "Host",
+      chosen: "beforeSignIn",
+      typed: { label: "Other instance…", placeholder: "git.example.com" },
+    } as const
+    const NOT_A_HOST = "That is not a host, such as git.example.com."
+
+    /** A git provider whose host level takes a typed host, which `check` answers. */
+    const typedGit =
+      (check: (typed: string) => Effect.Effect<ReadonlyArray<Target>, CredentialError>) =>
+      (): ScriptedProvider => ({
+        info: { ...GIT_INFO, levels: [TYPED_HOST] },
+        targets: (_level, _parent, typed) =>
+          Option.match(typed, { onNone: () => Effect.succeed(HOSTS), onSome: check }),
+        signIn: gitSignIn,
+        env: Effect.succeed({ values: [], expiresAt: Option.none() }),
+      })
+    /** The host a typed one names: its own, lowercased, as a URL. */
+    const hostOf = (typed: string) =>
+      Effect.succeed([{ id: `https://${typed.toLowerCase()}`, name: typed.toLowerCase() }])
+    const choose = (id: string) => ({ _tag: "ChooseTarget", level: "host", id }) as const
+
+    it("asks the provider about an id the level does not list, and signs in to the one target it names", async () => {
+      await withCloud('<GitLogin id="git" />', { git: typedGit(hostOf) }, (rb) =>
+        Effect.gen(function* () {
+          yield* rb.until("git", "SignedOut")
+          yield* rb.act("git", TOKEN_SIGN_IN)
+          expect(yield* rb.until("git", "ChoosingTarget")).toMatchObject({
+            level: TYPED_HOST,
+            options: HOSTS,
+          })
+          expect(yield* rb.act("git", choose("Git.Example.com"))).toEqual({ _tag: "Accepted" })
+          expect(yield* rb.until("git", "Ready")).toMatchObject({
+            identity: { targets: { host: { id: "https://git.example.com" } } },
+          })
+        }),
+      )
+      expect(argsOf("git", "targets")).toEqual([
+        ["host", Option.none(), Option.none()],
+        ["host", Option.none(), Option.some("Git.Example.com")],
+      ])
+      const [, fields, constraints] = argsOf("git", "signIn")[0] ?? []
+      expect(Redacted.value((fields as Record<string, Redacted.Redacted<string>>).token!)).toBe(
+        "glpat-SECRET",
+      )
+      expect(constraints).toEqual({ pins: { host: "https://git.example.com" }, requirements: [] })
+    })
+
+    it("chooses an id the level lists as listed, asking the provider nothing more", async () => {
+      await withCloud(
+        '<GitLogin id="git" />',
+        { git: typedGit(() => Effect.die(new Error("a listed id was typed"))) },
+        (rb) =>
+          Effect.gen(function* () {
+            yield* rb.until("git", "SignedOut")
+            yield* rb.act("git", TOKEN_SIGN_IN)
+            yield* rb.until("git", "ChoosingTarget")
+            expect(yield* rb.act("git", choose("gitlab.com"))).toEqual({ _tag: "Accepted" })
+            yield* rb.until("git", "Ready")
+          }),
+      )
+      expect(argsOf("git", "targets")).toEqual([["host", Option.none(), Option.none()]])
+    })
+
+    it.each([
+      ["invalidParams", NOT_A_HOST],
+      ["providerFailed", "The instance did not answer."],
+    ] as const)(
+      "refuses an id the provider fails with %s for, in its words, and the block stays where it was",
+      async (kind, message) => {
+        await withCloud(
+          '<GitLogin id="git" />',
+          { git: typedGit(() => Effect.fail(credentialError(kind, message))) },
+          (rb) =>
+            Effect.gen(function* () {
+              yield* rb.until("git", "SignedOut")
+              yield* rb.act("git", TOKEN_SIGN_IN)
+              const choosing = yield* rb.until("git", "ChoosingTarget")
+              expect(yield* rb.act("git", choose("not a host"))).toEqual({
+                _tag: "NotOffered",
+                field: "id",
+                value: "not a host",
+                offered: ["github.com", "gitlab.com"],
+                message,
+              })
+              expect((yield* rb.view("git")).credential).toEqual(choosing)
+              // The sign-in it was choosing for goes on with the next choice.
+              yield* rb.act("git", choose("gitlab.com"))
+              yield* rb.until("git", "Ready")
+            }),
+        )
+        expect(argsOf("git", "signIn").map(([, , constraints]) => constraints)).toEqual([
+          { pins: { host: "gitlab.com" }, requirements: [] },
+        ])
+        expect(movesOf("git")).toEqual([
+          "Detecting",
+          "SignedOut",
+          "SigningIn",
+          "ChoosingTarget",
+          "SigningIn",
+          "Ready",
+        ])
+      },
+    )
+
+    it("leaves a defect in the provider's check a defect: the id is not answered as refused, and the block stays where it was", async () => {
+      await withCloud(
+        '<GitLogin id="git" />',
+        { git: typedGit(() => Effect.die(new Error("the check broke"))) },
+        (rb) =>
+          Effect.gen(function* () {
+            yield* rb.until("git", "SignedOut")
+            yield* rb.act("git", TOKEN_SIGN_IN)
+            const choosing = yield* rb.until("git", "ChoosingTarget")
+            const acted = yield* Effect.exit(rb.act("git", choose("git.example.com")))
+            expect(Exit.isFailure(acted) && Cause.hasDies(acted.cause)).toBe(true)
+            expect((yield* rb.view("git")).credential).toEqual(choosing)
+          }),
+      )
+      expect(argsOf("git", "signIn")).toEqual([])
+    })
+
+    it.each([[[]], [HOSTS]] as const)(
+      "refuses an id the provider answers with %j for, saying it is not one target",
+      async (answer) => {
+        await withCloud(
+          '<GitLogin id="git" />',
+          { git: typedGit(() => Effect.succeed(answer)) },
+          (rb) =>
+            Effect.gen(function* () {
+              yield* rb.until("git", "SignedOut")
+              yield* rb.act("git", TOKEN_SIGN_IN)
+              yield* rb.until("git", "ChoosingTarget")
+              expect(yield* rb.act("git", choose("git.example.com"))).toEqual({
+                _tag: "NotOffered",
+                field: "id",
+                value: "git.example.com",
+                offered: ["github.com", "gitlab.com"],
+                message: `The provider answered with ${answer.length} targets for it, not one.`,
+              })
+              expect((yield* rb.view("git")).credential?._tag).toBe("ChoosingTarget")
+            }),
+        )
+        expect(argsOf("git", "signIn")).toEqual([])
+      },
+    )
+
+    it("refuses an id of more code points than the wire takes before asking the provider, and asks about one of as many", async () => {
+      // The wire's own limit, so a typed id the engine sends is never one the client refuses.
+      const decodes = (typed: string) =>
+        Exit.isSuccess(Schema.decodeUnknownExit(TargetsParams)({ level: "host", typed }))
+      expect([
+        decodes("a".repeat(MAX_TYPED_TARGET)),
+        decodes("a".repeat(MAX_TYPED_TARGET + 1)),
+      ]).toEqual([true, false])
+      // Each is two UTF-16 code units: twice the limit's, and as many code points.
+      const astral = "😀".repeat(MAX_TYPED_TARGET)
+      const over = "a".repeat(MAX_TYPED_TARGET + 1)
+      await withCloud('<GitLogin id="git" />', { git: typedGit(hostOf) }, (rb) =>
+        Effect.gen(function* () {
+          yield* rb.until("git", "SignedOut")
+          yield* rb.act("git", TOKEN_SIGN_IN)
+          yield* rb.until("git", "ChoosingTarget")
+          expect(yield* rb.act("git", choose(over))).toEqual({
+            _tag: "NotOffered",
+            field: "id",
+            value: over,
+            offered: ["github.com", "gitlab.com"],
+            message: `What is typed for Host is at most ${MAX_TYPED_TARGET} characters.`,
+          })
+          expect(yield* rb.act("git", choose(astral))).toEqual({ _tag: "Accepted" })
+          yield* rb.until("git", "Ready")
+        }),
+      )
+      expect(argsOf("git", "targets").map(([, , typed]) => typed)).toEqual([
+        Option.none(),
+        Option.some(astral),
+      ])
+    })
+
+    it("gives up on a provider that does not answer about a typed id, as on any call, and refuses it", async () => {
+      const asked = Effect.runSync(Deferred.make<void>())
+      let answered: ActResult | undefined
+      await withCloud(
+        '<GitLogin id="git" />',
+        { git: typedGit(() => Effect.andThen(Deferred.succeed(asked, undefined), Effect.never)) },
+        (rb) =>
+          Effect.gen(function* () {
+            yield* rb.until("git", "SignedOut")
+            yield* rb.act("git", TOKEN_SIGN_IN)
+            yield* rb.until("git", "ChoosingTarget")
+            const acting = yield* Effect.forkChild(
+              Effect.tap(rb.act("git", choose("git.example.com")), (result) =>
+                Effect.sync(() => (answered = result)),
+              ),
+            )
+            yield* Deferred.await(asked)
+            yield* TestClock.adjust(PROVIDER_CALL_TIMEOUT_MILLIS - 1)
+            expect(answered).toBeUndefined()
+            yield* TestClock.adjust(1)
+            expect(yield* Fiber.join(acting)).toEqual({
+              _tag: "NotOffered",
+              field: "id",
+              value: "git.example.com",
+              offered: ["github.com", "gitlab.com"],
+              message: "The credential provider did not answer.",
+            })
+            expect((yield* rb.view("git")).credential?._tag).toBe("ChoosingTarget")
+          }),
+        { testClock: true },
+      )
+    })
+
+    describe("at a ready block's level after sign-in", () => {
+      const TYPED_ROLE = {
+        name: "role",
+        label: "Role",
+        chosen: "afterSignIn",
+        typed: { label: "Other role…" },
+      } as const
+      const ROLES = [
+        { id: "Admin", name: "Admin" },
+        { id: "ReadOnly", name: "ReadOnly" },
+      ]
+      /** A cloud provider whose role level takes a typed role, which `check` answers. */
+      const typedCloud = (
+        check: (typed: string) => Effect.Effect<ReadonlyArray<Target>, CredentialError>,
+        script: Partial<ScriptedProvider> = {},
+      ) =>
+        cloud({
+          info: { ...CLOUD_INFO, levels: [CLOUD_INFO.levels[0]!, TYPED_ROLE] },
+          detect: () => found(who("111")),
+          targets: (_level, _parent, typed) =>
+            Option.match(typed, { onNone: () => Effect.succeed(ROLES), onSome: check }),
+          select: (targets) => Effect.succeed(who(targets.account ?? "", targets.role)),
+          ...script,
+        })
+      const role = (id: string) => ({ _tag: "ChooseTarget", level: "role", id }) as const
+
+      it("changes to the one target the provider names for an id the level does not list", async () => {
+        await withCloud(
+          '<CloudLogin id="cloud" account="111" />',
+          { cloud: typedCloud((typed) => Effect.succeed([{ id: typed, name: typed }])) },
+          (rb) =>
+            Effect.gen(function* () {
+              yield* rb.until("cloud", "Ready")
+              expect(yield* rb.act("cloud", role("Custom"))).toEqual({ _tag: "Accepted" })
+              expect(yield* rb.until("cloud", "Ready")).toMatchObject({
+                identity: who("111", "Custom"),
+              })
+              expect(yield* rb.act("cloud", role("ReadOnly"))).toEqual({ _tag: "Accepted" })
+              expect(yield* rb.until("cloud", "Ready")).toMatchObject({
+                identity: who("111", "ReadOnly"),
+              })
+            }),
+        )
+        expect(argsOf("cloud", "targets")).toEqual([
+          ["role", Option.some("111"), Option.none()],
+          ["role", Option.some("111"), Option.some("Custom")],
+          // A listed id is only listed.
+          ["role", Option.some("111"), Option.none()],
+        ])
+        expect(argsOf("cloud", "select")).toEqual([
+          [{ account: "111", role: "Custom" }],
+          [{ account: "111", role: "ReadOnly" }],
+        ])
+      })
+
+      it.each([
+        [
+          "the provider refuses",
+          { check: () => Effect.fail(credentialError("invalidParams", "No role Nope.")) },
+          ["Admin", "ReadOnly"],
+          "No role Nope.",
+        ],
+        [
+          "the provider cannot list the level",
+          {
+            check: () => Effect.succeed(ROLES),
+            targets: () => Effect.fail(credentialError("providerFailed", "The list failed.")),
+          },
+          [],
+          "The list failed.",
+        ],
+      ] as const)(
+        "refuses an id %s and stays Ready, its values kept, watching its expiry",
+        async (_, { check, ...script }, offered, message) => {
+          await withCloud(
+            '<CloudLogin id="cloud" account="111" />',
+            { cloud: typedCloud(check, { ...script, env: expiring(60) }) },
+            (rb) =>
+              Effect.gen(function* () {
+                yield* rb.until("cloud", "Ready")
+                expect(yield* rb.act("cloud", role("Nope"))).toEqual({
+                  _tag: "NotOffered",
+                  field: "id",
+                  value: "Nope",
+                  offered,
+                  message,
+                })
+                expect((yield* rb.view("cloud")).credential).toMatchObject({
+                  _tag: "Ready",
+                  identity: who("111"),
+                })
+                expect((yield* rb.outputs).cloud).toBeDefined()
+                yield* TestClock.adjust(55 * MINUTE)
+                yield* rb.until("cloud", "Expired")
+              }),
+            { testClock: true },
+          )
+          expect(argsOf("cloud", "select")).toEqual([])
+          expect(movesOf("cloud")).toEqual(["Detecting", "Ready", "Expired"])
+        },
+      )
+
+      it.each([
+        ["the provider's check", { check: () => Effect.die(new Error("the check broke")) }],
+        [
+          "the provider's listing",
+          {
+            check: () => Effect.succeed(ROLES),
+            targets: () => Effect.die(new Error("the listing broke")),
+          },
+        ],
+      ] as const)(
+        "leaves a defect in %s a defect: the id is not answered as refused, and nothing is selected",
+        async (_, { check, ...script }) => {
+          await withCloud(
+            '<CloudLogin id="cloud" account="111" />',
+            { cloud: typedCloud(check, script) },
+            (rb) =>
+              Effect.gen(function* () {
+                yield* rb.until("cloud", "Ready")
+                const acted = yield* Effect.exit(rb.act("cloud", role("Nope")))
+                expect(Exit.isFailure(acted) && Cause.hasDies(acted.cause)).toBe(true)
+              }),
+          )
+          expect(argsOf("cloud", "select")).toEqual([])
+        },
+      )
+    })
+
+    // While its provider answers, the block it reads an output of moves, and it starts over.
+    it.each([
+      ["Ready", who("111")],
+      ["ChoosingTarget", { ...who("111"), targets: { account: who("111").targets.account! } }],
+    ] as const)(
+      "takes nothing the provider answers once the block started over, from %s",
+      async (from, identity) => {
+        const asked = Effect.runSync(Deferred.make<void>())
+        const answer = Effect.runSync(Deferred.make<void>())
+        const typedRole: Level = {
+          name: "role",
+          label: "Role",
+          chosen: "afterSignIn",
+          typed: { label: "Other role…" },
+        }
+        await withCloud(
+          runbookOf(
+            '<CloudLogin id="first" account="111" role="Admin" />',
+            '<CloudLogin id="second" account="{{ .outputs.first.account }}" />',
+          ),
+          {
+            cloud: (config) =>
+              blockOfStateDir(config.stateDir) === "first"
+                ? { info: CLOUD_INFO, detect: () => found(who("111")), env: expiring(6) }
+                : {
+                    info: { ...CLOUD_INFO, levels: [CLOUD_INFO.levels[0]!, typedRole] },
+                    detect: () => found(identity),
+                    targets: (_level, _parent, typed) =>
+                      Option.isNone(typed)
+                        ? Effect.succeed([{ id: "Admin", name: "Admin" }])
+                        : Effect.andThen(
+                            Deferred.succeed(asked, undefined),
+                            Effect.as(Deferred.await(answer), [
+                              { id: typed.value, name: typed.value },
+                            ]),
+                          ),
+                    select: (targets) => Effect.succeed(who("111", targets.role)),
+                    env: Effect.succeed(cloudEnv("tok-SECRET")),
+                  },
+          },
+          (rb) =>
+            Effect.gen(function* () {
+              yield* rb.until("first", "Ready")
+              yield* rb.until("second", from)
+              const acting = yield* Effect.forkChild(
+                rb.act("second", { _tag: "ChooseTarget", level: "role", id: "Custom" }),
+              )
+              yield* Deferred.await(asked)
+              // first's expiry is near: it refreshes, is Expired and withdraws its account.
+              yield* TestClock.adjust(MINUTE)
+              yield* rb.until("first", "Expired")
+              yield* Deferred.succeed(answer, undefined)
+              expect(yield* Fiber.join(acting)).toEqual({ _tag: "NotAllowed", state: "Blocked" })
+              expect((yield* rb.view("second")).credential).toBeUndefined()
+            }),
+          { testClock: true },
+        )
+        expect(argsOf("second", "select")).toEqual([])
+        expect(movesOf("second")).toEqual(["Detecting", from])
+      },
+    )
+  })
 })
 
 // ---------------------------------------------------------------------------
@@ -2310,7 +2722,7 @@ describe("a level with no target", () => {
       [{ account: "111", role: null }],
       [{ account: "111", role: "ReadOnly" }],
     ])
-    expect(argsOf("cloud", "targets")).toEqual([["role", Option.some("111")]])
+    expect(argsOf("cloud", "targets")).toEqual([["role", Option.some("111"), Option.none()]])
   })
 
   it("asks for a level that is not optional when the provider answers no target for it", async () => {

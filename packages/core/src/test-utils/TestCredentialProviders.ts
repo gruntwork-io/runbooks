@@ -57,10 +57,10 @@ function recording(
           script.signIn?.(method, fields, constraints) ?? Stream.fromEffect(unscripted("signIn"))
         )
       }),
-    targets: (level, parent) =>
+    targets: (level, parent, typed) =>
       Effect.suspend(() => {
-        note("targets", [level, parent])
-        return script.targets?.(level, parent) ?? unscripted("targets")
+        note("targets", [level, parent, typed])
+        return script.targets?.(level, parent, typed) ?? unscripted("targets")
       }),
     select: (targets) =>
       Effect.suspend(() => {

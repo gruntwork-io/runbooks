@@ -31,6 +31,14 @@
  * - A person or agent moves the block with an action (`act`). `TAKEN_IN`
  *   says which states take which action; anything else is NotAllowed, and
  *   a method, level or target the state does not offer is NotOffered.
+ * - At a level that takes a typed target (`Level.typed`), an id the level
+ *   does not list goes to the provider's `targets` as `typed`, within the
+ *   action and bounded as any call: the one target it answers is chosen,
+ *   and its error, or any other answer, is a NotOffered with its words,
+ *   which leaves the block as it was. A Ready block lists the level first,
+ *   in the action too, to tell an id it lists from one typed. A block that
+ *   started over while the provider answered takes nothing it answered: the
+ *   action is NotAllowed in the state the block is in then.
  * - A Ready credential is Expired from `EXPIRY_WARNING_MILLIS` before its
  *   expiry, which withdraws its values. Before then the engine refreshes it
  *   through `env`, and a later expiry keeps it Ready. A run that reads it in
@@ -67,6 +75,7 @@ import {
   Option,
   Record as Rec,
   Redacted,
+  Result,
   Scope,
   Stream,
 } from "effect"
@@ -101,6 +110,7 @@ import type {
   SourceValue,
   Target,
 } from "../credential/provider.ts"
+import { MAX_TYPED_TARGET } from "../credential/provider.ts"
 import { CREDENTIAL_CALL_BOUNDS } from "../credential/plugin.ts"
 import { stateDirOf } from "../credential/stateDir.ts"
 import type { CredentialStore } from "./credentialStore.ts"
@@ -372,6 +382,13 @@ const nextLevel = (
       !Object.hasOwn(chosen, level.name) &&
       !Object.hasOwn(pins, level.name),
   )
+
+/** Whether `text` has more than `most` code points, counting no further than one past it. */
+function longerThan(text: string, most: number): boolean {
+  const codePoints = text[Symbol.iterator]()
+  for (let count = 0; count <= most; count++) if (codePoints.next().done === true) return false
+  return true
+}
 
 /**
  * The states that take each action. An action's fields are checked after,
@@ -844,7 +861,7 @@ export function makeCredentials(
       const level = nextLevel(levels, "afterSignIn", picked, pins)
       if (level !== undefined) {
         const options = yield* bounded(
-          opened.provider.targets(level.name, parentOf(levels, level, picked, pins)),
+          opened.provider.targets(level.name, parentOf(levels, level, picked, pins), Option.none()),
         )
         return {
           _tag: "ChoosingTarget",
@@ -1077,7 +1094,11 @@ export function makeCredentials(
         let level = nextLevel(levels, "beforeSignIn", picked, pins)
         while (level !== undefined) {
           const options = yield* bounded(
-            opened.provider.targets(level.name, parentOf(levels, level, picked, pins)),
+            opened.provider.targets(
+              level.name,
+              parentOf(levels, level, picked, pins),
+              Option.none(),
+            ),
           )
           const [only, ...more] = options
           if (only === undefined || more.length > 0 || level.optional === true)
@@ -1155,12 +1176,88 @@ export function makeCredentials(
 
   const accepted: ActResult = { _tag: "Accepted" }
 
-  /** The target `id` names at the level being chosen, or none at an optional level; or why it is not offered. */
+  /** An id typed at `level` that is not offered, and why. */
+  const typedRefused = (
+    id: string,
+    offered: ReadonlyArray<string>,
+    message: string,
+  ): { readonly refused: ActResult } => ({
+    refused: { _tag: "NotOffered", field: "id", value: id, offered, message },
+  })
+
+  /**
+   * An id `level` does not list: refused, unless the level takes a typed
+   * target (`Level.typed`) and the id is no longer than MAX_TYPED_TARGET,
+   * which the provider then checks.
+   */
+  const unlisted = (
+    level: Level,
+    id: string,
+    offered: ReadonlyArray<string>,
+  ): { readonly refused: ActResult } | { readonly typed: string } => {
+    if (level.typed === undefined) return { refused: notOffered("id", id, offered) }
+    return longerThan(id, MAX_TYPED_TARGET)
+      ? typedRefused(
+          id,
+          offered,
+          `What is typed for ${level.label} is at most ${MAX_TYPED_TARGET} characters.`,
+        )
+      : { typed: id }
+  }
+
+  /**
+   * The one target the provider names for `typed` at `level`, or why it is
+   * not offered: the provider's error (a CredentialError), in its words, or
+   * an answer that is not one target. A defect is no answer about the id:
+   * it stays a defect, and the person is not told the id was refused.
+   */
+  const typedTarget = (
+    opened: Opened,
+    level: Level,
+    parent: Option.Option<string>,
+    typed: string,
+    offered: ReadonlyArray<string>,
+  ): Effect.Effect<{ readonly refused: ActResult } | { readonly option: Target }> =>
+    bounded(opened.provider.targets(level.name, parent, Option.some(typed))).pipe(
+      Effect.map((answer) => {
+        const [only, ...more] = answer
+        return only === undefined || more.length > 0
+          ? typedRefused(
+              typed,
+              offered,
+              `The provider answered with ${answer.length} targets for it, not one.`,
+            )
+          : { option: only }
+      }),
+      Effect.catch((error) => Effect.succeed(typedRefused(typed, offered, error.message))),
+    )
+
+  /**
+   * Where the block is now, if it is no longer in `state` with this
+   * provider: it started over while its provider checked a typed target, as
+   * a block whose output its props read moved meanwhile. Undefined while it
+   * still is, so the action goes on.
+   */
+  const movedSince = (credential: Credential, state: CredentialState): ActResult | undefined => {
+    const now = at(credential.slot.index)
+    return now === credential && credential.state === state
+      ? undefined
+      : { _tag: "NotAllowed", state: now.state?._tag ?? "Blocked" }
+  }
+
+  /**
+   * The target `id` names at the level being chosen, or none at an optional
+   * level; an id typed at a level that takes one, for the provider to
+   * check; or why it is not offered.
+   */
   const offeredChoice = (
     state: ChoosingTarget,
     level: string,
     id: string | null,
-  ): { readonly refused: ActResult } | { readonly option: Target | null } => {
+  ):
+    | { readonly refused: ActResult }
+    | { readonly option: Target | null }
+    | { readonly typed: string } => {
     if (level !== state.level.name)
       return { refused: notOffered("level", level, [state.level.name]) }
     const offered = state.options.map((candidate) => candidate.id)
@@ -1169,7 +1266,7 @@ export function makeCredentials(
         ? { option: null }
         : { refused: notOffered("id", id, offered) }
     const option = state.options.find((candidate) => candidate.id === id)
-    return option === undefined ? { refused: notOffered("id", id, offered) } : { option }
+    return option === undefined ? unlisted(state.level, id, offered) : { option }
   }
 
   /**
@@ -1223,7 +1320,8 @@ export function makeCredentials(
    * What `act` refuses `action` with before it moves the block: a state that
    * does not take it, or a method, level or target it does not offer.
    * Undefined when it takes it. A target at a Ready block's level is checked
-   * only once the provider lists them, after.
+   * only once the provider lists them, after, as is an id typed at a level
+   * that takes one.
    */
   const refusalOf = (credential: Credential, action: CredentialAction): ActResult | undefined => {
     const { state, opened } = credential
@@ -1268,7 +1366,22 @@ export function makeCredentials(
     Effect.gen(function* () {
       const choice = offeredChoice(state, level, id)
       if ("refused" in choice) return choice.refused
-      const chosen = { ...state.chosen, [level]: choice.option }
+      let option: Target | null
+      if ("typed" in choice) {
+        const { pins } = requestOf(credential)
+        const checked = yield* typedTarget(
+          opened,
+          state.level,
+          parentOf(opened.info.levels, state.level, state.chosen, pins),
+          choice.typed,
+          state.options.map((candidate) => candidate.id),
+        )
+        const moved = movedSince(credential, state)
+        if (moved !== undefined) return moved
+        if ("refused" in checked) return checked.refused
+        option = checked.option
+      } else option = choice.option
+      const chosen = { ...state.chosen, [level]: option }
       const choosing = credential.choosing
       yield* stop(credential)
       if (Option.isNone(choosing))
@@ -1291,7 +1404,45 @@ export function makeCredentials(
       }
     })
 
-  /** Chooses another target, or none, for a Ready block, at a level after sign-in it does not pin. */
+  /**
+   * The target `id` names at a Ready block's level that takes a typed
+   * target, before the block moves: listed now, so an id the level lists is
+   * chosen as one listed, and any other is checked as typed; or why it is
+   * not offered, which the listing's error is too. A defect stays one, as
+   * in typedTarget.
+   */
+  const listedOrTyped = (
+    opened: Opened,
+    level: Level,
+    parent: Option.Option<string>,
+    id: string,
+  ): Effect.Effect<{ readonly refused: ActResult } | { readonly option: Target }> =>
+    Effect.gen(function* () {
+      const listed = yield* Effect.result(
+        bounded(opened.provider.targets(level.name, parent, Option.none())),
+      )
+      if (Result.isFailure(listed)) return typedRefused(id, [], listed.failure.message)
+      const offered = listed.success.map((candidate) => candidate.id)
+      const option = listed.success.find((candidate) => candidate.id === id)
+      if (option !== undefined) return { option }
+      const choice = unlisted(level, id, offered)
+      if ("refused" in choice) return choice
+      return yield* typedTarget(opened, level, parent, choice.typed, offered)
+    })
+
+  /** Watches a Ready block's expiry again, after an action stopped it and changed nothing. */
+  const watchAgain = (credential: Credential) =>
+    Effect.gen(function* () {
+      credential.call = yield* Effect.forkIn(watch(credential, credential.turn), host.scope, {
+        startImmediately: true,
+      })
+    })
+
+  /**
+   * Chooses another target, or none, for a Ready block, at a level after
+   * sign-in it does not pin. At a level that takes a typed target, an id is
+   * checked before the block moves, and a refused one leaves it Ready.
+   */
   const changeTarget = (
     credential: Credential,
     opened: Opened,
@@ -1312,7 +1463,21 @@ export function makeCredentials(
           return target === undefined ? [] : [[earlier.name, target] as const]
         }),
       )
+      const parent = parentOf(levels, level, before, pins)
       yield* stop(credential)
+      if (id !== null && level.typed !== undefined) {
+        const checked = yield* listedOrTyped(opened, level, parent, id)
+        const moved = movedSince(credential, state)
+        if (moved !== undefined) return moved
+        if ("refused" in checked) {
+          yield* watchAgain(credential)
+          return checked.refused
+        }
+        yield* start(credential, () =>
+          accept(credential, opened, identity, source, { ...before, [level.name]: checked.option }),
+        )
+        return accepted
+      }
       yield* start(credential, () =>
         Effect.gen(function* () {
           if (id === null)
@@ -1320,9 +1485,7 @@ export function makeCredentials(
               ...before,
               [level.name]: null,
             })
-          const options = yield* bounded(
-            opened.provider.targets(level.name, parentOf(levels, level, before, pins)),
-          )
+          const options = yield* bounded(opened.provider.targets(level.name, parent, Option.none()))
           const option = options.find((candidate) => candidate.id === id)
           if (option === undefined)
             return {

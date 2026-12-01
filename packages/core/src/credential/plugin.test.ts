@@ -344,7 +344,7 @@ describe("the plugin's process", () => {
       { targets: answers({ targets: "not a list" }), detect: answers({ found: false }) },
       (provider, processes) =>
         Effect.gen(function* () {
-          const error = yield* failureOf(provider.targets("account", Option.none()))
+          const error = yield* failureOf(provider.targets("account", Option.none(), Option.none()))
           yield* provider.detect([], { pins: {}, requirements: [] })
           return { error, started: processes.envs.length }
         }),
@@ -373,16 +373,20 @@ describe("the plugin's process", () => {
   // Review of rebuild/main at ea085423, finding 30.
   it("says what a plugin that stopped last wrote to standard error, as a failure quotes it", async () => {
     const stopped = (stderr: string, signal?: string) =>
-      withProvider({}, (provider) => failureOf(provider.targets("account", Option.none())), {
-        transportFails: {
-          method: "targets",
-          error: new PluginExited({
-            plugin: "test",
-            ...(signal === undefined ? { code: 2 } : { signal }),
-            stderr,
-          }),
+      withProvider(
+        {},
+        (provider) => failureOf(provider.targets("account", Option.none(), Option.none())),
+        {
+          transportFails: {
+            method: "targets",
+            error: new PluginExited({
+              plugin: "test",
+              ...(signal === undefined ? { code: 2 } : { signal }),
+              stderr,
+            }),
+          },
         },
-      })
+      )
     const lines = Array.from({ length: 100 }, (_, i) => `line ${i + 1}`)
     const crashed = await stopped(`${lines.join("\n")}\npanic: no profile named prod\n`)
     expect(crashed.kind).toBe("providerFailed")
@@ -498,6 +502,29 @@ describe("what the engine gets", () => {
     expect(info.levels).toEqual(levels)
   })
 
+  it("sends what the person typed to targets as typed, under its parent, and no typed for a listing", async () => {
+    const sent: Array<unknown> = []
+    const listed = await withProvider(
+      {
+        targets: (params) =>
+          Effect.sync(() => {
+            sent.push(params)
+            return { targets: [{ id: "111", name: "Production" }] }
+          }),
+      },
+      (provider) =>
+        Effect.all([
+          provider.targets("account", Option.none(), Option.none()),
+          provider.targets("role", Option.some("111"), Option.some("Deploy")),
+        ]),
+    )
+    expect(sent).toEqual([{ level: "account" }, { level: "role", parent: "111", typed: "Deploy" }])
+    expect(listed).toEqual([
+      [{ id: "111", name: "Production" }],
+      [{ id: "111", name: "Production" }],
+    ])
+  })
+
   it("gives each error kind as the plugin answered it", async () => {
     const kinds = Wire.ErrorKind.literals.filter((kind) => kind !== "notConfigured")
     for (const kind of kinds) {
@@ -531,7 +558,7 @@ describe("what the engine gets", () => {
       (provider) =>
         Effect.all([
           failureOf(provider.detect([], { pins: {}, requirements: [] })),
-          failureOf(provider.targets("account", Option.none())),
+          failureOf(provider.targets("account", Option.none(), Option.none())),
         ]),
     )
     expect(lacking.unmet).toEqual(unmet)
@@ -656,7 +683,10 @@ describe("the secret rules", () => {
     const error = await withProvider(
       { env: answers({ values: [value("CLOUD_TOKEN", RETURNED_SECRET, { sensitive: true })] }) },
       (provider) =>
-        Effect.andThen(provider.env, failureOf(provider.targets("account", Option.none()))),
+        Effect.andThen(
+          provider.env,
+          failureOf(provider.targets("account", Option.none(), Option.none())),
+        ),
       {
         transportFails: {
           method: "targets",
@@ -678,7 +708,10 @@ describe("the secret rules", () => {
     const error = await withProvider(
       { env: answers({ values: [value("CLOUD_TOKEN", RETURNED_SECRET, { sensitive: true })] }) },
       (provider) =>
-        Effect.andThen(provider.env, failureOf(provider.targets("account", Option.none()))),
+        Effect.andThen(
+          provider.env,
+          failureOf(provider.targets("account", Option.none(), Option.none())),
+        ),
       {
         transportFails: {
           method: "targets",
@@ -702,7 +735,10 @@ describe("the secret rules", () => {
     const error = await withProvider(
       { env: answers({ values: [value("CLOUD_TOKEN", RETURNED_SECRET, { sensitive: true })] }) },
       (provider) =>
-        Effect.andThen(provider.env, failureOf(provider.targets("account", Option.none()))),
+        Effect.andThen(
+          provider.env,
+          failureOf(provider.targets("account", Option.none(), Option.none())),
+        ),
       {
         transportFails: {
           method: "targets",
@@ -730,7 +766,10 @@ describe("the secret rules", () => {
       withProvider(
         { env: answers({ values: [value("CLOUD_TOKEN", RETURNED_SECRET, { sensitive: true })] }) },
         (provider) =>
-          Effect.andThen(provider.env, failureOf(provider.targets("account", Option.none()))),
+          Effect.andThen(
+            provider.env,
+            failureOf(provider.targets("account", Option.none(), Option.none())),
+          ),
         {
           transportFails: {
             method: "targets",
@@ -761,7 +800,10 @@ describe("the secret rules", () => {
         targets: refuse("accessDenied", "Denied.", { detail: `token ${RETURNED_SECRET}` }),
       },
       (provider) =>
-        Effect.andThen(provider.env, failureOf(provider.targets("account", Option.none()))),
+        Effect.andThen(
+          provider.env,
+          failureOf(provider.targets("account", Option.none(), Option.none())),
+        ),
     )
     expect(quotesNoSecret(error).kind).toBe("providerFailed")
   })
@@ -774,7 +816,10 @@ describe("the secret rules", () => {
         targets: refuse(`denied-${RETURNED_SECRET}`, "Denied."),
       },
       (provider) =>
-        Effect.andThen(provider.env, failureOf(provider.targets("account", Option.none()))),
+        Effect.andThen(
+          provider.env,
+          failureOf(provider.targets("account", Option.none(), Option.none())),
+        ),
     )
     expect(quotesNoSecret(error)).toMatchObject({
       kind: "providerFailed",
@@ -794,7 +839,7 @@ describe("the secret rules", () => {
           provider.env,
           Effect.all([
             failureOf(provider.select({ account: "111" })),
-            failureOf(provider.targets("account", Option.none())),
+            failureOf(provider.targets("account", Option.none(), Option.none())),
           ]),
         ),
     )
@@ -819,7 +864,7 @@ describe("the secret rules", () => {
           yield* signIn(provider, { token: escaped })
           return yield* Effect.all([
             failureOf(provider.select({ account: "111" })),
-            failureOf(provider.targets("account", Option.none())),
+            failureOf(provider.targets("account", Option.none(), Option.none())),
           ])
         }),
     )
