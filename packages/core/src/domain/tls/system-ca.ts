@@ -2,8 +2,8 @@
  * System-trust TLS domain module.
  *
  * `installSystemTrust` unions the launch-time bundled-defaults snapshot with
- * OS-installed roots plus any extra PEMs (glab per-host `ca_cert` contents,
- * test seam), dedupes, and installs the result as the process-default CA
+ * OS-installed roots plus any extra PEMs (the custom CA file's
+ * certificates), dedupes, and installs the result as the process-default CA
  * list. Strictly additive: the bundled snapshot is always part of the union
  * and verification is never disabled.
  *
@@ -68,7 +68,7 @@ export const dedupePems = (pems: string[]): string[] => {
 
 /**
  * Union the bundled-default snapshot with OS-installed roots plus any extra
- * PEMs (glab per-host ca_cert contents, test seam), dedupe, and install as
+ * PEMs (the custom CA file's certificates), dedupe, and install as
  * the process-default CA list. Returns counts for logging. Idempotent; safe
  * to re-run (the snapshot discipline in CaSources prevents compounding).
  */

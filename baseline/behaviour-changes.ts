@@ -1,11 +1,12 @@
 /**
- * The seventeen behaviour changes the rulings make (nine on 2026-11-23, open
+ * The eighteen behaviour changes the rulings make (nine on 2026-11-23, open
  * decision 9's, the refused `<style>` of 2026-11-26, watch mode's
  * `--disable-live-file-reload` of 2026-11-27, decision 12's MCP tools
  * and ruling 4's agent run of an unsubmitted form's reader, both of
- * 2026-11-28, the required title of 2026-11-29, and Template's Generate
+ * 2026-11-28, the required title of 2026-11-29, Template's Generate
  * and GitClone's local checkout, which the ruling of 2026-11-29 that
- * every listed behaviour change stays keeps), applied to the
+ * every listed behaviour change stays keeps, and glab's ca_cert harvest,
+ * which the ruling of 2026-12-01 drops), applied to the
  * baseline fixtures, and the kitchen-sink runbook, that rely on the old
  * behaviour. Each patch in `behaviour-changes/` rewrites one of them.
  * Today's app still runs the originals, so the patches stay out of the
@@ -40,6 +41,7 @@ export type BehaviourChange =
   | "requiredTitle"
   | "templateGenerate"
   | "localCheckout"
+  | "caCertHarvest"
 
 interface Change {
   readonly before: string
@@ -176,6 +178,16 @@ export const CHANGES: Record<BehaviourChange, Change> = {
   localCheckout: {
     before: "GitClone's local checkout takes any folder, an absolute path included",
     after: "It is a folder in the session's working folder, named relative to it",
+  },
+  /**
+   * Ruled 2026-12-01 by the human, on the old GitAuth behaviours the
+   * rebuild wrote and never called: "1, drop. 2, drop, 3, build. 4, change
+   * the wording. 5, build other instance now, drop recent hosts."
+   * This is item 1.
+   */
+  caCertHarvest: {
+    before: "Listing GitLab hosts trusts each CA file glab's config names in a host's ca_cert",
+    after: "Only the custom CA setting adds a CA to trust",
   },
 }
 
