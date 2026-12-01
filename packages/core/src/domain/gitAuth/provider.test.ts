@@ -396,6 +396,29 @@ describe("the git provider's detection", () => {
     expect(gitlab.seen.cli).toEqual([["gitlab", "gitlab.corp.example:8443"]])
   })
 
+  it("goes past the CLI's token a host refuses to the next host the CLI is logged into, and reads no other once a host takes one", async () => {
+    const cliHosts = { github: ["ghes.example.com"] }
+    const past = await open({
+      cliHosts,
+      cliTokens: { "github.com": "fake-revoked-token", "ghes.example.com": "fake-ghes-token-0001" },
+    })
+    expect(await found(past.provider, [CLI])).toMatchObject({
+      source: "cli",
+      host: "ghes.example.com",
+      principal: "hubber",
+    })
+    expect(past.seen.checks.map(([, host]) => host)).toEqual(["github.com", "ghes.example.com"])
+    const first = await open({
+      cliHosts,
+      cliTokens: {
+        "github.com": "fake-github-token-0001",
+        "ghes.example.com": "fake-ghes-token-0001",
+      },
+    })
+    expect(await found(first.provider, [CLI])).toMatchObject({ host: "github.com" })
+    expect(first.seen.cli).toEqual([["github", "github.com"]])
+  })
+
   it("sends glab's token over plain http only to a host glab itself reaches over http, asking glab nothing otherwise", async () => {
     const token = "fake-gitlab-token-0001"
     const plain = await open({

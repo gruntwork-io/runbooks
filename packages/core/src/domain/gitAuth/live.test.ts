@@ -471,4 +471,50 @@ describe("the app's git provider, with glab logged into gitlab.com and a self-ho
     expect(asked()).toEqual(["glab config get token --host gitlab.corp.example"])
     expect(checked).toEqual([CORP])
   })
+
+  it("goes past gitlab.com's token GitLab refuses to the next host glab is logged into, for a block that pins no host", async () => {
+    const { provider, checked, asked } = await withGlab({
+      "gitlab.com": STALE,
+      "gitlab.corp.example": CORP_TOKEN,
+    })
+    const result = await detectAt(provider, { provider: "gitlab" })
+    if (result._tag === "Failure") throw new Error(`detection failed: ${result.failure.message}`)
+    expect(
+      Option.map(result.success, ({ identity, source }) => [
+        source,
+        identity.targets.host?.id,
+        identity.principal,
+      ]),
+    ).toEqual(Option.some(["cli", CORP, "tanuki"]))
+    expect(asked()).toEqual([
+      "glab config get token --host gitlab.com",
+      "glab config get token --host gitlab.corp.example",
+    ])
+    expect(checked).toEqual(["https://gitlab.com", CORP])
+  })
+
+  it("names the host whose token was refused, the first one tried, and never a token", async () => {
+    const REVOKED = "fake-revoked-glab-token-0001"
+    const refusal = async (
+      tokens: Readonly<Record<string, string>>,
+      pins: { readonly [level: string]: string },
+    ) => {
+      const result = await detectAt((await withGlab(tokens)).provider, pins)
+      if (result._tag === "Success") throw new Error("detection found a login")
+      return result.failure
+    }
+    const pinned = await refusal(
+      { "gitlab.com": CORP_TOKEN, "gitlab.corp.example": REVOKED },
+      { provider: "gitlab", host: CORP },
+    )
+    const unpinned = await refusal(
+      { "gitlab.com": STALE, "gitlab.corp.example": REVOKED },
+      { provider: "gitlab" },
+    )
+    expect([pinned.kind, unpinned.kind]).toEqual(["accessDenied", "accessDenied"])
+    expect(pinned.message).toContain("GitLab at https://gitlab.corp.example ")
+    expect(unpinned.message).toContain("GitLab at https://gitlab.com ")
+    for (const shown of [Bun.inspect(pinned), Bun.inspect(unpinned)])
+      for (const token of [CORP_TOKEN, STALE, REVOKED]) expect(shown).not.toContain(token)
+  })
 })

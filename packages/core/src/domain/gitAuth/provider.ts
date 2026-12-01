@@ -12,7 +12,9 @@
  *   host binding: an environment token goes to the one host its variables
  *   name, and a GitLab one only over https), the CLI's login (`cli`: gh or
  *   glab, read for one host at a time), and a block's values. Offered
- *   providers are tried in order within each source.
+ *   providers are tried in order within each source, and each host the
+ *   source has a token for: a token its host refuses doesn't hide the
+ *   next host's.
  * - A token is checked by `check` before it is held: over the network for
  *   the app, at face value for `runbooks test`, which sends it nowhere.
  *
@@ -426,32 +428,32 @@ export const makeGitProvider =
         })
       }
 
-      /** The CLI's token for `provider`: at the pinned host, else at each host it is logged into. */
-      const fromCli = (provider: GitProvider, host: string | undefined) =>
+      /** The hosts the CLI is asked for `provider`'s token at: the pinned host, else the default host, then each host it is logged into. */
+      const cliHostsAt = (provider: GitProvider, host: string | undefined) =>
         Effect.gen(function* () {
-          const hosts =
-            host === undefined
-              ? [
-                  DEFAULT_HOSTS[provider],
-                  ...(yield* services.cliHosts(provider, environment)),
-                ].flatMap((each) => normalizeHost(provider, each) ?? [])
-              : [host]
-          for (const each of new Set(hosts)) {
-            const cliHost = provider === "github" ? each : tryNormalizeGitLabHost(each)
-            if (cliHost === undefined) continue
-            if (provider === "gitlab" && !(yield* services.glabMaySend(each, cliHost, environment)))
-              continue
-            const token = yield* services.cliToken(provider, cliHost, environment)
-            if (Option.isSome(token))
-              return Option.some<Candidate>({
-                provider,
-                host: each,
-                token: token.value,
-                method: CLI_SOURCE,
-                unnamed: `${provider === "github" ? "gh" : "glab"}'s token`,
-              })
-          }
-          return Option.none<Candidate>()
+          if (host !== undefined) return [host]
+          const hosts = [
+            DEFAULT_HOSTS[provider],
+            ...(yield* services.cliHosts(provider, environment)),
+          ].flatMap((each) => normalizeHost(provider, each) ?? [])
+          return [...new Set(hosts)]
+        })
+
+      /** The CLI's token for `provider` at `host`: gh's, or glab's for the bare host, when glab's token may go to `host`. */
+      const fromCli = (provider: GitProvider, host: string) =>
+        Effect.gen(function* () {
+          const cliHost = provider === "github" ? host : tryNormalizeGitLabHost(host)
+          if (cliHost === undefined) return Option.none<Candidate>()
+          if (provider === "gitlab" && !(yield* services.glabMaySend(host, cliHost, environment)))
+            return Option.none<Candidate>()
+          const token = yield* services.cliToken(provider, cliHost, environment)
+          return Option.map(token, (value): Candidate => ({
+            provider,
+            host,
+            token: value,
+            method: CLI_SOURCE,
+            unnamed: `${provider === "github" ? "gh" : "glab"}'s token`,
+          }))
         })
 
       /** A block's values: GitHub's token and host, or GitLab's; refused at a host the pin doesn't name. */
@@ -494,29 +496,38 @@ export const makeGitProvider =
               return yield* invalid(`GitAuth names no source ${source.name}: it has cli.`)
             for (const provider of providers) {
               const host = pins.provider === provider ? pins.host : undefined
-              const found: Option.Option<Candidate> =
+              // One read per host the source may hold a token for, each run only
+              // when the hosts before it gave none their host takes.
+              const lookups: ReadonlyArray<Effect.Effect<Option.Option<Candidate>>> =
                 source.kind === "env"
-                  ? fromEnv(
-                      provider,
-                      Option.getOrElse(source.prefix, () => ""),
-                      host,
-                    )
+                  ? [
+                      Effect.succeed(
+                        fromEnv(
+                          provider,
+                          Option.getOrElse(source.prefix, () => ""),
+                          host,
+                        ),
+                      ),
+                    ]
                   : source.kind === "named"
-                    ? yield* fromCli(provider, host)
-                    : fromValues(provider, source.values, source.from, host)
-              if (Option.isNone(found)) continue
-              const taken = yield* Effect.result(take(found.value))
-              if (taken._tag === "Success")
-                return Option.some<Detected>({
-                  identity: taken.success,
-                  source:
-                    source.kind === "env"
-                      ? "env"
-                      : source.kind === "named"
-                        ? source.name
-                        : source.from,
-                })
-              refused ??= taken.failure
+                    ? (yield* cliHostsAt(provider, host)).map((each) => fromCli(provider, each))
+                    : [Effect.succeed(fromValues(provider, source.values, source.from, host))]
+              for (const lookup of lookups) {
+                const found = yield* lookup
+                if (Option.isNone(found)) continue
+                const taken = yield* Effect.result(take(found.value))
+                if (taken._tag === "Success")
+                  return Option.some<Detected>({
+                    identity: taken.success,
+                    source:
+                      source.kind === "env"
+                        ? "env"
+                        : source.kind === "named"
+                          ? source.name
+                          : source.from,
+                  })
+                refused ??= taken.failure
+              }
             }
           }
           if (refused !== undefined) return yield* refused
