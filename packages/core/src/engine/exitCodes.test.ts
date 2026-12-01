@@ -8,6 +8,7 @@
  * | 0                 | success | published       | yes |
  * | 2                 | warning | published       | yes |
  * | other, or timeout | failure | withdrawn       | no  |
+ * | stopped           | cancelled, or the done run it replaced, put back | withdrawn, or that run's | no, or as that run |
  */
 import { describe, expect, it } from "bun:test"
 import { Effect, Schema } from "effect"
@@ -131,18 +132,22 @@ describe("a run that does not end", () => {
     )
   })
 
-  it("withdraws its outputs and env when it is stopped, after its script wrote them", async () => {
-    await withSession(runbookOf('[0, "never"]'), (rb) =>
+  it("publishes none of what it wrote when it is stopped, and puts back the done run it replaced", async () => {
+    await withSession(runbookOf('["never", 0, "never"]'), (rb) =>
       Effect.gen(function* () {
-        yield* rb.run("w")
-        expect(yield* rb.outputs).toEqual(PUBLISHED)
         yield* rb.start("w")
-        while (rb.wrote("w") < 2) yield* Effect.sleep("1 millis")
+        while (rb.wrote("w") < 1) yield* Effect.sleep("1 millis")
         expect(yield* rb.stop("w")).toMatchObject({
           _tag: "Failed",
           error: { _tag: "TaskCancelled" },
         })
         yield* expectWithdrawn(rb)
+
+        expect(yield* rb.run("w")).toEqual({ _tag: "Done", outcome: "success" })
+        yield* rb.start("w")
+        while (rb.wrote("w") < 3) yield* Effect.sleep("1 millis")
+        expect(yield* rb.stop("w")).toEqual({ _tag: "Done", outcome: "success" })
+        yield* expectKept(rb)
       }),
     )
   })

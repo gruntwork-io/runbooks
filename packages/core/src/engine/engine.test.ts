@@ -665,6 +665,199 @@ describe("Engine", () => {
     )
   })
 
+  describe("a cancelled run", () => {
+    /** `<Run id="a">`, which outputs `region`; `b`, which names it in `dependsOn`; and `c`, which reads its output. */
+    const READERS = [
+      '<Run id="a" command="writes" outputs={["region"]} />',
+      '<Run id="b" command="ok" dependsOn={["a"]} />',
+      '<Run id="c" command="reads {{ .outputs.a.region }}" />',
+    ].join("\n\n")
+    const readersWaiting = { _tag: "Blocked", by: [waitingFor("a")] } as const
+
+    /** A script that runs each of `scripts` in turn, one for each run. */
+    const inTurn = (...scripts: ReadonlyArray<Script>): Script => {
+      let runs = 0
+      return (input) =>
+        Stream.suspend(() => {
+          const script = scripts[runs++]
+          if (script === undefined) throw new Error(`The test gave no script for run ${runs}.`)
+          return script(input)
+        })
+    }
+
+    /** A script that notes the region `c` read of `a`'s outputs. */
+    const reader = () => {
+      const read: Array<string | undefined> = []
+      const script: Script = (input) =>
+        Stream.fromEffectDrain(
+          Effect.sync(() => {
+            const region = input.outputs.get(blockId("a"))?.get("region")
+            read.push(region === undefined ? undefined : Redacted.value(region))
+          }),
+        )
+      return { script, read }
+    }
+
+    it("of a done block puts back the run before it: the block is done as that run left it, and its readers read its outputs", async () => {
+      const again = makeGate()
+      const reads = reader()
+      const writes = inTurn(
+        () =>
+          Stream.make(
+            { _tag: "Log", stream: "stdout", line: "kept" },
+            { _tag: "Output", key: "region", value: "us-east-1" },
+          ),
+        gated(again, [
+          { _tag: "Log", stream: "stdout", line: "cancelled" },
+          { _tag: "Output", key: "region", value: "eu-west-1" },
+        ]),
+      )
+      await withEngine(
+        READERS,
+        { writes, ok, "reads {{ .outputs.a.region }}": reads.script },
+        Effect.gen(function* () {
+          const rb = yield* commandsFor(yield* open)
+          const recording = yield* rb.record
+          yield* rb.trust
+          const first = yield* rb.run("a")
+          yield* rb.wait("a")
+          const done = yield* rb.block("a")
+
+          yield* rb.run("a")
+          yield* Deferred.await(again.taken)
+          expect([yield* rb.status("b"), yield* rb.status("c")]).toEqual([
+            readersWaiting,
+            readersWaiting,
+          ])
+
+          expect(yield* rb.cancel("a")).toBe("cancelled")
+          expect([yield* rb.status("b"), yield* rb.status("c")]).toEqual([
+            { _tag: "Idle" },
+            { _tag: "Idle" },
+          ])
+          const view = yield* rb.block("a")
+          expect(view.status).toEqual({ _tag: "Done", outcome: "success" })
+          expect(view.log).toEqual(done.log)
+          expect(view.log?.run).toBe(first._tag === "Started" ? first.run : undefined)
+          expect(view.log?.lines.map(({ text }) => text)).toEqual(["kept"])
+          expect(yield* rb.outputs).toEqual({
+            a: { region: { _tag: "Shown", value: "us-east-1" } },
+          })
+          yield* rb.run("c")
+          yield* rb.wait("c")
+          expect(reads.read).toEqual(["us-east-1"])
+
+          yield* rb.close
+          const events = yield* Fiber.join(recording)
+          expect(statusesOf(events, "a").slice(-4)).toEqual([
+            { _tag: "Running" },
+            { _tag: "Done", outcome: "success" },
+            { _tag: "Running" },
+            { _tag: "Done", outcome: "success" },
+          ])
+          expect(statusesOf(events, "c").slice(-4)).toEqual([
+            readersWaiting,
+            { _tag: "Idle" },
+            { _tag: "Running" },
+            { _tag: "Done", outcome: "success" },
+          ])
+          const published = events.flatMap(({ event }) =>
+            (event._tag === "OutputsPublished" || event._tag === "OutputsWithdrawn") &&
+            event.block === blockId("a")
+              ? [event._tag === "OutputsPublished" ? event.outputs : "withdrawn"]
+              : [],
+          )
+          expect(published).toEqual([
+            { region: { _tag: "Shown", value: "us-east-1" } },
+            "withdrawn",
+            { region: { _tag: "Shown", value: "us-east-1" } },
+          ])
+        }),
+      )
+    })
+
+    it("of a block that was not done is Cancelled, and its readers wait for a run", async () => {
+      const first = makeGate()
+      const afterFailure = makeGate()
+      const writes = inTurn(
+        gated(first),
+        () => Stream.fail(new TaskFailed({ message: "exit 1", exitCode: 1 })),
+        gated(afterFailure),
+      )
+      await withEngine(
+        READERS,
+        { writes, ok },
+        Effect.gen(function* () {
+          const rb = yield* commandsFor(yield* open)
+          yield* rb.trust
+          yield* rb.run("a")
+          yield* Deferred.await(first.taken)
+          yield* rb.cancel("a")
+          expect(failedWith(yield* rb.status("a"))).toBe("TaskCancelled")
+          expect([yield* rb.status("b"), yield* rb.status("c")]).toEqual([
+            readersWaiting,
+            readersWaiting,
+          ])
+
+          yield* rb.run("a")
+          expect(failedWith((yield* rb.wait("a")).block.status)).toBe("TaskFailed")
+          yield* rb.run("a")
+          yield* Deferred.await(afterFailure.taken)
+          yield* rb.cancel("a")
+          expect(failedWith(yield* rb.status("a"))).toBe("TaskCancelled")
+          expect(yield* rb.outputs).toEqual({})
+          expect([yield* rb.status("b"), yield* rb.status("c")]).toEqual([
+            readersWaiting,
+            readersWaiting,
+          ])
+        }),
+      )
+    })
+
+    it("that the session's close stopped puts back the done run before it, which the resumed session has", async () => {
+      const database = memorySessionDatabase()
+      const again = makeGate()
+      const writes = inTurn(
+        () => Stream.make({ _tag: "Output", key: "region", value: "us-east-1" } as const),
+        gated(again),
+      )
+      await withEngine(
+        READERS,
+        { writes, ok },
+        Effect.gen(function* () {
+          const rb = yield* commandsFor(yield* open)
+          yield* rb.trust
+          yield* rb.run("a")
+          yield* rb.wait("a")
+          yield* rb.run("a")
+          yield* Deferred.await(again.taken)
+          yield* rb.close
+        }),
+        "person",
+        database,
+      )
+      const resumed = await withEngine(
+        READERS,
+        { writes, ok },
+        Effect.gen(function* () {
+          const rb = yield* commandsFor(yield* open)
+          return {
+            a: yield* rb.status("a"),
+            c: yield* rb.status("c"),
+            outputs: yield* rb.outputs,
+          }
+        }),
+        "person",
+        database,
+      )
+      expect(resumed).toEqual({
+        a: { _tag: "Done", outcome: "success" },
+        c: { _tag: "Idle" },
+        outputs: { a: { region: { _tag: "Shown", value: "us-east-1" } } },
+      })
+    })
+  })
+
   it("cancels a run by interrupting it", async () => {
     const hang = hanging()
     await withEngine(

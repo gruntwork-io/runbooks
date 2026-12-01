@@ -173,7 +173,7 @@ The block's status line says how the check stands: "Checking", "Done", "Done, wi
 />
 ```
 
-A message reads values and waits for none, as a Command's does: a [sensitive](/authoring/boilerplate/#variable-properties) field or output shows `<redacted>`, a value that isn't there yet shows as written, and the check can run with a field a message reads empty. `failMessage` is for the script's failure: a check that is stopped, runs past `timeoutMs`, or fails before its script starts says what happened in Runbooks' own words. An empty message keeps Runbooks' words. See [Messages](/authoring/blocks/command/#messages) in the Command block docs.
+A message reads values and waits for none, as a Command's does: a [sensitive](/authoring/boilerplate/#variable-properties) field or output shows `<redacted>`, a value that isn't there yet shows as written, and the check can run with a field a message reads empty. `failMessage` is for the script's failure: a check that is stopped, runs past `timeoutMs`, or fails before its script starts says what happened in Runbooks' own words. A check stopped while it runs again after it passed goes back to that pass, as a Command does (see [Run order](/authoring/blocks/command/#run-order)). An empty message keeps Runbooks' words. See [Messages](/authoring/blocks/command/#messages) in the Command block docs.
 
 ### Logging
 

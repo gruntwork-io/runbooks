@@ -721,7 +721,8 @@ export const BlockView = Schema.Struct({
    * finds something (`TaskBlock.findings` in the block contract): the last
    * the run gave, encoded with its block's schema, which its view decodes.
    * Sent once the run has ended, whatever its end, a failure, a cancel or
-   * a time limit too, so the view says what a failed run found. Absent
+   * a time limit too, so the view says what a failed run found; a cancel
+   * that put back the done run before it (`CancelBlock`) has that run's. Absent
    * while it runs, for a run that gave none, and for a block that has not
    * run since it was reset or started over. At most
    * `LIMITS.maxFindingsChars` characters of JSON. It holds no sensitive
@@ -2913,7 +2914,11 @@ export class RunBlock extends Rpc.make("RunBlock", {
 
 /**
  * Stops a task's run, and answers once what it started has ended or had its
- * grace. A run awaiting approval is withdrawn: `cancelled`.
+ * grace. A run awaiting approval is withdrawn: `cancelled`. A run that
+ * replaced a done one puts that one back, as it was: the block is done, its
+ * view has that run's log, files and findings, and its readers read its
+ * outputs and environment again (`OutputsPublished`). Any other stopped run
+ * fails with `TaskCancelled`.
  */
 export class CancelBlock extends Rpc.make("CancelBlock", {
   payload: block,

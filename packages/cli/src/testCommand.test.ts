@@ -67,6 +67,8 @@ const ScriptProps = Schema.Struct({
   removes: Schema.optionalKey(Schema.String),
   exit: Schema.optionalKey(Schema.Int),
   hang: Schema.optionalKey(Schema.Boolean),
+  /** Hangs, as `hang` does, once this many runs have ended. */
+  hangsAfter: Schema.optionalKey(Schema.Int),
   signal: Schema.optionalKey(Schema.String),
   waitFor: Schema.optionalKey(Schema.String),
   /** How long the run takes before it ends. */
@@ -141,7 +143,7 @@ const script = defineTask({
         if (p.signal !== undefined) yield* Deferred.succeed(signal(p.signal), undefined)
         if (p.waitFor !== undefined)
           steps.push(Stream.fromEffect(Deferred.await(signal(p.waitFor))).pipe(Stream.drain))
-        if (p.hang === true)
+        if (p.hang === true || (p.hangsAfter !== undefined && seen.runs > p.hangsAfter))
           steps.push(
             Stream.fromEffect(
               Deferred.succeed(seen.hanging, undefined).pipe(
@@ -942,6 +944,21 @@ tests:
     // The run was stopped by the cancel, and nothing after it started.
     expect(seen.interrupted).toBe(1)
     expect(seen.runs).toBe(1)
+  })
+
+  it("reports a block cancelled on Ctrl-C as cancelled when it ran again after a pass", async () => {
+    runbook(
+      '# Again\n\n<Script id="again" hangsAfter={1} />\n',
+      "version: 1\ntests:\n  - name: twice\n    steps:\n      - block: again\n      - block: again\n",
+    )
+    const { code, stdout } = await runTest(["rb", "--output", "json"], Deferred.await(seen.hanging))
+    expect(code).toBe(1)
+    const [twice] = decodeReport(JSON.parse(stdout)).runbooks[0]!.tests
+    expect(twice!.steps.map((s) => [s.block, s.actual])).toEqual([
+      ["again", "success"],
+      ["again", "cancelled"],
+    ])
+    expect(seen.interrupted).toBe(1)
   })
 
   it("writes text, junit and json reports of the same run", async () => {
