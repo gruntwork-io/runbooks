@@ -359,6 +359,8 @@ export const withEnvSession = <A>(
     readonly wallClockAhead?: () => number
     /** When a form's readers get its values: after its first Submit, unless given. */
     readonly formValues?: FormValues
+    /** The prefix each credential block asks the environment under first (`EngineOptions.envPrefixes`). */
+    readonly envPrefixes?: ReadonlyMap<BlockId, string>
   },
   use: UseEnvSession<A>,
 ): Promise<A> => {
@@ -452,6 +454,7 @@ export const withEnvSession = <A>(
             ? {}
             : { liveEnvironment: setup.liveEnvironment }),
           ...(setup.formValues === undefined ? {} : { formValues: setup.formValues }),
+          ...(setup.envPrefixes === undefined ? {} : { envPrefixes: setup.envPrefixes }),
         }),
       ),
       Effect.provide(setup.providers ?? testCredentialProviders({}, [])),

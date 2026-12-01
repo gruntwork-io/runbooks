@@ -513,6 +513,23 @@ const sameFields = Schema.toEquivalence(Schema.Array(FieldView))
 /** A block that names no files. */
 const NO_FILES: RunbookTexts = new Map()
 
+/**
+ * `request` with the environment under `prefix` asked first
+ * (`EngineOptions.envPrefixes`), and not again where the block asks it.
+ */
+const withEnvPrefix = (request: CredentialRequest, prefix: string | undefined): CredentialRequest =>
+  prefix === undefined
+    ? request
+    : {
+        ...request,
+        detect: [
+          { kind: "env", prefix: Option.some(prefix) },
+          ...request.detect.filter(
+            (source) => !(source.kind === "env" && Option.getOrUndefined(source.prefix) === prefix),
+          ),
+        ],
+      }
+
 /** `$REPO_FILES`, for a process task's run: the repository the task names, as today's app gives it. */
 const repoFiles = (at: RunRoots): { readonly REPO_FILES?: string } =>
   Option.match(at.repository, { onNone: () => ({}), onSome: (ref) => ({ REPO_FILES: ref.path }) })
@@ -1573,6 +1590,8 @@ export const makeSession = Effect.fnUntraced(function* (options: {
   readonly firstSequence: number
   /** When the blocks that read a form get what is entered in it (`EngineOptions.formValues`). */
   readonly formValues: FormValues
+  /** The prefix each credential block asks the environment under first (`EngineOptions.envPrefixes`). */
+  readonly envPrefixes: ReadonlyMap<BlockId, string>
   /**
    * What the settings say of agents now: whether they may drive the app
    * (`agentAccess`), and whether the person approves what they start
@@ -2602,7 +2621,7 @@ export const makeSession = Effect.fnUntraced(function* (options: {
     // The session asks only of a credential block with no configuration errors.
     if (credential === undefined) throw new Error(`${slot.id} is not a credential block.`)
     return Result.map(credentialPropsOf(slot, credential), (props) =>
-      credential.block.request(props),
+      withEnvPrefix(credential.block.request(props), options.envPrefixes.get(slot.id)),
     )
   }
 
