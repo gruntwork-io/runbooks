@@ -5,6 +5,7 @@ import type { FieldValue } from "@runbooks/blocks-core/form"
 import type { BlockStatus } from "@runbooks/blocks-core/status"
 import { viewPropsSchema } from "@runbooks/blocks-core/registry"
 import { configErrors } from "@runbooks/core/document/document"
+import { loadRunbook } from "@runbooks/core/document/load"
 import { parseRunbook } from "@runbooks/core/document/parse"
 import { serveEngine } from "@runbooks/core/handlers"
 import { makeInProcessClient } from "@runbooks/core/inProcess"
@@ -394,6 +395,24 @@ describe("running alone", () => {
 })
 
 describe("a finish that cannot run", () => {
+  it("says a script file it names that doesn't exist is not found, in today's words, which a test's error_contains may hold", async () => {
+    const loaded = await Effect.runPromise(
+      Effect.provideService(
+        loadRunbook(RUNBOOK, REGISTRY, { appVersion: "0.31.0" }),
+        FileSystem,
+        testFileSystem({ [RUNBOOK]: '<Finish title="Finish" id="gone" path="gone.sh" />' }, [
+          "/rb",
+        ]),
+      ),
+    )
+    expect(configErrors(loaded).map((error) => [error.code, error.message])).toEqual([
+      [
+        "badFile",
+        '`path` on <Finish id="gone"> names gone.sh: script file not found. The path is relative to the runbook\'s folder.',
+      ],
+    ])
+  })
+
   it("is a configuration error, saying what to change: with both scripts, a bad prop, or no title with text in it; it takes the messages it shows and no final check", () => {
     const runbook = [
       '<Finish title="Finish" id="both" command="x" path="a.sh" />',

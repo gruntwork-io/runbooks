@@ -379,6 +379,25 @@ describe("Template's contract", () => {
     ])
   })
 
+  it("says a folder it names that doesn't exist is not found, in today's words, which a test's error_contains may hold", async () => {
+    const blocks = await withSession(
+      '<Template id="gone" path="templates/gone" />',
+      (s) => Effect.succeed(s.blocks),
+      { files: VPC },
+    )
+    expect(errorsOf(blocks)).toEqual([
+      [
+        "gone",
+        [
+          [
+            "badFile",
+            '`path` on <Template id="gone"> names templates/gone: template directory not found. The path is relative to the runbook\'s folder.',
+          ],
+        ],
+      ],
+    ])
+  })
+
   it('needs `repository` with `target="worktree"`, and `target="worktree"` with `repository`', async () => {
     const runbook = [
       '<Clone id="infra" url="https://example.com/infra.git" />',

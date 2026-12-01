@@ -275,6 +275,8 @@ interface NamedFile {
   readonly where: Where
   readonly prop?: string
   readonly span: Span
+  /** What the block calls it (`runbookFileNoun`), for the error that says it doesn't exist. */
+  readonly noun?: string
 }
 
 class Parse {
@@ -472,7 +474,7 @@ class Parse {
     const { where, prop } = named
     const block = where.id === undefined ? `<${where.tag}>` : `<${where.tag} id="${where.id}">`
     const subject = `${prop === undefined ? block : `\`${prop}\` on ${block}`} names ${named.path}`
-    const message = `${subject}${fileProblem(named.path, fact)}`
+    const message = `${subject}${fileProblem(named.path, fact, named.noun)}`
     this.error("badFile", message, named.span, {
       index: named.index,
       block: where,
@@ -806,6 +808,7 @@ class Parse {
           where,
           span: at?.span ?? span,
           ...(prop ? { prop } : {}),
+          ...(block.runbookFileNoun === undefined ? {} : { noun: block.runbookFileNoun }),
         })
       }
       for (const [prop, entry] of Object.entries(block.references)) {
@@ -1568,14 +1571,20 @@ const MIB = 1024 * 1024
 /**
  * The rest of a `badFile` message, after "names <path>": what is wrong, and
  * what a block may name. `fact` is undefined when the path was not read.
+ * `noun` is what the block calls the path (`runbookFileNoun`): a missing one
+ * is "not found" in those words, as today's app said.
  */
-export function fileProblem(named: RunbookPath, fact: BadFileFact | undefined): string {
+export function fileProblem(
+  named: RunbookPath,
+  fact: BadFileFact | undefined,
+  noun?: string,
+): string {
   if (fact === undefined)
     return ", which was not read. Load the runbook with loadRunbook, which reads the files its blocks name."
   const at = (path: string) => (path === named ? ", which" : `, and ${path} in it`)
   switch (fact._tag) {
     case "Missing":
-      return ", which doesn't exist. The path is relative to the runbook's folder."
+      return `${noun === undefined ? ", which doesn't exist" : `: ${noun} not found`}. The path is relative to the runbook's folder.`
     case "Outside":
       return ", which is outside the runbook's folder. A block can only name files in its runbook's folder."
     case "NotAFile":

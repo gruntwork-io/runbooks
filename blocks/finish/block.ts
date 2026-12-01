@@ -16,6 +16,7 @@ import { defineTask, requiredTitle, type ScriptSource } from "@runbooks/blocks-c
 import {
   declaredOutputs,
   runScript,
+  SCRIPT_FILE_NOUN,
   scriptFiles,
   scriptInstruction,
   scriptLanguage,
@@ -78,6 +79,7 @@ export const finish = defineTask({
   children: { kind: "markdown", ownForm: false },
   references: { repository: "repository" },
   runbookFiles: scriptFiles,
+  runbookFileNoun: SCRIPT_FILE_NOUN,
   scripts: (p: FinishProps): ReadonlyArray<ScriptSource<FinishProps>> => scriptSources(p),
   scriptLanguage: (_p, script) => scriptLanguage(script),
   timeLimit: scriptTimeLimit,
