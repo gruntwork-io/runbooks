@@ -1,5 +1,5 @@
 import { describe, expect, it } from "bun:test"
-import type { TreeNode } from "./document.ts"
+import type { TreeNode } from "./tree.ts"
 import { allowedParts, markdownTree } from "./markdown.ts"
 import { MAX_NESTING } from "./mdx.ts"
 

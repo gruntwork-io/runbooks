@@ -1,7 +1,8 @@
 import { describe, expect, expectTypeOf, it } from "bun:test"
 import { Schema } from "effect"
 import { ConfigError, refusesRunbook } from "./configError.ts"
-import { ContentHash, type ParseResult, RunbookDocument } from "./document.ts"
+import { type ParseResult, RunbookDocument } from "./document.ts"
+import { ContentHash } from "./contentHash.ts"
 
 const hash = (c: string) => `sha256:${c.repeat(64)}`
 const span = { start: { line: 3, column: 1 }, end: { line: 3, column: 40 } }

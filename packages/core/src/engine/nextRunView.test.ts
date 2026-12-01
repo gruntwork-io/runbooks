@@ -16,7 +16,7 @@ import {
   type TaskEvent,
 } from "@runbooks/blocks-core/contract"
 import { templateText } from "@runbooks/blocks-core/form"
-import { RUN_ENV_LIMITS } from "./env.ts"
+import { RUN_ENV_LIMITS } from "./envLimits.ts"
 import { FileSystem } from "../services/FileSystem.ts"
 import { testCredentialProviders } from "../test-utils/TestCredentialProviders.ts"
 import { testFileSystem } from "../test-utils/TestFileSystem.ts"

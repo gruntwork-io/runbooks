@@ -15,18 +15,15 @@ import {
 } from "@runbooks/blocks-core/contract"
 import { templateText } from "@runbooks/blocks-core/form"
 import { byPlace, ConfigError, ConfigWarning, Span } from "./configError.ts"
+import { ContentHash } from "./contentHash.ts"
+import { envNameProblem } from "./envName.ts"
 import type { FileFact } from "./files.ts"
+import { TreeNode } from "./tree.ts"
 import { parseValueTemplate } from "./valueTemplate.ts"
 
 // ---------------------------------------------------------------------------
-// Content hash
+// Document hash
 // ---------------------------------------------------------------------------
-
-/** `sha256:` and 64 lowercase hex digits. */
-export const ContentHash = Schema.String.check(Schema.isPattern(/^sha256:[0-9a-f]{64}$/)).pipe(
-  Schema.brand("ContentHash"),
-)
-export type ContentHash = typeof ContentHash.Type
 
 /**
  * What trust and resume are keyed by. A change to the runbook or to any file
@@ -44,21 +41,6 @@ export type DocumentHash = typeof DocumentHash.Type
 // ---------------------------------------------------------------------------
 // Environment variable names
 // ---------------------------------------------------------------------------
-
-/**
- * Whether Runbooks sets `name` for every run: `RUNBOOK_OUTPUT`, `RUNBOOK_ENV`
- * and the rest of the `RUNBOOK_` names, `GENERATED_FILES` and `REPO_FILES`.
- * Nothing else a run's environment is built from may set one.
- */
-export const isReservedEnvName = (name: string): boolean =>
-  name.startsWith("RUNBOOK_") || name === "GENERATED_FILES" || name === "REPO_FILES"
-
-/** What POSIX allows a shell to export. */
-const EXPORTABLE = /^[A-Za-z_][A-Za-z0-9_]*$/
-
-/** Why a run's environment cannot take `name`, if it cannot. */
-export const envNameProblem = (name: string): "notExportable" | "reserved" | undefined =>
-  !EXPORTABLE.test(name) ? "notExportable" : isReservedEnvName(name) ? "reserved" : undefined
 
 const ENV_NAME_PROBLEMS = {
   notExportable:
@@ -336,91 +318,6 @@ export const BlockNode = Schema.Struct({
   errors: Schema.Array(ConfigError),
 })
 export type BlockNode = typeof BlockNode.Type
-
-/**
- * A markdown node: mdast, as JSON. A registered block appears in the tree as
- * `{ type: "block", index, children }`; its children are its markdown
- * children, for a block that takes them.
- */
-export interface TreeNode {
-  readonly type: string
-  readonly children?: ReadonlyArray<TreeNode>
-  readonly [field: string]: unknown
-}
-export const TreeNode: Schema.Codec<TreeNode> = Schema.StructWithRest(
-  Schema.Struct({
-    type: Schema.String,
-    children: Schema.optionalKey(
-      Schema.Array(Schema.suspend((): Schema.Codec<TreeNode> => TreeNode)),
-    ),
-  }),
-  [Schema.Record(Schema.String, Schema.Unknown)],
-)
-
-const Text = Schema.optionalKey(Schema.NullOr(Schema.String))
-const Flag = Schema.optionalKey(Schema.NullOr(Schema.Boolean))
-
-/**
- * The parts of a tree the window's walk draws (`markdown.tsx` in
- * app-renderer), and what it reads of each: its allowlist, shared with the
- * core so that both read author markdown alike. They are mdast nodes, and
- * the parser's elements and blocks; a part's children are the tree's own.
- * A field's description (`markdownTree`) is built of these only.
- */
-export const MarkdownPart = Schema.Union([
-  Schema.Struct({
-    type: Schema.Literals([
-      "root",
-      "paragraph",
-      "blockquote",
-      "emphasis",
-      "strong",
-      "delete",
-      "thematicBreak",
-      "break",
-      "tableRow",
-      "tableCell",
-    ]),
-  }),
-  Schema.Struct({ type: Schema.Literal("heading"), depth: Schema.Literals([1, 2, 3, 4, 5, 6]) }),
-  Schema.Struct({
-    type: Schema.Literal("list"),
-    ordered: Flag,
-    start: Schema.optionalKey(Schema.NullOr(Schema.Int)),
-    spread: Flag,
-  }),
-  Schema.Struct({ type: Schema.Literal("listItem"), checked: Flag, spread: Flag }),
-  Schema.Struct({ type: Schema.Literals(["text", "inlineCode", "html"]), value: Schema.String }),
-  Schema.Struct({ type: Schema.Literal("code"), value: Schema.String, lang: Text }),
-  Schema.Struct({ type: Schema.Literal("link"), url: Schema.String, title: Text }),
-  Schema.Struct({ type: Schema.Literal("image"), url: Schema.String, alt: Text }),
-  Schema.Struct({ type: Schema.Literal("linkReference"), identifier: Schema.String }),
-  Schema.Struct({ type: Schema.Literal("imageReference"), identifier: Schema.String, alt: Text }),
-  Schema.Struct({
-    type: Schema.Literal("definition"),
-    identifier: Schema.String,
-    url: Schema.String,
-    title: Text,
-  }),
-  Schema.Struct({
-    type: Schema.Literals(["footnoteReference", "footnoteDefinition"]),
-    identifier: Schema.String,
-    label: Text,
-  }),
-  Schema.Struct({
-    type: Schema.Literal("table"),
-    align: Schema.optionalKey(
-      Schema.NullOr(Schema.Array(Schema.NullOr(Schema.Literals(["left", "right", "center"])))),
-    ),
-  }),
-  Schema.Struct({
-    type: Schema.Literals(["mdxJsxFlowElement", "mdxJsxTextElement"]),
-    name: Schema.String,
-    props: Schema.Record(Schema.String, Schema.Unknown),
-  }),
-  Schema.Struct({ type: Schema.Literal("block"), index: Schema.Int }),
-])
-export type MarkdownPart = typeof MarkdownPart.Type
 
 /** The `runbooks:` front matter and anything else the author put there. */
 export const FrontMatter = Schema.Struct({

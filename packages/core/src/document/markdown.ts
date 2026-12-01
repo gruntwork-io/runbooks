@@ -10,7 +10,7 @@ import { Option, Schema } from "effect"
 import remarkGfm from "remark-gfm"
 import remarkParse from "remark-parse"
 import { unified } from "unified"
-import { MarkdownPart, type TreeNode } from "./document.ts"
+import { MarkdownPart, type TreeNode } from "./tree.ts"
 import { type MdxNode, nestedTooDeep } from "./mdx.ts"
 
 const processor = unified().use(remarkParse).use(remarkGfm)

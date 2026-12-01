@@ -36,14 +36,14 @@ import {
 } from "./configError.ts"
 import {
   type BlockNode,
-  ContentHash,
   type DocumentHash,
   type Edge,
   type FrontMatter,
   type ParseResult,
   SharedProps,
-  type TreeNode,
 } from "./document.ts"
+import { ContentHash } from "./contentHash.ts"
+import type { TreeNode } from "./tree.ts"
 import {
   type FileFact,
   type FileText,

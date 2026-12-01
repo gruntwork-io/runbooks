@@ -105,13 +105,9 @@ import { CredentialAction, statusOf as credentialStatus } from "../credential/li
 import type { CredentialState } from "../credential/lifecycle.ts"
 import type { CredentialEnv } from "../credential/provider.ts"
 import { ConfigError, ConfigWarning } from "../document/configError.ts"
-import type {
-  BlockNode,
-  ContentHash,
-  ParseResult,
-  RunbookDocument,
-  TreeNode,
-} from "../document/document.ts"
+import type { BlockNode, ParseResult, RunbookDocument } from "../document/document.ts"
+import type { ContentHash } from "../document/contentHash.ts"
+import type { TreeNode } from "../document/tree.ts"
 import type { FileFact } from "../document/files.ts"
 import {
   type FillSources,

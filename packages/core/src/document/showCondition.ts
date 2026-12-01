@@ -7,7 +7,8 @@
 import type { RunEnding, ShowCondition } from "@runbooks/blocks-core/contract"
 import type { BlockStatus } from "@runbooks/blocks-core/status"
 import { maskOutput, type OutputValue } from "../domain/exec/outputValues.ts"
-import type { RunbookDocument, TreeNode } from "./document.ts"
+import type { RunbookDocument } from "./document.ts"
+import type { TreeNode } from "./tree.ts"
 
 /**
  * How a task's latest run ended, as a `Result` condition reads it: Done

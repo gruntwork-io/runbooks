@@ -8,10 +8,11 @@
  */
 import { Redacted, Result, Schema } from "effect"
 import type { RunbookPath } from "@runbooks/blocks-core/contract"
-import { ContentHash } from "../document/document.ts"
+import { ContentHash } from "../document/contentHash.ts"
 import { invisibleCharactersIn } from "../document/invisible.ts"
 import { parseValueTemplate } from "../document/valueTemplate.ts"
-import { RUN_ENV_LIMITS, variableBytes } from "./env.ts"
+import { variableBytes } from "./env.ts"
+import { RUN_ENV_LIMITS } from "./envLimits.ts"
 import {
   type EnvPart,
   type EnvVariable,

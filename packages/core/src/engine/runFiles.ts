@@ -28,10 +28,11 @@
 import path from "node:path"
 import { Data, Effect, Redacted, type Scope, Stream } from "effect"
 import { TaskFailed } from "@runbooks/blocks-core/contract"
-import { envNameProblem } from "../document/document.ts"
+import { envNameProblem } from "../document/envName.ts"
 import { gitFolderPartReal } from "../domain/git/git-folder.ts"
 import { FileSystem, type WalkEntry } from "../services/FileSystem.ts"
-import { RUN_ENV_LIMITS, utf8Bytes, variableBytes } from "./env.ts"
+import { utf8Bytes, variableBytes } from "./env.ts"
+import { RUN_ENV_LIMITS } from "./envLimits.ts"
 import { type FileChange, LIMITS } from "./protocol.ts"
 
 /** What the engine reads of a run file, at most. */

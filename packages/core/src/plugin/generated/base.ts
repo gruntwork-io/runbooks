@@ -2,13 +2,13 @@
 // change the schema and run `bun scripts/plugin-types.ts`.
 import { Schema } from "effect"
 
-export const Id = Schema.Union([Schema.Int, Schema.String]).annotate({
+export const Id = /* @__PURE__ */ Schema.Union([Schema.Int, Schema.String]).annotate({
   description: "A request id. The caller chooses it; the plugin echoes it.",
   identifier: "id",
 })
 export type Id = typeof Id.Type
 
-export const RpcError = Schema.StructWithRest(
+export const RpcError = /* @__PURE__ */ Schema.StructWithRest(
   Schema.Struct({
     code: Schema.Literals([-32000, -32602, -32600, -32601, -32700]).annotate({
       description:
@@ -25,7 +25,7 @@ export const RpcError = Schema.StructWithRest(
 ).annotate({ identifier: "rpcError" })
 export type RpcError = typeof RpcError.Type
 
-export const BaseErrorKind = Schema.Literals([
+export const BaseErrorKind = /* @__PURE__ */ Schema.Literals([
   "notConfigured",
   "unsupportedProtocolVersion",
   "invalidParams",
@@ -36,7 +36,7 @@ export const BaseErrorKind = Schema.Literals([
 })
 export type BaseErrorKind = typeof BaseErrorKind.Type
 
-export const ConfigureParams = Schema.StructWithRest(
+export const ConfigureParams = /* @__PURE__ */ Schema.StructWithRest(
   Schema.Struct({
     protocolVersion: Schema.String,
     caller: Schema.String.annotate({
@@ -58,7 +58,7 @@ export const ConfigureParams = Schema.StructWithRest(
 ).annotate({ identifier: "configureParams" })
 export type ConfigureParams = typeof ConfigureParams.Type
 
-export const ConfigureResult = Schema.StructWithRest(
+export const ConfigureResult = /* @__PURE__ */ Schema.StructWithRest(
   Schema.Struct({
     protocolVersion: Schema.String,
     driverVersion: Schema.String.annotate({
@@ -75,7 +75,7 @@ export const ConfigureResult = Schema.StructWithRest(
 ).annotate({ identifier: "configureResult" })
 export type ConfigureResult = typeof ConfigureResult.Type
 
-export const Request = Schema.StructWithRest(
+export const Request = /* @__PURE__ */ Schema.StructWithRest(
   Schema.Struct({
     jsonrpc: Schema.Literal("2.0"),
     id: Id,
@@ -88,7 +88,7 @@ export const Request = Schema.StructWithRest(
 ).annotate({ identifier: "request" })
 export type Request = typeof Request.Type
 
-export const ResultResponse = Schema.StructWithRest(
+export const ResultResponse = /* @__PURE__ */ Schema.StructWithRest(
   Schema.Struct({
     jsonrpc: Schema.Literal("2.0"),
     id: Id,
@@ -98,7 +98,7 @@ export const ResultResponse = Schema.StructWithRest(
 ).annotate({ identifier: "resultResponse" })
 export type ResultResponse = typeof ResultResponse.Type
 
-export const Notification = Schema.StructWithRest(
+export const Notification = /* @__PURE__ */ Schema.StructWithRest(
   Schema.Struct({
     jsonrpc: Schema.Literal("2.0"),
     method: Schema.String,
@@ -114,7 +114,7 @@ export const Notification = Schema.StructWithRest(
 })
 export type Notification = typeof Notification.Type
 
-export const ErrorResponse = Schema.StructWithRest(
+export const ErrorResponse = /* @__PURE__ */ Schema.StructWithRest(
   Schema.Struct({
     jsonrpc: Schema.Literal("2.0"),
     id: Schema.Union([Id, Schema.Null], { mode: "oneOf" }).annotate({

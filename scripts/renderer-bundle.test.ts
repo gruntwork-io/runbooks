@@ -18,10 +18,13 @@ const PROTOCOL = path.join(ROOT, "packages/core/src/engine/protocol.ts")
 const ENTRY_ID = "renderer-bundle-entry"
 
 /**
- * Gzipped bytes the bundle may reach. Measured at 36,655 on 2026-11-24 with
- * Effect 4.1.2 and Vite 8.3.6, against 1,414,781 for all of today's renderer
- * JavaScript. The budget leaves about a third for growth, so a change that
- * pulls in much more of Effect fails here.
+ * Gzipped bytes the bundle may reach, so a change that pulls in much more of
+ * Effect fails here. Measured at 43,627 on 2026-12-01 with Effect 4.1.2 and
+ * Vite 8.3.6. A bundle keeps every top-level schema of a module it loads,
+ * used or not, unless it is marked `@__PURE__`: the protocol imports modules
+ * that hold only what the window reads (document/tree.ts, not
+ * document/document.ts), and scripts/plugin-types.ts marks each generated
+ * schema.
  */
 const MAX_GZIP_BYTES = 48 * 1024
 

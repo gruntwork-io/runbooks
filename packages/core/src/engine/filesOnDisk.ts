@@ -11,7 +11,7 @@
 import { createHash } from "node:crypto"
 import { Schema } from "effect"
 import { RunbookPath } from "@runbooks/blocks-core/contract"
-import { ContentHash } from "../document/document.ts"
+import { ContentHash } from "../document/contentHash.ts"
 import type { FileFact } from "../document/files.ts"
 import { fileProblem } from "../document/parse.ts"
 import {

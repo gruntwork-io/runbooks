@@ -34,9 +34,11 @@ import { Blocker, BlockStatus } from "@runbooks/blocks-core/status"
 import { CredentialAction, CredentialState } from "../credential/lifecycle.ts"
 import { ConfigError, ConfigWarning, Span } from "../document/configError.ts"
 import { RemoteSourceError } from "../errors/index.ts"
-import { ContentHash, envNameProblem, TreeNode } from "../document/document.ts"
+import { ContentHash } from "../document/contentHash.ts"
+import { envNameProblem } from "../document/envName.ts"
+import { TreeNode } from "../document/tree.ts"
 import { INVISIBLE_CHARACTER } from "../document/invisible.ts"
-import { RUN_ENV_LIMITS } from "./env.ts"
+import { RUN_ENV_LIMITS } from "./envLimits.ts"
 
 /**
  * Why main opened no runbook from a URL (`OpenFromUrl`): the window, which
@@ -45,7 +47,7 @@ import { RUN_ENV_LIMITS } from "./env.ts"
 export { RemoteSourceError } from "../errors/index.ts"
 
 /** The window's walk reads its allowlist from the core (`MarkdownPart`). */
-export { MarkdownPart } from "../document/document.ts"
+export { MarkdownPart } from "../document/tree.ts"
 
 /**
  * The window makes the URL of a file in a runbook's assets/ folder with the

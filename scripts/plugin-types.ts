@@ -9,6 +9,10 @@
  * per `$defs` entry. A `$ref` into another schema file
  * (`base.schema.json#/$defs/x`) is resolved by copying that file's
  * definitions in under a `Base` prefix.
+ *
+ * Each export is marked `@__PURE__`, so a bundle keeps only the schemas it
+ * reads: the window reads a few, through `credential/provider.ts`
+ * (scripts/renderer-bundle.test.ts).
  */
 import { readFileSync, writeFileSync } from "node:fs"
 import path from "node:path"
@@ -105,7 +109,7 @@ function generate(name: string): string {
   ]
   for (const { $ref, code: def } of code.references.nonRecursives) {
     lines.push(
-      `export const ${$ref} = ${def.runtime}`,
+      `export const ${$ref} = /* @__PURE__ */ ${def.runtime}`,
       `export type ${$ref} = typeof ${$ref}.Type`,
       "",
     )

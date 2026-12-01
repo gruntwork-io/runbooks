@@ -23,7 +23,7 @@
 import { Result, Schema, SchemaIssue } from "effect"
 import type { BlockId } from "@runbooks/blocks-core/contract"
 import { maskOutput, type OutputValue } from "../domain/exec/outputValues.ts"
-import type { TreeNode } from "./document.ts"
+import type { TreeNode } from "./tree.ts"
 import { markdownTree } from "./markdown.ts"
 import {
   type ActionHolds,

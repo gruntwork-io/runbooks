@@ -2,7 +2,7 @@
 // change the schema and run `bun scripts/plugin-types.ts`.
 import { Schema } from "effect"
 
-export const ConfigureParams = Schema.StructWithRest(
+export const ConfigureParams = /* @__PURE__ */ Schema.StructWithRest(
   Schema.Struct({
     stateDir: Schema.String.annotate({
       description:
@@ -36,7 +36,7 @@ export const ConfigureParams = Schema.StructWithRest(
 ).annotate({ identifier: "configureParams" })
 export type ConfigureParams = typeof ConfigureParams.Type
 
-export const Field = Schema.StructWithRest(
+export const Field = /* @__PURE__ */ Schema.StructWithRest(
   Schema.Struct({
     name: Schema.String,
     label: Schema.String,
@@ -61,7 +61,7 @@ export const Field = Schema.StructWithRest(
 ).annotate({ identifier: "field" })
 export type Field = typeof Field.Type
 
-export const ErrorKind = Schema.Literals([
+export const ErrorKind = /* @__PURE__ */ Schema.Literals([
   "notConfigured",
   "unsupportedProtocolVersion",
   "invalidParams",
@@ -79,7 +79,7 @@ export const ErrorKind = Schema.Literals([
 ]).annotate({ identifier: "errorKind" })
 export type ErrorKind = typeof ErrorKind.Type
 
-export const Level = Schema.StructWithRest(
+export const Level = /* @__PURE__ */ Schema.StructWithRest(
   Schema.Struct({
     name: Schema.String,
     label: Schema.String,
@@ -95,12 +95,12 @@ export const Level = Schema.StructWithRest(
 ).annotate({ identifier: "level" })
 export type Level = typeof Level.Type
 
-export const RequirementKind = Schema.Literals(["scopes", "roles"]).annotate({
+export const RequirementKind = /* @__PURE__ */ Schema.Literals(["scopes", "roles"]).annotate({
   identifier: "requirementKind",
 })
 export type RequirementKind = typeof RequirementKind.Type
 
-export const Source = Schema.Union(
+export const Source = /* @__PURE__ */ Schema.Union(
   [
     Schema.StructWithRest(
       Schema.Struct({ kind: Schema.Literal("env"), prefix: Schema.optionalKey(Schema.String) }),
@@ -128,7 +128,7 @@ export const Source = Schema.Union(
 ).annotate({ identifier: "source" })
 export type Source = typeof Source.Type
 
-export const Requirement = Schema.Union(
+export const Requirement = /* @__PURE__ */ Schema.Union(
   [
     Schema.StructWithRest(
       Schema.Struct({ kind: Schema.Literal("scopes"), scopes: Schema.Array(Schema.String) }),
@@ -151,31 +151,31 @@ export const Requirement = Schema.Union(
 ).annotate({ identifier: "requirement" })
 export type Requirement = typeof Requirement.Type
 
-export const Target = Schema.StructWithRest(
+export const Target = /* @__PURE__ */ Schema.StructWithRest(
   Schema.Struct({ id: Schema.String, name: Schema.String }),
   [Schema.Record(Schema.String, Schema.Json.annotate({ expected: "JSON value" }))],
 ).annotate({ identifier: "target" })
 export type Target = typeof Target.Type
 
-export const Pins = Schema.Record(Schema.String, Schema.String).annotate({
+export const Pins = /* @__PURE__ */ Schema.Record(Schema.String, Schema.String).annotate({
   description: "Keyed by level name.",
   identifier: "pins",
 })
 export type Pins = typeof Pins.Type
 
-export const BaseId = Schema.Union([Schema.Int, Schema.String]).annotate({
+export const BaseId = /* @__PURE__ */ Schema.Union([Schema.Int, Schema.String]).annotate({
   description: "A request id. The caller chooses it; the plugin echoes it.",
   identifier: "BaseId",
 })
 export type BaseId = typeof BaseId.Type
 
-export const TargetsParams = Schema.StructWithRest(
+export const TargetsParams = /* @__PURE__ */ Schema.StructWithRest(
   Schema.Struct({ level: Schema.String, parent: Schema.optionalKey(Schema.String) }),
   [Schema.Record(Schema.String, Schema.Json.annotate({ expected: "JSON value" }))],
 ).annotate({ identifier: "targetsParams" })
 export type TargetsParams = typeof TargetsParams.Type
 
-export const SelectParams = Schema.StructWithRest(
+export const SelectParams = /* @__PURE__ */ Schema.StructWithRest(
   Schema.Struct({
     targets: Schema.Record(Schema.String, Schema.Union([Schema.String, Schema.Null])).annotate({
       description:
@@ -186,7 +186,7 @@ export const SelectParams = Schema.StructWithRest(
 ).annotate({ identifier: "selectParams" })
 export type SelectParams = typeof SelectParams.Type
 
-export const EnvValue = Schema.StructWithRest(
+export const EnvValue = /* @__PURE__ */ Schema.StructWithRest(
   Schema.Struct({
     name: Schema.String,
     value: Schema.String,
@@ -201,13 +201,13 @@ export const EnvValue = Schema.StructWithRest(
 ).annotate({ identifier: "envValue" })
 export type EnvValue = typeof EnvValue.Type
 
-export const SignOutResult = Schema.Record(
+export const SignOutResult = /* @__PURE__ */ Schema.Record(
   Schema.String,
   Schema.Json.annotate({ expected: "JSON value" }),
 ).annotate({ identifier: "signOutResult" })
 export type SignOutResult = typeof SignOutResult.Type
 
-export const ToolMissingData = Schema.StructWithRest(
+export const ToolMissingData = /* @__PURE__ */ Schema.StructWithRest(
   Schema.Struct({
     kind: Schema.Literal("toolMissing"),
     tool: Schema.String,
@@ -217,7 +217,7 @@ export const ToolMissingData = Schema.StructWithRest(
 ).annotate({ identifier: "toolMissingData" })
 export type ToolMissingData = typeof ToolMissingData.Type
 
-export const Method = Schema.StructWithRest(
+export const Method = /* @__PURE__ */ Schema.StructWithRest(
   Schema.Struct({
     name: Schema.String,
     label: Schema.String,
@@ -253,13 +253,13 @@ export const Method = Schema.StructWithRest(
 ).annotate({ identifier: "method" })
 export type Method = typeof Method.Type
 
-export const RequirementNotMetData = Schema.StructWithRest(
+export const RequirementNotMetData = /* @__PURE__ */ Schema.StructWithRest(
   Schema.Struct({ kind: Schema.Literal("requirementNotMet"), unmet: Schema.Array(Requirement) }),
   [Schema.Record(Schema.String, Schema.Json.annotate({ expected: "JSON value" }))],
 ).annotate({ identifier: "requirementNotMetData" })
 export type RequirementNotMetData = typeof RequirementNotMetData.Type
 
-export const Identity = Schema.StructWithRest(
+export const Identity = /* @__PURE__ */ Schema.StructWithRest(
   Schema.Struct({
     principal: Schema.String.annotate({ description: "An ARN, an email, an object id, a login." }),
     kind: Schema.Literals(["user", "guest", "servicePrincipal", "serviceAccount", "role"]),
@@ -290,7 +290,7 @@ export const Identity = Schema.StructWithRest(
 ).annotate({ identifier: "identity" })
 export type Identity = typeof Identity.Type
 
-export const SignInResult = Schema.StructWithRest(
+export const SignInResult = /* @__PURE__ */ Schema.StructWithRest(
   Schema.Struct({
     principal: Schema.String.annotate({ description: "An ARN, an email, an object id, a login." }),
     kind: Schema.Literals(["user", "guest", "servicePrincipal", "serviceAccount", "role"]),
@@ -321,13 +321,13 @@ export const SignInResult = Schema.StructWithRest(
 ).annotate({ identifier: "signInResult" })
 export type SignInResult = typeof SignInResult.Type
 
-export const TargetsResult = Schema.StructWithRest(
+export const TargetsResult = /* @__PURE__ */ Schema.StructWithRest(
   Schema.Struct({ targets: Schema.Array(Target) }),
   [Schema.Record(Schema.String, Schema.Json.annotate({ expected: "JSON value" }))],
 ).annotate({ identifier: "targetsResult" })
 export type TargetsResult = typeof TargetsResult.Type
 
-export const SelectResult = Schema.StructWithRest(
+export const SelectResult = /* @__PURE__ */ Schema.StructWithRest(
   Schema.Struct({
     principal: Schema.String.annotate({ description: "An ARN, an email, an object id, a login." }),
     kind: Schema.Literals(["user", "guest", "servicePrincipal", "serviceAccount", "role"]),
@@ -358,7 +358,7 @@ export const SelectResult = Schema.StructWithRest(
 ).annotate({ identifier: "selectResult" })
 export type SelectResult = typeof SelectResult.Type
 
-export const DetectParams = Schema.StructWithRest(
+export const DetectParams = /* @__PURE__ */ Schema.StructWithRest(
   Schema.Struct({
     sources: Schema.Array(Source),
     pins: Pins,
@@ -368,7 +368,7 @@ export const DetectParams = Schema.StructWithRest(
 ).annotate({ identifier: "detectParams" })
 export type DetectParams = typeof DetectParams.Type
 
-export const SignInParams = Schema.StructWithRest(
+export const SignInParams = /* @__PURE__ */ Schema.StructWithRest(
   Schema.Struct({
     method: Schema.String,
     fields: Schema.Record(Schema.String, Schema.String),
@@ -379,7 +379,7 @@ export const SignInParams = Schema.StructWithRest(
 ).annotate({ identifier: "signInParams" })
 export type SignInParams = typeof SignInParams.Type
 
-export const SignInPrompt = Schema.StructWithRest(
+export const SignInPrompt = /* @__PURE__ */ Schema.StructWithRest(
   Schema.Struct({
     request: BaseId,
     kind: Schema.Literals(["openUrl", "showCode", "waiting"]),
@@ -393,7 +393,7 @@ export const SignInPrompt = Schema.StructWithRest(
 })
 export type SignInPrompt = typeof SignInPrompt.Type
 
-export const EnvResult = Schema.StructWithRest(
+export const EnvResult = /* @__PURE__ */ Schema.StructWithRest(
   Schema.Struct({
     values: Schema.Array(EnvValue),
     expiresAt: Schema.optionalKey(Schema.String.annotate({ format: "date-time" })),
@@ -406,7 +406,7 @@ export const EnvResult = Schema.StructWithRest(
 })
 export type EnvResult = typeof EnvResult.Type
 
-export const ConfigureResult = Schema.StructWithRest(
+export const ConfigureResult = /* @__PURE__ */ Schema.StructWithRest(
   Schema.Struct({
     methods: Schema.Array(Method),
     levels: Schema.Array(Level),
@@ -433,7 +433,7 @@ export const ConfigureResult = Schema.StructWithRest(
 ).annotate({ identifier: "configureResult" })
 export type ConfigureResult = typeof ConfigureResult.Type
 
-export const DetectResult = Schema.Union(
+export const DetectResult = /* @__PURE__ */ Schema.Union(
   [
     Schema.StructWithRest(
       Schema.Struct({
