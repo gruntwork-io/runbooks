@@ -229,13 +229,30 @@ export const E2E_COUNTERPARTS: { readonly [Spec in OldSpec]: Counterpart } = {
         test: "runs end-to-end: commits the change, pushes it, opens the pull request with the token, then adds a second commit to it",
         asserts: 'await expect(pr.getByText("Waiting for:")).toBeVisible()',
       },
+      {
+        file: "e2e/concurrent-runs.spec.ts",
+        test: "runs a second block while the first runs: the second's run ends the first's wait",
+        asserts: 'await expect(waiter).toHaveAttribute("data-status", "Done")',
+      },
+      {
+        file: "e2e/concurrent-runs.spec.ts",
+        test: "stops one running block with its Cancel, and the other keeps running",
+        asserts: 'await expect(status(survivor)).toHaveText("Running")',
+      },
+      {
+        file: "e2e/concurrent-runs.spec.ts",
+        test: "a block waits while the block whose output it reads runs again, and its Cancel for that block puts the earlier run back, which it reads",
+        asserts:
+          'await expect(waiting(consumer)).toHaveText(["producer to run successfully Cancel producer"])',
+      },
+      {
+        file: "e2e/concurrent-runs.spec.ts",
+        test: "an exclusive block runs alone: it waits for a running block, which its Cancel there stops, and no other block starts while it runs",
+        asserts:
+          'await expect(waiting(bystander)).toHaveText(["alone to finish: it runs alone Cancel alone"])',
+      },
     ],
     uncovered: [
-      {
-        left: 'a second block running while the first does, stopping one leaving the other running, and a reader waiting while its writer runs again, "Waiting for a running block" (:126, :136, :151): only dependsOn\'s wait is covered',
-        cites: [WAITS_FOR],
-      },
-      { left: "an `exclusive` block (:183)" },
       {
         what: "the consumer reading the producer's output through its env, not a template (:151's runbook)",
         change: "scriptTemplates",
