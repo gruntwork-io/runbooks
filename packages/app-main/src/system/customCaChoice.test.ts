@@ -109,6 +109,8 @@ describe("Choose File…", () => {
       tls,
       env: {},
       log: () => {},
+      // The Custom CA Certificate dialog never reads the OS store again.
+      coldRead: Effect.die(new Error("The dialog read the OS trust store.")),
     })
     if (options.trusting !== undefined) trust.trustCustom(trustedOf(options.trusting))
     const before = trust.custom()

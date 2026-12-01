@@ -44,6 +44,7 @@ import { isPlainHttpRemoteUrl } from "@runbooks/core/domain/git/url"
 import { certificateFailureText } from "@runbooks/core/domain/vcs/forge-failure"
 import { GitError, GitHubApiError, GitLabApiError, SpawnError } from "@runbooks/core/errors"
 import { FileSystem } from "@runbooks/core/services/FileSystem"
+import { SystemTrust } from "@runbooks/core/services/SystemTrust"
 import { GitClient, type StatusEntry } from "@runbooks/core/services/GitClient"
 import type { PullRequestResult } from "@runbooks/core/services/ForgeClient"
 import type { GitHubClient } from "@runbooks/core/services/GitHubClient"
@@ -377,6 +378,8 @@ const pullRequest = (p: GitPullRequestProps, input: TaskInput, say: (line: strin
     say(
       `Opening a ${noun.lower} on ${credential.host} for ${ownerRepo.owner}/${ownerRepo.repo}, from ${branch} into ${base}`,
     )
+    // Where the words are read: the app's, or `runbooks test`'s and `runbooks mcp`'s.
+    const trust = yield* Effect.serviceOption(SystemTrust)
     const opened: Effect.Effect<
       PullRequestResult,
       OpenError,
@@ -405,6 +408,7 @@ const pullRequest = (p: GitPullRequestProps, input: TaskInput, say: (line: strin
                 error,
                 `${TOKEN_VARIABLES[provider].name} at ${credential.host}`,
                 `run this block again with Branch Name ${branch}`,
+                trust,
                 credential.token,
               )
             : undefined

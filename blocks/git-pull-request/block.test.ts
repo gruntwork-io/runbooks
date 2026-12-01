@@ -11,6 +11,7 @@ import { GitError, GitHubApiError, GitLabApiError } from "@runbooks/core/errors"
 import { FileSystem } from "@runbooks/core/services/FileSystem"
 import type { StatusEntry } from "@runbooks/core/services/GitClient"
 import type { PullRequestParams, PullRequestResult } from "@runbooks/core/services/ForgeClient"
+import { SystemTrust, type SystemTrustShape } from "@runbooks/core/services/SystemTrust"
 import { testCredentialProviders } from "@runbooks/core/test-utils/TestCredentialProviders"
 import { testFileSystem } from "@runbooks/core/test-utils/TestFileSystem"
 import { testSessionStore } from "@runbooks/core/test-utils/TestSessionStore"
@@ -365,6 +366,11 @@ interface World {
     p: PullRequestParams,
   ) => Effect.Effect<PullRequestResult, GitHubApiError> | undefined
   readonly gitlab?: (p: PullRequestParams) => Effect.Effect<never, GitLabApiError> | undefined
+  /** What GitHub answers to the token's check, which names the commit's author: by default the test client's failure. */
+  readonly user?: () => Effect.Effect<
+    { readonly login: string; readonly name?: string },
+    GitHubApiError
+  >
 }
 
 const REPO = "/work/s/infra"
@@ -389,6 +395,8 @@ const run = async (
       readonly host: string
       readonly token: string
     }
+    /** What reads the system's trust store again, as the app's main gives it: none, unless given. */
+    readonly trust?: SystemTrustShape
   } = {},
 ) => {
   const { repo } = world
@@ -396,6 +404,8 @@ const run = async (
   const pushes: Array<{ branch: string; token: string | undefined; username: string | undefined }> =
     []
   const opened: Array<{ token: string; params: PullRequestParams; host?: string }> = []
+  /** The author each commit named, if it named one. */
+  const authors: Array<string | undefined> = []
   const git = makeTestGitClient({
     getRemoteUrl: () =>
       repo.remote === undefined
@@ -437,7 +447,11 @@ const run = async (
             repo.branches.add(branch)
             repo.current = branch
           }),
-    commit: (_path, message) => Effect.sync(() => void steps.push(`commit ${message}`)),
+    commit: (_path, message, commit) =>
+      Effect.sync(() => {
+        steps.push(`commit ${message}`)
+        authors.push(commit?.author?.name)
+      }),
     push: (_path, _remote, branch, push) =>
       Effect.sync(() => void pushes.push({ branch, token: push?.token, username: push?.username })),
     deleteBranch: (_path, branch) =>
@@ -448,7 +462,11 @@ const run = async (
     hasCommitsNotIn: () => Effect.succeed(false),
     hasCommitsNotOnRemote: () => Effect.succeed(false),
   })
+  const user = world.user
   const github = makeTestGitHubClient({
+    ...(user === undefined
+      ? {}
+      : { validateToken: () => Effect.map(Effect.suspend(user), (found) => ({ user: found })) }),
     createPullRequest: (token, params, host) =>
       Effect.suspend(() => {
         opened.push({ token, params, ...(host === undefined ? {} : { host }) })
@@ -514,7 +532,14 @@ const run = async (
   const exit = await Effect.runPromiseExit(
     Stream.runCollect(runPullRequest(p, input)).pipe(
       Effect.provide(
-        Layer.mergeAll(git, github, gitlab, spawner.layer, Layer.succeed(FileSystem, fs)),
+        Layer.mergeAll(
+          git,
+          github,
+          gitlab,
+          spawner.layer,
+          Layer.succeed(FileSystem, fs),
+          options.trust === undefined ? Layer.empty : Layer.succeed(SystemTrust, options.trust),
+        ),
       ),
     ),
   )
@@ -529,6 +554,7 @@ const run = async (
     steps,
     pushes,
     opened,
+    authors,
     outputs: Object.fromEntries(
       events.flatMap((e) => (e._tag === "Output" ? [[e.key, e.value]] : [])),
     ),
@@ -936,38 +962,161 @@ describe("GitPullRequest's run", () => {
     expect(result.failure).toBe("Resource not accessible")
   })
 
-  it("says how to fix a certificate failure, and to run again with the branch it pushed", async () => {
-    const failingWith = async (kind: "tls" | "server-cert", message: string) =>
-      (
-        await run(
-          {},
-          {
-            repo: github(),
-            github: () => Effect.fail(new GitHubApiError({ status: 0, message, kind })),
-          },
-        )
-      ).failure ?? ""
+  /** The app's trust, whose reads of the store find nothing new. */
+  const APP_TRUST: SystemTrustShape = {
+    reread: Effect.succeedNone,
+    caBundleFile: Effect.succeedNone,
+  }
+
+  /** The run's failure when the request fails on a certificate of `kind`. */
+  const failingWith = async (
+    kind: "tls" | "server-cert",
+    message: string,
+    trust?: SystemTrustShape,
+  ) =>
+    (
+      await run(
+        {},
+        {
+          repo: github(),
+          github: () => Effect.fail(new GitHubApiError({ status: 0, message, kind })),
+        },
+        trust === undefined ? {} : { trust },
+      )
+    ).failure ?? ""
+
+  it("says how to fix a certificate failure in the app, and to run again with the branch it pushed", async () => {
     const untrusted = await failingWith(
       "tls",
       `unable to get local issuer certificate (UNABLE_TO_GET_ISSUER_CERT_LOCALLY) ${GITHUB}`,
+      APP_TRUST,
     )
     expect(untrusted).toStartWith(
       "GitHub at github.com: its certificate isn't signed by an authority Runbooks trusts.",
     )
     expect(untrusted).toContain(
-      "Add your organization's CA certificate with Custom CA Certificate…, in the Runbooks menu on macOS or the Help menu on Windows and Linux,",
+      "Add your organization's CA certificate with Custom CA Certificate…, in the Runbooks menu on macOS or the Help menu on Windows and Linux, or install it in the system's trust store,",
     )
     expect(untrusted).toMatch(/then run this block again with Branch Name runbook\/\d+\./)
     // Never the token the request sent.
     expect(untrusted).toEndWith(
       "Error: (what it said held a secret the app sent it, so the app does not show it)",
     )
-    const wrong = await failingWith("server-cert", "certificate has expired (CERT_HAS_EXPIRED)")
+    const wrong = await failingWith(
+      "server-cert",
+      "certificate has expired (CERT_HAS_EXPIRED)",
+      APP_TRUST,
+    )
     expect(wrong).toStartWith("GitHub at github.com: its certificate is invalid:")
     expect(wrong).toContain("Adding a CA certificate won't fix it")
     expect(wrong).toContain("ask the host's administrator")
     expect(wrong).not.toContain("Custom CA Certificate")
     expect(wrong).toEndWith("Error: certificate has expired (CERT_HAS_EXPIRED)")
+  })
+
+  it("says how to fix it in `runbooks test` and `runbooks mcp`, which give no SystemTrust: NODE_EXTRA_CA_CERTS, then run it again", async () => {
+    expect(
+      await failingWith(
+        "tls",
+        "unable to get local issuer certificate (UNABLE_TO_GET_ISSUER_CERT_LOCALLY)",
+      ),
+    ).toBe(
+      "GitHub at github.com: its certificate isn't signed by an authority Runbooks trusts. Set NODE_EXTRA_CA_CERTS to your organization's CA certificate file, then run it again. Error: unable to get local issuer certificate (UNABLE_TO_GET_ISSUER_CERT_LOCALLY)",
+    )
+    expect(await failingWith("server-cert", "certificate has expired (CERT_HAS_EXPIRED)")).toBe(
+      "GitHub at github.com: its certificate is invalid: it has expired, isn't valid yet, was revoked or was issued for another host. Adding a CA certificate won't fix it: ask the host's administrator to fix its certificate, then run it again. Error: certificate has expired (CERT_HAS_EXPIRED)",
+    )
+  })
+
+  describe("with the system's trust store read again, as the app's main gives it", () => {
+    const untrusted = new GitHubApiError({
+      status: 0,
+      message: "unable to get local issuer certificate (UNABLE_TO_GET_ISSUER_CERT_LOCALLY)",
+      kind: "tls",
+    })
+    /** A store read that finds the host's authority, or fails with `notRead`, counted. */
+    const reading = (notRead?: string) => {
+      const counted = { reads: 0, trusted: false }
+      const trust: SystemTrustShape = {
+        reread: Effect.sync(() => {
+          counted.reads += 1
+          if (notRead !== undefined) return Option.some({ message: notRead })
+          counted.trusted = true
+          return Option.none()
+        }),
+        caBundleFile: Effect.succeedNone,
+      }
+      return { counted, trust }
+    }
+
+    it("opens the request once the store holds the host's authority: read again after the certificate failure, and the branch pushed once", async () => {
+      const { counted, trust } = reading()
+      const result = await run(
+        {},
+        {
+          repo: github(),
+          github: () => (counted.trusted ? undefined : Effect.fail(untrusted)),
+        },
+        { values: { branchName: "add-vpc" }, trust },
+      )
+      expect(result.failure).toBeUndefined()
+      expect(result.outputs).toEqual({ PR_ID: "7", PR_URL: "https://github.com/acme/infra/pull/7" })
+      expect(counted.reads).toBe(1)
+      expect(result.opened).toHaveLength(2)
+      expect(result.pushes).toHaveLength(1)
+    })
+
+    it("names the commit's author from the token after reading the store again, when the token's check meets an untrusted certificate", async () => {
+      const { counted, trust } = reading()
+      const result = await run(
+        {},
+        {
+          repo: github(),
+          user: () =>
+            counted.trusted
+              ? Effect.succeed({ login: "octocat", name: "Octo Cat" })
+              : Effect.fail(untrusted),
+        },
+        { values: { branchName: "add-vpc" }, trust },
+      )
+      expect(result.failure).toBeUndefined()
+      expect(result.authors).toEqual(["Octo Cat"])
+      expect(counted.reads).toBe(1)
+      expect(result.opened).toHaveLength(1)
+    })
+
+    it("opens a merge request the same way", async () => {
+      const { counted, trust } = reading()
+      const result = await run(
+        {},
+        {
+          repo: { ...github(), remote: "https://gitlab.com/acme/infra.git" },
+          gitlab: () =>
+            counted.trusted
+              ? undefined
+              : Effect.fail(new GitLabApiError({ status: 0, message: "self-signed", kind: "tls" })),
+        },
+        { env: { GITHUB_TOKEN: "", GITLAB_TOKEN: GITLAB }, values: { branchName: "b" }, trust },
+      )
+      expect(result.failure).toBeUndefined()
+      expect(counted.reads).toBe(1)
+      expect(result.opened).toHaveLength(2)
+      expect(result.pushes).toHaveLength(1)
+    })
+
+    it("says to restart Runbooks after installing in the store when the store couldn't be read again", async () => {
+      const { counted, trust } = reading("the read didn't finish in time")
+      const result = await run(
+        {},
+        { repo: github(), github: () => Effect.fail(untrusted) },
+        { values: { branchName: "add-vpc" }, trust },
+      )
+      expect(result.failure).toBe(
+        "GitHub at github.com: its certificate isn't signed by an authority Runbooks trusts. Add your organization's CA certificate with Custom CA Certificate…, in the Runbooks menu on macOS or the Help menu on Windows and Linux, then run this block again with Branch Name add-vpc. If you install it in the system's trust store instead, restart Runbooks: it couldn't read the store again (the read didn't finish in time). Error: unable to get local issuer certificate (UNABLE_TO_GET_ISSUER_CERT_LOCALLY)",
+      )
+      expect(counted.reads).toBe(1)
+      expect(result.opened).toHaveLength(1)
+    })
   })
 
   it("says how to go on when the branch is there and not checked out, and replaces it when asked", async () => {

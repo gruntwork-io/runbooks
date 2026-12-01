@@ -7,6 +7,7 @@ import { Environment } from "../../services/Environment.ts"
 import { FileSystem } from "../../services/FileSystem.ts"
 import { GitHubClient, type GitHubClientShape } from "../../services/GitHubClient.ts"
 import { GitLabClient, type GitLabClientShape } from "../../services/GitLabClient.ts"
+import { SystemTrust, type SystemTrustShape } from "../../services/SystemTrust.ts"
 import { testFileSystem } from "../../test-utils/TestFileSystem.ts"
 import { makeRecordingSpawner } from "../../test-utils/TestSpawner.ts"
 import { gitCredentialProvider } from "./live.ts"
@@ -36,7 +37,12 @@ const config = (environment: Record<string, string> = {}): ProviderConfig => ({
 })
 
 const opened = (
-  clients: { readonly github?: GitHubClientShape; readonly gitlab?: GitLabClientShape },
+  clients: {
+    readonly github?: GitHubClientShape
+    readonly gitlab?: GitLabClientShape
+    /** What reads the system's trust store again, as the app's main gives it: none, unless given. */
+    readonly trust?: SystemTrustShape
+  },
   environment: Record<string, string> = {},
   spawner = makeRecordingSpawner(() => ({ lines: [], exitCode: 1 })),
   files: Record<string, string> = {},
@@ -57,6 +63,7 @@ const opened = (
           ),
           spawner.layer,
           Layer.succeed(FileSystem, testFileSystem(files, ["/home/app"])),
+          clients.trust === undefined ? Layer.empty : Layer.succeed(SystemTrust, clients.trust),
           Layer.succeed(Environment, {
             get: (key) => Effect.succeed(key === "GITHUB_TOKEN" ? "fake-app-token" : undefined),
             getAll: () => Effect.succeed({ GITHUB_TOKEN: "fake-app-token", PATH: "/app/bin" }),
@@ -122,33 +129,174 @@ describe("the app's git provider", () => {
     expect(await signInKind(gitlabRefused, "gitlab")).toBe("accessDenied")
   })
 
-  it("says how to fix each certificate failure: add the authority for an untrusted chain, the host's administrator for its own certificate", async () => {
-    const failing = async (kind: "tls" | "server-cert", message: string) =>
-      Option.getOrThrow(
-        await signInError(
-          await opened({
-            gitlab: gitlab(Effect.fail(new GitLabApiError({ status: 0, message, kind }))),
-          }),
-          "gitlab",
-        ),
-      )
+  /** The app's trust, whose reads of the store find nothing new. */
+  const APP_TRUST: SystemTrustShape = {
+    reread: Effect.succeedNone,
+    caBundleFile: Effect.succeedNone,
+  }
+
+  /** The error a GitLab sign-in gives when its check fails on a certificate of `kind`. */
+  const failing = async (kind: "tls" | "server-cert", message: string, trust?: SystemTrustShape) =>
+    Option.getOrThrow(
+      await signInError(
+        await opened({
+          gitlab: gitlab(Effect.fail(new GitLabApiError({ status: 0, message, kind }))),
+          ...(trust === undefined ? {} : { trust }),
+        }),
+        "gitlab",
+      ),
+    )
+
+  it("says how to fix each certificate failure in the app: add the authority for an untrusted chain, the host's administrator for its own certificate", async () => {
     const untrusted = await failing(
       "tls",
       "unable to verify the first certificate (UNABLE_TO_VERIFY_LEAF_SIGNATURE)",
+      APP_TRUST,
     )
     expect(untrusted.kind).toBe("tlsError")
     expect(untrusted.message).toBe(
-      "GitLab at https://gitlab.com: its certificate isn't signed by an authority Runbooks trusts. Add your organization's CA certificate with Custom CA Certificate…, in the Runbooks menu on macOS or the Help menu on Windows and Linux, then Check again or sign in again. Error: unable to verify the first certificate (UNABLE_TO_VERIFY_LEAF_SIGNATURE)",
+      "GitLab at https://gitlab.com: its certificate isn't signed by an authority Runbooks trusts. Add your organization's CA certificate with Custom CA Certificate…, in the Runbooks menu on macOS or the Help menu on Windows and Linux, or install it in the system's trust store, then Check again or sign in again. Error: unable to verify the first certificate (UNABLE_TO_VERIFY_LEAF_SIGNATURE)",
     )
     const wrong = await failing(
       "server-cert",
       "Hostname/IP does not match certificate's altnames: Host: gitlab.com. is not in the cert's altnames: DNS:proxy.example (ERR_TLS_CERT_ALTNAME_INVALID)",
+      APP_TRUST,
     )
     expect(wrong.kind).toBe("tlsError")
     expect(wrong.message).toStartWith(
       "GitLab at https://gitlab.com: its certificate is invalid: it has expired, isn't valid yet, was revoked or was issued for another host. Adding a CA certificate won't fix it: ask the host's administrator to fix its certificate, then Check again or sign in again. Error: Hostname/IP does not match",
     )
     expect(wrong.message).not.toContain("Custom CA Certificate")
+  })
+
+  it("says how to fix them in `runbooks test` and `runbooks mcp`, which give no SystemTrust: NODE_EXTRA_CA_CERTS, then run it again, and no menu or Check again", async () => {
+    const untrusted = await failing(
+      "tls",
+      "unable to verify the first certificate (UNABLE_TO_VERIFY_LEAF_SIGNATURE)",
+    )
+    expect(untrusted.kind).toBe("tlsError")
+    expect(untrusted.message).toBe(
+      "GitLab at https://gitlab.com: its certificate isn't signed by an authority Runbooks trusts. Set NODE_EXTRA_CA_CERTS to your organization's CA certificate file, then run it again. Error: unable to verify the first certificate (UNABLE_TO_VERIFY_LEAF_SIGNATURE)",
+    )
+    const wrong = await failing("server-cert", "certificate has expired (CERT_HAS_EXPIRED)")
+    expect(wrong.message).toBe(
+      "GitLab at https://gitlab.com: its certificate is invalid: it has expired, isn't valid yet, was revoked or was issued for another host. Adding a CA certificate won't fix it: ask the host's administrator to fix its certificate, then run it again. Error: certificate has expired (CERT_HAS_EXPIRED)",
+    )
+  })
+
+  describe("with the system's trust store read again, as the app's main gives it", () => {
+    /** A GitLab whose certificate is trusted once a read of the store finds its authority. */
+    const corporate = (read: () => Option.Option<{ readonly message: string }>) => {
+      const counted = { validations: 0, reads: 0 }
+      let trusted = false
+      const client = {
+        validateToken: () =>
+          Effect.suspend(() => {
+            counted.validations += 1
+            return trusted
+              ? Effect.succeed({ user: { login: "tanuki" } })
+              : Effect.fail(
+                  new GitLabApiError({
+                    status: 0,
+                    message: "unable to get local issuer certificate",
+                    kind: "tls",
+                  }),
+                )
+          }),
+      } as unknown as GitLabClientShape
+      const trust: SystemTrustShape = {
+        reread: Effect.sync(() => {
+          counted.reads += 1
+          const notRead = read()
+          if (Option.isNone(notRead)) trusted = true
+          return notRead
+        }),
+        caBundleFile: Effect.succeedNone,
+      }
+      return { counted, clients: { gitlab: client, trust } }
+    }
+
+    it("signs in once the store holds the host's authority: read again after the certificate failure, then tried once more", async () => {
+      const { counted, clients } = corporate(() => Option.none())
+      expect(await signInKind(await opened(clients), "gitlab")).toBe("succeeded")
+      expect(counted).toEqual({ validations: 2, reads: 1 })
+    })
+
+    it("says to restart Runbooks after installing in the store when the store couldn't be read again, and doesn't try again", async () => {
+      const { counted, clients } = corporate(() =>
+        Option.some({ message: "the read didn't finish in time" }),
+      )
+      const error = Option.getOrThrow(await signInError(await opened(clients), "gitlab"))
+      expect(error.kind).toBe("tlsError")
+      expect(error.message).toBe(
+        "GitLab at https://gitlab.com: its certificate isn't signed by an authority Runbooks trusts. Add your organization's CA certificate with Custom CA Certificate…, in the Runbooks menu on macOS or the Help menu on Windows and Linux, then Check again or sign in again. If you install it in the system's trust store instead, restart Runbooks: it couldn't read the store again (the read didn't finish in time). Error: unable to get local issuer certificate",
+      )
+      expect(counted).toEqual({ validations: 1, reads: 1 })
+    })
+
+    it("reads the store again for GitHub's device flow too: its start and its polls", async () => {
+      const untrusted = new GitHubApiError({ status: 0, message: "self-signed", kind: "tls" })
+      const started = {
+        deviceCode: "fake-device-code-0002",
+        userCode: "ABCD-1234",
+        verificationUri: "https://github.com/login/device",
+        interval: 0,
+        expiresIn: 900,
+      }
+      for (const [step, client] of [
+        ["start", { startOAuthDeviceFlow: () => Effect.fail(untrusted) }],
+        [
+          "poll",
+          {
+            startOAuthDeviceFlow: () => Effect.succeed(started),
+            pollOAuthToken: () => Effect.fail(untrusted),
+          },
+        ],
+      ] as const) {
+        let reads = 0
+        const trust: SystemTrustShape = {
+          reread: Effect.sync(() => {
+            reads += 1
+            return Option.some({ message: "the read didn't finish in time" })
+          }),
+          caBundleFile: Effect.succeedNone,
+        }
+        const provider = await opened({ github: client as unknown as GitHubClientShape, trust })
+        const result = await Effect.runPromise(
+          Effect.result(
+            Stream.runDrain(
+              provider.signIn("oauth", {}, { pins: { provider: "github" }, requirements: [] }),
+            ),
+          ).pipe(Effect.provide(Layer.succeed(MinPollSeconds, 0))),
+        )
+        if (result._tag === "Success") throw new Error(`the sign-in succeeded at its ${step}`)
+        expect(result.failure.kind).toBe("tlsError")
+        expect(result.failure.message).toContain("restart Runbooks")
+        expect(reads).toBe(1)
+      }
+    })
+
+    it("doesn't read the store again for a certificate that is itself wrong", async () => {
+      let reads = 0
+      const trust: SystemTrustShape = {
+        reread: Effect.sync(() => {
+          reads += 1
+          return Option.none()
+        }),
+        caBundleFile: Effect.succeedNone,
+      }
+      const expired = gitlab(
+        Effect.fail(
+          new GitLabApiError({
+            status: 0,
+            message: "certificate has expired",
+            kind: "server-cert",
+          }),
+        ),
+      )
+      expect(await signInKind(await opened({ gitlab: expired, trust }), "gitlab")).toBe("tlsError")
+      expect(reads).toBe(0)
+    })
   })
 
   it("shows no host's answer that echoes the token, redacts other tokens in one, and cuts a long one", async () => {

@@ -19,6 +19,14 @@
  *   the engine's `TrustedCustomCa`): main's one read of the file per
  *   change of the setting serves both. A file changed or gone since stays
  *   trusted as it was read.
+ * - The OS trust store is read at start, and again on asking (`reread`,
+ *   the engine's `SystemTrust`), in a process of its own: a certificate
+ *   installed there since start is trusted by main, then handed on as the
+ *   custom CA is. A read that fails keeps the trust from before.
+ * - The credential plugins, which trust a `caBundleFile` beside their own
+ *   roots, get the certificates a read found with the custom CA's, in a
+ *   file of their own (`caBundleFile`): a new one for each new set, so the
+ *   engine opens a plugin again. The files of an earlier run go at start.
  *
  * Not Chromium's network stack (the window and embedded pages), which keeps
  * the OS trust store alone.
@@ -34,10 +42,11 @@ import {
   readSync,
   renameSync,
   rmSync,
+  readdirSync,
   writeFileSync,
 } from "node:fs"
 import path from "node:path"
-import { Deferred, Effect, Fiber, type Scope, Stream, SubscriptionRef } from "effect"
+import { Cause, Deferred, Effect, Fiber, Option, type Scope, Stream, SubscriptionRef } from "effect"
 import {
   CA_BUNDLE_ENV_VARS,
   type CaBundleEnvVar,
@@ -50,13 +59,35 @@ import {
   pemCertificateBlocks,
   readCustomCa,
 } from "@runbooks/core/domain/system/customCa"
-import { installSystemTrust } from "@runbooks/core/domain/tls/system-ca"
+import { dedupePems, installSystemTrust } from "@runbooks/core/domain/tls/system-ca"
+import type { SpawnError, SystemCaReadError } from "@runbooks/core/errors"
+import { errorMessage } from "@runbooks/core/errors/message"
 import { makeInProcessClient } from "@runbooks/core/inProcess"
 import type { CustomCaView, EngineServed } from "@runbooks/core/protocol"
 import type { FileSystem } from "@runbooks/core/services/FileSystem"
+import type { SystemTrustShape, TrustNotRead } from "@runbooks/core/services/SystemTrust"
+import { oneReadAtATime } from "./oneReadAtATime.ts"
 
 /** The bundle CA_BUNDLE_ENV_VARS point at, in the app's user data folder. */
 export const BUNDLE_FILE = "custom-ca-bundle.pem"
+
+/** The credential plugins' files (`caBundleFile`), beside BUNDLE_FILE: `<it><n>.pem`. */
+export const PLUGIN_BUNDLE_PREFIX = "plugins-ca-bundle-"
+
+const PLUGIN_BUNDLE = new RegExp(`^${PLUGIN_BUNDLE_PREFIX}\\d+\\.pem$`, "u")
+
+/** Removes the plugins' files an earlier run wrote in `folder`: its plugins are gone. */
+function removePluginBundles(folder: string): void {
+  let names: ReadonlyArray<string>
+  try {
+    names = readdirSync(folder)
+  } catch {
+    // No folder yet: nothing written.
+    return
+  }
+  for (const name of names)
+    if (PLUGIN_BUNDLE.test(name)) rmSync(path.join(folder, name), { force: true })
+}
 
 /** The node:tls calls main's trust makes. */
 export interface TrustTls {
@@ -80,7 +111,7 @@ export const trustedFrom = (file: string, parsed: ParsedCustomCa): TrustedCa => 
   view: customCaViewOf(file, parsed),
 })
 
-export interface MainTrust {
+export interface MainTrust extends SystemTrustShape {
   /**
    * Trusts `trusted`, the custom CA, in place of any before: in main, then
    * in the processes runs start. Throws when the bundle can't be written;
@@ -96,6 +127,20 @@ export interface MainTrust {
    * time it is given one to trust: the engine's `TrustedCustomCa`.
    */
   readonly changes: Stream.Stream<CustomCaView>
+}
+
+/** A read of the OS trust store in a process of its own, and how it can fail: `coldReadSystemPems`. */
+export type ColdRead = Effect.Effect<
+  ReadonlyArray<string>,
+  SystemCaReadError | SpawnError | Cause.TimeoutError
+>
+
+/** Why a cold read of the trust store failed, as the words for a certificate failure quote it. */
+const whyNotRead = (error: SystemCaReadError | SpawnError | Cause.TimeoutError): string => {
+  if (Cause.isTimeoutError(error)) return "the read didn't finish in time"
+  if (error._tag === "SpawnError")
+    return `Runbooks couldn't start itself to read it: ${errorMessage(error.cause)}`
+  return error.message
 }
 
 /**
@@ -138,7 +183,8 @@ function replaceFile(file: string, contents: string): void {
 
 /**
  * Installs main's trust: Node's bundled roots and the OS store, now, before
- * any TLS connection. Then the custom CA as `trustCustom` is given it.
+ * any TLS connection. Then the custom CA as `trustCustom` is given it, and
+ * the OS store again as `reread` reads it (`coldRead`), one read at a time.
  *
  * `env` is the process's environment: the CA_BUNDLE_ENV_VARS it holds
  * when this runs are the ones the app started with, put back when the
@@ -151,16 +197,26 @@ export function makeMainTrust({
   tls,
   env,
   log,
+  coldRead,
 }: {
   /** The bundle file: BUNDLE_FILE in the app's user data folder. */
   readonly bundle: string
   readonly tls: TrustTls
   readonly env: Record<string, string | undefined>
   readonly log: (line: string) => void
+  /**
+   * The OS store, read in a process of its own: Node keeps its first read
+   * of the store for the life of the process, so main's own never sees a
+   * certificate installed after start. In the app, `coldReadSystemPems`,
+   * which stops a child that doesn't finish in time.
+   */
+  readonly coldRead: ColdRead
 }): MainTrust {
   // Taken before the first install: afterwards "default" is what was installed.
   const defaults = [...tls.getCACertificates("default")]
-  const system = [...tls.getCACertificates("system")]
+  const launchSystem = [...tls.getCACertificates("system")]
+  /** The OS store's certificates main trusts: those of start, and those a reread found. */
+  let system = launchSystem
   const original: Partial<Record<CaBundleEnvVar, string>> = {}
   for (const name of CA_BUNDLE_ENV_VARS) {
     const value = env[name]
@@ -168,6 +224,12 @@ export function makeMainTrust({
     if (path.resolve(value) === bundle) delete env[name]
     else original[name] = value
   }
+  const atStart = new Set(launchSystem)
+  const folder = path.dirname(bundle)
+  removePluginBundles(folder)
+  /** The plugins' file now, and what it holds, once a read found more to trust. */
+  let forPlugins: { readonly file: string; readonly text: string } | undefined
+  let pluginFiles = 0
   let custom: TrustedCa = NOTHING_TRUSTED
   // `custom` as the dialog shows it, set with it: a GetCustomCa waiting on
   // main's read of the file hears of it as it lands.
@@ -236,6 +298,77 @@ export function makeMainTrust({
     if (written !== undefined || existsSync(bundle)) writeBundle()
   }
 
+  /**
+   * The plugins' file: the certificates the reads found that the store
+   * lacked at start, and the custom CA's, written to a new file when they
+   * change. None when the reads found nothing new: a plugin gets the custom
+   * CA setting's file. A set the plugins would refuse (MAX_CUSTOM_CA_BYTES,
+   * their cap) or that can't be written leaves them the file they have.
+   */
+  const handOnToPlugins = () => {
+    const found = system.filter((pem) => !atStart.has(pem))
+    if (found.length === 0) {
+      forPlugins = undefined
+      return
+    }
+    const text = caBundleText([...custom.pems, ...found])
+    if (text === forPlugins?.text) return
+    if (Buffer.byteLength(text) > MAX_CUSTOM_CA_BYTES) {
+      log(
+        `The CA certificates for the credential plugins come to more than ${MAX_CUSTOM_CA_BYTES} bytes, which they refuse: they keep the ones they have.`,
+      )
+      return
+    }
+    pluginFiles += 1
+    const file = path.join(folder, `${PLUGIN_BUNDLE_PREFIX}${pluginFiles}.pem`)
+    try {
+      replaceFile(file, text)
+      forPlugins = { file, text }
+    } catch (error) {
+      log(`The CA certificates for the credential plugins could not be written: ${String(error)}`)
+    }
+  }
+
+  /** Trust as it was, and why, in main's log and to the askers. */
+  const notRead = (message: string): Option.Option<TrustNotRead> => {
+    log(`The system's trust store was not read again: ${message}`)
+    return Option.some({ message })
+  }
+
+  /**
+   * One read of the OS store: trusts what it holds now, besides what it held
+   * at start, in main and then in the bundle; or keeps trust and says why.
+   * Never rejects.
+   */
+  const readOnce = (): Promise<Option.Option<TrustNotRead>> =>
+    Effect.runPromise(
+      coldRead.pipe(
+        Effect.match({
+          onSuccess: (pems): Option.Option<TrustNotRead> => {
+            const before = system
+            system = dedupePems([...launchSystem, ...pems])
+            try {
+              install()
+            } catch (error) {
+              // setDefaultCACertificates installs all or nothing: trust is as it was.
+              system = before
+              return notRead(`a certificate in it couldn't be trusted: ${errorMessage(error)}`)
+            }
+            handOnToPlugins()
+            try {
+              handOn()
+            } catch (error) {
+              log(`The CA bundle for scripts could not be rewritten: ${String(error)}`)
+            }
+            return Option.none()
+          },
+          onFailure: (error) => notRead(whyNotRead(error)),
+        }),
+        Effect.catchDefect((defect) => Effect.succeed(notRead(errorMessage(defect)))),
+      ),
+    )
+  const ask = oneReadAtATime(readOnce)
+
   install()
   try {
     handOn()
@@ -250,11 +383,16 @@ export function makeMainTrust({
       custom = trusted
       Effect.runSync(SubscriptionRef.set(shown, trusted.view))
       if (!same) install()
+      handOnToPlugins()
       handOn()
     },
     custom: () => custom,
     runEnvironment: Effect.sync(() => caBundleEnv(pointing ? bundle : undefined, original)),
     changes: SubscriptionRef.changes(shown),
+    reread: Effect.suspend(ask),
+    caBundleFile: Effect.sync(() =>
+      forPlugins === undefined ? Option.none() : Option.some(forPlugins.file),
+    ),
   }
 }
 

@@ -34,6 +34,7 @@ import {
   type ResolvedSource,
   type SignInEvent,
 } from "../credential/provider.ts"
+import type { SystemTrustShape } from "../services/SystemTrust.ts"
 import { type EnvSession, type UseEnvSession, withEnvSession } from "../test-utils/envSessions.ts"
 import { stateDirOf } from "../credential/stateDir.ts"
 import {
@@ -237,6 +238,7 @@ const withCloud = <A>(
     readonly processEnvironment?: Readonly<Record<string, string>>
     readonly formValues?: FormValues
     readonly envPrefixes?: ReadonlyMap<BlockId, string>
+    readonly systemTrust?: SystemTrustShape
   } = {},
 ): Promise<A> => {
   calls = []
@@ -433,6 +435,71 @@ describe("detecting a credential", () => {
       { caBundleFile: null, proxy: null },
       { caBundleFile: "/etc/corp/ca.pem", proxy: "http://proxy.corp:3128" },
       { caBundleFile: "/etc/corp/ca.pem", proxy: null },
+    ])
+  })
+
+  it("reads the system's trust store again on CheckAgain, before the detection it starts, and not before the first", async () => {
+    const seenAtRead: Array<ReadonlyArray<string>> = []
+    const systemTrust: SystemTrustShape = {
+      reread: Effect.sync(() => {
+        seenAtRead.push(callsOf("cloud"))
+        return Option.none()
+      }),
+      caBundleFile: Effect.succeedNone,
+    }
+    await withCloud(
+      '<CloudLogin id="cloud" />',
+      { cloud: cloud() },
+      (rb) =>
+        Effect.gen(function* () {
+          yield* rb.until("cloud", "SignedOut")
+          expect(seenAtRead).toEqual([])
+          expect(yield* rb.act("cloud", { _tag: "CheckAgain" })).toEqual({ _tag: "Accepted" })
+          yield* rb.until("cloud", "Detecting")
+          yield* rb.until("cloud", "SignedOut")
+        }),
+      { systemTrust },
+    )
+    expect(seenAtRead).toEqual([["open", "describe", "detect"]])
+    expect(callsOf("cloud")).toEqual(["open", "describe", "detect", "detect"])
+  })
+
+  it("opens a provider again on CheckAgain when the trust store's read gave it a new CA bundle, and not when it gave the same", async () => {
+    let file: string | undefined
+    const systemTrust: SystemTrustShape = {
+      // The first read finds a CA the store lacked at start.
+      reread: Effect.sync(() => {
+        file = "/data/plugins-ca-bundle-1.pem"
+        return Option.none()
+      }),
+      caBundleFile: Effect.sync(() => Option.fromUndefinedOr(file)),
+    }
+    await withCloud(
+      '<CloudLogin id="cloud" />',
+      { cloud: cloud() },
+      (rb) =>
+        Effect.gen(function* () {
+          yield* rb.until("cloud", "SignedOut")
+          for (let press = 0; press < 2; press += 1) {
+            expect(yield* rb.act("cloud", { _tag: "CheckAgain" })).toEqual({ _tag: "Accepted" })
+            yield* rb.until("cloud", "Detecting")
+            yield* rb.until("cloud", "SignedOut")
+          }
+        }),
+      { systemTrust, settings: testSettingsStore({ caBundleFile: "/etc/corp/ca.pem" }) },
+    )
+    expect(networkOf("cloud")).toEqual([
+      { caBundleFile: "/etc/corp/ca.pem", proxy: null },
+      { caBundleFile: "/data/plugins-ca-bundle-1.pem", proxy: null },
+    ])
+    expect(callsOf("cloud")).toEqual([
+      "open",
+      "describe",
+      "detect",
+      "open",
+      "describe",
+      "detect",
+      "detect",
     ])
   })
 
@@ -3577,6 +3644,7 @@ describe("the credential store", () => {
           environment: () => new Map(),
           store,
           network: Effect.succeed({ caBundleFile: Option.none(), proxy: Option.none() }),
+          rereadTrust: Effect.void,
           resuming: new Map(),
         })
         const started = credentials.enter(
@@ -3630,6 +3698,7 @@ describe("the credential store", () => {
           environment: () => new Map(),
           store,
           network: Effect.succeed({ caBundleFile: Option.none(), proxy: Option.none() }),
+          rereadTrust: Effect.void,
           resuming: new Map(),
         })
         const request = block.request({ account: "111", role: "Admin" })

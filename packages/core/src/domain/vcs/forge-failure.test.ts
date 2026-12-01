@@ -1,0 +1,82 @@
+import { describe, expect, it } from "bun:test"
+import { Effect, Option } from "effect"
+import { GitHubApiError, GitLabApiError } from "../../errors/index.ts"
+import type { ForgeApiError } from "../../services/ForgeClient.ts"
+import type { SystemTrustShape } from "../../services/SystemTrust.ts"
+import { withTrustReread } from "./forge-failure.ts"
+
+/** A call that fails with `error` each time, counted. */
+const failing = (error: ForgeApiError) => {
+  const calls = { count: 0 }
+  const call = Effect.suspend(() => {
+    calls.count += 1
+    return Effect.fail(error)
+  })
+  return { calls, call }
+}
+
+/** A store read that answers `notRead`, counted. */
+const reading = (notRead: Option.Option<{ readonly message: string }>) => {
+  const reads = { count: 0 }
+  const trust: SystemTrustShape = {
+    reread: Effect.sync(() => {
+      reads.count += 1
+      return notRead
+    }),
+    caBundleFile: Effect.succeedNone,
+  }
+  return { reads, trust }
+}
+
+const failureOf = <A>(effect: Effect.Effect<A, ForgeApiError>) =>
+  Effect.runPromise(Effect.flip(effect))
+
+describe("withTrustReread", () => {
+  it("reads the store and tries again for an untrusted chain alone: never for a wrong certificate, a network failure or a refusal", async () => {
+    for (const error of [
+      new GitHubApiError({ status: 0, message: "certificate has expired", kind: "server-cert" }),
+      new GitHubApiError({ status: 0, message: "getaddrinfo ENOTFOUND h", kind: "network" }),
+      new GitHubApiError({ status: 401, message: "Bad credentials" }),
+    ]) {
+      const { calls, call } = failing(error)
+      const { reads, trust } = reading(Option.none())
+      expect(await failureOf(withTrustReread(Option.some(trust), call))).toBe(error)
+      expect({ calls: calls.count, reads: reads.count }).toEqual({ calls: 1, reads: 0 })
+    }
+  })
+
+  it("tries an untrusted chain once more after a read, and gives the second failure as it is", async () => {
+    const error = new GitLabApiError({ status: 0, message: "self-signed", kind: "tls" })
+    const { calls, call } = failing(error)
+    const { reads, trust } = reading(Option.none())
+    expect(await failureOf(withTrustReread(Option.some(trust), call))).toBe(error)
+    expect({ calls: calls.count, reads: reads.count }).toEqual({ calls: 2, reads: 1 })
+  })
+
+  it("doesn't try again when the read failed, and keeps the error's host with why", async () => {
+    for (const error of [
+      new GitHubApiError({ status: 0, message: "self-signed", kind: "tls" }),
+      new GitLabApiError({ status: 0, message: "self-signed", kind: "tls" }),
+    ]) {
+      const { calls, call } = failing(error)
+      const { trust } = reading(Option.some({ message: "the read didn't finish in time" }))
+      const failure = await failureOf(withTrustReread(Option.some(trust), call))
+      const { _tag, status, message, kind, trustNotRead } = failure
+      expect({ _tag, status, message, kind, trustNotRead }).toEqual({
+        _tag: error._tag,
+        status: 0,
+        message: "self-signed",
+        kind: "tls",
+        trustNotRead: "the read didn't finish in time",
+      })
+      expect(calls.count).toBe(1)
+    }
+  })
+
+  it("is the call alone where nothing reads the store again", async () => {
+    const error = new GitHubApiError({ status: 0, message: "self-signed", kind: "tls" })
+    const { calls, call } = failing(error)
+    expect(await failureOf(withTrustReread(Option.none(), call))).toBe(error)
+    expect(calls.count).toBe(1)
+  })
+})

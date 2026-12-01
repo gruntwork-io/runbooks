@@ -25,6 +25,8 @@ import { FileSystem } from "@runbooks/core/services/FileSystem"
 import { ProcessSpawner } from "@runbooks/core/services/ProcessSpawner"
 import { GitHubClient } from "@runbooks/core/services/GitHubClient"
 import { GitLabClient } from "@runbooks/core/services/GitLabClient"
+import { SystemTrust } from "@runbooks/core/services/SystemTrust"
+import { withTrustReread } from "@runbooks/core/domain/vcs/forge-failure"
 import {
   detectEnvCredentials as detectGitHubEnvCredentials,
   detectCliCredentials as detectGitHubCliToken,
@@ -160,6 +162,8 @@ export const VcsCredentialsLive = Layer.effect(
     const fs = yield* FileSystem
     const githubClient = yield* GitHubClient
     const gitlabClient = yield* GitLabClient
+    // Where main gives it: a check that fails on an untrusted certificate reads the store again.
+    const trust = yield* Effect.serviceOption(SystemTrust)
 
     const domainContext = Context.empty().pipe(
       Context.add(Environment, environment),
@@ -228,13 +232,15 @@ export const VcsCredentialsLive = Layer.effect(
       })
 
     // --- Direct validation (one transport: global fetch via the clients) ---
+    // A check that fails on an untrusted certificate is tried once more after
+    // the system's trust store is read again (`withTrustReread`).
 
     const validateWith = (
       client: ForgeClientShape<ForgeApiError>,
       token: string,
       host: string,
     ): Effect.Effect<DirectValidation> =>
-      client.validateToken(token, host).pipe(
+      withTrustReread(trust, client.validateToken(token, host)).pipe(
         Effect.map((v): DirectValidation => ({
           ok: true,
           user: v.user,

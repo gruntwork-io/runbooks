@@ -80,9 +80,11 @@ import { Cause, Effect, Fiber, FiberSet, Layer, type Scope, Semaphore } from "ef
 // only in a packaged app (system/updater.ts).
 import electronUpdater from "electron-updater"
 import { ASSET_SCHEME } from "@runbooks/core/document/assetUrl"
+import { coldReadSystemPems } from "@runbooks/core/domain/tls/system-ca"
 import { makeInProcessClient } from "@runbooks/core/inProcess"
 import type { EngineServed } from "@runbooks/core/protocol"
 import type { FileSystem } from "@runbooks/core/services/FileSystem"
+import { SystemTrust, type SystemTrustShape } from "@runbooks/core/services/SystemTrust"
 import {
   ChildProcessSpawnerLive,
   stopsEnded,
@@ -192,24 +194,27 @@ const clones = clonesFolder(app.getPath("userData"))
 
 /**
  * What cloning a URL's runbook takes beside the file system: git, the
- * user's credentials for the host, and the process's environment.
+ * user's credentials for the host, checked with main's trust read again
+ * after a certificate failure (`systemTrust`), and the process's environment.
  */
-const RemoteLive = Layer.mergeAll(
-  GitCliClientLive.pipe(Layer.provide(ChildProcessSpawnerLive)),
-  ChildProcessSpawnerLive,
-  ProcessEnvironmentLive,
-  VcsCredentialsLive.pipe(
-    Layer.provide(
-      Layer.mergeAll(
-        NodeFileSystemLive,
-        ChildProcessSpawnerLive,
-        ProcessEnvironmentLive,
-        GitHubHttpClientLive,
-        GitLabHttpClientLive,
+const remoteLive = (systemTrust: SystemTrustShape) =>
+  Layer.mergeAll(
+    GitCliClientLive.pipe(Layer.provide(ChildProcessSpawnerLive)),
+    ChildProcessSpawnerLive,
+    ProcessEnvironmentLive,
+    VcsCredentialsLive.pipe(
+      Layer.provide(
+        Layer.mergeAll(
+          NodeFileSystemLive,
+          ChildProcessSpawnerLive,
+          ProcessEnvironmentLive,
+          GitHubHttpClientLive,
+          GitLabHttpClientLive,
+          Layer.succeed(SystemTrust, systemTrust),
+        ),
       ),
     ),
-  ),
-)
+  )
 
 /** Removes the clones folder, saying so on standard error when it can't. */
 const removeClonesFolder = removeClones(clones).pipe(
@@ -377,7 +382,13 @@ if (firstInstance)
         tls,
         env: process.env,
         log: (line) => console.warn(line),
+        // The app's own binary as Node: ELECTRON_RUN_AS_NODE, which the RunAsNode fuse allows.
+        coldRead: coldReadSystemPems(process.execPath).pipe(
+          Effect.provide(Layer.mergeAll(ChildProcessSpawnerLive, ProcessEnvironmentLive)),
+        ),
       })
+      // One for File > Open from URL… and a launch's URL alike.
+      const RemoteLive = remoteLive(trust)
       openEmbedSessions()
       const appWindow = openWindow(devServer)
       appWindow.on("focus", livePath.refresh)
@@ -503,6 +514,8 @@ if (firstInstance)
                   },
                   // What the Custom CA Certificate dialog shows: what main trusts.
                   customCa: trust.changes,
+                  // Check again, and a certificate failure, read the OS trust store again.
+                  systemTrust: trust,
                   packaged: app.isPackaged,
                   plugins: appPlugins(RESOURCES, app.isPackaged),
                   boilerplate: BOILERPLATE.cli,

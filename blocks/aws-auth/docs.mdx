@@ -133,7 +133,7 @@ The block looks once the runbook is trusted, at each source in order, and offers
 | `{[{ block: 'assume-role' }, 'env']}` | Waits for `assume-role` first, and falls back to the environment if it fails or gives no credentials |
 | `{['env', { block: 'assume-role' }]}` | Checks the environment first, and waits for `assume-role` only if the environment has no credentials |
 
-If no source has credentials that work, the user signs in, and the block says why the first credentials it found didn't work. Once the block has found credentials, or asks the user to sign in, a later run of the source's block changes nothing. **Check again** looks at every source again, from the first.
+If no source has credentials that work, the user signs in, and the block says why the first credentials it found didn't work. Once the block has found credentials, or asks the user to sign in, a later run of the source's block changes nothing. **Check again** looks at every source again, from the first. It also reads the operating system's trust store again: when a CA certificate was installed there since Runbooks started, the block reconnects to AWS trusting it (see [Custom CA certificates](/security/custom-ca-certificates/)).
 
 Each of these is a configuration error, which shows in the block's place:
 

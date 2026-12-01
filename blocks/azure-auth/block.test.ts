@@ -18,6 +18,7 @@ import type {
   SessionId,
 } from "@runbooks/core/protocol"
 import { FileSystem } from "@runbooks/core/services/FileSystem"
+import { SystemTrust, type SystemTrustShape } from "@runbooks/core/services/SystemTrust"
 import { testFileSystem } from "@runbooks/core/test-utils/TestFileSystem"
 import { testSessionStore } from "@runbooks/core/test-utils/TestSessionStore"
 import { testSettingsStore } from "@runbooks/core/test-utils/TestSettingsFile"
@@ -464,6 +465,8 @@ const trusted = <A>(
   runbook: string,
   use: (s: Opened) => Effect.Effect<A, unknown>,
   environment: Record<string, string> = {},
+  /** What reads the system's trust store again, as the app's main gives it: none, unless given. */
+  systemTrust?: SystemTrustShape,
 ): Promise<A> => {
   const calls: Array<Call> = []
   const started: Array<{ readonly [name: string]: string }> = []
@@ -515,6 +518,9 @@ const trusted = <A>(
             stateFolders: "/state",
             processEnvironment: { PATH: "/usr/bin:/bin", HOME: "/home/someone", ...environment },
           }),
+        ),
+        Effect.provide(
+          systemTrust === undefined ? Layer.empty : Layer.succeed(SystemTrust, systemTrust),
         ),
         Effect.provide(providers),
         Effect.provide(testSettingsStore()),
@@ -1154,5 +1160,41 @@ describe("AzureAuth's title", () => {
     // Still signed in, by the one provider it opened.
     expect(seen.after.credential?._tag).toBe("Ready")
     expect(seen.configures).toBe(1)
+  })
+})
+
+describe("AzureAuth after the system's trust store is read again", () => {
+  it("opens its plugin again on Check again with main's CA bundle once a read found a CA, with no custom CA set, and not again when nothing changed", async () => {
+    let file: string | undefined
+    const systemTrust: SystemTrustShape = {
+      // The first read finds a CA the store lacked at start.
+      reread: Effect.sync(() => {
+        file = "/data/plugins-ca-bundle-1.pem"
+        return Option.none()
+      }),
+      caBundleFile: Effect.sync(() => Option.fromUndefinedOr(file)),
+    }
+    const seen = await trusted(
+      // Detection in the environment alone, which holds no login: it is SignedOut.
+      '<AzureAuth id="azure" title="Sign in to Azure" detectCredentials={["env"]} />',
+      (s) =>
+        Effect.gen(function* () {
+          yield* once(s, "azure", "SignedOut")
+          for (let press = 0; press < 2; press += 1) {
+            expect(yield* act(s, "azure", { _tag: "CheckAgain" })).toEqual({ _tag: "Accepted" })
+            yield* once(s, "azure", "SignedOut")
+          }
+          return {
+            configured: s
+              .calls()
+              .filter((call) => call.method === "configure")
+              .map((call) => call.params.caBundleFile ?? null),
+            started: s.started().length,
+          }
+        }),
+      {},
+      systemTrust,
+    )
+    expect(seen).toEqual({ configured: [null, "/data/plugins-ca-bundle-1.pem"], started: 2 })
   })
 })

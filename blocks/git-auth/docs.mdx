@@ -256,8 +256,12 @@ When the host says when a token expires, the card shows when: GitHub does for a 
 
 When the host's certificate fails, the block says which of two problems it is, then quotes the error:
 
-- **The certificate isn't signed by an authority Runbooks trusts**, such as a self-managed GitLab whose certificate comes from your organization's own certificate authority, or a proxy that inspects TLS. Add your organization's CA certificate with **Custom CA Certificate…**, in the **Runbooks** menu on macOS or the **Help** menu on Windows and Linux (see [Custom CA certificates](/security/custom-ca-certificates/)), then choose **Check again**, or sign in again.
+- **The certificate isn't signed by an authority Runbooks trusts**, such as a self-managed GitLab whose certificate comes from your organization's own certificate authority, or a proxy that inspects TLS. Add your organization's CA certificate with **Custom CA Certificate…**, in the **Runbooks** menu on macOS or the **Help** menu on Windows and Linux (see [Custom CA certificates](/security/custom-ca-certificates/)), or install it in your operating system's trust store, then choose **Check again**, or sign in again.
 - **The certificate is invalid**: it has expired, isn't valid yet, was revoked, or was issued for another host. Adding a CA certificate won't fix it: the host's administrator has to fix the certificate.
+
+A certificate installed in the trust store while Runbooks is running needs no restart. **Check again** reads the store again before it looks for a token, and so does a sign-in or check that fails on an untrusted certificate, once, before it tries again and shows the error. If Runbooks can't read the store again, the error says so: restart Runbooks after installing the certificate there.
+
+In `runbooks test` and `runbooks mcp`, which have no menus and no **Check again**, the error says to set `NODE_EXTRA_CA_CERTS` to your organization's CA certificate file, then run it again (see [Custom CA certificates](/security/custom-ca-certificates/#runbooks-test-and-runbooks-mcp)).
 
 ## Instruction mode
 
