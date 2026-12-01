@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from "vitest"
 import type { ReactNode } from "react"
-import { render, screen, fireEvent, waitFor } from "@testing-library/react"
+import { render, screen, fireEvent, waitFor, within } from "@testing-library/react"
 import { RunbookProgressProbe, TestWrapper } from "@/test/test-utils"
 import { ApiProvider } from "@/contexts/ApiContext"
 import { makeTestApi, type Handlers, type Result, type TestApi } from "@/test/test-api"
@@ -1003,12 +1003,12 @@ describe("GoogleAuth setup guidance", () => {
     const guide = guideFor("How do I create an OAuth client?")
     expect(guide.open).toBe(false)
     expect(consoleLinks(guide)).toEqual([
-      "https://console.cloud.google.com/",
+      "https://console.cloud.google.com/projectselector2/home/dashboard",
       "https://console.developers.google.com/apis/api/cloudresourcemanager.googleapis.com/overview",
       "https://console.developers.google.com/auth/branding",
-      "https://console.developers.google.com/auth/clients",
       "https://console.developers.google.com/auth/audience",
       "https://console.developers.google.com/auth/scopes",
+      "https://console.developers.google.com/auth/clients",
     ])
   })
 
@@ -1021,8 +1021,32 @@ describe("GoogleAuth setup guidance", () => {
     )
 
     await screen.findAllByText("How do I create an OAuth client?")
-    const scopes = [...guideFor("How do I create an OAuth client?").querySelectorAll("ul li")]
+    const guide = guideFor("How do I create an OAuth client?")
+    const scopes = [
+      ...within(guide).getByRole("list", { name: "Scopes to add", hidden: true }).children,
+    ]
     expect(scopes.map((scope) => scope.textContent)).toEqual([drive])
+  })
+
+  it("keeps the OAuth client steps on offer once a client is available", async () => {
+    installApi({ ...NO_CREDENTIALS, "google:oauth-available": () => ({ available: true }) })
+
+    renderBlock(<GoogleAuth id="gcp" detectCredentials={false} defaultTab="oauth" />)
+
+    await screen.findByRole("button", { name: "Sign in with Google" })
+    expect(screen.getAllByText("How do I create an OAuth client?")).toHaveLength(1)
+    expect(guideFor("How do I create an OAuth client?").open).toBe(false)
+  })
+
+  it("keeps the External app steps closed inside the Branding step", async () => {
+    installApi({ ...NO_CREDENTIALS, "google:oauth-available": () => ({ available: false }) })
+
+    renderBlock(<GoogleAuth id="gcp" detectCredentials={false} defaultTab="oauth" />)
+
+    const question = await screen.findByText("If using an External OAuth app")
+    const externalSteps = question.closest("details")!
+    expect(externalSteps.open).toBe(false)
+    expect(within(externalSteps.closest("li")!).getAllByText("Branding")).toHaveLength(1)
   })
 
   it("says how to get a service account key", async () => {
