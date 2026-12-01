@@ -918,6 +918,13 @@ describe("FormView's linked defaults", () => {
     const bucket = group("Bucket Name")
     expect(bucket.textContent).toBe("acme-state")
     expect(screen.queryByRole("textbox", { name: "Bucket Name" })).toBeNull()
+    // It describes the value, which a screen reader says on reaching it.
+    expect(
+      screen.getByRole("group", {
+        name: "Bucket Name",
+        description: "Default: {{ .ProjectName }}-state",
+      }),
+    ).toBe(bucket)
     // In the page's text, after the value, where a keyboard or screen reader reaches it.
     const written = screen.getByText("{{ .ProjectName }}-state")
     expect(written.parentElement?.textContent).toBe("Default: {{ .ProjectName }}-state")

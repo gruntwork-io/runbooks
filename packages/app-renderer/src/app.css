@@ -786,15 +786,22 @@
    * FormControls.tsx draw them: each a label, a control on the card colour,
    * a description and an error. The block is named where a rule meets one
    * of github-markdown.css's.
+   *
+   * A field's and a section's one column is `minmax(0, 1fr)`, the form's
+   * width. An `auto` column grows to the longest word in it with no place
+   * to break, as a grid item's minimum width ignores `overflow-wrap:
+   * break-word`: a long unspaced default, value, label, description, error
+   * or section name pushed the form past the runbook's side, and the pane
+   * scrolled sideways. In a row, the label shrinks, so its words wrap.
    */
   .form {
     @apply grid gap-5;
   }
   .form-field {
-    @apply grid gap-1;
+    @apply grid grid-cols-[minmax(0,1fr)] gap-1;
   }
   .form-label {
-    @apply font-medium text-foreground;
+    @apply min-w-0 font-medium text-foreground;
   }
   .form-required {
     @apply ml-1 text-muted-foreground;
@@ -816,7 +823,7 @@
     @apply italic;
   }
   .form-section {
-    @apply grid gap-4;
+    @apply grid grid-cols-[minmax(0,1fr)] gap-4;
   }
   .block .form-section-name {
     @apply m-0 border-b border-border pt-5 pb-1 text-lg font-semibold text-foreground;
@@ -829,8 +836,9 @@
   .block .form-section-name.form-section-folds {
     @apply border-0 pt-0 pb-0 text-sm font-medium text-muted-foreground;
   }
+  /* As wide as its name, or the form: a name with no place to break wraps anywhere. */
   .form-section-folds button {
-    @apply w-fit transition-colors hover:text-foreground;
+    @apply w-fit transition-colors [overflow-wrap:anywhere] hover:text-foreground;
   }
   .form-section-folds button > svg {
     @apply size-3.5 shrink-0;
