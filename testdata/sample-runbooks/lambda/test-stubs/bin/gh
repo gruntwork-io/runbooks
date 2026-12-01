@@ -1,0 +1,78 @@
+#!/bin/sh
+# A stand-in for the GitHub CLI: answers what this runbook's scripts ask,
+# records each call, and reaches no network. A repository is a seed folder,
+# ../github/OWNER/REPO/main, its main branch's files. A clone gets a fresh
+# origin beside it, a bare repository its pushes go to, which the script's
+# own temporary folder takes away with the clone.
+set -eu
+stubs=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd)
+. "$stubs/record.sh"
+record gh "$@"
+
+# Git as the stub uses it for its own commits: no signing, a fixed name.
+stub_git() {
+  git -c user.name="Stub GitHub" -c user.email=stub@example.invalid -c commit.gpgsign=false "$@"
+}
+
+case "${1:-} ${2:-}" in
+  "repo clone")
+    repo=$3
+    dir=${4:-$(basename "$repo")}
+    seed="$stubs/github/$repo/main"
+    if [ ! -d "$seed" ]; then
+      echo "GraphQL: Could not resolve to a Repository with the name '$repo'. (repository)" >&2
+      exit 1
+    fi
+    origin="$PWD/.stub-origin-$dir.git"
+    git init -q --bare -b main "$origin"
+    work=$(mktemp -d)
+    git init -q -b main "$work"
+    cp -R "$seed/." "$work/"
+    stub_git -C "$work" add -A
+    stub_git -C "$work" commit -q -m "Initial commit"
+    git -C "$work" push -q "$origin" main
+    rm -rf "$work"
+    echo "Cloning into '$dir'..."
+    git clone -q "$origin" "$dir"
+    git -C "$dir" config stub.repo "$repo"
+    ;;
+  "pr list")
+    # No pull request is open for any branch: the count the script asks for.
+    case " $* " in
+      *" --jq length "*) echo 0 ;;
+      *)
+        echo "gh stub: no answer for: gh $*" >&2
+        exit 1
+        ;;
+    esac
+    ;;
+  "pr create")
+    shift 2
+    base=main head=""
+    while [ $# -gt 0 ]; do
+      case "$1" in
+        --base)
+          base=$2
+          shift 2
+          ;;
+        --head)
+          head=$2
+          shift 2
+          ;;
+        *) shift ;;
+      esac
+    done
+    origin=$(git remote get-url origin)
+    if ! git --git-dir="$origin" rev-parse -q --verify "refs/heads/$head" >/dev/null; then
+      echo "pull request create failed: GraphQL: Head ref must be a branch (createPullRequest)" >&2
+      exit 1
+    fi
+    # What the pull request shows: the files the head branch changes.
+    record gh pr files: $(git --git-dir="$origin" diff --name-only "$base...$head" | LC_ALL=C sort)
+    echo "https://github.com/$(git config stub.repo)/pull/1"
+    ;;
+  *)
+    echo "unknown command \"$*\" for \"gh\" (stub)" >&2
+    exit 1
+    ;;
+esac

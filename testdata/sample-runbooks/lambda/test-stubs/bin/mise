@@ -1,0 +1,37 @@
+#!/bin/sh
+# A stand-in for mise: answers what this runbook's scripts ask, records each
+# call, and reaches no network.
+set -eu
+. "$(dirname "$0")/../record.sh"
+record mise "$@"
+
+case "${1:-}" in
+  --version)
+    echo "2025.11.0 linux-x64 (2025-11-01)"
+    ;;
+  self-update)
+    echo "mise: already on latest version: 2025.11.0"
+    ;;
+  use)
+    shift
+    tools=""
+    for tool in "$@"; do
+      case "$tool" in
+        terragrunt@latest) tools="$tools terragrunt@0.93.11" ;;
+        opentofu@latest) tools="$tools opentofu@1.10.7" ;;
+        awscli@latest) tools="$tools awscli@2.31.0" ;;
+        granted@latest) tools="$tools granted@0.38.0" ;;
+        gh@latest) tools="$tools gh@2.83.0" ;;
+        *)
+          echo "mise ERROR stub: no version for $tool" >&2
+          exit 1
+          ;;
+      esac
+    done
+    echo "mise $PWD/mise.toml tools:$tools"
+    ;;
+  *)
+    echo "mise ERROR stub: unknown command: $*" >&2
+    exit 1
+    ;;
+esac
