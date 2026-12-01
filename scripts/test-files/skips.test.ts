@@ -52,6 +52,18 @@ describe("a test file's skips", () => {
     ])
   })
 
+  it("may not skip a block a test never runs, saying to expect it ready or blocked", () => {
+    const runbook = [
+      "# Propose",
+      '<GitHubAuth id="gh-auth" title="Sign in to GitHub" />',
+      '<GitClone id="infra" title="Clone" prefilledUrl="https://github.com/acme/infra" />',
+      '<GitHubPullRequest id="pr" title="Propose" repository="infra" gitAuthId="gh-auth" />',
+    ].join("\n\n")
+    expect(check(skipping("gh-auth", "pr"), runbook)).toEqual([
+      'rb/runbook_test.yml: test "no login", step 2: expect: skip of <GitHubPullRequest> "pr", which a test never runs, checks nothing. Expect ready, which checks that it would run, or, where it waits, blocked.',
+    ])
+  })
+
   it("may not skip a block the runbook doesn't have", () => {
     expect(check(skipping("gone"))).toEqual([
       'rb/runbook_test.yml: test "no login", step 1: expect: skip of "gone", which the runbook doesn\'t have, doesn\'t run it and checks nothing. Run it with what it expects, leave it out of the steps, or, where it waits for a sign-in block that finds no login, expect blocked.',
