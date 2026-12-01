@@ -2,9 +2,8 @@
  * Live implementation of the VcsCredentials service.
  *
  * Owns: the per-(binary,host) 5-minute CLI read cache + its invalidation
- * rules, the CLI version-probe cache, and the validation probe (both
- * token shapes). Per-host glab spawn serialization and child-env hygiene live
- * in the domain modules this layer composes.
+ * rules, and the CLI version-probe cache. Per-host glab spawn serialization
+ * and child-env hygiene live in the domain modules this layer composes.
  */
 import { Context, Effect, Layer } from "effect"
 import { VcsCredentials } from "@runbooks/core/services/VcsCredentials"
@@ -14,21 +13,18 @@ import type {
   ForgeUser,
 } from "@runbooks/core/services/ForgeClient"
 import type {
-  CliValidation,
   DetectionResult,
   GitHubHostsInfo,
   MergedGitLabHosts,
   VcsCredentialsShape,
   VcsCliStatusInfo,
-  VcsCredentialSource,
   VcsProvider,
 } from "@runbooks/core/services/VcsCredentials"
 import { Environment } from "@runbooks/core/services/Environment"
 import { FileSystem } from "@runbooks/core/services/FileSystem"
-import { ProcessSpawner, collectOutput } from "@runbooks/core/services/ProcessSpawner"
+import { ProcessSpawner } from "@runbooks/core/services/ProcessSpawner"
 import { GitHubClient } from "@runbooks/core/services/GitHubClient"
 import { GitLabClient } from "@runbooks/core/services/GitLabClient"
-import { VcsCliError } from "@runbooks/core/errors"
 import {
   detectEnvCredentials as detectGitHubEnvCredentials,
   detectCliCredentials as detectGitHubCliToken,
@@ -43,10 +39,7 @@ import {
   detectConfigCredentials,
   detectConfigHosts,
   detectHostMeta,
-  isSpawnEnoent,
   readGlabTokenForHost,
-  runGlabForHost,
-  glabAuthStatusForHost,
   mayAutoSendEnvToken,
   mayAutoSendGlabToken,
   envTokenHost,
@@ -59,12 +52,10 @@ import {
   probeGlabStatus,
   probeGitSslBackend,
 } from "@runbooks/core/domain/vcs/cli-status"
-import { redactSecrets } from "@runbooks/core/domain/vcs/redact"
 import { buildCliEnv } from "@runbooks/core/domain/git/cli-token"
 import { isGitLabHost, tryNormalizeGitLabBaseUrl } from "@runbooks/core/domain/git/gitlab-host"
 import {
   DEFAULT_GITHUB_HOST,
-  githubHostKind,
   isGitHubHost,
   tryNormalizeGitHubHost,
 } from "@runbooks/core/domain/git/github-host"
@@ -83,7 +74,6 @@ const glabInvalidWarning = (host: string) => `glab token for ${host} is invalid 
 
 /** shortened from golang's process-lifetime cache — glab OAuth tokens rot in 2h. */
 const CLI_READ_TTL_MS = 5 * 60_000
-const PROBE_TIMEOUT_MS = 10_000
 
 interface CacheEntry<T> {
   readonly value: T
@@ -124,7 +114,6 @@ const toDetection = (
       scopes: validation.scopes,
       expiresAt: validation.expiresAt,
       warnings: [],
-      validatedVia: "direct",
     }
   }
   if (validation.kind) {
@@ -140,10 +129,10 @@ const toDetection = (
   // A transport failure (no HTTP response — status 0) whose OpenSSL code
   // classifyTlsError did not recognize is STILL unreachable, never "invalid":
   // a 401/403 always carries an HTTP status, so status 0 cannot be a credential
-  // outcome. Default it to the generic cert-chain card ("tls") so the
-  // refresh + probe ladder still runs. Without this backstop an
-  // unenumerated cert code (e.g. a future/rare X509_V_ERR_*) resurrects the
-  // "Invalid credentials detected" misdiagnosis the tri-state exists to kill.
+  // outcome. Default it to the generic cert-chain card ("tls"). Without this
+  // backstop an unenumerated cert code (e.g. a future/rare X509_V_ERR_*)
+  // resurrects the "Invalid credentials detected" misdiagnosis the tri-state
+  // exists to kill.
   if (validation.status === 0) {
     return {
       outcome: "unreachable",
@@ -162,9 +151,6 @@ const toDetection = (
     warnings: invalidWarnings,
   }
 }
-
-/** Unprefixed 64-hex = glab OAuth-shaped. */
-const isGitLabOAuthShaped = (token: string): boolean => /^[0-9a-f]{64}$/i.test(token)
 
 export const VcsCredentialsLive = Layer.effect(
   VcsCredentials,
@@ -492,201 +478,6 @@ export const VcsCredentialsLive = Layer.effect(
         return undefined
       })
 
-    // --- validation-only CLI probe -------------------------------------
-
-    const runCli = (
-      command: string,
-      args: string[],
-      childEnv: Record<string, string | undefined>,
-    ): Effect.Effect<{ exitCode: number; stdout: string[]; stderr: string[] }, VcsCliError> =>
-      Effect.gen(function* () {
-        const proc = yield* spawner.spawn(command, args, { env: childEnv }).pipe(
-          Effect.mapError(
-            (err) =>
-              new VcsCliError({
-                kind: isSpawnEnoent(err) ? "not-installed" : "spawn",
-                stderr: "",
-              }),
-          ),
-        )
-        const { exitCode, lines } = yield* collectOutput(proc, PROBE_TIMEOUT_MS).pipe(
-          Effect.mapError(() => new VcsCliError({ kind: "timeout", stderr: "" })),
-        )
-        return {
-          exitCode,
-          stdout: lines.filter((line) => line.source === "stdout").map((line) => line.line),
-          stderr: lines.filter((line) => line.source === "stderr").map((line) => line.line),
-        }
-      }).pipe(Effect.scoped)
-
-    /** Parse `gh api user -i` output: status line + headers + JSON body. */
-    const parseGhApiUser = (output: string): CliValidation | undefined => {
-      const scopesMatch = /^x-oauth-scopes:\s*(.+)$/im.exec(output)
-      const scopes = scopesMatch
-        ? scopesMatch[1]!
-            .split(",")
-            .map((s) => s.trim())
-            .filter((s) => s.length > 0)
-        : undefined
-      const jsonStart = output.indexOf("{")
-      if (jsonStart === -1) return undefined
-      try {
-        const data = JSON.parse(output.slice(jsonStart)) as {
-          login?: string
-          name?: string
-          avatar_url?: string
-          email?: string
-        }
-        if (!data.login) return undefined
-        return {
-          user: {
-            login: data.login,
-            name: data.name ?? undefined,
-            avatarUrl: data.avatar_url,
-            email: data.email ?? undefined,
-          },
-          scopes: scopes && scopes.length > 0 ? scopes : undefined,
-        }
-      } catch {
-        return undefined
-      }
-    }
-
-    const probeGitHub = (host: string, token: string): Effect.Effect<CliValidation, VcsCliError> =>
-      Effect.gen(function* () {
-        const status = yield* cliStatus()
-        if (!status.gh.installed) {
-          return yield* new VcsCliError({ kind: "not-installed", stderr: "" })
-        }
-        if (!status.gh.meetsFloor) {
-          return yield* new VcsCliError({
-            kind: "api",
-            stderr: `gh ${status.gh.version ?? "?"} is below the supported floor`,
-          })
-        }
-        const target = tryNormalizeGitHubHost(host)
-        if (!target) {
-          return yield* new VcsCliError({ kind: "api", stderr: `invalid GitHub host: ${host}` })
-        }
-        // Pin gh to validate exactly the candidate (env-over-stored-creds is
-        // documented gh behavior); token via CHILD ENV only, never argv. gh
-        // reads GH_TOKEN for github.com / ghe.com hosts and
-        // GH_ENTERPRISE_TOKEN for GHES, so set the one gh will use for the
-        // pinned host (the hygiene overrides strip all the others).
-        const tokenVar = githubHostKind(target) === "ghes" ? "GH_ENTERPRISE_TOKEN" : "GH_TOKEN"
-        const childEnv = {
-          ...buildCliEnv(yield* environment.getAll(), GH_ENV_OVERRIDES),
-          [tokenVar]: token,
-        }
-        // -i exposes headers, so X-OAuth-Scopes still yields scopes. The
-        // --hostname pin mirrors the detection path: without it, GH_HOST
-        // (which the hygiene overrides also strip) could aim the probe — and
-        // the candidate token — at a different host.
-        const result = yield* runCli("gh", ["api", "user", "-i", "--hostname", target], childEnv)
-        if (result.exitCode !== 0) {
-          return yield* new VcsCliError({
-            kind: "api",
-            stderr: redactSecrets(result.stderr.join("\n")),
-          })
-        }
-        const parsed = parseGhApiUser(result.stdout.join("\n"))
-        if (!parsed) {
-          return yield* new VcsCliError({ kind: "api", stderr: "unparseable gh api output" })
-        }
-        return parsed
-      })
-
-    const probeGitLab = (
-      host: string,
-      token: string,
-      source: VcsCredentialSource,
-    ): Effect.Effect<CliValidation, VcsCliError> =>
-      Effect.gen(function* () {
-        const status = yield* cliStatus()
-        if (!status.glab.installed) {
-          return yield* new VcsCliError({ kind: "not-installed", stderr: "" })
-        }
-        if (!status.glab.meetsFloor) {
-          return yield* new VcsCliError({
-            kind: "api",
-            stderr: `glab ${status.glab.version ?? "?"} is below the supported floor`,
-          })
-        }
-
-        if (isGitLabOAuthShaped(token)) {
-          // OAuth-shaped tokens are NEVER probed via token env injection —
-          // glab may send an env-injected GITLAB_TOKEN as PRIVATE-TOKEN, which
-          // OAuth tokens reject; a spurious 401 would corrupt the tri-state.
-          // When glab's stored credential IS the candidate, `glab auth status`
-          // (exit code + stderr, no token env) is the probe.
-          if (source !== "cli" && source !== "config") {
-            return yield* new VcsCliError({
-              kind: "api",
-              stderr: "env-sourced OAuth-shaped tokens are direct-fetch-only",
-            })
-          }
-          const authStatus = yield* run(glabAuthStatusForHost(host))
-          if (authStatus === "ok") {
-            // Identity is best-effort from glab's own status line.
-            return { user: { login: "glab" } }
-          }
-          if (authStatus === "not-logged-in") {
-            return yield* new VcsCliError({ kind: "not-authenticated", stderr: "No token found" })
-          }
-          return yield* new VcsCliError({ kind: "api", stderr: "API call failed" })
-        }
-
-        // glpat--shaped: candidate via child env (GITLAB_TOKEN — others are
-        // stripped by the hygiene overrides), per-host semaphore inside.
-        const result = yield* run(
-          runGlabForHost(host, ["api", "user", "--hostname", host], PROBE_TIMEOUT_MS, {
-            GITLAB_TOKEN: token,
-          }),
-        ).pipe(
-          Effect.mapError(
-            (err) =>
-              new VcsCliError({
-                kind: isSpawnEnoent(err) ? "not-installed" : "spawn",
-                stderr: "",
-              }),
-          ),
-        )
-        if (result.exitCode !== 0) {
-          return yield* new VcsCliError({
-            kind: "api",
-            stderr: redactSecrets(result.stderr.join("\n")),
-          })
-        }
-        return yield* Effect.try({
-          try: () => {
-            const data = JSON.parse(result.stdout.join("\n")) as {
-              username?: string
-              name?: string
-              avatar_url?: string
-              email?: string
-            }
-            if (!data.username) throw new Error("no username")
-            return {
-              user: {
-                login: data.username,
-                name: data.name ?? undefined,
-                avatarUrl: data.avatar_url,
-                email: data.email ?? undefined,
-              },
-            }
-          },
-          catch: () => new VcsCliError({ kind: "api", stderr: "unparseable glab api output" }),
-        })
-      })
-
-    const validateViaCli = (
-      provider: VcsProvider,
-      host: string,
-      token: string,
-      source: VcsCredentialSource,
-    ): Effect.Effect<CliValidation, VcsCliError> =>
-      provider === "github" ? probeGitHub(host, token) : probeGitLab(host, token, source)
-
     const shape: VcsCredentialsShape = {
       detectGitHubEnv,
       detectGitHubCli,
@@ -697,18 +488,11 @@ export const VcsCredentialsLive = Layer.effect(
       enumerateGitLabHosts: (): Effect.Effect<MergedGitLabHosts> => run(detectConfigHosts()),
       enumerateGitHubHosts,
       detectProvider,
-      validateViaCli,
       cliStatus,
       invalidateCache: () =>
         Effect.sync(() => {
           cliReadCache.clear()
           cliStatusCache = undefined
-        }),
-      markTransportDegraded: (host, code) =>
-        Effect.sync(() => {
-          // Structured support signal + field canary for Node system-store
-          // reader regressions.
-          console.warn(`transport degraded for ${host}: ${code}`)
         }),
     }
 

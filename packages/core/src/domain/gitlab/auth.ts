@@ -183,21 +183,15 @@ interface GlabRunResult {
   readonly stderr: string[]
 }
 
-/** Spawn glab with hygiene env (plus optional extra vars — e.g. the
- *  probe's candidate-token injection), collecting both streams. Fails on
- *  spawn error. */
+/** Spawn glab with hygiene env, collecting both streams. Fails on spawn error. */
 const runGlab = (
   args: string[],
   timeoutMs: number,
-  setEnv?: Record<string, string>,
 ): Effect.Effect<GlabRunResult, unknown, ProcessSpawner | Environment> =>
   Effect.gen(function* () {
     const spawner = yield* ProcessSpawner
     const environment = yield* Environment
-    const childEnv = {
-      ...buildCliEnv(yield* environment.getAll(), GLAB_ENV_OVERRIDES),
-      ...setEnv,
-    }
+    const childEnv = buildCliEnv(yield* environment.getAll(), GLAB_ENV_OVERRIDES)
     const proc = yield* spawner.spawn("glab", args, { env: childEnv })
     const { exitCode, lines } = yield* collectOutput(proc, timeoutMs)
     return {
@@ -207,7 +201,7 @@ const runGlab = (
     }
   }).pipe(Effect.scoped)
 
-export const isSpawnEnoent = (err: unknown): boolean => {
+const isSpawnEnoent = (err: unknown): boolean => {
   // SpawnError carries the raw cause; ENOENT shows up either as the Node
   // errno code on the cause or in its message.
   const cause = (err as { cause?: unknown })?.cause
@@ -260,7 +254,7 @@ const readTokenRun = (
  * environment variables)` = not-logged-in vs `API call failed: …` =
  * instance/transport problem — never conflated in error copy.
  */
-export type GlabAuthStatus = "ok" | "not-logged-in" | "api-failed" | "error"
+type GlabAuthStatus = "ok" | "not-logged-in" | "api-failed" | "error"
 
 const classifyGlabAuthStatus = (result: GlabRunResult): GlabAuthStatus => {
   if (result.exitCode === 0) return "ok"
@@ -272,10 +266,8 @@ const classifyGlabAuthStatus = (result: GlabRunResult): GlabAuthStatus => {
 
 /**
  * Run `glab auth status --hostname <H>` (10s timeout, all output on stderr —
- * a network call). Used both as the OAuth-refresh SIDE EFFECT (glab
- * refreshes a stale OAuth token and rewrites its config on this call) and as
- * the probe for glab-sourced OAuth-shaped tokens (no token env
- * injection, so the PRIVATE-TOKEN header mismatch never arises).
+ * a network call) for its OAuth-refresh SIDE EFFECT: glab refreshes a stale
+ * OAuth token and rewrites its config on this call.
  */
 const authStatusRun = (host: string) =>
   Effect.gen(function* () {
@@ -285,29 +277,6 @@ const authStatusRun = (host: string) =>
     if (result._tag === "Failure") return "error" as const
     return classifyGlabAuthStatus(result.success)
   })
-
-/** `glab auth status` under the per-host semaphore. */
-export const glabAuthStatusForHost = (
-  host: string,
-): Effect.Effect<GlabAuthStatus, never, ProcessSpawner | Environment> =>
-  glabSemaphoreFor(host).withPermits(1)(authStatusRun(host))
-
-/**
- * Run an arbitrary glab command for a host under the per-host semaphore with
- * the hygiene env (plus optional extra vars). Exposed for the
- * validation probe (`glab api user --hostname H` with the candidate token in
- * child env — never argv).
- */
-export const runGlabForHost = (
-  host: string,
-  args: string[],
-  timeoutMs: number,
-  setEnv?: Record<string, string>,
-): Effect.Effect<
-  { exitCode: number; stdout: string[]; stderr: string[] },
-  unknown,
-  ProcessSpawner | Environment
-> => glabSemaphoreFor(host).withPermits(1)(runGlab(args, timeoutMs, setEnv))
 
 /**
  * The full source-#2 read: when the host's stored credential is a stale

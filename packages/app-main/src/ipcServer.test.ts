@@ -580,10 +580,8 @@ const noCredentials = Layer.succeed(VcsCredentials, {
   detectGitLabCli: unused("detectGitLabCli"),
   validateDirect: unused("validateDirect"),
   enumerateGitLabHosts: unused("enumerateGitLabHosts"),
-  validateViaCli: unused("validateViaCli"),
   cliStatus: unused("cliStatus"),
   invalidateCache: unused("invalidateCache"),
-  markTransportDegraded: unused("markTransportDegraded"),
 })
 
 /**
