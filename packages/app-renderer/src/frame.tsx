@@ -349,10 +349,9 @@ export function BlockFrame({
     Effect.runFork(ask(request))
   }
   // As `ask`, for a view that shows what the engine answered itself, so the frame says nothing of it.
+  // Only Body's views take it, which instruction mode never draws.
   const answer = (request: ViewRequest): Effect.Effect<string | undefined> =>
-    block.id === undefined || (instructionMode && !takenInInstructionMode(request))
-      ? Effect.succeed(undefined)
-      : following.act(block.id, request)
+    block.id === undefined ? Effect.succeed(undefined) : following.act(block.id, request)
   // A block this one waits for, cancelled from its blockers, as `ask` would; the answer shows here.
   const cancel: Cancel | undefined =
     instructionMode && !takenInInstructionMode({ _tag: "CancelBlock" })

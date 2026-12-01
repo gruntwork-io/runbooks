@@ -39,9 +39,17 @@
  */
 import { DateTime, Effect, Redacted } from "effect"
 import { AlertTriangle } from "lucide-react"
-import { type FormEvent, Fragment, type ReactNode, useId, useState } from "react"
+import {
+  type FormEvent,
+  Fragment,
+  type KeyboardEvent,
+  type ReactNode,
+  useId,
+  useRef,
+  useState,
+} from "react"
 import type { ViewRequest } from "@runbooks/blocks/viewMap"
-import type { BlockView } from "@runbooks/core/protocol"
+import { type BlockView, MAX_TYPED_TARGET } from "@runbooks/core/protocol"
 import { Button } from "@runbooks/ui/button"
 import { BlockLink } from "./blockLink.tsx"
 import { linkTarget } from "./markdown.tsx"
@@ -266,8 +274,8 @@ function Buttons({
  * The targets the engine offers at one level, a button each, None at an
  * optional level, and last, at a level that takes a typed target, its
  * label, which opens a field to type one in. What the engine answers for a
- * typed one shows at the field, and nothing once it takes it: the block
- * moves on.
+ * typed one shows at the field until the person edits it, and nothing once
+ * it takes it: the block moves on. Escape closes the field.
  */
 function Targets({
   state,
@@ -279,6 +287,7 @@ function Targets({
   readonly ask: (action: Action) => Effect.Effect<string | undefined>
 }) {
   const id = useId()
+  const opener = useRef<HTMLButtonElement>(null)
   const [typing, setTyping] = useState(false)
   const [refused, setRefused] = useState<string>()
   const { level } = state
@@ -295,6 +304,12 @@ function Targets({
       Effect.flatMap(ask(choose(control.value)), (said) => Effect.sync(() => setRefused(said))),
     )
   }
+  const closeOnEscape = (event: KeyboardEvent<HTMLFormElement>) => {
+    if (event.key !== "Escape") return
+    setTyping(false)
+    setRefused(undefined)
+    opener.current?.focus()
+  }
   return (
     <div role="group" aria-label={`Choose the ${level.label}`} className="auth-targets">
       <p className="form-label">{`Choose the ${level.label}:`}</p>
@@ -307,6 +322,7 @@ function Targets({
         last={
           level.typed === undefined ? null : (
             <Button
+              ref={opener}
               type="button"
               size="sm"
               variant="outline"
@@ -320,7 +336,12 @@ function Targets({
         }
       />
       {level.typed === undefined || !typing ? null : (
-        <form id={`${id}-typed`} className="form auth-form" onSubmit={submit}>
+        <form
+          id={`${id}-typed`}
+          className="form auth-form"
+          onSubmit={submit}
+          onKeyDown={closeOnEscape}
+        >
           <div className="form-field">
             <label htmlFor={`${id}-field`} className="form-label">
               {level.label}
@@ -330,12 +351,14 @@ function Targets({
               name="typed"
               type="text"
               required
+              maxLength={MAX_TYPED_TARGET}
               autoFocus
               spellCheck={false}
               autoComplete="off"
               placeholder={level.typed.placeholder}
               aria-invalid={refused !== undefined}
               aria-describedby={refused === undefined ? undefined : `${id}-refused`}
+              onChange={() => setRefused(undefined)}
             />
             {refused === undefined ? null : (
               <p id={`${id}-refused`} className="form-error" role="alert">

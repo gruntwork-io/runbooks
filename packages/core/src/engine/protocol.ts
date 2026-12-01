@@ -74,6 +74,9 @@ export { fieldLabel } from "./label.ts"
  */
 export { SESSION_NAME_MAX_LENGTH, sessionNameProblem } from "../domain/sessions/names.ts"
 
+/** The most a target typed at a level that takes one may be: the window's field takes no more. */
+export { MAX_TYPED_TARGET } from "../credential/provider.ts"
+
 // ---------------------------------------------------------------------------
 // Identifiers and limits
 // ---------------------------------------------------------------------------
