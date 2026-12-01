@@ -487,7 +487,7 @@ Command and Check blocks can run at the same time. A block's Run button is disab
 <Command id="migrate" envFrom="login" dependsOn="deploy" exclusive path="scripts/migrate.sh" />
 ```
 
-A block that is waiting names the blocks it is waiting for, and for an `exclusive` block, which of the two runs alone. Click a name to scroll to that block. For a block that is running, there is also a button to stop it.
+A block that is waiting names the blocks it is waiting for, and for an `exclusive` block, which of the two runs alone. Click a name to scroll to that block. A block that is running has a **Cancel** button beside its name, such as **Cancel build**, which stops it as that block's own **Cancel** does.
 
 Stopping a block that is running again after a success puts that earlier run back: the block shows it as done, with its log and outputs, and the blocks that wait for it can run, with its outputs and variables. A block stopped on its first run, or after a run that failed, says "Cancelled", and the blocks that wait for it wait for another run.
 

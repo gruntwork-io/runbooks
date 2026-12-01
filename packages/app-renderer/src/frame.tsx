@@ -348,6 +348,17 @@ export function BlockFrame({
   const act = (request: ViewRequest) => {
     Effect.runFork(ask(request))
   }
+  // A block this one waits for, cancelled from its blockers, as `ask` would; the answer shows here.
+  const cancel: Cancel | undefined =
+    instructionMode && !takenInInstructionMode({ _tag: "CancelBlock" })
+      ? undefined
+      : (target) => {
+          Effect.runFork(
+            Effect.flatMap(following.act(target, { _tag: "CancelBlock" }), (line) =>
+              Effect.sync(() => setSaid(line)),
+            ),
+          )
+        }
   // As `ask`, for a form's values, which instruction mode takes too; it ends with the answer's sequence.
   const enter = (values: Extract<ViewRequest, { readonly _tag: "SetValues" }>["values"]) =>
     block.id === undefined
@@ -453,6 +464,7 @@ export function BlockFrame({
                   onPage={onPage}
                   running={runWords(view).running}
                   message={messageOf(block, status, runbook, session)}
+                  cancel={cancel}
                 />
               )}
               {said === undefined ? null : <p className="block-said">{said}</p>}
@@ -486,6 +498,7 @@ export function BlockFrame({
                     block={block}
                     view={view}
                     act={act}
+                    cancel={cancel}
                     hidden={hidden}
                     fields={fields}
                     instructionMode={instructionMode}
@@ -637,6 +650,7 @@ function Status({
   onPage,
   running,
   message,
+  cancel,
 }: {
   readonly status: BlockStatus
   readonly onPage: ReadonlySet<string>
@@ -644,12 +658,14 @@ function Status({
   readonly running: string
   /** The block's own words for its status, drawn: none says the frame's. */
   readonly message: ReactNode | undefined
+  /** Cancels a block it waits for (`Blockers`). */
+  readonly cancel: Cancel | undefined
 }) {
   switch (status._tag) {
     case "Idle":
       return <p className="block-status">Ready</p>
     case "Blocked":
-      return <Blockers by={status.by} onPage={onPage} />
+      return <Blockers by={status.by} onPage={onPage} cancel={cancel} />
     case "NeedsInput":
       // Each field by its label, as the form shows it.
       return (
@@ -752,17 +768,27 @@ function GoneNotice({ gone }: { readonly gone: NonNullable<BlockView["gone"]> })
 /** A block a blocked block waits for, and what it waits for that block to do. */
 interface Waiting {
   readonly key: string
-  readonly block: string
+  readonly block: BlockView["block"]
   readonly reason: ReactNode
 }
 
-/** What a blocked block waits for: trust, and each block it waits for, as a link to it. */
+/** Asks the engine to cancel `block`'s run, as its own Cancel does, from a frame that waits for it. */
+type Cancel = (block: BlockView["block"]) => void
+
+/**
+ * What a blocked block waits for: trust, and each block it waits for, as a
+ * link to it. With `cancel`, a block it waits for whose view offers a
+ * cancel (`BlockView.actions`), as a running one does, has a button that
+ * cancels it, as today's "Stop" beside "Waiting for a running block" did.
+ */
 function Blockers({
   by,
   onPage,
+  cancel,
 }: {
   readonly by: ReadonlyArray<Blocker>
   readonly onPage: ReadonlySet<string>
+  readonly cancel?: Cancel | undefined
 }) {
   let untrusted = false
   const waiting: Waiting[] = []
@@ -815,6 +841,7 @@ function Blockers({
               {waiting.map(({ key, block, reason }) => (
                 <li key={key}>
                   <BlockLink block={block} onPage={onPage} /> {reason}
+                  {cancel === undefined ? null : <CancelWaited block={block} cancel={cancel} />}
                 </li>
               ))}
             </ul>
@@ -822,6 +849,28 @@ function Blockers({
         )}
       </div>
     </div>
+  )
+}
+
+/** A Cancel for `block`, which a blocked block waits for, while the engine offers its cancel. */
+function CancelWaited({
+  block,
+  cancel,
+}: {
+  readonly block: BlockView["block"]
+  readonly cancel: Cancel
+}) {
+  const offered = useBlockView(block)?.actions.includes("cancel") === true
+  if (!offered) return null
+  return (
+    <>
+      {" "}
+      <Button
+        type="button"
+        {...lookOf({ _tag: "CancelBlock" }, false)}
+        onClick={() => cancel(block)}
+      >{`Cancel ${block}`}</Button>
+    </>
   )
 }
 
@@ -840,6 +889,7 @@ function Body({
   block,
   view,
   act,
+  cancel,
   hidden,
   fields,
   instructionMode,
@@ -853,6 +903,8 @@ function Body({
   readonly block: Configured
   readonly view: BlockView | undefined
   readonly act: (request: ViewRequest) => void
+  /** Cancels a block it waits for, from the blockers it draws. */
+  readonly cancel: Cancel | undefined
   /** What the person hid in the block's runbook, for its own view. */
   readonly hidden: Hidden
   /** The block's fields, a form's or a task's own, drawn. */
@@ -874,7 +926,9 @@ function Body({
   const drawn = useContext(ViewsContext)
   const Own = drawn[variantViewKey(block)] ?? drawn[block.block]
   const assetOf = (url: string) => assetUrl(url, session)
-  const blockersOf = (by: ReadonlyArray<Blocker>) => <Blockers by={by} onPage={onPage} />
+  const blockersOf = (by: ReadonlyArray<Blocker>) => (
+    <Blockers by={by} onPage={onPage} cancel={cancel} />
+  )
   // A display or credential block's own view is its whole body.
   if (
     Own !== undefined &&
