@@ -23,8 +23,10 @@
  * - GUARDED or COMPUTED names a file no entry loads as it says; or a
  *   guard's entry no longer passes what it says, as a line of code (not
  *   in a comment, a string or a template: `codeOf`); or its proof's test
- *   case no longer asserts it so, or doesn't run as exactly one test that
- *   passes (`bun test -t`).
+ *   case no longer asserts it so, or asserts it more than once, so the
+ *   proof doesn't say which, or doesn't run as exactly one test that
+ *   passes (`bun test -t`); or the scanner can't read the entry's file or
+ *   the proof's as the parser would (`faultsOf`).
  */
 import { spawnSync } from "node:child_process"
 import { existsSync, readFileSync } from "node:fs"
@@ -51,7 +53,11 @@ export const REAL = {
   name: "pluginCredentialProviders",
 } as const
 
-/** A test case, and an assertion in it: a whole line of it, trimmed (`hasLine`). */
+/**
+ * A test case, and an assertion it makes once: a whole line of it, trimmed,
+ * or whole lines of it in a row, each trimmed, joined by newlines
+ * (`linesAt`).
+ */
 export interface Proof {
   readonly file: string
   readonly test: string
@@ -96,7 +102,15 @@ export const GUARDED: Readonly<Record<string, Guard>> = {
     proof: {
       file: "packages/app-main/src/engine.test.ts",
       test: "finds the fake's login for a credential block in dev mode, and a packaged app asked for the fakes signs it in through its plugin",
-      asserts: "expect(await stateOf({ packaged: true })).toMatchObject({",
+      asserts: [
+        "expect(await stateOf({ packaged: true })).toMatchObject({",
+        '_tag: "Unavailable",',
+        "error: {",
+        'kind: "providerFailed",',
+        'message: `The aws credential plugin is not installed for ${PLATFORM} at "${binary}". ${PLUGINS_MISSING}`,',
+        "},",
+        "})",
+      ].join("\n"),
     },
     why: "the dev mode (#733): only an app that is not packaged, with RUNBOOKS_FAKE_CREDENTIALS=1",
   },
@@ -226,9 +240,9 @@ export function computedIn(
 
 /**
  * A source as two texts the length of it, line for line: `text` with each
- * comment blanked, and `code` with each string's and template's contents
- * blanked as well, so what is inside a comment, a string or a template is
- * no line of code.
+ * comment blanked, and `code` with each string's, template's and regular
+ * expression's contents blanked as well, so what is inside a comment, a
+ * string, a template or a pattern is no line of code.
  */
 export interface Code {
   readonly text: string
@@ -270,15 +284,27 @@ const TRIVIA: ReadonlySet<SyntaxKind> = new Set([
   SyntaxKind.ConflictMarkerTrivia,
 ])
 
+/** What a token the scanner can leave unterminated is, by its kind. */
+const UNTERMINATED: ReadonlyMap<SyntaxKind, string> = new Map([
+  [SyntaxKind.StringLiteral, "string"],
+  [SyntaxKind.NoSubstitutionTemplateLiteral, "template"],
+  [SyntaxKind.TemplateHead, "template"],
+  [SyntaxKind.TemplateMiddle, "template"],
+  [SyntaxKind.TemplateTail, "template"],
+  [SyntaxKind.RegularExpressionLiteral, "regular expression"],
+  [SyntaxKind.MultiLineCommentTrivia, "comment"],
+])
+
 /**
- * `source` as `Code`, read by TypeScript's scanner. The scanner can't tell
- * on its own a template's `}` from a block's, or a regular expression's
- * `/` from a division, which the parser tells it: this keeps a stack of
- * the braces and templates open, and reads a `/` after an operand
- * (`DIVIDES_AFTER`) as a division and anywhere else as a regular
- * expression, whose text is code. It reads TypeScript, not JSX: in a .tsx
- * file it reads JSX's text as code, where a `'` opens a string to the
- * line's end, and it throws at an entity such as `&#8984;` (below).
+ * `source` as `Code`, and what in it the scanner couldn't read as the
+ * parser would (`faultsOf`). The scanner can't tell on its own a
+ * template's `}` from a block's, or a regular expression's `/` from a
+ * division, which the parser tells it: this keeps a stack of the braces
+ * and templates open, and reads a `/` after an operand (`DIVIDES_AFTER`)
+ * as a division and anywhere else as a regular expression. It reads
+ * TypeScript, not JSX: in a .tsx file it reads JSX's text as code, where a
+ * `'` opens a string to the line's end, and it throws at an entity such
+ * as `&#8984;` (below).
  *
  * Where the scanner reads no further, as typescript@7.0.2's doesn't past a
  * `#` that starts no private name (`#`, `#1`, an entity's), handing back
@@ -286,76 +312,103 @@ const TRIVIA: ReadonlySet<SyntaxKind> = new Set([
  * (or only the source), the line and offset, and the token, rather than
  * loop.
  */
-export function codeOf(source: string, file?: string): Code {
+function read(source: string, file?: string): Code & { readonly faults: ReadonlyArray<string> } {
   const text = source.split("")
   const code = source.split("")
+  const faults: Array<string> = []
+  const lineOf = (at: number) => source.slice(0, at).split("\n").length
   const blank = (chars: Array<string>, start: number, end: number) => {
     for (let at = start; at < end; at++)
       if (chars[at] !== "\n" && chars[at] !== "\r") chars[at] = " "
   }
   const scanner = createScanner(false, undefined, source)
-  const open: Array<"brace" | "template"> = []
+  const open: Array<{ readonly kind: "{" | "template"; readonly at: number }> = []
   let last: SyntaxKind | undefined
-  let read = 0
+  let through = 0
   for (let kind = scanner.scan(); kind !== SyntaxKind.EndOfFile; kind = scanner.scan()) {
-    if (kind === SyntaxKind.CloseBraceToken && open.pop() === "template")
-      kind = scanner.reScanTemplateToken(false)
-    else if (
+    if (kind === SyntaxKind.CloseBraceToken) {
+      const closes = open.pop()
+      if (closes === undefined)
+        faults.push(`line ${lineOf(scanner.getTokenStart())}: a } that closes nothing`)
+      else if (closes.kind === "template") kind = scanner.reScanTemplateToken(false)
+    } else if (
       (kind === SyntaxKind.SlashToken || kind === SyntaxKind.SlashEqualsToken) &&
       (last === undefined || !DIVIDES_AFTER.has(last))
     )
       kind = scanner.reScanSlashToken()
     const start = scanner.getTokenStart()
     const end = scanner.getTokenEnd()
-    if (end <= read) {
-      const line = source.slice(0, start).split("\n").length
+    if (end <= through)
       throw new Error(
-        `TypeScript's scanner reads no further in ${file ?? "the source"}, at line ${line} (offset ${start}): a ${SyntaxKind[kind]} token ${JSON.stringify(source.slice(start, end))} before ${JSON.stringify(source.slice(start, start + 12))}`,
+        `TypeScript's scanner reads no further in ${file ?? "the source"}, at line ${lineOf(start)} (offset ${start}): a ${SyntaxKind[kind]} token ${JSON.stringify(source.slice(start, end))} before ${JSON.stringify(source.slice(start, start + 12))}`,
       )
-    }
-    read = end
+    through = end
     if (TRIVIA.has(kind)) continue
+    // A file's first line may be a shebang, which the scanner knows as no token.
+    if (start === 0 && kind === SyntaxKind.Unknown && source.startsWith("#!")) continue
+    const unterminated = scanner.isUnterminated()
+    if (unterminated)
+      faults.push(`line ${lineOf(start)}: an unterminated ${UNTERMINATED.get(kind) ?? "token"}`)
+    if (kind === SyntaxKind.Unknown)
+      faults.push(`line ${lineOf(start)}: \`${source.slice(start, end)}\`, which is no token`)
     if (kind === SyntaxKind.SingleLineCommentTrivia || kind === SyntaxKind.MultiLineCommentTrivia) {
       blank(text, start, end)
       blank(code, start, end)
       continue
     }
-    if (kind === SyntaxKind.OpenBraceToken) open.push("brace")
+    if (kind === SyntaxKind.OpenBraceToken) open.push({ kind: "{", at: start })
     else if (kind === SyntaxKind.TemplateHead || kind === SyntaxKind.TemplateMiddle) {
-      open.push("template")
+      open.push({ kind: "template", at: start })
       blank(code, start + 1, end - 2)
-    } else if (QUOTED.has(kind)) blank(code, start + 1, scanner.isUnterminated() ? end : end - 1)
+    } else if (QUOTED.has(kind)) blank(code, start + 1, unterminated ? end : end - 1)
+    else if (kind === SyntaxKind.RegularExpressionLiteral)
+      blank(code, start + 1, unterminated ? end : start + source.slice(start, end).lastIndexOf("/"))
     last = kind
   }
-  return { text: text.join(""), code: code.join("") }
+  for (const { kind, at } of open)
+    faults.push(`line ${lineOf(at)}: a ${kind === "{" ? "{" : "template's ${"} never closed`)
+  return { text: text.join(""), code: code.join(""), faults }
 }
 
+/** `source`, from `file` if one, as `Code`, read by TypeScript's scanner (`read`). */
+export function codeOf(source: string, file?: string): Code {
+  const { text, code } = read(source, file)
+  return { text, code }
+}
+
+/**
+ * What in `source` the scanner can't read as the parser would, each with
+ * its line: a token it doesn't know, a string, template, regular
+ * expression or comment left unterminated, a `}` that closes nothing, and
+ * a `{` or a template's `${` never closed. With one, its `Code` may take
+ * code for a comment or a string, so a gate that reads it fails.
+ */
+export const faultsOf = (source: string, file?: string): ReadonlyArray<string> =>
+  read(source, file).faults
+
 /** Where a piece of a source is: from `start` to `end`. */
-interface Span {
+export interface Span {
   readonly start: number
   readonly end: number
 }
 
-const spanOf = (code: Code, span: Span | undefined): Code =>
+export const spanOf = (code: Code, span: Span | undefined): Code =>
   span === undefined
     ? { text: "", code: "" }
     : { text: code.text.slice(span.start, span.end), code: code.code.slice(span.start, span.end) }
 
 /**
- * Where the test case `name` is in `code`: from its line to the next case,
- * or to a line that is only `})`, which closes a top-level case or the
- * suite (not the `}) => {` of parameters that wrap). Its title is looked
+ * Where the test case `name` is in `code`: from its call, after its
+ * first letter, to the parenthesis that closes the call (`closing`), so
+ * neither a describe nor a helper after it is in it. Its title is looked
  * for outside a comment, its end in the code.
  */
-function caseIn(code: Code, name: string): Span | undefined {
+export function caseIn(code: Code, name: string): Span | undefined {
   const start = [`it("${name}"`, `test("${name}"`]
     .map((opening) => code.text.indexOf(opening))
     .find((at) => at >= 0)
   if (start === undefined) return undefined
-  const end = code.code
-    .slice(start + 1)
-    .search(/\n\s*(?:it|test|describe)\(|\n\}\)[^\S\n]*(?:\n|$)/u)
-  return { start: start + 1, end: end < 0 ? code.code.length : start + 1 + end }
+  return { start: start + 1, end: closing(code.code, code.code.indexOf("(", start)) }
 }
 
 /** The text of the test case `name` in `source` (`caseIn`), or undefined with no such case. */
@@ -365,25 +418,104 @@ export function testCaseIn(source: string, name: string): string | undefined {
 }
 
 /**
- * Whether a line of `code` is `pin`: its text, comments blanked, is the
- * pin, trimmed, and its code is the pin's code (`codeOf`), so the pin is
- * code there, not inside a comment, a string or a template. A longer line
+ * Each line of `code` at which `pin` starts: there, and on the lines after
+ * it, each of the pin's lines is a line's text, comments blanked and
+ * trimmed, and its code is that line's code (`codeOf`), so the pin is code
+ * there, not inside a comment, a string or a template. A longer line
  * isn't: not with code before or after the pin (`packaged: app.isPackaged,
  * packaged: false,`).
  */
-export function hasLine(code: Code, pin: string): boolean {
-  const pinCode = codeOf(pin).code.trim()
-  const codeLines = code.code.split("\n")
-  return code.text
-    .split("\n")
-    .some((line, at) => line.trim() === pin && codeLines[at]?.trim() === pinCode)
+export function linesAt(code: Code, pin: string): ReadonlyArray<number> {
+  const pins = pin.split("\n")
+  const pinCodes = codeOf(pin)
+    .code.split("\n")
+    .map((line) => line.trim())
+  const texts = code.text.split("\n")
+  const codes = code.code.split("\n")
+  const starts: Array<number> = []
+  for (let first = 0; first + pins.length <= texts.length; first++)
+    if (
+      pins.every(
+        (line, n) => texts[first + n]?.trim() === line && codes[first + n]?.trim() === pinCodes[n],
+      )
+    )
+      starts.push(first)
+  return starts
 }
 
-/** Whether the proof's test case is in its file and asserts what it says, as a whole line of code. */
-export const proofHolds = (proof: Proof, textOf: (file: string) => string): boolean => {
+/** Whether `pin` is lines of `code`, as code (`linesAt`). */
+export const hasLine = (code: Code, pin: string): boolean => linesAt(code, pin).length > 0
+
+/**
+ * How many times the proof's test case makes the assertion it names, as
+ * whole lines of code (`linesAt`), or undefined when its file has no such
+ * case.
+ */
+export function timesAsserted(proof: Proof, textOf: (file: string) => string): number | undefined {
   const code = codeOf(textOf(proof.file), proof.file)
   const span = caseIn(code, proof.test)
-  return span !== undefined && hasLine(spanOf(code, span), proof.asserts)
+  return span === undefined ? undefined : linesAt(spanOf(code, span), proof.asserts).length
+}
+
+/** Whether the proof's test case is in its file and asserts what it says (`timesAsserted`). */
+export const proofHolds = (proof: Proof, textOf: (file: string) => string): boolean =>
+  (timesAsserted(proof, textOf) ?? 0) > 0
+
+/**
+ * A call that skips the tests it reaches or marks them to fail:
+ * Playwright's `test.skip(`, `test.fixme(` and `test.fail(`, its
+ * `testInfo`'s, and bun's `it.skip(`.
+ */
+const SKIPS = /\.\s*(?:skip|fixme|fail)\s*\(/gu
+
+/** A test or describe declared with its title: `test("…"`, `it.skip("…"`, `test.describe.serial("…"`. */
+const DECLARED = /(?<![\w$.])(?:test|it|describe)(?:\s*\.\s*\w+)*\s*\(\s*["'`]/gu
+
+/** Where the call whose `(` is at `open` ends, after its `)`, in `codeOf`'s code: every parenthesis there is code. */
+function closing(code: string, open: number): number {
+  let depth = 0
+  for (let at = open; at < code.length; at++) {
+    if (code[at] === "(") depth++
+    else if (code[at] === ")" && --depth === 0) return at + 1
+  }
+  return code.length
+}
+
+/**
+ * What skips the test case at `span` (`caseIn`) or marks it to fail, each
+ * as its line, comments blanked: a call in the case; a call in a describe
+ * around it or at its file's top level, outside each test and describe
+ * declared there; and a describe around it declared so
+ * (`test.describe.skip("…"`).
+ */
+export function skipsOf(code: Code, span: Span): ReadonlyArray<string> {
+  const declared = [...code.code.matchAll(DECLARED)].map(({ index }) => ({
+    start: index,
+    end: closing(code.code, code.code.indexOf("(", index)),
+  }))
+  const own = declared.find(({ start }) => start === span.start - 1) ?? span
+  const scopes = [
+    { start: 0, end: code.code.length },
+    ...declared.filter(({ start, end }) => start < own.start && end >= own.end),
+  ]
+  const found = new Set<number>()
+  for (const { index } of code.code.slice(own.start, own.end).matchAll(SKIPS))
+    found.add(own.start + index)
+  for (const scope of scopes) {
+    const chars = code.code.slice(scope.start, scope.end).split("")
+    for (const inner of declared)
+      if (inner !== scope && inner.start >= scope.start && inner.end <= scope.end)
+        for (let at = inner.start; at < inner.end; at++)
+          if (chars[at - scope.start] !== "\n") chars[at - scope.start] = " "
+    for (const { index } of chars.join("").matchAll(SKIPS)) found.add(scope.start + index)
+  }
+  const lines = code.text.split("\n")
+  return [...found]
+    .sort((a, b) => a - b)
+    .map((at) => {
+      const line = code.code.slice(0, at).split("\n").length
+      return `line ${line}: ${lines[line - 1]?.trim() ?? ""}`
+    })
 }
 
 /** Where `code`'s first call to `callee` is, from `callee(` to the parenthesis that closes it. */
@@ -423,15 +555,22 @@ export function staleness(
   ran: (proof: Proof) => boolean,
 ): string | undefined {
   if (!loaded) return "no entry loads a fake through it"
+  for (const file of new Set([...guard.entry.map((entry) => entry.file), guard.proof.file])) {
+    const faults = faultsOf(textOf(file), file)
+    if (faults.length > 0) return `${file} can't be read as code: ${faults.join("; ")}`
+  }
   for (const entry of guard.entry) {
     const missing = missingFrom(entry, textOf)
     if (missing.length > 0)
       return `${entry.file}${entry.call === undefined ? "" : `'s ${entry.call}(…)`} no longer passes ${missing.map((text) => `\`${text}\``).join(", ")}`
   }
-  if (!proofHolds(guard.proof, textOf))
-    return `${guard.proof.file}'s "${guard.proof.test}" no longer asserts \`${guard.proof.asserts}\``
-  if (!ran(guard.proof))
-    return `${guard.proof.file}'s "${guard.proof.test}" doesn't run as one test that passes`
+  const { file, test, asserts } = guard.proof
+  const shown = `\`${asserts.split("\n").join(" ")}\``
+  const times = timesAsserted(guard.proof, textOf) ?? 0
+  if (times === 0) return `${file}'s "${test}" no longer asserts ${shown}`
+  if (times > 1)
+    return `${file}'s "${test}" asserts ${shown} ${times} times, so the proof doesn't say which`
+  if (!ran(guard.proof)) return `${file}'s "${test}" doesn't run as one test that passes`
   return undefined
 }
 
@@ -502,6 +641,25 @@ export function verdictOf(
   }
 }
 
+/** How many failures the verdict holds: each item of each of its lists. */
+const failuresOf = (verdict: Verdict): number =>
+  verdict.unguarded.length +
+  verdict.staleGuards.length +
+  verdict.noReal.length +
+  verdict.computed.length +
+  verdict.staleComputed.length
+
+/** The gate's exit code: 1 with any failure in the verdict, of any of its kinds, and 0 with none. */
+export const exitCodeOf = (verdict: Verdict): 0 | 1 => (failuresOf(verdict) === 0 ? 0 : 1)
+
+/** The lines the gate prints for each GUARDED and COMPUTED file that no longer stands. */
+export const staleLinesOf = (verdict: Verdict): ReadonlyArray<string> => [
+  ...verdict.staleGuards.map(({ file, why }) => `STALE GUARD ${file}: ${why}`),
+  ...verdict.staleComputed.map(
+    (file) => `STALE COMPUTED ${file}: no entry loads it with a computed import()`,
+  ),
+]
+
 const chainOf = ({ via, importer }: Importer) => [...via, importer].join(" > ")
 const count = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`
 
@@ -532,19 +690,12 @@ function main(): number {
     )
   for (const line of verdict.computed)
     console.log(`COMPUTED IMPORT ${line}: the import graph can't follow it`)
-  for (const { file, why } of verdict.staleGuards) console.log(`STALE GUARD ${file}: ${why}`)
-  for (const file of verdict.staleComputed)
-    console.log(`STALE COMPUTED ${file}: no entry loads it with a computed import()`)
-  const failures =
-    verdict.unguarded.length +
-    verdict.staleGuards.length +
-    verdict.noReal.length +
-    verdict.computed.length +
-    verdict.staleComputed.length
+  for (const line of staleLinesOf(verdict)) console.log(line)
+  const failures = failuresOf(verdict)
   console.log(
     `${ENTRIES.length} entries that run blocks: ${count(new Set(verdict.unguarded.map(({ entry }) => entry)).size, "loads", "load")} a fake past no guard, ${count(verdict.noReal.length, "picks", "pick")} no real provider; ${failures} failures in all.`,
   )
-  return failures === 0 ? 0 : 1
+  return exitCodeOf(verdict)
 }
 
 if (import.meta.main) process.exitCode = main()

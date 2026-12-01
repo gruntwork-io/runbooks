@@ -131,7 +131,7 @@ test("lists the certificates main trusts, though the file is removed after it wa
 
   fs.rmSync(copy)
   await openFromMenu(app)
-  await expect(shown.getByText(CA_NAME)).toBeVisible()
+  await expect(shown.getByText(CA_NAME), "listed once its file is removed").toBeVisible()
   await expect(shown.getByText(/^Not trusted/)).toHaveCount(0)
   expect(await mainTrust(app)).toEqual({
     trusted: true,

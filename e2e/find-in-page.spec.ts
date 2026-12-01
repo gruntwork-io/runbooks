@@ -239,7 +239,7 @@ test.describe("Find in page", () => {
     await page.keyboard.press("Escape")
 
     await openFind()
-    await expect(input).toHaveValue("needle")
+    await expect(input, "the last query, on reopening").toHaveValue("needle")
     await expect(page.getByRole("search").getByRole("status")).toHaveText("1 of 3")
 
     // The query is selected, so typing replaces it.
@@ -273,7 +273,7 @@ test.describe("Find in page", () => {
     for (const current of [3, 4, 1]) {
       await page.keyboard.press("Enter")
       await expect(status).toHaveText(`${current} of 4`)
-      await expect.poll(currentMatchInView).toBe(true)
+      await expect.poll(currentMatchInView, { message: `match ${current} in view` }).toBe(true)
     }
   })
 

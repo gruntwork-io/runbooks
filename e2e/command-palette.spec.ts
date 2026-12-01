@@ -108,7 +108,7 @@ test.describe("Command palette", () => {
     await expect(palette(page).getByRole("option", { name: /Jump to section/ })).toBeVisible()
 
     await clickPaletteMenuItem()
-    await expect(palette(page)).toBeHidden()
+    await expect(palette(page), "closed by the menu item").toBeHidden()
 
     await clickPaletteMenuItem()
     await expect(palette(page).getByRole("combobox")).toBeFocused()

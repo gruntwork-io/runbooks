@@ -70,7 +70,7 @@ test.describe("blocks running at once", () => {
     await expect(status(survivor)).toHaveText("Running")
 
     await stopped.getByRole("button", { name: "Cancel", exact: true }).click()
-    await expect(status(stopped)).toHaveText("Cancelled")
+    await expect(status(stopped), "stopped by its Cancel").toHaveText("Cancelled")
     await expect(status(survivor)).toHaveText("Running")
 
     fs.writeFileSync(flag("release"), "")
