@@ -481,6 +481,17 @@ describe("the git provider's detection", () => {
     return result.failure
   }
 
+  it("counts the other hosts refused as one host, or as hosts", async () => {
+    const two = refusingHosts(2)
+    const one = await failureOf((await open(two.options)).provider)
+    expect(one.message).toContain(`The token for 1 more host failed too: ${two.hosts[1]}.`)
+    const three = refusingHosts(3)
+    const more = await failureOf((await open(three.options)).provider)
+    expect(more.message).toContain(
+      `The tokens for 2 more hosts failed too: ${three.hosts[1]}, ${three.hosts[2]}.`,
+    )
+  })
+
   it("checks every host up to MAX_HOSTS_PER_SOURCE, and names each one refused, in order", async () => {
     const { options, hosts, tokens } = refusingHosts(MAX_HOSTS_PER_SOURCE)
     const { provider, seen } = await open(options)
