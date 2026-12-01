@@ -128,6 +128,8 @@ describe("transport errors", () => {
       plugin: "aws-signin",
       expected: "a",
       actual: "b",
+      binary: "/app/resources/bin/the-binary",
+      whenMissing: "Reinstall the app.",
     })
     expect(error._tag).toBe("PluginHashMismatch")
     // Not `toThrow`: Bun's passes when the function returns an Error, and a decoded one is.
