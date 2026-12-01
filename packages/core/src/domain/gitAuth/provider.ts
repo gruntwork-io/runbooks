@@ -14,7 +14,9 @@
  *   glab, read for one host at a time), and a block's values. Offered
  *   providers are tried in order within each source, and each host the
  *   source has a token for: a token its host refuses doesn't hide the
- *   next host's.
+ *   next host's. It asks at most MAX_HOSTS_PER_SOURCE hosts for each, and
+ *   stops at CREDENTIAL_LIMITS.detect; the error names every host
+ *   refused, and each left unchecked with the limit that stopped it.
  * - A token is checked by `check` before it is held: over the network for
  *   the app, at face value for `runbooks test`, which sends it nowhere.
  *
@@ -36,6 +38,7 @@ import type {
   Target,
 } from "../../credential/provider.ts"
 import type { InProcessProvider } from "../../credential/inProcess.ts"
+import { CREDENTIAL_LIMITS } from "../../credential/plugin.ts"
 import type { DeviceFlowStart, OAuthPollResult } from "../../services/GitHubClient.ts"
 import { DEFAULT_GITHUB_HOST, githubHostKind } from "../git/github-host.ts"
 import { hostToBaseUrl, tryNormalizeGitLabHost } from "../git/gitlab-host.ts"
@@ -182,6 +185,84 @@ const MAX_CODE_SECONDS = 900
  */
 const finiteOr = (seconds: number | undefined, otherwise: number): number =>
   seconds !== undefined && Number.isFinite(seconds) ? seconds : otherwise
+
+/**
+ * The most hosts detection asks one source for one provider's token at:
+ * the public host and four others, such as gitlab.com and four
+ * self-hosted instances glab is logged into. Each costs a CLI run, up to
+ * 5 seconds, and a check with its host, up to 30. The hosts past it are
+ * left unchecked, and the error names them: a block reaches one by pinning
+ * it, and then asks for that host only.
+ */
+export const MAX_HOSTS_PER_SOURCE = 5
+
+/** One host a source may hold a provider's token for, and the read that gives it, run in its turn. */
+interface Lookup {
+  readonly source: ResolvedSource
+  readonly host: string
+  readonly read: Effect.Effect<Option.Option<Candidate>>
+  /** Past MAX_HOSTS_PER_SOURCE for its source and provider: never read. */
+  readonly pastLimit: boolean
+}
+
+/** A host whose token was refused, and why. */
+interface Refusal {
+  readonly host: string
+  readonly error: CredentialError
+}
+
+type Unchecked = NonNullable<CredentialError["checked"]>["unchecked"][number]
+
+/** The hosts `lookups` left unchecked, `next` the first not done: each past the limit, and each from `next` on. */
+const uncheckedOf = (lookups: ReadonlyArray<Lookup>, next: number): ReadonlyArray<Unchecked> =>
+  lookups.flatMap((lookup, index): ReadonlyArray<Unchecked> => {
+    if (lookup.pastLimit) return [{ target: lookup.host, limit: "count" }]
+    return index >= next ? [{ target: lookup.host, limit: "time" }] : []
+  })
+
+/**
+ * Why detection found no token it could use, when a host refused one or a
+ * limit left hosts unchecked: the first refusal's own words, then every
+ * other host refused, in the order checked, then the hosts it didn't check
+ * and why. Only the first is quoted: a refusal quotes its host's words, up
+ * to 200 characters, and a source can be refused at MAX_HOSTS_PER_SOURCE
+ * hosts for each provider. Its kind is `timedOut` at the deadline, else
+ * the first refusal's, else `notSignedIn`.
+ */
+const notDetected = (
+  refused: ReadonlyArray<Refusal>,
+  unchecked: ReadonlyArray<Unchecked>,
+  timedOut: boolean,
+): CredentialError => {
+  const left = (limit: Unchecked["limit"]) =>
+    unchecked.flatMap((each) => (each.limit === limit ? [each.target] : [])).join(", ")
+  const minutes = Math.round(CREDENTIAL_LIMITS.detect / 60_000)
+  const [first, ...more] = refused
+  const s = more.length === 1 ? "" : "s"
+  const said = [
+    ...(first === undefined ? [] : [first.error.message]),
+    ...(more.length === 0
+      ? []
+      : [
+          `The token${s} for ${more.length} more host${s} failed too: ${more.map(({ host }) => host).join(", ")}.`,
+        ]),
+    ...(timedOut
+      ? [
+          `Detection stopped at its ${minutes}-minute limit${left("time") === "" ? "." : `, leaving ${left("time")} unchecked.`}`,
+        ]
+      : []),
+    ...(left("count") === ""
+      ? []
+      : [
+          `It checks at most ${MAX_HOSTS_PER_SOURCE} hosts for a provider in a source, so it didn't check ${left("count")}: to use one, pin the block to it with host or instanceUrl.`,
+        ]),
+  ]
+  return new CredentialError({
+    kind: timedOut ? "timedOut" : (refused[0]?.error.kind ?? "notSignedIn"),
+    message: said.map((each) => (/[.!?]$/.test(each) ? each : `${each}.`)).join(" "),
+    checked: { refused: refused.map(({ host }) => host), unchecked },
+  })
+}
 
 /** The variable RUNBOOKS_GITHUB_TOKEN `runbooks test` reads first, for github.com. */
 const RUNBOOKS_GITHUB_TOKEN = "RUNBOOKS_GITHUB_TOKEN"
@@ -492,48 +573,84 @@ export const makeGitProvider =
         })
       }
 
+      /** The hosts `source` may hold `provider`'s token for, in order, each read only in its turn. */
+      const lookupsAt = (source: ResolvedSource, provider: GitProvider, host: string | undefined) =>
+        Effect.gen(function* () {
+          const found = (candidate: Candidate) => ({
+            host: candidate.host,
+            read: Effect.succeedSome(candidate),
+          })
+          const reads =
+            source.kind === "env"
+              ? fromEnv(
+                  provider,
+                  Option.getOrElse(source.prefix, () => ""),
+                  host,
+                ).map(found)
+              : source.kind === "named"
+                ? (yield* cliHostsAt(provider, host)).map((each) => ({
+                    host: each,
+                    read: fromCli(provider, each),
+                  }))
+                : Option.toArray(fromValues(provider, source.values, source.from, host)).map(found)
+          return reads.map((each, index): Lookup => ({
+            ...each,
+            source,
+            pastLimit: index >= MAX_HOSTS_PER_SOURCE,
+          }))
+        })
+
       const detect = (sources: ReadonlyArray<ResolvedSource>, constraints: Constraints) =>
         Effect.gen(function* () {
           const pins = yield* pinned(constraints)
           const providers = pins.provider === undefined ? offered : [pins.provider]
-          let refused: CredentialError | undefined
-          for (const source of sources) {
+          for (const source of sources)
             if (source.kind === "named" && source.name !== CLI_SOURCE)
               return yield* invalid(`GitAuth names no source ${source.name}: it has cli.`)
-            for (const provider of providers) {
-              const host = pins.provider === provider ? pins.host : undefined
-              // One read per host the source may hold a token for, each run only
-              // when the hosts before it gave none their host takes.
-              const lookups: ReadonlyArray<Effect.Effect<Option.Option<Candidate>>> =
-                source.kind === "env"
-                  ? fromEnv(
-                      provider,
-                      Option.getOrElse(source.prefix, () => ""),
-                      host,
-                    ).map((each) => Effect.succeedSome(each))
-                  : source.kind === "named"
-                    ? (yield* cliHostsAt(provider, host)).map((each) => fromCli(provider, each))
-                    : [Effect.succeed(fromValues(provider, source.values, source.from, host))]
-              for (const lookup of lookups) {
-                const found = yield* lookup
-                if (Option.isNone(found)) continue
-                const taken = yield* Effect.result(take(found.value))
-                if (taken._tag === "Success")
-                  return Option.some<Detected>({
-                    identity: taken.success,
-                    source:
-                      source.kind === "env"
-                        ? "env"
-                        : source.kind === "named"
-                          ? source.name
-                          : source.from,
-                  })
-                refused ??= taken.failure
-              }
+          const lookups: Array<Lookup> = []
+          const refused: Array<Refusal> = []
+          // The first lookup not done: the one being read or checked when the deadline comes.
+          let next = 0
+          const search = Effect.gen(function* () {
+            for (const source of sources)
+              for (const provider of providers)
+                lookups.push(
+                  ...(yield* lookupsAt(
+                    source,
+                    provider,
+                    pins.provider === provider ? pins.host : undefined,
+                  )),
+                )
+            for (; next < lookups.length; next++) {
+              const lookup = lookups[next]
+              if (lookup === undefined || lookup.pastLimit) continue
+              const found = yield* lookup.read
+              if (Option.isNone(found)) continue
+              const taken = yield* Effect.result(take(found.value))
+              if (taken._tag === "Success")
+                return Option.some<Detected>({
+                  identity: taken.success,
+                  source:
+                    lookup.source.kind === "env"
+                      ? "env"
+                      : lookup.source.kind === "named"
+                        ? lookup.source.name
+                        : lookup.source.from,
+                })
+              refused.push({ host: lookup.host, error: taken.failure })
             }
-          }
-          if (refused !== undefined) return yield* refused
-          return Option.none<Detected>()
+            return Option.none<Detected>()
+          })
+          const found = yield* search.pipe(
+            Effect.timeoutOrElse({
+              duration: CREDENTIAL_LIMITS.detect,
+              orElse: () => Effect.fail(notDetected(refused, uncheckedOf(lookups, next), true)),
+            }),
+          )
+          if (Option.isSome(found)) return found
+          const unchecked = uncheckedOf(lookups, next)
+          if (refused.length === 0 && unchecked.length === 0) return found
+          return yield* notDetected(refused, unchecked, false)
         })
 
       /** The provider and host a sign-in is made at: the pinned ones, else the first offered at its default host. */
