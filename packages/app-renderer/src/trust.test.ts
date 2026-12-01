@@ -24,10 +24,6 @@ const SETTINGS = Schema.decodeUnknownSync(Settings)({
   proxy: null,
   agentAccess: false,
   confirmAgentRuns: true,
-  recentGitHubHosts: [],
-  lastSelectedGitHubHost: null,
-  recentGitLabHosts: [],
-  lastSelectedGitLabHost: null,
   hiddenInRunbooks: [],
 })
 

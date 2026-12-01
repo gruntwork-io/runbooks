@@ -85,7 +85,7 @@ export interface AppEngineOptions {
   /**
    * Today's app's data folder. On the first start with no settings file,
    * the settings store keeps what today's files there hold: the theme,
-   * the custom CA, agent access and the recent hosts (`legacySettings.ts`).
+   * the custom CA and agent access (`legacySettings.ts`).
    */
   readonly legacySettings: string
   /** Checked against a runbook's `runbooks:` requirement. */

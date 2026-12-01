@@ -835,9 +835,8 @@ export const E2E_COUNTERPARTS: { readonly [Spec in OldSpec]: Counterpart } = {
       { what: "the ca_cert harvest (:192)", change: "caCertHarvest" },
       { what: "the glab probe's degraded auth (:294)", change: "degradedSignIn" },
       { left: "GitLab's TLS card, and Retry with an injected CA (:246)" },
-      {
-        left: "the Other instance... field, and recent hosts kept across a restart (:391)",
-      },
+      { left: "the Other instance... field (:391)" },
+      { what: "recent hosts kept across a restart (:391)", change: "recentHosts" },
     ],
   },
   "electron/e2e/watch-mode.spec.ts": {

@@ -6,15 +6,15 @@
  * Only the main process's files are read. What the window kept in its own
  * storage (instruction mode, the runbook's width, the generated-files
  * prompt) is not a file the engine can read, so those start from their
- * defaults.
+ * defaults. Today's vcs-auth.json, the GitHub and GitLab hosts used
+ * before, is not read: this version keeps no hosts.
  *
  * Nothing here writes, renames or removes a file: today's app, run again,
  * finds its files as it left them.
  */
 import path from "node:path"
-import { Effect, Schema } from "effect"
+import { Effect } from "effect"
 import { FileSystem } from "../services/FileSystem.ts"
-import { Settings } from "./protocol.ts"
 
 /** The most of each file read. Today's are a few hundred bytes. */
 export const MAX_LEGACY_FILE_BYTES = 64 * 1024
@@ -27,22 +27,7 @@ export const LEGACY_FILES = {
   theme: "theme.json",
   /** `{ enabled, confirmRuns }`. */
   agentAccess: "agent-access.json",
-  /** `{ recentGitHubHosts, lastSelectedGitHubHost, recentGitLabHosts, lastSelectedGitLabHost }`. */
-  vcsAuth: "vcs-auth.json",
 } as const
-
-/** As many as today's app keeps, and the settings take. */
-const MAX_RECENT_HOSTS = 5
-
-const isHost = Schema.is(Settings.fields.lastSelectedGitHubHost)
-
-/** The hosts in `value` a setting takes, in order, each once. */
-const hostsIn = (value: unknown): ReadonlyArray<string> =>
-  Array.isArray(value)
-    ? Array.from(
-        new Set(value.filter((host): host is string => typeof host === "string" && isHost(host))),
-      ).slice(0, MAX_RECENT_HOSTS)
-    : []
 
 const isObject = (value: unknown): value is Readonly<Record<string, unknown>> =>
   typeof value === "object" && value !== null && !Array.isArray(value)
@@ -76,7 +61,6 @@ export const readLegacySettings = (
     const customCa = yield* read(LEGACY_FILES.customCa)
     const theme = yield* read(LEGACY_FILES.theme)
     const agentAccess = yield* read(LEGACY_FILES.agentAccess)
-    const vcsAuth = yield* read(LEGACY_FILES.vcsAuth)
     return {
       ...(customCa === undefined ? {} : { caBundleFile: customCa.path }),
       ...(theme === undefined ? {} : { theme: theme.theme }),
@@ -86,14 +70,6 @@ export const readLegacySettings = (
         : {
             agentAccess: agentAccess.enabled === true,
             confirmAgentRuns: agentAccess.confirmRuns !== false,
-          }),
-      ...(vcsAuth === undefined
-        ? {}
-        : {
-            recentGitHubHosts: hostsIn(vcsAuth.recentGitHubHosts),
-            lastSelectedGitHubHost: vcsAuth.lastSelectedGitHubHost,
-            recentGitLabHosts: hostsIn(vcsAuth.recentGitLabHosts),
-            lastSelectedGitLabHost: vcsAuth.lastSelectedGitLabHost,
           }),
     }
   })

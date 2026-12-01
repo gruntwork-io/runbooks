@@ -22,7 +22,8 @@ const TODAY = {
   [at(LEGACY_FILES.customCa)]: JSON.stringify({ path: "/Users/me/corp-ca.pem" }),
   [at(LEGACY_FILES.theme)]: JSON.stringify({ theme: "dark" }),
   [at(LEGACY_FILES.agentAccess)]: JSON.stringify({ enabled: true, confirmRuns: true }),
-  [at(LEGACY_FILES.vcsAuth)]: JSON.stringify(
+  // The hosts used before. This version keeps none, so it never reads the file.
+  [at("vcs-auth.json")]: JSON.stringify(
     {
       recentGitLabHosts: ["gitlab.corp.example", "gitlab.com"],
       lastSelectedGitLabHost: "gitlab.corp.example",
@@ -38,8 +39,6 @@ const KEPT: SettingsChange = {
   caBundleFile: "/Users/me/corp-ca.pem",
   theme: "dark",
   agentAccess: true,
-  recentGitLabHosts: ["gitlab.corp.example", "gitlab.com"],
-  lastSelectedGitLabHost: "gitlab.corp.example",
 }
 
 /** Starts the store over `file`, with today's files `legacy`, and gives the settings it starts with. */
@@ -105,7 +104,6 @@ describe("the first start", () => {
       {
         [at(LEGACY_FILES.theme)]: '{"theme":"system"}',
         [at(LEGACY_FILES.agentAccess)]: '{"enabled":false,"confirmRuns":true}',
-        [at(LEGACY_FILES.vcsAuth)]: '{"recentGitLabHosts":[],"recentGitHubHosts":[]}',
       },
     ]) {
       const file = memorySettingsFile()
@@ -132,33 +130,13 @@ describe("the first start", () => {
     }
   })
 
-  it("keeps only the values this version takes, and the hosts a setting takes, five at most", async () => {
+  it("keeps only the values this version takes", async () => {
     const file = memorySettingsFile()
     const { settings } = await start(file, {
       [at(LEGACY_FILES.customCa)]: '{"path":"corp-ca.pem"}',
       [at(LEGACY_FILES.theme)]: '{"theme":"purple"}',
-      [at(LEGACY_FILES.vcsAuth)]: JSON.stringify({
-        recentGitHubHosts: [
-          "ghe.corp.example",
-          "me@ghe.corp.example",
-          "has space",
-          42,
-          "ghe.corp.example",
-          "a.example",
-          "b.example",
-          "c.example",
-          "d.example",
-          "e.example",
-        ],
-        lastSelectedGitHubHost: "https://ghe.corp.example/",
-        lastSelectedGitLabHost: "gitlab.corp.example:8443",
-      }),
     })
-    expect(settings).toEqual({
-      ...DEFAULT_SETTINGS,
-      recentGitHubHosts: ["ghe.corp.example", "a.example", "b.example", "c.example", "d.example"],
-      lastSelectedGitLabHost: "gitlab.corp.example:8443",
-    })
+    expect(settings).toEqual(DEFAULT_SETTINGS)
   })
 
   it("gives nothing for a file that is too large, not JSON, or not an object, and keeps the rest", async () => {
@@ -167,7 +145,6 @@ describe("the first start", () => {
       // Valid within the bound, so only the bound keeps it out.
       [at(LEGACY_FILES.theme)]: `{"theme":"light"}${" ".repeat(MAX_LEGACY_FILE_BYTES)}`,
       [at(LEGACY_FILES.agentAccess)]: '{"enabled":true',
-      [at(LEGACY_FILES.vcsAuth)]: '["gitlab.corp.example"]',
     })
     expect(settings).toEqual({ ...DEFAULT_SETTINGS, caBundleFile: "/Users/me/corp-ca.pem" })
   })

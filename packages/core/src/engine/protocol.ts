@@ -1754,17 +1754,6 @@ export type ReloadFilesResult = typeof ReloadFilesResult.Type
 // Settings
 // ---------------------------------------------------------------------------
 
-/** The most hosts a recent-hosts list keeps, newest first. */
-const MAX_RECENT_HOSTS = 5
-
-/** A host as a URL's `host` has it: a name or address, and a port if it is not the default. */
-const Host = Schema.NonEmptyString.check(
-  Schema.isMaxLength(255),
-  Schema.isPattern(/^[^\s/@]+$/, { expected: "a host, with a port if needed" }),
-)
-
-const RecentHosts = Schema.Array(Host).check(Schema.isMaxLength(MAX_RECENT_HOSTS))
-
 /**
  * The bounds of `Settings.hiddenInRunbooks`: the most runbooks it keeps, the
  * most keys for one runbook, a key's longest, and the longest runbook path.
@@ -1832,12 +1821,6 @@ export const Settings = Schema.Struct({
    * action an agent takes that uses or forgets a login (`Approval`).
    */
   confirmAgentRuns: Schema.Boolean,
-  /** GitHub hosts the person signed in to, newest first. */
-  recentGitHubHosts: RecentHosts,
-  lastSelectedGitHubHost: Schema.NullOr(Host),
-  /** GitLab hosts the person typed in, newest first. */
-  recentGitLabHosts: RecentHosts,
-  lastSelectedGitLabHost: Schema.NullOr(Host),
   /**
    * What the person asked a runbook's display blocks not to show again, as
    * "Don't show me this again" asks: by runbook file, the runbook hidden in

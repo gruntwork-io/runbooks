@@ -56,10 +56,6 @@ const SETTINGS = {
   proxy: null,
   agentAccess: false,
   confirmAgentRuns: true,
-  recentGitHubHosts: [],
-  lastSelectedGitHubHost: null,
-  recentGitLabHosts: [],
-  lastSelectedGitLabHost: null,
   hiddenInRunbooks: [],
 }
 const VIEW = { settings: SETTINGS, file: "/home/settings.json", problems: [] }
