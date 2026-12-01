@@ -199,6 +199,16 @@ export const test = base.extend<{
       await expect(page.getByRole("banner").locator(".app-title")).toHaveText("Runbooks")
       return { app, page, output: () => output, errors: () => ofTheApp(heard) }
     })
+    // A page's console messages reach Playwright over that page's own
+    // session, and what a test reads through main (runAsPage) over another,
+    // so a test can end before the last message its page logged is heard.
+    // A round trip on each app page's session hands over every message the
+    // page logged before it. A page that can't answer (closed, crashed, or
+    // between documents) has nothing more to hand over on it.
+    for (const app of open)
+      for (const shown of app.windows())
+        if (shown.url().startsWith(APP_PAGES))
+          await shown.evaluate(() => undefined).catch(() => undefined)
     // Read before the apps close: what a window logs as the teardown closes it is no test's.
     const verdict = verdictOf(logged, named)
     for (const app of open) await app.close()
