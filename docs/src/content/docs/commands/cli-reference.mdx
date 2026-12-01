@@ -182,7 +182,7 @@ A command line that is refused still gets its report when it asked for JSON, wit
 | `exitCode` | The script's exit code, when the block ran one. |
 | `durationMillis` | How long it took. |
 | `message` | Why the step failed, or what the block said, such as the code its script exited with. |
-| `outputs` | The block's outputs, by name: `{ "_tag": "Shown", "value": "..." }`, or `{ "_tag": "Hidden" }` for a sensitive output. |
+| `outputs` | The block's outputs, by name: `{ "_tag": "Shown", "value": "..." }`, or `{ "_tag": "Hidden" }` for a sensitive output. A block cancelled after an earlier success lists that success's outputs, which the blocks that read it still use. |
 | `log` | The step's log, when the step failed or with `--verbose`. |
 | `assertions` | The step's assertions: each one's `type` as `runbook_test.yml` writes it, whether it `passed`, and a `message` when it failed. |
 

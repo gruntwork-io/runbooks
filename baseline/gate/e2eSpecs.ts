@@ -254,7 +254,7 @@ export const E2E_COUNTERPARTS: { readonly [Spec in OldSpec]: Counterpart } = {
       },
       {
         file: "e2e/concurrent-runs.spec.ts",
-        test: "a block waits while the block whose output it reads runs again, and its Cancel for that block puts the earlier run back, which it reads",
+        test: "a block waits while the block whose output it reads runs again, and its Cancel for that block leaves that block Cancelled, with the earlier run's output, which it reads",
         asserts:
           'await expect(waiting(consumer)).toHaveText(["producer to run successfully Cancel producer"])',
       },
