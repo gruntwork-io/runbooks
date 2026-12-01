@@ -13,6 +13,8 @@ The form never shows the `{{ }}` syntax. A linked default shows its text with a 
 
 `ServiceName` defaults to the app name with a `-service` suffix. Change `AppName` and watch the **Service Name** field follow it. Click **Submit**, and the preview below shows the new name.
 
+`Queues` names a queue for each kind of event after the app. Its default is written with no spaces, so the form shows it as one long word, wrapped to fit.
+
 <Inputs id="naming">
 ```yaml
 variables:
@@ -24,6 +26,10 @@ variables:
     type: string
     description: Defaults to the app name with a "-service" suffix
     default: "{{ .AppName }}-service"
+  - name: Queues
+    type: list
+    description: One queue for each kind of event, named after the app
+    default: ["orders_{{.AppName}}", "payments_{{.AppName}}", "invoices_{{.AppName}}", "shipments_{{.AppName}}", "refunds_{{.AppName}}", "returns_{{.AppName}}"]
 ```
 </Inputs>
 

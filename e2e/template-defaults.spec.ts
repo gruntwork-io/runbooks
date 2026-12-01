@@ -4,8 +4,9 @@
  * feature demo (testdata/feature-demos/template-defaults). A field that
  * holds a default that uses other values shows what it comes to, follows
  * the values it uses as they change, and says which block it waits for
- * until that block has run. Clear linked value empties it for a value of
- * the person's own, and Reset links it again.
+ * until that block has run. A default as written with no place to break
+ * wraps inside the form. Clear linked value empties it for a value of the
+ * person's own, and Reset links it again.
  *
  * What differs from the old spec: the rebuilt form draws a linked default as
  * one value, not as a chip for each value it uses (linkedValue.tsx), so
@@ -20,6 +21,11 @@ import type { Locator } from "@playwright/test"
 import { expect, test, trust } from "./fixtures.ts"
 
 const DEMO = path.join(import.meta.dirname, "..", "testdata", "feature-demos", "template-defaults")
+
+/** Queues' default as written: one line of JSON with no place to break, wider than the window. */
+const QUEUES = ["orders", "payments", "invoices", "shipments", "refunds", "returns"].map(
+  (kind) => `${kind}_{{.AppName}}`,
+)
 
 /** The value a field that holds its linked default shows, named by the field's label. */
 const linkedValue = (block: Locator, label: string) =>
@@ -40,6 +46,25 @@ test.describe("Linked defaults in the window", () => {
     await expect(serviceName).toHaveText("web-service")
     await expect(naming.getByText("{{ .AppName }}-service", { exact: true })).toBeVisible()
     await expect(naming.getByRole("textbox", { name: "Service Name" })).toHaveCount(0)
+
+    // Queues' default as written wraps inside the form: what the field draws
+    // ends inside the runbook's column, and the pane doesn't scroll sideways.
+    const queues = linkedValue(naming, "Queues")
+    await expect(queues.locator("span")).toHaveText(
+      QUEUES.map((queue) => queue.replace("{{.AppName}}", "web")),
+    )
+    await expect(naming.getByText(JSON.stringify(QUEUES), { exact: true })).toBeVisible()
+    const fits = await naming.getByTestId("field-Queues").evaluate((field) => {
+      const drawn = field.ownerDocument.createRange()
+      drawn.selectNodeContents(field)
+      const column = field.closest(".runbook-body")?.getBoundingClientRect()
+      const pane = field.closest(".app-main")
+      return {
+        within: column !== undefined && drawn.getBoundingClientRect().right <= column.right + 0.5,
+        scrolls: pane === null || pane.scrollWidth > pane.clientWidth,
+      }
+    })
+    expect(fits).toEqual({ within: true, scrolls: false })
     const preview = page.locator("#runbook-block-naming_preview").getByLabel("File text")
     await expect(preview).toContainText("Service name: web-service")
     await naming.getByRole("textbox", { name: "App Name" }).fill("api")

@@ -3,9 +3,10 @@
  * draws what the default comes to now (`resolvedValue`), or each block it
  * waits for (`unresolved`), in place of its `{{ }}`, after today's link
  * icon. The default as written shows below it, as muted text, as a field's
- * description does. A value that uses a sensitive value shows as hidden.
- * Clear empties the field, so the person types a value of their own; the
- * field's Reset (formView.tsx) links it again.
+ * description does, and describes the value to a screen reader. A value
+ * that uses a sensitive value shows as hidden. Clear empties the field, so
+ * the person types a value of their own; the field's Reset (formView.tsx)
+ * links it again.
  *
  * It is one value, where today's form draws a chip for each value the
  * default uses, which the person can type over alone: the engine keeps no
@@ -75,11 +76,13 @@ export function LinkedValue({
   /** Empties the field for a value of the person's own; absent for one nobody may change. */
   readonly onClear: (() => void) | undefined
 }) {
+  const writtenId = `${labelId}-default`
   return (
     <>
       <div
         role="group"
         aria-labelledby={labelId}
+        aria-describedby={field.default === undefined ? undefined : writtenId}
         className="flex items-start gap-2 rounded-md border border-input bg-card px-3 py-2 text-foreground"
       >
         <Link2 aria-hidden="true" className="mt-1 size-4 shrink-0 text-muted-foreground" />
@@ -99,7 +102,7 @@ export function LinkedValue({
         )}
       </div>
       {field.default === undefined ? null : (
-        <p className="m-0 text-sm break-words text-muted-foreground">
+        <p id={writtenId} className="m-0 text-sm break-words text-muted-foreground">
           Default: <span className="font-mono">{lineOf(field.default)}</span>
         </p>
       )}
