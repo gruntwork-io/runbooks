@@ -29,6 +29,7 @@ import fs from "node:fs"
 import path from "node:path"
 import type { Page } from "@playwright/test"
 import { expect, recordReceivedByPage, test, trust } from "./fixtures.ts"
+import { filesHolding, secretsIn } from "./secrets.ts"
 
 const testdata = (name: string) =>
   fs.realpathSync(path.join(import.meta.dirname, "..", "blocks", "aws-auth", "testdata", name))
@@ -38,29 +39,6 @@ const SECRET = "fake-aws-secret-0001"
 
 /** A secret access key the fake knows no login for. */
 const WRONG_SECRET = "fake-aws-wrong-secret-7c3a"
-
-/** Which of `secrets` `text` holds. */
-const secretsIn = (text: string, secrets: ReadonlyArray<string>) =>
-  secrets.filter((secret) => text.includes(secret))
-
-/**
- * The files under `folder`, by their path in it, that hold any of
- * `secrets`, in UTF-8 or in UTF-16, as Chromium keeps some of its strings.
- * Throws if the folder holds no file, so an empty or wrong folder is not a
- * pass.
- */
-const filesHolding = (folder: string, secrets: ReadonlyArray<string>) => {
-  const files = fs
-    .readdirSync(folder, { recursive: true, encoding: "utf8" })
-    .filter((file) => fs.lstatSync(path.join(folder, file)).isFile())
-  if (files.length === 0) throw new Error(`${folder} holds no file.`)
-  return files.filter((file) => {
-    const bytes = fs.readFileSync(path.join(folder, file))
-    return secrets.some(
-      (secret) => bytes.includes(secret) || bytes.includes(Buffer.from(secret, "utf16le")),
-    )
-  })
-}
 
 /** The fake AWS providers, for this launch only. */
 const DEV_MODE = { RUNBOOKS_FAKE_CREDENTIALS: "1" }
