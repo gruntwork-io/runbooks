@@ -1,0 +1,82 @@
+#!/bin/sh
+# A stand-in for the Azure CLI: answers what AzureAuth's plugin
+# (runbooks-credential-azure) asks to sign a service principal in, and what
+# scripts/show-account.sh asks, and reaches no network. Its one service
+# principal is the service-principal-wiring case's fake: a client secret
+# other than not-a-real-secret is refused, as Microsoft Entra refuses one.
+#
+# As az keeps its sign-in in AZURE_CONFIG_DIR, so does the stand-in, and its
+# record of calls beside it: stub-calls.log, one line per call with its
+# arguments, and for a sign-in whether the secret came on standard input. A
+# block's run (GENERATED_FILES set) copies the record to
+# generated/.stub-calls/az.log, so its step reads the plugin's calls and its
+# own. It never prints the secret.
+set -eu
+dir=${AZURE_CONFIG_DIR:?az stand-in: AZURE_CONFIG_DIR is not set}
+mkdir -p "$dir"
+log="$dir/stub-calls.log"
+printf 'az %s\n' "$*" >>"$log"
+if [ -n "${GENERATED_FILES:-}" ]; then
+  mkdir -p "$GENERATED_FILES/.stub-calls"
+  cp "$log" "$GENERATED_FILES/.stub-calls/az.log"
+fi
+
+SECRET=not-a-real-secret
+SUBSCRIPTION=00000000-0000-0000-0000-000000000003
+# The service principal's object id: a fake, like its client id.
+OBJECT_ID=00000000-0000-0000-0000-000000000004
+
+# Base64url without padding, as a token's parts are.
+b64url() { printf '%s' "$1" | base64 | tr -d '\n=' | tr '+/' '-_'; }
+
+# The sign-in `az login` keeps: its client id and tenant.
+signed_in() {
+  if [ ! -f "$dir/stub-login" ]; then
+    echo "ERROR: Please run 'az login' to setup account." >&2
+    exit 1
+  fi
+  . "$dir/stub-login"
+}
+
+case "$*" in
+  "login --service-principal --username "*" --tenant "*" --allow-no-subscriptions -o none --password=@- --only-show-errors")
+    client=$4 tenant=$6
+    secret=$(cat)
+    if [ "$secret" != "$SECRET" ]; then
+      echo "az login: standard input did not hold the service principal's secret" >>"$log"
+      echo "ERROR: AADSTS7000215: Invalid client secret provided." >&2
+      exit 1
+    fi
+    echo "az login: the secret came on standard input" >>"$log"
+    printf 'client=%s\ntenant=%s\n' "$client" "$tenant" >"$dir/stub-login"
+    ;;
+  "account get-access-token -o json --only-show-errors" | "account get-access-token --tenant "*" -o json --only-show-errors")
+    signed_in
+    claims="{\"oid\":\"$OBJECT_ID\",\"tid\":\"$tenant\",\"idtyp\":\"app\",\"appid\":\"$client\"}"
+    token="$(b64url '{"alg":"none","typ":"JWT"}').$(b64url "$claims").not-a-signature"
+    printf '{"accessToken": "%s", "expires_on": %s, "subscription": "%s", "tenant": "%s", "tokenType": "Bearer"}\n' \
+      "$token" "$(($(date +%s) + 3600))" "$SUBSCRIPTION" "$tenant"
+    ;;
+  "account list --all -o json --only-show-errors")
+    signed_in
+    printf '[{"id": "%s", "name": "fake-subscription", "tenantId": "%s", "state": "Enabled", "isDefault": true}]\n' \
+      "$SUBSCRIPTION" "$tenant"
+    ;;
+  "rest --method get --url https://management.azure.com/tenants?api-version=2022-12-01 -o json --only-show-errors")
+    signed_in
+    printf '{"value": [{"tenantId": "%s", "displayName": "Fake Contoso", "defaultDomain": "fake-contoso.example"}]}\n' \
+      "$tenant"
+    ;;
+  "account set --subscription $SUBSCRIPTION -o none --only-show-errors")
+    signed_in
+    ;;
+  "account show --only-show-errors -o table")
+    signed_in
+    printf 'Name               CloudName    SubscriptionId                        TenantId                              State    IsDefault\n'
+    printf 'fake-subscription  AzureCloud   %s  %s  Enabled  True\n' "$SUBSCRIPTION" "$tenant"
+    ;;
+  *)
+    echo "ERROR: az stand-in has no answer for: az $*" >&2
+    exit 2
+    ;;
+esac
