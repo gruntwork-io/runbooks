@@ -79,22 +79,6 @@ export class GitError extends Data.TaggedError("GitError")<{
   readonly exitCode: number
 }> {}
 
-/**
- * Failure of a provider-CLI interaction (the validation probe and other
- * gh/glab subprocess work). `stderr` must be sanitized (redacted) before it
- * crosses IPC or hits a log.
- */
-export class VcsCliError extends Data.TaggedError("VcsCliError")<{
-  readonly kind:
-    | "not-installed"
-    | "not-authenticated"
-    | "keyring-blocked"
-    | "spawn"
-    | "timeout"
-    | "api"
-  readonly stderr: string
-}> {}
-
 // Boilerplate
 export class RenderError extends Data.TaggedError("RenderError")<{
   readonly message: string

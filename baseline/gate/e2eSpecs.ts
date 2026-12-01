@@ -830,9 +830,10 @@ export const E2E_COUNTERPARTS: { readonly [Spec in OldSpec]: Counterpart } = {
       { what: "Check again detecting again (:331)", row: ROWS.checkAgain },
       { left: "the system trust store canary, read in main (:148)" },
       {
-        left: 'a self-hosted GitLab "Detected from glab CLI", the host select with Other instance..., and the glab probe\'s degraded auth (:294): git-auth.spec.ts runs in dev mode, where gh and glab never run',
+        left: 'a self-hosted GitLab "Detected from glab CLI" and the host select with Other instance...: git-auth.spec.ts runs in dev mode, where gh and glab never run',
       },
       { what: "the ca_cert harvest (:192)", change: "caCertHarvest" },
+      { what: "the glab probe's degraded auth (:294)", change: "degradedSignIn" },
       { left: "GitLab's TLS card, and Retry with an injected CA (:246)" },
       {
         left: "the Other instance... field, and recent hosts kept across a restart (:391)",

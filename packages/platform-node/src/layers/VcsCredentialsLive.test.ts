@@ -3,7 +3,7 @@ import { Effect, Layer, ManagedRuntime } from "effect"
 import { VcsCredentials, type VcsCredentialsShape } from "@runbooks/core/services/VcsCredentials"
 import { VcsCredentialsLive } from "./VcsCredentialsLive.ts"
 import { makeGitLabHttpClient } from "./GitLabHttpClient.ts"
-import { GitHubApiError, GitLabApiError, VcsCliError } from "@runbooks/core/errors"
+import { GitHubApiError, GitLabApiError } from "@runbooks/core/errors"
 import { makeTestEnvironment } from "@runbooks/core/test-utils/TestEnvironment"
 import { makeTestFileSystem } from "@runbooks/core/test-utils/TestFileSystem"
 import { makeRecordingSpawner } from "@runbooks/core/test-utils/TestSpawner"
@@ -65,7 +65,7 @@ const respondWith =
   }
 
 describe("VcsCredentialsLive — detection leg outcomes", () => {
-  it("detectGitLabEnv: server-cert unreachable carries its kind (handlers skip refresh+probe on it)", async () => {
+  it("detectGitLabEnv: server-cert unreachable carries its kind", async () => {
     const harness = makeHarness({
       env: { GITLAB_TOKEN: "glpat-x" },
       gitlab: {
@@ -349,151 +349,6 @@ describe("VcsCredentialsLive — glab token binding in the GitLab CLI leg", () =
   })
 })
 
-describe("VcsCredentialsLive — probe gating", () => {
-  const OAUTH_TOKEN = "a".repeat(64)
-
-  it("probes a glpat-shaped GitLab token via `glab api user` with token in CHILD ENV, never argv", async () => {
-    const harness = makeHarness({
-      respond: respondWith({
-        "glab version": () => glabVersion,
-        "glab api": () => ({
-          lines: [{ line: JSON.stringify({ username: "tanuki" }), source: "stdout" }],
-          exitCode: 0,
-        }),
-      }),
-    })
-    const result = await harness.use((vcs) =>
-      Effect.result(vcs.validateViaCli("gitlab", "git.corp.example", "glpat-secret", "cli")),
-    )
-    expect(result._tag).toBe("Success")
-    if (result._tag === "Success") expect(result.success.user.login).toBe("tanuki")
-
-    const apiCall = harness.calls.find((c) => c.command === "glab" && c.args[0] === "api")
-    expect(apiCall).toBeDefined()
-    expect(apiCall!.args).toEqual(["api", "user", "--hostname", "git.corp.example"])
-    // Token via child env only — never argv (argv is visible in ps).
-    expect(apiCall!.args.join(" ")).not.toContain("glpat-secret")
-    expect(apiCall!.env!.GITLAB_TOKEN).toBe("glpat-secret")
-    // Other ambient token vars stay stripped.
-    expect(apiCall!.env!.OAUTH_TOKEN).toBeUndefined()
-    // NO_PROMPT is stripped (deprecated in glab; setting it makes glab warn
-    // on STDOUT ahead of the parsed payload).
-    expect(apiCall!.env!.NO_PROMPT).toBeUndefined()
-  })
-
-  it("NEVER probes an env-sourced OAuth-shaped GitLab token via token injection", async () => {
-    const harness = makeHarness({
-      respond: respondWith({ "glab version": () => glabVersion }),
-    })
-    const result = await harness.use((vcs) =>
-      Effect.result(vcs.validateViaCli("gitlab", "gitlab.com", OAUTH_TOKEN, "env")),
-    )
-    expect(result._tag).toBe("Failure")
-    // No glab api/auth spawn happened — only (at most) the version probe.
-    expect(
-      harness.calls.filter((c) => c.command === "glab" && c.args[0] !== "version"),
-    ).toHaveLength(0)
-  })
-
-  it("probes a glab-SOURCED OAuth-shaped token via `glab auth status` (no token injection)", async () => {
-    const harness = makeHarness({
-      respond: respondWith({
-        "glab version": () => glabVersion,
-        "glab auth": () => ({
-          lines: [{ line: "✓ Logged in to gitlab.com", source: "stderr" }],
-          exitCode: 0,
-        }),
-      }),
-    })
-    const result = await harness.use((vcs) =>
-      Effect.result(vcs.validateViaCli("gitlab", "gitlab.com", OAUTH_TOKEN, "cli")),
-    )
-    expect(result._tag).toBe("Success")
-    const statusCall = harness.calls.find((c) => c.command === "glab" && c.args[0] === "auth")
-    expect(statusCall).toBeDefined()
-    expect(statusCall!.args).toEqual(["auth", "status", "--hostname", "gitlab.com"])
-    // NO token env injection for OAuth-shaped probes.
-    expect(statusCall!.env!.GITLAB_TOKEN).toBeUndefined()
-  })
-
-  it("gh probe pins the candidate via GH_TOKEN and parses headers + body from `gh api user -i`", async () => {
-    const harness = makeHarness({
-      env: { GITHUB_TOKEN: "ghp_ambient" },
-      respond: respondWith({
-        "gh version": () => ghVersion,
-        "gh api": () => ({
-          lines: [
-            { line: "HTTP/2.0 200 OK", source: "stdout" },
-            { line: "X-Oauth-Scopes: repo, read:org", source: "stdout" },
-            { line: "", source: "stdout" },
-            { line: JSON.stringify({ login: "octocat", name: "Octo Cat" }), source: "stdout" },
-          ],
-          exitCode: 0,
-        }),
-      }),
-    })
-    const result = await harness.use((vcs) =>
-      Effect.result(vcs.validateViaCli("github", "github.com", "ghp_candidate", "manual")),
-    )
-    expect(result._tag).toBe("Success")
-    if (result._tag === "Success") {
-      expect(result.success.user.login).toBe("octocat")
-      expect(result.success.scopes).toEqual(["repo", "read:org"])
-    }
-    const apiCall = harness.calls.find((c) => c.command === "gh" && c.args[0] === "api")
-    // --hostname pins the probe to github.com so GH_HOST can never retarget
-    // the candidate token at a GHES origin.
-    expect(apiCall!.args).toEqual(["api", "user", "-i", "--hostname", "github.com"])
-    // gh validates exactly the candidate: GH_TOKEN set, GITHUB_TOKEN stripped.
-    expect(apiCall!.env!.GH_TOKEN).toBe("ghp_candidate")
-    expect(apiCall!.env!.GITHUB_TOKEN).toBeUndefined()
-    expect(apiCall!.env!.GH_HOST).toBeUndefined()
-  })
-
-  it("every probe failure class is a typed VcsCliError (degrades to the card, never blocks)", async () => {
-    // Not installed.
-    const noGh = makeHarness({ respond: () => "ENOENT" })
-    const notInstalled = await noGh.use((vcs) =>
-      Effect.result(vcs.validateViaCli("github", "github.com", "ghp_x", "manual")),
-    )
-    expect(notInstalled._tag).toBe("Failure")
-    if (notInstalled._tag === "Failure") {
-      expect(notInstalled.failure).toBeInstanceOf(VcsCliError)
-      expect(notInstalled.failure.kind).toBe("not-installed")
-    }
-
-    // Below the version floor (gh ≥ 2.26.0).
-    const oldGh = makeHarness({
-      respond: respondWith({
-        "gh version": () => ({
-          lines: [{ line: "gh version 2.20.0 (2022-01-01)", source: "stdout" }],
-          exitCode: 0,
-        }),
-      }),
-    })
-    const belowFloor = await oldGh.use((vcs) =>
-      Effect.result(vcs.validateViaCli("github", "github.com", "ghp_x", "manual")),
-    )
-    expect(belowFloor._tag).toBe("Failure")
-
-    // API failure (e.g. stderr `API call failed` after a CLI upgrade).
-    const apiFail = makeHarness({
-      respond: respondWith({
-        "gh version": () => ghVersion,
-        "gh api": () => ({
-          lines: [{ line: "gh: Bad credentials (HTTP 401)", source: "stderr" }],
-          exitCode: 1,
-        }),
-      }),
-    })
-    const api = await apiFail.use((vcs) =>
-      Effect.result(vcs.validateViaCli("github", "github.com", "ghp_x", "manual")),
-    )
-    expect(api._tag).toBe("Failure")
-    if (api._tag === "Failure") expect(api.failure.kind).toBe("api")
-  })
-})
-
 describe("VcsCredentialsLive — cliStatus", () => {
   it("runs the gh/glab version probes with the same hygiene env as every other CLI spawn", async () => {
     const harness = makeHarness({
@@ -506,8 +361,8 @@ describe("VcsCredentialsLive — cliStatus", () => {
       respond: respondWith({ "gh version": () => ghVersion, "glab version": () => glabVersion }),
     })
     const status = await harness.use((vcs) => vcs.cliStatus())
-    expect(status.gh).toEqual({ installed: true, version: "2.40.1", meetsFloor: true })
-    expect(status.glab).toEqual({ installed: true, version: "1.101.0", meetsFloor: true })
+    expect(status.gh).toEqual({ installed: true, version: "2.40.1" })
+    expect(status.glab).toEqual({ installed: true, version: "1.101.0" })
 
     const ghCall = harness.calls.find((c) => c.command === "gh" && c.args[0] === "version")
     expect(ghCall?.env).toMatchObject({ GH_PROMPT_DISABLED: "1", GH_NO_UPDATE_NOTIFIER: "1" })
@@ -657,23 +512,6 @@ describe("VcsCredentialsLive — tokenForHost classification (golang parity)", (
     expect(await harness.use((vcs) => vcs.tokenForHost("gitlab.com"))).toBe("glpat-cli")
     // The bound host gets the env token.
     expect(await harness.use((vcs) => vcs.tokenForHost("git.corp.example"))).toBe("gl-bound")
-  })
-})
-
-describe("VcsCredentialsLive — transport degraded", () => {
-  it("emits the structured field-canary log line", async () => {
-    const warn = spyOn(console, "warn").mockImplementation(() => {})
-    try {
-      const harness = makeHarness()
-      await harness.use((vcs) =>
-        vcs.markTransportDegraded("git.corp.example", "UNABLE_TO_GET_ISSUER_CERT_LOCALLY"),
-      )
-      expect(warn).toHaveBeenCalledWith(
-        "transport degraded for git.corp.example: UNABLE_TO_GET_ISSUER_CERT_LOCALLY",
-      )
-    } finally {
-      warn.mockRestore()
-    }
   })
 })
 
@@ -1086,62 +924,6 @@ describe("VcsCredentialsLive — GitHub enterprise hosts", () => {
         vcs.enumerateGitHubHosts(),
       )
       expect(bad).toEqual({ configHosts: [], defaultHost: "github.com" })
-    })
-  })
-
-  describe("probeGitHub (validateViaCli)", () => {
-    const apiOk = respondWith({
-      "gh version": () => ghVersion,
-      "gh api": () => ({
-        lines: [
-          { line: "HTTP/2.0 200 OK", source: "stdout" },
-          { line: "", source: "stdout" },
-          { line: JSON.stringify({ login: "alice" }), source: "stdout" },
-        ],
-        exitCode: 0,
-      }),
-    })
-
-    it("GHES: pins --hostname and passes the candidate as GH_ENTERPRISE_TOKEN (not GH_TOKEN)", async () => {
-      const harness = makeHarness({
-        env: {
-          GH_TOKEN: "ambient",
-          GH_ENTERPRISE_TOKEN: "ambient_e",
-          GH_HOST: "elsewhere.example.com",
-        },
-        respond: apiOk,
-      })
-      const result = await harness.use((vcs) =>
-        Effect.result(vcs.validateViaCli("github", GHES, "ghp_cand", "manual")),
-      )
-      expect(result._tag).toBe("Success")
-      const apiCall = harness.calls.find((c) => c.command === "gh" && c.args[0] === "api")!
-      expect(apiCall.args).toEqual(["api", "user", "-i", "--hostname", GHES])
-      expect(apiCall.env!.GH_ENTERPRISE_TOKEN).toBe("ghp_cand")
-      expect(apiCall.env!.GH_TOKEN).toBeUndefined()
-      expect(apiCall.env!.GITHUB_TOKEN).toBeUndefined()
-      expect(apiCall.env!.GH_HOST).toBeUndefined()
-    })
-
-    it("ghe.com: pins the tenant and uses GH_TOKEN", async () => {
-      const harness = makeHarness({ env: { GH_ENTERPRISE_TOKEN: "ambient_e" }, respond: apiOk })
-      await harness.use((vcs) =>
-        Effect.result(vcs.validateViaCli("github", GHEC, "ghp_cand", "manual")),
-      )
-      const apiCall = harness.calls.find((c) => c.command === "gh" && c.args[0] === "api")!
-      expect(apiCall.args).toEqual(["api", "user", "-i", "--hostname", GHEC])
-      expect(apiCall.env!.GH_TOKEN).toBe("ghp_cand")
-      expect(apiCall.env!.GH_ENTERPRISE_TOKEN).toBeUndefined()
-    })
-
-    it("an unparseable host fails without spawning gh api", async () => {
-      const harness = makeHarness({ respond: apiOk })
-      const result = await harness.use((vcs) =>
-        Effect.result(vcs.validateViaCli("github", "ftp://ghes.example.com", "ghp_cand", "manual")),
-      )
-      expect(result._tag).toBe("Failure")
-      if (result._tag === "Failure") expect(result.failure.kind).toBe("api")
-      expect(harness.calls.filter((c) => c.command === "gh" && c.args[0] === "api")).toHaveLength(0)
     })
   })
 })

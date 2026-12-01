@@ -4,23 +4,19 @@
  * One service unifies what used to be two resolvers (the GitAuth IPC
  * detection flows in src/domain/{github,gitlab}/auth.ts and the weaker
  * remote-source getTokenForHost): per-source detection legs with direct
- * validation, the read-only host→token resolution, the
- * validation-only CLI fallback probe, CLI diagnostics, and the caches.
+ * validation, the read-only host→token resolution, CLI diagnostics, and the
+ * caches.
  *
- * Tri-state ORCHESTRATION (cold trust-refresh-and-retry on tls, probe
- * routing, session writes) deliberately lives in the IPC handlers — the
- * refresh needs the Electron-side cold-read child, and this service must stay
- * Bun-test-safe.
+ * Tri-state ORCHESTRATION (cold trust-refresh-and-retry on tls, session
+ * writes) deliberately lives in the IPC handlers: the refresh needs the
+ * Electron-side cold-read child, and this service must stay Bun-test-safe.
  */
 import { Context, Effect } from "effect"
-import type { VcsCliError, VcsTransportErrorKind } from "../errors/index.ts"
+import type { VcsTransportErrorKind } from "../errors/index.ts"
 import type { CliStatus } from "../domain/vcs/cli-status.ts"
 import type { ForgeUser } from "./ForgeClient.ts"
 
 export type VcsProvider = "github" | "gitlab"
-
-/** Where a detected credential came from. "manual" = user-pasted PAT. */
-export type VcsCredentialSource = "env" | "cli" | "config" | "manual"
 
 /**
  * Tri-state detection result. `token` stays main-side.
@@ -45,14 +41,6 @@ export interface DetectionResult {
   readonly divergenceHint?: string | undefined
   /** Manual-UI hint copy (the keyring contracts). */
   readonly hint?: string
-  /** How the accepted token was validated — "cli" marks degraded auth. */
-  readonly validatedVia?: "direct" | "cli"
-}
-
-/** Successful probe result. */
-export interface CliValidation {
-  readonly user: ForgeUser
-  readonly scopes?: string[] | undefined
 }
 
 export interface VcsCliStatusInfo {
@@ -129,29 +117,11 @@ export interface VcsCredentialsShape {
    */
   readonly detectProvider: (host: string) => Effect.Effect<VcsProvider | undefined>
 
-  /**
-   * validation-only CLI fallback probe — narrow and deterministic:
-   * gh api user -i / glab api user (candidate token via CHILD ENV, never
-   * argv) for PAT-shaped tokens; glab auth status (no token injection) for
-   * glab-sourced OAuth-shaped tokens. Every failure class is a typed
-   * VcsCliError: the caller degrades to the TLS/network card, never blocks.
-   */
-  readonly validateViaCli: (
-    provider: VcsProvider,
-    host: string,
-    token: string,
-    source: VcsCredentialSource,
-  ) => Effect.Effect<CliValidation, VcsCliError>
-
   readonly cliStatus: () => Effect.Effect<VcsCliStatusInfo>
 
   /** Flush the per-(binary,host) CLI read cache + the cliStatus probe cache
    *  (invalidation: auth failures and renderer-initiated re-detection). */
   readonly invalidateCache: () => Effect.Effect<void>
-
-  /** Emits the structured `transport degraded` field-canary log line when a
-   *  token validated only via the CLI probe (the direct transport failed). */
-  readonly markTransportDegraded: (host: string, code: string) => Effect.Effect<void>
 }
 
 export class VcsCredentials extends Context.Service<VcsCredentials, VcsCredentialsShape>()(

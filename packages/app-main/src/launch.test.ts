@@ -261,10 +261,8 @@ describe("openFromUrl", () => {
     detectGitLabCli: unused,
     validateDirect: unused,
     enumerateGitLabHosts: unused,
-    validateViaCli: unused,
     cliStatus: unused,
     invalidateCache: unused,
-    markTransportDegraded: unused,
   }
   const services = Layer.mergeAll(
     git,

@@ -561,10 +561,8 @@ describe("resolveRemoteRunbook (real git)", () => {
     detectGitLabCli: () => Effect.die("detectGitLabCli not used"),
     validateDirect: () => Effect.die("validateDirect not used"),
     enumerateGitLabHosts: () => Effect.die("enumerateGitLabHosts not used"),
-    validateViaCli: () => Effect.die("validateViaCli not used"),
     cliStatus: () => Effect.die("cliStatus not used"),
     invalidateCache: () => Effect.die("invalidateCache not used"),
-    markTransportDegraded: () => Effect.die("markTransportDegraded not used"),
   }
   const testLayer = Layer.mergeAll(
     GitCliClientLive.pipe(Layer.provide(spawnerLayer)),
