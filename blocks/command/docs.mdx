@@ -181,7 +181,7 @@ The block's status line says how its run stands: "Running", "Done", "Done, with 
 ```
 
 - **A message can read values, and waits for none.** It reads inputs and outputs as `env` does, such as `{{ .inputs.Environment }}`, and shows each value as text. A [sensitive](/authoring/boilerplate/#variable-properties) field or output shows `<redacted>`. A value that isn't there yet, such as an output of a block that hasn't run, shows as written, and an empty one as empty. The block doesn't wait for a value a message reads: it can run with the field empty.
-- **`failMessage` is for the script's failure.** A block that is stopped, that runs past `timeoutMs`, or that fails before its script starts says what happened in Runbooks' own words.
+- **`failMessage` is for the script's failure.** A block that is stopped, that runs past `timeoutMs`, or that fails before its script starts says what happened in Runbooks' own words. A block stopped while it runs again after a success goes back to that run and its message: see [Run order](#run-order).
 - **An empty message keeps Runbooks' words.** So does a block with no message for its status. A script that exits 2 says "Done, with warnings".
 
 ### Logging
@@ -475,7 +475,7 @@ When two `envFrom` sources set the same variable, the later one's value wins, an
 Command and Check blocks can run at the same time. A block's Run button is disabled while the block has to wait for another one:
 
 - **It uses another block's outputs.** A block that references `{{ .outputs.build.tag }}` can't run until `build` is done, and can't run while `build` is running again.
-- **It names another block in `dependsOn` or `envFrom`.** The block can't run until every block it names is done: for a Command, its script exited 0 or 2. If one of them later fails or is stopped, the block waits again. Use `dependsOn` when a script needs something an earlier script did that isn't an output or a variable, such as a resource it created.
+- **It names another block in `dependsOn` or `envFrom`.** The block can't run until every block it names is done: for a Command, its script exited 0 or 2. If one of them runs again and fails, the block waits again. Use `dependsOn` when a script needs something an earlier script did that isn't an output or a variable, such as a resource it created.
 - **It reads an Inputs block.** The block can't run until the Inputs block's values are valid and each input its `env` reads has a value. See [Setting variables with env](#setting-variables-with-env).
 - **It would overlap with an `exclusive` block.** While an `exclusive` block runs, no other block that runs commands, such as a Command or a Check, can start, and an `exclusive` block can't start while one is running. Use this for a script that can't share its resources, such as one that takes a state lock. A block that runs no commands, such as an Inputs block, isn't held.
 
@@ -488,6 +488,8 @@ Command and Check blocks can run at the same time. A block's Run button is disab
 ```
 
 A block that is waiting names the blocks it is waiting for, and for an `exclusive` block, which of the two runs alone. Click a name to scroll to that block. For a block that is running, there is also a button to stop it.
+
+Stopping a block that is running again after a success puts that earlier run back: the block shows it as done, with its log and outputs, and the blocks that wait for it can run, with its outputs and variables. A block stopped on its first run, or after a run that failed, says "Cancelled", and the blocks that wait for it wait for another run.
 
 Each ID in `dependsOn`, `envFrom` and `inputsId` must name a block in the runbook that can satisfy it. An ID that no block has, a block of the wrong kind, or the block itself is a configuration error, and the error gives the line.
 

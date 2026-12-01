@@ -1465,7 +1465,8 @@ describe("walking a credential block's detection sources in order", () => {
           expect(yield* rb.status("keys")).toEqual({ _tag: "Running" })
           expect(yield* rb.status("cloud")).toEqual(done)
           expect(yield* rb.status("deploy")).toEqual({ _tag: "Idle" })
-          expect((yield* rb.stop("keys"))?._tag).toBe("Failed")
+          // The stopped run puts back the done one it replaced.
+          expect(yield* rb.stop("keys")).toEqual({ _tag: "Done", outcome: "success" })
           expect(yield* rb.status("cloud")).toEqual(done)
         }),
     )

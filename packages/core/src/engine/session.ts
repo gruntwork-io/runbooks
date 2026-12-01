@@ -481,6 +481,12 @@ type RunState =
       warned: boolean
       /** The folder the task makes its repository in, once resolved. */
       repository: Option.Option<string>
+      /**
+       * The block's run before this one, when that run was done. A cancel
+       * puts it back, so the block and its readers are as they were before
+       * this run started.
+       */
+      readonly replaces: Option.Option<DoneRun>
     }
   | {
       readonly _tag: "Done"
@@ -520,6 +526,11 @@ interface Run {
    */
   findings: Schema.Json | undefined
 }
+
+/** A run that ended well. Nothing changes a run once it has ended. */
+type DoneRun = Run & { readonly state: Extract<RunState, { readonly _tag: "Done" }> }
+
+const isDoneRun = (run: Run): run is DoneRun => run.state._tag === "Done"
 
 const sameStatus = Schema.toEquivalence(BlockStatus)
 const sameShown = Schema.toEquivalence(ShownView)
@@ -3827,8 +3838,9 @@ export const makeSession = Effect.fnUntraced(function* (options: {
 
   /**
    * Ends a run: publishes its outputs if it ended well, or records why it
-   * did not. A clean success of a task that finishes the session finishes
-   * it, if nothing has.
+   * did not. A cancelled run that replaced a done one puts that one back
+   * (`Running.replaces`), and publishes its outputs again. A clean success
+   * of a task that finishes the session finishes it, if nothing has.
    */
   const finish = (run: Run, exit: Exit.Exit<void, TaskError>) =>
     update((emit, at) => {
@@ -3860,7 +3872,17 @@ export const makeSession = Effect.fnUntraced(function* (options: {
             outputs: outputsView(state.outputs),
           })
       } else {
-        run.state = { _tag: "Failed", error: taskErrorOf(exit.cause) }
+        const error = taskErrorOf(exit.cause)
+        run.state = { _tag: "Failed", error }
+        if (error._tag === "TaskCancelled" && Option.isSome(state.replaces) && isCurrent(run)) {
+          const before = state.replaces.value
+          runs.set(run.slot.index, before)
+          emit({
+            _tag: "OutputsPublished",
+            block: run.slot.id,
+            outputs: outputsView(before.state.outputs),
+          })
+        }
       }
     })
 
@@ -4117,6 +4139,7 @@ export const makeSession = Effect.fnUntraced(function* (options: {
               env: new Map(),
               warned: false,
               repository: Option.none(),
+              replaces: Option.filter(Option.fromUndefinedOr(previous), isDoneRun),
             },
           }
           yield* update((emit) => {
