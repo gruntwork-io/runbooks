@@ -193,12 +193,12 @@ By default, the block looks for a token in the environment Runbooks started in, 
 |--------|----------------|
 | `'env'` | The token variables under [Hosts](#hosts), for the host each belongs to |
 | `{ env: { prefix: 'CI_' } }` | The same variables under a prefix: `CI_GITHUB_TOKEN`, `CI_GITLAB_TOKEN`, and so on, bound by the prefixed host variables. `OAUTH_TOKEN` isn't read with a prefix |
-| `'cli'` | The token gh (`gh auth token --hostname <host>`) or glab (`glab config get token --host <host>`) holds for each host it is logged into |
+| `'cli'` | The token gh (`gh auth token --hostname <host>`) or glab (`glab config get token --host <host>`) holds. A block that pins a host with `host` or `instanceUrl` asks for that host only: `instanceUrl="https://gitlab.example.com"` runs `glab config get token --host gitlab.example.com`. A block that pins none asks for `github.com` or `gitlab.com`, then for each host gh or glab is logged into |
 | `{ block: 'block-id' }` | The outputs of a block that runs, such as a Command that creates a token: `GITHUB_TOKEN` or `GH_TOKEN`, with `GITHUB_HOST`, or `GITLAB_TOKEN`, with `GITLAB_HOST`. Not an Inputs form or a sign-in block: see [A source must run](#a-source-must-run). One per GitAuth block |
 
 `detectCredentials={false}` turns detection off: the user always signs in.
 
-The block looks once the runbook is trusted, at each source in order, for the provider it starts on and then the other, unless it is locked to one. It checks each token it finds with its host, and takes the first one the host accepts. A token the host refuses, or that has expired, doesn't stop it: it goes on to the next. At a `{ block }` source whose block hasn't run yet, it waits for that block, and shows that it does, before it looks at any source after it. Once that block has run, the block looks at its outputs. If that block failed, or its outputs hold no token, or one the host refuses, the block goes on to the next source.
+The block looks once the runbook is trusted, at each source in order, for the provider it starts on and then the other, unless it is locked to one. It checks each token it finds with its host, and takes the first one the host accepts. A token the host refuses, or that has expired, doesn't stop it: it goes on to the next, such as glab's token for the next host it is logged into when its `gitlab.com` token is refused. At a `{ block }` source whose block hasn't run yet, it waits for that block, and shows that it does, before it looks at any source after it. Once that block has run, the block looks at its outputs. If that block failed, or its outputs hold no token, or one the host refuses, the block goes on to the next source.
 
 | `detectCredentials` | What the block does |
 |---------------------|---------------------|
