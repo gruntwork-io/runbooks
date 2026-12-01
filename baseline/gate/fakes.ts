@@ -48,7 +48,7 @@ export const REAL = {
   name: "pluginCredentialProviders",
 } as const
 
-/** A test case, and an assertion in it, by its text. */
+/** A test case, and an assertion in it: a whole line of it, trimmed (`hasLine`). */
 export interface Proof {
   readonly file: string
   readonly test: string
@@ -56,10 +56,11 @@ export interface Proof {
 }
 
 /**
- * What an entry passes a guard to decide from, by its text: a mutant of
- * it (a packaged app told it isn't) passes every test, since no test
- * runs an entry, so the gate holds the entry to it. With `call`, each of
- * `passes` is looked for in the entry's first call to it, from `call(`
+ * What an entry passes a guard to decide from, each a whole line of its
+ * code, trimmed (`hasLine`): a mutant of it (a packaged app told it
+ * isn't) passes every test, since no test runs an entry, so the gate
+ * holds the entry to it. With `call`, each of `passes` is looked for in
+ * the entry's first call to it, from `call(`
  * to its closing parenthesis: the same text may be passed elsewhere.
  */
 export interface EntryPasses {
@@ -238,9 +239,19 @@ export const codeOf = (source: string): string =>
     .filter((line) => !/^\s*(?:\/\/|\/\*|\*)/u.test(line))
     .join("\n")
 
-/** Whether the proof's test case is in its file and asserts what it says, outside a comment. */
-export const proofHolds = (proof: Proof, textOf: (file: string) => string): boolean =>
-  testCaseIn(codeOf(textOf(proof.file)), proof.test)?.includes(proof.asserts) === true
+/**
+ * Whether `code` has `text` as a whole line, trimmed: not inside a longer
+ * line, so not in a trailing comment (`dev: false, // dev: isDev,`) or
+ * beside other code.
+ */
+export const hasLine = (code: string, text: string): boolean =>
+  code.split("\n").some((line) => line.trim() === text)
+
+/** Whether the proof's test case is in its file and asserts what it says, as a whole line of code. */
+export const proofHolds = (proof: Proof, textOf: (file: string) => string): boolean => {
+  const testCase = testCaseIn(codeOf(textOf(proof.file)), proof.test)
+  return testCase !== undefined && hasLine(testCase, proof.asserts)
+}
 
 /**
  * The text of `code`'s first call to `callee`, from `callee(` to the
@@ -262,7 +273,7 @@ export function callIn(code: string, callee: string): string | undefined {
 function missingFrom(entry: EntryPasses, textOf: (file: string) => string): ReadonlyArray<string> {
   const code = codeOf(textOf(entry.file))
   const scope = entry.call === undefined ? code : (callIn(code, entry.call) ?? "")
-  return entry.passes.filter((text) => !scope.includes(text))
+  return entry.passes.filter((text) => !hasLine(scope, text))
 }
 
 /** Why a GUARDED file's guard no longer stands, or undefined while it does. */

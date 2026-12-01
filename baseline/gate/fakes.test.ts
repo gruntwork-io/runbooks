@@ -142,11 +142,16 @@ describe("the fakes gate's proofs", () => {
     expect(proofHolds(proof("is gone", "expect(on(true)).toBe(false)"), () => source)).toBe(false)
   })
 
-  it("don't hold when the assertion is only in a comment", () => {
+  it("don't hold when the assertion is only in a comment, a whole line's or a trailing one", () => {
     const commented = source.replace("    expect(on(true))", "    // expect(on(true))")
-    expect(
-      proofHolds(proof("names the packaged case", "expect(on(true)).toBe(false)"), () => commented),
-    ).toBe(false)
+    const trailing = source.replace(
+      "    expect(on(true)).toBe(false)",
+      "    expect(on(false)).toBe(true) // expect(on(true)).toBe(false)",
+    )
+    for (const text of [commented, trailing])
+      expect(
+        proofHolds(proof("names the packaged case", "expect(on(true)).toBe(false)"), () => text),
+      ).toBe(false)
   })
 
   it("run when the named test case is the one test that runs, and passes", () => {
@@ -204,6 +209,8 @@ describe("the fakes gate's verdict", () => {
   const texts: Readonly<Record<string, string>> = {
     "main.ts": "engine({\n  dev: isDev,\n})",
     "told.ts": "window({ dev: isDev, })\nengine({\n  // dev: isDev,\n  dev: false,\n})",
+    "trailing.ts": "engine({\n  dev: false, // dev: isDev,\n})",
+    "inline.ts": "engine({ dev: false, other: { dev: isDev, } })",
     "engine.test.ts": 'it("is dev only", () => {\n  expect(devOn(true)).toBe(false)\n})',
     "named.test.ts": 'it("is dev only", () => {\n  expect(devOn(false)).toBe(true)\n})',
     "failing.test.ts": 'it("is dev only", () => {\n  expect(devOn(true)).toBe(false)\n})',
@@ -217,6 +224,8 @@ describe("the fakes gate's verdict", () => {
           importer("engine.ts"),
           importer("named.ts"),
           importer("told.ts"),
+          importer("trailing.ts"),
+          importer("inline.ts"),
           importer("failing.ts"),
         ],
         real: { "main.ts": ["picks.ts"], "cli.ts": [] },
@@ -227,6 +236,8 @@ describe("the fakes gate's verdict", () => {
           "engine.ts": guard,
           "named.ts": { ...guard, proof: { ...guard.proof, file: "named.test.ts" } },
           "told.ts": { ...guard, entry: [{ ...guard.entry[0]!, file: "told.ts" }] },
+          "trailing.ts": { ...guard, entry: [{ ...guard.entry[0]!, file: "trailing.ts" }] },
+          "inline.ts": { ...guard, entry: [{ ...guard.entry[0]!, file: "inline.ts" }] },
           "failing.ts": { ...guard, proof: { ...guard.proof, file: "failing.test.ts" } },
           "gone.ts": guard,
         },
@@ -243,6 +254,8 @@ describe("the fakes gate's verdict", () => {
           why: 'named.test.ts\'s "is dev only" no longer asserts `expect(devOn(true)).toBe(false)`',
         },
         { file: "told.ts", why: "told.ts's engine(…) no longer passes `dev: isDev,`" },
+        { file: "trailing.ts", why: "trailing.ts's engine(…) no longer passes `dev: isDev,`" },
+        { file: "inline.ts", why: "inline.ts's engine(…) no longer passes `dev: isDev,`" },
         {
           file: "failing.ts",
           why: "failing.test.ts's \"is dev only\" doesn't run as one test that passes",
