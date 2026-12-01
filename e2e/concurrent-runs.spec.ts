@@ -87,7 +87,7 @@ test.describe("blocks running at once", () => {
     const { page } = await launch(launchOptions)
     const producer = frame(page, "producer")
     const consumer = frame(page, "consumer")
-    const cancelProducer = consumer.getByRole("button", { name: "Cancel producer" })
+    const cancelProducer = consumer.getByRole("button", { name: "Cancel producer", exact: true })
     await trust(page)
 
     // Before the producer has run: the consumer waits, and nothing runs to cancel.
@@ -139,7 +139,7 @@ test.describe("blocks running at once", () => {
     // A block that doesn't run alone runs beside it.
     await expect(status(bystander)).toHaveText("Ready")
 
-    await alone.getByRole("button", { name: "Cancel waiter" }).click()
+    await alone.getByRole("button", { name: "Cancel waiter", exact: true }).click()
     await expect(status(waiter)).toHaveText("Cancelled")
     await expect(status(alone)).toHaveText("Ready")
 
