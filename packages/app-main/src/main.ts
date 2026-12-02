@@ -436,7 +436,7 @@ if (firstInstance)
                   log: (line) => console.error(line),
                 }),
               ),
-            ...cli,
+            ...cli.actions,
           },
           (line) => console.error(line),
         )
@@ -469,7 +469,7 @@ if (firstInstance)
                   later: laterLaunches,
                   openInBrowser,
                   log: (line) => console.error(line),
-                  cli,
+                  cli: cli.actions,
                 }),
               ),
               serveAgentAccess({
@@ -523,6 +523,8 @@ if (firstInstance)
                     (item) => shell.trashItem(item),
                     testTrashFolderOn(app.isPackaged, processEnvironment),
                   ),
+                  // The welcome screen's Install command line tool: the menu's install, answering why it couldn't.
+                  cliInstaller: cli.installer,
                   // File > Open from URL…'s clone, opened in place of the shown runbook.
                   remoteRunbooks: remoteRunbooksLayer({
                     later: laterLaunches,

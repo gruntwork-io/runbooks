@@ -44,6 +44,7 @@ import { fakeCredentialProviders } from "@runbooks/core/credential/fake"
 import { withInProcess } from "@runbooks/core/credential/inProcess"
 import type { CredentialProviders } from "@runbooks/core/credential/provider"
 import { AgentListener } from "@runbooks/core/domain/agentAccess/listener"
+import { CliInstaller } from "@runbooks/core/domain/system/cliInstaller"
 import type { RemoteRunbooks } from "@runbooks/core/domain/system/remoteRunbooks"
 import { TrustedCustomCa } from "@runbooks/core/domain/system/customCa"
 import {
@@ -137,6 +138,11 @@ export interface AppEngineOptions {
    * `remoteRunbooksLayer`. Absent, the engine opens none.
    */
   readonly remoteRunbooks?: Layer.Layer<RemoteRunbooks>
+  /**
+   * What installs the `runbooks` command for the window (`InstallCli`): in
+   * the app, `cliActions`' installer. Absent, the engine installs none.
+   */
+  readonly cliInstaller?: CliInstaller["Service"]
 }
 
 /** The variable that asks an app that is not packaged for the fake credential providers. */
@@ -236,5 +242,9 @@ export const appEngine = (options: AppEngineOptions): Layer.Layer<EngineServed |
     (engine) => (options.trash === undefined ? engine : Layer.provide(engine, options.trash)),
     (engine) =>
       options.remoteRunbooks === undefined ? engine : Layer.provide(engine, options.remoteRunbooks),
+    (engine) =>
+      options.cliInstaller === undefined
+        ? engine
+        : Layer.provide(engine, Layer.succeed(CliInstaller, options.cliInstaller)),
     Layer.provide(Layer.succeed(SystemTrust, options.systemTrust)),
   )
