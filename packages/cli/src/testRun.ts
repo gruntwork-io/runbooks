@@ -639,10 +639,10 @@ const runBlock = (
       .RunBlock({
         session: s.session,
         block,
-        // Sent ahead, with no folder's path: a test answers whatever folder the run meets.
+        // Sent ahead, with no folder's path: the test file's own answer for whatever folder the run meets.
         ...(step.existing_folder === undefined
           ? {}
-          : { existingFolder: { choice: step.existing_folder } }),
+          : { existingFolder: { choice: step.existing_folder, ahead: true } }),
       })
       // An agent driving the test case over MCP may be refused a run a person may make.
       .pipe(Effect.catchIf(isForbidden, (forbidden) => Effect.succeed(forbidden)))

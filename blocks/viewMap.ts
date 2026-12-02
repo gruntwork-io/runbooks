@@ -37,6 +37,7 @@ import type { Blocker, BlockStatus } from "@runbooks/blocks-core/status"
 import type {
   ActOnCredential,
   CancelBlock,
+  ExistingFolderReply,
   FieldView,
   FolderView,
   ResetBlock,
@@ -54,11 +55,23 @@ type ViewRpc =
   | typeof SetValues
   | typeof ActOnCredential
 
-/** What a view may ask the engine for. The frame adds the session and the block. */
-export type ViewRequest = ViewRpc extends infer R
+/** Each command a view sends, as a view sends it. */
+type Requested = ViewRpc extends infer R
   ? R extends ViewRpc
     ? { readonly _tag: Rpc.Tag<R> } & Omit<Rpc.Payload<R>, "session" | "block">
     : never
+  : never
+
+/**
+ * What a view may ask the engine for. The frame adds the session and the
+ * block. A run's answer about a folder already there is a reply to the
+ * question the window shows, naming its folder (`ExistingFolderReply`),
+ * never an answer sent ahead, for a folder no one saw.
+ */
+export type ViewRequest = Requested extends infer Q
+  ? Q extends { readonly _tag: "RunBlock" }
+    ? Omit<Q, "existingFolder"> & { readonly existingFolder?: ExistingFolderReply }
+    : Q
   : never
 
 /**

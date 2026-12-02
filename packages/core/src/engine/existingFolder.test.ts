@@ -193,6 +193,20 @@ describe("a run whose folder is already there", () => {
     )
   })
 
+  it("runs with an answer its sender sent ahead, saying so, the folder there: nothing is asked, and delete deletes it", async () => {
+    for (const choice of ["delete", "use"] as const)
+      await withSession(FRESH, (rb, fs) =>
+        Effect.gen(function* () {
+          const marker = yield* marked(fs, `${rb.working}/repo`)
+          expect((yield* rb.ask("clone", choice))._tag).toBe("Started")
+          expect((yield* rb.wait("clone")).block.status).toEqual(done)
+          expect(yield* questionsOf(rb)).toEqual([])
+          expect(rb.seen.get("clone")?.existingFolder).toEqual(Option.some(choice))
+          expect(yield* fs.exists(marker)).toBe(choice === "use")
+        }),
+      )
+  })
+
   it("is never asked of a run that takes the folder that is there", async () => {
     await withSession('<Clone id="clone" label="clone" />', (rb, fs) =>
       Effect.gen(function* () {

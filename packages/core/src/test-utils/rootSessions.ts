@@ -129,7 +129,10 @@ const commandsFor = (engine: Engine["Service"], session: SessionId) => {
         ...target(block),
         ...(choice === undefined
           ? {}
-          : { existingFolder: { choice, ...(folder === undefined ? {} : { path: folder }) } }),
+          : {
+              existingFolder:
+                folder === undefined ? { choice, ahead: true as const } : { choice, path: folder },
+            }),
       }),
     /** The block as it is now. */
     view: (block: string) => engine.getBlock(target(block)),

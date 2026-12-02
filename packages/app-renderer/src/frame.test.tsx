@@ -2100,14 +2100,26 @@ describe("the window asking the engine for a block", () => {
   })
 
   it("sends what the person said to do with a folder already there with the run", async () => {
-    for (const choice of ["delete", "use"] as const)
-      for (const existingFolder of [{ choice, path: "/work/s/infra" }, { choice }])
-        expect(
-          (await asking({ _tag: "Started", run: "r-1" }, { _tag: "RunBlock", existingFolder }))
-            .asked,
-        ).toEqual([
-          { tag: "RunBlock", payload: { session: SESSION, block: "setup", existingFolder } },
-        ])
+    for (const choice of ["delete", "use"] as const) {
+      const existingFolder = { choice, path: "/work/s/infra" }
+      expect(
+        (await asking({ _tag: "Started", run: "r-1" }, { _tag: "RunBlock", existingFolder })).asked,
+      ).toEqual([
+        { tag: "RunBlock", payload: { session: SESSION, block: "setup", existingFolder } },
+      ])
+    }
+  })
+
+  it("never sends a view's answer ahead, for a folder no one saw: only a reply naming its folder", async () => {
+    // @ts-expect-error A view's request has no answer sent ahead.
+    const ahead: ViewRequest = { _tag: "RunBlock", existingFolder: { choice: "use", ahead: true } }
+    // @ts-expect-error Nor one that left out the folder's path.
+    const pathless: ViewRequest = { _tag: "RunBlock", existingFolder: { choice: "use" } }
+    for (const request of [ahead, pathless]) {
+      const { said, asked } = await asking({ _tag: "Started", run: "r-1" }, request)
+      expect(asked).toEqual([])
+      expect(said).toBeDefined()
+    }
   })
 
   it.each([

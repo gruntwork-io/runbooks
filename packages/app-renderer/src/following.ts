@@ -344,17 +344,21 @@ const ask = (
 ): Effect.Effect<string | undefined> => {
   const asked = (() => {
     switch (request._tag) {
-      case "RunBlock":
+      case "RunBlock": {
+        // A reply to the question the window shows, never sent ahead: its two keys only, so a
+        // view that sent no path, or `ahead`, sends nothing the engine takes.
+        const reply = request.existingFolder
         return Effect.map(
           engine.RunBlock({
             session,
             block,
-            ...(request.existingFolder === undefined
+            ...(reply === undefined
               ? {}
-              : { existingFolder: request.existingFolder }),
+              : { existingFolder: { choice: reply.choice, path: reply.path } }),
           }),
-          (result) => ran(result, request.existingFolder?.path !== undefined),
+          (result) => ran(result, reply !== undefined),
         )
+      }
       case "CancelBlock":
         return Effect.map(engine.CancelBlock({ session, block }), (answer) =>
           answer === "notRunning" ? "It wasn't running, so nothing was cancelled." : undefined,

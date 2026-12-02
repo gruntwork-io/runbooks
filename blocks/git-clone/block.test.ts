@@ -321,7 +321,10 @@ const withSession = <A>(
               ...target(block),
               ...(choice === undefined
                 ? {}
-                : { existingFolder: { choice, ...(path === undefined ? {} : { path }) } }),
+                : {
+                    existingFolder:
+                      path === undefined ? { choice, ahead: true as const } : { choice, path },
+                  }),
             }),
           wait,
           view: (block) => client.GetBlock(target(block)),

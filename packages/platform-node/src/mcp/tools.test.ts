@@ -320,21 +320,35 @@ describe("the MCP tools", () => {
     })
   })
 
-  it("describes what to do with an existing folder, saying an agent's delete is Forbidden, and the folder an answer names", async () => {
+  it("describes what to do with an existing folder, saying an agent's delete is Forbidden, the folder a reply names, and what an answer ahead skips", async () => {
     await withTools(AGENTS, async ({ mcp }) => {
       const { tools } = await mcp.listTools()
       const run = tools.find((tool) => tool.name === "run_block")
+      type Described = { readonly description?: string }
       const answer = run?.inputSchema.properties?.["existingFolder"] as
-        | {
-            readonly description?: string
-            readonly properties?: Record<string, { readonly description?: string }>
-          }
+        | (Described & {
+            readonly anyOf?: ReadonlyArray<{
+              readonly properties?: Record<string, Described>
+              readonly required?: ReadonlyArray<string>
+            }>
+          })
         | undefined
       expect(answer?.description).toContain("an agent's delete is Forbidden")
-      expect(answer?.properties?.["choice"]?.description).toContain(
-        "an agent's is Forbidden, deletesFolder",
+      // A reply, with the folder's path, or an answer ahead, saying so: each needs its key.
+      const [reply, ahead] = answer?.anyOf ?? []
+      expect([reply?.required, ahead?.required]).toEqual([
+        ["choice", "path"],
+        ["choice", "ahead"],
+      ])
+      for (const variant of [reply, ahead])
+        expect(variant?.properties?.["choice"]?.description).toContain(
+          "an agent's is Forbidden, deletesFolder",
+        )
+      expect(reply?.properties?.["path"]?.description).toContain("existingFolder.path")
+      expect(ahead?.properties?.["ahead"]?.description).toContain(
+        "It skips the question and its checks",
       )
-      expect(answer?.properties?.["path"]?.description).toContain("existingFolder.path")
+      expect(run?.description).toContain("`ahead: true` in place of `path`")
     })
   })
 
@@ -344,7 +358,7 @@ describe("the MCP tools", () => {
       const run = await call(mcp, "run_block", {
         session,
         block: "greet",
-        existingFolder: { choice: "delete" },
+        existingFolder: { choice: "delete", ahead: true },
       })
       expect(run).toMatchObject({
         isError: true,
@@ -352,6 +366,15 @@ describe("the MCP tools", () => {
           error: { _tag: "Forbidden", command: "RunBlock", reason: "deletesFolder" },
         },
       })
+      // An answer that left out its folder's path is no answer ahead: it doesn't decode.
+      const pathless = await call(mcp, "run_block", {
+        session,
+        block: "greet",
+        existingFolder: { choice: "use" },
+      })
+      expect(pathless.isError).toBe(true)
+      expect(pathless.text).toContain("Input validation error")
+      expect(pathless.text).toContain("existingFolder")
       const view = await call(mcp, "get_block", { session, block: "greet" })
       expect(view.structured?.result.approval).toBeUndefined()
       expect(view.structured?.result.log).toBeUndefined()
