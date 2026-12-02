@@ -1208,8 +1208,12 @@ export class Engine extends Context.Service<Engine, EngineShape>()("@runbooks/co
             )
           }),
 
-          cancelBlock: Effect.fn("Engine.cancelBlock")(function* ({ session, block }) {
-            return yield* (yield* lookup(session)).cancelBlock(block)
+          cancelBlock: Effect.fn("Engine.cancelBlock")(function* ({
+            session,
+            block,
+            existingFolder,
+          }) {
+            return yield* (yield* lookup(session)).cancelBlock(block, existingFolder)
           }),
 
           resetBlock: Effect.fn("Engine.resetBlock")(function* ({ session, block }) {

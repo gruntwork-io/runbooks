@@ -9,7 +9,7 @@
  * question its run met says so.
  */
 import { describe, expect, it } from "bun:test"
-import { Clock, Effect, Fiber, Layer, Option, Schema } from "effect"
+import { Clock, Deferred, Effect, Fiber, Layer, Option, Schema } from "effect"
 import { BlockId, PathOutsideRoot } from "@runbooks/blocks-core/contract"
 import type { BlockStatus } from "@runbooks/blocks-core/status"
 import { FileSystem, type FileSystemShape } from "../services/FileSystem.ts"
@@ -26,6 +26,7 @@ const blockId = Schema.decodeSync(BlockId)
 
 const done: BlockStatus = { _tag: "Done", outcome: "success" }
 const gone: RunResult = { _tag: "Refused", reason: { _tag: "ExistingFolderGone" } }
+const unchecked: RunResult = { _tag: "Refused", reason: { _tag: "ExistingFolderUnchecked" } }
 
 /**
  * A trusted session of `runbook`, over an in-memory file system the test
@@ -39,6 +40,8 @@ const withSession = <A, E>(
   options: {
     readonly confirmAgentRuns?: boolean
     readonly reach?: (fs: FileSystemShape) => FileSystemShape
+    /** What each Clone run does before it ends, to hold it running. */
+    readonly cloning?: Effect.Effect<void>
   } = {},
 ) => {
   const fs = testFileSystem({ [RUNBOOK]: runbook })
@@ -47,6 +50,7 @@ const withSession = <A, E>(
       file: RUNBOOK,
       workingFolders: "/work",
       fileSystem: Layer.succeed(FileSystem, options.reach?.(fs) ?? fs),
+      ...(options.cloning === undefined ? {} : { cloning: options.cloning }),
       settings: { agentAccess: true, confirmAgentRuns: options.confirmAgentRuns ?? false },
     },
     (rb) => use(rb, fs),
@@ -277,6 +281,34 @@ describe("a run whose folder is already there", () => {
       },
     )
   }, 10_000)
+
+  it("refuses a reply when the file system doesn't say in time whether its folder is still there, keeping the question", async () => {
+    let slow = false
+    await withSession(
+      FRESH,
+      (rb, fs) =>
+        Effect.gen(function* () {
+          const folder = `${rb.working}/repo`
+          const marker = yield* marked(fs, folder)
+          expect((yield* rb.ask("clone"))._tag).toBe("ExistingFolder")
+          slow = true
+          expect(yield* rb.ask("clone", "delete", folder)).toEqual(unchecked)
+          expect((yield* rb.view("clone")).existingFolder).toEqual({
+            path: folder,
+            origin: "person",
+          })
+          expect(rb.seen.size).toBe(0)
+          slow = false
+          expect(yield* fs.exists(marker)).toBe(true)
+        }),
+      {
+        reach: (fs) => ({
+          ...fs,
+          exists: (at) => (slow && at.endsWith("/repo") ? Effect.never : fs.exists(at)),
+        }),
+      },
+    )
+  }, 10_000)
 })
 
 describe("an answer about a folder the block doesn't ask about now", () => {
@@ -356,6 +388,48 @@ describe("an answer about a folder the block doesn't ask about now", () => {
         expect(yield* questionsOf(rb)).toEqual([{ path: folder, origin: "person" }, undefined])
         expect(rb.seen.size).toBe(0)
       }),
+    )
+  })
+})
+
+describe("a Cancel on the question about a folder", () => {
+  it("withdraws that question only, and is notAsked, changing nothing, when the block asks about another folder or none", async () => {
+    await withSession(FRESH, (rb, fs) =>
+      Effect.gen(function* () {
+        const folder = `${rb.working}/repo`
+        const marker = yield* marked(fs, folder)
+        expect(yield* rb.cancel("clone", folder)).toBe("notAsked")
+        expect((yield* rb.ask("clone"))._tag).toBe("ExistingFolder")
+        expect(yield* rb.cancel("clone", `${rb.working}/other`)).toBe("notAsked")
+        expect((yield* rb.view("clone")).existingFolder).toEqual({ path: folder, origin: "person" })
+
+        expect(yield* rb.cancel("clone", folder)).toBe("cancelled")
+        expect((yield* rb.view("clone")).existingFolder).toBeUndefined()
+        expect(yield* questionsOf(rb)).toEqual([{ path: folder, origin: "person" }, undefined])
+        expect(rb.seen.size).toBe(0)
+        expect(yield* fs.exists(marker)).toBe(true)
+      }),
+    )
+  })
+
+  it("never stops the run another client's answer to that question started", async () => {
+    const release = Effect.runSync(Deferred.make<void>())
+    await withSession(
+      FRESH,
+      (rb, fs) =>
+        Effect.gen(function* () {
+          const folder = `${rb.working}/repo`
+          yield* marked(fs, folder)
+          expect((yield* rb.ask("clone"))._tag).toBe("ExistingFolder")
+          // One window's Use existing starts the run; the other's Cancel, still on the question, comes after.
+          expect((yield* rb.ask("clone", "use", folder))._tag).toBe("Started")
+          expect(yield* rb.cancel("clone", folder)).toBe("notAsked")
+          expect((yield* rb.view("clone")).status?._tag).toBe("Running")
+
+          yield* Deferred.succeed(release, undefined)
+          expect((yield* rb.wait("clone")).block.status).toEqual(done)
+        }),
+      { cloning: Deferred.await(release) },
     )
   })
 })
