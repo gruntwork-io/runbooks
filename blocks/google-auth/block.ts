@@ -282,24 +282,44 @@ export const request = (p: GoogleAuthProps): CredentialRequest => {
 const shellWord = (word: string): string =>
   /^[\w@%+=:,./-]+$/.test(word) ? word : `'${word.replaceAll("'", `'\\''`)}'`
 
+/** A path as `shellWord` gives it, but a leading `~` stays bare, so bash expands it: gcloud does not. */
+const pathWord = (path: string): string => (/^~[\w@%+=:,./-]*$/.test(path) ? path : shellWord(path))
+
 /**
  * Instruction mode's "Log into Google Cloud", with what the block names to
- * sign in by hand, and today's gcloud command for it, which reads the
- * Desktop OAuth client from GOOGLE_OAUTH_CLIENT_CREDENTIALS: Google's own
- * gcloud client is refused some scopes. It asks for the scopes the block
- * requires; with none, for gcloud's defaults.
+ * sign in by hand, and gcloud's command for it, which runs as copied: it
+ * asks Google for the scopes the block requires (gcloud's defaults with
+ * none), through the Desktop OAuth client `oauthClientFile` names, or
+ * gcloud's own, which Google refuses some scopes.
  */
 export const instruction = (p: GoogleAuthProps): ReadonlyArray<InstructionStep> => {
   const project = given(p.project)
   const required = (p.scopes ?? []).flatMap((scope) => given(scope) ?? [])
+  const clientFile = given(p.oauthClientFile)
   const hints = [
     ["Project", project],
     ["Region", given(p.defaultRegion)],
     ["gcloud configuration", given(p.gcloudConfiguration)],
     ["Scopes", (required.length === 0 ? DEFAULT_SCOPES : required).join(", ")],
   ].flatMap(([label, value]) => (value ? [`- ${label}: ${inlineCode(value)}`] : []))
-  const login =
-    'gcloud auth application-default login --client-id-file="$GOOGLE_OAUTH_CLIENT_CREDENTIALS"'
+  // A separate word, not `--client-id-file=`: bash expands a `~` only at a word's start.
+  const login = [
+    "gcloud auth application-default login",
+    ...(required.length === 0 ? [] : [`--scopes=${shellWord(required.join(","))}`]),
+    ...(clientFile === undefined ? [] : ["--client-id-file", pathWord(clientFile)]),
+  ].join(" ")
+  const asks: ReadonlyArray<InstructionStep> =
+    required.length === 0
+      ? []
+      : [
+          {
+            kind: "text",
+            markdown:
+              clientFile === undefined
+                ? "This command asks Google for the scopes the block requires. If Google shows \"This app is blocked\", it refuses them to gcloud's own OAuth client: add `--client-id-file` and the path of your Desktop OAuth client's JSON file."
+                : "This command asks Google for the scopes the block requires, through the block's OAuth client.",
+          },
+        ]
   return [
     {
       kind: "text",
@@ -308,11 +328,8 @@ export const instruction = (p: GoogleAuthProps): ReadonlyArray<InstructionStep> 
         : "Log into Google Cloud.",
     },
     { kind: "text", markdown: hints.join("\n") },
-    {
-      kind: "code",
-      language: "bash",
-      code: required.length === 0 ? login : `${login} --scopes=${shellWord(required.join(","))}`,
-    },
+    ...asks,
+    { kind: "code", language: "bash", code: login },
   ]
 }
 

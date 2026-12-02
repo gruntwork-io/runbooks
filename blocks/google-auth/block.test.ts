@@ -271,7 +271,13 @@ describe("GoogleAuth's props, as the parser reports them", () => {
 describe("GoogleAuth's instruction", () => {
   const steps = (p: Omit<GoogleAuthProps, "title">) => instruction({ ...TITLE, ...p })
 
-  it("says to log into Google Cloud, with the default scopes, and the gcloud command to sign in by hand without them", () => {
+  /** The command a reader copies: the last step's code. */
+  const command = (p: Omit<GoogleAuthProps, "title">) => {
+    const last = steps(p).at(-1)
+    return last?.kind === "code" ? last.code : undefined
+  }
+
+  it("says to log into Google Cloud, with the default scopes, and gcloud's plain login, which names no variable or file to set up first", () => {
     expect(steps({})).toEqual([
       { kind: "text", markdown: "Log into Google Cloud." },
       {
@@ -279,15 +285,11 @@ describe("GoogleAuth's instruction", () => {
         markdown:
           "- Scopes: `https://www.googleapis.com/auth/cloud-platform, https://www.googleapis.com/auth/userinfo.email, openid`",
       },
-      {
-        kind: "code",
-        language: "bash",
-        code: 'gcloud auth application-default login --client-id-file="$GOOGLE_OAUTH_CLIENT_CREDENTIALS"',
-      },
+      { kind: "code", language: "bash", code: "gcloud auth application-default login" },
     ])
   })
 
-  it("names the project it pins, its region and gcloud configuration, and the scopes it requires in the command", () => {
+  it("names the project it pins, its region and gcloud configuration, and asks Google for the scopes it requires, saying so", () => {
     expect(
       steps({
         project: "fake-project-prod",
@@ -307,11 +309,46 @@ describe("GoogleAuth's instruction", () => {
         ].join("\n"),
       },
       {
+        kind: "text",
+        markdown: expect.stringMatching(
+          /^This command asks Google for the scopes the block requires\. If Google shows "This app is blocked".*`--client-id-file`/,
+        ),
+      },
+      {
         kind: "code",
         language: "bash",
-        code: 'gcloud auth application-default login --client-id-file="$GOOGLE_OAUTH_CLIENT_CREDENTIALS" --scopes=https://www.googleapis.com/auth/cloud-platform,openid',
+        code: "gcloud auth application-default login --scopes=https://www.googleapis.com/auth/cloud-platform,openid",
       },
     ])
+  })
+
+  it("signs in through the OAuth client oauthClientFile names, its path a word of its own so bash expands its `~`", () => {
+    expect(command({ oauthClientFile: "~/.config/gcloud/client.json" })).toBe(
+      "gcloud auth application-default login --client-id-file ~/.config/gcloud/client.json",
+    )
+    const withScopes = steps({ oauthClientFile: "/keys/client.json", scopes: ["openid"] })
+    expect(withScopes.slice(-2)).toEqual([
+      {
+        kind: "text",
+        markdown:
+          "This command asks Google for the scopes the block requires, through the block's OAuth client.",
+      },
+      {
+        kind: "code",
+        language: "bash",
+        code: "gcloud auth application-default login --scopes=openid --client-id-file /keys/client.json",
+      },
+    ])
+  })
+
+  it("quotes a client file path the shell would split or expand, and leaves a blank one out", () => {
+    expect(command({ oauthClientFile: "/Users/o'brien/My Keys/client $1.json" })).toBe(
+      `gcloud auth application-default login --client-id-file '/Users/o'\\''brien/My Keys/client $1.json'`,
+    )
+    expect(command({ oauthClientFile: "~/$(touch x)/client.json" })).toBe(
+      `gcloud auth application-default login --client-id-file '~/$(touch x)/client.json'`,
+    )
+    expect(command({ oauthClientFile: "  " })).toBe("gcloud auth application-default login")
   })
 
   it("keeps a filled value with line breaks on one line in its code, so the value can't end the code and become a link", () => {
@@ -334,14 +371,14 @@ describe("GoogleAuth's instruction", () => {
   })
 
   it("keeps a backtick in a prop inside its code, and quotes scopes the shell would read otherwise", () => {
-    const [heading, hints, command] = steps({ project: "a`b", scopes: ["it's; rm -rf ~"] })
+    const [heading, hints, , login] = steps({ project: "a`b", scopes: ["it's; rm -rf ~"] })
     expect(heading).toEqual({
       kind: "text",
       markdown: "Log into Google Cloud in the ``a`b`` project.",
     })
     expect(hints).toMatchObject({ markdown: expect.stringContaining("- Project: ``a`b``") })
-    expect(command).toMatchObject({
-      code: `gcloud auth application-default login --client-id-file="$GOOGLE_OAUTH_CLIENT_CREDENTIALS" --scopes='it'\\''s; rm -rf ~'`,
+    expect(login).toMatchObject({
+      code: `gcloud auth application-default login --scopes='it'\\''s; rm -rf ~'`,
     })
   })
 })
