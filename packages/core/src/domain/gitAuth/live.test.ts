@@ -142,6 +142,7 @@ describe("the app's git provider", () => {
                 status: 403,
                 message: '{"message":"API rate limit exceeded for user ID 1."}',
                 rateLimited: true,
+                retryAfterMillis: 12 * 60_000,
               }),
             ),
           ),
@@ -164,7 +165,7 @@ describe("the app's git provider", () => {
     expect([onGitHub, onGitLab].map(({ kind, message }) => [kind, message])).toEqual([
       [
         "network",
-        'GitHub at github.com takes no more requests for now: {"message":"API rate limit exceeded for user ID 1."}. Wait, then Check again or sign in again.',
+        'GitHub at github.com takes no more requests for now: {"message":"API rate limit exceeded for user ID 1."}. Wait about 12 minutes, then Check again or sign in again.',
       ],
       [
         "network",

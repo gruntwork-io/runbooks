@@ -522,6 +522,80 @@ describe("GitHubHttpClient pull requests", () => {
     ])
   })
 
+  // Review of #1727: "Wait" said no more, though the headers said how
+  // long. The wait is measured with the Clock, a TestClock here, set far
+  // from the real time so that Date.now() would give other waits.
+  it("says how long a rate limit's headers say to wait, by the Clock, and nothing for a time past or more than a day off", async () => {
+    const NOW = Date.UTC(2031, 2, 1, 12, 0, 0)
+    /** `x-ratelimit-reset`, `s` seconds from NOW. */
+    const reset = (s: number) => ({
+      "x-ratelimit-remaining": "0",
+      "x-ratelimit-reset": String(NOW / 1000 + s),
+    })
+    const answers: ReadonlyArray<readonly [number, Record<string, string>]> = [
+      [403, { "retry-after": "120" }],
+      [429, { "retry-after": new Date(NOW + 30 * 60_000).toUTCString() }],
+      [403, reset(600)],
+      // retry-after first, as GitHub says; the reset when it says nothing usable.
+      [403, { "retry-after": "60", ...reset(600) }],
+      [403, { "retry-after": "", ...reset(300) }],
+      [403, { "retry-after": "soon", ...reset(300) }],
+      // A day, and no more.
+      [429, { "retry-after": "86400" }],
+      [429, { "retry-after": "86401" }],
+      [403, reset(2 * 86_400)],
+      // Nothing to wait for, or a time past.
+      [429, { "retry-after": "0" }],
+      [429, { "retry-after": new Date(NOW - 60_000).toUTCString() }],
+      [403, reset(-60)],
+      // A reset with points left is the primary limit's, not this refusal's.
+      [429, { "x-ratelimit-remaining": "5", "x-ratelimit-reset": String(NOW / 1000 + 300) }],
+      [403, { "retry-after": "soon" }],
+    ]
+    const waits = []
+    for (const [status, headers] of answers) {
+      mockFetch(
+        () =>
+          new Response(JSON.stringify({ message: "no" }), {
+            status,
+            headers: { "Content-Type": "application/json", ...headers },
+          }),
+      )
+      const result = await Effect.runPromise(
+        Effect.result(
+          withClient(
+            Effect.gen(function* () {
+              yield* TestClock.setTime(NOW)
+              const client = yield* GitHubClient
+              return yield* client.createPullRequest("ghp_t", params)
+            }),
+          ).pipe(Effect.provide(TestClock.layer())),
+        ),
+      )
+      waits.push(
+        result._tag === "Failure"
+          ? [result.failure.rateLimited, result.failure.retryAfterMillis]
+          : "opened",
+      )
+    }
+    expect(waits).toEqual([
+      [true, 120_000],
+      [true, 30 * 60_000],
+      [true, 600_000],
+      [true, 60_000],
+      [true, 300_000],
+      [true, 300_000],
+      [true, 86_400_000],
+      [true, undefined],
+      [true, undefined],
+      [true, undefined],
+      [true, undefined],
+      [true, undefined],
+      [true, undefined],
+      [true, undefined],
+    ])
+  })
+
   const params: PullRequestParams = {
     owner: "o",
     repo: "r",

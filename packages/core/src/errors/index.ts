@@ -70,6 +70,13 @@ export class GitHubApiError extends Data.TaggedError("GitHubApiError")<{
    */
   readonly rateLimited?: boolean | undefined
   /**
+   * How long a rate limit's headers said to wait, in milliseconds, as the
+   * Clock measured it when the answer came: its `retry-after`, or with
+   * `x-ratelimit-remaining: 0` its `x-ratelimit-reset`. Only a wait of
+   * more than nothing and at most a day (forgeHttp.ts, `waitOf`).
+   */
+  readonly retryAfterMillis?: number | undefined
+  /**
    * Why the system's trust store was not read again before this "tls"
    * failure was given (`withTrustReread`), when the read failed.
    */
@@ -87,6 +94,13 @@ export class GitLabApiError extends Data.TaggedError("GitLabApiError")<{
    * `retry-after`). Not the token's fault: it says nothing of the sign-in.
    */
   readonly rateLimited?: boolean | undefined
+  /**
+   * How long a rate limit's headers said to wait, in milliseconds, as the
+   * Clock measured it when the answer came: its `retry-after`, or with
+   * `x-ratelimit-remaining: 0` its `x-ratelimit-reset`. Only a wait of
+   * more than nothing and at most a day (forgeHttp.ts, `waitOf`).
+   */
+  readonly retryAfterMillis?: number | undefined
   /**
    * Why the system's trust store was not read again before this "tls"
    * failure was given (`withTrustReread`), when the read failed.

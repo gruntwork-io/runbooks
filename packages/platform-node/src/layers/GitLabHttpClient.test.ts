@@ -572,18 +572,32 @@ describe("GitLabHttpClient.createPullRequest", () => {
     }).pipe(Effect.provide(GitLabHttpClientLive))
 
   // Review of #1716: a rate limit is not the token's fault; GitLab's 403 is.
-  it("says a 429 is a rate limit, and a 403 is not", async () => {
+  // Review of #1727: GitLab's Retry-After says how long to wait.
+  it("says a 429 is a rate limit, with the wait its Retry-After gives, and a 403 is not", async () => {
     const refusals = []
-    for (const status of [429, 403]) {
-      mockFetch(() => json({ message: "no" }, status))
+    for (const [status, headers] of [
+      [429, {}],
+      [429, { "Retry-After": "60" }],
+      [403, {}],
+    ] as const) {
+      mockFetch(
+        () =>
+          new Response(JSON.stringify({ message: "no" }), {
+            status,
+            headers: { "Content-Type": "application/json", ...headers },
+          }),
+      )
       const result = await Effect.runPromise(Effect.result(createMR("glpat-abc")))
       refusals.push(
-        result._tag === "Failure" ? [result.failure.status, result.failure.rateLimited] : "opened",
+        result._tag === "Failure"
+          ? [result.failure.status, result.failure.rateLimited, result.failure.retryAfterMillis]
+          : "opened",
       )
     }
     expect(refusals).toEqual([
-      [429, true],
-      [403, undefined],
+      [429, true, undefined],
+      [429, true, 60_000],
+      [403, undefined, undefined],
     ])
   })
 

@@ -127,6 +127,46 @@ describe("rateLimitText", () => {
       expect(rateLimitText(other, "GitHub at github.com", "Check again")).toBeUndefined()
   })
 
+  // Review of #1727: "Wait" said no more, though the headers said how long.
+  it("says about how long to wait when the forge's headers did: under a minute, minutes up to an hour rounded up, then hours", () => {
+    const waits = [
+      undefined,
+      30_000,
+      60_000,
+      61_000,
+      12 * 60_000,
+      3_600_000,
+      3_600_001,
+      90 * 60_000,
+      86_400_000,
+    ].map((retryAfterMillis) =>
+      rateLimitText(
+        new GitHubApiError({
+          status: 429,
+          message: "Too Many Requests",
+          rateLimited: true,
+          retryAfterMillis,
+        }),
+        "GitHub at github.com",
+        "Check again",
+      ),
+    )
+    expect(waits[0]).toBe(
+      "GitHub at github.com takes no more requests for now: Too Many Requests. Wait, then Check again.",
+    )
+    expect(waits.map((text) => text?.slice(text.indexOf("Wait")))).toEqual([
+      "Wait, then Check again.",
+      "Wait less than a minute, then Check again.",
+      "Wait about 1 minute, then Check again.",
+      "Wait about 2 minutes, then Check again.",
+      "Wait about 12 minutes, then Check again.",
+      "Wait about 60 minutes, then Check again.",
+      "Wait about 1 hour, then Check again.",
+      "Wait about 2 hours, then Check again.",
+      "Wait about 24 hours, then Check again.",
+    ])
+  })
+
   it("never shows the token the call sent", () => {
     const echoed = new GitHubApiError({
       status: 429,
