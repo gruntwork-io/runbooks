@@ -1150,7 +1150,11 @@ function lookOf(request: ViewRequest, form: boolean): ButtonLook {
   return { variant: "outline", size: "sm" }
 }
 
-/** A task's default view: the actions it takes now, and its latest run's log and outputs. */
+/**
+ * A task's default view: the actions it takes now, or the question its run
+ * asks about a folder already there in their place, and its latest run's
+ * log and outputs.
+ */
 function TaskView({
   view,
   act,
@@ -1166,12 +1170,78 @@ function TaskView({
 }) {
   return (
     <>
-      <Actions buttons={buttonsFor(view?.actions ?? [], { ...LABELS.task, run })} act={act} />
+      {view?.existingFolder === undefined ? (
+        <Actions buttons={buttonsFor(view?.actions ?? [], { ...LABELS.task, run })} act={act} />
+      ) : (
+        <ExistingFolderQuestion
+          path={view.existingFolder.path}
+          run={runWords(view).run}
+          act={act}
+        />
+      )}
       {view === undefined ? null : (
         <LogView block={view.block} page={view.log} status={view.status} runbook={runbook} />
       )}
       {view === undefined ? null : <Outputs outputs={view.outputs} />}
     </>
+  )
+}
+
+/**
+ * What the person does with the folder a task's run makes anew, which is
+ * already there (`BlockView.existingFolder`), as today's GitClone asks
+ * before it clones over a folder: Delete & Clone deletes it and runs, in
+ * today's destructive red; Use existing runs with the folder as it is; and
+ * Cancel withdraws the question, leaving the folder and the block as they
+ * were. Each is the engine's: a run with `existingFolder`, or CancelBlock.
+ */
+function ExistingFolderQuestion({
+  path,
+  run,
+  act,
+}: {
+  readonly path: string
+  /** The block's word for its run, after Delete &. */
+  readonly run: string
+  readonly act: (request: ViewRequest) => void
+}) {
+  return (
+    <section className="block-existing-folder" aria-label="A folder already there">
+      <p>
+        <strong>The folder is already there</strong>
+      </p>
+      <p>
+        <code>{path}</code> is already there. Delete &amp; {run} deletes it, and any changes made to
+        its files are lost. Use existing keeps it as it is, as the run's result. Cancel leaves the
+        folder and the block as they are.
+      </p>
+      <div className="block-actions">
+        <Button
+          type="button"
+          variant="destructive"
+          size="sm"
+          onClick={() => act({ _tag: "RunBlock", existingFolder: "delete" })}
+        >
+          Delete &amp; {run}
+        </Button>
+        <Button
+          type="button"
+          variant="outline"
+          size="sm"
+          onClick={() => act({ _tag: "RunBlock", existingFolder: "use" })}
+        >
+          Use existing
+        </Button>
+        <Button
+          type="button"
+          variant="outline"
+          size="sm"
+          onClick={() => act({ _tag: "CancelBlock" })}
+        >
+          Cancel
+        </Button>
+      </div>
+    </section>
   )
 }
 

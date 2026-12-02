@@ -345,7 +345,16 @@ const ask = (
   const asked = (() => {
     switch (request._tag) {
       case "RunBlock":
-        return Effect.map(engine.RunBlock({ session, block }), ran)
+        return Effect.map(
+          engine.RunBlock({
+            session,
+            block,
+            ...(request.existingFolder === undefined
+              ? {}
+              : { existingFolder: request.existingFolder }),
+          }),
+          ran,
+        )
       case "CancelBlock":
         return Effect.map(engine.CancelBlock({ session, block }), (answer) =>
           answer === "notRunning" ? "It wasn't running, so nothing was cancelled." : undefined,
@@ -422,8 +431,9 @@ function ran(result: RunResult): string | undefined {
       return "It runs once you approve it."
     case "Refused":
       return refused(result.reason)
+    // The block asks what to do with the folder, in place of its buttons.
     case "ExistingFolder":
-      return `It didn't run: ${result.path} is already there.`
+      return undefined
     default: {
       const unhandled: never = result
       throw new Error(`The window has no words for ${JSON.stringify(unhandled)}.`)

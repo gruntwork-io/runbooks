@@ -618,6 +618,14 @@
     @apply flex flex-wrap items-center gap-2;
   }
 
+  /* A run's question about a folder already there (frame.tsx's ExistingFolderQuestion): a warning, as today's GitClone's. */
+  .block-existing-folder {
+    @apply mb-3 space-y-2 rounded-md border border-warning/30 bg-warning-muted p-3 text-sm text-warning-foreground;
+  }
+  .block .block-existing-folder p {
+    @apply m-0;
+  }
+
   /* A block's "Script changed" notice (scriptChange.tsx): today's warning Admonition (ScriptChangeNotice.tsx). */
   .script-change {
     @apply mb-3 space-y-2 rounded-md border border-warning/30 bg-warning-muted p-3 text-sm text-warning-foreground;

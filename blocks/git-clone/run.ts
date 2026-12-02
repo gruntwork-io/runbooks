@@ -10,10 +10,13 @@
  * command that config names runs.
  *
  * - A clone: the URL is checked first, then the folder it goes in, which
- *   the engine resolved inside the working folder. A folder already there
- *   is an error unless Replace Existing is set, which deletes it. The clone
- *   is one `git clone`, or a sparse clone of one folder in several steps
- *   (`buildCloneSteps`), each streaming git's progress to the log.
+ *   the engine resolved inside the working folder. For a folder already
+ *   there the run does what the person chose (`TaskInput.existingFolder`):
+ *   delete it and clone in its place, or use it as it is, when it is a
+ *   checkout of the same repository (`useExisting`). With no choice, it
+ *   fails, deleting nothing. The clone is one `git clone`, or a sparse
+ *   clone of one folder in several steps (`buildCloneSteps`), each
+ *   streaming git's progress to the log.
  * - A local checkout: Git 2.38 or later, before any git runs in the
  *   folder, since an older git ignores `safe.bareRepository`. The folder
  *   must be the checkout's top folder, so the repository the engine
@@ -64,7 +67,7 @@ import {
   ProcessSpawner,
   wholeLines,
 } from "@runbooks/core/services/ProcessSpawner"
-import { FIELD, isSet, sourceOf, textOf } from "./fields.ts"
+import { FIELD, sourceOf, textOf } from "./fields.ts"
 
 /**
  * Its outputs, always given: `clone_path` the repository's folder,
@@ -352,10 +355,12 @@ const clone = (
       const folder = input.paths.clone
       const fs = yield* FileSystem
       if (yield* fs.exists(folder)) {
-        if (!isSet(input.values, FIELD.replaceExisting))
+        const choice = Option.getOrUndefined(input.existingFolder)
+        if (choice === undefined)
           return yield* failed(
-            `${folder} is already there. Set Replace Existing to delete it and clone in its place, or set Local Path to another folder.`,
+            `${folder} is already there. Run the block again and choose Delete & Clone, to delete it and clone in its place, or Use existing, to use it as it is; or set Local Path to another folder.`,
           )
+        if (choice === "use") return useExisting(input, folder, url)
         yield* fs
           .rm(folder, { recursive: true, force: true })
           .pipe(
@@ -416,10 +421,13 @@ const clone = (
     }),
   )
 
-/** The installed git, if it honours `safe.bareRepository`; else the failure that says why not. */
-const requireSafeGit = (env: GitEnv) =>
+/**
+ * The installed git, if it honours `safe.bareRepository`; else the failure
+ * that says why not, saying `using` needs it.
+ */
+const requireSafeGit = (env: GitEnv, using = "Using a local checkout") =>
   Effect.gen(function* () {
-    const needs = `Using a local checkout needs Git ${SAFE_BARE_REPOSITORY_GIT_VERSION} or later`
+    const needs = `${using} needs Git ${SAFE_BARE_REPOSITORY_GIT_VERSION} or later`
     const { exitCode, stdout } = yield* gitQuery(["--version"], env).pipe(
       Effect.mapError(() =>
         failed(`${needs}, and Runbooks could not run git. Install Git and try again.`),
@@ -435,66 +443,96 @@ const requireSafeGit = (env: GitEnv) =>
       )
   })
 
+/** How a checkout's checks (`checkedOut`) name what they check, and say what to do when it isn't one. */
+interface CheckoutWords {
+  /** The folder, as the person wrote it. */
+  readonly written: string
+  /** What needs a safe git: using what. */
+  readonly using: string
+  /** What to do when git finds no repository there, after the failure, or "". */
+  readonly notCheckout: string
+  /** What to do when the folder is inside a checkout, not its top folder. */
+  readonly notTop: string
+}
+
+/**
+ * The checks a checkout already on disk passes before a run uses it, and
+ * the git environment that runs in it, with its config read first: Git
+ * 2.38 or later before any git looks at the folder, a folder, its config
+ * readable, the checkout's top folder (so the repository the engine
+ * registers is the checkout), and commits.
+ */
+const checkedOut = (folder: string, inherited: GitEnv, words: CheckoutWords) =>
+  Effect.gen(function* () {
+    const { written } = words
+    // Before any git looks at the folder.
+    yield* requireSafeGit(gitSpawnEnv(inherited), words.using)
+    const fs = yield* FileSystem
+    const cantRead = (cause: unknown) =>
+      failed(
+        `Runbooks can't read ${written} in the session's working folder (${folder}): ${errorMessage(cause)}`,
+      )
+    const stat = yield* fs
+      .stat(folder)
+      .pipe(
+        Effect.mapError((error) =>
+          error._tag === "FileNotFoundError"
+            ? failed(`There is no folder ${written} in the session's working folder (${folder}).`)
+            : cantRead(error.cause),
+        ),
+      )
+    if (!stat.isDirectory)
+      return yield* failed(`${written} is a file, not a checkout's folder.${words.notCheckout}`)
+    // The checkout's config, read first: no git that runs in it runs a
+    // hook, filter or other command that config names.
+    const env = yield* gitSpawnEnvIn(folder, inherited).pipe(
+      Effect.mapError(() =>
+        failed(`git could not read the config in ${written}, so Runbooks can't run git there.`),
+      ),
+    )
+    // A path git names that is gone resolves to itself; one that can't be
+    // read fails, as compared unresolved it may not match its checkout.
+    const resolve = (at: string, unreadable: (cause: unknown) => TaskFailed) =>
+      fs.realpath(at).pipe(
+        Effect.catchTags({
+          FileNotFoundError: () => Effect.succeed(at),
+          FileReadError: ({ cause }) => Effect.fail(unreadable(cause)),
+        }),
+      )
+    const real = yield* resolve(folder, cantRead)
+    const top = yield* gitQuery(["-C", folder, "rev-parse", "--show-toplevel"], env).pipe(
+      Effect.map(({ exitCode, stdout }) =>
+        exitCode === 0 ? stdout.find((l) => l !== "") : undefined,
+      ),
+      Effect.orElseSucceed(() => undefined),
+    )
+    if (top === undefined)
+      return yield* failed(
+        `${written} is not a git checkout: git finds no repository there.${words.notCheckout}`,
+      )
+    const realTop = yield* resolve(top, (cause) =>
+      failed(
+        `Runbooks can't read the top folder of the checkout ${written} is in, ${top}: ${errorMessage(cause)}`,
+      ),
+    )
+    if (realTop !== real)
+      return yield* failed(`${written} is a folder inside the checkout at ${top}. ${words.notTop}`)
+    if (!(yield* hasCommits(folder, env))) return yield* yield* noCommits(folder, env)
+    return env
+  })
+
 const checkout = (
   input: TaskInput<"clone">,
 ): Stream.Stream<Event, TaskFailed, FileSystem | ProcessSpawner> =>
   Stream.unwrap(
     Effect.gen(function* () {
       const folder = input.paths.clone
-      const written = textOf(input.values, FIELD.localCheckout)
-      const inherited = gitVariables(input.env)
-      // Before any git looks at the folder.
-      yield* requireSafeGit(gitSpawnEnv(inherited))
-      const fs = yield* FileSystem
-      const cantRead = (cause: unknown) =>
-        failed(
-          `Runbooks can't read ${written} in the session's working folder (${folder}): ${errorMessage(cause)}`,
-        )
-      const stat = yield* fs
-        .stat(folder)
-        .pipe(
-          Effect.mapError((error) =>
-            error._tag === "FileNotFoundError"
-              ? failed(`There is no folder ${written} in the session's working folder (${folder}).`)
-              : cantRead(error.cause),
-          ),
-        )
-      if (!stat.isDirectory) return yield* failed(`${written} is a file, not a checkout's folder.`)
-      // The checkout's config, read first: no git that runs in it runs a
-      // hook, filter or other command that config names.
-      const env = yield* gitSpawnEnvIn(folder, inherited).pipe(
-        Effect.mapError(() =>
-          failed(`git could not read the config in ${written}, so Runbooks can't run git there.`),
-        ),
-      )
-      // A path git names that is gone resolves to itself; one that can't be
-      // read fails, as compared unresolved it may not match its checkout.
-      const resolve = (at: string, unreadable: (cause: unknown) => TaskFailed) =>
-        fs.realpath(at).pipe(
-          Effect.catchTags({
-            FileNotFoundError: () => Effect.succeed(at),
-            FileReadError: ({ cause }) => Effect.fail(unreadable(cause)),
-          }),
-        )
-      const real = yield* resolve(folder, cantRead)
-      const top = yield* gitQuery(["-C", folder, "rev-parse", "--show-toplevel"], env).pipe(
-        Effect.map(({ exitCode, stdout }) =>
-          exitCode === 0 ? stdout.find((l) => l !== "") : undefined,
-        ),
-        Effect.orElseSucceed(() => undefined),
-      )
-      if (top === undefined)
-        return yield* failed(`${written} is not a git checkout: git finds no repository there.`)
-      const realTop = yield* resolve(top, (cause) =>
-        failed(
-          `Runbooks can't read the top folder of the checkout ${written} is in, ${top}: ${errorMessage(cause)}`,
-        ),
-      )
-      if (realTop !== real)
-        return yield* failed(
-          `${written} is a folder inside the checkout at ${top}. Set Local Checkout to the checkout's top folder.`,
-        )
-      if (!(yield* hasCommits(folder, env))) return yield* yield* noCommits(folder, env)
+      const env = yield* checkedOut(folder, gitVariables(input.env), {
+        written: textOf(input.values, FIELD.localCheckout),
+        using: "Using a local checkout",
+        notCheckout: "",
+        notTop: "Set Local Checkout to the checkout's top folder.",
+      })
       const origin = yield* gitQuery(["-C", folder, "remote", "get-url", "origin"], env).pipe(
         Effect.map(({ exitCode, stdout }) => (exitCode === 0 ? stdout[0] : undefined)),
         Effect.orElseSucceed(() => undefined),
@@ -514,6 +552,92 @@ const checkout = (
           `Using the checkout at ${folder}${counted(files)}${remote === undefined ? ", which has no remote" : `, from ${stripUrlCredentials(remote)}`}.`,
         ),
         ...outputEvents({ clone_path: folder, ...ownerAndName(remote), org_id: "", repo_id: "" }),
+      ])
+    }),
+  )
+
+/**
+ * Whether two remote URLs name the same repository: the same host, and
+ * the same owner and name, case aside, whatever the scheme, user, port or
+ * `.git`. One that names no host, such as a path on disk, names none.
+ */
+const sameRepository = (a: string, b: string): boolean => {
+  const [hostA, hostB] = [parseGitRemoteUrl(a)?.hostname, parseGitRemoteUrl(b)?.hostname]
+  const [named, other] = [gitRemoteOwnerRepo(a), gitRemoteOwnerRepo(b)]
+  return (
+    hostA !== undefined &&
+    hostA !== "" &&
+    hostA === hostB &&
+    named !== undefined &&
+    other !== undefined &&
+    named.owner.toLowerCase() === other.owner.toLowerCase() &&
+    named.repo.toLowerCase() === other.repo.toLowerCase()
+  )
+}
+
+/**
+ * The remote URLs the checkout's own config stores, as written there:
+ * `git remote get-url` gives a URL as an `insteadOf` rewrites it, which
+ * may be a path on disk standing in for the repository the URL names.
+ */
+const storedRemotes = (folder: string, env: GitEnv) =>
+  gitQuery(["-C", folder, "config", "--local", "--get-regexp", "^remote\\..*\\.url$"], env).pipe(
+    Effect.mapError(() => failed(`Runbooks could not ask git about the remotes of ${folder}.`)),
+    Effect.flatMap(({ exitCode, stdout }) => {
+      // git config exits 1 when no key matches: a checkout with no remote.
+      if (exitCode === 1) return Effect.succeed([])
+      if (exitCode !== 0)
+        return Effect.fail(
+          failed(`git could not read the remotes of ${folder} (exit ${exitCode}).`),
+        )
+      return Effect.succeed(
+        stdout.flatMap((line) => {
+          const at = line.indexOf(" ")
+          return at < 0 ? [] : [line.slice(at + 1)]
+        }),
+      )
+    }),
+  )
+
+/**
+ * A clone's folder already there, used as it is, as the person chose: it
+ * must pass a local checkout's checks (`checkedOut`), and one of its
+ * remotes must name the repository Git URL names (`sameRepository`). Its
+ * outputs are a clone's, from Git URL. Nothing is fetched, and neither Ref
+ * nor Repo Path is checked out: the checkout is the person's.
+ */
+const useExisting = (
+  input: TaskInput<"clone">,
+  folder: string,
+  url: string,
+): Stream.Stream<Event, TaskFailed, FileSystem | ProcessSpawner> =>
+  Stream.unwrap(
+    Effect.gen(function* () {
+      const shown = stripUrlCredentials(url)
+      const otherwise =
+        "Choose Delete & Clone to clone in its place, or set Local Path to another folder."
+      const env = yield* checkedOut(folder, gitVariables(input.env), {
+        written: folder,
+        using: "Using a folder already there",
+        notCheckout: ` ${otherwise}`,
+        notTop: otherwise,
+      })
+      const remotes = yield* storedRemotes(folder, env)
+      if (!remotes.some((remote) => sameRepository(remote, url))) {
+        const found =
+          remotes.length === 0
+            ? "it has no remote"
+            : `its ${remotes.length === 1 ? "remote is" : "remotes are"} ${remotes.map(stripUrlCredentials).join(", ")}`
+        return yield* failed(
+          `${folder} is already there, and it isn't a checkout of ${shown}: ${found}. ${otherwise}`,
+        )
+      }
+      const files = yield* trackedFiles(folder, env)
+      return Stream.fromIterable([
+        log(
+          `Using the checkout already at ${folder}${counted(files)}, from ${shown}, as it is: nothing is fetched or checked out.`,
+        ),
+        ...outputEvents({ clone_path: folder, ...ownerAndName(url), org_id: "", repo_id: "" }),
       ])
     }),
   )

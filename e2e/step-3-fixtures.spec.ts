@@ -127,7 +127,7 @@ const NOT_DRIVEN: Readonly<Record<string, NotDriven>> = {
   },
   "git-clone": {
     spec: "git-clone.spec.ts",
-    opens: ["end-to-end", "untrusted-folders"],
+    opens: ["end-to-end", "existing-folder", "untrusted-folders"],
     how: "with a real git, and the trust prompt's words for a clone",
     unopened: {
       "credential-helper":

@@ -17,7 +17,6 @@ export const FIELD = {
   ref: "ref",
   repoPath: "repoPath",
   localPath: "localPath",
-  replaceExisting: "replaceExisting",
   localCheckout: "localCheckout",
 } as const
 
@@ -26,12 +25,6 @@ export const textOf = (values: TaskValues, name: string): string => {
   const held = values.get(name)
   const value = held === undefined ? undefined : Redacted.value(held)
   return typeof value === "string" ? value.trim() : ""
-}
-
-/** Whether a yes-or-no field holds yes. */
-export const isSet = (values: TaskValues, name: string): boolean => {
-  const held = values.get(name)
-  return held !== undefined && Redacted.value(held) === true
 }
 
 /** The source the form holds. */

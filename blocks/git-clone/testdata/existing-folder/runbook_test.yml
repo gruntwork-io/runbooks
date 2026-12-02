@@ -1,0 +1,60 @@
+version: 1
+settings:
+  use_temp_working_dir: true
+  timeout: 1m
+tests:
+  - name: use-existing
+    steps:
+      - block: origin
+      - block: clone
+      - block: mark
+      - block: again
+        existing_folder: use
+        assertions:
+          - type: file_exists
+            path: ../infra/marker.txt
+          - type: output_matches
+            block: again
+            output: clone_path
+            pattern: "/infra$"
+          - type: output_equals
+            block: again
+            output: repo_owner
+            value: acme
+          - type: output_equals
+            block: again
+            output: repo_name
+            value: infra
+  - name: delete-and-clone
+    steps:
+      - block: origin
+      - block: clone
+      - block: mark
+      - block: again
+        existing_folder: delete
+        assertions:
+          - type: file_not_exists
+            path: ../infra/marker.txt
+          - type: file_exists
+            path: ../infra/main.tf
+  - name: no-choice
+    steps:
+      - block: origin
+      - block: clone
+      - block: mark
+      - block: again
+        expect: fail
+        assertions:
+          - type: file_exists
+            path: ../infra/marker.txt
+  - name: another-repository
+    steps:
+      - block: origin
+      - block: clone
+      - block: mark
+      - block: other
+        existing_folder: use
+        expect: fail
+        assertions:
+          - type: file_exists
+            path: ../infra/marker.txt

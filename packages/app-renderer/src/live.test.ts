@@ -511,6 +511,32 @@ describe("the window following a session", () => {
     )
   })
 
+  it("re-reads a block that asks, or no longer asks, what to do with a folder already there", async () => {
+    const engine: Engine = { clone: task("clone"), other: task("other") }
+    const main = fakeMain(answering(engine))
+    const existingFolder = { path: "/work/s/infra" }
+    await following(main, (next) =>
+      Effect.gen(function* () {
+        expect((yield* next).blocks.get("clone")?.existingFolder).toBeUndefined()
+        engine.clone = task("clone", { existingFolder, actions: ["run", "cancel"] })
+        main.stream("Events", [
+          event({ _tag: "ExistingFolderChanged", block: "clone", existingFolder }),
+        ])
+        expect((yield* next).blocks.get("clone")?.existingFolder).toEqual(existingFolder)
+        engine.clone = task("clone")
+        main.stream("Events", [event({ _tag: "ExistingFolderChanged", block: "clone" })])
+        expect((yield* next).blocks.get("clone")?.existingFolder).toBeUndefined()
+        const reads = main.asked.filter(({ tag }) => tag === "GetBlock")
+        expect(reads.map(({ payload }) => (payload as { block: string }).block)).toEqual([
+          "clone",
+          "other",
+          "clone",
+          "clone",
+        ])
+      }),
+    )
+  })
+
   it("re-reads a block whose actions changed while its status stayed, and shows them", async () => {
     const done = { _tag: "Done", outcome: "success" }
     const engine: Engine = {
