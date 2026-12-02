@@ -18,14 +18,11 @@ afterAll(() => rmSync(work, { recursive: true, force: true }))
 
 const sorted = (items: Iterable<string>) => [...items].sort((a, b) => a.localeCompare(b))
 
-/** The fixture folders a patch may touch, and the kitchen-sink runbook the old e2e specs opened. */
-const BASELINE_FILES = [...FIXTURES.map((f) => `${path.dirname(f)}/`), "testdata/kitchen-sink/"]
+/** The fixture folders a patch may touch: kitchen-sink's, the runbook the old e2e specs opened, among them. */
+const BASELINE_FILES = FIXTURES.map((f) => `${path.dirname(f)}/`)
 
 /** The runbooks the fixtures and the old e2e specs open. */
-const RUNBOOKS = [
-  ...FIXTURES.map((f) => path.join(path.dirname(f), "runbook.mdx")),
-  "testdata/kitchen-sink/runbook.mdx",
-]
+const RUNBOOKS = FIXTURES.map((f) => path.join(path.dirname(f), "runbook.mdx"))
 
 /** Applies patches to a copy of the files given and the files they touch, in a folder of its own. */
 function apply(
@@ -65,7 +62,7 @@ describe("the behaviour changes, against today's tree", () => {
     expect(neither).toEqual([])
   })
 
-  it("touches only baseline fixtures and the kitchen-sink runbook", () => {
+  it("touches only baseline fixtures", () => {
     const outside = patchFiles().flatMap((patch) =>
       filesIn(patch)
         .filter(

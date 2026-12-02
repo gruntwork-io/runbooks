@@ -11,7 +11,7 @@
  * of 2026-12-01 drops, the local pages' storage per session, GitClone's
  * folder already there and the plain-http GitLab instance's opt-in, all
  * of 2026-12-02, and the command preview of 2026-11-30), applied to the
- * baseline fixtures, and the kitchen-sink runbook, that rely on the old
+ * baseline fixtures, kitchen-sink among them, that rely on the old
  * behaviour. Each patch in `behaviour-changes/` rewrites one of them.
  * Today's app still runs the originals, so the patches stay out of the
  * tree until the new tree runs them: `git apply

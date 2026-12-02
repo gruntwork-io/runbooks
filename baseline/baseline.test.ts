@@ -15,11 +15,11 @@ const missing = (files: ReadonlyArray<string>) =>
   files.filter((f) => !existsSync(path.join(ROOT, f)))
 
 describe("the frozen baseline, against today's tree", () => {
-  it("names 38 fixtures, every one there is, and each exists", () => {
-    const found = [
-      ...new Bun.Glob("testdata/{feature-demos,sample-runbooks}/*/runbook_test.yml").scanSync(ROOT),
-    ]
-    expect(FIXTURES).toHaveLength(38)
+  // 38 frozen, and kitchen-sink, which ruling 13 of 2026-12-02 adds. Every
+  // runbook_test.yml under testdata/ is one.
+  it("names 39 fixtures, every one there is, and each exists", () => {
+    const found = [...new Bun.Glob("testdata/**/runbook_test.yml").scanSync(ROOT)]
+    expect(FIXTURES).toHaveLength(39)
     expect(missing(FIXTURES)).toEqual([])
     expect(sorted(found)).toEqual(sorted(FIXTURES))
   })

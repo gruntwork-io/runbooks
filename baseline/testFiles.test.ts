@@ -93,11 +93,8 @@ describe("the runbook_test.yml schema, against the fixtures", () => {
     expect(registryProblems(BLOCKS)).toEqual([])
   })
 
-  it("warns of no prop a fixture or kitchen-sink sets on a DirPicker: the four it only shows are props", () => {
-    const runbooks = [
-      ...FIXTURES.map((fixture) => path.join(path.dirname(fixture), "runbook.mdx")),
-      "testdata/kitchen-sink/runbook.mdx",
-    ]
+  it("warns of no prop a fixture sets on a DirPicker: the four it only shows are props", () => {
+    const runbooks = FIXTURES.map((fixture) => path.join(path.dirname(fixture), "runbook.mdx"))
     // block-outputs and kitchen-sink set all four.
     expect(runbooks).toContain("testdata/feature-demos/block-outputs/runbook.mdx")
     const warned = runbooks.flatMap((runbook) => {
