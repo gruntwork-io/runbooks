@@ -2241,6 +2241,33 @@ describe("signing in", () => {
       expect(constraints).toEqual({ pins: { host: "https://git.example.com" }, requirements: [] })
     })
 
+    // As "still asks at an optional level that offers one target, since none is a choice too".
+    it("still asks at a level that offers one target, since one typed is a choice too", async () => {
+      await withCloud(
+        '<GitLogin id="git" />',
+        {
+          git: () => ({
+            ...typedGit(hostOf)(),
+            targets: (_level, _parent, typed) =>
+              Option.isNone(typed) ? Effect.succeed(HOSTS.slice(0, 1)) : hostOf(typed.value),
+          }),
+        },
+        (rb) =>
+          Effect.gen(function* () {
+            yield* rb.until("git", "SignedOut")
+            yield* rb.act("git", TOKEN_SIGN_IN)
+            expect(yield* rb.until("git", "ChoosingTarget")).toMatchObject({
+              level: TYPED_HOST,
+              options: HOSTS.slice(0, 1),
+            })
+            yield* rb.act("git", choose("git.example.com"))
+            expect(yield* rb.until("git", "Ready")).toMatchObject({
+              identity: { targets: { host: { id: "https://git.example.com" } } },
+            })
+          }),
+      )
+    })
+
     it("chooses an id the level lists as listed, asking the provider nothing more", async () => {
       await withCloud(
         '<GitLogin id="git" />',
