@@ -161,3 +161,50 @@ describe("CI Summary in test.yml", () => {
         }).toEqual({ name, result, code: 1 })
   })
 })
+
+describe("Baseline Gate in test.yml", () => {
+  const job = at(at(workflow, "jobs"), "baseline-gate")
+  const stepsOfJob = at(job, "steps")
+  const steps: ReadonlyArray<unknown> = Array.isArray(stepsOfJob) ? stepsOfJob : []
+
+  /** The gates' recipes, in the order the job runs them. */
+  const GATES = ["gate-e2e-specs", "gate-fakes", "gate-toy-block-count", "gate-toy-block"]
+
+  /** The steps whose command runs `just <recipe>`, by its whole name, each with the flags after it. */
+  const running = (recipe: string) =>
+    steps.flatMap((step) => {
+      const command = at(step, "run")
+      if (typeof command !== "string") return []
+      const found = new RegExp(`(?:^|\\s)just ${recipe}(?![\\w-])(.*)$`, "mu").exec(command)
+      return found === null ? [] : [{ step, command, flags: (found[1] ?? "").trim() }]
+    })
+
+  it("runs each gate once, in a step of its own, with no flag, so the toy block's runs its window too", () => {
+    expect(GATES.map((gate) => ({ gate, flags: running(gate).map(({ flags }) => flags) }))).toEqual(
+      GATES.map((gate) => ({ gate, flags: [""] })),
+    )
+  })
+
+  it("runs the toy block's gate under xvfb, its X server kept from resetting as E2E Tests' is", () => {
+    const command = running("gate-toy-block")[0]?.command ?? ""
+    expect({
+      wrapper: command.split(" ")[0],
+      serverArgs: (/--server-args="([^"]*)"/u.exec(command)?.[1] ?? "").split(" "),
+    }).toEqual({ wrapper: "xvfb-run", serverArgs: expect.arrayContaining(["-noreset"]) })
+  })
+
+  it("runs each gate after the first even when one before it failed, and fails the job on any gate", () => {
+    expect(at(job, "continue-on-error")).toBeUndefined()
+    for (const [index, gate] of GATES.entries())
+      for (const { step } of running(gate))
+        expect({
+          gate,
+          if: at(step, "if"),
+          continueOnError: at(step, "continue-on-error"),
+        }).toEqual({
+          gate,
+          if: index === 0 ? undefined : "${{ !cancelled() }}",
+          continueOnError: undefined,
+        })
+  })
+})
