@@ -1603,6 +1603,50 @@ describe("engine protocol", () => {
     expect(() => Schema.decodeUnknownSync(json)({ ...notOffered, field: "fields" })).toThrow()
   })
 
+  it("says why a target typed at a level that takes one is not offered, through JSON", () => {
+    const json = Schema.toCodecJson(ActResult)
+    const refused: ActResult = {
+      _tag: "NotOffered",
+      field: "id",
+      value: "not a host",
+      offered: ["https://gitlab.com"],
+      message: "not a GitLab host, such as gitlab.example.com",
+    }
+    const wire = JSON.parse(JSON.stringify(Schema.encodeSync(json)(refused)))
+    expect(wire.message).toBe("not a GitLab host, such as gitlab.example.com")
+    expect(Schema.decodeUnknownSync(json)(wire)).toEqual(refused)
+  })
+
+  it("carries a level that takes a typed target, its label and placeholder, to every client through JSON", () => {
+    const json = Schema.toCodecJson(EventEnvelope)
+    const envelope: EventEnvelope = {
+      session,
+      sequence: 4,
+      at,
+      event: {
+        _tag: "CredentialChanged",
+        block: greet,
+        state: {
+          _tag: "ChoosingTarget",
+          level: {
+            name: "host",
+            label: "Host",
+            chosen: "beforeSignIn",
+            typed: { label: "Other instance…", placeholder: "gitlab.example.com" },
+          },
+          options: [{ id: "https://gitlab.com", name: "gitlab.com" }],
+          chosen: { provider: { id: "gitlab", name: "GitLab" } },
+        },
+      },
+    }
+    const wire = JSON.parse(JSON.stringify(Schema.encodeSync(json)(envelope)))
+    expect(wire.event.state.level.typed).toEqual({
+      label: "Other instance…",
+      placeholder: "gitlab.example.com",
+    })
+    expect(Schema.decodeUnknownSync(json)(wire)).toEqual(envelope)
+  })
+
   it("asks approval for a run and for a credential action that uses or forgets a login, and for nothing else, through JSON", () => {
     const json = Schema.toCodecJson(Approval)
     const approval = Schema.decodeUnknownSync(ApprovalId)("a1")

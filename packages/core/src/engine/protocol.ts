@@ -1624,6 +1624,12 @@ export const ActResult = Schema.Union([
     field: Schema.Literals(["method", "level", "id"]),
     value: Schema.NullOr(Schema.String),
     offered: Schema.Array(Schema.String),
+    /**
+     * Why an `id` typed at a level that takes one (`typed`) is not offered:
+     * the provider's own words, or the limit it is over. Absent for any
+     * other refusal.
+     */
+    message: Schema.optionalKey(Schema.String),
   }),
   /**
    * An agent's SignIn or Confirm while a form the block's `inputsId` names
