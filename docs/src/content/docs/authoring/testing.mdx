@@ -463,7 +463,26 @@ A step's `env_prefix` has its block look in the environment under that prefix fi
 
 ## Testing GitClone blocks
 
-A `<GitClone>` runs under test as in the app: it clones its `prefilledUrl` into the test case's working folder, or with `source="local"` or a `prefilledRepoDir` uses that checkout. A block without the prop it needs has nothing to clone, so list it as a step with `expect: skip`, or give it the prop. Its outputs are the app's, each empty when it doesn't apply: see [GitClone outputs](/authoring/blocks/gitclone/#outputs).
+A `<GitClone>` runs under test as in the app: it clones its `prefilledUrl` into the test case's working folder, or with `source="local"` or a `prefilledRepoDir` uses that checkout. A block without a `prefilledUrl` waits for its URL, as in the app, and its step fails with `Needs input: gitUrl`: give the URL in the test's `inputs`, as a test gives any form its values. Its outputs are the app's, each empty when it doesn't apply: see [GitClone outputs](/authoring/blocks/gitclone/#outputs).
+
+To clone with no network, keep the remote as a git bundle beside the runbook and have git read its URL as the bundle, as in [Test case environment](#test-case-environment):
+
+```yaml
+# runbook_test.yml, beside test-remotes/infra.bundle
+tests:
+  - name: offline-clone
+    env:
+      GIT_CONFIG_COUNT: "1"
+      GIT_CONFIG_KEY_0: url.${RUNBOOKS_TEST_DIR}/test-remotes/infra.bundle.insteadOf
+      GIT_CONFIG_VALUE_0: https://github.com/acme/infra.git
+    inputs:
+      clone-infra.gitUrl: https://github.com/acme/infra.git   # a block with no prefilledUrl
+    steps:
+      - block: clone-infra
+        expect: success
+```
+
+git takes the longest URL that matches, so `https://github.com/acme/infra` and `https://github.com/acme/infra-live` can each have a bundle of their own.
 
 A clone sends a token only when it has one: from the sign-in block its `gitAuthId` or `envFrom` names. Without one it clones anonymously, whatever token the environment holds. See [Private repositories](/authoring/blocks/gitclone/#private-repositories).
 
