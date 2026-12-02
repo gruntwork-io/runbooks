@@ -43,7 +43,7 @@ index b78ad963..b1cb0bb5 100644
 +      cd-subdir changes directory for its own script only, and verify-cwd
 +      starts in the working directory, not in subdir. Backend coverage for the UI test
        that used to live in web/e2e/test-sample-runbooks.spec.ts.
-     # clone-after-cd reads test-remotes/infra.bundle, not the network: see its README.
+     # clone-after-cd reads testdata/test-fixtures/git-remotes/infra.bundle, not the network: see its README.
      env:
 @@ -39,4 +39,4 @@ tests:
        - type: output_matches

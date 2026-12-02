@@ -15,6 +15,11 @@ tests:
       GIT_CONFIG_COUNT: "1"
       GIT_CONFIG_KEY_0: url.${RUNBOOKS_TEST_DIR}/test-remotes/infra-live.bundle.insteadOf
       GIT_CONFIG_VALUE_0: https://github.com/gruntwork-io/runbooks-infrastructure-live-example
+      # A dead proxy: a clone the mapping misses fails, and never reaches GitHub.
+      HTTPS_PROXY: http://127.0.0.1:9
+      https_proxy: http://127.0.0.1:9
+      NO_PROXY: ""
+      no_proxy: ""
     inputs:
       env-config.AccountName: "dev-sandbox"
       env-config.Environment: "dev"
@@ -83,6 +88,11 @@ tests:
       GIT_CONFIG_COUNT: "1"
       GIT_CONFIG_KEY_0: url.${RUNBOOKS_TEST_DIR}/test-remotes/infra-live.bundle.insteadOf
       GIT_CONFIG_VALUE_0: https://github.com/gruntwork-io/runbooks-infrastructure-live-example
+      # A dead proxy: a clone the mapping misses fails, and never reaches GitHub.
+      HTTPS_PROXY: http://127.0.0.1:9
+      https_proxy: http://127.0.0.1:9
+      NO_PROXY: ""
+      no_proxy: ""
     inputs:
       env-config.AccountName: "test-account"
       env-config.Environment: "staging"

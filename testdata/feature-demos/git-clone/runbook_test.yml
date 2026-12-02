@@ -33,9 +33,10 @@ tests:
 
   - name: generic-clone-public-repo
     description: Clone a repo by a URL the test enters, without any GitHub authentication
+    # The clones read testdata/test-fixtures/git-remotes/infra.bundle, not the network: see its README.
     env:
       GIT_CONFIG_COUNT: "1"
-      GIT_CONFIG_KEY_0: url.${RUNBOOKS_TEST_DIR}/test-remotes/infra.bundle.insteadOf
+      GIT_CONFIG_KEY_0: url.${RUNBOOKS_TEST_DIR}/../../test-fixtures/git-remotes/infra.bundle.insteadOf
       GIT_CONFIG_VALUE_0: https://git.example.invalid/acme/infra.git
     inputs:
       clone-generic.gitUrl: https://git.example.invalid/acme/infra.git
@@ -62,7 +63,7 @@ tests:
     description: Clone helper repo with showFileTree disabled, into the folder the test enters
     env:
       GIT_CONFIG_COUNT: "1"
-      GIT_CONFIG_KEY_0: url.${RUNBOOKS_TEST_DIR}/test-remotes/infra.bundle.insteadOf
+      GIT_CONFIG_KEY_0: url.${RUNBOOKS_TEST_DIR}/../../test-fixtures/git-remotes/infra.bundle.insteadOf
       GIT_CONFIG_VALUE_0: https://git.example.invalid/acme/infra.git
     inputs:
       clone-helper.gitUrl: https://git.example.invalid/acme/infra.git

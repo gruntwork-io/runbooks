@@ -25,6 +25,11 @@ tests:
       GIT_CONFIG_VALUE_0: https://github.com/gruntwork-io/runbooks-test
       GIT_CONFIG_KEY_1: url.${RUNBOOKS_TEST_DIR}/test-remotes/runbooks.bundle.insteadOf
       GIT_CONFIG_VALUE_1: https://github.com/gruntwork-io/runbooks
+      # A dead proxy: a clone the mapping misses fails, and never reaches GitHub.
+      HTTPS_PROXY: http://127.0.0.1:9
+      https_proxy: http://127.0.0.1:9
+      NO_PROXY: ""
+      no_proxy: ""
 
     steps:
       - block: clone-from-inputs
