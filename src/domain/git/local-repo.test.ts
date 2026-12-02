@@ -15,6 +15,23 @@ const lsFiles = (names: string[]) => ({
   exitCode: 0,
 })
 
+const gitVersion = (output: string) => ({
+  command: "git",
+  args: ["--version"],
+  outputLines: [output],
+  exitCode: 0,
+})
+
+/**
+ * A layer whose git reports a current version unless the test's own
+ * `commands` answer `git --version` first.
+ */
+const layerFor = (options: TestLayerOptions) =>
+  makeTestLayer({
+    ...options,
+    commands: [...(options.commands ?? []), gitVersion("git version 2.54.0")],
+  })
+
 /**
  * Run inspectLocalRepo against a test layer, creating `dirs` first so the
  * stubbed FileSystem reports them as directories (it only knows about
@@ -22,7 +39,7 @@ const lsFiles = (names: string[]) => ({
  */
 const inspect = (dir: string, options: TestLayerOptions & { dirs?: string[] } = {}) => {
   const { dirs = [], ...layerOptions } = options
-  const layer = makeTestLayer(layerOptions)
+  const layer = layerFor(layerOptions)
   return Effect.runPromise(
     Effect.gen(function* () {
       const fs = yield* FileSystem
@@ -41,7 +58,7 @@ const inspectFailure = async (
   options: TestLayerOptions & { dirs?: string[] } = {},
 ): Promise<string> => {
   const { dirs = [], ...layerOptions } = options
-  const layer = makeTestLayer(layerOptions)
+  const layer = layerFor(layerOptions)
   const result = await Effect.runPromise(
     Effect.gen(function* () {
       const fs = yield* FileSystem
@@ -278,6 +295,129 @@ describe("inspectLocalRepo", () => {
     })
 
     expect(stderr).toBe("Not a git repository: /home/me/notes")
+  })
+
+  describe("git version", () => {
+    // getRepoRoot is the first git to run in the directory. Left unconfigured,
+    // it fails the test with "Not a git repository" if it is ever reached.
+    const repoRootCalls = (version: string | undefined) => {
+      let calls = 0
+      const failure = inspectFailure("/home/me/infra", {
+        dirs: ["/home/me/infra"],
+        commands: version === undefined ? [] : [gitVersion(version)],
+        git: {
+          getRepoRoot: () => {
+            calls++
+            return Effect.succeed("/home/me/infra")
+          },
+        },
+      })
+      return failure.then((stderr) => ({ stderr, calls }))
+    }
+
+    it("accepts a git that ignores safe.bareRepository when no bare repository is in the way", async () => {
+      // Ubuntu 22.04's git: it takes config from the environment, but ignores
+      // safe.bareRepository, so the check is done before git runs.
+      const info = await inspect("/home/me/infra", {
+        dirs: ["/home/me/infra", "/home/me/infra/.git"],
+        commands: [gitVersion("git version 2.34.1"), lsFiles(["main.tf"])],
+        git: { getRepoRoot: () => Effect.succeed("/home/me/infra") },
+      })
+      expect(info.absolutePath).toBe("/home/me/infra")
+    })
+
+    describe("with a git that ignores safe.bareRepository", () => {
+      const bareLike = (dir: string) => [dir, `${dir}/objects`, `${dir}/refs`]
+      const run = (selected: string, dirs: string[], head: string) => {
+        let calls = 0
+        return inspectFailure(selected, {
+          dirs,
+          files: { [head]: "ref: refs/heads/main\n" },
+          commands: [gitVersion("git version 2.34.1")],
+          git: {
+            getRepoRoot: () => {
+              calls++
+              return Effect.succeed(selected)
+            },
+          },
+        }).then((stderr) => ({ stderr, calls }))
+      }
+
+      it("refuses a selected directory that looks like a bare repository, before running git there", async () => {
+        const { stderr, calls } = await run(
+          "/home/me/clone/evil",
+          bareLike("/home/me/clone/evil"),
+          "/home/me/clone/evil/HEAD",
+        )
+        expect(stderr).toContain("/home/me/clone/evil looks like a bare Git repository")
+        expect(stderr).toContain("update Git to 2.38 or later")
+        expect(calls).toBe(0)
+      })
+
+      it("refuses a subdirectory of a bare-looking directory that git would reach before a .git", async () => {
+        const dirs = [
+          ...bareLike("/home/me/clone/evil"),
+          "/home/me/clone/evil/refs/heads",
+          "/home/me/clone/.git",
+        ]
+        const { stderr, calls } = await run(
+          "/home/me/clone/evil/refs/heads",
+          dirs,
+          "/home/me/clone/evil/HEAD",
+        )
+        expect(stderr).toContain("/home/me/clone/evil looks like a bare Git repository")
+        expect(calls).toBe(0)
+      })
+
+      it("ignores a bare-looking directory above the work tree's .git", async () => {
+        const dirs = [...bareLike("/home/me"), "/home/me/infra", "/home/me/infra/.git"]
+        const info = await inspect("/home/me/infra", {
+          dirs,
+          files: { "/home/me/HEAD": "ref: refs/heads/main\n" },
+          commands: [gitVersion("git version 2.34.1"), lsFiles(["main.tf"])],
+          git: { getRepoRoot: () => Effect.succeed("/home/me/infra") },
+        })
+        expect(info.absolutePath).toBe("/home/me/infra")
+      })
+
+      it("needs all of HEAD, objects and refs to call a directory bare", async () => {
+        const dirs = ["/home/me/infra", "/home/me/infra/objects", "/home/me/infra/.git"]
+        const info = await inspect("/home/me/infra", {
+          dirs,
+          files: { "/home/me/infra/HEAD": "ref: refs/heads/main\n" },
+          commands: [gitVersion("git version 2.34.1"), lsFiles(["main.tf"])],
+          git: { getRepoRoot: () => Effect.succeed("/home/me/infra") },
+        })
+        expect(info.absolutePath).toBe("/home/me/infra")
+      })
+    })
+
+    it("refuses a git too old to take config from the environment", async () => {
+      const { stderr, calls } = await repoRootCalls("git version 2.30.2")
+      expect(stderr).toContain("Found Git 2.30.2")
+      expect(calls).toBe(0)
+    })
+
+    it("refuses a git whose version it can't read", async () => {
+      const { stderr, calls } = await repoRootCalls("git: unexpected output")
+      expect(stderr).toBe(
+        "Could not read the Git version. Using a local checkout needs Git 2.31 or later.",
+      )
+      expect(calls).toBe(0)
+    })
+
+    it.each([
+      ["git version 2.38.0"],
+      ["git version 2.39.5 (Apple Git-154)"],
+      ["git version 2.47.0.windows.1"],
+    ])("accepts %s", async (version) => {
+      const info = await inspect("/home/me/infra", {
+        dirs: ["/home/me/infra"],
+        commands: [gitVersion(version), lsFiles(["main.tf"])],
+        git: { getRepoRoot: () => Effect.succeed("/home/me/infra") },
+      })
+      expect(info.absolutePath).toBe("/home/me/infra")
+    })
   })
 
   it("fails when the directory does not exist", async () => {

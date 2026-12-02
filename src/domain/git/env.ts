@@ -1,5 +1,47 @@
 import { Effect } from "effect"
 import { ProcessSpawner, collectOutput } from "../../services/ProcessSpawner.ts"
+import { withGitConfig } from "./url.ts"
+
+/**
+ * Config every git Runbooks spawns runs with, whatever the repository's own
+ * config says. A repository's config comes with the directory: a checkout a
+ * runbook points a <GitClone> block at, or a directory inside a clone, was
+ * not written by the user, and git runs the commands some of its settings
+ * name. Passed as command-scope config (withGitConfig), which outranks the
+ * repository's.
+ *
+ *  - `core.fsmonitor=false`: the setting can name a command, which
+ *    `git status`, `git ls-files` and `git diff` run to ask which files
+ *    changed. Runbooks runs those to look at a directory before the user has
+ *    chosen it.
+ *  - `safe.bareRepository=explicit`: git otherwise treats any directory with
+ *    `HEAD`, `objects/` and `refs/` in it as a repository, so a clone can
+ *    carry one, config included, as ordinary committed files. A `.git`
+ *    directory, a linked worktree and a submodule still work.
+ *
+ * An older git ignores some or all of this without a word, so code that points
+ * git at a directory the user has not chosen yet checks the version first
+ * (inspectLocalRepo), and does the bare-repository check itself on a git that
+ * ignores `safe.bareRepository`.
+ */
+const UNTRUSTED_REPO_CONFIG = [
+  ["core.fsmonitor", "false"],
+  ["safe.bareRepository", "explicit"],
+] as const
+
+/**
+ * The oldest git that takes command-scope config from the environment
+ * (GIT_CONFIG_COUNT), so it honours `core.fsmonitor=false`. A git older than
+ * this can't be pointed at an untrusted directory at all.
+ */
+export const MIN_UNTRUSTED_REPO_GIT_VERSION = "2.31"
+
+/**
+ * The oldest git that honours `safe.bareRepository`. For a git between
+ * MIN_UNTRUSTED_REPO_GIT_VERSION and this one, inspectLocalRepo does git's
+ * bare-repository discovery check itself before running git in the directory.
+ */
+export const SAFE_BARE_REPOSITORY_GIT_VERSION = "2.38"
 
 /** ssh options that make it fail instead of prompting (see gitSpawnEnv). */
 const SSH_BATCH_OPTIONS = "-o BatchMode=yes -o StrictHostKeyChecking=yes"
@@ -85,6 +127,9 @@ const withBatchMode = (command: string) => {
  * GIT_TERMINAL_PROMPT=0 makes git itself fail instead of prompting for
  * credentials on the terminal (the HTTPS equivalent of the SSH hang).
  *
+ * It also sets UNTRUSTED_REPO_CONFIG, so no git spawned here runs a command
+ * that a repository's own config names.
+ *
  * process.env is spread first so PATH, HOME, and SSH_AUTH_SOCK (the ssh-agent
  * socket) are preserved — passing an explicit env to spawn() replaces the
  * inherited one wholesale, so omitting these would break git and ssh entirely.
@@ -95,7 +140,7 @@ export const gitSpawnEnv = (sshCommand?: string): Record<string, string | undefi
   const command = GIT_SSH_COMMAND || sshCommand || (GIT_SSH ? gitSshCommand(GIT_SSH) : "ssh")
   if (command) env.GIT_SSH_COMMAND = withBatchMode(command)
   else delete env.GIT_SSH_COMMAND
-  return env
+  return withGitConfig(env, UNTRUSTED_REPO_CONFIG)
 }
 
 /** How long resolveSshCommand waits on `git config` before giving up. */

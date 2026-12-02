@@ -2,6 +2,12 @@ import { CheckCircle, XCircle, Loader2, KeyRound } from "lucide-react"
 import type { GitAuthMethod, GitAuthStatus } from "./types"
 import type { ProviderConfig } from "./providers"
 import { makeStatusStyles } from "../_shared/lib/statusStyles"
+import { useTemplateDependencies } from "../_shared/hooks/useTemplateDependencies"
+import {
+  extractTemplateDependenciesFromString,
+  requireAllOutputs,
+} from "@/lib/extractTemplateDependencies"
+import { resolveTemplateReferences } from "@/lib/templateUtils"
 
 /**
  * Normalize a user-entered GitLab instance URL (or bare host) into a clean
@@ -66,4 +72,16 @@ export function resolveDefaultAuthMethod(
     return defaultTab as GitAuthMethod
   }
   return provider.supportsOAuth ? "oauth" : "pat"
+}
+
+export function useResolvedProvider(authoredProvider: string, inputsId?: string | string[]) {
+  const dependencies = requireAllOutputs(extractTemplateDependenciesFromString(authoredProvider))
+  const { inputs, outputs, unmetInputDeps, unmetOutputDeps, hasAllDependencies } =
+    useTemplateDependencies(dependencies, inputsId)
+  return {
+    provider: resolveTemplateReferences(authoredProvider, { inputs, outputs }),
+    isResolved: hasAllDependencies,
+    unmetInputDeps,
+    unmetOutputDeps,
+  }
 }
