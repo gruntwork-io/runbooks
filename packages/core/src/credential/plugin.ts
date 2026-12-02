@@ -590,12 +590,13 @@ export const openPluginProvider = (
           }),
         ),
 
-      targets: (level, parent) =>
+      targets: (level, parent, typed) =>
         withSession((session) =>
           Effect.gen(function* () {
             const result = yield* session.call(Targets, {
               level,
               ...Option.match(parent, { onNone: () => ({}), onSome: (id) => ({ parent: id }) }),
+              ...Option.match(typed, { onNone: () => ({}), onSome: (text) => ({ typed: text }) }),
             })
             yield* noSecretIn("a target", result.targets)
             return result.targets.map(({ id, name: label }): Target => ({ id, name: label }))
