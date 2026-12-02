@@ -43,6 +43,7 @@ import { Option, Schema } from "effect"
 import { createElement, Fragment, type Key, type ReactNode } from "react"
 import { assetUrl, type DocumentView, MarkdownPart } from "@runbooks/core/protocol"
 import { BlockFrame } from "./frame.tsx"
+import { useInstructionMode, useShownViews } from "./following.ts"
 
 type TreeNode = DocumentView["tree"]
 
@@ -316,16 +317,18 @@ function definitionsIn(tree: TreeNode): Walk["definitions"] {
  * The blocks the walk draws a frame for in `tree`, in document order: each
  * block that is not inside a misconfigured one, whose children it draws
  * none of, unless it is a display block, which shows its markdown under
- * its errors.
+ * its errors. With `hidden`, none it says is hidden, nor any inside one.
  */
 export function framedBlocksIn(
   tree: TreeNode,
   blocks: DocumentView["blocks"],
+  hidden: (index: number) => boolean = () => false,
 ): ReadonlyArray<DocumentView["blocks"][number]> {
   const found: Array<DocumentView["blocks"][number]> = []
   const visit = (node: TreeNode) => {
     const part = read(node)
     if (part.type === "block") {
+      if (hidden(part.index)) return
       const block = blocks[part.index]
       if (block !== undefined) found.push(block)
       if (block?._tag === "Misconfigured" && block.class !== "display") return
@@ -336,9 +339,31 @@ export function framedBlocksIn(
   return found
 }
 
-/** The ids of the blocks the walk draws a frame for (`framedBlocksIn`). */
-export function framedIn(tree: TreeNode, blocks: DocumentView["blocks"]): ReadonlySet<string> {
-  return new Set(framedBlocksIn(tree, blocks).flatMap((block) => block.id ?? []))
+/** The ids of the blocks the walk draws a frame for (`framedBlocksIn`), but those `hidden` says are hidden. */
+export function framedIn(
+  tree: TreeNode,
+  blocks: DocumentView["blocks"],
+  hidden?: (index: number) => boolean,
+): ReadonlySet<string> {
+  return new Set(framedBlocksIn(tree, blocks, hidden).flatMap((block) => block.id ?? []))
+}
+
+/**
+ * The ids of the blocks `document` draws a frame for that the window
+ * shows, which a link to a block goes to (`BlockLink`'s `onPage`): none
+ * the engine hides (`ShownView.hidden`), nor any inside one, as the frame
+ * hides them, but in instruction mode, which shows each block.
+ */
+export function useShownFrames(
+  document: Pick<DocumentView, "tree" | "blocks">,
+): ReadonlySet<string> {
+  const shownViews = useShownViews()
+  const instructionMode = useInstructionMode()
+  return framedIn(
+    document.tree,
+    document.blocks,
+    (index) => !instructionMode && shownViews?.get(index)?.hidden === true,
+  )
 }
 
 /**
@@ -358,20 +383,7 @@ function frameKeysOf(blocks: DocumentView["blocks"]): Walk["frameKeys"] {
   return keys
 }
 
-/**
- * A runbook's markdown: `document.tree`, each block in its frame. With
- * `page`, each block at the top of the tree is drawn as `page` draws it,
- * given its place, its frame and its frame's key: the window's pages
- * (`pages.tsx`). With `sections`, each heading it names has that element
- * id: the runbook's sections (`palette/sections.ts`).
- */
-export function Markdown({
-  document,
-  runbook,
-  session,
-  page,
-  sections = new Map(),
-}: {
+interface MarkdownProps {
   readonly document: Pick<DocumentView, "tree" | "blocks">
   /** The runbook file. */
   readonly runbook: string
@@ -379,13 +391,34 @@ export function Markdown({
   readonly session: string
   readonly page?: ((index: number, frame: ReactNode, key: Key) => ReactNode) | undefined
   readonly sections?: ReadonlyMap<TreeNode, string>
-}) {
+}
+
+/**
+ * A runbook's markdown: `document.tree`, each block in its frame. With
+ * `page`, each block at the top of the tree is drawn as `page` draws it,
+ * given its place, its frame and its frame's key: the window's pages
+ * (`pages.tsx`). With `sections`, each heading it names has that element
+ * id: the runbook's sections (`palette/sections.ts`).
+ */
+export function Markdown(props: MarkdownProps) {
+  return drawMarkdown({ ...props, framed: useShownFrames(props.document) })
+}
+
+/** What `Markdown` draws, a link to a block going to it when `framed` has its id (`useShownFrames`). */
+export function drawMarkdown({
+  document,
+  runbook,
+  session,
+  page,
+  sections = new Map(),
+  framed,
+}: MarkdownProps & { readonly framed: ReadonlySet<string> }) {
   const walk: Walk = {
     blocks: document.blocks,
     definitions: definitionsIn(document.tree),
     runbook,
     session,
-    framed: framedIn(document.tree, document.blocks),
+    framed,
     frameKeys: frameKeysOf(document.blocks),
     inline: false,
     sections,

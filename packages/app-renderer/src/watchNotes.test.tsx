@@ -59,10 +59,17 @@ const UNWATCHED =
 
 /** The page, the window following a session as `shown` says, as JSON the engine sends. */
 const page = (
-  shown: { readonly held?: unknown; readonly unwatched?: unknown; readonly ended?: string } = {},
+  shown: {
+    readonly held?: unknown
+    readonly unwatched?: unknown
+    readonly ended?: string
+    /** Whether the engine hides `deploy` (`ShownView.hidden`). */
+    readonly deployHidden?: boolean
+  } = {},
 ) => {
   const live: Live = {
     blocks: new Map(),
+    ...(shown.deployHidden === true ? { shown: new Map([[0, { index: 0, hidden: true }]]) } : {}),
     ...(shown.held === undefined ? {} : { reloadHeld: decodeHeld(shown.held) }),
     ...(shown.unwatched === undefined ? {} : { unwatched: decodeUnwatched(shown.unwatched) }),
     ...(shown.ended === undefined ? {} : { ended: shown.ended }),
@@ -107,6 +114,14 @@ describe("what the page says of the runbook on disk", () => {
     expect(shown).toContain('<a href="#runbook-block-deploy" class="block-link">deploy</a>')
     // A block the page draws no frame for is its id, as a block's waits show one.
     expect(shown).toContain('<code class="block-link">gone</code>')
+  })
+
+  it("names a block the engine hides as its id, and links it once it shows", () => {
+    const held = { _tag: "Running", blocks: ["deploy"] }
+    expect(page({ held, deployHidden: true })).toContain('<code class="block-link">deploy</code>')
+    expect(page({ held, deployHidden: false })).toContain(
+      '<a href="#runbook-block-deploy" class="block-link">deploy</a>',
+    )
   })
 
   it("says the saved runbook has errors, each with its file and line, as the window shows a block's", () => {

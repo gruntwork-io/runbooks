@@ -25,6 +25,7 @@ const { userEvent } = await import("@testing-library/user-event")
 const { FollowingContext } = await import("./following.ts")
 const { ViewsContext } = await import("./frame.tsx")
 const { Runbook } = await import("./runbook.tsx")
+const { BlockLink } = await import("./blockLink.tsx")
 afterEach(cleanup)
 
 type TreeNode = DocumentView["tree"]
@@ -449,21 +450,43 @@ describe("a runbook's pages", () => {
     }
   })
 
-  it("shows the page a fragment link goes to, then scrolls to its target", async () => {
+  it("shows the page a fragment link goes to, then scrolls to its target, and leaves focus on the link", async () => {
     const user = userEvent.setup()
     page()
-    const asked = await scrolls(() => user.click(screen.getByRole("link", { name: "To third" })))
+    const link = screen.getByRole("link", { name: "To third" })
+    const asked = await scrolls(() => user.click(link))
     expect(position()).toBe("Part 3 of 3 · Three")
     expect(asked).toEqual([["runbook-block-third", { behavior: "smooth", block: "start" }]])
+    expect(globalThis.document.activeElement).toBe(link)
   })
 
-  it("shows the page a link to a block's frame goes to, then scrolls the frame to the middle and focuses it", async () => {
+  it("shows the page a link to a block's frame goes to, then scrolls the frame to the middle, and leaves focus on the link", async () => {
     const user = userEvent.setup()
     const waiting = {
       status: { _tag: "Blocked", by: [{ _tag: "WaitingFor", block: "fourth", capability: "run" }] },
     }
     page(THREE, new Map([...IDLE, ["first", viewOf("first", waiting)]]))
-    const asked = await scrolls(() => user.click(screen.getByRole("link", { name: "fourth" })))
+    const link = screen.getByRole("link", { name: "fourth" })
+    const asked = await scrolls(() => user.click(link))
+    expect(position()).toBe("Part 3 of 3 · Three")
+    expect(asked).toEqual([["runbook-block-fourth", { behavior: "smooth", block: "center" }]])
+    expect(globalThis.document.activeElement).toBe(link)
+  })
+
+  it("shows the page a link that focuses its block goes to, as a waiting chip's does, then scrolls the frame to the middle and focuses it", async () => {
+    const user = userEvent.setup()
+    // A task's own view that draws a link that focuses the block it names.
+    const Chip: View<Schema.Json, Schema.Json> = ({ props }) =>
+      (props as { readonly chip?: boolean }).chip === true ? (
+        <BlockLink block="fourth" onPage={new Set(["fourth"])} focus label="Waits for fourth" />
+      ) : null
+    const blocks = BLOCKS.map((block) =>
+      block.index === 1 ? { ...block, props: { chip: true } } : block,
+    )
+    page(documentOf(THREE_CHILDREN, blocks), IDLE, new Map(), { Example: Chip })
+    const asked = await scrolls(() =>
+      user.click(screen.getByRole("link", { name: "Waits for fourth" })),
+    )
     expect(position()).toBe("Part 3 of 3 · Three")
     expect(asked).toEqual([["runbook-block-fourth", { behavior: "smooth", block: "center" }]])
     expect(globalThis.document.activeElement?.id).toBe("runbook-block-fourth")

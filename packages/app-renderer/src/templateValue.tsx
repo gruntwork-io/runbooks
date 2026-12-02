@@ -191,6 +191,7 @@ function PartChip({
       <BlockLink
         block={part.state.block}
         onPage={onPage}
+        focus
         className={onPage.has(part.state.block) ? `${chip} ${PRESSED}` : chip}
         title={`${part.label}: ${description} Click to go to it.`}
         label={`${part.label}: ${description}`}

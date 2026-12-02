@@ -17,7 +17,7 @@
 import type { DocumentView, ReloadHeld } from "@runbooks/core/protocol"
 import { BlockLink } from "./blockLink.tsx"
 import { useEnded, useReloadHeld, useUnwatched } from "./following.ts"
-import { framedIn } from "./markdown.tsx"
+import { useShownFrames } from "./markdown.tsx"
 import { place } from "./place.ts"
 
 export function WatchNotes({
@@ -54,9 +54,9 @@ function Held({
   readonly document: DocumentView
   readonly runbook: string
 }) {
+  const onPage = useShownFrames(document)
   switch (held._tag) {
     case "Running": {
-      const onPage = framedIn(document.tree, document.blocks)
       return (
         <>
           <p>This runbook changed on disk. It reloads once these blocks stop running:</p>
