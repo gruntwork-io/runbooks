@@ -476,13 +476,18 @@ describe("GitHubHttpClient listRepos owner resolution", () => {
 })
 
 describe("GitHubHttpClient pull requests", () => {
-  // Review of #1716: a rate limit's 403 is not the token's fault.
+  // Review of #1716: a rate limit's 403 is not the token's fault. Review
+  // of #1727: an empty retry-after still counts, its name being the
+  // forge's word (rl6), and one point left is no rate limit (rl9).
   it("says a refusal is a rate limit for a 429, and for a 403 with GitHub's rate-limit headers, and not for a plain 403", async () => {
     const answers: ReadonlyArray<readonly [number, Record<string, string>]> = [
       [429, {}],
       [403, { "x-ratelimit-remaining": "0", "x-ratelimit-reset": "1767225600" }],
       [403, { "retry-after": "60" }],
+      [403, { "retry-after": "" }],
+      [403, { "x-ratelimit-remaining": " 0 " }],
       [403, { "x-ratelimit-remaining": "4999" }],
+      [403, { "x-ratelimit-remaining": "1" }],
       [403, {}],
       [401, { "x-ratelimit-remaining": "0" }],
     ]
@@ -508,6 +513,9 @@ describe("GitHubHttpClient pull requests", () => {
       [429, true],
       [403, true],
       [403, true],
+      [403, true],
+      [403, true],
+      [403, undefined],
       [403, undefined],
       [403, undefined],
       [401, undefined],

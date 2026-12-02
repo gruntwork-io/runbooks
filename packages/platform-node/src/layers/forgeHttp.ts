@@ -65,12 +65,16 @@ export interface ForgeErrorFields {
  * which GitHub and GitLab both give, or a 403 with GitHub's rate-limit
  * headers, `x-ratelimit-remaining: 0` (its primary limit) or a
  * `retry-after` (its secondary one). A 403 without them is the token's.
+ *
+ * A `retry-after` counts whatever its value, an empty one too: its name
+ * says the request may be tried again, its value only when. Any other
+ * `remaining` than 0, such as 1, leaves a point to spend: the 403 is the
+ * token's. Headers come trimmed (fetch's own rule), so " 0 " is "0".
  */
 const rateLimited = (answer: ForgeAnswer): boolean =>
   answer.status === 429 ||
   (answer.status === 403 &&
-    (answer.headers.get("x-ratelimit-remaining")?.trim() === "0" ||
-      answer.headers.has("retry-after")))
+    (answer.headers.get("x-ratelimit-remaining") === "0" || answer.headers.has("retry-after")))
 
 /** An answer, its body read whole. */
 export interface ForgeAnswer {
