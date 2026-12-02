@@ -10,9 +10,11 @@
  * An agent's run of a task with a next run names its version
  * (`Approval.nextRunVersion`), and the request draws that next run
  * (`nextRun.tsx`), in place of the body above Run, so the person approves
- * what they read. While the window shows another, Approve is off and the
- * request says why: the engine withdraws a request whose next run changed,
- * and the agent can ask again (contract decision #2).
+ * what they read. While the window shows another, the request says why
+ * (a status, so a screen reader reads it), and Approve does nothing: it
+ * stays focusable, `aria-disabled` and described by that line, so a
+ * keyboard reaches it and hears why. The engine withdraws a request whose
+ * next run changed, and the agent can ask again (contract decision #2).
  *
  * It shows on a block folded once done too, since nothing else answers it.
  * Instruction mode runs nothing, so there it offers Deny alone and says to
@@ -21,7 +23,7 @@
  * view. An ask that failed says why under them, and turns them on again.
  */
 import { Effect } from "effect"
-import { type ReactNode, useContext, useState } from "react"
+import { type ReactNode, useContext, useId, useState } from "react"
 import type { Approval, BlockView } from "@runbooks/core/protocol"
 import { Button } from "@runbooks/ui/button"
 import { FollowingContext, useInstructionMode } from "./following.ts"
@@ -60,6 +62,7 @@ export function ApprovalRequest({
   const off = answering !== "open"
   // A run of a next run this window doesn't show can't be approved here.
   const changed = approval.nextRunVersion !== undefined && nextRun === null
+  const changedId = useId()
   return (
     <section className="block-approval" aria-label="An agent's request">
       <p>
@@ -73,7 +76,7 @@ export function ApprovalRequest({
         </p>
       ) : null}
       {approval.nextRunVersion === undefined ? null : changed ? (
-        <p>
+        <p id={changedId} role="status">
           What it would run changed since the agent asked, so it can't be approved. The request
           goes, and the agent can ask again.
         </p>
@@ -84,7 +87,15 @@ export function ApprovalRequest({
         {instructionMode ? (
           <p>Turn off instruction mode to approve it.</p>
         ) : (
-          <Button type="button" size="sm" disabled={off || changed} onClick={() => answer(true)}>
+          <Button
+            type="button"
+            size="sm"
+            className="aria-disabled:cursor-not-allowed aria-disabled:opacity-50"
+            disabled={off}
+            aria-disabled={changed ? true : undefined}
+            aria-describedby={changed ? changedId : undefined}
+            onClick={() => (changed ? undefined : answer(true))}
+          >
             Approve
           </Button>
         )}

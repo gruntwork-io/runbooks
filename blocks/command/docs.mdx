@@ -624,7 +624,7 @@ Above its **Run** button, the block shows what a run started now would run:
 
 The view follows the forms the block reads. Until a form's first **Submit**, a run gets the form's starting values, and the view shows those. After it, a value you type shows at once.
 
-**Run** runs what the view shows. If the script or a value it reads changes between what you read and your click, as when someone types in a field the block reads or a block it reads from finishes a run, the block doesn't run. It says "It didn't run: its script or a value it reads changed since it was shown. Check them, then run it again." and shows the new run. Click **Run** again to run that.
+**Run** runs what the view shows. If the view is drawn again between what you read and your click, the block doesn't run, even when the run reads the same. That happens when someone types in a form the block reads, the same value too, or when the block, or one it reads an output from, finishes a run, as on a second click after its own run. It says "It didn't run: what it runs was drawn again before your click reached it. Read it, then run it again." and shows the run as it is now. Click **Run** again to run that.
 
 When an [AI agent](/commands/mcp/) asks to run the block, its request in the block shows the run it asks for, and **Approve** runs exactly that. If the run changes before you approve it, the request can't be approved: it goes, and the agent can ask again.
 

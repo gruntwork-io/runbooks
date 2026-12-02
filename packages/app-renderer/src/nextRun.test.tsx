@@ -645,7 +645,7 @@ describe("a Run of the next run its frame drew", () => {
     const user = userEvent.setup()
     const asked: unknown[] = []
     const refused =
-      "It didn't run: its script or a value it reads changed since it was shown. Check them, then run it again."
+      "It didn't run: what it runs was drawn again before your click reached it. Read it, then run it again."
     const with_ = following([view("greet", READY, { actions: ["run"] })], [named("Ada")], {
       act: (_, request) =>
         Effect.sync(() => {
@@ -655,7 +655,8 @@ describe("a Run of the next run its frame drew", () => {
     })
     drawn(with_, GREET)
     await user.click(screen.getByRole("button", { name: "Run" }))
-    expect(frameOf("greet").querySelector(".block-said")?.textContent).toBe(refused)
+    // A status, so a screen reader reads it as it shows.
+    expect(within(frameOf("greet")).getByRole("status").textContent).toBe(refused)
     // The engine renewed it as it refused: the window gets the new next run.
     inReact(() =>
       with_.live.set({ ...with_.live.get(), shown: new Map([[0, named("Bob", OTHER)]]) }),
