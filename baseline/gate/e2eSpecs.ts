@@ -658,14 +658,27 @@ export const E2E_COUNTERPARTS: { readonly [Spec in OldSpec]: Counterpart } = {
         test: GOOGLE_SIGN_IN,
         asserts: "expect(fits).toEqual({ inside: true, within: true })",
       },
+      {
+        file: "e2e/long-paths.spec.ts",
+        test: "stay inside their blocks in a 900px window, identifiers in a table on one line, and the pane never scrolls sideways",
+        asserts: "expect(overflows).toEqual([])",
+      },
+      {
+        file: "e2e/long-paths.spec.ts",
+        test: "stay inside their blocks in a 900px window, identifiers in a table on one line, and the pane never scrolls sideways",
+        asserts:
+          "expect(await code.evaluate((element) => element.getClientRects().length), id).toBe(1)",
+      },
+      {
+        file: "e2e/long-paths.spec.ts",
+        test: "stay inside their blocks in a 900px window, identifiers in a table on one line, and the pane never scrolls sideways",
+        asserts: "expect(pane.scroll).toBe(pane.client)",
+      },
     ],
     uncovered: [
       {
         what: "the command box clear of the block id label (:295): Command draws no command",
         row: ROWS.commandScript,
-      },
-      {
-        left: "at a 900px window (:229), long text in Command and Check descriptions, GitAuth, GitHubAuth and GitLabAuth, GitClone's local checkout and the \"Can't use this directory\" panel, identifiers in tables on one line, and the pane never scrolling sideways",
       },
     ],
   },

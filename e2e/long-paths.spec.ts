@@ -1,0 +1,221 @@
+/**
+ * Long paths and URLs in a 900px window, end to end: each wraps inside its
+ * block instead of pushing it past its border, as the old
+ * electron/e2e/long-paths.spec.ts checked (:229-277). A path or URL is one
+ * long word, and a block that lets that word set its width overflows the
+ * runbook's box, and the pane scrolls sideways.
+ *
+ * A runbook made at test time holds the long words in Command's and Check's
+ * descriptions, in GitAuth's, GitHubAuth's and GitLabAuth's, signed out, in a
+ * GitClone's local checkout of a repository in a long folder, its log and
+ * its outputs, and in the failure of a GitClone whose checkout isn't there.
+ * Each block's boxes and text stay inside it; identifiers in a table stay
+ * whole on one line, the table scrolling; and the pane never scrolls
+ * sideways.
+ *
+ * What differs from the old spec:
+ *
+ * - A local checkout is a folder in the session's working folder
+ *   (baseline/behaviour-changes.ts, localCheckout), so a Command in the
+ *   runbook makes the repository there, as
+ *   blocks/git-clone/testdata/end-to-end does. The old spec made it under a
+ *   temporary folder before the launch.
+ * - The old "Can't use this directory" panel, shown as the runbook opened,
+ *   is here the missing checkout's Failed status after Use This Repo, which
+ *   names the folder and the session's working folder.
+ * - The auth blocks look for no login (`detectCredentials={false}`), so they
+ *   wait signed out wherever the test runs, where the old spec emptied the
+ *   environment of tokens. Nothing contacts GitHub or GitLab.
+ * - AwsAuth, GoogleAuth and Admonition are measured in aws-auth.spec.ts,
+ *   google-auth.spec.ts and admonition.spec.ts. Here an Admonition only
+ *   holds the table.
+ * - The command box clear of the block id label is not here: Command draws
+ *   no command (the index's Follow-ups owed).
+ *
+ * Runs against the build in app-out/: `just app-test-e2e` builds it first.
+ */
+import fs from "node:fs"
+import path from "node:path"
+import { resizeMainWindow } from "../electron/e2e/main-process.ts"
+import { expect, expectCleanRunbook, test, trust } from "./fixtures.ts"
+
+/**
+ * Letters only, and wider than a block at 900px: hyphens, dots, spaces and,
+ * in some line breakers, slashes are break opportunities, and a segment the
+ * browser can't break on its own overflows its block unless the block wraps
+ * inside a word.
+ */
+const SEGMENT = "averyveryverylongdirectorynamewithnobreakopportunities".repeat(3)
+const REPO = `${SEGMENT}/${SEGMENT}/${SEGMENT}`
+const LONG_PATH = `${REPO}/plan.tfplan`
+const LONG_URL = `https://example.com/${SEGMENT}/${SEGMENT}/${SEGMENT}`
+const OWNER = "averyveryverylongorganizationname"
+const REMOTE_URL = `https://github.com/${OWNER}/${SEGMENT}.git`
+/** Identifiers that stay whole inside a table cell. */
+const TABLE_IDENTIFIERS = [
+  "first_really_long_terraform_variable_name_here",
+  "second_really_long_terraform_variable_name_here",
+  "third_really_long_terraform_variable_name_here",
+]
+
+const WINDOW_WIDTH = 900
+
+const RUNBOOK = `# Long paths
+
+<Admonition type="note" title="Admonition with a table">
+
+| First | Second | Third |
+|---|---|---|
+| ${TABLE_IDENTIFIERS.map((id) => `\`${id}\``).join(" | ")} |
+
+</Admonition>
+
+<Command
+  id="make_checkout"
+  title="Make the long checkout"
+  command={\`set -e
+git init -q "${REPO}"
+echo long > "${REPO}/README.md"
+git -C "${REPO}" add README.md
+git -C "${REPO}" -c user.name=Runbooks -c user.email=runbooks@example.com -c commit.gpgsign=false commit -qm "First commit"
+git -C "${REPO}" remote add origin "${REMOTE_URL}"\`}
+/>
+
+<Command id="cmd_described" title="Write the plan" description="Writes \`${LONG_PATH}\` (docs: ${LONG_URL})" command="echo described" />
+
+<Check id="check_described" title="Check the plan" description="Reads \`${LONG_PATH}\` (docs: ${LONG_URL})" command="exit 0" />
+
+<GitAuth id="git_long" title="Git" description="Tokens come from \`${LONG_PATH}\`. See ${LONG_URL}." detectCredentials={false} />
+
+<GitHubAuth id="github_long" title="GitHub" description="Tokens come from \`${LONG_PATH}\`. See ${LONG_URL}." detectCredentials={false} />
+
+<GitLabAuth id="gitlab_long" title="GitLab" description="Tokens come from \`${LONG_PATH}\`. See ${LONG_URL}." detectCredentials={false} />
+
+<GitClone id="local_long" title="Use the long checkout" prefilledRepoDir="${REPO}" />
+
+<GitClone id="missing_long" title="Use a missing checkout" prefilledRepoDir="${REPO}/${SEGMENT}" />
+`
+
+interface Overflow {
+  readonly block: string
+  readonly node: string
+  readonly overBy: number
+}
+
+/**
+ * Every in-flow element and text run inside a block's frame whose right
+ * edge passes the frame's own. What sits in a box that scrolls or clips
+ * inside the frame (a table, a log) is held by that box, which is measured
+ * itself; a box positioned absolutely is out of the flow.
+ */
+function findOverflows(): Overflow[] {
+  const describe = (element: Element): string => {
+    const text = (element.textContent ?? "").trim().replace(/\s+/g, " ").slice(0, 60)
+    return `<${element.tagName.toLowerCase()} class="${element.getAttribute("class") ?? ""}"> ${text}`
+  }
+  const inFlow = (element: Element, frame: Element): boolean => {
+    for (let at: Element | null = element; at && at !== frame; at = at.parentElement) {
+      const style = getComputedStyle(at)
+      if (style.position === "absolute" || style.position === "fixed") return false
+      if (at !== element && style.overflowX !== "visible") return false
+    }
+    return true
+  }
+  const found: Overflow[] = []
+  for (const frame of Array.from(document.querySelectorAll("section.block, section.block-bare"))) {
+    const limit = frame.getBoundingClientRect().right + 1
+    const block = frame.id === "" ? describe(frame) : frame.id
+    for (const element of Array.from(frame.querySelectorAll("*"))) {
+      const box = element.getBoundingClientRect()
+      if (box.width === 0 && box.height === 0) continue
+      if (box.right > limit && inFlow(element, frame))
+        found.push({ block, node: describe(element), overBy: Math.round(box.right - limit) })
+    }
+    // Text can run past the box it sits in without that box growing.
+    const walker = document.createTreeWalker(frame, NodeFilter.SHOW_TEXT)
+    for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+      const parent = node.parentElement
+      if (!parent || !node.textContent?.trim() || !inFlow(parent, frame)) continue
+      if (parent !== frame && getComputedStyle(parent).overflowX !== "visible") continue
+      const range = document.createRange()
+      range.selectNodeContents(node)
+      const box = range.getBoundingClientRect()
+      if (box.width > 0 && box.right > limit)
+        found.push({
+          block,
+          node: `text in ${describe(parent)}`,
+          overBy: Math.round(box.right - limit),
+        })
+    }
+  }
+  return found
+}
+
+test.describe("long paths", () => {
+  test("stay inside their blocks in a 900px window, identifiers in a table on one line, and the pane never scrolls sideways", async ({
+    launch,
+  }, testInfo) => {
+    const runbookDir = testInfo.outputPath("long-paths")
+    fs.mkdirSync(runbookDir, { recursive: true })
+    fs.writeFileSync(path.join(runbookDir, "runbook.mdx"), RUNBOOK)
+    const { app, page } = await launch({ args: [runbookDir] })
+    await expectCleanRunbook(page)
+    await resizeMainWindow(app, WINDOW_WIDTH, 900)
+    // The viewport, which the layout uses (resizeMainWindow).
+    await expect.poll(() => page.evaluate(() => window.innerWidth)).toBe(WINDOW_WIDTH)
+    await trust(page)
+    const blockOf = (id: string) => page.locator(`#runbook-block-${id}`)
+
+    const make = blockOf("make_checkout")
+    await make.getByRole("button", { name: "Run", exact: true }).click()
+    await expect(make).toHaveAttribute("data-status", "Done")
+    await expect(make).toHaveAttribute("data-outcome", "success")
+
+    // The local checkout: its log names the remote, its outputs the long folder.
+    const local = blockOf("local_long")
+    await local.getByRole("button", { name: "Use This Repo", exact: true }).click()
+    await expect(local).toHaveAttribute("data-status", "Done")
+    await expect(local).toHaveAttribute("data-outcome", "success")
+    await expect(local.getByLabel("Log")).toContainText(`from ${REMOTE_URL}.`)
+    await expect(local.getByLabel("Outputs").locator("dd")).toHaveText([
+      new RegExp(`/${SEGMENT}$`),
+      OWNER,
+      SEGMENT,
+      "",
+      "",
+    ])
+
+    // A checkout that isn't there: the failure names it and the working folder.
+    const missing = blockOf("missing_long")
+    await missing.getByRole("button", { name: "Use This Repo", exact: true }).click()
+    await expect(missing).toHaveAttribute("data-status", "Failed")
+    await expect(missing.locator(".block-status")).toContainText(
+      `Failed: There is no folder ${REPO}/${SEGMENT} in the session's working folder (`,
+    )
+
+    for (const id of ["cmd_described", "check_described", "git_long", "github_long", "gitlab_long"])
+      await expect(blockOf(id).locator(".block-description")).toContainText(LONG_URL)
+    // Each auth block waits signed out, its sign-in tabs drawn.
+    for (const id of ["git_long", "github_long", "gitlab_long"])
+      await expect(
+        blockOf(id).getByRole("tab", { name: "Personal Access Token", exact: true }),
+      ).toBeVisible()
+
+    const overflows = await page.evaluate(findOverflows)
+    expect(overflows).toEqual([])
+
+    // The table is wider than its block, so it scrolls, and keeps each
+    // identifier whole on one line rather than splitting it.
+    const table = page.locator(".runbook-body table")
+    expect(await table.evaluate((element) => element.scrollWidth > element.clientWidth)).toBe(true)
+    for (const id of TABLE_IDENTIFIERS) {
+      const code = table.locator("td code", { hasText: id })
+      expect(await code.evaluate((element) => element.getClientRects().length), id).toBe(1)
+    }
+
+    const pane = await page
+      .getByRole("main")
+      .evaluate((element) => ({ scroll: element.scrollWidth, client: element.clientWidth }))
+    expect(pane.scroll).toBe(pane.client)
+  })
+})
