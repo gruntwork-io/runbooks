@@ -2,11 +2,11 @@
  * A link to a block's frame, as the old app's `BlockLink` is: the frame's
  * element id, a scroll that brings the frame to the middle of the window,
  * and the link itself, which the frame's "Waiting for:" list, the page's
- * notes and a form's waiting chip draw. Following it moves focus to the
- * frame too, as the brief for ruling 2c asks of the waiting chip, so a
- * person at the keyboard goes on from the block the link names; today's
- * scrolls only. A frame on a page of the runbook the window hides
- * (`pages.tsx`) shows its page first.
+ * notes and a form's waiting chip draw. It scrolls only, as today's does;
+ * a form's waiting chip moves focus to the frame too (`focus`), the
+ * rebuild's own choice, so a person at the keyboard goes on from the
+ * block the chip waits for. A frame on a page of the runbook the window
+ * hides (`pages.tsx`) shows its page first.
  */
 import { createContext, type ReactNode, useContext } from "react"
 
@@ -39,25 +39,31 @@ export function scrollToBlock(
 }
 
 /**
- * Focuses a block's frame, which takes focus from a script alone (`tabindex`
- * -1, set the first time), without a scroll of its own: the link's brings
- * it into view.
+ * Focuses a block's frame, without a scroll of its own: the link's brings
+ * it into view. A frame takes focus from a script alone (`tabindex` -1)
+ * until focus leaves it, so a click inside it later focuses nothing it
+ * would not.
  */
 export function focusFrame(frame: HTMLElement) {
-  if (!frame.hasAttribute("tabindex")) frame.tabIndex = -1
+  if (!frame.hasAttribute("tabindex")) {
+    frame.tabIndex = -1
+    frame.addEventListener("blur", () => frame.removeAttribute("tabindex"), { once: true })
+  }
   frame.focus({ preventScroll: true })
 }
 
 /**
- * A block's id: a link that scrolls to its frame and focuses it, or its
- * text when the page draws none. A caller may draw it as its own: what it
- * shows (`children`, the id unless given), its classes (`className`,
+ * A block's id: a link that scrolls to its frame, and focuses it when
+ * `focus` says so, or its text when the page draws no frame for it, or
+ * hides the one it draws (`onPage`). A caller may draw it as its own: what
+ * it shows (`children`, the id unless given), its classes (`className`,
  * `block-link` unless given), what shows on hover (`title`) and its name
  * (`label`, its text unless given).
  */
 export function BlockLink({
   block,
   onPage,
+  focus = false,
   children,
   className = "block-link",
   title,
@@ -65,6 +71,7 @@ export function BlockLink({
 }: {
   readonly block: string
   readonly onPage: ReadonlySet<string>
+  readonly focus?: boolean
   readonly children?: ReactNode
   readonly className?: string
   readonly title?: string
@@ -85,11 +92,11 @@ export function BlockLink({
       aria-label={label}
       onClick={(event) => {
         event.preventDefault()
-        if (pages.show(frameId(block), "center", true)) return
+        if (pages.show(frameId(block), "center", focus)) return
         const document = event.currentTarget.ownerDocument
         scrollToBlock(document, block)
         const frame = document.getElementById(frameId(block))
-        if (frame !== null) focusFrame(frame)
+        if (focus && frame !== null) focusFrame(frame)
       }}
     >
       {children ?? block}

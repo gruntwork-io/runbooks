@@ -123,7 +123,7 @@ Each setting in the YAML is checked when Runbooks opens the runbook. A malformed
 
 Two settings are read leniently, and are not errors: a `type` Runbooks doesn't know, or none, is `string`, and a type in another case is read in lowercase (`Enum` is `enum`); a validation Runbooks doesn't know is never checked. A config with no `variables` is a form with no fields.
 
-A [default that uses other values](#defaults-that-use-other-values) is a configuration error, naming the variable and the character it goes wrong at, when it can never render: it holds a `{{` without its `}}`, an `if`, `range` or `with` without its `end`, an `end` or `else` outside one, uses itself, or uses a variable whose `x-show-when` depends on it.
+A [default that uses other values](#defaults-that-use-other-values) is a configuration error, naming the variable and the character it goes wrong at, when it can never render: it holds an `if`, `range` or `with` without its `end`, an `end` or `else` outside one, or a `{{` without its `}}` beside a whole `{{ }}`, uses itself, or uses a variable whose `x-show-when` depends on it. So is one with more than 256 parts, naming how many, and one that uses an output of a block id no block in the runbook has, naming the id. A string with a `{{` but no whole `{{ }}`, such as `x{{ .B`, uses nothing: the default is that text.
 
 ## Defaults that use other values
 
@@ -164,7 +164,9 @@ A default may use:
 - `if`, `else if`, `else` and `end`, on a value, or comparing two with `eq` or `ne`.
 - The rest of Go's templates, with Boilerplate's functions, such as `{{ .Name | upper }}` or `{{ printf "%s-%s" .ProjectName .Environment }}`. Runbooks renders them as Boilerplate does, with no shell, environment or files: `shell` gives `replace-me`, and `env` gives its default, or fails without one.
 
-Each item of a `list` default may use them, and each key and value of a `map` default. An `if`, `range` or `with` without its `end`, a `{{` without its `}}`, a default that uses itself, directly or through other defaults, or one that uses a variable whose `x-show-when` depends on the default, is a configuration error. A function that fails as the form reads it, such as `{{ index .Regions 5 }}` past a list's end, is the field's error, until a value it uses changes.
+Each item of a `list` default may use them, and each key and value of a `map` default. An `if`, `range` or `with` without its `end`, a `{{` without its `}}` beside a whole `{{ }}`, a default that uses itself, directly or through other defaults, or one that uses a variable whose `x-show-when` depends on the default, is a configuration error. A default that doesn't render as the form reads it, such as `{{ index .Regions 5 }}` past a list's end, stays as written, with no error, as in earlier versions, until a value it uses changes.
+
+Runbooks renders a form's defaults and typed values from the moment it opens the runbook, before you trust it, so it bounds them. A form's templates get 2 seconds of rendering between them, which they get again each time a value or an output changes, and the renderer up to 1 GiB of memory. A part that runs past either stays as written.
 
 While a field holds its default as written, every block that reads the form gets what the default comes to at that moment: a Command's or Check's script, a Template's files, another field's default, and a prop that reads it through `{{ .inputs.X }}`. When a value it uses changes, so does what it gives. It reads a variable as the blocks that read the variable's form get it: one its `x-show-when` hides gives its default, and one of its own form with an error gives nothing, since the blocks that read the form wait for that error anyway. Once someone enters another value, the field holds that. Entering the default as written, or clicking **Reset**, links it again. What a default comes to is text, which a field of another type reads as its type: `8080` for an `int`, `true` for a `bool`, JSON for a `list` or a `map`.
 
@@ -172,15 +174,19 @@ A default that uses an output waits for that output's block, and so does one tha
 
 While a default uses a variable no field has, a variable of another form that has an error, a key its map doesn't hold, or an output its block finished without, or would come to more than 1,048,576 characters, a list's items or a map's keys and values together, the field shows an error, and the blocks that read the form wait. A default that uses a sensitive value is sensitive too: the blocks that read it get the value, and nothing shows it.
 
+A typed value holds at most 256 parts. What you enter in a form, its values and the values typed in place of parts together, holds at most 1,048,576 characters as JSON. An entry past either is refused, saying which, and nothing it sent is entered.
+
 While a field holds its default as written, the form shows its text with a chip for each value it uses, as earlier versions did:
 
 - A grey chip shows the value it uses, after a link icon, and follows it as it changes. A string that uses a function or a condition is one chip, showing what it comes to and named for what it's based on, such as **Based on Environment**.
-- A yellow chip names the output it waits for, as `create_account.account_id`. It links to that output's block: click it, or press Enter on it, and the window scrolls to the block and moves the focus there.
-- Click a grey chip, or the pencil beside a yellow one, to type a value in its place, for that part alone: press Enter, or click away, to use it, and Escape to drop it. Each part that uses the same value gets it, and the rest stays linked. It shows blue, with a reset icon beside it that links the part again.
+- A yellow chip names the output it waits for, as `create_account.account_id`. It links to that output's block: click it, or press Enter on it, and the window scrolls to the block and moves the focus there. While the block is hidden, by a `<ShowWhen>` or its `showWhenBlock`, the chip names it without a link.
+- A red chip can't come to a value, such as an output its block finished without: the field's error says why.
+- A chip whose value is empty shows *(empty)*.
+- Click a grey chip, or the pencil beside a yellow one, to type a value in its place, for that part alone: press Enter, or click away, to use it, and Escape to drop it. Each part that uses the same value gets it, and the rest stays linked. It shows blue, with a pencil, and a reset icon beside it that links the part again.
 - Click **Clear linked value**, the X at the right, to empty the field and type a value of your own: the field takes the focus. **Reset**, beside the field's name, links the whole of it again.
 - Hover over the value to see the default as written.
 
-A chip for a sensitive value shows the value's name, and its box starts empty and hides what you type. A sensitive field shows no chips. A [resumed session](/commands/sessions/#resuming-a-session) brings back the values you typed in place of chips.
+A chip for a sensitive value shows the value's name, and its box starts empty and hides what you type. So does a yellow chip's box: until its block runs, the output it waits for may be a secret, so a value you type in its place is hidden. Once the block has run and the output isn't a secret, the value shows. A sensitive field shows no chips. A [resumed session](/commands/sessions/#resuming-a-session) brings back the values you typed in place of chips.
 
 An agent gets the default as written, with whether it uses other values (`linkedDefault`), what it comes to (`resolvedValue`), what it waits for (`unresolved`) and each part (`parts`), and `set_inputs` enters a value in place of a part by its `key`.
 
@@ -188,7 +194,9 @@ An agent gets the default as written, with whether it uses other values (`linked
 
 A value typed in a field with `{{ }}` in it renders as a template, as a default does, with the same values, outputs and functions, and every block that reads the form gets what it comes to. Once you leave a text field's box, the form shows it as chips, as a default's; another field keeps its control. A `list`'s items and a `map`'s keys and values each render on their own.
 
-A value that can't render stays as typed, with no error, so text meant for another tool reaches it as written: a Helm value such as `{{ .Values.image.tag }}`, a GitHub Actions expression such as `${{ secrets.TOKEN }}`, or `{{ env "HOME" }}`, which has no environment to read. So does one that comes to text still holding `{{ }}`. One that uses an output waits for its block, as a default does. A sensitive field's value is never rendered: what you type is the value.
+A value that can't render stays as typed, with no error, so text meant for another tool reaches it as written: a Helm value such as `{{ .Values.image.tag }}`, a GitHub Actions expression such as `${{ secrets.TOKEN }}`, or `{{ env "HOME" }}`, which has no environment to read. So does one that comes to text still holding `{{ }}`, and one that uses a field with an error. One that uses an output waits for its block, as a default does. A sensitive field's value is never rendered: what you type is the value.
+
+A typed value that uses itself, or a field whose default uses it, can't come to a value: it is the field's error, and each default that uses it shows an error too.
 
 ### Options from a block's output
 
@@ -428,7 +436,9 @@ Verify the repository was created:
 ## What's different from earlier versions
 
 - **Every reader gets what a default comes to.** Earlier versions filled a default that uses other values only for a Template's files and a Command's or Check's script. Other props, such as GitClone's `prefilledUrl`, got the `{{ }}` as written.
-- **A default that can never render is a configuration error**: a `{{` without its `}}`, an `if` without its `end`, or one that uses itself. Earlier versions used the default as written.
+- **A default that can never render is a configuration error**: an `if` without its `end`, a `{{` without its `}}` beside a whole `{{ }}`, or one that uses itself. Earlier versions used the default as written. One that doesn't render as the form reads it still stays as written.
+- **A typed value that uses a field whose default uses it back is an error**, and so is each default that uses it. Earlier versions left the value as typed, with no error.
+- **A form's templates render within 2 seconds between them, and 1 GiB of memory**, before and after you trust the runbook. A value holds at most 256 parts, and what you enter in a form at most 1,048,576 characters. Earlier versions set no bound.
 - **A yellow chip links to the block it waits for.** Type a value in its place with the pencil beside it. Earlier versions typed a value when you clicked it.
 - **A value typed with `{{ }}` that uses an output waits for its block**, as a default does. Earlier versions gave the blocks that read it the `{{ }}` as written until the block had run.
 - **A sensitive field's typed value is never rendered**, and a sensitive field shows no chips. Earlier versions rendered it, and showed one chip naming the values its default uses.

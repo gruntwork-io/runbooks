@@ -6,20 +6,28 @@
  * right that clears the field for a value of the person's own. The
  * template as written shows on hover, as today's does.
  *
- * A chip is today's: a link icon and mono text, grey while the part comes
- * to a value, which it shows; yellow, naming the `block.output` it reads,
- * while that block has not run; red while it can't come to one. Clicking
- * it types over that part alone, in a box in its place, which keeps what
- * is typed on Enter or on leaving it and drops it on Escape. A part with a
- * value entered in its place stays that box, blue, with a reset icon that
- * links the part again. Each part of the field that reads the same shows
- * the one value entered for them (`ValuePart.key`).
+ * A chip is today's: mono text, grey with a link icon while the part comes
+ * to a value, which it shows ("(empty)", in italics, for an empty one);
+ * yellow, naming the `block.output` it reads, while that block has not
+ * run; red while it can't come to one; blue with a pencil once a value is
+ * entered in its place. A part that reads a secret shows its label, never
+ * its value, and a box for it is a password box that starts empty.
+ * Clicking a chip types over that part alone, in a box in its place, which
+ * keeps what is typed on Enter or on leaving it and drops it on Escape. A
+ * part with a value entered in its place stays that box, blue, with a
+ * reset icon that links the part again; a locked field's is the blue chip.
+ * Each part of the field that reads the same shows the one value entered
+ * for them (`ValuePart.key`). A part the engine is still working out
+ * (`Rendering`) is grey with its label, busy (`aria-busy`), as no part of
+ * today's is: its render ends within a preview's 2 seconds.
  *
- * A waiting chip is a link to the block it waits for, as ruling 2c asks
- * (2026-12-02: "Make it so "waiting" chips link you to the block that it's
- * waiting on"): clicked, or Enter, it scrolls to the block's frame and
- * focuses it (`BlockLink`). A pencil beside it types over the part, as
+ * A waiting chip is a link to the block it waits for: clicked, or Enter,
+ * it scrolls to the block's frame and focuses it (`BlockLink`'s `focus`),
+ * the rebuild's own choice. A pencil beside it types over the part, as
  * clicking today's waiting chip does.
+ *
+ * A chip a person presses shows the rebuild's focus ring (`ring-2`), as
+ * its other controls do, where today's chip has the browser's outline.
  *
  * Its look is Tailwind's classes here, with the theme's tokens, which dark
  * mode sets again (packages/ui/src/theme.css), not app.css's, as the
@@ -172,15 +180,14 @@ function PartChip({
   const look = lookOf(part.state)
   const value = valueOf(part.state)
   // A part that reads a secret shows none, and its box starts empty.
-  const secret =
-    (part.state._tag === "Ready" || part.state._tag === "Entered") &&
-    part.state.value._tag === "Hidden"
+  const secret = part.sensitive
   const initial = value === undefined || secret ? "" : value
   const text = value === undefined ? part.label : value === "" ? "(empty)" : value
   const description = describe(part)
+  const Icon = look === "entered" ? Pencil : Link2
   const content = (
     <>
-      <Link2 aria-hidden="true" className={`size-3 shrink-0 ${ICON_LOOK[look]}`} />
+      <Icon aria-hidden="true" className={`size-3 shrink-0 ${ICON_LOOK[look]}`} />
       <span className={value === "" ? "min-w-0 italic" : "min-w-0"}>{text}</span>
     </>
   )
@@ -191,8 +198,14 @@ function PartChip({
       <BlockLink
         block={part.state.block}
         onPage={onPage}
-        className={onPage.has(part.state.block) ? `${chip} ${PRESSED}` : chip}
-        title={`${part.label}: ${description} Click to go to it.`}
+        focus
+        // No underline on hover, as the runbook's prose gives a link (github-markdown.css).
+        className={onPage.has(part.state.block) ? `${chip} ${PRESSED} hover:no-underline` : chip}
+        title={
+          onPage.has(part.state.block)
+            ? `${part.label}: ${description} Click to go to it.`
+            : `${part.label}: ${description} Its block is hidden.`
+        }
         label={`${part.label}: ${description}`}
       >
         {content}

@@ -10,7 +10,8 @@ import { installDom } from "./testDom.ts"
 const uninstall = installDom()
 afterAll(uninstall)
 const { BlockFrame } = await import("./frame.tsx")
-const { framedIn, linkTarget, Markdown, unknownParts } = await import("./markdown.tsx")
+const { drawMarkdown, framedIn, linkTarget, Markdown, unknownParts } =
+  await import("./markdown.tsx")
 
 // The walk over trees shaped as the engine's parser makes them (mdast, with
 // `block` nodes and HTML elements as `{ name, props }`), rendered to the
@@ -700,7 +701,14 @@ describe("the walk", () => {
         if (node.type === BlockFrame) found.push({ id: node.props.block?.id, key: node.key })
         visit(node.props.children)
       }
-      visit(Markdown({ document: { tree, blocks }, runbook: RUNBOOK, session: SESSION }))
+      visit(
+        drawMarkdown({
+          document: { tree, blocks },
+          runbook: RUNBOOK,
+          session: SESSION,
+          framed: new Set(),
+        }),
+      )
       return found
     }
     const keyOf = (shown: ReturnType<typeof frames>, id: string) =>

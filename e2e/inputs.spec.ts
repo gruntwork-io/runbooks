@@ -12,6 +12,7 @@
 import path from "node:path"
 import type { Locator, Page } from "@playwright/test"
 import { expect, expectCleanRunbook, renewing, test, trust } from "./fixtures.ts"
+import { secretsIn } from "./secrets.ts"
 
 const testdata = (name: string) =>
   path.join(import.meta.dirname, "..", "blocks", "inputs", "testdata", name)
@@ -497,5 +498,53 @@ test.describe("Inputs in the window", () => {
     await expect(scaffold.getByRole("button", { name: "Submit" })).toHaveCount(0)
     await run(scaffold)
     await expectOutputs(scaffold, { options: "TypeScript Yes Turbopack @/*" })
+  })
+
+  test("derived-secrets: no value a secret reads shows, directly, through a function, as one part of several, from an output, or typed over a part", async ({
+    launch,
+  }) => {
+    const { page } = await launch({ args: [testdata("derived-secrets")] })
+    await expectCleanRunbook(page)
+    const derived = page.locator("#runbook-block-derived")
+    // Token's default, what functions make of it, mint's output, and a value typed over a part.
+    const secrets = [
+      "tok-SECRET-1",
+      "TOK-SECRET-1",
+      "out-SECRET-3",
+      "OUT-SECRET-3",
+      "TYPED-SECRET-2",
+    ]
+    const shown = async () =>
+      secretsIn(
+        [
+          await page.content(),
+          ...(await page
+            .locator("input, textarea")
+            .evaluateAll((boxes) => boxes.map((box) => (box as HTMLInputElement).value))),
+        ].join("\n"),
+        secrets,
+      )
+    await trust(page)
+    await run(page.locator("#runbook-block-mint"))
+    // Out and OutFn read mint's key: once mint has run, no part waits.
+    await expect(derived.locator('[data-state="waiting"]')).toHaveCount(0)
+    expect(await shown()).toEqual([])
+
+    // Over's Token typed over, in a password box that starts empty.
+    const over = derived.getByRole("group", { name: "Over", exact: true })
+    await over.getByRole("button", { name: "Token: The value of Token." }).click()
+    const typing = over.locator("input")
+    await expect(typing).toBeFocused()
+    await expect(typing).toHaveAttribute("type", "password")
+    await expect(typing).toHaveValue("")
+    await typing.fill("TYPED-SECRET-2")
+    await typing.press("Enter")
+    await expect(typing).toHaveAttribute("data-state", "entered")
+    await expect(typing).toHaveValue("")
+    expect(await shown()).toEqual([])
+
+    await derived.getByRole("button", { name: "Submit" }).click()
+    await run(page.locator("#runbook-block-use"))
+    expect(await shown()).toEqual([])
   })
 })

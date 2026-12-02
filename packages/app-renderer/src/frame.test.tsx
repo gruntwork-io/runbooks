@@ -32,7 +32,7 @@ const uninstall = installDom()
 afterAll(uninstall)
 const { buttonsFor, ViewsContext } = await import("./frame.tsx")
 const { buttonVariants } = await import("@runbooks/ui/button")
-const { Markdown } = await import("./markdown.tsx")
+const { Markdown, useShownFrames } = await import("./markdown.tsx")
 const { act: inReact, cleanup, fireEvent, render, screen } = await import("@testing-library/react")
 const { userEvent } = await import("@testing-library/user-event")
 afterEach(cleanup)
@@ -976,7 +976,7 @@ describe("a block's frame, as the engine has the block", () => {
     expect(scrolled).toEqual([["runbook-block-build", { behavior: "smooth", block: "center" }]])
   })
 
-  it("goes to the block a link names, clicked or by Enter: scrolls its frame to the middle and focuses it, with no scroll of the focus's own", async () => {
+  it("goes to the block a link names, clicked or by Enter: scrolls its frame to the middle, and leaves focus on the link", async () => {
     const user = userEvent.setup()
     // Each on the prototype that has it, so that putting it back leaves no copy that hides it.
     const element = globalThis.window.Element.prototype
@@ -1019,21 +1019,64 @@ describe("a block's frame, as the engine has the block", () => {
       const link = screen.getByRole("link", { name: "producer" })
       const went: Array<readonly [string, string, unknown]> = [
         ["scroll", "runbook-block-producer", { behavior: "smooth", block: "center" }],
-        ["focus", "runbook-block-producer", { preventScroll: true }],
       ]
       await user.click(link)
       expect(moves).toEqual(went)
-      expect(globalThis.document.activeElement).toBe(frame)
-      // It takes focus from a script alone: a Tab passes it by.
-      expect(frame?.getAttribute("tabindex")).toBe("-1")
+      expect(globalThis.document.activeElement).toBe(link)
+      expect(frame?.hasAttribute("tabindex")).toBe(false)
       moves.length = 0
-      link.focus()
       await user.keyboard("{Enter}")
       expect(moves).toEqual(went)
-      expect(globalThis.document.activeElement).toBe(frame)
+      expect(globalThis.document.activeElement).toBe(link)
     } finally {
       element.scrollIntoView = ownScroll
       html.focus = ownFocus
+    }
+  })
+
+  it("focuses the frame a link asked to focus goes to, which takes focus from a script alone until focus leaves it", async () => {
+    const user = userEvent.setup()
+    const element = globalThis.window.Element.prototype
+    const ownScroll = element.scrollIntoView
+    element.scrollIntoView = () => {}
+    const frame = globalThis.document.createElement("section")
+    frame.id = "runbook-block-producer"
+    const inside = globalThis.document.createElement("p")
+    inside.textContent = "Produces it."
+    frame.append(inside)
+    // A frame of a block whose view makes it focusable keeps that.
+    const own = globalThis.document.createElement("section")
+    own.id = "runbook-block-own"
+    own.tabIndex = 0
+    globalThis.document.body.append(frame, own)
+    try {
+      render(
+        <>
+          <BlockLink block="producer" onPage={new Set(["producer"])} focus />
+          <BlockLink block="own" onPage={new Set(["own"])} focus />
+          <button type="button">Elsewhere</button>
+        </>,
+      )
+      await user.click(screen.getByRole("link", { name: "producer" }))
+      expect(globalThis.document.activeElement).toBe(frame)
+      // A Tab passes it by.
+      expect(frame.getAttribute("tabindex")).toBe("-1")
+      await user.click(screen.getByRole("button", { name: "Elsewhere" }))
+      expect(frame.hasAttribute("tabindex")).toBe(false)
+      // A click inside it now focuses nothing of it.
+      await user.click(inside)
+      expect(globalThis.document.activeElement).not.toBe(frame)
+      screen.getByRole("link", { name: "producer" }).focus()
+      await user.keyboard("{Enter}")
+      expect(globalThis.document.activeElement).toBe(frame)
+      await user.click(screen.getByRole("link", { name: "own" }))
+      expect(globalThis.document.activeElement).toBe(own)
+      await user.click(screen.getByRole("button", { name: "Elsewhere" }))
+      expect(own.getAttribute("tabindex")).toBe("0")
+    } finally {
+      element.scrollIntoView = ownScroll
+      frame.remove()
+      own.remove()
     }
   })
 
@@ -2237,6 +2280,66 @@ describe("a block's show condition", () => {
     expect(shown).toContain('<p class="block-status">Done</p>')
     // Outside instruction mode, no block says its condition.
     expect(shown).not.toContain("block-condition")
+  })
+
+  it("names a block it hides, or one inside it, as text where a link to it would be, and links it again once it shows, or in instruction mode", () => {
+    const views = followingViews(
+      view("config", {
+        _tag: "Blocked",
+        by: [
+          { _tag: "WaitingFor", block: "producer", capability: "run" },
+          { _tag: "WaitingFor", block: "inner", capability: "run" },
+        ],
+      }),
+      view("producer", { _tag: "Idle" }),
+      view("inner", { _tag: "Idle" }),
+    )
+    const live = makeLiveStore()
+    const hiding = (hidden: boolean) =>
+      live.set({
+        ...views.live.get(),
+        shown: new Map([[1, hidden ? { index: 1, hidden: true as const } : { index: 1 }]]),
+      })
+    hiding(true)
+    const document = {
+      tree: {
+        type: "root",
+        children: [
+          { type: "block", index: 0, children: [] },
+          { type: "block", index: 1, children: [{ type: "block", index: 2, children: [] }] },
+        ],
+      },
+      blocks: [
+        placed({ id: "config" }),
+        placed({ id: "producer", index: 1, showWhen: FAILS }),
+        placed({ id: "inner", index: 2 }),
+      ],
+    }
+    // What a link to a block goes to, as the frames and the page's notes have it.
+    const Linked = () => <output>{[...useShownFrames(document)].join(" ")}</output>
+    const drawn = (following: Following) => (
+      <FollowingContext value={following}>
+        <Markdown document={document} runbook={RUNBOOK} session={SESSION} />
+        <Linked />
+      </FollowingContext>
+    )
+    const { rerender } = render(drawn({ ...views, live }))
+    const named = () =>
+      Array.from(
+        globalThis.document.querySelectorAll(".block-link"),
+        (link) => `${link.tagName.toLowerCase()} ${link.textContent}`,
+      )
+    const linked = () => screen.getByRole("status").textContent
+    expect(named()).toEqual(["code producer", "code inner"])
+    expect(linked()).toBe("config")
+    inReact(() => hiding(false))
+    expect(named()).toEqual(["a producer", "a inner"])
+    expect(linked()).toBe("config producer inner")
+    inReact(() => hiding(true))
+    expect(named()).toEqual(["code producer", "code inner"])
+    // Instruction mode shows each block, so a link goes to each.
+    rerender(drawn(inInstructionMode({ ...views, live })))
+    expect(linked()).toBe("config producer inner")
   })
 
   it("hides nothing in instruction mode, and each block with a condition says it, a task under its header", () => {

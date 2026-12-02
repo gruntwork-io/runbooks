@@ -1,5 +1,5 @@
 /**
- * The twenty-six behaviour changes the rulings make (nine on 2026-11-23,
+ * The twenty-seven behaviour changes the rulings make (nine on 2026-11-23,
  * open decision 9's, the refused `<style>` of 2026-11-26, watch mode's
  * `--disable-live-file-reload` of 2026-11-27, decision 12's MCP tools,
  * ruling 4's agent run of an unsubmitted form's reader, the form
@@ -9,8 +9,9 @@
  * every listed behaviour change stays keeps, and glab's ca_cert harvest,
  * the gh and glab degraded sign-in and the recent hosts, which the ruling
  * of 2026-12-01 drops, the local pages' storage per session, GitClone's
- * folder already there and the plain-http GitLab instance's opt-in, all
- * of 2026-12-02, and the command preview of 2026-11-30), applied to the
+ * folder already there, the plain-http GitLab instance's opt-in and
+ * ruling 2c's waiting chip that goes to its block, all of 2026-12-02, and
+ * the command preview of 2026-11-30), applied to the
  * baseline fixtures, kitchen-sink among them, that rely on the old
  * behaviour. Each patch in `behaviour-changes/` rewrites one of them.
  * Today's app still runs the originals, so the patches stay out of the
@@ -54,6 +55,7 @@ export type BehaviourChange =
   | "existingFolder"
   | "plainHttpGitLab"
   | "commandPreview"
+  | "waitingChipLinks"
 
 interface Change {
   readonly before: string
@@ -317,6 +319,19 @@ export const CHANGES: Record<BehaviourChange, Change> = {
       "Run runs the run the block drew, or doesn't run and shows it again; a sensitive value shows by its name only",
     unpinned:
       "No baseline fixture or old e2e spec clicks Run across a change to what the block reads, or reads a sensitive value from an env list: kitchen-sink.spec.ts checks only that its sensitive field is a password input. nextRun.test.tsx and approvalRequest.test.tsx test the new behaviour, and e2e/command.spec.ts's command preview test drives it.",
+  },
+  /**
+   * Ruled 2026-12-02 by the human, in ruling 2c, which keeps today's chips
+   * otherwise: "Make it so "waiting" chips link you to the block that it's
+   * waiting on". Today's chip, waiting or not, types a value on a click
+   * (`ValueChip`, web/src/components/mdx/_shared/components/ValueChip.tsx);
+   * a waiting one's pencil does now.
+   */
+  waitingChipLinks: {
+    before:
+      "Clicking a chip that waits for a block's output puts a box in its place to type a value",
+    after:
+      "It goes to that block and focuses it; the pencil beside the chip puts the box in its place",
   },
 }
 
