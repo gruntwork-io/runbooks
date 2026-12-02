@@ -206,15 +206,35 @@ export function verdictOf(
   }
 }
 
-/** The passes' verdicts as one. */
-export const combinedVerdict = (verdicts: ReadonlyArray<Verdict>): Verdict => ({
-  missing: verdicts.flatMap((verdict) => verdict.missing),
-  unexpected: verdicts.flatMap((verdict) => verdict.unexpected),
-  failures: verdicts.flatMap((verdict) => verdict.failures),
-  unwrittenSkips: verdicts.flatMap((verdict) => verdict.unwrittenSkips),
-  noTestFile: verdicts.flatMap((verdict) => verdict.noTestFile),
-  passed: verdicts.reduce((sum, verdict) => sum + verdict.passed, 0),
-})
+/** A pass the gate ran: the runbook files it gave `runbooks test`, and the verdict of its report. */
+export interface PassVerdict {
+  readonly runbooks: ReadonlyArray<string>
+  readonly verdict: Verdict
+}
+
+/**
+ * The passes' verdicts as one, over `runbooks`, the runbook file of every
+ * selected fixture: one that no pass's report names is missing, whichever
+ * pass was to run it, or if none was.
+ */
+export function combinedVerdict(
+  runbooks: ReadonlyArray<string>,
+  passes: ReadonlyArray<PassVerdict>,
+): Verdict {
+  const verdicts = passes.map((pass) => pass.verdict)
+  const named = (runbook: string) =>
+    passes.some(
+      (pass) => pass.runbooks.includes(runbook) && !pass.verdict.missing.includes(runbook),
+    )
+  return {
+    missing: runbooks.filter((runbook) => !named(runbook)),
+    unexpected: verdicts.flatMap((verdict) => verdict.unexpected),
+    failures: verdicts.flatMap((verdict) => verdict.failures),
+    unwrittenSkips: verdicts.flatMap((verdict) => verdict.unwrittenSkips),
+    noTestFile: verdicts.flatMap((verdict) => verdict.noTestFile),
+    passed: verdicts.reduce((sum, verdict) => sum + verdict.passed, 0),
+  }
+}
 
 /**
  * Whether the gate passes `verdict`: the report named every fixture and
@@ -300,29 +320,79 @@ export function testFilesOf(folders: ReadonlyArray<string>): ReadonlyMap<string,
   )
 }
 
-/**
- * Runs `runbooks test` over the copies of `folders` under `work`, on the
- * fakes or in the real pass: its verdict, and whether the run itself
- * succeeded, or undefined when it wrote no report.
- */
-function runPass(
-  work: string,
-  folders: ReadonlyArray<string>,
-  fakes: boolean,
-): { readonly verdict: Verdict; readonly clean: boolean } | undefined {
-  const runbooks = folders.map((folder) => path.join(work, folder))
-  const reportFile = path.join(work, fakes ? "report-fakes.json" : "report.json")
-  if (fakes) console.log(`On the fake credentials (${FAKE_CREDENTIALS}=1): ${folders.join(", ")}`)
+/** A run of `runbooks test` the gate starts: over `runbooks`, from `cwd`, with `env`, its JSON report to `reportFile`. */
+export interface CliRun {
+  readonly cwd: string
+  readonly runbooks: ReadonlyArray<string>
+  readonly reportFile: string
+  readonly env: Readonly<Record<string, string | undefined>>
+}
+
+/** How a run of `runbooks test` ended: its exit code, or the signal that ended it. */
+export interface CliExit {
+  readonly exitCode: number | null
+  readonly signalCode: string | null
+}
+
+/** What the gate runs with: the fixtures on the fakes, the environment its passes start from, and how it runs `runbooks test`. */
+export interface GateOptions {
+  readonly onFakes: Readonly<Record<string, string>>
+  readonly env: Readonly<Record<string, string | undefined>>
+  readonly runCli: (run: CliRun) => CliExit
+}
+
+/** What the gate decided: its exit code, and the summary it printed when it came to a verdict. */
+export interface GateRun {
+  readonly code: 0 | 1
+  readonly summary: string | undefined
+}
+
+/** `runbooks test` from source, as CI runs it, held to RUN_TIMEOUT_MILLIS. */
+function runCliFromSource(run: CliRun): CliExit {
   const ran = Bun.spawnSync(
-    [process.execPath, MAIN, "test", "--output", "json", "--output-file", reportFile, ...runbooks],
+    [
+      process.execPath,
+      MAIN,
+      "test",
+      "--output",
+      "json",
+      "--output-file",
+      run.reportFile,
+      ...run.runbooks,
+    ],
     {
-      cwd: work,
-      env: passEnvironment(process.env, fakes),
+      cwd: run.cwd,
+      env: run.env,
       stdout: "inherit",
       stderr: "inherit",
       timeout: RUN_TIMEOUT_MILLIS,
     },
   )
+  const signal = ran.signalCode ?? null
+  return { exitCode: ran.exitCode, signalCode: signal === null ? null : String(signal) }
+}
+
+/**
+ * Runs `runbooks test` over the copies of `folders` under `work`, on the
+ * fakes or in the real pass: the runbooks it gave the run, its verdict,
+ * and whether the run itself succeeded, or undefined when it wrote no
+ * report.
+ */
+function runPass(
+  work: string,
+  folders: ReadonlyArray<string>,
+  fakes: boolean,
+  options: GateOptions,
+): (PassVerdict & { readonly clean: boolean }) | undefined {
+  const copies = folders.map((folder) => path.join(work, folder))
+  const reportFile = path.join(work, fakes ? "report-fakes.json" : "report.json")
+  if (fakes) console.log(`On the fake credentials (${FAKE_CREDENTIALS}=1): ${folders.join(", ")}`)
+  const ran = options.runCli({
+    cwd: work,
+    runbooks: copies,
+    reportFile,
+    env: passEnvironment(options.env, fakes),
+  })
   if (!existsSync(reportFile)) {
     console.error(`runbooks test wrote no report: it exited ${ran.exitCode ?? ran.signalCode}.`)
     return undefined
@@ -330,29 +400,28 @@ function runPass(
   const report = Schema.decodeUnknownSync(Schema.fromJsonString(TestReport))(
     readFileSync(reportFile, "utf8"),
   )
+  const runbooks = copies.map((folder) => path.join(folder, "runbook.mdx"))
   return {
-    verdict: verdictOf(
-      runbooks.map((folder) => path.join(folder, "runbook.mdx")),
-      report,
-      testFilesOf(runbooks),
-    ),
+    runbooks,
+    verdict: verdictOf(runbooks, report, testFilesOf(copies)),
     clean: report.failure === undefined && ran.exitCode === 0,
   }
 }
 
-/** Runs the gate: 0 when every fixture passed, 1 otherwise. */
-function main(wanted: ReadonlyArray<string>): number {
+/** Runs the gate over the fixtures `wanted` names, or every one: code 0 when every fixture passed, 1 otherwise. */
+export function main(wanted: ReadonlyArray<string>, options: GateOptions): GateRun {
+  const stopped = { code: 1, summary: undefined } as const
   const { run, unknown } = selectedFixtures(FIXTURE_FOLDERS, wanted)
   if (unknown.length > 0) {
     console.error(`Not fixtures the baseline names: ${unknown.join(", ")}`)
-    return 1
+    return stopped
   }
-  const passes = passesOf(FIXTURE_FOLDERS, run, SIGNS_IN_WITH_FAKES)
+  const passes = passesOf(FIXTURE_FOLDERS, run, options.onFakes)
   if (passes.unknown.length > 0) {
     console.error(
       `SIGNS_IN_WITH_FAKES names folders that are not fixtures: ${passes.unknown.join(", ")}. Name each fixture's folder as FIXTURES names it.`,
     )
-    return 1
+    return stopped
   }
   const { apply, mixed } = fixturePatches(
     FIXTURE_FOLDERS,
@@ -362,7 +431,7 @@ function main(wanted: ReadonlyArray<string>): number {
     console.error(
       `These patches change a fixture and a file outside the fixtures, so the gate can't apply them: ${mixed.join(", ")}. Split each into a fixture patch and the rest.`,
     )
-    return 1
+    return stopped
   }
   const work = mkdtempSync(path.join(tmpdir(), "baseline-gate-"))
   try {
@@ -373,21 +442,33 @@ function main(wanted: ReadonlyArray<string>): number {
     )
     if (patched.exitCode !== 0) {
       console.error(`git apply of the fixture patches failed:\n${patched.stderr.toString()}`)
-      return 1
+      return stopped
     }
     console.log(`Applied ${apply.length} behaviour-change patches: ${apply.join(", ")}`)
     const ran = [
-      ...(passes.real.length === 0 ? [] : [runPass(work, passes.real, false)]),
-      ...(passes.fakes.length === 0 ? [] : [runPass(work, passes.fakes, true)]),
+      ...(passes.real.length === 0 ? [] : [runPass(work, passes.real, false, options)]),
+      ...(passes.fakes.length === 0 ? [] : [runPass(work, passes.fakes, true, options)]),
     ]
     const done = ran.filter((pass) => pass !== undefined)
-    if (done.length < ran.length) return 1
-    const verdict = combinedVerdict(done.map((pass) => pass.verdict))
-    console.log(describeGate(verdict, work, passes))
-    return verdictPassed(verdict) && done.every((pass) => pass.clean) ? 0 : 1
+    if (done.length < ran.length) return stopped
+    const verdict = combinedVerdict(
+      run.map((folder) => path.join(work, folder, "runbook.mdx")),
+      done,
+    )
+    const summary = describeGate(verdict, work, passes)
+    console.log(summary)
+    return {
+      code: verdictPassed(verdict) && done.every((pass) => pass.clean) ? 0 : 1,
+      summary,
+    }
   } finally {
     rmSync(work, { recursive: true, force: true })
   }
 }
 
-if (import.meta.main) process.exitCode = main(process.argv.slice(2))
+if (import.meta.main)
+  process.exitCode = main(process.argv.slice(2), {
+    onFakes: SIGNS_IN_WITH_FAKES,
+    env: process.env,
+    runCli: runCliFromSource,
+  }).code

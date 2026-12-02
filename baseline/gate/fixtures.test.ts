@@ -15,6 +15,9 @@ import {
   FIXTURE_FOLDERS,
   fixturePatches,
   passEnvironment,
+  type CliExit,
+  type CliRun,
+  main,
   passesOf,
   selectedFixtures,
   SIGNS_IN_WITH_FAKES,
@@ -323,24 +326,30 @@ describe("the fixture gate's fakes pass", () => {
     expect(passEnvironment({ [flag]: "true" }, true)).toEqual({ [flag]: "1" })
   })
 
+  const clean: Verdict = {
+    missing: [],
+    unexpected: [],
+    failures: [],
+    unwrittenSkips: [],
+    noTestFile: [],
+    passed: 1,
+  }
+
   it("counts both passes in one verdict, and says how many fixtures ran on the fakes", () => {
-    const real: Verdict = {
-      missing: ["/w/a/runbook.mdx"],
-      unexpected: [],
-      failures: [],
-      unwrittenSkips: [],
-      noTestFile: [],
-      passed: 2,
-    }
+    const real: Verdict = { ...clean, missing: ["/w/a/runbook.mdx"], passed: 2 }
     const fakes: Verdict = {
-      missing: [],
+      ...clean,
       unexpected: ["/w/d/runbook.mdx"],
       failures: [{ runbook: "/w/c/runbook.mdx", test: "one", message: undefined, steps: [] }],
-      unwrittenSkips: [],
-      noTestFile: [],
       passed: 3,
     }
-    const verdict = combinedVerdict([real, fakes])
+    const verdict = combinedVerdict(
+      ["/w/a/runbook.mdx", "/w/b/runbook.mdx", "/w/c/runbook.mdx"],
+      [
+        { runbooks: ["/w/a/runbook.mdx", "/w/b/runbook.mdx"], verdict: real },
+        { runbooks: ["/w/c/runbook.mdx"], verdict: fakes },
+      ],
+    )
     expect(verdict).toEqual({
       missing: ["/w/a/runbook.mdx"],
       unexpected: ["/w/d/runbook.mdx"],
@@ -359,6 +368,138 @@ describe("the fixture gate's fakes pass", () => {
     expect(
       describeGate(verdict, "/w", { real: ["testdata/a", "testdata/b"], fakes: ["testdata/c"] }),
     ).toContain("3 fixtures: 1 passed every test case, 1 failed, 1 missing; 1 of them ran on")
+  })
+
+  it("keeps what the fakes pass's report lacks, skipped unwritten, or has no test file of", () => {
+    const skip = {
+      runbook: "/w/b/runbook.mdx",
+      skip: { kind: "neverRuns", test: "every block", block: "pr" },
+    } as const
+    const verdict = combinedVerdict(
+      ["/w/a/runbook.mdx", "/w/b/runbook.mdx", "/w/c/runbook.mdx"],
+      [
+        { runbooks: ["/w/a/runbook.mdx"], verdict: clean },
+        {
+          runbooks: ["/w/b/runbook.mdx", "/w/c/runbook.mdx"],
+          verdict: {
+            ...clean,
+            missing: ["/w/c/runbook.mdx"],
+            unwrittenSkips: [skip],
+            noTestFile: ["/w/b/runbook.mdx"],
+          },
+        },
+      ],
+    )
+    expect({
+      missing: verdict.missing,
+      unwrittenSkips: verdict.unwrittenSkips,
+      noTestFile: verdict.noTestFile,
+    }).toEqual({
+      missing: ["/w/c/runbook.mdx"],
+      unwrittenSkips: [skip],
+      noTestFile: ["/w/b/runbook.mdx"],
+    })
+  })
+
+  // A fixture on the fakes whose pass didn't run is in no pass's report:
+  // it is missing, not passed.
+  it("counts a selected fixture no pass ran as missing", () => {
+    const verdict = combinedVerdict(
+      ["/w/a/runbook.mdx", "/w/b/runbook.mdx"],
+      [{ runbooks: ["/w/a/runbook.mdx"], verdict: clean }],
+    )
+    expect(verdict.missing).toEqual(["/w/b/runbook.mdx"])
+    expect(verdictPassed(verdict)).toBe(false)
+    expect(describeGate(verdict, "/w", { real: ["testdata/a"], fakes: ["testdata/b"] })).toContain(
+      "2 fixtures: 1 passed every test case, 0 failed, 1 missing",
+    )
+  })
+})
+
+describe("the fixture gate's run", () => {
+  const REAL = "testdata/sample-runbooks/demo1"
+  const FAKES = "testdata/sample-runbooks/lambda"
+  const ON_FAKES = { [FAKES]: "its AwsAuth block signs in with the fake's secret key" }
+
+  /** What a run of `runbooks test` reports: each of its runbooks with one test case that passed, or failed. */
+  type Outcome = "passed" | "failed" | "no report"
+
+  /**
+   * A `runbooks test` that writes the report `outcomes` gives the nth run,
+   * exits as `exits` gives it, and records each run's fixture folders and
+   * its value of the fakes flag.
+   */
+  const gate = (outcomes: ReadonlyArray<Outcome>, exits: ReadonlyArray<number> = []) => {
+    const runs: Array<{ folders: ReadonlyArray<string>; flag: string | undefined }> = []
+    const runCli = (run: CliRun): CliExit => {
+      const index = runs.length
+      runs.push({
+        folders: run.runbooks.map((folder) => path.relative(run.cwd, folder)),
+        flag: run.env[FAKE_CREDENTIALS],
+      })
+      const outcome = outcomes[index] ?? "passed"
+      if (outcome !== "no report") {
+        const test = {
+          name: "one",
+          outcome,
+          durationMillis: 1,
+          ...(outcome === "failed" ? { message: "deploy: Expected success, got fail" } : {}),
+          steps: [],
+          assertions: [],
+        } as const
+        writeFileSync(
+          run.reportFile,
+          JSON.stringify(
+            reportOf(
+              run.runbooks.map((folder) => runbook(path.join(folder, "runbook.mdx"), [test])),
+            ),
+          ),
+        )
+      }
+      return { exitCode: exits[index] ?? 0, signalCode: null }
+    }
+    return { runs, runCli }
+  }
+  const env = { PATH: "/usr/bin:/bin", [FAKE_CREDENTIALS]: "1" }
+
+  it("runs the fixtures on the fakes with the flag, the rest without it, and passes when both pass", () => {
+    const { runs, runCli } = gate(["passed", "passed"])
+    const { code, summary } = main([REAL, FAKES], { onFakes: ON_FAKES, env, runCli })
+    expect(runs).toEqual([
+      { folders: [REAL], flag: undefined },
+      { folders: [FAKES], flag: "1" },
+    ])
+    expect(summary).toContain(
+      "2 fixtures: 2 passed every test case, 0 failed, 0 missing; 1 of them ran on the fake credentials; 2 test cases passed, 0 did not.",
+    )
+    expect(code).toBe(0)
+  })
+
+  it("fails when the fakes pass's test case fails, though both runs exited 0", () => {
+    const { runCli } = gate(["passed", "failed"])
+    const { code, summary } = main([REAL, FAKES], { onFakes: ON_FAKES, env, runCli })
+    expect(summary).toContain("2 fixtures: 1 passed every test case, 1 failed, 0 missing")
+    expect(code).toBe(1)
+  })
+
+  it("fails when a pass's run exited non-zero, though its report passed", () => {
+    const { runCli } = gate(["passed", "passed"], [0, 1])
+    expect(main([REAL, FAKES], { onFakes: ON_FAKES, env, runCli }).code).toBe(1)
+  })
+
+  it("fails with no verdict when a pass wrote no report", () => {
+    const { runCli } = gate(["passed", "no report"])
+    expect(main([REAL, FAKES], { onFakes: ON_FAKES, env, runCli })).toEqual({
+      code: 1,
+      summary: undefined,
+    })
+  })
+
+  it("fails, running nothing, when the fakes list names a folder that is not a fixture", () => {
+    const { runs, runCli } = gate([])
+    const onFakes = { ...ON_FAKES, "testdata/sample-runbooks/nope": "gone" }
+    expect(main([REAL, FAKES], { onFakes, env, runCli }).code).toBe(1)
+    expect(runs).toEqual([])
   })
 })
 
