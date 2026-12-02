@@ -260,7 +260,7 @@ tests:
 ## What changed
 
 - The block needs a `title`. Before, it defaulted to "Tools this runbook needs".
-- The check reads PATH again from your login shell before every check, and says below the tools when it couldn't. Before, it read PATH again only when a tool was missing, and said so only in its log. Runbooks also reads it again each time its window comes to the front, for every script.
+- The check reads PATH again from your login shell before every check, and says below the tools when it couldn't; the window says so too, in a notice at the top, until a read ends well. Before, it read PATH again only when a tool was missing, and said so only in its log. Runbooks also reads it again each time its window comes to the front, for every script.
 - The check runs with the environment Runbooks started with, the variables of the blocks it names in `envFrom`, and its own `env`. Before, it ran with the session's environment, which held every variable earlier blocks exported.
 - The block shows each tool's version command, before the runbook is trusted. Before, the commands showed only in instruction mode.
 - An argument in `versionArgs` that reads a value is a configuration error. Before, it reached the tool as text.
