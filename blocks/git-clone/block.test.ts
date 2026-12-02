@@ -44,6 +44,11 @@ const TOKEN = "fake-token-for-tests-3c9a"
 interface Remote {
   readonly commits?: boolean
   readonly files?: ReadonlyArray<string>
+  /**
+   * The files a clone's checkout can't write, lacking their objects: what
+   * `git ls-files --deleted` lists; "fails" for a list git can't give.
+   */
+  readonly missing?: ReadonlyArray<string> | "fails"
 }
 
 /** A checkout already in the working folder, by its path from there. */
@@ -54,7 +59,7 @@ interface Checkout {
   readonly branch?: string
   /** What `git status --porcelain` lists, a line each; "fails" for a status git can't give. */
   readonly changes?: ReadonlyArray<string> | "fails"
-  /** The partial clone's keys and values its config holds, as `git config --get-regexp` lists them. */
+  /** The partial clone's keys and values the config git reads there holds, as `git config --get-regexp` lists them. */
   readonly promisor?: ReadonlyArray<string>
   /** Its remotes, by name. */
   readonly remotes?: Readonly<Record<string, string>>
@@ -77,6 +82,13 @@ interface Checkout {
 /** What the fake git is: the version it says, the remotes it reaches, the checkouts already there. */
 interface World {
   readonly version?: string
+  /** How `git --version` exits: 0 when not given. */
+  readonly versionExit?: number
+  /** What happens as git is started with `args`, before it answers, given the file system. */
+  readonly onSpawn?: (
+    args: ReadonlyArray<string>,
+    fs: ReturnType<typeof testFileSystem>,
+  ) => Effect.Effect<void>
   readonly remotes?: Readonly<Record<string, Remote>>
   readonly checkouts?: Readonly<Record<string, Checkout>>
   /** A clone that never ends on its own: it waits to be stopped. */
@@ -113,7 +125,9 @@ const fakeGit = (fs: ReturnType<typeof testFileSystem>, world: World) => {
   ) => ({ stdout, stderr, exitCode }) as const
   const respond = (args: ReadonlyArray<string>, cwd: string | undefined) =>
     Effect.gen(function* () {
-      if (args[0] === "--version") return answer([world.version ?? "git version 2.54.0"])
+      if (world.onSpawn !== undefined) yield* world.onSpawn(args, fs)
+      if (args[0] === "--version")
+        return answer([world.version ?? "git version 2.54.0"], world.versionExit)
       if (args[0] === "clone") {
         const [url, dest] = [args.at(-2) ?? "", args.at(-1) ?? ""]
         const remote = world.remotes?.[url]
@@ -155,6 +169,12 @@ const fakeGit = (fs: ReturnType<typeof testFileSystem>, world: World) => {
         clone === undefined
           ? checkout
           : { commits: clone.commits ?? true, files: clone.files ?? [], remotes: {} }
+      if (rest === "ls-files --deleted")
+        return clone?.missing === "fails"
+          ? answer([], 128, ["fatal: index file corrupt"])
+          : answer(clone?.missing ?? [])
+      if (rest === "rev-parse --path-format=absolute --git-path objects/pack")
+        return answer([`${folder}/.git/objects/pack`])
       if (repo === undefined || repo.repository === false)
         return answer([], 128, [
           "fatal: not a git repository (or any of the parent directories): .git",
@@ -173,9 +193,7 @@ const fakeGit = (fs: ReturnType<typeof testFileSystem>, world: World) => {
           : answer(repo.changes ?? [])
       if (rest === "ls-files") return answer(repo.files ?? [])
       // git config exits 1 when no key matches.
-      if (
-        rest === "config --local --get-regexp ^(extensions\\.partialclone|remote\\..*\\.promisor)$"
-      )
+      if (rest === "config --get-regexp ^(extensions\\.partialclone|remote\\..*\\.promisor)$")
         return repo.promisor === undefined ? answer([], 1) : answer(repo.promisor)
       if (rest === "remote") return answer(Object.keys(repo.remotes ?? {}))
       // The URLs as the checkout's config stores them: git exits 1 when there are none.
@@ -1860,6 +1878,7 @@ describe("adopting a checkout", () => {
       [`-C ${folder} checkout`, ""],
       [`-C ${folder} remote set-url`, ""],
       [`-C ${folder} rev-parse --verify`, ""],
+      [`-C ${folder} ls-files --deleted`, ""],
       [`-C ${folder} ls-files`, ""],
     ])
   })
@@ -1952,43 +1971,74 @@ describe("adopting a checkout", () => {
     }
   })
 
-  it("refuses, before any git looks at the checkout, a git without the fix for local clones", async () => {
-    const said = []
-    for (const version of ["2.38.5", "2.39.3", "2.44.0", "2.45.0", "nonsense"]) {
+  it("takes each series' first git with the fix for local clones, and refuses the release before it, before any git looks at the checkout", async () => {
+    /** Whether a run whose git says `said`, and exits `exit`, adopts: Done, or the failure's message. */
+    const adoptsWith = async (said: string, exit = 0) => {
       const [[end], spawns] = await withSession(
         ADOPT,
         (s) => Effect.all([adopt(s), Effect.sync(() => s.spawns.map((g) => g.args))]),
-        adoptable({}, { version: `git version ${version}` }),
+        adoptable({}, { version: said, versionExit: exit }),
       )
-      expect(spawns, version).toEqual([["--version"]])
-      said.push(messageOf(end))
+      if (end?._tag === "Done") return "Done"
+      // Refused before any git looks at the checkout.
+      expect(spawns, said).toEqual([["--version"]])
+      return messageOf(end)
     }
-    const needs =
-      "Adopting a checkout needs Git 2.45.1 or later, or 2.39.4, 2.40.2, 2.41.1, 2.42.2, 2.43.4 or 2.44.1 in its series"
-    const older =
-      "older ones may link a file you can read into the clone, or run a command, cloning a checkout made to"
-    expect(said).toEqual([
-      `${needs}: ${older}. Found Git 2.38.5. Update Git and try again.`,
-      `${needs}: ${older}. Found Git 2.39.3. Update Git and try again.`,
-      `${needs}: ${older}. Found Git 2.44.0. Update Git and try again.`,
-      `${needs}: ${older}. Found Git 2.45.0. Update Git and try again.`,
-      `${needs}, and Runbooks could not read the version of the git it found.`,
+    // Each series' boundary, both sides of it; 2.43.0 is Ubuntu 24.04's, which may hold the fix
+    // backported, and is refused all the same.
+    const table: ReadonlyArray<readonly [string, boolean]> = [
+      ["2.38.5", false],
+      ["2.39.3", false],
+      ["2.39.4", true],
+      ["2.40.1", false],
+      ["2.40.2", true],
+      ["2.41.0", false],
+      ["2.41.1", true],
+      ["2.42.1", false],
+      ["2.42.2", true],
+      ["2.43.0", false],
+      ["2.43.3", false],
+      ["2.43.4", true],
+      ["2.44.0", false],
+      ["2.44.1", true],
+      ["2.45.0", false],
+      ["2.45.1", true],
+      ["2.46.0", true],
+      ["3.0.0", true],
+      // Apple's and Windows' suffixes: the version before them is what counts.
+      ["2.39.3 (Apple Git-146)", false],
+      ["2.39.5 (Apple Git-154)", true],
+      ["2.44.0.windows.1", false],
+      ["2.45.1.windows.1", true],
+    ]
+    const ends: Array<readonly [string, string]> = []
+    for (const [version] of table) ends.push([version, await adoptsWith(`git version ${version}`)])
+    // Refused, naming the version found: its numbers, the suffix aside.
+    const found = (version: string) => `Found Git ${/^\d+\.\d+\.\d+/.exec(version)?.[0]}.`
+    expect(
+      ends.map(([version, end]) => [
+        version,
+        end === "Done" ? end : end.includes(found(version)) ? "refused" : end,
+      ]),
+    ).toEqual(table.map(([version, takes]) => [version, takes ? "Done" : "refused"]))
+    const refused = ends.find(([version]) => version === "2.43.0")?.[1] ?? ""
+    for (const part of [
+      "Adopting a checkout needs Git 2.45.1 or later, or 2.39.4, 2.40.2, 2.41.1, 2.42.2, 2.43.4 or 2.44.1 in its series",
+      "cloning a checkout made to do so, may link any file you can read into the clone, or run a command.",
+      "It may have the fix backported",
+      "Runbooks can tell only its version.",
+      "Update Git, or empty Adopt Checkout to clone from Git URL.",
     ])
-    for (const version of [
-      "2.39.4",
-      "2.42.9",
-      "2.44.1",
-      "2.45.1",
-      "2.54.0 (Apple Git-157)",
-      "3.0.0",
-    ]) {
-      const [[end]] = await withSession(
-        ADOPT,
-        (s) => Effect.all([adopt(s)]),
-        adoptable({}, { version: `git version ${version}` }),
+      expect(refused).toContain(part)
+    // A version it can't read: words that aren't one, nothing at all, or a git that fails.
+    for (const [said, exit] of [
+      ["git version nonsense", 0],
+      ["", 0],
+      ["git version 2.54.0", 1],
+    ] as const)
+      expect(await adoptsWith(said, exit), `${said} (exit ${exit})`).toContain(
+        "and Runbooks could not read the version of the git it found.",
       )
-      expect(end, version).toEqual({ _tag: "Done", outcome: "success" })
-    }
   })
 
   it("refuses a checkout that isn't one of Git URL's repository, a partial clone, a path that isn't a full one, and one that isn't a checkout, and clones nothing", async () => {
@@ -2054,6 +2104,105 @@ describe("adopting a checkout", () => {
       "is a partial clone,",
       "Done",
     ])
+  })
+
+  it("deletes nothing, and clones nothing, when its folder appears while it reads the checkout: the reviewer's probe, another block's work stays", async () => {
+    // As a git that takes its time at the checkout's status, while another block makes the
+    // folder the clone goes in and writes its work there.
+    let working = ""
+    let made = ""
+    const [[end, log], spawns, kept] = await withSession(
+      ADOPT,
+      (s) =>
+        Effect.gen(function* () {
+          working = s.working
+          const ran = yield* adopt(s)
+          console.log(
+            "DBG",
+            made,
+            JSON.stringify(ran[0]),
+            s.spawns.map((g) => g.args.join(" ")).join(" | "),
+          )
+          return [
+            ran,
+            s.spawns.map((g) => g.args[0]),
+            yield* s.fs.readFile(`${s.working}/infra/other-blocks-work.txt`),
+          ] as const
+        }),
+      adoptable(
+        {},
+        {
+          onSpawn: (args, fs) =>
+            args[1] === MINE && args.includes("status")
+              ? Effect.gen(function* () {
+                  made = `${working}/infra`
+                  yield* fs.mkdir(made)
+                  yield* fs.writeFile(`${made}/other-blocks-work.txt`, "another block's work")
+                }).pipe(Effect.orDie)
+              : Effect.void,
+        },
+      ),
+    )
+    expect(made).not.toBe("")
+    expect(end?._tag).toBe("Failed")
+    for (const part of [
+      `${made} is there again: something made it after the run looked`,
+      "Runbooks deleted nothing.",
+    ])
+      expect(messageOf(end)).toContain(part)
+    expect(kept).toBe("another block's work")
+    expect(spawns).not.toContain("clone")
+    expect(log.join("\n")).not.toContain("Adopting the checkout")
+  })
+
+  it("refuses a checkout with a pack a promisor remote sent, whatever its config says, and takes one with only its own packs", async () => {
+    const ends = []
+    for (const pack of ["pack-1.promisor", "pack-1.pack"]) {
+      const [[end], spawns] = await withSession(
+        ADOPT,
+        (s) =>
+          Effect.gen(function* () {
+            yield* s.fs.mkdir(`${MINE}/.git/objects/pack`, { recursive: true })
+            yield* s.fs.writeFile(`${MINE}/.git/objects/pack/${pack}`, "")
+            return [yield* adopt(s), s.spawns.map((g) => g.args[0])] as const
+          }),
+        adoptable(),
+      )
+      ends.push(end?._tag === "Failed" ? messageOf(end).replace(MINE, "<mine>") : end?._tag)
+      expect(spawns.includes("clone"), pack).toBe(end?._tag === "Done")
+    }
+    expect(ends[0]).toContain("<mine> is a partial clone")
+    expect(ends[1]).toBe("Done")
+  })
+
+  it("fails a clone whose checkout lacks a file's object, as git exits 0 all the same, or that git can't check, and removes it", async () => {
+    for (const [missing, parts] of [
+      [
+        ["mod/m.txt"],
+        [
+          `The clone of ${MINE} lacks 1 file its commits name`,
+          "Adopt a full checkout, or empty Adopt Checkout to clone from Git URL.",
+        ],
+      ],
+      [["mod/m.txt", "mod/n.txt"], [`The clone of ${MINE} lacks 2 files its commits name`]],
+      [
+        "fails",
+        [
+          `Runbooks could not check that the clone of ${MINE} checked out every file`,
+          "git could not list the files missing from",
+        ],
+      ],
+    ] as const) {
+      const [[end, log], there] = await withSession(
+        ADOPT,
+        (s) => Effect.all([adopt(s), isThere(s, "infra")]),
+        adoptable({}, { remotes: { [MINE]: { files: ["README.md"], missing } } }),
+      )
+      expect(end?._tag, String(missing)).toBe("Failed")
+      for (const part of parts) expect(messageOf(end)).toContain(part)
+      expect(log.join("\n")).not.toContain("Clone complete")
+      expect(there, String(missing)).toBe(false)
+    }
   })
 
   it("never adopts the clone's own folder, one in it or one around it, and on Delete & Clone deletes nothing", async () => {
