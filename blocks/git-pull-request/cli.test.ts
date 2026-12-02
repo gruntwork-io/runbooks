@@ -5,8 +5,8 @@ import * as os from "node:os"
 import * as nodePath from "node:path"
 
 // GitPullRequest through the `runbooks test` entry point, as an author runs
-// it, with a real git and no network: a test only skips the block, which
-// pushes. Each run has only PATH from this process's environment, and a
+// it, with a real git and no network: a test checks that the block would
+// run, and never runs it, as it pushes. Each run has only PATH from this process's environment, and a
 // home and a temporary folder of its own, so no git reads the person's own
 // config, and the test sees whether anything wrote to the home.
 
@@ -50,10 +50,11 @@ const endToEndWith = (name: string, test: string) => {
 }
 
 describe("runbooks test, on a runbook that opens a pull request", () => {
-  it("runs end-to-end as its runbook_test.yml says: the clone and the change run, and the pull request is skipped", () => {
+  it("runs end-to-end as its runbook_test.yml says: the clone and the change run, and the pull request is ready, then waits without the change", () => {
     const { code, out, home } = runbooksTest(testdata("end-to-end"))
     expect(out).toContain("✓ end-to-end")
-    expect(out).toContain("Results: 1 passed, 0 failed")
+    expect(out).toContain("✓ waits-for-the-change")
+    expect(out).toContain("Results: 2 passed, 0 failed")
     expect(code).toBe(0)
     expect(nodeFs.readdirSync(home)).toEqual([])
   })
