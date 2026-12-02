@@ -247,7 +247,7 @@ import {
 } from "./nextRun.ts"
 import { folderDepth, type FolderRequest } from "./folders.ts"
 import { type Held, hold, redacted, reveal, visible } from "./held.ts"
-import type { Linked } from "./linked.ts"
+import type { Linked, LinkLookup, ValueRender } from "./linked.ts"
 import {
   type PreviewRequest,
   previewVariables,
@@ -289,6 +289,16 @@ const cutNote = (cut: number): string =>
 
 /** The characters of its own a cut line keeps, with room for the longest note. */
 const CUT_LINE_KEEPS = LIMITS.maxLogLineLength - cutNote(Number.MAX_SAFE_INTEGER).length
+
+/**
+ * The renders of values' templates a session keeps (`valueRenders`): more
+ * than a runbook's forms ask for at once, so one step's reads never put
+ * out one another's.
+ */
+const VALUE_RENDERS_KEPT = 1_024
+
+/** The times `valueRendersSettled` waits for renders that ask for more before it stops waiting. */
+const VALUE_RENDER_PASSES = 32
 
 /**
  * A line as a run's log holds it, in at most `LIMITS.maxLogLineLength`
@@ -1798,6 +1808,16 @@ export const makeSession = Effect.fnUntraced(function* (options: {
   readonly firstSequence: number
   /** When the blocks that read a form get what is entered in it (`EngineOptions.formValues`). */
   readonly formValues: FormValues
+  /**
+   * Renders a template a form's value or default holds that the fill does
+   * not render (linked.ts), with the variables it reads, as today's app
+   * renders one: boilerplate's functions, `shell` off. It reads nothing
+   * outside, so it renders before the session is trusted too.
+   */
+  readonly renderValue: (
+    template: string,
+    variables: Readonly<Record<string, unknown>>,
+  ) => Effect.Effect<ValueRender>
   /** The prefix each credential block asks the environment under first (`EngineOptions.envPrefixes`). */
   readonly envPrefixes: ReadonlyMap<BlockId, string>
   /**
@@ -1894,6 +1914,60 @@ export const makeSession = Effect.fnUntraced(function* (options: {
    */
   const renders = yield* Scope.provide(FiberMap.make<number>(), scope)
   const startRender = yield* FiberMap.runtime(renders)()
+  /**
+   * What the boilerplate renderer made of each template a form's value or
+   * default holds that the fill does not render, by template and
+   * variables, the most recently read last: `VALUE_RENDERS_KEPT` at most.
+   */
+  const valueRenders = new Map<string, ValueRender>()
+  /** Each value's render while it runs, by its key in `valueRenders`. The scope's close ends them. */
+  const valueRendering = yield* Scope.provide(FiberMap.make<string, void, never>(), scope)
+  const startValueRender = yield* FiberMap.runtime(valueRendering)()
+  /**
+   * What the renderer made of `template` with `variables` (`FormSources.render`),
+   * or undefined while it renders: one asked for the first time starts,
+   * and once it ends, the step that takes it moves each form that reads it.
+   */
+  const renderOfValue: LinkLookup["render"] = (template, variables) => {
+    const key = JSON.stringify([template, variables])
+    const known = valueRenders.get(key)
+    if (known !== undefined) {
+      valueRenders.delete(key)
+      valueRenders.set(key, known)
+      return known
+    }
+    // Once the session is closing, its scope's close ends every render.
+    if (!closing())
+      startValueRender(
+        key,
+        Effect.flatMap(options.renderValue(template, variables), (rendered) =>
+          update(() => {
+            valueRenders.set(key, rendered)
+            for (const old of valueRenders.keys()) {
+              if (valueRenders.size <= VALUE_RENDERS_KEPT) break
+              valueRenders.delete(old)
+            }
+          }),
+        ),
+        { onlyIfMissing: true },
+      )
+    return undefined
+  }
+  /**
+   * Waits until no value's render runs, as each form's fields need them
+   * now: one that ends moves the forms that read it, which may ask for
+   * more. Each render is bounded (`renderValue`), and a template asks for
+   * no more than its fields' do, so it ends; it stops waiting after
+   * `VALUE_RENDER_PASSES` all the same.
+   */
+  const valueRendersSettled: Effect.Effect<void> = Effect.gen(function* () {
+    for (let pass = 0; pass < VALUE_RENDER_PASSES; pass++) {
+      // Reading each form asks for the renders its fields need now.
+      for (const [index, form] of forms) isReadable(form, formSourcesOf(index))
+      if ((yield* FiberMap.size(valueRendering)) === 0) return
+      yield* FiberMap.awaitEmpty(valueRendering)
+    }
+  })
   const lock = yield* Semaphore.make(1)
   /** Wakes `events` and `waitForBlock` readers. Each keeps one pending wake at most. */
   const changed = yield* PubSub.sliding<void>(1)
@@ -2488,6 +2562,7 @@ export const makeSession = Effect.fnUntraced(function* (options: {
           return outputs === undefined ? "notRun" : outputs.get(key)
         })
       },
+      render: renderOfValue,
     }
   }
 
@@ -5150,32 +5225,47 @@ export const makeSession = Effect.fnUntraced(function* (options: {
         }),
       ),
 
+    // It answers once the values' renders have ended, with the errors of what they came to.
     setValues: (block, values, origin) =>
-      lock.withPermit(
-        Effect.gen(function* () {
-          yield* notClosing
-          const slot = yield* formOrTaskSlot(block)
-          const { result, ...logged } = yield* updateLogged((emit): SetValuesResult => {
+      lock
+        .withPermit(
+          Effect.gen(function* () {
+            yield* notClosing
+            const slot = yield* formOrTaskSlot(block)
+            const { result, ...logged } = yield* updateLogged((emit): SetValuesResult => {
+              const form = forms.get(slot.index)
+              if (form === undefined) {
+                const reason = noForm(slot)
+                const rejected = Object.fromEntries(Object.keys(values).map((key) => [key, reason]))
+                return { errors: {}, rejected, unreviewed: [] }
+              }
+              const sources = formSourcesOf(slot.index)
+              const entered = enter(form, values, origin, sources)
+              // Equal values or not: a next run that reads the form renews its version.
+              movedPlaces.add(slot.index)
+              changeForm(slot, entered.form, emit)
+              return {
+                errors: Object.fromEntries(fieldErrors(entered.form, sources)),
+                rejected: entered.rejected,
+                unreviewed: unreviewedOf(entered.form, sources),
+              }
+            })
+            return { slot, result: { ...result, ...logged } }
+          }),
+        )
+        .pipe(
+          Effect.tap(() => valueRendersSettled),
+          Effect.map(({ slot, result }) => {
             const form = forms.get(slot.index)
-            if (form === undefined) {
-              const reason = noForm(slot)
-              const rejected = Object.fromEntries(Object.keys(values).map((key) => [key, reason]))
-              return { errors: {}, rejected, unreviewed: [] }
-            }
+            if (form === undefined) return result
             const sources = formSourcesOf(slot.index)
-            const entered = enter(form, values, origin, sources)
-            // Equal values or not: a next run that reads the form renews its version.
-            movedPlaces.add(slot.index)
-            changeForm(slot, entered.form, emit)
             return {
-              errors: Object.fromEntries(fieldErrors(entered.form, sources)),
-              rejected: entered.rejected,
-              unreviewed: unreviewedOf(entered.form, sources),
+              ...result,
+              errors: Object.fromEntries(fieldErrors(form, sources)),
+              unreviewed: unreviewedOf(form, sources),
             }
-          })
-          return { ...result, ...logged }
-        }),
-      ),
+          }),
+        ),
 
     confirmValues: (block, origin) =>
       lock.withPermit(

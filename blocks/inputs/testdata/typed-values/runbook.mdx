@@ -1,0 +1,36 @@
+# Inputs, values typed with `{{ }}`
+
+A value typed with `{{ }}` in it renders as a template, as today's app renders one: boilerplate's functions, with `shell` off. One that can't render stays as typed.
+
+`greet` has a `Name`, "world" by default, and a `Greeting`, which a test case types.
+
+<Inputs id="greet">
+```yaml
+variables:
+  - name: Name
+    type: string
+    default: world
+  - name: Greeting
+    type: string
+    validations:
+      - required
+```
+</Inputs>
+
+`say` gives the `Greeting` as its output, as it gets it in its `env`.
+
+<Command
+  id="say"
+  inputsId="greet"
+  env={{ GREETING: "{{ .inputs.Greeting }}" }}
+  outputs={["said"]}
+  command={`echo "said=$GREETING" >> "$RUNBOOK_OUTPUT"`}
+/>
+
+`hello` shows it in its preview.
+
+<TemplateInline id="hello" inputsId="greet" outputPath="hello.txt">
+```txt
+Hi {{ .inputs.Greeting }}
+```
+</TemplateInline>

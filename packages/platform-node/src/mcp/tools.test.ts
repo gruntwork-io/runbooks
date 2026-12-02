@@ -644,7 +644,7 @@ describe("the MCP tools", () => {
     })
   })
 
-  it("shows what a linked default comes to, a sensitive one Hidden, and options from an output once its block runs", async () => {
+  it("shows what a linked default, or a value typed with `{{ }}`, comes to, a sensitive one Hidden, and options from an output once its block runs", async () => {
     await withTools({ agentAccess: true, confirmAgentRuns: false }, async ({ mcp, person }) => {
       const session = await person((client) => openTrusted(client, LINKED))
       const seen: Array<string> = []
@@ -669,6 +669,13 @@ describe("the MCP tools", () => {
       expect(after["bucket"]?.resolvedValue).toEqual({ _tag: "Shown", value: "shop-state" })
       expect(after["region"]?.options).toEqual(["us-east-1", "eu-west-1"])
       expect(after["region"]?.unresolved).toEqual([])
+
+      // A value it types with `{{ }}` in it renders as a default does: it sees both.
+      const typed = "{{ .project }}-logs"
+      await call(mcp, "set_inputs", { session, block: "config", values: { bucket: typed } })
+      const own = await fields()
+      expect(own["bucket"]?.value).toEqual({ _tag: "Shown", value: typed })
+      expect(own["bucket"]?.resolvedValue).toEqual({ _tag: "Shown", value: "shop-logs" })
       expect(seen.join("\n")).not.toContain(SECRET_FIELD)
     })
   })

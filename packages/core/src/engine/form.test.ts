@@ -22,8 +22,22 @@ import { hold } from "./held.ts"
 import { linkedValue } from "./linked.ts"
 import { LIMITS } from "./protocol.ts"
 
+/**
+ * The boilerplate renderer as these tests have it: `{{ .<name> | upper }}`
+ * and `{{ .inputs.<name> | upper }}` of a string, as boilerplate's renders
+ * them; it fails anything else, as Go's does a function it doesn't have.
+ * The app's engine tests render with the real one.
+ */
+const toyRender: FormSources["render"] = (template, variables) => {
+  const pipe = /^\{\{-? *\.(?:inputs\.)?(\w+) *\| *upper *-?\}\}$/.exec(template)
+  const value = pipe === null ? undefined : variables[pipe[1]!]
+  return typeof value === "string"
+    ? { _tag: "Rendered", text: value.toUpperCase() }
+    : { _tag: "Failed", error: `template: value:1: can't render ${template.length} characters` }
+}
+
 /** What a form reads beyond its own fields, for one that reads nothing else. */
-const NONE: FormSources = { field: () => undefined, output: () => "notRun" }
+const NONE: FormSources = { field: () => undefined, output: () => "notRun", render: toyRender }
 
 /** The form `spec` makes, which a test expects to have no problems. */
 const formOf = (spec: FormSpec) => Result.getOrThrow(makeForm(spec))
@@ -355,6 +369,7 @@ const sourcesOf = (
       ? hold(secret.includes(`${block}.${key}`), given[key]!)
       : undefined
   },
+  render: toyRender,
 })
 
 /** What a block that reads `form` gets, unwrapped, by field name. */
@@ -592,6 +607,7 @@ describe("a linked default", () => {
         return { _tag: "Ready", value: big }
       },
       output: () => "notRun",
+      render: toyRender,
     })
     const tooLong = `The default would come to more than ${LIMITS.maxValuesChars} characters, the most a form's values may hold.`
     expect(linked).toEqual({ _tag: "Failed", error: tooLong })
@@ -603,6 +619,7 @@ describe("a linked default", () => {
         outputReads++
         return hold(false, "z".repeat(100_000))
       },
+      render: toyRender,
     })
     expect(fromOutputs).toEqual({ _tag: "Failed", error: tooLong })
     expect(outputReads).toBe(1)
@@ -673,6 +690,118 @@ describe("a linked default", () => {
     expect(given(typed)).toEqual({ mode: "b", extra: "mine" })
     const hidden = enter(typed, { mode: "a" }, "person", NONE).form
     expect(given(hidden)).toEqual({ mode: "a", extra: "a-x" })
+  })
+})
+
+describe("a value typed with `{{ }}` in it", () => {
+  const greet = () =>
+    formOf(
+      toyFormSpec([
+        field("Name", { default: "world" }),
+        field("Greeting"),
+        field("Tier", { default: "basic" }),
+        field("Replicas", { default: "3", showWhen: { Tier: ["PREMIUM"] } }),
+      ]),
+    )
+  const typed = (values: Readonly<Record<string, FieldValue>>, form = greet()) =>
+    enter(form, values, "person", NONE).form
+
+  it("renders as a template, as today's app renders one, and every reader gets what it comes to", () => {
+    const form = typed({ Greeting: "Hello {{ .Name }}, {{ .inputs.Name | upper }}!" })
+    expect(given(form)).toMatchObject({ Greeting: "Hello world, WORLD!" })
+    const view = viewOf(form, "Greeting")
+    expect(view?.value).toEqual({
+      _tag: "Shown",
+      value: "Hello {{ .Name }}, {{ .inputs.Name | upper }}!",
+    })
+    expect(view?.resolvedValue).toEqual({ _tag: "Shown", value: "Hello world, WORLD!" })
+    expect(view?.linkedDefault).toBe(false)
+    expect(inputReader(form, NONE)(["Greeting"])).toEqual({
+      _tag: "Value",
+      value: "Hello world, WORLD!",
+      sensitive: false,
+    })
+    // A showWhen reads what it comes to, as every reader does.
+    expect(viewOf(typed({ Tier: "{{ .Tier | upper }}" }), "Replicas")).toBeUndefined()
+    expect(viewOf(typed({ Tier: "{{ .Name | upper }}" }), "Replicas")).toBeUndefined()
+    const premium = typed({ Name: "premium", Tier: "{{ .Name | upper }}" })
+    expect(viewOf(premium, "Replicas")?.value).toEqual({ _tag: "Shown", value: "3" })
+  })
+
+  it("stays as typed, with no error, when it can't render, or comes to text that still holds a `{{ }}`", () => {
+    for (const value of [
+      "{{ .Values.image.tag }}",
+      "${{ secrets.TOKEN }}",
+      '{{ env "HOME" }}',
+      "{{ .Name | lower }}",
+      '{{ "{{ .Name }}" }}',
+      "{{ .Greeting }}-again",
+    ]) {
+      const form = typed({ Greeting: value })
+      expect(given(form)).toMatchObject({ Greeting: value })
+      expect(viewOf(form, "Greeting")?.resolvedValue).toBeUndefined()
+      expect(fieldErrors(form, NONE)).toEqual([])
+      expect(isReadable(form, NONE)).toBe(true)
+    }
+  })
+
+  it("is text when its `{{` is not a template's, and a sensitive field's is taken as typed", () => {
+    for (const value of ["a {{ b", "}} {{", "{ {.Name} }"]) {
+      const form = typed({ Greeting: value })
+      expect(given(form)).toMatchObject({ Greeting: value })
+      expect(viewOf(form, "Greeting")?.resolvedValue).toBeUndefined()
+    }
+    const secret = formOf(
+      toyFormSpec([field("Name", { default: "world" }), field("Token", { sensitive: true })]),
+    )
+    const held = enter(secret, { Token: "p{{ .Name }}w" }, "person", NONE).form
+    expect(given(held)).toMatchObject({ Token: "p{{ .Name }}w" })
+    expect(viewOf(held, "Token")?.resolvedValue).toBeUndefined()
+  })
+
+  it("keeps each string of a list as typed on its own, and renders the rest", () => {
+    const form = formOf(
+      toyFormSpec([field("Name", { default: "web" }), field("hosts", { type: "list" })]),
+    )
+    const hosts = enter(
+      form,
+      { hosts: ["{{ .Name }}.example.com", "{{ .Nope }}", "plain"] },
+      "agent",
+      NONE,
+    ).form
+    expect(given(hosts)).toMatchObject({ hosts: ["web.example.com", "{{ .Nope }}", "plain"] })
+  })
+
+  it("waits for a block that has not run, as a default does, and its readers wait with it", () => {
+    const form = typed({ Greeting: "acme-{{ .outputs.make_id.account_id }}" })
+    expect(viewOf(form, "Greeting")?.unresolved).toEqual([
+      "Waits for make_id to run: the value reads its output account_id.",
+    ])
+    expect(isReadable(form, NONE)).toBe(false)
+    expect(inputReader(form, NONE)(["Greeting"])).toEqual({ _tag: "Waiting", sensitive: false })
+    const ran = sourcesOf({}, { make_id: { account_id: "1234" } })
+    expect(given(form, ran)).toMatchObject({ Greeting: "acme-1234" })
+    expect(viewOf(form, "Greeting", ran)?.resolvedValue).toEqual({
+      _tag: "Shown",
+      value: "acme-1234",
+    })
+  })
+
+  it("waits for the renderer while it renders: its readers wait, and the view says nothing yet", () => {
+    const rendering: FormSources = { ...NONE, render: () => undefined }
+    const form = typed({ Greeting: "{{ .Name | upper }}" })
+    expect(isReadable(form, rendering)).toBe(false)
+    expect(inputReader(form, rendering)(["Greeting"])).toEqual({
+      _tag: "Waiting",
+      sensitive: false,
+    })
+    // A field with a default gives no empty value in its place either.
+    const tier = typed({ Tier: "{{ .Name | upper }}" })
+    expect(inputReader(tier, rendering)(["Tier"])).toEqual({ _tag: "Waiting", sensitive: false })
+    const view = viewOf(form, "Greeting", rendering)
+    expect(view?.unresolved).toEqual([])
+    expect(view?.resolvedValue).toBeUndefined()
+    expect(view?.error).toBeUndefined()
   })
 })
 
