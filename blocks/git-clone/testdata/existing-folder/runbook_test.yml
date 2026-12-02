@@ -58,3 +58,14 @@ tests:
         assertions:
           - type: file_exists
             path: ../infra/marker.txt
+  - name: use-hostile
+    steps:
+      - block: origin
+      - block: clone
+      - block: hostile
+      - block: again
+        existing_folder: use
+        assertions:
+          - type: file_contains
+            path: ../infra/main.tf
+            contains: root

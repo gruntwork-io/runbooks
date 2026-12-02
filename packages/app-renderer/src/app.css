@@ -625,6 +625,10 @@
   .block .block-existing-folder p {
     @apply m-0;
   }
+  /* A long path with no spaces breaks anywhere rather than widen the block. */
+  .block-existing-folder code {
+    @apply [overflow-wrap:anywhere];
+  }
 
   /* A block's "Script changed" notice (scriptChange.tsx): today's warning Admonition (ScriptChangeNotice.tsx). */
   .script-change {

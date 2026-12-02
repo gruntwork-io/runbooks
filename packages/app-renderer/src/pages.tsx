@@ -168,13 +168,21 @@ export function usePages(document: Pick<DocumentView, "tree" | "blocks">) {
   const paged = pages.length > 1
   const current = Math.min(at.page, pages.length - 1)
 
-  // An agent's request the window has not seen shows the page of its block.
-  const requests = [...views.values()].flatMap((view) =>
-    view.approval === undefined ? [] : [{ block: view.block, approval: view.approval.approval }],
-  )
-  const fresh = requests.filter((request) => !asked.has(request.approval))
+  // An agent's request the window has not seen shows the page of its block: an approval, or
+  // the question its run met about a folder, which the person's answer approves. Each is
+  // seen while it is pending, so a question that went and is asked again shows its page again.
+  const requests = [...views.values()].flatMap((view) => [
+    ...(view.approval === undefined
+      ? []
+      : [{ block: view.block, key: `approval ${view.approval.approval}` }]),
+    ...(view.existingFolder?.origin === "agent"
+      ? [{ block: view.block, key: `folder ${view.block} ${view.existingFolder.path}` }]
+      : []),
+  ])
+  const pending = new Set(requests.map((request) => request.key))
+  const fresh = requests.filter((request) => !asked.has(request.key))
+  if (fresh.length > 0 || [...asked].some((key) => !pending.has(key))) setAsked(pending)
   if (fresh.length > 0) {
-    setAsked(new Set([...asked, ...fresh.map((request) => request.approval)]))
     const last = fresh.at(-1)
     const page = last === undefined ? -1 : pages.findIndex((each) => each.ids.has(last.block))
     if (paged && last !== undefined && page !== -1 && page !== current)

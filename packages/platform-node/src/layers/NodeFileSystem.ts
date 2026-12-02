@@ -262,6 +262,15 @@ const impl: FileSystemShape = {
       catch: (err) => new FileWriteError({ path: filePath, cause: err }),
     }),
 
+  rename: (from: string, to: string) =>
+    Effect.tryPromise({
+      try: () => fs.rename(from, to),
+      catch: (err) =>
+        Predicate.hasProperty(err, "code") && err.code === "ENOENT"
+          ? new FileNotFoundError({ path: from })
+          : new FileWriteError({ path: to, cause: err }),
+    }),
+
   copyFile: (src: string, dest: string) =>
     Effect.tryPromise({
       try: async () => {

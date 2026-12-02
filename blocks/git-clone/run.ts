@@ -28,7 +28,7 @@
  *   is still a checkout there (`checkResumed`), with the git a local
  *   checkout's run starts.
  */
-import { Effect, Option, Redacted, Ref, Stream } from "effect"
+import { Effect, Option, Predicate, Redacted, Ref, Stream } from "effect"
 import {
   type Gone,
   type ResumedRun,
@@ -59,7 +59,7 @@ import {
   type Version,
 } from "@runbooks/core/domain/prerequisites/version"
 import { shellQuote } from "@runbooks/core/domain/exec/blockEnv"
-import { deleteInside } from "@runbooks/core/domain/files/deleteInside"
+import { deleteCheckoutInside, parentOf } from "@runbooks/core/domain/files/deleteInside"
 import { errorMessage } from "@runbooks/core/errors/message"
 import { LIMITS } from "@runbooks/core/protocol"
 import { FileSystem } from "@runbooks/core/services/FileSystem"
@@ -201,20 +201,27 @@ const gitQuery = (args: ReadonlyArray<string>, env: GitEnv) =>
     }
   }).pipe(Effect.scoped)
 
-/** How many files the repository tracks, counted as git lists them, none held. */
-const trackedFiles = (folder: string, env: GitEnv) =>
+/**
+ * How many lines git lists on standard output for `args`, counted as they
+ * come, none held; undefined when git fails or can't be started.
+ */
+const listed = (args: ReadonlyArray<string>, env: GitEnv) =>
   Effect.gen(function* () {
     const spawner = yield* ProcessSpawner
-    const proc = yield* spawner.spawn("git", ["-C", folder, "ls-files"], { env })
-    return yield* Stream.runFold(
+    const proc = yield* spawner.spawn("git", [...args], { env })
+    const count = yield* Stream.runFold(
       wholeLines(proc.output),
       () => 0,
-      (count, line) => (line.source === "stdout" && line.line !== "" ? count + 1 : count),
+      (counted, line) => (line.source === "stdout" && line.line !== "" ? counted + 1 : counted),
     )
+    return (yield* proc.exitCode) === 0 ? count : undefined
   }).pipe(
     Effect.scoped,
     Effect.orElseSucceed(() => undefined),
   )
+
+/** How many files the repository tracks, as git lists them. */
+const trackedFiles = (folder: string, env: GitEnv) => listed(["-C", folder, "ls-files"], env)
 
 /** `: 1 file`, `: 4 files`, or nothing for a count git didn't give. */
 const counted = (files: number | undefined): string =>
@@ -245,22 +252,9 @@ const branchOf = (folder: string, env: GitEnv) =>
  * index as it looks.
  */
 const changedFiles = (folder: string, env: GitEnv) =>
-  Effect.gen(function* () {
-    const spawner = yield* ProcessSpawner
-    const proc = yield* spawner.spawn(
-      "git",
-      ["-C", folder, "--no-optional-locks", "status", "--porcelain=v1", "--untracked-files=normal"],
-      { env },
-    )
-    const listed = yield* Stream.runFold(
-      wholeLines(proc.output),
-      () => 0,
-      (count, line) => (line.source === "stdout" && line.line !== "" ? count + 1 : count),
-    )
-    return (yield* proc.exitCode) === 0 ? listed : undefined
-  }).pipe(
-    Effect.scoped,
-    Effect.orElseSucceed(() => undefined),
+  listed(
+    ["-C", folder, "--no-optional-locks", "status", "--porcelain=v1", "--untracked-files=normal"],
+    env,
   )
 
 /** The failure for a repository with no commits, naming the branch its HEAD waits for. */
@@ -352,19 +346,81 @@ const hostKeyHint = (url: string) => (stderr: string) => {
 }
 
 /**
- * Removes `folder` when the run's scope closes, unless `kept` says the run
- * ended well. It runs after the git the run started has stopped, since
- * the scope releases what it acquired last first.
+ * Deletes `folder`, the folder in the clone's way or the one a failed clone
+ * leaves, while it is inside the working folder, its `.git` first
+ * (`deleteCheckoutInside`), with what to tell the person if it can't.
  */
-const removeUnlessKept = (folder: string, kept: Ref.Ref<boolean>) =>
+const deleteCheckout = (folder: string, working: string) =>
+  deleteCheckoutInside(folder, working).pipe(
+    Effect.catchTags({
+      PathTraversalError: () =>
+        Effect.fail(
+          failed(
+            `Runbooks deleted nothing: ${folder} now leads out of ${working} through a symbolic link, or the links on its way can't be followed.`,
+          ),
+        ),
+      GitAsideError: ({ cause }) =>
+        Effect.fail(
+          failed(
+            `Runbooks deleted nothing: it could not move ${folder}/.git aside, which goes first: ${errorMessage(cause)}.`,
+          ),
+        ),
+      FileWriteError: ({ cause }) =>
+        Effect.fail(
+          failed(
+            `Runbooks could not delete all of ${folder}: ${errorMessage(cause)}. Part of it may be deleted already, but its .git went first, so it is no longer a checkout Use existing would take. Delete what is left, or run the block again to delete it once it can be deleted.`,
+          ),
+        ),
+    }),
+  )
+
+/**
+ * Makes `folder`, empty, for the clone, so the run knows the folder it
+ * would delete on failure is the one it made: a folder already there by
+ * now, though the run found none or deleted it, is someone else's, and
+ * the run fails, deleting nothing. Its own folder is made on its own, not
+ * `recursive`, which would take one already there; the folders it is in
+ * are made as git would make them. Once made, it must still be inside the
+ * working folder, every link followed, or the run clones nothing.
+ */
+const madeAnew = (folder: string, working: string) =>
   Effect.gen(function* () {
     const fs = yield* FileSystem
-    yield* Effect.addFinalizer(() =>
-      Effect.flatMap(Ref.get(kept), (keep) =>
-        keep ? Effect.void : Effect.ignore(fs.rm(folder, { recursive: true, force: true })),
-      ),
-    )
+    const couldNot = ({ cause }: { readonly cause: unknown }) =>
+      Effect.fail(failed(`Runbooks could not make ${folder} to clone into: ${errorMessage(cause)}`))
+    yield* fs.mkdir(parentOf(folder), { recursive: true }).pipe(Effect.catch(couldNot))
+    yield* fs
+      .mkdir(folder)
+      .pipe(
+        Effect.catch((error) =>
+          Predicate.hasProperty(error.cause, "code") && error.cause.code === "EEXIST"
+            ? Effect.fail(
+                failed(
+                  `${folder} is there again: something made it after the run looked, so it isn't the run's to clone into or delete. Runbooks deleted nothing. Run the block again to say what to do with it.`,
+                ),
+              )
+            : couldNot(error),
+        ),
+      )
+    if (!(yield* fs.isContainedInReal(folder, working)))
+      return yield* failed(
+        `Runbooks cloned nothing: ${folder} now leads out of ${working} through a symbolic link, or the links on its way can't be followed.`,
+      )
   })
+
+/**
+ * Deletes `folder` when the run's scope closes, unless `kept` says the run
+ * ended well, as `deleteCheckout` deletes. The run made it (`madeAnew`)
+ * just before, so it deletes only what this run made. It runs after the
+ * git the run started has stopped, since the scope releases what it
+ * acquired last first.
+ */
+const removeUnlessKept = (folder: string, working: string, kept: Ref.Ref<boolean>) =>
+  Effect.addFinalizer(() =>
+    Effect.flatMap(Ref.get(kept), (keep) =>
+      keep ? Effect.void : Effect.ignore(deleteCheckout(folder, working)),
+    ),
+  )
 
 const clone = (
   input: TaskInput<"clone">,
@@ -399,20 +455,8 @@ const clone = (
       // The checkout it adopts passes its checks before anything is deleted.
       const adopting = textOf(input.values, FIELD.adoptCheckout)
       const adopted = adopting === "" ? undefined : yield* adoptable(input, adopting, folder, url)
-      if (there) {
-        // Checked again here, at the delete, not only as the run started.
-        yield* deleteInside(folder, input.roots.working).pipe(
-          Effect.catchTags({
-            PathTraversalError: (refused) => Effect.fail(failed(refused.message)),
-            FileWriteError: ({ cause }) =>
-              Effect.fail(
-                failed(
-                  `Runbooks could not delete all of ${folder} to clone in its place: ${errorMessage(cause)}. Part of it may be deleted already, so it may not be the folder it was, and Use existing would take it as it is now. Delete what is left, or choose Delete & Clone again once it can be deleted.`,
-                ),
-              ),
-          }),
-        )
-      }
+      // Checked again here, at the delete, not only as the run started.
+      if (there) yield* deleteCheckout(folder, input.roots.working)
       const steps = buildCloneSteps(adopted === undefined ? url : adopting, folder, {
         ...(ref ? { ref } : {}),
         ...(repoPath.success !== undefined ? { repoPath: repoPath.success } : {}),
@@ -440,7 +484,8 @@ const clone = (
       const envOf = (args: ReadonlyArray<string>) =>
         adopted !== undefined && args[0] === "clone" ? adopted.env : env
       const kept = yield* Ref.make(false)
-      yield* removeUnlessKept(folder, kept)
+      yield* madeAnew(folder, input.roots.working)
+      yield* removeUnlessKept(folder, input.roots.working, kept)
 
       const cloned = Stream.concat(
         Stream.make(

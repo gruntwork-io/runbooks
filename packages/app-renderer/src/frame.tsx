@@ -1217,7 +1217,9 @@ function TaskView({
  * before it clones over a folder: Delete & Clone deletes it and runs, in
  * today's destructive red; Use existing runs with the folder as it is; and
  * Cancel withdraws the question, leaving the folder and the block as they
- * were. Each is the engine's: a run with `existingFolder`, or CancelBlock.
+ * were. Each is the engine's, naming the folder: a run with
+ * `existingFolder`, or CancelBlock with it, which stops no run another
+ * window's answer started.
  *
  * It takes one answer at a time, as ApprovalRequest does: its buttons are
  * off from a press until the engine answers, and stay off once the engine
@@ -1247,7 +1249,8 @@ function ExistingFolderQuestion({
       ),
     )
   }
-  const cancel = () => send({ _tag: "CancelBlock" })
+  // Bound to this question, as the answers are: once another answer took it, it stops nothing.
+  const cancel = () => send({ _tag: "CancelBlock", existingFolder: path })
   const escape = (event: KeyboardEvent) => {
     if (event.key !== "Escape") return
     event.preventDefault()
@@ -1260,8 +1263,8 @@ function ExistingFolderQuestion({
       </p>
       {origin === "agent" ? (
         <p>
-          An AI agent asks to run this block. Your answer approves its run, which runs on this
-          machine with your credentials.
+          An AI agent asks to run this block. Delete &amp; {run} or Use existing approves its run,
+          which runs on this machine with your credentials. Cancel denies it.
         </p>
       ) : null}
       <p>

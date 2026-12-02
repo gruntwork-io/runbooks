@@ -73,9 +73,57 @@ export function fileSystemContract(name: string, make: () => FileSystemSubject):
         fs.mkdir(at("folder")),
         fs.copyFile(at("kept.sh"), at("copied.sh")),
         fs.rm(at("kept.sh")),
+        fs.rename(at("kept.sh"), at("moved.sh")),
       ]
-      expect(unrun).toHaveLength(5)
+      expect(unrun).toHaveLength(6)
       expect(await Effect.runPromise(fs.readdir(root))).toEqual(["kept.sh"])
+    })
+
+    it("moves a folder with what is in it in one rename, and fails one with nothing to move or onto a folder with files", async () => {
+      const { fs, root } = make()
+      const at = (file: string) => path.join(root, file)
+      await Effect.runPromise(
+        Effect.all([
+          fs.mkdir(at("repo/.git/objects"), { recursive: true }),
+          fs.writeFile(at("repo/.git/HEAD"), "ref: refs/heads/main\n"),
+          fs.mkdir(at("full"), { recursive: true }),
+          fs.writeFile(at("full/kept.txt"), "kept"),
+        ]),
+      )
+      await Effect.runPromise(fs.rename(at("repo/.git"), at("repo/aside")))
+      expect(
+        await Effect.runPromise(
+          Effect.all([
+            fs.exists(at("repo/.git")),
+            fs.exists(at("repo/.git/HEAD")),
+            fs.readFile(at("repo/aside/HEAD")),
+            fs.exists(at("repo/aside/objects")),
+          ]),
+        ),
+      ).toEqual([false, false, "ref: refs/heads/main\n", true])
+      const failed = (from: string, to: string) =>
+        Effect.runPromise(Effect.flip(fs.rename(at(from), at(to))))
+      expect((await failed("repo/.git", "repo/again"))._tag).toBe("FileNotFoundError")
+      expect((await failed("repo/aside", "full"))._tag).toBe("FileWriteError")
+      expect(await Effect.runPromise(fs.readFile(at("full/kept.txt")))).toBe("kept")
+    })
+
+    it("makes a folder that is already there only with recursive: else it fails, as EEXIST", async () => {
+      const { fs, root } = make()
+      const at = (file: string) => path.join(root, file)
+      await Effect.runPromise(fs.mkdir(at("made")))
+      await Effect.runPromise(fs.mkdir(at("made"), { recursive: true }))
+      const again = await Effect.runPromise(Effect.flip(fs.mkdir(at("made"))))
+      expect(again._tag).toBe("FileWriteError")
+      expect((again.cause as { readonly code?: string }).code).toBe("EEXIST")
+    })
+
+    it("deletes a folder with the folders in it", async () => {
+      const { fs, root } = make()
+      const at = (file: string) => path.join(root, file)
+      await Effect.runPromise(fs.mkdir(at("gone/inner/deeper"), { recursive: true }))
+      await Effect.runPromise(fs.rm(at("gone"), { recursive: true, force: true }))
+      expect(await Effect.runPromise(fs.exists(at("gone/inner/deeper")))).toBe(false)
     })
   })
 }

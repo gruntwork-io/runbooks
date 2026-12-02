@@ -192,22 +192,81 @@ export const testFileSystem = (
             : Effect.fail(new FileNotFoundError({ path })),
       ),
 
+    // As Node's, one not `recursive` fails when a file, a link or a folder made is there
+    // already (EEXIST); a folder only implied by the files in it isn't counted. A `recursive`
+    // one makes each folder on the way.
     mkdir: (path, options) =>
-      Effect.sync(() => {
+      Effect.suspend(() => {
+        if (options?.recursive !== true && (path in files || path in links || dirs.has(path)))
+          return Effect.fail(
+            new FileWriteError({
+              path,
+              cause: Object.assign(new Error(`EEXIST: file already exists, mkdir '${path}'`), {
+                code: "EEXIST",
+              }),
+            }),
+          )
         if (!dirs.has(path) && options?.mode !== undefined) modes.set(path, options.mode)
         dirs.add(path)
+        if (options?.recursive === true)
+          for (
+            let at = path.slice(0, path.lastIndexOf("/"));
+            at !== "";
+            at = at.slice(0, at.lastIndexOf("/"))
+          )
+            dirs.add(at)
+        return Effect.void
       }),
 
     rm: (path, _options?) =>
       Effect.sync(() => {
-        const removed = Object.keys(files).filter(
-          (key) => key === path || key.startsWith(path + "/"),
-        )
-        dirs.delete(path)
-        modes.delete(path)
-        // Also remove any descendant paths.
+        const below = (key: string) => key === path || key.startsWith(path + "/")
+        const removed = Object.keys(files).filter(below)
+        // Also remove any descendant paths, its folders among them.
+        for (const dir of Array.from(dirs).filter(below)) {
+          dirs.delete(dir)
+          modes.delete(dir)
+        }
         for (const key of removed) delete files[key]
         for (const key of removed) report("unlink", key)
+      }),
+
+    // As Node's: in one step; onto a folder only when it is empty. Its links are fixed, so one stays.
+    rename: (from, to) =>
+      Effect.suspend((): ReturnType<FileSystemShape["rename"]> => {
+        const below = (key: string, root: string) => key === root || key.startsWith(root + "/")
+        if (from in links)
+          return Effect.fail(
+            new FileWriteError({ path: to, cause: "this file system's links stay" }),
+          )
+        // A folder is here as made, or as the folder of a file or folder in it.
+        if (![...Object.keys(files), ...Array.from(dirs)].some((key) => below(key, from)))
+          return Effect.fail(new FileNotFoundError({ path: from }))
+        const full = [...Object.keys(files), ...Array.from(dirs), ...Object.keys(links)].some(
+          (key) => key !== to && below(key, to),
+        )
+        if (full)
+          return Effect.fail(
+            new FileWriteError({
+              path: to,
+              cause: Object.assign(new Error(`ENOTEMPTY: directory not empty, rename '${from}'`), {
+                code: "ENOTEMPTY",
+              }),
+            }),
+          )
+        const moved = (key: string) => `${to}${key.slice(from.length)}`
+        return Effect.sync(() => {
+          for (const key of Object.keys(files).filter((file) => below(file, from))) {
+            files[moved(key)] = files[key] as Content
+            delete files[key]
+            report("unlink", key)
+            report("add", moved(key))
+          }
+          for (const dir of Array.from(dirs).filter((folder) => below(folder, from))) {
+            dirs.delete(dir)
+            dirs.add(moved(dir))
+          }
+        })
       }),
 
     // As Node's copyFile does, it copies the file a link at `src` leads to.

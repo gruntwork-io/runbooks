@@ -117,8 +117,14 @@ const fakeGit = (fs: ReturnType<typeof testFileSystem>, world: World) => {
       if (args[0] === "clone") {
         const [url, dest] = [args.at(-2) ?? "", args.at(-1) ?? ""]
         const remote = world.remotes?.[url]
+        // As git, it clones into an empty folder only, touching nothing in one that isn't.
+        if ((yield* fs.readdir(dest).pipe(Effect.orElseSucceed(() => []))).length > 0)
+          return answer([], 128, [
+            `fatal: destination path '${dest}' already exists and is not an empty directory.`,
+          ])
+        // Into the empty folder the run made, as git clones into one.
         yield* Effect.all([
-          fs.mkdir(dest),
+          fs.mkdir(dest, { recursive: true }),
           fs.mkdir(`${dest}/.git`),
           fs.writeFile(`${dest}/.git/HEAD`, "ref: refs/heads/main\n"),
         ]).pipe(Effect.orDie)
@@ -983,15 +989,164 @@ describe("a clone", () => {
     expect(kept).toBe(true)
   })
 
-  it("says what stopped a delete part of the way, and that part of the folder may be gone", async () => {
+  it("deletes nothing when a folder on the way leads out of the working folder after the run looked: the reviewer's swap at GitClone's own look", async () => {
+    // GitClone looks (the engine looked first), finds nothing, and then `a` leads to outside/a,
+    // whose infra holds precious.txt: here, the folder appears with it, and `a` leads out.
+    let looks = 0
+    let swapped = false
+    const [ended, precious, working] = await withSession(
+      `<GitClone id="c" title="Clone" prefilledUrl="${REPO_URL}" prefilledLocalPath="a/infra" />`,
+      (s) =>
+        Effect.gen(function* () {
+          const status = yield* s.run("c")
+          return [status, yield* s.fs.readFile(`${s.working}/a/infra/precious.txt`), s.working]
+        }),
+      REMOTE,
+      {
+        served: (fs) => ({
+          exists: (at) =>
+            at.endsWith("/a/infra")
+              ? Effect.tap(fs.exists(at), () =>
+                  ++looks === 2
+                    ? Effect.andThen(
+                        Effect.sync(() => {
+                          swapped = true
+                        }),
+                        Effect.orDie(
+                          Effect.andThen(
+                            fs.mkdir(at, { recursive: true }),
+                            fs.writeFile(`${at}/precious.txt`, "precious"),
+                          ),
+                        ),
+                      )
+                    : Effect.void,
+                )
+              : fs.exists(at),
+          isContainedInReal: (at, container) =>
+            swapped && /\/a(\/|$)/.test(at)
+              ? Effect.succeed(false)
+              : fs.isContainedInReal(at, container),
+        }),
+      },
+    )
+    expect(looks).toBe(2)
+    expect(ended?._tag).toBe("Failed")
+    expect(messageOf(ended)).toContain(`${working}/a/infra is there again`)
+    expect(messageOf(ended)).toContain("Runbooks deleted nothing.")
+    expect(precious).toBe("precious")
+  })
+
+  it("clones nothing into the folder it made when a folder on the way leads out of the working folder by then", async () => {
+    let swapped = false
+    const [ended, spawns] = await withSession(
+      `<GitClone id="c" title="Clone" prefilledUrl="${REPO_URL}" prefilledLocalPath="a/infra" />`,
+      (s) => Effect.all([s.run("c"), Effect.sync(() => s.spawns.map((spawn) => spawn.args[0]))]),
+      REMOTE,
+      {
+        served: (fs) => ({
+          // `a` leads out once the run made `a`, before it makes the folder to clone into.
+          mkdir: (at, options) =>
+            Effect.tap(fs.mkdir(at, options), () =>
+              Effect.sync(() => {
+                if (at.endsWith("/a")) swapped = true
+              }),
+            ),
+          isContainedInReal: (at, container) =>
+            swapped && /\/a(\/|$)/.test(at)
+              ? Effect.succeed(false)
+              : fs.isContainedInReal(at, container),
+        }),
+      },
+    )
+    expect(swapped).toBe(true)
+    expect(messageOf(ended)).toContain("Runbooks cloned nothing:")
+    expect(messageOf(ended)).toContain("/a/infra now leads out of")
+    expect(spawns).not.toContain("clone")
+  })
+
+  it("deletes nothing of a clone that failed when, by its cleanup, a folder on the way leads out of the working folder", async () => {
+    let swapped = false
+    const [ended, precious] = await withSession(
+      `<GitClone id="c" title="Clone" prefilledUrl="${REPO_URL}" prefilledLocalPath="a/infra" />`,
+      (s) => Effect.all([s.run("c"), s.fs.readFile(`${s.working}/a/infra/precious.txt`)]),
+      { cloneError: "fatal: unable to access the remote" },
+      {
+        served: (fs) => ({
+          // The cleanup's first look: `a` leads out by now, to a folder holding precious.txt.
+          isSymbolicLink: (at) =>
+            at.endsWith("/a/infra")
+              ? Effect.andThen(
+                  Effect.orDie(fs.writeFile(`${at}/precious.txt`, "precious")),
+                  Effect.sync(() => {
+                    swapped = true
+                    return false
+                  }),
+                )
+              : fs.isSymbolicLink(at),
+          isContainedInReal: (at, container) =>
+            swapped && /\/a(\/|$)/.test(at)
+              ? Effect.succeed(false)
+              : fs.isContainedInReal(at, container),
+        }),
+      },
+    )
+    expect(swapped).toBe(true)
+    expect(messageOf(ended)).toContain("fatal: unable to access the remote")
+    expect(precious).toBe("precious")
+  })
+
+  it("deletes nothing, and clones nothing, when its folder appears after the run looked: another block's work stays", async () => {
+    let looks = 0
+    const [ended, work, spawns] = await withSession(
+      `<GitClone id="c" title="Clone" prefilledUrl="${REPO_URL}" />`,
+      (s) =>
+        Effect.gen(function* () {
+          const status = yield* s.run("c")
+          return [
+            status,
+            yield* s.fs.readFile(`${s.working}/infra/other-blocks-work.txt`),
+            s.spawns.map((spawn) => spawn.args[0]),
+          ] as const
+        }),
+      REMOTE,
+      {
+        served: (fs) => ({
+          exists: (at) =>
+            at.endsWith("/infra")
+              ? Effect.tap(fs.exists(at), () =>
+                  ++looks === 2
+                    ? Effect.orDie(
+                        Effect.andThen(
+                          fs.mkdir(at, { recursive: true }),
+                          fs.writeFile(`${at}/other-blocks-work.txt`, "work"),
+                        ),
+                      )
+                    : Effect.void,
+                )
+              : fs.exists(at),
+        }),
+      },
+    )
+    expect(messageOf(ended)).toContain("is there again: something made it after the run looked")
+    expect(work).toBe("work")
+    expect(spawns).not.toContain("clone")
+  })
+
+  it("says what stopped a delete part of the way, and that part of the folder may be gone, but not its .git, which went first", async () => {
     const [ended, working] = await withSession(
       `<GitClone id="c" title="Clone" prefilledUrl="${REPO_URL}" />`,
       (s) =>
         Effect.gen(function* () {
-          yield* s.fs.mkdir(`${s.working}/infra`, { recursive: true })
+          yield* s.fs.mkdir(`${s.working}/infra/.git`, { recursive: true })
+          yield* s.fs.writeFile(`${s.working}/infra/.git/HEAD`, "ref: refs/heads/main\n")
           expect((yield* s.ask("c"))._tag).toBe("ExistingFolder")
           expect((yield* s.ask("c", "delete", `${s.working}/infra`))._tag).toBe("Started")
-          return [yield* s.wait("c"), s.working] as const
+          const status = yield* s.wait("c")
+          const left = {
+            git: yield* s.fs.exists(`${s.working}/infra/.git/HEAD`),
+            aside: yield* s.fs.readFile(`${s.working}/infra/.git-deleted-by-runbooks/HEAD`),
+          }
+          return [{ ended: status, left }, s.working] as const
         }),
       REMOTE,
       {
@@ -1008,12 +1163,47 @@ describe("a clone", () => {
         }),
       },
     )
-    expect(ended).toEqual({
-      _tag: "Failed",
-      error: new TaskFailed({
-        message: `Runbooks could not delete all of ${working}/infra to clone in its place: EACCES: permission denied, unlink '${working}/infra/ro/x.txt'. Part of it may be deleted already, so it may not be the folder it was, and Use existing would take it as it is now. Delete what is left, or choose Delete & Clone again once it can be deleted.`,
-      }),
-    })
+    expect(ended.ended?._tag).toBe("Failed")
+    for (const part of [
+      `Runbooks could not delete all of ${working}/infra: EACCES: permission denied, unlink '${working}/infra/ro/x.txt'.`,
+      "its .git went first, so it is no longer a checkout Use existing would take.",
+      "Delete what is left, or run the block again to delete it once it can be deleted.",
+    ])
+      expect(messageOf(ended.ended)).toContain(part)
+    // Its .git went aside first, whole, in one rename: no checkout is left for Use existing.
+    expect(ended.left).toEqual({ git: false, aside: "ref: refs/heads/main\n" })
+  })
+
+  it("deletes nothing when its .git can't be moved aside first, and says so", async () => {
+    const [ended, left] = await withSession(
+      `<GitClone id="c" title="Clone" prefilledUrl="${REPO_URL}" />`,
+      (s) =>
+        Effect.gen(function* () {
+          yield* s.fs.mkdir(`${s.working}/infra/.git`, { recursive: true })
+          yield* s.fs.writeFile(`${s.working}/infra/.git/HEAD`, "ref: refs/heads/main\n")
+          yield* s.fs.writeFile(`${s.working}/infra/main.tf`, "kept")
+          expect((yield* s.ask("c"))._tag).toBe("ExistingFolder")
+          expect((yield* s.ask("c", "delete", `${s.working}/infra`))._tag).toBe("Started")
+          return [yield* s.wait("c"), yield* s.fs.readFile(`${s.working}/infra/main.tf`)] as const
+        }),
+      REMOTE,
+      {
+        served: () => ({
+          rename: (from) =>
+            Effect.fail(
+              new FileWriteError({
+                path: from,
+                cause: new Error("EPERM: operation not permitted"),
+              }),
+            ),
+        }),
+      },
+    )
+    expect(messageOf(ended)).toContain("Runbooks deleted nothing: it could not move")
+    expect(messageOf(ended)).toContain(
+      "/infra/.git aside, which goes first: EPERM: operation not permitted.",
+    )
+    expect(left).toBe("kept")
   })
 
   it("with Delete & Clone deletes the folder and clones in its place", async () => {

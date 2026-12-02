@@ -140,6 +140,7 @@ import {
   type BlockAction,
   type BlockSummary,
   type BlockView,
+  type CancelResult,
   type DocumentBlock,
   type MarkdownTrees,
   type DocumentView,
@@ -1642,9 +1643,11 @@ export interface Session {
     block: BlockId,
     origin: Origin,
   ) => Effect.Effect<ReadonlyArray<FieldView>, UnknownSession | UnknownBlock | WrongClass>
+  /** With `existingFolder`, withdraws only the block's question about that folder (`CancelBlock`). */
   readonly cancelBlock: (
     block: BlockId,
-  ) => Effect.Effect<"cancelled" | "notRunning", UnknownSession | UnknownBlock | WrongClass>
+    existingFolder?: string,
+  ) => Effect.Effect<CancelResult, UnknownSession | UnknownBlock | WrongClass>
   readonly resetBlock: (
     block: BlockId,
   ) => Effect.Effect<void, UnknownSession | UnknownBlock | WrongClass>
@@ -3802,14 +3805,22 @@ export const makeSession = Effect.fnUntraced(function* (options: {
       return had
     })
 
+  /** Withdraws the block's `existingFolder` if it is about the folder at `path`: whether it was. */
+  const withdrawAsked = (slot: Slot, path: string): Effect.Effect<boolean> =>
+    update((emit) => {
+      const asked = askings.get(slot.id)?.existingFolder.path === path
+      if (asked) emit(unasked(slot.id))
+      return asked
+    })
+
   /**
    * The folder a run of `slot` would make, if it is already there: for a
    * task that makes its repository's folder with these values
    * (`TaskBlock.makesRepository`), that path, resolved as the run resolves
    * it. None when it isn't there, or doesn't resolve: the run then fails
-   * as it would have, before it deletes anything. None too when the file
-   * system doesn't answer in `FOLDER_IN_THE_WAY_TIMEOUT`, as this holds
-   * the session's lock: the run looks again.
+   * as it would have, before it deletes anything. `unchecked` when the
+   * file system doesn't answer in `FOLDER_IN_THE_WAY_TIMEOUT`, as this
+   * holds the session's lock: a run with no reply looks again.
    */
   const folderInTheWay = (slot: Slot, runnable: Runnable, runner: Runner) =>
     Effect.gen(function* () {
@@ -3827,7 +3838,10 @@ export const makeSession = Effect.fnUntraced(function* (options: {
       const path = Option.getOrUndefined(resolved)?.[name]
       if (path === undefined || !(yield* runner.exists(path))) return Option.none<string>()
       return Option.some(path)
-    }).pipe(Effect.timeoutOption(FOLDER_IN_THE_WAY_TIMEOUT), Effect.map(Option.flatten))
+    }).pipe(
+      Effect.timeoutOption(FOLDER_IN_THE_WAY_TIMEOUT),
+      Effect.map(Option.getOrElse(() => "unchecked" as const)),
+    )
 
   /**
    * Asks the person what to do with the folder at `path` for the block's
@@ -5107,10 +5121,14 @@ export const makeSession = Effect.fnUntraced(function* (options: {
           const asked = runAsked(slot, runnable, existingFolder)
           // `notReady` refuses an untrusted session's block, so this holds the runner.
           if (trust._tag === "Trusted") {
-            const inTheWay = yield* folderInTheWay(slot, runnable, trust.runner)
+            const looked = yield* folderInTheWay(slot, runnable, trust.runner)
+            const inTheWay = looked === "unchecked" ? Option.none<string>() : looked
             if (existingFolder === undefined || !answers(slot, existingFolder, inTheWay)) {
               if (Option.isSome(inTheWay))
                 return yield* askExistingFolder(slot, inTheWay.value, origin, asked)
+              // A reply the file system couldn't check: the folder may be there still, so may its question.
+              if (existingFolder !== undefined && looked === "unchecked")
+                return { _tag: "Refused", reason: { _tag: "ExistingFolderUnchecked" } } as const
               // A stale answer, with no folder in the way: it ran against what changed.
               if (existingFolder !== undefined) {
                 yield* withdrawAsking(slot)
@@ -5165,11 +5183,14 @@ export const makeSession = Effect.fnUntraced(function* (options: {
         }),
       ),
 
-    cancelBlock: (block) =>
+    cancelBlock: (block, existingFolder) =>
       lock.withPermit(
         Effect.gen(function* () {
           yield* notClosing
           const slot = yield* taskSlot(block)
+          // A question's own Cancel: that question only, never the run an answer to it started.
+          if (existingFolder !== undefined)
+            return (yield* withdrawAsked(slot, existingFolder)) ? "cancelled" : "notAsked"
           // A run awaiting approval, or asking about its folder, is not running, so neither meets a run.
           if (yield* withdraw(slot)) return "cancelled"
           if (yield* withdrawAsking(slot)) return "cancelled"

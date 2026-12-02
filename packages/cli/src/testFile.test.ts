@@ -299,6 +299,16 @@ describe("runbook_test.yml", () => {
     expect(decode(withSteps("- block: fresh\n  existing_folder: keep")).message).toBe(
       'runbook_test.yml:6:9: tests[0].steps[0].existing_folder: Expected "delete" | "use", not "keep"',
     )
+    // The value of the step it is written in, not the first step's.
+    expect(
+      decode(
+        withSteps(
+          "- block: fresh\n  existing_folder: use\n- block: fresh\n  existing_folder: remove",
+        ),
+      ).message,
+    ).toBe(
+      'runbook_test.yml:8:9: tests[0].steps[1].existing_folder: Expected "delete" | "use", not "remove"',
+    )
     expect(decode(withSteps("- block: build-it\n  existing_folder: use")).message).toBe(
       'runbook_test.yml:6:9: tests[0].steps[0].existing_folder: <Run> "build-it" never makes a folder anew, so it never asks what to do with one already there',
     )

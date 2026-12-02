@@ -139,7 +139,12 @@ const commandsFor = (engine: Engine["Service"], session: SessionId) => {
     /** The block once it is not running or waiting, or after `timeoutMillis`. */
     wait: (block: string, timeoutMillis = 5000) =>
       engine.waitForBlock({ ...target(block), timeoutMillis }),
-    cancel: (block: string) => engine.cancelBlock(target(block)),
+    /** CancelBlock, for the question about the folder at `folder` only if given, as a window's Cancel on it is. */
+    cancel: (block: string, folder?: string) =>
+      engine.cancelBlock({
+        ...target(block),
+        ...(folder === undefined ? {} : { existingFolder: folder }),
+      }),
     /** Answers an approval, as the person. */
     resolve: (approval: ApprovalId, approve: boolean) =>
       engine.resolveApproval({ session, approval, approve }),
