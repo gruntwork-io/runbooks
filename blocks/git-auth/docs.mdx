@@ -248,7 +248,7 @@ Earlier versions took another GitAuth block's login as a `{ block }` source, so 
 
 ### Confirming a detected login
 
-When the block finds a login and pins nothing, neither a provider nor a host, it shows who it belongs to, where, and where it found it, and waits for the user to choose **Use this login**, or **Sign in another way**. Until then, no block gets it. A block locked to its provider, such as GitHubAuth, or that pins a host, uses what it finds without asking. Once the user chooses **Use this login**, the block says "Confirming…" while it checks the login, and **Cancel** takes it back to the choice.
+When the block finds a login and pins nothing, neither a provider nor a host, it shows who it belongs to, where, and where it found it, and waits for the user to choose **Use this login**, or **Sign in another way**. Until then, no block gets it. A block locked to its provider, such as GitHubAuth, or that pins a host, uses what it finds without asking. Once the user chooses **Use this login**, the block says "Confirming…" while it checks the login, and **Cancel** stops the check and looks for a login again, as **Check again** does.
 
 ## Expiring tokens
 

@@ -1720,15 +1720,10 @@ export function makeCredentials(
               )
             break
           case "Cancel":
-            // The login confirmed is still there: the block asks about it again.
-            if (state._tag === "Confirming") {
-              const { identity, source } = state
-              yield* stop(credential)
-              yield* host.update((emit) =>
-                move(credential, { _tag: "Found", identity, source }, emit),
-              )
-              return accepted
-            }
+            // Stopping the check can stop a plugin that held the found login in memory
+            // (credential/plugin.ts retires a session whose call is given up), so the block
+            // looks for the login again, as CheckAgain does, rather than offering it as found.
+            if (state._tag === "Confirming") return yield* checkAgain(credential, open)
             yield* signOut(
               credential,
               provider,
