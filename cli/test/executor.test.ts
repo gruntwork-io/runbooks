@@ -616,6 +616,121 @@ describe("TestExecutor — explicit steps", () => {
     expect(skipped.stepResults[1]?.actualStatus).toBe("blocked")
   })
 
+  const AWS_ENV = { AWS_ACCESS_KEY_ID: "AKIAFAKE", AWS_SECRET_ACCESS_KEY: "fake-secret" }
+
+  it("blocks a block until every auth block it references has run", async () => {
+    const executor = await makeExecutor(
+      `# Auth\n\n<AwsAuth id="aws" />\n\n<GitAuth id="git" />\n\n<Command id="deploy" awsAuthId="aws" gitAuthId="git" command="echo deploy" />\n`,
+    )
+
+    const result = executor.runTest({
+      name: "git-auth-skipped",
+      env: AWS_ENV,
+      steps: [
+        { block: "aws", expect: "success" },
+        { block: "git", expect: "skip" },
+        { block: "deploy", expect: "blocked" },
+      ],
+    })
+
+    expect(result.error).toBeUndefined()
+    expect(result.stepResults[2]?.actualStatus).toBe("blocked")
+    expect(executor.blockedReasons("deploy")).toEqual([
+      'Auth block "git" was skipped or found no credentials',
+    ])
+  })
+
+  it("gives a block the credentials of every auth block it references, not only the last", async () => {
+    // gh-b and gl-b run last, so the session's GITHUB_TOKEN and GITLAB_TOKEN
+    // are theirs; the block names gh-a and gl-a, and gets both of theirs.
+    const report = ["github_token=$GITHUB_TOKEN", "gitlab_token=$GITLAB_TOKEN"]
+      .map((line) => `echo "${line}" >> "$RUNBOOK_OUTPUT"`)
+      .join("; ")
+    const executor = await makeExecutor(
+      [
+        "# Auth",
+        "",
+        `<GitHubAuth id="gh-a" />`,
+        "",
+        `<GitLabAuth id="gl-a" />`,
+        "",
+        `<GitHubAuth id="gh-b" />`,
+        "",
+        `<GitLabAuth id="gl-b" />`,
+        "",
+        `<Command id="report" githubAuthId="gh-a" gitAuthId="gl-a" command='${report}' />`,
+        "",
+      ].join("\n"),
+    )
+
+    const result = executor.runTest({
+      name: "two-sign-ins-each",
+      env: {
+        GITLAB_TOKEN: "",
+        GITLAB_ACCESS_TOKEN: "",
+        OAUTH_TOKEN: "",
+        GITLAB_HOST: "",
+        GITLAB_URI: "",
+        GL_HOST: "",
+        A_GITHUB_TOKEN: "fake-github-a",
+        B_GITHUB_TOKEN: "fake-github-b",
+        A_GITLAB_TOKEN: "fake-gitlab-a",
+        B_GITLAB_TOKEN: "fake-gitlab-b",
+      },
+      steps: [
+        { block: "gh-a", expect: "success", env_prefix: "A_" },
+        { block: "gl-a", expect: "success", env_prefix: "A_" },
+        { block: "gh-b", expect: "success", env_prefix: "B_" },
+        { block: "gl-b", expect: "success", env_prefix: "B_" },
+        { block: "report", expect: "success" },
+      ],
+    })
+
+    expect(result.error).toBeUndefined()
+    expect(result.stepResults[4]?.outputs).toMatchObject({
+      github_token: "fake-github-a",
+      gitlab_token: "fake-gitlab-a",
+    })
+  })
+
+  it("lists a block among the dependents of each auth block it references", async () => {
+    const executor = await makeExecutor(
+      `# Auth\n\n<AwsAuth id="aws" />\n\n<GitAuth id="git" />\n\n<Command id="deploy" awsAuthId="aws" gitAuthId="git" command="echo deploy" />\n`,
+    )
+
+    expect(executor.dependentsOf("aws")).toEqual([{ block: "deploy", authBlock: true }])
+    expect(executor.dependentsOf("git")).toEqual([{ block: "deploy", authBlock: true }])
+  })
+
+  it("gives the gitAuthId block's GITHUB_TOKEN over the githubAuthId block's, as the app does", async () => {
+    // gh-old runs last, so the session's GITHUB_TOKEN is its token.
+    const executor = await makeExecutor(
+      [
+        "# Auth",
+        "",
+        `<GitHubAuth id="gh-new" />`,
+        "",
+        `<GitHubAuth id="gh-old" />`,
+        "",
+        `<Command id="report" githubAuthId="gh-old" gitAuthId="gh-new" command='echo "github_token=$GITHUB_TOKEN" >> "$RUNBOOK_OUTPUT"' />`,
+        "",
+      ].join("\n"),
+    )
+
+    const result = executor.runTest({
+      name: "both-git-refs",
+      env: { NEW_GITHUB_TOKEN: "fake-token-new", OLD_GITHUB_TOKEN: "fake-token-old" },
+      steps: [
+        { block: "gh-new", expect: "success", env_prefix: "NEW_" },
+        { block: "gh-old", expect: "success", env_prefix: "OLD_" },
+        { block: "report", expect: "success" },
+      ],
+    })
+
+    expect(result.error).toBeUndefined()
+    expect(result.stepResults[2]?.outputs).toMatchObject({ github_token: "fake-token-new" })
+  })
+
   const DEPENDS_ON_RUNBOOK = [
     "# Depends on",
     "",
@@ -663,6 +778,171 @@ describe("TestExecutor — explicit steps", () => {
 
     expect(result.status).toBe("failed")
     expect(result.stepResults[1]?.actualStatus).toBe("blocked")
+  })
+
+  const SHOW_WHEN_BLOCK_RUNBOOK = [
+    "# Show when block",
+    "",
+    `<Check id="check-plan" command="exit $PLAN_EXIT" />`,
+    "",
+    `<Command id="rerun-plan" showWhenBlock={{ id: "check-plan", status: "fail" }} command="echo rerun" />`,
+    "",
+  ].join("\n")
+
+  it("runs a block with showWhenBlock only while its condition holds", async () => {
+    const executor = await makeExecutor(SHOW_WHEN_BLOCK_RUNBOOK)
+
+    const result = executor.runTest({
+      name: "show-when-block",
+      env: { PLAN_EXIT: "1" },
+      steps: [
+        { block: "rerun-plan", expect: "hidden" },
+        { block: "check-plan", expect: "fail" },
+        { block: "rerun-plan", expect: "success" },
+      ],
+    })
+
+    expect(result.error).toBeUndefined()
+    expect(result.stepResults.map((s) => [s.block, s.actualStatus])).toEqual([
+      ["command:rerun-plan", "hidden"],
+      ["check:check-plan", "fail"],
+      ["command:rerun-plan", "success"],
+    ])
+  })
+
+  it("fails a step that expects a hidden block to run", async () => {
+    const executor = await makeExecutor(SHOW_WHEN_BLOCK_RUNBOOK)
+
+    const result = executor.runTest({
+      name: "hidden",
+      env: { PLAN_EXIT: "0" },
+      steps: [
+        { block: "check-plan", expect: "success" },
+        { block: "rerun-plan", expect: "success" },
+      ],
+    })
+
+    expect(result.status).toBe("failed")
+    expect(result.stepResults[1]?.actualStatus).toBe("hidden")
+    expect(result.stepResults[1]?.error).toBe(
+      'Block is hidden: it shows only when "check-plan" fails, and "check-plan" ended in success',
+    )
+  })
+
+  it("fails a step that expects a shown block to be hidden", async () => {
+    const executor = await makeExecutor(SHOW_WHEN_BLOCK_RUNBOOK)
+
+    const result = executor.runTest({
+      name: "shown",
+      env: { PLAN_EXIT: "1" },
+      steps: [
+        { block: "check-plan", expect: "fail" },
+        { block: "rerun-plan", expect: "hidden" },
+      ],
+    })
+
+    expect(result.status).toBe("failed")
+    expect(result.stepResults[1]?.actualStatus).toBe("shown")
+  })
+
+  it("passes a hidden block in a test without steps", async () => {
+    const executor = await makeExecutor(SHOW_WHEN_BLOCK_RUNBOOK)
+
+    const result = executor.runTest({ name: "no-steps", env: { PLAN_EXIT: "0" } })
+
+    expect(result.error).toBeUndefined()
+    expect(result.stepResults.map((s) => [s.block, s.actualStatus])).toEqual([
+      ["check:check-plan", "success"],
+      ["command:rerun-plan", "hidden"],
+    ])
+  })
+
+  const SHOW_WHEN_RUNBOOK = [
+    "# Show when",
+    "",
+    `<Command id="pick-provider" command='echo "GIT_PROVIDER=$PROVIDER" >> "$RUNBOOK_OUTPUT"' />`,
+    "",
+    `<ShowWhen output="pick-provider.GIT_PROVIDER" equals="gitlab">`,
+    "",
+    `<Command id="gitlab-only" command="echo gitlab" />`,
+    "",
+    "</ShowWhen>",
+    "",
+    `<ShowWhen output="pick_provider.GIT_PROVIDER" notEquals="gitlab" whenUnknown="hide">`,
+    "",
+    `<Command id="not-gitlab" command="echo not gitlab" />`,
+    "",
+    "</ShowWhen>",
+    "",
+  ].join("\n")
+
+  it("runs a block in a <ShowWhen> only while the output it reads shows it", async () => {
+    const executor = await makeExecutor(SHOW_WHEN_RUNBOOK)
+
+    const result = executor.runTest({
+      name: "show-when",
+      env: { PROVIDER: "github" },
+      steps: [
+        { block: "gitlab-only", expect: "success" },
+        { block: "not-gitlab", expect: "hidden" },
+        { block: "pick-provider", expect: "success" },
+        { block: "gitlab-only", expect: "hidden" },
+        { block: "not-gitlab", expect: "success" },
+      ],
+    })
+
+    expect(result.error).toBeUndefined()
+    expect(result.stepResults.map((s) => [s.block, s.actualStatus])).toEqual([
+      ["command:gitlab-only", "success"],
+      ["command:not-gitlab", "hidden"],
+      ["command:pick-provider", "success"],
+      ["command:gitlab-only", "hidden"],
+      ["command:not-gitlab", "success"],
+    ])
+  })
+
+  it("says which <ShowWhen> hides a block a step expects to run", async () => {
+    const executor = await makeExecutor(SHOW_WHEN_RUNBOOK)
+
+    const result = executor.runTest({
+      name: "hidden",
+      env: { PROVIDER: "github" },
+      steps: [
+        { block: "pick-provider", expect: "success" },
+        { block: "gitlab-only", expect: "success" },
+      ],
+    })
+
+    expect(result.status).toBe("failed")
+    expect(result.stepResults[1]?.error).toBe(
+      'Block is hidden: it is in a <ShowWhen> that shows only when pick-provider.GIT_PROVIDER is "gitlab", and it is "github"',
+    )
+  })
+
+  it("passes the hidden blocks of a <ShowWhen> in a test without steps", async () => {
+    const executor = await makeExecutor(SHOW_WHEN_RUNBOOK)
+
+    const result = executor.runTest({ name: "no-steps", env: { PROVIDER: "gitlab" } })
+
+    expect(result.error).toBeUndefined()
+    expect(result.stepResults.map((s) => [s.block, s.actualStatus])).toEqual([
+      ["command:pick-provider", "success"],
+      ["command:gitlab-only", "success"],
+      ["command:not-gitlab", "hidden"],
+    ])
+  })
+
+  it("fails every test of a runbook with a <ShowWhen> the app shows an error for", async () => {
+    const executor = await makeExecutor(
+      `# Show when\n\n<ShowWhen output="nowhere.GIT_PROVIDER" equals="gitlab">\n\nText\n\n</ShowWhen>\n`,
+    )
+
+    const result = executor.runTest({ name: "invalid" })
+
+    expect(result.status).toBe("failed")
+    expect(result.error).toBe(
+      '<ShowWhen> reads the output "GIT_PROVIDER" of block "nowhere", but no block has that id.',
+    )
   })
 
   it("skips a block whose auth block hasn't run when the step expects skip", async () => {
@@ -2264,6 +2544,53 @@ describe("TestExecutor — git auth blocks", () => {
     expect(result.status).toBe("failed")
     expect(result.error).toContain('Unsupported provider "bitbucket"')
   })
+
+  const GIT_HOST_QUESTION = [
+    '<Inputs id="git-host">',
+    "```yaml",
+    "variables:",
+    "  - name: GitProvider",
+    "    type: string",
+    "```",
+    "</Inputs>",
+  ].join("\n")
+  const AUTH_FOR_CHOSEN_HOST = `${GIT_HOST_QUESTION}\n\n<GitAuth id="auth" inputsId="git-host" provider="{{ .inputs.GitProvider }}" />`
+
+  const runAuthForAnswer = (executor: TestExecutor, answer?: string) =>
+    executor.runTest({
+      name: "auth",
+      env: { ...NO_GITLAB_ENV, GITLAB_TOKEN: "fake-gitlab-token" },
+      ...(answer === undefined ? {} : { inputs: { "git-host.GitProvider": { literal: answer } } }),
+      steps: [
+        { block: "auth", expect: "success" },
+        { block: "report", expect: "success" },
+      ],
+    })
+
+  it("GitAuth takes its provider from an Inputs block", async () => {
+    const executor = await makeExecutor(AUTH_FOR_CHOSEN_HOST)
+
+    const result = runAuthForAnswer(executor, "gitlab")
+
+    expect(result.error).toBeUndefined()
+    expect(result.stepResults[1]?.outputs).toMatchObject({ gitlab_token: "fake-gitlab-token" })
+  })
+
+  it("fails a GitAuth block whose provider input is not a provider", async () => {
+    const executor = await makeExecutor(AUTH_FOR_CHOSEN_HOST)
+
+    const result = runAuthForAnswer(executor, "bitbucket")
+
+    expect(result.error).toContain('Unsupported provider "bitbucket"')
+  })
+
+  it("fails a GitAuth block whose provider input is unanswered", async () => {
+    const executor = await makeExecutor(AUTH_FOR_CHOSEN_HOST)
+
+    const result = runAuthForAnswer(executor)
+
+    expect(result.error).toContain("{{.inputs.GitProvider}} but that variable is not defined")
+  })
 })
 
 // ---------------------------------------------------------------------------
@@ -2740,5 +3067,158 @@ describe("TestExecutor — GitClone sparse checkout", () => {
       "fail",
     )
     expect(badRef.stepResults[0]).toMatchObject({ actualStatus: "fail", passed: true })
+  })
+})
+
+// ---------------------------------------------------------------------------
+// Options from a block's output: an input is checked against the options once
+// the block that outputs them has run.
+// ---------------------------------------------------------------------------
+
+describe("TestExecutor — options from a block's output", () => {
+  let tmp: string
+
+  beforeEach(() => {
+    tmp = fs.mkdtempSync(path.join(os.tmpdir(), "rb-exec-options-"))
+  })
+  afterEach(() => {
+    fs.rmSync(tmp, { recursive: true, force: true })
+  })
+
+  const makeExecutor = async (regionsJson: string) => {
+    fs.mkdirSync(path.join(tmp, "tpl"))
+    fs.writeFileSync(
+      path.join(tmp, "tpl", "boilerplate.yml"),
+      [
+        "variables:",
+        "  - name: Location",
+        "    type: enum",
+        `    options: "{{ fromJson .outputs.list_regions.regions }}"`,
+        "    default: eastus",
+        "  - name: Allowed",
+        "    type: list",
+        `    x-options: "{{ fromJson .outputs.list_regions.regions }}"`,
+        "    default: [eastus]",
+        "",
+      ].join("\n"),
+    )
+    fs.writeFileSync(path.join(tmp, "tpl", "out.txt"), "location={{ .Location }}\n")
+    const rb = path.join(tmp, "runbook.mdx")
+    fs.writeFileSync(
+      rb,
+      [
+        "# Options",
+        "",
+        `<Command id="list-regions" command={\`echo 'regions=${regionsJson}' >> "$RUNBOOK_OUTPUT"\`} />`,
+        "",
+        `<Template id="tpl" path="tpl" />`,
+        "",
+      ].join("\n"),
+    )
+    const executor = new TestExecutor(rb, tmp, "generated", { timeout: 30_000, verbose: false })
+    await executor.init()
+    return executor
+  }
+
+  it("renders a value that is one of the options", async () => {
+    const executor = await makeExecutor('[{"value":"eastus","label":"East US"},"westus"]')
+    const result = executor.runTest({
+      name: "ok",
+      inputs: { "tpl.Location": { literal: "westus" } },
+    })
+    expect(result.error).toBeUndefined()
+    expect(result.status).toBe("passed")
+    expect(fs.readFileSync(path.join(tmp, "generated", "out.txt"), "utf-8")).toBe(
+      "location=westus\n",
+    )
+  })
+
+  it("fails a value that isn't, once the options are known", async () => {
+    const executor = await makeExecutor('["eastus","westus"]')
+    const result = executor.runTest({
+      name: "not-an-option",
+      inputs: {
+        "tpl.Location": { literal: "mars" },
+        "tpl.Allowed": { literal: ["eastus", "venus"] },
+      },
+    })
+    expect(result.status).toBe("failed")
+    expect(result.stepResults[1]?.error).toBe(
+      "Input validation failed:\n" +
+        `  - tpl.Location: "mars" isn't one of the options.\n` +
+        `  - tpl.Allowed: "venus" isn't one of the options.`,
+    )
+  })
+
+  it("fails an output that isn't a list of options, naming the block and output", async () => {
+    const executor = await makeExecutor('{"eastus":"East US"}')
+    const result = executor.runTest({ name: "bad-output" })
+    expect(result.status).toBe("failed")
+    expect(result.stepResults[1]?.error).toContain(
+      `tpl.Location: The options come from output "regions" of block "list_regions", which must be a JSON array`,
+    )
+  })
+})
+
+describe("TestExecutor — AzureAuth env", () => {
+  const TENANT = "00000000-0000-0000-0000-00000000000a"
+  const SUBSCRIPTION = "00000000-0000-0000-0000-00000000000b"
+  let tmp: string
+  let marker: string
+
+  const run = async (env: Record<string, string>) => {
+    const rb = path.join(tmp, "runbook.mdx")
+    fs.writeFileSync(
+      rb,
+      `# Azure\n\n<AzureAuth id="azure" />\n\n<Command id="show" azureAuthId="azure" command='echo "\${ARM_TENANT_ID:-unset} \${AZURE_TENANT_ID:-unset} \${ARM_SUBSCRIPTION_ID:-unset} \${ARM_USE_CLI:-unset}" > "${marker}"' />\n`,
+    )
+    const executor = new TestExecutor(rb, tmp, "generated", { timeout: 30_000, verbose: false })
+    await executor.init()
+    const blank = Object.fromEntries(
+      ["ARM", "AZURE"].flatMap((family) =>
+        [
+          "CLIENT_ID",
+          "TENANT_ID",
+          "CLIENT_SECRET",
+          "CLIENT_CERTIFICATE_PATH",
+          "SUBSCRIPTION_ID",
+        ].map((name) => [`${family}_${name}`, ""]),
+      ),
+    )
+    const result = executor.runTest({ name: "azure", env: { ...blank, ...env } })
+    expect(result.status).toBe("passed")
+    return fs.readFileSync(marker, "utf-8").trim()
+  }
+
+  beforeEach(() => {
+    tmp = fs.mkdtempSync(path.join(os.tmpdir(), "rb-exec-azure-"))
+    marker = path.join(tmp, "marker")
+  })
+  afterEach(() => {
+    fs.rmSync(tmp, { recursive: true, force: true })
+  })
+
+  it("gives an Azure CLI sign-in the tenant as AZURE_TENANT_ID only", async () => {
+    const configDir = path.join(tmp, "azure")
+    fs.mkdirSync(configDir)
+    fs.writeFileSync(
+      path.join(configDir, "azureProfile.json"),
+      JSON.stringify({
+        subscriptions: [{ id: SUBSCRIPTION, tenantId: TENANT, name: "Sub", isDefault: true }],
+      }),
+    )
+    expect(await run({ AZURE_CONFIG_DIR: configDir })).toBe(`unset ${TENANT} ${SUBSCRIPTION} true`)
+  })
+
+  it("gives a service principal with a secret ARM_TENANT_ID", async () => {
+    expect(
+      await run({
+        AZURE_CONFIG_DIR: "",
+        AZURE_CLIENT_ID: "app",
+        AZURE_TENANT_ID: TENANT,
+        AZURE_CLIENT_SECRET: "not-a-real-secret",
+        AZURE_SUBSCRIPTION_ID: SUBSCRIPTION,
+      }),
+    ).toBe(`${TENANT} ${TENANT} ${SUBSCRIPTION} unset`)
   })
 })
