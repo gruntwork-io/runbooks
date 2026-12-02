@@ -2,6 +2,7 @@ import { describe, it, expect, vi, beforeEach } from "vitest"
 import { render, screen, fireEvent, waitFor } from "@testing-library/react"
 import { TestWrapper } from "@/test/test-utils"
 import { ApiProvider } from "@/contexts/ApiContext"
+import { makeTestApi, type Handlers, type TestApi } from "@/test/test-api"
 
 /**
  * The failure-recovery path of the real block + real useGitPullRequest hook.
@@ -45,59 +46,56 @@ vi.mock("../components/PRResult", () => ({
 
 import GitPullRequest from "../GitPullRequest"
 
-type Api = Parameters<typeof ApiProvider>[0]["api"]
-type Handler = (args: Record<string, unknown>) => unknown
-
 const PR_URL = "https://github.com/acme/infra/pull/42"
 const LOCAL_CONFLICT = "fatal: a branch named 'runbook/1' already exists"
 
-let listeners: Map<string, Set<(data: unknown) => void>>
-let invoke: ReturnType<typeof vi.fn>
+let testApi: TestApi
 
-function emit(channel: string, data: unknown) {
-  for (const cb of listeners.get(channel) ?? []) cb(data)
-}
-
-function renderBlock(handlers: Record<string, Handler>) {
-  listeners = new Map()
-  invoke = vi.fn(async (channel: string, args: Record<string, unknown>) =>
-    channel in handlers ? handlers[channel]!(args) : { labels: [] },
-  )
-  const api = {
-    invoke,
-    on: (channel: string, cb: (data: unknown) => void) => {
-      if (!listeners.has(channel)) listeners.set(channel, new Set())
-      listeners.get(channel)!.add(cb)
-      return () => listeners.get(channel)?.delete(cb)
-    },
-  } as unknown as Api
+function renderBlock(handlers: Handlers) {
+  testApi = makeTestApi({
+    "github:labels": () => ({ labels: [] }),
+    "git:commits-ahead": () => ({ count: 0 }),
+    ...handlers,
+  })
 
   return render(
     <TestWrapper>
-      <ApiProvider api={api}>
+      <ApiProvider api={testApi.api}>
         <GitPullRequest id="pr" provider="github" prefilledBranchName="runbook/1" />
       </ApiProvider>
     </TestWrapper>,
   )
 }
 
-/** The create/delete invokes in order, ignoring the label fetch. */
+/** The create/delete invokes in order, ignoring the form's read-only queries. */
 function actionCalls(): string[] {
-  return invoke.mock.calls
-    .map((call) => call[0] as string)
-    .filter((channel) => channel !== "github:labels")
+  return testApi.calls
+    .map((call) => call.channel)
+    .filter((channel) => channel !== "github:labels" && channel !== "git:commits-ahead")
 }
 
-function fail(message: string, code?: string) {
-  emit("git:error", { message, ...(code ? { code, branchName: "runbook/1" } : {}) })
-  emit("git:status", { status: "fail", exitCode: 1 })
+/** Main's answer to a create whose request has `requestId`: a failure. */
+function fail(requestId: string, message: string, code?: string) {
+  testApi.emit("git:error", {
+    message,
+    ...(code ? { code, branchName: "runbook/1" } : {}),
+    requestId,
+  })
+  testApi.emit("git:status", { status: "fail", exitCode: 1, requestId })
   return { error: message }
 }
 
-function succeed() {
-  emit("git:pr-result", { prUrl: PR_URL, prNumber: 42, branchName: "runbook/1" })
-  emit("git:outputs", { outputs: { PR_ID: "42", PR_URL } })
-  emit("git:status", { status: "success", exitCode: 0 })
+/** Main's answer to a create whose request has `requestId`: the PR it opened. */
+function succeed(requestId: string) {
+  testApi.emit("git:pr-result", {
+    prUrl: PR_URL,
+    prNumber: 42,
+    branchName: "runbook/1",
+    alreadyOpen: false,
+    requestId,
+  })
+  testApi.emit("git:outputs", { outputs: { PR_ID: "42", PR_URL }, requestId })
+  testApi.emit("git:status", { status: "success", exitCode: 0, requestId })
   return { url: PR_URL, number: 42 }
 }
 
@@ -109,8 +107,8 @@ describe("GitPullRequest failure recovery", () => {
   it("'Delete branch and retry' deletes the conflicting branch, then creates again", async () => {
     let attempts = 0
     renderBlock({
-      "git:pull-request": () =>
-        ++attempts === 1 ? fail(LOCAL_CONFLICT, "branch_exists") : succeed(),
+      "git:pull-request": ({ requestId }) =>
+        ++attempts === 1 ? fail(requestId, LOCAL_CONFLICT, "branch_exists") : succeed(requestId),
       "git:delete-branch": () => ({ ok: true }),
     })
 
@@ -121,7 +119,7 @@ describe("GitPullRequest failure recovery", () => {
 
     expect(await screen.findByText(`Opened ${PR_URL}`)).toBeInTheDocument()
     expect(actionCalls()).toEqual(["git:pull-request", "git:delete-branch", "git:pull-request"])
-    expect(invoke).toHaveBeenCalledWith("git:delete-branch", {
+    expect(testApi.invoke).toHaveBeenCalledWith("git:delete-branch", {
       worktreePath: "/work/infra",
       branch: "runbook/1",
     })
@@ -129,7 +127,7 @@ describe("GitPullRequest failure recovery", () => {
 
   it("does not retry when the delete is refused", async () => {
     renderBlock({
-      "git:pull-request": () => fail(LOCAL_CONFLICT, "branch_exists"),
+      "git:pull-request": ({ requestId }) => fail(requestId, LOCAL_CONFLICT, "branch_exists"),
       "git:delete-branch": () => {
         throw new Error("error: the branch 'runbook/1' is not fully merged")
       },
