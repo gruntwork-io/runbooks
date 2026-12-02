@@ -31,6 +31,7 @@ import {
 import { buildFileTree } from "../../../src/domain/workspace/file-tree.ts"
 import { hashTemplateDir } from "../../../src/domain/boilerplate/templateHash.ts"
 import { readFormLookups } from "../../../src/domain/boilerplate/lookups.ts"
+import { goFacingTemplateDir } from "../../../src/domain/boilerplate/boilerplateCompat.ts"
 import {
   buildManifestFromDirectoryWithContent,
   computeDiff,
@@ -39,7 +40,7 @@ import {
   hashFileContent,
 } from "../../../src/domain/files/manifest.ts"
 import { RenderError } from "../../../src/errors/index.ts"
-import type { FileTreeMeta, ManifestEntry } from "../../../src/types.ts"
+import type { BoilerplateVarType, FileTreeMeta, ManifestEntry } from "../../../src/types.ts"
 import type { RenderRequest, RenderInlineRequest, BoilerplateRequest } from "../../../src/types.ts"
 import type { ResolveInputsRequest } from "../../shared/channels.ts"
 import { resolveGeneratedDir, validateSessionPath } from "./path-guard.ts"
@@ -275,6 +276,9 @@ export function registerBoilerplateHandlers(): void {
       const warmDispatcher = yield* WarmRenderDispatcher
 
       const resolvedTemplatePath = yield* validateSessionPath(params.templatePath)
+      // What Boilerplate renders: the template, or a copy whose config it
+      // accepts when the template uses options only Runbooks reads.
+      const boilerplateTemplatePath = yield* goFacingTemplateDir(resolvedTemplatePath)
 
       // Resolve output directory
       const outputDir = yield* resolveRenderOutputDir(params.target, params.outputPath)
@@ -300,7 +304,8 @@ export function registerBoilerplateHandlers(): void {
       }
 
       const tFlatten = Date.now()
-      const flattenedVariables = yield* flattenVariables(params.variables)
+      const declaredTypes = yield* declaredVariableTypes(resolvedTemplatePath)
+      const flattenedVariables = yield* flattenVariables(params.variables, declaredTypes)
       const dFlatten = Date.now() - tFlatten
 
       // ---------- Warm attempt ----------
@@ -311,7 +316,7 @@ export function registerBoilerplateHandlers(): void {
       // template-execution errors to surface to the user.
       const tWarm = Date.now()
       const warmResult = yield* warmDispatcher
-        .render(templateId, resolvedTemplatePath, flattenedVariables)
+        .render(templateId, boilerplateTemplatePath, flattenedVariables)
         .pipe(
           // Any warm-path failure (loader/bundle producer/structural) is
           // recoverable — fall through to the cold path. We don't want a
@@ -402,7 +407,7 @@ export function registerBoilerplateHandlers(): void {
         const dMkdtemp = Date.now() - tMkdtemp
 
         const tRenderInner = Date.now()
-        yield* renderer.renderTemplate(resolvedTemplatePath, createdTempDir, flattenedVariables)
+        yield* renderer.renderTemplate(boilerplateTemplatePath, createdTempDir, flattenedVariables)
         dRender = Date.now() - tRenderInner
 
         // Merge subprocess output into our content map, but only for
@@ -432,9 +437,14 @@ export function registerBoilerplateHandlers(): void {
       //                   ∪ (analyzer's known set).
       // For each path:
       //   - In contentMap → use the freshly-computed hash
-      //   - Else in prev manifest → carry forward the prev hash (file
-      //     wasn't re-rendered because no relevant var changed)
-      //   - Else (analyzer ghost: in `files` but never produced) → skip
+      //   - Else in prev manifest and not rendered this call → carry
+      //     forward the prev hash (no relevant var changed)
+      //   - Else → drop it, so a file the previous render wrote becomes
+      //     an orphan and is deleted. That is a path this call rendered
+      //     without producing it (skip_files now excludes it), or any
+      //     path missing from a cold render, which covers the whole
+      //     template. Also covers analyzer ghosts (in `files` but never
+      //     produced).
       const tManifest = Date.now()
       const oldManifest = manifestStore.get(templateId)
       const oldEntries = oldManifest?.files ?? []
@@ -446,14 +456,18 @@ export function registerBoilerplateHandlers(): void {
       for (const p of contentMap.keys()) universe.add(p)
       for (const p of prevByPath.keys()) universe.add(p)
 
+      const renderedThisCall = new Set(warmResult.attemptedPaths)
+      const wasRendered = (path: string) => needsCold || renderedThisCall.has(path)
+
       const newEntries: ManifestEntry[] = []
       for (const path of universe) {
-        if (contentMap.has(path)) {
-          newEntries.push({ path, contentHash: hashFileContent(contentMap.get(path)!) })
-        } else if (prevByPath.has(path)) {
-          newEntries.push({ path, contentHash: prevByPath.get(path)! })
+        const content = contentMap.get(path)
+        const prevHash = prevByPath.get(path)
+        if (content !== undefined) {
+          newEntries.push({ path, contentHash: hashFileContent(content) })
+        } else if (prevHash !== undefined && !wasRendered(path)) {
+          newEntries.push({ path, contentHash: prevHash })
         }
-        // else: analyzer ghost — never rendered, no prev. Skip.
       }
       newEntries.sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0))
       const dManifest = Date.now() - tManifest
@@ -700,4 +714,21 @@ export function registerBoilerplateHandlers(): void {
       ),
     )
   })
+}
+
+/**
+ * The declared type of each variable in the template's boilerplate.yml, so
+ * flattenVariables can turn a resolved reference into a list, map, number or
+ * bool. A template whose config can't be read gets no coercion.
+ */
+function declaredVariableTypes(templateDir: string) {
+  return Effect.gen(function* () {
+    const fs = yield* FileSystem
+    const yamlContent = yield* fs.readFile(`${templateDir}/boilerplate.yml`)
+    const config = yield* parseBoilerplateConfig(yamlContent)
+    return Object.fromEntries(config.variables.map((v) => [v.name, v.type])) as Record<
+      string,
+      BoilerplateVarType
+    >
+  }).pipe(Effect.orElseSucceed(() => ({}) as Record<string, BoilerplateVarType>))
 }

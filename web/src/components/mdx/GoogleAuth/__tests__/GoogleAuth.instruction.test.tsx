@@ -31,11 +31,7 @@ describe("GoogleAuth — instruction mode", () => {
     expect(screen.getByTestId("instruction-gcp")).toBeInTheDocument()
     expect(screen.getByText("Log into Google Cloud")).toBeInTheDocument()
     // The by-hand equivalent of every tab, and the scopes it would request.
-    expect(
-      screen.getByText(
-        'gcloud auth application-default login --client-id-file="$GOOGLE_OAUTH_CLIENT_CREDENTIALS"',
-      ),
-    ).toBeInTheDocument()
+    expect(screen.getByText("gcloud auth application-default login")).toBeInTheDocument()
     expect(screen.getByText(DEFAULT_SCOPES)).toBeInTheDocument()
 
     // No credential capture UI of any kind.
@@ -72,9 +68,75 @@ describe("GoogleAuth — instruction mode", () => {
     expect(screen.queryByText(DEFAULT_SCOPES)).toBeNull()
     expect(
       screen.getByText(
-        'gcloud auth application-default login --client-id-file="$GOOGLE_OAUTH_CLIENT_CREDENTIALS" --scopes=https://www.googleapis.com/auth/cloud-platform',
+        "gcloud auth application-default login --scopes=https://www.googleapis.com/auth/cloud-platform",
       ),
     ).toBeInTheDocument()
     expect(useGoogleAuthSpy).not.toHaveBeenCalled()
+  })
+
+  it("puts the author's OAuth client file on the command", () => {
+    render(
+      <TestWrapper>
+        <GoogleAuth id="gcp" oauthClientFile="~/.config/gcloud/client.json" />
+      </TestWrapper>,
+    )
+
+    expect(
+      screen.getAllByText(
+        "gcloud auth application-default login --client-id-file ~/.config/gcloud/client.json",
+      ),
+    ).toHaveLength(1)
+  })
+
+  it("leaves out the gcloud command and configuration when only a key signs in", () => {
+    render(
+      <TestWrapper>
+        <GoogleAuth id="gcp" methods={["service_account"]} gcloudConfiguration="prod" />
+      </TestWrapper>,
+    )
+
+    expect(screen.getAllByText("Log into Google Cloud")).toHaveLength(1)
+    expect(screen.queryAllByText(/gcloud auth application-default login/)).toHaveLength(0)
+    expect(screen.queryAllByText("prod")).toHaveLength(0)
+  })
+
+  it("shows the configuration error instead of sign-in hints when methods is wrong", () => {
+    render(
+      <TestWrapper>
+        <GoogleAuth id="gcp" methods={[]} />
+      </TestWrapper>,
+    )
+
+    expect(
+      screen.getAllByText(
+        "GoogleAuth methods must list at least one of: service_account, oauth, gcloud.",
+      ),
+    ).toHaveLength(1)
+    expect(screen.queryAllByText("Log into Google Cloud")).toHaveLength(0)
+    expect(screen.queryAllByText(/gcloud auth application-default login/)).toHaveLength(0)
+  })
+
+  it("keeps the command when Google Sign-In is the only method", () => {
+    render(
+      <TestWrapper>
+        <GoogleAuth id="gcp" methods={["oauth"]} />
+      </TestWrapper>,
+    )
+
+    expect(screen.getAllByText("gcloud auth application-default login")).toHaveLength(1)
+  })
+
+  it("quotes a client file path the shell would otherwise split or expand", () => {
+    render(
+      <TestWrapper>
+        <GoogleAuth id="gcp" oauthClientFile="/Users/o'brien/My Keys/client $1.json" />
+      </TestWrapper>,
+    )
+
+    expect(
+      screen.getAllByText(
+        `gcloud auth application-default login --client-id-file '/Users/o'\\''brien/My Keys/client $1.json'`,
+      ),
+    ).toHaveLength(1)
   })
 })

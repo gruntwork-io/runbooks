@@ -5,6 +5,8 @@ import { InfoTooltip } from "@/components/mdx/GitPullRequest/components/InfoTool
 import { ViewLogs, ViewOutputs, InlineMarkdown, BlockIdLabel } from "@/components/mdx/_shared"
 import { LocalPathRow } from "@/components/artifacts/workspace/rows/LocalPathRow"
 import { useComponentIdRegistry } from "@/contexts/ComponentIdRegistry"
+import { stringParam, useAgentBlock } from "@/contexts/useAgentBridge"
+import { maskOutputs } from "@/lib/outputValues"
 import { useErrorReporting } from "@/contexts/useErrorReporting"
 import { useGitWorkTree } from "@/contexts/useGitWorkTree"
 import { useOutputs } from "@/contexts/useRunbook"
@@ -14,14 +16,17 @@ import { parseSavedClone, type SavedClone } from "@/lib/sessionHistory"
 import { omitUndefined } from "@/lib/omitUndefined"
 import { useGitClone } from "./hooks/useGitClone"
 import { GitHubBrowser } from "./components/GitHubBrowser"
+import { GitLabBrowser } from "./components/GitLabBrowser"
 import { BlockLink } from "@/components/mdx/_shared/components/BlockLink"
-import { hostFromRepoUrl } from "@/components/mdx/_shared/lib/gitProvider"
+import { hostFromRepoUrl, linkedAuthId } from "@/components/mdx/_shared/lib/gitProvider"
 import { gitRemoteOwnerRepo } from "@/lib/gitRemoteUrl"
 import { isGitHubRepoHost } from "@/components/mdx/_shared/lib/githubHost"
 import { SourceSelect } from "./components/SourceSelect"
 import { LocalRepoForm } from "./components/LocalRepoForm"
 import { CloneResultDisplay } from "./components/CloneResult"
 import { EmptyRepoWarning } from "./components/EmptyRepoWarning"
+import { SshUrlNote } from "./components/SshUrlNote"
+import { isSshAuthError, sshRemoteForSignIn, sshSignInNote } from "./sshUrl"
 import { CollapsibleToggle } from "@/components/mdx/GitPullRequest/components/CollapsibleToggle"
 import {
   extractTemplateDependenciesFromString,
@@ -31,6 +36,7 @@ import { useTemplateDependencies } from "@/components/mdx/_shared/hooks/useTempl
 import { resolveTemplateReferences } from "@/lib/templateUtils"
 import { UnmetDependenciesWarning } from "@/components/mdx/_shared/components/UnmetDependenciesWarning"
 import { ErrorDisplay } from "@/components/mdx/_shared/components/ErrorDisplay"
+import { DuplicateIdError } from "@/components/mdx/_shared/components/DuplicateIdError"
 import { AutoCollapse, CollapseButton } from "@/components/mdx/_shared/components/AutoCollapse"
 import { ProgressStep } from "@/components/mdx/_shared/components/ProgressStep"
 import { useInstructionMode } from "@/contexts/useInstructionMode"
@@ -152,7 +158,7 @@ function GitCloneInteractive({
     "GitClone",
     blockRef,
   )
-  const authBlockId = githubAuthId ?? gitAuthId
+  const authBlockId = linkedAuthId({ gitAuthId, githubAuthId })
 
   const { reportError, clearError } = useErrorReporting()
 
@@ -183,6 +189,8 @@ function GitCloneInteractive({
     tokenChecked,
     gitHubAuthMet,
     githubHost,
+    gitlabHost,
+    authProvider,
     workingDir,
     localPreview,
     localPreviewStatus,
@@ -201,10 +209,12 @@ function GitCloneInteractive({
     fetchOrgs,
     fetchRepos,
     fetchRefs,
+    fetchGitLabNamespaces,
+    fetchGitLabProjects,
+    fetchGitLabRefs,
   } = useGitClone({
     id,
-    githubAuthId,
-    gitAuthId,
+    authId: authBlockId,
     restored: restored && { result: restored.result, outputs: restored.outputs },
     onReady: (_result, published) => setPublishedOutputs(published),
     onRestoreLost: () => {
@@ -469,6 +479,34 @@ function GitCloneInteractive({
     return null
   }, [resolvedUrl, githubHost])
 
+  // A block linked to a GitLab sign-in browses no GitHub repositories, even
+  // when the session also holds a GitHub token from another block.
+  const linkedToGitLab = authProvider === "gitlab"
+  const showGitHubBrowser = tokenChecked && hasGitHubToken && !linkedToGitLab
+  const showGitLabBrowser = linkedToGitLab && gitHubAuthMet
+
+  // Seed the GitLab browser's project, but only from a URL on the linked
+  // block's GitLab instance.
+  const prefilledGitLabProject = useMemo(() => {
+    const urlHost = hostFromRepoUrl(resolvedUrl)?.toLowerCase()
+    if (!resolvedUrl || urlHost !== gitlabHost.toLowerCase()) return undefined
+    const parsed = parseOwnerRepoFromURL(resolvedUrl)
+    return parsed ? `${parsed.org}/${parsed.repo}` : undefined
+  }, [resolvedUrl, gitlabHost])
+  const urlPlaceholder = linkedToGitLab
+    ? `https://${gitlabHost}/group/project.git`
+    : `https://${githubHost}/org/repo.git`
+
+  // The clone sends the sign-in's token only over HTTPS; an SSH URL uses SSH keys.
+  const signedInProvider = authBlockId && gitHubAuthMet ? authProvider : undefined
+  const signInHost = signedInProvider === "gitlab" ? gitlabHost : githubHost
+  const sshUrl = signedInProvider ? sshRemoteForSignIn(gitUrl, signInHost) : undefined
+  const showSshAuthHint =
+    signedInProvider !== undefined &&
+    !!errorMessage &&
+    isSshAuthError(errorMessage) &&
+    !!sshRemoteForSignIn(submittedForm?.gitUrl ?? gitUrl, signInHost)
+
   const [showOverwriteConfirm, setShowOverwriteConfirm] = useState(false)
 
   const handleSourceSelect = useCallback((next: GitCloneSource) => {
@@ -558,14 +596,213 @@ function GitCloneInteractive({
   // this source is supposed to keep.
   const isUseRepoDisabled = isFormDisabled || !gitHubAuthMet || localPreviewStatus !== "valid"
 
+  // What an AI agent sees of this block and does to it, through the app's MCP
+  // server: the same clone and local-checkout handlers as the block's buttons.
+  const agentBlockedBy = (): string[] => [
+    ...(validationError ? [validationError.message] : []),
+    ...(isDuplicate || isNormalizedCollision ? [`Duplicate block id "${id}"`] : []),
+    ...(unmetInputDeps.length > 0 ? [`Inputs without a value: ${unmetInputDeps.join(", ")}`] : []),
+    ...unmetOutputDeps.map(
+      (dep) => `Waiting for outputs of "${dep.blockId}": ${dep.outputNames.join(", ")}`,
+    ),
+    ...(authBlockId !== undefined && !gitHubAuthMet
+      ? [`Auth block "${authBlockId}" hasn't signed in`]
+      : []),
+    ...(cloneStatus === "running" ? ["Already cloning"] : []),
+  ]
+  const agentClone = async (
+    url: string,
+    cloneRef: string,
+    cloneRepoPath: string,
+    cloneLocalPath: string,
+    force?: boolean,
+  ) => {
+    setActiveSource("clone")
+    setGitUrl(url)
+    setRef(cloneRef)
+    setRepoPath(cloneRepoPath)
+    setLocalPath(cloneLocalPath)
+    setShowOverwriteConfirm(false)
+    setSubmittedForm({
+      gitUrl: url,
+      ref: cloneRef,
+      repoPath: cloneRepoPath,
+      localPath: cloneLocalPath,
+      repoDir,
+    })
+    const result = await clone(url, cloneRef, cloneRepoPath, cloneLocalPath, force)
+    if (result === "directory_exists") setShowOverwriteConfirm(true)
+    return result
+  }
+  useAgentBlock(id, {
+    type: "GitClone",
+    title: resolvedTitle,
+    status: () =>
+      cloneStatus === "success"
+        ? "success"
+        : cloneStatus === "running"
+          ? "running"
+          : cloneStatus === "fail"
+            ? "fail"
+            : "pending",
+    blockedBy: agentBlockedBy,
+    detail: (logOffset, logLimit) => {
+      const page = logs.slice(logOffset, logOffset + logLimit).map((entry) => entry.line)
+      return {
+        logs: page,
+        logOffset,
+        logTotal: logs.length,
+        nextLogOffset: Math.min(logOffset, logs.length) + page.length,
+        outputs: maskOutputs(registeredOutputs ?? publishedOutputs ?? {}),
+        ...(errorMessage ? { error: errorMessage } : {}),
+        state: {
+          source: activeSource,
+          url: gitUrl,
+          ref,
+          repoPath,
+          localPath,
+          localCheckoutDir: repoDir,
+          localCheckoutCheck: localPreviewStatus,
+          path: cloneResult?.absolutePath,
+          checkedOutRef: cloneResult?.ref,
+          directoryExists: showOverwriteConfirm || undefined,
+        },
+      }
+    },
+    actions: () => {
+      const blocked = agentBlockedBy().filter((reason) => reason !== "Already cloning")
+      const unavailable =
+        cloneStatus === "running"
+          ? "A clone is running."
+          : cloneStatus === "success"
+            ? "The repository is ready. Use start_over first to choose another."
+            : blocked.length > 0
+              ? blocked.join("; ")
+              : undefined
+      return [
+        {
+          name: "clone",
+          description:
+            "Clone a repository into the session's working directory, as the block's Clone button does.",
+          params: {
+            url: { type: "string", description: "Repository URL (default: the one in the form)" },
+            ref: {
+              type: "string",
+              description: "Branch, tag or commit (default: the remote's default branch)",
+            },
+            repo_path: {
+              type: "string",
+              description: "Only this path in the repository (sparse checkout)",
+            },
+            local_path: {
+              type: "string",
+              description: "Where to clone to (default: the repository's name)",
+            },
+            overwrite: {
+              type: "boolean",
+              description: "Replace a directory that is already there",
+            },
+          },
+          changes: true,
+          ...(unavailable ? { unavailable } : {}),
+        },
+        {
+          name: "use_local_checkout",
+          description:
+            "Use a repository already on this machine instead of cloning, as the block's Use local checkout does.",
+          params: {
+            path: { type: "string", description: "The checkout's directory", required: true },
+          },
+          changes: true,
+          ...(unavailable ? { unavailable } : {}),
+        },
+        {
+          name: "cancel",
+          description: "Stop the clone that is running, as the block's Cancel does.",
+          changes: false,
+          ...(cloneStatus === "running" ? {} : { unavailable: "Nothing is running." }),
+        },
+        {
+          name: "start_over",
+          description:
+            "Withdraw the repository from the blocks after this one and choose again, as the block's Clone again does.",
+          changes: true,
+          ...(cloneStatus === "success" || cloneStatus === "fail"
+            ? {}
+            : { unavailable: "Nothing to start over from." }),
+        },
+      ]
+    },
+    run: () => {
+      const blocked = agentBlockedBy()
+      if (blocked.length > 0) return { started: false, reason: blocked.join("; ") }
+      if (!gitUrl.trim())
+        return { started: false, reason: "No repository URL. Use act_on_block clone with url." }
+      void agentClone(gitUrl.trim(), ref.trim(), repoPath.trim(), localPath.trim())
+      return { started: true }
+    },
+    cancel: () => {
+      if (cloneStatus !== "running") return false
+      cancel()
+      return true
+    },
+    act: async (action, params) => {
+      switch (action) {
+        case "clone": {
+          const url = stringParam(params, "url") ?? gitUrl.trim()
+          if (!url) return { ok: false, reason: "No repository URL: pass url." }
+          void agentClone(
+            url,
+            stringParam(params, "ref") ?? ref.trim(),
+            stringParam(params, "repo_path") ?? repoPath.trim(),
+            stringParam(params, "local_path") ?? localPath.trim(),
+            params.overwrite === true,
+          )
+          return { ok: true, note: "Cloning; wait_for_block to see it end." }
+        }
+        case "use_local_checkout": {
+          const dir = stringParam(params, "path")
+          if (!dir) return { ok: false, reason: "path is required" }
+          setActiveSource("local")
+          setRepoDir(dir)
+          setSubmittedForm({ gitUrl, ref, repoPath, localPath, repoDir: dir })
+          const info = await selectLocalRepo(dir)
+          if (!info)
+            return {
+              ok: false,
+              reason: "That directory isn't a usable git checkout; see get_block's error.",
+            }
+          setSelectedLocalInfo(info)
+          return { ok: true }
+        }
+        case "cancel":
+          cancel()
+          return { ok: true }
+        case "start_over":
+          handleCloneAgain()
+          return { ok: true }
+        default:
+          return { ok: false, reason: `Unknown action "${action}"` }
+      }
+    },
+  })
+
   // Early return for validation errors (e.g. missing id prop)
   if (validationError) {
     return <ErrorDisplay error={validationError} />
   }
 
-  // If configuration error, don't render the block
   if (isDuplicate || isNormalizedCollision) {
-    return null
+    return (
+      <DuplicateIdError
+        id={id}
+        isNormalizedCollision={isNormalizedCollision}
+        collidingId={collidingId}
+        componentName={"GitClone"}
+        showUniquenessHint
+        className="runbook-block"
+      />
+    )
   }
 
   const done = cloneStatus === "success" && !refMismatch
@@ -725,14 +962,22 @@ function GitCloneInteractive({
                         type="text"
                         value={gitUrl}
                         onChange={(e) => setGitUrl(e.target.value)}
-                        placeholder={`https://${githubHost}/org/repo.git`}
+                        placeholder={urlPlaceholder}
                         disabled={isFormDisabled}
                         className="w-full px-3 py-2 text-sm border border-input rounded-md bg-card focus:outline-none focus:ring-2 focus:ring-ring focus:border-ring disabled:bg-muted disabled:text-muted-foreground placeholder:text-muted-foreground"
                       />
+                      {sshUrl && signedInProvider && (
+                        <SshUrlNote
+                          provider={signedInProvider}
+                          httpsUrl={sshUrl.httpsUrl}
+                          onUseHttps={setGitUrl}
+                          disabled={isFormDisabled}
+                        />
+                      )}
                     </div>
 
-                    {/* GitHub Browser (only if token available) */}
-                    {tokenChecked && hasGitHubToken && (
+                    {/* GitHub Browser (only with a GitHub token and no GitLab link) */}
+                    {showGitHubBrowser && (
                       <GitHubBrowser
                         key={githubHost}
                         host={githubHost}
@@ -744,6 +989,21 @@ function GitCloneInteractive({
                         disabled={isFormDisabled}
                         initialOrg={prefilledGitHub?.org}
                         initialRepo={prefilledGitHub?.repo}
+                        defaultOpen={false}
+                      />
+                    )}
+
+                    {/* GitLab Browser (only when linked to a signed-in GitLab block) */}
+                    {showGitLabBrowser && (
+                      <GitLabBrowser
+                        key={gitlabHost}
+                        onRepoSelected={handleRepoSelected}
+                        onRefSelected={handleRefSelected}
+                        fetchNamespaces={fetchGitLabNamespaces}
+                        fetchProjects={fetchGitLabProjects}
+                        fetchRefs={fetchGitLabRefs}
+                        disabled={isFormDisabled}
+                        initialProject={prefilledGitLabProject}
                         defaultOpen={false}
                       />
                     )}
@@ -764,11 +1024,12 @@ function GitCloneInteractive({
                             <InfoTooltip>
                               The branch or tag to clone. Defaults to the repository&apos;s default
                               branch if not specified.
-                              {tokenChecked && hasGitHubToken && (
+                              {(showGitHubBrowser || showGitLabBrowser) && (
                                 <>
                                   <br />
                                   <br />
-                                  <strong>Tip:</strong> Use the GitHub browser above to browse
+                                  <strong>Tip:</strong> Use the{" "}
+                                  {showGitLabBrowser ? "GitLab" : "GitHub"} browser above to browse
                                   branches and tags.
                                 </>
                               )}
@@ -849,6 +1110,11 @@ function GitCloneInteractive({
                       <p className="text-xs text-destructive m-0 mt-0.5 font-mono">
                         {displayPath(errorMessage)}
                       </p>
+                      {showSshAuthHint && signedInProvider && !isLocalSource && (
+                        <p className="text-xs text-destructive m-0 mt-1.5">
+                          {sshSignInNote(signedInProvider)}
+                        </p>
+                      )}
                     </div>
                   </div>
                 )}

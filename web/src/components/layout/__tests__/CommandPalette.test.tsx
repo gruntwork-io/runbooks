@@ -1,7 +1,8 @@
 import { useEffect, useState, type ReactNode } from "react"
 import { describe, it, expect, vi, beforeEach } from "vitest"
 import { render, screen, fireEvent, within, act } from "@testing-library/react"
-import { ApiProvider } from "@/contexts/ApiContext"
+import { ApiProvider, type RunbooksAPI } from "@/contexts/ApiContext"
+import { makeTestApi } from "@/test/test-api"
 import { ThemeProvider } from "@/contexts/ThemeContext"
 import { InstructionModeProvider } from "@/contexts/InstructionModeContext"
 import { LogsProvider } from "@/contexts/LogsContext"
@@ -54,6 +55,7 @@ function makeCtx(overrides: Partial<CommandPaletteContext> = {}): CommandPalette
     onToggleGeneratedFiles: vi.fn(),
     onRevealRunbook: vi.fn(),
     onFind: vi.fn(),
+    onOpenCustomCa: vi.fn(),
     ...overrides,
   }
 }
@@ -69,24 +71,18 @@ interface RenderOptions {
 
 const APP_VERSION = "1.2.3"
 
-/** A preload api that answers every channel with ok, and the version lookup with APP_VERSION. */
+/** A preload api that answers the palette's channels with ok, and the version lookup with APP_VERSION. */
 function makeApi() {
-  const invoke = vi.fn((channel: string) =>
-    Promise.resolve(channel === "native:app-version" ? { version: APP_VERSION } : { ok: true }),
-  )
-  const api = { invoke, on: vi.fn(() => () => {}) } as unknown as Parameters<
-    typeof ApiProvider
-  >[0]["api"]
-  return { api, invoke }
+  return makeTestApi({
+    "native:app-version": () => ({ version: APP_VERSION }),
+    "native:set-theme": () => ({ ok: true }),
+    "native:open-external": () => ({ ok: true }),
+    "cli:install-with-dialog": () => ({ ok: true }),
+    "cli:uninstall-with-dialog": () => ({ ok: true }),
+  })
 }
 
-function Providers({
-  api,
-  children,
-}: {
-  api: ReturnType<typeof makeApi>["api"]
-  children: ReactNode
-}) {
+function Providers({ api, children }: { api: RunbooksAPI; children: ReactNode }) {
   return (
     <ApiProvider api={api}>
       <ThemeProvider>
@@ -157,6 +153,7 @@ const select = async (name: string | RegExp) => {
 // Every heading is on screen: jsdom gives nothing a layout.
 beforeEach(() => {
   localStorage.clear()
+  // jsdom has no DOMRectList constructor, so a plain array stands in for one.
   vi.spyOn(Element.prototype, "getClientRects").mockReturnValue([
     {} as DOMRect,
   ] as unknown as DOMRectList)
@@ -171,6 +168,7 @@ describe("CommandPalette", () => {
       "Navigate",
       "Logs",
       "Appearance",
+      "Certificates",
       "Command line",
       "Help",
     ])
@@ -186,6 +184,7 @@ describe("CommandPalette", () => {
       "Theme: Dark",
       "Theme: Systemcurrent",
       "Turn on Instruction mode",
+      "Custom CA Certificate…",
       "Install 'runbooks' command in PATH",
       "Uninstall 'runbooks' command from PATH",
       "Open documentation",
@@ -200,14 +199,20 @@ describe("CommandPalette", () => {
 
   it("leaves out what needs a runbook when none is open", async () => {
     await renderPalette({ ctx: { hasRunbookOpen: false } })
-    expect(groupNames()).toEqual(["Runbook", "Appearance", "Command line", "Help"])
+    expect(groupNames()).toEqual(["Runbook", "Appearance", "Certificates", "Command line", "Help"])
     expect(within(dialog()).queryByRole("option", { name: /Close Runbook/ })).toBeNull()
   })
 
   it("filters by label and by keyword", async () => {
     await renderPalette()
     fireEvent.change(input(), { target: { value: "artifacts" } })
-    expect(optionNames()).toEqual(["Show generated files", 'Find "artifacts" in page'])
+    // Custom CA Certificate… scores barely above zero: cmdk matches "artifacts"
+    // across its label and keywords with a transposition. It sorts last.
+    expect(optionNames()).toEqual([
+      "Show generated files",
+      "Custom CA Certificate…",
+      'Find "artifacts" in page',
+    ])
 
     // "dark" finds the dark theme alone, not every theme through a shared keyword.
     fireEvent.change(input(), { target: { value: "dark" } })
@@ -281,6 +286,16 @@ describe("CommandPalette", () => {
       ["native:open-external", { url: "https://docs.gruntwork.io/runbooks" }],
       ["native:open-external", { url: "https://github.com/gruntwork-io/runbooks/issues" }],
     ])
+  })
+
+  it("opens the Custom CA Certificate dialog, also found as TLS or a PEM file", async () => {
+    const { ctx } = await renderPalette()
+    for (const search of ["tls", "pem"]) {
+      fireEvent.change(input(), { target: { value: search } })
+      expect(optionNames()).toContain("Custom CA Certificate…")
+    }
+    await select(/^Custom CA Certificate/)
+    expect(ctx.onOpenCustomCa).toHaveBeenCalledOnce()
   })
 
   it("installs and uninstalls the CLI through main, which reports in its own dialog", async () => {
@@ -394,6 +409,7 @@ describe("CommandPalette", () => {
 
     it("leaves out a heading the runbook doesn't show, such as one in a collapsed block", async () => {
       vi.spyOn(Element.prototype, "getClientRects").mockImplementation(function (this: Element) {
+        // jsdom has no DOMRectList constructor, so a plain array stands in for one.
         return (this.closest(".collapsed") ? [] : [{}]) as unknown as DOMRectList
       })
       await renderPalette({
@@ -411,6 +427,7 @@ describe("CommandPalette", () => {
     })
 
     it("lists every heading while the narrow layout's Code tab hides the whole runbook", async () => {
+      // jsdom has no DOMRectList constructor, so a plain array stands in for one.
       vi.spyOn(Element.prototype, "getClientRects").mockReturnValue([] as unknown as DOMRectList)
       await renderPalette({ runbook })
       await select(/Jump to section/)
@@ -525,6 +542,7 @@ describe("CommandPalette", () => {
         "Navigate",
         "Logs",
         "Appearance",
+        "Certificates",
         "Command line",
         "Help",
       ])
