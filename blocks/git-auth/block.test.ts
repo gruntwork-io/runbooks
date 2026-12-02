@@ -460,7 +460,9 @@ describe("GitAuth's props, as the parser reports them", () => {
     for (const { message } of errors) expect(message).not.toContain(SECRET)
   })
 
-  it("refuses allowPlainHttp on a block that pins no GitLab instance, where it would allow nothing", () => {
+  // Review of #1727: allowPlainHttp beside an https:// instance allowed
+  // nothing, silently, as it did on a block that pins none (60b63ec33).
+  it("refuses allowPlainHttp where it would allow nothing: on a block that pins no GitLab instance, or beside one written over https://", () => {
     const errors = errorsIn(
       '<GitHubAuth id="a" title="t" allowPlainHttp />',
       '<GitHubAuth id="b" title="t" host="ghes.corp.example" allowPlainHttp={true} />',
@@ -468,24 +470,50 @@ describe("GitAuth's props, as the parser reports them", () => {
       '<GitAuth id="d" title="t" allowPlainHttp />',
       '<GitHubAuth id="e" title="t" allowPlainHttp={false} />',
       '<GitLabAuth id="f" title="t" instanceUrl="https://gitlab.corp.example" allowPlainHttp />',
+      // A bare host is https; so is https:// written before a value, in any case.
       '<GitAuth id="g" title="t" provider="gitlab" host="gitlab.corp.example" allowPlainHttp />',
+      '<Run id="mint" command="make" outputs={["host", "url", "s"]} />',
+      '<GitLabAuth id="h" title="t" instanceUrl="HTTPS://{{ .outputs.mint.host }}" allowPlainHttp />',
+      // The scheme left to a value: it may fill to http://.
+      '<GitLabAuth id="i" title="t" instanceUrl="{{ .outputs.mint.url }}" allowPlainHttp />',
+      '<GitLabAuth id="j" title="t" instanceUrl="http{{ .outputs.mint.s }}://gitlab.corp.example" allowPlainHttp />',
+      '<GitLabAuth id="k" title="t" instanceUrl="gitlab.{{ .outputs.mint.host }}" allowPlainHttp />',
+      '<GitLabAuth id="l" title="t" instanceUrl="https://gitlab.corp.example" allowPlainHttp={false} />',
     )
     const github =
       "it does nothing on GitHub, which is reached over https:// whatever the host says: remove it"
     const none =
       "it allows a GitLab instance the block pins over http:// in instanceUrl or host, and the block pins none: pin one, or remove it"
+    const https = (pinned: string) =>
+      `it allows plain http only for an http:// instance the block pins, and this block pins ${pinned}: remove it`
+    // Each error whole: one message, never two joined at one prop.
+    const said = new Map([
+      [github, "github"],
+      [none, "none"],
+    ])
     expect(
-      errors.map(({ line, prop, message }) => [
-        line,
-        prop,
-        message.includes(github) ? "github" : message.includes(none) ? "none" : message,
-      ]),
+      errors.map(({ line, prop, message }) => {
+        const issue = message.replace(/^the `allowPlainHttp` prop of <\w+>: /, "")
+        return [line, prop, said.get(issue) ?? issue]
+      }),
     ).toEqual([
       [1, "allowPlainHttp", "github"],
       [3, "allowPlainHttp", "github"],
       [5, "allowPlainHttp", "none"],
       [7, "allowPlainHttp", "none"],
+      [11, "allowPlainHttp", https("https://gitlab.corp.example")],
+      [13, "allowPlainHttp", https("https://gitlab.corp.example")],
+      [17, "allowPlainHttp", https("HTTPS://{{ .outputs.mint.host }}")],
     ])
+    // The fill never runs the check: a value that fills to https:// beside
+    // allowPlainHttp is no error. This is the decode the engine makes filled.
+    expect(
+      Schema.decodeUnknownExit(gitAuth.props)({
+        ...TITLE,
+        instanceUrl: "https://gitlab.corp.example",
+        allowPlainHttp: true,
+      })._tag,
+    ).toBe("Success")
   })
 
   it("pins an http:// GitLab instance the block allows, as written, and refuses one filled in without allowPlainHttp", () => {

@@ -20,6 +20,21 @@ Each of these is a configuration error, which shows in the block's place.
 
 <GitHubAuth id="plain_http_github" title="allowPlainHttp on GitHub, which it can't apply to" allowPlainHttp={true} />
 
+<GitLabAuth id="plain_http_https" title="allowPlainHttp beside an https instance" instanceUrl="https://gitlab.corp.example" allowPlainHttp={true} />
+
+`url_from_form` reads its instance from a form, so `allowPlainHttp` may allow one: the form's `https://` instance fills in without an error, and the block waits for a sign-in.
+
+<Inputs id="urls">
+```yaml
+variables:
+  - name: Url
+    type: string
+    default: https://gitlab.corp.example
+```
+</Inputs>
+
+<GitLabAuth id="url_from_form" inputsId="urls" title="An instance from a form" instanceUrl="{{ .inputs.Url }}" allowPlainHttp={true} detectCredentials={false} />
+
 <GitHubAuth id="locked" title="A locked provider set" provider="gitlab" />
 
 <GitAuth id="two_blocks" title="Two block sources" detectCredentials={[{ block: "tokens" }, { block: "other_tokens" }]} />
