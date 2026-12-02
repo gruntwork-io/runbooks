@@ -44,23 +44,21 @@ export interface InvisibleAt {
 /**
  * Each invisible character in `text` (`INVISIBLE_CHARACTER`), in order: the
  * repo's scan and a next run's scripts find them alike. It reads the text
- * once, so a caller that wants the first few stops early.
+ * once, line breaks too, so a long line of them takes no longer than many
+ * short ones, and a caller that wants the first few stops early.
  */
 export function* invisibleCharactersIn(text: string): Generator<InvisibleAt> {
   const scan = new RegExp(INVISIBLE_CHARACTER.source, "gu")
   let line = 1
   let lineStart = 0
-  let read = 0
+  // The first line break not yet passed, if there is one.
+  let nextBreak = text.indexOf("\n")
   for (const found of text.matchAll(scan)) {
-    for (
-      let at = text.indexOf("\n", read);
-      at >= 0 && at < found.index;
-      at = text.indexOf("\n", at + 1)
-    ) {
+    while (nextBreak >= 0 && nextBreak < found.index) {
       line++
-      lineStart = at + 1
+      lineStart = nextBreak + 1
+      nextBreak = text.indexOf("\n", lineStart)
     }
-    read = found.index
     yield { line, column: found.index - lineStart + 1, codePoint: found[0].codePointAt(0) ?? 0 }
   }
 }
