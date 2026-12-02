@@ -1038,24 +1038,17 @@ export const E2E_COUNTERPARTS: { readonly [Spec in OldSpec]: Counterpart } = {
         test: PREREQUISITES_END_TO_END,
         asserts: 'await expect(outputs.locator("dd").nth(4)).toHaveText("1.2.3")',
       },
-      CHECKS_CONSOLE,
-    ],
-    uncovered: [
       {
-        left: "one block going from fail through Check again to warn, its height and each tool's place kept on every change between (a MutationObserver, :20, :34-35, :57-80): prerequisites.spec.ts compares the Tools list's place before and after one failed run, and the block shows Outputs after a run, so its height is not kept",
-        cites: [
-          {
-            file: "e2e/prerequisites.spec.ts",
-            test: PREREQUISITES_END_TO_END,
-            asserts: "expect(await layout()).toEqual(listBefore)",
-          },
-          {
-            file: "e2e/prerequisites.spec.ts",
-            test: PREREQUISITES_END_TO_END,
-            asserts: 'await expect(outputs.locator("dd").nth(4)).toHaveText("1.2.3")',
-          },
-        ],
+        file: "e2e/prerequisites.spec.ts",
+        test: "keeps its view's height and each tool's place as one block fails, is checked again and warns",
+        asserts: 'await expect(block).toHaveAttribute("data-outcome", "warning")',
       },
+      {
+        file: "e2e/prerequisites.spec.ts",
+        test: "keeps its view's height and each tool's place as one block fails, is checked again and warns",
+        asserts: "expect(layouts).toEqual([layouts[0]])",
+      },
+      CHECKS_CONSOLE,
     ],
   },
   "web/e2e/resize-runbook.spec.ts": {
