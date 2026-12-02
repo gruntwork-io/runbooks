@@ -270,6 +270,8 @@ describe("usage", () => {
     expect(said).toContain("^[0-9a-f]{64}$")
     expect(said).toContain('at ["cli"]["darwin-arm64"]')
     expect(said).not.toContain("usage:")
+    expect(said).not.toContain("Cause(")
+    expect(said).not.toContain("SchemaError")
     expect(requests).toEqual([])
   })
 
