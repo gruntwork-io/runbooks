@@ -2,7 +2,14 @@ import { describe, it, expect, vi, afterEach } from "vitest"
 import type { ReactNode } from "react"
 import { render, screen, fireEvent, waitFor, act, within } from "@testing-library/react"
 import { RunbookProgressProbe, TestWrapper } from "@/test/test-utils"
-import { ApiProvider, type RunbooksAPI } from "@/contexts/ApiContext"
+import { ApiProvider } from "@/contexts/ApiContext"
+import {
+  makeTestApi,
+  type Handler,
+  type Handlers,
+  type Result,
+  type TestApi,
+} from "@/test/test-api"
 import { IpcSessionHistoryProvider } from "@/contexts/IpcSessionHistoryContext"
 import { useRunbookContext } from "@/contexts/useRunbook"
 import { revealOutputs } from "@/lib/outputValues"
@@ -20,17 +27,42 @@ import { GitAuth } from "../GitAuth"
 import { GitHubAuth } from "../../GitHubAuth/GitHubAuth"
 import { GitLabAuth } from "../../GitLabAuth/GitLabAuth"
 
-type Answer = (channel: string, args: Record<string, unknown>) => unknown
+// Both CLIs installed, for the manual UI's hint.
+const CLI_STATUS: Result<"vcs:cli-status"> = {
+  gh: { installed: true, version: "2.60.0", meetsFloor: true },
+  glab: { installed: true, version: "1.80.0", meetsFloor: true },
+}
 
-let invoke: ReturnType<typeof vi.fn>
+/** A machine with no credential to detect and no host configured beyond the SaaS ones. */
+const NOTHING_FOUND: Handlers = {
+  "github:enumerate-hosts": () => ({
+    hosts: [{ host: "github.com", sources: [], hasCredential: false }],
+    defaultHost: "github.com",
+  }),
+  "gitlab:enumerate-hosts": () => ({ hosts: [], defaultHost: "gitlab.com" }),
+  "github:env-credentials": () => ({ found: false }),
+  "github:cli-credentials": () => ({ found: false }),
+  "gitlab:env-credentials": () => ({ found: false }),
+  "gitlab:cli-credentials": () => ({ found: false }),
+  "github:host-picked": () => ({ ok: true }),
+  "gitlab:host-picked": () => ({ ok: true }),
+  "vcs:invalidate-cache": () => ({ ok: true }),
+  "vcs:cli-status": () => CLI_STATUS,
+}
 
-/** A preload API whose channels answer with `answer`, or with nothing. */
-function makeApi(answer: Answer): RunbooksAPI {
-  invoke = vi.fn(async (channel: string, args?: Record<string, unknown>) => {
-    if (channel === "session:record-event") return { ok: true }
-    return (await answer(channel, args ?? {})) ?? {}
+let testApi: TestApi
+
+/**
+ * A preload API whose channels answer with `handlers`, over a machine with
+ * nothing to detect, in a session that records every event.
+ */
+function makeApi(handlers: Handlers): TestApi {
+  testApi = makeTestApi({
+    ...NOTHING_FOUND,
+    "session:record-event": () => ({ ok: true }),
+    ...handlers,
   })
-  return { invoke, on: vi.fn(() => () => {}) } as unknown as RunbooksAPI
+  return testApi
 }
 
 /** Reads the outputs the block published, with sensitive values revealed. */
@@ -51,8 +83,8 @@ const publishedOutputs = () =>
   > | null
 
 /** Render `block` in a session whose history says it was left as `saved`. */
-function renderInSession(answer: Answer, block: ReactNode, saved?: SavedGitAuth) {
-  const api = makeApi(answer)
+function renderInSession(handlers: Handlers, block: ReactNode, saved?: SavedGitAuth) {
+  const { api } = makeApi(handlers)
   const blockStates: SavedBlockState[] =
     saved === undefined ? [] : [{ blockId: "git", kind: "auth", payload: saved }]
   return render(
@@ -70,19 +102,22 @@ function renderInSession(answer: Answer, block: ReactNode, saved?: SavedGitAuth)
 
 /** The payload of each auth event sent to the main process, oldest first. */
 const recorded = () =>
-  invoke.mock.calls
-    .filter(([channel]) => channel === "session:record-event")
-    .map(([, event]) => {
-      expect(event).toMatchObject({ sessionId: "s1", blockId: "git", kind: "auth" })
-      return (event as { payload: unknown }).payload
-    })
+  testApi.callsTo("session:record-event").map((event) => {
+    expect(event).toMatchObject({ sessionId: "s1", blockId: "git", kind: "auth" })
+    return event.payload
+  })
 
-const callsTo = (channel: string) =>
-  invoke.mock.calls.filter(([c]) => c === channel).map(([, args]) => args)
+const callsTo: TestApi["callsTo"] = (channel) => testApi.callsTo(channel)
 
-/** One host for the provider's picker, as host enumeration reports it. */
-const onlyHost = (host: string) => ({
-  hosts: [{ host, sources: ["config"], hasCredential: true }],
+/** One host for the GitHub picker, from gh's config, as host enumeration reports it. */
+const onlyGitHubHost = (host: string): Result<"github:enumerate-hosts"> => ({
+  hosts: [{ host, sources: ["gh"], hasCredential: true }],
+  defaultHost: host,
+})
+
+/** One host for the GitLab picker, from glab's config, as host enumeration reports it. */
+const onlyGitLabHost = (host: string): Result<"gitlab:enumerate-hosts"> => ({
+  hosts: [{ host, sources: ["glab"], hasCredential: true }],
   defaultHost: host,
 })
 
@@ -107,13 +142,10 @@ const SAVED_GITHUB: SavedGitAuth = {
 }
 
 /** Answers for a saved GitHub sign-in whose check is `check`. */
-const githubAnswers =
-  (check: () => unknown): Answer =>
-  (channel) => {
-    if (channel === "github:enumerate-hosts") return onlyHost("github.com")
-    if (channel === "github:validate") return check()
-    return undefined
-  }
+const githubAnswers = (check: Handler<"github:validate">): Handlers => ({
+  "github:enumerate-hosts": () => onlyGitHubHost("github.com"),
+  "github:validate": check,
+})
 
 /** A promise the test settles, for a check still in flight. */
 function deferred<T>() {
@@ -126,17 +158,20 @@ function deferred<T>() {
 
 afterEach(() => {
   vi.clearAllMocks()
+  vi.useRealTimers()
 })
 
 describe("GitAuth in a session: recording sign-ins", () => {
   it("records a PAT sign-in with its token as a sensitive output", async () => {
     renderInSession(
-      (channel) => {
-        if (channel === "gitlab:enumerate-hosts") return onlyHost("gitlab.com")
-        if (channel === "gitlab:validate") {
-          return { valid: true, user: { login: "tanuki" }, scopes: ["api"], tokenType: "pat" }
-        }
-        return undefined
+      {
+        "gitlab:enumerate-hosts": () => onlyGitLabHost("gitlab.com"),
+        "gitlab:validate": () => ({
+          valid: true,
+          user: { login: "tanuki" },
+          scopes: ["api"],
+          tokenType: "pat",
+        }),
       },
       <GitAuth id="git" provider="gitlab" detectCredentials={false} />,
     )
@@ -170,19 +205,16 @@ describe("GitAuth in a session: recording sign-ins", () => {
 
   it("records a sign-in that detection found, with its source and without a token", async () => {
     renderInSession(
-      (channel) => {
-        if (channel === "github:enumerate-hosts") return onlyHost("github.com")
-        if (channel === "github:env-credentials") {
-          return {
-            found: true,
-            valid: true,
-            user: { login: "octo" },
-            scopes: ["repo"],
-            tokenType: "classic_pat",
-            envVar: "GITHUB_TOKEN",
-          }
-        }
-        return undefined
+      {
+        "github:enumerate-hosts": () => onlyGitHubHost("github.com"),
+        "github:env-credentials": () => ({
+          found: true,
+          valid: true,
+          user: { login: "octo" },
+          scopes: ["repo"],
+          tokenType: "classic_pat",
+          envVar: "GITHUB_TOKEN",
+        }),
       },
       <GitAuth id="git" />,
     )
@@ -210,26 +242,21 @@ describe("GitAuth in a session: recording sign-ins", () => {
 
   it("records a GitHub sign-in in the browser", async () => {
     renderInSession(
-      (channel) => {
-        if (channel === "github:enumerate-hosts") return onlyHost("github.com")
-        if (channel === "github:oauth-start") {
-          return {
-            userCode: "ABCD-1234",
-            verificationUri: "https://github.com/login/device",
-            deviceCode: "device",
-            interval: 5,
-            expiresIn: 900,
-          }
-        }
-        if (channel === "github:oauth-poll") {
-          return {
-            status: "complete",
-            user: { login: "octo" },
-            scopes: ["repo"],
-            tokenType: "oauth",
-          }
-        }
-        return undefined
+      {
+        "github:enumerate-hosts": () => onlyGitHubHost("github.com"),
+        "github:oauth-start": () => ({
+          userCode: "ABCD-1234",
+          verificationUri: "https://github.com/login/device",
+          deviceCode: "device",
+          interval: 5,
+          expiresIn: 900,
+        }),
+        "github:oauth-poll": () => ({
+          status: "complete",
+          user: { login: "octo" },
+          scopes: ["repo"],
+          tokenType: "oauth",
+        }),
       },
       <GitAuth id="git" detectCredentials={false} />,
     )
@@ -250,13 +277,10 @@ describe("GitAuth in a session: recording sign-ins", () => {
 
   it("records one sign-out when the user signs in again or switches providers", async () => {
     renderInSession(
-      (channel) => {
-        if (channel === "github:enumerate-hosts") return onlyHost("github.com")
-        if (channel === "gitlab:enumerate-hosts") return onlyHost("gitlab.com")
-        if (channel === "github:validate") {
-          return { valid: true, user: { login: "octo" }, scopes: ["repo"] }
-        }
-        return undefined
+      {
+        "github:enumerate-hosts": () => onlyGitHubHost("github.com"),
+        "gitlab:enumerate-hosts": () => onlyGitLabHost("gitlab.com"),
+        "github:validate": () => ({ valid: true, user: { login: "octo" }, scopes: ["repo"] }),
       },
       <GitAuth id="git" detectCredentials={false} defaultTab="pat" />,
     )
@@ -278,7 +302,7 @@ describe("GitAuth in a session: recording sign-ins", () => {
 
 describe("GitAuth in a session: resuming a sign-in", () => {
   it("starts signed in, on the saved host, with its outputs published and no detection", async () => {
-    const check = deferred<unknown>()
+    const check = deferred<Result<"github:validate">>()
     renderInSession(
       githubAnswers(() => check.promise),
       <GitAuth id="git" />,
@@ -395,7 +419,7 @@ describe("GitAuth in a session: resuming a sign-in", () => {
   })
 
   it("ignores a check that comes back after the user signed in again", async () => {
-    const check = deferred<unknown>()
+    const check = deferred<Result<"github:validate">>()
     renderInSession(
       githubAnswers(() => check.promise),
       <GitAuth id="git" />,
@@ -412,10 +436,9 @@ describe("GitAuth in a session: resuming a sign-in", () => {
 
   it("starts on the saved provider and instance when the provider picker is shown", async () => {
     renderInSession(
-      (channel) => {
-        if (channel === "gitlab:enumerate-hosts") return onlyHost("gitlab.com")
-        if (channel === "gitlab:validate") return { valid: true, user: { login: "tanuki" } }
-        return undefined
+      {
+        "gitlab:enumerate-hosts": () => onlyGitLabHost("gitlab.com"),
+        "gitlab:validate": () => ({ valid: true, user: { login: "tanuki" } }),
       },
       <GitAuth id="git" />,
       {
@@ -449,11 +472,10 @@ describe("GitAuth in a session: resuming a sign-in", () => {
 
   it("keeps the saved host out of another provider's hosts", async () => {
     renderInSession(
-      (channel) => {
-        if (channel === "github:enumerate-hosts") return onlyHost("github.com")
-        if (channel === "gitlab:enumerate-hosts") return onlyHost("gitlab.com")
-        if (channel === "github:validate") return { valid: true, user: { login: "octo" } }
-        return undefined
+      {
+        "github:enumerate-hosts": () => onlyGitHubHost("github.com"),
+        "gitlab:enumerate-hosts": () => onlyGitLabHost("gitlab.com"),
+        "github:validate": () => ({ valid: true, user: { login: "octo" } }),
       },
       <GitAuth id="git" detectCredentials={false} />,
       SAVED_GITHUB,
@@ -473,7 +495,7 @@ describe("GitAuth in a session: resuming a sign-in", () => {
     ["no scopes known", []],
   ])("warns of no missing scope for a saved sign-in with %s", async (_label, scopes) => {
     renderInSession(
-      githubAnswers(() => deferred<unknown>().promise),
+      githubAnswers(() => deferred<Result<"github:validate">>().promise),
       <GitAuth id="git" />,
       { ...SAVED_GITHUB, scopes },
     )
@@ -484,18 +506,15 @@ describe("GitAuth in a session: resuming a sign-in", () => {
 
   it("lists the saved host once when enumeration lists it too", async () => {
     renderInSession(
-      (channel) => {
-        if (channel === "github:enumerate-hosts") {
-          return {
-            hosts: [
-              { host: "github.com", sources: ["config"], hasCredential: true },
-              { host: "github.example.com", sources: ["env"], hasCredential: true },
-            ],
-            defaultHost: "github.com",
-          }
-        }
-        if (channel === "github:validate") return deferred<unknown>().promise
-        return undefined
+      {
+        "github:enumerate-hosts": () => ({
+          hosts: [
+            { host: "github.com", sources: ["gh"], hasCredential: true },
+            { host: "github.example.com", sources: ["env"], hasCredential: true },
+          ],
+          defaultHost: "github.com",
+        }),
+        "github:validate": () => deferred<Result<"github:validate">>().promise,
       },
       <GitAuth id="git" />,
       SAVED_GITHUB,
@@ -507,7 +526,7 @@ describe("GitAuth in a session: resuming a sign-in", () => {
 
   it("shows the saved host as one with a credential, and no other source", async () => {
     renderInSession(
-      githubAnswers(() => deferred<unknown>().promise),
+      githubAnswers(() => deferred<Result<"github:validate">>().promise),
       <GitAuth id="git" />,
       SAVED_GITHUB,
     )
@@ -577,7 +596,7 @@ describe("GitAuth in a session: resuming a sign-in", () => {
 
   it("ignores a saved GitHub sign-in in a GitLab-locked block", async () => {
     renderInSession(
-      (channel) => (channel === "gitlab:enumerate-hosts" ? onlyHost("gitlab.com") : undefined),
+      { "gitlab:enumerate-hosts": () => onlyGitLabHost("gitlab.com") },
       <GitLabAuth id="git" detectCredentials={false} />,
       SAVED_GITHUB,
     )
@@ -595,18 +614,15 @@ describe("GitAuth in a session: a token that expires", () => {
   it("records when the token expires, and stays green while it is hours away", async () => {
     const expiresAt = inMinutes(8 * 60)
     renderInSession(
-      (channel) => {
-        if (channel === "github:enumerate-hosts") return onlyHost("github.com")
-        if (channel === "github:env-credentials") {
-          return {
-            found: true,
-            valid: true,
-            user: { login: "octo" },
-            envVar: "GITHUB_TOKEN",
-            expiresAt,
-          }
-        }
-        return undefined
+      {
+        "github:enumerate-hosts": () => onlyGitHubHost("github.com"),
+        "github:env-credentials": () => ({
+          found: true,
+          valid: true,
+          user: { login: "octo" },
+          envVar: "GITHUB_TOKEN",
+          expiresAt,
+        }),
       },
       <GitAuth id="git" />,
     )
@@ -645,5 +661,329 @@ describe("GitAuth in a session: a token that expires", () => {
     expect(await screen.findByText("These credentials have expired")).toBeInTheDocument()
     expect(screen.getByText(/Authenticated to GitHub/)).toBeInTheDocument()
     expect(screen.getByTestId("git")).toHaveClass("bg-destructive-muted")
+  })
+})
+
+describe("GitAuth: a sign-in detected from glab nears expiry", () => {
+  const inMinutes = (minutes: number) => new Date(Date.now() + minutes * 60_000).toISOString()
+
+  /** glab's OAuth sign-in for gitlab.com, detected with `expiresAt`. */
+  const glabDetected = (expiresAt: string): Handlers => ({
+    "gitlab:enumerate-hosts": () => onlyGitLabHost("gitlab.com"),
+    "gitlab:cli-credentials": () => ({
+      found: true,
+      valid: true,
+      outcome: "valid",
+      user: { login: "tanuki" },
+      source: "cli",
+      tokenType: "unknown",
+      host: "gitlab.com",
+      expiresAt,
+    }),
+  })
+
+  const renewed = (
+    expiresAt: string,
+    outcome: "refreshed" | "unchanged" = "refreshed",
+  ): Result<"gitlab:refresh-cli-credential"> => ({
+    outcome,
+    host: "gitlab.com",
+    user: { login: "tanuki" },
+    scopes: ["api"],
+    expiresAt,
+  })
+
+  const SAVED_GLAB: SavedGitAuth = {
+    status: "signed-in",
+    block: "git",
+    provider: "gitlab",
+    host: "gitlab.com",
+    instanceUrl: "",
+    user: { login: "tanuki" },
+    source: "cli",
+    scopes: ["api"],
+    tokenType: "unknown",
+    meta: { source: "cli" },
+    expiresAt: inMinutes(-90),
+    outputs: {
+      GITLAB_USER: { value: "tanuki", sensitive: false },
+      GITLAB_HOST: { value: "gitlab.com", sensitive: false },
+      GIT_PROVIDER: { value: "gitlab", sensitive: false },
+      __AUTHENTICATED: { value: "true", sensitive: false },
+    },
+  }
+
+  it("swaps in glab's fresher token without a warning", async () => {
+    const later = inMinutes(120)
+    renderInSession(
+      {
+        ...glabDetected(inMinutes(3)),
+        "gitlab:refresh-cli-credential": () => renewed(later),
+      },
+      <GitLabAuth id="git" />,
+    )
+
+    await waitFor(() => expect(callsTo("gitlab:refresh-cli-credential")).toHaveLength(1))
+    expect(callsTo("gitlab:refresh-cli-credential")[0]).toEqual({ host: "gitlab.com" })
+    await waitFor(() => expect(recorded().at(-1)).toMatchObject({ expiresAt: later }))
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument()
+    expect(screen.getByTestId("git")).toHaveClass("bg-success-muted")
+  })
+
+  it("stays signed in while glab holds the same, unexpired token", async () => {
+    const soon = inMinutes(3)
+    renderInSession(
+      {
+        ...glabDetected(soon),
+        "gitlab:refresh-cli-credential": () => renewed(soon, "unchanged"),
+      },
+      <GitLabAuth id="git" />,
+    )
+
+    await waitFor(() => expect(callsTo("gitlab:refresh-cli-credential")).toHaveLength(1))
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument()
+    expect(screen.getByTestId("git")).toHaveClass("bg-success-muted")
+  })
+
+  it("asks again once the token expires, when glab has refreshed it", async () => {
+    const soon = new Date(Date.now() + 1_500).toISOString()
+    const later = inMinutes(120)
+    let calls = 0
+    renderInSession(
+      {
+        ...glabDetected(soon),
+        "gitlab:refresh-cli-credential": () =>
+          ++calls === 1 ? renewed(soon, "unchanged") : renewed(later),
+      },
+      <GitLabAuth id="git" />,
+    )
+
+    await waitFor(() => expect(callsTo("gitlab:refresh-cli-credential")).toHaveLength(2), {
+      timeout: 5_000,
+    })
+    await waitFor(() => expect(recorded().at(-1)).toMatchObject({ expiresAt: later }))
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument()
+  })
+
+  it("names glab and offers Re-authenticate when glab cannot renew", async () => {
+    renderInSession(
+      {
+        ...glabDetected(inMinutes(3)),
+        "gitlab:refresh-cli-credential": () => ({
+          outcome: "failed",
+          host: "gitlab.com",
+          error:
+            "glab could not renew your sign-in for gitlab.com. Run 'glab auth login --hostname gitlab.com', then select Re-authenticate.",
+        }),
+      },
+      <GitLabAuth id="git" />,
+    )
+
+    const notice = await screen.findByRole("alert")
+    expect(notice).toHaveTextContent("Your glab sign-in expires in less than 5 minutes")
+    expect(notice).toHaveTextContent("Run 'glab auth login --hostname gitlab.com'")
+    expect(screen.getByTestId("git")).toHaveClass("bg-destructive-muted")
+
+    // Re-authenticate detects again, so a fresh `glab auth login` is picked up.
+    const detections = callsTo("gitlab:cli-credentials").length
+    fireEvent.click(within(notice).getByRole("button", { name: "Re-authenticate" }))
+    await waitFor(() =>
+      expect(callsTo("gitlab:cli-credentials").length).toBeGreaterThan(detections),
+    )
+  })
+
+  it("keeps the sign-in through a failed renewal and clears the warning once a retry works", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    const later = inMinutes(120)
+    let calls = 0
+    renderInSession(
+      {
+        ...glabDetected(inMinutes(3)),
+        "gitlab:refresh-cli-credential": () =>
+          ++calls === 1
+            ? {
+                outcome: "transient",
+                host: "gitlab.com",
+                error:
+                  "glab is signed in to gitlab.com, but Runbooks could not get a working token from it.",
+              }
+            : renewed(later),
+      },
+      <GitLabAuth id="git" />,
+    )
+
+    const notice = await screen.findByRole("alert")
+    expect(notice).toHaveTextContent("could not get a working token")
+    expect(publishedOutputs()).toMatchObject({ __AUTHENTICATED: "true" })
+
+    await act(() => vi.advanceTimersByTimeAsync(30_000))
+    await waitFor(() => expect(callsTo("gitlab:refresh-cli-credential")).toHaveLength(2))
+    await waitFor(() => expect(recorded().at(-1)).toMatchObject({ expiresAt: later }))
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument()
+    expect(screen.getByTestId("git")).toHaveClass("bg-success-muted")
+  })
+
+  it("takes a fresher expiry that main reports after renewing on its own", async () => {
+    renderInSession(glabDetected(inMinutes(60)), <GitLabAuth id="git" />)
+    await screen.findByText(/Authenticated to GitLab/)
+    await waitFor(() => expect(testApi.listenerCount("gitlab:cli-credential-refreshed")).toBe(1))
+
+    const later = inMinutes(120)
+    act(() => {
+      testApi.emit("gitlab:cli-credential-refreshed", {
+        host: "gitlab.com",
+        user: { login: "tanuki" },
+        expiresAt: later,
+      })
+    })
+    await waitFor(() => expect(recorded().at(-1)).toMatchObject({ expiresAt: later }))
+  })
+
+  it("warns as before for a token that is not a glab sign-in, without asking main to renew", async () => {
+    renderInSession(
+      {
+        "gitlab:enumerate-hosts": () => onlyGitLabHost("gitlab.com"),
+        "gitlab:env-credentials": () => ({
+          found: true,
+          valid: true,
+          outcome: "valid",
+          user: { login: "tanuki" },
+          envVar: "GITLAB_TOKEN",
+          tokenType: "pat",
+          expiresAt: inMinutes(3),
+        }),
+      },
+      <GitLabAuth id="git" />,
+    )
+
+    expect(
+      await screen.findByText("These credentials expire in less than 5 minutes"),
+    ).toBeInTheDocument()
+    expect(screen.getByRole("button", { name: "Sign in again" })).toBeInTheDocument()
+    expect(callsTo("gitlab:refresh-cli-credential")).toEqual([])
+  })
+
+  it("re-reads glab for a resumed sign-in instead of showing its saved expiry", async () => {
+    const later = inMinutes(120)
+    renderInSession(
+      {
+        "gitlab:enumerate-hosts": () => onlyGitLabHost("gitlab.com"),
+        "gitlab:refresh-cli-credential": () => renewed(later),
+      },
+      <GitLabAuth id="git" />,
+      SAVED_GLAB,
+    )
+
+    await waitFor(() => expect(callsTo("gitlab:refresh-cli-credential")).toHaveLength(1))
+    await waitFor(() => expect(recorded().at(-1)).toMatchObject({ expiresAt: later }))
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument()
+    expect(screen.getByTestId("git")).toHaveClass("bg-success-muted")
+    expect(callsTo("gitlab:validate")).toEqual([])
+  })
+
+  it("checks a resumed sign-in as before when main cannot renew it from glab", async () => {
+    renderInSession(
+      {
+        "gitlab:enumerate-hosts": () => onlyGitLabHost("gitlab.com"),
+        "gitlab:refresh-cli-credential": () => ({ outcome: "not-glab" }),
+        "gitlab:validate": () => ({ valid: true, user: { login: "tanuki" } }),
+      },
+      <GitLabAuth id="git" />,
+      SAVED_GLAB,
+    )
+
+    await waitFor(() => expect(callsTo("gitlab:validate")).toHaveLength(1))
+    expect(callsTo("gitlab:validate")[0]).toMatchObject({ useSessionToken: true })
+    expect(await screen.findByText("These credentials have expired")).toBeInTheDocument()
+  })
+
+  const GLAB_FAILED: Result<"gitlab:refresh-cli-credential"> = {
+    outcome: "failed",
+    host: "gitlab.com",
+    error: "glab could not renew your sign-in for gitlab.com.",
+  }
+
+  it("signs a resumed glab sign-in out when glab cannot renew it and GitLab refuses the session's copy", async () => {
+    renderInSession(
+      {
+        "gitlab:enumerate-hosts": () => onlyGitLabHost("gitlab.com"),
+        "gitlab:refresh-cli-credential": () => GLAB_FAILED,
+        "gitlab:validate": () => ({ valid: false, status: 401, error: "401 Unauthorized" }),
+      },
+      <GitLabAuth id="git" />,
+      SAVED_GLAB,
+    )
+
+    expect(
+      await screen.findByText("glab could not renew your sign-in for gitlab.com."),
+    ).toBeInTheDocument()
+    await waitFor(() => expect(publishedOutputs()).toEqual({ GIT_PROVIDER: "gitlab" }))
+  })
+
+  it("keeps a resumed glab sign-in while the session's copy still works", async () => {
+    const later = inMinutes(30)
+    renderInSession(
+      {
+        "gitlab:enumerate-hosts": () => onlyGitLabHost("gitlab.com"),
+        "gitlab:refresh-cli-credential": () => GLAB_FAILED,
+        "gitlab:validate": () => ({ valid: true, user: { login: "tanuki" }, expiresAt: later }),
+      },
+      <GitLabAuth id="git" />,
+      SAVED_GLAB,
+    )
+
+    await waitFor(() => expect(callsTo("gitlab:validate")).toHaveLength(1))
+    await waitFor(() => expect(recorded().at(-1)).toMatchObject({ expiresAt: later }))
+    expect(screen.getByTestId("git")).toHaveClass("bg-success-muted")
+    expect(screen.queryByText(/Authentication failed/)).not.toBeInTheDocument()
+    expect(publishedOutputs()).toMatchObject({ __AUTHENTICATED: "true" })
+  })
+
+  it("keeps a resumed glab sign-in when glab fails only for a while", async () => {
+    renderInSession(
+      {
+        "gitlab:enumerate-hosts": () => onlyGitLabHost("gitlab.com"),
+        "gitlab:refresh-cli-credential": () => ({
+          outcome: "transient",
+          host: "gitlab.com",
+          error:
+            "glab is signed in to gitlab.com, but Runbooks could not get a working token from it.",
+        }),
+      },
+      <GitLabAuth id="git" />,
+      SAVED_GLAB,
+    )
+
+    await waitFor(() => expect(callsTo("gitlab:refresh-cli-credential").length).toBeGreaterThan(0))
+    expect(await screen.findByText(/Authenticated to GitLab/)).toBeInTheDocument()
+    expect(screen.queryByText(/Authentication failed/)).not.toBeInTheDocument()
+    expect(publishedOutputs()).toMatchObject({ __AUTHENTICATED: "true" })
+    expect(callsTo("gitlab:validate")).toEqual([])
+  })
+
+  it("signs a resumed glab sign-in back in once glab can renew it again", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    let glabWorks = false
+    renderInSession(
+      {
+        ...glabDetected(inMinutes(120)),
+        "gitlab:refresh-cli-credential": () =>
+          glabWorks ? renewed(inMinutes(120), "unchanged") : GLAB_FAILED,
+        "gitlab:validate": () => ({ valid: false, status: 401, error: "401 Unauthorized" }),
+      },
+      <GitLabAuth id="git" />,
+      SAVED_GLAB,
+    )
+
+    expect(
+      await screen.findByText("glab could not renew your sign-in for gitlab.com."),
+    ).toBeInTheDocument()
+    await waitFor(() => expect(publishedOutputs()).toEqual({ GIT_PROVIDER: "gitlab" }))
+
+    glabWorks = true
+    await act(() => vi.advanceTimersByTimeAsync(30_000))
+    expect(await screen.findByText(/Authenticated to GitLab/)).toBeInTheDocument()
+    await waitFor(() => expect(publishedOutputs()).toMatchObject({ __AUTHENTICATED: "true" }))
+    expect(screen.queryByText(/Authentication failed/)).not.toBeInTheDocument()
   })
 })

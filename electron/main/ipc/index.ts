@@ -25,6 +25,7 @@ import { registerExecHandlers } from "./exec.ts"
 import { registerBoilerplateHandlers } from "./boilerplate.ts"
 import { registerAwsHandlers } from "./aws.ts"
 import { registerGoogleHandlers } from "./google.ts"
+import { registerAzureHandlers } from "./azure.ts"
 import { registerGitHubHandlers } from "./github.ts"
 import { registerGitLabHandlers } from "./gitlab.ts"
 import { registerGitHandlers } from "./git.ts"
@@ -35,6 +36,8 @@ import { registerThemeHandlers } from "./theme.ts"
 import { registerTfModuleHandlers } from "./tf-module.ts"
 import { registerTfModuleCodeHandlers } from "./tf-module-code.ts"
 import { registerTerragruntApplyHandlers } from "./terragrunt-apply.ts"
+import { registerCustomCaHandlers } from "./custom-ca.ts"
+import { registerAgentHandlers } from "./agent.ts"
 import { withVcs } from "./vcs-tristate.ts"
 import { errorMessage } from "../../../src/errors/message.ts"
 
@@ -83,6 +86,7 @@ export function registerAllIpcHandlers(): void {
   registerBoilerplateHandlers()
   registerAwsHandlers()
   registerGoogleHandlers()
+  registerAzureHandlers()
   registerGitHubHandlers()
   registerGitLabHandlers()
   registerGitHandlers()
@@ -93,5 +97,7 @@ export function registerAllIpcHandlers(): void {
   registerTfModuleHandlers()
   registerTfModuleCodeHandlers()
   registerTerragruntApplyHandlers()
+  registerCustomCaHandlers()
+  registerAgentHandlers()
   registerVcsStatusHandler()
 }

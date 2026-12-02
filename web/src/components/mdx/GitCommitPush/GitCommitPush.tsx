@@ -34,6 +34,7 @@ import {
   mergeConditionsError,
   unmetMergeCondition,
 } from "@/components/mdx/GitPullRequest/mergeConditions"
+import { useAgentBlock } from "@/contexts/useAgentBridge"
 import { useComponentIdRegistry } from "@/contexts/ComponentIdRegistry"
 import { useErrorReporting } from "@/contexts/useErrorReporting"
 import { useGitWorkTree } from "@/contexts/useGitWorkTree"
@@ -255,6 +256,98 @@ function GitCommitPush({
         }
       : null) ??
     mergeConditionsError("GitCommitPush", allowPullRequestMerge, allowPullRequestMergeConditions)
+
+  // What an AI agent sees of this block and does to it, through the app's MCP
+  // server: the same file choices, message and Push button as the block's own.
+  const agentBlockedBy = (): string[] => [
+    ...(configError ? [configError.message] : []),
+    ...(isDuplicate || isNormalizedCollision ? [`Duplicate block id "${id}"`] : []),
+    ...(!workTree ? ["No repository yet: the clone it works in hasn't cloned"] : []),
+    ...(workTree && pullRequestId && !target.pr ? ["The pull request isn't open yet"] : []),
+    ...(unmetInputDeps.length > 0 ? [`Inputs without a value: ${unmetInputDeps.join(", ")}`] : []),
+    ...unmetOutputDeps.map(
+      (dep) => `Waiting for outputs of "${dep.blockId}": ${dep.outputNames.join(", ")}`,
+    ),
+    ...(merged ? ["The pull request is merged"] : []),
+  ]
+  useAgentBlock(id, {
+    type: "GitCommitPush",
+    title,
+    status: () =>
+      commitPush.running
+        ? "running"
+        : commitPush.error
+          ? "fail"
+          : pushed !== undefined
+            ? "success"
+            : "pending",
+    blockedBy: agentBlockedBy,
+    detail: (logOffset, logLimit) => {
+      const page = commitPush.logs.slice(logOffset, logOffset + logLimit).map((entry) => entry.line)
+      return {
+        logs: page,
+        logOffset,
+        logTotal: commitPush.logs.length,
+        nextLogOffset: Math.min(logOffset, commitPush.logs.length) + page.length,
+        ...(commitPush.error ? { error: commitPush.error } : {}),
+        state: {
+          message,
+          branch: target.pr?.branch ?? workTree?.gitInfo.ref,
+          pullRequest: target.pr?.url,
+          files: changes.changes.map((c) => ({ path: c.path, selected: isSelected(c.path) })),
+          pushed,
+        },
+      }
+    },
+    actions: () => {
+      const blocked = agentBlockedBy()
+      return [
+        {
+          name: "set_fields",
+          description:
+            "Choose the files to commit (paths, from state.files) and the commit message.",
+          params: {
+            paths: { type: "string[]" as const, description: "Repo-relative paths to commit" },
+            message: { type: "string" as const, description: "Commit message" },
+          },
+          changes: false,
+          ...(commitPush.running ? { unavailable: "A push is running." } : {}),
+        },
+        {
+          name: "push",
+          description:
+            "Commit the chosen files and push, as the block's button does. With no files chosen, it pushes the commits already made.",
+          changes: true,
+          ...(commitPush.running
+            ? { unavailable: "A push is running." }
+            : blocked.length > 0
+              ? { unavailable: blocked.join("; ") }
+              : {}),
+        },
+      ]
+    },
+    act: (action, params) => {
+      switch (action) {
+        case "set_fields": {
+          if (Array.isArray(params.paths)) {
+            const wanted = new Set(params.paths.filter((p): p is string => typeof p === "string"))
+            setChoices(new Map(changes.changes.map((c) => [c.path, wanted.has(c.path)])))
+          }
+          if (typeof params.message === "string") setTypedMessage(params.message)
+          return { ok: true }
+        }
+        case "push": {
+          const blocked = agentBlockedBy()
+          if (commitPush.running || blocked.length > 0)
+            return { ok: false, reason: blocked.join("; ") || "A push is running" }
+          void handlePush()
+          return { ok: true, note: "Pushing; get_block shows the result." }
+        }
+        default:
+          return { ok: false, reason: `Unknown action "${action}"` }
+      }
+    },
+  })
 
   // Kept on the page in the block's place, so the clones above it can still be found.
   if (configError) {

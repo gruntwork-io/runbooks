@@ -162,6 +162,7 @@ describe("GitCommitPush", () => {
       [
         "git:push",
         {
+          requestId: expect.any(String),
           worktreePath: "/clones/infra-live",
           branchName: "runbook/1",
           commitMessage: "Update 2 files",
@@ -234,6 +235,7 @@ describe("GitCommitPush", () => {
 
     await screen.findByTestId("commit-push-result")
     expect(pushCalls()[0]?.[1]).toEqual({
+      requestId: expect.any(String),
       worktreePath: "/clones/infra-modules",
       commitMessage: "Bump modules",
       paths: ["live/acme/terragrunt.hcl", "README.md"],

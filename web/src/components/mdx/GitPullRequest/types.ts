@@ -41,7 +41,7 @@ export interface GitPullRequestProps {
   inputsId?: string | string[]
   /**
    * Reference to a legacy GitHubAuth block for credentials. GitHub-specific;
-   * kept for back-compat. Prefer `gitAuthId`.
+   * kept for back-compat. Prefer `gitAuthId`, which wins when both are set.
    */
   githubAuthId?: string
   /**
@@ -73,7 +73,7 @@ export interface GitLabel {
   description?: string
 }
 
-/** Result of a successfully created pull/merge request */
+/** The pull/merge request a successful run ended with */
 export interface PRResult {
   prUrl: string
   /**
@@ -84,6 +84,11 @@ export interface PRResult {
    */
   prNumber: number
   branchName: string
+  /**
+   * The head branch already had this PR/MR open, so the push updated it
+   * rather than a new one being opened.
+   */
+  alreadyOpen?: boolean | undefined
 }
 
 /** Summary of workspace file changes for display */

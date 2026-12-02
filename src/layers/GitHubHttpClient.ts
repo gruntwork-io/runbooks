@@ -12,6 +12,7 @@ import type {
   GitHubRepo,
   GitHubRef,
   CreatePRParams,
+  FindOpenPRParams,
   PullRequestResult,
   MergeMethod,
   PullRequestMergeFacts,
@@ -237,18 +238,24 @@ const impl: GitHubClientShape = {
           error?: string
           interval?: number
         }
-        if (data.error === "authorization_pending") {
-          return { pending: true }
+        switch (data.error) {
+          case undefined:
+            break
+          case "authorization_pending":
+            return { status: "pending" }
+          case "slow_down":
+            return { status: "slowDown", interval: data.interval }
+          case "expired_token":
+            return { status: "expired" }
+          case "access_denied":
+            return { status: "denied" }
+          default:
+            return { status: "refused", code: data.error }
         }
-        // Still pending, but the client must back off; GitHub sends the new
-        // minimum interval with it.
-        if (data.error === "slow_down") {
-          return { pending: true, slowDown: true, interval: data.interval }
+        if (!data.access_token) {
+          throw new GitHubApiError({ status: resp.status, message: "No access token returned" })
         }
-        if (data.error) {
-          throw new GitHubApiError({ status: 400, message: data.error })
-        }
-        return { token: data.access_token }
+        return { status: "complete", token: data.access_token }
       },
       catch: toGitHubApiError,
     }),
@@ -408,6 +415,39 @@ const impl: GitHubClientShape = {
           number: data.number,
           branch: data.head.ref,
         }
+      },
+      catch: toGitHubApiError,
+    }),
+
+  findOpenPullRequest: (token: string, params: FindOpenPRParams, host?: string) =>
+    Effect.tryPromise({
+      try: async (): Promise<PullRequestResult | undefined> => {
+        const API_BASE = apiBaseFor(host)
+        const query = new URLSearchParams({
+          head: `${params.owner}:${params.headBranch}`,
+          base: params.baseBranch,
+          state: "open",
+        })
+        const pulls = await githubJson<
+          Array<{
+            html_url: string
+            number: number
+            state: string
+            head: { ref: string; repo: { id: number } | null }
+            base: { ref: string; repo: { id: number } }
+          }>
+        >(`${API_BASE}/repos/${params.owner}/${params.repo}/pulls?${query.toString()}`, { token })
+        // Compared by repo id, not owner/name, so a renamed or transferred repo
+        // (whose old name GitHub redirects) still matches itself. A deleted
+        // fork leaves `head.repo` null.
+        const pr = pulls.find(
+          (p) =>
+            p.state === "open" &&
+            p.head.ref === params.headBranch &&
+            p.base.ref === params.baseBranch &&
+            p.head.repo?.id === p.base.repo.id,
+        )
+        return pr && { url: pr.html_url, number: pr.number, branch: pr.head.ref }
       },
       catch: toGitHubApiError,
     }),
