@@ -1546,6 +1546,151 @@ tests:
       ])
     })
 
+    // The credential client takes out only the secrets it was handed: a
+    // value the provider read from the environment gets past it.
+    describe("whose provider's error quotes a value of the block's environment", () => {
+      const SECRET = "fake-secret-0042"
+      const signsIn = (env: Readonly<Record<string, string>>) =>
+        [
+          "version: 1",
+          "tests:",
+          "  - name: signs in",
+          ...(Object.keys(env).length === 0
+            ? []
+            : [
+                "    env:",
+                ...Object.entries(env).map(([name, value]) => `      ${name}: ${value}`),
+              ]),
+          "    steps:",
+          "      - block: cloud",
+        ].join("\n")
+      /** What `runbooks test` prints in each format, and to stderr, with `refuse` and `env` the process's. */
+      const printed = async (
+        refuse: NonNullable<FakeScript["refuse"]>,
+        env: Readonly<Record<string, string>> = {},
+      ) => {
+        const run = (args: ReadonlyArray<string>) =>
+          runCliForTest(["test", "rb", ...args], {
+            registry: REGISTRY,
+            cwd: folder.path,
+            env,
+            credentialProviders: fakeCredentialProviders({ cloud: { ...cloud, refuse } }),
+          })
+        const text = await run(["--verbose"])
+        const json = await run(["--output", "json"])
+        const junit = await run(["--output", "junit"])
+        const filed = await run(["--output", "junit", "--output-file", "report.xml"])
+        return {
+          message: decodeReport(JSON.parse(json.stdout)).runbooks[0]!.tests[0]!.steps[0]!.message,
+          reports: {
+            text: text.stdout,
+            json: json.stdout,
+            junit: junit.stdout,
+            "--output-file": readFileSync(path.join(folder.path, "report.xml"), "utf8"),
+          },
+          stderr: [text, json, junit, filed].map((ran) => ran.stderr).join("\n"),
+        }
+      }
+
+      for (const { ends, refuse, testEnv, processEnv, secret, message } of [
+        {
+          ends: "signed out, which the step reads as skip",
+          refuse: {
+            detect: {
+              kind: "accessDenied",
+              message: `The token ${SECRET} is not one the cloud knows.`,
+            },
+          },
+          testEnv: { CLOUD_TOKEN: SECRET },
+          processEnv: {},
+          secret: SECRET,
+          message:
+            "Expected success, got skip: No login was found to sign in with. accessDenied: The token [REDACTED] is not one the cloud knows.",
+        },
+        {
+          ends: "failed, which the step reads as fail",
+          refuse: {
+            detect: { kind: "toolMissing", message: `The cloud CLI at ${SECRET} is missing.` },
+          },
+          testEnv: { CLOUD_CLI: SECRET },
+          processEnv: {},
+          secret: SECRET,
+          message:
+            "Expected success, got fail: toolMissing: The cloud CLI at [REDACTED] is missing.",
+        },
+        {
+          ends: "signed out once the step confirms its login, which the step reads as fail",
+          refuse: { env: { kind: "accessDenied", message: "The key fake-key-0001 was revoked." } },
+          testEnv: { CLOUD_TOKEN: "fake-key-0001" },
+          processEnv: {},
+          secret: "fake-key-0001",
+          message: "Expected success, got fail: accessDenied: The key [REDACTED] was revoked.",
+        },
+        {
+          ends: "signed out by a value of the environment runbooks test started in",
+          refuse: {
+            detect: {
+              kind: "accessDenied",
+              message: `The token ${SECRET} is not one the cloud knows.`,
+            },
+          },
+          testEnv: {},
+          processEnv: { CLOUD_TOKEN: SECRET },
+          secret: SECRET,
+          message:
+            "Expected success, got skip: No login was found to sign in with. accessDenied: The token [REDACTED] is not one the cloud knows.",
+        },
+      ] satisfies ReadonlyArray<{
+        readonly ends: string
+        readonly refuse: NonNullable<FakeScript["refuse"]>
+        readonly testEnv: Readonly<Record<string, string>>
+        readonly processEnv: Readonly<Record<string, string>>
+        readonly secret: string
+        readonly message: string
+      }>)
+        it(`prints none of it in any report when the block ends ${ends}`, async () => {
+          runbook(CLOUD, signsIn(testEnv))
+          const run = await printed(refuse, processEnv)
+          expect(run.message).toBe(message)
+          // Each report prints the step's message, so each one's not quoting the value counts.
+          expect(
+            Object.entries(run.reports).map(([format, report]) => [
+              format,
+              report.includes("[REDACTED]"),
+              report.includes(secret),
+            ]),
+          ).toEqual([
+            ["text", true, false],
+            ["json", true, false],
+            ["junit", true, false],
+            ["--output-file", true, false],
+          ])
+          expect(run.stderr).not.toContain(secret)
+        })
+
+      it("redacts a value of 8 characters or more, whole when it holds a shorter one, and leaves a shorter one", async () => {
+        runbook(
+          CLOUD,
+          // CLOUD_PART, which SECRET starts with, comes first.
+          signsIn({
+            CLOUD_PART: "fake-sec",
+            CLOUD_TOKEN: SECRET,
+            CLOUD_REGION: "region7",
+            CLOUD_ZONE: "zone-008",
+          }),
+        )
+        const run = await printed({
+          detect: {
+            kind: "accessDenied",
+            message: `The cloud refused ${SECRET} in region7, zone-008.`,
+          },
+        })
+        expect(run.message).toBe(
+          "Expected success, got skip: No login was found to sign in with. accessDenied: The cloud refused [REDACTED] in region7, [REDACTED].",
+        )
+      })
+    })
+
     // A form's value the test gives changes the block's pinned account, so
     // the block starts over, with no state for a moment, after the form's
     // step: its step waits for it to look again, whatever it expects.
