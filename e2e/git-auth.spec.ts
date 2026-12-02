@@ -28,15 +28,19 @@
  * (e2e/runbooks/glab), with stand-ins first on PATH: glab, logged into a
  * self-hosted GitLab, GitLab's stand-in, and gh, logged in nowhere. glab
  * is asked for its token at gitlab.com, then at the host its
- * configuration lists, which takes it; the block says it found the login
- * in glab's source, and signing in another way lists that host after
- * gitlab.com.
+ * configuration lists, which takes it; the block says it found a login in
+ * the cli source, and signing in another way lists that host after
+ * gitlab.com. Where the app doesn't trust the stand-in's certificate, the
+ * block says why and what to do, and nothing reaches the host; once the
+ * test CA is the custom CA, chosen from the Header's Menu, Check again
+ * signs in.
  *
  * Runs against the build in app-out/: `just app-build` builds it first.
  */
 import fs from "node:fs"
 import path from "node:path"
 import type { Page } from "@playwright/test"
+import { runInMain } from "../electron/e2e/main-process.ts"
 import { expect, expectCleanRunbook, recordReceivedByPage, test, trust } from "./fixtures.ts"
 import { forgeStandIn } from "./forge-stand-in.ts"
 import { filesHolding, secretsIn } from "./secrets.ts"
@@ -451,6 +455,75 @@ test.describe("GitAuth in the window", () => {
         `Bearer ${GLAB_TOKEN}`,
         `Bearer ${TYPED}`,
       ])
+    } finally {
+      await forge.close()
+    }
+  })
+
+  test("untrusted certificate: glab's GitLab, whose certificate no authority the app trusts signed, is refused with why and what to do, gets nothing, and is signed in to by Check again once the custom CA trusts it", async ({
+    launch,
+  }, testInfo) => {
+    // Not dev mode, and NODE_EXTRA_CA_CERTS empty whatever the runner has: the app doesn't trust the
+    // test CA, which signed the stand-in's certificate.
+    const forge = await gitlabStandIn()
+    try {
+      const cli = cliStandIns(testInfo.outputPath("cli"), forge.host)
+      const { app, page } = await launch({
+        args: [GLAB_RUNBOOK],
+        env: { ...cli.env, NODE_EXTRA_CA_CERTS: "" },
+      })
+      await expectCleanRunbook(page)
+      await trust(page)
+
+      // Refused, main reads the OS trust store again, which takes up to 10 seconds, and tries once more.
+      const gitlab = blockOf(page, "gitlab")
+      const refused = gitlab.getByRole("alert")
+      await expect(refused).toContainText(
+        `Not signed in: GitLab at ${forge.web}: its certificate isn't signed by an authority Runbooks trusts.`,
+        { timeout: 15_000 },
+      )
+      // The store was read again, so a certificate installed there needs no restart.
+      await expect(refused).toContainText(
+        "Add your organization's CA certificate with Custom CA Certificate…, in the Runbooks menu on macOS or the Help menu on Windows and Linux, or install it in the system's trust store, then Check again or sign in again.",
+      )
+      // Nothing reached the host: glab's token went nowhere.
+      expect(forge.received).toEqual([])
+
+      // The test CA, chosen as the words say. The OS's file dialog can't be driven: make it pick the CA.
+      await runInMain(
+        app,
+        ({ dialog }, file) => {
+          dialog.showOpenDialog = (async () => ({ canceled: false, filePaths: [file] })) as never
+        },
+        forge.ca,
+      )
+      await page.getByRole("button", { name: "Menu" }).click()
+      await page.getByRole("menuitem", { name: "Custom CA Certificate…" }).click()
+      const customCa = page.getByRole("dialog", { name: "Custom CA Certificate" })
+      await customCa.getByRole("button", { name: "Choose File…" }).click()
+      await expect(customCa.getByText("Runbooks TLS Test Fixture CA")).toBeVisible()
+      await customCa.getByRole("button", { name: "Done" }).click()
+      await expect(customCa).toBeHidden()
+
+      // The setting moves no block: Check again finds glab's login, which the host now checks.
+      await gitlab.getByRole("button", { name: "Check again" }).click()
+      await expect(gitlab.getByText("Found a login in the cli source. Use it?")).toBeVisible()
+      await gitlab.getByRole("button", { name: "Use this login" }).click()
+      await expect(gitlab.getByText("Signed in.")).toBeVisible()
+      await expect(cardOf(page, "gitlab")).toHaveText([
+        "signed in as",
+        "tanuki",
+        "provider",
+        "GitLab (gitlab)",
+        "host",
+        `${forge.host} (${forge.web})`,
+      ])
+      expect(forge.received[0]).toEqual({
+        method: "GET",
+        url: "/api/v4/user",
+        authorization: `Bearer ${GLAB_TOKEN}`,
+        body: "",
+      })
     } finally {
       await forge.close()
     }

@@ -895,13 +895,23 @@ export const E2E_COUNTERPARTS: { readonly [Spec in OldSpec]: Counterpart } = {
         asserts:
           'await expect(hosts.getByRole("button")).toHaveText([\n"gitlab.com (https://gitlab.com)",\n`${forge.host} (${forge.web})`,\n"Other instance…",\n])',
       },
+      {
+        file: "e2e/git-auth.spec.ts",
+        test: "untrusted certificate: glab's GitLab, whose certificate no authority the app trusts signed, is refused with why and what to do, gets nothing, and is signed in to by Check again once the custom CA trusts it",
+        asserts:
+          "await expect(refused).toContainText(\n`Not signed in: GitLab at ${forge.web}: its certificate isn't signed by an authority Runbooks trusts.`,\n{ timeout: 15_000 },\n)",
+      },
+      {
+        file: "e2e/git-auth.spec.ts",
+        test: "untrusted certificate: glab's GitLab, whose certificate no authority the app trusts signed, is refused with why and what to do, gets nothing, and is signed in to by Check again once the custom CA trusts it",
+        asserts: 'await expect(gitlab.getByText("Signed in.")).toBeVisible()',
+      },
     ],
     uncovered: [
       { what: "gh's signed-out and install hints (:331, :367)", row: ROWS.authHelp },
       { what: "Check again detecting again (:331)", row: ROWS.checkAgain },
       { what: "the ca_cert harvest (:192)", change: "caCertHarvest" },
       { what: "the glab probe's degraded auth (:294)", change: "degradedSignIn" },
-      { left: "GitLab's TLS card, and Retry with an injected CA (:246)" },
       { what: "recent hosts kept across a restart (:391)", change: "recentHosts" },
     ],
   },
