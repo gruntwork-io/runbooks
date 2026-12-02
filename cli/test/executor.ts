@@ -75,6 +75,7 @@ import {
 } from "../../src/domain/gitlab/auth.ts"
 import { redactSecrets } from "../../src/domain/vcs/redact.ts"
 import { untouchedValue } from "../../src/domain/boilerplate/untouchedValue.ts"
+import { isTemplateTrue } from "../../src/domain/boilerplate/templateTruth.ts"
 import {
   optionFields,
   optionMembershipError,
@@ -244,8 +245,7 @@ function renderGoTemplate(content: string, vars: Record<string, unknown>): strin
   let result = content.replace(
     /\{\{\s*if\s+\.([a-zA-Z0-9_.]+)\s*\}\}([\s\S]*?)(?:\{\{\s*else\s*\}\}([\s\S]*?))?\{\{\s*end\s*\}\}/g,
     (_match, keyPath: string, truePart: string, falsePart?: string) => {
-      const value = resolveDotPath(vars, keyPath)
-      if (value) return truePart
+      if (isTemplateTrue(resolveDotPath(vars, keyPath))) return truePart
       return falsePart ?? ""
     },
   )

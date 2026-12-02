@@ -8,6 +8,7 @@ import { BoilerplateVariableType } from "@/types/boilerplateVariable"
 import type { BoilerplateConfig } from "@/types/boilerplateConfig"
 import type { OutputDependency } from "@/lib/extractTemplateDependencies"
 import { normalizeBlockId } from "@/lib/utils"
+import { isTemplateTrue } from "../../../src/domain/boilerplate/templateTruth"
 import {
   isSensitiveOutput,
   maskOutputs,
@@ -325,9 +326,11 @@ export function extractInputValueReferences(text: string): InputName[] {
  *
  * It evaluates `{{ if }}` / `{{ else if }}` / `{{ else }}` / `{{ end }}` whose
  * condition is a reference or `eq`/`ne` of a reference and a quoted string,
- * then substitutes `{{ .inputs.X }}` and `{{ .outputs.X.Y }}`. A value that
- * doesn't exist yet is empty in a condition, so the `else` branch shows until
- * the block that publishes it runs.
+ * then substitutes `{{ .inputs.X }}` and `{{ .outputs.X.Y }}`. A bare
+ * reference decides as in a Go template (see isTemplateTrue), so a false bool,
+ * 0 or an empty list input takes the `else` branch. A value that doesn't exist
+ * yet is empty in a condition, so the `else` branch shows until the block that
+ * publishes it runs.
  *
  * Its results are shown on screen or sent where a secret doesn't belong (a PR
  * title or body), so a sensitive output resolves to `<redacted>`, never its
@@ -380,31 +383,37 @@ const OPERAND = String.raw`(\.(?:inputs|outputs)\.[a-zA-Z0-9_.-]+|"(?:[^"\\]|\\.
 const COMPARISON_PATTERN = new RegExp(String.raw`^(eq|ne)\s+${OPERAND}\s+${OPERAND}$`)
 const BARE_REFERENCE_PATTERN = new RegExp(String.raw`^${OPERAND}$`)
 
-/** An operand's value as the condition sees it: a missing value is "". */
-function operandValue(operand: string, ctx: TemplateContext): string {
+/**
+ * An operand's value: a quoted string's text, an input's value, or an output's
+ * text (`<redacted>` for a sensitive one). Undefined when it doesn't exist yet.
+ */
+function operandValue(operand: string, ctx: TemplateContext): unknown {
   if (operand.startsWith('"')) return JSON.parse(operand) as string
   const [, namespace, ...rest] = operand.split(".")
   const path = rest.join(".")
-  if (namespace === "inputs") {
-    const value = resolveInputPath(ctx.inputs, path)
-    if (value == null) return ""
-    if (typeof value === "string") return value
-    if (typeof value === "number" || typeof value === "boolean") return String(value)
-    return JSON.stringify(value)
-  }
+  if (namespace === "inputs") return resolveInputPath(ctx.inputs, path)
   const value = lookupOutput(ctx, path)
-  return value === undefined ? "" : maskOutput(value)
+  return value === undefined ? undefined : maskOutput(value)
+}
+
+/** An operand's value as `eq` and `ne` compare it: as text, with a missing value as "". */
+function operandText(operand: string, ctx: TemplateContext): string {
+  const value = operandValue(operand, ctx)
+  if (value == null) return ""
+  if (typeof value === "string") return value
+  if (typeof value === "number" || typeof value === "boolean") return String(value)
+  return JSON.stringify(value)
 }
 
 /** null when the condition isn't one this resolver understands. */
 function evaluateCondition(condition: string, ctx: TemplateContext): boolean | null {
   const comparison = COMPARISON_PATTERN.exec(condition)
   if (comparison) {
-    const equal = operandValue(comparison[2]!, ctx) === operandValue(comparison[3]!, ctx)
+    const equal = operandText(comparison[2]!, ctx) === operandText(comparison[3]!, ctx)
     return comparison[1] === "eq" ? equal : !equal
   }
   const bare = BARE_REFERENCE_PATTERN.exec(condition)
-  if (bare) return operandValue(bare[1]!, ctx) !== ""
+  if (bare) return isTemplateTrue(operandValue(bare[1]!, ctx))
   return null
 }
 

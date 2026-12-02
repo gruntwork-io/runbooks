@@ -525,6 +525,23 @@ describe("resolveTemplateReferences conditionals", () => {
     ).toBe("unset")
   })
 
+  it.each([
+    [false, "off"],
+    [0, "off"],
+    ["", "off"],
+    [[], "off"],
+    [{}, "off"],
+    [null, "off"],
+    [true, "on"],
+    [1, "on"],
+    ["false", "on"],
+    [["a"], "on"],
+    [{ a: "b" }, "on"],
+  ])("takes the branch a Go template takes for a bare input reference to %j", (flag, branch) => {
+    const text = `{{ if .inputs.flag }}on{{ else }}off{{ end }}`
+    expect(resolveTemplateReferences(text, { inputs: { flag }, outputs: {} })).toBe(branch)
+  })
+
   it("resolves nested blocks and value references inside the branch taken", () => {
     const text = `{{ if eq .inputs.env "prod" }}{{ if .outputs.git_auth.GIT_PROVIDER }}on {{ .outputs.git_auth.GIT_PROVIDER }}{{ else }}nowhere{{ end }}{{ else }}dev{{ end }}`
     expect(resolveTemplateReferences(text, withProvider("gitlab"))).toBe("on gitlab")
