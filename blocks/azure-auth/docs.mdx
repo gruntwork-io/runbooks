@@ -290,7 +290,7 @@ In instruction mode, the block shows "Sign in to Azure.", with the tenant `tenan
 
 ## Testing
 
-`runbooks test` signs AzureAuth blocks in through the Azure credential plugin, as the app does, so a test that signs in needs an Azure sign-in that works. The block looks for it as [Credential detection](#credential-detection) says, in the environment `runbooks test` starts in, with a test's `env` on top. In CI, the job exports it before it runs `runbooks test`. A test step for the block confirms what it finds. With nothing to find, the step is skipped, and the blocks that name the block in `envFrom` are blocked.
+`runbooks test` signs AzureAuth blocks in through the Azure credential plugin, as the app does, so a test that signs in needs an Azure sign-in that works. The block looks for it as [Credential detection](#credential-detection) says, in the environment `runbooks test` starts in, with a test's `env` on top. In CI, the job exports it before it runs `runbooks test`. A test step for the block confirms what it finds. With nothing to find, the step is skipped, and the blocks that name the block in `envFrom` are blocked. So a step that expects `skip` checks that the block finds no login: it fails, naming the login, when the block finds one.
 
 ```yaml
 tests:
@@ -316,6 +316,7 @@ Run from source with `RUNBOOKS_FAKE_CREDENTIALS=1`, as the repository's own test
 
 ## Changes from earlier versions
 
+- In a runbook test, a step that expects `skip` looks for a login, and fails when the block finds one. It skipped the block without looking. See [Testing](#testing).
 - A service principal signs in with a federated token, typed in the **Service Principal** tab or found in the environment. See [Workload identity federation](#workload-identity-federation). Earlier versions took a client secret or a certificate only.
 - A `defaultTab` that names no tab, such as `"browser"`, is a configuration error. The block opened **Azure CLI**. One that reads a value is checked once filled.
 - `title` is required. It was "Azure Authentication" by default.

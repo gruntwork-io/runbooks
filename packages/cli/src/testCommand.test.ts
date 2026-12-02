@@ -1242,7 +1242,10 @@ tests:
     expect(unprefixed!.steps[0]).toMatchObject({ block: "github", actual: "skip", passed: true })
   })
 
-  // A sign-in block's step looks for a login, whatever it expects.
+  // A sign-in block's step looks for a login, whatever it expects. The
+  // human's ruling of 2026-11-30: so its `expect: skip` passes only when it
+  // finds none. A skip step asserted nothing: it passed whatever the block
+  // found (#942).
   describe("a sign-in step", () => {
     const cloud: FakeScript = {
       ...FAKE_SCRIPT,
@@ -1257,12 +1260,69 @@ tests:
         },
       ],
     }
+    const CLOUD = [
+      "# Cloud",
+      '<CloudLogin id="cloud" />',
+      '<Script id="deploy" envFrom={["cloud"]} say={["deploying"]} />',
+    ].join("\n\n")
+    const skipThenBlocked = (env: string) =>
+      [
+        "version: 1",
+        "tests:",
+        "  - name: skips",
+        ...(env === "" ? [] : ["    env:", `      ${env}`]),
+        "    steps:",
+        "      - block: cloud",
+        "        expect: skip",
+        "      - block: deploy",
+        "        expect: blocked",
+      ].join("\n")
     const runCloud = () =>
       runCliForTest(["test", "rb", "--output", "json"], {
         registry: REGISTRY,
         cwd: folder.path,
         credentialProviders: fakeCredentialProviders({ cloud }),
       })
+
+    it("that expects skip fails when it finds a login, naming it and not its secret", async () => {
+      runbook(CLOUD, skipThenBlocked("CLOUD_TOKEN: fake-key-0001"))
+      const { code, stdout } = await runCloud()
+      expect(code).toBe(1)
+      const [test] = decodeReport(JSON.parse(stdout)).runbooks[0]!.tests
+      expect(test!.outcome).toBe("failed")
+      expect(test!.steps.map((step) => [step.block, step.expected, step.passed])).toEqual([
+        ["cloud", "skip", false],
+      ])
+      expect(test!.steps[0]!.message).toContain("fake-key@example.com")
+      expect(stdout).not.toContain("fake-key-0001")
+    })
+
+    it("that expects skip passes when it looked and found none, and the blocks that read it are blocked", async () => {
+      runbook(CLOUD, skipThenBlocked(""))
+      const { code, stdout } = await runCloud()
+      expect(code).toBe(0)
+      const [test] = decodeReport(JSON.parse(stdout)).runbooks[0]!.tests
+      expect(
+        test!.steps.map((step) => [step.block, step.actual, step.passed, step.message]),
+      ).toEqual([
+        ["cloud", "skip", true, "No login was found to sign in with."],
+        ["deploy", "blocked", true, "Waiting for cloud"],
+      ])
+      expect(seen.runs).toBe(0)
+    })
+
+    it("that expects skip fails when it can't look, as its provider doesn't open", async () => {
+      runbook(
+        '# Git\n\n<GitLogin id="git" />\n',
+        "version: 1\ntests:\n  - name: skips\n    steps:\n      - block: git\n        expect: skip\n",
+      )
+      const { code, stdout } = await runTest(["rb", "--output", "json"])
+      expect(code).toBe(1)
+      const [test] = decodeReport(JSON.parse(stdout)).runbooks[0]!.tests
+      expect(test!.steps.map((step) => [step.block, step.actual, step.passed])).toEqual([
+        ["git", "fail", false],
+      ])
+    })
 
     // A form's value the test gives changes the block's pinned account, so
     // the block starts over, with no state for a moment, after the form's
@@ -1304,6 +1364,20 @@ tests:
       ])
       expect(code).toBe(0)
     })
+  })
+
+  it("doesn't run a block that isn't a sign-in block for a skip step", async () => {
+    runbook(
+      '# Deploy\n\n<Script id="deploy" say={["deploying"]} exit={1} />\n',
+      "version: 1\ntests:\n  - name: skips\n    steps:\n      - block: deploy\n        expect: skip\n",
+    )
+    const { code, stdout } = await runTest(["rb", "--output", "json"])
+    expect(code).toBe(0)
+    const [test] = decodeReport(JSON.parse(stdout)).runbooks[0]!.tests
+    expect(test!.steps.map((step) => [step.block, step.actual, step.passed])).toEqual([
+      ["deploy", "skip", true],
+    ])
+    expect(seen.runs).toBe(0)
   })
 
   it("fails every test case of a runbook that does not open, and lists its errors", async () => {

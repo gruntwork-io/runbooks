@@ -443,7 +443,21 @@ function fieldOfOutput(
   return (output) => fields.get(output) ?? output
 }
 
-/** Runs the step's block, or skips it, and says how it ended. */
+/** What a signed-in credential block found, as a step's message: never a secret. */
+function signedIn(ended: Ended): Ended {
+  const credential = ended.view?.credential
+  if (ended.actual !== "success" || credential?._tag !== "Ready") return ended
+  return {
+    ...ended,
+    message: `It found a login: ${credential.identity.principal}, from ${credential.source}.`,
+  }
+}
+
+/**
+ * Runs the step's block, or skips it, and says how it ended. A credential
+ * block's step, whatever it expects, looks for a login: so `skip` is what
+ * it does when it finds none. Any other block's `skip` doesn't run it.
+ */
 const runBlock = (
   s: Session,
   step: Step,
@@ -452,24 +466,26 @@ const runBlock = (
 ) =>
   Effect.gen(function* () {
     const expect = step.expect ?? DEFAULT_EXPECT
-    if (expect === "skip") return { actual: "skip" } satisfies Ended
     const block = toBlockId(step.block)
     const errors = (node === undefined ? undefined : s.configErrors.get(node.index)) ?? []
-    if (target?.kind === "display" || node?.class === "display")
-      return endedAs(yield* s.client.GetBlock({ session: s.session, block }), errors)
     if (node?.class === "credential") {
       const { view } = yield* settleCredential(s, block, CREDENTIAL_WAIT_MILLIS)
       const state = view.credential?._tag
       // As today's runner: a login it finds is used, so the test confirms it, as the person would.
       if (state === "Found") {
         yield* s.client.ActOnCredential({ session: s.session, block, action: { _tag: "Confirm" } })
-        return endedAs((yield* settleCredential(s, block, CREDENTIAL_WAIT_MILLIS)).view, errors)
+        return signedIn(
+          endedAs((yield* settleCredential(s, block, CREDENTIAL_WAIT_MILLIS)).view, errors),
+        )
       }
       // As today's runner: with no login to find, the step is skipped.
       if (state === "SignedOut")
         return { actual: "skip", message: "No login was found to sign in with.", view }
-      return endedAs(view, errors)
+      return signedIn(endedAs(view, errors))
     }
+    if (expect === "skip") return { actual: "skip" } satisfies Ended
+    if (target?.kind === "display" || node?.class === "display")
+      return endedAs(yield* s.client.GetBlock({ session: s.session, block }), errors)
     if (step.set_outputs !== undefined) {
       const fieldOf = fieldOfOutput(s.registry, node)
       const given = Object.entries(step.set_outputs)

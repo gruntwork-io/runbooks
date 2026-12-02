@@ -170,7 +170,7 @@ In instruction mode, the block shows "Log into AWS", with the account `ssoAccoun
 
 ## Testing
 
-`runbooks test` signs AwsAuth blocks in through the AWS credential plugin, as the app does, so a test that signs in needs AWS credentials that work. The block looks for them as [Credential detection](#credential-detection) says, in the environment `runbooks test` starts in, with a test's `env` on top. In CI, the job exports them before it runs `runbooks test`. A test step for the block confirms what it finds. With nothing to find, the step is skipped, and the blocks that name the block in `envFrom` are blocked.
+`runbooks test` signs AwsAuth blocks in through the AWS credential plugin, as the app does, so a test that signs in needs AWS credentials that work. The block looks for them as [Credential detection](#credential-detection) says, in the environment `runbooks test` starts in, with a test's `env` on top. In CI, the job exports them before it runs `runbooks test`. A test step for the block confirms what it finds. With nothing to find, the step is skipped, and the blocks that name the block in `envFrom` are blocked. So a step that expects `skip` checks that the block finds no login: it fails, naming the login, when the block finds one.
 
 ```yaml
 tests:

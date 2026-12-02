@@ -272,7 +272,7 @@ The command reads the Desktop OAuth client from `GOOGLE_OAUTH_CLIENT_CREDENTIALS
 
 ## Testing
 
-`runbooks test` signs GoogleAuth blocks in through the Google credential plugin, as the app does, so a test that signs in needs Google credentials that work. The block looks for them as [Credential detection](#credential-detection) says, in the environment `runbooks test` starts in, with a test's `env` on top. In CI, the job exports them before it runs `runbooks test`. A test step for the block confirms what it finds. With nothing to find, the step is skipped, and the blocks that name the block in `envFrom` are blocked.
+`runbooks test` signs GoogleAuth blocks in through the Google credential plugin, as the app does, so a test that signs in needs Google credentials that work. The block looks for them as [Credential detection](#credential-detection) says, in the environment `runbooks test` starts in, with a test's `env` on top. In CI, the job exports them before it runs `runbooks test`. A test step for the block confirms what it finds. With nothing to find, the step is skipped, and the blocks that name the block in `envFrom` are blocked. So a step that expects `skip` checks that the block finds no login: it fails, naming the login, when the block finds one.
 
 ```yaml
 tests:
@@ -296,6 +296,7 @@ Run from source with `RUNBOOKS_FAKE_CREDENTIALS=1`, as the repository's own test
 
 ## Changes from earlier versions
 
+- In a runbook test, a step that expects `skip` looks for a login, and fails when the block finds one. It skipped the block without looking. See [Testing](#testing).
 - A `defaultTab` that names no tab, such as `"keys"`, is a configuration error. The block opened **Service Account Key**. One that reads a value is checked once filled.
 - `title` is required. It was "Google Cloud Authentication" by default.
 - The credentials reach only the runs of blocks that name the block in `envFrom`, not every later block, and the block publishes identity only. See [Giving blocks the credentials](#giving-blocks-the-credentials).

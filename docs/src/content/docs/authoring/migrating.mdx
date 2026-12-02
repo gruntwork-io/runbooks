@@ -25,6 +25,7 @@ A configuration error stops one block: the runbook opens, and the block shows th
 - [TemplateInline writes its file on Generate](#templateinline-writes-its-file-on-generate): the file isn't there until the user clicks **Generate**.
 - [`generateFile="false"` writes nothing](#generatefilefalse-writes-nothing).
 - [Exit code 2 is a warning](#exit-code-2-is-a-warning): the blocks after a script that exits 2 can run.
+- [A sign-in block's `expect: skip` looks for a login](#a-sign-in-blocks-expect-skip-looks-for-a-login): a runbook test's step that skipped a sign-in block fails when the block finds a login.
 
 To find `{{ }}` in your scripts, run this in the folder that holds your runbooks. It prints each line of a `command` prop that holds `{{`, and each line that holds `{{` in a file a block names with `path`:
 
@@ -299,6 +300,33 @@ exit 2
 # Now
 exit 1
 ```
+
+## A sign-in block's `expect: skip` looks for a login
+
+In a [runbook test](/authoring/testing/), earlier versions skipped a step with `expect: skip` without looking at its block, so the step passed whatever the block would find. Now a step for `<AwsAuth>`, `<GoogleAuth>`, `<AzureAuth>`, `<GitAuth>`, `<GitHubAuth>` or `<GitLabAuth>` looks for a login whatever it expects, and `expect: skip` passes only when the block finds none. When it finds one, the step fails and names the login, such as "aws-auth: Expected skip, got success: It found a login: arn:aws:iam::111111111111:user/ci, from env." It also fails when the block can't look, such as when its plugin is missing. A step for any other block with `expect: skip` still doesn't run it.
+
+To update a test whose sign-in step expects `skip`:
+
+- If it means the block finds no login, give the variables the block reads empty values in the test's `env`, so a login in the environment `runbooks test` starts in isn't found:
+
+  ```yaml
+  tests:
+    - name: skip-without-credentials
+      env:
+        AWS_ACCESS_KEY_ID: ""
+        AWS_SECRET_ACCESS_KEY: ""
+        AWS_PROFILE: ""
+      steps:
+        - block: aws-auth
+          expect: skip
+        - block: deploy        # envFrom={["aws-auth"]}
+          expect: blocked
+  ```
+
+- If it means the block signs in, write `expect: success`.
+- If the test doesn't care, leave the step out.
+
+See [Testing sign-in blocks](/authoring/testing/#testing-sign-in-blocks).
 
 ## Saved sessions and settings
 

@@ -27,7 +27,7 @@ tests:
         expect: skip
       - block: deploy
         expect: blocked
-  # A role the service principal lacks: it goes past the environment, and waits for the person.
+  # A role the service principal lacks: the block finds it and doesn't use it, so it fails, saying why.
   - name: a role it lacks
     inputs:
       where.Role: User Access Administrator
@@ -37,6 +37,6 @@ tests:
       - block: where
         expect: success
       - block: azure
-        expect: skip
+        expect: fail
       - block: deploy
         expect: blocked
