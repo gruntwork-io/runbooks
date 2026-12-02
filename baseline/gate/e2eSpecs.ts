@@ -807,13 +807,20 @@ export const E2E_COUNTERPARTS: { readonly [Spec in OldSpec]: Counterpart } = {
         change: "localCheckout",
       },
       {
-        left: "after a relaunch, the submitted form offering no Submit (:370-372): the rebuilt form shows Undo Submit, and keeps Submit beside it (the form ruling of 2026-11-28, (g)), a behaviour change CHANGES doesn't name",
+        what: "after a relaunch, the submitted form offering no Submit (:370-372): the rebuilt form shows Undo Submit, and keeps Submit beside it",
+        change: "submitStays",
         cites: [
           {
             file: "e2e/sessions.spec.ts",
             test: SESSION_HISTORY,
             asserts:
               'await expect(config.getByRole("button", { name: "Undo Submit" })).toBeVisible()',
+          },
+          {
+            file: "e2e/sessions.spec.ts",
+            test: SESSION_HISTORY,
+            asserts:
+              'await expect(config.getByRole("button", { name: "Submit", exact: true })).toBeVisible()',
           },
         ],
       },

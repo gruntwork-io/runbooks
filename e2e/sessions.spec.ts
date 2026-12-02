@@ -22,8 +22,8 @@
  * - a block that waits for another offers no Run, where today's disabled it,
  *   and so does a Finish with no final check once it is done
  *   (`TaskBlock.staysDone`);
- * - a submitted form is Done and offers Undo Submit, where today's hid
- *   Submit;
+ * - a submitted form is Done and offers Submit and Undo Submit, where
+ *   today's hid Submit (`submitStays` in baseline/behaviour-changes.ts);
  * - a GitClone that used its checkout is Done and offers Reset, where
  *   today's offered Stop using this repo (blocks/git-clone/docs.mdx, What
  *   changed);
@@ -424,6 +424,7 @@ test.describe("Saved sessions", () => {
       const config = blockOf(second.page, "config")
       await expect(config.locator(".block-status")).toHaveText("Done")
       await expect(config.getByRole("button", { name: "Undo Submit" })).toBeVisible()
+      await expect(config.getByRole("button", { name: "Submit", exact: true })).toBeVisible()
 
       // The script shows as run, with its log and its output. A log the
       // window finds already written stays closed until opened, as today's.
