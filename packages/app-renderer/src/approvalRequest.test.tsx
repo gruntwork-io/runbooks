@@ -285,7 +285,15 @@ describe("an agent's request in its block's frame", () => {
       expect(request()?.textContent).toContain(
         "What it would run changed since the agent asked, so it can't be approved. The request goes, and the agent can ask again.",
       )
-      expect(screen.getByRole("button", { name: "Approve" })).toHaveProperty("disabled", true)
+      // Approve stays focusable, does nothing, and is described by why.
+      const approve = screen.getByRole("button", { name: "Approve" })
+      expect(approve.getAttribute("aria-disabled")).toBe("true")
+      expect(approve).toHaveProperty("disabled", false)
+      const why = document.getElementById(approve.getAttribute("aria-describedby") ?? "")
+      expect(why?.textContent).toContain("What it would run changed since the agent asked")
+      expect(why?.getAttribute("role")).toBe("status")
+      await user.click(approve)
+      expect(answered).toEqual([])
       // What it would run now is the body's, above Run, not the request's.
       expect(drawnIn()).toEqual(["body"])
       await user.click(screen.getByRole("button", { name: "Deny" }))
@@ -311,7 +319,12 @@ describe("an agent's request in its block's frame", () => {
     it("leaves the next run to the body for a request that names no version", () => {
       page(viewOf(RUN), { block: SCRIPTED, shown: nextRunAt(ASKED, "Ada") })
       expect(drawnIn()).toEqual(["body"])
-      expect(screen.getByRole("button", { name: "Approve" })).toHaveProperty("disabled", false)
+      const approve = screen.getByRole("button", { name: "Approve" })
+      expect(approve).toHaveProperty("disabled", false)
+      expect([
+        approve.getAttribute("aria-disabled"),
+        approve.getAttribute("aria-describedby"),
+      ]).toEqual([null, null])
     })
   })
 })

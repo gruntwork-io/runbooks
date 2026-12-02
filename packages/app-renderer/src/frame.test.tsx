@@ -2254,11 +2254,11 @@ describe("the window asking the engine for a block", () => {
       { _tag: "RunBlock" },
       "It didn't run: it was hidden by then.",
     ],
-    // Its script or a value its env reads changed between what the person read and the run.
+    // Its next run was renewed between what the person read and the run, changed or not.
     [
       { _tag: "Refused", reason: { _tag: "NextRunChanged" } },
       { _tag: "RunBlock" },
-      "It didn't run: its script or a value it reads changed since it was shown. Check them, then run it again.",
+      "It didn't run: what it runs was drawn again before your click reached it. Read it, then run it again.",
     ],
     // The folder the person answered about went from the run's way before the answer reached it.
     [

@@ -1253,7 +1253,8 @@ export const E2E_COUNTERPARTS: { readonly [Spec in OldSpec]: Counterpart } = {
     uncovered: [
       {
         what: "typing a value in place of the chip, data-state entered, the run printing it, Reset, and the field for a long title scrolling inside the block (:26-58)",
-        row: "no chip names the output a Check's `env` waits for",
+        // The chip itself is drawn now (the credits above); the value typed in its place isn't.
+        row: "the engine keeps no value a person types in place of that output",
       },
     ],
   },

@@ -522,7 +522,11 @@ export function BlockFrame({
                   kept={view?.keptOutputs === true}
                 />
               )}
-              {said === undefined ? null : <p className="block-said">{said}</p>}
+              {said === undefined ? null : (
+                <p className="block-said" role="status">
+                  {said}
+                </p>
+              )}
               {instructed ? (
                 <InstructionBody
                   instruction={view?.instruction}

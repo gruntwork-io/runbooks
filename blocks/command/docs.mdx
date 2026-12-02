@@ -614,17 +614,19 @@ cp "$REPO_FILES/config.yaml" "$GENERATED_FILES/"
 
 ## Before a run
 
-{/* The human's ruling of 2026-11-30, on whether the rebuild shows a script task's next run before Run: "add the command preview". */}
-
 Above its **Run** button, the block shows what a run started now would run:
 
-- **Environment variables.** Each variable its `env` sets, by name, with its value as a run would get it. Each value it reads from an input or another block's output shows as a chip. A [sensitive](#setting-variables-with-env) value shows its name and "hidden: it is sensitive", never the value. A value with nothing yet says what it waits for, with a link to the block: the block whose output it reads, or the form whose field is empty. A value that isn't there says "missing: a run fails".
-- **The script.** An inline `command` shows its language, its number of lines and its text as written, in a box that scrolls once it's long. A script file named with `path` shows its path, language and number of lines, and **View Source Code** opens its text.
-- **Invisible characters.** A script that holds characters that draw as nothing, or that change how the text around them reads, such as U+202E, which reverses it, says how many it holds. The text shows each one in its place by its code point, such as `U+202E`, highlighted.
+- **Environment variables.** Each variable its `env` sets, by name, with its value as a run would get it. Each value it reads from an input or another block's output shows as a chip. A [sensitive](#setting-variables-with-env) value shows its name and "hidden: it is sensitive", never the value. A value with nothing yet says what it waits for, with a link to the block: the block whose output it reads, or the form whose field is empty. A value that isn't there says "missing: a run fails". Once the values shown come to 64K characters, each value after says "not shown: too much to show before a run, but a run gets it". A variable whose name and value come to more than a process takes for one variable, 128 KiB, says "Too large", with its size in bytes, as a run fails before it starts.
+- **The script.** An inline `command` shows its language, its number of lines and its text as written, in a box that scrolls once it's long. A script file named with `path` shows its path, language and number of lines, and **View Source Code** opens its text there, above the button.
+- **Invisible characters.** A script that holds characters that draw as nothing, or that change how the text around them reads, says how many it holds. They are the Unicode format characters, such as U+202E, which reverses the text after it, and U+200B, a zero-width space; the default-ignorable ones, such as the Hangul filler U+3164, but U+FE0F, which asks for an emoji's color form; and the control characters, such as backspace, but the tab, the line feed and the carriage return. The text shows each one in its place by its code point, such as `U+202E`, highlighted, and a run of one character once, with how many, such as `U+200B ×100`. Past 1,000 of those marks, the text stops and says so. A run runs all of it.
+
+The variables a block named in `envFrom` gives aren't shown: a run gets them as that block last set them.
+
+In [instruction mode](/intro/instruction-mode/), the block shows none of this but in an AI agent's request to run it: its instruction shows the script to run by hand.
 
 The view follows the forms the block reads. Until a form's first **Submit**, a run gets the form's starting values, and the view shows those. After it, a value you type shows at once.
 
-**Run** runs what the view shows. If the script or a value it reads changes between what you read and your click, as when someone types in a field the block reads or a block it reads from finishes a run, the block doesn't run. It says "It didn't run: its script or a value it reads changed since it was shown. Check them, then run it again." and shows the new run. Click **Run** again to run that.
+**Run** runs what the view shows. If the view is drawn again between what you read and your click, the block doesn't run, even when the run reads the same. That happens when someone types in a form the block reads, the same value too, or when the block, or one it reads an output from, finishes a run, as on a second click after its own run. It says "It didn't run: what it runs was drawn again before your click reached it. Read it, then run it again." and shows the run as it is now. Click **Run** again to run that.
 
 When an [AI agent](/commands/mcp/) asks to run the block, its request in the block shows the run it asks for, and **Approve** runs exactly that. If the run changes before you approve it, the request can't be approved: it goes, and the agent can ask again.
 

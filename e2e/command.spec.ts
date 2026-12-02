@@ -117,7 +117,7 @@ test.describe("Command in the window", () => {
     await expect(fails.locator(".block-status")).toHaveText("Could not greet Ada: read the log")
   })
 
-  test("shows its next run before Run: its script, and its env as a run would get it, following the form; Run runs what it shows; a sensitive value never shows", async ({
+  test("shows its next run before Run: its script, and its env as a run would get it, following the form; Run runs what it shows; a sensitive value never shows, but a run gets it", async ({
     launch,
   }) => {
     const { page } = await launch({ args: [runbook("command-preview")] })
@@ -127,14 +127,27 @@ test.describe("Command in the window", () => {
     const later = page.locator("#runbook-block-later")
     const envOf = (block: Locator) => block.getByRole("region", { name: "Environment variables" })
     const TOKEN = "tok-FAKE-e2e-preview-31"
+    // greet's and later's markup, text and attributes, which never hold the token.
+    const holdingToken = async () => {
+      const held: string[] = []
+      for (const [id, frame] of [
+        ["greet", greet],
+        ["later", later],
+      ] as const)
+        if ((await frame.evaluate((element) => element.outerHTML)).includes(TOKEN)) held.push(id)
+      return held
+    }
     await trust(page)
 
     // Before Run, and before the form is submitted: the script as written, its env with the
     // form's starting value, and the sensitive Token by its name only. Token is empty, so greet
     // waits for it and offers no Run.
-    await expect(greet.getByLabel("Script", { exact: true })).toHaveText(
-      'echo "Hello, $GREETING_NAME" && echo "greeted=$GREETING_NAME" >> "$RUNBOOK_OUTPUT"',
+    const script = greet.getByLabel("Script", { exact: true })
+    await expect(script).toHaveText(
+      'echo "Hello, $GREETING_NAME" && echo "token: ${#API_TOKEN} characters" && echo "greeted=$GREETING_NAME" >> "$RUNBOOK_OUTPUT"',
     )
+    // Capped at 16rem, so a long script scrolls inside its box and leaves Run in reach.
+    await expect(script).toHaveCSS("max-height", "256px")
     await expect(greet.locator(".next-run-facts dd")).toHaveText(["bash", "1"])
     await expect(envOf(greet).locator("dt")).toHaveText(["GREETING_NAME", "API_TOKEN"])
     await expect(envOf(greet).locator("dd")).toHaveText(["world", "Token hidden: it is sensitive"])
@@ -152,6 +165,7 @@ test.describe("Command in the window", () => {
     await who.getByRole("button", { name: "Submit", exact: true }).click()
     await expect(who).toHaveAttribute("data-status", "Done")
     await expect(envOf(greet).locator("dd")).toHaveText(["Ada", "Token hidden: it is sensitive"])
+    expect(await holdingToken()).toEqual([])
 
     // Typed after the Submit, a value shows at once, and Run runs what the window shows.
     await who.getByRole("textbox", { name: "Name" }).fill("Bob")
@@ -159,11 +173,13 @@ test.describe("Command in the window", () => {
     await greet.getByRole("button", { name: "Run", exact: true }).click()
     await expect(greet).toHaveAttribute("data-status", "Done")
     await expect(greet).toHaveAttribute("data-outcome", "success")
-    await expect(greet.getByLabel("Log output", { exact: true })).toContainText("Hello, Bob")
+    // The run got the hidden token: the script prints its length, never the token.
+    const log = greet.getByLabel("Log output", { exact: true })
+    await expect(log).toContainText("Hello, Bob")
+    await expect(log).toContainText(`token: ${TOKEN.length} characters`)
     await expect(envOf(later).locator("dd")).toHaveText(["Bob"])
 
-    // The token was never shown: not in the env, not in the log.
-    await expect(page.getByText(TOKEN)).toHaveCount(0)
+    expect(await holdingToken()).toEqual([])
   })
 
   test("stops a running Command with Cancel: it says it was cancelled, and none of its processes outlives it", async ({

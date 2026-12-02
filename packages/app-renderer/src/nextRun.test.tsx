@@ -173,6 +173,10 @@ describe("a task's next run, in its frame", () => {
               },
               { name: "NOTE", parts: [reference(input("Note"), { _tag: "Shown", value: "" })] },
               { name: "BLANK", parts: [] },
+              {
+                name: "ZONE",
+                parts: [reference(input("Config", "zone"), { _tag: "Shown", value: "b" })],
+              },
             ],
           }),
         ],
@@ -185,6 +189,7 @@ describe("a task's next run, in its frame", () => {
       ["REGION", "us-east-1"],
       ["NOTE", "(empty)"],
       ["BLANK", "(empty)"],
+      ["ZONE", "b"],
     ])
     // Each value it reads is a chip, named by what it reads.
     const chips = Array.from(frameOf("greet").querySelectorAll(".next-run-ref"), (chip) => [
@@ -195,6 +200,8 @@ describe("a task's next run, in its frame", () => {
       ["Shown", "Name"],
       ["Shown", "setup.region"],
       ["Shown", "Note"],
+      // A field inside an object: its path, as the template names it.
+      ["Shown", "Config.zone"],
     ])
     // Above Run: the person reads it before the button.
     const run = screen.getByRole("button", { name: "Run" })
@@ -270,7 +277,7 @@ describe("a task's next run, in its frame", () => {
     ])
   })
 
-  it("says a value with nothing there is missing, one too much to show is not shown, and a variable too large for a process", () => {
+  it("says a value with nothing there is missing, one too much to show is not shown, and a variable too large for a process, which no run gets", () => {
     drawn(
       following(
         [view("greet", READY)],
@@ -280,9 +287,10 @@ describe("a task's next run, in its frame", () => {
             env: [
               { name: "GONE", parts: [reference(output("setup", "nope"), { _tag: "Missing" })] },
               { name: "LATER", parts: [reference(input("Notes"), { _tag: "Skipped" })] },
+              // Over a process's 128 KiB is over the 64K characters shown: both, always.
               {
                 name: "HUGE",
-                parts: [reference(input("Blob"), { _tag: "Shown", value: "x" })],
+                parts: [{ _tag: "Text", text: "=" }, reference(input("Blob"), { _tag: "Skipped" })],
                 tooLarge: 140_000,
               },
             ],
@@ -296,7 +304,7 @@ describe("a task's next run, in its frame", () => {
       ["LATER", "Notes not shown: too much to show before a run, but a run gets it"],
       [
         "HUGE",
-        "xToo large: HUGE and its value come to 140,000 bytes, more than a process takes for one variable, so a run fails before it starts.",
+        "=Blob not shown: too much to show before a runToo large: HUGE and its value come to 140,000 bytes, more than a process takes for one variable, so a run fails before it starts.",
       ],
     ])
   })
@@ -645,7 +653,7 @@ describe("a Run of the next run its frame drew", () => {
     const user = userEvent.setup()
     const asked: unknown[] = []
     const refused =
-      "It didn't run: its script or a value it reads changed since it was shown. Check them, then run it again."
+      "It didn't run: what it runs was drawn again before your click reached it. Read it, then run it again."
     const with_ = following([view("greet", READY, { actions: ["run"] })], [named("Ada")], {
       act: (_, request) =>
         Effect.sync(() => {
@@ -655,7 +663,8 @@ describe("a Run of the next run its frame drew", () => {
     })
     drawn(with_, GREET)
     await user.click(screen.getByRole("button", { name: "Run" }))
-    expect(frameOf("greet").querySelector(".block-said")?.textContent).toBe(refused)
+    // A status, so a screen reader reads it as it shows.
+    expect(within(frameOf("greet")).getByRole("status").textContent).toBe(refused)
     // The engine renewed it as it refused: the window gets the new next run.
     inReact(() =>
       with_.live.set({ ...with_.live.get(), shown: new Map([[0, named("Bob", OTHER)]]) }),

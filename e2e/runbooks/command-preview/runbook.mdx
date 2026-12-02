@@ -22,7 +22,7 @@ variables:
   inputsId="who"
   outputs={["greeted"]}
   env={{ GREETING_NAME: "{{ .inputs.Name }}", API_TOKEN: "{{ .inputs.Token }}" }}
-  command='echo "Hello, $GREETING_NAME" && echo "greeted=$GREETING_NAME" >> "$RUNBOOK_OUTPUT"'
+  command='echo "Hello, $GREETING_NAME" && echo "token: ${#API_TOKEN} characters" && echo "greeted=$GREETING_NAME" >> "$RUNBOOK_OUTPUT"'
 />
 
 <Command

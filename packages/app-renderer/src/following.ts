@@ -480,8 +480,10 @@ function refused(reason: Refusal): string {
       return "Its configuration has errors, so it doesn't run."
     case "Hidden":
       return "It didn't run: it was hidden by then."
+    // The engine renews a next run when a value is typed in a form it reads, the same value or one the
+    // form's starting values still hide, and when it or a block it reads runs: true words for each.
     case "NextRunChanged":
-      return "It didn't run: its script or a value it reads changed since it was shown. Check them, then run it again."
+      return "It didn't run: what it runs was drawn again before your click reached it. Read it, then run it again."
     case "ExistingFolderGone":
       return "It didn't run: the folder it asked about isn't in its way any more. Run it again."
     case "ExistingFolderUnchecked":

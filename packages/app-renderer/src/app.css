@@ -709,7 +709,9 @@
    * A task's next run above its actions (nextRun.tsx), as today's
    * ScriptBlock.tsx draws a script before Run: its environment variables
    * (EnvVars.tsx), each value a chip (ValueChip.tsx), then its script's
-   * metadata line and its code in today's dark box, capped in height.
+   * metadata line and its code in today's dark box, capped in height. A
+   * variable's name takes at most 40% of the width, and wraps anywhere
+   * past it, so a long one leaves its value room.
    */
   .block .next-run {
     @apply mb-3 space-y-3;
@@ -718,10 +720,10 @@
     @apply m-0 mb-1 text-xs font-semibold text-muted-foreground;
   }
   .block .next-run-vars {
-    @apply m-0 grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-0.5 p-0 font-mono text-xs;
+    @apply m-0 grid grid-cols-[fit-content(40%)_minmax(0,1fr)] gap-x-3 gap-y-0.5 p-0 font-mono text-xs;
   }
   .block .next-run-vars dt {
-    @apply m-0 p-0 font-normal text-muted-foreground not-italic;
+    @apply m-0 p-0 font-normal break-all text-muted-foreground not-italic;
   }
   .block .next-run-vars dd {
     @apply m-0 p-0 break-all whitespace-pre-wrap text-foreground;
