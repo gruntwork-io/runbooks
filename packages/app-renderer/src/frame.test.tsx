@@ -1628,6 +1628,64 @@ describe("a task's default view", () => {
     expect(shown).not.toContain(">Submit<")
   })
 
+  it("asks what to do with a folder already there in place of its buttons, in its run's word, and sends each answer", async () => {
+    const user = userEvent.setup()
+    const asked: string[] = []
+    const views = followingViews(
+      view(
+        "clone",
+        { _tag: "Done", outcome: "success" },
+        {
+          actions: ["run", "cancel", "reset"],
+          labels: { run: "Clone", running: "Cloning", again: "Clone again" },
+          existingFolder: { path: "/work/s/infra" },
+        },
+      ),
+    )
+    render(
+      <FollowingContext
+        value={{
+          ...views,
+          act: (block, request) =>
+            Effect.sync(() => {
+              asked.push(`${block} ${JSON.stringify(request)}`)
+              return undefined
+            }),
+        }}
+      >
+        <Markdown
+          document={{
+            tree: { type: "root", children: [{ type: "block", index: 0, children: [] }] },
+            blocks: [placed({ id: "clone" })],
+          }}
+          runbook={RUNBOOK}
+          session={SESSION}
+        />
+      </FollowingContext>,
+    )
+    const question = screen.getByRole("region", { name: "A folder already there" })
+    expect(question.textContent).toBe(
+      "The folder is already there/work/s/infra is already there. Delete & Clone deletes it, and any changes made to its files are lost. Use existing keeps it as it is, as the run's result. Cancel leaves the folder and the block as they are.Delete & CloneUse existingCancel",
+    )
+    expect(question.querySelector("code")?.textContent).toBe("/work/s/infra")
+    // Its buttons stand in for the block's own: no Clone again or Reset beside them.
+    expect(screen.getAllByRole("button").map((b) => b.textContent)).toEqual([
+      "Delete & Clone",
+      "Use existing",
+      "Cancel",
+    ])
+    expect(screen.getByRole("button", { name: "Delete & Clone" }).className).toBe(
+      cn(buttonVariants({ variant: "destructive", size: "sm" })),
+    )
+    for (const name of ["Delete & Clone", "Use existing", "Cancel"])
+      await user.click(screen.getByRole("button", { name }))
+    expect(asked).toEqual([
+      'clone {"_tag":"RunBlock","existingFolder":"delete"}',
+      'clone {"_tag":"RunBlock","existingFolder":"use"}',
+      'clone {"_tag":"CancelBlock"}',
+    ])
+  })
+
   it("asks the engine for each action as the view asks for it", () => {
     expect(
       buttonsFor(["run", "cancel", "reset", "setValues", "confirmValues", "credential"]),
@@ -1937,6 +1995,15 @@ describe("the window asking the engine for a block", () => {
     expect(said).toBeUndefined()
   })
 
+  it("sends what the person said to do with a folder already there with the run", async () => {
+    for (const existingFolder of ["delete", "use"] as const)
+      expect(
+        (await asking({ _tag: "Started", run: "r-1" }, { _tag: "RunBlock", existingFolder })).asked,
+      ).toEqual([
+        { tag: "RunBlock", payload: { session: SESSION, block: "setup", existingFolder } },
+      ])
+  })
+
   it.each([
     [
       { _tag: "Refused", reason: { _tag: "AlreadyRunning" } },
@@ -1980,6 +2047,8 @@ describe("the window asking the engine for a block", () => {
       { _tag: "RunBlock" },
       "It runs once you approve it.",
     ],
+    // The block asks what to do with the folder, in place of its buttons.
+    [{ _tag: "ExistingFolder", path: "/work/s/infra" }, { _tag: "RunBlock" }, undefined],
     ["notRunning", { _tag: "CancelBlock" }, "It wasn't running, so nothing was cancelled."],
     // A field's error shows on the field; a value not entered, here.
     [
