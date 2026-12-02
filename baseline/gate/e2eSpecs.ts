@@ -1017,7 +1017,7 @@ export const E2E_COUNTERPARTS: { readonly [Spec in OldSpec]: Counterpart } = {
         file: "e2e/git-auth.spec.ts",
         test: "untrusted certificate: glab's GitLab, whose certificate no authority the app trusts signed, is refused with why and what to do, gets nothing, and is signed in to by Check again once the custom CA trusts it",
         asserts:
-          "await expect(refused).toContainText(\n`Not signed in: GitLab at ${forge.web}: its certificate isn't signed by an authority Runbooks trusts.`,\n{ timeout: 15_000 },\n)",
+          "await expect(refused).toContainText(\n`Not signed in: GitLab at ${forge.web}: its certificate isn't signed by an authority Runbooks trusts.`,\n{ timeout: AFTER_STORE_READ },\n)",
       },
       {
         file: "e2e/git-auth.spec.ts",
