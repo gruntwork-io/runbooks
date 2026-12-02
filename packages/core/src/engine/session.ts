@@ -162,6 +162,9 @@ import {
   type NextRun,
   type NextRunScript,
   type NextRunVersion,
+  type NextFiles,
+  type NextFilesVersion,
+  NoNextFiles,
   NEVER_WAITING_CREDENTIAL_ACTIONS,
   type Origin,
   type OutputView,
@@ -1623,14 +1626,24 @@ export interface Session {
    * the person's approval. An agent's is `Forbidden` while agent access is off.
    * With `nextRunVersion`, it is refused `NextRunChanged` unless that is the
    * version of the block's next run now, once nothing else refuses it and
-   * before an agent's is asked approval.
+   * before an agent's is asked approval. With `nextFilesVersion`, it is
+   * refused `NextFilesChanged` unless that is the version of the block's
+   * next files now, checked as `nextRunVersion` is. `existingFolder` is
+   * what to do with the folder the run makes if it is there (`RunBlock`'s).
    */
   readonly runBlock: (
     block: BlockId,
     origin: Origin,
     nextRunVersion?: NextRunVersion,
     existingFolder?: ExistingFolderAnswer,
+    nextFilesVersion?: NextFilesVersion,
   ) => Effect.Effect<RunResult, UnknownSession | UnknownBlock | WrongClass | Forbidden>
+  /**
+   * What the task's next run would write into its output folder, and
+   * remove there (`NextFiles`), as last rendered and diffed: `NoNextFiles`
+   * while its `ShownView.nextFiles` is not `Rendered`.
+   */
+  readonly getNextFiles: (block: BlockId) => Effect.Effect<NextFiles, UnknownBlock | NoNextFiles>
   /** Enters values in a form, or a task's own form, as if typed. */
   readonly setValues: (
     block: BlockId,
@@ -2945,6 +2958,10 @@ export const makeSession = Effect.fnUntraced(function* (options: {
    * version of the block's next run as last shown (`ShownView.nextRun`),
    * every version for a block that has none.
    */
+  /** No block has next files yet: a version names none. */
+  const nextFilesChanged = (version: NextFilesVersion | undefined): Refusal | undefined =>
+    version === undefined ? undefined : { _tag: "NextFilesChanged" }
+
   const nextRunChanged = (slot: Slot, version: NextRunVersion | undefined): Refusal | undefined =>
     version === undefined || nextRuns.get(slot.index)?.version === version
       ? undefined
@@ -5078,7 +5095,14 @@ export const makeSession = Effect.fnUntraced(function* (options: {
         }),
       ),
 
-    runBlock: (block, origin, nextRunVersion, existingFolder) =>
+    getNextFiles: (block) =>
+      Effect.suspend((): Effect.Effect<NextFiles, UnknownBlock | NoNextFiles> =>
+        slots.some((candidate) => candidate.id === block)
+          ? Effect.fail(new NoNextFiles({ block }))
+          : Effect.fail(new UnknownBlock({ session: id, block })),
+      ),
+
+    runBlock: (block, origin, nextRunVersion, existingFolder, nextFilesVersion) =>
       lock.withPermit(
         Effect.gen(function* () {
           yield* notClosing
@@ -5102,7 +5126,8 @@ export const makeSession = Effect.fnUntraced(function* (options: {
             notReady(slot) ??
             unsubmittedFor(slot, origin) ??
             reviewFor(slot, origin) ??
-            nextRunChanged(slot, nextRunVersion)
+            nextRunChanged(slot, nextRunVersion) ??
+            nextFilesChanged(nextFilesVersion)
           if (reason !== undefined) return { _tag: "Refused", reason } as const
           const asked = runAsked(slot, runnable, existingFolder)
           // `notReady` refuses an untrusted session's block, so this holds the runner.

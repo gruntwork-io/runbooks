@@ -2047,6 +2047,7 @@ describe("agent access", () => {
       ReadEvents: agent.ReadEvents({ session }),
       GetBlock: agent.GetBlock(block("greet")),
       GetScriptFiles: agent.GetScriptFiles(block("greet")),
+      GetNextFiles: agent.GetNextFiles(block("greet")),
       GetGeneratedFiles: agent.GetGeneratedFiles({ session }),
       ReviewGeneratedFiles: agent.ReviewGeneratedFiles({
         session,
@@ -2210,6 +2211,7 @@ const UNUSED = {
   ReadEvents: unused,
   GetBlock: unused,
   GetScriptFiles: unused,
+  GetNextFiles: unused,
   GetGeneratedFiles: unused,
   ReviewGeneratedFiles: unused,
   GetRepositories: unused,

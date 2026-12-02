@@ -697,6 +697,9 @@ const runBlock = (
           // A test sends no next run's version, so the engine never refuses its run as changed.
           case "NextRunChanged":
             return { actual: "fail", message: "The block's next run changed.", view }
+          // Nor a next files' version, so the engine never refuses its run as one whose files changed.
+          case "NextFilesChanged":
+            return { actual: "fail", message: "The block's next files changed.", view }
           // A test's answer names no folder, so the engine never refuses it as gone.
           case "ExistingFolderGone":
             return { actual: "fail", message: "The folder the run asked about is gone.", view }

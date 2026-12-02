@@ -268,6 +268,29 @@ export const LIMITS = {
    * was opened.
    */
   maxRepositoryEntries: 1000,
+  /**
+   * The files the engine takes from a render of a task's output
+   * (`TaskBlock.renderOutput` in the block contract), as many as a run's
+   * view lists (`maxRunFiles`): a render that gives more fails, its run
+   * and its diff, naming the limit.
+   */
+  maxRenderedFiles: 10_000,
+  /**
+   * The changed files a task's next files list (`NextFiles.files`), in path
+   * order, as the Files panel lists a repository's first 500.
+   */
+  maxNextFiles: 500,
+  /**
+   * The bytes of a file, the one on disk or the one a render gives, whose
+   * lines a task's next files diff: as a generated file's.
+   */
+  maxNextFileBytes: 524_288,
+  /**
+   * The characters of diff lines one `GetNextFiles` gives, every file's
+   * together, as a repository's changes. Each file after the lines reach
+   * it comes without them (`NextFileDiff`'s `Skipped`).
+   */
+  maxNextFilesChars: 4_194_304,
   /** The saved sessions `ListSavedSessions` gives at most: those used last. */
   maxSavedSessions: 200,
   /**
@@ -311,6 +334,19 @@ export const NextRunVersion = Schema.String.check(Schema.isPattern(/^[0-9a-f]{32
   Schema.brand("NextRunVersion"),
 )
 export type NextRunVersion = typeof NextRunVersion.Type
+
+/**
+ * Which of a task's next files a client showed (`NextFiles.version`), which
+ * a person's Update sends back (`RunBlock`'s `nextFilesVersion`). Drawn as
+ * a next run's version is (`NextRunVersion`), from 128 random bits, once
+ * for each render and each read of its output folder that differs from the
+ * one before: so it tells when the engine rendered or read again, never
+ * what a file holds.
+ */
+export const NextFilesVersion = Schema.String.check(Schema.isPattern(/^[0-9a-f]{32}$/)).pipe(
+  Schema.brand("NextFilesVersion"),
+)
+export type NextFilesVersion = typeof NextFilesVersion.Type
 
 const LogLimit = Schema.Int.check(
   Schema.isGreaterThanOrEqualTo(0),
@@ -1143,6 +1179,25 @@ export const NextRun = Schema.Struct({
 export type NextRun = typeof NextRun.Type
 
 /**
+ * Where the engine is with what a task's next run would write into its
+ * output folder (`TaskBlock.renderOutput` in the block contract): the
+ * files it would add, change and remove there, which `GetNextFiles` gives
+ * the person. It says nothing of what they hold, nor whether they differ
+ * from what is there: a run writes its values in clear, so an agent that
+ * set a guess into a sensitive field would learn from either whether the
+ * guess was the value.
+ */
+export const NextFilesState = Schema.Union([
+  /** Rendering, since a run of it ended or something it reads changed. */
+  Schema.TaggedStruct("Rendering", {}),
+  /** Rendered and diffed against its output folder: `GetNextFiles` gives the diff at `version`. */
+  Schema.TaggedStruct("Rendered", { version: NextFilesVersion }),
+  /** The render failed, as a run would now: the run's message, which holds no value it reads. */
+  Schema.TaggedStruct("Failed", { message: Schema.String }),
+])
+export type NextFilesState = typeof NextFilesState.Type
+
+/**
  * What a block shows, its text filled from what it reads now, as the
  * block contract's Filling says (blocks/core/contract.ts): references,
  * `{{ if }}` with `eq` and `ne`, and a sensitive value as `<redacted>`.
@@ -1160,7 +1215,8 @@ export type NextRun = typeof NextRun.Type
  * forms' values (`values`), or one that has a show condition or is
  * written inside a block that has one (`hidden`), or, in a trusted
  * session, one that previews a file (`preview`), or a task that runs a
- * script (`nextRun`). Any other block shows them as `DocumentBlock` has
+ * script (`nextRun`), or, in a trusted session, a task that renders its
+ * output once a run of it ended (`nextFiles`). Any other block shows them as `DocumentBlock` has
  * them, which never changes while the document doesn't.
  */
 export const ShownView = Schema.Struct({
@@ -1216,6 +1272,14 @@ export const ShownView = Schema.Struct({
    * `Hidden`, never `<redacted>` text.
    */
   nextRun: Schema.optionalKey(NextRun),
+  /**
+   * Where the engine is with what the task's next run would write
+   * (`NextFilesState`), for a task that renders its output, in a trusted
+   * session, once a run of it has ended, while none runs and nothing
+   * keeps it from running: a field it reads empty or invalid, a block it
+   * waits for not done.
+   */
+  nextFiles: Schema.optionalKey(NextFilesState),
 }).check(
   Schema.makeFilter((shown: { readonly props?: unknown; readonly markdown?: unknown }) =>
     shown.markdown === undefined || shown.props !== undefined
@@ -1663,6 +1727,16 @@ export const Refusal = Schema.Union([
    * any folder in its way then.
    */
   Schema.TaggedStruct("ExistingFolderGone", {}),
+  /**
+   * The run sent a `nextFilesVersion` that is not the version of the
+   * block's next files now (`NextFiles.version`): something it reads
+   * changed since, or the files in its output folder did, which the engine
+   * reads again first, or the block has no next files. Nothing was written.
+   * Its `nextFiles` shows the next files as they are now, a file a person
+   * changed among them, as what the run would write over. Checked as
+   * `NextRunChanged` is.
+   */
+  Schema.TaggedStruct("NextFilesChanged", {}),
 ])
 export type Refusal = typeof Refusal.Type
 
@@ -2896,6 +2970,109 @@ export class GetRepositoryChanges extends Rpc.make("GetRepositoryChanges", {
   error: Schema.Union([UnknownSession, Forbidden, NoRepository, RepositoryUnreadable]),
 }) {}
 
+/** A file's path in a task's output folder, its parts joined with `/` on every system. */
+export const OutputPath = Schema.NonEmptyString.check(
+  Schema.isPattern(new RegExp(`^${PATH_PART}(?:/${PATH_PART})*$`), {
+    expected: "a path inside the output folder, its parts joined with /",
+  }),
+)
+
+/** What `GetNextFiles` gives of a file's lines, as a repository's changed file's (`RepositoryDiff`). */
+export const NextFileDiff = Schema.Union([
+  /**
+   * Every line of the file on disk and of the one the run would write, in
+   * order, each without its line ending: `context` in both, `deletion`
+   * only on disk, `addition` only in what the run writes. Empty when only
+   * line endings or a final newline differ.
+   */
+  Schema.TaggedStruct("Lines", { lines: Schema.Array(DiffLine) }),
+  /** A NUL character in either. */
+  Schema.TaggedStruct("Binary", {}),
+  /** Either is over `LIMITS.maxNextFileBytes`: the run writes it whether or not it differs. */
+  Schema.TaggedStruct("TooLarge", {}),
+  /** Its lines would take the answer's past `LIMITS.maxNextFilesChars`. */
+  Schema.TaggedStruct("Skipped", {}),
+  /** The file on disk could not be read: `reason` says why. */
+  Schema.TaggedStruct("Unreadable", { reason: Schema.String }),
+])
+export type NextFileDiff = typeof NextFileDiff.Type
+
+/**
+ * A file the task's next run would add (`created`), change (`modified`)
+ * or remove (`deleted`) in its output folder, against what is there now.
+ * A file it removes is one its run before wrote, that the render no
+ * longer gives.
+ */
+export const NextFile = Schema.Struct({
+  path: OutputPath,
+  change: FileChange.fields.change,
+  /** The lines added and deleted: its `Lines` diff's, else 0. */
+  additions: LineCount,
+  deletions: LineCount,
+  diff: NextFileDiff,
+})
+export type NextFile = typeof NextFile.Type
+
+/** What `LIMITS.maxNextFilesChars` counts. */
+const nextFilesChars = (files: ReadonlyArray<NextFile>): number =>
+  files.reduce(
+    (total, { diff }) =>
+      diff._tag === "Lines"
+        ? diff.lines.reduce((chars, line) => chars + line.text.length + 1, total)
+        : total,
+    0,
+  )
+
+/**
+ * What a task's next run would write into its output folder, and remove
+ * there, against what the engine last read there: the person reads it
+ * before Update writes it, and names it by `version` (`RunBlock`'s
+ * `nextFilesVersion`).
+ */
+export const NextFiles = Schema.Struct({
+  version: NextFilesVersion,
+  /** The output folder, absolute. */
+  folder: AbsolutePath,
+  /**
+   * Each file the run would add, change or remove, in path order: the
+   * first `LIMITS.maxNextFiles`. Empty when it would change nothing: every
+   * file it writes is there as it would write it, and it removes none.
+   */
+  files: Schema.Array(NextFile).check(Schema.isMaxLength(LIMITS.maxNextFiles)),
+  /** How many files it would change: more than `files` lists past the limit. */
+  total: LineCount,
+}).check(
+  Schema.makeFilter((next: { readonly files: ReadonlyArray<NextFile>; readonly total: number }) =>
+    next.total < next.files.length
+      ? `Expected a total of at least the ${next.files.length} files listed.`
+      : nextFilesChars(next.files) <= LIMITS.maxNextFilesChars
+        ? undefined
+        : `Expected at most ${LIMITS.maxNextFilesChars} characters of diff lines.`,
+  ),
+)
+export type NextFiles = typeof NextFiles.Type
+
+/**
+ * The block shows no next files to give (`ShownView.nextFiles` is not
+ * `Rendered`): it renders no output, has not run yet, runs, can't run now,
+ * or is rendering, or its render failed.
+ */
+export class NoNextFiles extends Schema.TaggedError<NoNextFiles>()("NoNextFiles", {
+  block: BlockId,
+}) {}
+
+/**
+ * Person only, as `GetGeneratedFiles`: what a run writes may hold a value
+ * in clear, which no protocol read redacts. A task's next files
+ * (`NextFiles`), as the engine last rendered and diffed them
+ * (`ShownView.nextFiles`).
+ */
+export class GetNextFiles extends Rpc.make("GetNextFiles", {
+  payload: block,
+  success: NextFiles,
+  error: Schema.Union([UnknownSession, UnknownBlock, Forbidden, NoNextFiles]),
+}) {}
+
 /** What the Files panel says of a repository's checkout, as today's metadata bar. */
 export const RepositoryInfo = Schema.Struct({
   /** The repository's top folder, absolute. */
@@ -3045,7 +3222,12 @@ export class ConfirmValues extends Rpc.make("ConfirmValues", {
  * the one the client showed (`NextRun.version`), and is refused
  * `NextRunChanged` if not. A window sends it for every block it draws a
  * next run for. Without it, as from the test CLI or an agent that sends
- * none, the run runs what the block's next run is when it starts.
+ * none, the run runs what the block's next run is when it starts. With
+ * `nextFilesVersion`, the run starts only if the block's next files are
+ * still the ones the client showed (`NextFiles.version`), its output
+ * folder read again and found as they have it, and then writes the render
+ * they were diffed from; it is refused `NextFilesChanged` if not. Without
+ * it, the run writes what the block renders as it starts.
  */
 export class RunBlock extends Rpc.make("RunBlock", {
   payload: {
@@ -3070,6 +3252,7 @@ export class RunBlock extends Rpc.make("RunBlock", {
           "What to do with the folder the run makes if it is already there. Only the person deletes a folder: an agent's delete is Forbidden.",
       }),
     ),
+    nextFilesVersion: Schema.optionalKey(NextFilesVersion),
   },
   success: RunResult,
   error: StartError,
@@ -3443,6 +3626,7 @@ export const EngineProtocol = RpcGroup.make(
   GetRepositoryInfo,
   GetRepositoryFolder,
   GetRepositoryFile,
+  GetNextFiles,
   SetValues,
   ConfirmValues,
   RunBlock,
@@ -3484,10 +3668,11 @@ export type EngineClient = RpcClient.RpcClient<EngineCommand, RpcClientError.Rpc
  * folder, taking files a block names (which keeps its trust), answering an
  * approval, changing a setting, asking the window or main to act or
  * hearing either asked, opening a runbook from a URL, installing the
- * `runbooks` command, reading the custom CA file's certificates, and the
- * Files panel's: the generated files and a repository's files, folders
- * and changes, which no read redacts, the repositories it lists, what
- * each has checked out, and which generated files the person reviewed.
+ * `runbooks` command, reading the custom CA file's certificates, a task's
+ * next files, and the Files panel's: the generated files and a
+ * repository's files, folders and changes, which no read redacts, the
+ * repositories it lists, what each has checked out, and which generated
+ * files the person reviewed.
  */
 export const PERSON_ONLY = [
   "TrustSession",
@@ -3506,6 +3691,7 @@ export const PERSON_ONLY = [
   "GetRepositoryInfo",
   "GetRepositoryFolder",
   "GetRepositoryFile",
+  "GetNextFiles",
   "ResolveApproval",
   "ChangeSettings",
   "SendWindowCommand",

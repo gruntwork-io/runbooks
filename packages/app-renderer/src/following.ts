@@ -468,6 +468,8 @@ function refused(reason: Refusal): string {
       return "It didn't run: its script or a value it reads changed since it was shown. Check them, then run it again."
     case "ExistingFolderGone":
       return "It didn't run: the folder it asked about isn't in its way any more. Run it again."
+    case "NextFilesChanged":
+      return "It didn't write anything: a value it reads or a file it writes changed since the changes were shown. Check them as they are now, then update again."
     default: {
       const unhandled: never = reason
       throw new Error(`The window has no words for ${JSON.stringify(unhandled)}.`)

@@ -574,6 +574,26 @@ export interface PathNotRead {
 export const ExistingFolderChoice = Schema.Literals(["delete", "use"])
 export type ExistingFolderChoice = typeof ExistingFolderChoice.Type
 
+/**
+ * What a run of a task that renders its output (`TaskBlock.renderOutput`)
+ * writes into its `output` path, as the engine rendered it before the run.
+ */
+export interface RenderedOutput {
+  /**
+   * The folder the engine rendered the files in, absolute and of its own:
+   * the run writes each file in it at the same path in `output`. The
+   * engine removes it once the run ends.
+   */
+  readonly folder: string
+  /**
+   * Each file, by its path in `output` with `/` between its folders, that
+   * the block's run before wrote there, created or changed, that the render
+   * no longer gives and that is still there: the run removes it. Empty for
+   * the block's first run, and its first after a reset.
+   */
+  readonly removed: ReadonlyArray<string>
+}
+
 /** What the engine resolves before a task runs. `N` names the task's `paths`. */
 export interface TaskInput<N extends string = never> extends TaskReads {
   readonly env: RunEnv
@@ -600,6 +620,11 @@ export interface TaskInput<N extends string = never> extends TaskReads {
    * it came after the engine looked.
    */
   readonly existingFolder: Option.Option<ExistingFolderChoice>
+  /**
+   * For a task that renders its output (`TaskBlock.renderOutput`), what its
+   * run writes there and removes. Absent for every other task.
+   */
+  readonly rendered?: RenderedOutput
 }
 
 /**
@@ -1092,6 +1117,33 @@ export interface TaskBlock<
    */
   readonly run: (p: P, input: TaskInput<N>) => Stream.Stream<TaskEvent<K, F>, TaskError, R>
   /**
+   * For a task that writes files into its `output` path, as Template's
+   * Generate does: renders the files a run would write there now into
+   * `into`, at the paths it would write them, and writes nothing else.
+   * `into` is an empty folder of the engine's own, never `output`. It gets
+   * its block's services, as `run` does, and the values and outputs a run
+   * reads, each in clear.
+   *
+   * - Before each run of it, the engine renders, and gives the run what it
+   *   rendered (`TaskInput.rendered`): the run writes those files, and
+   *   removes each its run before wrote that the render no longer gives.
+   * - Once a run of it has ended, while none runs and nothing keeps it
+   *   from running, in a trusted session, the engine renders again each
+   *   time what it reads changes, and diffs the render against what is in
+   *   `output` (the protocol's `NextFiles`), so the person reads what the
+   *   next run would change before it does. A person's run that names
+   *   that diff writes that render, once the engine has read `output`
+   *   again and found it as the diff has it.
+   * - A failure fails the run, as one of `run` would, and is what the
+   *   diff shows in place of the files.
+   *
+   * Absent: the engine renders nothing, and its runs' input has no
+   * `rendered`.
+   */
+  readonly renderOutput?: "output" extends N
+    ? (p: P, reads: TaskReads, into: string) => Effect.Effect<void, TaskError, R>
+    : never
+  /**
    * The schema of what its runs find for its view, such as what a
    * Prerequisites check found of each tool: data its view draws that the
    * outputs, which a failed run withdraws, and the log, which is text, do
@@ -1438,6 +1490,7 @@ export const BEFORE_TRUST = {
   request: true,
   gitCredential: true,
   run: false,
+  renderOutput: false,
   // A chooser's (`Chooser`), not a block's: it returns a variant, no effect.
   choose: true,
 } as const satisfies { readonly [F in BlockFunction]: GetsNoServices<F> } & {

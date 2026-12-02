@@ -57,6 +57,7 @@ import {
   type GetRepositoryFolder,
   type GetRepositoryInfo,
   type GetScriptFiles,
+  type GetNextFiles,
   type GetDocument,
   type GetOutputs,
   type GetSession,
@@ -168,6 +169,8 @@ export interface EngineShape {
   readonly getBlock: Command<typeof GetBlock>
   /** A person's and an agent's alike, as `getBlock`. */
   readonly getScriptFiles: Command<typeof GetScriptFiles>
+  /** Person only: what a run writes may hold a value no read redacts. */
+  readonly getNextFiles: Command<typeof GetNextFiles, Caller>
   /** Person only: a generated file may hold a value no read redacts. */
   readonly getGeneratedFiles: Command<typeof GetGeneratedFiles, Caller>
   /** Person only, as `getGeneratedFiles`. */
@@ -1103,6 +1106,11 @@ export class Engine extends Context.Service<Engine, EngineShape>()("@runbooks/co
             return yield* (yield* lookup(session)).getScriptFiles(block)
           }),
 
+          getNextFiles: Effect.fn("Engine.getNextFiles")(function* ({ session, block }) {
+            yield* personOnly("GetNextFiles")
+            return yield* (yield* lookup(session)).getNextFiles(block)
+          }),
+
           getGeneratedFiles: Effect.fn("Engine.getGeneratedFiles")(function* ({ session }) {
             yield* personOnly("GetGeneratedFiles")
             const found = yield* lookup(session)
@@ -1198,6 +1206,7 @@ export class Engine extends Context.Service<Engine, EngineShape>()("@runbooks/co
             block,
             nextRunVersion,
             existingFolder,
+            nextFilesVersion,
           }) {
             const { origin } = yield* Caller
             return yield* (yield* lookup(session)).runBlock(
@@ -1205,6 +1214,7 @@ export class Engine extends Context.Service<Engine, EngineShape>()("@runbooks/co
               origin,
               nextRunVersion,
               existingFolder,
+              nextFilesVersion,
             )
           }),
 
