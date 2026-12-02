@@ -463,6 +463,106 @@ describe("skipping", () => {
   })
 })
 
+describe("hidden blocks", () => {
+  it("runs past a block whose showWhenBlock condition doesn't hold, reporting it hidden", async () => {
+    const dir = path.join(tmp, "show-when")
+    fs.mkdirSync(dir)
+    fs.writeFileSync(
+      path.join(dir, "runbook.mdx"),
+      `# Show when
+
+<Check id="check-a" command="true" />
+
+<Command id="fix" showWhenBlock={{ id: "check-a", status: "fail" }} command="echo fixing" />
+
+<Command id="apply" command="echo applying" />
+`,
+    )
+    const opened = await call("open_runbook", { path: dir, working_dir: path.join(tmp, "work") })
+    const all = await call("run_all", { session_id: opened.session_id })
+    expect(all.stopped_at).toBeUndefined()
+    expect(all.ran.map((r: any) => [r.id, r.status])).toEqual([
+      ["check-a", "success"],
+      ["fix", "hidden"],
+      ["apply", "success"],
+    ])
+
+    const fix = await call("get_block", { session_id: opened.session_id, block_id: "fix" })
+    expect(fix.status).toBe("hidden")
+    expect(fix.last_run.error).toContain('shows only when "check-a" fails')
+  })
+
+  it("runs past a hidden block that waits on another hidden block", async () => {
+    const dir = path.join(tmp, "hidden-chain")
+    fs.mkdirSync(dir)
+    fs.writeFileSync(
+      path.join(dir, "runbook.mdx"),
+      `# Hidden chain
+
+<Check id="check-a" command="true" />
+
+<Command id="diagnose" showWhenBlock={{ id: "check-a", status: "fail" }} command='echo "CAUSE=x" >> "$RUNBOOK_OUTPUT"' />
+
+<Command id="fix" showWhenBlock={{ id: "check-a", status: "fail" }} dependsOn="diagnose" command="echo fixing" />
+
+<Command id="report" showWhenBlock={{ id: "check-a", status: "fail" }} command="echo {{ .outputs.diagnose.CAUSE }}" />
+
+<Command id="apply" command="echo applying" />
+`,
+    )
+    const opened = await call("open_runbook", {
+      path: dir,
+      working_dir: path.join(tmp, "chain-work"),
+    })
+    const all = await call("run_all", { session_id: opened.session_id })
+    expect(all.stopped_at).toBeUndefined()
+    expect(all.ran.map((r: any) => [r.id, r.status])).toEqual([
+      ["check-a", "success"],
+      ["diagnose", "hidden"],
+      ["fix", "hidden"],
+      ["report", "hidden"],
+      ["apply", "success"],
+    ])
+  })
+
+  it("runs past a block inside a ShowWhen whose condition doesn't hold", async () => {
+    const dir = path.join(tmp, "show-when-output")
+    fs.mkdirSync(dir)
+    fs.writeFileSync(
+      path.join(dir, "runbook.mdx"),
+      `# Show when output
+
+<Command id="pick" command='echo "PROVIDER=github" >> "$RUNBOOK_OUTPUT"' />
+
+<ShowWhen output="pick.PROVIDER" equals="gitlab">
+
+<Command id="gitlab-step" command="echo gitlab" />
+
+</ShowWhen>
+
+<Command id="apply" command="echo applying" />
+`,
+    )
+    const opened = await call("open_runbook", {
+      path: dir,
+      working_dir: path.join(tmp, "output-work"),
+    })
+    const all = await call("run_all", { session_id: opened.session_id })
+    expect(all.stopped_at).toBeUndefined()
+    expect(all.ran).toEqual([
+      { id: "pick", type: "Command", status: "success" },
+      {
+        id: "gitlab-step",
+        type: "Command",
+        status: "hidden",
+        error:
+          'Block is hidden: it is in a <ShowWhen> that shows only when pick.PROVIDER is "gitlab", and it is "github"',
+      },
+      { id: "apply", type: "Command", status: "success" },
+    ])
+  })
+})
+
 describe("results", () => {
   it("returns no log for log_chars 0", async () => {
     const opened = await call("open_runbook", { path: MY_FIRST_RUNBOOK, working_dir: tmp })
