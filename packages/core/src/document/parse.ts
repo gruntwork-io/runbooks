@@ -868,8 +868,11 @@ class Parse {
       children,
       this.decodeShared(index, shared, aliases, written, span, where, own),
     )
-    // Every problem, so an author fixes them all at once.
-    const props = Schema.decodeUnknownResult(block.props)(input, { errors: "all" })
+    // Every problem, so an author fixes them all at once: the checks of the
+    // props as written too, which the fill never runs (`writtenChecks`).
+    const checks = block.writtenChecks
+    const asWritten = checks === undefined ? block.props : block.props.check(...checks)
+    const props = Schema.decodeUnknownResult(asWritten)(input, { errors: "all" })
     if (Result.isFailure(props)) {
       // YAML that did not parse is already reported; its prop's absence is not news.
       const skip =

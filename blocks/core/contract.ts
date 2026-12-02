@@ -6,7 +6,7 @@
  * This file imports `effect` only. Status, blockers and the form live beside
  * it in `status.ts` and `form.ts`.
  */
-import type { Array as Arr, Effect, Option, Redacted } from "effect"
+import type { Array as Arr, Effect, Option, Redacted, SchemaAST } from "effect"
 import { Predicate, Schema, SchemaGetter, Stream } from "effect"
 import type { FieldValue, FormSpec } from "./form.ts"
 
@@ -360,6 +360,18 @@ interface BlockBase<P> {
   readonly since: string
   /** The block's own props. Decoded once, at parse time; a failure is a configuration error with its line. */
   readonly props: Schema.Codec<P, unknown>
+  /**
+   * Checks of the props as the author wrote them, values unfilled. The
+   * loader runs them with `props`' own, and reports their errors the same
+   * way, at the prop's line. The fill never runs them: there, a value the
+   * author left to the person stands where the template was. A check that
+   * refuses what no value could change, but would refuse what a value fills
+   * in, belongs here, not in `props`. An example is GitAuth's
+   * `allowPlainHttp` beside a literal https:// instance, which allows
+   * nothing; beside `{{ .inputs.Url }}` it allows a value that fills to
+   * http://, and must not refuse one that fills to https://. Absent: none.
+   */
+  readonly writtenChecks?: readonly [SchemaAST.Check<P>, ...Array<SchemaAST.Check<P>>]
   readonly children: ChildrenSpec<P>
   readonly references: References<P>
   /**
