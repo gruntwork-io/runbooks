@@ -2,7 +2,8 @@
 # A stand-in for Terragrunt: runs the plan and apply this runbook's scripts
 # ask for, records each call with the branch and the unit folder it ran in,
 # and reaches no network. As Terragrunt with an S3 backend does, it refuses
-# a folder with no terragrunt.hcl, and a run with no AWS credentials.
+# a folder with no terragrunt.hcl, and a run with no AWS credentials or
+# with a secret key that isn't the fake AWS provider's login.
 set -eu
 . "$(dirname "$0")/../record.sh"
 record terragrunt "$@"
@@ -13,6 +14,12 @@ if [ ! -f terragrunt.hcl ]; then
 fi
 if [ -z "${AWS_SECRET_ACCESS_KEY:-}" ]; then
   echo "ERROR: Error finding AWS credentials: no valid credential sources found" >&2
+  exit 1
+fi
+# The fake AWS provider's login (blocks/aws-auth/fake.ts).
+login_secret=fake-aws-secret-0001
+if [ "$AWS_SECRET_ACCESS_KEY" != "$login_secret" ]; then
+  echo "ERROR: SignatureDoesNotMatch: The request signature we calculated does not match the signature you provided." >&2
   exit 1
 fi
 record terragrunt ran on: "$(git rev-parse --abbrev-ref HEAD)" "$(git rev-parse --show-prefix)"
