@@ -10,14 +10,19 @@
  *   as data and a sensitive one `<redacted>`, and again as they change.
  * - `generateFile` absent, `false` or `"false"`: a display block, the
  *   preview and nothing else.
- * - `generateFile` `true` or `"true"`: a task whose run, Generate, renders
- *   the template with the values it reads, a sensitive one in clear, and
- *   writes it at `outputPath` in the session's generated folder or, with
- *   `target="worktree"`, in the repository `repository` names, as a `File`
- *   event. A path that leaves that folder, as written, once filled or
- *   through a symbolic link, or that goes into a folder git reads as
- *   `.git`, fails the run. Only a run writes: neither an open, a resume
- *   nor a change of a value does.
+ * - `generateFile` `true` or `"true"`: a task. It renders (`renderOutput`)
+ *   the template with the values it reads, a sensitive one in clear, at
+ *   `outputPath` in a folder the engine gives it. Its run, Generate the
+ *   first time and Update after, writes that file into the session's
+ *   generated folder or, with `target="worktree"`, the repository
+ *   `repository` names, and removes the one its run before wrote when a
+ *   value moved it, each as a `File` event (`writeRendered`). A path that
+ *   leaves that folder, as written, once filled or through a symbolic
+ *   link, or that goes into a folder git reads as `.git`, fails the run.
+ * - Only a run writes: neither an open, a resume nor a change of a value
+ *   does. Once it has run, the engine renders again as what it reads
+ *   changes, and shows what Update would write, change and remove
+ *   (`ShownView.nextFiles`); an Update the person clicks writes that.
  */
 import { Effect, Redacted, Schema, Stream } from "effect"
 import {
@@ -31,7 +36,6 @@ import {
   PathOutsideRoot,
   type Preview,
   type TaskError,
-  type TaskEvent,
   TaskFailed,
   type TaskInput,
   type TaskReads,
@@ -40,7 +44,8 @@ import {
 import { templateText } from "@runbooks/blocks-core/form"
 import { templateVariables, withoutValues } from "@runbooks/blocks-core/template"
 import { joinedPath } from "@runbooks/core/domain/boilerplate/formSpec"
-import { gitFolderPart, gitFolderPartReal } from "@runbooks/core/domain/git/git-folder"
+import { writeRendered } from "@runbooks/core/domain/files/writeRendered"
+import { gitFolderPart } from "@runbooks/core/domain/git/git-folder"
 import { fill, type FillSources } from "@runbooks/core/document/fill"
 import { valueAt } from "@runbooks/core/document/valueTemplate"
 import { hasUpPart, isAbsoluteAnywhere } from "@runbooks/core/relative-path"
@@ -221,71 +226,62 @@ const runSources = (reads: TaskReads): FillSources => ({
 /** The folder `file`, an absolute path written with `/`, is in. */
 const parentOf = (file: string): string => file.slice(0, file.lastIndexOf("/")) || "/"
 
+/** Where the file goes: the session's generated folder, or the repository. */
+const rootOf = (p: TaskProps) =>
+  (p.target ?? DEFAULT_TARGET) === "worktree" ? ("repository" as const) : ("generated" as const)
+
 /**
- * Generate: the file's path, filled and checked as written, then the
- * template rendered strictly with the values the run reads, then the file
- * written once the path is checked as the write follows it.
+ * The file's render: its path, filled and checked as written, then the
+ * template rendered strictly with the values it reads, written at that
+ * path in `into`, the folder the engine gives it.
  */
-const generate = Effect.fnUntraced(function* (
+const renderFile = Effect.fnUntraced(function* (
   p: TaskProps,
-  input: TaskInput<"output">,
-): Effect.fn.Return<TaskEvent<never>, TaskError, FileSystem | BoilerplateRenderer> {
+  reads: TaskReads,
+  into: string,
+): Effect.fn.Return<void, TaskError, FileSystem | BoilerplateRenderer> {
   const fs = yield* FileSystem
   const renderer = yield* BoilerplateRenderer
-  const root = (p.target ?? DEFAULT_TARGET) === "worktree" ? "repository" : "generated"
-  const into = input.paths.output
-  const name = fill(p.outputPath ?? DEFAULT_FILE, runSources(input)).value
+  const name = fill(p.outputPath ?? DEFAULT_FILE, runSources(reads)).value
   // What a refusal says of the path: a value that fills it is the value,
   // shown redacted, as the run's values don't say which one is sensitive.
-  const redacted = (text: string) => withoutValues(text, input.values, input.outputs)
+  const redacted = (text: string) => withoutValues(text, reads.values, reads.outputs)
   const shown = redacted(name)
   const problem = filePathProblem(name, redacted)
   if (problem !== undefined) {
     const message = `The file's path ${inlineCode(shown)} is not one Runbooks writes: it must be ${problem}.`
     return yield* leaves(name)
-      ? new PathOutsideRoot({ root, path: shown, message })
+      ? new PathOutsideRoot({ root: rootOf(p), path: shown, message })
       : failed(message)
   }
   const text = yield* renderer
-    .renderFileStrict(templateOf(p), templateVariables(input.values, input.outputs))
+    .renderFileStrict(templateOf(p), templateVariables(reads.values, reads.outputs))
     .pipe(
       Effect.mapError((error) =>
         failed(`The template could not be rendered: ${redacted(error.message)}`),
       ),
     )
   const to = joinedPath(into, name)
-  if (!(yield* fs.isContainedInReal(to, into)))
-    return yield* new PathOutsideRoot({
-      root,
-      path: shown,
-      message: `The file ${shown} would be written outside the ${root} folder, through a symbolic link.`,
-    })
-  // A link a cloned repository holds into its own `.git`.
-  const intoGit = yield* gitFolderPartReal(fs, to, into).pipe(
-    Effect.catchTag("FileReadError", () =>
-      Effect.fail(
-        new PathOutsideRoot({
-          root,
-          path: shown,
-          message: `Runbooks could not follow the symbolic links in the place of the file ${shown}.`,
-        }),
-      ),
-    ),
-  )
-  // `intoGit` is the part the repository's own links lead to: a `.git` a
-  // value fills is refused as written, above.
-  if (intoGit !== undefined)
-    return yield* new PathOutsideRoot({
-      root,
-      path: shown,
-      message: `The file ${shown} would be written into ${intoGit}, which git reads as a repository's own folder.`,
-    })
-  const existed = yield* fs.exists(to)
   yield* Effect.andThen(fs.mkdir(parentOf(to), { recursive: true }), fs.writeFile(to, text)).pipe(
-    Effect.mapError(() => failed(`Runbooks could not write ${shown}.`)),
+    Effect.mapError(() => failed(`Runbooks could not render ${shown}.`)),
   )
-  return { _tag: "File", path: to, change: existed ? "modified" : "created" }
 })
+
+/**
+ * Generate, and Update: writes the file the engine rendered
+ * (`TaskInput.rendered`) into the output folder, once its place there is
+ * checked as the write follows it, and removes the one its run before
+ * wrote when a value moved it.
+ */
+const write = (p: TaskProps, input: TaskInput<"output">) =>
+  input.rendered === undefined
+    ? Stream.fail(failed("Runbooks did not render the file before the run."))
+    : writeRendered(input.rendered, input.paths.output, {
+        root: rootOf(p),
+        noun: "file",
+        renderer: "the template",
+        shown: (path) => withoutValues(path, input.values, input.outputs),
+      })
 
 /**
  * What instruction mode shows in place of Generate: where to save the
@@ -325,9 +321,10 @@ export const templateInlineFile = defineTask({
         ? { root: "repository" as const, path: "." }
         : { root: "generated" as const, path: "." },
   }),
-  run: (p, input) => Stream.fromEffect(generate(p, input)),
+  renderOutput: renderFile,
+  run: write,
   instruction,
-  labels: { run: "Generate", running: "Generating" },
+  labels: { run: "Generate", running: "Generating", again: "Update" },
   plugins: [],
   preview: previewOf,
 })

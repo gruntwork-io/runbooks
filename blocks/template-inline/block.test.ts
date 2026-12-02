@@ -12,6 +12,7 @@ import type {
   BlockView,
   DocumentBlock,
   EngineClient,
+  NextFiles,
   PreviewView,
   SessionId,
 } from "@runbooks/core/protocol"
@@ -281,7 +282,7 @@ describe("TemplateInline's contract", () => {
     ])
     expect(blocks[0]).toMatchObject({ _tag: "Configured", step: false, effects: [] })
     expect(blocks[3]).toMatchObject({ _tag: "Configured", step: true, effects: ["files"] })
-    expect(bare.labels).toEqual({ run: "Generate", running: "Generating" })
+    expect(bare.labels).toEqual({ run: "Generate", running: "Generating", again: "Update" })
   })
 
   it("refuses a generateFile that is neither true nor false, a template among them, at its line", async () => {
@@ -758,11 +759,11 @@ describe("TemplateInline's Generate", () => {
         file.includes(`out-${SECRET}`)
           ? Effect.succeed(false)
           : base.isContainedInReal(file, container),
-      // As if ro-<secret> were a folder no one may write in.
-      writeFile: (file, content, options) =>
-        file.includes(`ro-${SECRET}`)
-          ? Effect.fail(new FileWriteError({ path: file, cause: "read-only" }))
-          : base.writeFile(file, content, options),
+      // As if ro-<secret> were a folder of the repository no one may write in.
+      copyFile: (from, to) =>
+        to.includes(`ro-${SECRET}`)
+          ? Effect.fail(new FileWriteError({ path: to, cause: "read-only" }))
+          : base.copyFile(from, to),
     }
     const ran = await withSession(
       runbook,
@@ -889,6 +890,55 @@ describe("TemplateInline's Generate", () => {
     )
     expect(written).toBe(false)
     expect(status).toEqual({ _tag: "Idle" })
+  })
+})
+
+describe("TemplateInline's Update", () => {
+  /** The block's next files once the engine has rendered them, and `done` holds of them. */
+  const nextFilesOf = (s: Session, block: string, done: (got: NextFiles) => boolean) =>
+    Effect.gen(function* () {
+      const at = s.blocks.findIndex(({ id }) => id === block)
+      for (let tries = 0; tries < 5000; tries++) {
+        const view = yield* s.client.GetSession({ session: s.session })
+        if (view.shown.find((shown) => shown.index === at)?.nextFiles?._tag === "Rendered") {
+          const got = yield* s.client.GetNextFiles({ session: s.session, block: blockId(block) })
+          if (done(got)) return got
+        }
+        yield* Effect.sleep("1 millis")
+      }
+      return yield* Effect.die(new Error(`${block} never showed the next files asked for.`))
+    })
+
+  it("reads Generate, then Update; shows the file a value changes and the one it moves away from, and Update writes them", async () => {
+    const runbook = [
+      APP,
+      inline(
+        'id="gen" inputsId="app" outputPath="config/{{ .inputs.Name }}.yaml" generateFile',
+        "name: {{ .inputs.Name }}\nport: {{ .inputs.Port }}",
+      ),
+    ].join("\n\n")
+    await withSession(runbook, (s) =>
+      Effect.gen(function* () {
+        const target = { session: s.session, block: blockId("gen") }
+        expect((yield* s.view("gen")).labels?.again).toBe("Update")
+        yield* s.run("gen")
+        expect((yield* nextFilesOf(s, "gen", () => true)).files).toEqual([])
+        yield* s.enter("app", { Name: "core", Port: 9090 })
+        const next = yield* nextFilesOf(s, "gen", (got) => got.files.length > 0)
+        expect(next.files.map(({ path: file, change }) => [file, change])).toEqual([
+          ["config/core.yaml", "created"],
+          ["config/edge.yaml", "deleted"],
+        ])
+        expect(yield* s.fs.exists(`${generatedOf(s)}/config/core.yaml`)).toBe(false)
+        const answer = yield* s.client.RunBlock({ ...target, nextFilesVersion: next.version })
+        expect(answer._tag).toBe("Started")
+        yield* s.client.WaitForBlock({ ...target, timeoutMillis: 10_000 })
+        expect([
+          yield* s.fs.readFile(`${generatedOf(s)}/config/core.yaml`),
+          yield* s.fs.exists(`${generatedOf(s)}/config/edge.yaml`),
+        ]).toEqual(["name: core\nport: 9090\n", false])
+      }),
+    )
   })
 })
 
