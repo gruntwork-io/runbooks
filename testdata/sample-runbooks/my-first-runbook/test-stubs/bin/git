@@ -1,0 +1,11 @@
+#!/bin/sh
+# A stand-in for git: answers the version check-git-version reads, so its
+# success and its failure each run on any host.
+set -eu
+case "${1:-}" in
+  --version) echo "git version 9.9.9" ;;
+  *)
+    echo "git stub: no answer for: git $*" >&2
+    exit 1
+    ;;
+esac
