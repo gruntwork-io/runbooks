@@ -118,7 +118,8 @@ describe("invisible format characters in source", () => {
 
   it("are in no tracked text file: write each as an escape, such as \\u200b", () => {
     const files = trackedText(REPO)
-    expect(files.length).toBeGreaterThan(2000)
+    // The whole repo, not one folder of it: packages/, the largest, holds under 700.
+    expect(files.length).toBeGreaterThan(1000)
     expect(invisibleInFiles(files)).toEqual([])
   })
 })
