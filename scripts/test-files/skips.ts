@@ -161,18 +161,26 @@ export function repositorySkips(
   })
 }
 
-/** A step a report says was skipped, though no step of its test file says so. */
-export interface UnwrittenSkip {
-  readonly test: string
-  readonly block: string
-  readonly message: string | undefined
-}
+/**
+ * A step a report says was skipped, though no step of its test file says
+ * so: a block a test never runs, which the runner expected to skip, or a
+ * form the run left as it is, with the runner's message saying why.
+ */
+export type UnwrittenSkip =
+  | { readonly kind: "neverRuns"; readonly test: string; readonly block: string }
+  | {
+      readonly kind: "leftAsItIs"
+      readonly test: string
+      readonly block: string
+      readonly message: string | undefined
+    }
 
 /**
  * The steps of `tests`, a report's test cases of the test file `testFile`,
- * that were skipped in a test with no steps. There the runner expects each
- * block to succeed but an external block, which it skips, and it skips a
- * form the test's inputs don't name when the form needs input. (A sign-in
+ * that were skipped in a test with no steps, `steps: []` too. There the
+ * runner expects each block to succeed but an external block, which it
+ * expects to skip, and it skips a form the test's inputs don't name when
+ * the form needs input. (A sign-in
  * block there that finds no login is skipped too, and fails the test, as
  * it was expected to succeed.) In a test with steps, a step is skipped
  * only as written, which `writtenSkips` checks, or as a sign-in block that
@@ -190,13 +198,23 @@ export function unwrittenSkips(
     .flatMap((test) =>
       test.steps
         .filter((step) => step.actual === "skip")
-        .map((step) => ({ test: test.name, block: step.block, message: step.message })),
+        .map((step): UnwrittenSkip =>
+          step.expected === "skip"
+            ? { kind: "neverRuns", test: test.name, block: step.block }
+            : { kind: "leftAsItIs", test: test.name, block: step.block, message: step.message },
+        ),
     )
 }
 
 /** What an unwritten skip says to the author, and what to change. */
 export function unwrittenSkipMessage(skip: UnwrittenSkip): string {
-  return `test "${skip.test}" has no steps, and its run skipped "${skip.block}"${
-    skip.message === undefined ? "" : ` (${skip.message})`
-  }: give the block its values in the test's inputs, or list the test's steps.`
+  const skipped = `test "${skip.test}" has no steps, and its run skipped "${skip.block}"`
+  switch (skip.kind) {
+    case "neverRuns":
+      return `${skipped}, which a test never runs: list the test's steps, with one that expects it ready, which checks that it would run, or, where it waits, blocked.`
+    case "leftAsItIs":
+      return `${skipped}${
+        skip.message === undefined ? "" : ` (${skip.message})`
+      }: give the block its values in the test's inputs, or list the test's steps.`
+  }
 }
