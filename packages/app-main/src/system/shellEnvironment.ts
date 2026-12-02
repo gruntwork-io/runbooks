@@ -76,12 +76,20 @@ export interface ShellBounds {
 }
 
 /**
+ * How long after killing a shell's group it is killed again. A process the
+ * shell was forking as the signal came can miss it (seen on macOS), and
+ * stay in the group, which the group's signal then finds.
+ */
+const SECOND_KILL_MS = 100
+
+/**
  * Kills the login shell and what its profile started: the shell runs
  * `detached`, so it leads a process group of its own, and the negative
  * pid signals the whole group, as platform-node's ChildProcessSpawner
  * kills a script's (`killGroup`). SIGKILL, because `-i` makes bash and
- * zsh ignore SIGTERM. Where the group can't be signalled, the shell alone,
- * as there.
+ * zsh ignore SIGTERM. The group again SECOND_KILL_MS later, for a process
+ * the shell was forking as the first came. Where the group can't be
+ * signalled, the shell alone, as there.
  */
 function killShellGroup(pid: number | undefined, shell?: Pick<ChildProcess, "kill">): void {
   // spawnSync gives 0 for a shell it couldn't start, and -0 would be main's own group.
@@ -96,7 +104,15 @@ function killShellGroup(pid: number | undefined, shell?: Pick<ChildProcess, "kil
     } catch {
       /* already exited: nothing to do */
     }
+    return
   }
+  setTimeout(() => {
+    try {
+      process.kill(-pid, "SIGKILL")
+    } catch {
+      /* the group has gone: nothing to do */
+    }
+  }, SECOND_KILL_MS).unref()
 }
 
 /**

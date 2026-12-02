@@ -222,6 +222,26 @@ const CAP_MARGIN_MS = 2_000
 /** Lines that print `bytes` bytes, as a profile that prints without end does. */
 const loud = (bytes: number): string => `head -c ${bytes} /dev/zero | tr '\\0' x`
 
+/**
+ * A profile that prints past a cap of 1000 bytes and then waits on its
+ * child: `wait`, a builtin, forks nothing, so the cap's kill can't meet a
+ * fork. (A fork as the kill comes is `forksAsKilled`'s test.)
+ */
+const loudThenWaits = (): string[] => [...hangsOpen(), loud(5_000), "wait"]
+
+/**
+ * A profile that forks as the cap's kill comes: up to 200 times, a child
+ * in the background, then 100 bytes, so it is forking still when it has
+ * printed past a cap of 1000 bytes, and main kills it.
+ */
+const forksAsKilled = (): string[] => [
+  `echo "$$" > '${startedFile}'`,
+  "trap '' TERM",
+  "i=0",
+  `while [ $i -lt 200 ]; do sleep ${HANG_S} & printf '%0100d' 0; i=$((i+1)); done`,
+  "wait",
+]
+
 /** A stand-in for the user's $SHELL: runs `rcLines`, as an rc file would, then the capture script ("$2", after -ilc). */
 function fakeShell(rcLines: string[]): string {
   const shell = nodePath.join(tmpDir, "fake-shell")
@@ -284,7 +304,7 @@ describe.skipIf(process.platform === "win32")("populateShellEnv", () => {
 
   it("kills a login shell that prints more than its cap, and says what the cap is", async () => {
     const logged: string[] = []
-    const shell = fakeShell([...hangsOpen(), loud(5_000), `sleep ${HANG_S}`])
+    const shell = fakeShell(loudThenWaits())
     const env = { PATH: "/usr/bin:/bin", SHELL: shell }
     populateShellEnv({
       platform: "linux",
@@ -354,7 +374,7 @@ describe.skipIf(process.platform === "win32")("readLoginShellPath", () => {
   )
 
   it("rejects once the shell prints more than its cap, saying what the cap is, and kills it", async () => {
-    const shell = fakeShell([...hangsOpen(), loud(5_000), `sleep ${HANG_S}`])
+    const shell = fakeShell(loudThenWaits())
     const error = await rejection(
       readLoginShellPath({
         platform: "linux",
@@ -369,6 +389,26 @@ describe.skipIf(process.platform === "win32")("readLoginShellPath", () => {
     )
     await until(stuckGroupGone)
   }, 20_000)
+
+  it("leaves nothing of the shell's group once it stops a read, though the shell forks as the kill comes", async () => {
+    const shell = fakeShell(forksAsKilled())
+    // A fork as the kill comes misses it most times on macOS, not each
+    // time: three reads.
+    for (let read = 1; read <= 3; read++) {
+      const error = await rejection(
+        readLoginShellPath({
+          platform: "linux",
+          env: { SHELL: shell },
+          timeoutMs: 20_000,
+          outputCapBytes: 1_000,
+        }),
+      )
+      expect(error.message).toBe(
+        `${shell} printed more than 1000 bytes, the most a read of PATH takes.`,
+      )
+      await until(stuckGroupGone)
+    }
+  }, 60_000)
 
   it("rejects, saying why, when SHELL isn't set or the shell prints no env, and on Windows", async () => {
     expect((await rejection(readLoginShellPath({ platform: "linux", env: {} }))).message).toBe(
