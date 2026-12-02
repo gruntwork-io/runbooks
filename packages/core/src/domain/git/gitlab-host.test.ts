@@ -81,6 +81,48 @@ describe("tryNormalizeGitLabBaseUrl", () => {
   })
 })
 
+/**
+ * Text the URL parser reads as a host other than the one written. A token
+ * sent to the parsed host would go somewhere the person never named.
+ */
+const REWRITTEN = [
+  // A backslash is a slash to the parser: the host is evil.example.
+  ["a backslash before a user", "https://evil.example\\@gitlab.example.com"],
+  // The parser drops a tab or newline, joining the two names.
+  ["a newline between two hosts", "evil.example\ngitlab.example.com"],
+  ["a tab in a host", "gitlab.example.com\t.example"],
+  // A number is an IPv4 address: 127.0.0.1.
+  ["a host that is a number", "2130706433"],
+  ["a host in hex", "0x7f.1"],
+  ["a percent-escape", "gitlab.example.com%2eexample"],
+] as const
+
+/** Hosts over DNS's limits: a label of 64 characters, and a name of 257. */
+const OVER_DNS_LIMITS = [
+  ["a label of 64 characters", `${"a".repeat(64)}.example.com`],
+  ["a name of 257 characters", `${"a.".repeat(125)}example`],
+] as const
+
+describe("tryNormalizeGitLabBaseUrl and what the URL parser rewrites", () => {
+  it.each(REWRITTEN)("refuses %s", (_, input) => {
+    expect(tryNormalizeGitLabBaseUrl(input)).toBeUndefined()
+  })
+
+  it.each(OVER_DNS_LIMITS)("refuses %s", (_, input) => {
+    expect(tryNormalizeGitLabBaseUrl(input)).toBeUndefined()
+  })
+
+  it("keeps a default port's host, and an upper-case scheme and host", () => {
+    expect(tryNormalizeGitLabBaseUrl("https://gitlab.example.com:443/x")).toBe(
+      "https://gitlab.example.com",
+    )
+    expect(tryNormalizeGitLabBaseUrl("http://gitlab.internal:80")).toBe("http://gitlab.internal")
+    expect(tryNormalizeGitLabBaseUrl("HTTPS://GitLab.Example.COM/")).toBe(
+      "https://gitlab.example.com",
+    )
+  })
+})
+
 describe("gitlabApiBase", () => {
   it("appends /api/v4 and tolerates a trailing slash", () => {
     expect(gitlabApiBase("https://gitlab.com")).toBe("https://gitlab.com/api/v4")

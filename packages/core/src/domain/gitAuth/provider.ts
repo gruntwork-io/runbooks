@@ -53,6 +53,7 @@ import {
   resolveOAuthClientId,
 } from "../github/auth.ts"
 import { GITLAB_TOKEN_ENV_VARS, mayAutoSendEnvToken, envTokenHost } from "../gitlab/auth.ts"
+import { redactSecrets } from "../vcs/redact.ts"
 import {
   CLI_SOURCE,
   cutHost,
@@ -328,6 +329,37 @@ const providerTarget = (provider: GitProvider): Target => ({
 })
 
 const hostTarget = (host: string): Target => ({ id: host, name: shownHost(host) })
+
+/**
+ * The host the person typed at the host level, normalized as a `host` pin
+ * is, or why it is no host to send their token to: it must be no token
+ * (`redactSecrets` leaves it as it is), have a dot in its name unless it
+ * is localhost or an IPv6 literal, and be reached over https. A pasted
+ * token, as a GitLab `glpat-` one without a `_`, is otherwise a host
+ * name. No reason quotes the text.
+ */
+const typedHostOf = (
+  provider: GitProvider,
+  text: string,
+): { readonly host: string } | { readonly refused: string } => {
+  if (redactSecrets(text) !== text)
+    return {
+      refused: `That looks like a token, ${NOT_A_HOST[provider]}. Paste a token under Personal Access Token.`,
+    }
+  const host = normalizeHost(provider, text)
+  if (host === undefined) return { refused: `That is ${NOT_A_HOST[provider]}.` }
+  const { hostname } = new URL(provider === "github" ? `https://${host}` : host)
+  if (!hostname.includes(".") && hostname !== "localhost" && !hostname.startsWith("["))
+    return {
+      refused: `That is ${NOT_A_HOST[provider]}: a host typed here has a dot in its name, or is localhost.`,
+    }
+  if (host.startsWith("http://"))
+    return {
+      refused:
+        "Runbooks sends a typed host's token only over https://. The runbook's author can set an http:// instance in the runbook.",
+    }
+  return { host }
+}
 
 /**
  * The provider as `config` asks for it: the offered providers, the scopes
@@ -838,7 +870,7 @@ export const makeGitProvider =
       /**
        * The targets at `level`: the providers offered, or the hosts it
        * knows under one. With `typed`, the one host it names, normalized
-       * and refused as a `host` pin is, and refused over http:// too: a
+       * and refused as a `host` pin is, and as `typedHostOf` says: a
        * token the person types goes to a host they typed only over https.
        * An author reaches an http:// GitLab instance by pinning it with
        * `instanceUrl`. A GitHub host is always reached over https. The host
@@ -864,13 +896,9 @@ export const makeGitProvider =
           if (Option.isSome(typed)) {
             if (pinnedHost !== undefined)
               return yield* invalid("The block pins its host, so no other can be typed.")
-            const host = normalizeHost(provider, typed.value)
-            if (host === undefined) return yield* invalid(`That is ${NOT_A_HOST[provider]}.`)
-            if (host.startsWith("http://"))
-              return yield* invalid(
-                "Runbooks sends a typed host's token only over https://. A runbook reaches an http:// instance by pinning it with instanceUrl.",
-              )
-            return [hostTarget(host)]
+            const named = typedHostOf(provider, typed.value)
+            if ("refused" in named) return yield* invalid(named.refused)
+            return [hostTarget(named.host)]
           }
           if (pinnedHost !== undefined && offered.length === 1) return [hostTarget(pinnedHost)]
           const bindings = githubEnvBindings(environment)

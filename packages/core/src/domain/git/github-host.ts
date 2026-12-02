@@ -19,7 +19,7 @@
  * GitHub is always reached over https. An `http://` instance URL is accepted
  * as input but only its host is kept, so a token is never sent in plaintext.
  */
-import { isDnsHost } from "./host-shape.ts"
+import { hostAsWritten, isDnsHost } from "./host-shape.ts"
 
 /** The default GitHub host when no enterprise host is specified. */
 export const DEFAULT_GITHUB_HOST = "github.com"
@@ -39,8 +39,8 @@ export type GitHubHostKind = "dotcom" | "ghe-cloud" | "ghes"
  * to its web host (`api.github.com` → `github.com`,
  * `api.acme.ghe.com` → `acme.ghe.com`); GHES serves its API under `/api/v3`
  * on the web host, so that case needs no mapping. Returns undefined for empty
- * or unparseable input, a non-http(s) scheme, or embedded credentials — never
- * github.com.
+ * or unparseable input, a non-http(s) scheme, embedded credentials, or a host
+ * the URL parser rewrites (`hostAsWritten`) — never github.com.
  */
 export function tryNormalizeGitHubHost(input?: string | null): string | undefined {
   const raw = (input ?? "").trim()
@@ -50,6 +50,7 @@ export function tryNormalizeGitHubHost(input?: string | null): string | undefine
   try {
     const u = new URL(hasScheme ? raw : `https://${raw}`)
     if (u.username || u.password) return undefined
+    if (!hostAsWritten(raw, u)) return undefined
     const host = u.host.toLowerCase()
     if (!isDnsHost(host)) return undefined
     if (host === "api.github.com") return DEFAULT_GITHUB_HOST

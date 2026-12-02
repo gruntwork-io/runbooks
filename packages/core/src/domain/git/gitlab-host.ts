@@ -11,7 +11,7 @@
  * host it is bound to — the host selects which instance's API/glab-config to
  * talk to.
  */
-import { isDnsOrIpv6Host } from "./host-shape.ts"
+import { hostAsWritten, isDnsOrIpv6Host } from "./host-shape.ts"
 import { gitRemoteWebHost } from "./remote-url.ts"
 
 /** The default GitLab instance when no self-hosted instance is specified. */
@@ -22,7 +22,8 @@ export const DEFAULT_GITLAB_BASE_URL = "https://gitlab.com"
  * origin like `https://gitlab.example.com`. Tolerates a missing scheme
  * (`gitlab.example.com` → `https://gitlab.example.com`), trailing slashes, and
  * stray paths/queries. Undefined for empty or unparseable input, embedded
- * credentials, or a host that is no DNS name or IPv6 literal, never
+ * credentials, a host the URL parser rewrites (`hostAsWritten`), or a host
+ * that is no DNS name or IPv6 literal, never
  * gitlab.com: reading a typo as gitlab.com would send a corporate host's token
  * there. (No lenient variant is left; a caller that wants gitlab.com when
  * nothing names an instance says so with DEFAULT_GITLAB_BASE_URL.)
@@ -43,6 +44,7 @@ export function tryNormalizeGitLabBaseUrl(input?: string | null): string | undef
     if (u.protocol !== "http:" && u.protocol !== "https:") return undefined
     // `user@host` would show one host and bind another.
     if (u.username || u.password) return undefined
+    if (!hostAsWritten(raw, u)) return undefined
     const host = u.host.toLowerCase()
     // A self-hosted instance may be an IPv6 literal, as a remote's host may.
     if (!isDnsOrIpv6Host(host)) return undefined
