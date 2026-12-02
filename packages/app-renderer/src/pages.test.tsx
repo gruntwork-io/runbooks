@@ -510,4 +510,31 @@ describe("a runbook's pages", () => {
     act(() => live.set({ ...live.get(), blocks: new Map(asking) }))
     expect(position()).toBe("Part 1 of 3 · One")
   })
+
+  it("shows the page of a block whose agent's run asks about a folder already there, as its answer approves that run; the person's own question moves nothing", async () => {
+    const live = page()
+    const question = (origin: "person" | "agent") =>
+      new Map([
+        ...IDLE,
+        ["second", viewOf("second", { existingFolder: { path: "/work/s/infra", origin } })],
+      ])
+    const back = () =>
+      userEvent.setup().click(screen.getByRole("button", { name: "Previous part: One" }))
+    expect(
+      await scrolls(() => act(() => live.set({ ...live.get(), blocks: question("person") }))),
+    ).toEqual([])
+    expect(position()).toBe("Part 1 of 3 · One")
+    const asked = await scrolls(() =>
+      act(() => live.set({ ...live.get(), blocks: question("agent") })),
+    )
+    expect(position()).toBe("Part 2 of 3 · Part 2")
+    expect(asked).toEqual([["runbook-block-second", { behavior: "smooth", block: "center" }]])
+    // The same question again moves nothing; once it went, the agent's asked again does.
+    await back()
+    act(() => live.set({ ...live.get(), blocks: question("agent") }))
+    expect(position()).toBe("Part 1 of 3 · One")
+    act(() => live.set({ ...live.get(), blocks: IDLE }))
+    act(() => live.set({ ...live.get(), blocks: question("agent") }))
+    expect(position()).toBe("Part 2 of 3 · Part 2")
+  })
 })

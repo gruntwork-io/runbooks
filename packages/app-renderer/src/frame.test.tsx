@@ -32,7 +32,7 @@ afterAll(uninstall)
 const { buttonsFor, ViewsContext } = await import("./frame.tsx")
 const { buttonVariants } = await import("@runbooks/ui/button")
 const { Markdown } = await import("./markdown.tsx")
-const { act: inReact, cleanup, render, screen } = await import("@testing-library/react")
+const { act: inReact, cleanup, fireEvent, render, screen } = await import("@testing-library/react")
 const { userEvent } = await import("@testing-library/user-event")
 afterEach(cleanup)
 
@@ -1632,32 +1632,32 @@ describe("a task's default view", () => {
    * The window of one GitClone block that asks about /work/s/infra, for
    * `origin`, with each request it sends. `answer` is what the engine
    * answers each: by default, that it took it. `asked.again` has the block
-   * ask about `path` instead.
+   * ask about `path` instead, for `origin` if given.
    */
   const askingAbout = (
     origin: "person" | "agent",
     answer: (request: ViewRequest) => Effect.Effect<string | undefined> = () =>
       Effect.succeed(undefined),
   ) => {
-    const asking = (path: string) =>
+    const asking = (path: string, by: "person" | "agent") =>
       view(
         "clone",
         { _tag: "Done", outcome: "success" },
         {
           actions: ["run", "cancel", "reset"],
           labels: { run: "Clone", running: "Cloning", again: "Clone again" },
-          existingFolder: { path, origin },
+          existingFolder: { path, origin: by },
         },
       )
     const live = makeLiveStore()
-    const show = (path: string) =>
-      live.set({ blocks: new Map([[asking(path).block, asking(path)]]) })
-    show("/work/s/infra")
+    const show = (path: string, by: "person" | "agent") =>
+      live.set({ blocks: new Map([[asking(path, by).block, asking(path, by)]]) })
+    show("/work/s/infra", origin)
     const views: Following = { ...followingViews(), live }
     const asked = Object.assign([] as string[], {
-      again: (path: string) =>
+      again: (path: string, by: "person" | "agent" = origin) =>
         inReact(async () => {
-          show(path)
+          show(path, by)
         }),
     })
     render(
@@ -1720,7 +1720,7 @@ describe("a task's default view", () => {
       await userEvent.setup().click(screen.getByRole("button", { name }))
       cleanup()
       expect([...asked]).toEqual([
-        `clone ${JSON.stringify(request === undefined ? { _tag: "CancelBlock" } : { _tag: "RunBlock", existingFolder: request })}`,
+        `clone ${JSON.stringify(request === undefined ? { _tag: "CancelBlock", existingFolder: "/work/s/infra" } : { _tag: "RunBlock", existingFolder: request })}`,
       ])
     }
   })
@@ -1774,10 +1774,42 @@ describe("a task's default view", () => {
     await user.tab({ shift: true })
     expect(document.activeElement).toBe(remove)
     await user.keyboard("{Escape}")
-    expect([...asked]).toEqual(['clone {"_tag":"CancelBlock"}'])
+    expect([...asked]).toEqual(['clone {"_tag":"CancelBlock","existingFolder":"/work/s/infra"}'])
     cleanup()
     askingAbout("agent")
     expect(answers() as ReadonlyArray<Element | null>).not.toContain(document.activeElement)
+  })
+
+  it("has Escape press Cancel from each of its buttons, and keeps the key from going further", () => {
+    for (const at of [0, 1, 2] as const) {
+      const asked = askingAbout("person")
+      const pressed = answers()[at]
+      pressed.focus()
+      // fireEvent's false: the question took the key, and nothing past it acts on it.
+      expect(fireEvent.keyDown(pressed, { key: "Escape" })).toBe(false)
+      expect(fireEvent.keyDown(pressed, { key: "Enter" })).toBe(true)
+      cleanup()
+      expect([...asked]).toEqual(['clone {"_tag":"CancelBlock","existingFolder":"/work/s/infra"}'])
+    }
+  })
+
+  it("shows what the frame said of an answer the engine didn't take, below the block", async () => {
+    const again =
+      "It didn't run: the question you answered had changed or gone by then, so it asks again."
+    askingAbout("person", () => Effect.succeed(again))
+    await userEvent.setup().click(screen.getByRole("button", { name: "Use existing" }))
+    expect(document.querySelector(".block-said")?.textContent).toBe(again)
+  })
+
+  it("opens again for the same folder asked by another: an agent's run meeting the person's question", async () => {
+    const asked = askingAbout("person")
+    await userEvent.setup().click(screen.getByRole("button", { name: "Use existing" }))
+    expect(answers().map((answer) => answer.disabled)).toEqual([true, true, true])
+    await asked.again("/work/s/infra", "agent")
+    expect(answers().map((answer) => answer.disabled)).toEqual([false, false, false])
+    expect(screen.getByRole("region", { name: "A folder already there" }).textContent).toContain(
+      "An AI agent asks to run this block.",
+    )
   })
 
   it("says an agent asked for the run when its run met the folder, as the person's answer approves it", () => {
@@ -1785,7 +1817,7 @@ describe("a task's default view", () => {
     const question = screen.getByRole("region", { name: "A folder already there" })
     expect(Array.from(question.querySelectorAll("p"), (p) => p.textContent)).toEqual([
       "The folder is already there",
-      "An AI agent asks to run this block. Your answer approves its run, which runs on this machine with your credentials.",
+      "An AI agent asks to run this block. Delete & Clone or Use existing approves its run, which runs on this machine with your credentials. Cancel denies it.",
       "/work/s/infra is already there. Delete & Clone deletes it, and any changes made to its files are lost. Use existing keeps it as it is, as the run's result. Cancel leaves the folder and the block as they are.",
     ])
   })
