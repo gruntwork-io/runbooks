@@ -138,6 +138,10 @@ const NOT_DRIVEN: Readonly<Record<string, NotDriven>> = {
     spec: "git-pull-request.spec.ts",
     opens: ["end-to-end"],
     how: "with a real git and a stand-in for GitHub's API",
+    unopened: {
+      "gitlab-merge-request":
+        "Its GitLabAuth signs in with a fake GITLAB_TOKEN, which the app would check with gitlab.com, and git-pull-request.spec.ts stands in for GitHub's API only: blocks/git-pull-request/cli.test.ts runs it through `runbooks test`, which takes the token at face value. MCP checks the token as the app does, so baseline/step3.ts keeps it from MCP (NOT_OVER_MCP).",
+    },
   },
   iframe: {
     spec: "iframe.spec.ts",

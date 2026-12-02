@@ -1,0 +1,42 @@
+# GitLabMergeRequest
+
+`runbooks test` runs this runbook with a real git and no network. It checks that the merge request would run, and never runs it, as it pushes.
+
+`origin` makes a repository with one commit in the working folder. It has git read `https://gitlab.com/acme/infra.git` as that folder, so a block that names `origin` in `envFrom` clones the folder when it clones the URL.
+
+<Command
+  id="origin"
+  title="Make the repository's origin"
+  command={`set -e
+git init -q -b main origin-src
+echo root > origin-src/main.tf
+git -C origin-src add .
+git -C origin-src -c user.name=Runbooks -c user.email=runbooks@example.com -c commit.gpgsign=false commit -qm "First commit"
+git clone -q --bare origin-src "$PWD/origin.git"
+echo "GIT_CONFIG_COUNT=1" >> "$RUNBOOK_ENV"
+echo "GIT_CONFIG_KEY_0=url.file://$PWD/origin.git.insteadOf" >> "$RUNBOOK_ENV"
+echo "GIT_CONFIG_VALUE_0=https://gitlab.com/acme/infra.git" >> "$RUNBOOK_ENV"`}
+/>
+
+<GitClone
+  id="infra"
+  title="Clone the infrastructure repository"
+  prefilledUrl="https://gitlab.com/acme/infra.git"
+  envFrom={["origin"]}
+/>
+
+`gitlab` signs in to GitLab with the token it finds. `runbooks test` takes it at face value and sends it nowhere.
+
+<GitLabAuth id="gitlab" title="Sign in to GitLab" />
+
+`mr` opens a merge request from `infra`'s clone once `gitlab` has signed in. Its form names the title MRTitle, GitLab's word, which the test enters.
+
+<GitLabMergeRequest
+  id="mr"
+  title="Open a merge request"
+  description="Push the clone's branch and open a merge request for it."
+  repository="infra"
+  gitAuthId="gitlab"
+  prefilledPullRequestDescription="## Summary\n- Adds the VPC module"
+  prefilledBranchName="add-vpc"
+/>
