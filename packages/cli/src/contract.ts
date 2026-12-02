@@ -285,6 +285,7 @@ export const ExpectedStatus = Schema.Literals([
   "fail",
   "warn",
   "blocked",
+  "ready",
   "skip",
   "hidden",
   "config_error",
@@ -303,7 +304,7 @@ export const AssertionReport = Schema.Struct({
 export const StepReport = Schema.Struct({
   block: Schema.String,
   expected: ExpectedStatus,
-  /** What the block did: success, fail, warn, blocked, skip, hidden, config_error. */
+  /** What the block did: success, fail, warn, blocked, ready, skip, hidden, config_error. */
   actual: Schema.String,
   passed: Schema.Boolean,
   exitCode: Schema.optionalKey(Schema.Int),

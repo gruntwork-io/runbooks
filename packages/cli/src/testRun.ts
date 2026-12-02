@@ -322,6 +322,18 @@ function endedAs(view: BlockView, errors: ReadonlyArray<string>): Ended {
 }
 
 /**
+ * An external block's step, which reads the block and never runs it:
+ * `ready` when the engine would start a run of it now, as its view offers
+ * `run`. It does once the session is trusted, every block it waits for has
+ * finished (`dependsOn`, `envFrom`, a sign-in it names, a repository, the
+ * outputs it reads), each value it reads is filled, its own form is, and
+ * it shows. Otherwise what its status says keeps it from starting.
+ */
+function readiness(view: BlockView, errors: ReadonlyArray<string>): Ended {
+  return view.actions.includes("run") ? { actual: "ready", view } : endedAs(view, errors)
+}
+
+/**
  * Each input a test case set that its field holds invalid, by its form:
  * "The test's input cfg.tags is invalid: Expected a list."
  */
@@ -498,9 +510,13 @@ const runBlock = (
       return signedIn(endedAs(view, errors))
     }
     if (expect === "skip") return { actual: "skip" } satisfies Ended
-    // An external block never runs: its step, which expects blocked, reads it.
-    if (target?.kind === "display" || target?.kind === "external" || node?.class === "display")
+    if (target?.kind === "display" || node?.class === "display")
       return endedAs(yield* s.client.GetBlock({ session: s.session, block }), errors)
+    // An external block never runs: its step, which expects blocked or ready, reads it.
+    if (target?.kind === "external") {
+      const shows = node?.class === "task" ? yield* showing(s, node, block, expect) : undefined
+      return shows ?? readiness(yield* s.client.GetBlock({ session: s.session, block }), errors)
+    }
     if (step.set_outputs !== undefined) {
       const fieldOf = fieldOfOutput(s.registry, node)
       const given = Object.entries(step.set_outputs)

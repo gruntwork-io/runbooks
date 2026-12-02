@@ -176,7 +176,7 @@ A command line that is refused still gets its report when it asked for JSON, wit
 | Field | What it holds |
 |-------|---------------|
 | `block` | The block's id. |
-| `expected` | What the step expects of the block: `success`, `fail`, `warn`, `blocked`, `skip`, `hidden` or `config_error`. |
+| `expected` | What the step expects of the block: `success`, `fail`, `warn`, `blocked`, `ready`, `skip`, `hidden` or `config_error`. |
 | `actual` | What the block did: one of the `expected` values, or `idle` (it didn't run), `running` (it was still running), `cancelled`, `timeout`, `shown` (a step expected `hidden`, and the block shows), or `missing` (the runbook has no block with that id). |
 | `passed` | Whether the block did what the step expects. The step's assertions run only when it did. |
 | `exitCode` | The script's exit code, when the block ran one. |

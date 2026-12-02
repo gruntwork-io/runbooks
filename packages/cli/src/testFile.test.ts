@@ -12,7 +12,6 @@ import {
   boundTestFile,
   expandEnvValue,
   FuzzConfig,
-  KIND_RULES,
   kindOf,
   MAX_TEST_FILE_BYTES,
   parseTestFile,
@@ -157,10 +156,6 @@ describe("a block's kind", () => {
       Apply: "external",
     })
   })
-
-  it("lets an external block only skip, or be blocked: a test never runs it", () => {
-    expect(KIND_RULES.external).toEqual({ expects: ["skip", "blocked"], keys: [] })
-  })
 })
 
 describe("the blocks a test names", () => {
@@ -214,14 +209,30 @@ describe("runbook_test.yml", () => {
     expect(message).toContain("tests[0].assertions[0].contain: there is no key contain here.")
   })
 
-  it("lets an external block's step only skip or expect it blocked, and say so", () => {
+  it("lets an external block's step only skip, expect it blocked or expect it ready, and say so", () => {
     expect(decode(withSteps("- block: publish\n  expect: skip")).message).toBeUndefined()
     expect(decode(withSteps("- block: publish\n  expect: blocked")).message).toBeUndefined()
+    expect(decode(withSteps("- block: publish\n  expect: ready")).message).toBeUndefined()
     expect(decode(withSteps("- block: publish\n  expect: success")).message).toBe(
-      'runbook_test.yml:6:9: tests[0].steps[0].expect: <Publish> "publish" declares push, so a test never runs it: say expect: skip, or expect: blocked',
+      'runbook_test.yml:6:9: tests[0].steps[0].expect: <Publish> "publish" declares push, so a test never runs it: say expect: ready, expect: blocked, or expect: skip',
     )
     expect(decode(withSteps("- block: apply")).message).toBe(
-      'runbook_test.yml:5:9: tests[0].steps[0]: <Apply> "apply" uses the plugin tofu to update, so a test never runs it: say expect: skip, or expect: blocked',
+      'runbook_test.yml:5:9: tests[0].steps[0]: <Apply> "apply" uses the plugin tofu to update, so a test never runs it: say expect: ready, expect: blocked, or expect: skip',
+    )
+  })
+
+  it("refuses expect: ready on a block a test runs, or that has no run, at its line", () => {
+    expect(decode(withSteps("- block: build-it\n  expect: ready")).message).toBe(
+      'runbook_test.yml:6:9: tests[0].steps[0].expect: <Run> "build-it" cannot be expected to be ready. Expected one of "success", "fail", "warn", "blocked", "skip", "hidden", "config_error"',
+    )
+    expect(decode(withSteps("- block: config\n  expect: ready")).message).toContain(
+      '<Form> "config" cannot be expected to be ready',
+    )
+    expect(decode(withSteps("- block: git\n  expect: ready")).message).toContain(
+      '<GitLogin> "git" cannot be expected to be ready',
+    )
+    expect(decode(withSteps("- block: intro\n  expect: ready")).message).toContain(
+      '<Note> "intro" cannot be expected to be ready',
     )
   })
 
