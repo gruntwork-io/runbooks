@@ -101,6 +101,22 @@ const FINISHING = "/rb/finishing.mdx"
 /** A runbook whose one block is a form with a field only its view sets (`Field.setBy`). */
 const ASKING = "/rb/asking.mdx"
 
+/** A form with a field only the person sets (`Field.setBy`), whose default reads another field. */
+const PERSONS = "/rb/persons.mdx"
+const PERSONS_TEXT = [
+  '<Form id="pick">',
+  "```yaml",
+  "- name: project",
+  "  type: string",
+  "  default: acme",
+  "- name: checkout",
+  "  type: string",
+  "  setBy: person",
+  '  default: "/home/{{ .project }}"',
+  "```",
+  "</Form>",
+].join("\n")
+
 /** A form whose defaults read its other fields, a sensitive one too, and whose dropdown's options are an output. */
 const LINKED = "/rb/linked.mdx"
 const LINKED_TEXT = [
@@ -192,6 +208,7 @@ const served = (settings: SettingsChange) =>
         [RUNBOOK]: RUNBOOK_TEXT,
         [FINISHING]: '<Wrap id="done" />',
         [ASKING]: '<Ask id="where" question="Region?" answers={["region"]} />',
+        [PERSONS]: PERSONS_TEXT,
         [LINKED]: LINKED_TEXT,
         [AGAIN]: AGAIN_TEXT,
         [SIGNIN]: '<GitLogin id="git" />',
@@ -445,6 +462,41 @@ describe("the MCP tools", () => {
         expect.objectContaining({ name: "region", readOnly: "view" }),
       ])
       expect(block.structured?.result.fields[0]).not.toHaveProperty("value")
+    })
+  })
+
+  it("rejects an agent's value and its parts for a field only the person sets, and enters neither", async () => {
+    await withTools(AGENTS, async ({ mcp, person }) => {
+      const session = await person((client) => openTrusted(client, PERSONS))
+      const set = await call(mcp, "set_inputs", {
+        session,
+        block: "pick",
+        values: { checkout: "/tmp/elsewhere" },
+      })
+      const parts = await call(mcp, "set_inputs", {
+        session,
+        block: "pick",
+        values: {},
+        parts: { checkout: [{ key: "inputs.project", value: "elsewhere" }] },
+      })
+      const refused = {
+        checkout: '"checkout" is set by the person, in the window, not by an agent.',
+      }
+      expect(set.structured?.result.rejected).toEqual(refused)
+      expect(parts.structured?.result.rejected).toEqual(refused)
+      const block = await call(mcp, "get_block", { session, block: "pick" })
+      const checkout = block.structured?.result.fields.find(
+        (field: Record<string, unknown>) => field["name"] === "checkout",
+      )
+      expect(checkout).toMatchObject({
+        setBy: "person",
+        resolvedValue: { _tag: "Shown", value: "/home/acme" },
+      })
+      expect(checkout?.parts?.[0]?.value[1]).toMatchObject({
+        _tag: "Part",
+        key: "inputs.project",
+        state: { _tag: "Ready", value: { _tag: "Shown", value: "acme" } },
+      })
     })
   })
 
