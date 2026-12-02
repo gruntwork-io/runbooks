@@ -34,6 +34,7 @@ import {
   type LinkLookup,
   linkedOptions,
   linkProblems,
+  namesRead,
   outputsReadBy,
   toBlockId,
   linesOf,
@@ -857,6 +858,42 @@ export const isReadable = (form: Form, sources: FormSources): boolean =>
     ({ error, waits, gives }) =>
       error === undefined && waits.length === 0 && gives._tag !== "Rendering",
   )
+
+/** The fields that wait for the boilerplate renderer (`isReadable`), by name, in the form's order. */
+export const renderingFieldsOf = (form: Form, sources: FormSources): ReadonlyArray<string> =>
+  check(form, sources).flatMap(({ field, gives }) =>
+    gives._tag === "Rendering" ? [field.name] : [],
+  )
+
+/**
+ * The fields of `form` a change to `names` makes it read again: `names`,
+ * and each field that reads one, directly or through another, by its
+ * linked default, a value typed with `{{ }}` in it, or its `showWhen`
+ * (`namesRead`), whichever it gives now.
+ */
+export function fieldsReading(form: Form, names: ReadonlySet<string>): ReadonlySet<string> {
+  const reads = form.map(
+    (entry) =>
+      [
+        entry.field.name,
+        [
+          ...(isLinkedDefault(entry.field) ? namesRead(entry.field.default!) : []),
+          ...(holdsOf(entry) === "typed" ? namesRead(reveal(entry.value!)) : []),
+          ...Object.keys(entry.field.showWhen ?? {}),
+        ],
+      ] as const,
+  )
+  const found = new Set(names)
+  for (let grew = true; grew;) {
+    grew = false
+    for (const [name, read] of reads)
+      if (!found.has(name) && read.some((to) => found.has(to))) {
+        found.add(name)
+        grew = true
+      }
+  }
+  return found
+}
 
 /**
  * Each block whose output the options of a field asked for wait on: the
