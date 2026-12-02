@@ -64,7 +64,7 @@ test.describe("AwsAuth in the window", () => {
 
     // kitchen-sink: AwsAuth block renders, and has no errors.
     await expect(keys.getByText("AWS Authentication (Optional)")).toBeVisible()
-    await expect(keys.getByLabel("Configuration errors")).toHaveCount(0)
+    await expect(keys.getByLabel("Configuration errors", { exact: true })).toHaveCount(0)
     await expect(keys.getByRole("alert")).toHaveCount(0)
 
     // long-paths.spec.ts: a long description wraps inside the block, which stays inside the runbook.

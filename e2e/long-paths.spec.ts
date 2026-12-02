@@ -221,8 +221,10 @@ test.describe("long paths", () => {
     await local.getByRole("button", { name: "Use This Repo", exact: true }).click()
     await expect(local).toHaveAttribute("data-status", "Done")
     await expect(local).toHaveAttribute("data-outcome", "success")
-    await expect(local.getByLabel("Log")).toContainText(`from ${REMOTE_URL}.`)
-    await expect(local.getByLabel("Outputs").locator("dd")).toHaveText([
+    await expect(local.getByLabel("Log output", { exact: true })).toContainText(
+      `from ${REMOTE_URL}.`,
+    )
+    await expect(local.getByLabel("Outputs", { exact: true }).locator("dd")).toHaveText([
       new RegExp(`/${SEGMENT}$`),
       OWNER,
       SEGMENT,

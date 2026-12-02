@@ -65,8 +65,8 @@ test.describe("A block's env in the window", () => {
     // print-title prints the title as it got it, and gives it back as its output.
     await check.click()
     await expect(print.locator(".block-status")).toHaveText("Done")
-    await expect(print.getByLabel("Log")).toContainText(`Title: ${TITLE}`)
-    const outputs = print.getByLabel("Outputs")
+    await expect(print.getByLabel("Log output", { exact: true })).toContainText(`Title: ${TITLE}`)
+    const outputs = print.getByLabel("Outputs", { exact: true })
     await expect(outputs.locator("dt")).toHaveText(["title"])
     await expect(outputs.locator("dd")).toHaveText([TITLE])
 

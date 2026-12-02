@@ -33,7 +33,7 @@ test.describe("DirPicker in the window", () => {
     await trust(page)
 
     await expect(target.locator(".block-header")).toContainText("<DirPicker>")
-    await expect(target.getByLabel("Configuration errors")).toHaveCount(0)
+    await expect(target.getByLabel("Configuration errors", { exact: true })).toHaveCount(0)
     await expect(target.locator(".form-label")).toHaveText(["Path*"])
     await expect(target.getByTestId("field-path").locator(".form-description")).toHaveText(
       "The folder, relative to the runbook's folder, such as production/us-east-1.",
@@ -81,8 +81,8 @@ test.describe("DirPicker in the window", () => {
     await show.getByRole("button", { name: "Run" }).click()
     await expect(show).toHaveAttribute("data-status", "Done")
     await expect(show).toHaveAttribute("data-outcome", "success")
-    await expect(show.getByLabel("Outputs").locator("dt")).toHaveText(["seen"])
-    await expect(show.getByLabel("Outputs").locator("dd")).toHaveText([
+    await expect(show.getByLabel("Outputs", { exact: true }).locator("dt")).toHaveText(["seen"])
+    await expect(show.getByLabel("Outputs", { exact: true }).locator("dd")).toHaveText([
       "production/us-east-1/terragrunt.hcl",
     ])
 
@@ -106,7 +106,7 @@ test.describe("DirPicker in the window", () => {
   }) => {
     const { page } = await launch({ args: [testdata("misconfigured")] })
     const errorsOf = (id: string) =>
-      page.locator(`#runbook-block-${id}`).getByLabel("Configuration errors")
+      page.locator(`#runbook-block-${id}`).getByLabel("Configuration errors", { exact: true })
     await trust(page)
 
     await expect(errorsOf("no_root")).toContainText("set the root to pick a folder in")

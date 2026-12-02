@@ -34,19 +34,21 @@ test.describe("Check in the window", () => {
     await tools.getByRole("button", { name: "Check", exact: true }).click()
     await expect(tools).toHaveAttribute("data-status", "Done")
     await expect(tools).toHaveAttribute("data-outcome", "success")
-    await expect(tools.getByLabel("Log")).toHaveText(/^\[[\dTZ:-]+\] \[INFO\] +looking for bash\n$/)
-    await expect(tools.getByLabel("Outputs").locator("dt")).toHaveText(["shell"])
-    await expect(tools.getByLabel("Outputs").locator("dd")).toHaveText(["bash"])
+    await expect(tools.getByLabel("Log output", { exact: true })).toHaveText(
+      /^\[[\dTZ:-]+\] \[INFO\] +looking for bash\n$/,
+    )
+    await expect(tools.getByLabel("Outputs", { exact: true }).locator("dt")).toHaveText(["shell"])
+    await expect(tools.getByLabel("Outputs", { exact: true }).locator("dd")).toHaveText(["bash"])
 
     await disk.getByRole("button", { name: "Check", exact: true }).click()
     await expect(disk).toHaveAttribute("data-outcome", "warning")
     // Its warnMessage, in place of "Done, with warnings".
     await expect(disk.locator(".block-status")).toHaveText("Low on disk space")
     // The log_warn line, then why a warning still gives its outputs.
-    await expect(disk.getByLabel("Log")).toHaveText(
+    await expect(disk.getByLabel("Log output", { exact: true })).toHaveText(
       /^\[[\dTZ:-]+\] \[WARN\] +less than 5GB free\nThe script exited with code 2, a warning: its outputs are kept, and the blocks after it can run\.\n$/,
     )
-    await expect(disk.getByLabel("Outputs").locator("dd")).toHaveText(["4GB"])
+    await expect(disk.getByLabel("Outputs", { exact: true }).locator("dd")).toHaveText(["4GB"])
 
     await report.getByRole("button", { name: "Check", exact: true }).click()
     await expect(report).toHaveAttribute("data-status", "Done")

@@ -117,16 +117,16 @@ test.describe("Chapter in the window", () => {
       frameOf(page, "deploy").getByRole("region", { name: "Environment variables" }).locator("dd"),
     ).toHaveText(["hello-world", "/tmp/hello-world"])
     await run(page, "deploy")
-    await expect(frameOf(page, "deploy").getByLabel("Outputs").locator("dd")).toHaveText([
-      "/tmp/hello-world",
-    ])
+    await expect(
+      frameOf(page, "deploy").getByLabel("Outputs", { exact: true }).locator("dd"),
+    ).toHaveText(["/tmp/hello-world"])
     await bar.getByRole("button", { name: "Next chapter: Verify" }).click()
     // verify is a Check: its button says "Check" (`TaskBlock.labels`), not "Run".
     await expect(frameOf(page, "verify").getByRole("button", { name: "Run" })).toHaveCount(0)
     await run(page, "verify", "Check")
-    await expect(frameOf(page, "verify").getByLabel("Outputs").locator("dd")).toHaveText([
-      "up from /tmp/hello-world",
-    ])
+    await expect(
+      frameOf(page, "verify").getByLabel("Outputs", { exact: true }).locator("dd"),
+    ).toHaveText(["up from /tmp/hello-world"])
 
     // Contents goes to the chapter picked.
     await (await contents(page)).filter({ hasText: "Set up" }).click()
@@ -186,23 +186,25 @@ test.describe("Chapter in the window", () => {
     // An untitled chapter is named by its number.
     await expect(bar).toContainText("Chapter 1 of 4 · Chapter 1")
     await expect(frameOf(page, "untitled").locator(".block-header")).toContainText("<Chapter>")
-    await expect(frameOf(page, "untitled").getByLabel("Configuration errors")).toHaveText(
-      "Line 7: <Chapter> needs the `title` prop.",
-    )
+    await expect(
+      frameOf(page, "untitled").getByLabel("Configuration errors", { exact: true }),
+    ).toHaveText("Line 7: <Chapter> needs the `title` prop.")
     await expect(page.getByText("This chapter has no title.")).toBeVisible()
 
     await next.click()
     await expect(bar).toContainText("Chapter 2 of 4 · Chapter 2")
-    await expect(frameOf(page, "blank").getByLabel("Configuration errors")).toHaveText(
+    await expect(
+      frameOf(page, "blank").getByLabel("Configuration errors", { exact: true }),
+    ).toHaveText(
       'Line 13: the `title` prop of <Chapter>: it holds no text: name the chapter, such as title="Deploy"',
     )
     await expect(page.getByText("This chapter's title holds no text.")).toBeVisible()
 
     await next.click()
     await expect(bar).toContainText("Chapter 3 of 4 · Chapter 3")
-    await expect(frameOf(page, "numbered").getByLabel("Configuration errors")).toContainText(
-      "Line 19: the `title` prop of <Chapter>: Expected string",
-    )
+    await expect(
+      frameOf(page, "numbered").getByLabel("Configuration errors", { exact: true }),
+    ).toContainText("Line 19: the `title` prop of <Chapter>: Expected string")
     await expect(page.getByText("This chapter's title is a number, not text.")).toBeVisible()
 
     await next.click()
@@ -212,7 +214,9 @@ test.describe("Chapter in the window", () => {
     )
     await expect(frameOf(page, "still_runs")).toBeVisible()
     // A chapter inside another is an error, its content shown where it is.
-    await expect(frameOf(page, "nested").getByLabel("Configuration errors")).toHaveText(
+    await expect(
+      frameOf(page, "nested").getByLabel("Configuration errors", { exact: true }),
+    ).toHaveText(
       "Line 31: A <Chapter> must be at the top level of the runbook, not inside another block or chapter.",
     )
     await expect(page.getByText("A chapter inside another chapter.")).toBeVisible()

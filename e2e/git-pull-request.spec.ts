@@ -150,16 +150,19 @@ test.describe("GitPullRequest in the window", () => {
       await pr.getByRole("button", { name: "Create Pull Request", exact: true }).click()
       await expect(pr).toHaveAttribute("data-status", "Done")
       await expect(pr).toHaveAttribute("data-outcome", "success")
-      await expect(pr.getByLabel("Log")).toContainText(
+      await expect(pr.getByLabel("Log output", { exact: true })).toContainText(
         `Opening a pull request on ${github.host} for acme/infra, from add-vpc into main`,
       )
-      await expect(pr.getByLabel("Log")).toContainText(
+      await expect(pr.getByLabel("Log output", { exact: true })).toContainText(
         `Opened pull request #7: ${github.web}/acme/infra/pull/7`,
       )
       // The token is nowhere in the block, its log, form and outputs.
       await expect(pr).not.toContainText(TOKEN)
-      await expect(pr.getByLabel("Outputs").locator("dt")).toHaveText(["PR_ID", "PR_URL"])
-      await expect(pr.getByLabel("Outputs").locator("dd")).toHaveText([
+      await expect(pr.getByLabel("Outputs", { exact: true }).locator("dt")).toHaveText([
+        "PR_ID",
+        "PR_URL",
+      ])
+      await expect(pr.getByLabel("Outputs", { exact: true }).locator("dd")).toHaveText([
         "7",
         `${github.web}/acme/infra/pull/7`,
       ])
@@ -193,7 +196,7 @@ test.describe("GitPullRequest in the window", () => {
       await pr.getByRole("button", { name: "Create Pull Request", exact: true }).click()
       await expect(pr).toHaveAttribute("data-status", "Done")
       await expect(pr).toHaveAttribute("data-outcome", "warning")
-      await expect(pr.getByLabel("Log")).toContainText(
+      await expect(pr.getByLabel("Log output", { exact: true })).toContainText(
         "A pull request for add-vpc already exists. The commits were pushed to its branch, so they are part of it now.",
       )
       expect(git(origin, "show", "add-vpc:modules/vpc/variables.tf")).toBe('variable "cidr" {}')

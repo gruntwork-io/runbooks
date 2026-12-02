@@ -222,16 +222,18 @@ test.describe("Admonition in the window", () => {
     const { page } = await launch({ args: [testdata("misconfigured")] })
     const noType = page.locator("#runbook-block-no_type")
     await expect(noType.locator(".block-header")).toContainText("<Admonition>")
-    await expect(noType.getByLabel("Configuration errors")).toHaveText(
+    await expect(noType.getByLabel("Configuration errors", { exact: true })).toHaveText(
       "Line 6: <Admonition> needs the `type` prop.",
     )
     await expect(
-      page.locator("#runbook-block-unknown_type").getByLabel("Configuration errors"),
+      page
+        .locator("#runbook-block-unknown_type")
+        .getByLabel("Configuration errors", { exact: true }),
     ).toContainText(
       'the `type` prop of <Admonition>: Expected "note" | "info" | "warning" | "danger"',
     )
     await expect(
-      page.locator("#runbook-block-no_hide").getByLabel("Configuration errors"),
+      page.locator("#runbook-block-no_hide").getByLabel("Configuration errors", { exact: true }),
     ).toContainText("it names a hide, so it does nothing without allowPermanentHide={true}")
     await expect(noteOf(page, "fine")).toContainText("The runbook's other blocks still work.")
   })

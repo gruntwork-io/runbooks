@@ -174,7 +174,7 @@ test.describe("the sample runbooks in the window", () => {
     await expect(repo.getByRole("button", { name: "Run", exact: true })).toBeVisible()
     const ci = block(page, "ci-workflow-preview")
     await expect(ci.locator(".truncate")).toHaveText("ci.yml")
-    await expect(ci.getByLabel("File text")).toContainText(
+    await expect(ci.getByLabel("File text", { exact: true })).toContainText(
       "repository: gruntwork-io/infrastructure-live-root",
     )
 
@@ -256,12 +256,12 @@ test.describe("the sample runbooks in the window", () => {
     await expect(test2.getByRole("textbox", { name: "GitHub Repo Name" })).toHaveValue(
       "runbooks-infrastructure-live-example",
     )
-    await expect(block(page, "test3-template").getByLabel("File text")).toContainText(
-      "repoName: runbooks-infrastructure-live-example",
-    )
-    await expect(block(page, "test7-template").getByLabel("File text")).toContainText(
-      "Author: Developer",
-    )
+    await expect(
+      block(page, "test3-template").getByLabel("File text", { exact: true }),
+    ).toContainText("repoName: runbooks-infrastructure-live-example")
+    await expect(
+      block(page, "test7-template").getByLabel("File text", { exact: true }),
+    ).toContainText("Author: Developer")
 
     const test6 = block(page, "test6-command")
     await expect(test6.locator(".block-title")).toHaveText("Test embedded inputs")
@@ -272,7 +272,9 @@ test.describe("the sample runbooks in the window", () => {
     await test6.getByRole("button", { name: "Run", exact: true }).click()
     await expect(test6).toHaveAttribute("data-status", "Done")
     await expect(test6).toHaveAttribute("data-outcome", "success")
-    await expect(test6.getByLabel("Log")).toContainText("Project: my-awesome-project by Developer")
+    await expect(test6.getByLabel("Log output", { exact: true })).toContainText(
+      "Project: my-awesome-project by Developer",
+    )
   })
 
   test("demo3: Generate on test1 shows its template's files, with the form's values, in the Files panel", async ({
@@ -408,7 +410,7 @@ test.describe("the sample runbooks in the window", () => {
     await expect(checkGit).toHaveAttribute("data-status", "Done")
     await expect(checkGit).toHaveAttribute("data-outcome", "success")
     await expect(checkGit.locator(".block-status")).toHaveText("Git is installed!")
-    await expect(checkGit.getByLabel("Log")).toContainText("git version")
+    await expect(checkGit.getByLabel("Log output", { exact: true })).toContainText("git version")
   })
 
   test("my-first-runbook: Generate on project shows its README.md, with the form's values, and its .gitignore in the Files panel", async ({
@@ -469,7 +471,9 @@ test.describe("the sample runbooks in the window", () => {
     await expect(deploy).toHaveAttribute("data-status", "Done")
     await expect(deploy).toHaveAttribute("data-outcome", "success")
     await expect(deploy.locator(".block-status")).toHaveText("Service deployed successfully!")
-    await expect(deploy.getByLabel("Log")).toContainText("Deploying my-service to staging...")
+    await expect(deploy.getByLabel("Log output", { exact: true })).toContainText(
+      "Deploying my-service to staging...",
+    )
   })
 
   test("next-app: opens clean but for gitAuthId's warning, with its title, sections, blocks and each form's defaults", async ({
@@ -563,7 +567,9 @@ test.describe("the sample runbooks in the window", () => {
     await clone.getByRole("button", { name: "Clone", exact: true }).click()
     await expect(clone).toHaveAttribute("data-status", "Done")
     await expect(clone).toHaveAttribute("data-outcome", "success")
-    await expect(clone.getByLabel("Log")).toContainText("Clone complete: 1 file.")
+    await expect(clone.getByLabel("Log output", { exact: true })).toContainText(
+      "Clone complete: 1 file.",
+    )
 
     const card = block(page, "welcome-card")
     await card.getByRole("textbox", { name: "Title" }).fill("Hello Next.js")

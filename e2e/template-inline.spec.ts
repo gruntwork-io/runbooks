@@ -52,17 +52,19 @@ test.describe("TemplateInline in the window", () => {
     await trust(page)
 
     await expect(shown.locator(".truncate")).toHaveText("api.env")
-    await expect(shown.getByLabel("File text")).toContainText("SERVICE_NAME=api")
+    await expect(shown.getByLabel("File text", { exact: true })).toContainText("SERVICE_NAME=api")
     await expect(generated.locator(".truncate")).toHaveText("config/api.yaml")
-    await expect(generated.getByLabel("File text")).toContainText("public: true")
+    await expect(generated.getByLabel("File text", { exact: true })).toContainText("public: true")
 
     const service = page.locator("#runbook-block-service")
     await service.getByRole("textbox", { name: "Service Name" }).fill("web")
     await service.getByRole("button", { name: "Submit" }).click()
     await expect(shown.locator(".truncate")).toHaveText("web.env")
-    await expect(shown.getByLabel("File text")).toContainText("SERVICE_NAME=web")
+    await expect(shown.getByLabel("File text", { exact: true })).toContainText("SERVICE_NAME=web")
     await expect(generated.locator(".truncate")).toHaveText("config/web.yaml")
-    await expect(generated.getByLabel("File text")).not.toContainText("public: true")
+    await expect(generated.getByLabel("File text", { exact: true })).not.toContainText(
+      "public: true",
+    )
     expect(filesNamed(userDataDir, "web.yaml")).toEqual([])
     expect(filesNamed(userDataDir, "web.env")).toEqual([])
 
@@ -115,7 +117,7 @@ test.describe("TemplateInline in the window", () => {
       timeout: 15_000,
     })
     await expect(after.locator(".truncate")).toHaveText("after.txt")
-    await expect(after.getByLabel("File text")).toContainText("still renders")
+    await expect(after.getByLabel("File text", { exact: true })).toContainText("still renders")
     await expect(after).not.toContainText("took too long")
   })
 
@@ -139,7 +141,7 @@ test.describe("TemplateInline in the window", () => {
     })
     const generated = page.locator("#runbook-block-config")
     await expect(generated.locator(".truncate")).toHaveText("config/api.yaml")
-    await expect(generated.getByLabel("File text")).toContainText("name: api")
+    await expect(generated.getByLabel("File text", { exact: true })).toContainText("name: api")
     await expect(generated.locator(".block-instruction")).toHaveText(
       "Save the file above in your generated files folder, at the path its bar shows.",
     )
@@ -164,7 +166,7 @@ test.describe("TemplateInline in the window", () => {
     await expect(shown).toContainText(
       "Instruction mode renders this file only in a session you trusted before.",
     )
-    await expect(shown.getByLabel("File text")).toContainText(
+    await expect(shown.getByLabel("File text", { exact: true })).toContainText(
       "SERVICE_NAME={{ .inputs.ServiceName }}",
     )
     await expect(shown).not.toContainText("Trust this runbook")

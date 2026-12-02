@@ -53,9 +53,13 @@ test.describe("Command in the window", () => {
     await expect(setup).toHaveAttribute("data-status", "Done")
     await expect(setup).toHaveAttribute("data-outcome", "success")
     // A log_info line: its timestamp, its level, and what it says.
-    await expect(setup.getByLabel("Log")).toHaveText(/^\[[\dTZ:-]+\] \[INFO\] +setting up\n$/)
-    await expect(setup.getByLabel("Outputs").locator("dt")).toHaveText(["region"])
-    await expect(setup.getByLabel("Outputs").locator("dd")).toHaveText(["us-east-1"])
+    await expect(setup.getByLabel("Log output", { exact: true })).toHaveText(
+      /^\[[\dTZ:-]+\] \[INFO\] +setting up\n$/,
+    )
+    await expect(setup.getByLabel("Outputs", { exact: true }).locator("dt")).toHaveText(["region"])
+    await expect(setup.getByLabel("Outputs", { exact: true }).locator("dd")).toHaveText([
+      "us-east-1",
+    ])
     const made = fs
       .readdirSync(userDataDir, { recursive: true, encoding: "utf8" })
       .filter((file) => path.basename(file) === "made-by-setup.txt")
@@ -66,14 +70,16 @@ test.describe("Command in the window", () => {
     await consume.getByRole("button", { name: "Run" }).click()
     await expect(consume).toHaveAttribute("data-status", "Done")
     await expect(consume).toHaveAttribute("data-outcome", "success")
-    await expect(consume.getByLabel("Outputs").locator("dt")).toHaveText(["seen"])
-    await expect(consume.getByLabel("Outputs").locator("dd")).toHaveText(["eu-west-2/us-east-1"])
+    await expect(consume.getByLabel("Outputs", { exact: true }).locator("dt")).toHaveText(["seen"])
+    await expect(consume.getByLabel("Outputs", { exact: true }).locator("dd")).toHaveText([
+      "eu-west-2/us-east-1",
+    ])
 
     await fails.getByRole("button", { name: "Run" }).click()
     await expect(fails.locator(".block-status")).toHaveText(
       "Failed: The script exited with code 3.",
     )
-    await expect(fails.getByLabel("Outputs")).toHaveCount(0)
+    await expect(fails.getByLabel("Outputs", { exact: true })).toHaveCount(0)
     // A failed block can run again.
     await expect(fails.getByRole("button", { name: "Run" })).toBeVisible()
   })
@@ -153,7 +159,7 @@ test.describe("Command in the window", () => {
     await greet.getByRole("button", { name: "Run", exact: true }).click()
     await expect(greet).toHaveAttribute("data-status", "Done")
     await expect(greet).toHaveAttribute("data-outcome", "success")
-    await expect(greet.getByLabel("Log")).toContainText("Hello, Bob")
+    await expect(greet.getByLabel("Log output", { exact: true })).toContainText("Hello, Bob")
     await expect(envOf(later).locator("dd")).toHaveText(["Bob"])
 
     // The token was never shown: not in the env, not in the log.

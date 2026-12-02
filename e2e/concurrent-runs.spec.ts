@@ -98,7 +98,9 @@ test.describe("blocks running at once", () => {
 
     await producer.getByRole("button", { name: "Run", exact: true }).click()
     await expect(producer).toHaveAttribute("data-status", "Done")
-    await expect(producer.getByLabel("Outputs").locator("dd")).toHaveText(["run 1"])
+    await expect(producer.getByLabel("Outputs", { exact: true }).locator("dd")).toHaveText([
+      "run 1",
+    ])
     await expect(status(consumer)).toHaveText("Ready")
 
     await producer.getByRole("button", { name: "Run", exact: true }).click()
@@ -115,12 +117,14 @@ test.describe("blocks running at once", () => {
     await expect(status(producer)).toHaveText(
       "Cancelled. Blocks that read this one still use its earlier outputs, and the cancelled run may have changed things.",
     )
-    await expect(producer.getByLabel("Outputs").locator("dd")).toHaveText(["run 1"])
+    await expect(producer.getByLabel("Outputs", { exact: true }).locator("dd")).toHaveText([
+      "run 1",
+    ])
     await expect(status(consumer)).toHaveText("Ready")
 
     await consumer.getByRole("button", { name: "Run", exact: true }).click()
     await expect(consumer).toHaveAttribute("data-status", "Done")
-    await expect(consumer.getByLabel("Log")).toHaveText("read run 1\n")
+    await expect(consumer.getByLabel("Log output", { exact: true })).toHaveText("read run 1\n")
   })
 
   test("an exclusive block runs alone: it waits for a running block, which its Cancel there stops, and no other block starts while it runs", async ({

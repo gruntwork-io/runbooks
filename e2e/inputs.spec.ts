@@ -27,8 +27,12 @@ async function run(block: Locator) {
 
 /** The outputs a task block shows, by name, in the order shown. */
 async function expectOutputs(block: Locator, outputs: Readonly<Record<string, string>>) {
-  await expect(block.getByLabel("Outputs").locator("dt")).toHaveText(Object.keys(outputs))
-  await expect(block.getByLabel("Outputs").locator("dd")).toHaveText(Object.values(outputs))
+  await expect(block.getByLabel("Outputs", { exact: true }).locator("dt")).toHaveText(
+    Object.keys(outputs),
+  )
+  await expect(block.getByLabel("Outputs", { exact: true }).locator("dd")).toHaveText(
+    Object.values(outputs),
+  )
 }
 
 /**

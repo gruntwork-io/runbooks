@@ -247,7 +247,7 @@ test.describe("Agent access", () => {
       const greet = page.locator("#runbook-block-greet")
       await expect(greet).toHaveAttribute("data-status", "Done")
       await expect(greet).toHaveAttribute("data-outcome", "success")
-      await expect(greet.getByLabel("Log")).toContainText("hello e2e")
+      await expect(greet.getByLabel("Log output", { exact: true })).toContainText("hello e2e")
       await expect(request).toHaveCount(0)
       // The indicator says an agent is acting, with what it last did: the reads since don't change it.
       await expect(page.getByTestId("agent-indicator").locator("button").first()).toHaveText(
@@ -296,7 +296,9 @@ test.describe("Agent access", () => {
       const greet = await call("get_block", { session, block: "greet" })
       expect(greet.approval).toBeUndefined()
       expect(greet.status._tag).not.toBe("Done")
-      await expect(page.locator("#runbook-block-greet").getByLabel("Log")).toHaveCount(0)
+      await expect(
+        page.locator("#runbook-block-greet").getByLabel("Log output", { exact: true }),
+      ).toHaveCount(0)
     } finally {
       await mcp.close()
     }
