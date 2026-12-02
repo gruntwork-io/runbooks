@@ -400,6 +400,95 @@ jobs:
           GITHUB_TOKEN: ${{ github.token }}
         run: bun baseline/gate/fixtures.ts testdata/feature-demos/github-auth
 
+  # The baseline gate's other parts (baseline/gate/): the map of the old e2e
+  # specs, the fakes, and the toy block, which adds itself to the tree, runs
+  # in the typecheck, lint, `runbooks test`, `runbooks mcp` and the window,
+  # then takes itself out. The fixtures run in Runbook Tests, and the window's
+  # CSP check (e2e/window.spec.ts) in E2E Tests.
+  baseline-gate:
+    name: Baseline Gate
+    needs: stack-tip
+    if: needs.stack-tip.outputs.run == 'true'
+    runs-on: ubuntu-latest
+    # fetch-boilerplate's curls, Electron's installer and apt have no time
+    # limit, so each of those steps has its own. Without the window, the
+    # gates take 16 s on a laptop; the app build and the toy block's window
+    # test have no CI run yet.
+    timeout-minutes: 30
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: jdx/mise-action@b44d12e7d0d8ee7461bb893e1b1993500433185b # v5.2.7
+
+      - name: Install dependencies
+        run: bun install --frozen-lockfile
+
+      # gate-toy-block's recipe fetches it too, and finds it here.
+      - name: Fetch the vendored boilerplate CLI
+        timeout-minutes: 10
+        run: just fetch-boilerplate
+
+      - name: Ensure Electron binary is installed
+        timeout-minutes: 10
+        run: |
+          # As E2E Tests does: install.js fills the download cache, and unzip
+          # extracts the cached zip, as install.js's own extraction is left
+          # half-done in CI. Up to 4 tries, 1, 2 then 4 seconds apart, and
+          # only the installed version's zip counts.
+          rm -rf node_modules/electron/dist node_modules/electron/path.txt
+          version="$(jq -r .version node_modules/electron/package.json)"
+          for wait in 1 2 4 0; do
+            node node_modules/electron/install.js || true
+            if ls "$HOME"/.cache/electron/*/"electron-v$version-linux-x64.zip" >/dev/null 2>&1; then break; fi
+            if [ "$wait" = 0 ]; then echo "The Electron download failed 4 times, or node is missing." >&2; exit 1; fi
+            sleep "$wait"
+          done
+          zip="$(ls -1 "$HOME"/.cache/electron/*/"electron-v$version-linux-x64.zip" | head -n1)"
+          rm -rf node_modules/electron/dist
+          mkdir -p node_modules/electron/dist
+          unzip -q "$zip" -d node_modules/electron/dist
+          printf 'electron' > node_modules/electron/path.txt
+          test -f node_modules/electron/dist/chrome-sandbox
+
+      # The window's specs keep Chromium's sandbox on (e2e/fixtures.ts).
+      - name: Fix Electron chrome-sandbox permissions
+        run: |
+          sudo chown root:root node_modules/electron/dist/chrome-sandbox
+          sudo chmod 4755 node_modules/electron/dist/chrome-sandbox
+
+      - name: Install Xvfb
+        timeout-minutes: 5
+        run: sudo apt-get install -y xvfb
+
+      - name: The e2e specs' map
+        run: just gate-e2e-specs
+
+      # Each gate runs even when the one before failed, so one run reports them all.
+      - name: The fakes
+        if: ${{ !cancelled() }}
+        run: just gate-fakes
+
+      - name: The toy block's lines outside its folder
+        if: ${{ !cancelled() }}
+        run: just gate-toy-block-count
+
+      - name: The toy block in the checks, runbooks test, runbooks mcp and the window
+        if: ${{ !cancelled() }}
+        # As E2E Tests runs the rebuilt app's specs: without -noreset, Xvfb
+        # resets when its last client leaves and closes a launch still
+        # connecting (e2e/x-server.ts).
+        run: xvfb-run --auto-servernum --server-args="-screen 0 1280x1024x24 -noreset" just gate-toy-block
+
+      - name: Upload the toy block's window results
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ !cancelled() }}
+        with:
+          name: baseline-gate-toy-block
+          path: e2e/test-results/toy-block/
+          retention-days: 30
+          if-no-files-found: ignore
+
   test-docs:
     name: Documentation Tests
     needs: stack-tip
@@ -426,6 +515,7 @@ jobs:
         test-e2e,
         test-runbooks,
         test-runbooks-app-token,
+        baseline-gate,
         test-docs,
       ]
     runs-on: ubuntu-latest
@@ -443,6 +533,7 @@ jobs:
           E2E_RESULT: ${{ needs.test-e2e.result }}
           RUNBOOKS_RESULT: ${{ needs.test-runbooks.result }}
           RUNBOOKS_APP_RESULT: ${{ needs.test-runbooks-app-token.result }}
+          BASELINE_GATE_RESULT: ${{ needs.baseline-gate.result }}
           DOCS_RESULT: ${{ needs.test-docs.result }}
         run: |
           if [ "$STACK_TIP_RESULT" != success ]; then
@@ -458,7 +549,7 @@ jobs:
             echo "CI failed: the Stack tip job gave run='$TESTED', neither true nor false with a covered-by line."
             exit 1
           fi
-          for result in "$LINT_RESULT" "$UNIT_RESULT" "$BUILD_RESULT" "$PLUGINS_RESULT" "$E2E_RESULT" "$RUNBOOKS_RESULT" "$RUNBOOKS_APP_RESULT" "$DOCS_RESULT"; do
+          for result in "$LINT_RESULT" "$UNIT_RESULT" "$BUILD_RESULT" "$PLUGINS_RESULT" "$E2E_RESULT" "$RUNBOOKS_RESULT" "$RUNBOOKS_APP_RESULT" "$BASELINE_GATE_RESULT" "$DOCS_RESULT"; do
             # Each test job runs on run=true alone, so a skipped one is a failure too.
             if [ "$result" != "success" ]; then
               echo "CI failed!"
