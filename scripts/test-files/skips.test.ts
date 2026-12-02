@@ -5,7 +5,7 @@ import os from "node:os"
 import path from "node:path"
 import { Effect, Schema } from "effect"
 import * as registry from "@runbooks/blocks"
-import { TestReport } from "@runbooks/cli/contract"
+import { TestReport, type TestCaseReport } from "@runbooks/cli/contract"
 import { parseTestFile } from "@runbooks/cli/testFile"
 import {
   repositorySkips,
@@ -204,10 +204,95 @@ describe("a run's skips that no step wrote", () => {
       ["no steps, its path given", "passed"],
       ["steps", "passed"],
     ])
-    expect(unwrittenSkips(testFile, runbook?.tests ?? []).map(unwrittenSkipMessage)).toEqual([
-      "test \"no steps\" has no steps, and its run skipped \"pick\" (Left as it is: the test's inputs don't name it, and it needs path. A block that reads it waits for it.): give the block its values in the test's inputs, or list the test's steps.",
+    const skips = unwrittenSkips(testFile, runbook?.tests ?? [])
+    expect(skips.map(({ kind, test, block }) => [kind, test, block])).toEqual([
+      ["leftAsItIs", "no steps", "pick"],
     ])
+    // The message names the test and block, gives the runner's reason, and says what to change.
+    const said = runbook?.tests[0]?.steps.find((step) => step.block === "pick")?.message
+    expect(said).toBeDefined()
+    const [message] = skips.map(unwrittenSkipMessage)
+    expect(message).toStartWith('test "no steps" has no steps, and its run skipped "pick"')
+    expect(message).toContain(`(${said})`)
+    expect(message).toEndWith(
+      ": give the block its values in the test's inputs, or list the test's steps.",
+    )
   }, 60_000)
+
+  /** A step of a report: `expected` as the runner expected it, and skipped. */
+  const skipped = (block: string, expected: "success" | "skip", message?: string) => ({
+    block,
+    expected,
+    actual: "skip",
+    passed: true,
+    durationMillis: 1,
+    ...(message === undefined ? {} : { message }),
+    outputs: {},
+    assertions: [],
+  })
+  const reported = (name: string, steps: TestCaseReport["steps"]): TestCaseReport => ({
+    name,
+    outcome: "passed",
+    durationMillis: 1,
+    steps,
+    assertions: [],
+  })
+  const LEFT = "Left as it is: it needs path."
+
+  // In a test with no steps the runner expects a block a test never runs
+  // to skip, and says nothing of it; a form it leaves as it is succeeds
+  // skipped, with why.
+  it("are each skip of a test with no steps, a block a test never runs as well as a form left as it is", () => {
+    const testFile = Effect.runSync(
+      parseTestFile("rb/runbook_test.yml", "version: 1\ntests:\n  - name: every block\n"),
+    )
+    const skips = unwrittenSkips(testFile, [
+      reported("every block", [
+        skipped("pick", "success", LEFT),
+        skipped("other", "success", LEFT),
+        skipped("pr", "skip"),
+      ]),
+    ])
+    expect(skips).toEqual([
+      { kind: "leftAsItIs", test: "every block", block: "pick", message: LEFT },
+      { kind: "leftAsItIs", test: "every block", block: "other", message: LEFT },
+      { kind: "neverRuns", test: "every block", block: "pr" },
+    ])
+  })
+
+  it("count `steps: []` as no steps, and judge no test whose steps are written", () => {
+    const testFile = Effect.runSync(
+      parseTestFile(
+        "rb/runbook_test.yml",
+        [
+          "version: 1",
+          "tests:",
+          "  - name: empty",
+          "    steps: []",
+          "  - name: written",
+          "    steps:",
+          "      - block: pick",
+          "        expect: skip",
+        ].join("\n"),
+      ),
+    )
+    const skips = unwrittenSkips(testFile, [
+      reported("empty", [skipped("pick", "success", LEFT)]),
+      reported("written", [skipped("pick", "skip")]),
+    ])
+    expect(skips.map(({ test, block }) => [test, block])).toEqual([["empty", "pick"]])
+  })
+
+  // Inputs can't run a block a test never runs, and a written skip of one is
+  // refused: its step expects it ready, or blocked.
+  it("tell a block a test never runs to be expected ready or blocked, not given values", () => {
+    const message = unwrittenSkipMessage({ kind: "neverRuns", test: "every block", block: "pr" })
+    expect(message).toStartWith('test "every block" has no steps, and its run skipped "pr"')
+    expect(message).toContain("list the test's steps")
+    expect(message).toContain("expects it ready")
+    expect(message).toContain("blocked")
+    expect(message).not.toContain("give the block its values")
+  })
 })
 
 // The rule itself: the repository's own runbook tests skip only sign-in blocks.

@@ -1,6 +1,7 @@
 import { describe, expect, it } from "bun:test"
 import path from "node:path"
-import { fixturesIn, linesOutside, passedIn, registryLines } from "./toyBlock.ts"
+import type { Verdict } from "./fixtures.ts"
+import { cliPassed, fixturesIn, linesOutside, passedIn, registryLines } from "./toyBlock.ts"
 
 const ROOT = path.resolve(import.meta.dir, "../..")
 const PATCH = path.join(import.meta.dir, "toy-block.patch")
@@ -94,5 +95,32 @@ describe("the toy block gate", () => {
         "blocks/toy/testdata/d",
       ]),
     ).toEqual(["blocks/toy/testdata/a"])
+  })
+})
+
+describe("the toy block gate's runbooks test step", () => {
+  const clean: Verdict = {
+    missing: [],
+    unexpected: [],
+    failures: [],
+    unwrittenSkips: [],
+    noTestFile: [],
+    passed: 1,
+  }
+
+  it("passes a run that exited 0 with a clean verdict and a test case that passed", () => {
+    expect(cliPassed(true, clean)).toBe(true)
+  })
+
+  it("fails a run that exited non-zero, a verdict the gate fails, such as an unwritten skip, or no test case", () => {
+    const skip = {
+      runbook: "/w/a/runbook.mdx",
+      skip: { kind: "neverRuns", test: "every block", block: "pr" },
+    } as const
+    expect([
+      cliPassed(false, clean),
+      cliPassed(true, { ...clean, unwrittenSkips: [skip] }),
+      cliPassed(true, { ...clean, passed: 0 }),
+    ]).toEqual([false, false, false])
   })
 })

@@ -12,9 +12,10 @@
  * packages/cli/src/main.ts over the copies with this process's
  * environment, so a job's test credentials reach the runbooks. The tree is
  * left as it was. It exits 0 when the report names every fixture, every
- * test case passed, and no step of a test with no steps was skipped
- * (`unwrittenSkips`), and 1 otherwise, naming each runbook and test case
- * that did not.
+ * test case passed, no step of a test with no steps was skipped
+ * (`unwrittenSkips`), and it read each runbook's test file to tell, and 1
+ * otherwise, naming each runbook and test case that did not
+ * (`verdictPassed`).
  *
  * It runs them in two passes. The real pass signs credential blocks in
  * through the plugins `just fetch-plugins` fetches, with
@@ -153,6 +154,8 @@ export interface Verdict {
   readonly failures: ReadonlyArray<Failure>
   /** Steps of a test with no steps that the run skipped, which no step's `expect: skip` says. */
   readonly unwrittenSkips: ReadonlyArray<{ readonly runbook: string; readonly skip: UnwrittenSkip }>
+  /** Runbooks of the report whose test file the gate has not read, so it can't tell their skips. */
+  readonly noTestFile: ReadonlyArray<string>
   readonly passed: number
 }
 
@@ -195,6 +198,7 @@ export function verdictOf(
         ? []
         : unwrittenSkips(testFile, runbook.tests).map((skip) => ({ runbook: runbook.path, skip }))
     }),
+    noTestFile: named.filter((runbook) => !testFiles.has(runbook)),
     passed: report.runbooks.reduce(
       (sum, runbook) => sum + runbook.tests.filter((test) => test.outcome === "passed").length,
       0,
@@ -208,8 +212,21 @@ export const combinedVerdict = (verdicts: ReadonlyArray<Verdict>): Verdict => ({
   unexpected: verdicts.flatMap((verdict) => verdict.unexpected),
   failures: verdicts.flatMap((verdict) => verdict.failures),
   unwrittenSkips: verdicts.flatMap((verdict) => verdict.unwrittenSkips),
+  noTestFile: verdicts.flatMap((verdict) => verdict.noTestFile),
   passed: verdicts.reduce((sum, verdict) => sum + verdict.passed, 0),
 })
+
+/**
+ * Whether the gate passes `verdict`: the report named every fixture and
+ * nothing else, every test case passed, no test with no steps skipped a
+ * block, and each runbook's test file was read to tell.
+ */
+export const verdictPassed = (verdict: Verdict): boolean =>
+  verdict.missing.length === 0 &&
+  verdict.unexpected.length === 0 &&
+  verdict.failures.length === 0 &&
+  verdict.unwrittenSkips.length === 0 &&
+  verdict.noTestFile.length === 0
 
 const tail = (text: string, lines: number) => text.trimEnd().split("\n").slice(-lines).join("\n")
 
@@ -250,7 +267,11 @@ export function describeVerdict(
     ...verdict.unwrittenSkips.map(
       ({ runbook, skip }) => `SKIPPED ${short(runbook)} > ${unwrittenSkipMessage(skip)}`,
     ),
-    `${fixtures} fixtures: ${fixtures - verdict.missing.length - failed.size} passed every test case, ${failed.size} failed, ${verdict.missing.length} missing; ${onFakes === undefined ? "" : `${onFakes} of them ran on the fake credentials; `}${verdict.passed} test cases passed, ${verdict.failures.length} did not${verdict.unwrittenSkips.length === 0 ? "" : `; ${verdict.unwrittenSkips.length} skipped a block no step says to skip`}.`,
+    ...verdict.noTestFile.map(
+      (runbook) =>
+        `NO TEST FILE ${short(runbook)}: the gate could not read its runbook_test.yml, so it can't tell which of its skips a step wrote`,
+    ),
+    `${fixtures} fixtures: ${fixtures - verdict.missing.length - failed.size} passed every test case, ${failed.size} failed, ${verdict.missing.length} missing; ${onFakes === undefined ? "" : `${onFakes} of them ran on the fake credentials; `}${verdict.passed} test cases passed, ${verdict.failures.length} did not${verdict.unwrittenSkips.length === 0 ? "" : `; ${verdict.unwrittenSkips.length} skipped a block no step says to skip`}${verdict.noTestFile.length === 0 ? "" : `; ${verdict.noTestFile.length} had no test file the gate could read`}.`,
   ].join("\n")
 }
 
@@ -263,8 +284,9 @@ export const describeGate = (
   describeVerdict(verdict, under, passes.real.length + passes.fakes.length, passes.fakes.length)
 
 /**
- * Each fixture folder's test file, by its runbook's path. One that doesn't
- * decode is left out: the run fails its test cases, saying why.
+ * Each fixture folder's test file, by its runbook's path, as the report
+ * names it. One that doesn't decode is left out: the run fails its test
+ * cases, saying why, and the verdict names it in `noTestFile`.
  */
 export function testFilesOf(folders: ReadonlyArray<string>): ReadonlyMap<string, TestFile> {
   return new Map(
@@ -362,13 +384,7 @@ function main(wanted: ReadonlyArray<string>): number {
     if (done.length < ran.length) return 1
     const verdict = combinedVerdict(done.map((pass) => pass.verdict))
     console.log(describeGate(verdict, work, passes))
-    const ok =
-      verdict.missing.length === 0 &&
-      verdict.unexpected.length === 0 &&
-      verdict.failures.length === 0 &&
-      verdict.unwrittenSkips.length === 0 &&
-      done.every((pass) => pass.clean)
-    return ok ? 0 : 1
+    return verdictPassed(verdict) && done.every((pass) => pass.clean) ? 0 : 1
   } finally {
     rmSync(work, { recursive: true, force: true })
   }

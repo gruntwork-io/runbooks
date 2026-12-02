@@ -26,7 +26,7 @@ import { tmpdir } from "node:os"
 import path from "node:path"
 import { Schema } from "effect"
 import { TestReport } from "@runbooks/cli/contract"
-import { describeVerdict, testFilesOf, verdictOf } from "./fixtures.ts"
+import { describeVerdict, testFilesOf, type Verdict, verdictOf, verdictPassed } from "./fixtures.ts"
 
 const ROOT = path.resolve(import.meta.dir, "../..")
 const PATCH = path.join(import.meta.dir, "toy-block.patch")
@@ -113,6 +113,13 @@ function count(): number {
   return fits ? 0 : 1
 }
 
+/**
+ * Whether the toy's `runbooks test` step passed: the run exited 0, the gate
+ * passes its verdict, and at least one test case ran.
+ */
+export const cliPassed = (ran: boolean, verdict: Verdict): boolean =>
+  ran && verdictPassed(verdict) && verdict.passed > 0
+
 /** Runs the toy's fixtures through `runbooks test`, and says whether each test case passed. */
 function throughTheCli(fixtures: ReadonlyArray<string>, work: string): boolean {
   const reportFile = path.join(work, "report.json")
@@ -138,14 +145,7 @@ function throughTheCli(fixtures: ReadonlyArray<string>, work: string): boolean {
     testFilesOf(folders),
   )
   console.log(describeVerdict(verdict, ROOT, fixtures.length))
-  return (
-    ran &&
-    verdict.missing.length === 0 &&
-    verdict.unexpected.length === 0 &&
-    verdict.failures.length === 0 &&
-    verdict.unwrittenSkips.length === 0 &&
-    verdict.passed > 0
-  )
+  return cliPassed(ran, verdict)
 }
 
 /** Runs the toy's fixtures through `runbooks mcp`, and says whether each one's test passed. */

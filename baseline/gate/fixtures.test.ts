@@ -1,4 +1,7 @@
 import { describe, expect, it } from "bun:test"
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
+import { tmpdir } from "node:os"
+import path from "node:path"
 import { Effect } from "effect"
 import type { TestReport } from "@runbooks/cli/contract"
 import { FAKE_CREDENTIALS } from "@runbooks/cli/credentialProviders"
@@ -15,8 +18,10 @@ import {
   passesOf,
   selectedFixtures,
   SIGNS_IN_WITH_FAKES,
+  testFilesOf,
   type Verdict,
   verdictOf,
+  verdictPassed,
 } from "./fixtures.ts"
 
 const PATCHES = patchFiles().map((name) => ({ name, files: filesIn(name) }))
@@ -30,6 +35,10 @@ const reportOf = (runbooks: TestReport["runbooks"]): TestReport => ({
   runbooks,
   summary: { runbooks: runbooks.length, passed: 0, failed: 0, skipped: 0, warnings: 0 },
 })
+
+/** A test file with one test, `name`, and no steps, as `testFilesOf` would read it. */
+const testFile = (name: string) =>
+  Effect.runSync(parseTestFile("runbook_test.yml", `version: 1\ntests:\n  - name: ${name}\n`))
 
 const runbook = (file: string, tests: TestReport["runbooks"][number]["tests"]) => ({
   path: file,
@@ -94,15 +103,70 @@ describe("the fixture gate's verdict", () => {
         runbook("/w/a/runbook.mdx", [passed("one"), passed("two")]),
         runbook("/w/b/runbook.mdx", [passed("three")]),
       ]),
-      new Map(),
+      new Map([
+        ["/w/a/runbook.mdx", testFile("one")],
+        ["/w/b/runbook.mdx", testFile("three")],
+      ]),
     )
     expect(verdict).toEqual({
       missing: [],
       unexpected: [],
       failures: [],
       unwrittenSkips: [],
+      noTestFile: [],
       passed: 3,
     })
+    expect(verdictPassed(verdict)).toBe(true)
+  })
+
+  // Without its test file the gate can't tell a written skip from an
+  // unwritten one, so a lookup that misses would turn that check off.
+  it("fails a runbook of the report whose test file it has not read, and says so", () => {
+    const verdict = verdictOf(
+      expected,
+      reportOf([
+        runbook("/w/a/runbook.mdx", [passed("one")]),
+        runbook("/w/b/runbook.mdx", [passed("three")]),
+      ]),
+      new Map([["/w/a/runbook.mdx", testFile("one")]]),
+    )
+    expect(verdict.noTestFile).toEqual(["/w/b/runbook.mdx"])
+    expect(verdictPassed(verdict)).toBe(false)
+    const text = describeVerdict(verdict, "/w", 2)
+    expect(text).toContain("NO TEST FILE b: the gate could not read its runbook_test.yml")
+    expect(text).toContain("; 1 had no test file the gate could read.")
+  })
+
+  it("passes only a verdict with nothing missing, unexpected, failed, skipped unwritten or unread", () => {
+    const clean: Verdict = {
+      missing: [],
+      unexpected: [],
+      failures: [],
+      unwrittenSkips: [],
+      noTestFile: [],
+      passed: 1,
+    }
+    const failure = { runbook: "/w/a/runbook.mdx", test: "one", message: undefined, steps: [] }
+    const skip = {
+      runbook: "/w/a/runbook.mdx",
+      skip: { kind: "leftAsItIs", test: "one", block: "pick", message: undefined },
+    } as const
+    expect(verdictPassed(clean)).toBe(true)
+    expect(
+      [
+        { missing: ["/w/a/runbook.mdx"] },
+        { unexpected: ["/w/c/runbook.mdx"] },
+        { failures: [failure] },
+        { unwrittenSkips: [skip] },
+        { noTestFile: ["/w/a/runbook.mdx"] },
+      ].map((one) => [Object.keys(one)[0], verdictPassed({ ...clean, ...one })]),
+    ).toEqual([
+      ["missing", false],
+      ["unexpected", false],
+      ["failures", false],
+      ["unwrittenSkips", false],
+      ["noTestFile", false],
+    ])
   })
 
   it("names a fixture the report lacks, a runbook that isn't one, and each test case that did not pass", () => {
@@ -144,7 +208,10 @@ describe("the fixture gate's verdict", () => {
         ]),
         runbook("/w/c/runbook.mdx", [passed("four")]),
       ]),
-      new Map(),
+      new Map([
+        ["/w/a/runbook.mdx", testFile("one")],
+        ["/w/c/runbook.mdx", testFile("four")],
+      ]),
     )
     expect(verdict.missing).toEqual(["/w/b/runbook.mdx"])
     expect(verdict.unexpected).toEqual(["/w/c/runbook.mdx"])
@@ -262,6 +329,7 @@ describe("the fixture gate's fakes pass", () => {
       unexpected: [],
       failures: [],
       unwrittenSkips: [],
+      noTestFile: [],
       passed: 2,
     }
     const fakes: Verdict = {
@@ -269,6 +337,7 @@ describe("the fixture gate's fakes pass", () => {
       unexpected: ["/w/d/runbook.mdx"],
       failures: [{ runbook: "/w/c/runbook.mdx", test: "one", message: undefined, steps: [] }],
       unwrittenSkips: [],
+      noTestFile: [],
       passed: 3,
     }
     const verdict = combinedVerdict([real, fakes])
@@ -277,6 +346,7 @@ describe("the fixture gate's fakes pass", () => {
       unexpected: ["/w/d/runbook.mdx"],
       failures: fakes.failures,
       unwrittenSkips: [],
+      noTestFile: [],
       passed: 5,
     })
     expect(describeVerdict(verdict, "/w", 3, 1)).toContain(
@@ -289,5 +359,27 @@ describe("the fixture gate's fakes pass", () => {
     expect(
       describeGate(verdict, "/w", { real: ["testdata/a", "testdata/b"], fakes: ["testdata/c"] }),
     ).toContain("3 fixtures: 1 passed every test case, 1 failed, 1 missing; 1 of them ran on")
+  })
+})
+
+describe("the fixture gate's test files", () => {
+  it("are each fixture folder's runbook_test.yml, by its runbook's path, and leave out one that doesn't decode", () => {
+    const root = mkdtempSync(path.join(tmpdir(), "gate-test-files-"))
+    try {
+      for (const [folder, text] of [
+        ["good", "version: 1\ntests:\n  - name: one\n"],
+        ["bad", "version: 1\ntests:\n  - name: one\n    step: []\n"],
+      ] as const) {
+        mkdirSync(path.join(root, folder))
+        writeFileSync(path.join(root, folder, "runbook_test.yml"), text)
+      }
+      const files = testFilesOf([path.join(root, "good"), path.join(root, "bad")])
+      expect([...files.keys()]).toEqual([path.join(root, "good", "runbook.mdx")])
+      expect(files.get(path.join(root, "good", "runbook.mdx"))?.tests.map((t) => t.name)).toEqual([
+        "one",
+      ])
+    } finally {
+      rmSync(root, { recursive: true, force: true })
+    }
   })
 })
