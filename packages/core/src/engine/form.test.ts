@@ -14,6 +14,8 @@ import {
   inputReader,
   isReadable,
   makeForm,
+  restoreValues,
+  savedValuesOf,
   sectionsOf,
   unreviewedOf,
   valuesOf,
@@ -23,16 +25,22 @@ import { linkedValue } from "./linked.ts"
 import { LIMITS } from "./protocol.ts"
 
 /**
- * The boilerplate renderer as these tests have it: `{{ .<name> | upper }}`
- * and `{{ .inputs.<name> | upper }}` of a string, as boilerplate's renders
- * them; it fails anything else, as Go's does a function it doesn't have.
+ * The boilerplate renderer as these tests have it: text with actions
+ * `{{ .<name> }}` and `{{ .<name> | upper }}` (or `.inputs.<name>`) of a
+ * string, as boilerplate's renders them; it fails anything else, as Go's
+ * does a function it doesn't have.
  * The app's engine tests render with the real one.
  */
 const toyRender: FormSources["render"] = (template, variables) => {
-  const pipe = /^\{\{-? *\.(?:inputs\.)?(\w+) *\| *upper *-?\}\}$/.exec(template)
-  const value = pipe === null ? undefined : variables[pipe[1]!]
-  return typeof value === "string"
-    ? { _tag: "Rendered", text: value.toUpperCase() }
+  let renders = true
+  const text = template.replace(/\{\{-? *(.*?) *-?\}\}/g, (_, code: string) => {
+    const [, name, upper] = /^\.(?:inputs\.)?(\w+)( *\| *upper)?$/.exec(code) ?? []
+    const value = name === undefined ? undefined : variables[name]
+    if (typeof value !== "string") renders = false
+    return upper === undefined ? String(value) : String(value).toUpperCase()
+  })
+  return renders
+    ? { _tag: "Rendered", text }
     : { _tag: "Failed", error: `template: value:1: can't render ${template.length} characters` }
 }
 
@@ -854,6 +862,322 @@ describe("a value typed with `{{ }}` in it", () => {
     expect(view?.unresolved).toEqual([])
     expect(view?.resolvedValue).toBeUndefined()
     expect(view?.error).toBeUndefined()
+  })
+})
+
+describe("a field's template in parts", () => {
+  const spec = toyFormSpec([
+    field("Project", { default: "acme" }),
+    field("Region", { default: "us" }),
+    field("bucket", {
+      default: '{{ .Project }} {{- /* region */ -}} - {{- .inputs.Region }}{{ "-" }}state',
+    }),
+  ])
+  const part = (key: string, label: string, written: string, state: object) => ({
+    _tag: "Part",
+    key,
+    label,
+    written,
+    state,
+  })
+  const ready = (value: string) => ({ _tag: "Ready", value: { _tag: "Shown", value } })
+  const typedIn = (value: string) => ({ _tag: "Entered", value: { _tag: "Shown", value } })
+  const text = (value: string) => ({ _tag: "Text", text: value })
+  /** The field's lines of parts, compared as data. */
+  const parts = (form: Form, name = "bucket"): unknown => viewOf(form, name, NONE)?.parts
+  /** The `index`th piece of the field's first line. */
+  const piece = (form: Form, name: string, index: number): unknown =>
+    viewOf(form, name, NONE)?.parts?.[0]?.value[index]
+  const enterParts = (
+    form: Form,
+    entered: Parameters<typeof enter>[4],
+    origin: "person" | "agent" = "person",
+  ) => enter(form, {}, origin, NONE, entered)
+
+  it("is its text, trims and comments applied, and a part for each value it reads, as it comes to", () => {
+    expect(parts(formOf(spec))).toEqual([
+      {
+        value: [
+          part("inputs.Project", "Project", "{{ .Project }}", ready("acme")),
+          text("-"),
+          part("inputs.Region", "Region", "{{- .inputs.Region }}", ready("us")),
+          text("-state"),
+        ],
+      },
+    ])
+    expect(viewOf(formOf(spec), "Project")?.parts).toBeUndefined()
+  })
+
+  it("takes a value entered in place of one part, which the readers get in place, while the other parts follow what they read", () => {
+    const { form, rejected } = enterParts(formOf(spec), {
+      bucket: [{ key: "inputs.Region", value: "eu" }],
+    })
+    expect(rejected).toEqual({})
+    expect(given(form)).toMatchObject({ bucket: "acme-eu-state" })
+    expect(viewOf(form, "bucket")).toMatchObject({
+      value: { _tag: "Shown", value: spec.fields[2]!.default },
+      resolvedValue: { _tag: "Shown", value: "acme-eu-state" },
+    })
+    expect(piece(form, "bucket", 2)).toEqual(
+      part("inputs.Region", "Region", "{{- .inputs.Region }}", typedIn("eu")),
+    )
+    const web = enter(form, { Project: "web" }, "person", NONE).form
+    expect(given(web)).toMatchObject({ bucket: "web-eu-state" })
+    // A part's text is text: never rendered.
+    const braces = enterParts(form, {
+      bucket: [{ key: "inputs.Project", value: "{{ .Region }}" }],
+    }).form
+    expect(given(braces)).toMatchObject({ bucket: "{{ .Region }}-eu-state" })
+  })
+
+  it("shares a value entered for a part with each part that reads the same, as today's chips do", () => {
+    const form = formOf(
+      toyFormSpec([
+        field("Project", { default: "acme" }),
+        field("path", { default: "{{ .Project }}/{{ .inputs.Project }}" }),
+      ]),
+    )
+    const entered = enterParts(form, { path: [{ key: "inputs.Project", value: "web" }] }).form
+    expect(given(entered)).toMatchObject({ path: "web/web" })
+    expect(parts(entered, "path")).toEqual([
+      {
+        value: [
+          part("inputs.Project", "Project", "{{ .Project }}", typedIn("web")),
+          text("/"),
+          part("inputs.Project", "Project", "{{ .inputs.Project }}", typedIn("web")),
+        ],
+      },
+    ])
+  })
+
+  it("puts a part back with its own reset, and the whole link with the field's Reset; X clears the field", () => {
+    const { form } = enterParts(formOf(spec), {
+      bucket: [
+        { key: "inputs.Project", value: "mine" },
+        { key: "inputs.Region", value: "eu" },
+      ],
+    })
+    expect(given(form)).toMatchObject({ bucket: "mine-eu-state" })
+    const partReset = enterParts(form, { bucket: [{ key: "inputs.Region", value: null }] }).form
+    expect(given(partReset)).toMatchObject({ bucket: "mine-us-state" })
+    const fieldReset = enter(form, { bucket: spec.fields[2]!.default! }, "person", NONE).form
+    expect(given(fieldReset)).toMatchObject({ bucket: "acme-us-state" })
+    expect(piece(fieldReset, "bucket", 0)).toEqual(
+      part("inputs.Project", "Project", "{{ .Project }}", ready("acme")),
+    )
+    const cleared = enter(form, { bucket: "" }, "person", NONE).form
+    expect(given(cleared)).toMatchObject({ bucket: "" })
+    expect(parts(cleared)).toBeUndefined()
+    // Linked again, it holds no part it held before.
+    const relinked = enter(cleared, { bucket: spec.fields[2]!.default! }, "person", NONE).form
+    expect(given(relinked)).toMatchObject({ bucket: "acme-us-state" })
+  })
+
+  it("shows a string with a function or a condition as one part, what it comes to, based on the fields it reads, as today's does", () => {
+    const form = formOf(
+      toyFormSpec([
+        field("Name", { default: "world" }),
+        field("Shout", { default: "{{ .Name | upper }}!" }),
+        field("Size", { default: '{{ if eq .Name "world" }}large{{ else }}small{{ end }}' }),
+        field("Fixed", { default: '{{ "x" | upper }}' }),
+      ]),
+    )
+    expect(parts(form, "Shout")).toEqual([
+      {
+        value: [
+          part("={{ .Name | upper }}!", "Based on Name", "{{ .Name | upper }}!", ready("WORLD!")),
+        ],
+      },
+    ])
+    expect(parts(form, "Size")).toEqual([
+      {
+        value: [
+          part(
+            '={{ if eq .Name "world" }}large{{ else }}small{{ end }}',
+            "Based on Name",
+            '{{ if eq .Name "world" }}large{{ else }}small{{ end }}',
+            ready("large"),
+          ),
+        ],
+      },
+    ])
+    expect(piece(form, "Fixed", 0)).toMatchObject({ label: "Set automatically" })
+    const key = "={{ .Name | upper }}!"
+    const typed = enterParts(form, { Shout: [{ key, value: "hey" }] }).form
+    expect(given(typed)).toMatchObject({ Shout: "hey" })
+    expect(given(enterParts(typed, { Shout: [{ key, value: null }] }).form)).toMatchObject({
+      Shout: "WORLD!",
+    })
+  })
+
+  it("names the block and output a part waits for, and one entered in its place waits for nothing", () => {
+    const form = formOf(
+      toyFormSpec([field("alias", { default: "acme-{{ .outputs.make_id.account_id }}" })]),
+    )
+    const key = "outputs.make_id.account_id"
+    expect(parts(form, "alias")).toEqual([
+      {
+        value: [
+          text("acme-"),
+          part(key, "make_id.account_id", "{{ .outputs.make_id.account_id }}", {
+            _tag: "Waiting",
+            block: "make_id",
+            key: "account_id",
+          }),
+        ],
+      },
+    ])
+    expect(isReadable(form, NONE)).toBe(false)
+    const entered = enterParts(form, { alias: [{ key, value: "999" }] }).form
+    expect(isReadable(entered, NONE)).toBe(true)
+    expect(given(entered)).toEqual({ alias: "acme-999" })
+    expect(viewOf(entered, "alias")?.unresolved).toEqual([])
+  })
+
+  it("hides what a part that reads a secret comes to, and a sensitive field has none", () => {
+    const form = formOf(
+      toyFormSpec([
+        field("password", { sensitive: true, default: "s3cret" }),
+        field("login", { default: "admin:{{ .password }}" }),
+        field("token", { sensitive: true, default: "{{ .login }}" }),
+      ]),
+    )
+    expect(piece(form, "login", 1)).toMatchObject({
+      state: { _tag: "Ready", value: { _tag: "Hidden" } },
+    })
+    expect(JSON.stringify(parts(form, "login"))).not.toContain("s3cret")
+    expect(viewOf(form, "token")?.parts).toBeUndefined()
+  })
+
+  it("is a line for each of a list's items and a map's entries", () => {
+    const form = formOf(
+      toyFormSpec([
+        field("Env", { default: "prod" }),
+        field("repos", { type: "list", default: ["{{ .Env }}-catalog", "shared"] }),
+        field("tags", { type: "map", default: { "{{ .Env }}:Team": "ops" } }),
+      ]),
+    )
+    const env = part("inputs.Env", "Env", "{{ .Env }}", ready("prod"))
+    expect(parts(form, "repos")).toEqual([
+      { value: [env, text("-catalog")] },
+      { value: [text("shared")] },
+    ])
+    expect(parts(form, "tags")).toEqual([{ key: [env, text(":Team")], value: [text("ops")] }])
+  })
+
+  it("is a typed template's too, but for a string it keeps as typed", () => {
+    const form = enter(
+      formOf(spec),
+      { Project: "{{ .Region | upper }}-x", bucket: "{{ .Nope }}" },
+      "person",
+      NONE,
+    ).form
+    const key = "={{ .Region | upper }}-x"
+    expect(parts(form, "Project")).toEqual([
+      { value: [part(key, "Based on Region", "{{ .Region | upper }}-x", ready("US-x"))] },
+    ])
+    expect(parts(form, "bucket")).toBeUndefined()
+    const entered = enterParts(form, { Project: [{ key, value: "EU" }] }).form
+    expect(given(entered)).toMatchObject({ Project: "EU" })
+  })
+
+  it("rejects a part of a field it can't enter one in, entering nothing of that field", () => {
+    const form = formOf(
+      toyFormSpec([
+        ...spec.fields.map((each) => field(each.name, { default: each.default! })),
+        field("plain"),
+        field("token", { sensitive: true, default: "{{ .Project }}" }),
+        field("fixed", { locked: true, default: "{{ .Project }}" }),
+      ]),
+    )
+    const project = { key: "inputs.Project", value: "x" }
+    const { form: after, rejected } = enterParts(form, {
+      plain: [project],
+      token: [project],
+      fixed: [project],
+      bucket: [project, { key: "inputs.Nope", value: "y" }],
+      bukcet: [project],
+    })
+    expect(rejected).toEqual({
+      plain: '"plain" holds no template to enter a part of.',
+      token: '"token" is sensitive: its parts are not shown, nor entered.',
+      fixed: '"fixed" is read-only.',
+      bucket:
+        'The template "bucket" holds has no part "inputs.Nope": it has "inputs.Project", "inputs.Region".',
+      bukcet: 'The form has no field "bukcet". Did you mean "bucket"?',
+    })
+    expect(given(after)).toMatchObject({ bucket: "acme-us-state" })
+  })
+
+  it("counts an agent's part as reviewed, and a person's change to one, or Reset of the field, as not", () => {
+    const set = (value: string) => ({ bucket: [{ key: "inputs.Project", value }] })
+    const agent = enterParts(formOf(spec), set("x"), "agent").form
+    expect(unreviewedOf(agent, NONE)).not.toContain("bucket")
+    const person = enterParts(agent, set("y")).form
+    expect(unreviewedOf(person, NONE)).toContain("bucket")
+    const same = enterParts(agent, set("x")).form
+    expect(unreviewedOf(same, NONE)).not.toContain("bucket")
+    const reset = enter(agent, { bucket: spec.fields[2]!.default! }, "person", NONE).form
+    expect(unreviewedOf(reset, NONE)).toContain("bucket")
+  })
+
+  it("is saved with the values, and put back while its template still has the part", () => {
+    const { form } = enterParts(formOf(spec), { bucket: [{ key: "inputs.Region", value: "eu" }] })
+    const saved = savedValuesOf(form)
+    expect(saved).toEqual({
+      values: { Project: "acme", Region: "us", bucket: spec.fields[2]!.default! },
+      parts: { bucket: { "inputs.Region": "eu" } },
+    })
+    expect(given(restoreValues(formOf(spec), saved))).toMatchObject({ bucket: "acme-eu-state" })
+    const other = toyFormSpec([
+      field("Project", { default: "acme" }),
+      field("bucket", { default: "{{ .Project }}-state" }),
+    ])
+    const moved = restoreValues(formOf(other), {
+      values: { bucket: other.fields[1]!.default! },
+      parts: { bucket: { "inputs.Region": "eu", "inputs.Project": "web" } },
+    })
+    expect(given(moved)).toMatchObject({ bucket: "web-state" })
+    expect(savedValuesOf(moved).parts).toEqual({ bucket: { "inputs.Project": "web" } })
+    expect(savedValuesOf(formOf(spec))).not.toHaveProperty("parts")
+  })
+
+  it("gives the default for a field its showWhen hides, not the part entered in it, and the part again once shown", () => {
+    const form = formOf(
+      toyFormSpec([
+        field("mode", { type: "enum", options: ["a", "b"], default: "b" }),
+        field("extra", { default: "{{ .mode }}-x", showWhen: { mode: ["b"] } }),
+      ]),
+    )
+    const entered = enterParts(form, { extra: [{ key: "inputs.mode", value: "mine" }] }).form
+    expect(given(entered)).toEqual({ mode: "b", extra: "mine-x" })
+    const hidden = enter(entered, { mode: "a" }, "person", NONE).form
+    expect(given(hidden)).toEqual({ mode: "a", extra: "a-x" })
+    const shown = enter(hidden, { mode: "b" }, "person", NONE).form
+    expect(given(shown)).toEqual({ mode: "b", extra: "mine-x" })
+  })
+
+  it("is a line of text for a list's item a typed value keeps as typed", () => {
+    const form = enter(
+      formOf(
+        toyFormSpec([
+          field("Env", { default: "prod" }),
+          field("repos", { type: "list", default: ["x"] }),
+        ]),
+      ),
+      { repos: ["{{ .Env | upper }}-a", "{{ .Env | lower }}-b"] },
+      "person",
+      NONE,
+    ).form
+    expect(given(form)).toEqual({ Env: "prod", repos: ["PROD-a", "{{ .Env | lower }}-b"] })
+    expect(parts(form, "repos")).toEqual([
+      {
+        value: [
+          part("={{ .Env | upper }}-a", "Based on Env", "{{ .Env | upper }}-a", ready("PROD-a")),
+        ],
+      },
+      { value: [text("{{ .Env | lower }}-b")] },
+    ])
   })
 })
 

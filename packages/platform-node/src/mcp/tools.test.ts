@@ -644,7 +644,7 @@ describe("the MCP tools", () => {
     })
   })
 
-  it("shows what a linked default, or a value typed with `{{ }}`, comes to, a sensitive one Hidden, and options from an output once its block runs", async () => {
+  it("shows what a linked default, or a value typed with `{{ }}`, comes to, and its parts, a sensitive one Hidden, and options from an output once its block runs; takes a value in place of a part", async () => {
     await withTools({ agentAccess: true, confirmAgentRuns: false }, async ({ mcp, person }) => {
       const session = await person((client) => openTrusted(client, LINKED))
       const seen: Array<string> = []
@@ -676,6 +676,22 @@ describe("the MCP tools", () => {
       const own = await fields()
       expect(own["bucket"]?.value).toEqual({ _tag: "Shown", value: typed })
       expect(own["bucket"]?.resolvedValue).toEqual({ _tag: "Shown", value: "shop-logs" })
+      // It sees the template's parts, and enters a value in place of one.
+      expect(own["bucket"]?.parts?.[0]?.value[0]).toMatchObject({
+        _tag: "Part",
+        key: "inputs.project",
+        written: "{{ .project }}",
+        state: { _tag: "Ready", value: { _tag: "Shown", value: "shop" } },
+      })
+      const part = await call(mcp, "set_inputs", {
+        session,
+        block: "config",
+        values: {},
+        parts: { bucket: [{ key: "inputs.project", value: "web" }] },
+      })
+      expect(part.structured?.result.rejected).toEqual({})
+      const entered = await fields()
+      expect(entered["bucket"]?.resolvedValue).toEqual({ _tag: "Shown", value: "web-logs" })
       expect(seen.join("\n")).not.toContain(SECRET_FIELD)
     })
   })

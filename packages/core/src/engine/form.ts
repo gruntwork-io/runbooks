@@ -36,11 +36,16 @@ import {
   linkProblems,
   outputsReadBy,
   toBlockId,
+  linesOf,
+  NONE_ENTERED,
+  partsIn,
   readTemplate,
+  shapeOf,
   type TemplateRead,
   waitMessages,
 } from "./linked.ts"
 import type { FieldView, Origin } from "./protocol.ts"
+import type { SavedValues } from "./sessionStore.ts"
 
 /** What a form reads beyond its own fields, for its templates and its options from outputs. */
 export interface FormSources {
@@ -64,6 +69,13 @@ interface Entry {
   readonly section: Section | undefined
   /** Absent while the field is empty. */
   readonly value: Held<FieldValue> | undefined
+  /**
+   * The values entered in place of parts of the template it holds, by the
+   * part's `key` (`FieldView.parts`): each part with that key stands for
+   * it while the field holds that template. A value for the field takes
+   * them out.
+   */
+  readonly entered: ReadonlyMap<string, Held<string>>
   /** An agent set or confirmed it, and no person has changed it since. */
   readonly reviewed: boolean
 }
@@ -224,6 +236,7 @@ export function makeForm(spec: FormSpec): Result.Result<Form, ReadonlyArray<stri
             description,
             section: sections.find(({ name }) => name === field.section),
             value: fill(field, startOf(field)),
+            entered: NONE_ENTERED,
             reviewed: false,
           },
         ],
@@ -384,7 +397,7 @@ function templatesOf(
   form: Form,
   sources: FormSources,
   readOwn: (entry: Entry) => Linked<Held<FieldValue>>,
-): (entry: Entry, holds: Holds) => TemplateRead {
+): (entry: Entry, holds: Holds, asked: boolean) => TemplateRead {
   const done = new Map<string, TemplateRead>()
   const linking = new Set<string>()
   const lookup: LinkLookup = {
@@ -397,16 +410,18 @@ function templatesOf(
     output: sources.output,
     render: sources.render,
   }
-  return (entry, holds) => {
+  return (entry, holds, asked) => {
     const { field } = entry
-    const key = `${holds}:${field.name}`
+    const key = `${holds}:${asked}:${field.name}`
+    // A field its showWhen hides gives its default, not what was entered in it.
+    const entered = asked ? entry.entered : NONE_ENTERED
     const known = done.get(key)
     if (known !== undefined) return known
     linking.add(field.name)
     const read =
       holds === "default"
-        ? readTemplate(field, field.default!, lookup)
-        : readTemplate(field, reveal(entry.value!), lookup, { typed: true })
+        ? readTemplate(field, field.default!, lookup, { entered })
+        : readTemplate(field, reveal(entry.value!), lookup, { entered, typed: true })
     linking.delete(field.name)
     done.set(key, read)
     return read
@@ -445,7 +460,7 @@ function check(form: Form, sources: FormSources): ReadonlyArray<Checked> {
         template,
         read: undefined,
       }
-    const read = templates(entry, template)
+    const read = templates(entry, template, asked)
     return { gives: read.value, template, read }
   }
   const shows = showsOf(
@@ -523,19 +538,27 @@ const readBy = (checked: Checked): Linked<Held<FieldValue>> =>
 const isShown = ({ asked, error, field }: Checked): boolean =>
   asked && (!field.hidden || error !== undefined)
 
+/** Values entered in place of parts of fields' templates, by field name (`SetValues.parts`). */
+export type PartValues = Readonly<
+  Record<string, ReadonlyArray<{ readonly key: string; readonly value: string | null }>>
+>
+
 /**
  * Puts `values` in the fields they name. A value an agent enters is reviewed;
  * one a person changes is not, since the agent has not seen it. A field
  * nobody may change, one only the block's view sets that an agent sends,
  * or one the form lacks, keeps its value, and is rejected with the reason.
  * A value that is a field's linked default as written puts the link back,
- * as a Reset does; any other is the value, `{{ }}` and all.
+ * as a Reset does; any other is the value, `{{ }}` and all. Either takes
+ * out each value entered in place of one of its parts. Then `parts` puts
+ * each in place of its part (`enterParts`).
  */
 export function enter(
   form: Form,
   values: Readonly<Record<string, FieldValue>>,
   origin: Origin,
   sources: FormSources,
+  parts: PartValues = {},
 ): { readonly form: Form; readonly rejected: Record<string, string> } {
   const sent = new Map(Object.entries(values))
   const shown = new Set(
@@ -559,46 +582,150 @@ export function enter(
     const refusal = refusalOf(field, origin)
     return refusal === undefined ? [] : [[name, refusal]]
   })
-  return {
-    form: form.map((entry) => {
-      const sentValue = sent.get(entry.field.name)
-      if (sentValue === undefined || refusalOf(entry.field, origin) !== undefined) return entry
-      const value = fill(entry.field, sentValue)
-      const changed = !sameValue(revealed(entry), value === undefined ? undefined : reveal(value))
-      return { ...entry, value, reviewed: reviewedAfter(entry, origin, changed) }
-    }),
-    rejected: Object.fromEntries(rejected),
+  const valued = form.map((entry) => {
+    const sentValue = sent.get(entry.field.name)
+    if (sentValue === undefined || refusalOf(entry.field, origin) !== undefined) return entry
+    const value = fill(entry.field, sentValue)
+    const changed =
+      !sameValue(revealed(entry), value === undefined ? undefined : reveal(value)) ||
+      entry.entered.size > 0
+    return {
+      ...entry,
+      value,
+      entered: NONE_ENTERED,
+      reviewed: reviewedAfter(entry, origin, changed),
+    }
+  })
+  const withParts = enterParts(valued, parts, origin, settable)
+  const refused = new Map(rejected)
+  for (const [name, reason] of withParts.rejected)
+    refused.set(name, refused.has(name) ? `${refused.get(name)} ${reason}` : reason)
+  return { form: withParts.form, rejected: Object.fromEntries(refused) }
+}
+
+/**
+ * Puts each of `parts` in place of its part of the template its field
+ * holds (`holdsOf`), or takes the value entered there out (`null`), as a
+ * value is entered: reviewed for an agent, not for a person who changes
+ * it. A field `enter` would reject, a sensitive one, whose parts no view
+ * shows, one that holds no template, and a part its template does not
+ * have, are rejected with the reason, and nothing of the field's parts is
+ * entered. A part's value is text, never rendered.
+ */
+function enterParts(
+  form: Form,
+  parts: PartValues,
+  origin: Origin,
+  settable: ReadonlyArray<Field>,
+): { readonly form: Form; readonly rejected: ReadonlyMap<string, string> } {
+  const rejected = new Map<string, string>()
+  const entries = new Map(form.map((entry) => [entry.field.name, entry]))
+  for (const [name, sent] of Object.entries(parts)) {
+    const entry = entries.get(name)
+    const why = partRefusal(name, entry, sent, origin, settable)
+    if (why !== undefined) {
+      rejected.set(name, why)
+      continue
+    }
+    const entered = new Map(entry!.entered)
+    for (const { key, value } of sent)
+      if (value === null) entered.delete(key)
+      else entered.set(key, hold(false, value))
+    const changed =
+      entered.size !== entry!.entered.size ||
+      Array.from(entered).some(([key, held]) => {
+        const before = entry!.entered.get(key)
+        return before === undefined || reveal(before) !== reveal(held)
+      })
+    entries.set(name, { ...entry!, entered, reviewed: reviewedAfter(entry!, origin, changed) })
   }
+  return { form: form.map((entry) => entries.get(entry.field.name)!), rejected }
+}
+
+/** Why `sent`'s parts may not be entered in `entry`'s field (`enterParts`), or undefined when they may. */
+function partRefusal(
+  name: string,
+  entry: Entry | undefined,
+  sent: PartValues[string],
+  origin: Origin,
+  settable: ReadonlyArray<Field>,
+): string | undefined {
+  if (entry === undefined || !settable.includes(entry.field)) {
+    const near = nearest(
+      name,
+      settable.map((candidate) => candidate.name),
+    )
+    return `The form has no field "${name}".${near === undefined ? "" : ` Did you mean "${near}"?`}`
+  }
+  const { field } = entry
+  const refusal = refusalOf(field, origin)
+  if (refusal !== undefined) return refusal
+  if (field.sensitive) return `"${field.name}" is sensitive: its parts are not shown, nor entered.`
+  const holds = holdsOf(entry)
+  if (holds === undefined) return `"${field.name}" holds no template to enter a part of.`
+  const template = holds === "default" ? field.default! : reveal(entry.value!)
+  const keys = new Set(partsIn(shapeOf(template)).map((part) => part.key))
+  const missing = sent.find(({ key }) => !keys.has(key))
+  return missing === undefined
+    ? undefined
+    : `The template "${field.name}" holds has no part "${missing.key}": it has ${keys.size === 0 ? "none" : Array.from(keys, (key) => `"${key}"`).join(", ")}.`
 }
 
 /**
  * The values a person or agent may change, by field name, as a saved
- * session keeps them: null for a field left empty. A locked or hidden field
- * holds the runbook's own, so it is not kept.
+ * session keeps them: null for a field left empty; and the values entered
+ * in place of parts, by field and part. A locked or hidden field holds the
+ * runbook's own, so it is not kept.
  */
-export const savedValuesOf = (form: Form): Record<string, FieldValue | null> =>
-  Object.fromEntries(
-    form
-      .filter(({ field }) => !field.locked && !field.hidden)
-      .map((entry) => [entry.field.name, revealed(entry) ?? null]),
+export function savedValuesOf(form: Form): SavedValues {
+  const kept = form.filter(({ field }) => !field.locked && !field.hidden)
+  const parts = kept.flatMap(({ field, entered }) =>
+    entered.size === 0
+      ? []
+      : [
+          [
+            field.name,
+            Object.fromEntries(Array.from(entered, ([key, held]) => [key, reveal(held)])),
+          ] as const,
+        ],
   )
+  return {
+    values: Object.fromEntries(kept.map((entry) => [entry.field.name, revealed(entry) ?? null])),
+    ...(parts.length === 0 ? {} : { parts: Object.fromEntries(parts) }),
+  }
+}
 
 /**
  * The form with a resumed session's values put back in the fields a person
  * or agent may change, none of them reviewed: an agent of the session
  * before has not seen them in this one. A value for a field the form no
  * longer has is dropped; one the field no longer takes stays, with its
- * error, as one typed would.
+ * error, as one typed would. A value entered in place of a part comes back
+ * while the field holds a template that has that part, and is dropped
+ * otherwise.
  */
-export const restoreValues = (
-  form: Form,
-  saved: Readonly<Record<string, FieldValue | null>>,
-): Form =>
+export const restoreValues = (form: Form, saved: SavedValues): Form =>
   form.map((entry) => {
     const { field } = entry
-    const value = Object.hasOwn(saved, field.name) ? saved[field.name] : undefined
+    const value = Object.hasOwn(saved.values, field.name) ? saved.values[field.name] : undefined
     if (value === undefined || field.locked || field.hidden) return entry
-    return { ...entry, value: value === null ? undefined : fill(field, value), reviewed: false }
+    const restored: Entry = {
+      ...entry,
+      value: value === null ? undefined : fill(field, value),
+      entered: NONE_ENTERED,
+      reviewed: false,
+    }
+    const parts = saved.parts?.[field.name]
+    const holds = parts === undefined || field.sensitive ? undefined : holdsOf(restored)
+    if (holds === undefined) return restored
+    const template = holds === "default" ? field.default! : reveal(restored.value!)
+    const keys = new Set(partsIn(shapeOf(template)).map((part) => part.key))
+    const entered = new Map(
+      Object.entries(parts!).flatMap(([key, text]): Array<[string, Held<string>]> =>
+        keys.has(key) ? [[key, hold(false, text)]] : [],
+      ),
+    )
+    return { ...restored, entered }
   })
 
 function reviewedAfter(entry: Entry, origin: Origin, changed: boolean): boolean {
@@ -617,6 +744,7 @@ export const confirm = (form: Form, sources: FormSources): Form =>
     description: checked.description,
     section: checked.section,
     value: checked.value,
+    entered: checked.entered,
     reviewed: checked.reviewed || isShown(checked),
   }))
 
@@ -792,6 +920,9 @@ export const fieldViews = (form: Form, sources: FormSources): ReadonlyArray<Fiel
           ? { resolvedValue: visible(gives.value) }
           : {}),
         unresolved: waits,
+        ...(template !== undefined && read !== undefined && read.rendered && !field.sensitive
+          ? { parts: linesOf(read) }
+          : {}),
       }),
     )
 

@@ -360,6 +360,73 @@ const Visible = <S extends Schema.Top>(value: S) =>
 export const OutputView = Visible(Schema.String)
 export type OutputView = typeof OutputView.Type
 
+/**
+ * Where a part of a field's template is (`ValuePart`): what it comes to
+ * now, or the value entered in its place.
+ *
+ * - `Ready`: what it comes to, as its readers get it: `Hidden` when it
+ *   reads a sensitive value.
+ * - `Waiting`: it reads output `key` of `block`, which has not run.
+ * - `Rendering`: the boilerplate renderer has not answered yet.
+ * - `Failed`: it never can as things stand (the field's `error` says why).
+ * - `Entered`: a person or agent entered `value` in its place, which it,
+ *   and each part of the field with its `key`, stands for until the part's
+ *   reset (`SetValues.parts`), or a value for the whole field, takes it
+ *   out.
+ */
+export const PartState = Schema.Union([
+  Schema.TaggedStruct("Ready", { value: Visible(Schema.String) }),
+  Schema.TaggedStruct("Waiting", { block: BlockId, key: Schema.String }),
+  Schema.TaggedStruct("Rendering", {}),
+  Schema.TaggedStruct("Failed", {}),
+  Schema.TaggedStruct("Entered", { value: Visible(Schema.String) }),
+])
+export type PartState = typeof PartState.Type
+
+/**
+ * One piece of a field's template, in order: text as it renders (trim
+ * markers applied, comments gone, constants as their text), or a part,
+ * which a window draws as a chip: a reference to a field or an output, or
+ * the whole string when it calls a function or holds a conditional, a
+ * loop or a variable, as today's app splits it.
+ */
+export const ValuePart = Schema.Union([
+  Schema.TaggedStruct("Text", { text: Schema.String }),
+  Schema.TaggedStruct("Part", {
+    /**
+     * What a value entered in its place is kept under, as `SetValues.parts`
+     * names it: `inputs.<Name>` (and the keys after it) for a field,
+     * `outputs.<block>.<key>` for an output, `=<the string as written>` for
+     * a whole string. Parts that read the same share it, so a value
+     * entered for one stands for each, as today's chips do.
+     */
+    key: Schema.String,
+    /**
+     * What the part is: the label of the field it reads, and the keys after
+     * it (`Tags.env`); the output it reads, `<block>.<key>`; or, for a
+     * function or a whole template with a condition, a loop or a variable,
+     * "Based on" the fields it uses, or "Set automatically" for none.
+     */
+    label: Schema.String,
+    /** The part as written, `{{ }}` and all. */
+    written: Schema.String,
+    state: PartState,
+  }),
+])
+export type ValuePart = typeof ValuePart.Type
+
+/**
+ * A field's template in parts, one line for each string in it: the
+ * string itself, each of a list's items, or each of a map's entries, its
+ * key's pieces then its value's. A string a typed value keeps as typed is
+ * one `Text`.
+ */
+export const ValueLine = Schema.Struct({
+  key: Schema.optionalKey(Schema.Array(ValuePart)),
+  value: Schema.Array(ValuePart),
+})
+export type ValueLine = typeof ValueLine.Type
+
 export const FieldView = Schema.Struct({
   name: Schema.String,
   type: FieldType,
@@ -443,6 +510,15 @@ export const FieldView = Schema.Struct({
    * form.
    */
   unresolved: Schema.Array(Schema.String),
+  /**
+   * The template the field holds, in parts, while it holds one a window
+   * draws as chips: its linked default as written, or a value typed with
+   * `{{ }}` in it that renders. What it comes to (`resolvedValue`) is its
+   * text with each part as it stands: what it comes to, or the value
+   * entered in its place. Absent for a sensitive field, and for a typed
+   * value that renders nothing.
+   */
+  parts: Schema.optionalKey(Schema.Array(ValueLine)),
 })
 export type FieldView = typeof FieldView.Type
 
@@ -1800,7 +1876,10 @@ export type ActResult = typeof ActResult.Type
 export const SetValuesResult = Schema.Struct({
   /** Field errors after the values were entered, by field name. */
   errors: Schema.Record(Schema.String, Schema.String),
-  /** Values not entered, and why: an unknown or read-only field. */
+  /**
+   * Values not entered, and why, by field name: an unknown or read-only
+   * field, or a part a field's template does not have.
+   */
   rejected: Schema.Record(Schema.String, Schema.String),
   /** Fields an agent has still not set or confirmed. */
   unreviewed: Schema.Array(Schema.String),
@@ -3079,12 +3158,36 @@ const Values = Schema.Record(Schema.String, FieldValue).check(
 )
 
 /**
+ * Values entered in place of parts of fields' templates
+ * (`FieldView.parts`), by field name, each part by its `key`; `null` takes
+ * the value entered out, so the part stands for what it comes to again.
+ * At most `LIMITS.maxValues` parts, of at most `LIMITS.maxValuesChars`
+ * characters as JSON.
+ */
+const PartValues = Schema.Record(
+  Schema.String,
+  Schema.Array(Schema.Struct({ key: Schema.String, value: Schema.NullOr(Schema.String) })),
+).check(
+  Schema.makeFilter((parts: Readonly<Record<string, ReadonlyArray<unknown>>>) => {
+    const count = Object.values(parts).reduce((sum, entered) => sum + entered.length, 0)
+    if (count > LIMITS.maxValues) return `Expected at most ${LIMITS.maxValues} parts, got ${count}.`
+    const chars = JSON.stringify(parts).length
+    return chars > LIMITS.maxValuesChars
+      ? `Expected parts of at most ${LIMITS.maxValuesChars} characters as JSON, got ${chars}.`
+      : undefined
+  }),
+)
+
+/**
  * Enters values in a form, or a task's own form, as if typed. Counts as
- * reviewed for an agent. It answers once the renders the values need have
- * ended (`FieldView.resolvedValue`), with the errors of what they came to.
+ * reviewed for an agent. A value for a field takes out any value entered
+ * in place of one of its parts; `parts` enters one there
+ * (`FieldView.parts`), after `values`. It answers once the renders the
+ * values need have ended (`FieldView.resolvedValue`), with the errors of
+ * what they came to.
  */
 export class SetValues extends Rpc.make("SetValues", {
-  payload: { ...block, values: Values },
+  payload: { ...block, values: Values, parts: Schema.optionalKey(PartValues) },
   success: SetValuesResult,
   error: ClassError,
 }) {}

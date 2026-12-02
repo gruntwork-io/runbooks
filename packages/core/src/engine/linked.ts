@@ -12,9 +12,11 @@
  * for the renderer, or why it can't.
  *
  * A template is in parts (`piecesOf`): its text, and each action that
- * reads a value or calls a function, or, for one with a conditional, a
- * loop or a variable, the whole of it. A value entered in place of a part
- * stands for it (`TemplateRead`), as the window's chips show them.
+ * reads a value, or, for one that calls a function or holds a
+ * conditional, a loop or a variable, the whole of it, as today's app
+ * splits it. A value entered in place of a part stands for it, and for
+ * each other part of the field that reads the same (`Piece.key`), as
+ * today's chips do (`TemplateRead`).
  */
 import { Result, Schema } from "effect"
 import { BlockId } from "@runbooks/blocks-core/contract"
@@ -33,8 +35,9 @@ import {
   parseOutputOptions,
 } from "../domain/boilerplate/options.ts"
 import { isTemplateString } from "../domain/boilerplate/templateString.ts"
-import { type Held, hold, reveal } from "./held.ts"
-import { LIMITS } from "./protocol.ts"
+import { type Held, hold, reveal, visible } from "./held.ts"
+import { fieldLabel } from "./label.ts"
+import { LIMITS, type PartState, type ValueLine, type ValuePart } from "./protocol.ts"
 
 /** A block id as the boilerplate reader wrote it (`OptionsSource.block`), as valueTemplate.ts reads one. */
 export const toBlockId = Schema.decodeSync(BlockId)
@@ -243,6 +246,13 @@ export type Piece =
   | { readonly _tag: "Text"; readonly text: string }
   | {
       readonly _tag: "Part"
+      /**
+       * What a value entered in its place is kept under, which each part
+       * that reads the same shares: `inputs.<path>` for a field,
+       * `outputs.<block>.<key>` for an output, `=<string>` for a whole
+       * string, as today's chips key them (`chipKey`, `wholeValueKey`).
+       */
+      readonly key: string
       /** What renders the part alone: one action, or the whole string. */
       readonly code: string
       /** The part as written. */
@@ -256,21 +266,28 @@ const CONTROL = /^(?:if|else|end|range|with|define|block|template|break|continue
 /**
  * `text`, a template string, in pieces: the text between its actions, with
  * the white space a trim marker trims taken out, a constant's text, and a
- * part for each action that reads a value or calls a function. A comment
- * is nothing. A string with a control action (`if`, `range`, `with`, ...),
- * a variable (`$x`), or a `{{` left open is one part, the whole string.
+ * part for each action that reads a value. A comment is nothing, and text
+ * next to text is one piece. A string with a function or a pipe, a control
+ * action (`if`, `range`, `with`, ...), a variable (`$x`), or a `{{` left
+ * open is one part, the whole string, as today's app shows a "computed"
+ * value as one chip (parseTemplateValue).
  */
 export function piecesOf(text: string): ReadonlyArray<Piece> {
   const whole: ReadonlyArray<Piece> = [
-    { _tag: "Part", code: text, written: text, source: computedSource(text) },
+    { _tag: "Part", key: `=${text}`, code: text, written: text, source: computedSource(text) },
   ]
   const pieces: Piece[] = []
   let at = 0
   let trimNext = false
+  const pushText = (piece: string) => {
+    const last = pieces.at(-1)
+    if (last?._tag === "Text") pieces[pieces.length - 1] = { _tag: "Text", text: last.text + piece }
+    else if (piece !== "") pieces.push({ _tag: "Text", text: piece })
+  }
   const addText = (raw: string, trimEnd: boolean) => {
     let piece = trimNext ? raw.replace(/^[ \t\r\n]+/, "") : raw
     if (trimEnd) piece = piece.replace(/[ \t\r\n]+$/, "")
-    if (piece !== "") pieces.push({ _tag: "Text", text: piece })
+    pushText(piece)
   }
   const spans = Array.from(actionSpans(text))
   for (const [index, action] of Array.from(templateActions(text, "boilerplate")).entries()) {
@@ -286,11 +303,12 @@ export function piecesOf(text: string): ReadonlyArray<Piece> {
       case "Comment":
         break
       case "Constant":
-        pieces.push({ _tag: "Text", text: holds.text })
+        pushText(holds.text)
         break
       case "Input":
         pieces.push({
           _tag: "Part",
+          key: `inputs.${holds.path.join(".")}`,
           code: `{{ ${code} }}`,
           written: action.written,
           source: { _tag: "Field", path: holds.path },
@@ -299,6 +317,7 @@ export function piecesOf(text: string): ReadonlyArray<Piece> {
       case "Output":
         pieces.push({
           _tag: "Part",
+          key: `outputs.${holds.block}.${holds.key}`,
           code: `{{ ${code} }}`,
           written: action.written,
           source: { _tag: "Output", block: holds.block, key: holds.key },
@@ -307,15 +326,8 @@ export function piecesOf(text: string): ReadonlyArray<Piece> {
       case "If":
       case "Else":
       case "End":
-        return whole
       case "Other":
-        pieces.push({
-          _tag: "Part",
-          code: `{{ ${code} }}`,
-          written: action.written,
-          source: computedSource(`{{ ${code} }}`),
-        })
-        break
+        return whole
     }
   }
   addText(text.slice(at), false)
@@ -333,6 +345,22 @@ const computedSource = (text: string): PartSource => ({
     ]),
   ),
 })
+
+/** What the window calls a part: its field's label, `<block>.<key>`, or what it is based on. */
+export function partLabel(source: PartSource): string {
+  switch (source._tag) {
+    case "Field": {
+      const [name, ...keys] = source.path
+      return [fieldLabel(name!), ...keys].join(".")
+    }
+    case "Output":
+      return `${source.block}.${source.key}`
+    case "Computed":
+      return source.names.length === 0
+        ? "Set automatically"
+        : `Based on ${source.names.map(fieldLabel).join(", ")}`
+  }
+}
 
 /**
  * A field chain from the template's root in an action the fill does not
@@ -447,6 +475,8 @@ export function partsIn(shape: Shape): ReadonlyArray<Extract<NumberedPiece, { _t
 /** A part of a template, as `readTemplate` read it. */
 export interface PartRead {
   readonly at: number
+  /** What a value entered in its place is kept under (`Piece.key`). */
+  readonly key: string
   readonly written: string
   readonly source: PartSource
   /** What it links to comes to now. */
@@ -472,10 +502,13 @@ export interface TemplateRead {
   readonly rendered: boolean
 }
 
+/** No part has a value entered in its place. */
+export const NONE_ENTERED: ReadonlyMap<string, Held<string>> = new Map()
+
 /** How `readTemplate` reads a template. */
 interface ReadOptions {
-  /** The value entered in place of each part, by `at`, which it stands for. */
-  readonly entered?: ReadonlyMap<number, Held<string>>
+  /** The value entered in place of the parts, by their `key`, which each stands for. */
+  readonly entered?: ReadonlyMap<string, Held<string>>
   /**
    * A value a person or agent typed, not a default: a string of it that
    * can't render, or comes to text that still holds a `{{ }}`, stays as
@@ -486,7 +519,7 @@ interface ReadOptions {
 
 /**
  * What `value`, a template `field` holds, comes to now, from `lookup`, each
- * part that has a value entered in its place (`entered`, by `at`) standing
+ * part that has a value entered in its place (`entered`, by `key`) standing
  * for that: its parts rendered, then made the field's type, held sensitive
  * if the field is or any value it read is. It waits while a part reads an
  * output of a block that has not run, or a field it reads waits, and while
@@ -507,11 +540,12 @@ export function readTemplate(
   let left = LIMITS.maxValuesChars
   let over = false
   const parts = partsIn(shape).map((part): PartRead => {
-    const own = options.entered?.get(part.at)
+    const own = options.entered?.get(part.key)
     const comesTo = over ? TOO_LONG : partComesTo(part, reads, left)
     if (comesTo._tag === "Ready") left -= reveal(comesTo.value).length
     if (comesTo === TOO_LONG) over = true
-    return { at: part.at, written: part.written, source: part.source, comesTo, entered: own }
+    const { at, key, written, source } = part
+    return { at, key, written, source, comesTo, entered: own }
   })
   const stands = new Map(parts.map((part) => [part.at, standsFor(part)]))
   const combined = combine(field, shape, stands, over, options.typed === true)
@@ -820,6 +854,66 @@ function templatesIn(shape: Shape): ReadonlyArray<Extract<Shape, { _tag: "Pieces
       return shape.items.flatMap(templatesIn)
     case "Map":
       return shape.entries.flatMap(([key, inner]) => [...templatesIn(key), ...templatesIn(inner)])
+  }
+}
+
+/**
+ * `read`, a field's template, in lines of parts as a view shows it
+ * (`FieldView.parts`): one for a string, each of a list's items, or each
+ * of a map's entries. A string a typed value keeps as typed is its text,
+ * and so is a list's or map's within an item.
+ */
+export function linesOf(read: TemplateRead): ReadonlyArray<ValueLine> {
+  const parts = new Map(read.parts.map((part) => [part.at, part]))
+  const lineParts = (shape: Shape): ReadonlyArray<ValuePart> => {
+    switch (shape._tag) {
+      case "Plain":
+        return [{ _tag: "Text", text: templateText(shape.value) }]
+      case "Pieces":
+        if (read.kept.has(shape.index)) return [{ _tag: "Text", text: shape.text }]
+        return shape.pieces.map((piece): ValuePart => {
+          if (piece._tag === "Text") return piece
+          const part = parts.get(piece.at)!
+          return {
+            _tag: "Part",
+            key: piece.key,
+            label: partLabel(piece.source),
+            written: piece.written,
+            state: partState(part),
+          }
+        })
+      case "List":
+      case "Map":
+        return [{ _tag: "Text", text: templateText(shapeText(shape)) }]
+    }
+  }
+  const { shape } = read
+  switch (shape._tag) {
+    case "List":
+      return shape.items.map((item) => ({ value: lineParts(item) }))
+    case "Map":
+      return shape.entries.map(([key, inner]) => ({ key: lineParts(key), value: lineParts(inner) }))
+    case "Plain":
+    case "Pieces":
+      return [{ value: lineParts(shape) }]
+  }
+}
+
+/** Where a part is, as a view shows it: the value entered in its place, else what it comes to. */
+function partState(part: PartRead): PartState {
+  if (part.entered !== undefined) return { _tag: "Entered", value: visible(part.entered) }
+  const { comesTo } = part
+  switch (comesTo._tag) {
+    case "Ready":
+      return { _tag: "Ready", value: visible(comesTo.value) }
+    case "Waiting": {
+      const [block, key] = comesTo.outputs.entries().next().value!
+      return { _tag: "Waiting", block, key }
+    }
+    case "Rendering":
+      return { _tag: "Rendering" }
+    case "Failed":
+      return { _tag: "Failed" }
   }
 }
 

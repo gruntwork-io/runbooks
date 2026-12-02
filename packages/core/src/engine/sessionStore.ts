@@ -93,6 +93,14 @@ export const MAX_EXPIRED_PER_START = 50
 export const SavedValues = Schema.Struct({
   /** By field name: null for a field left empty. */
   values: Schema.Record(Schema.String, Schema.NullOr(FieldValue)),
+  /**
+   * The values entered in place of parts of fields' templates
+   * (`FieldView.parts`), by field name, then by the part's `key`. Absent
+   * when none is, as a session saved before parts were kept has it.
+   */
+  parts: Schema.optionalKey(
+    Schema.Record(Schema.String, Schema.Record(Schema.String, Schema.String)),
+  ),
 })
 export type SavedValues = typeof SavedValues.Type
 
