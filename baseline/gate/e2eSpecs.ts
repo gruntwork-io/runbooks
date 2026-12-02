@@ -68,6 +68,7 @@ export const ROWS = {
     "Command draws no command, script metadata or environment variables with their chips",
   authHelp: "The auth blocks' placeholders and help text need a protocol addition",
   cloneOverDialog: "GitClone's clone into a folder that is already there",
+  installReason: "The welcome screen's Install command line tool says why it can't install",
 } as const
 
 /**
@@ -1220,7 +1221,8 @@ export const E2E_COUNTERPARTS: { readonly [Spec in OldSpec]: Counterpart } = {
     ],
     uncovered: [
       {
-        left: "the welcome button's reason in the window, as an alert (:231): the rebuilt button says it in main's error box, a behaviour change CHANGES doesn't name",
+        what: "the welcome button's reason in the window, as an alert (:231): the rebuilt button says it in main's error box",
+        row: ROWS.installReason,
         cites: [
           {
             file: "e2e/system.spec.ts",
