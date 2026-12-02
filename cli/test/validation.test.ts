@@ -7,6 +7,8 @@ import {
   inputsIdsOf,
   parseAuthDependencies,
   parseRunDependencies,
+  parseShowWhenBlocks,
+  parseShowWhens,
   parseTemplateInlineBlocks,
   parseTemplateBlocks,
 } from "./validation.ts"
@@ -196,6 +198,79 @@ describe("parseRunDependencies", () => {
 })
 
 // ---------------------------------------------------------------------------
+// showWhenBlock
+// ---------------------------------------------------------------------------
+
+describe("showWhenBlock", () => {
+  const configErrors = (content: string) => {
+    const v = new InputValidator(writeRunbook(content))
+    v.init()
+    return v.getConfigErrors()
+  }
+
+  it("reads each block's condition", () => {
+    const p = writeRunbook(`
+<Check id="check-plan" command="true" />
+<Command id="rerun-plan" command="true" showWhenBlock={{ id: "check-plan", status: "fail" }} />
+<Finish id="done" showWhenBlock={{ id: "check-plan", status: ["success", "warn"] }} />
+`)
+
+    expect([...parseShowWhenBlocks(p)]).toEqual([
+      ["rerun-plan", { id: "check-plan", statuses: ["fail"] }],
+      ["done", { id: "check-plan", statuses: ["success", "warn"] }],
+    ])
+  })
+
+  it("accepts a block that names a Check, Command, Finish or Prerequisites block", () => {
+    const errors = configErrors(`
+<Check id="check-plan" command="true" />
+<Command id="rerun-plan" command="true" showWhenBlock={{ id: "check_plan", status: "fail" }} />
+`)
+
+    expect(errors).toEqual([])
+  })
+
+  it("reports an id that no block with runs has", () => {
+    const errors = configErrors(`
+<Inputs id="config">
+\`\`\`yaml
+variables: []
+\`\`\`
+</Inputs>
+<Command id="a" command="true" showWhenBlock={{ id: "check-plan", status: "fail" }} />
+<Command id="b" command="true" showWhenBlock={{ id: "config", status: "fail" }} />
+`)
+
+    expect(errors).toEqual([
+      {
+        componentType: "Command",
+        componentId: "a",
+        message:
+          'showWhenBlock names "check-plan", but no Check, Command, Finish or Prerequisites block has that id.',
+      },
+      {
+        componentType: "Command",
+        componentId: "b",
+        message:
+          'showWhenBlock names "config", but no Check, Command, Finish or Prerequisites block has that id.',
+      },
+    ])
+  })
+
+  it("reports a block that names itself, and a prop that isn't valid", () => {
+    const errors = configErrors(`
+<Check id="check-plan" command="true" showWhenBlock={{ id: "check-plan", status: "fail" }} />
+<Command id="rerun-plan" command="true" showWhenBlock={{ id: "check-plan", status: "failed" }} />
+`)
+
+    expect(errors.map((e) => [e.componentId, e.message])).toEqual([
+      ["check-plan", "showWhenBlock can't name the block itself."],
+      ["rerun-plan", "showWhenBlock's status must be success, warn, fail, or a list of them."],
+    ])
+  })
+})
+
+// ---------------------------------------------------------------------------
 // inputsIdsOf
 // ---------------------------------------------------------------------------
 
@@ -257,20 +332,70 @@ ${nestedInputs("next-steps")}
 })
 
 // ---------------------------------------------------------------------------
+// parseShowWhens
+// ---------------------------------------------------------------------------
+
+describe("parseShowWhens", () => {
+  it("finds each ShowWhen's condition and the span it holds", () => {
+    const source = `<GitAuth id="git-auth" />
+
+<ShowWhen output="git_auth.GIT_PROVIDER" in={["github", "gitlab"]}>
+
+Text
+
+</ShowWhen>
+`
+    const { spans, errors } = parseShowWhens(writeRunbook(source))
+    expect(errors).toEqual([])
+    expect(spans).toEqual([
+      {
+        condition: {
+          blockId: "git_auth",
+          output: "GIT_PROVIDER",
+          negate: false,
+          values: ["github", "gitlab"],
+          whenUnknown: "show",
+        },
+        start: source.indexOf("<ShowWhen"),
+        end: source.indexOf("</ShowWhen>") + "</ShowWhen>".length,
+      },
+    ])
+  })
+
+  it("reports a ShowWhen with props it can't read, or that reads a block not on the page", () => {
+    const { spans, errors } = parseShowWhens(
+      writeRunbook(`
+<Command id="pick" command="echo pick" />
+
+<ShowWhen output="pick.GIT_PROVIDER">Text</ShowWhen>
+
+<ShowWhen output="nowhere.GIT_PROVIDER" equals="gitlab">Text</ShowWhen>
+`),
+    )
+    expect(spans).toEqual([])
+    expect(errors).toEqual([
+      "<ShowWhen> takes exactly one of equals, notEquals or in.",
+      '<ShowWhen> reads the output "GIT_PROVIDER" of block "nowhere", but no block has that id.',
+    ])
+  })
+})
+
+// ---------------------------------------------------------------------------
 // parseAuthDependencies
 // ---------------------------------------------------------------------------
 
 describe("parseAuthDependencies", () => {
+  const refs = (p: string, blockId: string) =>
+    parseAuthDependencies(p)
+      .get(blockId)
+      ?.map((d) => [d.prop, d.authBlockId])
+
   it("links a block to its AwsAuth dependency", () => {
     const p = writeRunbook(`
 <AwsAuth id="aws1" />
 <Command id="cmd1" awsAuthId="aws1">echo hi</Command>
 `)
-    const deps = parseAuthDependencies(p)
-    const d = deps.get("cmd1")
-    expect(d).toBeDefined()
-    expect(d!.authBlockId).toBe("aws1")
-    expect(d!.authBlockType).toBe("AwsAuth")
+    expect(refs(p, "cmd1")).toEqual([["awsAuthId", "aws1"]])
   })
 
   it("links a block to its GoogleAuth dependency via googleAuthId", () => {
@@ -278,11 +403,7 @@ describe("parseAuthDependencies", () => {
 <GoogleAuth id="gcp1" />
 <Command id="cmd1" googleAuthId="gcp1">gcloud projects list</Command>
 `)
-    const deps = parseAuthDependencies(p)
-    const d = deps.get("cmd1")
-    expect(d).toBeDefined()
-    expect(d!.authBlockId).toBe("gcp1")
-    expect(d!.authBlockType).toBe("GoogleAuth")
+    expect(refs(p, "cmd1")).toEqual([["googleAuthId", "gcp1"]])
   })
 
   it("keeps googleAuthId and awsAuthId dependencies distinct", () => {
@@ -292,10 +413,21 @@ describe("parseAuthDependencies", () => {
 <Command id="aws-cmd" awsAuthId="aws1">echo aws</Command>
 <Check id="gcp-check" googleAuthId="gcp1">echo gcp</Check>
 `)
-    const deps = parseAuthDependencies(p)
-    expect(deps.get("aws-cmd")?.authBlockType).toBe("AwsAuth")
-    expect(deps.get("gcp-check")?.authBlockType).toBe("GoogleAuth")
-    expect(deps.get("gcp-check")?.authBlockId).toBe("gcp1")
+    expect(refs(p, "aws-cmd")).toEqual([["awsAuthId", "aws1"]])
+    expect(refs(p, "gcp-check")).toEqual([["googleAuthId", "gcp1"]])
+  })
+
+  it("lists every auth block a script block names, in the order the app merges their env", () => {
+    const p = writeRunbook(`
+<Finish id="done" azureAuthId="az" gitAuthId="git" googleAuthId="gcp" githubAuthId="gh" awsAuthId="aws">echo</Finish>
+`)
+    expect(refs(p, "done")).toEqual([
+      ["awsAuthId", "aws"],
+      ["githubAuthId", "gh"],
+      ["gitAuthId", "git"],
+      ["googleAuthId", "gcp"],
+      ["azureAuthId", "az"],
+    ])
   })
 
   it("links a block to its GitHubAuth dependency via githubAuthId", () => {
@@ -303,10 +435,16 @@ describe("parseAuthDependencies", () => {
 <GitHubAuth id="gh1" />
 <GitClone id="gc1" githubAuthId="gh1" url="https://github.com/x/y" />
 `)
-    const deps = parseAuthDependencies(p)
-    const d = deps.get("gc1")
-    expect(d?.authBlockId).toBe("gh1")
-    expect(d?.authBlockType).toBe("GitHubAuth")
+    expect(refs(p, "gc1")).toEqual([["githubAuthId", "gh1"]])
+  })
+
+  it("links a GitClone or pull request block to its gitAuthId block only, when githubAuthId is set too", () => {
+    const p = writeRunbook(`
+<GitClone id="gc1" githubAuthId="gh1" gitAuthId="git1" url="https://github.com/x/y" />
+<GitPullRequest id="pr1" githubAuthId="gh1" gitAuthId="git1" />
+`)
+    expect(refs(p, "gc1")).toEqual([["gitAuthId", "git1"]])
+    expect(refs(p, "pr1")).toEqual([["gitAuthId", "git1"]])
   })
 
   it("ignores auth references inside fenced code blocks", () => {
@@ -326,7 +464,7 @@ describe("parseAuthDependencies", () => {
 <Command id="first" command={'echo it\'s > out.txt'} />
 <Command id={"cmd1"} awsAuthId={"aws1"} command="aws sts get-caller-identity" />
 `)
-    expect(parseAuthDependencies(p).get("cmd1")?.authBlockId).toBe("aws1")
+    expect(refs(p, "cmd1")).toEqual([["awsAuthId", "aws1"]])
   })
 })
 
@@ -371,6 +509,22 @@ describe("InputValidator", () => {
     v.init()
     expect(v.hasConfigErrors()).toBe(false)
     expect(v.getComponents().map((c) => c.id)).toEqual(["first", "between", "last"])
+  })
+
+  it("recognizes ShowWhen, and finds the blocks in it", () => {
+    const p = writeRunbook(`
+<Command id="pick" command="echo pick" />
+
+<ShowWhen output="pick.GIT_PROVIDER" equals="gitlab">
+
+<Command id="inside" command="echo inside" />
+
+</ShowWhen>
+`)
+    const v = new InputValidator(p)
+    v.init()
+    expect(v.hasConfigErrors()).toBe(false)
+    expect(v.getComponents().map((c) => c.id)).toEqual(["pick", "inside"])
   })
 
   it("parses GoogleAuth blocks into the component list", () => {
@@ -747,5 +901,81 @@ describe("InputValidator.validateInputValues", () => {
     v.init()
     const err = v.getConfigErrors().find((e) => e.componentId === "i1")
     expect(err?.message).toContain("Failed to parse inline YAML")
+  })
+})
+
+describe("InputValidator x-show-when", () => {
+  const conditional = `
+<Inputs id="i1">
+\`\`\`yaml
+variables:
+  - name: Layout
+    type: enum
+    options: [single, caf]
+    default: single
+  - name: Identity
+    type: string
+    validations:
+      - required
+    x-show-when:
+      Layout: caf
+  - name: Sku
+    type: enum
+    options: [Standard, Premium]
+    default: Standard
+    x-show-when:
+      Layout: caf
+\`\`\`
+</Inputs>
+`
+
+  it("skips validating a hidden variable", () => {
+    const v = new InputValidator(writeRunbook(conditional))
+    v.init()
+    expect(v.getConfigErrors()).toEqual([])
+    expect(v.validateInputValues({ "i1.Layout": "single", "i1.Identity": "" })).toEqual([])
+
+    const errs = v.validateInputValues({ "i1.Layout": "caf", "i1.Identity": "" })
+    expect(errs.map((e) => e.inputKey)).toEqual(["i1.Identity"])
+  })
+
+  it("gives a hidden variable its default, or an empty value", () => {
+    const v = new InputValidator(writeRunbook(conditional))
+    v.init()
+    expect(
+      v.withHiddenDefaults({ "i1.Layout": "single", "i1.Identity": "x", "i1.Sku": "Premium" }),
+    ).toEqual({ "i1.Layout": "single", "i1.Identity": "", "i1.Sku": "Standard" })
+    expect(
+      v.withHiddenDefaults({ "i1.Layout": "caf", "i1.Identity": "x", "i1.Sku": "Premium" }),
+    ).toEqual({ "i1.Layout": "caf", "i1.Identity": "x", "i1.Sku": "Premium" })
+  })
+
+  it("reports a condition on an unknown variable or an option the enum doesn't have", () => {
+    const v = new InputValidator(
+      writeRunbook(`
+<Inputs id="i1">
+\`\`\`yaml
+variables:
+  - name: Layout
+    type: enum
+    options: [single, caf]
+  - name: Identity
+    x-show-when:
+      Layout: custom
+  - name: Region
+    x-show-when:
+      Cloud: aws
+\`\`\`
+</Inputs>
+`),
+    )
+    v.init()
+    expect(v.getConfigErrors().map((e) => [e.componentId, e.message])).toEqual([
+      [
+        "i1",
+        'Identity: x-show-when gives Layout the value "custom", which isn\'t one of its options (single, caf).',
+      ],
+      ["i1", "Region: x-show-when names Cloud, which isn't a variable here."],
+    ])
   })
 })

@@ -1,10 +1,12 @@
 import { useContext, useEffect, useId, useLayoutEffect, useRef, type ReactNode } from "react"
 import { AlertCircle } from "lucide-react"
 import { useErrorReporting } from "@/contexts/useErrorReporting"
+import { issueAnchor } from "@/contexts/ErrorReportingContext.types"
 import { ProgressRegistryContext } from "@/contexts/RunbookProgressContext.types"
 import { CHAPTER_INDEX_ATTRIBUTE } from "@/contexts/RunbookChaptersContext.types"
 import { useChaptersControl, useRunbookChapters } from "@/contexts/useRunbookChapters"
 import { useStepCounter } from "@/contexts/useStepCounter"
+import { useAgentBlock, useAgentPresence } from "@/contexts/useAgentBridge"
 import { ChapterBar, ChapterPager } from "./ChapterNav"
 
 interface ChapterProps {
@@ -76,8 +78,45 @@ export function Chapter({ title, chapterIndex, children }: ChapterProps) {
     section.focus({ preventScroll: true })
   }, [navigation, isCurrent])
 
+  // What an AI agent sees of this chapter, through the app's MCP server: its
+  // steps' progress, and the chapter bar's move to it.
+  const { show } = useChaptersControl()
+  const agentId = index === undefined ? "" : `chapter-${index + 1}`
+  useAgentPresence(agentId, "Chapter", sectionRef)
+  useAgentBlock(agentId, {
+    type: "Chapter",
+    title: name || undefined,
+    status: () =>
+      progress.total > 0 && progress.done === progress.total
+        ? "success"
+        : progress.total > 0
+          ? "pending"
+          : "info",
+    blockedBy: () => (configError ? [configError] : []),
+    detail: () => ({
+      state: { title: name, onScreen: isCurrent, stepsDone: progress.done, steps: progress.total },
+    }),
+    actions: () => [
+      {
+        name: "show",
+        description: "Show this chapter in the window, as the chapter bar does.",
+        changes: false,
+        ...(isCurrent ? { unavailable: "It is on screen." } : {}),
+      },
+    ],
+    act: (action) => {
+      if (action !== "show" || index === undefined)
+        return { ok: false, reason: `Unknown action "${action}"` }
+      show(index)
+      return { ok: true }
+    },
+  })
+
   const errorBox = configError && (
-    <div className="runbook-block rounded-md border p-3 text-sm flex items-start gap-2 mb-5 bg-destructive-muted border-destructive/30 text-destructive">
+    <div
+      {...issueAnchor(errorId)}
+      className="runbook-block rounded-md border p-3 text-sm flex items-start gap-2 mb-5 bg-destructive-muted border-destructive/30 text-destructive"
+    >
       <AlertCircle className="size-4 mt-0.5 flex-shrink-0" />
       <div>
         <div className="text-md font-bold mb-1">Invalid Chapter</div>
