@@ -1,0 +1,35 @@
+# AwsAuth, offering some sign-in methods
+
+With RUNBOOKS_FAKE_CREDENTIALS=1, `runbooks test` run from source signs these blocks in against the fake AWS provider (`blocks/aws-auth/fake.ts`), which knows the secret key `fake-aws-secret-0001`.
+
+`sso_first` offers **AWS SSO** and **Local Profile**, in that order, and opens on **AWS SSO**, the first it lists. It looks for no credentials, so the person signs in.
+
+<AwsAuth
+  id="sso_first"
+  title="Sign in to AWS"
+  methods={["sso", "profile"]}
+  ssoStartUrl="https://fake.awsapps.example/start"
+  detectCredentials={false}
+/>
+
+`profile_tab` offers the same two, and opens on **Local Profile**, its `defaultTab`.
+
+<AwsAuth
+  id="profile_tab"
+  title="Sign in to AWS"
+  methods={["sso", "profile"]}
+  defaultTab="profile"
+  detectCredentials={false}
+/>
+
+`env_keys` offers only **AWS SSO**, and still takes the keys it finds in the environment: a source holds keys, not a sign-in method.
+
+<AwsAuth id="env_keys" title="Sign in to AWS" methods={["sso"]} />
+
+`deploy` gets `env_keys`'s keys through `envFrom`.
+
+<Command
+  id="deploy"
+  envFrom={["env_keys"]}
+  command={`test "$AWS_SECRET_ACCESS_KEY" = fake-aws-secret-0001 || exit 7`}
+/>

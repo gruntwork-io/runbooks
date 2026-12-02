@@ -511,12 +511,19 @@ describe("the registry's tables", () => {
       "ssoRoleName",
       "defaultRegion",
       "defaultTab",
+      "methods",
       "detectCredentials",
       "description",
       "autoCollapse",
       "inputsId",
     ])
     expect(row(rows, "title")).toMatchObject({ required: true, shown: true })
+    expect(row(rows, "methods")).toMatchObject({
+      type: "string[]",
+      default: undefined,
+      description:
+        'The sign-in methods the block offers, in the order its tabs show them: "credentials" (Static Credentials), "sso" (AWS SSO) or "profile" (Local Profile). Without it, every one.',
+    })
     expect(row(rows, "ssoRegion")).toMatchObject({ default: '"us-east-1"' })
     expect(row(rows, "defaultRegion")).toMatchObject({ default: '"us-east-1"' })
     expect(row(rows, "defaultTab")).toMatchObject({
