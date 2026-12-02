@@ -1,0 +1,17 @@
+#!/bin/sh
+# A stand-in for Homebrew, holding gh: answers what this runbook's scripts
+# ask, records each call, and reaches no network. On PATH before
+# /usr/bin, it is what scripts/upgrade-gh-to-latest.sh finds first, so the
+# script never reaches apt and sudo on a Linux runner.
+set -eu
+. "$(dirname "$0")/../record.sh"
+record brew "$@"
+
+case "${1:-} ${2:-}" in
+  "list gh") echo "/opt/homebrew/Cellar/gh/2.83.0/bin/gh" ;;
+  "upgrade gh") echo "Warning: gh 2.83.0 already installed" ;;
+  *)
+    echo "Error: Unknown command: $*" >&2
+    exit 1
+    ;;
+esac
