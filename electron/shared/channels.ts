@@ -8,7 +8,23 @@
 // Import from the canonical src/types.ts so channels.ts and the backend
 // handlers share the same contract. Re-exported so consumers can import
 // these types from channels.ts directly.
-import type { ExecRequest, ScriptFileChange, Section, SessionMetadata } from "../../src/types.ts"
+import type {
+  ExecRequest,
+  Executable,
+  FileData,
+  FileTreeNode,
+  FilesCapturedEvent,
+  GeneratedFilesCheckResponse,
+  GeneratedFilesDeleteResponse,
+  HeavyDir,
+  RenderInlineRequest,
+  RenderRequest,
+  WorkspaceChangesResponse,
+  WorkspaceTreeResponse,
+  ScriptFileChange,
+  Section,
+  SessionMetadata,
+} from "../../src/types.ts"
 export type { ExecRequest, ScriptFileChange, Section, SessionMetadata }
 import type { EncodedOutputValues } from "../../src/domain/exec/outputValues.ts"
 import type { SavedBlockState, SessionEventKind } from "../../src/domain/session/history.ts"
@@ -18,6 +34,66 @@ import type { ApplyResult, PlanResult, RunEvent } from "../../src/domain/terragr
 import type { CodeTool, RepoFile, UnitFile } from "../../src/domain/tf-module/unit.ts"
 import type { HttpReply, HttpRequest } from "../../src/services/HttpRequest.ts"
 import type { MergeState } from "../../src/domain/git/merge.ts"
+import type { CustomCaStatus } from "../../src/domain/tls/customCa.ts"
+export type { CustomCaStatus }
+import type {
+  AgentRequestEvent,
+  AgentResponse,
+  AgentServerStatus,
+} from "../../src/domain/agent/protocol.ts"
+export type { AgentRequestEvent, AgentResponse, AgentServerStatus }
+
+import type { AzurePrincipal } from "../../src/domain/azure/claims.ts"
+import type { AzureSubscription, AzureTenant, RequiredRole } from "../../src/domain/azure/auth.ts"
+import type { AzureAuthType } from "../../src/domain/azure/env.ts"
+export type {
+  AzurePrincipal as AzurePrincipalIpc,
+  AzureSubscription as AzureSubscriptionIpc,
+  AzureTenant as AzureTenantIpc,
+  RequiredRole as AzureRequiredRoleIpc,
+  AzureAuthType as AzureAuthTypeIpc,
+}
+
+export type AzureDetectionSourceIpc = "env" | "cli"
+
+export interface AzureSignInPinsIpc {
+  tenantId?: string
+  subscriptionId?: string
+  requiredRoles?: RequiredRole[]
+  /**
+   * The object ID the sign-in must be, in the tenant it signs in to: a sign-in
+   * as anyone else fails, with nothing written. Set when a block resumes a
+   * detected sign-in after a restart.
+   */
+  principalObjectId?: string
+}
+
+export type AzureSignInResultIpc =
+  | {
+      status: "authenticated"
+      authType: AzureAuthType
+      principal: AzurePrincipal
+      tenantId: string
+      tenantName?: string | undefined
+      subscriptionId?: string | undefined
+      subscriptionName?: string | undefined
+      configDir: string
+      env: Record<string, string>
+      sessionEnvWarning?: string
+    }
+  | {
+      status: "select_context"
+      authType: AzureAuthType
+      principal: AzurePrincipal
+      tenants: AzureTenant[]
+      subscriptions: AzureSubscription[]
+    }
+  | {
+      status: "failed"
+      error: string
+      cliMissing?: boolean
+      missingRoles?: RequiredRole[]
+    }
 
 /** What session:switch did. */
 export type SessionSwitchResult =
@@ -27,6 +103,14 @@ export type SessionSwitchResult =
   | { status: "script-running" }
   /** Nothing was done, for `error`, a sentence fit to show the user. */
   | { status: "failed"; error: string }
+
+/**
+ * What an invoke resolves to, in place of its result, when a newer invoke of
+ * the same channel overtook it. useIpc ignores it: the newer call drives the UI.
+ */
+export interface Superseded {
+  superseded: true
+}
 
 // ---------------------------------------------------------------------------
 // Invoke channels (request/response, replaces REST GET/POST/DELETE)
@@ -57,24 +141,26 @@ export interface IpcChannelMap {
      * again starts a new session in place of a finished one.
      */
     params: { path: string; watchMode?: boolean; remoteSource?: string; reload?: boolean }
-    result: {
-      path: string
-      content: string
-      contentHash: string
-      language: string
-      size: number
-      isWatchMode?: boolean
-      warnings?: string[]
-      remoteSource?: string
-      assetHost: string
-      sessionId: string
-      sessionName: string
-      sessionDir: string
-      sessionResumedFrom?: string
-      sessionFinishedAt?: string
-      finishedSession?: { name: string; finishedAt: string }
-      blockStates: SavedBlockState[]
-    }
+    result:
+      | {
+          path: string
+          content: string
+          contentHash: string
+          language: string
+          size: number
+          isWatchMode?: boolean
+          warnings?: string[]
+          remoteSource?: string
+          assetHost: string
+          sessionId: string
+          sessionName: string
+          sessionDir: string
+          sessionResumedFrom?: string
+          sessionFinishedAt?: string
+          finishedSession?: { name: string; finishedAt: string }
+          blockStates: SavedBlockState[]
+        }
+      | Superseded
   }
   "runbook:open-remote": {
     params: { url: string }
@@ -82,7 +168,8 @@ export interface IpcChannelMap {
   }
   "runbook:executables": {
     params: void
-    result: { executables: Record<string, Executable>; warnings?: string[] }
+    /** The registry's executables by id, without their content, which stays in main. */
+    result: { executables: Record<string, Omit<Executable, "content">>; warnings?: string[] }
   }
   /**
    * How the script file of block `componentId` differs on disk from the
@@ -169,24 +256,38 @@ export interface IpcChannelMap {
     params: { templatePath?: string; boilerplateContent?: string }
     result: BoilerplateConfig
   }
-  "boilerplate:render": { params: RenderRequest; result: RenderResponse }
+  /** A render that a newer one of the same template overtook resolves to Superseded. */
+  "boilerplate:render": { params: RenderRequest; result: RenderResponse | Superseded }
   "boilerplate:render-inline": {
-    params: RenderInlineRequest
+    /**
+     * Main reads only each input's name and value, so `type` is any string,
+     * as the renderer's TemplateValue has it, not src/types.ts's narrower one.
+     */
+    params: Omit<RenderInlineRequest, "inputs"> & {
+      inputs: { name: string; type: string; value: unknown }[]
+    }
+    /**
+     * Each template file, rendered, by its name. With generateFile it was also
+     * written, and `fileTree` is the output dir's tree with the truncation
+     * fields, or empty for the worktree target; a preview has neither.
+     */
     result: {
+      message: string
       renderedFiles: Record<
         string,
         {
+          name: string
+          path: string
           content: string
-          name?: string
-          path?: string
-          language?: string
-          size?: number
-          isTruncated?: boolean
+          language: string
+          size: number
+          isTruncated: boolean
         }
       >
-      message?: string
-      fileTree?: unknown
-      meta?: unknown
+      fileTree?: FileTreeNode[]
+      totalFiles?: number
+      truncatedTree?: boolean
+      heavyDirs?: HeavyDir[]
     }
   }
   /**
@@ -478,7 +579,9 @@ export interface IpcChannelMap {
   "google:gcloud-auth": {
     params: {
       blockId?: string
-      configuration: string
+      configuration?: string
+      /** The account the block showed. MAIN refuses to sign in as a different one. */
+      confirmedPrincipal?: string
       projectId?: string
       region?: string
       zone?: string
@@ -549,6 +652,8 @@ export interface IpcChannelMap {
       /** Which detection source is being confirmed. */
       source?: "env" | "adc" | "gcloud"
       configuration?: string
+      /** The account the block showed. MAIN refuses to sign in as a different one. */
+      confirmedPrincipal?: string
       projectId?: string
       region?: string
       zone?: string
@@ -626,6 +731,67 @@ export interface IpcChannelMap {
   "google:send": {
     params: { blockId: string; request: HttpRequest }
     result: HttpReply
+  }
+
+  "azure:detect": {
+    params: { prefix?: string; sources: AzureDetectionSourceIpc[] }
+    result: {
+      found: boolean
+      source?: AzureDetectionSourceIpc
+      principalName?: string
+      tenantId?: string
+      subscriptionId?: string
+      subscriptionName?: string
+      envVarPrefix?: string
+      error?: string
+      cliMissing?: boolean
+    }
+  }
+  "azure:confirm-detected": {
+    params: AzureSignInPinsIpc & {
+      blockId: string
+      source: AzureDetectionSourceIpc
+      prefix?: string
+    }
+    result: AzureSignInResultIpc
+  }
+  "azure:login-start": {
+    params: { blockId: string; deviceCode: boolean; tenantId?: string }
+    result: { flowId?: string; error?: string; cliMissing?: boolean }
+  }
+  "azure:login-poll": {
+    params: AzureSignInPinsIpc & { flowId: string }
+    result:
+      | AzureSignInResultIpc
+      | { status: "pending"; verificationUri?: string; userCode?: string }
+  }
+  "azure:cancel": { params: { blockId: string }; result: { ok: true } }
+  "azure:service-principal": {
+    params: AzureSignInPinsIpc & {
+      blockId: string
+      clientId: string
+      tenantId: string
+      clientSecret?: string
+      certificatePath?: string
+    }
+    result: AzureSignInResultIpc
+  }
+  "azure:select-context": {
+    params: {
+      blockId: string
+      tenantId: string
+      subscriptionId?: string
+      requiredRoles?: RequiredRole[]
+    }
+    result: AzureSignInResultIpc
+  }
+  "azure:validate-session": {
+    params: { blockId: string; configDir: string; tenantId: string }
+    /**
+     * `ended`: the block's config dir is gone, as it is after Runbooks quits,
+     * so the sign-in can't be checked, only made again.
+     */
+    result: { valid: boolean; unreachable?: boolean; ended?: boolean; error?: string }
   }
 
   // GitHub Authentication
@@ -829,29 +995,55 @@ export interface IpcChannelMap {
       host?: string
     } & VcsDetectionMeta
   }
+  // Re-read glab's token for the session's glab OAuth sign-in and swap a
+  // fresher one into the session env. Metadata only: no token crosses IPC.
+  // `not-glab` means the session credential is not one this applies to.
+  "gitlab:refresh-cli-credential": {
+    params: { host?: string; instanceUrl?: string }
+    result: GitLabCliRefreshResult
+  }
   // `host` is the GitLab instance host the repo lives on (self-hosted or
   // gitlab.com), derived by the renderer from the repo's remote URL.
   "gitlab:labels": {
     params: { owner: string; repo: string; host?: string }
     result: { labels?: string[] }
   }
+  // Repository browser queries. They use the session's GitLab token, sent
+  // only to the instance it is bound to; `host` (bare host, port kept) names
+  // that instance and defaults to it. A failure rejects.
+  "gitlab:namespaces": { params: { host?: string }; result: GitLabNamespace[] }
+  "gitlab:projects": {
+    params: {
+      namespace: { id: number; kind: GitLabNamespace["kind"] }
+      search?: string
+      host?: string
+    }
+    result: { projects: GitLabProject[]; truncated: boolean }
+  }
+  // `project` is the project's full path, such as `group/subgroup/project`.
+  "gitlab:refs": { params: { project: string; host?: string }; result: GitLabRef[] }
 
   // Git Operations
+  /** A clone that fails rejects. */
   "git:clone": {
     params: GitCloneRequest
-    result: {
-      /** "success", or "cancelled" when git:clone-cancel stopped the clone. */
-      status: string
-      error?: string
-      fileCount?: number
-      absolutePath?: string
-      relativePath?: string
-      /** Branch the clone landed on — the base branch of any PR opened against it. */
-      ref?: string
-      /** False for a repo with no commits: it has no branch a PR could target. */
-      hasCommits?: boolean
-      outputs?: Record<string, string>
-    }
+    result:
+      | {
+          status: "success"
+          error?: undefined
+          fileCount: number
+          absolutePath: string
+          relativePath: string
+          /** Branch the clone landed on — the base branch of any PR opened against it. */
+          ref: string
+          /** False for a repo with no commits: it has no branch a PR could target. */
+          hasCommits: boolean
+          outputs: Record<string, string>
+        }
+      /** git:clone-cancel stopped the clone. */
+      | { status: "cancelled"; error?: undefined }
+      /** The destination exists, and the request didn't set `force` to replace it. */
+      | { status?: undefined; error: "directory_exists" }
   }
   // Stops the clone started with this `cloneId`: git is killed, not just
   // detached from the UI, so it can't keep writing into the destination.
@@ -868,6 +1060,8 @@ export interface IpcChannelMap {
       /** The message for the commit of the changes made since the PR/MR opened. */
       commitMessage: string
       provider?: "github" | "gitlab"
+      /** Renderer-chosen id for this push; each of its git:* events carries it back. */
+      requestId: string
     }
     result: { ok: true } | { error: string }
   }
@@ -888,24 +1082,24 @@ export interface IpcChannelMap {
   "git:pr-merge-state": { params: GitHubPrRef; result: MergeState }
   /** Merges a GitHub pull request with the method GitHub says it can merge with now. */
   "git:pr-merge": { params: GitHubPrRef & { headSha: string }; result: { sha: string } }
+  /** Commits HEAD has that origin's copy of `baseBranch` (else the local one) doesn't. */
+  "git:commits-ahead": {
+    params: { worktreePath: string; baseBranch: string }
+    result: { count: number }
+  }
 
   // Workspace
-  "workspace:tree": {
-    params: { worktreePath: string; subpath?: string }
-    result: {
-      tree: WorkspaceTreeNode[]
-      totalFiles: number
-      gitInfo?: { branch: string; remoteUrl: string; commitSha: string }
-    }
-  }
+  /** The tree of `worktreePath`, a repo or one of its folders, as getWorkspaceTree builds it. */
+  "workspace:tree": { params: { worktreePath: string }; result: WorkspaceTreeResponse }
   "workspace:dirs": { params: { worktreePath: string }; result: { dirs?: string[] } }
   "workspace:file": {
     params: { worktreePath: string; filePath: string }
     result: WorkspaceFileResponse
   }
+  /** The repo's uncommitted changes, or only `singleFile`'s, as getWorkspaceChanges finds them. */
   "workspace:changes": {
     params: { worktreePath: string; singleFile?: string }
-    result: { changes: WorkspaceChange[]; totalChanges: number; tooManyChanges?: boolean }
+    result: WorkspaceChangesResponse
   }
   "workspace:register": { params: { worktreePath: string }; result: { ok: true } }
   "workspace:set-active": { params: { worktreePath: string }; result: { ok: true } }
@@ -914,25 +1108,25 @@ export interface IpcChannelMap {
   /**
    * Whether the session's generated directory has files. When it has, `fileTree`
    * and its truncation fields are that directory's tree, as a render returns it.
+   * `outputPath` picks another directory under the session; the renderer sends
+   * none, only a `sessionKey` that main ignores, for useIpc to check again
+   * when the session changes.
    */
   "generated-files:check": {
-    params: void
-    result: {
-      hasFiles: boolean
-      fileCount: number
-      fileTree?: WorkspaceTreeNode[]
+    params: { outputPath?: string; sessionKey?: string } | void
+    result: GeneratedFilesCheckResponse & {
+      fileTree?: FileTreeNode[]
       truncatedTree?: boolean
       totalFiles?: number
-      heavyDirs?: Array<{ path: string; fileCount: number }>
+      heavyDirs?: HeavyDir[]
     }
   }
-  "generated-files:delete": {
-    params: void
-    result: { ok: true; success?: boolean; deletedCount?: number; message?: string }
-  }
+  /** Main also reads an optional outputPath, as for generated-files:check; the renderer sends none. */
+  "generated-files:delete": { params: void; result: GeneratedFilesDeleteResponse }
 
   // File Operations
-  "file:read": { params: { path: string }; result: FileData }
+  /** The file at `path`, as readFileMetadata reads it. */
+  "file:read": { params: { path: string }; result: FileData & { contentHash: string } }
 
   // Watch Mode
   "watch:subscribe": { params: void; result: { ok: true } }
@@ -1005,6 +1199,36 @@ export interface IpcChannelMap {
     params: { theme: "light" | "dark" | "system" }
     result: { ok: true }
   }
+
+  // Custom CA certificate (electron/main/custom-ca.ts): a certificate file
+  // whose certificates Runbooks trusts besides the OS trust store's and Node's.
+  "tls:custom-ca-status": { params: void; result: CustomCaStatus }
+  /**
+   * Main shows a file dialog and trusts the certificates in the file picked,
+   * in place of any custom CA set before. `canceled`: no file was picked.
+   * `rejected`: the file picked has no usable certificate, or couldn't be
+   * handed on to spawned processes or saved, as a sentence fit to show the
+   * user; nothing changed.
+   */
+  "tls:choose-custom-ca": {
+    params: void
+    result: { status: CustomCaStatus; canceled?: true; rejected?: string }
+  }
+  /**
+   * Stops trusting the custom CA, and forgets it. `rejected`: it couldn't be
+   * removed everywhere, as a sentence fit to show the user; nothing changed.
+   */
+  "tls:clear-custom-ca": { params: void; result: { status: CustomCaStatus; rejected?: string } }
+  // AI agent access (electron/main/agent/): an MCP server on 127.0.0.1 that
+  // drives the open runbook through the renderer. Off by default.
+  "agent:status": { params: void; result: AgentServerStatus }
+  /** Turn agent access on or off, or ask (or not) before each run an agent starts. */
+  "agent:update": {
+    params: { enabled?: boolean; confirmRuns?: boolean }
+    result: AgentServerStatus
+  }
+  /** The renderer's answer to an agent:request. */
+  "agent:respond": { params: AgentResponse; result: { ok: true } }
 }
 
 // ---------------------------------------------------------------------------
@@ -1019,12 +1243,8 @@ export interface IpcEventMap {
   // can be streaming at once.
   "exec:log": { executionId: string; line: string; timestamp: string; replace?: boolean }
   "exec:log-file": { executionId: string; path: string }
-  "exec:files-captured": {
-    executionId: string
-    files: string[]
-    count: number
-    fileTree: unknown
-  }
+  /** The files a step captured, as the executor reports them. */
+  "exec:files-captured": FilesCapturedEvent & { executionId: string }
   /**
    * `path` is the runbook the watcher watches (as runbook:get resolved it), so
    * after a failed open the renderer reloads that runbook, not the failed one.
@@ -1039,11 +1259,21 @@ export interface IpcEventMap {
   "watch:script-change": { componentIds: string[] }
   /** `cloneId` echoes the request's, so a listener can drop another clone's lines. */
   "git:clone-progress": { line: string; timestamp: string; cloneId?: string }
-  "git:log": { line: string; timestamp: string; replace?: boolean }
-  "git:status": { status: string; exitCode: number }
-  "git:pr-result": { prUrl: string; prNumber: number; branchName: string }
-  "git:outputs": { outputs: Record<string, string> }
-  "git:error": { message?: string; code?: string; branchName?: string }
+  // Every git:log, git:status, git:pr-result, git:outputs and git:error event
+  // has the `requestId` of the git:pull-request, git:merge-request or git:push
+  // that sent it, since several PR/MR blocks can be running at once.
+  "git:log": { requestId: string; line: string; timestamp: string; replace?: boolean }
+  "git:status": { requestId: string; status: string; exitCode: number }
+  "git:pr-result": {
+    requestId: string
+    prUrl: string
+    prNumber: number
+    branchName: string
+    /** The head branch already had this PR/MR open, and the push updated it. */
+    alreadyOpen: boolean
+  }
+  "git:outputs": { requestId: string; outputs: Record<string, string> }
+  "git:error": { requestId: string; message?: string; code?: string; branchName?: string }
   "file:open-runbook": { path: string; remoteSource?: string }
   "menu:open-url-prompt": void
   "menu:close-runbook": void
@@ -1052,9 +1282,16 @@ export interface IpcEventMap {
   /** File > Switch Session…: the renderer shows the saved sessions. */
   "menu:switch-session": void
   "menu:preferences": void
+  /** Custom CA Certificate…: the renderer shows the custom CA dialog. */
+  "menu:custom-ca": void
   "menu:find": { action: FindAction }
   "menu:open-command-palette": void
   "registry:updated": void
+  /** The MCP server asks the renderer to read or act on the open runbook; answered with agent:respond. */
+  "agent:request": AgentRequestEvent
+  /** An agent's request passed the server's checks: show that an agent is connected. */
+  "agent:activity": void
+  "agent:status-changed": AgentServerStatus
   // Pushed by main on every VCS session-env write:
   // the session holds a single GITLAB_TOKEN/GITLAB_HOST pair, so a
   // second GitLab block authenticating a different host silently replaces the
@@ -1063,6 +1300,13 @@ export interface IpcEventMap {
   "vcs:session-changed": { provider: "github" | "gitlab"; host: string; source?: string }
   /** Progress of a <TfModule> plan or apply; `runId` echoes the request's, `at` is when it happened. */
   "terragrunt-apply:event": { runId: string; event: RunEvent; at: string }
+  // Main swapped a fresher glab token into the session (gitlab-cli-refresh.ts).
+  "gitlab:cli-credential-refreshed": {
+    host: string
+    user: GitHubUser
+    scopes?: string[]
+    expiresAt?: string
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -1071,15 +1315,6 @@ export interface IpcEventMap {
 
 export type InvokeChannel = keyof IpcChannelMap
 export type EventChannel = keyof IpcEventMap
-
-export interface Executable {
-  id: string
-  type: string
-  content: string
-  language: string
-  hash: string
-  componentId?: string
-}
 
 export interface BoilerplateConfig {
   variables: BoilerplateVariable[]
@@ -1093,26 +1328,24 @@ export interface BoilerplateVariable {
   default?: unknown
 }
 
-export interface RenderRequest {
-  templatePath: string
-  variables: Record<string, unknown>
-  outputPath: string
-}
-
+/** What boilerplate:render wrote: each file's path relative to `outputDir`. */
 export interface RenderResponse {
-  files: string[]
-  created: number
-  modified: number
-  deleted: number
-}
-
-export interface RenderInlineRequest {
-  template?: string
-  templateFiles?: Record<string, string>
-  variables?: Record<string, unknown>
-  inputs?: Array<{ name: string; value: unknown }>
-  generateFile?: boolean
-  outputPath?: string
+  message: string
+  outputDir: string
+  templatePath: string
+  /**
+   * The output dir's tree, with the truncation fields below. Empty for the
+   * worktree target, and left out with them when the render changed nothing.
+   */
+  fileTree?: FileTreeNode[]
+  totalFiles?: number
+  truncatedTree?: boolean
+  heavyDirs?: HeavyDir[]
+  deletedFiles: string[]
+  createdFiles: string[]
+  modifiedFiles: string[]
+  /** Unchanged files, which the render didn't write. */
+  skippedFiles: string[]
 }
 
 export interface ResolveInputsRequest {
@@ -1319,6 +1552,20 @@ export type VcsAuthOutcome = "valid" | "invalid" | "unreachable" | "absent"
 /** Transport-failure classification, mirrored from src/errors VcsTransportErrorKind. */
 export type VcsErrorKind = "tls" | "server-cert" | "network"
 
+export type GitLabCliRefreshResult =
+  | { outcome: "not-glab" }
+  | {
+      outcome: "refreshed" | "unchanged"
+      host: string
+      user: GitHubUser
+      scopes?: string[] | undefined
+      expiresAt?: string | undefined
+    }
+  | { outcome: "unreachable"; host: string; errorKind: VcsErrorKind; error?: string | undefined }
+  // glab reports a sign-in but gave no working token; main left the session credential as it was.
+  | { outcome: "transient"; host: string; error: string }
+  | { outcome: "failed"; host: string; error: string }
+
 /** Tri-state metadata carried by detection/validation results. */
 export interface VcsDetectionMeta {
   outcome?: VcsAuthOutcome
@@ -1389,6 +1636,27 @@ export interface GitHubRef {
   type: "branch" | "tag"
 }
 
+export interface GitLabNamespace {
+  id: number
+  kind: "group" | "user"
+  /** `group/subgroup`, or the username for a personal namespace. */
+  fullPath: string
+}
+
+export interface GitLabProject {
+  id: number
+  name: string
+  pathWithNamespace: string
+  httpUrlToRepo: string
+  defaultBranch?: string
+  visibility: string
+}
+
+export interface GitLabRef {
+  ref: string
+  type: "branch" | "tag"
+}
+
 /**
  * Select an existing local checkout instead of cloning. `path` is the directory
  * the user picked (absolute, or relative to the session working directory); the
@@ -1454,6 +1722,8 @@ export interface GitCloneRequest {
 }
 
 export interface PullRequestRequest {
+  /** Renderer-chosen id for this request; each of its git:* events carries it back. */
+  requestId: string
   worktreePath: string
   owner: string
   repo: string
@@ -1465,32 +1735,10 @@ export interface PullRequestRequest {
   labels?: string[]
 }
 
-export interface WorkspaceTreeNode {
-  name: string
-  path: string
-  type: "file" | "directory"
-  language?: string
-  children?: WorkspaceTreeNode[]
-}
-
 export interface WorkspaceFileResponse {
   content: string
   language?: string
   isBinary: boolean
   path: string
   size: number
-}
-
-export interface WorkspaceChange {
-  path: string
-  status: string
-  additions: number
-  deletions: number
-}
-
-export interface FileData {
-  content: string
-  language?: string
-  path: string
-  isBinary: boolean
 }

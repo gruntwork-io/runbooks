@@ -23,6 +23,7 @@ const INTERACTIVE_BLOCKS = [
   "Prerequisites",
   "AwsAuth",
   "GoogleAuth",
+  "AzureAuth",
   "GitAuth",
   "GitHubAuth",
   "GitLabAuth",
@@ -59,12 +60,14 @@ const ALIAS_SOURCE: Record<string, string> = {
 // - Admonition is already a static callout.
 // - Iframe only displays a page.
 // - Chapter only groups other blocks, which flatten as themselves.
+// - ShowWhen shows every case, each with its condition, as nothing runs to decide.
 const PASSTHROUGH_BLOCKS = [
   "Inputs",
   "TfModule",
   "TerragruntApply",
   "Admonition",
   "Chapter",
+  "ShowWhen",
   "Iframe",
 ] as const
 

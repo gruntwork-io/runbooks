@@ -5,24 +5,39 @@ import type { BoilerplateVariable } from "@/types/boilerplateVariable"
 import type { BoilerplateConfig, Section } from "@/types/boilerplateConfig"
 import { formatVariableLabel } from "../lib/formatVariableLabel"
 import { FormControl } from "./FormControls"
+import { DescriptionMarkdown } from "./InlineMarkdown"
 import type { FieldLinks } from "./TemplateValue"
 import { useFormState } from "../hooks/useFormState"
 import { useFormValidation } from "../hooks/useFormValidation"
 import { useResolvedTemplateValues } from "../hooks/useResolvedTemplateValues"
 import { useOutputDependencyStatus } from "../hooks/useOutputDependencyStatus"
+import { useOutputOptions, type OutputOptionsStatus } from "../hooks/useOutputOptions"
 import { useEnteredValues } from "../hooks/useEnteredValues"
 import { containsTemplateValue, isTemplateValue } from "../lib/templateValue"
 import { untouchedValue } from "../lib/untouchedValue"
+import {
+  describeShowWhen,
+  emptyValue,
+  hiddenVariables,
+  showWhenProblems,
+  withHiddenDefaults,
+} from "../lib/showWhen"
+import { InstructionModeContext } from "@/contexts/InstructionModeContext.types"
 import { markKeystroke } from "@/lib/renderPerf"
 import { FormStatus } from "./FormStatus"
 import { UnmetDependenciesWarning } from "./UnmetDependenciesWarning"
 import { BlockIdLabel } from "./BlockIdLabel"
+import { BlockLink } from "./BlockLink"
 import { ProgressStep } from "./ProgressStep"
 import type { BlockOutput } from "@/lib/templateUtils"
-import { ErrorReportingContext } from "@/contexts/ErrorReportingContext.types"
+import { ErrorReportingContext, issueAnchor } from "@/contexts/ErrorReportingContext.types"
 import { useSensitiveInputNames } from "@/contexts/useRunbook"
+import { useAgentBlock } from "@/contexts/useAgentBridge"
+import { validateVariableValue } from "../lib/validators"
+import { optionMembershipError } from "../../../../../../src/domain/boilerplate/options"
 
 const NO_VARIABLES: BoilerplateVariable[] = []
+const NO_IDS: string[] = []
 const NO_VALUES: Record<string, unknown> = {}
 
 const quoted = (blockIds: string[]) => blockIds.map((blockId) => `"${blockId}"`).join(", ")
@@ -37,6 +52,11 @@ function missingBlockMessage(blockIds: string[], locked: boolean): string {
       ? `Uses an output of block ${quoted(blockIds)}, but no block on this page has that id, so it can't be filled in.`
       : `Uses outputs of blocks ${quoted(blockIds)}, but no blocks on this page have those ids, so it can't be filled in.`
   return locked ? message : `${message} Enter a value instead.`
+}
+
+/** The error on a field whose options come from an output of a block that isn't on the page. */
+function missingOptionsBlockMessage(blockIds: string[]): string {
+  return `Its options come from an output of block ${quoted(blockIds)}, but no block on this page has that id.`
 }
 
 /** The page-level report of a form's fields that use outputs of blocks that aren't on the page. */
@@ -56,7 +76,9 @@ function missingBlocksReport(missingByField: Record<string, string[]>): string |
  * boilerplate variable types. It handles form state, validation, and submission.
  * Variables can be grouped into sections using the x-section YAML property,
  * which x-sections can fold. An x-locked variable is shown read-only, and an
- * x-hidden one isn't shown at all unless it has an error.
+ * x-hidden one isn't shown at all unless it has an error. A variable with
+ * x-show-when shows only while its conditions hold; while hidden it isn't
+ * validated, and the values the form reports have its default.
  *
  * @param props - Form configuration object containing:
  *   - `id`: Unique identifier for the form
@@ -114,6 +136,8 @@ interface BoilerplateInputsFormProps {
    * the runbook's own.
    */
   defaults?: Record<string, unknown>
+  /** The blocks a Template imports values from (its inputsId), for AI agents' form review. */
+  importsFrom?: string[]
 }
 
 /**
@@ -138,6 +162,10 @@ interface VariableFieldProps {
   links: FieldLinks
   /** Puts the runbook's value back. Undefined while the field has it, or can't be changed. */
   onReset?: (() => void) | undefined
+  /** The blocks whose output the field's options come from, while they haven't produced it. */
+  optionsWaitingFor?: string[] | undefined
+  /** When the field shows, in words (instruction mode states its x-show-when) */
+  condition?: string | undefined
 }
 
 const VariableField: React.FC<VariableFieldProps> = ({
@@ -151,6 +179,8 @@ const VariableField: React.FC<VariableFieldProps> = ({
   readOnly,
   links,
   onReset,
+  optionsWaitingFor,
+  condition,
 }) => {
   const isBooleanType = variable.type === "bool"
   const disabled = readOnly !== undefined
@@ -192,22 +222,44 @@ const VariableField: React.FC<VariableFieldProps> = ({
           )}
         </div>
 
-        <FormControl
-          variable={variable}
-          value={value}
-          resolvedValue={resolvedValue}
-          error={error}
-          onChange={disabled ? () => {} : onChange}
-          onBlur={onBlur}
-          id={id}
-          disabled={disabled}
-          readOnlyLabel={readOnly}
-          links={links}
-        />
+        {optionsWaitingFor ? (
+          <p
+            className="text-sm text-warning-foreground"
+            data-testid={`options-waiting-${variable.name}`}
+          >
+            Waiting for{" "}
+            {optionsWaitingFor.map((blockId, i) => (
+              <React.Fragment key={blockId}>
+                {i > 0 && ", "}
+                <BlockLink blockId={blockId} />
+              </React.Fragment>
+            ))}{" "}
+            to run. The options come from its output.
+          </p>
+        ) : (
+          <FormControl
+            variable={variable}
+            value={value}
+            resolvedValue={resolvedValue}
+            error={error}
+            onChange={disabled ? () => {} : onChange}
+            onBlur={onBlur}
+            id={id}
+            disabled={disabled}
+            readOnlyLabel={readOnly}
+            links={links}
+          />
+        )}
 
         {variable.description && (
-          <p className={`text-sm text-muted-foreground ${isBooleanType ? "w-full" : ""}`}>
+          <DescriptionMarkdown className={isBooleanType ? "w-full" : ""}>
             {variable.description}
+          </DescriptionMarkdown>
+        )}
+
+        {condition && (
+          <p className={`text-sm text-muted-foreground italic ${isBooleanType ? "w-full" : ""}`}>
+            {condition}
           </p>
         )}
 
@@ -242,6 +294,7 @@ export const BoilerplateInputsForm: React.FC<BoilerplateInputsFormProps> = ({
   unmetOutputDependencies = [],
   importedValues = NO_VALUES,
   defaults,
+  importsFrom = NO_IDS,
 }) => {
   // Default button text depends on mode
   const effectiveButtonText = submitButtonText ?? (isInlineMode ? "Submit" : "Generate")
@@ -252,9 +305,37 @@ export const BoilerplateInputsForm: React.FC<BoilerplateInputsFormProps> = ({
   // Track whether submit was attempted (to show validation error summary near button)
   const [submitAttempted, setSubmitAttempted] = useState(false)
 
-  // Use validation hook first so we can use isFormValid in the wrapped callback
-  const { visibleErrors, validateForm, validateField, isFormValid, markFieldTouched } =
-    useFormValidation(boilerplateConfig)
+  // Options that come from a block's output, read from it now. Validation
+  // and the controls use these; form state keeps the config as written.
+  const outputOptions = useOutputOptions(boilerplateConfig?.variables ?? NO_VARIABLES)
+  const optionsConfig = useMemo(
+    () => boilerplateConfig && { ...boilerplateConfig, variables: outputOptions.variables },
+    [boilerplateConfig, outputOptions.variables],
+  )
+
+  const allVariables = boilerplateConfig?.variables ?? NO_VARIABLES
+
+  // What a field resets to (see the `defaults` prop)
+  const defaultValue = (variable: BoilerplateVariable): unknown =>
+    defaults?.[variable.name] ?? variable.default ?? untouchedValue(variable)
+
+  // What a field x-show-when hides comes to: an imported field the value it
+  // imports, any other its default, or an empty value without one. Never
+  // what was entered before it hid.
+  const hiddenValue = (variable: BoilerplateVariable): unknown =>
+    sharedVarNames.has(variable.name) && liveVarValues[variable.name] !== undefined
+      ? liveVarValues[variable.name]
+      : (defaultValue(variable) ?? emptyValue(variable))
+
+  // The values the form reports: its own, with each hidden field's replaced.
+  // The form keeps what was entered, so a field that shows again has it back.
+  const reported = (data: Record<string, unknown>): Record<string, unknown> =>
+    withHiddenDefaults(
+      allVariables,
+      data,
+      hiddenVariables(allVariables, data, hiddenValue),
+      hiddenValue,
+    )
 
   // Always call onAutoRender so that variables are published to context
   // This allows Command/Check components to react to empty/invalid values
@@ -264,10 +345,16 @@ export const BoilerplateInputsForm: React.FC<BoilerplateInputsFormProps> = ({
   const { formData, updateField, updateFields } = useFormState(
     boilerplateConfig,
     initialData,
-    onFormChange,
-    onAutoRender,
+    onFormChange && ((data) => onFormChange(reported(data))),
+    onAutoRender && ((data) => onAutoRender(reported(data))),
     enableAutoRender,
   )
+
+  // The fields x-show-when hides right now. They aren't validated or shown.
+  const hidden = hiddenVariables(allVariables, formData, hiddenValue)
+
+  const { visibleErrors, validateForm, validateField, isFormValid, markFieldTouched } =
+    useFormValidation(optionsConfig, hidden)
 
   // What each linked (template) value comes to, shown in place of its tokens
   const resolvedValues = useResolvedTemplateValues(
@@ -284,15 +371,44 @@ export const BoilerplateInputsForm: React.FC<BoilerplateInputsFormProps> = ({
   const outputStatus = useOutputDependencyStatus()
   const missingByField: Record<string, string[]> = {}
   const missingBlockErrors: Record<string, string> = {}
-  for (const variable of boilerplateConfig?.variables ?? NO_VARIABLES) {
-    if (sharedVarNames.has(variable.name)) continue
+  for (const variable of allVariables) {
+    if (sharedVarNames.has(variable.name) || hidden.has(variable.name)) continue
     const { missing } = outputStatus(formData[variable.name])
     if (missing.length === 0) continue
     missingByField[variable.name] = missing
     missingBlockErrors[variable.name] = missingBlockMessage(missing, variable.locked === true)
   }
+
+  // A field whose options come from an output waits for its block, shows an
+  // output that isn't a list of options as its error, and once it has the
+  // options, a value that isn't one of them (a default, say) from the start.
+  // An inherited field is left to the block it comes from.
+  const optionsWaiting: Record<string, string[]> = {}
+  const optionErrors: Record<string, string> = {}
+  for (const variable of outputOptions.variables) {
+    const status: OutputOptionsStatus | undefined = outputOptions.status[variable.name]
+    // A field x-show-when hides isn't asked for, so its options can't hold the form up either
+    if (!status || sharedVarNames.has(variable.name) || hidden.has(variable.name)) continue
+    if (status.kind === "waiting") optionsWaiting[variable.name] = status.waitingFor
+    else if (status.kind === "missing") {
+      missingByField[variable.name] = [...(missingByField[variable.name] ?? []), ...status.missing]
+      missingBlockErrors[variable.name] ??= missingOptionsBlockMessage(status.missing)
+    } else if (status.kind === "error") optionErrors[variable.name] = status.message
+    else {
+      const error = optionMembershipError(variable, formData[variable.name])
+      if (error) optionErrors[variable.name] = error
+    }
+  }
+  const hasOptionProblems =
+    Object.keys(optionsWaiting).length > 0 || Object.keys(optionErrors).length > 0
+
   const hasMissingBlocks = Object.keys(missingBlockErrors).length > 0
-  const shownErrors = { ...visibleErrors, ...missingBlockErrors }
+  // A hidden field keeps no error from before it hid
+  const shownErrors = Object.fromEntries(
+    Object.entries({ ...visibleErrors, ...optionErrors, ...missingBlockErrors }).filter(
+      ([name]) => !hidden.has(name),
+    ),
+  )
 
   // It's a mistake in the runbook, so the page-level error report counts it
   // too. Under its own key: the block reports (and clears) its own errors
@@ -301,17 +417,36 @@ export const BoilerplateInputsForm: React.FC<BoilerplateInputsFormProps> = ({
   const reportError = errorReporting?.reportError
   const clearError = errorReporting?.clearError
   const missingReport = missingBlocksReport(missingByField)
+  const missingBlocksIssueId = `${id}:missing-output-blocks`
   useEffect(() => {
     if (!reportError || !clearError || !missingReport) return
-    const componentId = `${id}:missing-output-blocks`
     reportError({
-      componentId,
+      componentId: missingBlocksIssueId,
       componentType: blockType,
       severity: "error",
       message: missingReport,
     })
-    return () => clearError(componentId)
-  }, [id, blockType, missingReport, reportError, clearError])
+    return () => clearError(missingBlocksIssueId)
+  }, [missingBlocksIssueId, blockType, missingReport, reportError, clearError])
+
+  // Mistakes in the x-show-when conditions, such as one on a variable the
+  // form doesn't have, are mistakes in the runbook too
+  const showWhenReport = showWhenProblems(allVariables).join(" ") || undefined
+  const showWhenIssueId = `${id}:show-when`
+  useEffect(() => {
+    if (!reportError || !clearError || !showWhenReport) return
+    reportError({
+      componentId: showWhenIssueId,
+      componentType: blockType,
+      severity: "error",
+      message: showWhenReport,
+    })
+    return () => clearError(showWhenIssueId)
+  }, [showWhenIssueId, blockType, showWhenReport, reportError, clearError])
+
+  // Instruction mode states when a conditional field shows. Optional, as the
+  // form can render without the provider.
+  const instructionMode = useContext(InstructionModeContext)?.enabled === true
 
   // Sync live variable values when they change (for shared variables)
   // Shared variables are read-only in the form and stay live-synced to imported values
@@ -334,11 +469,12 @@ export const BoilerplateInputsForm: React.FC<BoilerplateInputsFormProps> = ({
     }
   }, [sharedVarNames, liveVarValues, formData, updateFields])
 
-  // Create a map of variable name to variable for quick lookup
-  const variablesByName = useMemo(() => {
-    if (!boilerplateConfig) return new Map<string, BoilerplateVariable>()
-    return new Map(boilerplateConfig.variables.map((v) => [v.name, v]))
-  }, [boilerplateConfig])
+  // Create a map of variable name to variable for quick lookup, with the
+  // options read from outputs
+  const variablesByName = useMemo(
+    () => new Map(outputOptions.variables.map((v) => [v.name, v])),
+    [outputOptions.variables],
+  )
 
   // The form's sections, in order. A config without any (one built in code)
   // shows its variables as one unnamed section.
@@ -347,12 +483,15 @@ export const BoilerplateInputsForm: React.FC<BoilerplateInputsFormProps> = ({
       ? boilerplateConfig.sections
       : [{ name: "", variables: (boilerplateConfig?.variables ?? NO_VARIABLES).map((v) => v.name) }]
 
-  // A hidden field stays out of the form unless it has an error to show: the
-  // form never fails on something nobody can see. It shows locked, as it is.
+  // An x-hidden field stays out of the form unless it has an error to show:
+  // the form never fails on something nobody can see. It shows locked, as it
+  // is. One x-show-when hides isn't asked for, so has no error to show.
   const shownVariables = (section: Section): BoilerplateVariable[] =>
     section.variables.flatMap((name) => {
       const variable = variablesByName.get(name)
-      return variable && (!variable.hidden || shownErrors[name] !== undefined) ? [variable] : []
+      return variable && !hidden.has(name) && (!variable.hidden || shownErrors[name] !== undefined)
+        ? [variable]
+        : []
     })
 
   // The collapsed sections that are open. One with an error opens, and stays
@@ -401,7 +540,7 @@ export const BoilerplateInputsForm: React.FC<BoilerplateInputsFormProps> = ({
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault()
 
-    if (!validateForm(formData) || hasMissingBlocks) {
+    if (!validateForm(formData) || hasMissingBlocks || hasOptionProblems) {
       setSubmitAttempted(true)
       return
     }
@@ -411,7 +550,7 @@ export const BoilerplateInputsForm: React.FC<BoilerplateInputsFormProps> = ({
     setSubmitAttempted(false)
 
     if (onGenerate) {
-      onGenerate(formData)
+      onGenerate(reported(formData))
     }
   }
 
@@ -423,17 +562,158 @@ export const BoilerplateInputsForm: React.FC<BoilerplateInputsFormProps> = ({
   const sensitiveElsewhere = useSensitiveInputNames()
   const isSensitive = (name: string) =>
     sensitiveElsewhere.has(name) || variablesByName.get(name)?.sensitive === true
+
+  // What an AI agent sees of this form and does to it, through the app's MCP
+  // server: set_inputs types into the fields, and run_block on a Template is
+  // its Generate button.
+  const agentReadOnly = (variable: BoilerplateVariable): boolean =>
+    sharedVarNames.has(variable.name) || variable.locked === true
+  const agentBlockedBy = (): string[] => [
+    ...unmetOutputDependencies.map(
+      (dep) => `Waiting for outputs of "${dep.blockId}": ${dep.outputNames.join(", ")}`,
+    ),
+    ...Object.entries(missingBlockErrors).map(([name, message]) => `${name}: ${message}`),
+    ...Object.entries(optionsWaiting).map(
+      ([name, ids]) => `${name}: waiting for the options from ${ids.join(", ")}`,
+    ),
+  ]
+  // The errors `data` would have: computed from `data` alone (which fields
+  // it hides, which values an output's options rule out), never from the
+  // values the form holds now
+  const agentErrors = (data: Record<string, unknown>): Record<string, string> => {
+    const errors: Record<string, string> = {}
+    const hiddenInData = hiddenVariables(allVariables, data, hiddenValue)
+    for (const variable of outputOptions.variables) {
+      if (hiddenInData.has(variable.name) || sharedVarNames.has(variable.name)) continue
+      const status = outputOptions.status[variable.name]
+      const optionError =
+        status?.kind === "error"
+          ? status.message
+          : status === undefined || status.kind === "resolved"
+            ? optionMembershipError(variable, data[variable.name])
+            : undefined
+      const error =
+        validateVariableValue(variable, data[variable.name], formatVariableLabel(variable.name)) ??
+        optionError ??
+        missingBlockErrors[variable.name]
+      if (error) errors[variable.name] = error
+    }
+    return errors
+  }
+  // What a linked value comes to, as its chip shows it, and what in it can't
+  // be worked out yet. Nothing for a plain value.
+  const agentResolution = (name: string, value: unknown, sensitive: boolean) => {
+    if (!containsTemplateValue(value)) return {}
+    const { waitingFor, missing } = outputStatus(value)
+    const unresolved = [
+      ...waitingFor.map((blockId) => `waiting for an output of block "${blockId}"`),
+      ...missing.map((blockId) => `no block "${blockId}" on the page`),
+    ]
+    // A result that still holds a template didn't resolve, as the chip treats it
+    const known = name in resolvedValues && !containsTemplateValue(resolvedValues[name])
+    if (!known && unresolved.length === 0) unresolved.push("not resolved yet")
+    return {
+      ...(known ? { resolvedValue: sensitive ? "<redacted>" : resolvedValues[name] } : {}),
+      ...(unresolved.length > 0 ? { unresolved } : {}),
+    }
+  }
+  useAgentBlock(id, {
+    type: blockType,
+    status: () =>
+      isGenerating
+        ? "running"
+        : hasGenerated
+          ? blockType === "Inputs"
+            ? "submitted"
+            : "generated"
+          : "pending",
+    blockedBy: agentBlockedBy,
+    detail: () => {
+      const errors = agentErrors(formData)
+      return {
+        inputs: allVariables
+          .filter((variable) => !hidden.has(variable.name))
+          .map((variable) => {
+            const shown = variablesByName.get(variable.name) ?? variable
+            const value = formData[variable.name]
+            // Sensitive here or in any block that shares the field
+            const sensitive = isSensitive(variable.name)
+            return {
+              name: variable.name,
+              type: variable.type,
+              description: variable.description || undefined,
+              required: variable.validations?.some((rule) => rule.type === "required") || undefined,
+              sensitive: sensitive || undefined,
+              options: shown.options,
+              value: sensitive && value !== undefined && value !== "" ? "<redacted>" : value,
+              default: sensitive ? undefined : defaultValue(variable),
+              validations:
+                variable.validations && variable.validations.length > 0
+                  ? variable.validations.map((rule) => ({ type: rule.type, args: rule.args }))
+                  : undefined,
+              readOnly: agentReadOnly(variable) || undefined,
+              error: errors[variable.name],
+              ...agentResolution(variable.name, value, sensitive),
+            }
+          }),
+      }
+    },
+    readsForms: () => importsFrom,
+    setInputs: (values) => {
+      const accepted: Record<string, unknown> = {}
+      const rejected: Record<string, string> = {}
+      for (const [name, value] of Object.entries(values)) {
+        const variable = allVariables.find((v) => v.name === name)
+        if (!variable) rejected[name] = "The form has no such field"
+        else if (agentReadOnly(variable)) rejected[name] = "The field is read-only"
+        else accepted[name] = value
+      }
+      updateFields(accepted)
+      for (const [name, value] of Object.entries(accepted)) {
+        markFieldTouched(name)
+        validateField(name, value)
+      }
+      return { errors: agentErrors({ ...formData, ...accepted }), rejected }
+    },
+    ...(onGenerate && showSubmitButton
+      ? {
+          // Submitting an Inputs form only shares its values; a Template writes files
+          runIsAction: blockType === "Template",
+          run: () => {
+            const blocked = agentBlockedBy()
+            const errors = agentErrors(formData)
+            if (isGenerating) return { started: false, reason: "Already generating" }
+            if (blocked.length > 0 || Object.keys(errors).length > 0) {
+              validateForm(formData)
+              setSubmitAttempted(true)
+              return {
+                started: false,
+                reason: [
+                  ...blocked,
+                  ...Object.entries(errors).map(([name, error]) => `${name}: ${error}`),
+                ].join("; "),
+              }
+            }
+            onGenerate(reported(formData))
+            return { started: true }
+          },
+        }
+      : {}),
+  })
+
   const variableValue = (name: string): string | undefined => {
     if (isSensitive(name)) return undefined
-    const value = Object.hasOwn(formData, name) ? formData[name] : importedValues[name]
+    const variable = variablesByName.get(name)
+    const value =
+      variable && hidden.has(name)
+        ? hiddenValue(variable)
+        : Object.hasOwn(formData, name)
+          ? formData[name]
+          : importedValues[name]
     const known = containsTemplateValue(value) ? resolvedValues[name] : value
     if (typeof known === "string") return isTemplateValue(known) ? undefined : known
     return typeof known === "number" || typeof known === "boolean" ? String(known) : undefined
   }
-
-  // What a field resets to (see the `defaults` prop)
-  const defaultValue = (variable: BoilerplateVariable): unknown =>
-    defaults?.[variable.name] ?? variable.default ?? untouchedValue(variable)
 
   /**
    * Renders a variable's field
@@ -467,10 +747,14 @@ export const BoilerplateInputsForm: React.FC<BoilerplateInputsFormProps> = ({
           enter: (key, value) => enteredValues.enter(variable.name, key, value),
           reset: (key) => enteredValues.reset(variable.name, key),
         }}
+        optionsWaitingFor={optionsWaiting[variable.name]}
         onReset={
           readOnly === undefined && changed
             ? () => enteredValues.replace(variable.name, defaultValue(variable))
             : undefined
+        }
+        condition={
+          instructionMode && variable.showWhen ? describeShowWhen(variable.showWhen) : undefined
         }
       />
     )
@@ -529,7 +813,7 @@ export const BoilerplateInputsForm: React.FC<BoilerplateInputsFormProps> = ({
   const shouldShowSubmitButton = variant !== "embedded" && showSubmitButton
 
   // Check if form is currently valid (for FormStatus)
-  const formIsValid = isFormValid(formData) && !hasMissingBlocks
+  const formIsValid = isFormValid(formData) && !hasMissingBlocks && !hasOptionProblems
 
   // Once the form has generated successfully, highlight the block green to
   // match the success styling of run-based blocks (Command, Check, etc.).
@@ -551,7 +835,12 @@ export const BoilerplateInputsForm: React.FC<BoilerplateInputsFormProps> = ({
         }`
 
   return (
-    <div className={containerClasses}>
+    <div
+      // The form shows these errors as a whole: on the fields, and in its
+      // color, or (for the x-show-when ones) not at all
+      {...issueAnchor(missingReport && missingBlocksIssueId, showWhenReport && showWhenIssueId)}
+      className={containerClasses}
+    >
       {/* A form with its own Generate or Submit button is a step of the
           runbook, done while it shows its success styling */}
       {shouldShowSubmitButton && <ProgressStep done={showSuccess} />}
@@ -574,7 +863,12 @@ export const BoilerplateInputsForm: React.FC<BoilerplateInputsFormProps> = ({
                 <Button
                   type="submit"
                   variant="default"
-                  disabled={isGenerating || isAutoRendering || unmetOutputDependencies.length > 0}
+                  disabled={
+                    isGenerating ||
+                    isAutoRendering ||
+                    unmetOutputDependencies.length > 0 ||
+                    Object.keys(optionsWaiting).length > 0
+                  }
                 >
                   {effectiveButtonText}
                 </Button>

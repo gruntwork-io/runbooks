@@ -56,8 +56,14 @@ export function PRResultDisplay({
         <div className="flex items-center gap-2 text-success font-medium">
           <CheckCircle className="size-5 text-success" />
           {noun.abbrev} {refSymbol}
-          {result.prNumber} opened successfully
+          {result.prNumber} {result.alreadyOpen ? "updated" : "opened successfully"}
         </div>
+        {result.alreadyOpen && (
+          <p className="text-sm text-success m-0">
+            A {noun.lower} from this branch was already open, so the commits were pushed to it
+            instead of opening a new one. Its title, description and labels were left as they are.
+          </p>
+        )}
 
         <div className="space-y-1">
           <a

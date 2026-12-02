@@ -11,6 +11,8 @@ export interface CloneChoice {
   readonly workTree?: GitWorkTree
   /** What's wrong with the runbook's clones for this block. */
   readonly error: AppError | null
+  /** Bumps when a clone's files change, for queries to re-run on. */
+  readonly treeVersion?: number
 }
 
 /** Which block asks, for messages and for finding the clone above it. */
@@ -35,9 +37,18 @@ export interface CloneAsker {
  * would take it. Without one above it, several clones need `gitCloneId`.
  */
 export function useClone(gitCloneId: string | undefined, asker: CloneAsker): CloneChoice {
+  const pageBlocks = usePageBlocks()
+  const trees = useGitWorkTree()
+  return { ...chooseClone(gitCloneId, asker, pageBlocks, trees), treeVersion: trees.treeVersion }
+}
+
+function chooseClone(
+  gitCloneId: string | undefined,
+  asker: CloneAsker,
+  { blockOf, blocksOf, blocksAbove, registered }: ReturnType<typeof usePageBlocks>,
+  { workTrees, activeWorkTree }: ReturnType<typeof useGitWorkTree>,
+): CloneChoice {
   const { block, holds } = asker
-  const { blockOf, blocksOf, blocksAbove, registered } = usePageBlocks()
-  const { workTrees, activeWorkTree } = useGitWorkTree()
   const withTree = (cloneId: string): CloneChoice => {
     const workTree = workTrees.find(
       (tree) => normalizeBlockId(tree.id) === normalizeBlockId(cloneId),

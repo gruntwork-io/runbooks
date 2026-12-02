@@ -34,8 +34,10 @@ import { expectLaunch, isSessionOpen, pageRunbook, resetToNewSession } from "./i
 import { closeRunbook, stopWatchers } from "./ipc/watch.ts"
 import { resolveRemoteRunbook, cleanupTempClones } from "./remote.ts"
 import { cleanupGoogleCredentialFiles } from "./ipc/google-credentials.ts"
+import { cleanupAzureConfigDirs } from "./ipc/azure-config-dirs.ts"
 import { cancelAllExecutions } from "./ipc/exec.ts"
 import { removeTerragruntWorkFolders, stopTerragruntRuns } from "./ipc/terragrunt-apply.ts"
+import { initAgentAccess, stopAgentAccess } from "./ipc/agent.ts"
 import { resolveRunbookAssetPath, runbookAssetHost } from "./ipc/path-guard.ts"
 import { byteRangeResponse } from "./asset-range.ts"
 import { installClientCertificateHandler, installPermissionHandlers } from "./permissions.ts"
@@ -50,6 +52,7 @@ import { getContentType } from "../../src/domain/workspace/file.ts"
 import { makeLogger } from "./logger.ts"
 import { populateShellEnv } from "./shell-env.ts"
 import { initSystemTrust } from "./system-trust.ts"
+import { initCustomCa } from "./custom-ca.ts"
 import { eagerLoadInBackground as eagerLoadBoilerplateWasm } from "../../src/layers/NodeWasmRuntime.ts"
 import { registerSecret, VCS_TOKEN_ENV_VARS } from "../../src/domain/vcs/redact.ts"
 
@@ -74,7 +77,9 @@ for (const tokenVar of VCS_TOKEN_ENV_VARS) {
 
 // ---------------------------------------------------------------------------
 // System-trust TLS: honor the OS trust store in addition to Node's bundled
-// roots (see system-trust.ts). Must run before any TLS connection.
+// roots (see system-trust.ts), plus the custom CA file chosen from the menu
+// (custom-ca.ts, loaded once the single-instance lock is held, below). Must
+// run before any TLS connection.
 // ---------------------------------------------------------------------------
 
 initSystemTrust()
@@ -214,6 +219,11 @@ if (!gotLock) {
       openRunbookInWindow(win, { path: plan.open.path })
     }
   })
+
+  // Only here: the bundle file it writes in userData is the running
+  // instance's, and a second instance that is about to quit must not rewrite
+  // it under the running one's scripts. Still before any TLS connection.
+  initCustomCa({ dataDir: app.getPath("userData") })
 }
 
 /**
@@ -543,6 +553,8 @@ app
     registerAllIpcHandlers()
     const mainWindow = createMainWindow()
     initAutoUpdater()
+    // Off unless the user turned on AI agent access (AI Agent Access…)
+    void initAgentAccess()
 
     // View > Reload replaces the page without unmounting its blocks, so no
     // block cancels its run, and no block on the new page shows it or can stop
@@ -620,7 +632,7 @@ app.on("will-quit", (event) => {
   // file disappears. The wait is capped at 1 s so that cleanup still runs
   // inside the safety timeout.
   Promise.race([
-    Promise.all([cancelAllExecutions(), stopTerragruntRuns()]),
+    Promise.all([cancelAllExecutions(), stopTerragruntRuns(), stopAgentAccess()]),
     new Promise<void>((resolve) => {
       setTimeout(resolve, 1000)
     }),
@@ -637,6 +649,8 @@ app.on("will-quit", (event) => {
 
       // Saved plans can hold secrets
       void removeTerragruntWorkFolders()
+
+      cleanupAzureConfigDirs()
 
       // Close the runbook and script file watchers (runtime.dispose doesn't reach them)
       void stopWatchers()
