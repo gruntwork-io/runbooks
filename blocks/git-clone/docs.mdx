@@ -169,7 +169,7 @@ The block always gives all of these, each empty when it doesn't apply, so a scri
 | `org_id` | Empty. See [What changed](#what-changed). |
 | `repo_id` | Empty. See [What changed](#what-changed). |
 
-Later blocks read them as `{{ .outputs.<id>.clone_path }}`. A block that names this one in `repository` gets the path as `$REPO_FILES` too.
+Later blocks read them as `{{ .outputs.<id>.clone_path }}`. A block that names this one in `repository` gets the path as `$REPO_FILES` too, and a [GitPullRequest](/authoring/blocks/gitpullrequest/) with an empty **Base Branch** merges into the branch this block checked out: the default branch, the branch **Ref** names, or the one a local checkout is on.
 
 ## In a resumed session
 

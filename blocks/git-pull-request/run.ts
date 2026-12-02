@@ -11,8 +11,8 @@
  *   host of the repository's origin, and never over plain http;
  * - on GitHub, that origin names a GitHub owner and repository
  *   (githubRepoProblem);
- * - the branch names, and the base branch: the form's, else origin's
- *   default branch;
+ * - the branch names, and the base branch: the form's, else the branch
+ *   the block that made the repository checked out (`RepositoryRef.branch`);
  * - that no change it would commit is a symbolic link into a `.git`
  *   folder.
  *
@@ -332,12 +332,12 @@ const pullRequest = (p: GitPullRequestProps, input: TaskInput, say: (line: strin
         `This repository's origin, ${remoteUrl}, names no repository on GitHub. ${notOnGitHub} Point origin at the repository on ${credential.host}, then run this block again.`,
       )
 
-    const base =
-      textOf(values, names.baseBranch) ||
-      (yield* gitClient.getOriginDefaultBranch(repo).pipe(Effect.mapError(queryFailed(repo))))
+    // The human's ruling 9 (2026-12-02): "GitPullRequest's base branch when
+    // Base Branch is empty: Today's: the checked-out branch".
+    const base = textOf(values, names.baseBranch) || Option.getOrUndefined(repository.branch)
     if (base === undefined)
       return yield* failed(
-        `Runbooks couldn't tell origin's default branch (origin/HEAD is not set in ${repo}). Set Base Branch to the branch the ${noun.lower} merges into.`,
+        `${repository.block} checked out a tag or a commit in ${repo}, not a branch, so the ${noun.lower} has no branch to merge into. Set Base Branch to the branch it merges into.`,
       )
     const baseWrong = branchProblem(base)
     if (baseWrong !== undefined)

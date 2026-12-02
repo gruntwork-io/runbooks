@@ -540,7 +540,7 @@ describe("GitCliClientLive.hasCommits (real repo)", () => {
   })
 })
 
-describe("GitCliClientLive.getOriginDefaultBranch and hasLocalBranch (real repo)", () => {
+describe("GitCliClientLive.hasLocalBranch (real repo)", () => {
   let root: string
   let work: string
   let savedCeiling: string | undefined
@@ -592,19 +592,6 @@ describe("GitCliClientLive.getOriginDefaultBranch and hasLocalBranch (real repo)
     restoreEnv("GIT_CEILING_DIRECTORIES", savedCeiling)
   })
 
-  it("getOriginDefaultBranch gives origin's default branch as the clone recorded it", async () => {
-    expect(await run((g) => g.getOriginDefaultBranch(work))).toEqual(Result.succeed("main"))
-  })
-
-  it("getOriginDefaultBranch gives undefined when the repository records none", async () => {
-    git(work, "remote", "set-head", "origin", "--delete")
-    expect(await run((g) => g.getOriginDefaultBranch(work))).toEqual(Result.succeed(undefined))
-    // Nor does a repository with no origin.
-    const local = path.join(root, "local")
-    git(root, "init", local)
-    expect(await run((g) => g.getOriginDefaultBranch(local))).toEqual(Result.succeed(undefined))
-  })
-
   it("hasLocalBranch says whether a local branch has the name, not a branch of origin's", async () => {
     expect(await run((g) => g.hasLocalBranch(work, "main"))).toEqual(Result.succeed(true))
     // origin has feature, and the clone made no local branch of it.
@@ -612,13 +599,10 @@ describe("GitCliClientLive.getOriginDefaultBranch and hasLocalBranch (real repo)
     expect(await run((g) => g.hasLocalBranch(work, "nope"))).toEqual(Result.succeed(false))
   })
 
-  it("both fail, not answer, for a directory that isn't a repository", async () => {
+  it("fails, not answers, for a directory that isn't a repository", async () => {
     const plain = path.join(root, "plain")
     fs.mkdirSync(plain)
-    for (const result of [
-      await run((g) => g.getOriginDefaultBranch(plain)),
-      await run((g) => g.hasLocalBranch(plain, "main")),
-    ]) {
+    for (const result of [await run((g) => g.hasLocalBranch(plain, "main"))]) {
       expect(result._tag).toBe("Failure")
       if (result._tag === "Failure") {
         expect(result.failure).toBeInstanceOf(GitError)
@@ -627,13 +611,10 @@ describe("GitCliClientLive.getOriginDefaultBranch and hasLocalBranch (real repo)
     }
   })
 
-  it("both run git with the app's environment through gitSpawnEnvIn, as every command does", async () => {
-    await run((g) => g.getOriginDefaultBranch(work))
+  it("runs git with the app's environment through gitSpawnEnvIn, as every command does", async () => {
     await run((g) => g.hasLocalBranch(work, "main"))
-    const queries = spawned.filter(({ args }) =>
-      ["symbolic-ref", "rev-parse"].includes(args[0] ?? ""),
-    )
-    expect(queries.map(({ args }) => args[0])).toEqual(["symbolic-ref", "rev-parse"])
+    const queries = spawned.filter(({ args }) => args[0] === "rev-parse")
+    expect(queries.map(({ args }) => args[0])).toEqual(["rev-parse"])
     for (const { env } of queries) {
       // The no-prompt guard and the untrusted repository's config overrides.
       expect(env?.["GIT_TERMINAL_PROMPT"]).toBe("0")

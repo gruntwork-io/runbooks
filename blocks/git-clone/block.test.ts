@@ -1,7 +1,7 @@
 import { describe, expect, it } from "bun:test"
 import { Deferred, Effect, Layer, Option, Redacted, Schema, Stream } from "effect"
 import { TestClock } from "effect/testing"
-import { BlockId, type TaskInput, TaskFailed } from "@runbooks/blocks-core/contract"
+import { BlockId, defineTask, type TaskInput, TaskFailed } from "@runbooks/blocks-core/contract"
 import type { FieldValue } from "@runbooks/blocks-core/form"
 import { registryProblems } from "@runbooks/blocks-core/registry"
 import type { BlockStatus } from "@runbooks/blocks-core/status"
@@ -35,7 +35,32 @@ import { runGitClone } from "./run.ts"
 // cli.test.ts's.
 
 const RUNBOOK = "/rb/runbook.mdx"
-const REGISTRY = { ...TOY_REGISTRY, GitClone: gitClone }
+
+/** The branch each `<Reads>` run was given with the repository it names, in order. */
+const branchesRead: Array<Option.Option<string>> = []
+
+/** A task that names a repository, as a GitPullRequest does, and notes the branch it gets with it. */
+const reads = defineTask({
+  name: "Reads",
+  since: "0.1.0",
+  class: "task",
+  props: Schema.Struct({ repository: BlockId }),
+  children: { kind: "none" },
+  references: { repository: "repository" },
+  runbookFiles: () => [],
+  provides: ["run"],
+  effects: [],
+  outputs: () => ({}),
+  paths: () => ({}),
+  run: (_p, input) =>
+    Stream.fromEffectDrain(
+      Effect.sync(() => branchesRead.push(Option.flatMap(input.repository, (ref) => ref.branch))),
+    ),
+  instruction: () => [],
+  plugins: [],
+})
+
+const REGISTRY = { ...TOY_REGISTRY, GitClone: gitClone, Reads: reads }
 const blockId = Schema.decodeSync(BlockId)
 
 /** A fake token: it never leaves the test. */
@@ -50,6 +75,10 @@ interface Remote {
    * `git ls-files --deleted` lists; "fails" for a list git can't give.
    */
   readonly missing?: ReadonlyArray<string> | "fails"
+  /** The branch a clone that names no ref checks out: main unless given. */
+  readonly defaultBranch?: string
+  /** Its tags: a clone of one checks out no branch (a detached HEAD). */
+  readonly tags?: ReadonlyArray<string>
 }
 
 /** A checkout already in the working folder, by its path from there. */
@@ -123,6 +152,8 @@ const fakeGit = (fs: ReturnType<typeof testFileSystem>, world: World) => {
   /** The arguments of each git that was stopped, in the order it was. */
   const killed: Array<ReadonlyArray<string>> = []
   const cloned = new Map<string, Remote>()
+  /** The branch each clone checked out, by its folder: none on a detached HEAD. */
+  const branches = new Map<string, string | undefined>()
   const answer = (
     stdout: ReadonlyArray<string>,
     exitCode = 0,
@@ -161,6 +192,15 @@ const fakeGit = (fs: ReturnType<typeof testFileSystem>, world: World) => {
         for (const file of remote.files ?? [])
           yield* fs.writeFile(`${dest}/${file}`, file).pipe(Effect.orDie)
         cloned.set(dest, remote)
+        const ref = args[args.indexOf("--branch") + 1]
+        branches.set(
+          dest,
+          !args.includes("--branch") || ref === undefined
+            ? (remote.defaultBranch ?? "main")
+            : remote.tags?.includes(ref)
+              ? undefined
+              : ref,
+        )
         return answer([], 0, [`Cloning into '${dest}'...`])
       }
       if (args[0] === "config") {
@@ -196,8 +236,16 @@ const fakeGit = (fs: ReturnType<typeof testFileSystem>, world: World) => {
         ])
       if (rest === "rev-parse --verify --quiet HEAD^{commit}")
         return answer([], repo.commits === false ? 1 : 0)
-      if (rest === "branch --show-current")
-        return answer(repo.branch === "" ? [] : [repo.branch ?? "main"])
+      // git prints nothing on a detached HEAD.
+      if (rest === "branch --show-current") {
+        const branch =
+          clone !== undefined
+            ? branches.get(folder)
+            : repo.branch === ""
+              ? undefined
+              : (repo.branch ?? "main")
+        return answer(branch === undefined ? [] : [branch])
+      }
       if (rest === "--no-optional-locks status --porcelain=v1 --untracked-files=normal")
         return repo.changes === "fails"
           ? answer([], 128, ["fatal: git-crypt: not found"])
@@ -766,6 +814,7 @@ describe("a clone", () => {
       ["clone", "--progress", "--", REPO_URL, `${working}/infra`],
       ["-C", `${working}/infra`, "rev-parse", "--verify", "--quiet", "HEAD^{commit}"],
       ["-C", `${working}/infra`, "ls-files"],
+      ["-C", `${working}/infra`, "branch", "--show-current"],
     ])
     expect(outputs).toEqual(
       shown({
@@ -1566,6 +1615,85 @@ describe("a clone", () => {
   })
 })
 
+// The human's ruling 9 (2026-12-02): "GitPullRequest's base branch when
+// Base Branch is empty: Today's: the checked-out branch".
+describe("the branch a GitClone checked out", () => {
+  /** The branch each of `clones`, run in turn, gave `<Reads>`, which names its repository. */
+  const branchesOf = (clones: ReadonlyArray<string>, world: World, local = false) => {
+    branchesRead.length = 0
+    const runbook = clones
+      .flatMap((clone, i) => [clone, `<Reads id="r${i}" repository="c${i}" />`])
+      .join("\n\n")
+    return withSession(
+      runbook,
+      (s) =>
+        Effect.gen(function* () {
+          for (const [i] of clones.entries()) {
+            if (local) yield* s.fs.mkdir(`${s.working}/live${i}`, { recursive: true })
+            expect(yield* s.run(`c${i}`)).toEqual({ _tag: "Done", outcome: "success" })
+            expect(yield* s.run(`r${i}`)).toEqual({ _tag: "Done", outcome: "success" })
+          }
+          return [...branchesRead]
+        }),
+      world,
+    )
+  }
+
+  it("is the remote's default branch for a clone that names no ref, the branch a ref names, and none for a tag", async () => {
+    const world: World = {
+      remotes: { [REPO_URL]: { files: ["main.tf"], defaultBranch: "trunk", tags: ["v1.2.0"] } },
+    }
+    expect(
+      await branchesOf(
+        [
+          `<GitClone id="c0" title="Clone" prefilledUrl="${REPO_URL}" prefilledLocalPath="a" />`,
+          `<GitClone id="c1" title="Clone" prefilledUrl="${REPO_URL}" prefilledRef="release/1.2" prefilledLocalPath="b" />`,
+          `<GitClone id="c2" title="Clone" prefilledUrl="${REPO_URL}" prefilledRef="v1.2.0" prefilledLocalPath="c" />`,
+        ],
+        world,
+      ),
+    ).toEqual([Option.some("trunk"), Option.some("release/1.2"), Option.none()])
+  })
+
+  it("is the branch a local checkout is on, and none on a detached HEAD", async () => {
+    expect(
+      await branchesOf(
+        [
+          '<GitClone id="c0" title="Use it" prefilledRepoDir="live0" />',
+          '<GitClone id="c1" title="Use it" prefilledRepoDir="live1" />',
+        ],
+        { checkouts: { live0: { branch: "feature/vpc" }, live1: { branch: "" } } },
+        true,
+      ),
+    ).toEqual([Option.some("feature/vpc"), Option.none()])
+  })
+
+  it("is the branch a checkout already there is on, when the person chooses Use existing, and none on a detached HEAD", async () => {
+    const used = []
+    for (const branch of ["feature/vpc", ""]) {
+      branchesRead.length = 0
+      used.push(
+        ...(await withSession(
+          `<GitClone id="c" title="Clone" prefilledUrl="${REPO_URL}" />\n\n<Reads id="r" repository="c" />`,
+          (s) =>
+            Effect.gen(function* () {
+              yield* s.fs.mkdir(`${s.working}/infra`, { recursive: true })
+              expect((yield* s.ask("c", "use"))._tag).toBe("Started")
+              expect(yield* s.wait("c")).toEqual({ _tag: "Done", outcome: "success" })
+              expect(yield* s.run("r")).toEqual({ _tag: "Done", outcome: "success" })
+              return [...branchesRead]
+            }),
+          {
+            ...REMOTE,
+            checkouts: { infra: { branch, remotes: { origin: REPO_URL } } },
+          },
+        )),
+      )
+    }
+    expect(used).toEqual([Option.some("feature/vpc"), Option.none()])
+  })
+})
+
 describe("a local checkout", () => {
   const LOCAL = '<GitClone id="c" title="Use it" prefilledRepoDir="infra-live" />'
   const made = (s: Session, folder = "infra-live") =>
@@ -1933,6 +2061,7 @@ describe("adopting a checkout", () => {
       [`-C ${folder} rev-parse --verify`, ""],
       [`-C ${folder} ls-files --deleted`, ""],
       [`-C ${folder} ls-files`, ""],
+      [`-C ${folder} branch --show-current`, ""],
     ])
   })
 

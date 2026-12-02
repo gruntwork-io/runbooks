@@ -21,6 +21,8 @@
  *   folder, since an older git ignores `safe.bareRepository`. The folder
  *   must be the checkout's top folder, so the repository the engine
  *   registers is the checkout.
+ * - Either way, the run says the branch the checkout is on, if any
+ *   (`CheckedOut`).
  * - Either way, a repository with no commits fails the run, and a folder
  *   the run made is removed unless the run ends well: a failed, cancelled
  *   or timed-out clone leaves nothing to replace.
@@ -259,6 +261,20 @@ const changedFiles = (folder: string, env: GitEnv) =>
     ["-C", folder, "--no-optional-locks", "status", "--porcelain=v1", "--untracked-files=normal"],
     env,
   )
+
+/** What the run says of the branch its checkout is on (`CheckedOut`): nothing on a detached HEAD, a tag's or a commit's, or when git can't say. */
+const checkedOutEvents = (branch: string | undefined): ReadonlyArray<Event> =>
+  branch === undefined || branch === "" ? [] : [{ _tag: "CheckedOut", branch }]
+
+/**
+ * The branch `folder`'s checkout is on, as the run says it (`CheckedOut`),
+ * which the blocks that name its repository get: a GitPullRequest's empty
+ * Base Branch is it, as today's was the ref the clone checked out. The
+ * human's ruling 9 (2026-12-02): "GitPullRequest's base branch when Base
+ * Branch is empty: Today's: the checked-out branch".
+ */
+const branchCheckedOut = (folder: string, env: GitEnv) =>
+  Effect.map(branchOf(folder, env), checkedOutEvents)
 
 /** The failure for a repository with no commits, naming the branch its HEAD waits for. */
 const noCommits = (folder: string, env: GitEnv) =>
@@ -565,10 +581,12 @@ const clone = (
               )
           }
           const files = yield* trackedFiles(folder, env)
+          const branch = yield* branchCheckedOut(folder, env)
           yield* Ref.set(kept, true)
           return Stream.fromIterable([
             log(`Clone complete${counted(files)}.`),
             ...outputEvents({ clone_path: folder, ...ownerAndName(url), org_id: "", repo_id: "" }),
+            ...branch,
           ])
         }),
       )
@@ -932,11 +950,13 @@ const checkout = (
           return got.exitCode === 0 ? got.stdout[0] : undefined
         }).pipe(Effect.orElseSucceed(() => undefined)))
       const files = yield* trackedFiles(folder, env)
+      const branch = yield* branchCheckedOut(folder, env)
       return Stream.fromIterable([
         log(
           `Using the checkout at ${folder}${counted(files)}${remote === undefined ? ", which has no remote" : `, from ${stripUrlCredentials(remote)}`}.`,
         ),
         ...outputEvents({ clone_path: folder, ...ownerAndName(remote), org_id: "", repo_id: "" }),
+        ...branch,
       ])
     }),
   )
@@ -1047,6 +1067,7 @@ const useExisting = (
           }`,
         ),
         ...outputEvents({ clone_path: folder, ...ownerAndName(url), org_id: "", repo_id: "" }),
+        ...checkedOutEvents(branch),
       ])
     }),
   )

@@ -529,23 +529,6 @@ function makeGitClient(spawner: ProcessSpawnerShape): GitClientShape {
         return lines[0] ?? ""
       }),
 
-    getOriginDefaultBranch: (repoPath: string) =>
-      runGit(
-        spawner,
-        ["symbolic-ref", "--quiet", "--short", "refs/remotes/origin/HEAD"],
-        repoPath,
-      ).pipe(
-        // Exit 1: the repository records no origin/HEAD, so no line names
-        // one. Anything else is a repository git couldn't read.
-        Effect.catchTag("GitError", (e) =>
-          e.exitCode === 1 ? Effect.succeed<string[]>([]) : Effect.fail(e),
-        ),
-        Effect.map((lines): string | undefined => {
-          const ref = lines.map((line) => line.trim()).find((line) => line !== "")
-          return ref?.startsWith("origin/") ? ref.slice("origin/".length) : undefined
-        }),
-      ),
-
     hasLocalBranch: (repoPath: string, branch: string) =>
       runGit(spawner, ["rev-parse", "--verify", "--quiet", `refs/heads/${branch}`], repoPath).pipe(
         Effect.as(true),

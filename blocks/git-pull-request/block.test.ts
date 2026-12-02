@@ -351,8 +351,8 @@ interface Repo {
   current: string
   changes: ReadonlyArray<StatusEntry>
   branches: Set<string>
-  /** origin/HEAD's branch; none: not set. */
-  defaultBranch?: string
+  /** The branch the block that made the repository checked out (`RepositoryRef.branch`); none: a tag or a commit. */
+  checkedOut?: string
   /** git can't read the repository: a query fails as git's exit 128 does. */
   unreadable?: boolean
 }
@@ -419,10 +419,6 @@ const run = async (
         : Effect.succeed(repo.remote),
     status: () => Effect.succeed([...repo.changes]),
     getCurrentBranch: () => Effect.succeed(repo.current),
-    getOriginDefaultBranch: () =>
-      repo.unreadable === true
-        ? Effect.fail(unreadable("git symbolic-ref --quiet --short refs/remotes/origin/HEAD"))
-        : Effect.succeed(repo.defaultBranch),
     hasLocalBranch: (_path, branch) =>
       repo.unreadable === true
         ? Effect.fail(unreadable(`git rev-parse --verify --quiet refs/heads/${branch}`))
@@ -508,7 +504,7 @@ const run = async (
       block: blockId("infra"),
       path: REPO,
       remoteUrl: Option.none(),
-      branch: Option.none(),
+      branch: Option.fromUndefinedOr(repo.checkedOut),
     }),
     gitCredential:
       options.credential === undefined
@@ -572,7 +568,7 @@ const github = (): Repo => ({
   current: "main",
   changes: [{ path: "vpc.tf", status: "??" }],
   branches: new Set(["main"]),
-  defaultBranch: "main",
+  checkedOut: "main",
 })
 
 describe("GitPullRequest's run", () => {
@@ -832,15 +828,44 @@ describe("GitPullRequest's run", () => {
     }
   })
 
-  it("asks for the base branch when the form leaves it empty and origin's default branch isn't known", async () => {
-    const repo: Repo = { ...github() }
-    delete repo.defaultBranch
-    const unknown = await run({}, { repo }, { values: { branchName: "b" } })
-    expect(unknown.failure).toContain("Set Base Branch to the branch the pull request merges into")
-    const typed = await run({}, { repo }, { values: { branchName: "b", baseBranch: "develop" } })
-    expect(typed.opened).toEqual([
+  // The human's ruling 9 (2026-12-02): "GitPullRequest's base branch when
+  // Base Branch is empty: Today's: the checked-out branch".
+  it("merges into the branch the clone checked out when Base Branch is empty: the default branch, or the branch its ref named", async () => {
+    for (const checkedOut of ["main", "release/1.2"]) {
+      const result = await run(
+        {},
+        { repo: { ...github(), checkedOut, branches: new Set([checkedOut]) } },
+        { values: { branchName: "b" } },
+      )
+      expect(result.failure, checkedOut).toBeUndefined()
+      expect(result.opened, checkedOut).toEqual([
+        expect.objectContaining({ params: expect.objectContaining({ baseBranch: checkedOut }) }),
+      ])
+      expect(result.logs, checkedOut).toContain(
+        `Opening a pull request on github.com for acme/infra, from b into ${checkedOut}`,
+      )
+    }
+  })
+
+  it("merges into the Base Branch typed, over the branch the clone checked out", async () => {
+    const result = await run(
+      {},
+      { repo: { ...github(), checkedOut: "release/1.2" } },
+      { values: { branchName: "b", baseBranch: "develop" } },
+    )
+    expect(result.opened).toEqual([
       expect.objectContaining({ params: expect.objectContaining({ baseBranch: "develop" }) }),
     ])
+  })
+
+  it("asks for the base branch when the form leaves it empty and the clone checked out a tag or a commit, before anything is staged", async () => {
+    const repo: Repo = { ...github() }
+    delete repo.checkedOut
+    const result = await run({}, { repo }, { values: { branchName: "b" } })
+    expect(result.failure).toBe(
+      `infra checked out a tag or a commit in ${REPO}, not a branch, so the pull request has no branch to merge into. Set Base Branch to the branch it merges into.`,
+    )
+    expect([...result.steps, ...result.pushes, ...result.spawns, ...result.opened]).toEqual([])
   })
 
   it("refuses to commit a symbolic link into a .git folder, its target there or not, or links it can't follow (row 4u)", async () => {
@@ -1182,8 +1207,7 @@ describe("GitPullRequest's run", () => {
   })
 
   it("asks git through GitClient alone, so no git it runs gets the run's GITHUB_TOKEN (#972)", async () => {
-    // Both queries: origin's default branch (Base Branch is empty) and whether
-    // the branch to replace is there.
+    // The query whether the branch to replace is there.
     const result = await run(
       {},
       { repo: { ...github(), branches: new Set(["main", "add-vpc"]) } },
@@ -1196,16 +1220,6 @@ describe("GitPullRequest's run", () => {
     expect(result.steps[0]).toBe("delete add-vpc")
     expect(result.spawns.filter((spawn) => spawn.env?.["GITHUB_TOKEN"] !== undefined)).toEqual([])
     expect(result.spawns).toEqual([])
-  })
-
-  it("says it could not ask git when a query fails", async () => {
-    const result = await run(
-      {},
-      { repo: { ...github(), unreadable: true } },
-      { values: { branchName: "b" } },
-    )
-    expect(result.failure).toBe(`Runbooks could not ask git about the repository at ${REPO}.`)
-    expect([...result.steps, ...result.pushes]).toEqual([])
   })
 
   it("says it could not ask git when asking for the branch to replace fails, and replaces nothing", async () => {

@@ -54,7 +54,7 @@ The block's form has these fields. The `prefilled*` props set their starting val
 - In **Customize commit**, folded until the user opens it:
   - **Branch Name**: the new branch the changes are committed to and pushed. Empty: `runbook/<the time, in seconds>`, such as `runbook/1764400000`, a new one each run.
   - **Commit Message**: Empty: "Changes from runbook".
-  - **Base Branch**: the branch the request asks to merge into. Empty: the repository's default branch, as the clone recorded it (`origin/HEAD`). When the repository doesn't record one, the run fails and asks for it.
+  - **Base Branch**: the branch the request asks to merge into. Empty: the branch the block `repository` names checked out: the repository's default branch for a GitClone that names no **Ref**, the branch its **Ref** names, or the branch a local checkout was on. When that block checked out a tag or a commit, the run fails and asks for it.
   - **Replace Existing Branch**: delete a local branch of the same name, if there is one, before making the branch. See [Running it again](#running-it-again).
 
 A `\n` in `prefilledPullRequestTitle` or `prefilledPullRequestDescription` starts a new line.
@@ -197,7 +197,6 @@ A `<GitPullRequest>` pushes, so a [runbook test](/authoring/testing/) never runs
 - The block needs `repository`, naming the block whose repository it opens the request from. Before, it used the workspace's active repository, the first one a GitClone added until the user picked another.
 - Without `provider`, the provider is the `gitAuthId` login's, or else the one whose token the block has, and with both tokens or none the run fails. Before, it came from the `gitAuthId` block, then the host of the repository's `origin` (`github.com`, `*.ghe.com`, `gitlab.com`), then GitHub.
 - The token is the `gitAuthId` login's, or else the provider's from the block's variables, as GitClone's is. A login of another provider fails the run. Before, the named block's token was used, and without one the session's token for the provider; and a named block for another provider than the locked one was a blocking error shown in the form.
-- With an empty **Base Branch**, the request merges into the repository's default branch. Before, it merged into the branch the clone checked out, which was the default branch unless the clone named a ref.
 - **PR Description** is a plain box of several lines. Before, it had Write and Preview tabs.
 - The form has no **What files will be committed?** disclosure. Before, it showed how many files the request would commit, with the lines added and removed, before the request was opened.
 - **Labels** is a list the user types. Before, it was a dropdown of the repository's labels, fetched from the provider, and hidden when the repository had none.
