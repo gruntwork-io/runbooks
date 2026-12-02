@@ -34,6 +34,7 @@ import type { ApplyResult, PlanResult, RunEvent } from "../../src/domain/terragr
 import type { CodeTool, RepoFile, UnitFile } from "../../src/domain/tf-module/unit.ts"
 import type { HttpReply, HttpRequest } from "../../src/services/HttpRequest.ts"
 import type { MergeState } from "../../src/domain/git/merge.ts"
+import type { SimulationAnswers } from "../../src/domain/simulation/answers.ts"
 import type { CustomCaStatus } from "../../src/domain/tls/customCa.ts"
 export type { CustomCaStatus }
 import type {
@@ -319,6 +320,14 @@ export interface IpcChannelMap {
   /** Applies the plan the last `terragrunt-apply:plan` saved, streaming `terragrunt-apply:event`. */
   "terragrunt-apply:apply": { params: TerragruntRunRequest; result: ApplyResult }
   "terragrunt-apply:cancel": { params: { runId: string }; result: { ok: true } }
+
+  // Simulation mode
+  /** Whether the app answers from simulation.yml, and its scenarios. */
+  "simulation:state": { params: void; result: SimulationState }
+  /** Picks the scenario blocks answer from. */
+  "simulation:set-scenario": { params: { name: string }; result: { ok: true } }
+  /** The active scenario's answer to a lookup or check, as the API would send it. */
+  "simulation:respond": { params: SimulationRespondRequest; result: HttpReply }
 
   // AWS Authentication
   "aws:validate": {
@@ -1444,6 +1453,32 @@ export interface TerragruntApplyRequest {
   path: string
   /** The bound auth blocks' env vars, which Terragrunt runs with on top of the session's. */
   env: Record<string, string>
+  /** In simulation mode, every block's inputs, by block id, for the simulated unit to read. */
+  blockInputs?: Record<string, Record<string, unknown>> | undefined
+}
+
+export type SimulationState =
+  | { enabled: false }
+  | {
+      enabled: true
+      scenarios: { name: string; label: string; description?: string }[]
+      /** The scenario blocks answer from. Absent while simulation.yml has a problem. */
+      active?: string
+      /** What the active scenario answers. Absent while simulation.yml has a problem or no scenario is picked. */
+      answers?: SimulationAnswers
+      /** The scenario's `scripts` keys that no block on the page has, likely a typo or a renamed block. */
+      unmatchedScripts?: string[]
+      /** What's wrong with simulation.yml, fit to show the author. */
+      error?: string
+    }
+
+export interface SimulationRespondRequest {
+  /** The lookup or check, such as `google.domains`. */
+  id: string
+  /** The use's params, as the runbook gives them. */
+  with: Record<string, string>
+  /** The module that declares it, as a <TfModule> block names one, whose recorded answers fill in. */
+  module?: string | undefined
 }
 
 export interface TerragruntRunRequest extends TerragruntApplyRequest {

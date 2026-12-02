@@ -95,6 +95,7 @@ function makeApi({
   const sessionCounts = new Map<string, number>()
 
   const testApi = makeTestApi({
+    "simulation:state": () => ({ enabled: false }),
     "native:get-cli-config": () => pageRunbook ?? {},
     "native:set-theme": () => ({ ok: true }),
     // A home directory none of the fixtures' paths are in, so they show in full.

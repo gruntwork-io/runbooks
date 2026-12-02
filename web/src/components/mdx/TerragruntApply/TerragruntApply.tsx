@@ -31,6 +31,8 @@ import { useClone } from "../_shared/hooks/useClone"
 import { buildAuthEnvVars, buildGoogleAuthEnvVars } from "../_shared/hooks/useScriptExecution"
 import type { ModuleOutputValue } from "../../../../../src/domain/terragrunt/run"
 import { authFacts, signedIn } from "../_shared/lib/authFacts"
+import { useSimulation } from "@/contexts/useSimulation"
+import { simulatesUnit } from "@/contexts/simulates"
 import { GITHUB_AUTH_ENV_VARS, GIT_AUTH_ENV_VARS } from "../../../../../src/domain/exec/authEnv"
 import { revealOutputs } from "../../../../../src/domain/exec/outputValues"
 import type { BoundBlock } from "../../../../../src/domain/lookups/validate"
@@ -157,6 +159,7 @@ function TerragruntApply({
   const authBlocks = useAuthBlocks(authList)
   const clone = useClone(gitCloneId, { id, block: "<TerragruntApply>", holds: "the unit" })
   const { workTree } = clone
+  const simulating = simulatesUnit(useSimulation().state, id)
 
   // The path waits on every output it reads, such as the <TfModule> block's CODE_PATH.
   const deps = useMemo(() => requireAllOutputs(extractTemplateDependenciesFromString(path)), [path])
@@ -197,7 +200,8 @@ function TerragruntApply({
       />,
     )
   }
-  if (!clone.cloneId || !workTree) {
+  // A simulated unit runs nowhere, so it needs no clone.
+  if (!simulating && (!clone.cloneId || !workTree)) {
     return waiting(
       <Waiting>
         Clone the repository in the{" "}
@@ -211,9 +215,10 @@ function TerragruntApply({
       <Runner
         id={id}
         header={header}
-        worktreePath={workTree.localPath}
+        worktreePath={workTree?.localPath ?? ""}
         path={resolvedPath}
         auth={authBlocks.blocks}
+        simulating={simulating}
       />
     </div>
   )
@@ -279,22 +284,34 @@ interface RunnerProps {
   worktreePath: string
   path: string
   auth: readonly BoundBlock[]
+  /** simulation.yml answers for the unit, so nobody needs to sign in. */
+  simulating: boolean
 }
 
 /** The preflight, the plan and the apply, once the block knows its unit and clone. */
-function Runner({ id, header, worktreePath, path, auth }: RunnerProps) {
-  const { registerOutputs } = useRunbookContext()
+function Runner({ id, header, worktreePath, path, auth, simulating }: RunnerProps) {
+  const { registerOutputs, blockInputs } = useRunbookContext()
   const allOutputs = useAllOutputs()
   const envs = auth.map((block) => ({ block, env: envOf(block, allOutputs) }))
-  const signedOut = envs.filter((entry) => !entry.env).map((entry) => entry.block)
+  const signedOut = simulating ? [] : envs.filter((entry) => !entry.env).map((entry) => entry.block)
   const request: TerragruntApplyRequest = {
     blockId: id,
     worktreePath,
     path,
     env: Object.assign({}, ...envs.map((entry) => entry.env ?? {})) as Record<string, string>,
+    ...(simulating
+      ? {
+          blockInputs: Object.fromEntries(
+            Object.entries(blockInputs).map(([blockId, { values }]) => [blockId, values]),
+          ),
+        }
+      : {}),
   }
-  const run = useTerragruntRun(request, `${worktreePath}\0${path}`)
-  const preflight = usePreflight(request, auth)
+  const simulation = useSimulation().state
+  // A plan from another scenario isn't this one's to apply.
+  const scenario = simulation.enabled ? (simulation.active ?? "") : ""
+  const run = useTerragruntRun(request, `${worktreePath}\0${path}\0${scenario}`)
+  const preflight = usePreflight(request, auth, simulating)
   const moduleOutputs =
     preflight.state.kind === "ready" ? preflight.state.module?.outputs : undefined
 
@@ -418,6 +435,10 @@ function Runner({ id, header, worktreePath, path, auth }: RunnerProps) {
                 <div key={block.id}>
                   {envs.find((entry) => entry.block === block)?.env ? (
                     callerOf(block, allOutputs)
+                  ) : simulating ? (
+                    <span>
+                      nobody, simulated for <BlockLink blockId={block.id} />
+                    </span>
                   ) : (
                     <span className="text-warning-foreground">
                       not signed in to <BlockLink blockId={block.id} />
@@ -426,6 +447,16 @@ function Runner({ id, header, worktreePath, path, auth }: RunnerProps) {
                 </div>
               ))}
         </dd>
+        {simulation.enabled && !simulating && (
+          <>
+            <dt className="text-xs font-medium uppercase leading-5 tracking-wide text-muted-foreground">
+              Simulation
+            </dt>
+            <dd className="m-0 text-[13px] font-medium leading-5 text-destructive">
+              Runs for real: the scenario doesn&apos;t answer this block.
+            </dd>
+          </>
+        )}
       </dl>
       {signedOut.length > 0 ? (
         <Waiting>
@@ -580,8 +611,9 @@ function Preflight({ state, onPlanAnyway }: { state: PreflightState; onPlanAnywa
         <p className="m-0 flex items-center gap-2 text-sm text-success" title={tools.join(" · ")}>
           <Check className="size-4" />
           Preflight passed
-          {passed > 0 ? `: ${passed === 1 ? "1 check" : `${passed} checks`}` : ""}, with{" "}
-          {tools.join(" and ")}.
+          {passed > 0 ? `: ${passed === 1 ? "1 check" : `${passed} checks`}` : ""}
+          {/* A simulated preflight looks for no tools. */}
+          {tools.length > 0 ? `, with ${tools.join(" and ")}` : ""}.
         </p>
       )
     }

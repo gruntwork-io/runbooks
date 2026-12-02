@@ -57,6 +57,7 @@ const FILE_CONTENT = 'region = "us-east-1"\n'
 function makeApi(blockStates: SavedBlockState[], bChecked: Promise<void> = Promise.resolve()) {
   let current = RUNBOOKS["/work/a"]
   const testApi = makeTestApi({
+    "simulation:state": () => ({ enabled: false }),
     "native:get-cli-config": () => ({}),
     "native:set-theme": () => ({ ok: true }),
     // A home directory none of the fixtures' paths are in, so they show in full.

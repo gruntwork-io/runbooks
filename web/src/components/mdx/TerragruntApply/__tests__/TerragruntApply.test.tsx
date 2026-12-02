@@ -4,6 +4,7 @@ import { useEffect, useRef } from "react"
 import { TestWrapper } from "@/test/test-utils"
 import { useRunbookContext } from "@/contexts/useRunbook"
 import { useComponentIdRegistry, type BlockComponentType } from "@/contexts/ComponentIdRegistry"
+import { SimulationContext, type SimulationContextValue } from "@/contexts/SimulationContext.types"
 import type { RunbookContextType } from "@/contexts/RunbookContext"
 import type { TerragruntPreflight } from "../../../../../../electron/shared/channels"
 import type { PlanResult } from "../../../../../../src/domain/terragrunt/run"
@@ -37,6 +38,7 @@ const invoke = vi.fn((channel: string, _params?: unknown): Promise<unknown> => {
     case "terragrunt-apply:plan":
       return Promise.resolve(planResult)
     case "aws:send":
+    case "simulation:respond":
       return Promise.resolve({
         status: 200,
         contentType: "application/json",
@@ -97,6 +99,13 @@ function Capture() {
   return null
 }
 
+const SIMULATING: SimulationContextValue = {
+  state: { enabled: true, scenarios: [], active: "happy" },
+  setScenario: () => {},
+  revision: 1,
+}
+const NOT_SIMULATING: SimulationContextValue = { ...SIMULATING, state: { enabled: false } }
+
 function renderBlock(
   props: Partial<React.ComponentProps<typeof TerragruntApply>> = {},
   blocks: { id: string; kind: BlockComponentType }[] = [
@@ -104,17 +113,27 @@ function renderBlock(
     { id: "prod", kind: "AwsAuth" },
   ],
   below: { id: string; kind: BlockComponentType }[] = [],
+  simulating: boolean | SimulationContextValue = false,
 ) {
+  const simulation =
+    typeof simulating === "object" ? simulating : simulating ? SIMULATING : NOT_SIMULATING
   return render(
     <TestWrapper>
-      <Capture />
-      {blocks.map((block) => (
-        <Fake key={block.id} {...block} />
-      ))}
-      <TerragruntApply id="apply-budget" path="aws/prod/global/budget" auth={["prod"]} {...props} />
-      {below.map((block) => (
-        <Fake key={block.id} {...block} />
-      ))}
+      <SimulationContext.Provider value={simulation}>
+        <Capture />
+        {blocks.map((block) => (
+          <Fake key={block.id} {...block} />
+        ))}
+        <TerragruntApply
+          id="apply-budget"
+          path="aws/prod/global/budget"
+          auth={["prod"]}
+          {...props}
+        />
+        {below.map((block) => (
+          <Fake key={block.id} {...block} />
+        ))}
+      </SimulationContext.Provider>
     </TestWrapper>,
   )
 }
@@ -265,5 +284,63 @@ describe("TerragruntApply", () => {
     fireEvent.click(await screen.findByRole("button", { name: "Plan" }))
     expect(await screen.findByText(/need an AwsAuth block/)).toBeInTheDocument()
     expect(calls("terragrunt-apply:plan")).toHaveLength(0)
+  })
+
+  it("in simulation, plans with no clone and no sign-in, and answers checks from simulation.yml", async () => {
+    workTrees = []
+    preflight = { kind: "ready", tools: [], inputs: {}, module: moduleWithCheck }
+    renderBlock({}, undefined, undefined, true)
+    expect(await screen.findByText(/simulated for/)).toBeInTheDocument()
+    fireEvent.click(screen.getByRole("button", { name: "Plan" }))
+
+    await waitFor(() => expect(calls("terragrunt-apply:plan")).toHaveLength(1))
+    expect(calls("simulation:respond")[0]![1]).toEqual({ id: "aws.enabled", with: {} })
+    expect(await screen.findByText("Preflight passed: 1 check.")).toBeInTheDocument()
+    expect(calls("aws:send")).toHaveLength(0)
+    expect(calls("terragrunt-apply:preflight")[0]![1]).toMatchObject({
+      worktreePath: "",
+      blockInputs: {},
+    })
+  })
+
+  it("runs for real, sign-in and checks included, when the scenario runs what it doesn't answer", async () => {
+    preflight = { kind: "ready", tools: TOOLS, inputs: {}, module: moduleWithCheck }
+    const realRun = (units: string[], responses: string[]): SimulationContextValue =>
+      ({
+        ...SIMULATING,
+        state: {
+          ...SIMULATING.state,
+          answers: { runUnanswered: true, units, responses, scripts: [] },
+        },
+      }) as SimulationContextValue
+    renderBlock({}, undefined, undefined, realRun(["apply-account"], ["google.domains"]))
+    expect(await screen.findByText(/above to plan/)).toBeInTheDocument()
+    await signIn()
+    fireEvent.click(await screen.findByRole("button", { name: "Plan" }))
+
+    await waitFor(() => expect(calls("terragrunt-apply:plan")).toHaveLength(1))
+    expect(calls("aws:send")).toHaveLength(1)
+    expect(calls("simulation:respond")).toHaveLength(0)
+    expect(screen.queryByText(/simulated for/)).not.toBeInTheDocument()
+    expect(screen.getByText(/Runs for real/)).toBeInTheDocument()
+  })
+
+  it("is simulated, checks included, when the scenario answers it, though it runs the rest for real", async () => {
+    workTrees = []
+    preflight = { kind: "ready", tools: [], inputs: {}, module: moduleWithCheck }
+    renderBlock({}, undefined, undefined, {
+      ...SIMULATING,
+      state: {
+        ...SIMULATING.state,
+        answers: { runUnanswered: true, units: ["apply-budget"], responses: [], scripts: [] },
+      },
+    } as SimulationContextValue)
+    expect(await screen.findByText(/simulated for/)).toBeInTheDocument()
+    expect(screen.queryByText(/Runs for real/)).not.toBeInTheDocument()
+    fireEvent.click(screen.getByRole("button", { name: "Plan" }))
+
+    await waitFor(() => expect(calls("terragrunt-apply:plan")).toHaveLength(1))
+    expect(calls("simulation:respond")[0]![1]).toMatchObject({ id: "aws.enabled" })
+    expect(calls("aws:send")).toHaveLength(0)
   })
 })
