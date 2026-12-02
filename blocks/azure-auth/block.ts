@@ -10,9 +10,14 @@
  * - Its sign-in methods are the provider's: Azure CLI, Device Code and
  *   Service Principal, each through `az`. The view draws each field the
  *   provider describes, a Service Principal's Federated Token among them.
- *   `defaultTab` names the tab it opens on, and none opens Azure CLI. An
- *   id it has no method for is a configuration error (`methodTab`), where
- *   today's block opened Azure CLI.
+ *   `methods` lists those it offers, in its order, and none offers all
+ *   three. `defaultTab` names the tab it opens on, which `methods` must
+ *   list; none opens the first listed, else Azure CLI. An id it has no
+ *   method for, or no method listed, is a configuration error
+ *   (`methodTab`, `methodList`), where today's block opened Azure CLI.
+ * - The `cli` source finds the person's own `az` login, an Azure CLI login
+ *   (`TIES`): a block whose `methods` leaves out Azure CLI may not list
+ *   it, and by default looks in the environment only.
  * - `detectCredentials` lists where to look for a login first: a service
  *   principal in the environment (`"env"`), the environment under a
  *   prefix, the person's own `az` login (`"cli"`), and a block's outputs
@@ -49,7 +54,14 @@ import {
   requiredTitle,
 } from "@runbooks/blocks-core/contract"
 import { hintLines, pastedCode } from "@runbooks/core/credential/hints"
-import { methodTab } from "@runbooks/core/credential/methodTab"
+import {
+  defaultSources,
+  methodList,
+  methodsIssues,
+  methodTab,
+  openingMethod,
+  requestMethods,
+} from "@runbooks/core/credential/methodTab"
 
 /**
  * Every name the provider may set for a run: every one is stripped from
@@ -111,12 +123,15 @@ const METHODS = ["cli", "device_code", "service_principal"] as const
 /** The tab the block opens on without `defaultTab`. */
 const DEFAULT_TAB: (typeof METHODS)[number] = "cli"
 
-/** The method the block opens on (`methodTab`). */
-const MethodTab = methodTab({
+/** Each method's tab, by its id. */
+const LABELS = {
   cli: "Azure CLI",
   device_code: "Device Code",
   service_principal: "Service Principal",
-})
+} satisfies Record<(typeof METHODS)[number], string>
+
+/** The detection sources that find a method's login, by source: the person's own `az` login is Azure CLI's. */
+const TIES = { cli: "cli" } as const
 
 /** Where today's block looks with no `detectCredentials`. */
 const DEFAULT_SOURCES = ["env", "cli"] as const
@@ -170,26 +185,30 @@ const AzureAuthProps = Schema.Struct({
         'Roles the signed-in principal must hold, each at a scope: an ARM scope such as `/`, or `"subscription"`, the chosen subscription, which is the scope of a role that names none. The block refuses a sign-in that lacks one.',
     }),
   ),
-  defaultTab: Schema.optionalKey(MethodTab.annotate({ default: DEFAULT_TAB })),
+  defaultTab: Schema.optionalKey(methodTab(LABELS).annotate({ default: DEFAULT_TAB })),
+  methods: Schema.optionalKey(methodList(LABELS)),
   detectCredentials: Schema.optionalKey(
     Schema.Union([Schema.Literal(false), Schema.Array(Source)]).annotate({
       description:
-        'Where the block looks for credentials before the user signs in, in order: `"env"`, a service principal in the Azure environment variables; `{ env: { prefix: "PROD_" } }`, the same under a prefix; `"cli"`, the user\'s own `az login`; `{ block: "id" }`, the outputs of a block that runs, one at most. `false` looks nowhere.',
+        'Where the block looks for credentials before the user signs in, in order: `"env"`, a service principal in the Azure environment variables; `{ env: { prefix: "PROD_" } }`, the same under a prefix; `"cli"`, the user\'s own `az login`; `{ block: "id" }`, the outputs of a block that runs, one at most. `false` looks nowhere. `"cli"` needs `methods` to offer Azure CLI, and a block whose `methods` leaves it out looks in `["env"]` by default.',
       default: DEFAULT_SOURCES,
     }),
   ),
 }).check(
-  Schema.makeFilter((p) =>
-    Array.isArray(p.detectCredentials) &&
+  Schema.makeFilter((p) => [
+    ...(Array.isArray(p.detectCredentials) &&
     p.detectCredentials.filter((source) => typeof source === "object" && "block" in source).length >
       1
-      ? {
-          path: ["detectCredentials"],
-          issue:
-            "it names more than one block: an AzureAuth block reads one block's outputs at most",
-        }
-      : undefined,
-  ),
+      ? [
+          {
+            path: ["detectCredentials"],
+            issue:
+              "it names more than one block: an AzureAuth block reads one block's outputs at most",
+          },
+        ]
+      : []),
+    ...methodsIssues(p, LABELS, TIES),
+  ]),
 )
 export type AzureAuthProps = typeof AzureAuthProps.Type
 
@@ -216,15 +235,17 @@ export const request = (p: AzureAuthProps): CredentialRequest => {
   const tenantField = tenant === undefined ? {} : { tenantId: tenant }
   return {
     detect:
-      p.detectCredentials === false ? [] : (p.detectCredentials ?? DEFAULT_SOURCES).map(sourceOf),
+      p.detectCredentials === false
+        ? []
+        : (p.detectCredentials ?? defaultSources(DEFAULT_SOURCES, p.methods, TIES)).map(sourceOf),
     pins: {
       ...(tenant === undefined ? {} : { tenant }),
       ...(subscription === undefined ? {} : { subscription }),
     },
     requirements: roles.length === 0 ? [] : [{ kind: "roles", roles }],
     settings: {},
-    methods: Option.none(),
-    defaultMethod: Option.some(METHODS.find((method) => method === p.defaultTab) ?? DEFAULT_TAB),
+    methods: requestMethods(p.methods),
+    defaultMethod: Option.some(openingMethod(METHODS, DEFAULT_TAB, p)),
     methodDefaults: Object.fromEntries(METHODS.map((method) => [method, tenantField] as const)),
   }
 }

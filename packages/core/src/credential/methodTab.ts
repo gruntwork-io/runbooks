@@ -99,7 +99,7 @@ export const methodsIssues = (
       const one = named.length === 1
       return {
         path: ["detectCredentials"],
-        issue: `${one ? named[0] : `${named.slice(0, -1).join(", ")} and ${named.at(-1)}`} ${one ? "finds" : "find"} a ${methods[method] ?? method} login, which methods leaves out: take ${one ? "it" : "them"} out, or add "${method}" to methods`,
+        issue: `${one ? named[0] : `${named.slice(0, -1).join(", ")} and ${named.at(-1)}`} ${one ? "finds" : "find"} a login for ${methods[method] ?? method}, which methods leaves out: take ${one ? "it" : "them"} out, or add "${method}" to methods`,
       }
     }),
   ]

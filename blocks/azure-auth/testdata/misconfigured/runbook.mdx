@@ -10,6 +10,16 @@ Each of these is a configuration error, which shows in the block's place.
 
 <AzureAuth id="two_blocks" title="Two block sources" detectCredentials={[{ block: "create_sp" }, { block: "other_sp" }]} />
 
+`no_methods` lists no sign-in method, `unknown_method` names one AzureAuth doesn't have, `tab_left_out` opens on a tab its `methods` leaves out, and `cli_left_out` looks in your own `az login` though it doesn't offer Azure CLI.
+
+<AzureAuth id="no_methods" title="No method" methods={[]} />
+
+<AzureAuth id="unknown_method" title="An unknown method" methods={["device_code", "browser"]} />
+
+<AzureAuth id="tab_left_out" title="A tab left out" methods={["service_principal"]} defaultTab="cli" />
+
+<AzureAuth id="cli_left_out" title="The az login left out" methods={["device_code"]} detectCredentials={["env", "cli"]} />
+
 <AzureAuth id="no_detection" title="Detection on" detectCredentials={true} />
 
 <AzureAuth id="bad_prefix" title="A lower-case prefix" detectCredentials={[{ env: { prefix: "ci_" } }]} />

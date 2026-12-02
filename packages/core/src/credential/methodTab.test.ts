@@ -103,14 +103,14 @@ describe("a credential block's methods", () => {
         {
           path: ["detectCredentials"],
           issue:
-            '"adc" and "gcloud" find a gcloud Config login, which methods leaves out: take them out, or add "gcloud" to methods',
+            '"adc" and "gcloud" find a login for gcloud Config, which methods leaves out: take them out, or add "gcloud" to methods',
         },
       ])
       expect(issues(["env", "gcloud"])).toEqual([
         {
           path: ["detectCredentials"],
           issue:
-            '"gcloud" finds a gcloud Config login, which methods leaves out: take it out, or add "gcloud" to methods',
+            '"gcloud" finds a login for gcloud Config, which methods leaves out: take it out, or add "gcloud" to methods',
         },
       ])
     })

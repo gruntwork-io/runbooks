@@ -122,6 +122,26 @@ describe("AzureAuth's request", () => {
       expect(request(props({ defaultTab: tab })).defaultMethod).toEqual(Option.some(tab))
   })
 
+  it("offers the methods it lists, in its order, opening on its defaultTab or else the first, and looks for the az login only while it offers Azure CLI", () => {
+    expect(request(props({ methods: ["cli", "device_code"] }))).toMatchObject({
+      methods: Option.some(["cli", "device_code"]),
+      defaultMethod: Option.some("cli"),
+      detect: [
+        { kind: "env", prefix: Option.none() },
+        { kind: "named", name: "cli" },
+      ],
+    })
+    const noCli = request(
+      props({ methods: ["service_principal", "device_code"], defaultTab: "device_code" }),
+    )
+    expect(noCli.methods).toEqual(Option.some(["service_principal", "device_code"]))
+    expect(noCli.defaultMethod).toEqual(Option.some("device_code"))
+    expect(noCli.detect).toEqual([{ kind: "env", prefix: Option.none() }])
+    expect(request(props({ methods: ["device_code"] })).defaultMethod).toEqual(
+      Option.some("device_code"),
+    )
+  })
+
   it("refuses a defaultTab that names no method, naming each it can, and takes one that reads a value", () => {
     expect(() => props({ defaultTab: "browser" })).toThrow(
       'it is "cli" (Azure CLI), "device_code" (Device Code) or "service_principal" (Service Principal): the method the block opens on',
@@ -291,6 +311,36 @@ describe("AzureAuth's props, as the parser reports them", () => {
       [1, "requiredRoles"],
       [3, "detectCredentials"],
       [5, "requiredRoles"],
+    ])
+  })
+
+  it("refuses methods that list none or name no method, a defaultTab they leave out, and the az login when they leave out Azure CLI, each at its prop", () => {
+    const ALL =
+      '"cli" (Azure CLI), "device_code" (Device Code) or "service_principal" (Service Principal)'
+    expect(
+      errorsIn(
+        '<AzureAuth id="none" title="t" methods={[]} />',
+        '<AzureAuth id="unknown" title="t" methods={["device_code", "browser"]} />',
+        '<AzureAuth id="tab" title="t" methods={["service_principal"]} defaultTab="cli" detectCredentials={["env", "cli"]} />',
+        '<AzureAuth id="fine" title="t" methods={["cli"]} detectCredentials={["cli"]} />',
+      ).map(({ line, prop, message }) => [line, prop, message.replace(/^.*?: /, "")]),
+    ).toEqual([
+      [1, "methods", `it lists no method: list one or more of ${ALL}`],
+      [
+        3,
+        "methods",
+        `it names "browser", which the block has no method for: its methods are ${ALL}`,
+      ],
+      [
+        5,
+        "defaultTab",
+        'it is "cli", which methods leaves out: it is "service_principal" (Service Principal), or methods names "cli" too',
+      ],
+      [
+        5,
+        "detectCredentials",
+        '"cli" finds a login for Azure CLI, which methods leaves out: take it out, or add "cli" to methods',
+      ],
     ])
   })
 
@@ -1128,6 +1178,28 @@ describe("AzureAuth against the fake", () => {
       },
     })
     expect(seen.ready.outputs).toEqual(shown({ AZURE_TENANT_ID: FABRIKAM }))
+  })
+})
+
+describe("AzureAuth's methods, against the fake", () => {
+  it("shows only the tabs it offers, in its order, and without Azure CLI doesn't look in the az login", async () => {
+    const states = await trusted(
+      [
+        '<AzureAuth id="all" title="Every method" />',
+        '<AzureAuth id="two" title="Two methods" methods={["service_principal", "device_code"]} />',
+      ].join("\n\n"),
+      (s) =>
+        Effect.gen(function* () {
+          return { all: yield* once(s, "all", "Found"), two: yield* once(s, "two", "SignedOut") }
+        }),
+    )
+    expect(states.all.credential).toMatchObject({ _tag: "Found", source: "cli" })
+    const two = states.two.credential
+    expect(two?._tag === "SignedOut" ? two.methods.map((method) => method.name) : []).toEqual([
+      "service_principal",
+      "device_code",
+    ])
+    expect(two).toMatchObject({ defaultMethod: "service_principal" })
   })
 })
 

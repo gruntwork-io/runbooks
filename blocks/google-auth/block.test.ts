@@ -288,7 +288,7 @@ describe("GoogleAuth's props, as the parser reports them", () => {
     ])
   })
 
-  it("refuses methods that list none or name no method, a defaultTab they leave out, and a source that finds a gcloud Config login they leave out, each at its prop", () => {
+  it("refuses methods that list none or name no method, a defaultTab they leave out, and a source that finds a login for gcloud Config they leave out, each at its prop", () => {
     const ALL =
       '"service_account" (Service Account Key), "oauth" (Google Sign-In) or "gcloud" (gcloud Config)'
     expect(
@@ -309,7 +309,7 @@ describe("GoogleAuth's props, as the parser reports them", () => {
       [
         5,
         "detectCredentials",
-        '"adc" and "gcloud" find a gcloud Config login, which methods leaves out: take them out, or add "gcloud" to methods',
+        '"adc" and "gcloud" find a login for gcloud Config, which methods leaves out: take them out, or add "gcloud" to methods',
       ],
     ])
   })
