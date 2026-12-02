@@ -111,7 +111,8 @@ export function SessionNotice({
   return null
 }
 
-function Dismiss({ onDismiss }: { readonly onDismiss: () => void }) {
+/** A notice's X, which hides it: the PATH notice's too (system/pathNotice.tsx). */
+export function Dismiss({ onDismiss }: { readonly onDismiss: () => void }) {
   return (
     <button
       type="button"

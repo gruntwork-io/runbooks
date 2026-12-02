@@ -32,6 +32,9 @@
  *   looks, as today's did when a tool was missing; new: before every
  *   check, and a read that fails leaves PATH as it was and says so in the
  *   block.
+ * - New: a read of PATH that fails says so in the window too, in a notice,
+ *   once for each failure, through a reload, until a read ends well (the
+ *   human's ruling 14 of 2026-12-02).
  *
  * Runs against the build in app-out/: `just app-build` builds it first.
  */
@@ -524,6 +527,94 @@ tools:
     await expect(block).toHaveAttribute("data-outcome", "success")
     await expect(tool).toHaveAttribute("data-status", "found")
     await expect(block.getByLabel("Log output", { exact: true })).toContainText(`[WARN]  ${words}`)
+  })
+
+  test("a read of PATH that fails says so in a notice in the window, once for each failure, until a read ends well", async ({
+    launch,
+  }, testInfo) => {
+    const home = testInfo.outputPath("home")
+    fs.mkdirSync(home, { recursive: true })
+    const profile = path.join(home, ".bash_profile")
+    // A profile that ends the shell before it prints PATH.
+    const broken = "exit 3\n"
+    // One that prints more than a read takes, 1 MiB: it fails another way.
+    const loud = "head -c 2000000 /dev/zero | tr '\\0' x\n"
+    fs.writeFileSync(profile, broken)
+    const runbookDir = writeRunbook(
+      testInfo,
+      "path-notice",
+      `# PATH notice
+
+<Prerequisites id="tools" title="Tools this runbook needs">
+
+\`\`\`yaml
+tools:
+  - sh
+\`\`\`
+
+</Prerequisites>
+`,
+    )
+    // A terminal launch: no capture at start, and each check reads PATH.
+    const { app, page } = await launch({
+      args: [runbookDir],
+      env: { HOME: home, SHELL: "/bin/bash", TERM: "xterm-256color", TERM_PROGRAM: "runbooks-e2e" },
+    })
+    await expectRunbook(page, "PATH notice")
+    await trust(page)
+    const block = page.locator("#runbook-block-tools")
+    const notice = page.getByRole("status", { name: "PATH wasn't read again" })
+    const said = (why: string) =>
+      block.getByText(
+        `Runbooks couldn't read PATH again from your login shell: /bin/bash ${why} The check used the PATH from before.`,
+        { exact: true },
+      )
+    const noPath = "printed no PATH."
+    const tooMuch = "printed more than 1048576 bytes, the most a read of PATH takes."
+
+    // The check's read fails: the block says so, and so does the window.
+    await block.getByRole("button", { name: "Check the tools", exact: true }).click()
+    await expect(said(noPath)).toBeVisible({ timeout: 30_000 })
+    await expect(notice).toBeVisible()
+    await expect(notice).toContainText(
+      "Runbooks couldn't read PATH again from your login shell: /bin/bash printed no PATH.",
+    )
+    await expect(notice).toContainText(
+      "Runbooks keeps the PATH it had, so scripts and checks may not find a tool installed since.",
+    )
+    await expect(notice).toContainText("$SHELL -ilc env should finish")
+
+    // A read that ends well: the notice goes.
+    fs.writeFileSync(profile, "")
+    const again = block.getByRole("button", { name: "Check again", exact: true })
+    await again.click()
+    await expect(said(noPath)).toHaveCount(0, { timeout: 30_000 })
+    await expect(block).toHaveAttribute("data-status", "Done")
+    await expect(notice).toHaveCount(0)
+
+    // A new failure shows it again. Dismissed, it stays hidden while the
+    // reads fail, another way too: main says so before the block's run
+    // ends, so once the block says why, the window has heard it.
+    fs.writeFileSync(profile, broken)
+    await again.click()
+    await expect(said(noPath)).toBeVisible({ timeout: 30_000 })
+    await expect(notice).toBeVisible()
+    await notice.getByRole("button", { name: "Dismiss" }).click()
+    await expect(notice).toHaveCount(0)
+    fs.writeFileSync(profile, loud)
+    await again.click()
+    await expect(said(tooMuch)).toBeVisible({ timeout: 30_000 })
+    await expect(notice).toHaveCount(0)
+
+    // Nor does a reload of the page bring it back while the failure lasts.
+    const reloaded = page.waitForEvent("domcontentloaded")
+    await clickMenuItem(app, ["View", "Reload"])
+    await reloaded
+    await expectRunbook(page, "PATH notice")
+    fs.writeFileSync(profile, broken)
+    await again.click()
+    await expect(said(noPath)).toBeVisible({ timeout: 30_000 })
+    await expect(notice).toHaveCount(0)
   })
 
   test("a terminal launch gives scripts the value it was started with, over the profile's", async ({
