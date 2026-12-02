@@ -66,7 +66,7 @@ More on [what the template reads](#what-the-template-reads) (`inputsId`) and [ge
 
 The template reads each value the blocks `inputsId` names give, by name under `.inputs`, such as `{{ .inputs.Name }}`, and at the top level too, such as `{{ .Name }}`, as a `<Template>`'s files do. It reads another block's outputs under `.outputs`, such as `{{ .outputs.create_account.account_id }}`. A reference to an output of a block the runbook doesn't have is a configuration error at its line.
 
-Every value is text. A value, or an output, that holds `{{ }}` is rendered as written, never as a template.
+An output is text: one that holds `{{ }}` is rendered as written, never as a template. A value typed with `{{ }}`, and a field holding its default as written, give what they come to, not the `{{ }}`: see [Typed values](/authoring/blocks/inputs/#typed-values).
 
 Templates can use Boilerplate's template syntax, conditionals and loops among them. See [Template syntax](/authoring/boilerplate/#template-syntax).
 
@@ -141,7 +141,6 @@ A runbook's tests run Generate as a step, `- block: <id>`, and check the file wi
 - **`target="worktree"` names its repository** with `repository`, rather than writing into the repository the page was showing.
 - **A path a value fills is checked when Generate runs**, and one that leaves its folder or goes into `.git` fails the block. `outputPath` as written is checked when the runbook opens.
 - **Earlier files stay.** Earlier versions removed, or put back, the file they wrote at an old `outputPath` once a value moved it. Now it stays in the folder.
-- **Values are text.** A value or an output holding `{{ }}` was rendered as a template.
 - **The template reads only the outputs it names**, and waits for them, rather than every output on the page.
 - **A block without `generateFile` needs no `id`.**
 - **No copy buttons yet.** Earlier versions had buttons above the file to copy its text and its path. Select the text to copy it.

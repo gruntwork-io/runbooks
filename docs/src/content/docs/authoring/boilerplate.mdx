@@ -195,19 +195,17 @@ variables:
       "{{ .ProjectName }}:Team": DevOps
 ```
 
-Runbooks fills these in, using whatever the other fields hold at that moment, in two places: when it renders the body of a `<Template>` or `<TemplateInline>` block, and when a `<Command>` or `<Check>` script reads the variable through `inputsId`.
-
-Other block props that use the variable through `{{ .inputs.X }}`, like `<GitClone>`'s `prefilledUrl` or `<TemplateInline>`'s `outputPath`, get the expression as written, not the value it resolves to. Give those props a variable with a plain default.
+Runbooks fills these in, using whatever the other fields hold at that moment, for every block that reads the form: a `<Template>`'s or `<TemplateInline>`'s files, a `<Command>`'s or `<Check>`'s `env`, and any prop that reads the variable through `{{ .inputs.X }}`, like `<GitClone>`'s `prefilledUrl`. A value typed with `{{ }}` in it is filled in the same way: see [Typed values](/authoring/blocks/inputs/#typed-values).
 
 The form doesn't show the `{{ }}` syntax. It shows a linked default as its text, with a chip for each variable or block output it uses. A chip shows the value it links to, with a link icon, and follows that field as you edit it. Here `BucketName` shows an `acme` chip followed by `-state`. A default that does more than insert a variable or an output shows as one chip with the value it comes to, so `InstanceSize` shows `small` until you pick `prod`. In a `<Template>`, a default can also use the values the block gets through `inputsId`.
 
-Until a chip's value is known, it names what it links to instead: a variable, labelled the way its field is, or an output, as `create_account.account_id`. A chip for a default that does more says what it's based on, like **Based on Environment**. A chip for a block output that hasn't been produced yet is yellow; hover over it to see which block has to run first. If no block on the page has the id the default names, the value can never be filled in: the chip is red, the field shows an error, the block is red and won't generate until you replace the value, and the error is counted in the runbook's error summary.
+Until a chip's value is known, it names what it links to instead: a variable, labelled the way its field is, or an output, as `create_account.account_id`. A chip for a default that does more says what it's based on, like **Based on Environment**. A chip for a block output that hasn't been produced yet is yellow, and links to the block that produces it: click it, or press Enter on it, and the window scrolls to that block and moves the focus there. If no block on the page has the id the default names, the value can never be filled in: the chip is red, the field shows an error, the block is red and won't generate until you replace the value, and the error is counted in the runbook's error summary.
 
-A sensitive field shows one chip that names the variables its default uses, never its text or its value. A chip for a sensitive variable shows only its name, and one for a sensitive output shows `<redacted>`.
+A sensitive field shows no chips, and never its default's text or its value. A chip for a sensitive variable or output shows only its name.
 
 To change a linked value:
 
-- **Enter a value for a chip.** Click the chip and it turns into a field, in its place, where you can type another value. Press Enter, or click away after changing it, to use it. Press Escape to get the chip back. The field then uses that value everywhere it used the chip's variable or output, and the rest stays linked. A value entered for an output means the field no longer waits for, or needs, the block that produces it.
+- **Enter a value for a chip.** Click a grey chip, or the pencil beside a yellow one, and it turns into a field, in its place, where you can type another value. Press Enter, or click away after changing it, to use it. Press Escape to get the chip back. The field then uses that value everywhere it used the chip's variable or output, and the rest stays linked. A value entered for an output means the field no longer waits for, or needs, the block that produces it.
 - **Reset goes back to the link.** A value you entered stays in its field, where you can change it, with a reset button next to it that brings the chip back.
 - **Click the X** to clear the whole value and type your own.
 - **Click Reset** next to the field's name to go back to the default, as the runbook wrote it, chips and all.

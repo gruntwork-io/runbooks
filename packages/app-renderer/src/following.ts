@@ -87,10 +87,15 @@ export interface Following {
     block: BlockView["block"],
     request: ViewRequest,
   ) => Effect.Effect<string | undefined>
-  /** Asks the engine to enter `values` in `block`'s form, in turn with `act`'s requests. */
+  /**
+   * Asks the engine to enter `values` in `block`'s form, then `parts` in
+   * place of parts of its fields' templates (`SetValues.parts`), in turn
+   * with `act`'s requests.
+   */
   readonly enter: (
     block: BlockView["block"],
     values: Extract<ViewRequest, { readonly _tag: "SetValues" }>["values"],
+    parts?: Extract<ViewRequest, { readonly _tag: "SetValues" }>["parts"],
   ) => Effect.Effect<Entered>
   /**
    * Answers, as the person, `approval`: what an agent asked of `block`,
@@ -282,7 +287,8 @@ export function followingOf(
     reloading,
     scriptFiles,
     act: (block, request) => inTurn.withPermit(ask(engine, session, block, request)),
-    enter: (block, values) => inTurn.withPermit(enterValues(engine, session, block, values)),
+    enter: (block, values, parts) =>
+      inTurn.withPermit(enterValues(engine, session, block, values, parts)),
     resolve: (block, approval, approve) =>
       inTurn.withPermit(
         answered(
@@ -378,7 +384,15 @@ const ask = (
       case "ResetBlock":
         return Effect.as(engine.ResetBlock({ session, block }), undefined)
       case "SetValues":
-        return Effect.map(engine.SetValues({ session, block, values: request.values }), entered)
+        return Effect.map(
+          engine.SetValues({
+            session,
+            block,
+            values: request.values,
+            ...(request.parts === undefined ? {} : { parts: request.parts }),
+          }),
+          entered,
+        )
       case "ActOnCredential":
         return Effect.map(engine.ActOnCredential({ session, block, action: request.action }), acted)
       default: {
@@ -390,18 +404,25 @@ const ask = (
   return answered(asked, block, (said) => said)
 }
 
-/** Enters `values` in `block`'s form, and gives what to tell the person and the answer's sequence. */
+/**
+ * Enters `values` in `block`'s form, then `parts`, and gives what to tell
+ * the person and the answer's sequence.
+ */
 const enterValues = (
   engine: EngineClient,
   session: SessionId,
   block: BlockId,
   values: Extract<ViewRequest, { readonly _tag: "SetValues" }>["values"],
+  parts: Extract<ViewRequest, { readonly _tag: "SetValues" }>["parts"],
 ): Effect.Effect<Entered> =>
   answered(
-    Effect.map(engine.SetValues({ session, block, values }), (result) => ({
-      said: entered(result),
-      sequence: result.sequence,
-    })),
+    Effect.map(
+      engine.SetValues({ session, block, values, ...(parts === undefined ? {} : { parts }) }),
+      (result) => ({
+        said: entered(result),
+        sequence: result.sequence,
+      }),
+    ),
     block,
     (said) => ({ said, sequence: undefined }),
   )

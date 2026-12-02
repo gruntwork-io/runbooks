@@ -413,7 +413,7 @@ See [GitPullRequest](/authoring/blocks/gitpullrequest/).
 
 - `<Template>` renders only when its block runs, on **Generate**. Its hooks don't run: do that work in a Command after it.
 - A dependency outside the runbook's folder, as written or through a symbolic link, and an `output-folder` or a file name that leaves the output folder, fail the block.
-- Values are text: a value holding `{{ }}` isn't rendered as a template.
+- Outputs are text: an output holding `{{ }}` isn't rendered as a template.
 - `target="worktree"` needs `repository`.
 - `<TemplateInline>`: see [Generate](#templateinline-writes-its-file-on-generate) and [`generateFile="false"`](#generatefilefalse-writes-nothing) above. In instruction mode, it renders only in a session you trusted before.
 
@@ -422,7 +422,7 @@ See [Template](/authoring/blocks/template/) and [TemplateInline](/authoring/bloc
 ### Inputs
 
 - A malformed setting in the form's YAML, such as an `order` that isn't a whole number or an `x-locked` that isn't `true` or `false`, is a configuration error at its line. Earlier versions ignored it.
-- A default that uses other values uses only a value, an output, and `if`, `else if`, `else` and `end` with `eq` and `ne`. Earlier versions took Go's templates, functions and all.
+- A default that can never render, such as one with an `if` without its `end`, or one that uses itself, is a configuration error. Earlier versions used it as written.
 
 See [Inputs](/authoring/blocks/inputs/).
 

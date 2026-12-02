@@ -17,7 +17,7 @@ import {
 } from "@runbooks/core/protocol"
 import { makeEngineClient } from "./engine.ts"
 import { dies, fails, fakeMain } from "./fakeMain.ts"
-import { scrollToBlock } from "./blockLink.tsx"
+import { BlockLink, scrollToBlock } from "./blockLink.tsx"
 import { type Following, FollowingContext, followingOf } from "./following.ts"
 import { follow, type Live, makeLiveStore } from "./live.ts"
 import { makeReloadingStore } from "./reload.ts"
@@ -976,6 +976,86 @@ describe("a block's frame, as the engine has the block", () => {
     expect(scrolled).toEqual([["runbook-block-build", { behavior: "smooth", block: "center" }]])
   })
 
+  it("goes to the block a link names, clicked or by Enter: scrolls its frame to the middle and focuses it, with no scroll of the focus's own", async () => {
+    const user = userEvent.setup()
+    // Each on the prototype that has it, so that putting it back leaves no copy that hides it.
+    const element = globalThis.window.Element.prototype
+    const html = globalThis.window.HTMLElement.prototype
+    const ownScroll = element.scrollIntoView
+    const ownFocus = html.focus
+    const moves: Array<readonly [string, string, unknown]> = []
+    element.scrollIntoView = function (this: Element, options?: unknown) {
+      moves.push(["scroll", this.id, options])
+    }
+    html.focus = function (this: HTMLElement, options?: FocusOptions) {
+      if (this.id.startsWith("runbook-block-")) moves.push(["focus", this.id, options])
+      ownFocus.call(this, options)
+    }
+    try {
+      render(
+        <FollowingContext
+          value={followingViews(
+            view("config", {
+              _tag: "Blocked",
+              by: [{ _tag: "WaitingFor", block: "producer", capability: "run" }],
+            }),
+            view("producer", { _tag: "Idle" }),
+          )}
+        >
+          <Markdown
+            document={{
+              tree: {
+                type: "root",
+                children: [0, 1].map((index) => ({ type: "block", index, children: [] })),
+              },
+              blocks: [placed({ id: "config" }), placed({ id: "producer", index: 1 })],
+            }}
+            runbook={RUNBOOK}
+            session={SESSION}
+          />
+        </FollowingContext>,
+      )
+      const frame = globalThis.document.getElementById("runbook-block-producer")
+      const link = screen.getByRole("link", { name: "producer" })
+      const went: Array<readonly [string, string, unknown]> = [
+        ["scroll", "runbook-block-producer", { behavior: "smooth", block: "center" }],
+        ["focus", "runbook-block-producer", { preventScroll: true }],
+      ]
+      await user.click(link)
+      expect(moves).toEqual(went)
+      expect(globalThis.document.activeElement).toBe(frame)
+      // It takes focus from a script alone: a Tab passes it by.
+      expect(frame?.getAttribute("tabindex")).toBe("-1")
+      moves.length = 0
+      link.focus()
+      await user.keyboard("{Enter}")
+      expect(moves).toEqual(went)
+      expect(globalThis.document.activeElement).toBe(frame)
+    } finally {
+      element.scrollIntoView = ownScroll
+      html.focus = ownFocus
+    }
+  })
+
+  it("draws a link as its caller asks, what it shows, its classes, its title and its name, and as text so when the page draws no frame", () => {
+    const drawn = (onPage: ReadonlySet<string>) =>
+      renderToStaticMarkup(
+        <BlockLink
+          block="producer"
+          onPage={onPage}
+          className="chip"
+          title="Go to it."
+          label="Waits"
+        >
+          <b>out</b>
+        </BlockLink>,
+      )
+    expect(drawn(new Set(["producer"]))).toBe(
+      '<a href="#runbook-block-producer" class="chip" title="Go to it." aria-label="Waits"><b>out</b></a>',
+    )
+    expect(drawn(new Set())).toBe('<code class="chip" title="Go to it."><b>out</b></code>')
+  })
+
   it("folds a done task or credential block that asks to, to its header", () => {
     const done = { _tag: "Done", outcome: "success" }
     for (const kind of ["task", "credential"]) {
@@ -1573,6 +1653,44 @@ describe("a task's default view", () => {
     )
     expect(waiting).toContain('<p class="block-status">Needs input: Region</p>')
     expect(waiting).not.toContain("<button")
+  })
+
+  it("links a form's waiting chip to the frame of the block it waits for, which the page draws", () => {
+    const written = "{{ .outputs.producer.id }}"
+    const waiting = {
+      ...REGION,
+      default: written,
+      linkedDefault: true,
+      value: { _tag: "Shown", value: written },
+      parts: [
+        {
+          value: [
+            {
+              _tag: "Part",
+              key: "outputs.producer.id",
+              label: "producer.id",
+              written,
+              state: { _tag: "Waiting", block: "producer", key: "id" },
+            },
+          ],
+        },
+      ],
+    }
+    const shown = page(
+      followingViews(
+        view(
+          "config",
+          { _tag: "Idle" },
+          { class: "form", actions: ["setValues"], fields: [waiting] },
+        ),
+        view("producer", { _tag: "Idle" }),
+      ),
+      placed({ id: "config", class: "form" }),
+      placed({ id: "producer" }),
+    )
+    expect(shown).toMatch(
+      /<a href="#runbook-block-producer" class="[^"]*bg-warning-muted[^"]*" title="producer\.id: Waiting for producer to run\. Click to go to it\." aria-label="producer\.id: Waiting for producer to run\.">/,
+    )
   })
 
   it("draws a form's own view in place of its markdown, which it gets, above its fields and Submit, with its fields and folders", () => {

@@ -1262,16 +1262,25 @@ export const E2E_COUNTERPARTS: { readonly [Spec in OldSpec]: Counterpart } = {
     covers: [
       {
         file: "e2e/template-defaults.spec.ts",
-        test: "show what they come to and what they wait for, follow the values they use, and clear for a value of the person's own",
+        test: "show what each part comes to, and what it waits for with a link to that block, follow the values they use, take a value typed in place of a part, and clear for a value of the person's own",
         asserts: 'await expect(serviceName).toHaveText("web-service")',
       },
-      CHECKS_CONSOLE,
-    ],
-    uncovered: [
       {
-        what: "the default's chips, a value typed in place of one, and its Reset (:17-32, :35-46): the window draws what the default comes to as one value (linkedValue.tsx)",
-        row: ROWS.resolvedValues,
+        file: "e2e/template-defaults.spec.ts",
+        test: "show what each part comes to, and what it waits for with a link to that block, follow the values they use, take a value typed in place of a part, and clear for a value of the person's own",
+        asserts: 'await expect(accountId).toHaveAttribute("data-state", "entered")',
       },
+      {
+        file: "e2e/template-defaults.spec.ts",
+        test: "show what each part comes to, and what it waits for with a link to that block, follow the values they use, take a value typed in place of a part, and clear for a value of the person's own",
+        asserts: "await expect(createAccount).toBeInViewport()",
+      },
+      {
+        file: "e2e/template-defaults.spec.ts",
+        test: "show what each part comes to, and what it waits for with a link to that block, follow the values they use, take a value typed in place of a part, and clear for a value of the person's own",
+        asserts: 'await expect(replica).toHaveText("initech-state")',
+      },
+      CHECKS_CONSOLE,
     ],
   },
   "web/e2e/test-sample-runbooks.spec.ts": {

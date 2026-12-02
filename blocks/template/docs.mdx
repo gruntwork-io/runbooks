@@ -74,7 +74,7 @@ Other blocks read the template's form: a `<Command inputsId="vpc">` gets its val
 
 The form's defaults can use other values, and its options can come from a block's output, as an Inputs block's can: see [Defaults that use other values](/authoring/blocks/inputs/#defaults-that-use-other-values). The template gets what a default comes to, and the block waits for each block whose outputs the form's defaults or options use, even once a value is entered in place of such a default, as in earlier versions. The `boilerplate` CLI takes only a list of strings as a dropdown's `options`, so the block gives it a dropdown whose options come from an output as a `string`, and labelled options as their values. The form has checked each value against the options already, so the template renders as it would with a plain list.
 
-Every value is text. A value, or an output, that holds `{{ }}` is rendered as written, never as a template. A field holding its default as written gives what the default comes to, not the `{{ }}`.
+An output is text: one that holds `{{ }}` is rendered as written, never as a template. A value typed with `{{ }}`, and a field holding its default as written, give what they come to, not the `{{ }}`: see [Typed values](/authoring/blocks/inputs/#typed-values).
 
 ## Generate
 
@@ -106,8 +106,8 @@ The block shows the `boilerplate` command that renders the same files, with a `-
 - **Generate is a click.** Earlier versions rendered again on every change once generated, and on opening a session that had generated. Now the block renders only when it runs.
 - **Hooks don't run.** A template that needs one does its work in a [Command](/authoring/blocks/command/) after the `<Template>` instead.
 - **Files stay inside.** A dependency's `output-folder`, or a file's or folder's name, that leaves the output folder, a templated one beyond the forms above, and a `template-url` the CLI may fetch each fail the block. A dependency's folder is read when the runbook opens, so one outside the runbook's folder, or one that doesn't exist, is a configuration error at the block. Earlier versions read a dependency from anywhere on disk, and only when they rendered.
-- **Values are text.** A value or an output holding `{{ }}` was rendered as a template.
-- **A default that uses other values** uses only a value, an output, and `if`, `else if`, `else` and `end` with `eq` and `ne`, and shows what it comes to, as one value. The Inputs block's [list](/authoring/blocks/inputs/#whats-different-from-earlier-versions) has the rest.
+- **Outputs are text.** An output holding `{{ }}` was rendered as a template. A value typed with `{{ }}` still is.
+- **A default that uses other values, or a value typed with `{{ }}`,** renders as in earlier versions, with the changes the Inputs block's [list](/authoring/blocks/inputs/#whats-different-from-earlier-versions) has.
 - **`target="worktree"` names its repository** with `repository`, rather than writing into the repository the page was showing.
 - **The template reads the outputs its files name**, and waits for them, rather than every output on the page.
 - **The template's own form wins** a variable it shares with a block `inputsId` names. Earlier versions showed the other block's value, read-only.

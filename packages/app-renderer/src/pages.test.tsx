@@ -457,7 +457,7 @@ describe("a runbook's pages", () => {
     expect(asked).toEqual([["runbook-block-third", { behavior: "smooth", block: "start" }]])
   })
 
-  it("shows the page a link to a block's frame goes to, then scrolls the frame to the middle", async () => {
+  it("shows the page a link to a block's frame goes to, then scrolls the frame to the middle and focuses it", async () => {
     const user = userEvent.setup()
     const waiting = {
       status: { _tag: "Blocked", by: [{ _tag: "WaitingFor", block: "fourth", capability: "run" }] },
@@ -466,6 +466,7 @@ describe("a runbook's pages", () => {
     const asked = await scrolls(() => user.click(screen.getByRole("link", { name: "fourth" })))
     expect(position()).toBe("Part 3 of 3 · Three")
     expect(asked).toEqual([["runbook-block-fourth", { behavior: "smooth", block: "center" }]])
+    expect(globalThis.document.activeElement?.id).toBe("runbook-block-fourth")
   })
 
   it("shows the page of a block a view's blockers link to, then scrolls its frame to the middle", async () => {

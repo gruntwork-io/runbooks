@@ -19,9 +19,18 @@
  * heading that opens and closes it, today's small muted toggle with its
  * chevron (CollapsibleToggle.tsx, as GitClone's Additional Settings); one
  * that doesn't is a heading over a rule. A field the person can change back to
- * its default has a Reset that sends the default. One that holds its linked
- * default draws what that comes to (`linkedValue.tsx`), and its Clear puts
- * the focus in the control that takes its place.
+ * its default has a Reset that sends the default. One that holds a template
+ * (`FieldView.parts`), its linked default or, once the person leaves its
+ * box, a value typed with `{{ }}` that renders, draws it as today's chips
+ * (`templateValue.tsx`): a chip types over its part alone, as `SetValues`
+ * takes it (`parts`), and shows what was typed until the engine has caught
+ * up, as a field does; the field's Reset, which a value typed over a part
+ * also shows, links the whole of it again; its Clear puts the focus in the
+ * control that takes its place. Ruling 2c, the human's words (2026-12-02):
+ * "C. Today's behaviour in full / Typed {{ }} renders as a template and
+ * becomes a chip, and linked defaults get a chip for each part. - but also
+ * we should adopt the previous styling for chips. The new one is inferior.
+ * Make it so "waiting" chips link you to the block that it's waiting on"
  *
  * It looks as today's form does (BoilerplateInputsForm.tsx, FormControls.tsx),
  * with today's Buttons (`@runbooks/ui/button`).
@@ -41,7 +50,7 @@ import {
   type SetValuesResult,
 } from "@runbooks/core/protocol"
 import { Button } from "@runbooks/ui/button"
-import { holdsLinkedDefault, LinkedValue } from "./linkedValue.tsx"
+import { holdsEnteredPart, holdsLinkedDefault, TemplateValue } from "./templateValue.tsx"
 import { Markdown } from "./markdown.tsx"
 
 /** A form value: what a field holds, and what `SetValues` takes. */
@@ -154,7 +163,10 @@ function runsOf(
   return runs
 }
 
-/** Whether `field` holds other than its default, so a Reset can put the default back. */
+/**
+ * Whether `field` holds other than its default, or its default with a value
+ * typed over a part, so a Reset can put the default back.
+ */
 const resettable = (
   field: FieldView,
   value: FieldValue | undefined,
@@ -162,7 +174,88 @@ const resettable = (
   field.default !== undefined &&
   !isReadOnly(field) &&
   !field.sensitive &&
-  !Equal.equals(value ?? blankOf(field.type), field.default)
+  (!Equal.equals(value ?? blankOf(field.type), field.default) || holdsEnteredPart(field))
+
+/** Values typed over parts of fields' templates, by field name, as `SetValues.parts` takes them. */
+type PartValues = Readonly<
+  Record<string, ReadonlyArray<{ readonly key: string; readonly value: string | null }>>
+>
+
+/** A value the person typed over a part, shown in its place until the engine has caught up, as a `Draft`. */
+interface PartDraft {
+  readonly value: string
+  readonly waiting: number
+  readonly answered: Sequence | undefined
+}
+
+/** A part draft's key: its field's name and its part's (`ValuePart.key`). */
+const partDraftKey = (name: string, key: string): string => JSON.stringify([name, key])
+
+/** The value the view shows typed over the part `key` of `field`, if any. */
+function enteredIn(field: FieldView, key: string): string | undefined {
+  for (const line of field.parts ?? [])
+    for (const piece of [...(line.key ?? []), ...line.value])
+      if (
+        piece._tag === "Part" &&
+        piece.key === key &&
+        piece.state._tag === "Entered" &&
+        piece.state.value._tag === "Shown"
+      )
+        return piece.state.value.value
+  return undefined
+}
+
+/**
+ * `drafts` without those the engine has caught up with, as `settled` has
+ * it for a field's: once its values are all answered, a part's draft goes
+ * when the form no longer shows its field, or the view was read at or after
+ * the last answer, or shows the draft.
+ */
+function settledParts(
+  drafts: ReadonlyMap<string, PartDraft>,
+  fields: ReadonlyArray<FieldView>,
+  sequence: Sequence | undefined,
+): ReadonlyMap<string, PartDraft> {
+  const next = new Map(drafts)
+  for (const [id, draft] of drafts) {
+    if (draft.waiting > 0) continue
+    const [name, key] = JSON.parse(id) as [string, string]
+    const field = fields.find((shown) => shown.name === name)
+    if (
+      field === undefined ||
+      draft.answered === undefined ||
+      (sequence !== undefined && sequence >= draft.answered) ||
+      enteredIn(field, key) === draft.value
+    )
+      next.delete(id)
+  }
+  return next.size === drafts.size ? drafts : next
+}
+
+/** `field` with each part a draft is kept for showing the draft, typed in its place. */
+function withPartDrafts(field: FieldView, drafts: ReadonlyMap<string, PartDraft>): FieldView {
+  if (field.parts === undefined || drafts.size === 0) return field
+  const typed = (piece: NonNullable<FieldView["parts"]>[number]["value"][number]) => {
+    if (piece._tag !== "Part") return piece
+    const draft = drafts.get(partDraftKey(field.name, piece.key))
+    return draft === undefined
+      ? piece
+      : {
+          ...piece,
+          state: {
+            _tag: "Entered" as const,
+            value: { _tag: "Shown" as const, value: draft.value },
+          },
+        }
+  }
+  return {
+    ...field,
+    parts: field.parts.map((line) => ({
+      ...(line.key === undefined ? {} : { key: line.key.map(typed) }),
+      value: line.value.map(typed),
+    })),
+  }
+}
 
 export function FormView({
   fields,
@@ -171,26 +264,33 @@ export function FormView({
   enter,
   runbook,
   session,
+  onPage,
 }: {
   readonly fields: ReadonlyArray<FieldView>
   readonly sections: ReadonlyArray<Section>
   /** The last event the view of the fields reflects (`BlockView.sequence`). */
   readonly sequence: Sequence | undefined
   /**
-   * Sends values the person entered, as `SetValues` takes them. It ends once
-   * the engine answered, with the answer's `sequence`: absent when it did
-   * not answer.
+   * Sends values the person entered, and those typed over parts, as
+   * `SetValues` takes them. It ends once the engine answered, with the
+   * answer's `sequence`: absent when it did not answer.
    */
   readonly enter: (
     values: Readonly<Record<string, FieldValue>>,
+    parts?: PartValues,
   ) => Effect.Effect<SetValuesResult["sequence"]>
   /** The runbook file and the session that has it open, which a description is walked with. */
   readonly runbook: string
   readonly session: string
+  /** The ids of the blocks the page draws a frame for, which a waiting chip links to. */
+  readonly onPage: ReadonlySet<string>
 }) {
   const [drafts, setDrafts] = useState<ReadonlyMap<string, Draft>>(new Map())
   const current = settled(drafts, fields, sequence)
   if (current !== drafts) setDrafts(current)
+  const [partDrafts, setPartDrafts] = useState<ReadonlyMap<string, PartDraft>>(new Map())
+  const currentParts = settledParts(partDrafts, fields, sequence)
+  if (currentParts !== partDrafts) setPartDrafts(currentParts)
   const change = (name: string, value: FieldValue) => {
     setDrafts((before) => {
       const was = before.get(name)
@@ -219,7 +319,43 @@ export function FormView({
       ),
     )
   }
-  const drawn = (field: FieldView) => {
+  // A value typed over a part, or `null` to link the part again; the part shows it until the engine has.
+  const changePart = (name: string, key: string, value: string | null) => {
+    const id = partDraftKey(name, key)
+    setPartDrafts((before) => {
+      const was = before.get(id)
+      if (value === null) {
+        if (was === undefined) return before
+        const next = new Map(before)
+        next.delete(id)
+        return next
+      }
+      return new Map(before).set(id, {
+        value,
+        waiting: (was?.waiting ?? 0) + 1,
+        answered: was?.answered,
+      })
+    })
+    const answered = (at: Sequence | undefined) =>
+      Effect.sync(() =>
+        setPartDrafts((before) => {
+          const was = before.get(id)
+          if (was === undefined) return before
+          return new Map(before).set(id, {
+            ...was,
+            waiting: was.waiting - 1,
+            answered: later(was.answered, at),
+          })
+        }),
+      )
+    Effect.runFork(
+      Effect.onExit(enter({}, { [name]: [{ key, value }] }), (exit) =>
+        value === null ? Effect.void : answered(Exit.isSuccess(exit) ? exit.value : undefined),
+      ),
+    )
+  }
+  const drawn = (sent: FieldView) => {
+    const field = withPartDrafts(sent, currentParts)
     const draft = current.get(field.name)
     const value = draft === undefined ? shownBy(field) : draft.value
     return (
@@ -228,6 +364,8 @@ export function FormView({
         field={field}
         value={value}
         onChange={(next) => change(field.name, next)}
+        onPart={(key, next) => changePart(field.name, key, next)}
+        onPage={onPage}
         onReset={resettable(field, value) ? () => change(field.name, field.default) : undefined}
         runbook={runbook}
         session={session}
@@ -298,6 +436,10 @@ interface ControlProps {
   readonly field: FieldView
   readonly value: FieldValue | undefined
   readonly onChange: (value: FieldValue) => void
+  /** Types `value` over the parts with `key` of the template the field holds, or links them again (`null`). */
+  readonly onPart: (key: string, value: string | null) => void
+  /** The ids of the blocks the page draws a frame for, which a waiting chip links to. */
+  readonly onPage: ReadonlySet<string>
 }
 
 /**
@@ -329,6 +471,8 @@ function FormField({
   field,
   value,
   onChange,
+  onPart,
+  onPage,
   onReset,
   runbook,
   session,
@@ -353,7 +497,15 @@ function FormField({
     </label>
   )
   const control = (
-    <Control id={id} labelId={labelId} field={field} value={value} onChange={onChange} />
+    <Control
+      id={id}
+      labelId={labelId}
+      field={field}
+      value={value}
+      onChange={onChange}
+      onPart={onPart}
+      onPage={onPage}
+    />
   )
   const reset =
     onReset === undefined ? null : (
@@ -411,15 +563,36 @@ function focusControl(id: string): void {
   target?.focus()
 }
 
+/**
+ * Whether `field`'s control draws the template it holds as chips: its
+ * linked default, or, while the person is not typing in it, a string the
+ * engine renders (`FieldView.parts`). A list's or a map's typed value keeps
+ * its editor, which takes items one at a time.
+ */
+const drawsChips = (field: FieldView, value: FieldValue | undefined, typing: boolean): boolean =>
+  !typing &&
+  (holdsLinkedDefault(field, value) ||
+    (field.type === "string" &&
+      field.parts !== undefined &&
+      value !== undefined &&
+      Equal.equals(value, shownBy(field))))
+
 function Control(props: ControlProps) {
-  const { id, field, value, onChange } = props
+  const { id, field, value, onChange, onPart, onPage } = props
+  // A box stays one while the person types in it, `{{ }}` and all; leaving it draws the chips, as today's does.
+  const [typing, setTyping] = useState(false)
   if (field.sensitive) return <SecretControl {...props} />
   const disabled = isReadOnly(field)
-  if (holdsLinkedDefault(field, value))
+  if (drawsChips(field, value, typing))
     return (
-      <LinkedValue
+      <TemplateValue
         labelId={props.labelId}
         field={field}
+        // The view's parts are of the value it holds: none to draw until it holds the one shown.
+        lines={
+          value !== undefined && Equal.equals(value, shownBy(field)) ? (field.parts ?? []) : []
+        }
+        onPage={onPage}
         onClear={
           disabled
             ? undefined
@@ -429,8 +602,13 @@ function Control(props: ControlProps) {
                 focusControl(id)
               }
         }
+        onPart={onPart}
       />
     )
+  const typed = (text: string) => {
+    setTyping(true)
+    onChange(text)
+  }
   switch (field.type) {
     case "string":
       // A box of several lines keeps the line breaks typed in it; one line's drops them.
@@ -440,7 +618,8 @@ function Control(props: ControlProps) {
           value={textOf(value)}
           rows={6}
           disabled={disabled}
-          onChange={(event) => onChange(event.target.value)}
+          onChange={(event) => typed(event.target.value)}
+          onBlur={() => setTyping(false)}
         />
       ) : (
         <input
@@ -448,7 +627,8 @@ function Control(props: ControlProps) {
           id={id}
           value={textOf(value)}
           disabled={disabled}
-          onChange={(event) => onChange(event.target.value)}
+          onChange={(event) => typed(event.target.value)}
+          onBlur={() => setTyping(false)}
         />
       )
     case "int":
