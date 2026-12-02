@@ -43,7 +43,7 @@ import {
 } from "@runbooks/core/domain/git/operations"
 import { gitRemoteOwnerRepo } from "@runbooks/core/domain/git/remote-url"
 import { isPlainHttpRemoteUrl } from "@runbooks/core/domain/git/url"
-import { certificateFailureText } from "@runbooks/core/domain/vcs/forge-failure"
+import { certificateFailureText, rateLimitText } from "@runbooks/core/domain/vcs/forge-failure"
 import { GitError, GitHubApiError, GitLabApiError, SpawnError } from "@runbooks/core/errors"
 import { FileSystem } from "@runbooks/core/services/FileSystem"
 import { SystemTrust } from "@runbooks/core/services/SystemTrust"
@@ -447,12 +447,11 @@ const pullRequest = (p: GitPullRequestProps, input: TaskInput, say: (line: strin
           const said = `${reason}${/[.!?]$/.test(reason) ? "" : "."}`
           const again = `run this block again with Branch Name ${branch}`
           // A rate limit is no fault of the token's: no block is named.
-          if (error.rateLimited === true)
-            return Effect.fail(
-              failed(
-                `${name} at ${credential.host} takes no more requests for now, so the ${noun.lower} was not opened: ${said} Wait, then ${again}.`,
-              ),
-            )
+          const limited = rateLimitText(error, `${name} at ${credential.host}`, again, {
+            outcome: `the ${noun.lower} was not opened`,
+            secret: credential.token,
+          })
+          if (limited !== undefined) return Effect.fail(failed(limited))
           // The host refused the token: a 401, one it doesn't take (expired,
           // revoked); a 403, one that may not do this. Either names the block
           // that gave it, where it can get another; a token no block gave is

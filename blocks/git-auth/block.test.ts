@@ -422,6 +422,44 @@ describe("GitAuth's props, as the parser reports them", () => {
     expect(String(filled)).toContain("it names http://gitlab.lab.example:8080, a GitLab instance")
   })
 
+  // Review of #1727: the refusal of http:// before a value named the prop
+  // as written, and with it a credential the author wrote there, which
+  // reached the configuration error, the log, MCP and the window.
+  it("names an http:// instance that reads a value by its scheme and host alone, never a user, password, path, query or fragment written with it", () => {
+    const SECRET = "FAKESECRET1234"
+    const errors = errorsIn(
+      '<Run id="mint" command="make" outputs={["host"]} />',
+      `<GitLabAuth id="a" title="t" instanceUrl="http://user:${SECRET}@{{ .outputs.mint.host }}" />`,
+      `<GitLabAuth id="b" title="t" instanceUrl="http://${SECRET}@{{ .outputs.mint.host }}" />`,
+      `<GitLabAuth id="c" title="t" instanceUrl="http://{{ .outputs.mint.host }}/?token=${SECRET}" />`,
+      `<GitLabAuth id="c2" title="t" instanceUrl="http://{{ .outputs.mint.host }}?token=${SECRET}" />`,
+      `<GitLabAuth id="c3" title="t" instanceUrl="http://{{ .outputs.mint.host }}#${SECRET}" />`,
+      `<GitAuth id="d" title="t" provider="gitlab" host="HTTP://u:${SECRET}@{{ .outputs.mint.host }}:8080/x#${SECRET}" />`,
+      // A password with a "/" in it ends the host there: one that is
+      // neither a name nor a value names none; one that reads as a name and
+      // a port is the URL parser's instance, named as it reads.
+      `<GitLabAuth id="e" title="t" instanceUrl="http://user:${SECRET}/x@{{ .outputs.mint.host }}" />`,
+      `<GitLabAuth id="f" title="t" instanceUrl="http://user:1234/${SECRET}@{{ .outputs.mint.host }}" />`,
+    )
+    expect(
+      errors.map(({ line, prop, message }) => [
+        line,
+        prop,
+        message.match(/it names (.*?)a GitLab instance over plain http:\/\//)?.[1],
+      ]),
+    ).toEqual([
+      [3, "instanceUrl", "http://{{ .outputs.mint.host }}, "],
+      [5, "instanceUrl", "http://{{ .outputs.mint.host }}, "],
+      [7, "instanceUrl", "http://{{ .outputs.mint.host }}, "],
+      [9, "instanceUrl", "http://{{ .outputs.mint.host }}, "],
+      [11, "instanceUrl", "http://{{ .outputs.mint.host }}, "],
+      [13, "host", "HTTP://{{ .outputs.mint.host }}:8080, "],
+      [15, "instanceUrl", ""],
+      [17, "instanceUrl", "http://user:1234, "],
+    ])
+    for (const { message } of errors) expect(message).not.toContain(SECRET)
+  })
+
   it("refuses allowPlainHttp on a block that pins no GitLab instance, where it would allow nothing", () => {
     const errors = errorsIn(
       '<GitHubAuth id="a" title="t" allowPlainHttp />',

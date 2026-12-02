@@ -476,13 +476,18 @@ describe("GitHubHttpClient listRepos owner resolution", () => {
 })
 
 describe("GitHubHttpClient pull requests", () => {
-  // Review of #1716: a rate limit's 403 is not the token's fault.
+  // Review of #1716: a rate limit's 403 is not the token's fault. Review
+  // of #1727: an empty retry-after still counts, its name being the
+  // forge's word (rl6), and one point left is no rate limit (rl9).
   it("says a refusal is a rate limit for a 429, and for a 403 with GitHub's rate-limit headers, and not for a plain 403", async () => {
     const answers: ReadonlyArray<readonly [number, Record<string, string>]> = [
       [429, {}],
       [403, { "x-ratelimit-remaining": "0", "x-ratelimit-reset": "1767225600" }],
       [403, { "retry-after": "60" }],
+      [403, { "retry-after": "" }],
+      [403, { "x-ratelimit-remaining": " 0 " }],
       [403, { "x-ratelimit-remaining": "4999" }],
+      [403, { "x-ratelimit-remaining": "1" }],
       [403, {}],
       [401, { "x-ratelimit-remaining": "0" }],
     ]
@@ -508,9 +513,86 @@ describe("GitHubHttpClient pull requests", () => {
       [429, true],
       [403, true],
       [403, true],
+      [403, true],
+      [403, true],
+      [403, undefined],
       [403, undefined],
       [403, undefined],
       [401, undefined],
+    ])
+  })
+
+  // Review of #1727: "Wait" said no more, though the headers said how
+  // long. The wait is measured with the Clock, a TestClock here, set far
+  // from the real time so that Date.now() would give other waits.
+  it("says how long a rate limit's headers say to wait, by the Clock, and nothing for a time past or more than a day off", async () => {
+    const NOW = Date.UTC(2031, 2, 1, 12, 0, 0)
+    /** `x-ratelimit-reset`, `s` seconds from NOW. */
+    const reset = (s: number) => ({
+      "x-ratelimit-remaining": "0",
+      "x-ratelimit-reset": String(NOW / 1000 + s),
+    })
+    const answers: ReadonlyArray<readonly [number, Record<string, string>]> = [
+      [403, { "retry-after": "120" }],
+      [429, { "retry-after": new Date(NOW + 30 * 60_000).toUTCString() }],
+      [403, reset(600)],
+      // retry-after first, as GitHub says; the reset when it says nothing usable.
+      [403, { "retry-after": "60", ...reset(600) }],
+      [403, { "retry-after": "", ...reset(300) }],
+      [403, { "retry-after": "soon", ...reset(300) }],
+      // A day, and no more.
+      [429, { "retry-after": "86400" }],
+      [429, { "retry-after": "86401" }],
+      [403, reset(2 * 86_400)],
+      // Nothing to wait for, or a time past.
+      [429, { "retry-after": "0" }],
+      [429, { "retry-after": new Date(NOW - 60_000).toUTCString() }],
+      [403, reset(-60)],
+      // A reset with points left is the primary limit's, not this refusal's.
+      [429, { "x-ratelimit-remaining": "5", "x-ratelimit-reset": String(NOW / 1000 + 300) }],
+      [403, { "retry-after": "soon" }],
+    ]
+    const waits = []
+    for (const [status, headers] of answers) {
+      mockFetch(
+        () =>
+          new Response(JSON.stringify({ message: "no" }), {
+            status,
+            headers: { "Content-Type": "application/json", ...headers },
+          }),
+      )
+      const result = await Effect.runPromise(
+        Effect.result(
+          withClient(
+            Effect.gen(function* () {
+              yield* TestClock.setTime(NOW)
+              const client = yield* GitHubClient
+              return yield* client.createPullRequest("ghp_t", params)
+            }),
+          ).pipe(Effect.provide(TestClock.layer())),
+        ),
+      )
+      waits.push(
+        result._tag === "Failure"
+          ? [result.failure.rateLimited, result.failure.retryAfterMillis]
+          : "opened",
+      )
+    }
+    expect(waits).toEqual([
+      [true, 120_000],
+      [true, 30 * 60_000],
+      [true, 600_000],
+      [true, 60_000],
+      [true, 300_000],
+      [true, 300_000],
+      [true, 86_400_000],
+      [true, undefined],
+      [true, undefined],
+      [true, undefined],
+      [true, undefined],
+      [true, undefined],
+      [true, undefined],
+      [true, undefined],
     ])
   })
 
@@ -1347,11 +1429,18 @@ describe("GitHubHttpClient over a redirect, at a TLS stand-in", () => {
   const redirect = (status: number, location: string) =>
     new Response(null, { status, headers: { location } })
 
-  it("sends nothing where a host redirects its API: not over http, nor to another host", async () => {
+  // Review of #1727, survivor r-4: a check of scheme and host alone
+  // passed, as no redirect here went to another port on the same host.
+  it("sends nothing where a host redirects its API: not over http, nor to another host or port", async () => {
     globalThis.fetch = trustingTestCa(originalFetch)
     const overHttp = started(() => json(USER), { tls: false })
     const otherHost = started(() => json(USER))
-    const elsewhere = [overHttp.origin, `https://localhost:${new URL(otherHost.origin).port}`]
+    // https at 127.0.0.1, the forge's own host, but another port: another origin.
+    const elsewhere = [
+      overHttp.origin,
+      `https://localhost:${new URL(otherHost.origin).port}`,
+      otherHost.origin,
+    ]
     const forges = elsewhere.map((to) => started(() => redirect(302, `${to}/api/v3/user`)))
     const messages = []
     for (const forge of forges) {

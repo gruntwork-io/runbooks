@@ -146,6 +146,46 @@ export const certificateFailureText = (
   }
 }
 
+/**
+ * A rate limit's wait in words: "less than a minute", then minutes up to
+ * an hour, rounded up (a wait is better long than short), then hours,
+ * rounded. Relative, as the app's other durations are ("after 10
+ * minutes"): its one absolute time, a token's expiry, is ISO.
+ */
+const waitText = (millis: number): string => {
+  if (millis < 60_000) return "less than a minute"
+  const minutes = Math.ceil(millis / 60_000)
+  if (minutes <= 60) return `about ${minutes} minute${minutes === 1 ? "" : "s"}`
+  const hours = Math.round(millis / 3_600_000)
+  return `about ${hours} hour${hours === 1 ? "" : "s"}`
+}
+
+/**
+ * What a forge's rate limit means (`rateLimited`: its answer that it takes
+ * no more requests for now), wherever a forge call's failure is shown:
+ * GitAuth's check of a token, and the pull request block's request. It is
+ * no fault of the token's, so the words say to wait, never to sign in
+ * again. `at` names the forge and host, as "GitHub at github.com";
+ * `outcome`, when given, what didn't happen, as "the pull request was not
+ * opened"; `again`, the step after the wait. The error's own words follow,
+ * `quoted` with `secret`, what the call sent. The wait says about how long
+ * when the forge's headers did (`retryAfterMillis`). Undefined for any
+ * other failure.
+ */
+export const rateLimitText = (
+  error: ForgeApiError,
+  at: string,
+  again: string,
+  {
+    outcome,
+    secret,
+  }: { readonly outcome?: string | undefined; readonly secret?: string | undefined } = {},
+): string | undefined => {
+  if (error.rateLimited !== true) return undefined
+  const said = quoted(error.message, secret)
+  return `${at} takes no more requests for now${outcome === undefined ? "" : `, so ${outcome}`}: ${said}${/[.!?]$/.test(said) ? "" : "."} Wait${error.retryAfterMillis === undefined ? "" : ` ${waitText(error.retryAfterMillis)}`}, then ${again}.`
+}
+
 /** `error`, saying why the trust store was not read again before it was given. */
 const notReread = (error: ForgeApiError, trustNotRead: string): ForgeApiError => {
   const fields = { status: error.status, message: error.message, kind: error.kind, trustNotRead }

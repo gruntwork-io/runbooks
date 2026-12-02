@@ -3,7 +3,7 @@ import { Effect, Option } from "effect"
 import { GitHubApiError, GitLabApiError } from "../../errors/index.ts"
 import type { ForgeApiError } from "../../services/ForgeClient.ts"
 import type { SystemTrustShape } from "../../services/SystemTrust.ts"
-import { certificateFailureText, withTrustReread } from "./forge-failure.ts"
+import { certificateFailureText, rateLimitText, withTrustReread } from "./forge-failure.ts"
 
 /** A call that fails with `error` each time, counted. */
 const failing = (error: ForgeApiError) => {
@@ -91,6 +91,91 @@ describe("withTrustReread", () => {
     const { calls, call } = failing(error)
     expect(await failureOf(withTrustReread(Option.none(), call))).toBe(error)
     expect(calls.count).toBe(1)
+  })
+})
+
+// Review of #1727: a rate limit read as a bad token wherever GitAuth's
+// check met one. These are the words both its check and the pull request
+// block's request give.
+describe("rateLimitText", () => {
+  const TOKEN = "ghp_0123456789abcdefghijklmnopqrstuvwxyzAB"
+
+  it("says to wait for a rate limit, with what didn't happen, never to sign in again, and is undefined for any other failure", () => {
+    const limited = new GitHubApiError({
+      status: 403,
+      message: '{"message":"API rate limit exceeded for user ID 1."}',
+      rateLimited: true,
+    })
+    expect(rateLimitText(limited, "GitHub at github.com", "Check again")).toBe(
+      'GitHub at github.com takes no more requests for now: {"message":"API rate limit exceeded for user ID 1."}. Wait, then Check again.',
+    )
+    expect(
+      rateLimitText(
+        new GitLabApiError({ status: 429, message: "Retry later.", rateLimited: true }),
+        "GitLab at gitlab.example.com",
+        "run this block again",
+        { outcome: "the merge request was not opened" },
+      ),
+    ).toBe(
+      "GitLab at gitlab.example.com takes no more requests for now, so the merge request was not opened: Retry later. Wait, then run this block again.",
+    )
+    for (const other of [
+      new GitHubApiError({ status: 403, message: "Resource not accessible by integration" }),
+      new GitHubApiError({ status: 429, message: "Too Many Requests" }),
+      new GitHubApiError({ status: 401, message: "Bad credentials", rateLimited: false }),
+    ])
+      expect(rateLimitText(other, "GitHub at github.com", "Check again")).toBeUndefined()
+  })
+
+  // Review of #1727: "Wait" said no more, though the headers said how long.
+  it("says about how long to wait when the forge's headers did: under a minute, minutes up to an hour rounded up, then hours", () => {
+    const waits = [
+      undefined,
+      30_000,
+      60_000,
+      61_000,
+      12 * 60_000,
+      3_600_000,
+      3_600_001,
+      90 * 60_000,
+      86_400_000,
+    ].map((retryAfterMillis) =>
+      rateLimitText(
+        new GitHubApiError({
+          status: 429,
+          message: "Too Many Requests",
+          rateLimited: true,
+          retryAfterMillis,
+        }),
+        "GitHub at github.com",
+        "Check again",
+      ),
+    )
+    expect(waits[0]).toBe(
+      "GitHub at github.com takes no more requests for now: Too Many Requests. Wait, then Check again.",
+    )
+    expect(waits.map((text) => text?.slice(text.indexOf("Wait")))).toEqual([
+      "Wait, then Check again.",
+      "Wait less than a minute, then Check again.",
+      "Wait about 1 minute, then Check again.",
+      "Wait about 2 minutes, then Check again.",
+      "Wait about 12 minutes, then Check again.",
+      "Wait about 60 minutes, then Check again.",
+      "Wait about 1 hour, then Check again.",
+      "Wait about 2 hours, then Check again.",
+      "Wait about 24 hours, then Check again.",
+    ])
+  })
+
+  it("never shows the token the call sent", () => {
+    const echoed = new GitHubApiError({
+      status: 429,
+      message: `slow down, ${TOKEN}`,
+      rateLimited: true,
+    })
+    const text = rateLimitText(echoed, "GitHub at github.com", "Check again", { secret: TOKEN })
+    expect(text).toContain("takes no more requests for now")
+    expect(text).not.toContain(TOKEN)
   })
 })
 

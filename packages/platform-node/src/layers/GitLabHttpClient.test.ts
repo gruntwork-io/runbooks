@@ -572,18 +572,32 @@ describe("GitLabHttpClient.createPullRequest", () => {
     }).pipe(Effect.provide(GitLabHttpClientLive))
 
   // Review of #1716: a rate limit is not the token's fault; GitLab's 403 is.
-  it("says a 429 is a rate limit, and a 403 is not", async () => {
+  // Review of #1727: GitLab's Retry-After says how long to wait.
+  it("says a 429 is a rate limit, with the wait its Retry-After gives, and a 403 is not", async () => {
     const refusals = []
-    for (const status of [429, 403]) {
-      mockFetch(() => json({ message: "no" }, status))
+    for (const [status, headers] of [
+      [429, {}],
+      [429, { "Retry-After": "60" }],
+      [403, {}],
+    ] as const) {
+      mockFetch(
+        () =>
+          new Response(JSON.stringify({ message: "no" }), {
+            status,
+            headers: { "Content-Type": "application/json", ...headers },
+          }),
+      )
       const result = await Effect.runPromise(Effect.result(createMR("glpat-abc")))
       refusals.push(
-        result._tag === "Failure" ? [result.failure.status, result.failure.rateLimited] : "opened",
+        result._tag === "Failure"
+          ? [result.failure.status, result.failure.rateLimited, result.failure.retryAfterMillis]
+          : "opened",
       )
     }
     expect(refusals).toEqual([
-      [429, true],
-      [403, undefined],
+      [429, true, undefined],
+      [429, true, 60_000],
+      [403, undefined, undefined],
     ])
   })
 
@@ -1114,12 +1128,19 @@ describe("GitLabHttpClient over a redirect, at a TLS stand-in", () => {
   const redirect = (status: number, location: string) =>
     new Response(null, { status, headers: { location } })
 
-  it("sends the token nowhere a 401's PRIVATE-TOKEN retry is redirected: not over http, nor to another host", async () => {
+  // Review of #1727, survivor r-4: a check of scheme and host alone
+  // passed, as no redirect here went to another port on the same host.
+  it("sends the token nowhere a 401's PRIVATE-TOKEN retry is redirected: not over http, nor to another host or port", async () => {
     globalThis.fetch = trustingTestCa(originalFetch)
     const overHttp = started(() => json(USER), { tls: false })
     const otherHost = started(() => json(USER))
-    // The leaf names localhost too: another origin, on this machine, over https.
-    const elsewhere = [overHttp.origin, `https://localhost:${new URL(otherHost.origin).port}`]
+    // The leaf names localhost too: another origin, on this machine, over
+    // https. The stand-in's own origin is 127.0.0.1 at another port.
+    const elsewhere = [
+      overHttp.origin,
+      `https://localhost:${new URL(otherHost.origin).port}`,
+      otherHost.origin,
+    ]
     const forges = elsewhere.map((to) =>
       started((request) =>
         request.headers.get("private-token") === null
