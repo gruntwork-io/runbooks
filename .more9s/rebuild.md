@@ -887,6 +887,7 @@ Other rulings, not among the 18:
 | 2026-11-29 | The fixes #860 waited on go first ("prioritize work unblocking #860's merge"), then the #972 and #988 fixes (the second relayed by runbooks-reviewer) | the merges of 2026-11-29; stack #1061's order |
 | 2026-11-29 | No fixes to `main` or the old app: the rebuild replaces it | none |
 | 2026-11-29 | Only a stack's tip runs CI, and its green covers the PRs below it; their runs are cancelled | #1062, #1112 to #1114, #1116 |
+| 2026-12-02 | Each session's local pages keep storage of their own ("Each session should keep it's own storage"): a new session of a runbook (Reset Session, or the next launch after a finished run) starts them empty, where today's kept one storage per runbook | `pageStoragePerSession` (baseline/behaviour-changes.ts); #1690 |
 
 Choices of my own that need a ruling (not among the 18). All 85 built so far, each with the decision, a suggestion, what it means and the suggestion's impact, are on the page https://claude.ai/artifact/JEuPt5qqeeB22XVE6c8SpL (2026-11-27), numbered 1 to 85; the human rules by those numbers, and an entry not ruled stays as built. The rows below are this index's list; the page's entries it lacked are added at the end as "Page n".
 

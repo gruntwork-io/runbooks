@@ -530,6 +530,12 @@ export const E2E_COUNTERPARTS: { readonly [Spec in OldSpec]: Counterpart } = {
           'await expect.poll(focus, { timeout: 1_000 }).toEqual({ focused: "A site", inWindow: false })',
       },
     ],
+    uncovered: [
+      {
+        what: "one storage for a runbook's local pages across its sessions (:350 checks a relaunch, which resumes the session): a new session of the rebuilt runbook starts them empty",
+        change: "pageStoragePerSession",
+      },
+    ],
   },
   "electron/e2e/kitchen-sink.spec.ts": {
     covers: [
