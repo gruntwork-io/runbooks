@@ -1,14 +1,21 @@
 import { afterAll, afterEach, describe, expect, it } from "bun:test"
 import { Effect, Redacted, Schema } from "effect"
 import type { ViewRequest } from "@runbooks/blocks/viewMap"
-import { BlockView } from "@runbooks/core/protocol"
+import { BlockView, MAX_TYPED_TARGET } from "@runbooks/core/protocol"
 import { installDom } from "./testDom.ts"
 
 // The common auth view as a person uses it: each state the engine sends,
 // drawn, and the actions its buttons and fields send, in a jsdom page.
 const uninstall = installDom()
 afterAll(uninstall)
-const { act: inReact, cleanup, render, screen } = await import("@testing-library/react")
+const {
+  act: inReact,
+  cleanup,
+  createEvent,
+  fireEvent,
+  render,
+  screen,
+} = await import("@testing-library/react")
 const { userEvent } = await import("@testing-library/user-event")
 const { AuthView } = await import("./authView.tsx")
 afterEach(cleanup)
@@ -490,18 +497,84 @@ describe("the common auth view", () => {
       expect(refusal.textContent).toBe(NOT_A_HOST)
       expect(field.getAttribute("aria-invalid")).toBe("true")
       expect(field.getAttribute("aria-describedby")).toBe(refusal.id)
-      // What was typed stays, to correct.
+      // What was typed stays, to correct, and the refusal goes as the person corrects it.
       expect((field as HTMLInputElement).value).toBe("not a host")
+      await user.type(field, "{Backspace}")
+      expect(screen.queryByRole("alert")).toBeNull()
+      expect(field.getAttribute("aria-invalid")).toBe("false")
+      expect(field.hasAttribute("aria-describedby")).toBe(false)
       await user.clear(field)
       await user.type(field, "gitlab.acme.dev{Enter}")
       await inReact(async () => {})
       expect(screen.queryByRole("alert")).toBeNull()
-      expect(field.getAttribute("aria-invalid")).toBe("false")
-      expect(field.hasAttribute("aria-describedby")).toBe(false)
       expect(actions(sent)).toEqual([
         "ChooseTarget host not a host",
         "ChooseTarget host gitlab.acme.dev",
       ])
+    })
+
+    it("submits in place, the page not navigating, and sends nothing for an empty field", async () => {
+      const sent = drawn(HOST)
+      const user = userEvent.setup()
+      await user.click(screen.getByRole("button", { name: "Other instance…" }))
+      await user.click(screen.getByRole("button", { name: "Use" }))
+      expect(actions(sent)).toEqual([])
+      await user.type(screen.getByRole("textbox", { name: "Host" }), "gitlab.acme.dev")
+      const form = screen.getByRole("textbox", { name: "Host" }).closest("form")
+      if (form === null) throw new Error("The field is in no form.")
+      const submitted = createEvent.submit(form)
+      fireEvent(form, submitted)
+      expect(submitted.defaultPrevented).toBe(true)
+      expect(actions(sent)).toEqual(["ChooseTarget host gitlab.acme.dev"])
+    })
+
+    it("takes no more than the engine does", async () => {
+      drawn(HOST)
+      const user = userEvent.setup()
+      await user.click(screen.getByRole("button", { name: "Other instance…" }))
+      const field = screen.getByRole("textbox", { name: "Host" }) as HTMLInputElement
+      await user.paste("a".repeat(MAX_TYPED_TARGET + 10))
+      expect(field.value).toHaveLength(MAX_TYPED_TARGET)
+    })
+
+    it("closes the field on Escape, back at the choice that opened it, and opens it again empty", async () => {
+      lived(HOST, () => NOT_A_HOST)
+      const user = userEvent.setup()
+      const other = screen.getByRole("button", { name: "Other instance…" })
+      await user.click(other)
+      await user.type(screen.getByRole("textbox", { name: "Host" }), "not a host{Enter}")
+      await screen.findByRole("alert")
+      await user.keyboard("{Escape}")
+      expect(screen.queryByRole("textbox")).toBeNull()
+      expect(screen.queryByRole("alert")).toBeNull()
+      expect(other.getAttribute("aria-expanded")).toBe("false")
+      expect(document.activeElement).toBe(other)
+      await user.keyboard("{Enter}")
+      const field = screen.getByRole("textbox", { name: "Host" }) as HTMLInputElement
+      expect(field.value).toBe("")
+      expect(field.getAttribute("aria-invalid")).toBe("false")
+    })
+
+    it("opens the next level closed, with nothing typed at the last one", async () => {
+      const { move } = lived(HOST)
+      const user = userEvent.setup()
+      await user.click(screen.getByRole("button", { name: "Other instance…" }))
+      await user.type(screen.getByRole("textbox", { name: "Host" }), "gitlab.acme.dev")
+      move({
+        ...HOST,
+        level: {
+          name: "project",
+          label: "Project",
+          chosen: "afterSignIn",
+          typed: { label: "Other project…" },
+        },
+        options: [{ id: "acme/infra", name: "acme/infra" }],
+      })
+      expect(screen.getByRole("group", { name: "Choose the Project" })).toBeDefined()
+      expect(screen.queryByRole("textbox")).toBeNull()
+      expect(
+        screen.getByRole("button", { name: "Other project…" }).getAttribute("aria-expanded"),
+      ).toBe("false")
     })
   })
 
