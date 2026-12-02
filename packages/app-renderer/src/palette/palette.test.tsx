@@ -14,6 +14,7 @@ import type { GeneratedFilesShown } from "../files/commands.ts"
 import type { Following } from "../following.ts"
 import { makeLiveStore } from "../live.ts"
 import { makeReloadingStore } from "../reload.ts"
+import { NO_NEXT_FILES } from "../nextFiles.ts"
 import { NO_SCRIPT_FILES } from "../scriptFiles.ts"
 import { makeSettingsStore } from "../settings.ts"
 import { installDom } from "../testDom.ts"
@@ -687,6 +688,7 @@ function runbookIn(commands: WindowCommands, document: DocumentView = DOCUMENT) 
     trusting: makeTrustingStore(),
     reloading: makeReloadingStore(),
     scriptFiles: NO_SCRIPT_FILES,
+    nextFiles: NO_NEXT_FILES,
     act: () => Effect.succeed(undefined),
     enter: () => Effect.succeed({ said: undefined, sequence: undefined }),
     resolve: () => Effect.succeed(undefined),

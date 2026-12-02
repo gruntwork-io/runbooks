@@ -4,7 +4,8 @@
  * (`live.ts`), the settings now (`settings.ts`), what came of asking to
  * trust the session (`trust.ts`) or to reload a block's files
  * (`reload.ts`), the script files of each block whose source view is open
- * (`scriptFiles.ts`), and a way to ask the engine to act on a block, enter a
+ * (`scriptFiles.ts`), what each task whose view shows its next files would
+ * write on Update (`nextFiles.ts`), and a way to ask the engine to act on a block, enter a
  * form's values, answer what an agent asked of a block, trust the session,
  * reload a block's files, or keep a key hidden in a runbook (`hidden.ts`).
  * The app provides it (`app.tsx`).
@@ -12,7 +13,7 @@
  * or setting is read, and nothing is asked.
  */
 import { Effect, Semaphore } from "effect"
-import { createContext, useContext, useSyncExternalStore } from "react"
+import { createContext, useContext, useEffect, useSyncExternalStore } from "react"
 import type { Hidden, ViewRequest } from "@runbooks/blocks/viewMap"
 import type {
   ActResult,
@@ -20,6 +21,7 @@ import type {
   BlockView,
   DocumentView,
   EngineClient,
+  NextFilesState,
   Refusal,
   ReloadHeld,
   RunResult,
@@ -34,6 +36,12 @@ import { fieldLabel } from "@runbooks/core/protocol"
 import { catchUnlessInterrupted, failureLines } from "./defect.ts"
 import { askToHide, hiddenKeysIn } from "./hidden.ts"
 import { follow, type LiveStore, makeLiveStore } from "./live.ts"
+import {
+  makeNextFilesStore,
+  NO_NEXT_FILES,
+  type NextFilesShown,
+  type NextFilesStore,
+} from "./nextFiles.ts"
 import { askToReload, makeReloadingStore, type Reloading, type ReloadingStore } from "./reload.ts"
 import {
   makeScriptFilesStore,
@@ -76,6 +84,8 @@ export interface Following {
   readonly reloading: ReloadingStore
   /** The script files of each block whose source view is open, which a view opens. */
   readonly scriptFiles: ScriptFilesStore
+  /** What each task whose view shows its next files would write on Update, which a view opens. */
+  readonly nextFiles: NextFilesStore
   /**
    * Asks the engine for `request` on `block`. It gives what to tell the
    * person about the answer, if anything. Requests go one at a time, in the
@@ -132,6 +142,7 @@ export const FollowingContext = createContext<Following>({
   trusting: makeTrustingStore(),
   reloading: makeReloadingStore(),
   scriptFiles: NO_SCRIPT_FILES,
+  nextFiles: NO_NEXT_FILES,
   act: () => Effect.succeed(undefined),
   enter: () => Effect.succeed({ said: undefined, sequence: undefined }),
   resolve: () => Effect.succeed(undefined),
@@ -256,6 +267,27 @@ export function useScriptFiles(block: BlockView["block"]): ScriptFilesShown | un
 }
 
 /**
+ * What Update would write in `block`, while its view shows it rendered at a
+ * version (`state`): the view is open for that version until it shows
+ * another, or none.
+ */
+export function useNextFiles(
+  block: BlockView["block"] | undefined,
+  state: NextFilesState | undefined,
+): NextFilesShown | undefined {
+  const { nextFiles } = useContext(FollowingContext)
+  const version = state?._tag === "Rendered" ? state.version : undefined
+  useEffect(
+    () =>
+      block === undefined || version === undefined ? undefined : nextFiles.open(block, version),
+    [block, version, nextFiles],
+  )
+  const select = () =>
+    block === undefined || version === undefined ? undefined : nextFiles.get(block, version)
+  return useSyncExternalStore(nextFiles.subscribe, select, select)
+}
+
+/**
  * The window following `session` in `engine`, from its runbook and the
  * settings as the window read them (`opened`). `start` follows the session
  * and the settings until the function it returns is called, which a
@@ -271,6 +303,7 @@ export function followingOf(
   const trusting = makeTrustingStore()
   const reloading = makeReloadingStore()
   const scriptFiles = makeScriptFilesStore(engine, session, live)
+  const nextFiles = makeNextFilesStore(engine, session)
   // A semaphore lets its waiters in in the order they came.
   const inTurn = Semaphore.makeUnsafe(1)
   const hidesInTurn = Semaphore.makeUnsafe(1)
@@ -280,6 +313,7 @@ export function followingOf(
     trusting,
     reloading,
     scriptFiles,
+    nextFiles,
     act: (block, request) => inTurn.withPermit(ask(engine, session, block, request)),
     enter: (block, values) => inTurn.withPermit(enterValues(engine, session, block, values)),
     resolve: (block, approval, approve) =>
@@ -328,6 +362,7 @@ export function followingOf(
       return () => {
         fiber.interruptUnsafe()
         stopReading()
+        nextFiles.stop()
       }
     },
   }
@@ -344,17 +379,13 @@ const ask = (
 ): Effect.Effect<string | undefined> => {
   const asked = (() => {
     switch (request._tag) {
-      case "RunBlock":
-        return Effect.map(
-          engine.RunBlock({
-            session,
-            block,
-            ...(request.existingFolder === undefined
-              ? {}
-              : { existingFolder: request.existingFolder }),
-          }),
-          (result) => ran(result, request.existingFolder?.path !== undefined),
+      // With what the person chose: the next files' version Update names, and what to do with a folder already there.
+      case "RunBlock": {
+        const { _tag, ...chosen } = request
+        return Effect.map(engine.RunBlock({ ...chosen, session, block }), (result) =>
+          ran(result, request.existingFolder?.path !== undefined),
         )
+      }
       case "CancelBlock":
         return Effect.map(engine.CancelBlock({ session, block }), (answer) =>
           answer === "notRunning" ? "It wasn't running, so nothing was cancelled." : undefined,

@@ -43,7 +43,11 @@
  *   offers the actions the engine says it takes now (`BlockView.actions`),
  *   a run as Run or its block's own word for one, and once a run has
  *   ended its word for another, as "Check again" (`BlockView.labels`),
- *   and shows its latest run's log and outputs, as text; a form's draws its
+ *   and shows its latest run's log and outputs, as text. A task that
+ *   renders its output shows, once it has run, what its next run would
+ *   write (`ShownView.nextFiles`, `nextFilesView.tsx`) above its buttons,
+ *   and its run names the files shown, or is not offered while they are
+ *   on their way or would change nothing; a form's draws its
  *   fields (`formView.tsx`), then offers its actions, a run as Submit. A
  *   task with its own form (`BlockView.fields`) draws its fields above its
  *   actions, with the same view. A credential block's default is not
@@ -136,11 +140,13 @@ import {
   useBlockView,
   useHidden,
   useInstructionMode,
+  useNextFiles,
   useShown,
 } from "./following.ts"
 import { FormView } from "./formView.tsx"
 import { LogView } from "./logs/logView.tsx"
 import { InlineMarkdown, linkTarget, Markdown } from "./markdown.tsx"
+import { NextFilesView, updateOffer } from "./nextFilesView.tsx"
 import { place } from "./place.ts"
 import { ScriptChange } from "./scriptChange.tsx"
 import { SourceView } from "./sourceView.tsx"
@@ -529,6 +535,7 @@ export function BlockFrame({
                     session={session}
                     values={shown?.values}
                     preview={shown?.preview}
+                    nextFiles={shown?.nextFiles}
                   >
                     {children}
                   </Body>
@@ -931,6 +938,7 @@ function Body({
   session,
   values,
   preview,
+  nextFiles,
   children,
 }: {
   readonly block: Configured
@@ -958,6 +966,8 @@ function Body({
   readonly values: ShownView["values"]
   /** The file it previews (`ShownView.preview`), for a block that previews one. */
   readonly preview: ShownView["preview"]
+  /** What its next run would write (`ShownView.nextFiles`), for a task that renders its output. */
+  readonly nextFiles: ShownView["nextFiles"]
   readonly children: ReactNode
 }) {
   const drawn = useContext(ViewsContext)
@@ -1022,7 +1032,14 @@ function Body({
         <div className="block-body">
           {own}
           {fields}
-          <TaskView view={view} act={act} tell={tell} run={runLabel(view)} runbook={runbook} />
+          <TaskView
+            view={view}
+            act={act}
+            tell={tell}
+            run={runLabel(view)}
+            runbook={runbook}
+            nextFiles={nextFiles}
+          />
         </div>
       )
     // views.ts requires a view for every display block: this is one the document sent no props for.
@@ -1062,6 +1079,8 @@ function Body({
 interface Action {
   readonly label: string
   readonly request: ViewRequest
+  /** Offered, but not taken now. */
+  readonly disabled?: boolean
 }
 
 /** What a task's run is called, on its button and in its status while it runs, unless its block says. */
@@ -1138,8 +1157,14 @@ function Actions({
   if (buttons.length === 0) return null
   return (
     <div className="block-actions">
-      {buttons.map(({ label, request }) => (
-        <Button key={label} type="button" {...lookOf(request, form)} onClick={() => act(request)}>
+      {buttons.map(({ label, request, disabled }) => (
+        <Button
+          key={label}
+          type="button"
+          {...lookOf(request, form)}
+          disabled={disabled === true}
+          onClick={() => act(request)}
+        >
           {label}
         </Button>
       ))}
@@ -1170,7 +1195,34 @@ function lookOf(request: ViewRequest, form: boolean): ButtonLook {
 }
 
 /**
- * A task's default view: the actions it takes now, or the question its run
+/**
+ * A task's run button as its next files offer it (`updateOffer`): as it
+ * is, waiting, gone, or naming the files shown.
+ */
+function runButtonFor(
+  button: Action,
+  offer: ReturnType<typeof updateOffer>,
+): ReadonlyArray<Action> {
+  if (button.request._tag !== "RunBlock") return [button]
+  switch (offer._tag) {
+    case "Run":
+      return [button]
+    case "Waiting":
+      return [{ ...button, disabled: true }]
+    case "Nothing":
+      return []
+    case "Update":
+      return [{ ...button, request: { _tag: "RunBlock", nextFilesVersion: offer.version } }]
+    default: {
+      const unhandled: never = offer
+      throw new Error(`The task view has no button for ${JSON.stringify(unhandled)}.`)
+    }
+  }
+}
+
+/**
+ * A task's default view: what its next run would write, for one that
+ * renders its output, the actions it takes now, or the question its run
  * asks about a folder already there in their place, and its latest run's
  * log and outputs.
  */
@@ -1180,6 +1232,7 @@ function TaskView({
   tell,
   run,
   runbook,
+  nextFiles,
 }: {
   readonly view: BlockView | undefined
   readonly act: (request: ViewRequest) => void
@@ -1189,11 +1242,18 @@ function TaskView({
   readonly run: string
   /** The runbook file, which its log's prompt for an LLM names. */
   readonly runbook: string
+  readonly nextFiles: ShownView["nextFiles"]
 }) {
+  const read = useNextFiles(view?.block, nextFiles)
+  const offer = updateOffer(nextFiles, read)
+  const buttons = buttonsFor(view?.actions ?? [], { ...LABELS.task, run }).flatMap((button) =>
+    runButtonFor(button, offer),
+  )
   return (
     <>
+      <NextFilesView state={nextFiles} shown={read} />
       {view?.existingFolder === undefined ? (
-        <Actions buttons={buttonsFor(view?.actions ?? [], { ...LABELS.task, run })} act={act} />
+        <Actions buttons={buttons} act={act} />
       ) : (
         // A question about another folder, or from another asker, starts over: open, and focused anew.
         <ExistingFolderQuestion
