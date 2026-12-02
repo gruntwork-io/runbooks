@@ -424,11 +424,54 @@ export class TaskBlocked extends Schema.TaggedError<TaskBlocked>()("TaskBlocked"
   by: Schema.Array(BlockId),
 }) {}
 
+/**
+ * Why a credential is not ready. `kind` is a closed set: the provider's
+ * kinds (`plugin/credential.schema.json`, `errorKind`), plus
+ * `providerFailed` when the provider could not run at all (not installed, a
+ * hash mismatch, it exited or broke the protocol) and `unknown` for a kind
+ * newer than this app. A client branches on `kind`, never on `message`.
+ */
+export const CredentialErrorKind = Schema.Literals([
+  "notConfigured",
+  "unsupportedProtocolVersion",
+  "invalidParams",
+  "notSignedIn",
+  "expired",
+  "pinMismatch",
+  "requirementNotMet",
+  "accessDenied",
+  "cancelled",
+  "timedOut",
+  "network",
+  "tlsError",
+  "toolMissing",
+  "internal",
+  "providerFailed",
+  "unknown",
+])
+export type CredentialErrorKind = typeof CredentialErrorKind.Type
+
+/**
+ * The block a run failed for the credential of, and why: a credential
+ * block the task names in `envFrom` or with a `git-credential` prop, such
+ * as a GitAuth, that gave the run nothing; or the block that gave the run a
+ * token its host refused. A client names the block, and links to it.
+ * `kind` is the CredentialError's: `expired` for a sign-in within the
+ * engine's five minutes before its expiry, or past it; `notSignedIn` for one
+ * no longer signed in when the run read it; `accessDenied` for a token the
+ * host refused; `pinMismatch` for a sign-in at another host or provider
+ * than the run needs.
+ */
+export const CredentialFailure = Schema.Struct({ block: BlockId, kind: CredentialErrorKind })
+export type CredentialFailure = typeof CredentialFailure.Type
+
 export class TaskFailed extends Schema.TaggedError<TaskFailed>()("TaskFailed", {
   /** Why, for a person to read: it says the exit code, when there is one. */
   message: Schema.String,
   /** The script's exit code, when a process ran. */
   exitCode: Schema.optionalKey(Schema.Int),
+  /** For a run that failed for a block's credential: that block, and why. */
+  credential: Schema.optionalKey(CredentialFailure),
 }) {}
 
 export class TaskCancelled extends Schema.TaggedError<TaskCancelled>()("TaskCancelled", {}) {}
@@ -1217,33 +1260,6 @@ export const Requirement = Schema.Union([
   }),
 ])
 export type Requirement = typeof Requirement.Type
-
-/**
- * Why a credential is not ready. `kind` is a closed set: the provider's
- * kinds (`plugin/credential.schema.json`, `errorKind`), plus
- * `providerFailed` when the provider could not run at all (not installed, a
- * hash mismatch, it exited or broke the protocol) and `unknown` for a kind
- * newer than this app. A client branches on `kind`, never on `message`.
- */
-export const CredentialErrorKind = Schema.Literals([
-  "notConfigured",
-  "unsupportedProtocolVersion",
-  "invalidParams",
-  "notSignedIn",
-  "expired",
-  "pinMismatch",
-  "requirementNotMet",
-  "accessDenied",
-  "cancelled",
-  "timedOut",
-  "network",
-  "tlsError",
-  "toolMissing",
-  "internal",
-  "providerFailed",
-  "unknown",
-])
-export type CredentialErrorKind = typeof CredentialErrorKind.Type
 
 /**
  * The most targets each of a CredentialError's `checked` lists names. Ten
