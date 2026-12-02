@@ -42,7 +42,7 @@ import http from "node:http"
 import path from "node:path"
 import { pathToFileURL } from "node:url"
 import type { ElectronApplication, Page, TestInfo } from "@playwright/test"
-import { readFromMain } from "../electron/e2e/main-process.ts"
+import { readFromMain, runInMain } from "../electron/e2e/main-process.ts"
 import { BRIDGE } from "./bridge.ts"
 import {
   expect,
@@ -536,6 +536,13 @@ test.describe("embedded pages", () => {
         )
       await expect.poll(found).not.toBe("")
       const text = await found()
+      // The next launch reads the storage on disk, where Chromium writes the
+      // page's on a schedule of its own.
+      await runInMain(
+        app,
+        ({ session }) => session.fromPartition("persist:embed-local").flushStorageData(),
+        undefined,
+      )
       await app.close()
       return text
     }
