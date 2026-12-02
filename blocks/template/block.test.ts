@@ -7,7 +7,16 @@ import type { BlockStatus } from "@runbooks/blocks-core/status"
 import type { ConfigError } from "@runbooks/core/document/configError"
 import { serveEngine } from "@runbooks/core/handlers"
 import { makeInProcessClient } from "@runbooks/core/inProcess"
-import type { BlockView, DocumentBlock, EngineClient, SessionId } from "@runbooks/core/protocol"
+import {
+  type BlockView,
+  type DocumentBlock,
+  type EngineClient,
+  Forbidden,
+  type NextFiles,
+  LIMITS,
+  type SessionId,
+  type SettingsChange,
+} from "@runbooks/core/protocol"
 import {
   BoilerplateRenderer,
   type BoilerplateRendererShape,
@@ -165,6 +174,8 @@ interface Session {
   readonly run: (block: string) => Effect.Effect<BlockStatus | undefined, unknown>
   /** What the reader `block` shows of the values it reads. */
   readonly shown: (block: string) => Effect.Effect<string | undefined, unknown>
+  /** A client of an agent's, on the same engine. */
+  readonly agent: EngineClient
 }
 
 interface Options {
@@ -180,6 +191,8 @@ interface Options {
   readonly database?: MemorySessionDatabase
   /** The file system: a second session on the same one sees what the first wrote. */
   readonly fs?: FileSystemShape
+  /** The settings, as a person set them. */
+  readonly settings?: SettingsChange
 }
 
 /** The folders that hold `files`, each path's parents, down from `/rb`. */
@@ -215,6 +228,7 @@ const withSession = <A>(
     Effect.scoped(
       Effect.gen(function* () {
         const client = yield* makeInProcessClient("person")
+        const agent = yield* makeInProcessClient("agent")
         const opened = yield* client.OpenSession({ path: RUNBOOK })
         if (opened._tag !== "Opened") throw new Error(opened.errors.map((e) => e.message).join())
         const { session, trust } = opened.session
@@ -224,6 +238,7 @@ const withSession = <A>(
         const view = (block: string) => client.GetBlock(target(block))
         return yield* use({
           client,
+          agent,
           session,
           blocks: document.blocks,
           fs,
@@ -255,7 +270,7 @@ const withSession = <A>(
           }),
         ),
         Effect.provide(testCredentialProviders({}, [])),
-        Effect.provide(testSettingsStore()),
+        Effect.provide(testSettingsStore(options.settings)),
         Effect.provide(testSessionStore({ database: options.database ?? memorySessionDatabase() })),
         Effect.provide(makeTestSpawner()),
         Effect.provide(makeTestGitClient()),
@@ -273,6 +288,24 @@ const errorsOf = (blocks: ReadonlyArray<DocumentBlock>): ReadonlyArray<unknown> 
       ? [[block.id, block.errors.map((e: ConfigError) => [e.code, e.message])]]
       : [],
   )
+
+/**
+ * The block's next files, once the engine has rendered them
+ * (`ShownView.nextFiles`), and `done` holds of them.
+ */
+const nextFilesOf = (s: Session, block: string, done: (got: NextFiles) => boolean = () => true) =>
+  Effect.gen(function* () {
+    const at = s.blocks.findIndex(({ id }) => id === block)
+    for (let tries = 0; tries < 5000; tries++) {
+      const view = yield* s.client.GetSession({ session: s.session })
+      if (view.shown.find((shown) => shown.index === at)?.nextFiles?._tag === "Rendered") {
+        const got = yield* s.client.GetNextFiles({ session: s.session, block: blockId(block) })
+        if (done(got)) return got
+      }
+      yield* Effect.sleep("1 millis")
+    }
+    return yield* Effect.die(new Error(`${block} never showed the next files asked for.`))
+  })
 
 const VPC_CONFIG = [
   "variables:",
@@ -342,7 +375,7 @@ describe("Template's contract", () => {
     expect(fields).toEqual(["VpcName", "CidrBlock", "Environment"])
   })
 
-  it("is a task whose run is Generate, a step that provides values, with no outputs", async () => {
+  it("is a task whose run is Generate, then Update once it has run, a step that provides values, with no outputs", async () => {
     const [block, view] = await withSession(
       '<Template id="vpc" path="templates/vpc" />',
       (s) => Effect.all([Effect.succeed(s.blocks.find(({ id }) => id === "vpc")), s.view("vpc")]),
@@ -354,7 +387,7 @@ describe("Template's contract", () => {
       step: true,
       effects: ["files"],
     })
-    expect(view.labels).toEqual({ run: "Generate", running: "Generating" })
+    expect(view.labels).toEqual({ run: "Generate", running: "Generating", again: "Update" })
   })
 
   it("refuses a folder with no config and a file in place of a folder at `path`, and each problem in a malformed config at its place there", async () => {
@@ -1160,7 +1193,161 @@ describe("Template's Generate", () => {
 
 // Audit 2026-11-19, finding "a resumed session with a generated Template
 // renders again on open, hooks included, with no click".
-describe("Template renders only when a person or an agent runs it", () => {
+describe("Template's Update", () => {
+  /** A template whose file is named by its environment, beside one that is not. */
+  const NAMED = {
+    "templates/vpc/boilerplate.yml": VPC_CONFIG,
+    "templates/vpc/main.tf": 'name = "{{ .VpcName }}"\n',
+    "templates/vpc/{{ .Environment }}.tfvars": "env\n",
+  }
+
+  /** Runs `block` with `version`, as Update does, and gives what RunBlock answered and its status once it ends. */
+  const update = (s: Session, block: string, version: NextFiles["version"]) =>
+    Effect.gen(function* () {
+      const target = { session: s.session, block: blockId(block) }
+      const answer = yield* s.client.RunBlock({
+        ...target,
+        nextFilesVersion: version,
+      })
+      const ended = yield* s.client.WaitForBlock({ ...target, timeoutMillis: 10_000 })
+      return [answer, ended.block.status] as const
+    })
+
+  it("shows, once Generate ran, the files a changed value adds, changes and removes, writes none of them, and Update writes exactly those", async () => {
+    await withSession(
+      '<Template id="vpc" path="templates/vpc" />',
+      (s) =>
+        Effect.gen(function* () {
+          yield* s.run("vpc")
+          const out = (file: string) => `/work/${s.session}/generated/${file}`
+          expect((yield* nextFilesOf(s, "vpc")).files).toEqual([])
+          yield* s.set("vpc", { VpcName: "edge", Environment: "prod" })
+          const next = yield* nextFilesOf(s, "vpc", (got) => got.files.length > 0)
+          expect(
+            next.files.map(({ path: file, change, diff }) => [
+              file,
+              change,
+              diff._tag === "Lines" ? diff.lines.map(({ kind, text }) => `${kind} ${text}`) : diff,
+            ]),
+          ).toEqual([
+            ["dev.tfvars", "deleted", ["deletion env"]],
+            ["main.tf", "modified", ['deletion name = "main"', 'addition name = "edge"']],
+            ["prod.tfvars", "created", ["addition env"]],
+          ])
+          // Nothing written yet.
+          expect([
+            yield* s.fs.readFile(out("main.tf")),
+            yield* s.fs.exists(out("dev.tfvars")),
+            yield* s.fs.exists(out("prod.tfvars")),
+          ]).toEqual(['name = "main"\n', true, false])
+          const [answer, status] = yield* update(s, "vpc", next.version)
+          expect([answer._tag, status]).toEqual(["Started", { _tag: "Done", outcome: "success" }])
+          expect([
+            yield* s.fs.readFile(out("main.tf")),
+            yield* s.fs.exists(out("dev.tfvars")),
+            yield* s.fs.readFile(out("prod.tfvars")),
+          ]).toEqual(['name = "edge"\n', false, "env\n"])
+          expect((yield* s.view("vpc")).files).toEqual([
+            { path: out("main.tf"), change: "modified" },
+            { path: out("prod.tfvars"), change: "created" },
+            { path: out("dev.tfvars"), change: "deleted" },
+          ])
+          // Nothing to change after it.
+          expect(
+            (yield* nextFilesOf(s, "vpc", (got) => got.version !== next.version)).files,
+          ).toEqual([])
+        }),
+      { files: NAMED },
+    )
+  })
+
+  it("never writes over a file a person edited after the diff was shown: Update is refused, and the diff shows the edit as what it writes over", async () => {
+    await withSession(
+      '<Template id="vpc" path="templates/vpc" />',
+      (s) =>
+        Effect.gen(function* () {
+          yield* s.run("vpc")
+          yield* nextFilesOf(s, "vpc")
+          yield* s.set("vpc", { VpcName: "edge" })
+          const shown = yield* nextFilesOf(s, "vpc", (got) => got.files.length > 0)
+          const main = `/work/${s.session}/generated/main.tf`
+          yield* s.fs.writeFile(main, 'name = "main"\n# mine\n')
+          const [refused] = yield* update(s, "vpc", shown.version)
+          expect(refused).toEqual({ _tag: "Refused", reason: { _tag: "NextFilesChanged" } })
+          expect(yield* s.fs.readFile(main)).toBe('name = "main"\n# mine\n')
+          const again = yield* nextFilesOf(s, "vpc", (got) => got.version !== shown.version)
+          expect(again.files[0]?.diff).toEqual({
+            _tag: "Lines",
+            lines: [
+              { kind: "deletion", text: 'name = "main"' },
+              { kind: "deletion", text: "# mine" },
+              { kind: "addition", text: 'name = "edge"' },
+            ],
+          })
+          expect((yield* update(s, "vpc", again.version))[0]._tag).toBe("Started")
+          expect(yield* s.fs.readFile(main)).toBe('name = "edge"\n')
+        }),
+      { files: { ...NAMED, "templates/vpc/{{ .Environment }}.tfvars": "" } },
+    )
+  })
+
+  it("lists a file past `maxNextFileBytes` with no lines, as one that changes", async () => {
+    const large = "x".repeat(LIMITS.maxNextFileBytes)
+    await withSession(
+      '<Template id="vpc" path="templates/vpc" />',
+      (s) =>
+        Effect.gen(function* () {
+          yield* s.run("vpc")
+          yield* nextFilesOf(s, "vpc")
+          yield* s.set("vpc", { VpcName: "edge" })
+          const next = yield* nextFilesOf(s, "vpc", (got) => got.files.length > 0)
+          expect(next.files.map(({ path: file, diff }) => [file, diff._tag])).toEqual([
+            ["big.txt", "TooLarge"],
+            ["main.tf", "Lines"],
+          ])
+        }),
+      {
+        files: {
+          "templates/vpc/boilerplate.yml": VPC_CONFIG,
+          "templates/vpc/main.tf": 'name = "{{ .VpcName }}"\n',
+          "templates/vpc/big.txt": `{{ .VpcName }}${large}`,
+        },
+      },
+    )
+  })
+
+  it("shows an agent where the engine is and no file, refuses it GetNextFiles, and lets it Update as it lets it Generate", async () => {
+    await withSession(
+      '<Template id="vpc" path="templates/vpc" />',
+      (s) =>
+        Effect.gen(function* () {
+          const target = { session: s.session, block: blockId("vpc") }
+          yield* s.agent.ConfirmValues(target)
+          expect((yield* s.agent.RunBlock(target))._tag).toBe("Started")
+          yield* s.agent.WaitForBlock({ ...target, timeoutMillis: 10_000 })
+          yield* s.agent.SetValues({ ...target, values: { VpcName: "s3cret-name" } })
+          const next = yield* nextFilesOf(s, "vpc", (got) => got.files.length > 0)
+          const seen = yield* s.agent.GetSession({ session: s.session })
+          expect(seen.shown.find(({ index }) => index === 0)?.nextFiles).toEqual({
+            _tag: "Rendered",
+            version: next.version,
+          })
+          expect(JSON.stringify(seen)).not.toContain("s3cret-name")
+          expect(yield* Effect.flip(s.agent.GetNextFiles(target))).toEqual(
+            new Forbidden({ command: "GetNextFiles", origin: "agent", reason: "personOnly" }),
+          )
+          expect((yield* s.agent.RunBlock(target))._tag).toBe("Started")
+          yield* s.agent.WaitForBlock({ ...target, timeoutMillis: 10_000 })
+          expect(yield* s.fs.readFile(`/work/${s.session}/generated/main.tf`)).toBe(
+            'name = "s3cret-name"\n',
+          )
+        }),
+      { files: NAMED, settings: { agentAccess: true, confirmAgentRuns: false } },
+    )
+  })
+})
+
+describe("Template writes only when a person or an agent runs it", () => {
   it("renders nothing when the runbook opens, nor before it is trusted", async () => {
     const [renders, status] = await withSession(
       '<Template id="vpc" path="templates/vpc" />',
@@ -1171,7 +1358,7 @@ describe("Template renders only when a person or an agent runs it", () => {
     expect(status).toEqual({ _tag: "Blocked", by: [{ _tag: "Untrusted" }] })
   })
 
-  it("renders nothing when a session it generated in comes back, until it runs in this one", async () => {
+  it("writes nothing when a session it generated in comes back, and shows a hand edit since as what Update writes over, until it runs in this one", async () => {
     const runbook = '<Template id="vpc" path="templates/vpc" />'
     const fs = fileSystemOf(runbook, VPC)
     const database = memorySessionDatabase()
@@ -1181,26 +1368,47 @@ describe("Template renders only when a person or an agent runs it", () => {
         Effect.gen(function* () {
           yield* s.set("vpc", { VpcName: "edge" })
           yield* s.run("vpc")
-          return { renders: s.renders.length, session: s.session }
+          // Nothing to change once it ran.
+          const next = yield* nextFilesOf(s, "vpc")
+          return { renders: s.renders.length, session: s.session, next: next.files }
         }),
       { fs, database },
     )
     const main = `/work/${first.session}/generated/main.tf`
     // Someone edits the generated file between the two starts.
     await Effect.runPromise(fs.writeFile(main, "edited by hand\n"))
-    const [renders, again, text] = await withSession(
+    const [renders, again, ran, text] = await withSession(
       runbook,
       (s) =>
         Effect.gen(function* () {
+          const next = yield* nextFilesOf(s, "vpc")
+          const kept = yield* s.fs.readFile(main)
           const before = s.renders.length
           yield* s.run("vpc")
-          return [before, s.renders.length, yield* s.fs.readFile(main)] as const
+          return [next, kept, s.renders.length - before, yield* s.fs.readFile(main)] as const
         }),
       { fs, database },
     )
-    expect(first.renders).toBe(1)
-    expect(renders).toBe(0)
-    expect(again).toBe(1)
+    // The first session's run, then its render of what Update would write.
+    expect([first.renders, first.next]).toEqual([2, []])
+    expect(renders.files).toEqual([
+      {
+        path: "main.tf",
+        change: "modified",
+        additions: 2,
+        deletions: 1,
+        diff: {
+          _tag: "Lines",
+          lines: [
+            { kind: "deletion", text: "edited by hand" },
+            { kind: "addition", text: 'name = "edge"' },
+            { kind: "addition", text: 'cidr = "10.0.0.0/16"' },
+          ],
+        },
+      },
+    ])
+    expect(again).toBe("edited by hand\n")
+    expect(ran).toBeGreaterThanOrEqual(1)
     expect(text).toBe('name = "edge"\ncidr = "10.0.0.0/16"\n')
   })
 })

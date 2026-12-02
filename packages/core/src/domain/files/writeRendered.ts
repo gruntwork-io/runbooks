@@ -1,0 +1,155 @@
+/**
+ * What the run of a task that renders its output (`TaskBlock.renderOutput`
+ * in the block contract) does with the render the engine gives it
+ * (`TaskInput.rendered`): writes each file into the output folder, and
+ * removes each file the render no longer gives that the block's run before
+ * wrote there, each as a `File` event. Template's and TemplateInline's
+ * Generate and Update.
+ *
+ * A file written or removed outside the folder through a symbolic link, or
+ * in a folder git reads as `.git`, fails the run there.
+ */
+import { Effect, Stream } from "effect"
+import {
+  PathOutsideRoot,
+  type RenderedOutput,
+  type TaskError,
+  type TaskEvent,
+  TaskFailed,
+} from "@runbooks/blocks-core/contract"
+import { joinedPath } from "../boilerplate/formSpec.ts"
+import { gitFolderPartReal } from "../git/git-folder.ts"
+import { FileSystem, type FileSystemShape } from "../../services/FileSystem.ts"
+
+/** How a run's messages name the files it writes. */
+export interface Naming {
+  /** The root the output folder is in, as a refusal names it. */
+  readonly root: "generated" | "repository"
+  /** What a file is, before its name: "file", or "template's file". */
+  readonly noun: string
+  /** What renders the files, as a log line names it: "the template". */
+  readonly renderer: string
+  /** A file's path as a message may show it: a value that filled it redacted. */
+  readonly shown: (path: string) => string
+}
+
+const failed = (message: string) => new TaskFailed({ message })
+
+/** The folder `file`, an absolute path written with `/`, is in. */
+const parentOf = (file: string): string => file.slice(0, file.lastIndexOf("/")) || "/"
+
+/**
+ * Refuses `to`, the place of the file `name` in `into`, when it leads out
+ * of `into` through a symbolic link, or into a folder git reads as `.git`,
+ * as written or through a link a cloned repository holds into its own.
+ */
+const checkPlace = (
+  fs: FileSystemShape,
+  to: string,
+  into: string,
+  name: string,
+  naming: Naming,
+): Effect.Effect<void, TaskError> =>
+  Effect.gen(function* () {
+    const { root, noun } = naming
+    if (!(yield* fs.isContainedInReal(to, into)))
+      return yield* new PathOutsideRoot({
+        root,
+        path: name,
+        message: `The ${noun} ${name} would be written outside the ${root} folder, through a symbolic link.`,
+      })
+    const intoGit = yield* gitFolderPartReal(fs, to, into).pipe(
+      Effect.catchTag("FileReadError", () =>
+        Effect.fail(
+          new PathOutsideRoot({
+            root,
+            path: name,
+            message: `Runbooks could not follow the symbolic links in the place of the ${noun} ${name}.`,
+          }),
+        ),
+      ),
+    )
+    if (intoGit !== undefined)
+      return yield* new PathOutsideRoot({
+        root,
+        path: name,
+        message: `The ${noun} ${name} would be written into ${naming.shown(intoGit)}, which git reads as a repository's own folder.`,
+      })
+  })
+
+/** Writes each file of the render into `into`, as a `File` event with its change. */
+const writeFiles = (
+  fs: FileSystemShape,
+  folder: string,
+  into: string,
+  naming: Naming,
+): Stream.Stream<TaskEvent<never>, TaskError> =>
+  fs.walk(folder).pipe(
+    Stream.mapError(() => failed(`Runbooks could not read the files ${naming.renderer} rendered.`)),
+    Stream.filter((entry) => !entry.isDirectory),
+    Stream.mapEffect(
+      Effect.fnUntraced(function* (entry): Effect.fn.Return<TaskEvent<never>, TaskError> {
+        const name = naming.shown(entry.relativePath)
+        if (!entry.isFile)
+          return {
+            _tag: "Log",
+            stream: "stderr",
+            line: `Runbooks did not write ${name}: ${naming.renderer} rendered a symbolic link.`,
+          }
+        const to = joinedPath(into, entry.relativePath)
+        yield* checkPlace(fs, to, into, name, naming)
+        const existed = yield* fs.exists(to)
+        yield* Effect.andThen(
+          fs.mkdir(parentOf(to), { recursive: true }),
+          fs.copyFile(entry.path, to),
+        ).pipe(Effect.mapError(() => failed(`Runbooks could not write ${name}.`)))
+        return { _tag: "File", path: to, change: existed ? "modified" : "created" }
+      }),
+    ),
+  )
+
+/**
+ * Removes each of `removed`, by its path in `into`, as a `File` event
+ * `deleted`: one gone already is skipped.
+ */
+const removeFiles = (
+  fs: FileSystemShape,
+  removed: ReadonlyArray<string>,
+  into: string,
+  naming: Naming,
+): Stream.Stream<TaskEvent<never>, TaskError> =>
+  Stream.fromIterable(removed).pipe(
+    Stream.mapEffect(
+      Effect.fnUntraced(function* (relative): Effect.fn.Return<
+        ReadonlyArray<TaskEvent<never>>,
+        TaskError
+      > {
+        const name = naming.shown(relative)
+        const at = joinedPath(into, relative)
+        if (!(yield* fs.exists(at))) return []
+        yield* checkPlace(fs, at, into, name, naming)
+        yield* fs.rm(at).pipe(Effect.mapError(() => failed(`Runbooks could not remove ${name}.`)))
+        return [{ _tag: "File", path: at, change: "deleted" }]
+      }),
+    ),
+    Stream.flattenIterable,
+  )
+
+/**
+ * Writes `rendered` into `into`, the task's output folder: each file the
+ * render gave, then removes each it names as removed.
+ */
+export const writeRendered = (
+  rendered: RenderedOutput,
+  into: string,
+  naming: Naming,
+): Stream.Stream<TaskEvent<never>, TaskError, FileSystem> =>
+  Stream.unwrap(
+    Effect.gen(function* () {
+      const fs = yield* FileSystem
+      return Stream.concat(
+        writeFiles(fs, rendered.folder, into, naming),
+        removeFiles(fs, rendered.removed, into, naming),
+      )
+    }),
+  )
