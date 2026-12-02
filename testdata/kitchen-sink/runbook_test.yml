@@ -1,8 +1,12 @@
-# The kitchen sink as a frozen fixture (the human, 2026-12-02: "Add it").
+# The kitchen sink as a frozen fixture (item 13 of the form of 2026-12-02,
+# "Kitchen-sink as a 39th frozen fixture"; the human: "Add it").
 # Its tests run on a copy with baseline/behaviour-changes/kitchen-sink.patch
 # applied, as the baseline gate and e2e/kitchen-sink.spec.ts run it: the
-# patch gives verify-env its envFrom and rewrites the scripts it names.
-# Unpatched, verify-env and verify-workdir fail.
+# patch gives verify-env its envFrom, pr-test the `repository` it now
+# requires, and merged-inputs-cmd outputs the test reads, and rewrites the
+# scripts it names. Unpatched, verify-env fails, verify-workdir fails (it
+# wants change-dir's cd to carry over into it), merged-inputs-cmd
+# publishes no output, and pr-test is a configuration error.
 #
 # clone-test clones https://github.com/gruntwork-io/runbooks.git, which
 # the clone-and-pull-request test has git read as
@@ -37,8 +41,10 @@ tests:
     description: |
       The scripted Commands and Checks run, their outputs reach the blocks
       that read them, a Check that exits 2 warns, and later Inputs blocks
-      override earlier ones in an inputsId list. The DirPicker takes its
-      path as a form takes a value.
+      override earlier ones in an inputsId list: merged-inputs-cmd gets
+      color from defaults-merge and size from overrides-merge. The
+      DirPicker takes its path as a form takes a value; it checks no folder
+      is there, so its PATH is the value typed.
     inputs:
       all-types.required_string: "given"
       dir-picker-test.path: templates/sample-config
@@ -88,6 +94,15 @@ tests:
         expect: success
       - block: merged-inputs-cmd
         expect: success
+        assertions:
+          - type: output_equals
+            block: merged-inputs-cmd
+            output: color
+            value: blue
+          - type: output_equals
+            block: merged-inputs-cmd
+            output: size
+            value: large
       - block: expr-test
         expect: success
       - block: expr-check
@@ -146,12 +161,18 @@ tests:
 
   - name: without-logins
     description: |
-      With no credentials in the environment, each sign-in block finds no
-      login, and the blocks that name one wait.
+      aws-auth-test and google-auth-test look for no login
+      (detectCredentials={false}), so they skip whatever the environment
+      holds. gh-auth-test looks, and skips because the test's env empties
+      every variable a GitHub token is read from: `runbooks test` never
+      asks gh, so a gh login doesn't sign it in, and only a token in the
+      environment would. The blocks that name a sign-in block wait.
     env:
       GITHUB_TOKEN: ""
       GH_TOKEN: ""
       RUNBOOKS_GITHUB_TOKEN: ""
+      GH_ENTERPRISE_TOKEN: ""
+      GITHUB_ENTERPRISE_TOKEN: ""
     steps:
       - block: aws-auth-test
         expect: skip

@@ -143,14 +143,15 @@ export function AdmonitionView({
               {props.confirmationText}
             </button>
             {key === undefined ? null : (
-              <label className="mt-3 flex cursor-pointer items-center gap-2 opacity-80 transition-opacity hover:opacity-80">
+              // The box's own text colour, as its body's: muted text is under AA's 4.5 on a tinted box.
+              <label className="mt-3 flex cursor-pointer items-center gap-2">
                 <input
                   type="checkbox"
                   className="cursor-pointer"
                   checked={forGood}
                   onChange={(event) => setForGood(event.target.checked)}
                 />
-                <span className="text-sm text-muted-foreground">Don&apos;t show me this again</span>
+                <span className="text-sm">Don&apos;t show me this again</span>
               </label>
             )}
           </div>

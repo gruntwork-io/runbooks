@@ -1388,8 +1388,9 @@
   .files-diff-fold > td {
     @apply p-0;
   }
+  /* text-info: 4.51:1 on bg-info-muted (light) and 5.46:1 (dark), over AA's 4.5 for 12px text. */
   .files-diff-fold button {
-    @apply flex w-full cursor-pointer items-center gap-2 bg-info-muted px-3 py-1.5 text-xs font-medium text-muted-foreground hover:text-foreground [&>svg]:size-4;
+    @apply flex w-full cursor-pointer items-center gap-2 bg-info-muted px-3 py-1.5 text-xs font-medium text-info hover:text-foreground [&>svg]:size-4;
   }
   @media (width < 1250px) {
     /* The toggle's row. */
@@ -1491,8 +1492,17 @@
   .session-notice[data-tone="warning"] .session-notice-text > p + p + p {
     @apply mt-1;
   }
+  /* text-warning-foreground: 8.12:1 on bg-warning-muted (light) and 10.88:1 (dark), over AA's 4.5. */
+  .session-notice[data-tone="warning"] .session-notice-text {
+    @apply text-warning-foreground;
+  }
+  /*
+   * break-words: a long SHELL path in a reason wraps rather than overflow.
+   * text-info, as an info Admonition's text on the same surface: 4.51:1 on
+   * bg-info-muted (light) and 5.46:1 (dark), over AA's 4.5.
+   */
   .session-notice-text {
-    @apply min-w-0 flex-1 text-muted-foreground;
+    @apply min-w-0 flex-1 break-words text-info;
   }
   .session-notice-title {
     @apply font-medium text-foreground;

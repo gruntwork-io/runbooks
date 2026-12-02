@@ -11,16 +11,25 @@
  *
  * - fetch: downloads the CLI for one OS and architecture (the host's by
  *   default), the WASM build and `wasm_exec.js` into a temporary folder
- *   beside `resources/bin`, and checks each one's SHA-256. Only when every
- *   one matches are they moved in: the CLI to `resources/bin/boilerplate`
+ *   beside `resources/bin`, and checks each one's SHA-256. A download that
+ *   fails or doesn't match moves none of them in. When every one matches,
+ *   they are moved in one at a time: the CLI to `resources/bin/boilerplate`
  *   (`boilerplate.exe` for Windows, and the other name is removed), mode
- *   755, the rest to `resources/wasm`, mode 644. A file already there with
- *   its pinned hash is not downloaded again.
+ *   755, the rest to `resources/wasm`, mode 644. A file system error partway
+ *   through can leave some moved and the rest not; the next fetch moves the
+ *   rest, as a file already there with its pinned hash is not downloaded
+ *   again.
  * - pins: every pin in the lock is the digest GitHub's API gives for that
  *   asset of the release. The release publishes no checksums file, so the
  *   API's digest, which GitHub computes as the asset is uploaded, is what a
  *   pin is checked against.
- * - bump: rewrites the lock with another release's digests, from the API.
+ * - bump: rewrites the lock with a release's digests, from the API, and
+ *   prints each pin it changes, the old hash and the new, and says when the
+ *   release is older than the lock's (`isOlder`). The API is the only source of a
+ *   digest, with no checksums file to agree with it, so bump refuses to
+ *   change a pin of the release the lock already names: a digest that
+ *   changed under the same version is an asset swapped since the pin, which
+ *   is what the pins are there to catch.
  *
  * fetch and pins print `<sha256>  <file>` per file on standard output.
  * Problems go to standard error, all of them in one pass. A request is asked
@@ -30,13 +39,14 @@
  * unauthenticated rate limit is per address and CI's runners share theirs.
  *
  * Exit codes: 0 done. 1 a download, a pin or the release does not match the
- * lock, or a download failed; fetch and bump then change nothing. 2 a usage
- * error, or the lock is not valid.
+ * lock, a download failed, or bump was asked to change a pin of the version
+ * the lock names; fetch and bump then change nothing. 2 a usage error, or the
+ * lock is not valid.
  */
 import * as fs from "node:fs/promises"
 import path from "node:path"
 import { parseArgs } from "node:util"
-import { Exit, Option, Schema } from "effect"
+import { Cause, Exit, Option, Schema } from "effect"
 import { Platform, Sha256 } from "@runbooks/core/plugin/transport"
 import {
   EXIT,
@@ -99,11 +109,17 @@ const USAGE = `usage:
 platforms: ${Platform.literals.join(", ")}`
 
 class UsageError extends Error {}
+/** The lock can't be read, or isn't one: said without the usage, which is not what's wrong. */
+class LockError extends Error {}
 
 export async function main(argv: ReadonlyArray<string>, context: Context): Promise<number> {
   try {
     return await run(argv, context)
   } catch (error) {
+    if (error instanceof LockError) {
+      context.err(error.message)
+      return EXIT.usage
+    }
     if (!(error instanceof UsageError)) throw error
     context.err(error.message)
     context.err(USAGE)
@@ -183,17 +199,18 @@ const decodeLock = Schema.decodeUnknownExit(Schema.fromJsonString(BoilerplateLoc
   onExcessProperty: "error",
 })
 
-/** The lock, or a usage error that says what is wrong with it and where. */
+/** The lock, or an error that says what is wrong with it: each entry, and what it should be. */
 export async function readLock(context: Pick<Context, "root">): Promise<BoilerplateLock> {
   let text
   try {
     text = await fs.readFile(path.join(context.root, LOCK_FILE), "utf8")
   } catch (error) {
-    throw new UsageError(`${LOCK_FILE}: ${messageOf(error)}`)
+    throw new LockError(`${LOCK_FILE}: ${messageOf(error)}`)
   }
   const decoded = decodeLock(text)
   if (Exit.isSuccess(decoded)) return decoded.value
-  throw new UsageError(`${LOCK_FILE}: ${String(decoded.cause)}`)
+  const why = messageOf(Cause.squash(decoded.cause)).replaceAll("\n", "\n  ")
+  throw new LockError(`${LOCK_FILE} is not a lock:\n  ${why}`)
 }
 
 /** What the release names the CLI for `platform`: `boilerplate_darwin_arm64`, `.exe` for Windows. */
@@ -383,6 +400,7 @@ async function bump(context: Context, version: string): Promise<number> {
     context.err(`${LOCK_FILE} is unchanged.`)
     return EXIT.mismatch
   }
+  const before = await readLock(context)
   const described = await releaseDigests(context, version)
   if (described.kind === "failed") return fail([described.problem])
   const { release, digests } = described
@@ -401,11 +419,52 @@ async function bump(context: Context, version: string): Promise<number> {
   }
   if (problems.length > 0) return fail(problems)
   const lock = Schema.decodeUnknownSync(BoilerplateLock)(draft)
+  const was = new Map(pinnedAssets(before))
+  const changed = pinnedAssets(lock).flatMap(([asset, sha256]) => {
+    const old = was.get(asset) ?? ""
+    return old === sha256 ? [] : [{ asset, old, sha256 }]
+  })
+  if (version === before.version && changed.length > 0) {
+    return fail([
+      ...changed.map(
+        ({ asset, old, sha256 }) =>
+          `${asset}: the API's digest is not the one ${LOCK_FILE} pins for ${release}\n  pinned ${old}\n  API    ${sha256}`,
+      ),
+      `${LOCK_FILE} already pins ${release}: a digest that changed under the same version is an asset replaced since the pin, so bump doesn't take it. Find out why it changed; to accept it, edit the lock by hand.`,
+    ])
+  }
   const file = path.join(context.root, LOCK_FILE)
   await fs.writeFile(`${file}.tmp`, `${JSON.stringify(lock, null, 2)}\n`)
   await fs.rename(`${file}.tmp`, file)
-  context.err(`wrote ${LOCK_FILE}: ${release}`)
+  const from =
+    version === before.version
+      ? ", which it pinned already"
+      : `, from ${before.version}${isOlder(version, before.version) ? ": a downgrade" : ""}`
+  context.err(`wrote ${LOCK_FILE}: ${release}${from}`)
+  for (const { asset, old, sha256 } of changed)
+    context.err(`${asset}\n  was ${old}\n  now ${sha256}`)
+  if (changed.length === 0) context.err("No pin changed.")
   return EXIT.ok
+}
+
+/**
+ * Whether release `a` is older than `b`: by number, as 0.9.0 is older than
+ * 0.10.0, then a pre-release older than its release. Of two pre-releases of
+ * one version, neither is: their order takes semver's rules for each part,
+ * which the note isn't worth.
+ */
+function isOlder(a: string, b: string): boolean {
+  const parse = (version: string) => {
+    const [core = "", pre] = version.split(/-(.*)/s)
+    return { numbers: core.split(".").map(Number), pre }
+  }
+  const x = parse(a)
+  const y = parse(b)
+  for (let i = 0; i < 3; i++) {
+    const difference = (x.numbers[i] ?? 0) - (y.numbers[i] ?? 0)
+    if (difference !== 0) return difference < 0
+  }
+  return x.pre !== undefined && y.pre === undefined
 }
 
 const messageOf = (error: unknown) => (error instanceof Error ? error.message : String(error))

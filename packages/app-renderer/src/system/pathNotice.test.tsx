@@ -23,6 +23,18 @@ const NO_PATH = "Runbooks couldn't read PATH again from your login shell: /bin/z
 const SLOW =
   "Runbooks couldn't read PATH again from your login shell: /bin/zsh didn't finish within 10 seconds."
 const READ = { _tag: "Read" }
+/** Each reason main gives for a read that failed (app-main's shellEnvironment.ts), after its prefix. */
+const REASONS = [
+  "SHELL isn't set, so there's no login shell to read PATH from.",
+  "Couldn't run /bin/zsh: spawn /bin/zsh ENOENT",
+  "/bin/zsh printed no PATH.",
+  "/bin/zsh didn't finish within 10 seconds.",
+  "/bin/zsh printed more than 1048576 bytes, the most a read of PATH takes.",
+].map((why) => `Runbooks couldn't read PATH again from your login shell: ${why}`)
+/** What the notice says a read needs, true whichever reason it failed for. */
+const NEEDS =
+  "To read PATH again, SHELL must name a login shell that is installed, and in a terminal $SHELL -ilc env must finish soon and print your environment, PATH among it, without much else: the reason above says which of these failed."
+
 const failure = (n: number, message = NO_PATH) => ({ _tag: "NotRead", failure: n, message })
 
 let scope: Scope.Closeable | undefined
@@ -74,10 +86,25 @@ describe("the notice that main can't read PATH again", () => {
     expect(shownNotice?.textContent).toContain(
       "Runbooks keeps the PATH it had, so scripts and checks may not find a tool installed since.",
     )
-    expect(shownNotice?.textContent).toContain("$SHELL -ilc env should finish")
+    expect(shownNotice?.textContent).toContain(NEEDS)
     expect(shownNotice?.textContent).toContain(
       "Runbooks reads PATH again each time its window comes to the front, and before each Prerequisites check.",
     )
+  })
+
+  it("says under each reason main gives what a read needs, and nothing else", async () => {
+    const { main } = await shown()
+    for (const reason of REASONS) {
+      await streamed(main, failure(1, reason))
+      const paragraphs = [...(notice()?.querySelectorAll("p") ?? [])].map((p) => p.textContent)
+      // Only the title, main's reason and the one footer: a fix for one reason would be
+      // wrong for another (SHELL unset or missing has no file to edit).
+      expect(paragraphs).toEqual([
+        "PATH wasn't read again",
+        reason,
+        `Runbooks keeps the PATH it had, so scripts and checks may not find a tool installed since. ${NEEDS} Runbooks reads PATH again each time its window comes to the front, and before each Prerequisites check.`,
+      ])
+    }
   })
 
   it("says the latest why while the reads fail, and is gone once one ends well", async () => {

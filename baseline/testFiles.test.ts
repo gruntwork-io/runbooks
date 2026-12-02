@@ -3,8 +3,10 @@
  * (work product 2.11), bound to its runbook through the registry with
  * today's 22 tags (`standIns.ts`), the tags `props.json` lists.
  */
-import { describe, expect, it } from "bun:test"
-import { readFileSync } from "node:fs"
+import { afterAll, describe, expect, it } from "bun:test"
+import { execFileSync } from "node:child_process"
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import { tmpdir } from "node:os"
 import path from "node:path"
 import { Effect } from "effect"
 import { type AnyBlock, registryProblems } from "@runbooks/blocks-core/registry"
@@ -14,6 +16,7 @@ import { parseRunbook } from "@runbooks/core/document/parse"
 import { boundTestFile, parseTestFile, targetsOf } from "@runbooks/cli/testFile"
 import { RUNBOOKS_VERSION } from "../src/runbooks-version.ts"
 import { FIXTURES } from "./baseline.ts"
+import { filesIn, PATCH_DIR, patchFiles } from "./behaviour-changes.ts"
 import { BLOCKS, STAND_IN } from "./standIns.ts"
 
 const ROOT = path.resolve(import.meta.dir, "..")
@@ -40,14 +43,50 @@ function problems(fixture: string): string | undefined {
   return result._tag === "Failure" ? result.failure.message : undefined
 }
 
+/** Where `runbookAsRun` patches its copies. */
+const PATCHED = mkdtempSync(path.join(tmpdir(), "runbooks-fixture-runbooks-"))
+afterAll(() => rmSync(PATCHED, { recursive: true, force: true }))
+
+/**
+ * `fixture`'s runbook as the gate runs it: with each behaviour-change patch
+ * that changes it applied, to a copy of that one file.
+ */
+function runbookAsRun(fixture: string): string {
+  const relative = path.join(path.dirname(fixture), "runbook.mdx")
+  const original = readFileSync(path.join(ROOT, relative), "utf8")
+  const patches = patchFiles().filter((patch) => filesIn(patch).includes(relative))
+  if (patches.length === 0) return original
+  const copy = path.join(PATCHED, relative)
+  mkdirSync(path.dirname(copy), { recursive: true })
+  writeFileSync(copy, original)
+  for (const patch of patches) {
+    execFileSync("git", ["apply", `--include=${relative}`, path.join(PATCH_DIR, patch)], {
+      cwd: PATCHED,
+      env: {
+        PATH: process.env.PATH ?? "",
+        HOME: PATCHED,
+        GIT_CEILING_DIRECTORIES: path.dirname(PATCHED),
+        GIT_CONFIG_GLOBAL: "/dev/null",
+        GIT_CONFIG_NOSYSTEM: "1",
+      },
+      stdio: "pipe",
+    })
+  }
+  const patched = readFileSync(copy, "utf8")
+  // git skips a path it can't apply, and still exits 0.
+  if (patched === original) throw new Error(`${patches.join(", ")} left ${relative} as it was`)
+  return patched
+}
+
 /**
  * Each output an assertion in `fixture` reads from a block the real registry
- * has, and that the block does not declare. The new tree keeps only a
- * block's declared outputs (decision 8), so the assertion would fail.
+ * has, and that the block does not declare in the runbook as the gate runs
+ * it, its patches applied. The new tree keeps only a block's declared
+ * outputs (decision 8), so the assertion would fail.
  */
 function undeclaredAssertedOutputs(fixture: string): string[] {
   const runbook = path.join(ROOT, path.dirname(fixture), "runbook.mdx")
-  const parsed = parseRunbook(readFileSync(runbook, "utf8"), BLOCKS, {
+  const parsed = parseRunbook(runbookAsRun(fixture), BLOCKS, {
     file: runbook,
     appVersion: RUNBOOKS_VERSION,
   })

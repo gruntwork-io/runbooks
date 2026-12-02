@@ -120,9 +120,9 @@ describe("Admonition's view", () => {
     storageKey: "welcome",
   } as const
 
-  it('offers "Don\'t show me this again" under its confirmation when it hides for good', () => {
+  it("offers \"Don't show me this again\" under its confirmation when it hides for good, in the box's own colour", () => {
     expect(drawn(forGood)).toContain(
-      '<label class="mt-3 flex cursor-pointer items-center gap-2 opacity-80 transition-opacity hover:opacity-80"><input type="checkbox" class="cursor-pointer"/><span class="text-sm text-muted-foreground">Don&#x27;t show me this again</span></label>',
+      '<label class="mt-3 flex cursor-pointer items-center gap-2"><input type="checkbox" class="cursor-pointer"/><span class="text-sm">Don&#x27;t show me this again</span></label>',
     )
     expect(drawn({ type: "info", confirmationText: "Got it" })).not.toContain("show me this again")
   })

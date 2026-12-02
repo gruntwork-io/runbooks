@@ -37,8 +37,9 @@ export const RUNBOOK_TEST_YML = {
 
 /**
  * Every runbook fixture, by its `runbook_test.yml`: the 38 frozen with the
- * baseline, and kitchen-sink, which the human's ruling 13 of 2026-12-02
- * adds ("Kitchen-sink as a 39th frozen fixture: Add it").
+ * baseline, and kitchen-sink, which item 13 of the form of 2026-12-02
+ * ("Kitchen-sink as a 39th frozen fixture") adds; the human's answer:
+ * "Add it".
  */
 export const FIXTURES = [
   "testdata/feature-demos/admonition/runbook_test.yml",

@@ -10,10 +10,13 @@
  *
  * - fetch: downloads each binary the lock pins for the platform (the host's
  *   by default) from its release into a temporary folder beside
- *   `resources/bin`, and checks its SHA-256. Only when every one matches are
- *   they moved into `resources/bin` under their installed names, mode 755.
- *   A binary already there with its pinned hash is not downloaded again,
- *   and plugin binaries the lock does not pin for the platform are removed.
+ *   `resources/bin`, and checks its SHA-256. A download that fails or
+ *   doesn't match moves none of them in. When every one matches, they are
+ *   moved into `resources/bin` one at a time under their installed names,
+ *   mode 755; a file system error partway through can leave some moved and
+ *   the rest not, and the next fetch moves the rest. A binary already there
+ *   with its pinned hash is not downloaded again, and plugin binaries the
+ *   lock does not pin for the platform are removed.
  * - check: a bin folder (`--bin-dir`, relative to the repo root, or
  *   `resources/bin`) holds exactly the plugin binaries the lock pins for
  *   the platform, each with its pinned hash, and executable. That is all a
@@ -39,6 +42,10 @@
  * schema does not match the lock, or a download failed; fetch and bump then change
  * nothing.
  * 2 a usage error, or the lock is not valid.
+ *
+ * scripts/boilerplate/lock.ts uses EXIT, LIMITS and five exports made for it:
+ * `downloadTo`, `getText`, `inspect`, `mismatch` and `GitHubRelease`. A change
+ * to one is a change to both scripts.
  */
 import { createHash } from "node:crypto"
 import { createReadStream } from "node:fs"
@@ -353,13 +360,28 @@ export async function downloadTo(url: string, file: string, limits: Limits): Pro
   try {
     const failed = await get(url, limits.binaryBytes, limits, async (chunk) => {
       hash.update(chunk)
-      await handle.write(chunk)
+      await writeAll(handle, chunk)
     })
     if (failed !== undefined) return { kind: "failed", reason: failed }
   } finally {
     await handle.close()
   }
   return { kind: "done", sha256: hash.digest("hex") }
+}
+
+/**
+ * Writes all of `chunk`: a write may take fewer bytes than it is given, and
+ * the file would then hold less than was hashed. Throws if a write takes none.
+ */
+export async function writeAll(
+  handle: Pick<fs.FileHandle, "write">,
+  chunk: Uint8Array,
+): Promise<void> {
+  for (let at = 0; at < chunk.byteLength;) {
+    const { bytesWritten } = await handle.write(chunk, at, chunk.byteLength - at)
+    if (bytesWritten <= 0) throw new Error(`a write took no bytes, at ${at} of ${chunk.byteLength}`)
+    at += bytesWritten
+  }
 }
 
 /**

@@ -582,7 +582,7 @@ tools:
     await expect(notice).toContainText(
       "Runbooks keeps the PATH it had, so scripts and checks may not find a tool installed since.",
     )
-    await expect(notice).toContainText("$SHELL -ilc env should finish")
+    await expect(notice).toContainText("$SHELL -ilc env must finish")
 
     // A read that ends well: the notice goes.
     fs.writeFileSync(profile, "")

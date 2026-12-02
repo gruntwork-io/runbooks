@@ -92,8 +92,9 @@ check-boilerplate-pins:
 
 # Pin another release of gruntwork-io/boilerplate, e.g.
 # `just bump-boilerplate 0.18.0`: rewrites resources/boilerplate.lock with
-# the digests GitHub's API gives for its files. If the API gives none for one,
-# the lock is left as it was.
+# the digests GitHub's API gives for its files, and prints each pin it
+# changes. If the API gives none for one, or a digest of the release the lock
+# already names has changed, the lock is left as it was.
 #
 # Rewrite resources/boilerplate.lock for another boilerplate release
 bump-boilerplate $version:

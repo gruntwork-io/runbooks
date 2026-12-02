@@ -12,12 +12,13 @@ import {
   statSync,
   writeFileSync,
 } from "node:fs"
+import { open } from "node:fs/promises"
 import { type Server as HttpServer, type ServerResponse, createServer } from "node:http"
 import { tmpdir } from "node:os"
 import path from "node:path"
 import { Effect } from "effect"
 import { readPluginsLock } from "@runbooks/platform-node/layers/PluginsLock"
-import { type Context, EXIT, LIMITS, get, main } from "./lock.ts"
+import { type Context, EXIT, LIMITS, get, main, writeAll } from "./lock.ts"
 
 /** No test waits between tries, except the one about the wait. */
 const TEST_LIMITS = { ...LIMITS, retryMillis: 0 }
@@ -362,6 +363,94 @@ describe("fetch", () => {
     expect(stderr()).toContain(`${lockFile}: `)
     expect(stderr()).toContain('["plugins"][0]["kind"]')
     expect(requests).toEqual([])
+  })
+})
+
+describe("writing a download", () => {
+  /** How many writes `shortWrites`'s handle takes before it fails: more than any test needs. */
+  const MOST_WRITES = 20
+
+  /**
+   * A file handle that takes at most `most` bytes a write, as a short write
+   * does. It checks its offset and length as a FileHandle does, and fails
+   * the write after MOST_WRITES, so a loop that never ends fails at once
+   * rather than hangs.
+   */
+  const shortWrites = (most: number) => {
+    const taken: Array<number> = []
+    let writes = 0
+    const handle = {
+      write: async (chunk: Uint8Array, offset = 0, length = chunk.byteLength - offset) => {
+        writes += 1
+        if (writes > MOST_WRITES) throw new Error(`write ${writes}: more than ${MOST_WRITES}`)
+        if (offset < 0 || length < 0 || offset + length > chunk.byteLength)
+          throw new RangeError(`offset ${offset}, length ${length}: past ${chunk.byteLength} bytes`)
+        const bytesWritten = Math.min(most, length)
+        taken.push(...chunk.subarray(offset, offset + bytesWritten))
+        return { bytesWritten, buffer: chunk }
+      },
+    }
+    return { handle: handle as unknown as Parameters<typeof writeAll>[0], taken }
+  }
+
+  /**
+   * Makes every file handle's write take at most `most` bytes, as a short
+   * write does, until the function it gives is called.
+   */
+  const clipFileWrites = async (most: number) => {
+    const probe = await open(path.join(root, "probe"), "w")
+    const prototype = Object.getPrototypeOf(probe) as {
+      write: (
+        this: unknown,
+        buffer: Uint8Array,
+        offset?: number,
+        length?: number,
+        position?: number | null,
+      ) => Promise<unknown>
+    }
+    await probe.close()
+    const write = prototype.write
+    prototype.write = function (
+      this: unknown,
+      buffer: Uint8Array,
+      offset = 0,
+      length = buffer.byteLength - offset,
+      position?: number | null,
+    ) {
+      return write.call(this, buffer, offset, Math.min(most, length), position)
+    }
+    return () => {
+      prototype.write = write
+    }
+  }
+
+  it("installs each binary whole, as hashed, when a file takes at most 3 bytes a write", async () => {
+    serveBinaries()
+    const restore = await clipFileWrites(3)
+    const fetched = await run(["fetch"]).finally(restore)
+    expect(fetched).toBe(EXIT.ok)
+    for (const plugin of PLUGINS)
+      expect(readFileSync(path.join(bin, `runbooks-credential-${plugin}`), "utf8")).toBe(
+        binary(plugin, "darwin-arm64"),
+      )
+    out = []
+    expect(await run(["check"])).toBe(EXIT.ok)
+  })
+
+  it("writes the rest of a chunk a write took only part of", async () => {
+    const { handle, taken } = shortWrites(3)
+    const chunk = new TextEncoder().encode("ten bytes!")
+    await writeAll(handle, chunk)
+    expect(new TextDecoder().decode(new Uint8Array(taken))).toBe("ten bytes!")
+  })
+
+  it("fails, rather than loop, on a write that takes no bytes", async () => {
+    const { handle } = shortWrites(0)
+    const failed = await writeAll(handle, new Uint8Array([1, 2])).then(
+      () => "wrote",
+      (error: unknown) => (error instanceof Error ? error.message : String(error)),
+    )
+    expect(failed).toBe("a write took no bytes, at 0 of 2")
   })
 })
 
