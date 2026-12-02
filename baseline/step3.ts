@@ -91,6 +91,7 @@ const SIGNS_IN_WITH_FAKE_GIT_TOKENS =
 /** A fixture folder `runbooks test` runs but MCP does not, and why. */
 export const NOT_OVER_MCP: Readonly<Record<string, string>> = {
   "blocks/git-auth/testdata/detect": SIGNS_IN_WITH_FAKE_GIT_TOKENS,
+  "blocks/git-auth/testdata/methods": SIGNS_IN_WITH_FAKE_GIT_TOKENS,
   "blocks/git-auth/testdata/prefixed": SIGNS_IN_WITH_FAKE_GIT_TOKENS,
   "blocks/git-auth/testdata/provider-from-input": SIGNS_IN_WITH_FAKE_GIT_TOKENS,
   "blocks/git-auth/testdata/values": SIGNS_IN_WITH_FAKE_GIT_TOKENS,
@@ -155,7 +156,11 @@ export const NOT_DRIVEN: Readonly<Record<string, NotDriven>> = {
     spec: "git-auth.spec.ts",
     opens: ["detect", "misconfigured", "other-instance", "values"],
     how: "in the app's dev mode, where a person signs the blocks in, and other-instance outside it, at GitHub's stand-in",
-    unopened: { prefixed: NOT_OPENED_YET, "provider-from-input": NOT_OPENED_YET },
+    unopened: {
+      methods: NOT_OPENED_YET,
+      prefixed: NOT_OPENED_YET,
+      "provider-from-input": NOT_OPENED_YET,
+    },
   },
   "git-clone": {
     spec: "git-clone.spec.ts",

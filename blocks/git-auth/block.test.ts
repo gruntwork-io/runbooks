@@ -29,7 +29,10 @@ import {
   oauthClientIdFor,
   TOKEN_FIELD,
 } from "@runbooks/core/domain/gitAuth/request"
+import type { BlockView, EngineClient, SessionId } from "@runbooks/core/protocol"
 import { gitAuth, gitCredential, gitHubAuth, gitLabAuth, instruction, request } from "./block.ts"
+
+type CredentialView = NonNullable<BlockView["credential"]>
 
 // GitAuth's request, outputs, git credential and instruction from its
 // props, and the props the parser refuses, with the two aliases. The block
@@ -160,6 +163,22 @@ describe("GitAuth's request", () => {
     expect(oauthClientIdFor(each, "ghes.example.com")).toBe("Iv1.ghes")
     expect(oauthClientIdFor(each, "acme.ghe.com")).toBe("Iv1.ghec")
     expect(oauthClientIdFor(each, "github.com")).toBeUndefined()
+  })
+
+  it("offers the methods it lists, in its order, opening on its defaultTab, else the first that can start where it starts", () => {
+    const opens = (p: object) => request(props(p)).defaultMethod
+    expect(request(props({ methods: ["pat", "oauth"] }))).toMatchObject({
+      methods: Option.some(["pat", "oauth"]),
+      defaultMethod: Option.some("pat"),
+    })
+    expect(opens({ methods: ["oauth", "pat"], defaultTab: "pat" })).toEqual(Option.some("pat"))
+    // Sign in with GitHub can't start on GitLab, or at an enterprise host with no app.
+    expect(opens({ provider: "gitlab", methods: ["oauth", "pat"] })).toEqual(Option.some("pat"))
+    expect(opens({ host: "ghes.example.com", methods: ["oauth", "pat"] })).toEqual(
+      Option.some("pat"),
+    )
+    // Offered alone, it opens anyway, and its tab says why it can't start.
+    expect(opens({ host: "ghes.example.com", methods: ["oauth"] })).toEqual(Option.some("oauth"))
   })
 
   it("opens Personal Access Token for an enterprise host with no OAuth app, and when the block asks for it", () => {
@@ -696,6 +715,34 @@ describe("GitAuth's props, as the parser reports them", () => {
     ])
   })
 
+  it("refuses methods that list none or name no method, and a defaultTab they leave out, for GitAuth and each alias", () => {
+    const errors = errorsIn(
+      '<GitAuth id="none" title="t" methods={[]} />',
+      '<GitHubAuth id="unknown" title="t" methods={["oauth", "device"]} />',
+      '<GitHubAuth id="tab" title="t" methods={["oauth"]} defaultTab="pat" />',
+      '<GitHubAuth id="fine" title="t" methods={["oauth"]} defaultTab="oauth" />',
+    )
+    expect(
+      errors.map(({ line, prop, message }) => [line, prop, message.replace(/^.*?: /, "")]),
+    ).toEqual([
+      [
+        1,
+        "methods",
+        'it lists no method: list one or more of "oauth" (Sign in with GitHub) or "pat" (Personal Access Token)',
+      ],
+      [
+        3,
+        "methods",
+        'it names "device", which the block has no method for: its methods are "oauth" (Sign in with GitHub) or "pat" (Personal Access Token)',
+      ],
+      [
+        5,
+        "defaultTab",
+        'it is "pat", which methods leaves out: it is "oauth" (Sign in with GitHub), or methods names "pat" too',
+      ],
+    ])
+  })
+
   // Review of #1768, finding 2: each of these filled unchanged, and the
   // block then pinned no provider, hideProviderSelect or not.
   it("refuses, as written, a provider whose {{ }} is not one value alone: a typo, a function, text beside it", () => {
@@ -767,6 +814,39 @@ describe("GitAuth's props, as the parser reports them", () => {
     ])
   })
 
+  it("refuses methods that leave GitLab no method: without pat where the person may choose GitLab, and with oauth on a block locked to it", () => {
+    const errors = errorsIn(
+      '<GitAuth id="choose" title="t" methods={["oauth"]} />',
+      '<GitLabAuth id="lab" title="t" methods={["oauth", "pat"]} />',
+      '<GitAuth id="instance" title="t" instanceUrl="https://{{ .outputs.mint.host }}" methods={["oauth"]} />',
+      '<GitAuth id="github" title="t" hideProviderSelect methods={["oauth"]} />',
+      '<GitHubAuth id="ghes" title="t" host="{{ .outputs.mint.host }}" methods={["oauth"]} />',
+      '<GitLabAuth id="pat" title="t" methods={["pat"]} />',
+      '<GitAuth id="both" title="t" provider="gitlab" methods={["oauth", "pat"]} />',
+      '<Run id="mint" command="make" outputs={["host"]} />',
+    )
+    const PAT = 'which has no method but "pat" (Personal Access Token)'
+    expect(
+      errors.map(({ line, prop, message }) => [line, prop, message.replace(/^.*?: /, "")]),
+    ).toEqual([
+      [
+        1,
+        "methods",
+        `it leaves out "pat", and the person may choose GitLab, ${PAT}: add "pat" to methods, or lock the block to GitHub with hideProviderSelect`,
+      ],
+      [
+        3,
+        "methods",
+        `it names "oauth", and the block signs in to GitLab, ${PAT}: list "pat" alone`,
+      ],
+      [
+        5,
+        "methods",
+        `it names "oauth", and the block signs in to GitLab, ${PAT}: list "pat" alone`,
+      ],
+    ])
+  })
+
   it("locks each alias's provider: an author who sets it gets a configuration error", () => {
     expect(resolveTag(REGISTRY, "GitHubAuth", {})).toMatchObject({ block: gitAuth })
     const errors = errorsIn(
@@ -785,42 +865,17 @@ describe("GitAuth's props, as the parser reports them", () => {
 describe("an agent at GitAuth's host level, through the engine and the git provider", () => {
   it("refuses a host the block does not list, asking no host about the token the person typed", async () => {
     const checks: Array<readonly [GitProvider, string]> = []
-    const services: GitAuthServices = {
-      check: (provider, host) =>
+    const acted = await throughEngine(
+      '<GitAuth id="git" title="Sign in" />',
+      (provider, host) =>
         Effect.andThen(
           Effect.sync(() => checks.push([provider, host])),
           Effect.fail(new CredentialError({ kind: "accessDenied", message: `${host} refused it` })),
         ),
-      deviceFlow: Option.none(),
-      cliToken: () => Effect.succeed(Option.none()),
-      glabMaySend: () => Effect.succeed(false),
-      cliHosts: () => Effect.succeed([]),
-      runbooksGithubToken: false,
-    }
-    const providers = withInProcess(
-      { git: Effect.succeed(makeGitProvider(services)) },
-      testCredentialProviders({}, []),
-    )
-    const acted = await Effect.runPromise(
-      Effect.scoped(
+      ({ person, agent, session, once }) =>
         Effect.gen(function* () {
-          const person = yield* makeInProcessClient("person")
-          const agent = yield* makeInProcessClient("agent")
-          const open = yield* person.OpenSession({ path: RUNBOOK })
-          if (open._tag !== "Opened") throw new Error(open.errors.map((e) => e.message).join())
-          const { session } = open.session
-          yield* person.TrustSession({ session, hash: open.session.trust.hash })
           const block = blockId("git")
-          /** The block's credential state once it is `tag`. */
-          const once = (tag: string) =>
-            Effect.gen(function* () {
-              for (;;) {
-                const { credential } = yield* person.GetBlock({ session, block })
-                if (credential?._tag === tag) return credential
-                yield* person.WaitForBlock({ session, block, timeoutMillis: 50 })
-              }
-            })
-          yield* once("SignedOut")
+          yield* once("git", "SignedOut")
           // The person types the token; the agent chooses where it goes.
           yield* person.ActOnCredential({
             session,
@@ -831,7 +886,7 @@ describe("an agent at GitAuth's host level, through the engine and the git provi
               fields: { [TOKEN_FIELD]: Redacted.make("glpat-fake-pending-token") },
             },
           })
-          yield* once("ChoosingTarget")
+          yield* once("git", "ChoosingTarget")
           const choose = (level: string, id: string) =>
             agent.ActOnCredential({ session, block, action: { _tag: "ChooseTarget", level, id } })
           const provider = yield* choose("provider", "gitlab")
@@ -839,32 +894,6 @@ describe("an agent at GitAuth's host level, through the engine and the git provi
           const after = yield* person.GetBlock({ session, block })
           return { provider, host, after: after.credential }
         }),
-      ).pipe(
-        Effect.provide(
-          serveEngine({
-            registry: REGISTRY,
-            appVersion: "0.31.0",
-            workingFolders: "/work",
-            stateFolders: "/state",
-            processEnvironment: { PATH: "/usr/bin:/bin", HOME: "/home/someone" },
-          }),
-        ),
-        Effect.provide(providers),
-        Effect.provide(testSettingsStore({ agentAccess: true })),
-        Effect.provide(makeTestBoilerplate()),
-        Effect.provide(makeTestGitClient()),
-        Effect.provide(testSessionStore()),
-        Effect.provide(makeTestSpawner()),
-        Effect.provide(
-          Layer.succeed(
-            FileSystem,
-            testFileSystem({ [RUNBOOK]: '<GitAuth id="git" title="Sign in" />' }, [
-              "/rb",
-              "/state",
-            ]),
-          ),
-        ),
-      ),
     )
     expect(acted.provider).toEqual({ _tag: "Accepted" })
     expect(acted.host).toEqual({
@@ -1167,3 +1196,108 @@ describe("GitAuth's provider from a value", () => {
     ])
   })
 })
+
+describe("GitAuth's methods, through the engine and the git provider", () => {
+  it("shows only the tabs it offers, in its order, on GitHub and on a block that lets the person choose GitLab", async () => {
+    const shown = await throughEngine(
+      [
+        '<GitHubAuth id="token" title="A token only" methods={["pat"]} detectCredentials={false} />',
+        '<GitAuth id="both" title="Both, the token first" methods={["pat", "oauth"]} detectCredentials={false} />',
+        '<GitLabAuth id="lab" title="GitLab" methods={["pat"]} detectCredentials={false} />',
+      ].join("\n\n"),
+      () => Effect.fail(new CredentialError({ kind: "accessDenied", message: "no host here" })),
+      ({ once }) =>
+        Effect.gen(function* () {
+          const tabs = (credential: CredentialView) =>
+            credential._tag === "SignedOut"
+              ? {
+                  names: credential.methods.map((method) => method.name),
+                  opens: credential.defaultMethod,
+                }
+              : undefined
+          return {
+            token: tabs(yield* once("token", "SignedOut")),
+            both: tabs(yield* once("both", "SignedOut")),
+            lab: tabs(yield* once("lab", "SignedOut")),
+          }
+        }),
+    )
+    expect(shown).toEqual({
+      token: { names: ["pat"], opens: "pat" },
+      both: { names: ["pat", "oauth"], opens: "pat" },
+      lab: { names: ["pat"], opens: "pat" },
+    })
+  })
+})
+
+/**
+ * A trusted session of `runbook` against the git provider, whose `check`
+ * is `check`, with no device flow, gh or glab: `use` gets the person's
+ * client, an agent's, the session, and a wait for a block's credential
+ * state.
+ */
+const throughEngine = <A>(
+  runbook: string,
+  check: GitAuthServices["check"],
+  use: (s: {
+    readonly person: EngineClient
+    readonly agent: EngineClient
+    readonly session: SessionId
+    readonly once: (block: string, tag: string) => Effect.Effect<CredentialView, unknown>
+  }) => Effect.Effect<A, unknown>,
+): Promise<A> => {
+  const services: GitAuthServices = {
+    check,
+    deviceFlow: Option.none(),
+    cliToken: () => Effect.succeed(Option.none()),
+    glabMaySend: () => Effect.succeed(false),
+    cliHosts: () => Effect.succeed([]),
+    runbooksGithubToken: false,
+  }
+  const providers = withInProcess(
+    { git: Effect.succeed(makeGitProvider(services)) },
+    testCredentialProviders({}, []),
+  )
+  return Effect.runPromise(
+    Effect.scoped(
+      Effect.gen(function* () {
+        const person = yield* makeInProcessClient("person")
+        const agent = yield* makeInProcessClient("agent")
+        const open = yield* person.OpenSession({ path: RUNBOOK })
+        if (open._tag !== "Opened") throw new Error(open.errors.map((e) => e.message).join())
+        const { session } = open.session
+        yield* person.TrustSession({ session, hash: open.session.trust.hash })
+        /** The block's credential state once it is `tag`. */
+        const once = (id: string, tag: string) =>
+          Effect.gen(function* () {
+            const block = blockId(id)
+            for (;;) {
+              const { credential } = yield* person.GetBlock({ session, block })
+              if (credential?._tag === tag) return credential
+              yield* person.WaitForBlock({ session, block, timeoutMillis: 50 })
+            }
+          })
+        return yield* use({ person, agent, session, once })
+      }),
+    ).pipe(
+      Effect.provide(
+        serveEngine({
+          registry: REGISTRY,
+          appVersion: "0.31.0",
+          workingFolders: "/work",
+          stateFolders: "/state",
+          processEnvironment: { PATH: "/usr/bin:/bin", HOME: "/home/someone" },
+        }),
+      ),
+      Effect.provide(providers),
+      Effect.provide(testSettingsStore({ agentAccess: true })),
+      Effect.provide(makeTestBoilerplate()),
+      Effect.provide(makeTestGitClient()),
+      Effect.provide(testSessionStore()),
+      Effect.provide(makeTestSpawner()),
+      Effect.provide(
+        Layer.succeed(FileSystem, testFileSystem({ [RUNBOOK]: runbook }, ["/rb", "/state"])),
+      ),
+    ),
+  )
+}

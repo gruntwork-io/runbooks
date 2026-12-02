@@ -568,6 +568,18 @@ describe("the registry's tables", () => {
     )
   })
 
+  it("lists GitAuth's methods before defaultTab, naming each, and says a block that may sign in to GitLab lists pat", () => {
+    const rows = rowsOf(registry, "GitAuth")
+    const names = rows.map((r) => r.name)
+    expect(names.indexOf("methods")).toBe(names.indexOf("defaultTab") - 1)
+    expect(row(rows, "methods")).toMatchObject({
+      type: "string[]",
+      default: undefined,
+      description:
+        'The sign-in methods the block offers, in the order its tabs show them: "oauth" (Sign in with GitHub) or "pat" (Personal Access Token). Without it, every one its provider has. A block that may sign in to GitLab lists "pat": GitLab has no other.',
+    })
+  })
+
   it("gives GitAuth's defaultTab no one default: the tab it opens on hangs on the provider and the host", () => {
     const tab = row(rowsOf(registry, "GitAuth"), "defaultTab")
     expect(tab).toMatchObject({ default: undefined })

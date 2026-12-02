@@ -5,6 +5,21 @@ settings:
 tests:
   - name: misconfigured
     steps:
+      - block: no_methods
+        expect: config_error
+        error_contains: "it lists no method"
+      - block: unknown_method
+        expect: config_error
+        error_contains: 'it names "device", which the block has no method for'
+      - block: tab_left_out
+        expect: config_error
+        error_contains: 'it is "pat", which methods leaves out'
+      - block: gitlab_left_out
+        expect: config_error
+        error_contains: 'it leaves out "pat", and the person may choose GitLab'
+      - block: oauth_on_gitlab
+        expect: config_error
+        error_contains: 'it names "oauth", and the block signs in to GitLab'
       - block: untitled
         expect: config_error
         error_contains: "<GitAuth> needs the `title` prop."

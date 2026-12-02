@@ -27,7 +27,15 @@
  * - Its sign-in methods: "Sign in with GitHub" (GitHub's device flow, with
  *   the OAuth app `oauthClientId` names for an enterprise host, asking for
  *   `oauthScopes`, `repo` by default) and Personal Access Token. GitLab has
- *   no OAuth sign-in. `defaultTab` names the one it opens on.
+ *   no OAuth sign-in. `methods` lists those it offers, in its order, and
+ *   none offers both. `defaultTab` names the one it opens on, which
+ *   `methods` must list (`methodsIssues`).
+ * - GitLab signs in with a Personal Access Token only (`gitLabIssues`): a
+ *   block that may sign in to GitLab, locked to it or letting the person
+ *   choose it, must list `pat`, and one locked to GitLab lists nothing
+ *   else. The provider never reads a value (`provider` and
+ *   `hideProviderSelect` take none, and a host that reads one pins the
+ *   provider written), so the rule holds as written.
  * - `detectCredentials` lists where to look for a login first: the
  *   environment (`"env"`, or under a prefix), the provider's CLI (`"cli"`:
  *   gh or glab), and a block's outputs (`{ block }`, at most one), which
@@ -53,7 +61,12 @@ import {
 } from "@runbooks/blocks-core/contract"
 import { cutText } from "@runbooks/core/cut-text"
 import { pastedCode } from "@runbooks/core/credential/hints"
-import { methodTab } from "@runbooks/core/credential/methodTab"
+import {
+  methodList,
+  methodsIssues,
+  methodTab,
+  requestMethods,
+} from "@runbooks/core/credential/methodTab"
 import { INVISIBLE_CHARACTER } from "@runbooks/core/document/invisible"
 import { parseValueTemplate } from "@runbooks/core/document/valueTemplate"
 import { isTemplateString } from "@runbooks/core/domain/boilerplate/templateString"
@@ -104,11 +117,11 @@ const Prefix = Schema.String.check(
   }),
 )
 
-/** The method the block opens on (`methodTab`). */
-const MethodTab = methodTab({
+/** Each method's tab, by its id. */
+const LABELS = {
   [METHODS.oauth]: "Sign in with GitHub",
   [METHODS.pat]: "Personal Access Token",
-})
+}
 
 /** Where to look for a login. */
 const Source = Schema.Union([
@@ -411,8 +424,14 @@ const GitAuthProps = Schema.Struct({
       default: DEFAULT_SOURCES,
     }),
   ),
+  methods: Schema.optionalKey(
+    methodList(LABELS).annotate({
+      description:
+        'The sign-in methods the block offers, in the order its tabs show them: "oauth" (Sign in with GitHub) or "pat" (Personal Access Token). Without it, every one its provider has. A block that may sign in to GitLab lists "pat": GitLab has no other.',
+    }),
+  ),
   defaultTab: Schema.optionalKey(
-    MethodTab.annotate({
+    methodTab(LABELS).annotate({
       description:
         'The tab the block opens on: "oauth" (Sign in with GitHub) or "pat" (Personal Access Token). Without it, Sign in with GitHub when the block starts on GitHub and has an app for its host (`github.com`, or an enterprise `host` with an `oauthClientId`), and Personal Access Token otherwise, as for GitLab or an `instanceUrl`.',
     }),
@@ -462,6 +481,8 @@ const GitAuthProps = Schema.Struct({
         ? hostIssues(start, host)
         : []),
       ...plainHttpIssues(p),
+      ...methodsIssues(p, LABELS),
+      ...gitLabIssues(p),
       ...clientHosts.flatMap((name) =>
         tryNormalizeGitHubHost(name) === undefined
           ? [
@@ -485,13 +506,58 @@ const sourceOf = (source: typeof Source.Type): DetectSource => {
 }
 
 /** The providers the block offers, the one it starts on first: both, as written, while `provider` reads a value. */
-const providersOf = (p: GitAuthProps): ReadonlyArray<GitProvider> => {
+const providersOf = (p: Written): ReadonlyArray<GitProvider> => {
   const pinned = pinnedProvider(p)
   if (pinned !== undefined) return [pinned]
   const start = startOf(p)
   return start === undefined
     ? GIT_PROVIDERS
     : [start, ...GIT_PROVIDERS.filter((provider) => provider !== start)]
+}
+
+/**
+ * Where `methods` leaves GitLab, a provider the block offers, no method:
+ * GitLab signs in with a Personal Access Token only, so a block locked to
+ * it lists `pat` alone, and one the person may switch to GitLab lists
+ * `pat` too.
+ */
+const gitLabIssues = (
+  p: Written & { readonly methods?: ReadonlyArray<string> },
+): ReadonlyArray<{ readonly path: ReadonlyArray<string>; readonly issue: string }> => {
+  const listed = p.methods
+  if (listed === undefined || listed.length === 0 || !providersOf(p).includes("gitlab")) return []
+  const PAT = `"${METHODS.pat}" (${LABELS[METHODS.pat]})`
+  if (pinnedProvider(p) === "gitlab")
+    return listed.every((method) => method === METHODS.pat)
+      ? []
+      : [
+          {
+            path: ["methods"],
+            issue: `it names "${METHODS.oauth}", and the block signs in to GitLab, which has no method but ${PAT}: list "${METHODS.pat}" alone`,
+          },
+        ]
+  return listed.includes(METHODS.pat)
+    ? []
+    : [
+        {
+          path: ["methods"],
+          issue: `it leaves out "${METHODS.pat}", and the person may choose GitLab, which has no method but ${PAT}: add "${METHODS.pat}" to methods, or lock the block to GitHub with hideProviderSelect`,
+        },
+      ]
+}
+
+/**
+ * The method the block opens on: `defaultTab`, else the first it offers,
+ * that can start where the block starts. Sign in with GitHub can start
+ * only on GitHub with an app for its host (`offersOAuth`); a block that
+ * offers it alone opens on it, which then says why it can't start.
+ */
+const openingMethod = (p: GitAuthProps): string => {
+  const offered = p.methods ?? [METHODS.oauth, METHODS.pat]
+  const starts = (method: string) =>
+    method !== METHODS.oauth || (offersOAuth(p) && startOf(p) === "github")
+  const tab = p.defaultTab !== undefined && offered.includes(p.defaultTab) ? [p.defaultTab] : []
+  return [...tab, ...offered].find(starts) ?? offered[0] ?? METHODS.pat
 }
 
 /**
@@ -560,12 +626,8 @@ export const request = (p: GitAuthProps): CredentialRequest => {
       ...(scopesOf(p).length === 0 ? {} : { [SETTINGS.oauthScopes]: scopesOf(p).join(" ") }),
       ...clientIdSettings(p),
     },
-    methods: Option.none(),
-    defaultMethod: Option.some(
-      offersOAuth(p) && startOf(p) === "github" && p.defaultTab !== METHODS.pat
-        ? METHODS.oauth
-        : METHODS.pat,
-    ),
+    methods: requestMethods(p.methods),
+    defaultMethod: Option.some(openingMethod(p)),
     methodDefaults: {},
   }
 }
