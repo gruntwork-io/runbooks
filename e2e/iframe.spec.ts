@@ -9,8 +9,8 @@
  * the frame makes for the runbook's session, in the local partition.
  *
  * The old app's checks, from electron/e2e/iframe.spec.ts: the gate before
- * the page loads, the location in the title bar, Reload once loaded, and
- * Open in browser. Its checks of a loaded page (focus, new windows,
+ * the page loads, the location in the title bar with a long host's end in
+ * view, Reload once loaded, and Open in browser. Its checks of a loaded page (focus, new windows,
  * dialogs, navigation) are embeds.spec.ts's. Those of
  * electron/e2e/iframe-messaging.spec.ts are the picker's: the page gets
  * the Inputs values, and again once they change; what it sets becomes the
@@ -54,6 +54,9 @@ async function recordBrowserOpens(app: ElectronApplication): Promise<() => Promi
 }
 
 const GATE = "This page runs its own scripts. Load it only if you trust this runbook."
+
+/** A site whose host starts like AWS's and ends with the site it really is, too long for a title bar. */
+const SPOOF = `https://console.aws.amazon.com.signin-verify-session-${"0".repeat(40)}.evil.example/`
 
 test.describe("Iframe in the window", () => {
   test("pages: each frame names its page and where it comes from, with no frame around it, and loads nothing until asked", async ({
@@ -194,6 +197,39 @@ test.describe("Iframe in the window", () => {
     await expect.poll(opened).toEqual(["https://runbooks.gruntwork.io/authoring/blocks/command/"])
     expect(page.url()).toBe(before)
     expect(app.windows()).toHaveLength(1)
+  })
+
+  test("a long host loses its start in the title bar, so its end, which names the site, stays in view", async ({
+    launch,
+  }, testInfo) => {
+    const runbook = testInfo.outputPath("long-host")
+    fs.mkdirSync(runbook, { recursive: true })
+    fs.writeFileSync(
+      path.join(runbook, "runbook.mdx"),
+      `# A long host\n\n<Iframe id="spoof" src="${SPOOF}" title="AWS sign-in" />\n`,
+    )
+    const { page } = await launch({ args: [runbook] })
+    await expectCleanRunbook(page)
+    const location = blockOf(page, "spoof").getByTestId("iframe-location")
+    await expect(location).toHaveText(new URL(SPOOF).host)
+    // Whether the host's first and last characters are inside the location's box.
+    const inView = await location.evaluate((element) => {
+      const text = element.querySelector("bdi")?.firstChild
+      if (!(text instanceof Text)) throw new Error("the location shows no text")
+      const box = element.getBoundingClientRect()
+      const charBox = (at: number) => {
+        const range = document.createRange()
+        range.setStart(text, at)
+        range.setEnd(text, at + 1)
+        return range.getBoundingClientRect()
+      }
+      return {
+        first: charBox(0).left >= box.left,
+        last: charBox(text.length - 1).right <= box.right + 0.5,
+      }
+    })
+    // Cut from the start: …signin-verify-session-000….evil.example
+    expect(inView).toEqual({ first: false, last: true })
   })
 
   test("picker: the page gets the values, a secret redacted, and sets the outputs, which come once it set each; a frame inside it sets none, and Reload withdraws them", async ({
