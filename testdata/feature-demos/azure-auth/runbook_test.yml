@@ -29,10 +29,22 @@ tests:
       - block: check-azure-env
         expect: blocked
 
+  # AzureAuth's plugin signs the fake service principal in through the az
+  # stand-in in test-stubs/bin, which records each call in the sign-in's
+  # AZURE_CONFIG_DIR; show-account's own az call copies the record to
+  # generated/. Every proxy variable is a dead proxy, so an az that isn't
+  # the stand-in fails without leaving the machine.
   - name: service-principal-wiring
     description: A service principal under the RUNBOOKS_TEST_ prefix reaches
       the azureAuthId Check under the names azurerm and the Azure SDKs read.
     env:
+      PATH: ${RUNBOOKS_TEST_DIR}/test-stubs/bin:/usr/bin:/bin
+      HTTPS_PROXY: http://127.0.0.1:9
+      HTTP_PROXY: http://127.0.0.1:9
+      https_proxy: http://127.0.0.1:9
+      http_proxy: http://127.0.0.1:9
+      NO_PROXY: ""
+      no_proxy: ""
       ARM_CLIENT_ID: ""
       AZURE_CLIENT_ID: ""
       AZURE_CONFIG_DIR: ""
@@ -44,5 +56,40 @@ tests:
       - block: azure-auth
         env_prefix: RUNBOOKS_TEST_
         expect: success
+        assertions:
+          - type: output_equals
+            block: azure-auth
+            output: ARM_CLIENT_ID
+            value: 00000000-0000-0000-0000-000000000001
+          - type: output_equals
+            block: azure-auth
+            output: ARM_TENANT_ID
+            value: 00000000-0000-0000-0000-000000000002
+          - type: output_equals
+            block: azure-auth
+            output: ARM_SUBSCRIPTION_ID
+            value: 00000000-0000-0000-0000-000000000003
+          - type: output_equals
+            block: azure-auth
+            output: AZURE_AUTH_TYPE
+            value: service_principal
+      # The plugin's six calls, then show-account's: the client id and
+      # tenant as arguments, the secret on standard input, never as one.
+      - block: show-account
+        expect: success
+        assertions:
+          - type: file_equals
+            path: .stub-calls/az.log
+            value: "az login --service-principal --username 00000000-0000-0000-0000-000000000001 --tenant 00000000-0000-0000-0000-000000000002 --allow-no-subscriptions -o none --password=@- --only-show-errors\n\
+              az login: the secret came on standard input\n\
+              az account get-access-token -o json --only-show-errors\n\
+              az account list --all -o json --only-show-errors\n\
+              az rest --method get --url https://management.azure.com/tenants?api-version=2022-12-01 -o json --only-show-errors\n\
+              az account get-access-token --tenant 00000000-0000-0000-0000-000000000002 -o json --only-show-errors\n\
+              az account set --subscription 00000000-0000-0000-0000-000000000003 -o none --only-show-errors\n\
+              az account show --only-show-errors -o table\n"
+          - type: file_not_contains
+            path: .stub-calls/az.log
+            contains: not-a-real-secret
       - block: check-azure-env
         expect: success
