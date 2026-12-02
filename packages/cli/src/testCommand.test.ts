@@ -1364,6 +1364,54 @@ tests:
       ])
       expect(code).toBe(0)
     })
+
+    // An external block, which declares push, waits for the sign-in: a test
+    // never runs it, but can check that it waits.
+    const PUSH = `${CLOUD}\n\n<Push id="publish" envFrom={["cloud"]} say={["pushing"]} />`
+    const blockedPush = (env: string) =>
+      [
+        "version: 1",
+        "tests:",
+        "  - name: waits",
+        ...(env === "" ? [] : ["    env:", `      ${env}`]),
+        "    steps:",
+        "      - block: cloud",
+        `        expect: ${env === "" ? "skip" : "success"}`,
+        "      - block: publish",
+        "        expect: blocked",
+      ].join("\n")
+    const runPush = () =>
+      runCliForTest(["test", "rb", "--output", "json"], {
+        registry: { ...REGISTRY, Push: { ...script, name: "Push", effects: ["process", "push"] } },
+        cwd: folder.path,
+        credentialProviders: fakeCredentialProviders({ cloud }),
+      })
+
+    it("that finds no login leaves an external block that reads it blocked, which a step can expect, and never runs it", async () => {
+      runbook(PUSH, blockedPush(""))
+      const { code, stdout } = await runPush()
+      const [test] = decodeReport(JSON.parse(stdout)).runbooks[0]!.tests
+      expect(
+        test!.steps.map((step) => [step.block, step.actual, step.passed, step.message]),
+      ).toEqual([
+        ["cloud", "skip", true, "No login was found to sign in with."],
+        ["publish", "blocked", true, "Waiting for cloud"],
+      ])
+      expect(code).toBe(0)
+      expect(seen.runs).toBe(0)
+    })
+
+    it("that signs in fails an external block's step that expects blocked, and doesn't run it either", async () => {
+      runbook(PUSH, blockedPush("CLOUD_TOKEN: fake-key-0001"))
+      const { code, stdout } = await runPush()
+      const [test] = decodeReport(JSON.parse(stdout)).runbooks[0]!.tests
+      expect(test!.steps.map((step) => [step.block, step.actual, step.passed])).toEqual([
+        ["cloud", "success", true],
+        ["publish", "idle", false],
+      ])
+      expect(code).toBe(1)
+      expect(seen.runs).toBe(0)
+    })
   })
 
   it("doesn't run a block that isn't a sign-in block for a skip step", async () => {

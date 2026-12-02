@@ -152,8 +152,8 @@ describe("a block's kind", () => {
     })
   })
 
-  it("lets an external block only skip", () => {
-    expect(KIND_RULES.external).toEqual({ expects: ["skip"], keys: [] })
+  it("lets an external block only skip, or be blocked: a test never runs it", () => {
+    expect(KIND_RULES.external).toEqual({ expects: ["skip", "blocked"], keys: [] })
   })
 })
 
@@ -208,13 +208,14 @@ describe("runbook_test.yml", () => {
     expect(message).toContain("tests[0].assertions[0].contain: there is no key contain here.")
   })
 
-  it("lets an external block's step only skip, and say so", () => {
+  it("lets an external block's step only skip or expect it blocked, and say so", () => {
     expect(decode(withSteps("- block: publish\n  expect: skip")).message).toBeUndefined()
+    expect(decode(withSteps("- block: publish\n  expect: blocked")).message).toBeUndefined()
     expect(decode(withSteps("- block: publish\n  expect: success")).message).toBe(
-      'runbook_test.yml:6:9: tests[0].steps[0].expect: <Publish> "publish" declares push, so a test only skips it: say expect: skip',
+      'runbook_test.yml:6:9: tests[0].steps[0].expect: <Publish> "publish" declares push, so a test never runs it: say expect: skip, or expect: blocked',
     )
     expect(decode(withSteps("- block: apply")).message).toBe(
-      'runbook_test.yml:5:9: tests[0].steps[0]: <Apply> "apply" uses the plugin tofu to update, so a test only skips it: say expect: skip',
+      'runbook_test.yml:5:9: tests[0].steps[0]: <Apply> "apply" uses the plugin tofu to update, so a test never runs it: say expect: skip, or expect: blocked',
     )
   })
 
