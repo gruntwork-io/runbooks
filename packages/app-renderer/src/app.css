@@ -461,6 +461,15 @@
   .block a.block-link {
     @apply cursor-pointer text-warning-foreground underline underline-offset-2;
   }
+  /* A frame a link to its block focuses (blockLink.tsx): the theme's ring, for the keyboard's move alone. */
+  .block:focus,
+  .block-bare:focus {
+    outline: none;
+  }
+  .block:focus-visible,
+  .block-bare:focus-visible {
+    @apply ring-2 ring-ring;
+  }
   .block .block-blockers code:not(.block-link) {
     @apply rounded bg-warning-muted px-1 text-xs;
   }

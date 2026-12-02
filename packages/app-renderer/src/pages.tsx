@@ -22,7 +22,8 @@
  *   and brings its start into view when it is above.
  * - A link to a block's frame (`BlockLink`) or to a fragment in a hidden
  *   page, and an agent's request for approval of a block in one, show that
- *   page, then scroll to what they name. A request the window has not seen
+ *   page, then scroll to what they name; a link to a block's frame focuses
+ *   it too, as it does on the page shown. A request the window has not seen
  *   is new, one it finds as it reads the session too.
  *
  * They look as today's chapter bar and pager do (ChapterNav.tsx), drawn
@@ -51,7 +52,7 @@ import {
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from "@runbooks/ui/dropdown-menu"
-import { frameId, type Pages } from "./blockLink.tsx"
+import { focusFrame, frameId, type Pages } from "./blockLink.tsx"
 import { FIND_IGNORE } from "./find/matches.ts"
 import { useBlockViews, useInstructionMode, useShownViews } from "./following.ts"
 import { framedBlocksIn } from "./markdown.tsx"
@@ -125,8 +126,13 @@ const capitalized = (noun: string): string => noun.charAt(0).toUpperCase() + nou
 type Move =
   /** By the bar, Contents or a link: focus goes to the page. */
   | { readonly _tag: "Page" }
-  /** To show what `id` names: it is scrolled into view, and focus stays. */
-  | { readonly _tag: "Target"; readonly id: string; readonly position: ScrollLogicalPosition }
+  /** To show what `id` names: it is scrolled into view, and focused when `focus` is true, else focus stays. */
+  | {
+      readonly _tag: "Target"
+      readonly id: string
+      readonly position: ScrollLogicalPosition
+      readonly focus: boolean
+    }
 
 interface At {
   /** The page shown, as many pages as the runbook had when it was chosen. */
@@ -138,12 +144,17 @@ interface At {
  * Shows the hidden page that holds the element `id` names, if one does
  * (`Pages.show`): `at` takes the page shown.
  */
-function showIn(at: (next: At) => void, id: string, position: ScrollLogicalPosition): boolean {
+function showIn(
+  at: (next: At) => void,
+  id: string,
+  position: ScrollLogicalPosition,
+  focus: boolean,
+): boolean {
   const holder = globalThis.document.getElementById(id)?.closest("[data-runbook-page]")
   if (holder == null || !holder.hasAttribute("hidden")) return false
   at({
     page: Number(holder.getAttribute("data-runbook-page")),
-    move: { _tag: "Target", id, position },
+    move: { _tag: "Target", id, position, focus },
   })
   return true
 }
@@ -162,7 +173,7 @@ export function usePages(document: Pick<DocumentView, "tree" | "blocks">) {
   const instructionMode = useInstructionMode()
   const [at, setAt] = useState<At>({ page: 0 })
   const [linked] = useState<Pages>(() => ({
-    show: (id, position) => showIn(setAt, id, position),
+    show: (id, position, focus) => showIn(setAt, id, position, focus),
   }))
   const [asked, setAsked] = useState<ReadonlySet<string>>(new Set())
   const paged = pages.length > 1
@@ -186,7 +197,10 @@ export function usePages(document: Pick<DocumentView, "tree" | "blocks">) {
     const last = fresh.at(-1)
     const page = last === undefined ? -1 : pages.findIndex((each) => each.ids.has(last.block))
     if (paged && last !== undefined && page !== -1 && page !== current)
-      setAt({ page, move: { _tag: "Target", id: frameId(last.block), position: "center" } })
+      setAt({
+        page,
+        move: { _tag: "Target", id: frameId(last.block), position: "center", focus: false },
+      })
   }
 
   const shownRef = useRef<HTMLDivElement>(null)
@@ -195,9 +209,9 @@ export function usePages(document: Pick<DocumentView, "tree" | "blocks">) {
     const section = shownRef.current
     if (move === undefined || section === null) return
     if (move._tag === "Target") {
-      section.ownerDocument
-        .getElementById(move.id)
-        ?.scrollIntoView({ behavior: "smooth", block: move.position })
+      const target = section.ownerDocument.getElementById(move.id)
+      target?.scrollIntoView({ behavior: "smooth", block: move.position })
+      if (move.focus && target !== null) focusFrame(target)
       return
     }
     const scroller = scrollParent(section)
@@ -246,7 +260,7 @@ export function usePages(document: Pick<DocumentView, "tree" | "blocks">) {
     } catch {
       return
     }
-    if (linked.show(id, "start")) event.preventDefault()
+    if (linked.show(id, "start", false)) event.preventDefault()
   }
 
   const shown = pages[current]
