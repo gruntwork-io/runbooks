@@ -182,7 +182,7 @@ describe("a template's render, in a worker thread of its own", () => {
   // The whole text stays in the worker: only what a preview keeps crosses to this thread.
   it("posts back at most the characters asked for, with the whole text's length", async () => {
     const worker = new threads.Worker(WORKER, {
-      workerData: { folder: VENDORED, whenMissing: FETCH },
+      workerData: { folder: VENDORED, whenMissing: FETCH, maxMemoryBytes: 1024 * 1024 * 1024 },
     })
     try {
       const next = () =>
@@ -302,6 +302,15 @@ describe("a template's render, in a worker thread of its own", () => {
     expect(workers.at(-1)?.ended).toBe(true)
     expect(await shared.runPromise(renderWith("{{ .a }}", { a: "next" }))).toBe("next")
     expect(workers.length).toBe(before + 1)
+  }, 20_000)
+
+  it("stops a render that would grow the WASM's memory past a worker's 1 GiB, as Go does out of memory", async () => {
+    // 1.5 GB of text: under the 4 GiB a WASM module may take, past a worker's bound.
+    const failed = await shared.runPromise(
+      Effect.flip(renderWith('{{ len (repeat 1500000000 "x") }}')),
+    )
+    expect(failed.message).toContain("as Go does when it runs out of memory")
+    expect(await shared.runPromise(renderWith("{{ .a }}", { a: "next" }))).toBe("next")
   }, 20_000)
 
   // A worker that answers a render as one that stopped did before this

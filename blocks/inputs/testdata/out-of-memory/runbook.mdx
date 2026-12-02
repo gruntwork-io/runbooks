@@ -1,0 +1,21 @@
+# Inputs, a default that runs Go out of memory
+
+`huge`'s default asks for half a billion numbers, more than the boilerplate WASM's memory may hold, so its render stops Go's program, and the default stays as written. As it stops, Go's runtime writes why: none of it may reach stdout, where `runbooks mcp` speaks JSON-RPC (`packages/cli/src/mcp.test.ts`).
+
+<Inputs id="config">
+```yaml
+variables:
+  - name: huge
+    type: string
+    default: '{{ range until 500000000 }}{{ end }}done'
+```
+</Inputs>
+
+`use` checks the default reached it as written.
+
+<Command
+  id="use"
+  inputsId="config"
+  env={{ HUGE: "{{ .inputs.huge }}" }}
+  command={`case "$HUGE" in *"range until 500000000"*done) ;; *) exit 1 ;; esac`}
+/>

@@ -48,6 +48,12 @@ const refusingProxy = async () => {
   return { url: `http://127.0.0.1:${port}`, requests, close: () => server.close() }
 }
 
+/** Inputs' testdata whose default runs the boilerplate WASM out of memory as it renders. */
+const OUT_OF_MEMORY_FIXTURE = path.resolve(
+  import.meta.dirname,
+  "../../../blocks/inputs/testdata/out-of-memory",
+)
+
 /** GitAuth's testdata whose `github` looks only in the APP_ variables, so no CLI runs. */
 const GIT_FIXTURE = path.resolve(import.meta.dirname, "../../../blocks/git-auth/testdata/prefixed")
 
@@ -217,6 +223,60 @@ describe("runbooks mcp, headless", () => {
     expect(all).toContain('"greeting"')
     for (const secret of [SECRET_DEFAULT, SECRET_FIELD, SECRET_KEY])
       expect(all).not.toContain(secret)
+  }, 60_000)
+
+  it("writes only JSON-RPC to stdout while a default's render runs the WASM out of memory", async () => {
+    cpSync(OUT_OF_MEMORY_FIXTURE, path.join(folder.path, "huge"), { recursive: true })
+    const child = spawn(process.execPath, [MAIN, "mcp", "huge"], { env: ENV(), cwd: folder.path })
+    const exited = new Promise<number | null>((resolve) => {
+      child.on("exit", (code) => resolve(code))
+    })
+    const parsed = (line: string): { readonly id?: number; readonly jsonrpc?: string } => {
+      try {
+        return JSON.parse(line)
+      } catch {
+        return {}
+      }
+    }
+    let stdout = ""
+    const answers = new Map<number, (answer: any) => void>()
+    child.stdout.on("data", (chunk: Buffer) => {
+      stdout += chunk.toString()
+      for (const line of stdout.split("\n")) {
+        const { id } = parsed(line)
+        if (id !== undefined) answers.get(id)?.(parsed(line))
+      }
+    })
+    const say = (message: object) =>
+      child.stdin.write(`${JSON.stringify({ jsonrpc: "2.0", ...message })}\n`)
+    const ask = (id: number, method: string, params: object) =>
+      new Promise<any>((resolve) => {
+        answers.set(id, resolve)
+        say({ id, method, params })
+      })
+    const call = async (id: number, name: string, args: object) =>
+      (await ask(id, "tools/call", { name, arguments: args })).result.structuredContent.result
+
+    await ask(1, "initialize", {
+      protocolVersion: "2025-11-25",
+      capabilities: {},
+      clientInfo: { name: "test", version: "0" },
+    })
+    say({ method: "notifications/initialized" })
+    const [{ session }] = await call(2, "list_sessions", {})
+    // A run waits for the renders its form's values wait on: by its answer, Go has stopped.
+    expect((await call(3, "run_block", { session, block: "config" }))._tag).toBe("Refused")
+    const { fields } = await call(4, "get_block", { session, block: "config" })
+    child.stdin.end()
+    expect(await exited).toBe(EXIT.success)
+
+    expect(fields[0].value).toEqual({
+      _tag: "Shown",
+      value: "{{ range until 500000000 }}{{ end }}done",
+    })
+    const lines = stdout.split("\n").filter((line) => line !== "")
+    expect(lines.filter((line) => parsed(line).jsonrpc !== "2.0")).toEqual([])
+    expect(lines.length).toBe(4)
   }, 60_000)
 
   it("stops serving at the first SIGTERM, with 0", async () => {
