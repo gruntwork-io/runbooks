@@ -1,5 +1,5 @@
 /**
- * The twenty-five behaviour changes the rulings make (nine on 2026-11-23,
+ * The twenty-six behaviour changes the rulings make (nine on 2026-11-23,
  * open decision 9's, the refused `<style>` of 2026-11-26, watch mode's
  * `--disable-live-file-reload` of 2026-11-27, decision 12's MCP tools,
  * ruling 4's agent run of an unsubmitted form's reader, the form
@@ -8,9 +8,9 @@
  * title of 2026-11-29, Template's Generate and GitClone's local checkout, which the ruling of 2026-11-29 that
  * every listed behaviour change stays keeps, and glab's ca_cert harvest,
  * the gh and glab degraded sign-in and the recent hosts, which the ruling
- * of 2026-12-01 drops, and the local pages' storage per session,
- * GitClone's folder already there and the plain-http GitLab instance's
- * opt-in, all of 2026-12-02), applied to the
+ * of 2026-12-01 drops, the local pages' storage per session, GitClone's
+ * folder already there and the plain-http GitLab instance's opt-in, all
+ * of 2026-12-02, and the command preview of 2026-11-30), applied to the
  * baseline fixtures, and the kitchen-sink runbook, that rely on the old
  * behaviour. Each patch in `behaviour-changes/` rewrites one of them.
  * Today's app still runs the originals, so the patches stay out of the
@@ -53,6 +53,7 @@ export type BehaviourChange =
   | "pageStoragePerSession"
   | "existingFolder"
   | "plainHttpGitLab"
+  | "commandPreview"
 
 interface Change {
   readonly before: string
@@ -299,6 +300,23 @@ export const CHANGES: Record<BehaviourChange, Change> = {
       "An http:// instanceUrl or GitLab host is a configuration error unless the block sets allowPlainHttp, which is itself one on a block that pins no GitLab instance. A detection source's GitLab host over http:// gives no token, but a block's outputs at the instance the block pins",
     unpinned:
       "No baseline fixture, kitchen-sink runbook, testdata runbook or old e2e spec names a GitLab instance over http://, in a prop or in GITLAB_HOST. The new behaviour is tested by blocks/git-auth/block.test.ts, packages/core/src/domain/gitAuth/provider.test.ts, blocks/git-auth/testdata/misconfigured and detect, and e2e/git-auth.spec.ts's sign-in test",
+  },
+  /**
+   * Ruled 2026-11-30 by the human, asked whether the rebuild shows a
+   * script task's next run before Run: "add the command preview". A run
+   * sends the version of the next run its frame drew (contract decision
+   * #2, `RunBlock.nextRunVersion`), and the engine refuses one renewed
+   * since (`NextRunChanged`). Today's ScriptBlock.tsx ran with the values
+   * at the click, and its EnvVars.tsx printed each value, a sensitive one
+   * too.
+   */
+  commandPreview: {
+    before:
+      "Run runs with the values at the click, whatever the block showed; the env list prints a sensitive value in clear",
+    after:
+      "Run runs the run the block drew, or doesn't run and shows it again; a sensitive value shows by its name only",
+    unpinned:
+      "No baseline fixture or old e2e spec clicks Run across a change to what the block reads, or reads a sensitive value from an env list: kitchen-sink.spec.ts checks only that its sensitive field is a password input. nextRun.test.tsx and approvalRequest.test.tsx test the new behaviour, and e2e/command.spec.ts's command preview test drives it.",
   },
 }
 
