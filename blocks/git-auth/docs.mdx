@@ -68,7 +68,7 @@ Once the user picks a method, the block asks which provider, unless it is locked
 
 {/* End of the props table. */}
 
-More on [sign-in methods](#sign-in-methods) (`defaultTab`), [hosts](#hosts) (`host`, `instanceUrl`), [your own OAuth app](#your-own-oauth-app) (`oauthClientId`), [credential detection](#credential-detection) (`detectCredentials`) and [values in the props](#values-in-the-props) (`inputsId`).
+More on [sign-in methods](#sign-in-methods) (`defaultTab`), [hosts](#hosts) (`host`, `instanceUrl`, `allowPlainHttp`), [your own OAuth app](#your-own-oauth-app) (`oauthClientId`), [credential detection](#credential-detection) (`detectCredentials`) and [values in the props](#values-in-the-props) (`inputsId`).
 
 A blank text prop sets nothing, as if it weren't there.
 
@@ -179,7 +179,7 @@ Of two variables for the same host, the block takes the first one set, in the or
 
 A prefixed source reads the prefixed names, such as `CI_GITHUB_TOKEN` bound by `CI_GH_HOST`, and `CI_GITLAB_TOKEN` bound by `CI_GITLAB_HOST`.
 
-glab's token for a host goes only to that host, and over plain `http://` only when glab's own configuration reaches it over http (its `api_protocol`). A block with `instanceUrl="http://gitlab.com"` finds no glab login.
+glab's token for a host goes only to that host, and over plain `http://` only when glab's own configuration reaches it over http (its `api_protocol`). A block with `instanceUrl="http://gitlab.com"` and `allowPlainHttp` finds no glab login, and without `allowPlainHttp` it is a configuration error.
 
 ### Your own OAuth app
 
@@ -323,7 +323,7 @@ A test step's `env_prefix` has the block look in the environment under that pref
 - The token reaches only the runs of blocks that name the block in `envFrom`, not every later block, and the block publishes identity only, without `__AUTHENTICATED`. See [Giving blocks the token](#giving-blocks-the-token).
 - Another sign-in block is no longer a detection source. See [Moving from a GitAuth source](#moving-from-a-gitauth-source).
 - The provider and the host are chosen after the method, from a list, in place of a provider dropdown above the tabs and a host picker. The list holds the public host, the environment's and gh's or glab's hosts, and **Other instance…**, where the user types another. It has no editable *GitLab Instance URL* field, and it doesn't remember hosts used before: a host typed once is typed again the next time, unless the block pins it with `host` or `instanceUrl`.
-- **Other instance…** refuses a GitLab instance typed with `http://`, which the *GitLab Instance URL* field took: pin it with `instanceUrl`. A GitHub host can now be typed: **Other instance…** was GitLab's only.
+- **Other instance…** refuses a GitLab instance typed with `http://`, which the *GitLab Instance URL* field took: pin it with `instanceUrl` and set `allowPlainHttp`. A GitHub host can now be typed: **Other instance…** was GitLab's only.
 - A signed-in block no longer switches provider in place: **Sign out** and sign in to the other.
 - A request to GitHub or GitLab follows a redirect only within its own `https://` origin, at most 5 times, and a request to an `http://` instance follows none, so a token goes nowhere else. A `host` or `instanceUrl` that redirected to another host, or from `http://` to `https://`, now fails naming both: set the host it redirects to.
 - A GitLab `host` or `instanceUrl` that isn't one is a configuration error. It was `gitlab.com`, with no error.

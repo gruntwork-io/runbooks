@@ -1147,7 +1147,7 @@ describe("a host typed at the host level", () => {
     const { provider, seen } = await open()
     const pasted = "glpat-SECRET0000000000 oops"
     const OVER_HTTP =
-      "Runbooks sends a typed host's token only over https://. The runbook's author can set an http:// instance in the runbook."
+      "Runbooks sends a typed host's token only over https://. The runbook's author can pin an http:// instance with instanceUrl and allowPlainHttp."
     const refusals = [
       await typed(provider, "github", pasted),
       await typed(provider, "gitlab", "ftp://gitlab.acme.dev"),
@@ -1177,7 +1177,12 @@ describe("a host typed at the host level", () => {
     ])
     expect(JSON.stringify(refusals)).not.toContain("SECRET")
     expect(JSON.stringify(refusals).toLowerCase()).not.toContain("gitlab.internal")
-    expect(JSON.stringify(refusals)).not.toContain("instanceUrl")
+    // Review of #1712: the http:// refusal names the two props an author
+    // sets to reach such an instance, and no other refusal names a prop.
+    expect(refusals.filter((r) => JSON.stringify(r).includes("instanceUrl"))).toEqual([
+      ["invalidParams", OVER_HTTP],
+      ["invalidParams", OVER_HTTP],
+    ])
     expect(seen.checks).toEqual([])
   })
 

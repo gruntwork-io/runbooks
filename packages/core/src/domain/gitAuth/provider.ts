@@ -373,7 +373,7 @@ const typedHostOf = (
   if (host.startsWith("http://"))
     return {
       refused:
-        "Runbooks sends a typed host's token only over https://. The runbook's author can set an http:// instance in the runbook.",
+        "Runbooks sends a typed host's token only over https://. The runbook's author can pin an http:// instance with instanceUrl and allowPlainHttp.",
     }
   return { host }
 }
@@ -899,10 +899,10 @@ export const makeGitProvider =
        * and refused as a `host` pin is, and as `typedHostOf` says: a
        * token the person types goes to a host they typed only over https.
        * An author reaches an http:// GitLab instance by pinning it with
-       * `instanceUrl`. A GitHub host is always reached over https. The host
-       * is checked here and nowhere else: no token goes to it, and no CLI
-       * is asked about it, until the person signs in there with one of
-       * their own.
+       * `instanceUrl` and setting `allowPlainHttp`. A GitHub host is
+       * always reached over https. The host is checked here and nowhere
+       * else: no token goes to it, and no CLI is asked about it, until the
+       * person signs in there with one of their own.
        */
       const targets = (
         level: string,
