@@ -3316,6 +3316,42 @@ export class WatchAgentListener extends Rpc.make("WatchAgentListener", {
 }) {}
 
 /**
+ * Whether the app's main reads PATH again from the login shell, as it does
+ * each time the window comes to the front and before a run whose block
+ * asks (`TaskBlock.freshPath`): what the window's notice says.
+ */
+export const LoginPathState = Schema.Union([
+  /** No read has failed since the last one that ended well, or none has failed. */
+  Schema.TaggedStruct("Read", {}),
+  /**
+   * The reads fail, and main keeps PATH as it was. One failure lasts from
+   * a read that fails, after one that ended well or as the first, until a
+   * read ends well; main counts them from 1 (`failure`), so the window
+   * tells a read that fails again, in the same failure, from a new one.
+   * `message` says why the latest read failed, in the words a block whose
+   * run waited for it gives (`PathNotRead`).
+   */
+  Schema.TaggedStruct("NotRead", {
+    failure: Schema.Int.check(Schema.isGreaterThanOrEqualTo(1)),
+    message: Schema.String,
+  }),
+])
+export type LoginPathState = typeof LoginPathState.Type
+
+/**
+ * Person only. Whether main's reads of PATH fail (`LoginPathState`): now,
+ * then again after each change. A read that fails the same way as the one
+ * before it changes nothing. An engine whose entry point reads no PATH
+ * again, as the CLI's, says `Read` and nothing more. Ends when the engine
+ * stops.
+ */
+export class WatchLoginPath extends Rpc.make("WatchLoginPath", {
+  success: LoginPathState,
+  error: Forbidden,
+  stream: true,
+}) {}
+
+/**
  * The docs site (docs/astro.config.mjs's `site`) and the issue tracker:
  * what main's Help > Learn More and Report Issue open, and the command
  * palette's Open documentation and Report an issue, one link each for
@@ -3524,6 +3560,7 @@ export const EngineProtocol = RpcGroup.make(
   ChangeSettings,
   WatchSettings,
   WatchAgentListener,
+  WatchLoginPath,
   SendWindowCommand,
   WatchWindowCommands,
   SendAppCommand,
@@ -3551,10 +3588,11 @@ export type EngineClient = RpcClient.RpcClient<EngineCommand, RpcClientError.Rpc
  * folder, taking files a block names (which keeps its trust), answering an
  * approval, changing a setting, asking the window or main to act or
  * hearing either asked, opening a runbook from a URL, installing the
- * `runbooks` command, reading the custom CA file's certificates, and the
- * Files panel's: the generated files and a repository's files, folders
- * and changes, which no read redacts, the repositories it lists, what
- * each has checked out, and which generated files the person reviewed.
+ * `runbooks` command, reading the custom CA file's certificates, whether
+ * main reads PATH again, and the Files panel's: the generated files and a
+ * repository's files, folders and changes, which no read redacts, the
+ * repositories it lists, what each has checked out, and which generated
+ * files the person reviewed.
  */
 export const PERSON_ONLY = [
   "TrustSession",
@@ -3582,6 +3620,7 @@ export const PERSON_ONLY = [
   "OpenFromUrl",
   "InstallCli",
   "GetCustomCa",
+  "WatchLoginPath",
 ] as const satisfies ReadonlyArray<EngineCommand["_tag"]>
 export type PersonOnly = (typeof PERSON_ONLY)[number]
 

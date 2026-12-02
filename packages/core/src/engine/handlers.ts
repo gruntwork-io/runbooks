@@ -157,6 +157,7 @@ const handlers = EngineProtocol.toLayer(
             return listener
           }),
         ),
+      WatchLoginPath: () => engine.watchLoginPath,
       SendWindowCommand: ({ command }) => windowCommands.send(command),
       WatchWindowCommands: () => windowCommands.watch,
       SendAppCommand: ({ command }) => appCommands.send(command),

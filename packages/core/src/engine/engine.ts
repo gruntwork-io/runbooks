@@ -61,6 +61,7 @@ import {
   type GetOutputs,
   type GetSession,
   LIMITS,
+  type LoginPathState,
   NoRepository,
   type ConfirmValues,
   type ListSessions,
@@ -207,6 +208,11 @@ export interface EngineShape {
   /** Person only: approves or denies what an agent asked for. */
   readonly resolveApproval: Command<typeof ResolveApproval, Caller>
   /**
+   * Person only: whether the entry point's reads of PATH fail
+   * (`LiveEnvironment.reads`), now and after each change. With none, `Read`.
+   */
+  readonly watchLoginPath: Stream.Stream<LoginPathState, Forbidden, Caller>
+  /**
    * Not a protocol command, and no client reaches it (`serveEngine`): what
    * a session's watcher does once its runbook is saved, in a watch mode the
    * person chose at open. Reads the runbook and the files its blocks name
@@ -251,7 +257,18 @@ export interface LiveEnvironment {
    * finish in time. It never fails.
    */
   readonly freshPath: Effect.Effect<Option.Option<PathNotRead>>
+  /**
+   * Whether its reads of PATH fail, now and then after each change, which
+   * the window shows (`WatchLoginPath`). Absent: `Read`, and nothing more.
+   */
+  readonly reads?: Stream.Stream<LoginPathState>
 }
+
+/** What `WatchLoginPath` gives where the entry point reads no PATH again: `Read`, until the engine stops. */
+const NO_PATH_READS: Stream.Stream<LoginPathState> = Stream.concat(
+  Stream.succeed({ _tag: "Read" }),
+  Stream.never,
+)
 
 export interface EngineOptions<R extends Registry> {
   readonly registry: R
@@ -1264,6 +1281,13 @@ export class Engine extends Context.Service<Engine, EngineShape>()("@runbooks/co
               })
             return yield* (yield* lookup(session)).resolveApproval(approval, approve)
           }),
+
+          watchLoginPath: Stream.unwrap(
+            Effect.as(
+              personOnly("WatchLoginPath"),
+              options.liveEnvironment?.reads ?? NO_PATH_READS,
+            ),
+          ),
 
           reloadRunbook: Effect.fn("Engine.reloadRunbook")(function* (session, from) {
             return yield* reloadOf(yield* lookup(session), from)
