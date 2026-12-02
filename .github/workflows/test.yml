@@ -323,6 +323,10 @@ jobs:
     needs: stack-tip
     if: needs.stack-tip.outputs.run == 'true'
     runs-on: ubuntu-latest
+    # The gate gives each of its two passes 45 minutes, fetch-plugins could
+    # take an hour on a stalling release host, and fetch-boilerplate's curls
+    # have no time limit.
+    timeout-minutes: 75
     permissions:
       contents: read
       id-token: write
@@ -368,6 +372,9 @@ jobs:
     needs: stack-tip
     if: needs.stack-tip.outputs.run == 'true'
     runs-on: ubuntu-latest
+    # It runs one fixture, but fetch-plugins could take an hour on a stalling
+    # release host, and fetch-boilerplate's curls have no time limit.
+    timeout-minutes: 20
     permissions:
       contents: read
     steps:

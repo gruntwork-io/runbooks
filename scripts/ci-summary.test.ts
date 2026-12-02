@@ -113,6 +113,29 @@ describe("CI Summary in test.yml", () => {
       expect({ name, timeout: at(at(jobs, name), "timeout-minutes") }).toEqual({ name, timeout: 5 })
   })
 
+  it("bounds each job that fetches the boilerplate CLI or the plugin binaries, so a stalled download fails it rather than holding it six hours", () => {
+    const jobs = at(workflow, "jobs")
+    const fetching = Object.entries(isRecord(jobs) ? jobs : {}).filter(([, job]) => {
+      const steps = at(job, "steps")
+      return (Array.isArray(steps) ? steps : []).some((step: unknown) => {
+        const command = at(step, "run")
+        return (
+          typeof command === "string" && /\bjust fetch-(?:boilerplate|plugins)\b/u.test(command)
+        )
+      })
+    })
+    expect(fetching.map(([name]) => name)).toEqual(
+      expect.arrayContaining(["test-runbooks", "test-runbooks-app-token"]),
+    )
+    for (const [name, job] of fetching) {
+      const timeout = at(job, "timeout-minutes")
+      expect({ name, bounded: typeof timeout === "number" && timeout > 0 }).toEqual({
+        name,
+        bounded: true,
+      })
+    }
+  })
+
   it("passes a tested run whose jobs all succeeded", () => {
     expect(run({ ...decided, TESTED: "true", ...allResults("success") }).code).toBe(0)
   })
