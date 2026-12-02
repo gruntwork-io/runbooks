@@ -397,6 +397,8 @@ const run = async (
     }
     /** What reads the system's trust store again, as the app's main gives it: none, unless given. */
     readonly trust?: SystemTrustShape
+    /** The block that gave each variable of `env`, by name (`TaskInput.envSources`): none unless given. */
+    readonly envSources?: Record<string, string>
   } = {},
 ) => {
   const { repo } = world
@@ -523,7 +525,9 @@ const run = async (
     ),
     outputs: new Map(),
     files: new Map(),
-    envSources: new Map(),
+    envSources: new Map(
+      Object.entries(options.envSources ?? {}).map(([name, block]) => [name, blockId(block)]),
+    ),
     pathNotRead: Option.none(),
     existingFolder: Option.none(),
   }
@@ -543,13 +547,16 @@ const run = async (
     ),
   )
   const events = Exit.isSuccess(exit) ? [...exit.value] : []
-  const failure = Exit.isFailure(exit)
-    ? (Option.getOrUndefined(Exit.findErrorOption(exit)) as { message?: string } | undefined)
-        ?.message
+  const error = Exit.isFailure(exit)
+    ? (Option.getOrUndefined(Exit.findErrorOption(exit)) as
+        | { message?: string; credential?: unknown }
+        | undefined)
     : undefined
   return {
     events,
-    failure,
+    failure: error?.message,
+    /** The block and kind a failure for a credential names (`TaskFailed.credential`). */
+    failedFor: error?.credential,
     steps,
     pushes,
     opened,
@@ -663,6 +670,8 @@ describe("GitPullRequest's run", () => {
       expect(result.failure).toBe(
         "`gitAuthId` names signin, which signs in to GitLab, but this block opens a pull request on GitHub. Name a block that signs in to GitHub in `gitAuthId`.",
       )
+      // Ruling 7c's note (2026-12-02): the window links to the block it relies on.
+      expect(result.failedFor).toEqual({ block: "signin", kind: "pinMismatch" })
       expect([...result.steps, ...result.pushes, ...result.opened]).toEqual([])
     })
 
@@ -680,7 +689,76 @@ describe("GitPullRequest's run", () => {
       expect(result.failure).toBe(
         "The GitHub token (the credential of signin) is for github.com, but this repository's origin is on ghe.acme.com. Name a block that signs in to ghe.acme.com in `gitAuthId`, then run this block again.",
       )
+      expect(result.failedFor).toEqual({ block: "signin", kind: "pinMismatch" })
       expect([...result.steps, ...result.pushes, ...result.opened]).toEqual([])
+    })
+  })
+
+  // The human's ruling 7c's note (2026-12-02): "clone/push blocks need the
+  // ability to click a link to go to the gitauth block that it relies on if
+  // it errors".
+  describe("when the host refuses the token", () => {
+    const refusing = (status: number) => (): Effect.Effect<never, GitHubApiError> =>
+      Effect.fail(new GitHubApiError({ status, message: "Bad credentials" }))
+
+    it("says a 401 refused the token, and a 403 in the host's words, each naming the block gitAuthId names", async () => {
+      const refused = await Promise.all(
+        [401, 403].map((status) =>
+          run(
+            { provider: "github" },
+            { repo: github(), github: refusing(status) },
+            {
+              credential: {
+                provider: "github",
+                host: "github.com",
+                token: "fake-named-token-3c9a",
+              },
+              values: { branchName: "add-vpc" },
+            },
+          ),
+        ),
+      )
+      expect(refused.map((r) => r.failure)).toEqual([
+        "GitHub at github.com refused the token, so the pull request was not opened: Bad credentials. Sign in again, then run this block again with Branch Name add-vpc.",
+        "Bad credentials",
+      ])
+      expect(refused.map((r) => r.failedFor)).toEqual([
+        { block: "signin", kind: "accessDenied" },
+        { block: "signin", kind: "accessDenied" },
+      ])
+    })
+
+    it("names the block envFrom took the token's variable from", async () => {
+      const result = await run(
+        { provider: "github" },
+        { repo: github(), github: refusing(401) },
+        { envSources: { GITHUB_TOKEN: "github" }, values: { branchName: "add-vpc" } },
+      )
+      expect(result.failedFor).toEqual({ block: "github", kind: "accessDenied" })
+      // And a token for another host than origin's, from the same block.
+      const wrongHost = await run(
+        { provider: "github" },
+        { repo: { ...github(), remote: "https://ghe.acme.com/acme/infra.git" } },
+        { envSources: { GITHUB_TOKEN: "github" } },
+      )
+      expect(wrongHost.failedFor).toEqual({ block: "github", kind: "pinMismatch" })
+    })
+
+    it("names no block for a token no block gave, nor for a failure that isn't the token's", async () => {
+      const ownToken = await run(
+        { provider: "github" },
+        { repo: github(), github: refusing(401) },
+        { values: { branchName: "add-vpc" } },
+      )
+      expect(ownToken.failure).toContain("GitHub at github.com refused the token")
+      expect(ownToken.failedFor).toBeUndefined()
+      const notFound = await run(
+        { provider: "github" },
+        { repo: github(), github: refusing(404) },
+        { envSources: { GITHUB_TOKEN: "github" }, values: { branchName: "add-vpc" } },
+      )
+      expect(notFound.failure).toBe("Bad credentials")
+      expect(notFound.failedFor).toBeUndefined()
     })
   })
 

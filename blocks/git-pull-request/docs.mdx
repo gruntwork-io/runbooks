@@ -109,6 +109,8 @@ The push sends the token as an HTTP header that lasts as long as the push: it is
 
 `gitAuthId` names a git credential block, such as a [GitAuth](/authoring/blocks/gitauth/) block. The block waits for it, then sends its login's token, for the host the login is for, in place of its variables' token. A login of another provider than the request's fails the run, and the message names the block and both providers: a `<GitHubPullRequest>` whose `gitAuthId` names a GitLab login, for example. The block doesn't fall back to its variables' token then. Nor does it when the login is for another host than `origin`'s: the message says to name a login for `origin`'s host in `gitAuthId`, since `GITHUB_HOST` or `GITLAB_HOST` changes nothing while `gitAuthId` names a login.
 
+When the run fails for the token, its message links to the block that gave it, the one `gitAuthId` names or the one in `envFrom` that set the variable, and the link scrolls to that block: a login of another provider, a token for another host than `origin`'s, a token the provider's API refuses (an HTTP 401, which says so, or a 403, in the provider's words), and a sign-in that can't give the token as the run starts, such as one that has just expired (see [GitAuth's Expiring tokens](/authoring/blocks/gitauth/#expiring-tokens)). A token that no block gave, from the block's own `env` or Runbooks' environment, links to none. A push git refuses fails in git's words, with no link.
+
 ## Running it again
 
 A run that opened a request is done. Running it again with an empty **Branch Name** opens another request from a new `runbook/<seconds>` branch, made from the branch that is checked out, so the new request has the first one's commits too. That needs new changes: with no file changed, the first request's commits are all on `origin` already, so the run fails and says a request from the new branch would only repeat them.
@@ -210,4 +212,5 @@ A `<GitPullRequest>` pushes, so a [runbook test](/authoring/testing/) never runs
 - A request already open from the branch ends the run with a warning. Before, the block showed it as an error.
 - A certificate error from the provider's API says whether adding a CA certificate fixes it, and the **Branch Name** to run again with. Before, the block showed the API's error alone.
 - A push that stalls stops after 10 minutes. Before, it waited until the user stopped it.
+- A run that fails for its token links to the block that gave it (see [The token](#the-token)). Before, the error named no block. {/* The human's ruling 7c's note (2026-12-02): "clone/push blocks need the ability to click a link to go to the gitauth block that it relies on if it errors". */}
 - An [AI agent](/commands/mcp/) sets the form with `set_inputs` and runs the block, as for any task. Before, the in-app agent had the block's own `push` and `delete_branch_and_retry` actions.

@@ -99,6 +99,8 @@ The token is sent as an HTTP header that lasts as long as each git command: it i
 
 No token goes over plain HTTP, to another host, or with an SSH URL: an SSH clone uses the user's SSH keys and `~/.ssh/config`.
 
+While the block `gitAuthId` or `envFrom` names isn't signed in, this one waits for it. If that block can't give the run its token as the run starts, such as a sign-in that has just expired, the run fails, and its message links to that block, which the link scrolls to. A clone git refuses fails in git's words, with no link.
+
 Git runs without the token variables gh and glab read: `GH_TOKEN`, `GITHUB_TOKEN`, `GH_ENTERPRISE_TOKEN`, `GITHUB_ENTERPRISE_TOKEN`, `GITLAB_TOKEN`, `GITLAB_ACCESS_TOKEN`, `OAUTH_TOKEN` and `CI_JOB_TOKEN`. A credential helper of the user's, such as `gh auth git-credential`, may answer any host with a token from its environment, so a host the block sends no token to doesn't get one that way. The helper still answers with the login it saved. A local checkout's git runs without them too.
 
 ### SSH
@@ -268,4 +270,5 @@ A test runs as the user, so it may [adopt a checkout](#adopting-a-checkout): the
 - In a resumed session, a repository whose folder git now finds inside another checkout is gone. Before, the block kept it.
 - In a resumed session, a check that can't tell (an older Git, a config git can't read, a folder that can't be read) keeps the repository. Before, the block started over.
 - In a resumed session, the block doesn't check which branch the repository is on. Before, it said when the repository was on another branch than the one it cloned or found.
+- A run that fails because the block `gitAuthId` or `envFrom` names can't give it its token links to that block (see [Private repositories](#private-repositories)). Before, the error named no block. {/* The human's ruling 7c's note (2026-12-02): "clone/push blocks need the ability to click a link to go to the gitauth block that it relies on if it errors". */}
 - The message that the repository is gone goes when the block runs again. Before, it stayed until a run succeeded.

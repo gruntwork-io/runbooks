@@ -205,6 +205,77 @@ test.describe("GitPullRequest in the window", () => {
     }
   })
 
+  // The human's ruling 7c's note (2026-12-02): "clone/push blocks need the
+  // ability to click a link to go to the gitauth block that it relies on if
+  // it errors".
+  test("says GitHub refused the token, and links to the block that gave it, which the link scrolls to", async ({
+    launch,
+  }, testInfo) => {
+    const folder = testInfo.outputPath("forge")
+    fs.mkdirSync(folder, { recursive: true })
+    // GitHub's stand-in refuses the token, as for one that expired or was revoked.
+    const github = await forgeStandIn(({ method, url }) =>
+      (method === "GET" && url === "/api/v3/user") ||
+      (method === "POST" && url === "/api/v3/repos/acme/infra/pulls")
+        ? [401, { message: "Bad credentials" }]
+        : [404, { message: "Not Found" }],
+    )
+    try {
+      const origin = path.join(folder, "origin.git")
+      // As the first test: the push goes to origin through ssh's stand-in.
+      const ssh = path.join(folder, "ssh")
+      fs.writeFileSync(ssh, '#!/bin/sh\nfor last; do :; done\nexec sh -c "git ${last#git-}"\n', {
+        mode: 0o755,
+      })
+      const gitconfig = path.join(folder, "gitconfig")
+      fs.writeFileSync(
+        gitconfig,
+        `[url "ssh://runbooks.test${origin}"]\n\tpushInsteadOf = ${github.web}/acme/infra.git\n`,
+      )
+      const { page } = await launch({
+        args: [testdata("end-to-end")],
+        env: {
+          ORIGIN_REPO: origin,
+          FORGE: github.host,
+          GIT_CONFIG_GLOBAL: gitconfig,
+          GIT_CONFIG_NOSYSTEM: "1",
+          GIT_SSH_COMMAND: ssh,
+          NODE_EXTRA_CA_CERTS: github.ca,
+        },
+      })
+      await expectCleanRunbook(page)
+      await trust(page)
+      const block = (id: string) => page.locator(`#runbook-block-${id}`)
+      const run = async (id: string, button = "Run") => {
+        await block(id).getByRole("button", { name: button, exact: true }).click()
+        await expect(block(id)).toHaveAttribute("data-status", "Done")
+      }
+      await run("origin")
+      await block("infra")
+        .getByRole("textbox", { name: "Git URL" })
+        .fill(`${github.web}/acme/infra.git`)
+      await run("infra", "Clone")
+      await run("change")
+      await run("github")
+
+      const pr = block("pr")
+      await pr.getByRole("button", { name: "Create Pull Request", exact: true }).click()
+      await expect(pr).toHaveAttribute("data-status", "Failed")
+      // GitHub's own words are its answer's body, as GitHubHttpClient gives them.
+      await expect(pr.locator(".block-status")).toHaveText(
+        `Failed: GitHub at ${github.host} refused the token, so the pull request was not opened: {"message":"Bad credentials"}. Sign in again, then run this block again with Branch Name add-vpc. It relies on github.`,
+      )
+      const link = pr.locator(".block-status").getByRole("link", { name: "github", exact: true })
+      await expect(link).toHaveAttribute("href", "#runbook-block-github")
+      await link.click()
+      await expect(block("github")).toBeInViewport()
+      // The token went to GitHub's stand-in alone, and is nowhere in the block.
+      await expect(pr).not.toContainText(TOKEN)
+    } finally {
+      await github.close()
+    }
+  })
+
   test("names GitLabMergeRequest's form and button for a merge request", async ({
     launch,
   }, testInfo) => {
