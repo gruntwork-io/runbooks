@@ -26,7 +26,7 @@ import { tmpdir } from "node:os"
 import path from "node:path"
 import { Schema } from "effect"
 import { TestReport } from "@runbooks/cli/contract"
-import { describeVerdict, verdictOf } from "./fixtures.ts"
+import { describeVerdict, testFilesOf, verdictOf } from "./fixtures.ts"
 
 const ROOT = path.resolve(import.meta.dir, "../..")
 const PATCH = path.join(import.meta.dir, "toy-block.patch")
@@ -135,6 +135,7 @@ function throughTheCli(fixtures: ReadonlyArray<string>, work: string): boolean {
   const verdict = verdictOf(
     folders.map((folder) => path.join(folder, "runbook.mdx")),
     report,
+    testFilesOf(folders),
   )
   console.log(describeVerdict(verdict, ROOT, fixtures.length))
   return (
@@ -142,6 +143,7 @@ function throughTheCli(fixtures: ReadonlyArray<string>, work: string): boolean {
     verdict.missing.length === 0 &&
     verdict.unexpected.length === 0 &&
     verdict.failures.length === 0 &&
+    verdict.unwrittenSkips.length === 0 &&
     verdict.passed > 0
   )
 }

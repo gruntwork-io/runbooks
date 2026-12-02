@@ -1,5 +1,7 @@
 import { describe, expect, it } from "bun:test"
+import { Effect } from "effect"
 import type { TestReport } from "@runbooks/cli/contract"
+import { parseTestFile } from "@runbooks/cli/testFile"
 import { FIXTURES } from "../baseline.ts"
 import { filesIn, patchFiles } from "../behaviour-changes.ts"
 import {
@@ -85,8 +87,15 @@ describe("the fixture gate's verdict", () => {
         runbook("/w/a/runbook.mdx", [passed("one"), passed("two")]),
         runbook("/w/b/runbook.mdx", [passed("three")]),
       ]),
+      new Map(),
     )
-    expect(verdict).toEqual({ missing: [], unexpected: [], failures: [], passed: 3 })
+    expect(verdict).toEqual({
+      missing: [],
+      unexpected: [],
+      failures: [],
+      unwrittenSkips: [],
+      passed: 3,
+    })
   })
 
   it("names a fixture the report lacks, a runbook that isn't one, and each test case that did not pass", () => {
@@ -128,6 +137,7 @@ describe("the fixture gate's verdict", () => {
         ]),
         runbook("/w/c/runbook.mdx", [passed("four")]),
       ]),
+      new Map(),
     )
     expect(verdict.missing).toEqual(["/w/b/runbook.mdx"])
     expect(verdict.unexpected).toEqual(["/w/c/runbook.mdx"])
@@ -145,5 +155,59 @@ describe("the fixture gate's verdict", () => {
     expect(text).toContain("  deploy: The script exited with code 1.")
     expect(text).toContain("    no such bucket")
     expect(text).toContain("2 fixtures: 0 passed every test case, 1 failed, 1 missing")
+  })
+
+  // A test with no steps whose run left a DirPicker as it is: the step
+  // passed, skipped, though no step of the test file says skip.
+  it("names a step a test with no steps skipped, though the test case passed", () => {
+    const skipped = {
+      name: "every block",
+      outcome: "passed",
+      durationMillis: 1,
+      steps: [
+        {
+          block: "pick",
+          expected: "success",
+          actual: "skip",
+          passed: true,
+          durationMillis: 1,
+          message: "Left as it is: the test's inputs don't name it, and it needs path.",
+          outputs: {},
+          assertions: [],
+        },
+      ],
+      assertions: [],
+    } as const
+    const report = reportOf([
+      runbook("/w/a/runbook.mdx", [skipped]),
+      runbook("/w/b/runbook.mdx", [{ ...skipped, name: "its steps" }]),
+    ])
+    const testFiles = new Map([
+      [
+        "/w/a/runbook.mdx",
+        Effect.runSync(parseTestFile("a.yml", "version: 1\ntests:\n  - name: every block\n")),
+      ],
+      [
+        "/w/b/runbook.mdx",
+        Effect.runSync(
+          parseTestFile(
+            "b.yml",
+            "version: 1\ntests:\n  - name: its steps\n    steps:\n      - block: pick\n",
+          ),
+        ),
+      ],
+    ])
+    const verdict = verdictOf(expected, report, testFiles)
+    expect(verdict.failures).toEqual([])
+    expect(verdict.unwrittenSkips.map(({ runbook: file, skip }) => [file, skip.block])).toEqual([
+      ["/w/a/runbook.mdx", "pick"],
+    ])
+    const text = describeVerdict(verdict, "/w", 2)
+    expect(text).toContain(
+      'SKIPPED a > test "every block" has no steps, and its run skipped "pick"',
+    )
+    expect(text).toContain(
+      "2 test cases passed, 0 did not; 1 skipped a block no step says to skip.",
+    )
   })
 })

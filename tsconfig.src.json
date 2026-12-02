@@ -5,6 +5,6 @@
     "tsBuildInfoFile": "./node_modules/.tmp/tsconfig.src.tsbuildinfo"
   },
   "include": ["src/**/*", "cli/**/*", "scripts/**/*.ts"],
-  // scripts/plugins/, scripts/docs/ and scripts/source/ import the new tree's packages by name, through their own tsconfig.json.
-  "exclude": ["scripts/plugins/**", "scripts/docs/**", "scripts/source/**"]
+  // scripts/plugins/, scripts/docs/, scripts/source/ and scripts/test-files/ import the new tree's packages by name, through their own tsconfig.json.
+  "exclude": ["scripts/plugins/**", "scripts/docs/**", "scripts/source/**", "scripts/test-files/**"]
 }

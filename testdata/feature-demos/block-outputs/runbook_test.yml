@@ -45,6 +45,8 @@ tests:
         fuzz:
           type: enum
           options: [engineering, product]
+      # path: the folder select-dir picks, so its step runs and gives PATH
+      select-dir.path: "infra/prod"
 
     # steps:
     #   # Note: Order matters! Blocks that produce outputs must run before
@@ -120,6 +122,10 @@ tests:
         block: use-api-token
         output: token_length
         value: "21"
+      - type: output_equals
+        block: select-dir
+        output: PATH
+        value: infra/prod
 
     # cleanup:
     #   - command: rm -rf /tmp/test-resources
