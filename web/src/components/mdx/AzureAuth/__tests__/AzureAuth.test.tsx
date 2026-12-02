@@ -1,9 +1,10 @@
 import { describe, it, expect, vi, beforeEach } from "vitest"
-import type { ReactNode } from "react"
+import { useEffect, type ReactNode } from "react"
 import { render, screen, fireEvent, waitFor } from "@testing-library/react"
 import { TestWrapper } from "@/test/test-utils"
 import { ApiProvider } from "@/contexts/ApiContext"
-import { useAllOutputs } from "@/contexts/useRunbook"
+import { useAllOutputs, useRunbookContext } from "@/contexts/useRunbook"
+import { BoilerplateVariableType } from "@/types/boilerplateVariable"
 import { isSensitiveOutput, revealOutput } from "@/lib/outputValues"
 
 vi.mock("@/contexts/useSession", () => ({
@@ -170,6 +171,52 @@ describe("AzureAuth — cloud", () => {
     expect(invoke).toHaveBeenCalledWith(
       "azure:confirm-detected",
       expect.objectContaining({ source: "cli", cloud: "usgovernment" }),
+    )
+  })
+})
+
+function CloudAnswer({ answer }: { answer: string | undefined }) {
+  const { registerInputs } = useRunbookContext()
+  useEffect(() => {
+    registerInputs("form", answer === undefined ? {} : { Cloud: answer }, {
+      variables: [{ name: "Cloud", description: "", type: BoilerplateVariableType.String }],
+    })
+  }, [answer, registerInputs])
+  return null
+}
+
+describe("AzureAuth — cloud from an Inputs block", () => {
+  const detectNothing = () =>
+    installApi((channel) => {
+      if (channel === "azure:detect") return { found: false }
+      throw new Error(`unexpected ${channel}`)
+    })
+
+  it("waits for the input before detecting or offering sign-in", async () => {
+    detectNothing()
+    renderBlock(
+      <>
+        <CloudAnswer answer={undefined} />
+        <AzureAuth id="azure" inputsId="form" cloud="{{ .inputs.Cloud }}" />
+      </>,
+    )
+    expect(await screen.findByText(/Waiting for input values/i)).toBeInTheDocument()
+    expect(screen.queryByRole("tab", { name: /Azure CLI/ })).toBeNull()
+    expect(invoke).not.toHaveBeenCalled()
+  })
+
+  it("detects in the cloud the input names", async () => {
+    detectNothing()
+    renderBlock(
+      <>
+        <CloudAnswer answer="usgovernment" />
+        <AzureAuth id="azure" inputsId="form" cloud="{{ .inputs.Cloud }}" />
+      </>,
+    )
+    await screen.findByRole("tab", { name: /Azure CLI/ })
+    expect(invoke).toHaveBeenCalledWith(
+      "azure:detect",
+      expect.objectContaining({ cloud: "usgovernment" }),
     )
   })
 })

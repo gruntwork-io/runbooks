@@ -10,6 +10,12 @@ import { useTemplateContext } from "@/contexts/useRunbook"
 import { useInstructionMode } from "@/contexts/useInstructionMode"
 import { resolveTemplateReferences } from "@/lib/templateUtils"
 import { ErrorDisplay } from "@/components/mdx/_shared/components/ErrorDisplay"
+import {
+  extractTemplateDependenciesFromString,
+  requireAllOutputs,
+} from "@/lib/extractTemplateDependencies"
+import { useTemplateDependencies } from "@/components/mdx/_shared/hooks/useTemplateDependencies"
+import { UnmetDependenciesWarning } from "@/components/mdx/_shared/components/UnmetDependenciesWarning"
 import { DetectionHint } from "@/components/mdx/_shared/components/DetectionHint"
 import { DuplicateIdError } from "@/components/mdx/_shared/components/DuplicateIdError"
 import { AutoCollapse, CollapseButton } from "@/components/mdx/_shared/components/AutoCollapse"
@@ -61,7 +67,15 @@ function AzureAuthInteractive({
   const resolvedSubscriptionId = resolve(subscriptionId)?.trim() || undefined
   const rolesInvalid = invalidRequiredRoles(requiredRoles)
   const detectionInvalid = detectionPlan(detectCredentials).invalid
-  const cloudInvalid = cloud !== undefined && !isAzureCloud(cloud)
+  // Detection and sign-in wait for a templated cloud: without it the block
+  // can't tell which cloud to sign in to.
+  const cloudDeps = useTemplateDependencies(
+    requireAllOutputs(extractTemplateDependenciesFromString(cloud ?? "")),
+    inputsId,
+  )
+  const cloudWaiting = !cloudDeps.hasAllDependencies
+  const resolvedCloud = cloudWaiting ? undefined : resolve(cloud)?.trim() || undefined
+  const cloudInvalid = resolvedCloud !== undefined && !isAzureCloud(resolvedCloud)
 
   const blockRef = useRef<HTMLDivElement>(null)
   const { isDuplicate, isNormalizedCollision, collidingId } = useComponentIdRegistry(
@@ -73,7 +87,8 @@ function AzureAuthInteractive({
 
   const auth = useAzureAuth({
     id,
-    cloud: cloudInvalid ? undefined : cloud,
+    cloud: isAzureCloud(resolvedCloud) ? resolvedCloud : undefined,
+    held: cloudWaiting || cloudInvalid,
     tenantId: resolvedTenantId,
     subscriptionId: resolvedSubscriptionId,
     requiredRoles: rolesInvalid ? undefined : requiredRoles,
@@ -109,12 +124,21 @@ function AzureAuthInteractive({
         componentId: id,
         componentType: "AzureAuth",
         severity: "error",
-        message: `cloud must be one of ${AZURE_CLOUDS.map((c) => `"${c}"`).join(", ")}`,
+        message: `cloud must be one of ${AZURE_CLOUDS.map((c) => `"${c}"`).join(", ")}, not "${resolvedCloud}"`,
       })
     } else {
       clearError(id)
     }
-  }, [id, isDuplicate, detectionInvalid, rolesInvalid, cloudInvalid, reportError, clearError])
+  }, [
+    id,
+    isDuplicate,
+    detectionInvalid,
+    rolesInvalid,
+    cloudInvalid,
+    resolvedCloud,
+    reportError,
+    clearError,
+  ])
 
   // What an AI agent sees of this block and does to it, through the app's MCP
   // server: the same handlers as the block's detection prompt, sign-in tabs
@@ -140,6 +164,12 @@ function AzureAuthInteractive({
       ...(detectionInvalid || rolesInvalid || cloudInvalid
         ? ["The block's configuration is invalid"]
         : []),
+      ...(cloudDeps.unmetInputDeps.length > 0
+        ? [`Inputs without a value: ${cloudDeps.unmetInputDeps.join(", ")}`]
+        : []),
+      ...cloudDeps.unmetOutputDeps.map(
+        (dep) => `Waiting for outputs of "${dep.blockId}": ${dep.outputNames.join(", ")}`,
+      ),
     ],
     needsHuman: () => {
       if (signingIn && auth.deviceCode) {
@@ -365,12 +395,22 @@ function AzureAuthInteractive({
               </div>
             )}
 
-            {auth.detectionStatus === "pending" && (status === "pending" || authenticating) && (
-              <div className="mb-4 text-info text-sm flex items-center gap-2">
-                <Loader2 className="size-4 animate-spin" />
-                <span>Checking for an existing Azure sign-in...</span>
-              </div>
+            {cloudWaiting && (
+              <UnmetDependenciesWarning
+                blockType="AzureAuth"
+                unmetInputDeps={cloudDeps.unmetInputDeps}
+                unmetOutputDeps={cloudDeps.unmetOutputDeps}
+              />
             )}
+
+            {!cloudWaiting &&
+              auth.detectionStatus === "pending" &&
+              (status === "pending" || authenticating) && (
+                <div className="mb-4 text-info text-sm flex items-center gap-2">
+                  <Loader2 className="size-4 animate-spin" />
+                  <span>Checking for an existing Azure sign-in...</span>
+                </div>
+              )}
 
             {auth.notice && status === "pending" && auth.detectionStatus !== "pending" && (
               <div
@@ -451,7 +491,7 @@ function AzureAuthInteractive({
               />
             )}
 
-            {showForms && auth.detectionStatus === "done" && (
+            {showForms && !cloudWaiting && !cloudInvalid && auth.detectionStatus === "done" && (
               <>
                 {auth.manualHint && !authenticating && (
                   <DetectionHint hint={auth.manualHint} onCheckAgain={auth.handleRetryDetection} />

@@ -139,6 +139,17 @@ describe("azureSessionEnv", () => {
     expect(set.ARM_ENVIRONMENT).toBe("usgovernment")
   })
 
+  it("clears ARM_ENVIRONMENT for a sign-in in a cloud it doesn't name", () => {
+    const { set, clear } = azureSessionEnv({
+      authType: "cli",
+      configDir: "/d",
+      principal: USER,
+      tenantId: "t",
+    })
+    expect(set.ARM_ENVIRONMENT).toBeUndefined()
+    expect(clear).toContain("ARM_ENVIRONMENT")
+  })
+
   it("only ever names vars an azureAuthId step may pass", () => {
     const allowed = new Set<string>(AZURE_AUTH_ENV_VARS)
     for (const name of AZURE_CREDENTIAL_ENV_VARS) expect(allowed.has(name)).toBe(true)

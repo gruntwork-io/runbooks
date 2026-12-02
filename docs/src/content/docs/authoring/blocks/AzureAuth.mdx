@@ -48,7 +48,7 @@ AzureAuth signs in with the [Azure CLI](https://learn.microsoft.com/cli/azure/in
 | `title` | `string` | `"Azure Authentication"` | Display title shown in the UI (supports template expressions) |
 | `description` | `string` | - | Description of the sign-in's purpose (supports template expressions) |
 | `autoCollapse` | `boolean` | `false` | Folds the block down to its title once it's signed in. See [Folding done blocks](/authoring/blocks/#folding-done-blocks) |
-| `cloud` | `'public'` or `'usgovernment'` | `'public'` | The Azure cloud to sign in to. See [Azure Government](#azure-government) |
+| `cloud` | `'public'` or `'usgovernment'` | - | The Azure cloud to sign in to (supports template expressions). Without it, a new sign-in is to the public cloud and a detected `az login` keeps its own cloud. See [Azure Government](#azure-government) |
 | `tenantId` | `string` | - | Pin a tenant, by ID or domain. Interactive sign-in goes straight to it, and the tenant picker is skipped (supports template expressions) |
 | `subscriptionId` | `string` | - | Pin a subscription, by ID or name. The subscription picker is skipped (supports template expressions) |
 | `requiredRoles` | `{ role: string, scope?: string }[]` | - | Roles the signed-in principal must hold. See [Required roles](#required-roles) |
@@ -75,7 +75,7 @@ When the sign-in succeeds, these variables are set in the session environment fo
 | `ARM_CLIENT_ID`, `AZURE_CLIENT_ID` | Service principal only. The client (app) ID |
 | `ARM_CLIENT_SECRET`, `AZURE_CLIENT_SECRET` | Service principal with a secret only |
 | `AZURE_CLIENT_CERTIFICATE_PATH` | Service principal with a certificate only. `azurerm` reads certificates only as PKCS#12, so `ARM_USE_CLI` is set too and it uses the Azure CLI's sign-in |
-| `ARM_ENVIRONMENT` | The block's `cloud`: `public` or `usgovernment`. The `azurerm`, `azuread` and `azapi` providers and the `azurerm` state backend read it |
+| `ARM_ENVIRONMENT` | The sign-in's cloud: `public` or `usgovernment`. The `azurerm`, `azuread` and `azapi` providers and the `azurerm` state backend read it. Not set for a detected `az login` in another cloud |
 | `AZURE_AUTH_TYPE` | `cli`, `device_code` or `service_principal` |
 | `AZURE_PRINCIPAL_NAME` | The user's sign-in name (UPN), or the service principal's client ID |
 | `AZURE_PRINCIPAL_OBJECT_ID` | The principal's object ID in the tenant |
@@ -152,7 +152,15 @@ Set `cloud="usgovernment"` to sign in to Azure Government:
 
 Before signing in, the block runs `az cloud set --name AzureUSGovernment` in its own `AZURE_CONFIG_DIR`, so the sign-in, the tenant picker and every `az` command run with that directory use Azure Government's endpoints. A detected `az login` is read from a copy set to the block's cloud, so only a sign-in to that cloud is found. Your own `~/.azure` keeps its active cloud.
 
-`ARM_ENVIRONMENT` is set to the block's cloud, so OpenTofu's Azure providers and the `azurerm` state backend use the same cloud.
+Without `cloud`, the block doesn't run `az cloud set`: a detected `az login` is used in whichever cloud you last chose with `az cloud set`, and any other sign-in is to the public cloud.
+
+`ARM_ENVIRONMENT` is set to the sign-in's cloud, so OpenTofu's Azure providers and the `azurerm` state backend use the same cloud.
+
+`cloud` can come from an [Inputs](/authoring/blocks/inputs/) block. Until the input has a value, the block waits: it neither detects a sign-in nor offers one.
+
+```mdx
+<AzureAuth id="azure" inputsId="setup" cloud="{{ .inputs.Cloud }}" />
+```
 
 ## Tenant and subscription picker
 

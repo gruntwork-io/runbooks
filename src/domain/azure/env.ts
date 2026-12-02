@@ -11,6 +11,7 @@ export const AZURE_CREDENTIAL_ENV_VARS = [
   "AZURE_SUBSCRIPTION_ID",
   "ARM_SUBSCRIPTION_ID",
   "ARM_USE_CLI",
+  "ARM_ENVIRONMENT",
   "ARM_CLIENT_ID",
   "ARM_CLIENT_SECRET",
   "ARM_CLIENT_CERTIFICATE_PATH",
@@ -23,7 +24,7 @@ export const AZURE_SECRET_ENV_VARS = ["ARM_CLIENT_SECRET", "AZURE_CLIENT_SECRET"
 
 export function azureSessionEnv(input: {
   readonly authType: AzureAuthType
-  readonly cloud: AzureCloud
+  readonly cloud?: AzureCloud | undefined
   readonly configDir: string
   readonly extensionDir?: string | undefined
   readonly principal: AzurePrincipal
@@ -41,8 +42,8 @@ export function azureSessionEnv(input: {
     AZURE_PRINCIPAL_NAME: input.principal.name,
     AZURE_PRINCIPAL_OBJECT_ID: input.principal.objectId,
     AZURE_PRINCIPAL_TYPE: input.principal.type,
-    ARM_ENVIRONMENT: input.cloud,
   }
+  if (input.cloud) set.ARM_ENVIRONMENT = input.cloud
   if (input.subscriptionId) {
     set.AZURE_SUBSCRIPTION_ID = input.subscriptionId
     set.ARM_SUBSCRIPTION_ID = input.subscriptionId

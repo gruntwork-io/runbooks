@@ -2283,8 +2283,8 @@ export class TestExecutor {
     const prefix = step.env_prefix ?? ""
     const creds: Record<string, string> = {}
 
-    const cloud = stringProp(block.props, "cloud") || "public"
-    if (!isAzureCloud(cloud)) {
+    const cloud = stringProp(block.props, "cloud")
+    if (cloud && !isAzureCloud(cloud)) {
       result.passed = this.matchesExpectedStatus(step.expect, "fail")
       result.actualStatus = "fail"
       result.error = `cloud must be one of ${AZURE_CLOUDS.join(", ")}`
@@ -2345,7 +2345,7 @@ export class TestExecutor {
       creds["ARM_SUBSCRIPTION_ID"] = subscriptionId
       creds["AZURE_SUBSCRIPTION_ID"] = subscriptionId
     }
-    creds["ARM_ENVIRONMENT"] = cloud
+    if (cloud) creds["ARM_ENVIRONMENT"] = cloud
 
     this.authBlockCredentials.set(block.id, creds)
 

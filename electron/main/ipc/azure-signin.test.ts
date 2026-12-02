@@ -43,6 +43,7 @@ interface FakeAz {
   loginFails?: string
   refreshed?: unknown[]
   refreshFails?: string
+  cloudName?: string
 }
 
 let az: FakeAz
@@ -76,6 +77,7 @@ function respond(args: string[]): SpawnResponse {
   }
   if (cmd.startsWith("account set")) return out("")
   if (cmd.startsWith("cloud set")) return out("")
+  if (cmd.startsWith("cloud show")) return out(az.cloudName ?? "AzureCloud")
   if (cmd.startsWith("account get-access-token")) return out(jwt(az.token))
   if (args[0] === "rest") return out(JSON.stringify({ value: az.tenants }))
   if (cmd.startsWith("role assignment list")) return out(JSON.stringify(az.assignments))
@@ -413,7 +415,7 @@ describe("cloud", () => {
     expect(sessionEnv().ARM_ENVIRONMENT).toBe("usgovernment")
   })
 
-  it("defaults to the public cloud", async () => {
+  it("signs in to the public cloud without a cloud", async () => {
     const result = authenticated(
       await handleServicePrincipal({
         blockId: "sp",
@@ -422,7 +424,7 @@ describe("cloud", () => {
         clientSecret: "s3cret",
       }),
     )
-    expect(spawner.calls[0]!.args.slice(0, 4)).toEqual(["cloud", "set", "--name", "AzureCloud"])
+    expect(spawner.calls.some((call) => call.args[0] === "cloud")).toBe(false)
     expect(result.env.ARM_ENVIRONMENT).toBe("public")
   })
 
@@ -568,6 +570,15 @@ describe("signing in with the user's own az login", () => {
       expect(azArgs()[0]).toBe("cloud set --name")
       expect(spawner.calls[0]!.args).toContain("AzureUSGovernment")
       expect(spawner.calls[0]!.env!.AZURE_CONFIG_DIR).toBe(result.configDir)
+    })
+  })
+
+  it("without a cloud, keeps the copy's cloud and tells Terraform which it is", async () => {
+    az.cloudName = "AzureUSGovernment"
+    await withUserAzureDir(async () => {
+      const result = authenticated(await handleConfirmDetected({ blockId: "cli", source: "cli" }))
+      expect(azArgs()).not.toContain("cloud set --name")
+      expect(result.env.ARM_ENVIRONMENT).toBe("usgovernment")
     })
   })
 

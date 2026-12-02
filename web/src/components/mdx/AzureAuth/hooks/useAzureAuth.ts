@@ -28,6 +28,8 @@ import { detectionPlan, resolveDefaultAuthMethod } from "../utils"
 interface UseAzureAuthOptions {
   id: string
   cloud?: AzureCloudIpc | undefined
+  /** No detection while true: the block's cloud isn't known yet, or is invalid. */
+  held?: boolean
   tenantId?: string | undefined
   subscriptionId?: string | undefined
   requiredRoles?: AzureRequiredRole[] | undefined
@@ -72,6 +74,7 @@ function outputsFor(env: Record<string, string>, info: AzureSignInInfo): OutputV
 export function useAzureAuth({
   id,
   cloud,
+  held = false,
   tenantId,
   subscriptionId,
   requiredRoles,
@@ -304,7 +307,7 @@ export function useAzureAuth({
 
   const planKey = JSON.stringify(plan)
   useEffect(() => {
-    if (!sessionReady || detectionAttempt < 0) return
+    if (!sessionReady || detectionAttempt < 0 || held) return
     const steps = JSON.parse(planKey) as typeof plan
     if (steps.length === 0) return
     let cancelled = false
@@ -359,7 +362,7 @@ export function useAzureAuth({
     return () => {
       cancelled = true
     }
-  }, [api, sessionReady, planKey, detectionAttempt, cloud])
+  }, [api, sessionReady, planKey, detectionAttempt, cloud, held])
 
   function handleConfirmDetected() {
     if (!detected) return

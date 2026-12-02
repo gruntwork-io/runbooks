@@ -1,6 +1,5 @@
 import type {
   AzureAuthTypeIpc,
-  AzureCloudIpc,
   AzurePrincipalIpc,
   AzureRequiredRoleIpc,
   AzureSubscriptionIpc,
@@ -48,7 +47,8 @@ export interface AzureAuthProps {
   id: string
   title?: string
   description?: string
-  cloud?: AzureCloudIpc
+  /** `public` or `usgovernment`, or a template that resolves to one */
+  cloud?: string
   tenantId?: string
   subscriptionId?: string
   requiredRoles?: AzureRequiredRoleIpc[]

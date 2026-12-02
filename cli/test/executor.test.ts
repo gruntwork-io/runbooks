@@ -3208,7 +3208,7 @@ describe("TestExecutor — AzureAuth env", () => {
       }),
     )
     expect(await run({ AZURE_CONFIG_DIR: configDir })).toBe(
-      `unset ${TENANT} ${SUBSCRIPTION} true public`,
+      `unset ${TENANT} ${SUBSCRIPTION} true unset`,
     )
   })
 
@@ -3221,7 +3221,7 @@ describe("TestExecutor — AzureAuth env", () => {
         AZURE_CLIENT_SECRET: "not-a-real-secret",
         AZURE_SUBSCRIPTION_ID: SUBSCRIPTION,
       }),
-    ).toBe(`${TENANT} ${TENANT} ${SUBSCRIPTION} unset public`)
+    ).toBe(`${TENANT} ${TENANT} ${SUBSCRIPTION} unset unset`)
   })
 
   it("passes the block's cloud as ARM_ENVIRONMENT", async () => {

@@ -5,7 +5,7 @@ import { ENV_PREFIX_PATTERN } from "../env-prefix.ts"
 import { runAz, runAzJson, type AzContext } from "./cli.ts"
 import { decodeJwtPayload, principalFromClaims } from "./claims.ts"
 import type { AzurePrincipal } from "./claims.ts"
-import { AZ_CLOUD_NAMES, type AzureCloud } from "./cloud.ts"
+import { AZ_CLOUD_NAMES, cloudOfAzName, type AzureCloud } from "./cloud.ts"
 
 export interface AzureSubscription {
   readonly id: string
@@ -143,6 +143,12 @@ export const setCloud = (ctx: AzContext, cloud: AzureCloud) =>
   runAz(ctx, ["cloud", "set", "--name", AZ_CLOUD_NAMES[cloud]], {
     display: "az cloud set",
   }).pipe(Effect.asVoid)
+
+/** The config dir's active cloud, or undefined for one Runbooks doesn't support. */
+export const activeCloud = (ctx: AzContext) =>
+  runAz(ctx, ["cloud", "show", "--query", "name", "-o", "tsv"], {
+    display: "az cloud show",
+  }).pipe(Effect.map((name) => cloudOfAzName(name.trim())))
 
 export const setSubscription = (ctx: AzContext, subscriptionId: string) =>
   runAz(ctx, ["account", "set", "--subscription", subscriptionId], {
