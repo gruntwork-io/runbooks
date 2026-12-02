@@ -4,7 +4,8 @@ import { cleanIpcErrorMessage } from "@/lib/ipcError"
 import type { LogEntry } from "@/hooks/useApiExec"
 import type { IpcChannelMap } from "../../../../../../electron/shared/channels"
 
-export type CommitPushRequest = IpcChannelMap["git:push"]["params"]
+/** Body for the git:push channel, less the requestId that run adds. */
+export type CommitPushRequest = Omit<IpcChannelMap["git:push"]["params"], "requestId">
 
 /** What the last successful push did. */
 export interface Pushed {
@@ -43,12 +44,15 @@ export function useCommitPush(): CommitPush {
       setRunning(true)
       setError(undefined)
       setLogs([])
-      // The log lines of this push, which runs alone while the block waits on it.
-      const unsubscribe = api.on("git:log", ({ line, timestamp }) => {
-        if (mounted.current) setLogs((prev) => [...prev, { line, timestamp }])
+      // Main puts this on every event of this push, so another block's pushes
+      // don't land in this log.
+      const requestId = crypto.randomUUID()
+      const unsubscribe = api.on("git:log", (event) => {
+        if (mounted.current && event.requestId === requestId)
+          setLogs((prev) => [...prev, { line: event.line, timestamp: event.timestamp }])
       })
       try {
-        const result = await api.invoke("git:push", request)
+        const result = await api.invoke("git:push", { ...request, requestId })
         if (!mounted.current) return undefined
         if ("error" in result) {
           setError(result.error)

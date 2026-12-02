@@ -8,7 +8,18 @@ import * as fs from "node:fs"
 import * as path from "node:path"
 import { Effect, Result } from "effect"
 import { parseBoilerplateConfig } from "../../src/domain/boilerplate/config.ts"
+import {
+  hiddenVariables,
+  showWhenProblems,
+  withHiddenDefaults,
+} from "../../src/domain/boilerplate/showWhen.ts"
 import { isTemplateString } from "../../src/domain/boilerplate/templateString.ts"
+import {
+  SHOW_WHEN_BLOCK_TARGET_TYPES,
+  parseShowWhenBlock,
+  type ShowWhenBlock,
+} from "../../src/domain/exec/showWhenBlock.ts"
+import { parseShowWhenOutput, type ShowWhenOutput } from "../../src/domain/exec/showWhenOutput.ts"
 import { validateVariableValue } from "../../src/domain/boilerplate/validators.ts"
 import { findComponents, type ParsedComponent } from "../../src/domain/registry/executable.ts"
 import { parseMdx, stringProp, type MdxElement, type Props } from "../../src/mdx.ts"
@@ -58,24 +69,35 @@ const KNOWN_BLOCK_TYPES = new Set<string>(BLOCK_TYPES)
 // Auth block dependency types
 // ---------------------------------------------------------------------------
 
-const AUTH_DEPENDENT_TYPES = ["Check", "Command", "Finish", "GitClone", ...PR_BLOCK_TYPES] as const
+/**
+ * The props a Check, Command or Finish names its auth blocks with, in the
+ * order the app merges their env vars (useScriptExecution). Where two set the
+ * same var, the later one wins, so gitAuthId's GITHUB_TOKEN beats
+ * githubAuthId's.
+ */
+const SCRIPT_AUTH_PROPS = [
+  "awsAuthId",
+  "githubAuthId",
+  "gitAuthId",
+  "googleAuthId",
+  "azureAuthId",
+] as const
 
-const AUTH_PROP_NAME_OVERRIDES: Record<string, string> = {
-  GitHubAuth: "githubAuthId",
-  // GitAuth (generic) and GitLabAuth are referenced by the provider-agnostic
-  // `gitAuthId`. GitAuth's computed default is already `gitAuthId`; GitLabAuth's
-  // would be `gitLabAuthId`, so it needs an explicit override.
-  GitLabAuth: "gitAuthId",
-}
+const SCRIPT_BLOCK_TYPES = ["Check", "Command", "Finish"] as const
 
-function authBlockRefPropName(blockType: string): string {
-  return AUTH_PROP_NAME_OVERRIDES[blockType] ?? lowercaseFirst(blockType) + "Id"
-}
+/**
+ * A GitClone or pull request block signs in with one auth block: the one
+ * gitAuthId names, or githubAuthId, its older name, when gitAuthId is unset.
+ */
+const GIT_AUTH_PROPS = ["gitAuthId", "githubAuthId"] as const
+
+const GIT_BLOCK_TYPES = ["GitClone", ...PR_BLOCK_TYPES] as const
 
 export interface AuthDependency {
   blockId: string
   authBlockId: string
-  authBlockType: string
+  /** The prop that names the auth block. */
+  prop: (typeof SCRIPT_AUTH_PROPS)[number]
 }
 
 // ---------------------------------------------------------------------------
@@ -126,6 +148,8 @@ export class InputValidator {
     // Sort by document position (each component's own offset in the source)
     components.sort((a, b) => a.index - b.index)
 
+    this.validateShowWhenBlocks(components)
+
     this.allComponents = components
   }
 
@@ -154,11 +178,16 @@ export class InputValidator {
     return ""
   }
 
-  /** Validate test input values against discovered boilerplate schemas. */
+  /**
+   * Validate test input values against discovered boilerplate schemas. A
+   * variable that x-show-when hides isn't validated, as the form doesn't ask for it.
+   */
   validateInputValues(inputs: Record<string, unknown>): ValidationError[] {
     const errors: ValidationError[] = []
+    const hidden = this.hiddenInputs(inputs)
 
     for (const [key, value] of Object.entries(inputs)) {
+      if (hidden.has(key)) continue
       const [inputsId, varName] = key.split(".", 2)
       if (inputsId === undefined || varName === undefined) continue
 
@@ -172,6 +201,90 @@ export class InputValidator {
     }
 
     return errors
+  }
+
+  /**
+   * The inputs with each variable that x-show-when hides set to its default,
+   * as the form reports it: never a value set for a field nobody is asked for.
+   */
+  withHiddenDefaults(inputs: Record<string, unknown>): Record<string, unknown> {
+    const result = { ...inputs }
+    for (const [blockId, schema] of this.schemas) {
+      const variables = [...schema.variables.values()]
+      const values = this.blockValues(blockId, inputs)
+      const hidden = hiddenVariables(variables, values)
+      for (const [name, value] of Object.entries(withHiddenDefaults(variables, values, hidden))) {
+        if (hidden.has(name)) result[`${blockId}.${name}`] = value
+      }
+    }
+    return result
+  }
+
+  /** The keys ("blockId.VarName") of the inputs that x-show-when hides. */
+  private hiddenInputs(inputs: Record<string, unknown>): Set<string> {
+    const keys = new Set<string>()
+    for (const [blockId, schema] of this.schemas) {
+      const hidden = hiddenVariables(
+        [...schema.variables.values()],
+        this.blockValues(blockId, inputs),
+      )
+      for (const name of hidden) keys.add(`${blockId}.${name}`)
+    }
+    return keys
+  }
+
+  /** Block `blockId`'s values in `inputs`, by variable name. */
+  private blockValues(blockId: string, inputs: Record<string, unknown>): Record<string, unknown> {
+    const values: Record<string, unknown> = {}
+    for (const [key, value] of Object.entries(inputs)) {
+      const [inputsId, name] = key.split(".", 2)
+      if (inputsId === blockId && name !== undefined) values[name] = value
+    }
+    return values
+  }
+
+  /** Add a block's variables to its schema, and its x-show-when mistakes to the config errors. */
+  private addVariables(
+    schema: InputsBlockSchema,
+    componentType: "Inputs" | "Template",
+    cfg: BoilerplateConfig,
+  ): void {
+    for (const v of cfg.variables) {
+      schema.variables.set(v.name, v)
+    }
+    for (const message of showWhenProblems(cfg.variables)) {
+      this.configErrors.push({ componentType, componentId: schema.id, message })
+    }
+  }
+
+  /**
+   * Add a config error for each Check, Command or Finish whose `showWhenBlock`
+   * isn't valid, or names no block with runs, or the block itself.
+   */
+  private validateShowWhenBlocks(components: readonly ParsedComponent[]): void {
+    const targetTypes = new Set<string>(SHOW_WHEN_BLOCK_TARGET_TYPES)
+    const targetIds = new Set(
+      components
+        .filter((comp) => comp.hasExplicitId && targetTypes.has(comp.type))
+        .map((comp) => normalizeId(comp.id)),
+    )
+    for (const comp of components) {
+      if (!(RUN_DEPENDENT_TYPES as readonly string[]).includes(comp.type)) continue
+      const parsed = parseShowWhenBlock(comp.props.showWhenBlock)
+      let message: string | null = null
+      if (!parsed.ok) {
+        message = parsed.error
+      } else if (parsed.condition) {
+        const { id } = parsed.condition
+        if (normalizeId(id) === normalizeId(comp.id)) {
+          message = "showWhenBlock can't name the block itself."
+        } else if (!targetIds.has(normalizeId(id))) {
+          message = `showWhenBlock names "${id}", but no Check, Command, Finish or Prerequisites block has that id.`
+        }
+      }
+      if (message)
+        this.configErrors.push({ componentType: comp.type, componentId: comp.id, message })
+    }
   }
 
   // -----------------------------------------------------------------------
@@ -212,10 +325,7 @@ export class InputValidator {
       if (configPath) {
         const boilerplatePath = resolveBoilerplatePath(runbookDir, configPath)
         try {
-          const cfg = loadBoilerplateConfig(boilerplatePath)
-          for (const v of cfg.variables) {
-            schema.variables.set(v.name, v)
-          }
+          this.addVariables(schema, "Inputs", loadBoilerplateConfig(boilerplatePath))
         } catch (e: unknown) {
           this.configErrors.push({
             componentType: "Inputs",
@@ -233,10 +343,7 @@ export class InputValidator {
           })
         } else if (yamlContent) {
           try {
-            const cfg = parseConfig(yamlContent)
-            for (const v of cfg.variables) {
-              schema.variables.set(v.name, v)
-            }
+            this.addVariables(schema, "Inputs", parseConfig(yamlContent))
           } catch (e: unknown) {
             this.configErrors.push({
               componentType: "Inputs",
@@ -294,11 +401,8 @@ export class InputValidator {
 
       const boilerplatePath = resolveBoilerplatePath(runbookDir, templatePath)
       try {
-        const cfg = loadBoilerplateConfig(boilerplatePath)
         const schema: InputsBlockSchema = { id: comp.id, variables: new Map() }
-        for (const v of cfg.variables) {
-          schema.variables.set(v.name, v)
-        }
+        this.addVariables(schema, "Template", loadBoilerplateConfig(boilerplatePath))
         this.schemas.set(comp.id, schema)
       } catch (e: unknown) {
         this.configErrors.push({
@@ -355,22 +459,31 @@ export class InputValidator {
 // Auth dependency parsing
 // ---------------------------------------------------------------------------
 
-export function parseAuthDependencies(runbookPath: string): Map<string, AuthDependency> {
+/**
+ * The auth blocks each block references, by block id, as the app reads them:
+ * every one a Check, Command or Finish names, in the order their env vars
+ * merge, and the one a GitClone or pull request block signs in with. A block
+ * that references none has no entry.
+ */
+export function parseAuthDependencies(runbookPath: string): Map<string, readonly AuthDependency[]> {
   const elements = readRunbookElements(runbookPath)
-  const deps = new Map<string, AuthDependency>()
+  const deps = new Map<string, readonly AuthDependency[]>()
+  const refsOf = (comp: ParsedComponent, props: readonly AuthDependency["prop"][]) =>
+    props.flatMap((prop) => {
+      const authBlockId = stringProp(comp.props, prop)
+      return authBlockId ? [{ blockId: comp.id, authBlockId, prop }] : []
+    })
 
-  for (const blockType of AUTH_DEPENDENT_TYPES) {
+  for (const blockType of SCRIPT_BLOCK_TYPES) {
     for (const comp of findComponents(elements, blockType)) {
-      if (!comp.hasExplicitId) continue
-
-      for (const authType of AUTH_BLOCK_TYPES) {
-        const propName = authBlockRefPropName(authType)
-        const authId = stringProp(comp.props, propName)
-        if (authId) {
-          deps.set(comp.id, { blockId: comp.id, authBlockId: authId, authBlockType: authType })
-          break
-        }
-      }
+      const refs = refsOf(comp, SCRIPT_AUTH_PROPS)
+      if (comp.hasExplicitId && refs.length > 0) deps.set(comp.id, refs)
+    }
+  }
+  for (const blockType of GIT_BLOCK_TYPES) {
+    for (const comp of findComponents(elements, blockType)) {
+      const refs = refsOf(comp, GIT_AUTH_PROPS).slice(0, 1)
+      if (comp.hasExplicitId && refs.length > 0) deps.set(comp.id, refs)
     }
   }
 
@@ -399,6 +512,65 @@ export function parseRunDependencies(runbookPath: string): Map<string, string[]>
   }
 
   return deps
+}
+
+/**
+ * The `showWhenBlock` condition of each Check, Command and Finish block that
+ * has a valid one, by block id. A block with an invalid one gets a config
+ * error from InputValidator instead.
+ */
+export function parseShowWhenBlocks(runbookPath: string): Map<string, ShowWhenBlock> {
+  const elements = readRunbookElements(runbookPath)
+  const conditions = new Map<string, ShowWhenBlock>()
+
+  for (const blockType of RUN_DEPENDENT_TYPES) {
+    for (const comp of findComponents(elements, blockType)) {
+      const parsed = parseShowWhenBlock(comp.props.showWhenBlock)
+      if (comp.hasExplicitId && parsed.ok && parsed.condition) {
+        conditions.set(comp.id, parsed.condition)
+      }
+    }
+  }
+
+  return conditions
+}
+
+/** A <ShowWhen> block: its condition, and the span of the runbook it holds. */
+export interface ShowWhenSpan {
+  condition: ShowWhenOutput
+  /** The offset of its opening tag. */
+  start: number
+  /** The offset just past its closing tag. */
+  end: number
+}
+
+/**
+ * The <ShowWhen> blocks with valid props, and the configuration errors of the
+ * rest, as the app reports them: props it can't read, or an output of a block
+ * no block on the page has.
+ */
+export function parseShowWhens(runbookPath: string): { spans: ShowWhenSpan[]; errors: string[] } {
+  const elements = readRunbookElements(runbookPath)
+  const ids = new Set(
+    elements.map((element) => normalizeId(stringProp(element.props, "id"))).filter(Boolean),
+  )
+  const spans: ShowWhenSpan[] = []
+  const errors: string[] = []
+  for (const element of elements) {
+    if (element.name !== "ShowWhen") continue
+    const parsed = parseShowWhenOutput(element.props)
+    if (!parsed.ok) {
+      errors.push(parsed.error)
+    } else if (!ids.has(normalizeId(parsed.condition.blockId))) {
+      const { blockId, output } = parsed.condition
+      errors.push(
+        `<ShowWhen> reads the output "${output}" of block "${blockId}", but no block has that id.`,
+      )
+    } else {
+      spans.push({ condition: parsed.condition, start: element.index, end: element.end })
+    }
+  }
+  return { spans, errors }
 }
 
 // ---------------------------------------------------------------------------
@@ -676,6 +848,11 @@ function parseConfig(yamlContent: string): BoilerplateConfig {
   const result = Effect.runSync(Effect.result(parseBoilerplateConfig(yamlContent)))
   if (Result.isFailure(result)) throw result.failure
   return result.success
+}
+
+/** A block id as templates name it, with hyphens turned into underscores. */
+function normalizeId(id: string): string {
+  return id.replace(/-/g, "_")
 }
 
 export function lowercaseFirst(s: string): string {

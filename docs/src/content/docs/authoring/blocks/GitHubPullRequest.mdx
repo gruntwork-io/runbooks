@@ -76,7 +76,7 @@ Template expressions are resolved in real-time as upstream blocks produce output
 | `autoCollapse` | `boolean` | No | Folds the block down to its title once the pull request is opened. Defaults to `false`. See [Folding done blocks](/authoring/blocks/#folding-done-blocks). |
 | `inputsId` | `string \| string[]` | No | Reference to one or more [`<Inputs>`](/authoring/blocks/inputs) blocks by ID for template variable substitution. When multiple IDs are provided, variables are merged in order (later IDs override earlier ones). |
 | `githubAuthId` | `string` | No | Reference to a [`<GitHubAuth>`](/authoring/blocks/githubauth) block. When set, the block waits for authentication to complete and uses the token for GitHub API access. |
-| `gitAuthId` | `string` | No | Reference to a [`<GitAuth>`](/authoring/blocks/gitauth) or [`<GitHubAuth>`](/authoring/blocks/githubauth) block. Works like `githubAuthId`. If the linked block signed in to GitLab, the block shows a blocking error. |
+| `gitAuthId` | `string` | No | Reference to a [`<GitAuth>`](/authoring/blocks/gitauth) or [`<GitHubAuth>`](/authoring/blocks/githubauth) block. Works like `githubAuthId`, and wins when both are set. If the linked block signed in to GitLab, the block shows a blocking error. |
 | `gitCloneId` | `string` | No | The [`<GitClone>`](/authoring/blocks/gitclone) block whose clone holds the changes. Without it, the block uses the runbook's only `<GitClone>` block, or the nearest one above it. See [Prerequisites](#prerequisites). |
 | `allowPullRequestMerge` | `boolean` | No | Shows a **Merge** button once GitHub says the pull request can merge. GitHub only. Defaults to `false`. See [Merging](#merging). |
 | `allowPullRequestMergeConditions` | `string[]` | No | Conditions that must also hold before **Merge** is enabled, by keyword. Needs `allowPullRequestMerge`. See [Merge conditions](#merge-conditions). |
@@ -96,6 +96,8 @@ After a successful PR creation, the block produces outputs that can be reference
 | `PR_ID` | The pull request number | `42` |
 | `PR_URL` | The full URL of the created pull request | `https://github.com/org/repo/pull/42` |
 | `BRANCH` | The pull request's branch | `runbook/1731500000` |
+
+If the head branch already has an open PR into the same base branch, in the same repository, the push adds the commits to it and the block succeeds with that PR's `PR_ID` and `PR_URL`, saying it updated the open PR rather than opening a new one. The open PR's title, description and labels are left as they are. A PR from a fork's branch of the same name doesn't count.
 
 Pass an output to a later block's script with its [`env`](/authoring/blocks/command/#passing-values-as-environment-variables) prop:
 
@@ -172,7 +174,7 @@ After a PR is created, its branch stays checked out, and "create another" fills 
 
 - With a new name and new changes, the new branch starts from the open PR's branch, so the new PR also contains the open one's commits.
 - With a new name and no new changes, the create is refused with "Nothing to commit". The open PR's commits are already on GitHub, and a new PR would only repeat them. Nothing is pushed, and the open PR's branch stays checked out.
-- With the open PR's branch name, the block picks up on that branch, commits any new changes and pushes them to it, so they become part of the open PR, and then reports that the PR already exists.
+- With the open PR's branch name, the block picks up on that branch, commits any new changes and pushes them to it, so they become part of the open PR, and then shows that PR as updated, with its outputs.
 
 The block shows **Git Push** until you choose "create another".
 

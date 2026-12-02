@@ -33,9 +33,9 @@ TODO/
 # Ignore local cursor directories
 .cursor*/
 
-# Ignore .claude directory, except the project's skills
-.claude/*
-!.claude/skills/
+# Ignore local Claude Code state; the rest of .claude (such as skills) is shared
+.claude/workflows/
+.claude/worktrees/
 
 # Ignore downloaded dependencies
 node_modules/*
@@ -49,6 +49,3 @@ resources/.boilerplate-version
 
 # Ignore electron-vite build-time scratch configs
 electron.vite.config.*.mjs
-
-# control-runbooks instances and the evidence they leave
-.verify-runbooks/

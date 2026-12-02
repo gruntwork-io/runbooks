@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from "react"
-import type { ReactNode, Ref } from "react"
+import type { ReactNode } from "react"
 import { evaluate } from "@mdx-js/mdx"
 import * as runtime from "react/jsx-runtime"
 import type { AppError } from "@/types/error"
@@ -28,10 +28,12 @@ import { Finish } from "@/components/mdx/Finish"
 import { Prerequisites } from "@/components/mdx/Prerequisites"
 import { Admonition } from "@/components/mdx/Admonition"
 import { Chapter } from "@/components/mdx/Chapter"
+import { ShowWhen } from "@/components/mdx/ShowWhen"
 import { rehypeChapters } from "@/components/mdx/Chapter/rehypeChapters"
 import { Iframe } from "@/components/mdx/Iframe"
 import { AwsAuth } from "@/components/mdx/AwsAuth"
 import { GoogleAuth } from "@/components/mdx/GoogleAuth"
+import { AzureAuth } from "@/components/mdx/AzureAuth"
 import { GitAuth } from "@/components/mdx/GitAuth"
 import { GitHubAuth } from "@/components/mdx/GitHubAuth"
 import { GitLabAuth } from "@/components/mdx/GitLabAuth"
@@ -60,7 +62,6 @@ import { SimulationBar } from "@/components/layout/SimulationBar"
  * @param props.runbookFilePath - The path to the runbook's .mdx file
  * @param props.assetHost - The host of the runbook's runbook-asset:// URLs, from runbook:get
  * @param props.className - Optional additional CSS classes for styling the container
- * @param props.ref - Receives the scroll container that wraps the rendered document
  */
 interface MDXContainerProps {
   content: string
@@ -71,7 +72,6 @@ interface MDXContainerProps {
   assetHost?: string | undefined
   /** Shown at the top of the runbook, where it scrolls away with it and covers nothing */
   banner?: ReactNode
-  ref?: Ref<HTMLDivElement> | undefined
 }
 
 function MDXContainer({
@@ -82,7 +82,6 @@ function MDXContainer({
   assetHost,
   banner,
   className,
-  ref,
 }: MDXContainerProps) {
   const [CustomMDXComponent, setCustomMDXComponent] = useState<React.ComponentType | null>(null)
   const [error, setError] = useState<AppError | null>(null)
@@ -121,9 +120,7 @@ function MDXContainer({
 
   if (error) {
     return (
-      <div
-        className={`markdown-body border border-border rounded-lg shadow-md overflow-y-auto ${className}`}
-      >
+      <div className={`markdown-body border border-border rounded-lg shadow-md ${className}`}>
         <div
           data-testid="mdx-error"
           className="text-destructive p-4 border border-destructive/30 rounded-lg"
@@ -137,9 +134,7 @@ function MDXContainer({
 
   if (!CustomMDXComponent) {
     return (
-      <div
-        className={`markdown-body border border-border rounded-lg shadow-md overflow-y-auto ${className}`}
-      >
+      <div className={`markdown-body border border-border rounded-lg shadow-md ${className}`}>
         <div className="p-4 text-muted-foreground">Loading MDX content...</div>
       </div>
     )
@@ -147,9 +142,8 @@ function MDXContainer({
 
   return (
     <div
-      ref={ref}
       data-testid="runbook-content"
-      className={`markdown-body border border-border rounded-lg shadow-md overflow-y-auto ${className}`}
+      className={`markdown-body border border-border rounded-lg shadow-md ${className}`}
     >
       <ComponentIdRegistryProvider>
         <RunbookContextProvider
@@ -372,6 +366,7 @@ export const MDX_COMPONENTS = {
   // Authentication components
   AwsAuth,
   GoogleAuth,
+  AzureAuth,
   GitAuth,
   GitHubAuth,
   GitLabAuth,
@@ -384,6 +379,7 @@ export const MDX_COMPONENTS = {
   // Utility components
   Admonition,
   Chapter,
+  ShowWhen,
   Iframe,
   a: SmartLink, // Handle links intelligently (external open in new tab, anchors smooth scroll)
   pre: CodeBlock, // Code blocks with copy-on-hover button

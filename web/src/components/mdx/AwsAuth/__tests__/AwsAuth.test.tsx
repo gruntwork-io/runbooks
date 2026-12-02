@@ -3,6 +3,7 @@ import type { ReactNode } from "react"
 import { render, screen, fireEvent, waitFor, within } from "@testing-library/react"
 import { RunbookProgressProbe, TestWrapper } from "@/test/test-utils"
 import { ApiProvider } from "@/contexts/ApiContext"
+import { makeTestApi, type Handlers, type TestApi } from "@/test/test-api"
 import { useRunbookContext } from "@/contexts/useRunbook"
 
 /**
@@ -20,24 +21,29 @@ vi.mock("@/contexts/useSession", () => ({
 
 import AwsAuth from "../AwsAuth"
 
-type Api = Parameters<typeof ApiProvider>[0]["api"]
-type InvokeImpl = (channel: string, params?: Record<string, unknown>) => unknown
+let testApi: TestApi
 
-let currentApi: Api
-let invoke: ReturnType<typeof vi.fn>
-
-function installApi(impl: InvokeImpl) {
-  invoke = vi.fn(async (channel: string, params?: Record<string, unknown>) => impl(channel, params))
-  currentApi = { invoke, on: () => () => {} } as unknown as Api
+/** Answers the channels in `handlers`; an invoke of any other channel rejects. */
+function installApi(handlers: Handlers) {
+  testApi = makeTestApi(handlers)
 }
 
 function renderBlock(children: ReactNode) {
   return render(
     <TestWrapper>
-      <ApiProvider api={currentApi}>{children}</ApiProvider>
+      <ApiProvider api={testApi.api}>{children}</ApiProvider>
       <RunbookProgressProbe />
     </TestWrapper>,
   )
+}
+
+/** An aws:sso-start answer with no device code, for a sign-in the test stops at its error. */
+const NO_DEVICE_CODE = {
+  verificationUri: "",
+  userCode: "",
+  deviceCode: "",
+  clientId: "",
+  clientSecret: "",
 }
 
 const IDENTITY = {
@@ -77,9 +83,8 @@ function OutputsBlock({ id, outputs }: { id: string; outputs: Record<string, str
 
 beforeEach(() => {
   localStorage.clear()
-  installApi(() => {
-    throw new Error("no IPC expected")
-  })
+  // No IPC expected: every invoke rejects.
+  installApi({})
 })
 
 describe("AwsAuth — rendering", () => {
@@ -95,7 +100,7 @@ describe("AwsAuth — rendering", () => {
     expect(screen.getByRole("button", { name: "Authenticate" })).toBeDisabled()
     // Detection is off, so there is no hint or "Check again" and nothing was invoked.
     expect(screen.queryByTestId("detection-hint")).toBeNull()
-    expect(invoke).not.toHaveBeenCalled()
+    expect(testApi.invoke).not.toHaveBeenCalled()
   })
 
   it("opens the SSO form when its tab is picked", () => {
@@ -114,55 +119,26 @@ describe("AwsAuth — rendering", () => {
     expect(screen.queryByPlaceholderText("AKIAIOSFODNN7EXAMPLE")).toBeNull()
   })
 
-  it("waits for the outputs its SSO props read, then signs in to the account they name", async () => {
-    renderBlock(
-      <>
-        <OutputsBlock id="account" outputs={{ account_id: "222222222222" }} />
-        <AwsAuth
-          id="new-account"
-          detectCredentials={false}
-          defaultTab="sso"
-          ssoStartUrl="https://acme.awsapps.com/start"
-          ssoAccountId="{{ .outputs.account.account_id }}"
-          ssoRoleName="AdministratorAccess"
-        />
-      </>,
-    )
-
-    expect(screen.getByText(/Waiting for outputs from/)).toBeInTheDocument()
-    expect(screen.queryByRole("button", { name: "Sign in with SSO" })).toBeNull()
-
-    fireEvent.click(screen.getByRole("button", { name: "Run account" }))
-
-    await waitFor(() =>
-      expect(screen.getByRole("button", { name: "Sign in with SSO" })).toBeInTheDocument(),
-    )
-    expect(screen.queryByText(/Waiting for outputs from/)).toBeNull()
-  })
-
   it("asks for the portal when the runbook sets no start URL, filling it from the AWS config", async () => {
-    installApi((channel) => {
-      if (channel === "aws:profiles") {
-        return {
-          profiles: [
-            { name: "keys", authType: "static" },
-            {
-              name: "prod",
-              authType: "sso",
-              ssoStartUrl: "https://acme.awsapps.com/start",
-              ssoRegion: "us-east-2",
-            },
-            {
-              name: "other",
-              authType: "sso",
-              ssoStartUrl: "https://other.awsapps.com/start",
-              ssoRegion: "eu-west-1",
-            },
-          ],
-        }
-      }
-      if (channel === "aws:sso-start") return { verificationUri: "", error: "stop here" }
-      throw new Error(`unexpected channel ${channel}`)
+    installApi({
+      "aws:profiles": () => ({
+        profiles: [
+          { name: "keys", authType: "static" },
+          {
+            name: "prod",
+            authType: "sso",
+            ssoStartUrl: "https://acme.awsapps.com/start",
+            ssoRegion: "us-east-2",
+          },
+          {
+            name: "other",
+            authType: "sso",
+            ssoStartUrl: "https://other.awsapps.com/start",
+            ssoRegion: "eu-west-1",
+          },
+        ],
+      }),
+      "aws:sso-start": () => ({ ...NO_DEVICE_CODE, error: "stop here" }),
     })
     vi.spyOn(window, "open").mockImplementation(() => null)
     renderBlock(<AwsAuth id="test-aws" detectCredentials={false} />)
@@ -181,7 +157,7 @@ describe("AwsAuth — rendering", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "Sign in with SSO" }))
     await waitFor(() =>
-      expect(invoke).toHaveBeenCalledWith("aws:sso-start", {
+      expect(testApi.invoke).toHaveBeenCalledWith("aws:sso-start", {
         startUrl: "https://other.awsapps.com/start",
         region: "eu-west-1",
       }),
@@ -189,10 +165,9 @@ describe("AwsAuth — rendering", () => {
   })
 
   it("signs in to a typed portal only once its start URL is a URL", async () => {
-    installApi((channel) => {
-      if (channel === "aws:profiles") return { profiles: [] }
-      if (channel === "aws:sso-start") return { verificationUri: "", error: "stop here" }
-      throw new Error(`unexpected channel ${channel}`)
+    installApi({
+      "aws:profiles": () => ({ profiles: [] }),
+      "aws:sso-start": () => ({ ...NO_DEVICE_CODE, error: "stop here" }),
     })
     renderBlock(<AwsAuth id="test-aws" detectCredentials={false} ssoRegion="us-west-2" />)
 
@@ -208,7 +183,7 @@ describe("AwsAuth — rendering", () => {
     fireEvent.change(startUrl, { target: { value: " https://acme.awsapps.com/start " } })
     fireEvent.click(signIn)
     await waitFor(() =>
-      expect(invoke).toHaveBeenCalledWith("aws:sso-start", {
+      expect(testApi.invoke).toHaveBeenCalledWith("aws:sso-start", {
         startUrl: "https://acme.awsapps.com/start",
         region: "us-west-2",
       }),
@@ -216,10 +191,9 @@ describe("AwsAuth — rendering", () => {
   })
 
   it("takes an empty start URL from the runbook as none, and signs in to the typed portal", async () => {
-    installApi((channel) => {
-      if (channel === "aws:profiles") return { profiles: [] }
-      if (channel === "aws:sso-start") return { verificationUri: "", error: "stop here" }
-      throw new Error(`unexpected channel ${channel}`)
+    installApi({
+      "aws:profiles": () => ({ profiles: [] }),
+      "aws:sso-start": () => ({ ...NO_DEVICE_CODE, error: "stop here" }),
     })
     renderBlock(
       <AwsAuth id="test-aws" detectCredentials={false} ssoStartUrl="" ssoRegion="us-west-2" />,
@@ -231,7 +205,7 @@ describe("AwsAuth — rendering", () => {
     })
     fireEvent.click(screen.getByRole("button", { name: "Sign in with SSO" }))
     await waitFor(() =>
-      expect(invoke).toHaveBeenCalledWith("aws:sso-start", {
+      expect(testApi.invoke).toHaveBeenCalledWith("aws:sso-start", {
         startUrl: "https://acme.awsapps.com/start",
         region: "us-west-2",
       }),
@@ -243,20 +217,17 @@ describe("AwsAuth — rendering", () => {
       "runbooks:aws-sso-portal",
       JSON.stringify({ startUrl: "https://last.awsapps.com/start", region: "us-east-2" }),
     )
-    installApi((channel) => {
-      if (channel === "aws:profiles") {
-        return {
-          profiles: [
-            {
-              name: "prod",
-              authType: "sso",
-              ssoStartUrl: "https://acme.awsapps.com/start",
-              ssoRegion: "eu-west-1",
-            },
-          ],
-        }
-      }
-      throw new Error(`unexpected channel ${channel}`)
+    installApi({
+      "aws:profiles": () => ({
+        profiles: [
+          {
+            name: "prod",
+            authType: "sso",
+            ssoStartUrl: "https://acme.awsapps.com/start",
+            ssoRegion: "eu-west-1",
+          },
+        ],
+      }),
     })
     renderBlock(<AwsAuth id="test-aws" detectCredentials={false} />)
 
@@ -270,25 +241,21 @@ describe("AwsAuth — rendering", () => {
   })
 
   it("remembers a typed portal once it signs in, and fills the page's other empty portal fields", async () => {
-    installApi((channel) => {
-      if (channel === "aws:profiles") return { profiles: [] }
-      if (channel === "aws:sso-start") {
-        return {
-          verificationUri: "https://device.example",
-          deviceCode: "d",
-          clientId: "c",
-          clientSecret: "s",
-        }
-      }
-      if (channel === "aws:sso-poll") {
-        return {
-          status: "success",
-          ...IDENTITY,
-          accessKeyId: "ASIA_A",
-          secretAccessKey: "secret-a",
-        }
-      }
-      return {}
+    installApi({
+      "aws:profiles": () => ({ profiles: [] }),
+      "aws:sso-start": () => ({
+        verificationUri: "https://device.example",
+        userCode: "u",
+        deviceCode: "d",
+        clientId: "c",
+        clientSecret: "s",
+      }),
+      "aws:sso-poll": () => ({
+        status: "success",
+        ...IDENTITY,
+        accessKeyId: "ASIA_A",
+        secretAccessKey: "secret-a",
+      }),
     })
     vi.spyOn(window, "open").mockImplementation(() => null)
     renderBlock(
@@ -325,6 +292,32 @@ describe("AwsAuth — rendering", () => {
     fireEvent.click(screen.getByRole("button", { name: "AWS SSO" }))
 
     expect(screen.getByRole("button", { name: "Sign in with SSO" })).toBeEnabled()
+  })
+
+  it("waits for the outputs its SSO props read, then signs in to the account they name", async () => {
+    renderBlock(
+      <>
+        <OutputsBlock id="account" outputs={{ account_id: "222222222222" }} />
+        <AwsAuth
+          id="new-account"
+          detectCredentials={false}
+          defaultTab="sso"
+          ssoStartUrl="https://acme.awsapps.com/start"
+          ssoAccountId="{{ .outputs.account.account_id }}"
+          ssoRoleName="AdministratorAccess"
+        />
+      </>,
+    )
+
+    expect(screen.getByText(/Waiting for outputs from/)).toBeInTheDocument()
+    expect(screen.queryByRole("button", { name: "Sign in with SSO" })).toBeNull()
+
+    fireEvent.click(screen.getByRole("button", { name: "Run account" }))
+
+    await waitFor(() =>
+      expect(screen.getByRole("button", { name: "Sign in with SSO" })).toBeInTheDocument(),
+    )
+    expect(screen.queryByText(/Waiting for outputs from/)).toBeNull()
   })
 
   it("refuses a sign-in prop it can't resolve to a value, once its outputs are there", async () => {
@@ -378,10 +371,7 @@ describe("AwsAuth — rendering", () => {
 
 describe("AwsAuth — detection", () => {
   it("checks for credentials once the outputs its props read are there, in its own region", async () => {
-    installApi((channel) => {
-      if (channel === "aws:env-credentials") return { found: false }
-      throw new Error(`unexpected channel ${channel}`)
-    })
+    installApi({ "aws:env-credentials": () => ({ found: false }) })
     renderBlock(
       <>
         <OutputsBlock id="account" outputs={{ account_id: "222222222222" }} />
@@ -395,12 +385,12 @@ describe("AwsAuth — detection", () => {
 
     expect(screen.getByText(/Waiting for outputs from/)).toBeInTheDocument()
     expect(screen.queryByText("Checking for existing credentials...")).toBeNull()
-    expect(invoke).not.toHaveBeenCalled()
+    expect(testApi.invoke).not.toHaveBeenCalled()
 
     fireEvent.click(screen.getByRole("button", { name: "Run account" }))
 
     await waitFor(() =>
-      expect(invoke).toHaveBeenCalledWith(
+      expect(testApi.invoke).toHaveBeenCalledWith(
         "aws:env-credentials",
         expect.objectContaining({ defaultRegion: "us-gov-west-1" }),
       ),
@@ -408,10 +398,7 @@ describe("AwsAuth — detection", () => {
   })
 
   it("waits for a block source that has not run, then prompts once it has", async () => {
-    installApi((channel) => {
-      if (channel === "aws:validate") return { valid: true, ...IDENTITY }
-      throw new Error(`unexpected channel ${channel}`)
-    })
+    installApi({ "aws:validate": () => ({ valid: true, ...IDENTITY }) })
     renderBlock(
       <>
         <SourceBlock id="assume-role" />
@@ -434,28 +421,23 @@ describe("AwsAuth — detection", () => {
   })
 
   it("prompts with env credentials and shows the account once they are confirmed", async () => {
-    installApi((channel) => {
-      if (channel === "aws:env-credentials") {
-        return {
-          found: true,
-          valid: true,
-          ...IDENTITY,
-          region: "us-east-1",
-          hasSessionToken: false,
-        }
-      }
-      if (channel === "aws:env-credentials-confirm") {
-        return {
-          valid: true,
-          ...IDENTITY,
-          accessKeyId: "AKIA_ENV",
-          secretAccessKey: "env-secret",
-          region: "us-east-1",
-        }
-      }
-      if (channel === "session:set-env") return { ok: true }
-      if (channel === "aws:check-region") return { enabled: true }
-      throw new Error(`unexpected channel ${channel}`)
+    installApi({
+      "aws:env-credentials": () => ({
+        found: true,
+        valid: true,
+        ...IDENTITY,
+        region: "us-east-1",
+        hasSessionToken: false,
+      }),
+      "aws:env-credentials-confirm": () => ({
+        valid: true,
+        ...IDENTITY,
+        accessKeyId: "AKIA_ENV",
+        secretAccessKey: "env-secret",
+        region: "us-east-1",
+      }),
+      "session:set-env": () => ({ ok: true }),
+      "aws:check-region": () => ({ enabled: true }),
     })
     renderBlock(<AwsAuth id="test-aws" />)
 
@@ -484,22 +466,19 @@ describe("AwsAuth — detection", () => {
 
   it("turns red when the credentials expire within minutes, and signs in again on request", async () => {
     const expiresAt = new Date(Date.now() + 2 * 60_000).toISOString()
-    installApi((channel) => {
-      if (channel === "aws:env-credentials") return { found: true, valid: true, ...IDENTITY }
-      if (channel === "aws:env-credentials-confirm") {
-        return {
-          valid: true,
-          ...IDENTITY,
-          accessKeyId: "ASIA_ENV",
-          secretAccessKey: "env-secret",
-          sessionToken: "env-token",
-          region: "us-east-1",
-          expiresAt,
-        }
-      }
-      if (channel === "session:set-env") return { ok: true }
-      if (channel === "aws:check-region") return { enabled: true }
-      throw new Error(`unexpected channel ${channel}`)
+    installApi({
+      "aws:env-credentials": () => ({ found: true, valid: true, ...IDENTITY }),
+      "aws:env-credentials-confirm": () => ({
+        valid: true,
+        ...IDENTITY,
+        accessKeyId: "ASIA_ENV",
+        secretAccessKey: "env-secret",
+        sessionToken: "env-token",
+        region: "us-east-1",
+        expiresAt,
+      }),
+      "session:set-env": () => ({ ok: true }),
+      "aws:check-region": () => ({ enabled: true }),
     })
     renderBlock(<AwsAuth id="test-aws" />)
     fireEvent.click(await screen.findByRole("button", { name: "Use These Credentials" }))
@@ -518,20 +497,17 @@ describe("AwsAuth — detection", () => {
   })
 
   it("counts as a step of the runbook, done while it shows it's signed in", async () => {
-    installApi((channel) => {
-      if (channel === "aws:env-credentials") return { found: true, valid: true, ...IDENTITY }
-      if (channel === "aws:env-credentials-confirm") {
-        return {
-          valid: true,
-          ...IDENTITY,
-          accessKeyId: "AKIA_ENV",
-          secretAccessKey: "env-secret",
-          region: "us-east-1",
-        }
-      }
-      if (channel === "session:set-env") return { ok: true }
-      if (channel === "aws:check-region") return { enabled: true }
-      throw new Error(`unexpected channel ${channel}`)
+    installApi({
+      "aws:env-credentials": () => ({ found: true, valid: true, ...IDENTITY }),
+      "aws:env-credentials-confirm": () => ({
+        valid: true,
+        ...IDENTITY,
+        accessKeyId: "AKIA_ENV",
+        secretAccessKey: "env-secret",
+        region: "us-east-1",
+      }),
+      "session:set-env": () => ({ ok: true }),
+      "aws:check-region": () => ({ enabled: true }),
     })
     renderBlock(<AwsAuth id="test-aws" />)
     const useCredentials = await screen.findByRole("button", { name: "Use These Credentials" })
@@ -546,21 +522,18 @@ describe("AwsAuth — detection", () => {
   })
 
   it("stays green for credentials that expire hours from now", async () => {
-    installApi((channel) => {
-      if (channel === "aws:env-credentials") return { found: true, valid: true, ...IDENTITY }
-      if (channel === "aws:env-credentials-confirm") {
-        return {
-          valid: true,
-          ...IDENTITY,
-          accessKeyId: "ASIA_ENV",
-          secretAccessKey: "env-secret",
-          region: "us-east-1",
-          expiresAt: new Date(Date.now() + 8 * 60 * 60_000).toISOString(),
-        }
-      }
-      if (channel === "session:set-env") return { ok: true }
-      if (channel === "aws:check-region") return { enabled: true }
-      throw new Error(`unexpected channel ${channel}`)
+    installApi({
+      "aws:env-credentials": () => ({ found: true, valid: true, ...IDENTITY }),
+      "aws:env-credentials-confirm": () => ({
+        valid: true,
+        ...IDENTITY,
+        accessKeyId: "ASIA_ENV",
+        secretAccessKey: "env-secret",
+        region: "us-east-1",
+        expiresAt: new Date(Date.now() + 8 * 60 * 60_000).toISOString(),
+      }),
+      "session:set-env": () => ({ ok: true }),
+      "aws:check-region": () => ({ enabled: true }),
     })
     renderBlock(<AwsAuth id="test-aws" />)
     fireEvent.click(await screen.findByRole("button", { name: "Use These Credentials" }))

@@ -1,101 +1,75 @@
 import { describe, it, expect, vi, beforeEach } from "vitest"
 import { fireEvent, render, screen, waitFor } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
-import { useState } from "react"
-import { SessionMenu } from "../SessionMenu"
+import { useState, type ReactNode } from "react"
+import { ApiProvider } from "@/contexts/ApiContext"
+import { makeTestApi, type TestApi } from "@/test/test-api"
+import { SessionName } from "../SessionName"
 
-// The IPC boundary is the only thing mocked: the main process owns the
+// The IPC boundary is the only thing faked: the main process owns the
 // session and knows the other sessions' names.
-const invoke = vi.fn()
+let testApi: TestApi
+const withApi = {
+  wrapper: ({ children }: { children: ReactNode }) => (
+    <ApiProvider api={testApi.api}>{children}</ApiProvider>
+  ),
+}
 
-vi.mock("@/contexts/ApiContext", async (importOriginal) => {
-  const actual = await importOriginal<typeof import("@/contexts/ApiContext")>()
-  return { ...actual, useApi: () => ({ invoke, on: vi.fn(() => () => {}) }) }
-})
-
-/** The menu as the header holds it: the name is the app's state. */
-function Harness({
-  onRenamed,
-  onOpenSessions = vi.fn(),
-}: {
-  onRenamed: (name: string) => void
-  onOpenSessions?: () => void
-}) {
+/** The name as the header holds it: renaming is the header's state, the name the app's. */
+function Harness({ onRenamed }: { onRenamed: (name: string) => void }) {
   const [name, setName] = useState("elegant-elephant")
+  const [isRenaming, setIsRenaming] = useState(false)
   return (
     <>
-      <SessionMenu
-        sessionName={name}
-        sessionDir="/sessions/0190-elegant"
-        onSessionRenamed={(renamed) => {
+      <SessionName
+        name={name}
+        isRenaming={isRenaming}
+        onRenamingChange={setIsRenaming}
+        onRenamed={(renamed) => {
           setName(renamed)
           onRenamed(renamed)
         }}
-        onOpenSessions={onOpenSessions}
       />
       <button>Elsewhere</button>
     </>
   )
 }
 
-/** The session's name on the menu's button. */
-const shownName = () => screen.getByTestId("session-name")
-
-/** Render the menu and pick Rename Session; returns the field and the onRenamed spy. */
+/** Render the name and click it; returns the field and the onRenamed spy. */
 async function startRenaming() {
   const onRenamed = vi.fn()
-  render(<Harness onRenamed={onRenamed} />)
-  await userEvent.click(screen.getByRole("button", { name: /^Session/ }))
-  await userEvent.click(await screen.findByRole("menuitem", { name: "Rename Session" }))
-  const field = await screen.findByRole("textbox", { name: "Session name" })
-  await waitFor(() => expect(field).toHaveFocus())
-  return { field, onRenamed }
+  render(<Harness onRenamed={onRenamed} />, withApi)
+  fireEvent.click(screen.getByRole("button", { name: "Rename session elegant-elephant" }))
+  return { field: screen.getByRole("textbox", { name: "Session name" }), onRenamed }
 }
 
-describe("SessionMenu", () => {
+describe("SessionName", () => {
   beforeEach(() => {
-    invoke.mockReset()
+    testApi = makeTestApi()
   })
 
-  it("names the session on its button, with no button to copy the name", () => {
-    render(<Harness onRenamed={vi.fn()} />)
-
-    expect(shownName()).toHaveTextContent("elegant-elephant")
-    expect(screen.queryByRole("button", { name: "Copy session name" })).not.toBeInTheDocument()
-  })
-
-  it("copies the session's directory from the menu, and says so", async () => {
+  it("copies the name from the button before it, and stays a name", async () => {
     const user = userEvent.setup()
-    render(<Harness onRenamed={vi.fn()} />)
+    render(<Harness onRenamed={vi.fn()} />, withApi)
 
-    await user.click(screen.getByRole("button", { name: /^Session/ }))
-    await user.click(await screen.findByRole("menuitem", { name: "Copy session directory" }))
+    await user.click(screen.getByRole("button", { name: "Copy session name" }))
 
-    expect(await navigator.clipboard.readText()).toBe("/sessions/0190-elegant")
-    expect(
-      await screen.findByRole("menuitem", { name: "Session directory copied" }),
-    ).toBeInTheDocument()
-    expect(invoke).not.toHaveBeenCalled()
+    expect(await navigator.clipboard.readText()).toBe("elegant-elephant")
+    expect(await screen.findByRole("tooltip")).toHaveTextContent("Session name copied")
+    expect(screen.queryByRole("textbox")).not.toBeInTheDocument()
+    expect(testApi.invoke).not.toHaveBeenCalled()
   })
 
-  it("opens the Sessions dialog once the menu has closed", async () => {
-    const onOpenSessions = vi.fn()
-    render(<Harness onRenamed={vi.fn()} onOpenSessions={onOpenSessions} />)
+  it("hints at what each control does when hovered", async () => {
+    const user = userEvent.setup()
+    render(<Harness onRenamed={vi.fn()} />, withApi)
 
-    await userEvent.click(screen.getByRole("button", { name: /^Session/ }))
-    await userEvent.click(await screen.findByRole("menuitem", { name: "Switch Session…" }))
+    await user.hover(screen.getByRole("button", { name: "Copy session name" }))
+    expect(await screen.findByRole("tooltip")).toHaveTextContent("Copy session name")
+    await user.unhover(screen.getByRole("button", { name: "Copy session name" }))
 
-    await waitFor(() => expect(onOpenSessions).toHaveBeenCalledTimes(1))
-  })
-
-  it("resets the session from the menu", async () => {
-    invoke.mockResolvedValue(undefined)
-    render(<Harness onRenamed={vi.fn()} />)
-
-    await userEvent.click(screen.getByRole("button", { name: /^Session/ }))
-    await userEvent.click(await screen.findByRole("menuitem", { name: "Reset Session" }))
-
-    expect(invoke).toHaveBeenCalledWith("native:reset-session")
+    await user.hover(screen.getByRole("button", { name: "Rename session elegant-elephant" }))
+    await waitFor(() => expect(screen.getByRole("tooltip")).toHaveTextContent("Rename session"))
   })
 
   it("turns into a field with the name selected when clicked", async () => {
@@ -109,13 +83,15 @@ describe("SessionMenu", () => {
   })
 
   it("renames the session on Enter and shows the name the main process returns", async () => {
-    invoke.mockResolvedValue({ name: "prod-deploy" })
+    testApi.handle("session:rename", () => ({ name: "prod-deploy" }))
     const { onRenamed } = await startRenaming()
 
     await userEvent.keyboard("prod-deploy{Enter}")
 
-    expect(invoke).toHaveBeenCalledWith("session:rename", { name: "prod-deploy" })
-    await waitFor(() => expect(shownName()).toHaveTextContent("prod-deploy"))
+    expect(testApi.invoke).toHaveBeenCalledWith("session:rename", { name: "prod-deploy" })
+    expect(
+      await screen.findByRole("button", { name: "Rename session prod-deploy" }),
+    ).toBeInTheDocument()
     expect(onRenamed).toHaveBeenCalledWith("prod-deploy")
     expect(screen.queryByRole("textbox")).not.toBeInTheDocument()
   })
@@ -140,7 +116,7 @@ describe("SessionMenu", () => {
       "Use lowercase letters, digits and hyphens",
     )
     expect(field).toBeInvalid()
-    expect(invoke).not.toHaveBeenCalled()
+    expect(testApi.invoke).not.toHaveBeenCalled()
     expect(onRenamed).not.toHaveBeenCalled()
 
     // The message goes once the name is edited.
@@ -149,7 +125,9 @@ describe("SessionMenu", () => {
   })
 
   it("shows the main process's reason when it refuses the name, and keeps the field open", async () => {
-    invoke.mockRejectedValue(new Error("Another session is already named brave-otter."))
+    testApi.handle("session:rename", () => {
+      throw new Error("Another session is already named brave-otter.")
+    })
     const { field, onRenamed } = await startRenaming()
 
     await userEvent.keyboard("brave-otter{Enter}")
@@ -167,8 +145,10 @@ describe("SessionMenu", () => {
 
     await userEvent.keyboard("prod-deploy{Escape}")
 
-    await waitFor(() => expect(shownName()).toHaveTextContent("elegant-elephant"))
-    expect(invoke).not.toHaveBeenCalled()
+    expect(
+      screen.getByRole("button", { name: "Rename session elegant-elephant" }),
+    ).toBeInTheDocument()
+    expect(testApi.invoke).not.toHaveBeenCalled()
     expect(onRenamed).not.toHaveBeenCalled()
   })
 
@@ -178,17 +158,19 @@ describe("SessionMenu", () => {
     await userEvent.keyboard("prod-deploy")
     await userEvent.click(screen.getByRole("button", { name: "Elsewhere" }))
 
-    await waitFor(() => expect(shownName()).toHaveTextContent("elegant-elephant"))
-    expect(invoke).not.toHaveBeenCalled()
+    expect(
+      screen.getByRole("button", { name: "Rename session elegant-elephant" }),
+    ).toBeInTheDocument()
+    expect(testApi.invoke).not.toHaveBeenCalled()
   })
 
   it("drops the spaces around a name before checking or sending it", async () => {
-    invoke.mockResolvedValue({ name: "prod-deploy" })
+    testApi.handle("session:rename", () => ({ name: "prod-deploy" }))
     await startRenaming()
 
     await userEvent.keyboard("  prod-deploy {Enter}")
 
-    expect(invoke).toHaveBeenCalledWith("session:rename", { name: "prod-deploy" })
+    expect(testApi.invoke).toHaveBeenCalledWith("session:rename", { name: "prod-deploy" })
     expect(screen.queryByRole("alert")).not.toBeInTheDocument()
   })
 
@@ -198,17 +180,14 @@ describe("SessionMenu", () => {
     await userEvent.clear(field)
     await userEvent.keyboard(" elegant-elephant {Enter}")
 
-    await waitFor(() => expect(shownName()).toHaveTextContent("elegant-elephant"))
-    expect(invoke).not.toHaveBeenCalled()
+    expect(
+      screen.getByRole("button", { name: "Rename session elegant-elephant" }),
+    ).toBeInTheDocument()
+    expect(testApi.invoke).not.toHaveBeenCalled()
   })
 
   it("keeps the field, disabled, while the main process renames, even if it loses focus", async () => {
-    let finish!: (value: { name: string }) => void
-    invoke.mockReturnValue(
-      new Promise((resolve) => {
-        finish = resolve
-      }),
-    )
+    const renames = testApi.hold("session:rename")
     const { field, onRenamed } = await startRenaming()
     expect(field).toHaveAttribute("aria-invalid", "false")
 
@@ -217,21 +196,29 @@ describe("SessionMenu", () => {
     fireEvent.blur(field)
     expect(screen.getByRole("textbox", { name: "Session name" })).toBe(field)
 
-    finish({ name: "prod-deploy" })
-    await waitFor(() => expect(shownName()).toHaveTextContent("prod-deploy"))
+    renames[0]!.resolve({ name: "prod-deploy" })
+    expect(
+      await screen.findByRole("button", { name: "Rename session prod-deploy" }),
+    ).toBeInTheDocument()
     expect(onRenamed).toHaveBeenCalledWith("prod-deploy")
   })
 
   it("lets the user edit again after the main process refuses the name", async () => {
-    invoke.mockRejectedValue(new Error("Another session is already named brave-otter."))
+    const renames = testApi.hold("session:rename")
     const { field } = await startRenaming()
 
     await userEvent.keyboard("brave-otter{Enter}")
+    // The page takes focus from the disabled field at its next frame, so a
+    // main process slower than a frame answers a field without focus.
+    await waitFor(() => expect(field).not.toHaveFocus())
+    renames[0]!.reject(new Error("Another session is already named brave-otter."))
 
     await screen.findByRole("alert")
     expect(field).toBeEnabled()
+    expect(field).toHaveFocus()
     expect(field).toHaveAttribute("aria-invalid", "true")
     await userEvent.keyboard("{Backspace}")
+    expect(field).toHaveValue("brave-otte")
     expect(field).toHaveAttribute("aria-invalid", "false")
   })
 
@@ -240,7 +227,9 @@ describe("SessionMenu", () => {
 
     await userEvent.keyboard("{Enter}")
 
-    await waitFor(() => expect(shownName()).toHaveTextContent("elegant-elephant"))
-    expect(invoke).not.toHaveBeenCalled()
+    expect(
+      screen.getByRole("button", { name: "Rename session elegant-elephant" }),
+    ).toBeInTheDocument()
+    expect(testApi.invoke).not.toHaveBeenCalled()
   })
 })
