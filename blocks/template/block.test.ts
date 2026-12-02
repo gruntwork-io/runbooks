@@ -642,6 +642,28 @@ describe("Template's contract", () => {
     expect(repo?.[1]).toMatchObject({
       code: expect.stringContaining("--output-folder '<repository folder>'"),
     })
+    // A path that can't be pasted gives way to a placeholder, and a step says why.
+    const hidden = template.instruction(
+      Schema.decodeUnknownSync(template.props)({ path: "templates/vpc\u200b" }),
+      {
+        values: new Map([["Name\u202e", Redacted.make<FieldValue>("x")]]),
+        outputs: new Map(),
+        files: new Map(),
+      },
+    )
+    const why =
+      "a control or invisible character, which a terminal may run as a key when pasted or the window doesn't show."
+    expect(hidden.slice(1)).toEqual([
+      {
+        kind: "code",
+        language: "bash",
+        code: "boilerplate --template-url '<template path>' --output-folder './generated' --non-interactive --no-hooks --no-shell",
+      },
+      {
+        kind: "text",
+        markdown: `The command leaves out path, as it can't be pasted: it holds U+200B, ${why} The command leaves out a variable, as its name can't be pasted: it holds U+202E, ${why}`,
+      },
+    ])
     // No value: a sensitive one would show where a plain one does.
     expect(JSON.stringify(vpc)).not.toContain("10.0.0.0/16")
   })

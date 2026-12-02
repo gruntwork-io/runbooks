@@ -61,7 +61,7 @@ import {
   extractVersion,
   parseVersion,
 } from "@runbooks/core/domain/prerequisites/version"
-import { shellQuote } from "@runbooks/core/domain/exec/blockEnv"
+import { shellWord, unsafeShellWord } from "@runbooks/core/domain/exec/blockEnv"
 import { deleteCheckoutInside, parentOf } from "@runbooks/core/domain/files/deleteInside"
 import { errorMessage } from "@runbooks/core/errors/message"
 import { LIMITS } from "@runbooks/core/protocol"
@@ -360,10 +360,6 @@ const tokenFor = (url: string, input: TaskInput<"clone">) => {
   return undefined
 }
 
-/** A word of a command a person is told to run: as written when it is a host name, port or address, else quoted. */
-const shellWord = (word: string): string =>
-  /^[A-Za-z0-9._:-]+$/.test(word) ? word : shellQuote(word)
-
 /**
  * What to do when the clone of an adopted checkout fails as git packs its
  * objects. The likely cause is that the checkout's upload-pack couldn't
@@ -379,14 +375,18 @@ const lackingHint = (stderr: string) =>
 /**
  * ssh's "Host key verification failed." gives no remedy, so the failure
  * says how to trust the host, as today's app does. The URL's host is
- * whatever was typed, so the command quotes it.
+ * whatever was typed, so the command quotes it (`shellWord`), and names
+ * `<host>` for one that can't be pasted (`unsafeShellWord`).
  */
 const hostKeyHint = (url: string) => (stderr: string) => {
   if (!/host key verification failed/i.test(stderr)) return ""
   const remote = parseGitRemoteUrl(url)
-  const target = remote?.hostname
-    ? `${remote.port ? `-p ${shellWord(remote.port)} ` : ""}${shellWord(remote.hostname.replace(/^\[(.*)\]$/, "$1"))}`
-    : "<host>"
+  const host = remote?.hostname.replace(/^\[(.*)\]$/, "$1")
+  const port = remote?.port
+  const target =
+    host && unsafeShellWord(host) === undefined && (!port || unsafeShellWord(port) === undefined)
+      ? `${port ? `-p ${shellWord(port)} ` : ""}${shellWord(host)}`
+      : "<host>"
   return ` The SSH host key for ${remote?.host || "<host>"} isn't trusted yet. Add it to known_hosts, then clone again: ssh-keyscan ${target} >> ~/.ssh/known_hosts`
 }
 
