@@ -821,6 +821,69 @@ describe("a block's frame, as the engine has the block", () => {
     )
   })
 
+  it("leaves what the engine says of a typed target to the auth view, at its field, and says nothing of it", async () => {
+    const user = userEvent.setup()
+    const asked: unknown[] = []
+    const refusal = "That is not a GitLab host, such as gitlab.example.com."
+    render(
+      <FollowingContext
+        value={{
+          ...followingViews(
+            view(
+              "git",
+              { _tag: "Running" },
+              {
+                class: "credential",
+                actions: ["credential"],
+                credential: {
+                  _tag: "ChoosingTarget",
+                  level: {
+                    name: "host",
+                    label: "Host",
+                    chosen: "beforeSignIn",
+                    typed: { label: "Other instance…", placeholder: "gitlab.example.com" },
+                  },
+                  options: [{ id: "https://gitlab.com", name: "gitlab.com" }],
+                  chosen: {},
+                },
+              },
+            ),
+          ),
+          act: (block, request) =>
+            Effect.sync(() => {
+              asked.push([block, request])
+              return refusal
+            }),
+        }}
+      >
+        <Markdown
+          document={{
+            tree: { type: "root", children: [{ type: "block", index: 0, children: [] }] },
+            blocks: [placed({ id: "git", class: "credential" })],
+          }}
+          runbook={RUNBOOK}
+          session={SESSION}
+        />
+      </FollowingContext>,
+    )
+    await user.click(screen.getByRole("button", { name: "Other instance…" }))
+    await user.type(screen.getByRole("textbox", { name: "Host" }), "not a host{Enter}")
+    expect((await screen.findByRole("alert")).textContent).toBe(refusal)
+    expect(asked).toEqual([
+      [
+        "git",
+        {
+          _tag: "ActOnCredential",
+          action: { _tag: "ChooseTarget", level: "host", id: "not a host" },
+        },
+      ],
+    ])
+    expect(document.querySelector(".block-said")).toBeNull()
+    // A listed one's answer the frame says, as before.
+    await user.click(screen.getByRole("button", { name: "gitlab.com (https://gitlab.com)" }))
+    expect(document.querySelector(".block-said")?.textContent).toBe(refusal)
+  })
+
   it("offers no Cancel for a block it waits for in instruction mode, where it runs nothing", () => {
     const shown = page(
       inInstructionMode(
@@ -1928,6 +1991,26 @@ describe("the window asking the engine for a block", () => {
       { errors: {}, rejected: { owner: "It is read-only." }, unreviewed: [] },
       { _tag: "SetValues", values: { owner: "me" } },
       "owner: It is read-only.",
+    ],
+    [
+      { _tag: "NotOffered", field: "id", value: "Nope", offered: ["Admin", "ReadOnly"] },
+      { _tag: "ActOnCredential", action: { _tag: "ChooseTarget", level: "role", id: "Nope" } },
+      "It doesn't offer Nope for its id. It offers: Admin, ReadOnly.",
+    ],
+    // Typed at a level that takes it: the provider's words, which the auth view shows at its field.
+    [
+      {
+        _tag: "NotOffered",
+        field: "id",
+        value: "not a host",
+        offered: ["https://gitlab.com"],
+        message: "That is not a GitLab host, such as gitlab.example.com.",
+      },
+      {
+        _tag: "ActOnCredential",
+        action: { _tag: "ChooseTarget", level: "host", id: "not a host" },
+      },
+      "That is not a GitLab host, such as gitlab.example.com.",
     ],
   ] as const)("says what the engine answered %j", async (answer, request, line) => {
     expect((await asking(answer, request)).said).toBe(line)

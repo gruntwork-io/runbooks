@@ -1,5 +1,5 @@
 import { afterAll, afterEach, describe, expect, it } from "bun:test"
-import { Redacted, Schema } from "effect"
+import { Effect, Redacted, Schema } from "effect"
 import type { ViewRequest } from "@runbooks/blocks/viewMap"
 import { BlockView } from "@runbooks/core/protocol"
 import { installDom } from "./testDom.ts"
@@ -8,7 +8,7 @@ import { installDom } from "./testDom.ts"
 // drawn, and the actions its buttons and fields send, in a jsdom page.
 const uninstall = installDom()
 afterAll(uninstall)
-const { cleanup, render, screen } = await import("@testing-library/react")
+const { act: inReact, cleanup, render, screen } = await import("@testing-library/react")
 const { userEvent } = await import("@testing-library/user-event")
 const { AuthView } = await import("./authView.tsx")
 afterEach(cleanup)
@@ -96,14 +96,24 @@ const SSO = {
 
 /**
  * The view of block `aws` in the state `json`, each request its buttons and
- * fields send, and `move`, which draws the next state the engine sends.
+ * fields send, and `move`, which draws the next state the engine sends. A
+ * request whose answer the view shows itself gets what `answer` says of it.
  */
-const lived = (json: Record<string, unknown>) => {
+const lived = (
+  json: Record<string, unknown>,
+  answer: (request: ViewRequest) => string | undefined = () => undefined,
+) => {
   const sent: ViewRequest[] = []
   const view = (next: Record<string, unknown>) => (
     <AuthView
       state={state(next)}
       act={(request) => sent.push(request)}
+      ask={(request) =>
+        Effect.sync(() => {
+          sent.push(request)
+          return answer(request)
+        })
+      }
       block="aws"
       onPage={ON_PAGE}
     />
@@ -422,6 +432,79 @@ describe("the common auth view", () => {
     expect(actions(sent)).toEqual(["ChooseTarget role ReadOnly", "ChooseTarget role null"])
   })
 
+  describe("at a level that takes a typed target", () => {
+    const HOST = {
+      _tag: "ChoosingTarget",
+      level: {
+        name: "host",
+        label: "Host",
+        chosen: "beforeSignIn",
+        typed: { label: "Other instance…", placeholder: "gitlab.example.com" },
+      },
+      options: [{ id: "https://gitlab.com", name: "gitlab.com" }],
+      chosen: { provider: { id: "gitlab", name: "GitLab" } },
+    }
+    const NOT_A_HOST = "That is not a GitLab host, such as gitlab.example.com."
+
+    it("offers its label last, which opens a field labelled with the level and its placeholder, by keyboard alone", async () => {
+      const sent = drawn(HOST)
+      const picker = screen.getByRole("group", { name: "Choose the Host" })
+      expect(Array.from(picker.querySelectorAll("button"), (b) => b.textContent)).toEqual([
+        "gitlab.com (https://gitlab.com)",
+        "Other instance…",
+      ])
+      expect(screen.queryByRole("textbox")).toBeNull()
+      const other = screen.getByRole("button", { name: "Other instance…" })
+      expect(other.getAttribute("aria-expanded")).toBe("false")
+      const user = userEvent.setup()
+      other.focus()
+      await user.keyboard("{Enter}")
+      expect(other.getAttribute("aria-expanded")).toBe("true")
+      const field = screen.getByRole("textbox", { name: "Host" })
+      expect(field.getAttribute("placeholder")).toBe("gitlab.example.com")
+      expect(other.getAttribute("aria-controls")).toBe(field.closest("form")?.id ?? "no form")
+      expect(document.activeElement).toBe(field)
+      await user.keyboard("gitlab.acme.dev{Enter}")
+      await user.tab()
+      expect(document.activeElement).toBe(screen.getByRole("button", { name: "Use" }))
+      await user.keyboard("{Enter}")
+      expect(actions(sent)).toEqual([
+        "ChooseTarget host gitlab.acme.dev",
+        "ChooseTarget host gitlab.acme.dev",
+      ])
+    })
+
+    it("shows the engine's refusal of what was typed at the field, and none once it takes one", async () => {
+      const sent = lived(HOST, (request) =>
+        request._tag === "ActOnCredential" &&
+        request.action._tag === "ChooseTarget" &&
+        request.action.id === "not a host"
+          ? NOT_A_HOST
+          : undefined,
+      ).sent
+      const user = userEvent.setup()
+      await user.click(screen.getByRole("button", { name: "Other instance…" }))
+      const field = screen.getByRole("textbox", { name: "Host" })
+      await user.type(field, "not a host{Enter}")
+      const refusal = await screen.findByRole("alert")
+      expect(refusal.textContent).toBe(NOT_A_HOST)
+      expect(field.getAttribute("aria-invalid")).toBe("true")
+      expect(field.getAttribute("aria-describedby")).toBe(refusal.id)
+      // What was typed stays, to correct.
+      expect((field as HTMLInputElement).value).toBe("not a host")
+      await user.clear(field)
+      await user.type(field, "gitlab.acme.dev{Enter}")
+      await inReact(async () => {})
+      expect(screen.queryByRole("alert")).toBeNull()
+      expect(field.getAttribute("aria-invalid")).toBe("false")
+      expect(field.hasAttribute("aria-describedby")).toBe(false)
+      expect(actions(sent)).toEqual([
+        "ChooseTarget host not a host",
+        "ChooseTarget host gitlab.acme.dev",
+      ])
+    })
+  })
+
   it("says it is signed in, or expired, or what the login lacks, each with the actions it takes", async () => {
     expect(actions(drawn({ _tag: "Ready", identity: IDENTITY, source: "env" }))).toEqual([])
     expect(screen.getByText("Signed in.")).toBeDefined()
@@ -474,7 +557,13 @@ describe("the common auth view", () => {
     expect(screen.getByText("Looking for a login.")).toBeDefined()
     cleanup()
     const { container } = render(
-      <AuthView state={undefined} act={() => {}} block="aws" onPage={ON_PAGE} />,
+      <AuthView
+        state={undefined}
+        act={() => {}}
+        ask={() => Effect.succeed(undefined)}
+        block="aws"
+        onPage={ON_PAGE}
+      />,
     )
     expect(container.innerHTML).toBe("")
   })
