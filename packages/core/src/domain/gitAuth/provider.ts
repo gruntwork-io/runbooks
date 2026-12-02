@@ -67,10 +67,12 @@ import {
   LEVELS,
   METHODS,
   normalizeHost,
+  NOT_A_HOST,
   oauthClientIdFor,
   PROVIDER_LABELS,
   SETTINGS,
   TOKEN_FIELD,
+  typedHost,
 } from "./request.ts"
 
 /** What checking a token at a host learned of it. */
@@ -397,7 +399,7 @@ export const makeGitProvider =
         methods,
         levels: [
           { name: LEVELS.provider, label: "Provider", chosen: "beforeSignIn" },
-          { name: LEVELS.host, label: "Host", chosen: "beforeSignIn" },
+          { name: LEVELS.host, label: "Host", chosen: "beforeSignIn", typed: typedHost(offered) },
         ],
         sources: [CLI_SOURCE],
         requirements: [],
@@ -833,14 +835,43 @@ export const makeGitProvider =
         }),
       )
 
-      const targets = (level: string, parent: Option.Option<string>) =>
+      /**
+       * The targets at `level`: the providers offered, or the hosts it
+       * knows under one. With `typed`, the one host it names, normalized
+       * and refused as a `host` pin is, and refused over http:// too: a
+       * token the person types goes to a host they typed only over https.
+       * An author reaches an http:// GitLab instance by pinning it with
+       * `instanceUrl`. A GitHub host is always reached over https. The host
+       * is checked here and nowhere else: no token goes to it, and no CLI
+       * is asked about it, until the person signs in there with one of
+       * their own.
+       */
+      const targets = (
+        level: string,
+        parent: Option.Option<string>,
+        typed: Option.Option<string>,
+      ) =>
         Effect.gen(function* () {
-          if (level === LEVELS.provider) return offered.map(providerTarget)
+          if (level === LEVELS.provider)
+            return Option.isNone(typed)
+              ? offered.map(providerTarget)
+              : yield* invalid("Only a host can be typed: choose GitHub or GitLab.")
           if (level !== LEVELS.host)
             return yield* invalid(`GitAuth has no level ${level}: it has provider and host.`)
           const provider = Option.getOrUndefined(parent)
           if (provider === undefined || !isGitProvider(provider) || !offered.includes(provider))
             return yield* invalid("A host is listed under its provider: name GitHub or GitLab.")
+          if (Option.isSome(typed)) {
+            if (pinnedHost !== undefined)
+              return yield* invalid("The block pins its host, so no other can be typed.")
+            const host = normalizeHost(provider, typed.value)
+            if (host === undefined) return yield* invalid(`That is ${NOT_A_HOST[provider]}.`)
+            if (host.startsWith("http://"))
+              return yield* invalid(
+                "Runbooks sends a typed host's token only over https://. A runbook reaches an http:// instance by pinning it with instanceUrl.",
+              )
+            return [hostTarget(host)]
+          }
           if (pinnedHost !== undefined && offered.length === 1) return [hostTarget(pinnedHost)]
           const bindings = githubEnvBindings(environment)
           const gitlabHost = envTokenHost(environment)

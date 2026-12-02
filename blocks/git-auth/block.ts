@@ -66,6 +66,7 @@ import {
   IDENTITY_OUTPUTS,
   METHODS,
   normalizeHost,
+  NOT_A_HOST,
   oauthClientIdFor,
   oauthClientIdSetting,
   PROVIDER_LABELS,
@@ -233,10 +234,7 @@ const GitAuthProps = Schema.Struct({
         ? [
             {
               path: ["host"],
-              issue:
-                start === "github"
-                  ? "not a GitHub host, such as github.com, acme.ghe.com or github.example.com"
-                  : "not a GitLab host or instance URL, such as gitlab.example.com",
+              issue: NOT_A_HOST[start],
             },
           ]
         : []),

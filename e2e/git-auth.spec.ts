@@ -151,11 +151,18 @@ test.describe("GitAuth in the window", () => {
     await field.fill(TYPED)
     await off.getByRole("button", { name: "Sign in" }).click()
 
-    // Then the provider; gitlab.com, GitLab's only host here, is chosen without asking.
+    // Then the provider, then the host: gitlab.com, GitLab's only host here,
+    // and Other instance…, which the list offers below it.
     const providers = off.getByRole("group", { name: "Choose the Provider" })
     // The view names a target by its name and its id when they differ.
     await expect(providers.getByRole("button")).toHaveText(["GitHub (github)", "GitLab (gitlab)"])
     await providers.getByRole("button", { name: "GitLab (gitlab)" }).click()
+    const hosts = off.getByRole("group", { name: "Choose the Host" })
+    await expect(hosts.getByRole("button")).toHaveText([
+      "gitlab.com (https://gitlab.com)",
+      "Other instance…",
+    ])
+    await hosts.getByRole("button", { name: "gitlab.com (https://gitlab.com)" }).click()
     await expect(off.getByText("Signed in.")).toBeVisible()
     await expect(cardOf(page, "off")).toHaveText([
       "signed in as",

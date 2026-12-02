@@ -24,7 +24,7 @@ import {
   MAX_HOSTS_PER_SOURCE,
   type TokenCheck,
 } from "./provider.ts"
-import type { GitProvider } from "./request.ts"
+import { type GitProvider, normalizeHost } from "./request.ts"
 
 // The in-process git provider over services of the test's own: a check that
 // records where each token went and answers as a host would, a scripted
@@ -241,7 +241,12 @@ describe("the git provider's description", () => {
     expect(info.methods.some((method) => method.unavailable !== undefined)).toBe(false)
     expect(info.levels).toEqual([
       { name: "provider", label: "Provider", chosen: "beforeSignIn" },
-      { name: "host", label: "Host", chosen: "beforeSignIn" },
+      {
+        name: "host",
+        label: "Host",
+        chosen: "beforeSignIn",
+        typed: { label: "Other instance…", placeholder: "git.example.com" },
+      },
     ])
     expect([info.sources, info.requirements]).toEqual([["cli"], []])
   })
@@ -1005,6 +1010,215 @@ describe("the git provider's targets and login", () => {
     expect(result.failure.message).toBe(
       `The login is for GitLab at ${host.slice(0, MAX_TARGET_CHARS - 1)}….`,
     )
+  })
+})
+
+describe("a host typed at the host level", () => {
+  const typed = (provider: CredentialProvider, under: GitProvider, text: string) =>
+    run(provider.targets("host", Option.some(under), Option.some(text)))
+  /** The host a typed one names, as the engine then pins it: its id. */
+  const hostOf = async (provider: CredentialProvider, under: GitProvider, text: string) => {
+    const answer = await typed(provider, under, text)
+    if (answer._tag === "Failure") throw new Error(`${text}: ${answer.failure.message}`)
+    const [only, ...more] = answer.success
+    if (only === undefined || more.length > 0) throw new Error(`${text}: not one host`)
+    return only
+  }
+  /** Signs in with a token at the host the engine pins once `text` was typed under `under`. */
+  const signedInAt = async (
+    provider: CredentialProvider,
+    under: GitProvider,
+    text: string,
+    token: string,
+  ) =>
+    kindOf(
+      signInWith(
+        provider,
+        "pat",
+        { token },
+        pins({ provider: under, host: (await hostOf(provider, under, text)).id }),
+      ),
+    )
+
+  it("is offered as Other instance… with an example of the providers' hosts", async () => {
+    const levelOf = async (settings: Record<string, string>) =>
+      (await Effect.runPromise((await open({ settings })).provider.describe)).levels[1]?.typed
+    expect([
+      await levelOf({}),
+      await levelOf({ providers: "github" }),
+      await levelOf({ providers: "gitlab" }),
+    ]).toEqual([
+      { label: "Other instance…", placeholder: "git.example.com" },
+      { label: "Other instance…", placeholder: "github.example.com" },
+      { label: "Other instance…", placeholder: "gitlab.example.com" },
+    ])
+  })
+
+  it("names the one host it is, normalized as a host pin is, a GitHub one over https whatever it is written with, asking no host and no CLI", async () => {
+    const { provider, seen } = await open({
+      environment: {
+        GITHUB_TOKEN: "fake-github-token-0001",
+        GITLAB_TOKEN: "fake-gitlab-token-0001",
+      },
+      cliTokens: { "github.com": "fake-github-token-0001", "gitlab.com": "fake-gitlab-token-0001" },
+      cliHosts: { github: ["github.com"], gitlab: ["gitlab.com"] },
+    })
+    const cases = [
+      ["github", "GHES.Example.com", { id: "ghes.example.com", name: "ghes.example.com" }],
+      ["github", "https://acme.ghe.com/org/repo", { id: "acme.ghe.com", name: "acme.ghe.com" }],
+      // GitHub's client reaches every host over https, as it does a host pin written so.
+      ["github", "http://ghes.example.com", { id: "ghes.example.com", name: "ghes.example.com" }],
+      ["gitlab", "gitlab.acme.dev", { id: "https://gitlab.acme.dev", name: "gitlab.acme.dev" }],
+      [
+        "gitlab",
+        "https://gitlab.internal:8443/group",
+        { id: "https://gitlab.internal:8443", name: "gitlab.internal:8443" },
+      ],
+    ] as const
+    for (const [under, text, host] of cases) {
+      expect(await hostOf(provider, under, text)).toEqual(host)
+      // A host pin of the same text names the same host.
+      expect(normalizeHost(under, text)).toBe(host.id)
+    }
+    expect(seen).toEqual({ checks: [], polls: [], started: [], cli: [], hosts: [] })
+  })
+
+  it("refuses what is not a host, in the props check's words and quoting none of it, a GitLab instance over http://, a typed provider, and one at a pinned host, as invalidParams", async () => {
+    const { provider, seen } = await open()
+    const pasted = "glpat-SECRET0000000000 oops"
+    const OVER_HTTP =
+      "Runbooks sends a typed host's token only over https://. A runbook reaches an http:// instance by pinning it with instanceUrl."
+    const refusals = [
+      await typed(provider, "github", pasted),
+      await typed(provider, "gitlab", "ftp://gitlab.acme.dev"),
+      await typed(provider, "gitlab", "https://user@gitlab.acme.dev"),
+      await typed(provider, "gitlab", "http://gitlab.internal:8080/group"),
+      await typed(provider, "gitlab", "HTTP://Gitlab.Internal"),
+      await run(provider.targets("provider", Option.none(), Option.some("bitbucket"))),
+      await typed(
+        (await open({ settings: { providers: "github", host: "ghes.example.com" } })).provider,
+        "github",
+        "ghes.other.dev",
+      ),
+    ].map((answer) =>
+      answer._tag === "Failure" ? [answer.failure.kind, answer.failure.message] : "taken",
+    )
+    expect(refusals).toEqual([
+      [
+        "invalidParams",
+        "That is not a GitHub host, such as github.com, acme.ghe.com or github.example.com.",
+      ],
+      ["invalidParams", "That is not a GitLab host or instance URL, such as gitlab.example.com."],
+      ["invalidParams", "That is not a GitLab host or instance URL, such as gitlab.example.com."],
+      ["invalidParams", OVER_HTTP],
+      ["invalidParams", OVER_HTTP],
+      ["invalidParams", "Only a host can be typed: choose GitHub or GitLab."],
+      ["invalidParams", "The block pins its host, so no other can be typed."],
+    ])
+    expect(JSON.stringify(refusals)).not.toContain("SECRET")
+    expect(JSON.stringify(refusals).toLowerCase()).not.toContain("gitlab.internal")
+    expect(seen.checks).toEqual([])
+  })
+
+  it("never gets an environment token that belongs to another host: only the token typed for it goes there", async () => {
+    const { provider, seen } = await open({
+      settings: { providers: "gitlab" },
+      // Bound to gitlab.com, the default: GITLAB_HOST names no other.
+      environment: {
+        GITLAB_TOKEN: "fake-gitlab-token-0001",
+        GITLAB_ACCESS_TOKEN: "fake-github-token-0001",
+      },
+    })
+    // The engine detects first, from the block's own sources and pins, then the person types a host.
+    expect(await found(provider, [ENV], NONE)).toMatchObject({ host: "https://gitlab.com" })
+    expect(await signedInAt(provider, "gitlab", "gitlab.acme.dev", "fake-scoped-token-0001")).toBe(
+      "succeeded",
+    )
+    expect(seen.checks).toEqual([
+      ["gitlab", "https://gitlab.com", "fake-gitlab-token-0001"],
+      ["gitlab", "https://gitlab.acme.dev", "fake-scoped-token-0001"],
+    ])
+    expect(await envOf(provider)).toMatchObject({
+      GITLAB_TOKEN: ["fake-scoped-token-0001", "sensitive", "env"],
+      GITLAB_HOST: ["gitlab.acme.dev", "shown", "env+output"],
+    })
+  })
+
+  it("never gets gh's or glab's token for another host: only the token typed for it goes there", async () => {
+    const { provider, seen } = await open({
+      cliTokens: { "github.com": "fake-github-token-0001", "gitlab.com": "fake-gitlab-token-0001" },
+      cliHosts: { github: ["github.com"], gitlab: ["gitlab.com"] },
+    })
+    expect(await found(provider, [CLI], pins({ provider: "gitlab" }))).toMatchObject({
+      host: "https://gitlab.com",
+    })
+    expect(await signedInAt(provider, "gitlab", "gitlab.acme.dev", "fake-scoped-token-0001")).toBe(
+      "succeeded",
+    )
+    expect(await signedInAt(provider, "github", "ghes.acme.dev", "fake-ghes-token-0001")).toBe(
+      "succeeded",
+    )
+    // glab was asked for gitlab.com's token alone, and gh for none.
+    expect(seen.cli).toEqual([["gitlab", "gitlab.com"]])
+    expect(seen.checks).toEqual([
+      ["gitlab", "https://gitlab.com", "fake-gitlab-token-0001"],
+      ["gitlab", "https://gitlab.acme.dev", "fake-scoped-token-0001"],
+      ["github", "ghes.acme.dev", "fake-ghes-token-0001"],
+    ])
+  })
+
+  it("signs in with GitHub there only with an OAuth app for every host or that host's own, else refuses before any device flow", async () => {
+    const firstOf = async (settings: Record<string, string>) => {
+      const { provider, seen } = await open({ settings })
+      const at = pins({
+        provider: "github",
+        host: (await hostOf(provider, "github", "ghes.acme.dev")).id,
+      })
+      const first = await run(
+        Stream.runCollect(Stream.take(signInWith(provider, "oauth", {}, at), 1)),
+      )
+      return {
+        first: first._tag === "Failure" ? first.failure.kind : first.success.map((e) => e._tag),
+        started: seen.started,
+      }
+    }
+    expect(await firstOf({ oauthClientId: "Iv1.every" })).toEqual({
+      first: ["OpenUrl"],
+      started: [["Iv1.every", ["repo"], "ghes.acme.dev"]],
+    })
+    expect(await firstOf({ "oauthClientId:ghes.acme.dev": "Iv1.own" })).toEqual({
+      first: ["OpenUrl"],
+      started: [["Iv1.own", ["repo"], "ghes.acme.dev"]],
+    })
+    // Another host's app, and github.com's own, are not this host's.
+    expect(await firstOf({ "oauthClientId:ghes.other.dev": "Iv1.other" })).toEqual({
+      first: "invalidParams",
+      started: [],
+    })
+    expect(await firstOf({})).toEqual({ first: "invalidParams", started: [] })
+  })
+
+  it("is the host a resumed session finds its login at again, from the block's own values, with the token typed for it", async () => {
+    const before = await open({ settings: { providers: "gitlab" } })
+    await signedInAt(before.provider, "gitlab", "gitlab.acme.dev", "fake-scoped-token-0001")
+    const saved = Object.fromEntries(
+      Object.entries(await envOf(before.provider)).map(([name, [value]]) => [name, value ?? ""]),
+    )
+    // A resumed session opens the block's provider anew, and detects from its saved values.
+    const after = await open({
+      settings: { providers: "gitlab" },
+      environment: { GITLAB_TOKEN: "fake-gitlab-token-0001" },
+    })
+    expect(await found(after.provider, [values("git", saved)], NONE)).toEqual({
+      source: "git",
+      method: "outputs",
+      provider: "gitlab",
+      host: "https://gitlab.acme.dev",
+      principal: "scoped",
+    })
+    expect(after.seen.checks).toEqual([
+      ["gitlab", "https://gitlab.acme.dev", "fake-scoped-token-0001"],
+    ])
   })
 })
 

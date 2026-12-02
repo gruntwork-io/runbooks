@@ -106,6 +106,30 @@ export const normalizeHost = (provider: GitProvider, host: string): string | und
   provider === "github" ? tryNormalizeGitHubHost(host) : tryNormalizeGitLabBaseUrl(host)
 
 /**
+ * What is wrong with a host that doesn't parse as `provider`'s, as the
+ * props check says it of `host` and the provider of a host typed at the
+ * host level.
+ */
+export const NOT_A_HOST: { readonly [P in GitProvider]: string } = {
+  github: "not a GitHub host, such as github.com, acme.ghe.com or github.example.com",
+  gitlab: "not a GitLab host or instance URL, such as gitlab.example.com",
+}
+
+/**
+ * The host level's typed choice (`Level.typed`): a host the list doesn't
+ * hold, as a self-hosted instance's, with an example of `providers`'.
+ */
+export const typedHost = (providers: ReadonlyArray<GitProvider>) => ({
+  label: "Other instance…",
+  placeholder:
+    providers.length === 1 && providers[0] === "github"
+      ? "github.example.com"
+      : providers.length === 1
+        ? "gitlab.example.com"
+        : "git.example.com",
+})
+
+/**
  * A host as an error names it: whole, or cut to MAX_TARGET_CHARS (253, a
  * DNS name's limit) and ended with "…". Only a name no resolver takes is
  * that long, but gh's and glab's host lists, the environment and a pin can
