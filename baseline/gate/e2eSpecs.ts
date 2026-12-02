@@ -491,6 +491,11 @@ export const E2E_COUNTERPARTS: { readonly [Spec in OldSpec]: Counterpart } = {
         test: "denies the page every permission it asks for",
         asserts: 'expect(devices).toEqual({ microphone: "denied", camera: "denied" })',
       },
+      {
+        file: "e2e/iframe.spec.ts",
+        test: "a long host loses its start in the title bar, so its end, which names the site, stays in view",
+        asserts: "expect(inView).toEqual({ first: false, last: true })",
+      },
     ],
     uncovered: [
       {
@@ -503,7 +508,6 @@ export const E2E_COUNTERPARTS: { readonly [Spec in OldSpec]: Counterpart } = {
       {
         left: "each runbook's pages getting storage of their own (:350): a rebuilt page's origin is its session's id (packages/app-main/src/runbookAssets.ts:6), where the old app's was the runbook's, and no test reads a page's storage",
       },
-      { left: "the end of a long host staying in view (:373)" },
     ],
   },
   "electron/e2e/kitchen-sink.spec.ts": {
