@@ -1,5 +1,6 @@
 import { useMemo, useState, useEffect, useRef, useCallback, startTransition } from "react"
 import { BoilerplateInputsForm } from "../_shared/components/BoilerplateInputsForm"
+import { hiddenVariables } from "../_shared/lib/showWhen"
 import { ErrorDisplay } from "../_shared/components/ErrorDisplay"
 import { LoadingDisplay } from "../_shared/components/LoadingDisplay"
 import type { AppError } from "@/types/error"
@@ -8,6 +9,7 @@ import { useApiBoilerplateRender } from "@/hooks/useApiBoilerplateRender"
 import { useRunbookContext, useInputs, useAllOutputs, flattenInputs } from "@/contexts/useRunbook"
 import { useComponentIdRegistry } from "@/contexts/ComponentIdRegistry"
 import { useErrorReporting } from "@/contexts/useErrorReporting"
+import { issueAnchor } from "@/contexts/ErrorReportingContext.types"
 import {
   buildRenderVariables,
   computeUnmetOutputDependencies,
@@ -97,6 +99,9 @@ function TemplateInteractive({ id, path, inputsId, target }: TemplateProps) {
 
   // Get inputs from referenced Inputs components (if any) and convert to values map
   const inputs = useInputs(inputsId)
+  // Keyed on the ids, since an array literal in MDX is a new array on every render
+  const importsKey = JSON.stringify([inputsId ?? []].flat())
+  const importsFrom = useMemo(() => JSON.parse(importsKey) as string[], [importsKey])
   const inputValues = useMemo(() => flattenInputs(inputs), [inputs])
 
   // Get all block outputs to check dependencies and pass to template rendering
@@ -218,13 +223,14 @@ function TemplateInteractive({ id, path, inputsId, target }: TemplateProps) {
     return () => cancelAnimationFrame(raf)
   }, [renderResult, id])
 
-  // Check if form data has all required values filled
+  // Check if form data has all required values filled. One x-show-when hides isn't asked for.
   const hasAllRequiredValues = useCallback(
     (localVarValues: Record<string, unknown>): boolean => {
       if (!boilerplateConfig) return false
+      const hidden = hiddenVariables(boilerplateConfig.variables, localVarValues)
       return boilerplateConfig.variables.every((variable) => {
         const isRequired = variable.validations?.some((v) => v.type === "required")
-        if (!isRequired) return true
+        if (!isRequired || hidden.has(variable.name)) return true
 
         const value = localVarValues[variable.name]
         return value !== undefined && value !== null && value !== ""
@@ -413,7 +419,10 @@ function TemplateInteractive({ id, path, inputsId, target }: TemplateProps) {
   // Early return for duplicate ID error
   if (isDuplicate) {
     return (
-      <div className="relative rounded-sm border bg-destructive-muted border-destructive/30 mb-5 p-4">
+      <div
+        {...issueAnchor(id)}
+        className="relative rounded-sm border bg-destructive-muted border-destructive/30 mb-5 p-4"
+      >
         <div className="flex items-center text-destructive">
           <XCircle className="size-6 mr-4 flex-shrink-0" />
           <div className="text-md">
@@ -446,12 +455,12 @@ function TemplateInteractive({ id, path, inputsId, target }: TemplateProps) {
 
   // Early return for validation errors
   if (validationError) {
-    return <ErrorDisplay error={validationError} />
+    return <ErrorDisplay error={validationError} issueId={id} />
   }
 
   // Early return for API errors (config loading errors)
   if (apiError) {
-    return <ErrorDisplay error={apiError} />
+    return <ErrorDisplay error={apiError} issueId={id} />
   }
 
   // Render the form with output dependency warning and inline render errors
@@ -478,6 +487,7 @@ function TemplateInteractive({ id, path, inputsId, target }: TemplateProps) {
         liveVarValues={liveVarValues}
         unmetOutputDependencies={unmetOutputDependencies}
         importedValues={inputValues}
+        importsFrom={importsFrom}
       />
     </div>
   )
