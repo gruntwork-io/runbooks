@@ -109,6 +109,45 @@ describe("tryNormalizeGitHubHost (STRICT — never falls back to github.com)", (
   })
 })
 
+/**
+ * Text the URL parser reads as a host other than the one written. A token
+ * sent to the parsed host would go somewhere the person never named.
+ */
+const REWRITTEN = [
+  // A backslash is a slash to the parser: the host is evil.example.
+  ["a backslash before a user", "https://evil.example\\@ghes.example.com"],
+  // The parser drops a tab or newline, joining the two names.
+  ["a newline between two hosts", "evil.example\nghes.example.com"],
+  ["a tab in a host", "ghes.example.com\t.example"],
+  // A number is an IPv4 address: 127.0.0.1.
+  ["a host that is a number", "2130706433"],
+  ["a host in hex", "0x7f.1"],
+  ["a percent-escape", "ghes.example.com%2eexample"],
+] as const
+
+/** Hosts over DNS's limits: a label of 64 characters, and a name of 257. */
+const OVER_DNS_LIMITS = [
+  ["a label of 64 characters", `${"a".repeat(64)}.example.com`],
+  ["a name of 257 characters", `${"a.".repeat(125)}example`],
+] as const
+
+describe("tryNormalizeGitHubHost and what the URL parser rewrites", () => {
+  it.each(REWRITTEN)("refuses %s", (_, input) => {
+    expect(tryNormalizeGitHubHost(input)).toBeUndefined()
+  })
+
+  it.each(OVER_DNS_LIMITS)("refuses %s", (_, input) => {
+    expect(tryNormalizeGitHubHost(input)).toBeUndefined()
+  })
+
+  it("keeps a label of 63 characters and a name of 253", () => {
+    const label = `${"a".repeat(63)}.example.com`
+    const name = `${"a.".repeat(123)}example`
+    expect(name).toHaveLength(253)
+    expect([tryNormalizeGitHubHost(label), tryNormalizeGitHubHost(name)]).toEqual([label, name])
+  })
+})
+
 describe("host kinds", () => {
   it("classifies github.com, ghe.com tenants and GHES", () => {
     expect(githubHostKind("github.com")).toBe("dotcom")

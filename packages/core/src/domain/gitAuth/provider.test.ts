@@ -607,9 +607,9 @@ describe("the git provider's detection", () => {
     expect(seen.hosts).toEqual(["github"])
   })
 
-  it("cuts a host longer than MAX_TARGET_CHARS where it names it, refused or unchecked", async () => {
-    // Labels of 60 characters: a name past 253 that still parses as a host.
-    const long = (tag: string) => `${`${tag}`.padEnd(60, "x")}.`.repeat(5) + "example"
+  it("cuts an instance URL longer than MAX_TARGET_CHARS where it names it, refused or unchecked", async () => {
+    // Labels of 60 characters: a name of 251, within DNS's 253, whose instance URL is 259.
+    const long = (tag: string) => `${`${tag}`.padEnd(60, "x")}.`.repeat(4) + "example"
     const others = [
       "gitlab1.corp.example",
       long("r"),
@@ -998,8 +998,8 @@ describe("the git provider's targets and login", () => {
     expect(await run(provider.env)).toMatchObject({ failure: { kind: "notSignedIn" } })
   })
 
-  it("names a login's host longer than MAX_TARGET_CHARS cut, when it refuses another target", async () => {
-    const host = `${"x".repeat(60)}.`.repeat(5) + "example"
+  it("names a login's host whole, as long as DNS allows, when it refuses another target", async () => {
+    const host = `${"x".repeat(62)}.`.repeat(4) + "e"
     const { provider } = await open({ settings: { providers: "gitlab" } })
     const at = pins({ provider: "gitlab", host: `https://${host}` })
     expect(await kindOf(signInWith(provider, "pat", { token: "fake-gitlab-token-0001" }, at))).toBe(
@@ -1007,9 +1007,8 @@ describe("the git provider's targets and login", () => {
     )
     const result = await run(provider.select({ host: "https://gitlab.com" }))
     if (result._tag === "Success") throw new Error("select took another host")
-    expect(result.failure.message).toBe(
-      `The login is for GitLab at ${host.slice(0, MAX_TARGET_CHARS - 1)}….`,
-    )
+    expect(host).toHaveLength(MAX_TARGET_CHARS)
+    expect(result.failure.message).toBe(`The login is for GitLab at ${host}.`)
   })
 })
 
@@ -1087,7 +1086,7 @@ describe("a host typed at the host level", () => {
     const { provider, seen } = await open()
     const pasted = "glpat-SECRET0000000000 oops"
     const OVER_HTTP =
-      "Runbooks sends a typed host's token only over https://. A runbook reaches an http:// instance by pinning it with instanceUrl."
+      "Runbooks sends a typed host's token only over https://. The runbook's author can set an http:// instance in the runbook."
     const refusals = [
       await typed(provider, "github", pasted),
       await typed(provider, "gitlab", "ftp://gitlab.acme.dev"),
@@ -1106,7 +1105,7 @@ describe("a host typed at the host level", () => {
     expect(refusals).toEqual([
       [
         "invalidParams",
-        "That is not a GitHub host, such as github.com, acme.ghe.com or github.example.com.",
+        "That looks like a token, not a GitHub host, such as github.com, acme.ghe.com or github.example.com. Paste a token under Personal Access Token.",
       ],
       ["invalidParams", "That is not a GitLab host or instance URL, such as gitlab.example.com."],
       ["invalidParams", "That is not a GitLab host or instance URL, such as gitlab.example.com."],
@@ -1117,6 +1116,68 @@ describe("a host typed at the host level", () => {
     ])
     expect(JSON.stringify(refusals)).not.toContain("SECRET")
     expect(JSON.stringify(refusals).toLowerCase()).not.toContain("gitlab.internal")
+    expect(JSON.stringify(refusals)).not.toContain("instanceUrl")
+    expect(seen.checks).toEqual([])
+  })
+
+  // Review of #1630, finding 2: each was a host, so the token typed next went to it.
+  it("refuses a token pasted as a host, a dotless host but localhost, and one over DNS's limits, quoting none of it", async () => {
+    const { provider, seen } = await open()
+    // Built here, so no secret scanner reads a token in the source.
+    const GLPAT = `glpat-${"Abcde01234".repeat(2)}`
+    const HEX = "0123456789abcdef".repeat(4)
+    const LONG_LABEL = `${"a".repeat(64)}.example.com`
+    const cases = [
+      ["github", "ghp_" + "a".repeat(36)],
+      ["gitlab", GLPAT],
+      ["gitlab", `https://${GLPAT}`],
+      ["gitlab", HEX],
+      ["gitlab", HEX.slice(0, 32)],
+      ["github", "ghes"],
+      ["gitlab", "https://gitlab:8443"],
+      ["github", LONG_LABEL],
+      ["gitlab", `${"a.".repeat(125)}example`],
+    ] as const
+    const refusals = await Promise.all(
+      cases.map(async ([under, text]) => {
+        const answer = await typed(provider, under, text)
+        return answer._tag === "Failure" ? answer.failure.kind : "taken"
+      }),
+    )
+    expect(refusals).toEqual(cases.map(() => "invalidParams"))
+    const said = await Promise.all(
+      cases.map(async ([under, text]) => {
+        const answer = await typed(provider, under, text)
+        return answer._tag === "Failure" ? answer.failure.message : ""
+      }),
+    )
+    for (const [, text] of cases) expect(said.join("\n")).not.toContain(text)
+    const NOT_GITHUB = "not a GitHub host, such as github.com, acme.ghe.com or github.example.com"
+    const NOT_GITLAB = "not a GitLab host or instance URL, such as gitlab.example.com"
+    const TOKEN = ". Paste a token under Personal Access Token."
+    const DOTLESS = ": a host typed here has a dot in its name, or is localhost."
+    expect(said).toEqual([
+      `That looks like a token, ${NOT_GITHUB}${TOKEN}`,
+      `That looks like a token, ${NOT_GITLAB}${TOKEN}`,
+      `That looks like a token, ${NOT_GITLAB}${TOKEN}`,
+      // No shape tells 64 hex digits from a host, but its one label is over 63.
+      `That is ${NOT_GITLAB}.`,
+      `That is ${NOT_GITLAB}${DOTLESS}`,
+      `That is ${NOT_GITHUB}${DOTLESS}`,
+      `That is ${NOT_GITLAB}${DOTLESS}`,
+      `That is ${NOT_GITHUB}.`,
+      `That is ${NOT_GITLAB}.`,
+    ])
+    // localhost, by name, and an IPv6 literal have no dot and are still hosts.
+    expect([
+      await hostOf(provider, "github", "localhost:8443"),
+      await hostOf(provider, "gitlab", "https://localhost:8443"),
+      await hostOf(provider, "gitlab", "https://[fd00::1]"),
+    ]).toEqual([
+      { id: "localhost:8443", name: "localhost:8443" },
+      { id: "https://localhost:8443", name: "localhost:8443" },
+      { id: "https://[fd00::1]", name: "[fd00::1]" },
+    ])
     expect(seen.checks).toEqual([])
   })
 

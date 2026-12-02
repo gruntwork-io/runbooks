@@ -701,8 +701,9 @@ describe("the app's git provider, with glab logged into gitlab.com and a self-ho
     expect(checked).toEqual(["https://gitlab.com", CORP])
   })
 
-  it("names a pinned host longer than a DNS name cut to MAX_TARGET_CHARS, in its refusal and in checked", async () => {
-    const long = `https://${`${"x".repeat(60)}.`.repeat(5)}example`
+  it("names a pinned instance URL longer than MAX_TARGET_CHARS cut, in its refusal and in checked", async () => {
+    // A name of 251, within DNS's 253: its URL is 259.
+    const long = `https://${`${"x".repeat(60)}.`.repeat(4)}example`
     const result = await detectAt((await withGlab({ [long.slice(8)]: STALE })).provider, {
       provider: "gitlab",
       host: long,
