@@ -15,7 +15,7 @@ import {
 } from "../credential/lifecycle.ts"
 import { ConfigError } from "../document/configError.ts"
 import { ContentHash } from "../document/contentHash.ts"
-import { RemoteSourceError } from "../errors/index.ts"
+import { CliInstallError, RemoteSourceError } from "../errors/index.ts"
 import { RUNBOOK_FILE_LIMITS } from "../document/files.ts"
 import { scriptSources } from "../domain/exec/scriptTask.ts"
 import { MAX_SETTINGS_BYTES } from "../services/SettingsFile.ts"
@@ -61,6 +61,7 @@ import {
   LaunchResult,
   LaunchRunbook,
   GetSessionFolder,
+  InstallCli,
   LIMITS,
   ListSavedSessions,
   NEVER_WAITING_CREDENTIAL_ACTIONS,
@@ -198,6 +199,7 @@ const Handlers = EngineProtocol.toLayer({
   SendAppCommand: unused,
   WatchAppCommands: () => Stream.die("not used in this test"),
   OpenFromUrl: unused,
+  InstallCli: unused,
   GetCustomCa: unused,
 })
 
@@ -2253,6 +2255,20 @@ describe("engine protocol", () => {
     expect(decoded).toEqual(failure)
     expect(PERSON_ONLY).toContain("OpenFromUrl")
     expect(Object.values(BASELINE_MCP_TOOLS)).not.toContain("OpenFromUrl")
+  })
+
+  it("carries why main installed no runbooks command, for a person only, through JSON", () => {
+    const errors = Schema.toCodecJson(InstallCli.errorSchema)
+    const failure = new CliInstallError({
+      message:
+        "The 'runbooks' command can only be installed from an installed copy of Runbooks, not a development build.",
+    })
+    const wire = JSON.parse(JSON.stringify(Schema.encodeSync(errors)(failure)))
+    const decoded = Schema.decodeUnknownSync(errors)(wire)
+    expect(decoded).toBeInstanceOf(CliInstallError)
+    expect(decoded).toEqual(failure)
+    expect(PERSON_ONLY).toContain("InstallCli")
+    expect(Object.values(BASELINE_MCP_TOOLS)).not.toContain("InstallCli")
   })
 
   it("gives the window an open session's folder, an absolute path, for a person only, through JSON", () => {

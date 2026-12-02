@@ -33,7 +33,7 @@ import { Field, FieldType, FieldValue, Section, Validation } from "@runbooks/blo
 import { Blocker, BlockStatus } from "@runbooks/blocks-core/status"
 import { CredentialAction, CredentialState } from "../credential/lifecycle.ts"
 import { ConfigError, ConfigWarning, Span } from "../document/configError.ts"
-import { RemoteSourceError } from "../errors/index.ts"
+import { CliInstallError, RemoteSourceError } from "../errors/index.ts"
 import { ContentHash } from "../document/contentHash.ts"
 import { envNameProblem } from "../document/envName.ts"
 import { TreeNode } from "../document/tree.ts"
@@ -45,6 +45,12 @@ import { RUN_ENV_LIMITS } from "./envLimits.ts"
  * reaches the core through this module only, says its message.
  */
 export { RemoteSourceError } from "../errors/index.ts"
+
+/**
+ * Why main installed no `runbooks` command (`InstallCli`): the window says
+ * its message.
+ */
+export { CliInstallError } from "../errors/index.ts"
 
 /** The window's walk reads its allowlist from the core (`MarkdownPart`). */
 export { MarkdownPart } from "../document/tree.ts"
@@ -3173,11 +3179,13 @@ export const WINDOW_COMMANDS_HELD = 16
 /**
  * What main does when the page asks, each id one action main runs: the
  * one its menu item runs, where it has one. The window's Choose File…
- * buttons and Install are the page's way to them, as it can show no
- * dialog of the OS's and reach no file. The page sends one
+ * buttons and the command palette's rows are the page's way to them, as
+ * it can show no dialog of the OS's and reach no file. The page sends one
  * (`SendAppCommand`), and main runs each it hears (`WatchAppCommands`).
  * Main shows how it went as it does for its menu item: in a dialog of its
- * own, by reloading the page, or by a setting it changed. `closeRunbook`
+ * own, by reloading the page, or by a setting it changed. The welcome
+ * screen's Install command line tool asks with `InstallCli` instead, which
+ * answers why main couldn't install, for the window to say. `closeRunbook`
  * is the window's Close Runbook, from its Header menu and its palette:
  * main closes the shown session (`shownSession`) as File > Close Runbook
  * does, so every Close Runbook closes the one session the engine says is
@@ -3243,6 +3251,27 @@ export class OpenFromUrl extends Rpc.make("OpenFromUrl", {
 }) {}
 
 /**
+ * Person only. Installs the `runbooks` command for the welcome screen's
+ * Install command line tool: main installs it as its menu item does, one
+ * install or uninstall at a time with the item's, and says it installed
+ * it, or found it installed, in its own dialog, as the item does. It
+ * answers once main is done, and why main couldn't install it is its
+ * answer, for the window to say, where the item says it in an error box.
+ * Main serves it (`CliInstaller`), and an engine with no app's main, as
+ * the CLI's, answers `CliInstallError` every time.
+ *
+ * - Succeeds once the command is installed, or was, or the person
+ *   cancelled the administrator prompt, which nothing reports.
+ * - `CliInstallError` when it isn't: `message` says why, as that a
+ *   development build can't install it, or that main is already
+ *   installing or uninstalling it.
+ * - Interrupted, main's install runs on, and only its answer is lost.
+ */
+export class InstallCli extends Rpc.make("InstallCli", {
+  error: Schema.Union([CliInstallError, Forbidden]),
+}) {}
+
+/**
  * While agent access is off (`Settings.agentAccess`), every command an
  * agent sends is `Forbidden`, whatever the command: reads, streams and
  * settings too. Agent access is read as each command arrives, so a command
@@ -3299,6 +3328,7 @@ export const EngineProtocol = RpcGroup.make(
   SendAppCommand,
   WatchAppCommands,
   OpenFromUrl,
+  InstallCli,
   GetCustomCa,
 )
   // Each wraps the ones before it: CallerMiddleware runs first, and gives the next the caller.
@@ -3319,11 +3349,11 @@ export type EngineClient = RpcClient.RpcClient<EngineCommand, RpcClientError.Rpc
  * ones, opening what a launch of the app names, reading an open one's
  * folder, taking files a block names (which keeps its trust), answering an
  * approval, changing a setting, asking the window or main to act or
- * hearing either asked, opening a runbook from a URL, reading the custom
- * CA file's certificates, and the Files panel's: the generated files and a
- * repository's files, folders and changes, which no read redacts, the
- * repositories it lists, what each has checked out, and which generated
- * files the person reviewed.
+ * hearing either asked, opening a runbook from a URL, installing the
+ * `runbooks` command, reading the custom CA file's certificates, and the
+ * Files panel's: the generated files and a repository's files, folders
+ * and changes, which no read redacts, the repositories it lists, what
+ * each has checked out, and which generated files the person reviewed.
  */
 export const PERSON_ONLY = [
   "TrustSession",
@@ -3349,6 +3379,7 @@ export const PERSON_ONLY = [
   "SendAppCommand",
   "WatchAppCommands",
   "OpenFromUrl",
+  "InstallCli",
   "GetCustomCa",
 ] as const satisfies ReadonlyArray<EngineCommand["_tag"]>
 export type PersonOnly = (typeof PERSON_ONLY)[number]

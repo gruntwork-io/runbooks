@@ -161,6 +161,16 @@ export class RemoteSourceError extends Schema.TaggedError<RemoteSourceError>()(
   { url: Schema.String, message: Schema.String },
 ) {}
 
+// The `runbooks` command
+/**
+ * Why main installed no `runbooks` command: `message` says why, in words
+ * a person reads as they are. A schema, as `InstallCli` answers it to the
+ * window.
+ */
+export class CliInstallError extends Schema.TaggedError<CliInstallError>()("CliInstallError", {
+  message: Schema.String,
+}) {}
+
 // ---------------------------------------------------------------------------
 // Render vocabulary — shared between WasmRuntime, WarmRenderDispatcher, and
 // the IPC handlers that orchestrate them.

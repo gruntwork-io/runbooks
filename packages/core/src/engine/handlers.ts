@@ -4,7 +4,9 @@
  * `AgentListener` in context, the window and app commands by relays of the
  * handlers' own (`windowCommands.ts`), `OpenFromUrl` by the
  * `RemoteRunbooks` in context, or else by its default, which opens
- * nothing (`remoteRunbooks.ts`), and the custom CA by the
+ * nothing (`remoteRunbooks.ts`), `InstallCli` by the `CliInstaller` in
+ * context, or else by its default, which installs nothing
+ * (`cliInstaller.ts`), and the custom CA by the
  * `TrustedCustomCa` in context, or else by its default, which reads the
  * file through the `FileSystem` (`customCa.ts`), behind the agent access check
  * (`AgentAccessMiddleware`), which tells that store of each agent command
@@ -15,6 +17,7 @@
 import { Effect, Layer, Option, Stream } from "effect"
 import type { Registry } from "@runbooks/blocks-core/registry"
 import { actionOf, AgentListener, NEVER_LISTENING } from "../domain/agentAccess/listener.ts"
+import { CliInstaller } from "../domain/system/cliInstaller.ts"
 import { TrustedCustomCa, trustedCustomCaView } from "../domain/system/customCa.ts"
 import { RemoteRunbooks } from "../domain/system/remoteRunbooks.ts"
 import type { FileSystem } from "../services/FileSystem.ts"
@@ -78,6 +81,11 @@ const handlers = EngineProtocol.toLayer(
     const remoteRunbooks = Option.getOrElse(
       yield* Effect.serviceOption(RemoteRunbooks),
       () => RemoteRunbooks.none,
+    )
+    // Only the app's main installs the `runbooks` command, and provides what does.
+    const cliInstaller = Option.getOrElse(
+      yield* Effect.serviceOption(CliInstaller),
+      () => CliInstaller.none,
     )
     // Only the app's main trusts a custom CA, and provides what it trusts.
     // Every other engine reads the file the settings name, as asked.
@@ -159,6 +167,13 @@ const handlers = EngineProtocol.toLayer(
           if (origin !== "person")
             return yield* new Forbidden({ command: "OpenFromUrl", origin, reason: "personOnly" })
           return yield* remoteRunbooks.open(source)
+        }),
+      InstallCli: () =>
+        Effect.gen(function* () {
+          const { origin } = yield* Caller
+          if (origin !== "person")
+            return yield* new Forbidden({ command: "InstallCli", origin, reason: "personOnly" })
+          return yield* cliInstaller.install
         }),
       GetCustomCa: () => getCustomCa,
     })

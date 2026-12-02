@@ -38,8 +38,9 @@ import {
 } from "@runbooks/blocks-core/contract"
 import type { ProviderConfig, ProviderInfo } from "../credential/provider.ts"
 import { MAX_NESTING } from "../document/mdx.ts"
+import { CliInstaller } from "../domain/system/cliInstaller.ts"
 import { RemoteRunbooks } from "../domain/system/remoteRunbooks.ts"
-import { RemoteSourceError } from "../errors/index.ts"
+import { CliInstallError, RemoteSourceError } from "../errors/index.ts"
 import { testCredentialProviders } from "../test-utils/TestCredentialProviders.ts"
 import { makeTestFileSystem } from "../test-utils/TestFileSystem.ts"
 import { testSessionStore } from "../test-utils/TestSessionStore.ts"
@@ -1089,6 +1090,52 @@ describe("the in-process transport", () => {
     )
   })
 
+  it("installs the runbooks command for a person with main's CliInstaller, answers why it couldn't, and refuses an agent", async () => {
+    const reasons = [undefined, "A development build can't install it."]
+    let installs = 0
+    const main = CliInstaller.of({
+      install: Effect.suspend(() => {
+        const reason = reasons[installs++]
+        return reason === undefined
+          ? Effect.void
+          : Effect.fail(new CliInstallError({ message: reason }))
+      }),
+    })
+    await Effect.runPromise(
+      Effect.gen(function* () {
+        const person = yield* makeInProcessClient("person")
+        const agent = yield* makeInProcessClient("agent")
+        yield* person.InstallCli()
+        expect(yield* Effect.flip(person.InstallCli())).toEqual(
+          new CliInstallError({ message: "A development build can't install it." }),
+        )
+        expect(yield* Effect.flip(agent.InstallCli())).toEqual(
+          new Forbidden({ command: "InstallCli", origin: "agent", reason: "personOnly" }),
+        )
+        expect(installs).toBe(2)
+      }).pipe(
+        Effect.scoped,
+        Effect.provide(
+          served({ runbook: RUNBOOK_TEXT, settings: AGENTS_ALLOWED }).pipe(
+            Layer.provide(Layer.succeed(CliInstaller, main)),
+          ),
+        ),
+      ),
+    )
+  })
+
+  it("installs no runbooks command with no app's main, saying so", async () => {
+    await withClients({ runbook: RUNBOOK_TEXT }, ({ person }) =>
+      Effect.gen(function* () {
+        expect(yield* Effect.flip(person.InstallCli())).toEqual(
+          new CliInstallError({
+            message: "Only the Runbooks app installs the 'runbooks' command.",
+          }),
+        )
+      }),
+    )
+  })
+
   it("lets a person answer an approval and refuses an agent", async () => {
     await withClients({ runbook: RUNBOOK_TEXT, settings: AGENTS_ALLOWED }, ({ person, agent }) =>
       Effect.gen(function* () {
@@ -2033,6 +2080,7 @@ describe("agent access", () => {
       SendAppCommand: agent.SendAppCommand({ command: "installCli" }),
       WatchAppCommands: Stream.runCollect(agent.WatchAppCommands()),
       OpenFromUrl: agent.OpenFromUrl({ source: "github.com/org/repo" }),
+      InstallCli: agent.InstallCli(),
       GetCustomCa: agent.GetCustomCa(),
     }
     return commands
@@ -2188,6 +2236,7 @@ const UNUSED = {
   SendAppCommand: unused,
   WatchAppCommands: () => Stream.die("not used in this test"),
   OpenFromUrl: unused,
+  InstallCli: unused,
   GetCustomCa: unused,
 }
 
