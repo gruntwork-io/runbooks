@@ -17,7 +17,11 @@ import { parseRunbook } from "@runbooks/core/document/parse"
 import { GitError, GitHubApiError, GitLabApiError } from "@runbooks/core/errors"
 import { FileSystem } from "@runbooks/core/services/FileSystem"
 import type { StatusEntry } from "@runbooks/core/services/GitClient"
-import type { PullRequestParams, PullRequestResult } from "@runbooks/core/services/ForgeClient"
+import type {
+  OpenPullRequestQuery,
+  PullRequestParams,
+  PullRequestResult,
+} from "@runbooks/core/services/ForgeClient"
 import { SystemTrust, type SystemTrustShape } from "@runbooks/core/services/SystemTrust"
 import { testCredentialProviders } from "@runbooks/core/test-utils/TestCredentialProviders"
 import { testFileSystem } from "@runbooks/core/test-utils/TestFileSystem"
@@ -375,6 +379,10 @@ interface World {
     p: PullRequestParams,
   ) => Effect.Effect<PullRequestResult, GitHubApiError> | undefined
   readonly gitlab?: (p: PullRequestParams) => Effect.Effect<never, GitLabApiError> | undefined
+  /** What either provider answers to a lookup of the request open from a branch: by default, none. */
+  readonly open?: (
+    query: OpenPullRequestQuery,
+  ) => Effect.Effect<Option.Option<PullRequestResult>, GitHubApiError | GitLabApiError>
   /** What GitHub answers to the token's check, which names the commit's author: by default the test client's failure. */
   readonly user?: () => Effect.Effect<
     { readonly login: string; readonly name?: string },
@@ -420,6 +428,8 @@ const run = async (
   const pushes: Array<{ branch: string; token: string | undefined; username: string | undefined }> =
     []
   const opened: Array<{ token: string; params: PullRequestParams; host?: string }> = []
+  /** Each lookup of the request open from a branch, with its token and host. */
+  const lookups: Array<{ token: string; query: OpenPullRequestQuery; host?: string }> = []
   /** The author each commit named, if it named one. */
   const authors: Array<string | undefined> = []
   const git = makeTestGitClient({
@@ -499,6 +509,13 @@ const run = async (
           })
         )
       }),
+    findOpenPullRequest: (token, query, host) =>
+      Effect.suspend(() => {
+        lookups.push({ token, query, ...(host === undefined ? {} : { host }) })
+        return Effect.mapError(world.open?.(query) ?? Effect.succeedNone, (error) =>
+          error instanceof GitHubApiError ? error : new GitHubApiError(error),
+        )
+      }),
   })
   const gitlabUser = world.gitlabUser
   const gitlab = makeTestGitLabClient({
@@ -517,6 +534,13 @@ const run = async (
             number: 3,
             branch: params.headBranch,
           })
+        )
+      }),
+    findOpenPullRequest: (token, query, host) =>
+      Effect.suspend(() => {
+        lookups.push({ token, query, ...(host === undefined ? {} : { host }) })
+        return Effect.mapError(world.open?.(query) ?? Effect.succeedNone, (error) =>
+          error instanceof GitLabApiError ? error : new GitLabApiError(error),
         )
       }),
   })
@@ -588,6 +612,7 @@ const run = async (
     steps,
     pushes,
     opened,
+    lookups,
     authors,
     outputs: Object.fromEntries(
       events.flatMap((e) => (e._tag === "Output" ? [[e.key, e.value]] : [])),
@@ -1150,28 +1175,126 @@ describe("GitPullRequest's run", () => {
     expect(later.opened).toHaveLength(1)
   })
 
-  it("ends as a warning when a request is already open from the branch: the push gave it the new commits", async () => {
+  // The human's ruling 4 (2026-12-02): "Adopt a pull request or merge
+  // request that's already open? A. Port it".
+  const alreadyThere = () =>
+    Effect.fail(
+      new GitHubApiError({
+        status: 422,
+        message: "Validation Failed: A pull request already exists for acme:add-vpc.",
+      }),
+    )
+
+  it("gives the pull request already open from the branch as its outputs, which the push gave the new commits, and says it updated it", async () => {
     const repo: Repo = { ...github(), current: "add-vpc", branches: new Set(["main", "add-vpc"]) }
     const result = await run(
       {},
       {
         repo,
-        github: () =>
+        github: alreadyThere,
+        open: () =>
+          Effect.succeedSome({
+            url: "https://github.com/acme/infra/pull/20",
+            number: 20,
+            branch: "add-vpc",
+          }),
+      },
+      { values: { branchName: "add-vpc", labels: ["infra"] } },
+    )
+    expect(result.failure).toBeUndefined()
+    expect(result.warnings).toEqual([])
+    expect(result.pushes.map((p) => p.branch)).toEqual(["add-vpc"])
+    expect(result.lookups).toEqual([
+      {
+        token: GITHUB,
+        host: "github.com",
+        query: { owner: "acme", repo: "infra", baseBranch: "main", headBranch: "add-vpc" },
+      },
+    ])
+    expect(result.outputs).toEqual({ PR_ID: "20", PR_URL: "https://github.com/acme/infra/pull/20" })
+    expect(result.logs.slice(-2)).toEqual([
+      "A pull request from add-vpc is already open (#20), so the pushed commits updated it instead of opening a new one. Its title, description and labels were left as they are.",
+      "Updated pull request #20: https://github.com/acme/infra/pull/20",
+    ])
+  })
+
+  it("gives the merge request already open from the branch, looked up on the repository's instance", async () => {
+    const result = await run(
+      {},
+      {
+        repo: {
+          ...github(),
+          remote: "https://gitlab.example.com/acme/infra.git",
+          current: "add-vpc",
+          branches: new Set(["main", "add-vpc"]),
+        },
+        gitlab: () =>
           Effect.fail(
-            new GitHubApiError({
-              status: 422,
-              message: "Validation Failed: A pull request already exists for acme:add-vpc.",
+            new GitLabApiError({
+              status: 409,
+              message:
+                '{"message":["Another open merge request already exists for this source branch: !7"]}',
             }),
           ),
+        open: () =>
+          Effect.succeedSome({
+            url: "https://gitlab.example.com/acme/infra/-/merge_requests/7",
+            number: 7,
+            branch: "add-vpc",
+          }),
+      },
+      {
+        env: { GITHUB_TOKEN: "", GITLAB_TOKEN: GITLAB, GITLAB_HOST: "gitlab.example.com" },
+        values: { branchName: "add-vpc" },
+      },
+    )
+    expect(result.failure).toBeUndefined()
+    expect(result.lookups.map(({ host, query }) => ({ host, query }))).toEqual([
+      {
+        host: "https://gitlab.example.com",
+        query: { owner: "acme", repo: "infra", baseBranch: "main", headBranch: "add-vpc" },
+      },
+    ])
+    expect(result.outputs).toEqual({
+      PR_ID: "7",
+      PR_URL: "https://gitlab.example.com/acme/infra/-/merge_requests/7",
+    })
+    expect(result.logs.at(-1)).toBe(
+      "Updated merge request !7: https://gitlab.example.com/acme/infra/-/merge_requests/7",
+    )
+  })
+
+  it("ends as a warning with no outputs when no request open from the branch of the repository into the base is found, saying so and what the provider said", async () => {
+    const result = await run(
+      {},
+      {
+        repo: { ...github(), current: "add-vpc", branches: new Set(["main", "add-vpc"]) },
+        github: alreadyThere,
       },
       { values: { branchName: "add-vpc" } },
     )
     expect(result.failure).toBeUndefined()
     expect(result.pushes.map((p) => p.branch)).toEqual(["add-vpc"])
+    expect(result.lookups).toHaveLength(1)
     expect(result.warnings).toEqual([
-      expect.stringContaining(
-        "A pull request for add-vpc already exists. The commits were pushed to its branch, so they are part of it now.",
-      ),
+      "A pull request for add-vpc already exists, and the commits were pushed to add-vpc. Runbooks found no pull request open from add-vpc in acme/infra into main, so this block has no outputs: the open one may be from a fork's branch of the same name, or into another base branch. To open a request of its own, run this block again with another Branch Name. (GitHub said: Validation Failed: A pull request already exists for acme:add-vpc.)",
+    ])
+    expect(result.outputs).toEqual({})
+  })
+
+  it("ends as a warning with no outputs when the lookup fails, saying why and to run it again with the branch", async () => {
+    const result = await run(
+      {},
+      {
+        repo: { ...github(), current: "add-vpc", branches: new Set(["main", "add-vpc"]) },
+        github: alreadyThere,
+        open: () => Effect.fail(new GitHubApiError({ status: 502, message: "Bad Gateway" })),
+      },
+      { values: { branchName: "add-vpc" } },
+    )
+    expect(result.failure).toBeUndefined()
+    expect(result.warnings).toEqual([
+      "A pull request for add-vpc already exists, and the commits were pushed to add-vpc. Runbooks could not look it up, so this block has no outputs: Bad Gateway. Run this block again with Branch Name add-vpc to look again. (GitHub said: Validation Failed: A pull request already exists for acme:add-vpc.)",
     ])
     expect(result.outputs).toEqual({})
   })

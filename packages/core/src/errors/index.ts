@@ -108,6 +108,21 @@ export class GitLabApiError extends Data.TaggedError("GitLabApiError")<{
   readonly trustNotRead?: string | undefined
 }> {}
 
+/**
+ * A forge refused a second pull request, or merge request, from a branch
+ * (GitHub's 422, GitLab's 409), after the push had put the commits on it,
+ * and the request open from it could not be taken in its place: none open
+ * from that branch of the repository into the base (`NotFound`), or the
+ * lookup failed (`Failed`, with its error).
+ */
+export class PullRequestAlreadyOpen extends Data.TaggedError("PullRequestAlreadyOpen")<{
+  /** The forge's own words of the refusal: GitLab's name the open request. */
+  readonly refusal: string
+  readonly lookup:
+    | { readonly _tag: "NotFound" }
+    | { readonly _tag: "Failed"; readonly error: GitHubApiError | GitLabApiError }
+}> {}
+
 // Git
 export class GitError extends Data.TaggedError("GitError")<{
   readonly command: string

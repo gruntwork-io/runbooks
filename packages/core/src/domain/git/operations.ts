@@ -1,21 +1,23 @@
 /**
  * Git operations: clone, push, branch management, and pull request creation.
  */
-import { Effect, Stream } from "effect"
+import { Effect, Option, Stream } from "effect"
 import { GitClient } from "../../services/GitClient.ts"
 import type { GitIdentity } from "../../services/GitClient.ts"
 import { FileSystem } from "../../services/FileSystem.ts"
 import type {
   ForgeApiError,
   ForgeClientShape,
+  OpenPullRequestQuery,
   PullRequestParams,
+  PullRequestResult,
 } from "../../services/ForgeClient.ts"
 import { GitHubClient } from "../../services/GitHubClient.ts"
 import { GitLabClient } from "../../services/GitLabClient.ts"
 import { Environment } from "../../services/Environment.ts"
 import { ProcessSpawner, wholeLines } from "../../services/ProcessSpawner.ts"
 import { SystemTrust } from "../../services/SystemTrust.ts"
-import { GitError, GitHubApiError, GitLabApiError } from "../../errors/index.ts"
+import { GitError, PullRequestAlreadyOpen } from "../../errors/index.ts"
 import { gitSpawnEnvIn } from "./env.ts"
 import { gitlabBaseUrlFromRemoteUrl } from "./gitlab-host.ts"
 import { gitCredentialUsername } from "./url.ts"
@@ -248,14 +250,47 @@ export const commitsAheadOfBase = (repoPath: string, baseBranch: string) =>
     )
   })
 
+/** The request a create ended with: the one it opened, or the one already open from the head branch. */
+export type OpenedPullRequest = PullRequestResult & {
+  /** True when the head branch already had an open request, which the push updated. */
+  readonly alreadyOpen: boolean
+}
+
 /**
- * The provider's "already exists" rejection of a PR/MR (GitHub's 422, GitLab's
- * 409), restated for where runGitSteps has left things: the push to the head
- * branch landed first, so the commits are on the open PR/MR now. The
- * provider's own text follows, since GitLab's names the open MR.
+ * After the forge's refusal of a second request from the head branch
+ * (GitHub's 422, GitLab's 409; its words, `refusal`): the push put the
+ * commits on the request open from it, so that one is the result, found by
+ * `forge.findOpenPullRequest` (from the head branch of the same repository,
+ * into the base). Its title, description and labels are left as they are.
+ * None found, or the lookup failing, is `PullRequestAlreadyOpen`.
  */
-const alreadyOpenMessage = (noun: string, headBranch: string, providerMessage: string) =>
-  `A ${noun} for ${headBranch} already exists. The commits were pushed to its branch, so they are part of it now. (${providerMessage})`
+const adoptOpenRequest = (
+  forge: ForgeClientShape<ForgeApiError>,
+  token: string,
+  { owner, repo, baseBranch, headBranch }: OpenPullRequestQuery,
+  host: string | undefined,
+  refusal: string,
+  provider: "github" | "gitlab",
+  onProgress?: (line: string) => void,
+) =>
+  Effect.gen(function* () {
+    const query: OpenPullRequestQuery = { owner, repo, baseBranch, headBranch }
+    const found = yield* forge
+      .findOpenPullRequest(token, query, host)
+      .pipe(
+        Effect.mapError(
+          (error) => new PullRequestAlreadyOpen({ refusal, lookup: { _tag: "Failed", error } }),
+        ),
+      )
+    if (Option.isNone(found))
+      return yield* new PullRequestAlreadyOpen({ refusal, lookup: { _tag: "NotFound" } })
+    const [noun, symbol] = provider === "github" ? ["pull request", "#"] : ["merge request", "!"]
+    yield* makeReport(onProgress)(
+      `A ${noun} from ${query.headBranch} is already open (${symbol}${found.value.number}), so the pushed commits updated it instead of opening a new one. Its title, description and labels were left as they are.`,
+    )
+    const adopted: OpenedPullRequest = { ...found.value, alreadyOpen: true }
+    return adopted
+  })
 
 /**
  * Why runGitSteps refuses a new head branch name when nothing is staged and
@@ -305,8 +340,8 @@ const makeReport = (onProgress?: (line: string) => void) => (line: string) =>
  *
  * Resuming keys on HEAD alone, and HEAD also stays on the head branch after a
  * PR/MR was opened from it. Running again with that name then pushes to the
- * open PR/MR's branch before the provider rejects the duplicate, which the
- * callers report as such (see alreadyOpenMessage).
+ * open PR/MR's branch before the provider rejects the duplicate, and the
+ * callers then give that open PR/MR (see adoptOpenRequest).
  */
 const runGitSteps = (
   token: string,
@@ -415,7 +450,9 @@ const runGitSteps = (
  * Create a pull request by orchestrating: the shared git steps (branch, stage,
  * commit, push), then create the PR, with its labels, via the GitHub API.
  * Labels are best-effort: once the PR exists, GitHub's refusal of its labels
- * is reported as a progress warning and the PR is still returned. A create
+ * is reported as a progress warning and the PR is still returned. When the
+ * head branch already has an open PR, that PR is returned, its labels as
+ * they are (see adoptOpenRequest). A create
  * that fails on an untrusted certificate is tried once more after the
  * system's trust store is read again (`withTrustReread`).
  */
@@ -453,13 +490,11 @@ export const createPullRequest = (
     const trust = yield* Effect.serviceOption(SystemTrust)
     const created = ghClient.createPullRequest(token, prParams, params.host)
     const pr = yield* withTrustReread(trust, created).pipe(
-      Effect.mapError((e) =>
-        e.status === 422 && /pull request already exists/i.test(e.message)
-          ? new GitHubApiError({
-              status: e.status,
-              message: alreadyOpenMessage("pull request", params.headBranch, e.message),
-            })
-          : e,
+      Effect.map((opened): OpenedPullRequest => ({ ...opened, alreadyOpen: false })),
+      Effect.catchIf(
+        (e) => e.status === 422 && /pull request already exists/i.test(e.message),
+        (e) =>
+          adoptOpenRequest(ghClient, token, prParams, params.host, e.message, "github", onProgress),
       ),
     )
 
@@ -474,7 +509,8 @@ export const createPullRequest = (
 /**
  * Create a merge request by orchestrating: the shared git steps (branch, stage,
  * commit, push), then create the MR via the GitLab API. Unlike GitHub, labels
- * are set inline on create (no separate add-labels call). A create that fails
+ * are set inline on create (no separate add-labels call). When the head
+ * branch already has an open MR, that MR is returned (see adoptOpenRequest). A create that fails
  * on an untrusted certificate is tried once more after the system's trust
  * store is read again (`withTrustReread`).
  */
@@ -515,13 +551,11 @@ export const createMergeRequest = (
     const trust = yield* Effect.serviceOption(SystemTrust)
     const created = glClient.createPullRequest(token, mrParams, baseUrl)
     return yield* withTrustReread(trust, created).pipe(
-      Effect.mapError((e) =>
-        e.status === 409
-          ? new GitLabApiError({
-              status: e.status,
-              message: alreadyOpenMessage("merge request", params.headBranch, e.message),
-            })
-          : e,
+      Effect.map((opened): OpenedPullRequest => ({ ...opened, alreadyOpen: false })),
+      Effect.catchIf(
+        (e) => e.status === 409,
+        (e) =>
+          adoptOpenRequest(glClient, token, mrParams, baseUrl, e.message, "gitlab", onProgress),
       ),
     )
   })

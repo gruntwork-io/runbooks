@@ -18,7 +18,8 @@
  * The trust prompt's words; the form, its folded settings and the button's
  * name; the pull request opened, its outputs and what origin got; then a
  * second run with the same branch, which adds the new commit to the open
- * request and ends with a warning. And the GitLab alias's form and button.
+ * request, which GitHub's list of open requests from the branch gives, and
+ * ends with its outputs. And the GitLab alias's form and button.
  *
  * Then a page of two requests, which the test writes (`twoRequests`): each
  * block shows only its own log, status, request and outputs while the other
@@ -60,6 +61,26 @@ function githubStandIn() {
       return [201, { number: 7, html_url: `${web}/acme/infra/pull/7`, head: { ref: head } }]
     }
     if (method === "POST" && url === "/api/v3/repos/acme/infra/issues/7/labels") return [200, []]
+    // The open pull requests from acme's add-vpc into main: the first run's.
+    if (
+      method === "GET" &&
+      url ===
+        "/api/v3/repos/acme/infra/pulls?head=acme%3Aadd-vpc&base=main&state=open&per_page=100&page=1"
+    )
+      return [
+        200,
+        opened > 0
+          ? [
+              {
+                number: 7,
+                html_url: `${web}/acme/infra/pull/7`,
+                state: "open",
+                head: { ref: "add-vpc", repo: { id: 1 } },
+                base: { ref: "main", repo: { id: 1 } },
+              },
+            ]
+          : [],
+      ]
     return [404, { message: "Not Found" }]
   })
 }
@@ -196,15 +217,38 @@ test.describe("GitPullRequest in the window", () => {
         new Set([`Bearer ${TOKEN}`]),
       )
 
-      // Running it again with the same branch adds the new commit to the open request.
+      // Running it again with the same branch adds the new commit to the open
+      // request, which the block then gives. The human's ruling 4
+      // (2026-12-02): "Adopt a pull request or merge request that's already
+      // open? A. Port it".
       await run("more")
       await pr.getByRole("button", { name: "Create Pull Request", exact: true }).click()
       await expect(pr).toHaveAttribute("data-status", "Done")
-      await expect(pr).toHaveAttribute("data-outcome", "warning")
+      await expect(pr).toHaveAttribute("data-outcome", "success")
       await expect(pr.getByLabel("Log output", { exact: true })).toContainText(
-        "A pull request for add-vpc already exists. The commits were pushed to its branch, so they are part of it now.",
+        "A pull request from add-vpc is already open (#7), so the pushed commits updated it instead of opening a new one. Its title, description and labels were left as they are.",
       )
+      await expect(pr.getByLabel("Log output", { exact: true })).toContainText(
+        `Updated pull request #7: ${github.web}/acme/infra/pull/7`,
+      )
+      await expect(pr.getByLabel("Outputs", { exact: true }).locator("dd")).toHaveText([
+        "7",
+        `${github.web}/acme/infra/pull/7`,
+      ])
+      expect(git(origin, "log", "--format=%s", "add-vpc").split("\n")).toEqual([
+        "Changes from runbook",
+        "Changes from runbook",
+        "First commit",
+      ])
       expect(git(origin, "show", "add-vpc:modules/vpc/variables.tf")).toBe('variable "cidr" {}')
+      // GitHub was asked for the open pull request from the branch, with the token.
+      const looked = github.received.filter((r) => r.method === "GET" && r.url.includes("/pulls?"))
+      expect(looked.map((r) => [r.url, r.authorization])).toEqual([
+        [
+          "/api/v3/repos/acme/infra/pulls?head=acme%3Aadd-vpc&base=main&state=open&per_page=100&page=1",
+          `Bearer ${TOKEN}`,
+        ],
+      ])
       // Nor in the block after the second run, or in what the app printed.
       await expect(pr).not.toContainText(TOKEN)
       expect(output()).not.toContain(TOKEN)

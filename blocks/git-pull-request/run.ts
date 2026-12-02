@@ -17,9 +17,13 @@
  *   folder.
  *
  * A request already open from the branch is not a failure: the run pushed
- * the new commits to its branch, so the request has them, and the run ends
- * as a warning that says so. That is how a person adds changes to a request
- * the block opened: run it again with the same branch.
+ * the new commits to its branch, so the request has them, and the run
+ * ends with that request's number and URL as its outputs, as when it
+ * opens one (the domain's adoptOpenRequest). That is how a person adds
+ * changes to a request the block opened: run it again with the same
+ * branch. When that request can't be found, from the same branch of the
+ * same repository into the base, the run ends as a warning that says why,
+ * with no outputs.
  */
 import { Clock, Effect, Option, Queue, Redacted, Stream } from "effect"
 import {
@@ -40,15 +44,21 @@ import {
   createPullRequest,
   deleteBranch,
   type CreatePullRequestParams,
+  type OpenedPullRequest,
 } from "@runbooks/core/domain/git/operations"
 import { gitRemoteOwnerRepo } from "@runbooks/core/domain/git/remote-url"
 import { isPlainHttpRemoteUrl } from "@runbooks/core/domain/git/url"
 import { certificateFailureText, rateLimitText } from "@runbooks/core/domain/vcs/forge-failure"
-import { GitError, GitHubApiError, GitLabApiError, SpawnError } from "@runbooks/core/errors"
+import {
+  GitError,
+  GitHubApiError,
+  GitLabApiError,
+  PullRequestAlreadyOpen,
+  SpawnError,
+} from "@runbooks/core/errors"
 import { FileSystem } from "@runbooks/core/services/FileSystem"
 import { SystemTrust } from "@runbooks/core/services/SystemTrust"
 import { GitClient, type StatusEntry } from "@runbooks/core/services/GitClient"
-import type { PullRequestResult } from "@runbooks/core/services/ForgeClient"
 import type { GitHubClient } from "@runbooks/core/services/GitHubClient"
 import type { GitLabClient } from "@runbooks/core/services/GitLabClient"
 import type { GitPullRequestProps } from "./block.ts"
@@ -285,7 +295,7 @@ const refuseLinksIntoGit = (repo: string, changes: ReadonlyArray<StatusEntry>) =
   })
 
 /** What opening a request can fail with, in the domain. */
-type OpenError = GitError | GitHubApiError | GitLabApiError | SpawnError
+type OpenError = GitError | GitHubApiError | GitLabApiError | SpawnError | PullRequestAlreadyOpen
 
 /** A domain failure as the run reports it: a git or provider error's own text. */
 const reasonOf = (error: OpenError): string => {
@@ -297,19 +307,34 @@ const reasonOf = (error: OpenError): string => {
       return error.message.trim() || `The API answered with status ${error.status}.`
     case "SpawnError":
       return `Runbooks could not start ${error.command}. Install Git and try again.`
+    case "PullRequestAlreadyOpen":
+      return error.refusal.trim()
   }
 }
 
 /**
- * Whether the provider refused a second request from the same branch: the
- * domain's alreadyOpenMessage, after GitHub's 422 or GitLab's 409. The
- * domain pushed the branch first, so the open request has the commits.
+ * The warning a run ends with when the provider refused a second request
+ * from `branch` and the open one could not be taken in its place: the
+ * push put the commits on `branch`, and the block has no outputs. Why it
+ * wasn't taken, then the provider's own words, which on GitLab name the
+ * open request.
  */
-const isAlreadyOpen = (error: OpenError, provider: Provider): boolean =>
-  (error._tag === "GitHubApiError" || error._tag === "GitLabApiError") &&
-  (error.status === 422 || error.status === 409) &&
-  error.message.startsWith(`A ${NOUN[provider].lower} for `) &&
-  error.message.includes(" already exists.")
+const notAdopted = (
+  error: PullRequestAlreadyOpen,
+  provider: Provider,
+  branch: string,
+  base: string,
+  repository: string,
+): string => {
+  const { lower } = NOUN[provider]
+  const { lookup } = error
+  const failure = lookup._tag === "Failed" ? reasonOf(lookup.error) : ""
+  const why =
+    lookup._tag === "NotFound"
+      ? `Runbooks found no ${lower} open from ${branch} in ${repository} into ${base}, so this block has no outputs: the open one may be from a fork's branch of the same name, or into another base branch. To open a request of its own, run this block again with another Branch Name.`
+      : `Runbooks could not look it up, so this block has no outputs: ${failure}${/[.!?]$/.test(failure) ? "" : "."} Run this block again with Branch Name ${branch} to look again.`
+  return `A ${lower} for ${branch} already exists, and the commits were pushed to ${branch}. ${why} (${TOKEN_VARIABLES[provider].name} said: ${reasonOf(error)})`
+}
 
 /** git's refusal to make a branch that is there. */
 const BRANCH_EXISTS = /a branch named .* already exists/i
@@ -409,7 +434,7 @@ const pullRequest = (p: GitPullRequestProps, input: TaskInput, say: (line: strin
     // Where the words are read: the app's, or `runbooks test`'s and `runbooks mcp`'s.
     const trust = yield* Effect.serviceOption(SystemTrust)
     const opened: Effect.Effect<
-      PullRequestResult,
+      OpenedPullRequest,
       OpenError,
       GitClient | GitHubClient | GitLabClient | FileSystem
     > =
@@ -419,15 +444,24 @@ const pullRequest = (p: GitPullRequestProps, input: TaskInput, say: (line: strin
     return yield* opened.pipe(
       Effect.map((request): ReadonlyArray<Event> => [
         log(
-          `Opened ${noun.lower} ${provider === "gitlab" ? "!" : "#"}${request.number}: ${request.url}`,
+          `${request.alreadyOpen ? "Updated" : "Opened"} ${noun.lower} ${provider === "gitlab" ? "!" : "#"}${request.number}: ${request.url}`,
         ),
         { _tag: "Output", key: "PR_ID", value: String(request.number) },
         { _tag: "Output", key: "PR_URL", value: request.url },
       ]),
       Effect.catch((error) => {
-        if (isAlreadyOpen(error, provider))
+        if (error._tag === "PullRequestAlreadyOpen")
           return Effect.succeed<ReadonlyArray<Event>>([
-            { _tag: "Warning", message: reasonOf(error) },
+            {
+              _tag: "Warning",
+              message: notAdopted(
+                error,
+                provider,
+                branch,
+                base,
+                `${ownerRepo.owner}/${ownerRepo.repo}`,
+              ),
+            },
           ])
         // The branch is pushed by then: git trusts by its own rules.
         const certificate =

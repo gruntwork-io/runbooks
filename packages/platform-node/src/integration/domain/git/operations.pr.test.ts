@@ -12,7 +12,7 @@ import { execFileSync } from "node:child_process"
 import * as fs from "node:fs"
 import * as os from "node:os"
 import * as path from "node:path"
-import { Effect, Layer } from "effect"
+import { Effect, Layer, Option } from "effect"
 import {
   commitsAheadOfBase,
   createPullRequest,
@@ -21,7 +21,12 @@ import {
 import type { CreatePullRequestParams } from "@runbooks/core/domain/git/operations"
 import { makeTestLayer, makeTestGitHubClient } from "@runbooks/core/test-utils/TestLayer"
 import type { PullRequestParams } from "@runbooks/core/services/ForgeClient"
-import { GitError, GitHubApiError, GitLabApiError } from "@runbooks/core/errors"
+import {
+  GitError,
+  GitHubApiError,
+  GitLabApiError,
+  PullRequestAlreadyOpen,
+} from "@runbooks/core/errors"
 import { GitCliClientLive } from "../../../layers/GitCliClient.ts"
 import { ChildProcessSpawnerLive } from "../../../layers/ChildProcessSpawner.ts"
 import { NodeFileSystemLive } from "../../../layers/NodeFileSystem.ts"
@@ -283,66 +288,170 @@ describe("head branch with an open PR/MR", () => {
     push: () => Effect.sync(() => void steps.push("push")),
   })
 
-  it("says the pull request already exists and that the commits went to its branch", async () => {
+  const prExists = new GitHubApiError({
+    status: 422,
+    message:
+      '{"message":"Validation Failed","errors":[{"resource":"PullRequest","code":"custom","message":"A pull request already exists for acme:runbook/123."}]}',
+  })
+  const mrExists = new GitLabApiError({
+    status: 409,
+    message: '{"message":["Another open merge request already exists for this source branch: !7"]}',
+  })
+  const lookedFor = {
+    owner: "acme",
+    repo: "infra",
+    baseBranch: "main",
+    headBranch: "runbook/123",
+  }
+
+  // The human's ruling 4 (2026-12-02): "Adopt a pull request or merge
+  // request that's already open? A. Port it".
+  it("gives the pull request open from the branch, found on the PR's own host, its labels as they are", async () => {
+    const steps: string[] = []
+    const logs: string[] = []
+    const lookups: unknown[] = []
+    const layer = makeTestLayer({
+      git: onOpenBranch(steps),
+      github: {
+        createPullRequest: () => Effect.fail(prExists),
+        findOpenPullRequest: (token, query, host) =>
+          Effect.sync(() => {
+            lookups.push({ token, query, host })
+            return Option.some({
+              url: "https://ghe.acme.com/acme/infra/pull/20",
+              number: 20,
+              branch: "runbook/123",
+            })
+          }),
+      },
+    })
+
+    const pr = await Effect.runPromise(
+      createPullRequest("tok", { ...params, labels: ["upgrade"], host: "ghe.acme.com" }, (l) =>
+        logs.push(l),
+      ).pipe(Effect.provide(layer)),
+    )
+
+    expect(pr).toEqual({
+      url: "https://ghe.acme.com/acme/infra/pull/20",
+      number: 20,
+      branch: "runbook/123",
+      alreadyOpen: true,
+    })
+    expect(steps).toEqual(["push"])
+    expect(lookups).toEqual([{ token: "tok", query: lookedFor, host: "ghe.acme.com" }])
+    expect(logs).toContain(
+      "A pull request from runbook/123 is already open (#20), so the pushed commits updated it instead of opening a new one. Its title, description and labels were left as they are.",
+    )
+    expect(logs.filter((line) => line.startsWith("Warning"))).toEqual([])
+  })
+
+  it("gives the merge request open from the branch, found on the repository's own instance", async () => {
+    const lookups: unknown[] = []
+    const logs: string[] = []
+    const layer = makeTestLayer({
+      git: onOpenBranch([]),
+      gitlab: {
+        createPullRequest: () => Effect.fail(mrExists),
+        findOpenPullRequest: (token, query, host) =>
+          Effect.sync(() => {
+            lookups.push({ token, query, host })
+            return Option.some({
+              url: "https://gitlab.com/acme/infra/-/merge_requests/7",
+              number: 7,
+              branch: "runbook/123",
+            })
+          }),
+      },
+    })
+
+    const mr = await Effect.runPromise(
+      createMergeRequest("tok", params, (l) => logs.push(l)).pipe(Effect.provide(layer)),
+    )
+
+    expect(mr).toEqual({
+      url: "https://gitlab.com/acme/infra/-/merge_requests/7",
+      number: 7,
+      branch: "runbook/123",
+      alreadyOpen: true,
+    })
+    expect(lookups).toEqual([{ token: "tok", query: lookedFor, host: "https://gitlab.com" }])
+    expect(logs).toContain(
+      "A merge request from runbook/123 is already open (!7), so the pushed commits updated it instead of opening a new one. Its title, description and labels were left as they are.",
+    )
+  })
+
+  it("marks a request it opened as not already open, and looks for none", async () => {
+    const layer = makeTestLayer({
+      git: onOpenBranch([]),
+      github: { createPullRequest: (_token, p) => openedPr(p) },
+    })
+
+    const pr = await Effect.runPromise(createPullRequest("tok", params).pipe(Effect.provide(layer)))
+
+    expect(pr.alreadyOpen).toBe(false)
+  })
+
+  it("fails with PullRequestAlreadyOpen, NotFound, when none open from the branch of the repository into the base is found, keeping the provider's words", async () => {
     const steps: string[] = []
     const layer = makeTestLayer({
       git: onOpenBranch(steps),
       github: {
-        createPullRequest: () =>
-          Effect.fail(
-            new GitHubApiError({
-              status: 422,
-              message:
-                '{"message":"Validation Failed","errors":[{"resource":"PullRequest","code":"custom","message":"A pull request already exists for acme:runbook/123."}]}',
-            }),
-          ),
+        createPullRequest: () => Effect.fail(prExists),
+        findOpenPullRequest: () => Effect.succeed(Option.none()),
       },
     })
 
     const result = await Effect.runPromise(
+      createPullRequest("tok", params).pipe(Effect.flip, Effect.provide(layer)),
+    )
+
+    expect(steps).toEqual(["push"])
+    expect(result).toEqual(
+      new PullRequestAlreadyOpen({ refusal: prExists.message, lookup: { _tag: "NotFound" } }),
+    )
+  })
+
+  it("fails with PullRequestAlreadyOpen, Failed, with the lookup's error, when the open merge request can't be looked up", async () => {
+    const refused = new GitLabApiError({ status: 403, message: "403 Forbidden" })
+    const layer = makeTestLayer({
+      git: onOpenBranch([]),
+      gitlab: {
+        createPullRequest: () => Effect.fail(mrExists),
+        findOpenPullRequest: () => Effect.fail(refused),
+      },
+    })
+
+    const result = await Effect.runPromise(
+      createMergeRequest("tok", params).pipe(Effect.flip, Effect.provide(layer)),
+    )
+
+    expect(result).toEqual(
+      new PullRequestAlreadyOpen({
+        refusal: mrExists.message,
+        lookup: { _tag: "Failed", error: refused },
+      }),
+    )
+  })
+
+  it("looks for no open request on any other 422", async () => {
+    const lookups: unknown[] = []
+    const layer = makeTestLayer({
+      git: onOpenBranch([]),
+      github: {
+        createPullRequest: () =>
+          Effect.fail(
+            new GitHubApiError({ status: 422, message: "Validation Failed: base is invalid" }),
+          ),
+        findOpenPullRequest: () => Effect.sync(() => (lookups.push("looked"), Option.none())),
+      },
+    })
+
+    await Effect.runPromise(
       createPullRequest("tok", params).pipe(Effect.result, Effect.provide(layer)),
     )
 
-    expect(steps).toEqual(["push"])
-    expect(result._tag).toBe("Failure")
-    if (result._tag === "Failure") {
-      expect(result.failure).toBeInstanceOf(GitHubApiError)
-      expect(result.failure.message).toStartWith(
-        "A pull request for runbook/123 already exists. The commits were pushed to its branch, so they are part of it now.",
-      )
-    }
-  })
-
-  it("says the merge request already exists and that the commits went to its branch", async () => {
-    const steps: string[] = []
-    const layer = makeTestLayer({
-      git: onOpenBranch(steps),
-      gitlab: {
-        createPullRequest: () =>
-          Effect.fail(
-            new GitLabApiError({
-              status: 409,
-              message:
-                '{"message":["Another open merge request already exists for this source branch: !7"]}',
-            }),
-          ),
-      },
-    })
-
-    const result = await Effect.runPromise(
-      createMergeRequest("tok", params).pipe(Effect.result, Effect.provide(layer)),
-    )
-
-    expect(steps).toEqual(["push"])
-    expect(result._tag).toBe("Failure")
-    if (result._tag === "Failure") {
-      expect(result.failure).toBeInstanceOf(GitLabApiError)
-      expect(result.failure.message).toStartWith(
-        "A merge request for runbook/123 already exists. The commits were pushed to its branch, so they are part of it now.",
-      )
-      // GitLab's own text still names the open MR.
-      expect(result.failure.message).toContain("!7")
-    }
+    expect(lookups).toEqual([])
   })
 
   it("leaves other API failures as they are", async () => {
