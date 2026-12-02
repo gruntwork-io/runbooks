@@ -87,13 +87,104 @@ export function passedIn(junit: string, fixtures: ReadonlyArray<string>): Readon
   )
 }
 
+/** How a Playwright test ended, or was marked to end. */
+const PlaywrightStatus = Schema.Literals(["passed", "failed", "timedOut", "skipped", "interrupted"])
+
+/** A test in Playwright's JSON report, of what the window step reads: how it was marked to end, and how each try ended, in order. */
+const PlaywrightTest = Schema.Struct({
+  expectedStatus: PlaywrightStatus,
+  results: Schema.Array(Schema.Struct({ status: PlaywrightStatus })),
+})
+
+/** A suite in Playwright's JSON report: a spec file, or a describe in one. */
+interface PlaywrightSuite {
+  readonly title: string
+  readonly specs: ReadonlyArray<{
+    readonly title: string
+    readonly tests: ReadonlyArray<typeof PlaywrightTest.Type>
+  }>
+  readonly suites?: ReadonlyArray<PlaywrightSuite>
+}
+const PlaywrightSuite: Schema.Codec<PlaywrightSuite> = Schema.Struct({
+  title: Schema.String,
+  specs: Schema.Array(Schema.Struct({ title: Schema.String, tests: Schema.Array(PlaywrightTest) })),
+  suites: Schema.optionalKey(
+    Schema.Array(Schema.suspend((): Schema.Codec<PlaywrightSuite> => PlaywrightSuite)),
+  ),
+})
+
+const PlaywrightReport = Schema.fromJsonString(
+  Schema.Struct({ suites: Schema.Array(PlaywrightSuite) }),
+)
+
+/** A test of the window's run: its titles from the spec file's down, how its last try ended, and whether it passed. */
+interface WindowTest {
+  readonly titles: ReadonlyArray<string>
+  readonly ended: typeof PlaywrightStatus.Type | "not run"
+  readonly passed: boolean
+}
+
+/** Each test under `suites`, whose titles above them are `above`. */
+function testsIn(
+  suites: ReadonlyArray<PlaywrightSuite>,
+  above: ReadonlyArray<string> = [],
+): ReadonlyArray<WindowTest> {
+  return suites.flatMap((suite) => {
+    const titles = [...above, suite.title]
+    return [
+      ...suite.specs.flatMap((spec) =>
+        spec.tests.map((test): WindowTest => {
+          const ended = test.results.at(-1)?.status
+          return {
+            titles: [...titles, spec.title],
+            ended: ended ?? "not run",
+            passed: test.expectedStatus === "passed" && ended === "passed",
+          }
+        }),
+      ),
+      ...testsIn(suite.suites ?? [], titles),
+    ]
+  })
+}
+
+/**
+ * Why the window's run, as Playwright's JSON reporter wrote it (`json`),
+ * doesn't show each of `fixtures` driven, or none when it does: a fixture
+ * with no test that has its folder for a title (e2e/step-3-fixtures.spec.ts
+ * gives each fixture a describe so titled), and each of a fixture's tests
+ * that did not pass, with how it ended. Playwright exits 0 on a run that
+ * ran none of the toy's tests, so its exit code alone shows nothing of them.
+ */
+export function windowFaults(json: string, fixtures: ReadonlyArray<string>): ReadonlyArray<string> {
+  const tests = testsIn(Schema.decodeUnknownSync(PlaywrightReport)(json).suites)
+  return fixtures.flatMap((fixture) => {
+    const own = tests.filter(({ titles }) => titles.includes(fixture))
+    if (own.length === 0) return [`${fixture}: no test in the window's run has it for a title`]
+    return own
+      .filter(({ passed }) => !passed)
+      .map(({ titles, ended }) => `${titles.join(" › ")}: ${ended}`)
+  })
+}
+
 const git = (...args: ReadonlyArray<string>) =>
   Bun.spawnSync(["git", ...args], { cwd: ROOT, stdout: "pipe", stderr: "pipe" })
 
-/** Runs `command` from the root, its output to this process's, and says whether it exited 0. */
-function step(name: string, command: ReadonlyArray<string>): boolean {
+/**
+ * Runs `command` from the root, with `env` on top of this process's
+ * environment, its output to this process's, and says whether it exited 0.
+ */
+function step(
+  name: string,
+  command: ReadonlyArray<string>,
+  env: Readonly<Record<string, string>> = {},
+): boolean {
   console.log(`== ${name}: ${command.join(" ")}`)
-  const ran = Bun.spawnSync([...command], { cwd: ROOT, stdout: "inherit", stderr: "inherit" })
+  const ran = Bun.spawnSync([...command], {
+    cwd: ROOT,
+    env: { ...process.env, ...env },
+    stdout: "inherit",
+    stderr: "inherit",
+  })
   console.log(`== ${name}: exit ${ran.exitCode ?? ran.signalCode}`)
   return ran.exitCode === 0
 }
@@ -168,6 +259,38 @@ function throughMcp(fixtures: ReadonlyArray<string>, work: string): boolean {
   return ran && passed.length === fixtures.length
 }
 
+/**
+ * Drives the toy's fixtures in the window of the build in app-out/, with the
+ * registry's own test, and says whether each fixture's tests passed.
+ */
+function inTheWindow(fixtures: ReadonlyArray<string>, work: string): boolean {
+  const report = path.join(work, "window.json")
+  const ran = step(
+    "window",
+    [
+      "bunx",
+      "playwright",
+      "test",
+      "--config",
+      "e2e/playwright.config.ts",
+      "--output",
+      "e2e/test-results/toy-block",
+      "step-3-fixtures.spec.ts",
+      "--grep",
+      `${FOLDER}|drives each block's fixtures`,
+      "--reporter=list,json",
+    ],
+    { PLAYWRIGHT_JSON_OUTPUT_FILE: report },
+  )
+  const faults = existsSync(report)
+    ? windowFaults(readFileSync(report, "utf8"), fixtures)
+    : [`Playwright wrote no report to ${report}`]
+  for (const fault of faults) console.log(`FAIL ${fault}`)
+  if (faults.length === 0)
+    for (const fixture of fixtures) console.log(`PASS ${fixture} in the window`)
+  return ran && faults.length === 0
+}
+
 /** Takes the patch out if it is in the tree, and says whether the tree is then without it. */
 function takeOut(): boolean {
   if (git("apply", "--reverse", "--check", PATCH).exitCode === 0) {
@@ -206,22 +329,7 @@ function run(window: boolean): number {
     if (window) {
       const built = step("app build", ["just", "app-build"])
       results.push(["app build", built])
-      results.push([
-        "window",
-        built &&
-          step("window", [
-            "bunx",
-            "playwright",
-            "test",
-            "--config",
-            "e2e/playwright.config.ts",
-            "--output",
-            "e2e/test-results/toy-block",
-            "step-3-fixtures.spec.ts",
-            "--grep",
-            `${FOLDER}|drives each block's fixtures`,
-          ]),
-      ])
+      results.push(["window", built && fixtures.length > 0 && inTheWindow(fixtures, work)])
     }
   } finally {
     rmSync(work, { recursive: true, force: true })

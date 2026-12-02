@@ -67,10 +67,15 @@ describe("CI Summary in test.yml", () => {
     expect(env.get("COVERED_BY")).toBe("${{ needs.stack-tip.outputs.covered-by }}")
   })
 
-  it("needs every job that tests on run=true, so a new one can't fail outside it", () => {
+  it("needs every job that needs the Stack tip, whatever its `if`, so a new one can't fail outside it", () => {
     const jobs = at(workflow, "jobs")
+    const needsStackTip = (job: unknown) => {
+      const of = at(job, "needs")
+      return of === "stack-tip" || (Array.isArray(of) && of.includes("stack-tip"))
+    }
+    // Cancel below tests nothing: it cancels the runs of the pull requests below the tip.
     const testing = Object.entries(isRecord(jobs) ? jobs : {})
-      .filter(([, job]) => at(job, "if") === "needs.stack-tip.outputs.run == 'true'")
+      .filter(([name, job]) => !["ci-summary", "cancel-below"].includes(name) && needsStackTip(job))
       .map(([name]) => name)
     expect(testing).toEqual(expect.arrayContaining(["test-unit", "baseline-gate"]))
     expect(testing.filter((name) => !needs.includes(name))).toEqual([])
@@ -159,5 +164,47 @@ describe("CI Summary in test.yml", () => {
           result,
           code: run({ ...decided, TESTED: "true", ...allResults("success"), [name]: result }).code,
         }).toEqual({ name, result, code: 1 })
+  })
+})
+
+describe("Baseline Gate in test.yml", () => {
+  const job = at(at(workflow, "jobs"), "baseline-gate")
+  const stepsOfJob = at(job, "steps")
+  const steps: ReadonlyArray<unknown> = Array.isArray(stepsOfJob) ? stepsOfJob : []
+
+  const GATES = ["gate-e2e-specs", "gate-fakes", "gate-toy-block-count", "gate-toy-block"]
+
+  /** The steps whose command runs `just <recipe>`, by its whole name, each with the flags after it. */
+  const running = (recipe: string) =>
+    steps.flatMap((step) => {
+      const command = at(step, "run")
+      if (typeof command !== "string") return []
+      const found = new RegExp(`(?:^|\\s)just ${recipe}(?![\\w-])(.*)$`, "mu").exec(command)
+      return found === null ? [] : [{ step, command, flags: (found[1] ?? "").trim() }]
+    })
+
+  it("runs each gate once, in a step of its own, with no flag, so the toy block's runs its window too", () => {
+    expect(GATES.map((gate) => ({ gate, flags: running(gate).map(({ flags }) => flags) }))).toEqual(
+      GATES.map((gate) => ({ gate, flags: [""] })),
+    )
+  })
+
+  it("runs the toy block's gate under xvfb, its X server kept from resetting as E2E Tests' is", () => {
+    const command = running("gate-toy-block")[0]?.command ?? ""
+    expect({
+      wrapper: command.split(" ")[0],
+      serverArgs: (/--server-args="([^"]*)"/u.exec(command)?.[1] ?? "").split(" "),
+    }).toEqual({ wrapper: "xvfb-run", serverArgs: expect.arrayContaining(["-noreset"]) })
+  })
+
+  it("runs each gate even when a step before it failed, a setup step or a gate, and fails the job on any gate", () => {
+    expect(at(job, "continue-on-error")).toBeUndefined()
+    for (const gate of GATES)
+      for (const { step } of running(gate))
+        expect({
+          gate,
+          if: at(step, "if"),
+          continueOnError: at(step, "continue-on-error"),
+        }).toEqual({ gate, if: "${{ !cancelled() }}", continueOnError: undefined })
   })
 })

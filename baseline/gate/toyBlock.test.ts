@@ -1,7 +1,14 @@
 import { describe, expect, it } from "bun:test"
 import path from "node:path"
 import type { Verdict } from "./fixtures.ts"
-import { cliPassed, fixturesIn, linesOutside, passedIn, registryLines } from "./toyBlock.ts"
+import {
+  cliPassed,
+  fixturesIn,
+  linesOutside,
+  passedIn,
+  registryLines,
+  windowFaults,
+} from "./toyBlock.ts"
 
 const ROOT = path.resolve(import.meta.dir, "../..")
 const PATCH = path.join(import.meta.dir, "toy-block.patch")
@@ -95,6 +102,90 @@ describe("the toy block gate", () => {
         "blocks/toy/testdata/d",
       ]),
     ).toEqual(["blocks/toy/testdata/a"])
+  })
+})
+
+describe("the toy block gate's window step", () => {
+  const SPEC = "step-3-fixtures.spec.ts"
+  const REGISTRY =
+    "drives each block's fixtures, or names each in NOT_DRIVEN, opened by a spec or with why not"
+  const SAYS = "blocks/toy/testdata/says"
+
+  /** A spec in Playwright's JSON report: one test, run once, that ended `status`. */
+  const spec = (title: string, status: "passed" | "failed" | "skipped") => ({
+    title,
+    ok: status !== "failed",
+    tags: [],
+    tests: [
+      {
+        timeout: 60_000,
+        annotations: [],
+        expectedStatus: status === "skipped" ? "skipped" : "passed",
+        projectId: "",
+        projectName: "",
+        results: [{ workerIndex: 0, status, duration: 1, errors: [], retry: 0 }],
+        status: status === "passed" ? "expected" : status === "failed" ? "unexpected" : "skipped",
+      },
+    ],
+    id: title,
+    file: SPEC,
+    line: 1,
+    column: 1,
+  })
+
+  /**
+   * Playwright's JSON report of the window step's run, as
+   * e2e/step-3-fixtures.spec.ts lays it out: the registry's test, which
+   * passed, then a describe for each of `describes`, by title, with a test
+   * that ended so.
+   */
+  const reportOf = (describes: Readonly<Record<string, "passed" | "failed" | "skipped">>) =>
+    JSON.stringify({
+      config: {},
+      suites: [
+        {
+          title: SPEC,
+          file: SPEC,
+          line: 0,
+          column: 0,
+          specs: [spec(REGISTRY, "passed")],
+          suites: Object.entries(describes).map(([title, status]) => ({
+            title,
+            file: SPEC,
+            line: 547,
+            column: 3,
+            specs: [spec("says", status)],
+          })),
+        },
+      ],
+      errors: [],
+      stats: {},
+    })
+
+  it("passes a fixture whose test passed", () => {
+    expect(windowFaults(reportOf({ [SAYS]: "passed" }), [SAYS])).toEqual([])
+  })
+
+  it("fails a run of the registry's test alone, which Playwright exits 0 on, naming the fixture no test ran", () => {
+    expect(windowFaults(reportOf({}), [SAYS])).toEqual([
+      `${SAYS}: no test in the window's run has it for a title`,
+    ])
+  })
+
+  it("fails a fixture whose test failed or was skipped, naming the test and how it ended", () => {
+    expect(windowFaults(reportOf({ [SAYS]: "failed" }), [SAYS])).toEqual([
+      `${SPEC} › ${SAYS} › says: failed`,
+    ])
+    expect(windowFaults(reportOf({ [SAYS]: "skipped" }), [SAYS])).toEqual([
+      `${SPEC} › ${SAYS} › says: skipped`,
+    ])
+  })
+
+  it("takes a describe only by its whole title, not one that holds the folder or starts with it", () => {
+    const report = reportOf({ [`${SAYS}-again`]: "passed", [`the toy's ${SAYS}`]: "passed" })
+    expect(windowFaults(report, [SAYS])).toEqual([
+      `${SAYS}: no test in the window's run has it for a title`,
+    ])
   })
 })
 

@@ -411,9 +411,9 @@ jobs:
     if: needs.stack-tip.outputs.run == 'true'
     runs-on: ubuntu-latest
     # fetch-boilerplate's curls, Electron's installer and apt have no time
-    # limit, so each of those steps has its own. Without the window, the
-    # gates take 16 s on a laptop; the app build and the toy block's window
-    # test have no CI run yet.
+    # limit, so each of those steps has its own: 10, 10 and 5 minutes. The
+    # job took 78 s in run 46902805737, 49 s of it the toy block's step, so
+    # 30 is those 25 minutes and room for the rest.
     timeout-minutes: 30
     steps:
       - name: Checkout code
@@ -461,10 +461,13 @@ jobs:
         timeout-minutes: 5
         run: sudo apt-get install -y xvfb
 
+      # Each gate runs unless the run was cancelled, even after a step before
+      # it failed (a gate, or a setup step only the window needs), so one run
+      # reports them all.
       - name: The e2e specs' map
+        if: ${{ !cancelled() }}
         run: just gate-e2e-specs
 
-      # Each gate runs even when the one before failed, so one run reports them all.
       - name: The fakes
         if: ${{ !cancelled() }}
         run: just gate-fakes

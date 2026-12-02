@@ -1,7 +1,10 @@
 /**
- * The baseline gate's fakes: "no block runs against the fake credential
- * provider" (the rebuild's finish line), and each block signs in against
- * the real ones instead:
+ * The baseline gate's fakes: each entry that runs blocks loads the fake
+ * credential providers only behind its `fakeCredentialsOn` guard, and picks
+ * the real ones otherwise. The guard turns the fakes on only for a run from
+ * source (an app that is not packaged, a `runbooks` that is not compiled)
+ * with RUNBOOKS_FAKE_CREDENTIALS=1, so such a run signs blocks in against
+ * the fakes, and a shipped one never does:
  *
  *   just gate-fakes   (bun baseline/gate/fakes.ts)
  *
