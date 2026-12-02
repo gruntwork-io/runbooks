@@ -20,7 +20,8 @@
  * - a guest's permission requests are denied, and its dialogs return at
  *   once;
  * - the window's field gets what the person types while a guest tries to
- *   take the keyboard focus.
+ *   take the keyboard focus, and a click on a guest moves the focus into
+ *   it.
  *
  * The site is a server of the test's own on 127.0.0.1, which records each
  * path it is asked for, and which a frame also reaches as localhost. The
@@ -540,6 +541,31 @@ test.describe("embedded pages", () => {
       await page.keyboard.type("hunter2", { delay: 50 })
       await expect(field).toHaveValue("hunter2")
       expect(await inGuest(app, origin, "window.keys")).toBe("")
+    })
+  })
+
+  test("a click on a guest moves the keyboard focus out of the window and into it", async ({
+    launch,
+  }, testInfo) => {
+    await withSite(launch, testInfo, async ({ app, page, origin }) => {
+      // Playwright emulates focus for its pages, which also keeps a click
+      // from moving the keyboard focus into a guest. The app doesn't.
+      const cdp = await page.context().newCDPSession(page)
+      await cdp.send("Emulation.setFocusEmulationEnabled", { enabled: false })
+      await loadSite(app, page, origin)
+      const focus = () =>
+        page.evaluate(() => ({
+          focused: document.activeElement?.getAttribute("title"),
+          inWindow: document.hasFocus(),
+        }))
+      // Typing can't show where the focus went: keys Playwright types after
+      // its click reaches the guest arrive nowhere. Its click doesn't always
+      // take either, so it clicks until one does.
+      const guest = page.locator("#runbook-block-site webview")
+      await expect(async () => {
+        await guest.click()
+        await expect.poll(focus, { timeout: 1_000 }).toEqual({ focused: "A site", inWindow: false })
+      }).toPass({ timeout: 30_000 })
     })
   })
 })
