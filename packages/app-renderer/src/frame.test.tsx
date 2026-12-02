@@ -908,6 +908,48 @@ describe("a block's frame, as the engine has the block", () => {
     expect(shown).not.toContain("Cancel producer")
   })
 
+  // The human's ruling 7c's note (2026-12-02): a run that failed for its
+  // sign-in says what happened, and links to the block it relies on.
+  it("says a run failed for an expired sign-in in plain words, and links to the block to sign in again at", () => {
+    const shown = page(
+      followingViews(
+        view("clone", {
+          _tag: "Failed",
+          error: {
+            _tag: "TaskFailed",
+            message: "The sign-in at git expired. Sign in again at git, then run this block again.",
+            credential: { block: "git", kind: "expired" },
+          },
+        }),
+      ),
+      placed({ id: "clone" }),
+      placed({ id: "git", class: "credential" }),
+    )
+    expect(shown).toContain(
+      '<p class="block-status">Failed: The sign-in expired. Sign in again at <a href="#runbook-block-git" class="block-link">git</a>, then run this block again.</p>',
+    )
+  })
+
+  it("says the run's words for any other credential failure, then links to the block it relies on", () => {
+    const shown = page(
+      followingViews(
+        view("clone", {
+          _tag: "Failed",
+          error: {
+            _tag: "TaskFailed",
+            message: "git could not give the run its git credential: git is no longer signed in.",
+            credential: { block: "git", kind: "notSignedIn" },
+          },
+        }),
+      ),
+      placed({ id: "clone" }),
+      placed({ id: "git", class: "credential" }),
+    )
+    expect(shown).toContain(
+      '<p class="block-status">Failed: git could not give the run its git credential: git is no longer signed in. It relies on <a href="#runbook-block-git" class="block-link">git</a>.</p>',
+    )
+  })
+
   it("names a block it waits for as text when the page draws no frame for it", () => {
     const shown = page(
       followingViews(

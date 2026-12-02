@@ -997,8 +997,10 @@ describe("a credential source", () => {
     expect(Result.isSuccess(result) && result.success.env).toEqual({ GITHUB_TOKEN: "t" })
   })
 
-  it("fails the run, naming the block, when its provider cannot give credentials", async () => {
-    const expired = new CredentialError({ kind: "expired", message: "The sign-in expired." })
+  // Ruling 7c's note (2026-12-02): "we need a special error or similar when
+  // a git auth expires to tell the user what just happened".
+  it("fails the run for an expired sign-in in plain words, naming the block and the kind", async () => {
+    const expired = new CredentialError({ kind: "expired", message: "The token has expired." })
     const result = await build({
       base: new Map(),
       sources: [credentialSource(GIT, ["GITHUB_TOKEN"], toyHandle([], expired))],
@@ -1006,7 +1008,22 @@ describe("a credential source", () => {
     })
     expect(Result.isFailure(result) && result.failure).toMatchObject({
       _tag: "TaskFailed",
-      message: "git could not give the run its credentials: The sign-in expired.",
+      message: "The sign-in at git expired. Sign in again at git, then run this block again.",
+      credential: { block: "git", kind: "expired" },
+    })
+  })
+
+  it("fails the run with the provider's words for any other kind, naming the block and the kind", async () => {
+    const down = new CredentialError({ kind: "network", message: "The network is down." })
+    const result = await build({
+      base: new Map(),
+      sources: [credentialSource(GIT, ["GITHUB_TOKEN"], toyHandle([], down))],
+      own: {},
+    })
+    expect(Result.isFailure(result) && result.failure).toMatchObject({
+      _tag: "TaskFailed",
+      message: "git could not give the run its credentials: The network is down.",
+      credential: { block: "git", kind: "network" },
     })
   })
 })

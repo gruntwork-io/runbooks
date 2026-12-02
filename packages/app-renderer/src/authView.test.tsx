@@ -598,7 +598,9 @@ describe("the common auth view", () => {
     cleanup()
 
     drawn({ _tag: "Expired", identity: IDENTITY })
-    expect(screen.getByRole("alert").textContent).toContain("The login has expired.")
+    expect(screen.getByRole("alert").textContent).toContain(
+      "The sign-in expired. Sign out, then sign in again.",
+    )
     expect(screen.getAllByRole("button").map((b) => b.textContent)).toEqual([
       "Check again",
       "Sign out",

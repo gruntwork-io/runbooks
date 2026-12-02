@@ -264,7 +264,7 @@ When the block finds a login and pins nothing, neither a provider nor a host, it
 
 ## Expiring tokens
 
-When the host says when a token expires, the card shows when: GitHub does for a token with an expiration date, such as a fine-grained personal access token, and GitLab for a personal access token with an expiry date. Five minutes before then, the block treats the token as expired: the blocks that name it no longer get it, and it asks the user to sign in again. A token that has already expired is refused when the block finds it, or when the user signs in with it.
+When the host says when a token expires, the card shows when: GitHub does for a token with an expiration date, such as a fine-grained personal access token, and GitLab for a personal access token with an expiry date. Five minutes before then, the block treats the token as expired: it says "The sign-in expired", the blocks that name it no longer get it and wait for it again, and it asks the user to sign out and sign in again. A run that asks for the token then, such as a GitClone's that names the block in `gitAuthId`, fails, saying the sign-in expired, with a link to this block. A token that has already expired is refused when the block finds it, or when the user signs in with it.
 
 ## Certificate errors
 
@@ -340,6 +340,6 @@ A test step's `env_prefix` has the block look in the environment under that pref
   - `provider` or `hideProviderSelect` on GitHubAuth or GitLabAuth, which set them. They were ignored.
   - `instanceUrl` with `provider="github"`. It was ignored.
   - A `defaultTab` that is neither `"oauth"` nor `"pat"`, such as `"PAT"`. The block opened on its default method. One that reads a value is checked once filled, and fails the block.
-- A token whose expiry the host gives reaches no run in the five minutes before it expires, and the block asks the user to sign in again. Runs got it until the user signed in again, even once it had expired. See [Expiring tokens](#expiring-tokens).
+- A token whose expiry the host gives reaches no run in the five minutes before it expires, and the block asks the user to sign in again. A run that asks for it then fails, saying the sign-in expired, with a link to the block. Runs got it until the user signed in again, even once it had expired, and failed with what the host said. See [Expiring tokens](#expiring-tokens). {/* The human's ruling 7c's note (2026-12-02): "we need a special error or similar when a git auth expires to tell the user what just happened". */}
 - A GitClone of a private `github.com` or `gitlab.com` repository needs the GitAuth block named in its `gitAuthId` or `envFrom`. It used the session's token with neither.
 - A certificate error is the block's message, which says whether adding a CA certificate fixes it and where to add one, then quotes the error. It was a card headed **Invalid certificate chain** or **Server certificate problem**. See [Certificate errors](#certificate-errors).

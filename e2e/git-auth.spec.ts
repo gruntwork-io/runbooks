@@ -419,6 +419,78 @@ test.describe("GitAuth in the window", () => {
     }
   })
 
+  // The human's ruling 7c's note (2026-12-02): "we need a special error or
+  // similar when a git auth expires to tell the user what just happened".
+  test("expiry: a sign-in whose token GitHub says expires says the sign-in expired five minutes before, and the block that names it waits for it again", async ({
+    launch,
+  }, testInfo) => {
+    // The token expires 5 minutes and 15 seconds after its first check, as
+    // every check says: the block holds it for 15 seconds.
+    let expiry: string | undefined
+    const forge = await forgeStandIn(({ method, url }) =>
+      method === "GET" && url === "/api/v3/user"
+        ? [
+            200,
+            { login: "octo-e2e", name: "Octo E2E" },
+            { "github-authentication-token-expiration": (expiry ??= githubExpiry(5 * 60 + 15)) },
+          ]
+        : [404, { message: "Not Found" }],
+    )
+    try {
+      const cliConfig = testInfo.outputPath("cli-config")
+      fs.mkdirSync(cliConfig, { recursive: true })
+      const { page } = await launch({
+        args: [testdata("other-instance")],
+        env: {
+          FORGE: forge.host,
+          NODE_EXTRA_CA_CERTS: forge.ca,
+          GH_CONFIG_DIR: cliConfig,
+          GLAB_CONFIG_DIR: cliConfig,
+        },
+      })
+      await expectCleanRunbook(page)
+      await trust(page)
+
+      const git = blockOf(page, "git")
+      await git.getByRole("tab", { name: "Personal Access Token" }).click()
+      await git.getByRole("textbox", { name: /^Personal Access Token/ }).fill(TYPED)
+      await git.getByRole("button", { name: "Sign in" }).click()
+      const hosts = git.getByRole("group", { name: "Choose the Host" })
+      await hosts.getByRole("button", { name: "Other instance…" }).click()
+      await hosts.getByRole("textbox", { name: "Host" }).fill(forge.host)
+      await hosts.getByRole("button", { name: "Use" }).click()
+      await expect(git.getByText("Signed in.")).toBeVisible()
+      await expect(cardOf(page, "git")).toHaveText([
+        "signed in as",
+        "octo-e2e",
+        "provider",
+        "GitHub (github)",
+        "host",
+        forge.host,
+        "expires",
+        /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}/,
+      ])
+      const deploy = blockOf(page, "deploy")
+      await expect(deploy.getByText("Waiting for:")).toHaveCount(0)
+
+      // Five minutes before the expiry, 15 seconds on: the block says so, and
+      // deploy waits for it again, its link scrolling to it. The engine's
+      // watch wakes then (credentials.ts), so the wait is the 15 seconds and
+      // the slack of a slow runner.
+      await expect(git.getByRole("alert")).toHaveText(
+        "The sign-in expired. Sign out, then sign in again.",
+        { timeout: 45_000 },
+      )
+      await expect(deploy.getByText("Waiting for:")).toBeVisible()
+      await expect(deploy.getByRole("link", { name: "git", exact: true })).toHaveAttribute(
+        "href",
+        "#runbook-block-git",
+      )
+    } finally {
+      await forge.close()
+    }
+  })
+
   test("glab: a self-hosted GitLab glab is logged into is found, with where it was found, and signing in another way lists glab's hosts after gitlab.com", async ({
     launch,
   }, testInfo) => {
@@ -550,3 +622,8 @@ test.describe("GitAuth in the window", () => {
     }
   })
 })
+
+/** GitHub's token expiry header, `seconds` from now: "2026-11-30 21:04:01 UTC". */
+function githubExpiry(seconds: number): string {
+  return `${new Date(Date.now() + seconds * 1000).toISOString().slice(0, 19).replace("T", " ")} UTC`
+}

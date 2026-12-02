@@ -136,6 +136,29 @@ export interface CredentialHandle {
 }
 
 /**
+ * A run's failure for the credential `block` could not give it, `error`
+ * saying why, with the block and the kind for a client to name and link to
+ * (`TaskFailed.credential`). The human's ruling 7c's note (2026-12-02):
+ * "we need a special error or similar when a git auth expires to tell the
+ * user what just happened". So an expired sign-in, within the engine's
+ * five minutes before its expiry or past it, says so in plain words, and
+ * where to sign in again; any other kind keeps the provider's words. `what`
+ * is what the run wanted of the block.
+ */
+export const credentialFailed = (
+  block: BlockId,
+  error: CredentialError,
+  what: "its credentials" | "its git credential",
+): TaskFailed =>
+  new TaskFailed({
+    message:
+      error.kind === "expired"
+        ? `The sign-in at ${block} expired. Sign in again at ${block}, then run this block again.`
+        : `${block} could not give the run ${what}: ${error.message}`,
+    credential: { block, kind: error.kind },
+  })
+
+/**
  * A credential block, through its handle. It gives only the names the block
  * declares (`envNames`), and unsets those its provider did not return, so
  * a variable from an earlier source cannot pair with this one's. A run it
@@ -148,12 +171,7 @@ export const credentialSource = (
 ): EnvSource => ({
   block,
   contribution: handle.env.pipe(
-    Effect.mapError(
-      (error) =>
-        new TaskFailed({
-          message: `${block} could not give the run its credentials: ${error.message}`,
-        }),
-    ),
+    Effect.mapError((error) => credentialFailed(block, error, "its credentials")),
     Effect.flatMap(({ values }) => {
       const declared = new Set(envNames)
       const given = values.filter((value) => value.to.includes("env"))

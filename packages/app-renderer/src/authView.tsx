@@ -184,7 +184,7 @@ export function AuthView({
       return (
         <>
           <p className="form-error" role="alert">
-            The login has expired. Sign out, then sign in again.
+            The sign-in expired. Sign out, then sign in again.
           </p>
           <IdentityCard identity={state.identity} />
           <Buttons

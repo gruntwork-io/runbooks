@@ -258,7 +258,7 @@ An `external_account` credentials file, which a workload identity pool's configu
 
 ## Expiring credentials
 
-Credentials that are only an access token expire, about an hour after Google issued them. The card shows when. Five minutes before then, the block treats them as expired: the blocks that name it no longer get them, and it asks the user to sign out and sign in again. A key, a user's credentials and a federated identity renew their own tokens, and don't expire.
+Credentials that are only an access token expire, about an hour after Google issued them. The card shows when. Five minutes before then, the block treats them as expired: it says "The sign-in expired", the blocks that name it no longer get them and wait for it again, and it asks the user to sign out and sign in again. A run that asks for them then fails, saying the sign-in expired, with a link to this block. A key, a user's credentials and a federated identity renew their own tokens, and don't expire.
 
 ## Instruction mode
 

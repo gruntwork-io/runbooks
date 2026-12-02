@@ -705,7 +705,7 @@ function Status({
         </p>
       )
     case "Failed":
-      return <p className="block-status">{message ?? failure(status.error, kept)}</p>
+      return <p className="block-status">{message ?? failure(status.error, kept, onPage)}</p>
     case "Misconfigured":
       return <p className="block-status">Its configuration has errors, so it doesn't run.</p>
     default: {
@@ -718,12 +718,16 @@ function Status({
 /**
  * Why a block did not finish, in words. A cancel after a done run says the
  * blocks that read it still use that run's outputs (`kept`), and that
- * nothing is known of what the cancelled run changed.
+ * nothing is known of what the cancelled run changed. A run that failed for
+ * a block's credential links to that block (`credentialFailure`).
  */
-function failure(error: Failure, kept: boolean): string {
+function failure(error: Failure, kept: boolean, onPage: ReadonlySet<string>): ReactNode {
   switch (error._tag) {
     // A TaskFailed message says its exit code, when it has one.
     case "TaskFailed":
+      return error.credential === undefined
+        ? `Failed: ${error.message}`
+        : credentialFailure(error.message, error.credential, onPage)
     case "PathOutsideRoot":
     case "CredentialError":
       return `Failed: ${error.message}`
@@ -742,6 +746,34 @@ function failure(error: Failure, kept: boolean): string {
       throw new Error(`The frame has no words for the failure ${JSON.stringify(unhandled)}.`)
     }
   }
+}
+
+/**
+ * A run that failed for `credential.block`'s credential, with a link to that
+ * block. The human's ruling 7c's note (2026-12-02): "we need a special error
+ * or similar when a git auth expires to tell the user what just happened.
+ * Also, clone/push blocks need the ability to click a link to go to the
+ * gitauth block that it relies on if it errors". An expired sign-in says so
+ * in the frame's words; any other kind says the run's, then the link.
+ */
+function credentialFailure(
+  message: string,
+  credential: NonNullable<Extract<Failure, { readonly _tag: "TaskFailed" }>["credential"]>,
+  onPage: ReadonlySet<string>,
+): ReactNode {
+  const link = <BlockLink block={credential.block} onPage={onPage} />
+  return credential.kind === "expired" ? (
+    <>
+      {"Failed: The sign-in expired. Sign in again at "}
+      {link}
+      {", then run this block again."}
+    </>
+  ) : (
+    <>
+      {`Failed: ${message} It relies on `}
+      {link}.
+    </>
+  )
 }
 
 /** What a block needs of a block it waits for, after that block's id. */
