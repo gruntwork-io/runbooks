@@ -60,3 +60,35 @@ describe("redactSecrets — exact-match registry", () => {
     expect(redactSecrets("ab is fine")).toBe("ab is fine")
   })
 })
+
+describe("redactSecrets: the values a caller passes", () => {
+  it("redacts every occurrence of each value passed in", () => {
+    expect(
+      redactSecrets("used fake-value-0001, then fake-value-0002, then fake-value-0001", [
+        "fake-value-0001",
+        "fake-value-0002",
+      ]),
+    ).toBe("used [REDACTED], then [REDACTED], then [REDACTED]")
+  })
+
+  it("redacts a value of 8 characters and leaves one of 7", () => {
+    expect(redactSecrets("eight: fake-008, seven: fake-07", ["fake-008", "fake-07"])).toBe(
+      "eight: [REDACTED], seven: fake-07",
+    )
+  })
+
+  // "secret-0" sits inside "fake-secret-0042": replaced first, it would leave "fake-" and "042".
+  it.each([
+    ["shorter first", ["secret-0", "fake-secret-0042"]],
+    ["longer first", ["fake-secret-0042", "secret-0"]],
+  ])("replaces a value that holds another whole, given %s", (_, values) => {
+    expect(redactSecrets("token fake-secret-0042, part secret-0", values)).toBe(
+      "token [REDACTED], part [REDACTED]",
+    )
+  })
+
+  it("replaces a passed value that holds a registered one whole", () => {
+    registerSecret("secret-0")
+    expect(redactSecrets("token fake-secret-0042", ["fake-secret-0042"])).toBe("token [REDACTED]")
+  })
+})
