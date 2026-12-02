@@ -780,18 +780,21 @@ export const endWithExitCode = (exitCode: number): Stream.Stream<TaskEvent<never
 // - `{{ .inputs.<path> }}` and `{{ .outputs.<id>.<key> }}`: the value. A
 //   List or a Map field's value is its JSON.
 // - `{{ if C }}`, `{{ else if C }}`, `{{ else }}` and `{{ end }}`, nested,
-//   where C is a reference, true when its value is not empty, or `eq` or
-//   `ne` of two operands, each a reference or a double-quoted string. A
+//   where C is a reference, true as Go's `if` decides (`isTemplateTrue`:
+//   false, 0 and an empty text, list or map are false), or `eq` or `ne` of
+//   two operands' text, each a reference or a double-quoted string. A
 //   reference with no value is empty in C.
 // - And, as the value grammar does (packages/core/src/document/
 //   valueTemplate.ts), comments, string constants and the `{{-` and `-}}`
 //   trims, which today's app leaves as written.
 //
-// A sensitive value, a field's or an output's, is `<redacted>`, in C too,
-// as `maskOutput` shows a sensitive output: an empty one is empty. So no
-// secret reaches the window through what a block shows or a credential
-// request makes (its instruction, its sign-in fields' defaults), and no
-// block has to tell a secret. Anything else in `{{ }}` stays as written:
+// A sensitive value, a field's or an output's, is `<redacted>` where it
+// is shown and in `eq` and `ne`, as `maskOutput` shows a sensitive output:
+// an empty one is empty. A bare reference in C decides on the value itself,
+// as the template a block renders does, so the branch shown tells whether
+// a sensitive value is false, 0 or empty: that one bit, never the value.
+// So no secret's value reaches the window through what a block shows or a
+// credential request makes (its instruction, its sign-in fields' defaults). Anything else in `{{ }}` stays as written:
 // a pipe, a function, another tool's `{{.Names}}`. A text with an
 // `{{ if }}` whose condition is none of these, or whose `{{ if }}` and
 // `{{ end }}` do not pair, keeps every `{{ if }}`, `{{ else }}` and

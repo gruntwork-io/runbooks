@@ -4635,6 +4635,36 @@ describe("what a block shows, filled", () => {
     )
   })
 
+  it("decides a bare `if` on a sensitive 0 or false as on any value, and shows only the branch", async () => {
+    const OPTS = withFields('<Form id="opts">', [
+      "- name: flag",
+      "  type: bool",
+      "  sensitive: true",
+      "- name: count",
+      "  type: int",
+      "  default: 0",
+      "  sensitive: true",
+    ])
+    const SHOW = `<Run id="show" title='{{ if .inputs.flag }}on{{ else }}off{{ end }} {{ if .inputs.count }}some{{ else }}none{{ end }} {{ if eq .inputs.count "7" }}seven{{ else }}masked{{ end }}' command="none" inputsId="opts" />`
+    await withEngine(
+      [OPTS, SHOW].join("\n\n"),
+      {},
+      Effect.gen(function* () {
+        const rb = yield* commandsFor(yield* open)
+        yield* rb.trust
+        const title = Effect.map(
+          rb.view,
+          (view) => view.blocks.find((block) => block.block === blockId("show"))?.title,
+        )
+        expect(yield* title).toBe("off none masked")
+        yield* rb.set("opts", { flag: true, count: 7 })
+        expect(yield* rb.run("opts")).toEqual({ _tag: "Submitted" })
+        // The branch, never the value: `eq` compares <redacted>.
+        expect(yield* title).toBe("on some masked")
+      }),
+    )
+  })
+
   it("fills the props a task or a form only shows, a secret as <redacted>, sends no other prop of a form, and waits for nothing they read", async () => {
     const text = (value: string): TreeNode => ({ type: "text", value })
     const paragraph = (...children: ReadonlyArray<TreeNode>): TreeNode => ({

@@ -117,6 +117,8 @@ describe("the boilerplate WASM in the folder it is given", () => {
       0.5,
       "",
       " ",
+      "\u00a0",
+      "\u200b",
       "false",
       "0",
       [],

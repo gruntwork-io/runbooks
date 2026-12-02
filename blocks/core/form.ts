@@ -197,5 +197,5 @@ export function isTemplateTrue(value: FieldValue): boolean {
   if (typeof value === "boolean") return value
   if (typeof value === "number") return value !== 0
   if (typeof value === "string") return value !== ""
-  return Object.keys(value).length > 0
+  return Array.isArray(value) ? value.length > 0 : Object.keys(value).length > 0
 }
