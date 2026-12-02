@@ -8,10 +8,18 @@
  * - It must have a `title` (`requiredTitle`): today's default, "Google
  *   Cloud Authentication", is gone.
  * - Its sign-in methods are the provider's: Service Account Key, Google
- *   Sign-In and gcloud Config. `defaultTab` names the one it opens on,
- *   and none opens Service Account Key. An id it has no method for is a
- *   configuration error (`methodTab`), where today's block opened Service
- *   Account Key.
+ *   Sign-In and gcloud Config. `methods` lists those it offers, in its
+ *   order, and none offers all three. `defaultTab` names the one it opens
+ *   on, which `methods` must list; none opens the first listed, else
+ *   Service Account Key. An id it has no method for, or no method
+ *   listed, is a configuration error (`methodTab`, `methodList`), where
+ *   today's block opened Service Account Key.
+ * - The `adc` and `gcloud` sources find gcloud's own login, a gcloud
+ *   Config login (`TIES`): a block whose `methods` leaves out gcloud
+ *   Config may not list them, and by default looks in the environment
+ *   only. Instruction mode then leaves out the configuration, and the
+ *   gcloud command too when it leaves out Google Sign-In as well, as
+ *   main's does.
  * - `detectCredentials` lists where to look for a login first: the
  *   environment (`"env"`), the environment under a prefix, gcloud's
  *   Application Default Credentials (`"adc"`), its active configuration
@@ -51,7 +59,14 @@ import {
   requiredTitle,
 } from "@runbooks/blocks-core/contract"
 import { hintLines, pastedCode } from "@runbooks/core/credential/hints"
-import { methodTab } from "@runbooks/core/credential/methodTab"
+import {
+  defaultSources,
+  methodList,
+  methodsIssues,
+  methodTab,
+  openingMethod,
+  requestMethods,
+} from "@runbooks/core/credential/methodTab"
 import { shellPath, shellWord, unsafeShellWord } from "@runbooks/core/domain/exec/blockEnv"
 
 /**
@@ -100,12 +115,15 @@ const METHODS = ["service_account", "oauth", "gcloud"] as const
 /** The tab the block opens on without `defaultTab`. */
 const DEFAULT_TAB: (typeof METHODS)[number] = "service_account"
 
-/** The method the block opens on (`methodTab`). */
-const MethodTab = methodTab({
+/** Each method's tab, by its id. */
+const LABELS = {
   service_account: "Service Account Key",
   oauth: "Google Sign-In",
   gcloud: "gcloud Config",
-})
+} satisfies Record<(typeof METHODS)[number], string>
+
+/** The detection sources that find a method's login, by source: gcloud's own login is gcloud Config's. */
+const TIES = { adc: "gcloud", gcloud: "gcloud" } as const
 
 /** The detection sources the provider names itself. */
 const NAMED_SOURCES = ["adc", "gcloud"] as const
@@ -175,7 +193,8 @@ const GoogleAuthProps = Schema.Struct({
         'Fills in the gcloud Config tab\'s configuration. The `"gcloud"` detection source reads the active configuration, not this one.',
     }),
   ),
-  defaultTab: Schema.optionalKey(MethodTab.annotate({ default: DEFAULT_TAB })),
+  defaultTab: Schema.optionalKey(methodTab(LABELS).annotate({ default: DEFAULT_TAB })),
+  methods: Schema.optionalKey(methodList(LABELS)),
   oauthClientId: Schema.optionalKey(
     Schema.String.annotate({
       description:
@@ -197,7 +216,7 @@ const GoogleAuthProps = Schema.Struct({
   detectCredentials: Schema.optionalKey(
     Schema.Union([Schema.Literal(false), Schema.Array(Source)]).annotate({
       description:
-        'Where the block looks for credentials before the user signs in, in order: `"env"`, the Google environment variables; `{ env: { prefix: "PROD_" } }`, the same under a prefix; `"adc"`, the Application Default Credentials; `"gcloud"`, the active gcloud configuration\'s; `{ block: "id" }`, the outputs of a block that runs, one at most. `false` looks nowhere.',
+        'Where the block looks for credentials before the user signs in, in order: `"env"`, the Google environment variables; `{ env: { prefix: "PROD_" } }`, the same under a prefix; `"adc"`, the Application Default Credentials; `"gcloud"`, the active gcloud configuration\'s; `{ block: "id" }`, the outputs of a block that runs, one at most. `false` looks nowhere. `"adc"` and `"gcloud"` need `methods` to offer gcloud Config, and a block whose `methods` leaves it out looks in `["env"]` by default.',
       default: DEFAULT_SOURCES,
     }),
   ),
@@ -236,6 +255,7 @@ const GoogleAuthProps = Schema.Struct({
           : secret && !id
             ? [{ path: ["oauthClientSecret"], issue: "oauthClientSecret needs oauthClientId" }]
             : []),
+      ...methodsIssues(p, LABELS, TIES),
     ]
   }),
 )
@@ -262,12 +282,14 @@ export const request = (p: GoogleAuthProps): CredentialRequest => {
   const scopes = (p.scopes ?? []).flatMap((scope) => given(scope) ?? [])
   return {
     detect:
-      p.detectCredentials === false ? [] : (p.detectCredentials ?? DEFAULT_SOURCES).map(sourceOf),
+      p.detectCredentials === false
+        ? []
+        : (p.detectCredentials ?? defaultSources(DEFAULT_SOURCES, p.methods, TIES)).map(sourceOf),
     pins: project === undefined ? {} : { project },
     requirements: scopes.length === 0 ? [] : [{ kind: "scopes", scopes }],
     settings: filledIn({ defaultRegion: p.defaultRegion, defaultZone: p.defaultZone }),
-    methods: Option.none(),
-    defaultMethod: Option.some(METHODS.find((method) => method === p.defaultTab) ?? DEFAULT_TAB),
+    methods: requestMethods(p.methods),
+    defaultMethod: Option.some(openingMethod(METHODS, DEFAULT_TAB, p)),
     methodDefaults: {
       service_account: filledIn({ project }),
       oauth: filledIn({
@@ -289,8 +311,12 @@ export const request = (p: GoogleAuthProps): CredentialRequest => {
  * the one owner (`shellWord`, `shellPath`); one that can't be pasted
  * (`unsafeShellWord`: a control or invisible character, or too long)
  * leaves its flag out, and a step says why.
+ * A block that offers neither gcloud Config nor Google Sign-In shows no
+ * command, and one that leaves out gcloud Config no configuration.
  */
 export const instruction = (p: GoogleAuthProps): ReadonlyArray<InstructionStep> => {
+  const offers = (method: (typeof METHODS)[number]) =>
+    p.methods === undefined || p.methods.includes(method)
   const project = given(p.project)
   const required = (p.scopes ?? []).flatMap((scope) => given(scope) ?? [])
   const clientFile = given(p.oauthClientFile)
@@ -300,7 +326,7 @@ export const instruction = (p: GoogleAuthProps): ReadonlyArray<InstructionStep> 
   const hints = hintLines([
     ["Project", project],
     ["Region", given(p.defaultRegion)],
-    ["gcloud configuration", given(p.gcloudConfiguration)],
+    ["gcloud configuration", offers("gcloud") ? given(p.gcloudConfiguration) : undefined],
     // Joined as the command joins them, so the hint and the command leave the same list out.
     ["Scopes", (required.length === 0 ? DEFAULT_SCOPES : required).join(",")],
   ])
@@ -313,6 +339,7 @@ export const instruction = (p: GoogleAuthProps): ReadonlyArray<InstructionStep> 
     ...(askScopes ? [`--scopes=${shellWord(scopes)}`] : []),
     ...(useFile ? ["--client-id-file", shellPath(clientFile)] : []),
   ].join(" ")
+  const command = offers("gcloud") || offers("oauth")
   const leftOut = [
     ...(scopesWhy === undefined
       ? []
@@ -325,19 +352,21 @@ export const instruction = (p: GoogleAuthProps): ReadonlyArray<InstructionStep> 
           `The command leaves out \`--client-id-file\`, as oauthClientFile's path can't be pasted: ${fileWhy}.`,
         ]),
   ]
-  const asks: ReadonlyArray<InstructionStep> = [
-    ...(leftOut.length === 0 ? [] : [{ kind: "text" as const, markdown: leftOut.join(" ") }]),
-    ...(!askScopes
-      ? []
-      : [
-          {
-            kind: "text" as const,
-            markdown: useFile
-              ? "This command asks Google for the scopes the block requires, through the block's OAuth client."
-              : "This command asks Google for the scopes the block requires. If Google shows \"This app is blocked\", it refuses them to gcloud's own OAuth client: add `--client-id-file` and the path of your Desktop OAuth client's JSON file.",
-          },
-        ]),
-  ]
+  const asks: ReadonlyArray<InstructionStep> = !command
+    ? []
+    : [
+        ...(leftOut.length === 0 ? [] : [{ kind: "text" as const, markdown: leftOut.join(" ") }]),
+        ...(!askScopes
+          ? []
+          : [
+              {
+                kind: "text" as const,
+                markdown: useFile
+                  ? "This command asks Google for the scopes the block requires, through the block's OAuth client."
+                  : "This command asks Google for the scopes the block requires. If Google shows \"This app is blocked\", it refuses them to gcloud's own OAuth client: add `--client-id-file` and the path of your Desktop OAuth client's JSON file.",
+              },
+            ]),
+      ]
   return [
     {
       kind: "text",
@@ -348,7 +377,7 @@ export const instruction = (p: GoogleAuthProps): ReadonlyArray<InstructionStep> 
     },
     { kind: "text", markdown: hints.join("\n") },
     ...asks,
-    { kind: "code", language: "bash", code: login },
+    ...(command ? [{ kind: "code" as const, language: "bash", code: login }] : []),
   ]
 }
 

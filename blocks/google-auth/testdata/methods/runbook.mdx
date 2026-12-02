@@ -1,0 +1,39 @@
+# GoogleAuth, offering some sign-in methods
+
+The feature demo's "1b. Choosing Which Methods to Offer". With RUNBOOKS_FAKE_CREDENTIALS=1, `runbooks test` run from source signs these blocks in against the fake Google provider (`blocks/google-auth/fake.ts`), whose Application Default Credentials always hold a login.
+
+`methods` lists the sign-in methods the block offers. Use it when you know a method will not work for your runbook. The tabs appear in the order you list them, and the block opens on the first.
+
+```mdx
+<GoogleAuth id="google-auth-two-methods" methods={['gcloud', 'oauth']} />
+```
+
+<GoogleAuth
+  id="google-auth-two-methods"
+  title="gcloud Config and Google Sign-In Only"
+  description="Offers two methods. There is no Service Account Key tab."
+  methods={['gcloud', 'oauth']}
+  detectCredentials={false}
+/>
+
+If you list one method, the block shows only its tab.
+
+```mdx
+<GoogleAuth id="google-auth-sign-in-only" methods={['oauth']} />
+```
+
+<GoogleAuth
+  id="google-auth-sign-in-only"
+  title="Google Sign-In Only"
+  description="Offers Google Sign-In and no other method."
+  methods={['oauth']}
+  detectCredentials={false}
+/>
+
+A block that leaves out gcloud Config looks in the environment only by default: the Application Default Credentials hold gcloud's own login. With nothing in the environment, `no_gcloud` waits for a sign-in, though the Application Default Credentials hold a login.
+
+<GoogleAuth
+  id="no_gcloud"
+  title="Service Account Key and Google Sign-In"
+  methods={["service_account", "oauth"]}
+/>
