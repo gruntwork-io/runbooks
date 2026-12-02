@@ -155,6 +155,6 @@ describe("packageOf", () => {
     expect(packageOf("blocks/aws-auth/block.ts")).toBe("blocks")
     expect(packageOf("packages/core/src/engine/protocol.ts")).toBe("core")
     expect(packageOf("packages/corex/a.ts")).toBeUndefined()
-    expect(packageOf("src/logger.ts")).toBeUndefined()
+    expect(packageOf("scripts/packages.ts")).toBeUndefined()
   })
 })
