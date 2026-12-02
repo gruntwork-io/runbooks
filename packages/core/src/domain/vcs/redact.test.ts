@@ -96,8 +96,8 @@ describe("redactSecrets: the values a caller passes", () => {
 describe("secretValues: which of an environment's values are secrets", () => {
   const VALUE = "fake-value-0042"
   /** "refused VALUE", less the values of `{ [name]: VALUE }` that are secrets. */
-  const quoted = (name: string, declared: ReadonlyArray<string> = []) =>
-    redactSecrets(`refused ${VALUE}`, secretValues({ [name]: VALUE }, new Set(declared)))
+  const quoted = (name: string) =>
+    redactSecrets(`refused ${VALUE}`, secretValues({ [name]: VALUE }))
 
   it.each([
     "GITHUB_TOKEN",
@@ -126,13 +126,6 @@ describe("secretValues: which of an environment's values are secrets", () => {
     expect(quoted(name)).toBe("refused [REDACTED]")
   })
 
-  it("redacts the value of a name the runbook's credential blocks declare, whatever it is called", () => {
-    expect(quoted("AZURE_TENANT_ID", ["AZURE_TENANT_ID", "AZURE_CLIENT_ID"])).toBe(
-      "refused [REDACTED]",
-    )
-    expect(quoted("AZURE_TENANT_ID")).toBe(`refused ${VALUE}`)
-  })
-
   // A word counts only whole: PATH starts with PAT, KEYCHAIN with KEY,
   // AUTHOR with AUTH, and OLDPWD is one word.
   it.each([
@@ -140,6 +133,9 @@ describe("secretValues: which of an environment's values are secrets", () => {
     "HOME",
     "TMPDIR",
     "AWS_REGION",
+    "AZURE_TENANT_ID",
+    "GOOGLE_CLOUD_PROJECT",
+    "GITHUB_HOST",
     "PWD",
     "OLDPWD",
     "MANPATH",
@@ -152,7 +148,7 @@ describe("secretValues: which of an environment's values are secrets", () => {
 
   it("prints a secret's value of 7 characters, and redacts one of 8", () => {
     const environment = { GITHUB_TOKEN: "fake-07", GITLAB_TOKEN: "fake-008" }
-    expect(redactSecrets("tokens fake-07 and fake-008", secretValues(environment, new Set()))).toBe(
+    expect(redactSecrets("tokens fake-07 and fake-008", secretValues(environment))).toBe(
       "tokens fake-07 and [REDACTED]",
     )
   })
@@ -166,7 +162,7 @@ describe("secretValues: which of an environment's values are secrets", () => {
     expect(
       redactSecrets(
         `${VALUE} was refused in us-east-1, read from /home/runner/.aws`,
-        secretValues(environment, new Set()),
+        secretValues(environment),
       ),
     ).toBe("[REDACTED] was refused in us-east-1, read from /home/runner/.aws")
   })

@@ -106,24 +106,16 @@ const SECRET_WORDS: ReadonlySet<string> = new Set([
 ])
 
 /**
- * Whether one of `name`'s words, its runs of letters in any case, is a
- * secret word. `PWD` alone is the shell's working folder, and `OLDPWD` is
- * one word, so neither is a secret's name.
+ * Whether a variable named `name` holds a secret: one of its words, its
+ * runs of letters in any case, is a secret word. `PWD` alone is the
+ * shell's working folder, and `OLDPWD` is one word, so neither is a
+ * secret's name.
  */
-const isSecretName = (name: string): boolean =>
+export const isSecretName = (name: string): boolean =>
   name !== "PWD" &&
   (name.toUpperCase().match(/[A-Z]+/g) ?? []).some((word) => SECRET_WORDS.has(word))
 
-/**
- * The values of `environment` that are secrets, for `redactSecrets`: each
- * whose name has a secret word, and each named in `declared`, whatever it
- * is called.
- */
-export function secretValues(
-  environment: Readonly<Record<string, string>>,
-  declared: ReadonlySet<string>,
-): ReadonlyArray<string> {
-  return Object.entries(environment).flatMap(([name, value]) =>
-    declared.has(name) || isSecretName(name) ? [value] : [],
-  )
+/** The values of `environment` whose names are secrets' (`isSecretName`), for `redactSecrets`. */
+export function secretValues(environment: Readonly<Record<string, string>>): ReadonlyArray<string> {
+  return Object.entries(environment).flatMap(([name, value]) => (isSecretName(name) ? [value] : []))
 }
