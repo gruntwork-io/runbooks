@@ -1569,6 +1569,12 @@ describe("the saved sessions", () => {
 
   it("lists every runbook's, the most recently used first, saying which is open, finished, or has no runbook", async () => {
     const on = machine(FINISHING)
+    // Saved before any session claims a name, as a person's earlier session is: the engine then
+    // draws no name it has, where one saved after could match the first session's draw.
+    await putSession(on, {
+      ...savedRow("0199a5c2-7e3b-7c4d-9a1f-3b2c4d5e6f70", "calm-cedar"),
+      usedAt: Date.now() - 86_400_000,
+    })
     const first = await start(
       on,
       Effect.gen(function* () {
@@ -1578,10 +1584,6 @@ describe("the saved sessions", () => {
         return rb.view
       }),
     )
-    await putSession(on, {
-      ...savedRow("0199a5c2-7e3b-7c4d-9a1f-3b2c4d5e6f70", "calm-cedar"),
-      usedAt: Date.now() - 86_400_000,
-    })
     const found = await start(
       on,
       Effect.gen(function* () {
