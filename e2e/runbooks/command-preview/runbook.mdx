@@ -1,0 +1,33 @@
+---
+title: The command preview
+---
+
+# The command preview
+
+<Inputs id="who">
+```yaml
+variables:
+  - name: Name
+    type: string
+    default: world
+  - name: Token
+    type: string
+    sensitive: true
+```
+</Inputs>
+
+<Command
+  id="greet"
+  title="Greet"
+  inputsId="who"
+  outputs={["greeted"]}
+  env={{ GREETING_NAME: "{{ .inputs.Name }}", API_TOKEN: "{{ .inputs.Token }}" }}
+  command='echo "Hello, $GREETING_NAME" && echo "greeted=$GREETING_NAME" >> "$RUNBOOK_OUTPUT"'
+/>
+
+<Command
+  id="later"
+  title="Later"
+  env={{ GREETED: "{{ .outputs.greet.greeted }}" }}
+  command='echo "Greeted $GREETED"'
+/>

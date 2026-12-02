@@ -111,7 +111,11 @@ test.describe("Chapter in the window", () => {
     await expect(page.getByRole("heading", { name: "Name the app" })).toBeHidden()
     await expect(intro).toBeVisible()
 
-    // web/e2e/chapters.spec.ts: the Deploy chapter's command gets the workspace the Set up chapter's wrote.
+    // web/e2e/chapters.spec.ts: the Deploy chapter's command gets the workspace the Set up chapter's
+    // wrote, which its env shows before Run (:47).
+    await expect(
+      frameOf(page, "deploy").getByRole("region", { name: "Environment variables" }).locator("dd"),
+    ).toHaveText(["hello-world", "/tmp/hello-world"])
     await run(page, "deploy")
     await expect(frameOf(page, "deploy").getByLabel("Outputs").locator("dd")).toHaveText([
       "/tmp/hello-world",

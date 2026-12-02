@@ -64,8 +64,6 @@ export const ROWS = {
   resolvedValues: "The window draws no `resolvedValue`, `unresolved`, `validations` or `reviewed`",
   checkAgain: "While a credential block waits at a source, the window offers no Check again",
   markDone: "instruction mode has no Mark as done",
-  commandScript:
-    "Command draws no command, script metadata or environment variables with their chips",
   authHelp: "The auth blocks' placeholders and help text need a protocol addition",
   prerequisitesLog: "Every task's log opens on a run; today's Prerequisites keeps its log closed",
 } as const
@@ -779,11 +777,11 @@ export const E2E_COUNTERPARTS: { readonly [Spec in OldSpec]: Counterpart } = {
         test: "stay inside their blocks in a 900px window, identifiers in a table on one line, and the pane never scrolls sideways",
         asserts: "expect(pane.scroll).toBe(pane.client)",
       },
-    ],
-    uncovered: [
+      // The command box clear of the block id label (:295).
       {
-        what: "the command box clear of the block id label (:295): Command draws no command",
-        row: ROWS.commandScript,
+        file: "e2e/long-paths.spec.ts",
+        test: "stay inside their blocks in a 900px window, identifiers in a table on one line, and the pane never scrolls sideways",
+        asserts: "expect(script.y, id).toBeGreaterThanOrEqual(label.y + label.height)",
       },
     ],
   },
@@ -1117,15 +1115,19 @@ export const E2E_COUNTERPARTS: { readonly [Spec in OldSpec]: Counterpart } = {
           "])",
         ].join("\n"),
       },
+      // deploy-env's chip showing "/tmp/hello-world" before Run (:47).
+      {
+        file: "e2e/chapter.spec.ts",
+        test: CHAPTERS,
+        asserts: [
+          "await expect(",
+          'frameOf(page, "deploy").getByRole("region", { name: "Environment variables" }).locator("dd"),',
+          ').toHaveText(["hello-world", "/tmp/hello-world"])',
+        ].join("\n"),
+      },
       CHECKS_CONSOLE,
     ],
-    uncovered: [
-      { what: "the Verify chapter's Finish having a title", change: "requiredTitle" },
-      {
-        what: 'deploy-env\'s chip showing "/tmp/hello-world" before Run (:47)',
-        row: ROWS.commandScript,
-      },
-    ],
+    uncovered: [{ what: "the Verify chapter's Finish having a title", change: "requiredTitle" }],
   },
   "web/e2e/instruction-mode.spec.ts": {
     covers: [
@@ -1209,11 +1211,23 @@ export const E2E_COUNTERPARTS: { readonly [Spec in OldSpec]: Counterpart } = {
         test: "waits for the output it reads, then gets it as data, and only that block does",
         asserts: 'await expect(fetch.locator(".block-status")).toHaveText("Done")',
       },
+      // A Check's chip naming the output it waits for (:21-23), then showing it (:48-49).
+      {
+        file: "e2e/script-env.spec.ts",
+        test: "waits for the output it reads, then gets it as data, and only that block does",
+        asserts:
+          'await expect(env.locator("dd")).toHaveText(["fetch_title.title waits for fetch_title"])',
+      },
+      {
+        file: "e2e/script-env.spec.ts",
+        test: "waits for the output it reads, then gets it as data, and only that block does",
+        asserts: 'await expect(env.locator("dd")).toHaveText([TITLE])',
+      },
       CHECKS_CONSOLE,
     ],
     uncovered: [
       {
-        what: "a Check's chip naming the output it waits for (:21-23, :48-49); typing a value in its place, data-state entered, the run printing it, Reset, and the field for a long title scrolling inside the block (:26-58)",
+        what: "typing a value in place of the chip, data-state entered, the run printing it, Reset, and the field for a long title scrolling inside the block (:26-58)",
         row: "no chip names the output a Check's `env` waits for",
       },
     ],

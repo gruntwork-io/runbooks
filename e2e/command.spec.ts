@@ -7,15 +7,24 @@
  * status line in place of the window's. The stop runbook's test is
  * packages/cli/src/main.test.ts's: it stops the run, here with Cancel.
  *
+ * The suite's command-preview runbook (e2e/runbooks) checks what a Command
+ * shows of its next run before Run, as the human ruled on 2026-11-30 ("add
+ * the command preview"): its script, its env as a run would get it,
+ * following the form it reads; Run runs what it shows; and a sensitive
+ * value never shows.
+ *
  * Runs against the build in app-out/: `just app-test-e2e` builds it first.
  */
 import { spawnSync } from "node:child_process"
 import fs from "node:fs"
 import path from "node:path"
+import type { Locator } from "@playwright/test"
 import { expect, expectCleanRunbook, test, trust } from "./fixtures.ts"
 
 const testdata = (name: string) =>
   path.join(import.meta.dirname, "..", "blocks", "command", "testdata", name)
+/** A runbook of the e2e suite's own (e2e/runbooks). */
+const runbook = (name: string) => path.join(import.meta.dirname, "runbooks", name)
 
 /** Whether `pid` is a live process: a zombie waiting to be reaped has ended. */
 function alive(pid: number): boolean {
@@ -100,6 +109,55 @@ test.describe("Command in the window", () => {
     await expect(fails).toHaveAttribute("data-status", "Failed")
     // In place of "Failed: The script exited with code 1."
     await expect(fails.locator(".block-status")).toHaveText("Could not greet Ada: read the log")
+  })
+
+  test("shows its next run before Run: its script, and its env as a run would get it, following the form; Run runs what it shows; a sensitive value never shows", async ({
+    launch,
+  }) => {
+    const { page } = await launch({ args: [runbook("command-preview")] })
+    await expectCleanRunbook(page)
+    const who = page.locator("#runbook-block-who")
+    const greet = page.locator("#runbook-block-greet")
+    const later = page.locator("#runbook-block-later")
+    const envOf = (block: Locator) => block.getByRole("region", { name: "Environment variables" })
+    const TOKEN = "tok-FAKE-e2e-preview-31"
+    await trust(page)
+
+    // Before Run, and before the form is submitted: the script as written, its env with the
+    // form's starting value, and the sensitive Token by its name only. Token is empty, so greet
+    // waits for it and offers no Run.
+    await expect(greet.getByLabel("Script", { exact: true })).toHaveText(
+      'echo "Hello, $GREETING_NAME" && echo "greeted=$GREETING_NAME" >> "$RUNBOOK_OUTPUT"',
+    )
+    await expect(greet.locator(".next-run-facts dd")).toHaveText(["bash", "1"])
+    await expect(envOf(greet).locator("dt")).toHaveText(["GREETING_NAME", "API_TOKEN"])
+    await expect(envOf(greet).locator("dd")).toHaveText(["world", "Token hidden: it is sensitive"])
+    await expect(greet.getByRole("button", { name: "Run", exact: true })).toHaveCount(0)
+    // later's env waits for greet's output, and links to greet.
+    await expect(envOf(later).locator("dd")).toHaveText(["greet.greeted waits for greet"])
+    await expect(envOf(later).getByRole("link", { name: "greet" })).toHaveAttribute(
+      "href",
+      "#runbook-block-greet",
+    )
+
+    // Submitted, the form's values reach the env; Token stays hidden.
+    await who.getByRole("textbox", { name: "Name" }).fill("Ada")
+    await who.getByRole("textbox", { name: "Token" }).fill(TOKEN)
+    await who.getByRole("button", { name: "Submit", exact: true }).click()
+    await expect(who).toHaveAttribute("data-status", "Done")
+    await expect(envOf(greet).locator("dd")).toHaveText(["Ada", "Token hidden: it is sensitive"])
+
+    // Typed after the Submit, a value shows at once, and Run runs what the window shows.
+    await who.getByRole("textbox", { name: "Name" }).fill("Bob")
+    await expect(envOf(greet).locator("dd")).toHaveText(["Bob", "Token hidden: it is sensitive"])
+    await greet.getByRole("button", { name: "Run", exact: true }).click()
+    await expect(greet).toHaveAttribute("data-status", "Done")
+    await expect(greet).toHaveAttribute("data-outcome", "success")
+    await expect(greet.getByLabel("Log")).toContainText("Hello, Bob")
+    await expect(envOf(later).locator("dd")).toHaveText(["Bob"])
+
+    // The token was never shown: not in the env, not in the log.
+    await expect(page.getByText(TOKEN)).toHaveCount(0)
   })
 
   test("stops a running Command with Cancel: it says it was cancelled, and none of its processes outlives it", async ({
