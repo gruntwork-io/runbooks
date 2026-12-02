@@ -4,7 +4,8 @@
 # applied, as the baseline gate and e2e/kitchen-sink.spec.ts run it: the
 # patch gives verify-env its envFrom, pr-test the `repository` it now
 # requires, and merged-inputs-cmd outputs the test reads, and rewrites the
-# scripts it names. Unpatched, verify-env fails, merged-inputs-cmd
+# scripts it names. Unpatched, verify-env fails, verify-workdir fails (it
+# wants change-dir's cd to carry over into it), merged-inputs-cmd
 # publishes no output, and pr-test is a configuration error.
 #
 # clone-test clones https://github.com/gruntwork-io/runbooks.git, which
@@ -163,12 +164,15 @@ tests:
       aws-auth-test and google-auth-test look for no login
       (detectCredentials={false}), so they skip whatever the environment
       holds. gh-auth-test looks, and skips because the test's env empties
-      the GitHub tokens; a gh logged in under the real home would sign it
-      in. The blocks that name a sign-in block wait.
+      every variable a GitHub token is read from: `runbooks test` never
+      asks gh, so a gh login doesn't sign it in, and only a token in the
+      environment would. The blocks that name a sign-in block wait.
     env:
       GITHUB_TOKEN: ""
       GH_TOKEN: ""
       RUNBOOKS_GITHUB_TOKEN: ""
+      GH_ENTERPRISE_TOKEN: ""
+      GITHUB_ENTERPRISE_TOKEN: ""
     steps:
       - block: aws-auth-test
         expect: skip
