@@ -268,34 +268,50 @@ describe("the values a reader gets", () => {
 })
 
 describe("a form's problems", () => {
-  it("are a linked default the fill can't fill in, naming each field and where it goes wrong", () => {
+  it("are a linked default that never renders as written, naming each field and where it goes wrong", () => {
     const spec = toyFormSpec([
+      // A function or a pipe renders, as one typed does.
       field("bucket", { default: "{{ .Project | upper }}-state" }),
+      field("hosts", { default: "{{ range .Envs }}{{ . }},{{ else }}none{{ end }}" }),
+      field("owner", { default: '{{ with .Team }}{{ . }}{{ end }}{{/* end */}}{{ "end" }}' }),
       field("tags", { type: "list", default: ["fixed", "{{ .Env }}-{{ .Env"] }),
       // No `}}` at all: a plain default, as today's app reads one.
       field("note", { default: "{{ .Env" }),
       field("labels", { type: "map", default: { "{{ if .Team }}": "owner" } }),
+      field("zones", { default: "{{ range .Zones }}{{ . }}" }),
+      field("extra", { default: "{{ .Team }}{{ end }}" }),
+      field("stray", { default: "{{ else }}" }),
       field("plain", { default: "no {braces} here" }),
       field("region", { type: "enum", optionsFrom: { block: "regions", output: "names" } }),
     ])
+    const unpaired = (name: string) =>
+      `The default of the field "${name}" holds an \`if\`, \`range\`, \`with\`, \`else\` or \`end\` that doesn't pair.`
     expect(problemsOf(spec)).toEqual([
-      'The default of the field "bucket" holds a `{{ }}` Runbooks can\'t fill in: a default may name a value, `{{ .Name }}`, `{{ .inputs.Name }}` or `{{ .outputs.<block>.<key> }}`, and use `if`, `else if`, `else` and `end`, with `eq` and `ne`; no other function or pipe at character 1.',
       'The default of the field "tags" holds a `{{` with no `}}` after it at character 12.',
-      'The default of the field "labels" holds an `if`, `else` or `end` that doesn\'t pair.',
+      unpaired("labels"),
+      unpaired("zones"),
+      unpaired("extra"),
+      unpaired("stray"),
     ])
   })
 
-  it("are a linked default that reads itself, by name or through the fields it reads", () => {
+  it("are a linked default that reads itself, by name or through the fields it reads, a function's too", () => {
     const spec = toyFormSpec([
       field("a", { default: "{{ .b }}" }),
       field("b", { default: '{{ if eq .c "x" }}{{ .a }}{{ end }}' }),
       field("c", { default: "x" }),
       field("d", { default: "{{ .d }}" }),
+      field("e", { default: '{{ printf "%s-%s" .inputs.f ".e" }}' }),
+      field("f", { default: "{{ .e | upper }}" }),
+      // A name in a constant, or after a variable, reads no field.
+      field("g", { default: '{{ $g := ".g" }}{{ $g.h }}{{ index .tags ".g" }}' }),
     ])
     expect(problemsOf(spec)).toEqual([
       'The default of the field "a" reads "b", which reads "a": a default can\'t read itself, or a field whose default reads it.',
       'The default of the field "b" reads "a", which reads "b": a default can\'t read itself, or a field whose default reads it.',
       'The default of the field "d" reads "d": a default can\'t read itself, or a field whose default reads it.',
+      'The default of the field "e" reads "f", which reads "e": a default can\'t read itself, or a field whose default reads it.',
+      'The default of the field "f" reads "e", which reads "f": a default can\'t read itself, or a field whose default reads it.',
     ])
   })
 
@@ -320,7 +336,7 @@ describe("a form's problems", () => {
 
   it("quote none of a default, which may be a secret", () => {
     const spec = toyFormSpec([
-      field("token", { sensitive: true, default: "fake-secret-{{ .Seed | b64enc }}" }),
+      field("token", { sensitive: true, default: "fake-secret-{{ range .Seed | b64enc }}" }),
     ])
     const [problem] = problemsOf(spec)
     expect(problem).toContain('"token"')
@@ -690,6 +706,42 @@ describe("a linked default", () => {
     expect(given(typed)).toEqual({ mode: "b", extra: "mine" })
     const hidden = enter(typed, { mode: "a" }, "person", NONE).form
     expect(given(hidden)).toEqual({ mode: "a", extra: "a-x" })
+  })
+})
+
+describe("a function in a default", () => {
+  const spec = toyFormSpec([
+    field("Name", { default: "world" }),
+    field("Shout", { default: "{{ .Name | upper }}!" }),
+    field("Broken", { default: "{{ .Name | lower }}" }),
+  ])
+
+  it("renders, as a typed one does, and fills again when what it reads changes", () => {
+    expect(given(formOf(spec))).toMatchObject({ Shout: "WORLD!" })
+    expect(viewOf(formOf(spec), "Shout")).toMatchObject({
+      value: { _tag: "Shown", value: "{{ .Name | upper }}!" },
+      linkedDefault: true,
+      resolvedValue: { _tag: "Shown", value: "WORLD!" },
+    })
+    const web = enter(formOf(spec), { Name: "web" }, "person", NONE).form
+    expect(given(web)).toMatchObject({ Shout: "WEB!" })
+  })
+
+  it("takes a value typed over it, and its default as written links it again, as a Reset does", () => {
+    const typed = enter(formOf(spec), { Shout: "quiet" }, "person", NONE).form
+    expect(given(typed)).toMatchObject({ Shout: "quiet" })
+    expect(viewOf(typed, "Shout")?.resolvedValue).toBeUndefined()
+    const reset = enter(typed, { Shout: "{{ .Name | upper }}!" }, "person", NONE).form
+    expect(given(reset)).toMatchObject({ Shout: "WORLD!" })
+  })
+
+  it("is the field's error when it can't render, as any default is", () => {
+    expect(fieldErrors(formOf(spec), NONE)).toEqual([
+      [
+        "Broken",
+        "The default could not be rendered: template: value:1: can't render 19 characters.",
+      ],
+    ])
   })
 })
 

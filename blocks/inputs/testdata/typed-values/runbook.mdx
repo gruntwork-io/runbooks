@@ -2,7 +2,7 @@
 
 A value typed with `{{ }}` in it renders as a template, as today's app renders one: boilerplate's functions, with `shell` off. One that can't render stays as typed.
 
-`greet` has a `Name`, "world" by default, and a `Greeting`, which a test case types.
+`greet` has a `Name`, "world" by default, a `Greeting`, which a test case types, and a `Shout`, whose default calls a function as a typed value may.
 
 <Inputs id="greet">
 ```yaml
@@ -14,17 +14,20 @@ variables:
     type: string
     validations:
       - required
+  - name: Shout
+    type: string
+    default: "{{ .Name | upper }}!"
 ```
 </Inputs>
 
-`say` gives the `Greeting` as its output, as it gets it in its `env`.
+`say` gives the `Greeting` and the `Shout` as its outputs, as it gets them in its `env`.
 
 <Command
   id="say"
   inputsId="greet"
-  env={{ GREETING: "{{ .inputs.Greeting }}" }}
-  outputs={["said"]}
-  command={`echo "said=$GREETING" >> "$RUNBOOK_OUTPUT"`}
+  env={{ GREETING: "{{ .inputs.Greeting }}", SHOUT: "{{ .inputs.Shout }}" }}
+  outputs={["said", "shouted"]}
+  command={`echo "said=$GREETING" >> "$RUNBOOK_OUTPUT"; echo "shouted=$SHOUT" >> "$RUNBOOK_OUTPUT"`}
 />
 
 `hello` shows it in its preview.

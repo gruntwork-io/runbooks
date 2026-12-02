@@ -16,6 +16,10 @@ tests:
             block: say
             output: said
             value: Hello WORLD
+          - type: output_equals
+            block: say
+            output: shouted
+            value: WORLD!
       - block: hello
         expect: success
   - name: kept-as-typed
