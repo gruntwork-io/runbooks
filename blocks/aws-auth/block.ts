@@ -6,9 +6,13 @@
  * auth view draws it.
  *
  * - Its sign-in methods are the provider's: Static Credentials, AWS SSO
- *   and Local Profile. `defaultTab` names the one it opens on, and none opens
- *   Static Credentials. An id it has no method for is a configuration
- *   error (`methodTab`), where today's block opened Static Credentials.
+ *   and Local Profile. `methods` lists those it offers, in its order, and
+ *   none offers all three. `defaultTab` names the one it opens on, which
+ *   `methods` must list; none opens the first listed, else Static
+ *   Credentials. An id it has no method for, or no method listed, is a
+ *   configuration error (`methodTab`, `methodList`), where today's block
+ *   opened Static Credentials. Detection is the same whatever it offers:
+ *   a source holds keys, not a method.
  * - `detectCredentials` lists where to look for a login first: the
  *   environment (`"env"`), the environment under a prefix, and a block's
  *   outputs (`{ block }`, at most one). `false` turns detection off. By
@@ -42,7 +46,13 @@ import {
   type InstructionStep,
 } from "@runbooks/blocks-core/contract"
 import { hintLines, pastedCode } from "@runbooks/core/credential/hints"
-import { methodTab } from "@runbooks/core/credential/methodTab"
+import {
+  methodList,
+  methodsIssues,
+  methodTab,
+  openingMethod,
+  requestMethods,
+} from "@runbooks/core/credential/methodTab"
 
 /** Every name the provider may set for a run, the keys among them. */
 const AWS_NAMES = [
@@ -62,12 +72,12 @@ const DEFAULT_TAB: (typeof METHODS)[number] = "credentials"
 /** Where the block looks for a login without `detectCredentials`. */
 const DEFAULT_SOURCES = ["env"] as const
 
-/** The method the block opens on (`methodTab`). */
-const MethodTab = methodTab({
+/** Each method's tab, by its id. */
+const LABELS = {
   credentials: "Static Credentials",
   sso: "AWS SSO",
   profile: "Local Profile",
-})
+} satisfies Record<(typeof METHODS)[number], string>
 
 /** What today's block uses when the author names no region. */
 const US_EAST_1 = "us-east-1"
@@ -112,7 +122,8 @@ const AwsAuthProps = Schema.Struct({
       default: US_EAST_1,
     }),
   ),
-  defaultTab: Schema.optionalKey(MethodTab.annotate({ default: DEFAULT_TAB })),
+  defaultTab: Schema.optionalKey(methodTab(LABELS).annotate({ default: DEFAULT_TAB })),
+  methods: Schema.optionalKey(methodList(LABELS)),
   detectCredentials: Schema.optionalKey(
     Schema.Union([Schema.Literal(false), Schema.Array(Source)]).annotate({
       description:
@@ -121,16 +132,20 @@ const AwsAuthProps = Schema.Struct({
     }),
   ),
 }).check(
-  Schema.makeFilter((p) =>
-    Array.isArray(p.detectCredentials) &&
+  Schema.makeFilter((p) => [
+    ...(Array.isArray(p.detectCredentials) &&
     p.detectCredentials.filter((source) => typeof source === "object" && "block" in source).length >
       1
-      ? {
-          path: ["detectCredentials"],
-          issue: "it names more than one block: an AwsAuth block reads one block's outputs at most",
-        }
-      : undefined,
-  ),
+      ? [
+          {
+            path: ["detectCredentials"],
+            issue:
+              "it names more than one block: an AwsAuth block reads one block's outputs at most",
+          },
+        ]
+      : []),
+    ...methodsIssues(p, LABELS),
+  ]),
 )
 export type AwsAuthProps = typeof AwsAuthProps.Type
 
@@ -142,7 +157,7 @@ const sourceOf = (source: typeof Source.Type): DetectSource => {
 
 export const request = (p: AwsAuthProps): CredentialRequest => {
   const region = { defaultRegion: p.defaultRegion ?? US_EAST_1 }
-  const tab = METHODS.find((method) => method === p.defaultTab) ?? DEFAULT_TAB
+  const tab = openingMethod(METHODS, DEFAULT_TAB, p)
   return {
     detect:
       p.detectCredentials === false ? [] : (p.detectCredentials ?? DEFAULT_SOURCES).map(sourceOf),
@@ -152,7 +167,7 @@ export const request = (p: AwsAuthProps): CredentialRequest => {
         : {},
     requirements: [],
     settings: p.defaultRegion === undefined ? {} : { defaultRegion: p.defaultRegion },
-    methods: Option.none(),
+    methods: requestMethods(p.methods),
     defaultMethod: Option.some(tab),
     methodDefaults: {
       credentials: region,
@@ -168,15 +183,17 @@ export const request = (p: AwsAuthProps): CredentialRequest => {
 
 /**
  * Instruction mode's "Log into AWS", with the SSO details to sign in by
- * hand. A value that can't be pasted is left out (`hintLines`); an account
- * the heading can't name is a hint that says why.
+ * hand while it offers AWS SSO. A value that can't be pasted is left out
+ * (`hintLines`); an account the heading can't name is a hint that says
+ * why.
  */
 export const instruction = (p: AwsAuthProps): ReadonlyArray<InstructionStep> => {
+  const sso = p.methods === undefined || p.methods.includes("sso")
   const account = pastedCode(p.ssoAccountId)
   const hints = hintLines([
     ["Account", account === undefined ? p.ssoAccountId : undefined],
-    ["SSO start URL", p.ssoStartUrl],
-    ["SSO region", p.ssoRegion],
+    ["SSO start URL", sso ? p.ssoStartUrl : undefined],
+    ["SSO region", sso ? p.ssoRegion : undefined],
     ["Role", p.ssoRoleName],
   ])
   return [

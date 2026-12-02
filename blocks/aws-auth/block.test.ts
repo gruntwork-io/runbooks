@@ -87,6 +87,32 @@ describe("AwsAuth's request", () => {
     expect(props({ defaultTab: "{{ .inputs.Tab }}" }).defaultTab).toBe("{{ .inputs.Tab }}")
   })
 
+  it("offers the methods it lists, in its order, opening on its defaultTab or else the first", () => {
+    expect(request(props({ methods: ["profile", "sso"] }))).toMatchObject({
+      methods: Option.some(["profile", "sso"]),
+      defaultMethod: Option.some("profile"),
+    })
+    expect(
+      request(props({ methods: ["profile", "sso"], defaultTab: "sso" })).defaultMethod,
+    ).toEqual(Option.some("sso"))
+    // Detection is the same: a source holds keys, not a method.
+    expect(request(props({ methods: ["sso"] })).detect).toEqual(request(props({})).detect)
+  })
+
+  it("refuses methods that list none or name no method, and a defaultTab they leave out, naming the ones it can", () => {
+    const ALL = '"credentials" (Static Credentials), "sso" (AWS SSO) or "profile" (Local Profile)'
+    expect(() => props({ methods: [] })).toThrow(`it lists no method: list one or more of ${ALL}`)
+    expect(() => props({ methods: ["sso", "keys"] })).toThrow(
+      `it names "keys", which the block has no method for: its methods are ${ALL}`,
+    )
+    expect(() => props({ methods: ["sso", "profile"], defaultTab: "credentials" })).toThrow(
+      'it is "credentials", which methods leaves out: it is "sso" (AWS SSO) or "profile" (Local Profile), or methods names "credentials" too',
+    )
+    expect(props({ methods: ["sso"], defaultTab: "{{ .inputs.Tab }}" }).defaultTab).toBe(
+      "{{ .inputs.Tab }}",
+    )
+  })
+
   it("turns detection off with false, pins nothing for an account alone, and opens Static Credentials with no tab", () => {
     const asked = request(props({ detectCredentials: false, ssoAccountId: "111111111111" }))
     expect(asked.detect).toEqual([])
@@ -137,6 +163,19 @@ describe("AwsAuth's instruction", () => {
       "Log into AWS in the `111111111111` account.",
       "- SSO start URL: `https://example.awsapps.com/start`\n- SSO region: `eu-west-1`\n- Role: `Admin`",
     ])
+  })
+
+  it("leaves out the SSO start URL and region when it doesn't offer AWS SSO, and keeps the role it pins", () => {
+    const sso = {
+      ssoStartUrl: "https://example.awsapps.com/start",
+      ssoRegion: "eu-west-1",
+      ssoRoleName: "Admin",
+    }
+    expect(text({ ...sso, methods: ["credentials", "profile"] })).toEqual([
+      "Log into AWS.",
+      "- Role: `Admin`",
+    ])
+    expect(text({ ...sso, methods: ["sso"] })[1]).toContain("SSO start URL")
   })
 
   it("keeps a backtick in a prop inside its code", () => {
@@ -376,6 +415,40 @@ describe("AwsAuth against the fake", () => {
     expect(states.prod.credential?._tag).toBe("Ready")
     // The login comes with account 111111111111, so a pin on another is refused.
     expect(states.other.credential?._tag).not.toBe("Ready")
+  })
+
+  it("shows only the tabs it offers, in its order, and still takes a login it finds in the environment", async () => {
+    const states = await trusted(
+      [
+        '<AwsAuth title="Sign in to AWS" id="tabs" methods={["profile", "sso"]} detectCredentials={false} />',
+        '<AwsAuth title="Sign in to AWS" id="found" methods={["sso"]} />',
+      ].join("\n\n"),
+      (s) =>
+        Effect.gen(function* () {
+          const tabs = yield* once(s, "tabs", "SignedOut")
+          const keys = yield* s.client.ActOnCredential({
+            session: s.session,
+            block: blockId("tabs"),
+            action: { _tag: "SignIn", method: "credentials", fields: {} },
+          })
+          return { tabs, keys, found: yield* once(s, "found", "Found") }
+        }),
+      { AWS_SECRET_ACCESS_KEY: SECRET },
+    )
+    const signedOut = states.tabs.credential
+    expect(
+      signedOut?._tag === "SignedOut" && [
+        signedOut.methods.map((method) => method.name),
+        signedOut.defaultMethod,
+      ],
+    ).toEqual([["profile", "sso"], "profile"])
+    expect(states.keys).toEqual({
+      _tag: "NotOffered",
+      field: "method",
+      value: "credentials",
+      offered: ["profile", "sso"],
+    })
+    expect(states.found.credential?._tag).toBe("Found")
   })
 
   // testdata/feature-demos/aws-auth: "Wait for block first; fall back to env if block fails".

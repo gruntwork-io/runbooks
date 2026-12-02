@@ -34,6 +34,22 @@ The block shows one tab per sign-in method the AWS provider offers:
 
 Each tab also has a **Default Region**, which `defaultRegion` fills in.
 
+### Choosing which methods to offer
+
+`methods` lists the tabs the block shows, in the order it shows them: `"credentials"` (Static Credentials), `"sso"` (AWS SSO) and `"profile"` (Local Profile). Without it, the block shows all three. Use it when you know a method won't work for your runbook.
+
+```mdx
+<AwsAuth
+  id="aws"
+  title="Sign in to AWS"
+  methods={["sso", "profile"]}
+/>
+```
+
+The block opens on `defaultTab`, which `methods` must list, or else on the first method it lists. An empty list, a name the block has no method for, and a `defaultTab` that `methods` leaves out are configuration errors. A repeated name shows its tab once.
+
+`methods` doesn't change [credential detection](#credential-detection): keys the block finds in the environment or a block's outputs aren't tied to a tab, so it still takes them. To ask only for a sign-in, set `detectCredentials={false}` too. After a reload or a change to the props, the block takes back a login it signed in with only while it still offers that method.
+
 ## Props
 
 {/* The props table: generated from the block's schema by `just props-tables`. Edit the schema, not the table. */}
@@ -48,6 +64,7 @@ Each tab also has a **Default Region**, which `defaultRegion` fills in.
 | `ssoRoleName` | `string` | No |  | No | With `ssoAccountId`, the role the block signs in as, in that account: it refuses credentials that can't reach it, and after an SSO sign-in it selects it without asking. Alone, it pins nothing. |
 | `defaultRegion` | `string` | No | `"us-east-1"` | No | Fills in each tab's Default Region, and is the region a run gets when the credentials name none. |
 | `defaultTab` | `string` | No | `"credentials"` | No | The tab the block opens on: "credentials" (Static Credentials), "sso" (AWS SSO) or "profile" (Local Profile). |
+| `methods` | `string[]` | No |  | No | The sign-in methods the block offers, in the order its tabs show them: "credentials" (Static Credentials), "sso" (AWS SSO) or "profile" (Local Profile). Without it, every one. |
 | `detectCredentials` | `false \| ("env" \| { env: { prefix?: string } } \| { block: string })[]` | No | `["env"]` | No | Where the block looks for credentials before the user signs in, in order: `"env"`, the AWS environment variables; `{ env: { prefix: "PROD_" } }`, the same under a prefix; `{ block: "id" }`, the outputs of a block that runs, one at most. `false` looks nowhere. |
 | `description` | `string` | No |  | Yes | Text under the block's heading. It can read inputs and outputs, as `title` can. |
 | `autoCollapse` | `boolean` | No | `false` | No | Whether the block folds down to its heading once it's done. Click it to show the block in full again. |
@@ -57,7 +74,7 @@ Each tab also has a **Default Region**, which `defaultRegion` fills in.
 
 {/* End of the props table. */}
 
-More on [pre-selecting the account and role](#pre-selecting-the-account-and-role) (`ssoAccountId`, `ssoRoleName`), [credential detection](#credential-detection) (`detectCredentials`) and [values in the props](#values-in-the-props) (`inputsId`).
+More on [choosing which methods to offer](#choosing-which-methods-to-offer) (`methods`), [pre-selecting the account and role](#pre-selecting-the-account-and-role) (`ssoAccountId`, `ssoRoleName`), [credential detection](#credential-detection) (`detectCredentials`) and [values in the props](#values-in-the-props) (`inputsId`).
 
 ### Values in the props
 
@@ -166,7 +183,7 @@ The card shows when the credentials expire. Five minutes before then, the block 
 
 ## Instruction mode
 
-In instruction mode, the block shows "Log into AWS", with the account `ssoAccountId` names, and the SSO start URL, region and role, so the reader can sign in by hand. A value that can't be pasted safely is left out, and the block says why: one with a line break or a control character, which a terminal can run as a key press, a character the window doesn't show, such as U+202E, or one over 4,096 characters long. It doesn't sign in.
+In instruction mode, the block shows "Log into AWS", with the account `ssoAccountId` names, and the SSO start URL, region and role, so the reader can sign in by hand. It leaves out the SSO start URL and region when `methods` leaves out AWS SSO. A value that can't be pasted safely is left out, and the block says why: one with a line break or a control character, which a terminal can run as a key press, a character the window doesn't show, such as U+202E, or one over 4,096 characters long. It doesn't sign in.
 
 ## Testing
 

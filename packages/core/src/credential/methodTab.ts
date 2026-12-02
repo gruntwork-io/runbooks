@@ -7,7 +7,7 @@
  * checked once filled, so a filled value that names no method fails the
  * block. `methods` is checked as written: its ids read no value.
  */
-import { Schema } from "effect"
+import { Array as Arr, Option, Schema } from "effect"
 import { isTemplateString } from "../domain/boilerplate/templateString.ts"
 
 /** Each method's id with the name its tab shows: `"a" (A), "b" (B) or "c" (C)`. */
@@ -97,6 +97,25 @@ export const methodsIssues = (
     })),
   ]
 }
+
+/** The methods a block's `methods` lists, as its request names them: none without the prop. */
+export const requestMethods = (
+  methods: ReadonlyArray<string> | undefined,
+): Option.Option<Arr.NonEmptyReadonlyArray<string>> =>
+  methods !== undefined && Arr.isReadonlyArrayNonEmpty(methods)
+    ? Option.some(methods)
+    : Option.none()
+
+/**
+ * The method a block opens on: `defaultTab`, else the first `methods`
+ * lists, else `fallback`. Each is taken only if it is one of `ids`, the
+ * block's methods: a value a prop read may name none.
+ */
+export const openingMethod = <M extends string>(
+  ids: ReadonlyArray<M>,
+  fallback: M,
+  p: { readonly defaultTab?: string; readonly methods?: ReadonlyArray<string> },
+): M => ids.find((id) => id === p.defaultTab) ?? ids.find((id) => id === p.methods?.[0]) ?? fallback
 
 /**
  * A block's default detection sources for the methods it offers: each

@@ -16,6 +16,15 @@ tests:
       - block: no_detection
         expect: config_error
         error_contains: "detectCredentials"
+      - block: no_methods
+        expect: config_error
+        error_contains: "it lists no method"
+      - block: unknown_method
+        expect: config_error
+        error_contains: 'it names "keys", which the block has no method for'
+      - block: tab_left_out
+        expect: config_error
+        error_contains: 'it is "profile", which methods leaves out'
       - block: misspelled
         expect: config_error
         error_contains: 'names "asume_role", and no block has that id'
