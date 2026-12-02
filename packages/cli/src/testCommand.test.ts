@@ -1512,6 +1512,40 @@ tests:
       ])
     })
 
+    it("fails, naming the provider's error, when the provider refuses the login it found once the step confirms it", async () => {
+      runbook(
+        CLOUD,
+        skipThenBlocked("CLOUD_TOKEN: fake-key-0001").replace("expect: skip", "expect: success"),
+      )
+      const ended: unknown[] = []
+      for (const [kind, message] of [
+        ["accessDenied", "The key was revoked."],
+        ["requirementNotMet", "The key lacks the Admin role."],
+        ["timedOut", "The cloud did not answer."],
+      ] as const) {
+        const { stdout } = await runCliForTest(["test", "rb", "--output", "json"], {
+          registry: REGISTRY,
+          cwd: folder.path,
+          credentialProviders: fakeCredentialProviders({
+            cloud: { ...cloud, refuse: { env: { kind, message } } },
+          }),
+        })
+        const [test] = decodeReport(JSON.parse(stdout)).runbooks[0]!.tests
+        ended.push(test!.steps.map((step) => [step.block, step.actual, step.message]))
+      }
+      expect(ended).toEqual([
+        [["cloud", "fail", "Expected success, got fail: accessDenied: The key was revoked."]],
+        [
+          [
+            "cloud",
+            "fail",
+            "Expected success, got fail: requirementNotMet: The key lacks the Admin role.",
+          ],
+        ],
+        [["cloud", "fail", "Expected success, got fail: timedOut: The cloud did not answer."]],
+      ])
+    })
+
     // A form's value the test gives changes the block's pinned account, so
     // the block starts over, with no state for a moment, after the form's
     // step: its step waits for it to look again, whatever it expects.

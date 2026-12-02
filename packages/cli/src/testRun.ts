@@ -422,6 +422,12 @@ const settle = (s: Session, block: BlockId, millis: number) =>
     return { view, why: outcome }
   })
 
+/** A credential block once its step's wait is over, and why the wait ended early, if it did. */
+interface Settled {
+  readonly view: BlockView
+  readonly why: "timedOut" | "stopped" | undefined
+}
+
 /**
  * Waits for a credential block to settle, up to `millis`: to stop running
  * (Detecting, Confirming, SigningIn) and to have a state. A block that
@@ -441,16 +447,39 @@ const settleCredential = (s: Session, block: BlockId, millis: number) =>
           ? yield* s.client.GetBlock({ session: s.session, block })
           : outcome
       const startingOver = view.credential === undefined && view.status?._tag === "Idle"
+      // A wait that ended early has passed `millis`, or `stop` is done.
       if (
         !startingOver ||
-        typeof outcome === "string" ||
         (yield* millisSince(started)) >= millis ||
         (yield* Deferred.isDone(s.stop))
       )
-        return { view }
+        return { view, why: typeof outcome === "string" ? outcome : undefined } satisfies Settled
       yield* Effect.sleep(STARTING_OVER_POLL_MILLIS)
     }
   })
+
+/**
+ * A credential block's step's end once its wait is over. At the wait's
+ * bound, a block still looking for a login or checking one it found says
+ * which, and the bound.
+ */
+function credentialEnded({ view, why }: Settled, errors: ReadonlyArray<string>): Ended {
+  const state = view.credential?._tag
+  const doing =
+    why !== "timedOut"
+      ? undefined
+      : state === "Detecting"
+        ? "looking for a login"
+        : state === "Confirming"
+          ? "confirming the login it found"
+          : undefined
+  if (doing === undefined) return endedAs(view, errors)
+  return {
+    actual: "running",
+    message: `The block was still ${doing} at the end of the step's ${CREDENTIAL_WAIT_MILLIS / 1000}-second wait.`,
+    view,
+  }
+}
 
 /**
  * For a form step's `set_outputs`: the field each output carries, as the
@@ -528,20 +557,26 @@ const runBlock = (
     const block = toBlockId(step.block)
     const errors = (node === undefined ? undefined : s.configErrors.get(node.index)) ?? []
     if (node?.class === "credential") {
-      const { view } = yield* settleCredential(s, block, CREDENTIAL_WAIT_MILLIS)
-      const state = view.credential?._tag
+      const looked = yield* settleCredential(s, block, CREDENTIAL_WAIT_MILLIS)
+      const state = looked.view.credential?._tag
       // As today's runner: a login it finds is used, so the test confirms it, as the person would.
       if (state === "Found") {
         yield* s.client.ActOnCredential({ session: s.session, block, action: { _tag: "Confirm" } })
         // Confirming, which is running, until the provider has checked the login.
-        return signedIn(
-          endedAs((yield* settleCredential(s, block, CREDENTIAL_WAIT_MILLIS)).view, errors),
-          expect,
-        )
+        const checked = yield* settleCredential(s, block, CREDENTIAL_WAIT_MILLIS)
+        const after = checked.view.credential
+        // The provider refused the login it found: the block is signed out, saying why.
+        if (after?._tag === "SignedOut" && after.lastError !== undefined)
+          return {
+            actual: "fail",
+            message: credentialFailure(after.lastError),
+            view: checked.view,
+          } satisfies Ended
+        return signedIn(credentialEnded(checked, errors), expect)
       }
       // As today's runner: with no login to find, the step is skipped.
-      if (state === "SignedOut") return noLogin(view)
-      return signedIn(endedAs(view, errors), expect)
+      if (state === "SignedOut") return noLogin(looked.view)
+      return signedIn(credentialEnded(looked, errors), expect)
     }
     if (expect === "skip") return { actual: "skip" } satisfies Ended
     if (target?.kind === "display" || node?.class === "display")

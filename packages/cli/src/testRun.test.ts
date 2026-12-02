@@ -141,31 +141,44 @@ describe("a test case's step, as the engine answers", () => {
 })
 
 describe("a sign-in step, as the engine answers", () => {
-  it("is still running at the end of its wait while the block confirms the login it found, and cancels nothing", async () => {
-    const identity = { principal: "fake-key@example.com", kind: "user", method: "env", targets: {} }
-    const viewOf = (credential: unknown, status: unknown) =>
-      Schema.decodeUnknownSync(BlockView)({
-        block: "cloud",
-        tag: "CloudLogin",
-        class: "credential",
-        status,
-        actions: ["credential"],
-        outputs: {},
-        credential,
-      })
-    const found = viewOf({ _tag: "Found", identity, source: "env" }, { _tag: "Idle" })
-    const confirming = viewOf({ _tag: "Confirming", identity, source: "env" }, { _tag: "Running" })
-    let confirmed = false
+  const identity = { principal: "fake-key@example.com", kind: "user", method: "env", targets: {} }
+  const viewOf = (credential: unknown, status: unknown) =>
+    Schema.decodeUnknownSync(BlockView)({
+      block: "cloud",
+      tag: "CloudLogin",
+      class: "credential",
+      status,
+      actions: ["credential"],
+      outputs: {},
+      credential,
+    })
+  const detecting = viewOf({ _tag: "Detecting" }, { _tag: "Running" })
+  const found = viewOf({ _tag: "Found", identity, source: "env" }, { _tag: "Idle" })
+  const confirming = viewOf({ _tag: "Confirming", identity, source: "env" }, { _tag: "Running" })
+
+  /**
+   * A step over a block that shows `before` until confirmed, then
+   * `confirmed`, each still running at the end of every wait, on a clock
+   * that moves only by what the step waits. Gives the report, the
+   * milliseconds the step waited after its Confirm, if it sent one, and in
+   * all.
+   */
+  const waitedOut = async (before: BlockView, confirmed: BlockView) => {
+    let now = 0
+    let confirmedAt: number | undefined
+    const view = () => (confirmedAt === undefined ? before : confirmed)
     const client: CaseClient = {
-      GetBlock: () => Effect.succeed(confirmed ? confirming : found),
-      // Found at once; once confirmed, still confirming at the end of every wait.
-      WaitForBlock: () =>
-        Effect.succeed(
-          confirmed ? { block: confirming, timedOut: true } : { block: found, timedOut: false },
-        ),
+      GetBlock: () => Effect.sync(view),
+      WaitForBlock: ({ timeoutMillis }) =>
+        Effect.sync(() => {
+          const shown = view()
+          if (shown.status?._tag !== "Running") return { block: shown, timedOut: false }
+          now += timeoutMillis ?? 0
+          return { block: shown, timedOut: true }
+        }),
       ActOnCredential: () =>
         Effect.sync(() => {
-          confirmed = true
+          confirmedAt = now
           return { _tag: "Accepted" } as const
         }),
       RunBlock: unsent("RunBlock"),
@@ -175,23 +188,46 @@ describe("a sign-in step, as the engine answers", () => {
       GetOutputs: unsent("GetOutputs"),
       GetDocument: () => Effect.succeed(NO_MISCONFIGURED),
     }
-    // Ten seconds pass at each read, so the step's 30-second wait ends after a few.
     const live = Effect.runSync(Clock.clockWith(Effect.succeed))
-    let monotonic = 0n
-    const leap = () => (monotonic += 10_000_000_000n)
-    const leaping: Clock.Clock = {
+    const nanos = () => BigInt(now) * 1_000_000n
+    const waiting: Clock.Clock = {
       currentTimeMillisUnsafe: () => live.currentTimeMillisUnsafe(),
       currentTimeMillis: live.currentTimeMillis,
       currentTimeNanosUnsafe: () => live.currentTimeNanosUnsafe(),
       currentTimeNanos: live.currentTimeNanos,
-      monotonicTimeNanosUnsafe: leap,
-      monotonicTimeNanos: Effect.sync(leap),
+      monotonicTimeNanosUnsafe: nanos,
+      monotonicTimeNanos: Effect.sync(nanos),
       sleep: (duration) => live.sleep(duration),
     }
-    const report = await caseReport('<CloudLogin id="cloud" />', "cloud", client, leaping)
-    expect(confirmed).toBe(true)
+    const report = await caseReport('<CloudLogin id="cloud" />', "cloud", client, waiting)
+    return {
+      report,
+      afterConfirm: confirmedAt === undefined ? undefined : now - confirmedAt,
+      waited: now,
+    }
+  }
+
+  it("is still running after 30 seconds of the block confirming the login it found, saying so, and cancels nothing", async () => {
+    const { report, afterConfirm } = await waitedOut(found, confirming)
+    expect(afterConfirm).toBe(30_000)
     expect(report.steps.map((step) => [step.block, step.actual, step.message])).toEqual([
-      ["cloud", "running", "Expected success, got running: The block is still running."],
+      [
+        "cloud",
+        "running",
+        "Expected success, got running: The block was still confirming the login it found at the end of the step's 30-second wait.",
+      ],
+    ])
+  })
+
+  it("is still running after 30 seconds of the block looking for a login, saying so", async () => {
+    const { report, afterConfirm, waited } = await waitedOut(detecting, detecting)
+    expect({ afterConfirm, waited }).toEqual({ afterConfirm: undefined, waited: 30_000 })
+    expect(report.steps.map((step) => [step.block, step.actual, step.message])).toEqual([
+      [
+        "cloud",
+        "running",
+        "Expected success, got running: The block was still looking for a login at the end of the step's 30-second wait.",
+      ],
     ])
   })
 })
