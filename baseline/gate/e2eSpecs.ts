@@ -614,6 +614,94 @@ export const E2E_COUNTERPARTS: { readonly [Spec in OldSpec]: Counterpart } = {
         asserts:
           'await expect(vpc.getByRole("textbox", { name: "Cidr Block" })).toHaveValue("10.0.0.0/16")',
       },
+      {
+        file: "e2e/kitchen-sink.spec.ts",
+        test: "opens clean but for its three *AuthId warnings, with its emphasis, strikethrough and table, and all 39 block ids at once",
+        asserts: "await expectCleanRunbook(page, { warnings: AUTH_ID_WARNINGS })",
+      },
+      {
+        file: "e2e/kitchen-sink.spec.ts",
+        test: "opens clean but for its three *AuthId warnings, with its emphasis, strikethrough and table, and all 39 block ids at once",
+        asserts:
+          'await expect(formatting.locator("em")).toHaveText(["italic text", "bold italic"])',
+      },
+      {
+        file: "e2e/kitchen-sink.spec.ts",
+        test: "opens clean but for its three *AuthId warnings, with its emphasis, strikethrough and table, and all 39 block ids at once",
+        asserts: 'await expect(formatting.locator("del")).toHaveText(["strikethrough"])',
+      },
+      {
+        file: "e2e/kitchen-sink.spec.ts",
+        test: "opens clean but for its three *AuthId warnings, with its emphasis, strikethrough and table, and all 39 block ids at once",
+        asserts:
+          'await expect(table.getByRole("columnheader")).toHaveText(["Feature", "Status", "Notes"])',
+      },
+      {
+        file: "e2e/kitchen-sink.spec.ts",
+        test: "opens clean but for its three *AuthId warnings, with its emphasis, strikethrough and table, and all 39 block ids at once",
+        asserts: [
+          "await expect",
+          ".poll(() =>",
+          "page",
+          ".locator(\"section[id^='runbook-block-']\")",
+          ".evaluateAll((frames) => frames.map((frame) => frame.id)),",
+          ")",
+          ".toEqual(BLOCK_IDS.map((id) => `runbook-block-${blockId(id)}`))",
+        ].join("\n"),
+      },
+      CHECKS_CONSOLE,
+      {
+        file: "e2e/kitchen-sink.spec.ts",
+        test: "trusted: expr-test's and expr-check's titles follow all-types' Submit, an inline and a script Command run, check-with-inputs checks its form's value, and users-list and teams-list render list-complex-data's JSON",
+        asserts: 'await expect(exprTest.locator(".block-title")).toHaveText("Deploy to prod")',
+      },
+      {
+        file: "e2e/kitchen-sink.spec.ts",
+        test: "trusted: expr-test's and expr-check's titles follow all-types' Submit, an inline and a script Command run, check-with-inputs checks its form's value, and users-list and teams-list render list-complex-data's JSON",
+        asserts:
+          'await expect(exprCheck.locator(".block-title")).toHaveText("Validate prod environment")',
+      },
+      {
+        file: "e2e/kitchen-sink.spec.ts",
+        test: "trusted: expr-test's and expr-check's titles follow all-types' Submit, an inline and a script Command run, check-with-inputs checks its form's value, and users-list and teams-list render list-complex-data's JSON",
+        asserts:
+          'await expect(inline.locator(".block-status")).toHaveText("Inline command succeeded!")',
+      },
+      {
+        file: "e2e/kitchen-sink.spec.ts",
+        test: "trusted: expr-test's and expr-check's titles follow all-types' Submit, an inline and a script Command run, check-with-inputs checks its form's value, and users-list and teams-list render list-complex-data's JSON",
+        asserts: [
+          'await expect(setup.getByLabel("Outputs").locator("dd")).toHaveText([',
+          '"123456789012",',
+          '"us-west-2",',
+          '"kitchen-sink",',
+          "])",
+        ].join("\n"),
+      },
+      {
+        file: "e2e/kitchen-sink.spec.ts",
+        test: "trusted: expr-test's and expr-check's titles follow all-types' Submit, an inline and a script Command run, check-with-inputs checks its form's value, and users-list and teams-list render list-complex-data's JSON",
+        asserts:
+          'await expect(check.locator(".block-status")).toHaveText("Version 1.0.0 looks good!")',
+      },
+      {
+        file: "e2e/kitchen-sink.spec.ts",
+        test: "trusted: expr-test's and expr-check's titles follow all-types' Submit, an inline and a script Command run, check-with-inputs checks its form's value, and users-list and teams-list render list-complex-data's JSON",
+        asserts: [
+          "await expect(lines(users)).toHaveText([",
+          '"=== Organization Users ===",',
+          '"- alice",',
+          '"- bob",',
+          '"- charlie",',
+          '"",',
+          "])",
+        ].join("\n"),
+      },
+      {
+        file: "e2e/kitchen-sink.spec.ts",
+        test: "trusted: expr-test's and expr-check's titles follow all-types' Submit, an inline and a script Command run, check-with-inputs checks its form's value, and users-list and teams-list render list-complex-data's JSON",
+        asserts: 'await expect(teams.locator(".truncate")).toHaveText("teams.yaml")',
+      },
     ],
     uncovered: [
       {
@@ -631,13 +719,6 @@ export const E2E_COUNTERPARTS: { readonly [Spec in OldSpec]: Counterpart } = {
             asserts: 'expect(fs.readFileSync(path.join(userDataDir, written[0]!), "utf8")).toBe(',
           },
         ],
-      },
-      { left: "markdown's em, del and tables" },
-      {
-        left: 'expr-test and expr-check\'s templated titles, the "Executable not found" and path-error texts, check-with-inputs, and TemplateInline over JSON outputs (list-complex-data, users-list, teams-list)',
-      },
-      {
-        left: "all 39 block ids present at once, and no console or MDX errors: no spec in e2e/ opens testdata/kitchen-sink",
       },
     ],
   },

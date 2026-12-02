@@ -8,7 +8,7 @@
  * Keychain, whose prompt would block main. Each launch holds the app's start
  * until the fixture reads main's output (`START_GATE`).
  */
-import { spawn } from "node:child_process"
+import { execFileSync, spawn } from "node:child_process"
 import fs from "node:fs"
 import { createRequire } from "node:module"
 import path from "node:path"
@@ -503,4 +503,49 @@ export async function dragBy(page: Page, handle: Locator, dx: number): Promise<v
   await page.mouse.down()
   await page.mouse.move(x + dx, y, { steps: Math.ceil(Math.abs(dx) / (box.width / 4)) })
   await page.mouse.up()
+}
+
+/**
+ * A copy of `runbook`, a folder under testdata/, in `folder`, with each of
+ * `patches` (baseline/behaviour-changes/) applied: the runbook as the tree
+ * holds it once the rebuilt app replaces today's (baseline/behaviour-changes.ts).
+ * Returns the copy's folder, its symlinks resolved, as Electron reports
+ * it. Each patch must change files of `runbook` alone. git applies them
+ * outside any repository, reading no config of the person's: inside one,
+ * as a test's output folder is, it skips each path outside its working
+ * folder.
+ */
+export function patchedTestdata(
+  folder: string,
+  runbook: string,
+  patches: ReadonlyArray<string>,
+): string {
+  const root = path.join(import.meta.dirname, "..")
+  fs.mkdirSync(folder, { recursive: true })
+  const into = fs.realpathSync(folder)
+  const copy = path.join(into, "testdata", runbook)
+  fs.cpSync(path.join(root, "testdata", runbook), copy, { recursive: true })
+  for (const patch of patches) {
+    const file = path.join(root, "baseline", "behaviour-changes", patch)
+    execFileSync("git", ["apply", file], {
+      cwd: into,
+      env: {
+        PATH: process.env.PATH ?? "",
+        GIT_CEILING_DIRECTORIES: path.dirname(into),
+        GIT_CONFIG_GLOBAL: "/dev/null",
+        GIT_CONFIG_NOSYSTEM: "1",
+      },
+      stdio: "pipe",
+    })
+    // git skips a path it can't apply there, and still exits 0: each file the patch changes must differ.
+    const named = [...fs.readFileSync(file, "utf8").matchAll(/^diff --git a\/(\S+) /gmu)]
+    const unchanged = named
+      .map(([, name = ""]) => name)
+      .filter((name) =>
+        fs.readFileSync(path.join(into, name)).equals(fs.readFileSync(path.join(root, name))),
+      )
+    if (unchanged.length > 0)
+      throw new Error(`${patch} left ${unchanged.join(", ")} unchanged: git skipped it.`)
+  }
+  return copy
 }
