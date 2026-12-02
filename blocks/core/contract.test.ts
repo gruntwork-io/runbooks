@@ -724,6 +724,28 @@ describe("BlockStatus", () => {
     expect(decoded._tag === "Failed" && decoded.error instanceof TaskFailed).toBe(true)
   })
 
+  it("round-trips a run that failed for a block's credential, its block and kind with it, and refuses a kind it doesn't know", () => {
+    const git = { block: Schema.decodeSync(BlockId)("git"), kind: "expired" } as const
+    const status: BlockStatus = {
+      _tag: "Failed",
+      error: new TaskFailed({ message: "The sign-in at git expired.", credential: git }),
+    }
+    const wire = JSON.parse(JSON.stringify(Schema.encodeSync(BlockStatus)(status)))
+    expect(wire.error.credential).toEqual({ block: "git", kind: "expired" })
+    const decoded = Schema.decodeUnknownSync(BlockStatus)(wire)
+    const credential =
+      decoded._tag === "Failed" && decoded.error._tag === "TaskFailed"
+        ? decoded.error.credential
+        : undefined
+    expect(credential).toEqual(git)
+    expect(() =>
+      Schema.decodeUnknownSync(BlockStatus)({
+        ...wire,
+        error: { ...wire.error, credential: { block: "git", kind: "stale" } },
+      }),
+    ).toThrow(/\["credential"\]\["kind"\]/)
+  })
+
   it("rejects a done block without an outcome", () => {
     expect(() => Schema.decodeUnknownSync(BlockStatus)({ _tag: "Done" })).toThrow()
   })
