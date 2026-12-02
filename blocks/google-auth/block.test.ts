@@ -1,4 +1,8 @@
 import { describe, expect, it } from "bun:test"
+import { spawnSync } from "node:child_process"
+import * as nodeFs from "node:fs"
+import * as nodeOs from "node:os"
+import * as nodePath from "node:path"
 import { inspect } from "node:util"
 import { Effect, Layer, Option, Redacted, Schema, Stream } from "effect"
 import { BlockId, defineTask, endWithExitCode } from "@runbooks/blocks-core/contract"
@@ -345,11 +349,89 @@ describe("GoogleAuth's instruction", () => {
     expect(command({ oauthClientFile: "/Users/o'brien/My Keys/client $1.json" })).toBe(
       `gcloud auth application-default login --client-id-file '/Users/o'\\''brien/My Keys/client $1.json'`,
     )
+    // `~/` stays bare, so the shell expands it, and the rest is quoted.
     expect(command({ oauthClientFile: "~/$(touch x)/client.json" })).toBe(
-      `gcloud auth application-default login --client-id-file '~/$(touch x)/client.json'`,
+      `gcloud auth application-default login --client-id-file ~/'$(touch x)/client.json'`,
+    )
+    expect(command({ oauthClientFile: "~/Downloads/client_secret (1).json" })).toBe(
+      `gcloud auth application-default login --client-id-file ~/'Downloads/client_secret (1).json'`,
     )
     expect(command({ oauthClientFile: "  " })).toBe("gcloud auth application-default login")
   })
+
+  it("leaves out a flag whose value can't be pasted, a control or invisible character in it or too long, and says why", () => {
+    const texts = (p: Omit<GoogleAuthProps, "title">) =>
+      steps(p).flatMap((step) =>
+        step.kind === "text" ? [step.markdown] : step.kind === "code" ? [step.code] : [],
+      )
+    const why =
+      "a control or invisible character, which a terminal may run as a key when pasted or the window doesn't show."
+    expect(
+      texts({ oauthClientFile: "/x\x01touch MARKER;\x05", scopes: ["openid"] }).slice(-3),
+    ).toEqual([
+      `The command leaves out \`--client-id-file\`, as oauthClientFile's path can't be pasted: it holds U+0001, ${why}`,
+      expect.stringMatching(
+        /^This command asks Google for the scopes the block requires\. If Google shows "This app is blocked"/,
+      ),
+      "gcloud auth application-default login --scopes=openid",
+    ])
+    expect(
+      texts({ oauthClientFile: "/keys/client.json", scopes: ["openid\u202e", "email"] }).slice(-2),
+    ).toEqual([
+      `The command leaves out \`--scopes\`, as the scopes the block requires can't be pasted: it holds U+202E, ${why}`,
+      "gcloud auth application-default login --client-id-file /keys/client.json",
+    ])
+    expect(texts({ oauthClientFile: `/${"k".repeat(5000)}.json` }).slice(-2)).toEqual([
+      "The command leaves out `--client-id-file`, as oauthClientFile's path can't be pasted: it is 5006 characters long, over the 4096 a command copied by hand takes.",
+      "gcloud auth application-default login",
+    ])
+  })
+
+  // Each shell installed starts once: up to five processes, slower on a loaded machine.
+  it("passes gcloud each prop's value exactly, in every shell installed, running nothing it holds", () => {
+    const home = nodeFs.mkdtempSync(nodePath.join(nodeOs.tmpdir(), "gcloud-words-"))
+    try {
+      const bin = nodePath.join(home, ".bin")
+      nodeFs.mkdirSync(bin)
+      // A stub gcloud that prints each argument it gets, NUL-ended.
+      nodeFs.writeFileSync(nodePath.join(bin, "gcloud"), `#!/bin/sh\nprintf '%s\\0' "$@"\n`, {
+        mode: 0o755,
+      })
+      const p = {
+        scopes: ["https://x.example/a", "it's; touch scope", "$(touch dollar)"],
+        oauthClientFile: "~/Downloads/client_secret (1).json;touch file",
+      }
+      const shells = ["sh", "bash", "zsh", "dash", "ksh"].filter(
+        (shell) => spawnSync("sh", ["-c", `command -v ${shell}`]).status === 0,
+      )
+      for (const shell of shells) {
+        const proc = spawnSync(shell, ["-c", command(p) ?? ""], {
+          cwd: home,
+          encoding: "utf8",
+          stdio: ["ignore", "pipe", "pipe"],
+          env: { PATH: `${bin}:/usr/bin:/bin`, HOME: home },
+        })
+        expect({
+          shell,
+          args: proc.stdout.split("\0").slice(0, -1),
+          left: nodeFs.readdirSync(home),
+        }).toEqual({
+          shell,
+          args: [
+            "auth",
+            "application-default",
+            "login",
+            "--scopes=https://x.example/a,it's; touch scope,$(touch dollar)",
+            "--client-id-file",
+            `${home}/Downloads/client_secret (1).json;touch file`,
+          ],
+          left: [".bin"],
+        })
+      }
+    } finally {
+      nodeFs.rmSync(home, { recursive: true, force: true })
+    }
+  }, 30_000)
 
   it("keeps a filled value with line breaks on one line in its code, so the value can't end the code and become a link", () => {
     const [intro, hints] = steps({
