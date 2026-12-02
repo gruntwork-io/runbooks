@@ -155,7 +155,20 @@ const plainHttpIssues = (
   p: Written & { readonly allowPlainHttp?: boolean },
 ): ReadonlyArray<{ readonly path: ReadonlyArray<string>; readonly issue: string }> => {
   const written = writtenHost(p)
-  if (p.allowPlainHttp === true || written === undefined || startOf(p) !== "gitlab") return []
+  const pinsGitLab = written !== undefined && startOf(p) === "gitlab"
+  // allowPlainHttp allows only a GitLab instance the block pins: anywhere
+  // else it would allow nothing, which a reader of the runbook can't tell.
+  if (p.allowPlainHttp === true && !pinsGitLab)
+    return [
+      {
+        path: ["allowPlainHttp"],
+        issue:
+          pinnedProvider(p) === "github"
+            ? "it does nothing on GitHub, which is reached over https:// whatever the host says: remove it"
+            : "it allows a GitLab instance the block pins over http:// in instanceUrl or host, and the block pins none: pin one, or remove it",
+      },
+    ]
+  if (p.allowPlainHttp === true || !pinsGitLab) return []
   const normalized = normalizeHost("gitlab", written)
   // A text that is no instance, and reads no value, is the URL check's.
   const plain =
@@ -202,7 +215,7 @@ const GitAuthProps = Schema.Struct({
   allowPlainHttp: Schema.optionalKey(
     Schema.Boolean.annotate({
       description:
-        "Whether the block may sign in to a GitLab instance reached over plain `http://`, named in `instanceUrl` or `host`: the token then goes to it unencrypted. Without it, an `http://` instance is a configuration error.",
+        "Whether the block may sign in to a GitLab instance reached over plain `http://`, named in `instanceUrl` or `host`: the token then goes to it unencrypted. Without it, an `http://` instance is a configuration error, and so is `allowPlainHttp` on a block that pins no GitLab instance, such as GitHubAuth, where it would allow nothing.",
       default: false,
     }),
   ),

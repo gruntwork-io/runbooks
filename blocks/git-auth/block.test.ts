@@ -422,6 +422,34 @@ describe("GitAuth's props, as the parser reports them", () => {
     expect(String(filled)).toContain("it names http://gitlab.lab.example:8080, a GitLab instance")
   })
 
+  it("refuses allowPlainHttp on a block that pins no GitLab instance, where it would allow nothing", () => {
+    const errors = errorsIn(
+      '<GitHubAuth id="a" title="t" allowPlainHttp />',
+      '<GitHubAuth id="b" title="t" host="ghes.corp.example" allowPlainHttp={true} />',
+      '<GitLabAuth id="c" title="t" allowPlainHttp />',
+      '<GitAuth id="d" title="t" allowPlainHttp />',
+      '<GitHubAuth id="e" title="t" allowPlainHttp={false} />',
+      '<GitLabAuth id="f" title="t" instanceUrl="https://gitlab.corp.example" allowPlainHttp />',
+      '<GitAuth id="g" title="t" provider="gitlab" host="gitlab.corp.example" allowPlainHttp />',
+    )
+    const github =
+      "it does nothing on GitHub, which is reached over https:// whatever the host says: remove it"
+    const none =
+      "it allows a GitLab instance the block pins over http:// in instanceUrl or host, and the block pins none: pin one, or remove it"
+    expect(
+      errors.map(({ line, prop, message }) => [
+        line,
+        prop,
+        message.includes(github) ? "github" : message.includes(none) ? "none" : message,
+      ]),
+    ).toEqual([
+      [1, "allowPlainHttp", "github"],
+      [3, "allowPlainHttp", "github"],
+      [5, "allowPlainHttp", "none"],
+      [7, "allowPlainHttp", "none"],
+    ])
+  })
+
   it("pins an http:// GitLab instance the block allows, as written, and refuses one filled in without allowPlainHttp", () => {
     const allowed = request(
       props({ instanceUrl: "http://gitlab.corp.example/", allowPlainHttp: true }),

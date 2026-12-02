@@ -18,6 +18,8 @@ Each of these is a configuration error, which shows in the block's place.
 
 <GitLabAuth id="plain_http_allowed" title="Sign in to the lab's GitLab" instanceUrl="http://gitlab.corp.example" allowPlainHttp={true} detectCredentials={false} />
 
+<GitHubAuth id="plain_http_github" title="allowPlainHttp on GitHub, which it can't apply to" allowPlainHttp={true} />
+
 <GitHubAuth id="locked" title="A locked provider set" provider="gitlab" />
 
 <GitAuth id="two_blocks" title="Two block sources" detectCredentials={[{ block: "tokens" }, { block: "other_tokens" }]} />

@@ -55,7 +55,7 @@ Once the user picks a method, the block asks which provider, unless it is locked
 | `hideProviderSelect` | `boolean` | No | `false` | No | Whether the block is locked to `provider`: the user isn't asked which provider, and the block looks only for that provider's login. |
 | `host` | `string` | No |  | No | The host the block signs in to, which locks it to `provider`: a GitHub host, such as `github.com`, `github.example.com` (GitHub Enterprise Server) or `acme.ghe.com` (a GHE.com tenant), or with `provider="gitlab"` a GitLab host, such as `gitlab.example.com`. |
 | `instanceUrl` | `string` | No |  | No | The GitLab instance the block signs in to, such as `https://gitlab.example.com`, and so its provider, GitLab. It wins over `host`. |
-| `allowPlainHttp` | `boolean` | No | `false` | No | Whether the block may sign in to a GitLab instance reached over plain `http://`, named in `instanceUrl` or `host`: the token then goes to it unencrypted. Without it, an `http://` instance is a configuration error. |
+| `allowPlainHttp` | `boolean` | No | `false` | No | Whether the block may sign in to a GitLab instance reached over plain `http://`, named in `instanceUrl` or `host`: the token then goes to it unencrypted. Without it, an `http://` instance is a configuration error, and so is `allowPlainHttp` on a block that pins no GitLab instance, such as GitHubAuth, where it would allow nothing. |
 | `oauthClientId` | `string \| { [key: string]: string }` | No |  | No | The client ID of the GitHub OAuth app Sign in with GitHub uses: a string for the GitHub host `host` pins, or for `github.com` without one, or a map from each GitHub host to its app's ID. Without one, it uses Gruntwork's app on `github.com`, and has none on an enterprise host. |
 | `oauthScopes` | `string[]` | No | `["repo"]` | No | The scopes Sign in with GitHub asks for. A token that lacks one is still used, with a warning on its card. The default is GitHub's only. |
 | `detectCredentials` | `false \| ("env" \| "cli" \| { env: { prefix?: string } } \| { block: string })[]` | No | `["env","cli"]` | No | Where the block looks for credentials before the user signs in, in order: `"env"`, the GitHub and GitLab token variables, each for its host; `{ env: { prefix: "PROD_" } }`, the same under a prefix; `"cli"`, the tokens gh and glab hold; `{ block: "id" }`, the outputs of a block that runs, one at most. `false` looks nowhere. |
@@ -75,6 +75,7 @@ A blank text prop sets nothing, as if it weren't there.
 Each of these is a configuration error, shown at the prop:
 
 - A `host` that isn't a host of the block's provider, an `instanceUrl` that isn't a GitLab instance URL, and an `instanceUrl` with `provider="github"`.
+- A GitLab `instanceUrl` or `host` over plain `http://` without `allowPlainHttp`, and `allowPlainHttp` on a block that pins no GitLab instance, such as `<GitHubAuth>`, where it would allow nothing. See [Hosts](#hosts).
 - An `oauthClientId` map whose key isn't a GitHub host.
 - An `{ env: { prefix } }` source whose prefix isn't upper-case letters, digits and `_`, starting with a letter and ending with `_`, such as `CI_`.
 - Two `{ block }` sources, and the others in [Credential detection](#credential-detection).
