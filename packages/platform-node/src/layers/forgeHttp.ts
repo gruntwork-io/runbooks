@@ -5,7 +5,9 @@
  * `FORGE_HTTP.maxBodyBytes`, and its JSON decoded by a schema. A list reads
  * at most `FORGE_HTTP.maxPages` pages, holding at most
  * `FORGE_HTTP.maxListBytes`, in at most `FORGE_HTTP.listMillis`. A refused
- * answer's body is quoted as a failure's text is (ERROR_TEXT_BOUNDS).
+ * answer's body is quoted as a failure's text is (ERROR_TEXT_BOUNDS). A
+ * redirect is followed only within the request's own https origin, at most
+ * `FORGE_HTTP.maxRedirects` times (see fetchWithinOrigin).
  */
 import { Effect, Schema } from "effect"
 import type { VcsTransportErrorKind } from "@runbooks/core/errors"
@@ -38,6 +40,12 @@ export const FORGE_HTTP = {
    * holds that, with room.
    */
   maxListBytes: 64 * 1024 * 1024,
+  /**
+   * The most redirects one request follows, each within its own https
+   * origin. fetch's own limit is 20; a forge's API moves a renamed
+   * project or repository once.
+   */
+  maxRedirects: 5,
 } as const
 
 /** A forge error's fields: status 0 when no answer came that the app can use, `kind` for a transport failure. */
@@ -120,6 +128,59 @@ async function readBody(response: Response): Promise<{ text: string; bytes: numb
   }
 }
 
+/** A redirect `fetchWithinOrigin` does not follow, saying why. */
+class RedirectRefused extends Error {}
+
+/** The statuses whose `location` names where the answer is. */
+const REDIRECTS: ReadonlySet<number> = new Set([301, 302, 303, 307, 308])
+
+/**
+ * `fetch(url, init)`, following a redirect only to `url`'s own origin, and
+ * only when that is https, at most `FORGE_HTTP.maxRedirects` times. fetch
+ * would follow one anywhere, and Bun and Node send a header such as
+ * GitLab's PRIVATE-TOKEN on to the new origin (they drop only
+ * Authorization): a host answering 302 to http://127.0.0.1 got the token
+ * there in plaintext. A request other than GET or HEAD follows only a 307
+ * or 308, which keep its method and body; fetch resends one answered 301,
+ * 302 or 303 as a GET. A 3xx with no `location` is the answer.
+ */
+async function fetchWithinOrigin(
+  forge: string,
+  url: string,
+  init: RequestInit,
+  signal: AbortSignal,
+): Promise<Response> {
+  const { origin, protocol } = new URL(url)
+  const method = (init.method ?? "GET").toUpperCase()
+  let at = url
+  for (let followed = 0; ; followed++) {
+    const response = await fetch(at, { ...init, redirect: "manual", signal })
+    const location = response.headers.get("location")
+    if (!REDIRECTS.has(response.status) || location === null) return response
+    await response.body?.cancel()
+    const next = (() => {
+      try {
+        return new URL(location, at)
+      } catch {
+        return undefined
+      }
+    })()
+    if (next?.origin !== origin || protocol !== "https:")
+      throw new RedirectRefused(
+        `${forge} at ${origin} redirected a request ${next === undefined ? "to no URL" : `to ${next.origin}`}: Runbooks follows a redirect only within the same https:// origin, so a token goes nowhere else.`,
+      )
+    if (method !== "GET" && method !== "HEAD" && response.status !== 307 && response.status !== 308)
+      throw new RedirectRefused(
+        `${forge} at ${origin} answered a ${method} request with ${response.status}, which would resend it as a GET: Runbooks follows only a 307 or 308 for it.`,
+      )
+    if (followed === FORGE_HTTP.maxRedirects)
+      throw new RedirectRefused(
+        `${forge} at ${origin} redirected a request more than ${FORGE_HTTP.maxRedirects} times.`,
+      )
+    at = next.href
+  }
+}
+
 /** Requests to the forge named `forge`, failing with `error`. */
 export const makeForgeHttp = <E>(
   forge: string,
@@ -157,7 +218,7 @@ export const makeForgeHttp = <E>(
     send: (url, init = {}) =>
       Effect.tryPromise({
         try: async (signal) => {
-          const response = await fetch(url, { ...init, signal })
+          const response = await fetchWithinOrigin(forge, url, init, signal)
           const { text, bytes } = await readBody(response)
           return {
             status: response.status,
@@ -174,7 +235,13 @@ export const makeForgeHttp = <E>(
                 status: 0,
                 message: `${forge} answered with more than ${mebibytes(FORGE_HTTP.maxBodyBytes)} MiB.`,
               })
-            : error({ status: 0, message: transportReason(cause), kind: classifyTlsError(cause) }),
+            : cause instanceof RedirectRefused
+              ? error({ status: 0, message: cause.message })
+              : error({
+                  status: 0,
+                  message: transportReason(cause),
+                  kind: classifyTlsError(cause),
+                }),
       }).pipe(
         Effect.timeoutOrElse({
           duration: FORGE_HTTP.requestMillis,

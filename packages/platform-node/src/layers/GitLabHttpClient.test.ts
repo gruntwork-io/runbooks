@@ -7,6 +7,7 @@ import { GitLabHttpClientLive, makeGitLabHttpClient } from "./GitLabHttpClient.t
 import { GitLabClient } from "@runbooks/core/services/GitLabClient"
 import { GitLabApiError } from "@runbooks/core/errors"
 import { makeFakeFetch, makeHangingFetch, makeHeldFetch, paced } from "../test-utils/FakeFetch.ts"
+import { serveForge, trustingTestCa } from "../test-utils/TlsStandIn.ts"
 
 const originalFetch = globalThis.fetch
 
@@ -1071,5 +1072,149 @@ describe("GitLabHttpClient over a replaced origin resolver", () => {
     await Effect.runPromise(client.validateToken("glpat-x"))
 
     expect(asked[0]).toBe("https://gitlab.com")
+  })
+})
+
+// Review of #1630, finding 3: fetch followed a redirect anywhere, and Bun
+// and Node send PRIVATE-TOKEN on to the new origin, so a host answering 401
+// and then 302 to http://127.0.0.1 got the token there in plaintext.
+describe("GitLabHttpClient over a redirect, at a TLS stand-in", () => {
+  const TOKEN = "fake-gitlab-token-0001"
+  const USER = { id: 1, username: "tanuki", name: "Tanuki" }
+  const running: Array<ReturnType<typeof serveForge>> = []
+  const started = (...args: Parameters<typeof serveForge>) => {
+    const server = serveForge(...args)
+    running.push(server)
+    return server
+  }
+  afterEach(async () => {
+    await Promise.all(running.splice(0).map((server) => server.stop()))
+  })
+  const failureOf = async <A>(effect: Effect.Effect<A, GitLabApiError>) => {
+    const result = await Effect.runPromise(Effect.result(effect))
+    if (result._tag === "Success") throw new Error("the request succeeded")
+    return result.failure.message
+  }
+  const redirect = (status: number, location: string) =>
+    new Response(null, { status, headers: { location } })
+
+  it("sends the token nowhere a 401's PRIVATE-TOKEN retry is redirected: not over http, nor to another host", async () => {
+    globalThis.fetch = trustingTestCa(originalFetch)
+    const overHttp = started(() => json(USER), { tls: false })
+    const otherHost = started(() => json(USER))
+    // The leaf names localhost too: another origin, on this machine, over https.
+    const elsewhere = [overHttp.origin, `https://localhost:${new URL(otherHost.origin).port}`]
+    const forges = elsewhere.map((to) =>
+      started((request) =>
+        request.headers.get("private-token") === null
+          ? new Response("401 Unauthorized", { status: 401 })
+          : redirect(302, `${to}/api/v4/user`),
+      ),
+    )
+    const messages = []
+    for (const forge of forges)
+      messages.push(await failureOf(makeGitLabHttpClient().validateToken(TOKEN, forge.origin)))
+
+    expect(messages).toEqual(
+      forges.map(
+        (forge, i) =>
+          `GitLab at ${forge.origin} redirected a request to ${elsewhere[i]}: Runbooks follows a redirect only within the same https:// origin, so a token goes nowhere else.`,
+      ),
+    )
+    for (const forge of forges)
+      expect(
+        forge.got.map(({ authorization, privateToken }) => [authorization, privateToken]),
+      ).toEqual([
+        [`Bearer ${TOKEN}`, null],
+        [null, TOKEN],
+      ])
+    expect([overHttp.got, otherHost.got]).toEqual([[], []])
+  })
+
+  it("follows a redirect within its own https origin, the token with it, at most FORGE_HTTP.maxRedirects times", async () => {
+    globalThis.fetch = trustingTestCa(originalFetch)
+    const moved = started((request) =>
+      new URL(request.url).pathname === "/api/v4/user"
+        ? redirect(301, "/api/v4/moved/user")
+        : json(USER),
+    )
+    const looping = started((request) => redirect(302, `${new URL(request.url).pathname}?again`))
+
+    const valid = await Effect.runPromise(makeGitLabHttpClient().validateToken(TOKEN, moved.origin))
+    const message = await failureOf(makeGitLabHttpClient().validateToken(TOKEN, looping.origin))
+
+    expect(valid.user.login).toBe("tanuki")
+    expect(moved.got.slice(0, 2).map(({ path, authorization }) => [path, authorization])).toEqual([
+      ["/api/v4/user", `Bearer ${TOKEN}`],
+      ["/api/v4/moved/user", `Bearer ${TOKEN}`],
+    ])
+    expect(message).toBe(
+      `GitLab at ${looping.origin} redirected a request more than ${FORGE_HTTP.maxRedirects} times.`,
+    )
+    expect(looping.got).toHaveLength(FORGE_HTTP.maxRedirects + 1)
+  })
+
+  it("follows no redirect from an http:// instance, even within it, and takes a 3xx with no location as the answer", async () => {
+    globalThis.fetch = trustingTestCa(originalFetch)
+    const overHttp = started(
+      (request) =>
+        new URL(request.url).pathname === "/api/v4/user"
+          ? redirect(301, "/api/v4/moved/user")
+          : json(USER),
+      { tls: false },
+    )
+    const nowhere = started(() => new Response(null, { status: 302 }))
+
+    const messages = [
+      await failureOf(makeGitLabHttpClient().validateToken(TOKEN, overHttp.origin)),
+      await failureOf(makeGitLabHttpClient().validateToken(TOKEN, nowhere.origin)),
+    ]
+
+    expect(messages).toEqual([
+      `GitLab at ${overHttp.origin} redirected a request to ${overHttp.origin}: Runbooks follows a redirect only within the same https:// origin, so a token goes nowhere else.`,
+      "302 Found",
+    ])
+    expect(overHttp.got.map(({ path }) => path)).toEqual(["/api/v4/user"])
+    expect(nowhere.got.map(({ path }) => path)).toEqual(["/api/v4/user"])
+  })
+
+  it("follows a POST's 307 with its body, and no 302, which fetch would resend as a GET", async () => {
+    globalThis.fetch = trustingTestCa(originalFetch)
+    const params = {
+      owner: "group",
+      repo: "infra",
+      title: "T",
+      baseBranch: "main",
+      headBranch: "feat",
+    }
+    const forge = (status: number) =>
+      started((request) =>
+        new URL(request.url).pathname.startsWith("/moved/")
+          ? json({
+              web_url: "https://gitlab.example.com/group/infra/-/merge_requests/42",
+              iid: 42,
+              source_branch: "feat",
+            })
+          : redirect(status, `/moved${new URL(request.url).pathname}`),
+      )
+    const [kept, refused] = [forge(307), forge(302)]
+
+    const opened = await Effect.runPromise(
+      makeGitLabHttpClient().createPullRequest(TOKEN, params, kept.origin),
+    )
+    const message = await failureOf(
+      makeGitLabHttpClient().createPullRequest(TOKEN, params, refused.origin),
+    )
+
+    expect(opened.number).toBe(42)
+    const sent = JSON.stringify({ source_branch: "feat", target_branch: "main", title: "T" })
+    expect(kept.got.map(({ method, path, body }) => [method, path, body])).toEqual([
+      ["POST", "/api/v4/projects/group%2Finfra/merge_requests", sent],
+      ["POST", "/moved/api/v4/projects/group%2Finfra/merge_requests", sent],
+    ])
+    expect(message).toBe(
+      `GitLab at ${refused.origin} answered a POST request with 302, which would resend it as a GET: Runbooks follows only a 307 or 308 for it.`,
+    )
+    expect(refused.got.map(({ method }) => method)).toEqual(["POST"])
   })
 })
