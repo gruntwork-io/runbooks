@@ -24,6 +24,14 @@
  * decoy tokens in the environment, and the run that names the block gets
  * that token and host.
  *
+ * glab's login runs outside dev mode too, on this suite's glab runbook
+ * (e2e/runbooks/glab), with stand-ins first on PATH: glab, logged into a
+ * self-hosted GitLab, GitLab's stand-in, and gh, logged in nowhere. glab
+ * is asked for its token at gitlab.com, then at the host its
+ * configuration lists, which takes it; the block says it found the login
+ * in glab's source, and signing in another way lists that host after
+ * gitlab.com.
+ *
  * Runs against the build in app-out/: `just app-build` builds it first.
  */
 import fs from "node:fs"
@@ -68,6 +76,57 @@ const blockOf = (page: Page, id: string) => page.locator(`#runbook-block-${id}`)
 /** The card of who the block with id `id` signed in as: each term, then its value. */
 const cardOf = (page: Page, id: string) =>
   blockOf(page, id).getByLabel("Signed in as").locator("dt, dd")
+
+/** This suite's runbook whose block looks only for glab's login (e2e/runbooks/glab). */
+const GLAB_RUNBOOK = path.join(import.meta.dirname, "runbooks", "glab")
+
+/** The token glab holds for the self-hosted GitLab, which nothing else holds. */
+const GLAB_TOKEN = "fake-glab-token-0001"
+
+/** GitLab's API, on 127.0.0.1 with the test CA's certificate: any token is tanuki's. */
+const gitlabStandIn = () =>
+  forgeStandIn(({ method, url }) =>
+    method === "GET" && url === "/api/v4/user"
+      ? [200, { id: 1, username: "tanuki", name: "Tanuki E2E" }]
+      : [404, { message: "404 Not Found" }],
+  )
+
+/**
+ * Stand-ins for the CLIs, in `folder`: glab, logged into `host` alone,
+ * whose `glab config get token --host <host>` prints GLAB_TOKEN, and whose
+ * configuration lists gitlab.com, then `host`; and gh, logged in nowhere.
+ * glab notes each command it is given, which `asked` reads. `env` puts
+ * them first on PATH, which a launch from a terminal keeps.
+ */
+function cliStandIns(folder: string, host: string) {
+  const bin = path.join(folder, "bin")
+  const glabConfig = path.join(folder, "glab-cli")
+  const ghConfig = path.join(folder, "gh")
+  for (const each of [bin, glabConfig, ghConfig]) fs.mkdirSync(each, { recursive: true })
+  fs.writeFileSync(
+    path.join(bin, "glab"),
+    `#!/bin/sh\nprintf '%s\\n' "$*" >> "$(dirname "$0")/../glab-asked"\nif [ "$*" = "config get token --host ${host}" ]; then echo ${GLAB_TOKEN}; fi\n`,
+    { mode: 0o755 },
+  )
+  fs.writeFileSync(path.join(bin, "gh"), "#!/bin/sh\necho 'no oauth token found' >&2\nexit 1\n", {
+    mode: 0o755,
+  })
+  fs.writeFileSync(
+    path.join(glabConfig, "config.yml"),
+    `hosts:\n  gitlab.com:\n    user: someone\n  ${host}:\n    user: tanuki\n`,
+  )
+  return {
+    env: {
+      PATH: `${bin}${path.delimiter}${process.env.PATH ?? ""}`,
+      GLAB_CONFIG_DIR: glabConfig,
+      GH_CONFIG_DIR: ghConfig,
+      // A launch from a terminal: the login shell's PATH isn't read over this one.
+      TERM_PROGRAM: "runbooks-e2e",
+    },
+    asked: () =>
+      fs.readFileSync(path.join(folder, "glab-asked"), "utf8").split("\n").filter(Boolean),
+  }
+}
 
 test.describe("GitAuth in the window", () => {
   test("detect: tokens in the environment sign in the blocks that pin their provider, a block source is waited for, and each run gets its own block's token, which is in no message, page, output or file", async ({
@@ -334,6 +393,64 @@ test.describe("GitAuth in the window", () => {
       // Nor did the host get another request, or any token of the environment's, by the end.
       expect(forge.received).toEqual(checked)
       expect(secretsIn(JSON.stringify(forge.received), Object.values(DECOYS))).toEqual([])
+    } finally {
+      await forge.close()
+    }
+  })
+
+  test("glab: a self-hosted GitLab glab is logged into is found, with where it was found, and signing in another way lists glab's hosts after gitlab.com", async ({
+    launch,
+  }, testInfo) => {
+    // Not dev mode: glab runs, and its token is checked at GitLab's stand-in, which the app trusts.
+    const forge = await gitlabStandIn()
+    try {
+      const cli = cliStandIns(testInfo.outputPath("cli"), forge.host)
+      const { page } = await launch({
+        args: [GLAB_RUNBOOK],
+        env: { ...cli.env, NODE_EXTRA_CA_CERTS: forge.ca },
+      })
+      await expectCleanRunbook(page)
+      await trust(page)
+
+      // glab is asked at gitlab.com, then at the host its configuration lists, which takes its token.
+      const gitlab = blockOf(page, "gitlab")
+      await expect(gitlab.getByText("Found a login in the cli source. Use it?")).toBeVisible()
+      await expect(cardOf(page, "gitlab")).toHaveText([
+        "signed in as",
+        "tanuki",
+        "provider",
+        "GitLab (gitlab)",
+        "host",
+        `${forge.host} (${forge.web})`,
+      ])
+      expect(cli.asked()).toEqual([
+        "config get token --host gitlab.com",
+        `config get token --host ${forge.host}`,
+      ])
+
+      // Signing in another way, with a token typed for GitLab: glab's host is listed after gitlab.com.
+      await gitlab.getByRole("button", { name: "Sign in another way" }).click()
+      await gitlab.getByRole("tab", { name: "Personal Access Token" }).click()
+      await gitlab.getByRole("textbox", { name: /^Personal Access Token/ }).fill(TYPED)
+      await gitlab.getByRole("button", { name: "Sign in" }).click()
+      await gitlab
+        .getByRole("group", { name: "Choose the Provider" })
+        .getByRole("button", { name: "GitLab (gitlab)" })
+        .click()
+      const hosts = gitlab.getByRole("group", { name: "Choose the Host" })
+      await expect(hosts.getByRole("button")).toHaveText([
+        "gitlab.com (https://gitlab.com)",
+        `${forge.host} (${forge.web})`,
+        "Other instance…",
+      ])
+      await hosts.getByRole("button", { name: `${forge.host} (${forge.web})` }).click()
+      await expect(gitlab.getByText("Signed in.")).toBeVisible()
+      // The host checked glab's token, then the one typed, and no other.
+      const checks = forge.received.filter(({ url }) => url === "/api/v4/user")
+      expect(checks.map(({ authorization }) => authorization)).toEqual([
+        `Bearer ${GLAB_TOKEN}`,
+        `Bearer ${TYPED}`,
+      ])
     } finally {
       await forge.close()
     }

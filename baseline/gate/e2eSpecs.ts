@@ -883,13 +883,22 @@ export const E2E_COUNTERPARTS: { readonly [Spec in OldSpec]: Counterpart } = {
         test: "trusts Node's own roots and the OS trust store from start, and finds certificates in the store where this machine's Node does",
         asserts: "expect(main.untrusted).toEqual({ system: 0, bundled: 0 })",
       },
+      {
+        file: "e2e/git-auth.spec.ts",
+        test: "glab: a self-hosted GitLab glab is logged into is found, with where it was found, and signing in another way lists glab's hosts after gitlab.com",
+        asserts:
+          'await expect(gitlab.getByText("Found a login in the cli source. Use it?")).toBeVisible()',
+      },
+      {
+        file: "e2e/git-auth.spec.ts",
+        test: "glab: a self-hosted GitLab glab is logged into is found, with where it was found, and signing in another way lists glab's hosts after gitlab.com",
+        asserts:
+          'await expect(hosts.getByRole("button")).toHaveText([\n"gitlab.com (https://gitlab.com)",\n`${forge.host} (${forge.web})`,\n"Other instance…",\n])',
+      },
     ],
     uncovered: [
       { what: "gh's signed-out and install hints (:331, :367)", row: ROWS.authHelp },
       { what: "Check again detecting again (:331)", row: ROWS.checkAgain },
-      {
-        left: 'a self-hosted GitLab "Detected from glab CLI" and glab\'s hosts in the host list: git-auth.spec.ts runs no gh or glab that holds a login: dev mode runs neither, and its other instance test gives them empty configuration folders',
-      },
       { what: "the ca_cert harvest (:192)", change: "caCertHarvest" },
       { what: "the glab probe's degraded auth (:294)", change: "degradedSignIn" },
       { left: "GitLab's TLS card, and Retry with an injected CA (:246)" },
