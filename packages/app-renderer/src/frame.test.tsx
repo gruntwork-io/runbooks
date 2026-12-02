@@ -9,6 +9,7 @@ import {
   BlockView,
   DocumentBlock,
   DocumentView,
+  NextRunVersion,
   PreviewView,
   SessionId,
   Settings,
@@ -2208,6 +2209,17 @@ describe("the window asking the engine for a block", () => {
       expect(asked).toEqual([])
       expect(said).toBeDefined()
     }
+  })
+
+  it("sends a run's version of the next run the frame drew, which the engine runs only while it is the block's", async () => {
+    const version = Schema.decodeSync(NextRunVersion)("0123456789abcdef0123456789abcdef")
+    const { asked } = await asking(
+      { _tag: "Started", run: "r-1" },
+      { _tag: "RunBlock", nextRunVersion: version },
+    )
+    expect(asked).toEqual([
+      { tag: "RunBlock", payload: { session: SESSION, block: "setup", nextRunVersion: version } },
+    ])
   })
 
   it.each([

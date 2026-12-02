@@ -17,7 +17,7 @@ afterAll(uninstall)
 const { FollowingContext } = await import("./following.ts")
 const { Markdown } = await import("./markdown.tsx")
 const { ScriptText } = await import("./scriptText.tsx")
-const { cleanup, render, screen } = await import("@testing-library/react")
+const { act: inReact, cleanup, render, screen, within } = await import("@testing-library/react")
 const { userEvent } = await import("@testing-library/user-event")
 afterEach(cleanup)
 
@@ -83,8 +83,8 @@ const output = (block: string, key: string) => ({ _tag: "Output", block, key })
 const following = (
   views: ReadonlyArray<BlockView>,
   shown: ReadonlyArray<ShownView>,
-  rest: Partial<Following> = {},
-): Following => {
+  rest: Partial<Omit<Following, "live">> = {},
+): Following & { readonly live: ReturnType<typeof makeLiveStore> } => {
   const live = makeLiveStore()
   live.set({
     blocks: new Map(views.map((one) => [one.block, one])),
@@ -257,7 +257,7 @@ describe("a task's next run, in its frame", () => {
       // A field the status names no form for: no link.
       ["ZONE", "Zone waits for a value"],
     ])
-    const env = within(frameOf("deploy").querySelector(".next-run-vars"))
+    const env = linksIn(frameOf("deploy").querySelector(".next-run-vars"))
     expect(env.map((link) => [link.textContent, link.getAttribute("href")])).toEqual([
       ["build", "#runbook-block-build"],
       ["config", "#runbook-block-config"],
@@ -371,7 +371,7 @@ describe("a task's next run, in its frame", () => {
 })
 
 /** The links in `element`. */
-const within = (element: Element | null): ReadonlyArray<Element> =>
+const linksIn = (element: Element | null): ReadonlyArray<Element> =>
   Array.from(element?.querySelectorAll("a") ?? [])
 
 describe("the invisible characters in a next run's script", () => {
@@ -474,5 +474,138 @@ describe("the invisible characters in a next run's script", () => {
     expect(code.textContent).toBe("echo U+202Ehi\n")
     // The head says the language and the lines; the open view doesn't again.
     expect(frameOf("x").querySelectorAll(".source-view-facts")).toHaveLength(1)
+  })
+})
+
+describe("a Run of the next run its frame drew", () => {
+  const OTHER = "fedcba9876543210fedcba9876543210"
+  const named = (value: string, version = VERSION) =>
+    Schema.decodeUnknownSync(ShownView)({
+      index: 0,
+      nextRun: {
+        version,
+        document: DOCUMENT,
+        scripts: [inline(1)],
+        env: [{ name: "NAME", parts: [reference(input("Name"), { _tag: "Shown", value })] }],
+      },
+    })
+
+  it("sends the version of the next run each frame draws with a run only, and none for a block that draws none or a form's Submit", async () => {
+    const user = userEvent.setup()
+    const asked: unknown[] = []
+    drawn(
+      following(
+        [
+          view("greet", READY, { actions: ["run", "reset"] }),
+          view("later", READY, { actions: ["run"] }),
+          view("plain", READY, { actions: ["run"] }),
+          view("who", READY, { class: "form", actions: ["run"] }),
+        ],
+        [
+          shownAt(0, { scripts: [inline(1)] }),
+          Schema.decodeUnknownSync(ShownView)({
+            index: 1,
+            nextRun: { version: OTHER, document: DOCUMENT, scripts: [inline(1)], env: [] },
+          }),
+        ],
+        {
+          act: (block, request) =>
+            Effect.sync(() => {
+              asked.push([block, request])
+              return undefined
+            }),
+        },
+      ),
+      GREET,
+      placed({ id: "later", props: { command: "echo later" } }),
+      placed({ id: "plain" }),
+      placed({ id: "who", class: "form" }),
+    )
+    await user.click(within(frameOf("greet")).getByRole("button", { name: "Run" }))
+    await user.click(within(frameOf("greet")).getByRole("button", { name: "Reset" }))
+    await user.click(within(frameOf("later")).getByRole("button", { name: "Run" }))
+    await user.click(within(frameOf("plain")).getByRole("button", { name: "Run" }))
+    await user.click(within(frameOf("who")).getByRole("button", { name: "Submit" }))
+    expect(asked).toEqual([
+      ["greet", { _tag: "RunBlock", nextRunVersion: VERSION }],
+      ["greet", { _tag: "ResetBlock" }],
+      ["later", { _tag: "RunBlock", nextRunVersion: OTHER }],
+      ["plain", { _tag: "RunBlock" }],
+      ["who", { _tag: "RunBlock" }],
+    ])
+  })
+
+  it("sends the version of the next run the frame drew with each answer to a folder already there that runs", async () => {
+    const user = userEvent.setup()
+    for (const [name, choice] of [
+      ["Delete & Run", "delete"],
+      ["Use existing", "use"],
+    ] as const) {
+      const asked: unknown[] = []
+      drawn(
+        following(
+          [
+            view(
+              "greet",
+              { _tag: "Done", outcome: "success" },
+              {
+                actions: ["run", "cancel", "reset"],
+                existingFolder: { path: "/work/s/infra", origin: "person" },
+              },
+            ),
+          ],
+          [shownAt(0, { scripts: [inline(1)] })],
+          {
+            act: (block, request) =>
+              Effect.sync(() => {
+                asked.push([block, request])
+                return undefined
+              }),
+          },
+        ),
+        GREET,
+      )
+      await user.click(within(frameOf("greet")).getByRole("button", { name }))
+      cleanup()
+      expect(asked).toEqual([
+        [
+          "greet",
+          {
+            _tag: "RunBlock",
+            existingFolder: { choice, path: "/work/s/infra" },
+            nextRunVersion: VERSION,
+          },
+        ],
+      ])
+    }
+  })
+
+  it("says a run the engine refused for a changed next run, draws the new one, and a Run then sends its version", async () => {
+    const user = userEvent.setup()
+    const asked: unknown[] = []
+    const refused =
+      "It didn't run: its script or a value it reads changed since it was shown. Check them, then run it again."
+    const with_ = following([view("greet", READY, { actions: ["run"] })], [named("Ada")], {
+      act: (_, request) =>
+        Effect.sync(() => {
+          asked.push(request)
+          return asked.length === 1 ? refused : undefined
+        }),
+    })
+    drawn(with_, GREET)
+    await user.click(screen.getByRole("button", { name: "Run" }))
+    expect(frameOf("greet").querySelector(".block-said")?.textContent).toBe(refused)
+    // The engine renewed it as it refused: the window gets the new next run.
+    inReact(() =>
+      with_.live.set({ ...with_.live.get(), shown: new Map([[0, named("Bob", OTHER)]]) }),
+    )
+    expect(variablesIn("greet")).toEqual([["NAME", "Bob"]])
+    expect(frameOf("greet").querySelector(".block-said")?.textContent).toBe(refused)
+    await user.click(screen.getByRole("button", { name: "Run" }))
+    expect(asked).toEqual([
+      { _tag: "RunBlock", nextRunVersion: VERSION },
+      { _tag: "RunBlock", nextRunVersion: OTHER },
+    ])
+    expect(frameOf("greet").querySelector(".block-said")).toBeNull()
   })
 })

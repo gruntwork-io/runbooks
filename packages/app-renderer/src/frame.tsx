@@ -41,7 +41,10 @@
  *   (`BlockView.fields`, `BlockView.folders`), and a task's what its
  *   latest run found (`BlockView.findings`). A task that runs a script
  *   draws its next run (`ShownView.nextRun`) above its actions: its `env`
- *   filled, and its scripts (`nextRun.tsx`). A task's default
+ *   filled, and its scripts (`nextRun.tsx`). Its run sends the version of
+ *   the next run drawn when the person clicked (`RunBlock.nextRunVersion`),
+ *   which the engine refuses once the block's next run is another, and
+ *   the frame says so and draws the new one. A task's default
  *   offers the actions the engine says it takes now (`BlockView.actions`),
  *   a run as Run or its block's own word for one, and once a run has
  *   ended its word for another, as "Check again" (`BlockView.labels`),
@@ -352,11 +355,20 @@ export function BlockFrame({
   const instructed = instructionMode && instructedIn(block.class)
   const hidden = useHidden(runbook)
   const [said, setSaid] = useState<string>()
+  // The next run the frame draws above Run, which instruction mode doesn't.
+  const drawn = instructed ? undefined : shown?.nextRun
+  // A run of what the person read: the engine refuses it once the block's next run is another (`NextRunChanged`).
+  const read = (request: ViewRequest): ViewRequest =>
+    request._tag === "RunBlock" && drawn !== undefined
+      ? { ...request, nextRunVersion: drawn.version }
+      : request
   // Ends once the engine answered, and the frame says what it answered.
   const ask = (request: ViewRequest): Effect.Effect<void> =>
     block.id === undefined || (instructionMode && !takenInInstructionMode(request))
       ? Effect.void
-      : Effect.flatMap(following.act(block.id, request), (line) => Effect.sync(() => setSaid(line)))
+      : Effect.flatMap(following.act(block.id, read(request)), (line) =>
+          Effect.sync(() => setSaid(line)),
+        )
   const act = (request: ViewRequest) => {
     Effect.runFork(ask(request))
   }
@@ -365,7 +377,9 @@ export function BlockFrame({
   const tell = (request: ViewRequest): Effect.Effect<string | undefined> =>
     block.id === undefined
       ? Effect.succeed(undefined)
-      : Effect.tap(following.act(block.id, request), (line) => Effect.sync(() => setSaid(line)))
+      : Effect.tap(following.act(block.id, read(request)), (line) =>
+          Effect.sync(() => setSaid(line)),
+        )
   // As `ask`, for a view that shows what the engine answered itself, so the frame says nothing of it.
   // Only Body's views take it, which instruction mode never draws.
   const answer = (request: ViewRequest): Effect.Effect<string | undefined> =>
@@ -405,8 +419,8 @@ export function BlockFrame({
     )
   // A task's next run, drawn from the document's props: `filled` keeps only the props a view shows.
   const nextRun =
-    written._tag === "Configured" && shown?.nextRun !== undefined ? (
-      <NextRunView block={written} nextRun={shown.nextRun} status={status} onPage={onPage} />
+    written._tag === "Configured" && drawn !== undefined ? (
+      <NextRunView block={written} nextRun={drawn} status={status} onPage={onPage} />
     ) : null
   const nested = block._tag === "Configured" && block.nestedIn !== undefined
   // The auth view says a credential block's state in its own words.

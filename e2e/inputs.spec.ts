@@ -11,7 +11,7 @@
  */
 import path from "node:path"
 import type { Locator, Page } from "@playwright/test"
-import { expect, expectCleanRunbook, test, trust } from "./fixtures.ts"
+import { expect, expectCleanRunbook, renewing, test, trust } from "./fixtures.ts"
 
 const testdata = (name: string) =>
   path.join(import.meta.dirname, "..", "blocks", "inputs", "testdata", name)
@@ -179,7 +179,8 @@ test.describe("Inputs in the window", () => {
     const region = settings.getByRole("textbox", { name: "Region" })
     await trust(page)
 
-    await region.fill("ap-south-1")
+    // The typed value renews show's next run, though it still reads eu-west-1.
+    await renewing(show, () => region.fill("ap-south-1"))
     await run(show)
     await expectOutputs(show, { where: "production@eu-west-1" })
 
@@ -190,6 +191,9 @@ test.describe("Inputs in the window", () => {
     await expectOutputs(show, { where: "production@ap-south-1" })
 
     await region.fill("us-west-2")
+    await expect(show.getByRole("region", { name: "Environment variables" })).toContainText(
+      "us-west-2",
+    )
     await run(show)
     await expectOutputs(show, { where: "production@us-west-2" })
   })

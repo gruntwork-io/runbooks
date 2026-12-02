@@ -23,6 +23,9 @@
  *   the text around it (Trojan Source) can't. Past the engine's list, the
  *   rest are counted only.
  *
+ * The frame holds the next run's version in `data-next-run`: what a Run
+ * sends, which the e2e tests wait on to change when nothing else drawn does.
+ *
  * The script's text is the document's, which the version covers: an inline
  * one is its prop as written (`DocumentBlock.props`), a file's what the
  * session read (`GetScriptFiles`). A `{{ }}` in it is text.
@@ -58,7 +61,7 @@ export function NextRunView({
   readonly onPage: ReadonlySet<string>
 }) {
   return (
-    <div className="next-run">
+    <div className="next-run" data-next-run={nextRun.version}>
       {nextRun.env.length === 0 ? null : (
         <Environment env={nextRun.env} status={status} onPage={onPage} />
       )}

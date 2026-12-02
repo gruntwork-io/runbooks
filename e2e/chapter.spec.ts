@@ -88,6 +88,8 @@ test.describe("Chapter in the window", () => {
     // web/e2e/chapters.spec.ts: the table of contents counts each chapter's
     // steps, the Verify chapter's Finish among them.
     await frameOf(page, "app").getByRole("button", { name: "Submit" }).click()
+    // The Submit renews prepare's next run: a Run of the one drawn before it is refused.
+    await expect(frameOf(page, "app")).toHaveAttribute("data-status", "Done")
     await run(page, "prepare")
     await expect(frameOf(page, "prepare").getByRole("img", { name: "Step: done" })).toBeVisible()
     await expect(await contents(page)).toHaveText([

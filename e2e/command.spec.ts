@@ -86,6 +86,8 @@ test.describe("Command in the window", () => {
     await who.getByRole("textbox", { name: "Name" }).fill("Ada")
     await who.getByRole("textbox", { name: "Token" }).fill("tok-FAKE-e2e-77")
     await who.getByRole("button", { name: "Submit", exact: true }).click()
+    // The Submit renews greet's next run: a Run of the one drawn before it is refused.
+    await expect(who).toHaveAttribute("data-status", "Done")
 
     await greet.getByRole("button", { name: "Run" }).click()
     await expect(greet).toHaveAttribute("data-status", "Done")

@@ -410,6 +410,8 @@ test.describe("Saved sessions", () => {
 
       await greetingField(first.page).fill("bonjour")
       await blockOf(first.page, "config").getByRole("button", { name: "Submit" }).click()
+      // The Submit renews greet's next run: a Run of the one drawn before it is refused.
+      await expect(blockOf(first.page, "config").locator(".block-status")).toHaveText("Done")
       const greet = await run(first.page, "greet")
       await expect(greet.getByLabel("Log")).toContainText("bonjour from greet")
     } finally {

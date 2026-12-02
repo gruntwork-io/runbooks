@@ -33,11 +33,18 @@ const run = async (page: Page, id: string, button = "Run", ends = "Done") => {
   await expect(block.locator(".block-status")).toHaveText(ends)
 }
 
-/** Picks `provider` in the form and runs the command that outputs it. */
+/**
+ * Picks `provider` in the form and runs the command that outputs it, once
+ * it draws the next run they renewed: the first Submit's, then the pick's.
+ */
 const pick = async (page: Page, provider: string) => {
   const form = frameOf(page, "provider")
   await form.getByRole("combobox", { name: "Provider" }).selectOption(provider)
   await form.getByRole("button", { name: "Submit", exact: true }).click()
+  await expect(form).toHaveAttribute("data-status", "Done")
+  await expect(
+    frameOf(page, "pick_provider").getByRole("region", { name: "Environment variables" }),
+  ).toContainText(provider)
   await run(page, "pick_provider")
 }
 
