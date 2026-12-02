@@ -19,6 +19,7 @@ import { testSessionStore } from "../test-utils/TestSessionStore.ts"
 import { testSettingsStore } from "../test-utils/TestSettingsFile.ts"
 import { TOY_REGISTRY } from "../test-utils/toyRegistry.ts"
 import { Engine } from "./engine.ts"
+import { SettingsStore } from "./settings.ts"
 import {
   Caller,
   type EventEnvelope,
@@ -80,7 +81,7 @@ const withRenderer = <A, E>(
   program: (tools: {
     readonly calls: ReadonlyArray<Call>
     readonly open: Effect.Effect<void>
-  }) => Effect.Effect<A, E, Engine | Caller>,
+  }) => Effect.Effect<A, E, Engine | Caller | SettingsStore>,
   {
     answer = UPPER_NAME,
     runbook = FORM,
@@ -1102,6 +1103,102 @@ describe("a call's wait for renders", () => {
       { answer: slowUntil(release), runbook: [SHARED, OTHER_FORM].join("\n\n") },
     )
     expect(seen).toEqual({ person: true, runWaits: true })
+  }, 20_000)
+
+  /** An agent's run of say_config, waiting for config to render an agent's late value while the person makes `change`. */
+  const agentRunAcross = (change: SettingsChange) => {
+    const release = Latch.makeUnsafe(false)
+    return withRenderer(
+      ({ calls, open: let_ }) =>
+        Effect.gen(function* () {
+          const engine = yield* Engine
+          const settings = yield* SettingsStore
+          const session = yield* open
+          const opened = yield* engine.getSession({ session })
+          yield* engine.trustSession({ session, hash: opened.trust.hash })
+          yield* let_
+          yield* configRendered(session)
+          yield* engine.runBlock({ session, block: CONFIG })
+          const agent = yield* Effect.forkChild(
+            asAgent(
+              // Every value of the form it reads entered, so reviewed: its run asks no review first.
+              engine.setValues({
+                session,
+                block: CONFIG,
+                values: { Name: "web", Agent: ["{{ late 0 }}"], Person: "p" },
+              }),
+            ),
+          )
+          yield* until(() => calls.some(({ template }) => template === "{{ late 0 }}"))
+          const run = yield* Effect.forkChild(
+            asAgent(engine.runBlock({ session, block: Schema.decodeSync(BlockId)("say_config") })),
+          )
+          yield* Effect.sleep("100 millis")
+          const waited = run.pollUnsafe() === undefined
+          yield* settings.change(change)
+          yield* release.open
+          const ran = yield* Effect.result(Fiber.join(run))
+          yield* Fiber.join(agent)
+          yield* engine.closeSession({ session })
+          return { waited, ran }
+        }),
+      {
+        answer: slowUntil(release),
+        runbook: [SHARED, OTHER_FORM].join("\n\n"),
+        settings: { agentAccess: true, confirmAgentRuns: false },
+      },
+    )
+  }
+
+  it("of a run reads agent access again once it ends: turned off during it, an agent's run is refused", async () => {
+    expect(await agentRunAcross({ agentAccess: false })).toMatchObject({
+      waited: true,
+      ran: { _tag: "Failure", failure: { _tag: "Forbidden", reason: "agentAccessOff" } },
+    })
+  }, 20_000)
+
+  it("of a run reads confirmAgentRuns again once it ends: turned on during it, an agent's run asks for approval", async () => {
+    expect(await agentRunAcross({ confirmAgentRuns: true })).toMatchObject({
+      waited: true,
+      ran: { _tag: "Success", success: { _tag: "AwaitingApproval" } },
+    })
+  }, 20_000)
+
+  it("of a run that the session closes during is UnknownSession, and starts nothing", async () => {
+    const release = Latch.makeUnsafe(false)
+    const seen = await withRenderer(
+      ({ calls, open: let_ }) =>
+        Effect.gen(function* () {
+          const engine = yield* Engine
+          const session = yield* open
+          const opened = yield* engine.getSession({ session })
+          yield* engine.trustSession({ session, hash: opened.trust.hash })
+          yield* let_
+          yield* configRendered(session)
+          yield* engine.runBlock({ session, block: CONFIG })
+          const agent = yield* Effect.forkChild(
+            asAgent(
+              engine.setValues({ session, block: CONFIG, values: { Agent: ["{{ late 0 }}"] } }),
+            ),
+          )
+          yield* until(() => calls.some(({ template }) => template === "{{ late 0 }}"))
+          const run = yield* Effect.forkChild(
+            engine.runBlock({ session, block: Schema.decodeSync(BlockId)("say_config") }),
+          )
+          yield* Effect.sleep("100 millis")
+          const waited = run.pollUnsafe() === undefined
+          yield* engine.closeSession({ session })
+          yield* release.open
+          const ran = yield* Effect.result(Fiber.join(run))
+          yield* Effect.result(Fiber.join(agent))
+          return { waited, ran }
+        }),
+      { answer: slowUntil(release), runbook: [SHARED, OTHER_FORM].join("\n\n") },
+    )
+    expect(seen).toMatchObject({
+      waited: true,
+      ran: { _tag: "Failure", failure: { _tag: "UnknownSession" } },
+    })
   }, 20_000)
 
   it("of a run comes after what refuses an agent whatever the session holds: agent access off, and a Delete & Clone", async () => {
