@@ -50,6 +50,7 @@ export function recordFileSystem(inner: FileSystemShape, calls: ServiceCall[]): 
     appendFile: (...args) => effect("appendFile", args, () => inner.appendFile(...args)),
     mkdir: (...args) => effect("mkdir", args, () => inner.mkdir(...args)),
     rm: (...args) => effect("rm", args, () => inner.rm(...args)),
+    rename: (...args) => effect("rename", args, () => inner.rename(...args)),
     copyFile: (...args) => effect("copyFile", args, () => inner.copyFile(...args)),
     mkdtemp: (...args) => effect("mkdtemp", args, () => inner.mkdtemp(...args)),
     realpath: (...args) => effect("realpath", args, () => inner.realpath(...args)),

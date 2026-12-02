@@ -609,13 +609,6 @@ export function pathText(keys: ReadonlyArray<PropertyKey>): string {
     .join("")
 }
 
-/**
- * Each issue as `file:line:column: path: message`. Where a value could be
- * one of several shapes, each shape it fails is an issue. A key one shape
- * lacks is not reported when another shape has it and found a problem
- * inside it: `fuzz` is not a key of a map value, but it is the fuzz
- * configuration's.
- */
 /** The value written at `keys` in `root`, when it is a scalar: what a choice's issue names. */
 function writtenAt(root: Node | null, keys: ReadonlyArray<PropertyKey>): unknown {
   let node: unknown = root
@@ -628,6 +621,13 @@ function writtenAt(root: Node | null, keys: ReadonlyArray<PropertyKey>): unknown
   return isScalar(node) ? node.value : undefined
 }
 
+/**
+ * Each issue as `file:line:column: path: message`. Where a value could be
+ * one of several shapes, each shape it fails is an issue. A key one shape
+ * lacks is not reported when another shape has it and found a problem
+ * inside it: `fuzz` is not a key of a map value, but it is the fuzz
+ * configuration's.
+ */
 function located(
   file: string,
   issue: SchemaIssue.Issue,

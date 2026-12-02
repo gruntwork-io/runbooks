@@ -73,13 +73,16 @@ describe("runbooks test, on a runbook of clones", () => {
     expect(nodeFs.readdirSync(home)).toEqual([])
   })
 
-  it("runs existing-folder as its runbook_test.yml says: a clone into a folder already there uses it, deletes it, or fails with no choice or another repository's URL", async () => {
+  it("runs existing-folder as its runbook_test.yml says: a clone into a folder already there uses it, deletes it, or fails with no choice or another repository's URL, and Use existing runs nothing a checkout's config names", async () => {
     const { code, out, home } = await runbooksTest(testdata("existing-folder"))
     expect(out).toContain("✓ use-existing")
     expect(out).toContain("✓ delete-and-clone")
     expect(out).toContain("✓ no-choice")
     expect(out).toContain("✓ another-repository")
-    expect(out).toContain("Results: 4 passed, 0 failed")
+    // Use existing's git status, in a checkout whose config names a command for each thing it
+    // could run, runs none of them: each would leave a file in the home folder.
+    expect(out).toContain("✓ use-hostile")
+    expect(out).toContain("Results: 5 passed, 0 failed")
     expect(code).toBe(0)
     expect(nodeFs.readdirSync(home)).toEqual([])
   })

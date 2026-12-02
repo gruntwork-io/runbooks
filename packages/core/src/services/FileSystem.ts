@@ -123,6 +123,16 @@ export interface FileSystemShape {
     path: string,
     options?: { recursive?: boolean; force?: boolean },
   ) => Effect.Effect<void, FileWriteError>
+  /**
+   * Moves what is at `from` to `to`, in one step: a folder with everything
+   * in it. A link at `from` moves as a link. FileNotFoundError when
+   * nothing is at `from`; a FileWriteError when something is at `to`
+   * that it can't replace, such as a folder with files in it.
+   */
+  readonly rename: (
+    from: string,
+    to: string,
+  ) => Effect.Effect<void, FileNotFoundError | FileWriteError>
   readonly copyFile: (src: string, dest: string) => Effect.Effect<void, FileWriteError>
   readonly mkdtemp: (prefix: string) => Effect.Effect<string, FileWriteError>
   readonly realpath: (path: string) => Effect.Effect<string, FileNotFoundError | FileReadError>

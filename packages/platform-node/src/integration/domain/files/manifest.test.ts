@@ -456,6 +456,7 @@ describe("applyDiffFromContent idempotency", () => {
         rmCount += 1
         return Effect.void
       },
+      rename: () => Effect.void,
       copyFile: () => Effect.void,
       mkdtemp: () => Effect.succeed("/tmp/x"),
       realpath: (p) => Effect.succeed(p),
