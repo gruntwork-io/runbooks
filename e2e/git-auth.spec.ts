@@ -492,7 +492,9 @@ test.describe("GitAuth in the window", () => {
         `Not signed in: GitLab at ${forge.web}: its certificate isn't signed by an authority Runbooks trusts.`,
         { timeout: AFTER_STORE_READ },
       )
-      // The store was read again, so a certificate installed there needs no restart.
+      // The words offer the system's store with no restart: no read of it failed or timed out
+      // (certificateFailureText, with no trustNotRead). gitCertificate.test.ts and
+      // forge-failure.test.ts check that the refusal reads it again.
       await expect(refused).toContainText(
         "Add your organization's CA certificate with Custom CA Certificate…, in the Runbooks menu on macOS or the Help menu on Windows and Linux, or install it in the system's trust store, then Check again or sign in again.",
       )
