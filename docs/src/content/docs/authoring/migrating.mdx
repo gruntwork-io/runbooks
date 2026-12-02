@@ -426,6 +426,7 @@ See [Template](/authoring/blocks/template/) and [TemplateInline](/authoring/bloc
 - A value typed with `{{ }}` that uses a field whose default uses it back is an error, and so is that default. Earlier versions left the value as typed.
 - Each field's templates render within 2 seconds between them, or the field shows an error, and within 1 GiB of memory; a value holds at most 256 parts, and what you enter in a form at most 1,048,576 characters. Earlier versions set no bound.
 - Clicking a yellow chip, which waits for a block's output, goes to that block. The pencil beside it types a value in its place, which earlier versions did on the click.
+- A value typed in place of a yellow chip goes in a password box, hidden until its block runs, since the output it waits for may be a secret. Once the block has run and the output isn't one, the value shows. Earlier versions showed it.
 
 See [Inputs](/authoring/blocks/inputs/).
 

@@ -174,7 +174,7 @@ A default that uses an output waits for that output's block, and so does one tha
 
 While a default uses a variable no field has, a variable of another form that has an error, a key its map doesn't hold, or an output its block finished without, or would come to more than 1,048,576 characters, a list's items or a map's keys and values together, the field shows an error, and the blocks that read the form wait. A default that uses a sensitive value is sensitive too: the blocks that read it get the value, and nothing shows it.
 
-A typed value holds at most 256 parts. What you enter in a form, its values and the values typed in place of parts together, holds at most 1,048,576 characters as JSON. An entry past either is refused, saying which, and nothing it sent is entered.
+A typed value holds at most 256 parts: one with more is refused, saying so, and the other values entered with it are entered. What you enter in a form, its values and the values typed in place of parts together, holds at most 1,048,576 characters as JSON: an entry past that is refused, saying so, and nothing it sent is entered.
 
 While a field holds its default as written, the form shows its text with a chip for each value it uses, as earlier versions did:
 
@@ -440,6 +440,7 @@ Verify the repository was created:
 - **A typed value that uses a field whose default uses it back is an error**, and so is each default that uses it. Earlier versions left the value as typed, with no error.
 - **Each field's templates render within 2 seconds between them, and 1 GiB of memory**, before and after you trust the runbook. A field whose templates take longer shows an error. A value holds at most 256 parts, and what you enter in a form at most 1,048,576 characters. Earlier versions set no bound.
 - **A yellow chip links to the block it waits for.** Type a value in its place with the pencil beside it. Earlier versions typed a value when you clicked it.
+- **A value typed in place of a yellow chip is hidden until its block runs**, since the output it waits for may be a secret. Earlier versions showed it.
 - **A value typed with `{{ }}` that uses an output waits for its block**, as a default does. Earlier versions gave the blocks that read it the `{{ }}` as written until the block had run.
 - **A sensitive field's typed value is never rendered**, and a sensitive field shows no chips. Earlier versions rendered it, and showed one chip naming the values its default uses.
 - **A comment or a constant in a template is text, and a `map` variable's key, such as `{{ .Tags.env }}`, is a chip of its own.** Earlier versions made the string one chip, named for what it's based on.

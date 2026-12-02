@@ -333,6 +333,10 @@ describe("a form's problems", () => {
     const typed = enter(form, { Tags: many }, "agent", sources)
     expect(typed.rejected).toEqual({ Tags: `"Tags" ${too}` })
     expect(viewOf(typed.form, "Tags")?.value).toBeUndefined()
+    // Only that value is refused: the others entered with it are entered.
+    const both = enter(form, { Tags: many, Region: "eu" }, "agent", sources)
+    expect(both.rejected).toEqual({ Tags: `"Tags" ${too}` })
+    expect(viewOf(both.form, "Region")?.value).toEqual({ _tag: "Shown", value: "eu" })
     const fits = enter(form, { Tags: most }, "agent", sources).form
     expect(viewOf(fits, "Tags")?.parts).toHaveLength(LIMITS.maxValues)
     // A session saved before the limit: as typed, no part read.
